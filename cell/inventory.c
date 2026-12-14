@@ -115,7 +115,8 @@ static int64_t open_store(const uint8_t* id, size_t len, bool write, bool collec
                           : cell_space_open(0, words);
         if (h < 0)
             return h;
-        int64_t r = write ? cell_kv_open(h, &store) : cell_kv_open_snapshot(h, &store, NULL);
+        int64_t r =
+            write ? cell_kv_open_prepared(h, &store) : cell_kv_open_snapshot(h, &store, NULL);
         if (r < 0) {
             cell_assert(cell_space_close(h) == 0);
             if (!write && r == KV_E_BUSY)

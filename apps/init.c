@@ -47,6 +47,7 @@
 #include "cell/system_assets.h"
 #include "cell/clipboard.h"
 #include "cell/init.h"
+#include "cell/kv_internal.h"
 #include "cell/agent.h"
 #include "cell/gpu.h"
 #include "cell/llm.h"
@@ -106,6 +107,7 @@ struct cell {
 struct started {
     uint64_t incarnation;
     int64_t  handle;
+    bool     prepared_pin;
 };
 _Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every binary of the line");
 
@@ -518,7 +520,8 @@ static struct cell* live_label(const char* name) {
     return NULL;
 }
 
-static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]);
+static int64_t retire_label(
+    const char* name, const uint8_t hash[SHA256_SIZE], struct started* made);
 
 /* sys.fs's answer to a SHARE_GRANT: the Space a public blob's record is in
  * and the record's size into *record, 0 and no size for a blob of no
@@ -941,7 +944,7 @@ static int64_t cell_start(
     bool    check = replace_hash && live_label(name);
     int64_t r = 0;
     if (replace_hash && !check)
-        r = retire_label(name, replace_hash);
+        r = retire_label(name, replace_hash, made);
     while (r == 0) {
         int64_t heap = hcall(
             SYS_OP_SPACE_OPEN, instance_, (uint64_t)a.name, n, SYS_SPACE_OPEN_HEAP, 0, 0);
@@ -1005,7 +1008,7 @@ static int64_t cell_start(
             break;
         /* Last close on EXITED discards the outgoing writer's uncommitted pages. */
         check = false;
-        r = retire_label(name, replace_hash);
+        r = retire_label(name, replace_hash, made);
     }
     drop(runtime);
     drop(assets);
@@ -2874,8 +2877,11 @@ struct pin {
     uint32_t len;
     char     name[INIT_PIN_NAME_MAX + 8];
 };
-static struct pin pins[PINS_MAX]; /* the store's, as pins_load last read them */
+/* Live pins first, followed by names still to delete from the index.
+ * Removing a pin always fits, even when only retirement can make room. */
+static struct pin pins[PINS_MAX];
 static uint32_t   pin_count;
+static uint32_t   unpins;
 
 static const uint8_t* transfer;                /* the gateway's object, READ, from the first PUSH */
 static uint8_t*       listing;                 /* init's object for BINARIES, mapped with WRITE */
@@ -2909,13 +2915,22 @@ static int garbage = 1;
  * runs (rooted): a PIN's, a PUSH's. NULL between requests. */
 static const uint8_t* held;
 
-static int64_t cache_commit(void) {
+static int64_t write_unpins(void);
+
+/* A KV abort restores the index but keeps successful write grants.
+ * Settle that index even if writing the pending unpins just failed.
+ * Their names remain in memory for the next attempt. */
+static int64_t cache_settle(int64_t result) {
     int64_t handle = cell_store_handle();
     int64_t g = cell_commit(&handle, 1, 0);
-    if (g >= 0) {
-        dirty = 0;
-    }
-    return g < 0 ? g : 0;
+    if (g >= 0)
+        dirty = unpins != 0;
+    return g < 0 ? g : result;
+}
+
+static int64_t cache_commit(void) {
+    int64_t r = write_unpins();
+    return r < 0 ? r : cache_settle(0);
 }
 
 /* A change made in memory, committed later (above). */
@@ -2964,21 +2979,38 @@ static int entry_spaced(const struct binary_entry* e) {
     return e->version == ENTRY_VERSION && (e->space[0] | e->space[1]) != 0;
 }
 
+/* Init is the only writer. Use the checked view even for the first
+ * listing, which may have to format a blank cache. */
+static struct kv* cache;
+
+static int64_t cache_open(void) {
+    if (cache)
+        return 0;
+    int64_t r = cell_store_checked(&cache);
+    if (!r)
+        cache->prepare = cell_space_prepare;
+    return r;
+}
+
+static int64_t cache_read(void) {
+    int64_t r = cache_open();
+    return r < 0 ? r : kv_begin_read(cache, 0);
+}
+
 /* The entry under hash into *e: 0, INIT_E_NOBINARY when the cache holds
  * none, KV_E_CORRUPT for a value that is no entry of this version, or the
  * store's error. */
 static int64_t entry_get(const uint8_t hash[SHA256_SIZE], struct binary_entry* e) {
-    struct kv* s = cell_store();
-    uint8_t    key[BINARY_KEY];
+    uint8_t key[BINARY_KEY];
     binary_key(key, hash);
-    int64_t t = kv_begin_read(s, 0);
+    int64_t t = cache_read();
     if (t < 0) {
         return t;
     }
     const uint8_t* value;
-    int64_t        n = kv_get(s, t, key, BINARY_KEY, &value);
+    int64_t        n = kv_get(cache, t, key, BINARY_KEY, &value);
     int64_t        r = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_read(value, n, e);
-    (void)kv_end_read(s, t);
+    (void)kv_end_read(cache, t);
     return r < 0 ? r : 0;
 }
 
@@ -2986,6 +3018,8 @@ static int64_t entry_get(const uint8_t hash[SHA256_SIZE], struct binary_entry* e
  * than PINS_MAX, which the requests never make. A value that is not a
  * hash is not a pin. */
 static int64_t pins_load(struct kv* s, int64_t txn) {
+    if (unpins)
+        return 0; /* the live prefix already excludes the pending deletions */
     struct kv_cursor c;
     uint8_t          p = 'p';
     pin_count = 0;
@@ -3009,13 +3043,13 @@ static int64_t pins_load(struct kv* s, int64_t txn) {
     return r == 0 || r == KV_E_NOTFOUND ? 0 : r;
 }
 
-static int64_t pins_read(struct kv* s) {
-    int64_t t = kv_begin_read(s, 0);
+static int64_t pins_read(void) {
+    int64_t t = cache_read();
     if (t < 0) {
         return t;
     }
-    int64_t r = pins_load(s, t);
-    (void)kv_end_read(s, t);
+    int64_t r = pins_load(cache, t);
+    (void)kv_end_read(cache, t);
     return r;
 }
 
@@ -3030,6 +3064,37 @@ static int64_t pin_find(const char* name, uint32_t len) {
 }
 
 static int64_t collect(void);
+
+static int64_t cache_abort(int64_t writer, int64_t result) {
+    cell_assert(kv_abort(cache, writer) == 0);
+    return cache_settle(result);
+}
+
+/* Flush the suffix before another writer can change the pin set or
+ * publish the cache. A failed batch leaves all its names pending. */
+static int64_t write_unpins(void) {
+    if (!unpins)
+        return 0;
+    cell_assert(pin_count + unpins <= PINS_MAX);
+    int64_t w = kv_begin_write(cache, 0);
+    if (w < 0)
+        return w;
+    uint8_t key[1 + INIT_PIN_NAME_MAX] = { 'p' };
+    for (uint32_t i = pin_count; i < pin_count + unpins; i++) {
+        memcpy(key + 1, pins[i].name, pins[i].len);
+        int64_t r = kv_del(cache, w, key, 1 + pins[i].len);
+        if (r < 0)
+            return cache_abort(w, store_error(r));
+    }
+    cell_assert(kv_commit(cache, w) >= 0);
+    unpins = 0;
+    return changed();
+}
+
+static int64_t cache_writer(void) {
+    int64_t r = write_unpins();
+    return r < 0 ? r : kv_begin_write(cache, 0);
+}
 
 /* The bytes of the binaries the cache holds, as its entries say them, or
  * the store's error. */
@@ -3070,8 +3135,8 @@ static int64_t cache_full(struct kv* s, uint64_t bytes) {
  * last collection or a collection leaves the cache there, or the
  * collection's error. A collection leaves pins[] as the store has them. */
 static int64_t room(uint64_t bytes) {
-    struct kv* s = cell_store();
-    int64_t    full = cache_full(s, bytes);
+    cell_assert(cache != NULL);
+    int64_t full = cache_full(cache, bytes);
     if (full <= 0) {
         return full;
     }
@@ -3079,7 +3144,7 @@ static int64_t room(uint64_t bytes) {
     if (r < 0) {
         return r;
     }
-    full = cache_full(s, bytes);
+    full = cache_full(cache, bytes);
     return full < 0 ? full : full ? SYS_E_FULL : 0;
 }
 
@@ -3087,15 +3152,14 @@ static int64_t room(uint64_t bytes) {
  * Reopening an existing archive leaves the filesystem and init's store clean. */
 static int64_t fs_archive(uint64_t id[2]) {
     static const uint8_t key[] = "fs.mount.1";
-    struct kv*           db = cell_store();
-    int64_t              owner = cell_store_handle(), t = kv_begin_read(db, 0);
+    int64_t              owner = cell_store_handle(), t = cache_read();
     if (t < 0)
         return t;
     const uint8_t* bytes;
-    int64_t        n = kv_get(db, t, key, sizeof key - 1, &bytes);
+    int64_t        n = kv_get(cache, t, key, sizeof key - 1, &bytes);
     if (n == 16)
         memcpy(id, bytes, 16);
-    cell_assert(kv_end_read(db, t) == 0);
+    cell_assert(kv_end_read(cache, t) == 0);
     if (n == 16)
         return cell_space_open(owner, id);
     if (n != KV_E_NOTFOUND)
@@ -3103,26 +3167,23 @@ static int64_t fs_archive(uint64_t id[2]) {
     int64_t archive = cell_space_create(owner, 1, SYS_SPACE_PRIVATE, id);
     if (archive < 0)
         return archive;
-    int64_t r = cell_space_prepare(db->base);
-    if (r == 0)
-        r = kv_begin_write(db, 0);
+    int64_t r = cache_writer();
     if (r >= 0) {
         int64_t w = r;
-        db->prepare = cell_space_prepare;
-        r = kv_put(db, w, key, sizeof key - 1, (const uint8_t*)id, 16);
-        db->prepare = NULL;
+        r = kv_put(cache, w, key, sizeof key - 1, (const uint8_t*)id, 16);
         if (r < 0) {
-            cell_assert(kv_abort(db, w) == 0);
+            r = cache_abort(w, r);
         } else {
             uint8_t before[KV_PAGE_SIZE];
-            memcpy(before, db->base, sizeof before);
-            cell_assert(kv_commit(db, w) >= 0);
+            memcpy(before, cache->base, sizeof before);
+            cell_assert(kv_commit(cache, w) >= 0);
             int64_t both[2] = { owner, archive };
             r = cell_commit(both, 2, SYS_COMMIT_SYNC);
             if (r < 0) {
-                memcpy(db->base, before, sizeof before);
-                w = kv_begin_write(db, 0);
-                cell_assert(w >= 0 && kv_abort(db, w) == 0);
+                memcpy(cache->base, before, sizeof before);
+                w = kv_begin_write(cache, 0);
+                cell_assert(w >= 0);
+                r = cache_abort(w, r);
             }
         }
     }
@@ -3357,28 +3418,28 @@ static int64_t fs_boot(void) {
  * nothing, or the error with the store as it was. */
 static int64_t cache_write(
     const uint8_t* key, uint32_t key_len, const uint8_t* value, uint32_t len) {
+    int64_t opened = cache_open();
+    if (opened < 0)
+        return opened;
     int64_t r = value != NULL ? room(0) : 0;
     if (r < 0) {
         return r;
     }
-    struct kv* s = cell_store();
-    int64_t    w = kv_begin_write(s, 0);
+    int64_t w = cache_writer();
     if (w < 0) {
         return w;
     }
-    r = value != NULL ? kv_put(s, w, key, key_len, value, len) : kv_del(s, w, key, key_len);
-    if (r < 0) {
-        (void)kv_abort(s, w);
-        return store_error(r);
-    }
-    r = kv_commit(s, w);
+    r = value != NULL ? kv_put(cache, w, key, key_len, value, len) : kv_del(cache, w, key, key_len);
+    if (r < 0)
+        return cache_abort(w, store_error(r));
+    r = kv_commit(cache, w);
     return r < 0 ? r : changed();
 }
 
 /* Stage the pin before publishing a grant. Return its open writer, zero
  * for an unchanged pin, or the error with the store as it was. */
 static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SHA256_SIZE]) {
-    int64_t r = pins_read(cell_store());
+    int64_t r = pins_read();
     if (r < 0) {
         return r;
     }
@@ -3392,18 +3453,20 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     uint8_t key[1 + INIT_PIN_NAME_MAX];
     key[0] = 'p';
     memcpy(key + 1, name, len);
+    /* A pending delete can use the last block under the cap. Check
+     * room on that frontier both before retirement and at installation. */
+    r = write_unpins();
+    if (r < 0)
+        return r;
     r = room(0);
     if (r < 0)
         return r;
-    struct kv* db = cell_store();
-    int64_t    writer = kv_begin_write(db, 0);
+    int64_t writer = kv_begin_write(cache, 0);
     if (writer < 0)
         return writer;
-    r = kv_put(db, writer, key, 1 + len, hash, SHA256_SIZE);
-    if (r < 0) {
-        cell_assert(kv_abort(db, writer) == 0);
-        return store_error(r);
-    }
+    r = kv_put(cache, writer, key, 1 + len, hash, SHA256_SIZE);
+    if (r < 0)
+        return cache_abort(writer, store_error(r));
     garbage |= i >= 0;
     return writer;
 }
@@ -3411,23 +3474,28 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
 static int64_t finish_pin(int64_t writer, int64_t result) {
     if (writer > 0) {
         if (result < 0)
-            cell_assert(kv_abort(cell_store(), writer) == 0);
-        else {
-            cell_assert(kv_commit(cell_store(), writer) >= 0);
-            changed();
-        }
+            return cache_abort(writer, result);
+        cell_assert(kv_commit(cache, writer) >= 0);
+        changed();
     }
     return writer < 0 ? writer : result;
 }
 
 /* The pin name deleted: 0, INIT_E_NOBINARY for no such pin, or the error. */
 static int64_t pin_del(const char* name, uint32_t len) {
-    uint8_t key[1 + INIT_PIN_NAME_MAX];
-    key[0] = 'p';
-    memcpy(key + 1, name, len);
-    int64_t r = cache_write(key, 1 + len, NULL, 0);
-    garbage |= r == 0;
-    return r == KV_E_NOTFOUND ? INIT_E_NOBINARY : r;
+    int64_t r = pins_read();
+    if (r < 0)
+        return r;
+    int64_t i = pin_find(name, len);
+    if (i < 0)
+        return INIT_E_NOBINARY;
+    struct pin removed = pins[i];
+    pin_count--;
+    pins[i] = pins[pin_count];
+    pins[pin_count] = removed;
+    unpins++;
+    garbage = 1;
+    return changed();
 }
 
 static uint32_t app_pin(char pin[INIT_PIN_NAME_MAX], const char* label) {
@@ -3438,24 +3506,21 @@ static uint32_t app_pin(char pin[INIT_PIN_NAME_MAX], const char* label) {
     return 4 + n;
 }
 
-/* Check that the label pin fits before stopping a writer. The boot line can
- * name a plain binary twice. Retire each exact incarnation and notify its
- * peers before wiring a replacement. */
-static int64_t retire_label(const char* name, const uint8_t hash[SHA256_SIZE]) {
+/* Exercise the actual pin edit before stopping a writer. Keep its Space
+ * grants for finish_start, but leave no KV writer open while we handle
+ * EXITED (which can itself finish a parked start). */
+static int64_t retire_label(
+    const char* name, const uint8_t hash[SHA256_SIZE], struct started* made) {
     if (desktop_count)
         return SYS_E_BUSY;
     char     pin[INIT_PIN_NAME_MAX];
     uint32_t n = app_pin(pin, name);
-    int64_t  r = pins_read(cell_store());
+    int64_t  r = prepare_pin(pin, n, hash);
     if (r < 0)
         return r;
-    int64_t at = pin_find(pin, n);
-    if (at < 0 && pin_count == PINS_MAX)
-        return SYS_E_FULL;
-    if (at < 0 || memcmp(pins[at].hash, hash, SHA256_SIZE)) {
-        r = room(0);
-        if (r < 0)
-            return r;
+    if (r > 0) {
+        cell_assert(!kv_abort(cache, r));
+        made->prepared_pin = true;
     }
     for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
         struct cell* c = &cells[i];
@@ -3557,19 +3622,21 @@ struct doomed {
 };
 static struct doomed doomed[SYS_TX_DELETES_MAX];
 
-/* The next entries a sweep deletes, from the key at on, into doomed[],
+/* The next entries a sweep deletes, strictly after at, into doomed[],
  * SYS_TX_DELETES_MAX at the most: an 'i' entry that is not a binary's
  * valid entry that is rooted or marked, nor a compiled row that is marked.
- * Their count, with at the key the next call starts from once these are
- * deleted, or the error with no handle kept. */
-static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at_len) {
+ * Keep the last key even when the batch has to be deferred. An empty
+ * cursor starts at the first index key. Errors keep no handle. */
+static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX], uint32_t* at_len) {
     int64_t t = kv_begin_read(s, 0);
     if (t < 0) {
         return t;
     }
     struct kv_cursor c;
     uint32_t         n = 0;
-    int64_t          r = kv_seek(s, t, &c, at, *at_len);
+    int64_t          r = kv_seek(s, t, &c, at, *at_len ? *at_len : 1);
+    if (!r && *at_len && c.key_len == *at_len && !memcmp(c.key, at, *at_len))
+        r = kv_next(s, &c);
     for (uint64_t turn = 0; r == 0 && n < SYS_TX_DELETES_MAX && c.key[0] == 'i'; turn++) {
         if (turn == ENTRIES_MAX) {
             fail("a sweep past ENTRIES_MAX");
@@ -3578,9 +3645,8 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at
         uint32_t            len = c.key_len;
         int64_t             size = len == BINARY_KEY ? entry_read(c.value, c.value_len, &e) : 0;
         int                 keeps = (size > 0 || len == COMPILED_KEY) && marked(c.key, len);
-        memcpy(at, c.key, len); /* a deleted entry's own key, or the least key after a kept one */
-        at[len] = 0;
-        *at_len = len + (keeps ? 1 : 0);
+        memcpy(at, c.key, len);
+        *at_len = len;
         if (!keeps) {
             int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
             if (h < 0 && h != SYS_E_INVALID) {
@@ -3612,17 +3678,13 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX + 1], uint32_t* at
 static uint8_t meta_before[KV_PAGE_SIZE];
 
 static int64_t entries_delete(struct kv* s, uint32_t n) {
-    int64_t w = kv_begin_write(s, 0);
+    int64_t w = cache_writer();
     int64_t r = w;
     for (uint32_t i = 0; i < n && r >= 0; i++) {
         r = kv_del(s, w, doomed[i].key, doomed[i].key_len);
     }
-    if (r < 0) {
-        if (w >= 0) {
-            (void)kv_abort(s, w);
-        }
-        return store_error(r);
-    }
+    if (r < 0)
+        return w < 0 ? store_error(r) : cache_abort(w, store_error(r));
     memcpy(meta_before, s->base, sizeof meta_before);
     cell_assert(kv_commit(s, w) >= 0);
     return 0;
@@ -3630,10 +3692,11 @@ static int64_t entries_delete(struct kv* s, uint32_t n) {
 
 /* The store as it was before the entries_delete that just ran, whose
  * COMMIT was refused: its meta page put back, as fs_archive does. */
-static void entries_restore(struct kv* s) {
+static int64_t entries_restore(struct kv* s, int64_t result) {
     memcpy(s->base, meta_before, sizeof meta_before);
     int64_t w = kv_begin_write(s, 0);
-    cell_assert(w >= 0 && kv_abort(s, w) == 0);
+    cell_assert(w >= 0);
+    return cache_abort(w, result);
 }
 
 /* doomed[]'s first n on a device with no room for the store's own write:
@@ -3708,11 +3771,12 @@ static int64_t sweep_delete(struct kv* s, uint32_t n) {
             dirty = 0; /* the store went with it */
             return n;
         }
-        entries_restore(s);
-        if (r == SYS_E_FULL) {
-            return sweep_delete_full(s, n);
-        }
+        r = entries_restore(s, r);
     }
+    /* Admission can fail before the first KV page is modified. Only
+     * retirement needs to fit below the ordinary write reserve. */
+    if (spaces && r == SYS_E_FULL)
+        return sweep_delete_full(s, n);
     for (uint32_t i = 0; i < spaces; i++) {
         cell_assert(cell_space_close(retire[i]) == 0);
     }
@@ -3739,26 +3803,33 @@ static int64_t sweep(struct kv* s, int* whole) {
     if (r < 0) {
         return r;
     }
-    uint8_t  at[KV_KEY_MAX + 1] = { 'i' };
-    uint32_t at_len = 1;
-    int64_t  deleted = 0;
-    int64_t  n = SYS_TX_DELETES_MAX;
-    /* Bound: each round but the last deletes SYS_TX_DELETES_MAX entries. */
-    for (uint64_t round = 0; n == SYS_TX_DELETES_MAX; round++) {
-        if (round == ENTRIES_MAX) {
-            fail("a sweep past ENTRIES_MAX");
+    int64_t deleted = 0;
+    /* A batch of compiled rows or already retired Spaces cannot pay
+     * for its own index write. Advance past it to find a Space that can,
+     * then revisit deferred entries once, with the same mark set. */
+    for (unsigned pass = 0; pass < 2; pass++) {
+        uint8_t  at[KV_KEY_MAX] = { 'i' };
+        uint32_t at_len = 0;
+        bool     deferred = false;
+        int64_t  n = SYS_TX_DELETES_MAX;
+        for (uint64_t round = 0; n == SYS_TX_DELETES_MAX; round++) {
+            if (round > ENTRIES_MAX / SYS_TX_DELETES_MAX)
+                fail("a sweep past ENTRIES_MAX");
+            n = sweep_pick(s, at, &at_len);
+            r = n > 0 ? sweep_delete(s, (uint32_t)n) : n;
+            if (n > 0 && r == SYS_E_FULL && !pass) {
+                deferred = true;
+                continue;
+            }
+            if (r < 0)
+                return r == SYS_E_FULL && deleted > 0 ? deleted : r;
+            for (int64_t i = 0; i < r; i++)
+                deleted += doomed[i].key_len == BINARY_KEY;
+            if (r < n)
+                return deleted;
         }
-        n = sweep_pick(s, at, &at_len);
-        r = n > 0 ? sweep_delete(s, (uint32_t)n) : n;
-        if (r < 0) {
-            return r == SYS_E_FULL && deleted > 0 ? deleted : r;
-        }
-        for (int64_t i = 0; i < r; i++) {
-            deleted += doomed[i].key_len == BINARY_KEY;
-        }
-        if (r < n) {
-            return deleted;
-        }
+        if (!deferred)
+            break;
     }
     *whole = 1;
     return deleted;
@@ -3774,25 +3845,24 @@ static int64_t sweep(struct kv* s, int* whole) {
 static int collected_held; /* a collection ran inside the request being served, keeping held */
 
 static int64_t collect(void) {
-    struct kv* s = cell_store();
-    int64_t    r = slot_hashes_load(); /* without them a root's binaries would be garbage */
+    int64_t r = slot_hashes_load(); /* without them a root's binaries would be garbage */
     if (r == 0) {
-        r = pins_read(s);
+        r = pins_read();
     }
     if (r == 0)
         r = objects_held();
     int     whole = 0; /* the sweep reached the last entry: none is left that it would delete */
-    int64_t deleted = r < 0 ? r : sweep(s, &whole);
+    int64_t deleted = r < 0 ? r : sweep(cache, &whole);
     if (deleted < 0) {
         return deleted;
     }
-    r = kv_compact(s);
+    r = kv_compact(cache);
     int64_t c = cache_commit();
     if (r >= 0 && c >= 0 && whole) {
         garbage = 0;
     }
     collected_held |= held != NULL;
-    if (deleted > 0 && (r >= 0 || r == KV_E_FULL) && (c >= 0 || c == SYS_E_FULL)) {
+    if (deleted > 0 && (r >= 0 || store_error(r) == SYS_E_FULL) && (c >= 0 || c == SYS_E_FULL)) {
         return deleted; /* their Spaces are retired; the store's COMMIT follows (sweep_delete) */
     }
     return r < 0 ? store_error(r) : c < 0 ? c : deleted;
@@ -3802,17 +3872,16 @@ static int64_t collect(void) {
  * 1, or 0, an error included, since the one caller only asks whether a
  * collection could free something. */
 static int cache_keyed(const uint8_t hash[SHA256_SIZE]) {
-    struct kv* s = cell_store();
-    uint8_t    key[BINARY_KEY];
+    uint8_t key[BINARY_KEY];
     binary_key(key, hash);
-    int64_t t = kv_begin_read(s, 0);
+    int64_t t = cache_read();
     if (t < 0) {
         return 0;
     }
     struct kv_cursor c;
-    int64_t          r = kv_seek(s, t, &c, key, sizeof key);
+    int64_t          r = kv_seek(cache, t, &c, key, sizeof key);
     int              found = !r && c.key_len >= sizeof key && !memcmp(c.key, key, sizeof key);
-    (void)kv_end_read(s, t);
+    (void)kv_end_read(cache, t);
     return found || (r < 0 && r != KV_E_NOTFOUND);
 }
 
@@ -4136,7 +4205,7 @@ static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
     (void)entry_get(hash, &e);
     int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
     doomed[0].space = h > 0 ? h : 0;
-    int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cell_store(), 1);
+    int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cache, 1);
     if (r < 0 && r != KV_E_NOTFOUND) { /* else 1, the entry deleted, or there was none */
         SAY("init: a corrupt binary entry could not be deleted\n");
         return r;
@@ -4573,17 +4642,16 @@ static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
  * builds. KV_E_CORRUPT for a row whose binary is not B's bytes, not the
  * size it says or not P's, deleted too. */
 static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_result* result) {
-    struct kv* s = cell_store();
-    int64_t    t = kv_begin_read(s, 0);
+    int64_t t = cache_read();
     if (t < 0)
         return t;
     const uint8_t*         row;
-    int64_t                len = kv_get(s, t, key, COMPILED_KEY, &row);
+    int64_t                len = kv_get(cache, t, key, COMPILED_KEY, &row);
     struct build_metadata* m = &result->meta;
     bool                   found = len >= 0 && authenticated(key, row, len, m);
     if (found)
         memcpy(result->edges, row + BUILD_TAG_SIZE + sizeof *m, m->count * sizeof *result->edges);
-    (void)kv_end_read(s, t);
+    (void)kv_end_read(cache, t);
     if (!found)
         return len < 0 && len != KV_E_NOTFOUND ? len : INIT_E_NOBINARY;
     int64_t o = object_for(m->binary);
@@ -4700,15 +4768,14 @@ static int64_t binaries_request(void) {
     if (made < 0) {
         return made;
     }
-    struct kv* s = cell_store();
-    int64_t    t = kv_begin_read(s, 0);
+    int64_t t = cache_read();
     if (t < 0) {
         return t;
     }
     uint64_t at = sizeof(struct init_list);
-    int64_t  r = pins_load(s, t);
-    int64_t  n = r < 0 ? r : list_binaries(s, t, &at);
-    (void)kv_end_read(s, t);
+    int64_t  r = pins_load(cache, t);
+    int64_t  n = r < 0 ? r : list_binaries(cache, t, &at);
+    (void)kv_end_read(cache, t);
     if (n < 0) {
         return n;
     }
@@ -4947,12 +5014,22 @@ static void root_binaries(void) {
 
 /* The boot space and the cache, committed with SYNC: 0, or the error. */
 static int64_t slots_commit(void) {
+    int64_t r = write_unpins();
+    if (r < 0)
+        return r;
     int64_t handles[2] = { boot_space, cell_store_handle() };
     int64_t g = cell_commit(handles, 2, SYS_COMMIT_SYNC);
     if (g >= 0) {
         dirty = 0;
     }
     return g < 0 ? g : 0;
+}
+
+/* Init keeps the boot handle. Once the old bytes are back, settle just
+ * that Space to release every successful PREPARE on a refused request. */
+static int64_t slots_restored(int64_t error) {
+    int64_t g = cell_commit(&boot_space, 1, 0);
+    return g < 0 ? g : error;
 }
 
 /* Every hash the slots name, their binaries' and their lines', for a
@@ -5048,6 +5125,9 @@ static int64_t stage_binary(
 static int64_t stage_write(struct sys_boot_slot* h) {
     const uint8_t* corrupt = NULL;
     uint8_t*       b = slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE;
+    int64_t        r = cell_space_prepare(b);
+    if (r < 0)
+        return r;
     memcpy(slot_save, b, SYS_BLOCK_SIZE);
     memset(b, 0, SYS_BLOCK_SIZE);
     int64_t bedrock_size = stage_binary(
@@ -5058,16 +5138,19 @@ static int64_t stage_write(struct sys_boot_slot* h) {
             : stage_binary(h->init_hash, SYS_BOOT_SLOT_INIT_MAX, b + SYS_BOOT_SLOT_INIT, &corrupt);
     if (init_size < 0) {
         memcpy(b, slot_save, SYS_BLOCK_SIZE);
+        r = slots_restored(init_size);
         if (corrupt)
             (void)entry_drop(corrupt);
-        return init_size;
+        return r;
     }
     h->bedrock_size = (uint64_t)bedrock_size;
     h->init_size = (uint64_t)init_size;
     memcpy(b, h, sizeof *h);
-    int64_t r = slots_commit();
-    if (r < 0)
+    r = slots_commit();
+    if (r < 0) {
         memcpy(b, slot_save, SYS_BLOCK_SIZE);
+        return slots_restored(r);
+    }
     return r;
 }
 
@@ -5220,14 +5303,18 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
         return INIT_E_NOBINARY;
     }
     uint8_t* current = (uint8_t*)slot_at(SYS_BOOT_SLOT_CURRENT);
+    int64_t  res = cell_space_prepare(current);
+    if (res < 0)
+        return res;
     memcpy(slot_save, current, SYS_BLOCK_SIZE);
     if (k != SYS_BOOT_SLOT_CURRENT) {
         memcpy(current, slot_at((uint32_t)k), SYS_BLOCK_SIZE);
     }
     slot_at(SYS_BOOT_SLOT_CURRENT)->attempts = 0;
-    int64_t res = slots_commit();
+    res = slots_commit();
     if (res < 0) {
         memcpy(current, slot_save, SYS_BLOCK_SIZE);
+        return slots_restored(res);
     }
     return res;
 }
@@ -5247,15 +5334,22 @@ static int64_t good(void) {
     }
     struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
     uint8_t*              g = (uint8_t*)slot_at(SYS_BOOT_SLOT_GOOD);
-    uint32_t              attempts = current->attempts;
+    int64_t               res = cell_space_prepare(current);
+    if (res < 0)
+        return res;
+    res = cell_space_prepare(g);
+    if (res < 0)
+        return slots_restored(res);
+    uint32_t attempts = current->attempts;
     memcpy(slot_save, g, SYS_BLOCK_SIZE);
     memcpy(g, current, SYS_BLOCK_SIZE);
     slot_at(SYS_BOOT_SLOT_GOOD)->attempts = 0;
     current->attempts = 0;
-    int64_t res = slots_commit();
+    res = slots_commit();
     if (res < 0) {
         memcpy(g, slot_save, SYS_BLOCK_SIZE);
         current->attempts = attempts;
+        return slots_restored(res);
     }
     return res;
 }
@@ -5424,7 +5518,7 @@ static int64_t finish_start(
     int64_t r = finish(c, flags, inc, e0, o1, name); /* live in its record either way */
     c->from = (uint8_t)(o + 1);
     if (r < 0)
-        return r;
+        return cache_settle(r);
     char     pin[INIT_PIN_NAME_MAX];
     uint32_t n = app_pin(pin, name);
     int64_t  writer = prepare_pin(pin, n, hash);
@@ -6026,6 +6120,10 @@ static int64_t retire_data(const char* name) {
             break;
         roots[i] = r;
     }
+    /* Init's only heap allocation follows the header in block zero.
+     * Committing the intent releases its grant before the erase. */
+    if (r >= 0 && !init_data->retiring[0])
+        r = cell_space_prepare((void*)SYS_HEAP_VA);
     if (r >= 0 && !init_data->retiring[0]) {
         memcpy(init_data->retiring, name, n + 1);
         r = cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC);
@@ -6034,6 +6132,8 @@ static int64_t retire_data(const char* name) {
     }
     if (r >= 0)
         r = erase_compartment(name);
+    if (r == 0)
+        r = cell_space_prepare((void*)SYS_HEAP_VA);
     if (r == 0) {
         init_data->retiring[0] = 0;
         r = cell_commit_delete(&cell_heap, 1, roots, 2, SYS_COMMIT_SYNC);
@@ -6171,13 +6271,13 @@ static int64_t start_request(struct init_request* q, int* later, uint64_t* incar
         drop(e1);
         drop(o0);
         drop(o1);
-        return r;
+        return made.prepared_pin ? cache_settle(r) : r;
     }
     struct cell* c = cell_of(r);
     if (c != NULL) { /* its latest cell's EXITED is queued behind this request */
         int64_t parked = park(c, q->flags, &made, e0, o1, q->name, q->hash, (uint32_t)o, q->size);
         *later = parked == 0;
-        return parked;
+        return parked < 0 && made.prepared_pin ? cache_settle(parked) : parked;
     }
     c = cell_add(r, &made);
     if (c == NULL) {

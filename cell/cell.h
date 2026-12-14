@@ -382,7 +382,8 @@ uint64_t cell_space_run_unmap(int64_t handle);
  * space by a block as it needs one. cell_kv_close, with no transaction
  * open: the mapping removed and the handle dropped. The store's
  * durability is cell_commit of its handle, with whatever belongs in the
- * same transaction. */
+ * same transaction. cell_kv_open_prepared checks write admission for
+ * blank formatting and installs the check for subsequent KV writes. */
 int64_t cell_kv_open_prepared(int64_t handle, struct kv* s);
 int64_t cell_kv_open(int64_t handle, struct kv* s);
 int64_t cell_kv_close(struct kv* s);

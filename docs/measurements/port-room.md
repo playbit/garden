@@ -74,3 +74,25 @@ These are the numbers for the final version.
 | In, MB/s | 437.75 (264.9–695.6) | 709.75 (591–958.7) |
 | Out, MB/s | 1,946.6 (1,494–2,084.5) | 884.85 (458.6–913) |
 | PING, µs per trip | 77.95 (66.2–142.7) | 73.45 (71.5–79.2) |
+
+## Batching check
+
+To reduce the interval between samples, keep both VMs up and alternate
+individual passes in pairs, reversing the order each pair. Use the
+same compositor, GPU, init and inputbench binaries in both. Compare
+the saved images and gateway binaries from A and `94e293e2`. After
+32 warm-up requests, each VM runs twelve passes of 128 reads of
+1,044,480 bytes, each followed by 500 PINGs. Repeat with the VMs
+started in the opposite order. The first setup attempt omitted the
+host GPU port and ended before sampling. Other builds were running.
+
+| Boot order | A out, MB/s | Patched out, MB/s | A PING, µs | Patched PING, µs |
+|---|---:|---:|---:|---:|
+| A first | 880.9 (339.8–1,566.1) | 784.5 (621.3–1,365.3) | 371.25 (107.1–605.3) | 300.75 (186.3–565.6) |
+| Patched first | 536.95 (330.8–1,197) | 765.75 (154.6–1,214.7) | 339.25 (203.4–572.3) | 353.2 (210.4–953.6) |
+
+The gateway's exit count from CELLS around the bulk transfer rose by
+exactly 2,700 on all 48 passes. This includes the inspection overhead.
+Batching is intact. The patched gateway had higher throughput in 14
+of 24 pairs. The lower outbound medians in the separate boots remain
+a concern, with no consistent size of the effect on the shared Mac.

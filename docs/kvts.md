@@ -121,10 +121,12 @@ sequenceDiagram
   Note over P: kvt_commit#59; the app's cell_commit
 ```
 
-- **`kvts_pull_begin(p, t, root, now_ms)`** opens the local reader on the
-  committed root and the writer on it, as `kvt_merge` does, with the clock
-  held back until `ROOT` brings the sender's; then `PULL` is ready to go
-  out. **`kvts_pull_out(p, buf, cap)`** gives the bytes to send, as many
+- **`kvts_pull_begin(p, t, root, now_ms, replica_id)`** opens the local
+  reader on the committed root and prepares `PULL`. A direct pull opens
+  its writer on a differing root or, for a snapshot, when the first
+  `LEAVES` frame arrives. That frame follows `ROOT` without another
+  request, so even a refused write consumes the whole answer.
+  **`kvts_pull_out(p, buf, cap)`** gives the bytes to send, as many
   as fit, 0 when nothing is pending; **`kvts_pull_in(p, bytes, len)`**
   takes bytes from the peer in any fragmentation and runs the walk as far
   as they allow; **`kvts_pull_status(p)`** is WORKING, DONE or an error;

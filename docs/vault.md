@@ -404,7 +404,10 @@ APPLY. Ordinary writes must account for that child before
 accepting a local name or growing a compartment. Each ordinary request retries
 an unavailable child. A busy or full child returns Full for operations that need
 it. A missing or unreadable ready child returns Damaged. Local reads and removals
-can still use local rows. AP also retries temporary refusals on its store clock.
+can still use local rows. After a local edit admits metadata but fails
+later, the owner commits the restored logical state to release its write
+reservations. This can advance the Space generation with unchanged rows.
+AP also retries temporary refusals on its store clock.
 
 The owner counts local and selected rows against the compartment limits.
 On import, an inactive local compartment’s label is unavailable. For an

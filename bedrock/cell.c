@@ -2675,9 +2675,9 @@ static int64_t disk_admission(struct cell* c, const struct sys_slot* s) {
 }
 
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
-    if (s->flags != 0 && s->op != SYS_OP_SPACE_CREATE && s->op != SYS_OP_SPACE_GROW
-        && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND && s->op != SYS_OP_MSG_RECV
-        && s->op != SYS_OP_CELL_FORK) { /* those check their own */
+    if (s->flags != 0 && s->op != SYS_OP_SPACE_PREPARE && s->op != SYS_OP_SPACE_CREATE
+        && s->op != SYS_OP_SPACE_GROW && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
+        && s->op != SYS_OP_MSG_RECV && s->op != SYS_OP_CELL_FORK) { /* those check their own */
         return SYS_E_INVALID;
     }
     switch (s->op) {
@@ -3531,6 +3531,7 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     enum space_access r = e->is_write ? space_store(c, e->addr) : space_load(c, e->addr);
     switch (r) {
         case SPACE_ACCESS_AGAIN:      return;
+        case SPACE_ACCESS_DISK:
         case SPACE_ACCESS_NO_UNIT:
         case SPACE_ACCESS_UNREADABLE:
         case SPACE_ACCESS_LIMIT:

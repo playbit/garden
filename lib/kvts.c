@@ -560,10 +560,15 @@ static void pull_root(struct kvts_pull* p, const uint8_t* b, uint32_t len) {
         pull_bye(p); /* nothing to fetch */
         return;
     }
-    int64_t r = pull_writer(p);
-    if (r < 0) {
-        pull_fail(p, r);
-        return;
+    /* SNAPSHOT includes the first LEAVES without another request.
+     * Delay write admission until that frame arrives so a refusal
+     * cannot leave it on the link. Collect only adopts the key. */
+    if (status != KVTS_SNAPSHOT || p->collect) {
+        int64_t r = pull_writer(p);
+        if (r < 0) {
+            pull_fail(p, r);
+            return;
+        }
     }
     if (status == KVTS_SNAPSHOT) {
         p->expect = KVTS_LEAVES;
@@ -860,6 +865,13 @@ static void pull_frame(struct kvts_pull* p, const uint8_t* fr, uint32_t size) {
     if (type == KVTS_ROOT) {
         pull_root(p, b, len);
     } else {
+        if (type == KVTS_LEAVES && !p->collect && p->writer < 0) {
+            int64_t r = pull_writer(p);
+            if (r < 0) {
+                pull_fail(p, r);
+                return;
+            }
+        }
         pull_members(p, b, len, (flags & KVTS_MORE) != 0);
     }
 }

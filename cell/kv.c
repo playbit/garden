@@ -6,6 +6,7 @@
  * cell maps a store, with WRITE (docs/kv.md decision 8); a mapping without
  * WRITE opens the store for reading. */
 #include "cell/cell.h"
+#include "cell/kv_internal.h"
 
 _Static_assert(KV_BLOCK_SIZE == SYS_BLOCK_SIZE, "a store's block is the space's");
 _Static_assert(KV_BLOCKS_MAX <= SYS_SPACE_SLOTS, "a store's run of slots fits the slot region");
@@ -61,7 +62,7 @@ static int64_t open_view(
 static int64_t default_open(int prepare) {
     cell_assert(store_handle > 0);
     if (default_store_open)
-        return prepare ? cell_space_prepare(default_store.base) : 0;
+        return 0;
     int64_t r = open_view(store_handle, &default_store, 0, prepare, NULL);
     if (r == 0) {
         memcpy(default_store_id, kv_info.id, sizeof default_store_id);
@@ -70,10 +71,20 @@ static int64_t default_open(int prepare) {
     return r;
 }
 
-int64_t cell_store_prepared(struct kv** result) {
+int64_t cell_store_checked(struct kv** result) {
     int64_t r = default_open(1);
     if (r == 0)
         *result = &default_store;
+    return r;
+}
+
+int64_t cell_store_prepared(struct kv** result) {
+    struct kv* s;
+    int64_t    r = cell_store_checked(&s);
+    if (!r)
+        r = cell_space_prepare(s->base);
+    if (!r)
+        *result = s;
     return r;
 }
 
@@ -363,6 +374,7 @@ static int sync_take(const struct sync_message* m) {
         s->prepare = cell_space_prepare;
         applied = sync_merge(s, m, &generation);
         s->prepare = prepare;
+        applied = cell_replica_settle(s, applied);
     }
     sync.pending.kind = 0;
     return sync_ack(applied, generation);
@@ -475,7 +487,10 @@ void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
 }
 
 int64_t cell_kv_open_prepared(int64_t handle, struct kv* s) {
-    return open_view(handle, s, 0, 1, NULL);
+    int64_t r = open_view(handle, s, 0, 1, NULL);
+    if (!r)
+        s->prepare = cell_space_prepare;
+    return r;
 }
 
 int64_t cell_kv_open(int64_t handle, struct kv* s) {
@@ -516,8 +531,14 @@ static int64_t open_view(
         if (r == 0 && snapshot && rest.generation != kv_info.generation)
             r = KV_E_BUSY;
     }
-    if (r == 0 && prepare)
-        r = cell_space_prepare((void*)(uintptr_t)va);
+    /* MAP is lazy. Check the load before even testing for a blank
+     * header. An existing index opens without a write reservation. */
+    if (r == 0 && prepare) {
+        static const uint8_t zero[KV_PAGE_SIZE];
+        r = hcall(SYS_OP_SPACE_PREPARE, va, SYS_RIGHT_READ, 0, 0, 0, 0);
+        if (!r && writable && !memcmp((void*)(uintptr_t)va, zero, sizeof zero))
+            r = cell_space_prepare((void*)(uintptr_t)va);
+    }
     if (r == 0) {
         if (info)
             *info = kv_info;

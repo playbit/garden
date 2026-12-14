@@ -323,6 +323,13 @@ The first reaches an unowned store. The second goes back through the
 first live owner, which must apply the entries and report the new count.
 A fresh pair exercises direct and live pulls of 1,000 and 10 entries.
 The relay counts bytes in both directions through the last turn.
+
+On two 256 MiB disks, `recordroom` holds write reservations until each
+device refuses another grant. The direct pull and a live owner's APPLY
+must both report the refusal and keep the old rows. Stopping the two
+pressure cells releases the grants. EXITED starts another round on
+the same link with unchanged roots. Both stores must have 3,010 rows
+before their next ten local writes after reboot.
 The filesystem peer and `sys.replicator` use the same `std.kvts.feed`
 and `next` loop. The filesystem starts with a scratch inventory.
 `std.kvts.snapshot` serves a committed view or collects leaves to hand
