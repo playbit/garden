@@ -226,14 +226,15 @@ includes 2 MiB for heap block zero if no existing unit holds it.
 
   Find the record with logical page 515 (block 1, page 3). For that
   record, take the physical numbers after `at` for page 7 and both node
-  copies of block 0. The verifier lists each reachable data page and
+  copies of block 0. Use `P` for page 7, `N` for `node copy 0` and `M`
+  for `node copy 1`. The verifier lists each reachable data page and
   each page of a level 1 node under the first record that reaches it.
   Use a separate copy of the disk for each case. Locations can change
   after a commit.
 
-  - `tools/corrupt.sh -f copy.img node N` breaks one copy. The next boot
-    reports the damage and reads the other. Supply both numbers as
-    `node N M` to break both copies.
+  - `tools/corrupt.sh -f copy.img node N` breaks the first copy.
+    The next boot reports the damage and reads the second copy.
+    Use `node N M` to break both copies.
   - `tools/corrupt.sh -f copy.img page P` breaks the data page. The next
     boot reports the failed hash and faults on first access to block 0.
 - [`tests/pressure`](../tests/pressure.c) maps 514 blocks, writes and
