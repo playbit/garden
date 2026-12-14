@@ -54,7 +54,7 @@ Setup is excluded. Both endpoints use local elapsed time, with no
 subtraction across clocks. All rates below use uninstrumented images.
 
 The first three pairs ran control, candidate, candidate, control,
-control, candidate. Median [minimum–maximum] across three boots per arm.
+control, candidate. Median [minimum–maximum] across three trials per arm.
 
 | Quantity | #248 | G wait alone |
 |---|---:|---:|
@@ -68,7 +68,7 @@ control, candidate. Median [minimum–maximum] across three boots per arm.
 
 The second three pairs ran the final candidate first, reversing the
 order of each pair above. A fresh control in the same series matters.
-Each latency entry is the median [range] of per-boot percentiles in µs.
+Each latency entry is the median [range] of per-trial percentiles in µs.
 
 | Quantity | #248 | G wait, skip empty DNS queue |
 |---|---:|---:|
@@ -125,7 +125,7 @@ I repeated three pairs of the same final wait and #248. The two arms
 were adjacent within a longer series, in control-first, candidate-first,
 control-first order. Two experimental batch providers also ran between
 pairs. None of their results enters either column. All six ordinary
-boots per workload completed. The new series alone measured median
+trials per workload completed. The new series alone measured median
 upload at 17.88 vs 13.18 MiB/s, AP at 4.14 vs 3.06 MiB/s and loaded
 probe p99 at 1091 vs 1986 µs, control first.
 
