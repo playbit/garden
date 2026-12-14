@@ -38,11 +38,33 @@ def exercise(profile, native=False):
     bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
     source = (ROOT / "src/c/source.binary.g").read_text().strip()
     (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
-    (tree / "system.g").write_text("""fn main = {
+    # Seed an actual conversation in the named child table used before G4
+    # session recovery. A direct start with the same printed path misses it.
+    home = tree / "sys/home.g"
+    home.write_text(home.read_text() + """
+fn seed = {
+  let tx, _ = endpoint int
+  data.live = true
+  data.begin ()
+  assert data.say data.MAIN "prior conversation" "" == 2
+  try send tx 1
+}
+""")
+    (tree / "system.g").write_text("""persist seeded bool
+
+fn main = {
   bedrock platform.BEDROCK
   let tx, rx = channel int
   let _ = try spawn prog helper tx
   assert try recv rx == 1
+  if !seeded then {
+    let seed, done = channel int
+    let _ = try spawn prog sys.home.seed "home" seed
+    assert try recv done == 1
+    if let _ = recv done then panic "unexpected seed message"
+    seeded = true
+    commit seeded
+  }
   sys.desktop.root.run (binary platform.SOURCE)
 }
 
@@ -92,9 +114,14 @@ fn helper = {
         print("staged", root, flush=True)
         return root
 
+    def conversation():
+        thread = garden("thread", "read", "2")
+        assert "Person: prior conversation" in thread, thread
+
     def boot(root):
         garden("boot", "offscreen=1", "service=0", "network=0", "system=" + root)
         wait("init: G root ready")
+        conversation()
 
     def jobs():
         return log().count("cc-service: build ")
@@ -106,6 +133,7 @@ fn helper = {
             count = log().count(marker)
             garden("input", "key 88 down", "key 88 up")
             eventually(lambda: log().count(marker) > count, "replacement presentation")
+            conversation()
             after = cell_records(name)
             assert before["#system.home"] != after["#system.home"]
             for label, identity in before.items():

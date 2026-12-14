@@ -132,8 +132,10 @@ static uint8_t       gateway_code[32], vault_code[32], clipboard_code[32];
 /* A source slot starts #system in slot zero. Its bootstrap writer has no
  * path to the management Channel, even when it names the local gateway. */
 static struct {
-    int64_t ready, frames, halt;
-    bool    confirmed, managed;
+    int64_t  ready, replies, halt, home_boot, home_writer;
+    bool     confirmed, managed;
+    uint32_t home_index;
+    uint64_t home_incarnation;
 } system_root;
 static const struct sys_boot_slot* staging; /* cache roots while filling a candidate */
 static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
@@ -1704,12 +1706,29 @@ static void grant_display(void) {
 
 static int64_t make_home_boot(int64_t end, int direct);
 
+/* Pass an empty reader through the root. A reader with queued grants
+ * would deliver them to the root before it could spawn Home. */
+static void spawn_home(int64_t boot) {
+    int64_t reader;
+    system_root.home_writer = cell_channel_create(
+        1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &reader);
+    struct sys_cap_slot reply = { .tag = 1 };
+    if (system_root.home_writer < 0
+        || cell_msg_send(system_root.replies, &reply, sizeof reply, &reader, 1, SYS_MSG_NOW) < 0)
+        fail("cannot request Home start");
+    system_root.home_boot = boot;
+}
+
 static void start_display(void) {
     display_name = binaries[display_owner].path;
     int64_t child = display_inbox();
     bool    direct = display_owner == home_cell;
     if (direct)
         child = make_home_boot(child, 1);
+    if (system_root.replies) {
+        spawn_home(child);
+        return;
+    }
     display_owner = start_binary(display_owner, 0, child);
     if (direct)
         home_cell = display_owner;
@@ -2110,12 +2129,9 @@ static void start_clipboard(void) {
  * end of that channel (start_gateway), or no capability when there is no gateway.
  * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel,
  * the vault's control channel and the llm cell's channel.
- * Init then drops its end, which never takes: what the home sends on its boot endpoint is refused.
- * All are sent before the start, into the queue of the cell's end, on which init is counted with
- * no credit so that it never takes them, as Bedrock gives init a port's end (bedrock/main.c,
- * give_port): the home finds them there at its first instruction, and a cell that finds none is no
- * home (gateway.open). A start Bedrock refuses drops the end with them, and the capabilities they
- * hold. */
+ * Init takes no receive credit and drops its writer after queuing the grants.
+ * A packaged Home gets the reader at start. A source Home takes the same
+ * reader after its parent reports startup (wire_home). */
 static int64_t make_home_boot(int64_t end, int direct) {
     int64_t child;
     int64_t mine = boot_channel(&child);
@@ -2849,7 +2865,8 @@ static void wire_session(void) {
      * a slot is the role's only while the cell runs, as after role_ended. */
     if (llm_cell != NONE && cell_of(llm_cell) == NULL)
         llm_cell = NONE;
-    connect_home();
+    if (!system_root.home_boot)
+        connect_home();
     /* What no role took: nobody holds the Display or reads the Input. */
     if (display_owner == NONE) {
         drop(display);
@@ -5961,7 +5978,7 @@ static void prepare_restart(struct restart* r) {
 }
 
 static void restore_desktop(void) {
-    if (!desktop_count)
+    if (!desktop_count || system_root.home_boot)
         return;
     if (desktop_next == 0) {
         if (display_away || tree_away)
@@ -5994,6 +6011,11 @@ static void restore_desktop(void) {
                     restarting.retry_at = 0;
                 }
                 prepare_restart(r);
+            }
+            if (system_root.replies && r->home) {
+                spawn_home(restarting.boot);
+                restarting.boot = 0;
+                return;
             }
             k = restart_cell(r);
         }
@@ -6818,9 +6840,9 @@ static void lifecycle(const struct sys_event* e) {
         if (awaiting_frame && e->endpoint == (uint64_t)to_display && !e->ncaps
             && e->size == sizeof ready && memcmp(e->payload, &ready, sizeof ready) == 0)
         {
-            if (system_root.frames && !system_root.confirmed) {
-                int64_t shown = 1;
-                if (cell_msg_send(system_root.frames, &shown, sizeof shown, NULL, 0, SYS_MSG_NOW)
+            if (system_root.replies && !system_root.confirmed) {
+                struct sys_cap_slot shown = { 0 };
+                if (cell_msg_send(system_root.replies, &shown, sizeof shown, NULL, 0, SYS_MSG_NOW)
                     < 0)
                     fail("cannot acknowledge desktop presentation");
             } else {
@@ -6946,10 +6968,9 @@ static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t
     return o >= 0 && o + 1 == binaries[slot].object;
 }
 
-/* sys.desktop.root.Services. No devices or administration channels
- * pass through the root. Its reply writer carries only presentation. */
+/* sys.desktop.root.Services. Init keeps the administration channels. */
 struct services {
-    uint8_t source[32], gateway[32], vault[32], clipboard[32], gpu[32], home[32];
+    uint8_t source[32], gateway[32], vault[32], clipboard[32], gpu[32];
 };
 
 static void source_services(const struct services* q) {
@@ -6959,7 +6980,8 @@ static void source_services(const struct services* q) {
     gateway = source_role(ROLE_GATEWAY, q->gateway, "#gateway");
     clipboard = source_role(ROLE_CLIPBOARD, q->clipboard, "#clipboard");
     gpu_cell = source_role(ROLE_GPU, q->gpu, "#gpu");
-    home_cell = display_owner = source_role(ROLE_HOME, q->home, "#system.home");
+    /* The G root contributes one display client, its named Home child. */
+    home_cell = display_owner = 0;
     int64_t index = start_source();
     system_root.managed = agent && verified_service(gateway, q->gateway, gateway_code);
     /* An offline desktop can run a local session. Only the authenticated
@@ -6981,11 +7003,69 @@ static void source_services(const struct services* q) {
     source_cell = index;
 }
 
+/* A source root cannot nominate another cell by index. Only its live
+ * named child "home" can have this path in the root's share. Capture
+ * the incarnation before lending the Display, just as CELL_SPAWN does
+ * for init's own starts. */
+static void home_started(void) {
+    struct sys_inspect_cell page[16];
+    for (uint64_t first = 0; first < SYS_CELL_INDEX_LIMIT;) {
+        int64_t n = hcall(
+            SYS_OP_INSTANCE_INSPECT,
+            instance_,
+            (uint64_t)page,
+            sizeof page,
+            SYS_INSPECT_CELLS,
+            first,
+            0);
+        if (n <= 0)
+            break;
+        for (int64_t i = 0; i < n; i++) {
+            const struct sys_inspect_cell* c = &page[i];
+            if (c->share == 0 && !memcmp(c->name, "#system.home", sizeof "#system.home")
+                && (c->state == SYS_CELL_STATE_RUNNABLE || c->state == SYS_CELL_STATE_WAITING))
+            {
+                system_root.home_index = c->index;
+                system_root.home_incarnation = c->incarnation;
+                return;
+            }
+        }
+        first = page[n - 1].index + 1;
+    }
+    fail("desktop: display owner ended during startup");
+}
+
+/* A previous occupant's EXITED can still be queued. Its record must
+ * retire before we wire the new owner or send GPU traffic for its slot. */
+static void wire_home(void) {
+    if (!system_root.home_incarnation || cell_of(system_root.home_index))
+        return;
+    home_cell = display_owner = system_root.home_index;
+    struct started made = { .incarnation = system_root.home_incarnation };
+    struct cell*   c = cell_add(home_cell, &made);
+    display_name = "#system.home";
+    if (!c || finish(c, 0, made.incarnation, 0, 0, display_name) != home_cell)
+        fail("cannot record Home");
+    system_root.home_incarnation = 0;
+    struct sys_attachment a = { (uint64_t)system_root.home_boot, SYS_RIGHT_RECV, SYS_CAP_MOVE };
+    uint64_t              reader = 0;
+    if (cell_msg_send_attached(system_root.home_writer, &reader, sizeof reader, &a, 1, SYS_MSG_NOW)
+        < 0)
+        fail("cannot deliver Home grants");
+    drop(system_root.home_writer);
+    system_root.home_writer = system_root.home_boot = 0;
+    awaiting_frame = 1;
+    grant_display();
+    if (desktop_count)
+        desktop_next++;
+    else
+        connect_home();
+}
+
 static bool source_event(const struct sys_event* e) {
-    if (system_root.frames && !to_gateway && e->kind == SYS_EVENT_READY
+    if (system_root.replies && !to_gateway && e->kind == SYS_EVENT_READY
         && e->endpoint == (uint64_t)cell_of(source_cell)->handle)
     {
-        awaiting_frame = 1;
         wire_session();
         return true;
     }
@@ -7004,19 +7084,23 @@ static bool source_event(const struct sys_event* e) {
     }
     if (e->endpoint != (uint64_t)system_root.ready)
         return false;
-    if (system_root.confirmed)
+    int64_t signal = 0;
+    if (e->size == sizeof signal && !e->ncaps)
+        memcpy(&signal, e->payload, sizeof signal);
+    if (signal == 2 && system_root.home_boot && !system_root.home_incarnation) {
+        home_started();
+        return true;
+    }
+    if (system_root.confirmed || system_root.home_boot)
         fail("unexpected source root message");
-    if (e->size == sizeof(struct services) && e->ncaps == 1 && !system_root.frames) {
+    if (e->size == sizeof(struct services) && e->ncaps == 1 && !system_root.replies) {
         struct services q;
         memcpy(&q, e->payload, sizeof q);
-        system_root.frames = (int64_t)e->caps[0];
+        system_root.replies = (int64_t)e->caps[0];
         source_services(&q);
         return true;
     }
-    int64_t signal = 0;
-    if (e->size == sizeof signal)
-        memcpy(&signal, e->payload, sizeof signal);
-    if (signal != 1 || e->ncaps || (system_root.frames && (!to_gateway || awaiting_frame)))
+    if (signal != 1 || (system_root.replies && (!to_gateway || awaiting_frame)))
         fail("invalid source root message");
     if (promote_source && good() < 0)
         fail("cannot commit good source root");
@@ -7113,6 +7197,7 @@ void cell_main(const struct sys_boot_info* boot) {
             if (vault_ending & (1u << i))
                 end_vault_client(i);
         restore_fs();
+        wire_home();
         restore_desktop();
         if (display_clipboard_reply != 0)
             deliver_display_clipboard();

@@ -20,6 +20,15 @@ fn main = {
   }
 }
 
+-- The parent passes an empty channel through spawn. Once we are running,
+-- init moves the prepared reader directly here, with only RECV.
+fn session = {
+  let _, inbox = endpoint rchan std.gateway.Boot
+  let boot = try recv inbox
+  var first = try recv boot
+  start boot first
+}
+
 fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
   if let control = first.control then {
     if let ready = first.ready then local boot control ready else panic "home: missing display acknowledgement channel\n"

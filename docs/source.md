@@ -961,13 +961,23 @@ sequenceDiagram
   readiness the root may request a desktop once.
 - **Desktop services.** [The desktop root](../src/sys/desktop/root.g)
   sends the checked identities in `Services` and a buffered reply writer.
-  Source is a content hash. The gateway, vault, clipboard, GPU relay and
-  Home are G program hashes. Init resolves each program it starts in the
+  Source is a content hash. The gateway, vault, clipboard and GPU relay
+  are G program hashes. Init resolves each program it starts in the
   selected slot. The request supplies no executable bytes, labels or
   flags. Init starts `source` and waits for its graph and retained runs.
   Both boot paths then use the same session startup and private grants.
   A missing GPU port or loss of Source, the gateway or the GPU relay
   ends the source desktop.
+- **Home's store.** Init sends an empty channel's reader to the root,
+  which uses `spawn prog home.session` and keeps the Cell.
+  Every incarnation opens the child table `home` under `#system`.
+  A direct start labelled `#system.home` would open a different store.
+  After each spawn the root sends 2. Init finds the live child in
+  the root's share by its reserved path and records its incarnation
+  before lending the Display. Init then moves the prepared boot reader
+  with RECV alone over the channel. Delaying the send keeps the queued
+  grants out of the parent's inbox. Both Home entries consume the same
+  grants. The root cannot register clipboard clients or unlock the vault.
 - **Session clipboard.** Init starts [the clipboard](clipboard.md) under
   `#clipboard`. An authenticated build of the image's clipboard is required
   for a managed desktop and for access to the native device. Without the
@@ -1015,7 +1025,7 @@ cache exports and label replacement in the same event loop.
 ```mermaid
 sequenceDiagram
     Init->>Root: Start #system with bootstrap writer
-    Root->>Init: Services and presentation reply writer
+    Root->>Init: Services and reply writer
     Init->>Source: Start exact front end and grant verified compiler if available
     Source->>Init: CELL_READY after graph open
     Init->>Clipboard: Private administration channel and optional device
@@ -1025,7 +1035,11 @@ sequenceDiagram
         Init->>Vault: Start exact vault and grant unlock source
     end
     Init->>Clipboard: Home port
-    Init->>Home: Gateway link, clipboard port, display grants and GPU stream
+    Init->>Root: Empty channel reader
+    Root->>Home: Spawn named child with reader
+    Root->>Init: 2 after startup
+    Init->>Home: Boot reader with control, inspection link and clipboard port
+    Init->>Home: Display grants and GPU stream
     Init->>Gateway: Home link
     Home->>Init: First frame shown
     Init->>Root: Presentation acknowledged
@@ -1178,7 +1192,7 @@ sequenceDiagram
   It deletes unreachable entries and compacts the store (`kv_compact`).
   Init collects when asked and when a write finds the store at its cap.
   Slots retain their binaries and the authenticated build records needed
-  to verify the local gateway and vault on restart. On a boot without
+  to verify the local gateway, vault and clipboard on restart. On a boot without
   a trusted compiler grant, collection refuses before deleting anything
   if it encounters compiled rows whose edges it cannot authenticate.
   The cap, 64 MiB, well
