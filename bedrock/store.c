@@ -220,7 +220,7 @@ void store_flush_write(void) {
 
 /* Under the lock, every transaction up to the flush's generation is
  * durable. Earlier releases still pinned stay temporary until unpinned.
- * Releases since begin stay pending because this flush still reaches them. */
+ * Releases since begin stay pending because this flush may reach them. */
 uint64_t store_flush_end(void) {
     locked();
     if (__atomic_load_n(&flush_state, __ATOMIC_ACQUIRE) != FLUSH_WRITTEN) {
