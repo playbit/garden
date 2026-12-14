@@ -90,10 +90,13 @@ fn capacity = {
     push tasks (spawn coro hold (clone y))
   }
   yield ()
-  let z, c = channel cap Memory 1
+  let z, c = channel cap Memory 2
+  try send z (try memcreate 8192)
   let m = try memcreate 4096
   assert !send z (lend m)
   await m
+  let kept = try recv c
+  assert memsize kept == 8192
   assert (try map u32 m).len == 1024
   drop a
   drop b
@@ -235,6 +238,76 @@ fn buffered = {
   await m
 }
 
+-- A reader cannot cross through its own queue. Check it before the
+-- first move. After promotion the same offer fails at the send.
+type Loop = rec m cap Memory, reader opt rchan Loop
+
+fn own_reader = {
+  let tx, rx = channel Loop 3
+  try send tx Loop { try memcreate 4096, None }
+  try send tx Loop { try memcreate 8192, Some (clone rx) }
+  let m = try memcreate 16384
+  assert !send tx Loop { lend m, None }
+  await m
+  {
+    let v = try recv rx
+    assert memsize v.m == 4096
+  }
+  {
+    let v = try recv rx
+    assert memsize v.m == 8192
+  }
+  try send tx Loop { lend m, None }
+  assert !send tx Loop { try memcreate 8192, Some (clone rx) }
+  drop tx
+  {
+    let v = try recv rx
+    assert memsize v.m == 16384
+  }
+  if let _ = recv rx then panic "extra value"
+  await m
+}
+
+fn move_next tx wchan cap Memory = { try send tx (try memcreate 8192) }
+
+fn take_three rx rchan cap Memory = {
+  {
+    let v = try recv rx
+    assert memsize v == 4096
+  }
+  {
+    let v = try recv rx
+    assert memsize v == 8192
+  }
+  {
+    let v = try recv rx
+    assert memsize v == 16384
+  }
+  if let _ = recv rx then panic "extra value"
+}
+
+-- Start full, with an ordinary sender parked ahead of the loan.
+fn full promoted bool = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 16384
+  if promoted then {
+    try send tx (lend m)
+    let grant = try recv rx
+    drop grant
+    await m
+  }
+  try send tx (try memcreate 4096)
+  let t = spawn coro move_next (clone tx)
+  yield ()
+  let reader = spawn coro take_three rx
+  try send tx (lend m)
+  drop tx
+  try await t
+  try await reader
+  await m
+  assert memsize m == 16384
+}
+
 fn release_writer tx wchan wchan cap Memory = { drop tx }
 
 fn drain rx rchan cap Memory = {
@@ -341,6 +414,9 @@ fn main = {
   abandon ()
   nondelegable ()
   buffered ()
+  own_reader ()
+  full false
+  full true
   retry_writer ()
   clone_denied ()
   print "lend: ok\n"

@@ -1685,14 +1685,18 @@ A channel stays local until a handle crosses in a message, `spawn cell` or
 `spawn prog`, or a send lends Memory. Even a same-cell loan needs a
 distinct grant with restricted rights. Before moving buffered values, the
 runtime checks their capabilities, including those in local channels
-carried by the values. If a buffer holds a borrowed Memory grant, a send
-that would transfer it returns `false` and leaves the queue intact. Drain
-that buffer before retrying. Transferable handles can stay queued.
+carried by the values. If any queued value cannot cross, the send that
+would promote the channel returns `false` and leaves the queue intact.
+Examples include a borrowed Memory grant, a channel’s own reader and two
+copies of an imported endpoint that can move only once. Drain the
+offending value before retrying. Transferable values stay in order,
+ahead of parked senders. A full queue alone does not prevent promotion.
 
 For buffered capabilities the check uses one temporary rendezvous
 channel. Its reader has no credit, so an immediate send checks transfer
-rights without delivering the value. The runtime releases both ends
-before creating the permanent channel. Empty queues skip this check.
+rights without delivering the value. The runtime drops any temporary
+endpoint clones after each check and releases both ends before creating
+the permanent channel. Empty queues skip this check.
 
 The runtime creates Bedrock endpoints at the declared depth, transfers
 buffered values and parked sends in order, and routes all local holders
@@ -1758,9 +1762,9 @@ send still receives its completion after the capability moves.
   alone wins no case. When another case wins, even a late wake cannot
   send the losing value. As for a local `select`, canceling the task
   leaves the choice pending.
-  If a buffered grant prevents the transfer of a channel, a blocking
+  If a buffered handle prevents the transfer of a channel, a blocking
   send case retries when a local reader takes or discards a value from
-  a queue whose messages can hold handles. The grant can be in a
+  a queue whose messages can hold handles. The handle can be in a
   channel carried by another queued value.
   A losing case can leave a wake request on a handle the cell keeps.
   When all 128 pending slots are in use, blocking send cases that

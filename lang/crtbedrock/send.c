@@ -292,13 +292,15 @@ static void g_bedrock_resend(struct g_chan* ch) {
     }
 }
 
-/* Before replaying even the first message, check for borrowed grants
- * throughout the local buffers it would take along. Walk copies of the
- * cursors, visiting each channel once even when the queues form a cycle.
+/* Check the whole FIFO and every local FIFO it carries before replay.
+ * Walk cursor copies. A local channel is visited once, even in a cycle.
+ * Bedrock forbids sending a reader into its own queue. A clone of the
+ * writer is fine: promotion holds the original until replay finishes.
  *
- * Only Bedrock knows TRANSFER. On a private rendezvous with no receive
- * credit, NOW checks the attachments but cannot move them (mailbox.md
- * 3, 5). A transferable batch gets SYS_E_FULL. */
+ * Prepare existing capabilities as for a real send, including endpoint
+ * clones. An imported endpoint that must move whole can go only once.
+ * On a private rendezvous without credit, NOW checks TRANSFER but cannot
+ * move anything (mailbox.md 3, 5). A transferable batch gets SYS_E_FULL. */
 G_COLD int g_buffer_transferable(struct g_chan* first) {
     static int64_t reader;
     int64_t        writer = 0;
@@ -312,32 +314,42 @@ G_COLD int g_buffer_transferable(struct g_chan* first) {
         const struct g_msgt* m = &g_msgs[q.tag];
         int64_t              size = 0;
         while (ok && q.count) {
-            const uint8_t* p = g_buf_first(&q, &size);
-            int64_t        handles[SYS_MSG_CAPS];
-            uint32_t       n = 0;
-            for (uint32_t k = 0; k < m->ncaps; k++) {
+            uint8_t*      p = g_buf_first(&q, &size);
+            struct g_xfer x = { 0 };
+            for (uint32_t k = 0; ok && k < m->ncaps; k++) {
                 const struct g_capd* d = &g_caps[m->caps + k];
                 if (d->opt && !p[d->opt - 1])
                     continue;
-                int64_t h = *(const int64_t*)(const void*)(p + d->off);
+                int64_t* field = (int64_t*)(void*)(p + d->off);
+                int      imported = 0;
                 if (d->kind == G_K_W || d->kind == G_K_R) {
-                    struct g_chan* ch = g_chan_at(h);
-                    if (!ch->bedrock && ch->count && !seen[h]) {
-                        todo[count++] = ch;
-                        seen[h] = 1;
+                    struct g_chan* ch = g_chan_at(*field);
+                    if (!ch->bedrock) {
+                        if (ch == todo[i] && d->kind == G_K_R)
+                            ok = 0;
+                        if (ch->count && !seen[*field]) {
+                            todo[count++] = ch;
+                            seen[*field] = 1;
+                        }
+                        continue;
                     }
-                } else {
-                    if (n == SYS_MSG_CAPS)
-                        G_FAIL("channel: too many buffered handles\n");
-                    handles[n++] = h;
+                    imported = ch->foreign;
+                }
+                ok = g_out_one(&x, field, d->kind);
+                if (ok && imported && !x.made[x.n - 1]) {
+                    ok = !seen[*field];
+                    seen[*field] = 1;
                 }
             }
             g_buf_pop(&q);
-            if (!n)
+            if (!ok || !x.n) {
+                g_out_refused(&x);
                 continue;
+            }
             if (!writer) {
                 writer = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &reader);
                 if (writer == SYS_E_FULL) {
+                    g_out_refused(&x);
                     g_refused = G_NO_ROOM;
                     return 0;
                 }
@@ -345,9 +357,9 @@ G_COLD int g_buffer_transferable(struct g_chan* first) {
                     || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, reader, 0, 0, 0, 0, 0) < 0)
                     G_FAIL("channel: cannot check buffered handles\n");
             }
-            int64_t r = cell_msg_send(writer, NULL, 0, handles, n, SYS_MSG_NOW);
+            int64_t r = cell_msg_send_attached(writer, NULL, 0, x.caps, x.n, SYS_MSG_NOW);
+            g_out_refused(&x);
             if (r == SYS_E_RIGHTS || r == SYS_E_INVALID) {
-                g_refused = G_BUFFERED;
                 ok = 0;
             } else if (r != SYS_E_FULL) {
                 G_FAIL("channel: unexpected result checking buffered handles\n");
@@ -358,6 +370,8 @@ G_COLD int g_buffer_transferable(struct g_chan* first) {
         g_bedrock_drop((uint64_t)writer);
         g_bedrock_drop((uint64_t)reader);
     }
+    if (!ok)
+        g_refused = G_BUFFERED;
     return ok;
 }
 
@@ -370,10 +384,8 @@ G_COLD int g_buffer_transferable(struct g_chan* first) {
  * with a send case is woken to try again. The parked receivers stay and
  * are pulled for. The record counts as held on both sides until that is
  * done, so that a value in it that carries the record's own last handle
- * away does not take the capability the rest is sent with. A buffered
- * value Bedrock will not carry (it holds a handle of this very channel) is
- * dropped and counted: its sender was told true when it was buffered, as
- * the sender of any value nobody comes to receive was. A parked sender
+ * away does not take the capability the rest is sent with. Each accepted
+ * value must fit the new queue and pass the checks above. A parked sender
  * whose value Bedrock refuses is told false with the reason, and one the
  * queue's 16 slots have no room for waits for it, as a send would
  * (g_bedrock_resend). Bound: a value's handles may promote other records, each
@@ -422,10 +434,8 @@ static int g_promote(struct g_chan* ch) {
             int sent = g_bedrock_msg(ch, p, size, 0, &seq, 0);
             if (sent != 1)
                 g_require_xfer_room();
-            if (sent != 1 || seq != 0) {
-                g_msg_drop(ch->tag, p);
-                g_untaken++;
-            }
+            if (sent != 1 || seq != 0)
+                G_FAIL("channel: cannot replay an accepted value\n");
         }
         g_buf_pop(ch); /* Bound: the buffer's values */
     }
