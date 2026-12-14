@@ -120,18 +120,20 @@ def run(host, native, first_action):
 
     def play(shot):
         x, y = find(friend, r'node/10 box at [^\n]*?' + visible + r'3c002f5b2e352d55', timeout=120)
-        cli(friend, "input", f"move {x} {y}", "down left", "up left")
+        cli(friend, "input", f"move {x} {y}")
+        time.sleep(.2)
+        cli(friend, "input", "down left", "up left")
         find(friend, r'glyph-run at [^\n]*?' + visible + r'\w+ "clicked: 10 at \+\d+ ms"', timeout=3)
         tree = cli(friend, "tree")
         assert f"color {colour.lower()}" in tree
         assert f'"source-{short_hash}"' in tree
-        # Clicker presents every frame. A snapshot can race all the CLI's reads.
-        for attempt in range(3):
-            result = pong.garden("shot", friend, "-f", str(private / shot), check=False)
-            if not result.returncode:
-                break
-            if attempt == 2 or "the picture was being written" not in result.stderr:
-                raise RuntimeError(result.stderr)
+        # Hold the clicked frame still for the full-desktop capture.
+        cell = re.search(r'cell/(\d+)/node/2 glyph-run [^\n]*"clicked: 10 at ', tree)[1]
+        cli(friend, "pause", cell)
+        try:
+            cli(friend, "shot", "-f", str(private / shot))
+        finally:
+            cli(friend, "resume", cell)
         print(f"{shot}: rectangle 10 has linear P3 color {colour}", flush=True)
 
     try:
@@ -277,6 +279,13 @@ def run(host, native, first_action):
             click(friend, "tests.clicker.main")
             label(friend, "Building and opening the program...")
             cli(friend, "input", "key 1 down", "key 1 up")
+            # The underlying Add button is in the tree even while the
+            # dialog still owns input. Wait for Escape to dismiss it.
+            deadline = time.monotonic() + 5
+            while '"Building and opening the program..."' in cli(friend, "tree"):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Escape did not dismiss the build dialog")
+                time.sleep(.05)
             click(friend, "Add by hash...")
             label(friend, "tests.clicker.main")
             click(friend, "Cancel")
