@@ -2994,8 +2994,8 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     }
     if (!strncmp(bi->name, "std.mailbox.", 12) || !strncmp(bi->name, "std.replica.", 12)
         || !strncmp(bi->name, "std.kvts.", 9) || !strcmp(bi->name, "std.crypto.aes")
-        || !strcmp(bi->name, "recordread") || !strcmp(bi->name, "recordhash")
-        || !strcmp(bi->name, "recordhashstep"))
+        || !strcmp(bi->name, "std.blit") || !strcmp(bi->name, "recordread")
+        || !strcmp(bi->name, "recordhash") || !strcmp(bi->name, "recordhashstep"))
     {
         /* Native calls read earlier views after evaluating later arguments. */
         uint32_t held[FN_PARAMS_MAX], list = ty(st, sig)->a;

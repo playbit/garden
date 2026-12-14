@@ -35,11 +35,6 @@ type Output = rec channel wchan arr byte, homeGeneration int, offline bool
 
 fn min a int, b int -> int = if a < b then a else b
 
-fn blit dst view byte, src str = {
-  assert dst.len == src.len
-  for i in 0..src.len { dst[i] = src[i] }
-}
-
 -- Run the nonblocking path until a piece does not fit. Return the
 -- next offset and, only on FULL, the piece to send before continuing.
 -- The first eight bytes of a record precede payload[0].
@@ -52,7 +47,7 @@ fn submit out ref Output, kind u32, payload str, start int -> int, opt arr byte 
     store chunk 0 kind
     store chunk 4 (u32 payload.len)
     pos = min 3992 payload.len
-    blit chunk[8..8 + pos] payload[0..pos]
+    std.blit chunk[8..8 + pos] payload[0..pos]
     let result = std.mailbox.submit out.channel chunk[0..8 + pos]
     if result == FULL then return pos, Some (copy chunk[0..8 + pos])
     assert result == 0
@@ -134,7 +129,7 @@ fn feed state ref State, tx ref Output, chunk str = {
     } else {
       let want = if have < 8 then 8 else 8 + int (load u32 packet 4)
       let n = min (want - have) (chunk.len - pos)
-      blit packet[have..have + n] chunk[pos..pos + n]
+      std.blit packet[have..have + n] chunk[pos..pos + n]
       have = have + n
       pos = pos + n
       if have >= 8 then {

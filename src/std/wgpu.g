@@ -898,10 +898,10 @@ fn write g ref Gpu, kind u16, a str, b str, c str, size int = {
   let n = ab + c.len
   let payload = if kind == GPU_WIRE then pad8 n else n
   store g.ours (g.ourhead % QUEUE) Frame { size = u32 payload, kind = kind }
-  into g.ours (g.ourhead + 8) a 0 a.len
-  into g.ours (g.ourhead + 8 + a.len) b 0 b.len
+  into g.ours (g.ourhead + 8) a
+  into g.ours (g.ourhead + 8 + a.len) b
   for k in 8 + a.len + b.len..8 + ab { g.ours[(g.ourhead + k) % QUEUE] = 0 }
-  into g.ours (g.ourhead + 8 + ab) c 0 c.len
+  into g.ours (g.ourhead + 8 + ab) c
   for k in 8 + n..size { g.ours[(g.ourhead + k) % QUEUE] = 0 }
   g.ourhead = g.ourhead + size
 }
@@ -969,8 +969,9 @@ fn took g ref Gpu, into view byte -> bool = {
   if QUEUE - p >= n then {
     arrived g f.kind g.theirs[p..p + n] into
   } else {
-    blit got[0..FRAME_MAX] 0 g.theirs p (QUEUE - p)
-    blit got[0..FRAME_MAX] (QUEUE - p) g.theirs 0 (n - QUEUE + p)
+    let first = QUEUE - p
+    blit got[0..first] g.theirs[p..QUEUE]
+    blit got[first..n] g.theirs[0..n - first]
     arrived g f.kind got[0..n] into
   }
   g.theirtail = g.theirtail + size
@@ -1152,7 +1153,7 @@ fn put v, n int = {
 -- A string's or an array's bytes into the batch, and zeros to the next
 -- multiple of 8.
 fn text s str = {
-  blit batch[0..FRAME_MAX] len s 0 s.len
+  blit batch[len..len + s.len] s
   for i in len + s.len..len + pad8 s.len { batch[i] = 0 }
   len = len + pad8 s.len
 }
@@ -1297,7 +1298,7 @@ fn dispatch g ref Gpu, cmd ReplyCommand, c str, into view byte = {
     let data = 64 + pad8 (message c 40 64).len
     let datalen = load u64 c 56
     if data > c.len || datalen > u64 (c.len - data) || datalen > u64 into.len then fail "a mapped range that does not fit its answer or where it goes"
-    blit into 0 c data (int datalen)
+    blit into[0..int datalen] c[data..data + int datalen]
     return
   }
   if cmd == ReplyDeviceUncapturedError then {
@@ -1417,7 +1418,7 @@ fn chunk g ref Gpu, c str, into view byte = {
   let lo = if g.chunkat > g.chunkdata then g.chunkat else g.chunkdata
   let end = g.chunkat + n
   let hi = if end < g.chunkdata + g.chunkdatalen then end else g.chunkdata + g.chunkdatalen
-  if hi > lo then blit into (lo - g.chunkdata) piece (lo - g.chunkat) (hi - lo)
+  if hi > lo then blit into[lo - g.chunkdata..hi - g.chunkdata] piece[lo - g.chunkat..hi - g.chunkat]
   g.chunkat = end
   if g.chunkat > total then fail "a chunked command longer than it said"
   if g.chunkat == total then {
@@ -1427,21 +1428,12 @@ fn chunk g ref Gpu, c str, into view byte = {
   }
 }
 
--- n bytes from src at s into the queue q at the count pos, around its end.
-fn into q view byte, pos int, src str, s int, n int = {
+-- Copy src into the queue at byte count pos, around its end.
+fn into q view byte, pos int, src str = {
   let o = pos % QUEUE
-  let first = if QUEUE - o < n then QUEUE - o else n
-  blit q o src s first
-  blit q 0 src (s + first) (n - first)
-}
-
--- Copy n bytes between two disjoint ranges. Slice once so the loop
--- reads and writes the same number of elements.
-fn blit dst view byte, d int, src str, s int, n int = {
-  if n <= 0 then return
-  let out = dst[d..d + n]
-  let bytes = src[s..s + n]
-  for i in 0..n { out[i] = bytes[i] }
+  let first = if QUEUE - o < src.len then QUEUE - o else src.len
+  blit q[o..o + first] src[0..first]
+  if first < src.len then blit q[0..src.len - first] src[first..src.len]
 }
 
 fn fail what str = {

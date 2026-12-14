@@ -774,7 +774,7 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
           let n = int r.size
           if let snapshot = memcreate ((n + 4095) / 4096 * 4096) then {
             if let bytes = map snapshot then {
-              wgpu.blit bytes 0 v 0 n
+              blit bytes[0..n] v[0..n]
               hold c k r { mem = snapshot, bytes = bytes }
               return
             }

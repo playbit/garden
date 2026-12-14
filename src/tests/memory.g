@@ -23,6 +23,7 @@
 -- run: memory: map refused after 2047 mappings of 128 MiB
 -- run: memory: ok
 
+-- Overlap in both directions across a page, including an inline source.
 fn main = {
   let m = try memcreate 1048576
   let bytes = try map m
@@ -46,6 +47,13 @@ fn main = {
     if again[i] != bytes[i] then panic "memory: the second mapping reads other bytes\n"
   }
   print "memory: the second mapping of the handle reads the same bytes\n"
+  std.blit bytes[4094..4097] "abc"
+  std.blit bytes[4097..4097] ""
+  let last = bytes[4125]
+  std.blit bytes[4095..4127] bytes[4094..4126]
+  assert bytes[4095] == 97 && bytes[4097] == 99 && bytes[4126] == last
+  std.blit bytes[4094..4126] bytes[4095..4127]
+  assert bytes[4094] == 97 && bytes[4096] == 99 && bytes[4125] == last
   if let _ = memcreate 1048577 then panic "memory: memcreate took a size that is not whole pages\n"
   if let _ = memcreate 274877906944 then panic "memory: memcreate took more than its share holds\n"
   print "memory: memcreate refused a size that is not whole pages, and one past its share\n"

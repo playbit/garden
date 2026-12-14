@@ -10,7 +10,7 @@ fn count bytes int -> int = (bytes + 4095) / 4096
 fn loadbytes pages ref buffer Page, first int, dst view byte = {
   for p in 0..count dst.len {
     let n = std.ui.min 4096 (dst.len - p * 4096)
-    std.wgpu.blit dst (p * 4096) pages[first + p].b 0 n
+    std.blit dst[p * 4096..p * 4096 + n] pages[first + p].b[0..n]
   }
 }
 
@@ -19,7 +19,7 @@ fn savebytes pages ref buffer Page, bytes str = {
     let n = std.ui.min 4096 (bytes.len - p * 4096)
     if n == 4096 then push pages (try decode Page bytes[p * 4096..p * 4096 + 4096]) else {
       var page = Page { }
-      std.wgpu.blit page.b 0 bytes (p * 4096) n
+      std.blit page.b[0..n] bytes[p * 4096..p * 4096 + n]
       push pages page
     }
   }
