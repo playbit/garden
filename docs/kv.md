@@ -62,6 +62,13 @@ flowchart TB
 - **One writer and `KV_READERS_MAX` readers** at a time. Readers pin a
   root's page in a table in RAM, never in the store: a reader does not
   survive a boot, and the format does not know one existed.
+- **Checked writes.** When the embedder supplies `prepare`, opening a
+  writer, changing a root and starting compaction first prepare block
+  zero. Even an abort after growth updates its free bitmap. The allocator
+  prepares the blocks it may write before each edit. A refusal at writer
+  open leaves the writer closed and the roots unchanged. If growth survived an
+  abandoned write, reopening counts the excess blocks as free. The
+  next writer or compaction records them after preparing block zero.
 - **Durability is the space's.** `kv_commit` writes memory. The app calls
   `cell_commit` on the store's handle when the drive should have it, with
   whatever other spaces belong in the same transaction, the heap among
@@ -247,13 +254,14 @@ sequenceDiagram
   page, the next `txn`, and the tree flag and root hash when
   `kv_set_root_hash` was called in the transaction, else as they were),
   `frontier`, `blocks` and `txn`, and releases the writer: the
-  transaction's number. It is atomic on the drive because
-  nothing reaches the drive until `cell_commit`, when the cell is stopped
-  in its doorbell: the meta page on the drive is from before the whole of
-  it or after.
-- **Abort.** `kv_abort(w)` sets the frontier back to where the transaction
-  began and releases the writer; the meta is untouched, the pages are
-  garbage.
+  transaction's number. Bedrock can spill private bytes to the drive
+  before `cell_commit`. Only publication makes them reachable from the
+  committed Space. Recovery sees the meta page and its tree together,
+  either before the transaction or after it.
+- **Abort.** `kv_abort(w)` releases the writer. The committed roots and
+  frontier stay unchanged. If the Space grew, the meta page records
+  its new block count and marks the added blocks free. The abandoned
+  pages are garbage.
 - **Roots.** `kv_fork(store, from)` takes an unused entry, gives it the
   source root's page, flag and hash and the next `txn`, and returns its
   number; `KV_E_FULL` when all `KV_ROOTS_MAX` are in use. `kv_root_set(store,
@@ -383,7 +391,12 @@ flowchart LR
 - **`cell/kv.c`**: `cell_kv_open(handle, &store)` reserves `KV_BLOCKS_MAX`
   slots, maps block 0, whose report says how many blocks the space has, as
   the heap's does (cell/heap.c), then the rest, and calls `kv_open` with
-  the report's rights and the mapping. `kv_host_grow` maps the next block,
+  the report's rights and the mapping. A checked open issues a read
+  `PREPARE` before examining the header so a load refusal reaches the
+  caller. Archives, replicas, direct pulls and init's cache check write
+  admission when formatting a blank store and on subsequent writes.
+  An existing index can reopen without a write grant.
+  `kv_host_grow` maps the next block,
   growing the Space by one if the block is outside its extent. A retry
   after a refused map can reuse the block already grown. `kv_host_fail`
   uses the runtime's fault path (`cell_assert`). `cell_kv_close(&store)`

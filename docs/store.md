@@ -799,7 +799,7 @@ that order.
 [Blob constants in G](file_system.md#blob-constants-in-g)
 
 The filesystem requests `SYS_REPORT_DISK_FULL` around one synchronous record
-operation. CREATE, GROW and COMMIT report a disk reservation refusal as
+operation. CREATE, GROW, write PREPARE and COMMIT report a disk reservation refusal as
 `SYS_E_DISK_FULL` after ordinary growth and admission. Other capacity
 failures retain their original codes. A retryable edit retains its dirty
 extent, and a refused seal restores its journal slot and KV index.
@@ -1714,13 +1714,19 @@ entry whose Space is gone. The drop of a corrupt entry is the same
 `COMMIT` for one. A value of this version's shape that is no valid entry,
 its size past the limit for one, has its Space retired with it.
 
-That `COMMIT` writes the map, which needs the device's reserve, and a
-collection is what makes room on a full device. So when it is refused
-for room init retires the Spaces alone, first, a `COMMIT` each, which
-needs the floor a delete needs and 44 pages, and then deletes their
-entries in memory, for the map's next `COMMIT`. It stops at a Space the
-device has no room to retire, and the next collection goes on from
-there once the store has reclaimed the pages. A collection that deleted
+The first cache request may need to format an empty map. Init checks
+that it can write block zero in this case. Opening an existing map for
+reads takes no write reservation, even on a full device. Init prepares
+the map's metadata and data blocks before modifying the cache.
+When preparing the deletion or committing it with the map
+would exceed the available capacity, init first retires the Spaces
+alone, one `COMMIT` each. Each retirement needs 44 pages above the
+floor. Init then deletes their entries in memory for the map's next
+`COMMIT`. A batch of compiled rows or stale entries can have no Space
+to retire. When the map still cannot be written, the sweep advances
+past the batch and looks for later Spaces to retire. It revisits
+deferred entries once with the same marks. A later collection can
+continue once the store has reclaimed pages. A collection that deleted
 binaries answers their count, though the map may not be written yet; one
 that deleted none answers `SYS_E_FULL` while the device has no room to
 retire a Space or to write the map, which the Spaces retired may be too
@@ -1743,16 +1749,26 @@ ended, a pin or a push refused after its collection kept an entry
 nothing else names), and refuses the write when the cache is still at
 the cap, or when the collection itself was refused, for a slot of the
 boot space it cannot read (below); the hash the request is about is kept
-by that collection. A delete, an unpin or the drop of a corrupt entry, is
-never refused: the store may grow to 256 blocks, a delete needs a page,
-and it is what makes room, so a cache full of pinned binaries is shrunk
-by unpinning and collecting.
+by that collection. Those caps exempt deletes, including unpins and drops
+of corrupt entries. On a full device init can still unpin and collect.
+The live pins occupy the front of the 64-entry table. Names awaiting
+deletion follow them. Collection marks only the live pins along with
+its other roots, so retiring an unreferenced binary can fund the index
+write. An absent name opens no writer.
 
 A binary stored is committed there and then, its entry and its Space in
-one `COMMIT` without `SYNC`. A pin and an unpin change the store in
-memory only; they are committed with the next binary stored, at the end
-of a collection, and at a halt or init's own exit when anything changed
-since. The cache is derived from binaries that exist elsewhere, so a
+one `COMMIT` without `SYNC`. A pin or an unpin takes effect in memory.
+Init normally commits these changes with the next binary stored, at the
+end of a collection, or at halt or exit. It applies pending deletions
+before starting another KV writer or making a normal cache commit.
+
+If an index edit fails after write admission, init aborts the KV writer
+and commits the restored index alone to return the write grants. This
+can publish earlier successful edits. If the failed edit was a batch of
+unpins, the names remain absent from the live pins and pending in memory.
+Init retries them before the next writer or normal commit.
+
+The cache is derived from binaries that exist elsewhere, so a
 crash or a killed VM loses what was pinned since, and what the Mac's
 cache had not written, and costs a pin or a push again. A stage, an
 activation and a `GOOD` commit the store with the boot space in one
@@ -2429,7 +2445,11 @@ Bedrock digest, C init digest, little-endian program count and the
 counted pairs in order. Source and the local SDK establish provenance
 at staging. The boot space protects the resulting record. Bedrock
 checks the checksum and both inline binaries before executing the slot.
-Init obtains each program from the byte cache and checks its code trailer.
+For a G program init checks the cached executable's code trailer. A C
+leaf uses the executable SHA-256 for both hashes. Only a non-root pair
+can have this form. The staging init admits the verified Source binary
+and the slot's own init checks its bytes before the service starts.
+Earlier source slots contain only G pairs and keep their original init.
 Current inherits confirmation only when good holds the same build binding.
 A rebuild under the same source hash can therefore use the ordinary attempt
 budget and fall back to the earlier build.
@@ -2514,8 +2534,11 @@ file's history, not here.
 **Who writes what.** Init writes a slot whole: `STAGE` the trial from
 binaries in the cache, after hashing them; `ACTIVATE` a copy of trial,
 good or current into current with attempts 0; `GOOD` current into good,
-both with attempts 0 (cell/init.h). Each commits the boot space with its
-own store, with `SYNC`. Bedrock writes one field, current's attempts, and
+both with attempts 0 (cell/init.h). Init prepares every destination
+before changing any slot. On refusal after admission it restores the
+old bytes and commits the boot space alone to release the reservations.
+Each successful operation commits the boot space together with init's store with
+`SYNC`. Bedrock writes one field, current's attempts, and
 only while current is **on trial**. It compares packaged root hashes or
 source-slot build bindings to identify the build good holds.
 At a boot from a current on trial it adds one and commits with the flush

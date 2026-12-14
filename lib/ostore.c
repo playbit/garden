@@ -1130,14 +1130,14 @@ static void own_mark(struct ostore* s, int w, uint64_t q) {
 /* Whether a cell's operation may go ahead: one that takes at most pages
  * pages itself and adds at most marks to what the next flush is owed. */
 static int room_for(const struct ostore* s, uint64_t pages, uint64_t marks) {
-    return s->free_pages >= s->reserve + pages + s->owed + marks;
+    return s->free_pages >= s->promised + s->reserve + pages + s->owed + marks;
 }
 
 /* Whether a birth, a delete or a step may go ahead: one that takes no
  * page itself and adds at most marks to what the next flush is owed. It
  * leaves the floor where a cell's other operations leave the reserve. */
 static int room_floor(const struct ostore* s, uint64_t marks) {
-    return s->free_pages >= OSTORE_FLOOR + s->owed + marks;
+    return s->free_pages >= s->promised + OSTORE_FLOOR + s->owed + marks;
 }
 
 /* An admitted operation's end: it marked no more than it was admitted
@@ -1147,7 +1147,7 @@ static int room_floor(const struct ostore* s, uint64_t marks) {
 static void op_done(const struct ostore* s, uint64_t limit, uint64_t keep) {
     need(
         s,
-        s->owed <= limit && s->free_pages >= keep + s->owed,
+        s->owed <= limit && s->free_pages >= s->promised + keep + s->owed,
         "store: an operation left the next flush less than it is owed");
 }
 
@@ -2031,7 +2031,21 @@ int64_t ostore_tx_begin(struct ostore* s, struct ostore_tx_size size) {
     uint64_t owed = OSTORE_OWED(size.records);
     if (!room_for(s, OSTORE_TX_PAGES(size), owed) || !ranges_take(s, size.nodes, OSTORE_NODE_PAGES))
         return OSTORE_E_FULL;
-    s->tx_owed = s->owed + owed;
+    ostore_tx_reserved(s, size);
+    s->tx_keep = s->reserve;
+    return 0;
+}
+
+void ostore_tx_reserved(struct ostore* s, struct ostore_tx_size size) {
+    need(
+        s,
+        !s->tx_open && size.blocks && size.blocks <= OSTORE_TX_BLOCKS_MAX
+            && size.data <= size.blocks && size.records && size.records <= size.blocks
+            && size.nodes * 2 == s->tx_nranges && !s->tx_pair
+            && room_floor(s, (uint64_t)size.data * OSTORE_RUN_PAGES + OSTORE_OWED(size.records)),
+        "store: incomplete working reservation");
+    s->tx_keep = OSTORE_FLOOR;
+    s->tx_owed = s->owed + OSTORE_OWED(size.records);
     s->tx_open = 1;
     s->tx_gen = s->generation + 1;
     s->tx_blocks = size.blocks;
@@ -2039,7 +2053,6 @@ int64_t ostore_tx_begin(struct ostore* s, struct ostore_tx_size size) {
     s->tx_records_left = size.records;
     s->tx_written = 0;
     s->tx_rec = 0;
-    return 0;
 }
 
 /* The pointers of the object being written on block's path as they were
@@ -2528,6 +2541,49 @@ static void temporary_range(struct ostore* s, uint64_t page, uint32_t n, enum li
         give_back(s, page, n);
 }
 
+int ostore_reserve_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n, uint64_t credit) {
+    need(s, !s->tx_open && !s->tx_nranges && n <= OSTORE_LEVELS + 2, "store: invalid reservation");
+    if (!room_for(s, credit + 2 * n * OSTORE_NODE_PAGES, 0)
+        || !ranges_take(s, n, OSTORE_NODE_PAGES))
+        return 0;
+    for (uint32_t i = 0; i < 2 * n; i++) {
+        uint64_t p = s->tx_range[i].page;
+        pairs[i / 2].page[i % 2] = p;
+        temporary_range(s, p, OSTORE_NODE_PAGES, STAGE);
+    }
+    s->tx_nranges = 0;
+    s->promised += credit;
+    return 1;
+}
+
+void ostore_return_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n, uint64_t credit) {
+    need(s, !s->tx_open && credit <= s->promised, "store: invalid refund");
+    for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t c = 0; c < 2; c++)
+            temporary_range(s, pairs[i].page[c], OSTORE_NODE_PAGES, ABANDON);
+        pairs[i] = (struct ostore_pair){ 0 };
+    }
+    s->promised -= credit;
+}
+
+/* Transfer placed ranges directly to the existing transaction scratch.
+ * No allocation, unlock or flush can interleave before the write. */
+void ostore_use_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n, uint64_t credit) {
+    need(
+        s,
+        !s->tx_open && credit <= s->promised && 2 * n <= TX_RANGES - s->tx_nranges,
+        "store: invalid transfer of working ranges");
+    for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t c = 0; c < 2; c++) {
+            uint64_t p = pairs[i].page[c];
+            temporary_range(s, p, OSTORE_NODE_PAGES, PROMOTE);
+            s->tx_range[s->tx_nranges++] = (struct ostore_range){ p, OSTORE_NODE_PAGES, 0 };
+        }
+        pairs[i] = (struct ostore_pair){ 0 };
+    }
+    s->promised -= credit;
+}
+
 static void private_places(
     struct ostore*               s,
     const struct ostore_private* work,
@@ -2550,8 +2606,41 @@ static void private_places(
         temporary_range(s, pg(x->place[i]), form_pages(form), how);
 }
 
+/* A prepared block's data and retained tails together cover its
+ * next write. Release the tails on commit, abandonment or resumption. */
+static void unretain(struct ostore* s, const struct ostore_private* work) {
+    need(s, s->promised >= work->credit, "store: missing rewrite credits");
+    s->promised -= work->credit;
+    for (uint32_t c = 0; c < 2; c++) {
+        const struct ostore_range* r = &work->retained[c];
+        if (r->pages > r->used)
+            temporary_range(s, r->page + r->used, r->pages - r->used, ABANDON);
+    }
+}
+
+/* A checked rewrite recovers exactly its old pair, including the part
+ * occupied by the leaf. Verify the inventory before consuming anything. */
+int ostore_resume(struct ostore* s, struct ostore_private* work, struct ostore_pair* pair) {
+    need(s, !s->tx_open && work->retained[0].pages, "store: resume without a promise");
+    if (!rel_pages(s, &work->leaf))
+        return 0;
+    private_places(s, work, s->rel_page, ABANDON);
+    unretain(s, work);
+    for (uint32_t c = 0; c < 2; c++) {
+        uint64_t p = work->retained[c].page;
+        take(s, p, OSTORE_NODE_PAGES);
+        temporary_range(s, p, OSTORE_NODE_PAGES, STAGE);
+        pair->page[c] = p;
+    }
+    s->promised += OSTORE_RUN_PAGES;
+    need(s, room_floor(s, 0), "store: a prepared rewrite lost its credits");
+    memset(work, 0, sizeof *work);
+    return 1;
+}
+
 void ostore_abandon(struct ostore* s, struct ostore_private* work) {
     need(s, !s->tx_open, "store: abandonment inside a transaction");
+    unretain(s, work);
     /* If both node copies failed, leave the temporary places quarantined
      * until reopen. Never infer their ownership from damaged bytes. */
     if (work->rec && !same_places(&work->leaf, &work->base) && rel_pages(s, &work->leaf))
@@ -2571,7 +2660,9 @@ int64_t ostore_stage(
     struct ostore_private* work,
     uint64_t               rec,
     uint64_t               block,
-    const uint8_t*         src) {
+    const uint8_t*         src,
+    struct ostore_pair*    pair,
+    int                    retain) {
     need(s, !s->tx_open, "store: staging inside a transaction");
     const struct ostore_record* r = object_at(s, rec);
     if (!r || block >= blocks_of(r) || (work->rec && (work->rec != rec || work->block != block)))
@@ -2585,22 +2676,31 @@ int64_t ostore_stage(
         return OSTORE_E_IO;
     if (!src_hash(s, r, block, src, NULL, &s->scratch))
         return OSTORE_E_INVALID;
-    struct ostore_tx_size size = { .data = 1, .nodes = 1 };
-    if (!room_for(s, OSTORE_TX_PAGES(size), 0) || !ranges_take(s, 1, OSTORE_NODE_PAGES))
-        return OSTORE_E_FULL;
+    uint64_t free = s->free_pages;
+    ostore_use_work(s, pair, 1, OSTORE_RUN_PAGES);
     s->tx_data_left = 1;
     if (leaf_build(s, src, &s->scratch, &next.base, &next.leaf))
         private_places(s, &next, s->page_new, STAGE);
     else
         next.leaf = next.base;
+    if (retain) {
+        need(s, free - s->free_pages <= OSTORE_RUN_PAGES, "store: rewrite exceeded its credit");
+        next.credit = OSTORE_RUN_PAGES - (uint32_t)(free - s->free_pages);
+        s->promised += next.credit;
+        for (uint32_t c = 0; c < 2; c++) {
+            struct ostore_range* r = &s->tx_range[c];
+            next.retained[c] = *r;
+            temporary_range(s, r->page + r->used, r->pages - r->used, STAGE);
+            r->used = r->pages;
+        }
+    }
     ranges_free(s);
     ostore_abandon(s, work);
     *work = next;
     return 0;
 }
 
-int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work) {
-    need(s, s->tx_open, "store: adoption outside a transaction");
+int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work) {
     const struct ostore_record* r = object_at(s, work->rec);
     if (!r || work->block >= blocks_of(r))
         return OSTORE_E_INVALID;
@@ -2612,9 +2712,18 @@ int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work) {
     if (ostore_reload(s, work, NULL, &s->scratch) < 0 || !rel_pages(s, &base))
         return OSTORE_E_IO;
 
+    return 0;
+}
+
+int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work) {
+    need(s, s->tx_open, "store: adoption outside a transaction");
+    int64_t e = ostore_check_work(s, work);
+    if (e < 0)
+        return e;
+    unretain(s, work);
     struct ostore_ptr old[OSTORE_LEVELS + 1];
     tx_position(s, work->rec, work->block, old);
-    if (memcmp(&work->leaf, &base, sizeof base)) {
+    if (memcmp(&work->leaf, &work->base, sizeof work->base)) {
         private_places(s, work, s->scratch.place, PROMOTE);
         s->tx_last = work->leaf;
         tx_install(s, old, s->rel_page, s->scratch.place);
@@ -2631,7 +2740,7 @@ int64_t ostore_tx_end(struct ostore* s) {
     need(s, s->tx_open, "store: a transaction ended that was not begun");
     object_finish(s);
     ranges_free(s);
-    op_done(s, s->tx_owed, s->reserve);
+    op_done(s, s->tx_owed, s->tx_keep);
     s->tx_open = 0;
     if (s->tx_written > 0) {
         s->generation = s->tx_gen;
@@ -3208,7 +3317,7 @@ uint64_t ostore_flush_begin(struct ostore* s) {
     uint64_t free = s->free_pages;
     need(
         s,
-        owed == 0 || free >= OSTORE_FLOOR + owed,
+        owed == 0 || free >= s->promised + OSTORE_FLOOR + owed,
         "store: a flush begun with less free than it is owed above the floor");
     struct ostore_record* r1 = &s->table.rec[1];
     if (own_flush(s, 1, r1->size, &r1->top)) {

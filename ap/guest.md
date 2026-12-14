@@ -319,11 +319,13 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
   python3 tools/sharing/test-ap-link.py --host "$(ipconfig getifaddr en0)"
 ```
 
-Add `--benchmark` for three fresh pairs without cuts or restart.
-Each pair warms up with small and split records, times 100 sequential
-round trips and sends 512 × 4,000 bytes through a final confirmation.
-The console reports mean and nearest-rank p50, p95 and p99 in µs.
-The default acceptance keeps the 64-record transfer.
+Add `--benchmark` for 512 records or `--sustained` for 8,192 records
+(31.25 MiB). Both run three fresh pairs without cuts or restart.
+Each pair warms up with small and split records, then times 100 sequential
+round trips. The console reports their mean and nearest-rank p50, p95
+and p99 in µs. A separate timer spans the first 4,000-byte send through
+the final count returned after Pong verifies every record. The default
+acceptance keeps the 64-record transfer.
 
 This boots separate Ping and Pong instances, interrupts UDP, replaces
 both AP connections, restarts the AP without notice and admits a third

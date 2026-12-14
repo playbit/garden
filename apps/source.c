@@ -786,10 +786,13 @@ static int compile_program(
     /* The executable reach pass marks the prog references in this
      * binary only. Pinned targets have their own separately checked edges. */
     for (uint32_t d = 1; d < g->ck->def_count; d++) {
-        if (!g->ck->defs[d].named)
+        if (!g->ck->defs[d].named && !g->ck->defs[d].binary)
             continue;
+        uint8_t  kind = g->ck->defs[d].binary ? BUILD_CONTENT : BUILD_CODE;
         uint32_t i = 0;
-        while (i < job.meta.count && memcmp(job.edges[i].hash, g->ck->program_hash[d], 32))
+        while (
+            i < job.meta.count
+            && (job.edges[i].kind != kind || memcmp(job.edges[i].hash, g->ck->program_hash[d], 32)))
             i++;
         if (i < job.meta.count)
             continue;
@@ -797,7 +800,7 @@ static int compile_program(
             out_put(g->err, "source: too many direct program dependencies\n");
             return 2;
         }
-        job.edges[i].kind = BUILD_CODE;
+        job.edges[i].kind = kind;
         memcpy(job.edges[i].hash, g->ck->program_hash[d], 32);
         job.meta.count++;
     }
@@ -1116,10 +1119,25 @@ static int send_peer(void* arg, const uint8_t* frame, uint32_t size) {
 
 /* ---- the store ---------------------------------------------------------- */
 
+/* A graph operation can commit several KV transactions before it
+ * settles the Space. A later refusal must roll all of them back. */
+static int64_t prepare_error;
+static int     prepared;
+
+static int64_t store_prepare(const void* block) {
+    if (!prepare_error) {
+        prepare_error = cell_space_prepare(block);
+        if (!prepare_error)
+            prepared = 1;
+    }
+    return prepare_error;
+}
+
 /* Undo a refused settlement. Compaction can clear every page of an old
  * tree, so recover its data and meta from the last committed revision.
  * Pin one block at a time, and leave clean blocks clean. */
 static void store_restore(void) {
+    prepare_error = 0;
     struct kv* s = graph.s;
     int64_t    ro = cell_cap_clone(store, SYS_RIGHT_READ);
     if (ro < 0)
@@ -1136,12 +1154,26 @@ static void store_restore(void) {
     }
     if (cell_cap_drop(ro) < 0 || kv_open(s, s->base, s->blocks, s->capacity, 1, store) < 0)
         fail("cannot reopen the committed source store");
+    s->prepare = store_prepare;
+    /* Copying the old bytes back leaves the admitted edits charged.
+     * Settle only the restored graph. Like any unchanged write this
+     * advances the Space generation, without changing its source hash. */
+    if (prepared && cell_commit(&store, 1, 0) < 0)
+        fail("cannot release the restored source store");
+    prepared = 0;
 }
 
 /* After an operation that changed the store: the compaction rule, then
  * the space committed with SYNC. 0, or 2 said. */
 static int store_settle(const struct kv_stat* before) {
-    if (!graph.changed) {
+    if (prepare_error) {
+        int64_t r = prepare_error;
+        graph.changed = 0;
+        store_restore();
+        out_printf(&sink_err, "source: the store refused write preparation (%lld)\n", (long long)r);
+        return 2;
+    }
+    if (!graph.changed && !prepared) {
         return 0;
     }
     graph.changed = 0;
@@ -1162,6 +1194,7 @@ static int store_settle(const struct kv_stat* before) {
         out_printf(&sink_err, "source: the store's commit failed (%lld)\n", (long long)c);
         return 2;
     }
+    prepared = 0;
     return 0;
 }
 
@@ -1284,6 +1317,7 @@ invalid:
  * which into an empty root 0 would leave no way to fork root 1 from it. */
 static void store_open(void) {
     struct kv* s = cell_store();
+    s->prepare = store_prepare;
     store = cell_store_handle();
     uint32_t pages = (uint32_t)((graph_work_start() + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
     char*    work = cell_pool_run(pages);
@@ -1496,9 +1530,11 @@ static int local_root(const uint8_t source[32], uint8_t program[32]) {
     install_deadline = build_now() + BUILD_RECEIPT_SECONDS * UINT64_C(1000000000);
     result = share_pin(g, source, SHARE_INSTALLED, &closure);
     install_deadline = 0;
+    if (store_settle(&before) != 0)
+        return INIT_E_SOURCEPIN;
     if (result == SHARE_MISSING)
         return INIT_E_NOSOURCE;
-    if (result != SHARE_OK || store_settle(&before) != 0)
+    if (result != SHARE_OK)
         return INIT_E_SOURCEPIN;
     if (!memcmp(peer.root, source, sizeof peer.root))
         fetch_failed = 0;
@@ -2088,6 +2124,9 @@ static void wait_taken(void) {
     }
 }
 
+/* The desktop waits for the graph to be usable before attaching its gateway. */
+const uint32_t cell_starts_itself = 1;
+
 void cell_main(const struct sys_boot_info* boot) {
     gateway = (int64_t)boot->boot_cap;
     if (gateway == 0) {
@@ -2109,6 +2148,7 @@ void cell_main(const struct sys_boot_info* boot) {
     graph.hold_assets = hold_assets;
     graph.transfer_assets = transfer_assets;
     graph.verify_local_assets = verify_local_assets;
+    cell_ready();
     SAY("source: the source graph, for the gateway\n");
     for (;;) { /* Bound: the run's end ends the cell */
         if (!peer.offering)
@@ -2213,8 +2253,9 @@ void cell_main(const struct sys_boot_info* boot) {
                 else
                     status = source_build(&graph, NULL);
             }
-            if (!status)
-                status = store_settle(&before);
+            /* A failed private build can also have tried to pin a root. */
+            if (store_settle(&before) != 0)
+                status = 2;
             private_build = 0;
             build_failure.status = !compiler ? INIT_E_COMPILER : INIT_E_BUILD;
             int64_t sent =

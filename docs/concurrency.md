@@ -231,8 +231,9 @@ flowchart LR
   wins. Until then the sender keeps the value. When space in the buffer
   or a receiver becomes available, the sender can try again. A wake
   reserves nothing. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
-  Three limits remain. `sendraw` never waits, a device's end reports
-  no room as `false` ([decision 14](mailbox.md#13-decisions)), and a
+  Byte-stream ports wake senders on drain or close. `sendraw` never
+  waits, clipboard and network devices report no room as `false`
+  ([decision 14](mailbox.md#13-decisions)), and a
   cell with all 128 pending slots used cannot start another per-handle
   wait. Blocking `select` sends then share one wake for a free slot.
 - **A lost link is a close, after a grace period.** While the period

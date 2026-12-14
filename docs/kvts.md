@@ -121,10 +121,12 @@ sequenceDiagram
   Note over P: kvt_commit#59; the app's cell_commit
 ```
 
-- **`kvts_pull_begin(p, t, root, now_ms)`** opens the local reader on the
-  committed root and the writer on it, as `kvt_merge` does, with the clock
-  held back until `ROOT` brings the sender's; then `PULL` is ready to go
-  out. **`kvts_pull_out(p, buf, cap)`** gives the bytes to send, as many
+- **`kvts_pull_begin(p, t, root, now_ms, replica_id)`** opens the local
+  reader on the committed root and prepares `PULL`. A direct pull opens
+  its writer on a differing root or, for a snapshot, when the first
+  `LEAVES` frame arrives. That frame follows `ROOT` without another
+  request, so even a refused write consumes the whole answer.
+  **`kvts_pull_out(p, buf, cap)`** gives the bytes to send, as many
   as fit, 0 when nothing is pending; **`kvts_pull_in(p, bytes, len)`**
   takes bytes from the peer in any fragmentation and runs the walk as far
   as they allow; **`kvts_pull_status(p)`** is WORKING, DONE or an error;
@@ -191,8 +193,8 @@ end, since one session at a time is the rule.
   syncs over the boot Channel syncs over the peer Channel unchanged.
 - **[The K3 tests](../tests/kvsync.h)** keep each outgoing piece until
   accepted. A send with `SYS_MSG_NOW | SYS_MSG_ROOM` that returns
-  `SYS_E_AGAIN` waits for ROOM before retrying the same bytes. A device
-  port promises no wake on `SYS_E_FULL`. On input the tests keep the
+  `SYS_E_AGAIN` waits for ROOM before retrying the same bytes,
+  including on a peer port. On input the tests keep the
   unread tail of the current message across sessions. The change in
   `io.bytes_in` gives the bytes KVTS consumed before stopping at BYE.
   Both tests split HELLO across two sends. The small test sends the

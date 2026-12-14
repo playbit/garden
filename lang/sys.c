@@ -158,6 +158,7 @@ static const struct builtin builtins[] = {
     { "arr", "", SB_EMPTY },     /* arr n T, its zero value; arr T has none */
     /* programs (docs/source.md 8, 11) */
     { "bedrock", "", SB_BEDROCK },
+    { "binary", "", SB_BINARY },
     { "prog", "", SB_PROG }, /* prog f -> prog T: f's code hash, T its boot endpoint's type */
 };
 

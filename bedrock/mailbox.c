@@ -9,7 +9,6 @@
 
 static void revision_forget(struct cell* c, struct cap* k);
 static void waiter_forget(struct cell* c, struct cap* k);
-static void waiters_tell(uint32_t e);
 
 /* The Display's frame buffers leave c's window region, when their grants end: when the cell ends,
  * and when its last capability to the Display with WRITE leaves its table, as a Memory object's
@@ -482,7 +481,7 @@ void mailbox_discard(void) {
             }
             queue_pop(q);
         }
-        waiters_tell(e);       /* a send again is SYS_E_CLOSED: nothing is left to wait for */
+        cell_tell_room(e);     /* a send again is SYS_E_CLOSED: nothing is left to wait for */
         bedrock_queue_left(e); /* init's boot queue: what Bedrock owed it goes with its messages */
     }
     while (unbound_count != 0) { /* Bound: SYS_ASSET_TABLES_MAX */
@@ -649,7 +648,7 @@ static struct message* oldest_takeable(
             /* A one-shot poll cannot take a later send. Otherwise this
              * same walk sees new credits, new holders and CQ releases.
              * Delivery defers the notes until after this walk. */
-            waiters_tell(r->object);
+            cell_tell_room(r->object);
         } else if (
             *closed == NULL && r->counted && r->credit != 0
             && object_at(object_at(r->object)->peer)->senders == 0)
@@ -740,7 +739,9 @@ static struct cap* waiter_at(struct cell* k, uint32_t slot) {
  * At the pending limit NOW callers share one retry when a slot frees.
  * An ordinary send can report the refusal to its caller. */
 static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q, bool now) {
-    if (q->count < object_at(object_at(ep->object)->peer)->depth) {
+    uint32_t peer = object_at(ep->object)->peer;
+    /* A byte stream uses the list here, but its buffer is the port ring. */
+    if (q->count < object_at(peer)->depth && port_of_endpoint(peer) == PORT_COUNT) {
         bedrock_die("bug: a slot waits for room at a queue that has some");
     }
     if (ep->room) {
@@ -793,14 +794,14 @@ static void waiter_note(struct cell* k, uint64_t handle) {
     deliver_and_wake(k);
 }
 
-/* A take, a waiting receiver or a close at endpoint e: every
+/* A take, a waiting receiver, a port drain or a close at endpoint e: every
  * slot that waits there is owed its ROOM, the first to wait first, and
  * waits no longer. All of them, since the event says to send again and no
  * more: one told alone that did not send would leave the rest waiting
  * beside a free slot. Each waiter leaves the list before its cell is
  * told, so the list is whole at every delivery. Bound: the capabilities
  * with SEND on the peer, one waiter each at most. */
-static void waiters_tell(uint32_t e) {
+void cell_tell_room(uint32_t e) {
     struct queue* q = object_queue(e);
     uint32_t      senders = object_at(object_at(e)->peer)->senders;
     for (uint32_t n = 0; q->room_slot != 0; n++) {
@@ -823,7 +824,7 @@ static void waiters_tell(uint32_t e) {
 
 /* The slot k leaves c's table while it waits for room: it leaves the list
  * of its peer's queue, and c's pending sends, and no ROOM comes for it.
- * Bound: the list, as waiters_tell's. */
+ * Bound: the list, as cell_tell_room's. */
 static void waiter_forget(struct cell* c, struct cap* k) {
     if (!k->room) {
         return;
@@ -922,7 +923,7 @@ static void queue_take(uint32_t e, uint32_t taker_index) {
     }
     bedrock_queue_left(e);
     if (q->room_slot && (q->count == SYS_CHANNEL_DEPTH - 1 || q->count < o->depth))
-        waiters_tell(e); /* a full queue lost a message, or the buffer has space */
+        cell_tell_room(e); /* a full queue lost a message, or the buffer has space */
     if (!q->count)
         tell_if_closed(o); /* the last queued message can be taken after the last SEND drop */
 }
@@ -1698,7 +1699,10 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         if (n != 0 || s->c == 0) {
             return SYS_E_INVALID; /* a capability cannot cross; an empty message says nothing */
         }
-        return port_send(port, payload, s->c);
+        int64_t result = port_send(port, payload, s->c);
+        if (result == SYS_E_FULL && (s->flags & SYS_MSG_ROOM))
+            return waiter_add(c, ep, object_queue(peer), s->flags == flags);
+        return result;
     }
     struct object* o = object_at(peer);
     if (o->receivers == 0) {

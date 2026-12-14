@@ -17,6 +17,7 @@ type Boot = rec
   fullinc u64
 
 const RECORD_MAX int = 0x100000
+const FULL int = -5
 const AP_SETUP u32 = 33
 const AP_SELECT u32 = 34
 const BOOT_AP_SETUP u32 = 28
@@ -39,34 +40,56 @@ fn blit dst view byte, src str = {
   for i in 0..src.len { dst[i] = src[i] }
 }
 
--- Port replies are a byte stream. Each write fits SYS_MSG_MAX and the
--- device returns zero once its output ring has accepted the bytes.
--- Equal-size writes preserve the port stream on a refusal. A full
--- device ring has no room for any later full piece in this doorbell.
-fn emit out ref Output, kind u32, payload str = {
-  if out.homeGeneration != 0 then {
-    if out.homeGeneration == home.generation then home.put kind payload
-    return
+-- Run the nonblocking path until a piece does not fit. Return the
+-- next offset and, only on FULL, the piece to send before continuing.
+-- The first eight bytes of a record precede payload[0].
+-- Bedrock holds the lock across these equal-size writes. Once one
+-- fails to fit, the rest cannot pass it. A short tail goes separately.
+fn submit out ref Output, kind u32, payload str, start int -> int, opt arr byte = {
+  var pos = start
+  if pos == -8 then {
+    var chunk = arr 4000 byte
+    store chunk 0 kind
+    store chunk 4 (u32 payload.len)
+    pos = min 3992 payload.len
+    blit chunk[8..8 + pos] payload[0..pos]
+    let result = std.mailbox.submit out.channel chunk[0..8 + pos]
+    if result == FULL then return pos, Some (copy chunk[0..8 + pos])
+    assert result == 0
   }
-  var chunk = arr 4000 byte
-  store chunk 0 kind
-  store chunk 4 (u32 payload.len)
-  let n = min 3992 payload.len
-  blit chunk[8..8 + n] payload[0..n]
-  if std.mailbox.submit out.channel chunk[0..8 + n] != 0 then panic "gateway: agent port refused a record"
-  var pos = n
   var results = arr 16 int
   while payload.len - pos >= 8000 {
     let count = min 16 ((payload.len - pos) / 4000)
     let end = pos + count * 4000
     assert std.mailbox.submit_many out.channel payload[pos..end] 4000 results[0..count]
-    for i in 0..count { if results[i] != 0 then panic "gateway: agent port refused a record" }
-    pos = end
+    for i in 0..count {
+      if results[i] != 0 then {
+        for j in i..count { assert results[j] == FULL }
+        return pos + 4000, Some (copy payload[pos..pos + 4000])
+      }
+      pos = pos + 4000
+    }
   }
   while pos < payload.len {
     let end = min (pos + 4000) payload.len
-    if std.mailbox.submit out.channel payload[pos..end] != 0 then panic "gateway: agent port refused a record"
+    let result = std.mailbox.submit out.channel payload[pos..end]
+    if result == FULL then return end, Some (copy payload[pos..end])
+    assert result == 0
     pos = end
+  }
+  pos, None
+}
+
+fn emit out ref Output, kind u32, payload str = {
+  if out.homeGeneration != 0 then {
+    if out.homeGeneration == home.generation then home.put kind payload
+    return
+  }
+  var pos = -8
+  while pos < payload.len {
+    let next, refused = submit out kind payload pos
+    if let bytes = refused then try send out.channel bytes
+    pos = next
   }
 }
 
@@ -293,10 +316,19 @@ type Operator = rec
 
 type Desktop = rec
   grants rchan Operator,
+  service rchan opt cap Mailbox,
   tx opt wchan std.scene.Msg,
   rx opt rchan std.scene.Msg,
   tree opt cap Memory,
   ready wchan int
+
+fn sourceport state ref State, device cap Mailbox = {
+  let tx, rx = std.mailbox.packets device
+  var checked = rx
+  assert std.mailbox.valid checked
+  state.service.sourceTx = Some tx
+  state.service.sourceRx = Some checked
+}
 
 fn desktop = {
   let _, boot = endpoint Desktop
@@ -305,6 +337,7 @@ fn desktop = {
   let _, idle = channel Boot
   let _, written = channel bool
   var state = State { written = written, sourceCell = -1, boots = idle }
+  sourceport state (try try recv link.service)
   state.inspect.instance = grants.instance
   if let t = link.tree then inspect.attach (ref state.inspect) t else panic "gateway: no tree"
   if let writer = link.tx then {
@@ -327,10 +360,9 @@ fn desktop = {
 
 -- Init grants the services before the operator port starts the event loop.
 fn main = {
-  use std.mailbox
   let _, initial = endpoint Boot
   var boots = initial
-  assert mailbox.padded boots 384 (u32 BootExited)
+  assert std.mailbox.padded boots 384 (u32 BootExited)
   let _, written = channel bool
   var state = State { written = written, sourceCell = -1, boots = clone boots }
   for msg in boots {
@@ -342,26 +374,22 @@ fn main = {
       BOOT_AP_SETUP => state.ap.writer = b.tx
       13 => {
         if let device = b.port then {
-          let tx, rx = mailbox.packets device
+          let tx, rx = std.mailbox.packets device
           var checked = rx
-          assert mailbox.valid checked
+          assert std.mailbox.valid checked
           state.service.initTx = Some tx
           state.service.initRx = Some checked
         } else panic "gateway: missing init grant"
       }
       16 => {
         if let device = b.port then {
-          let tx, rx = mailbox.packets device
-          var checked = rx
-          assert mailbox.valid checked
-          state.service.sourceTx = Some tx
-          state.service.sourceRx = Some checked
+          sourceport state device
         } else panic "gateway: missing Source grant"
         state.sourceCell = int b.cell
       }
       6 => {
         if let device = b.port then {
-          let tx, rx = mailbox.open device
+          let tx, rx = std.mailbox.open device
           var port = Output { channel = tx }
           run state port rx
           return

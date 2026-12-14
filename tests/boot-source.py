@@ -341,6 +341,23 @@ fn app = {
         assert "G4 child: first edition" in restarted and "current copied to good" in restarted, restarted
         report(restarted)
 
+        # A root that takes no grants leaves the operator port with init.
+        root.write_text("""fn main = {
+  bedrock platform.BEDROCK
+  let ready, _ = endpoint int
+  try send ready 1
+  select { until (monotime () + 10000000000) => exit 1 }
+}
+""")
+        manage()
+        minimal = stage()
+        garden("halt")
+        garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0", "system=" + minimal)
+        garden("ping")
+        garden("halt")
+        log = wait_off()
+        assert "G root ready" in log and "source: the source graph" not in log, log
+
         # The timer belongs to this test alone. A normal desktop runs until
         # its window closes. Only the display owner's first present can
         # release the root's readiness send.
@@ -351,7 +368,7 @@ fn app = {
         root.write_text("""fn main = {
   bedrock platform.BEDROCK
   let _ = spawn coro finish ()
-  sys.desktop.root.run ()
+  sys.desktop.root.run (binary platform.SOURCE)
 }
 
 fn finish = {
@@ -359,8 +376,26 @@ fn finish = {
 }
 """)
         child.write_text(child_text)
+        source = (ROOT / "src/c/source.binary.g").read_text().strip()
+        assert source == sha256((BUILD / "apps/source.bin").read_bytes()).hexdigest()
+        platform = tree / "platform.g"
+        platform.write_text(platform.read_text() + f'const SOURCE str = "{source}"\n')
+        # Ask for the tree at Home's selected ref alongside the namespace.
+        # Record the full hashes behind Home's abbreviated inspector values.
+        real = tree / "sys/home/real.g"
+        real.write_text(real.read_text().replace("fn listed full str, result int = {",
+            'fn listed full str, result int = {\n'
+            '  if data.same full "child" then assert ask AskHash 0 ""').replace(
+            "fn readhash full str, t str = {",
+            'fn readhash full str, t str = {\n'
+            '  if full.len == 0 then print "G4 tree: " t').replace(
+            "  let code = look.unhex t[65..129]",
+            '  if data.same full "child.main" then print "G4 Home: " data.entries[i].source " " t[0..129] "\\n"\n'
+            '  let code = look.unhex t[65..129]'))
         manage()
         garden("src", "import", tree)
+        revision = garden("src", "hash", "main")
+        definition = garden("src", "hash", "main", "child.main").split()
         desktop = garden("src", "hash", "main", "system.main").split()[0]
         garden("halt")
         cold = garden("boot", "network=0", "offscreen=1", desktop)
@@ -374,6 +409,7 @@ fn finish = {
         images = re.findall(r"binary (" + HEX + r"): (\d+) bytes", listing)
         large = [(h, int(size)) for h, size in images if int(size) > 1 << 20]
         assert len(large) == 1 and large[0][1] <= 2 << 20, listing
+        assert source in listing, listing
         print("Home after collection", *large[0], flush=True)
         garden("halt")
         headless = garden("boot", "network=0", "buildport=0", desktop, ok=False)
@@ -418,6 +454,36 @@ fn finish = {
                     assert time.monotonic() < until, scene
                     time.sleep(.05)
                 assert '"Capabilities"' in scene and '"Read"' in scene, scene
+                graph = re.search(r"cell (\d+): source,", cells)
+                assert graph and "Instance" not in garden("caps", graph[1]), cells
+                assert garden("src", "hash", "main") == revision
+                assert garden("src", "hash", "main", "child.main").split() == definition
+                assert definition[0] in garden("src", "list", "main", "child")
+                assert "second edition" in garden("src", "show", "main", "child.main")
+                assert "build port unavailable" in garden("src", "build", "child.main", ok=False).lower()
+
+                def click(text, after=0):
+                    while True:
+                        scene = garden("tree")
+                        for x, y in re.findall(rf'cell/{home[1]}/node/.* visible ([\d.]+),([\d.]+) .*"{text}"', scene):
+                            if float(x) > after and float(y) >= 40:  # exclude the main ref in the title bar
+                                garden("input", f"move {round(float(x))+4} {round(float(y))+4}", "down left", "up left")
+                                return float(x)
+                        assert time.monotonic() < until, scene
+                        time.sleep(.05)
+
+                click("Source")
+                column = click("child")
+                click("main", column)
+                expected = f"G4 Home: {definition[0]} {definition[0]} {definition[1]}"
+                while True:
+                    log = console.read_text(errors="replace")
+                    scene = garden("tree")
+                    if expected in log and "G4 tree: " + revision.strip() in log and "second edition" in scene:
+                        break
+                    assert time.monotonic() < until, console.read_text()[-2000:] + scene
+                    time.sleep(.05)
+                print("Home and CLI", *definition, revision.strip(), flush=True)
                 garden("good", ok=False)
                 garden("halt")
             return wait_off()
@@ -483,8 +549,36 @@ fn finish = {
         assert "booting good" in lost and f"{desktop} in slot good" in lost, lost
         gateway.write_text(original)
 
+        # A valid content address alone cannot claim Source's store.
+        manage()
+        slots = garden("roots")
+        original_platform = platform.read_text()
+        wrong = garden("push", "_build/tests/hello.bin")
+        other = re.search(HEX, wrong)[0]
+        platform.write_text(original_platform.replace(source, other))
+        garden("src", "import", tree)
+        impostor = garden("src", "hash", "main", "system.main").split()[0]
+        assert impostor != changed
+        assert "unsupported executable" in garden("stage", impostor, ok=False)
+        assert garden("roots") == slots
+        platform.write_text(original_platform)
+        garden("halt")
+
+        # Break the actual service before Home can confirm either attempt.
+        gateway.write_text(original.replace("  state.inspect.instance = grants.instance",
+            '  if let tx = state.service.sourceTx then { try sendraw tx "bad" None }\n'
+            '  state.inspect.instance = grants.instance'))
+        manage()
+        failed_source = stage()
+        garden("halt")
+        lost = activate_offline(failed_source)
+        report(lost)
+        assert lost.count("Source ended") == 2, lost
+        assert "booting good" in lost and f"{desktop} in slot good" in lost, lost
+        gateway.write_text(original)
+
         # Fail between the first presentation and confirmation. Both
-        # attempts and the return to good use the same VM without Source.
+        # attempts and the return to good use the same VM without the compiler.
         program = tree / "sys/desktop/root.g"
         program.write_text(program.read_text().replace("  try send ready 1",
             '  if cpuTicks () > 0 then panic "G4 failed after present"\n  try send ready 1'))

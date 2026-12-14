@@ -1144,10 +1144,18 @@ static uint32_t call_builtin(
             }
             return type_new(ck, TY_REF, elem, 0);
         }
+        case SB_BINARY:
         case SB_BEDROCK: {
             struct def* f = &ck->defs[ck->def];
             uint32_t    body = at(ck, f->node)->c;
-            if (f->kind != D_FN || at(ck, f->node)->a || at(ck, body)->kind != N_BLOCK
+            bool        binary = bi->special == SB_BINARY;
+            if (binary) {
+                if (count_list(ck, args) != 1 || at(ck, args)->kind != N_NAME) {
+                    check_error(ck, 8, "Type", "binary takes a named digest constant");
+                    return TY_ERR;
+                }
+            } else if (
+                f->kind != D_FN || at(ck, f->node)->a || at(ck, body)->kind != N_BLOCK
                 || at(ck, body)->b != n || count_list(ck, args) != 1)
             {
                 check_error(
@@ -1155,18 +1163,25 @@ static uint32_t call_builtin(
                 return TY_ERR;
             }
             check_expr(ck, args, 0, 0, NULL);
-            uint32_t    lit = str_node(ck, args);
-            const char* s = lit ? tok_text(ck, at(ck, lit)->tok) + 1 : "";
-            int         valid = lit && ck->u->toks[at(ck, lit)->tok].len == 66;
-            int         nonzero = 0;
-            for (uint32_t i = 0; valid && i < 64; i++) {
-                valid = (s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f');
-                nonzero |= s[i] != '0';
-            }
-            if (!valid || !nonzero) {
+            uint32_t lit = str_node(ck, args);
+            uint8_t  digest[32];
+            if (!lit || ck->u->toks[at(ck, lit)->tok].len != 66
+                || !tree_digest(tok_text(ck, at(ck, lit)->tok) + 1, digest)
+                || !memcmp(digest, (uint8_t[32]){ 0 }, 32))
+            {
                 check_error(
-                    ck, 10, "Literal", "bedrock needs a nonzero constant SHA-256 in lowercase hex");
+                    ck,
+                    10,
+                    "Literal",
+                    "%s needs a nonzero constant SHA-256 in lowercase hex",
+                    bi->name);
                 return TY_ERR;
+            }
+            if (binary) {
+                uint32_t d = names_lookup(ck, at(ck, args)->tok);
+                ck->defs[d].binary = 1;
+                memcpy(ck->program_hash[d], digest, 32);
+                return type_new(ck, TY_PROG, type_new(ck, TY_ARR, TY_BYTE, 0), 0);
             }
             f->bedrock = lit;
             return TY_UNIT;

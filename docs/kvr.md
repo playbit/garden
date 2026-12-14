@@ -323,6 +323,13 @@ The first reaches an unowned store. The second goes back through the
 first live owner, which must apply the entries and report the new count.
 A fresh pair exercises direct and live pulls of 1,000 and 10 entries.
 The relay counts bytes in both directions through the last turn.
+
+On two 256 MiB disks, `recordroom` holds write reservations until each
+device refuses another grant. The direct pull and a live owner's APPLY
+must both report the refusal and keep the old rows. Stopping the two
+pressure cells releases the grants. EXITED starts another round on
+the same link with unchanged roots. Both stores must have 3,010 rows
+before their next ten local writes after reboot.
 The filesystem peer and `sys.replicator` use the same `std.kvts.feed`
 and `next` loop. The filesystem starts with a scratch inventory.
 `std.kvts.snapshot` serves a committed view or collects leaves to hand
@@ -501,6 +508,29 @@ Both data ends need SEND + RECV. Create the end to be moved with TRANSFER
 and attenuate on delivery. Local selection and Pair may arrive in either
 order. Replacing a selection retires any Pair bound to it. Closing the
 owner's APPLY Channel withdraws the selection.
+
+AP can stop taking local frames while it waits for a relay receipt.
+The paired replicator sends at most one CHANGED before the peer's first
+OVER and one between successive peer OVERs. A revision or Retry after
+that hint leaves one repeat pending. On the next peer OVER, send the
+latest watched root, even if a Retry repeats the same root. End discards
+this state. Either side can send the first hint while idle. The leader
+starts a round for a local change or a received hint, so both sides get
+another turn without a timer. This keeps a burst of commits from filling
+the 16 data slots needed for protocol replies.
+
+```mermaid
+sequenceDiagram
+    participant O as Owner
+    participant R as sys.replicator
+    participant A as Garden AP
+    O->>R: Commit root A
+    R->>A: CHANGED A
+    O->>R: Commit roots B through Z
+    Note over R: Keep latest root Z
+    A->>R: Peer OVER
+    R->>A: CHANGED Z
+```
 
 One data message carries exactly one complete KVR or KVTS frame. For 8
 through 4,000 bytes the message is the frame itself, with no attachment.

@@ -323,6 +323,15 @@ dependency, a cache hit and a trusted build all use A8g's admission
 checks. For a dynamic pin, resolve a miss while the spawning coroutine waits on its private reply. Sibling coroutines keep running.
 The G caller drops the offered end upon final refusal.
 
+**C content edges in a source slot.** A checked `binary` expression
+contributes a BUILD_CONTENT edge at the same point as a `prog` reference
+contributes BUILD_CODE. Both enter the authenticated row. Init admits
+the local Source digest, using the private image it verified before
+granting the compiler. A pushed artifact alone cannot qualify. The slot
+pins the content hash directly. The G root can [request that service](source.md#8-init-and-the-root-function)
+without granting compiler access on the new boot. Only G targets with
+checked trailers enter Bedrock's child-spawn catalog.
+
 **Catalog lifetime.** A caller supplies P and the expected boot type.
 Init selects T internally. Each boot has one
 active toolchain and one immutable binding per code hash. Publishing the

@@ -138,7 +138,7 @@ struct kv {
     uint32_t    readers_open;
     int64_t     host;
     const char* reason;                    /* what the last kv_verify found, NULL for nothing */
-    int64_t (*prepare)(const void* block); /* optional checked dirty backing for allocation */
+    int64_t (*prepare)(const void* block); /* optional admission before metadata and data writes */
     struct kv_reader readers[KV_READERS_MAX];
     struct kv_writer writer;
     uint32_t         move[KV_PAGES_MAX];           /* compaction: old page to new */
@@ -200,7 +200,7 @@ int64_t kv_prev(struct kv* s, struct kv_cursor* c);
 /* ---- Writing -------------------------------------------------------------- */
 
 /* The one write transaction, on root: KV_WRITER, or KV_E_BUSY, KV_E_READONLY,
- * KV_E_INVALID. */
+ * KV_E_INVALID or the embedder's refusal to prepare block zero. */
 int64_t kv_begin_write(struct kv* s, uint32_t root);
 /* Puts or replaces the entry: 0, or KV_E_INVALID, KV_E_FULL before anything
  * changed: the store at its capacity, or a tree of KV_DEPTH_MAX levels the
@@ -240,6 +240,7 @@ int64_t kv_rollback(struct kv* s, int64_t txn, int64_t savepoint);
 
 /* ---- Roots (docs/kv.md 3) ------------------------------------------------- */
 
+/* Each root change can also return the embedder's refusal to prepare block zero. */
 /* A new root with the committed tree of root from, sharing every page: its
  * number, or KV_E_FULL, KV_E_INVALID, KV_E_READONLY. */
 int64_t kv_fork(struct kv* s, uint32_t from);

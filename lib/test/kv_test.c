@@ -1154,6 +1154,11 @@ static void absent_delete(void) {
     printf("kvtest: a delete of an absent key grows nothing\n");
 }
 
+static int64_t refuse_meta(const void* block) {
+    check(block == buf, "the metadata block is prepared first");
+    return -5; /* an embedder's capacity refusal */
+}
+
 static void refusals(void) {
     phase = "refusals";
     seed_now = 0;
@@ -1165,6 +1170,12 @@ static void refusals(void) {
 
     check(kv_open(&store, buf, 1, SMALL, 0, 0) == KV_E_READONLY, "a new store without WRITE");
     check(kv_open(&store, buf, 1, SMALL, 1, 0) == 0, "the small store opens");
+    memcpy(vbuf, buf, KV_PAGE_SIZE);
+    store.prepare = refuse_meta;
+    check(kv_begin_write(&store, 0) == -5 && !store.writer.open, "refused writer");
+    check(kv_compact(&store) == -5 && !memcmp(vbuf, buf, KV_PAGE_SIZE), "refused empty compaction");
+    check(kv_fork(&store, 0) == -5 && !memcmp(vbuf, buf, KV_PAGE_SIZE), "refused fork");
+    store.prepare = NULL;
     int64_t w = kv_begin_write(&store, 0);
     check(w == KV_WRITER, "the small store's writer");
     check(kv_begin_write(&store, 0) == KV_E_BUSY, "a second writer");
@@ -1244,6 +1255,11 @@ static void refusals(void) {
     check(kv_root_set(&store, 1, 0) == KV_E_INVALID, "a root set on a root not in use");
     int64_t f = kv_fork(&store, 0);
     check(f == 1, "a fork of root 0");
+    memcpy(vbuf, buf, KV_PAGE_SIZE);
+    store.prepare = refuse_meta;
+    check(kv_root_set(&store, 1, 0) == -5 && !memcmp(vbuf, buf, KV_PAGE_SIZE), "refused set");
+    check(kv_root_drop(&store, 1) == -5 && !memcmp(vbuf, buf, KV_PAGE_SIZE), "refused drop");
+    store.prepare = NULL;
     check(kv_root_set(&store, 0, (uint32_t)f) == KV_E_BUSY, "a root set onto the writer's root");
     check(kv_root_set(&store, (uint32_t)f, (uint32_t)f) == KV_E_INVALID, "a root set onto itself");
     check(kv_root_drop(&store, 0) == KV_E_INVALID, "dropping root 0");
@@ -1332,6 +1348,20 @@ static void refusals(void) {
     check(kv_begin_write(&copy_store, 0) == KV_E_READONLY, "a writer on a read-only mapping");
     check(kv_compact(&copy_store) == KV_E_READONLY, "a read-only compaction");
     check(kv_verify(&copy_store) == 0, "a read-only mapping verifies");
+
+    /* Growth can be durable while block zero still describes one block. */
+    memcpy(copy, buf, KV_PAGE_SIZE);
+    check(kv_open(&copy_store, buf, SMALL, SMALL, 1, 0) == 0, "reopen after abandoned growth");
+    kv_stat(&copy_store, &st);
+    check(st.free_blocks == SMALL - 1 && !memcmp(copy, buf, KV_PAGE_SIZE), "read without adoption");
+    copy_store.prepare = refuse_meta;
+    check(
+        kv_begin_write(&copy_store, 0) == -5 && !memcmp(copy, buf, KV_PAGE_SIZE),
+        "refused adoption");
+    copy_store.prepare = NULL;
+    w = kv_begin_write(&copy_store, 0);
+    check(w >= 0 && kv_abort(&copy_store, w) == 0, "retry after abandoned growth");
+    check(memcmp(copy, buf, KV_PAGE_SIZE) && kv_verify(&copy_store) == 0, "adopt extra blocks");
 
     /* The meta page: a wrong magic, a wrong version, a frontier out of range. */
     memcpy(copy, buf, (uint64_t)SMALL * KV_BLOCK_SIZE);
