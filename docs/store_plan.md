@@ -55,8 +55,8 @@ are part of recovery. [Object records](store.md#object-0-the-records) · [ID ind
 
 ## 5) Free space
 
-One bit per device page records allocation. Released pages become free
-only at the end of the first flush that began after release. Separate
+One bit per device page records allocation. Reuse waits for the end
+of the first flush begun after release and for the last reader. Separate
 in-memory sets track releases before and during the current flush.
 Updates to the bitmap write the alternate home at both ends of the
 device. [Bitmap format](store.md#free-space)
@@ -101,12 +101,11 @@ at the same position.
   a clone's data. Whoever knows where they are clones what the
   original owned and writes the new ids: the names layer for a table,
   the language's runtime for a record with `obj` fields.
-- **A reader's pinned state** needs nothing on the drive today: the
-  pinned content is in the block pool until its last window goes
-  (docs/snapshots.md). When a pinned block may leave RAM
-  (docs/project.md item 10), a pin becomes a relative that exists only
-  in RAM: what it alone reaches is held back from reuse, and a crash
-  ends every pin.
+- **A reader** can [pin one leaf](persistent-memory.md#readers-and-publication)
+  in the store core. The family decides when a page leaves the durable
+  tree. The allocator keeps that page while any reader needs it, even
+  after the walk frees the last record. A crash ends every pin.
+  Bedrock can evict and reload [snapshot frames](snapshots.md).
 - What this gives up: sharing a range at another offset or between
   unrelated objects. Unrelated objects of the same bytes are stored
   twice (decision 5).

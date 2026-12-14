@@ -218,9 +218,9 @@ void store_flush_write(void) {
     host_wake(&flush_state); /* store_flush, at most one: it holds the lock */
 }
 
-/* The end, under the lock: every transaction up to the flush's generation
- * is durable, and the places released before the begin are free. Those
- * released since stay pending: the records this flush wrote reach them. */
+/* Under the lock, every transaction up to the flush's generation is
+ * durable. Earlier releases still pinned stay temporary until unpinned.
+ * Releases since begin stay pending because this flush may reach them. */
 uint64_t store_flush_end(void) {
     locked();
     if (__atomic_load_n(&flush_state, __ATOMIC_ACQUIRE) != FLUSH_WRITTEN) {
@@ -831,6 +831,25 @@ static void say_block(uint32_t space, uint32_t index) {
     print_u64(BEDROCK_STDERR, space);
     print_str(BEDROCK_STDERR, " block ");
     print_u64(BEDROCK_STDERR, index);
+}
+
+int64_t store_pin(
+    uint32_t space, uint32_t index, struct ostore_pin* pin, struct ostore_hold* words) {
+    locked();
+    int64_t e = ostore_pin(&st, rec_of(space), index, pin, words, OSTORE_PIN_WORDS_MAX);
+    if (e && e != OSTORE_E_IO)
+        bedrock_die("store: invalid snapshot position or insufficient pin storage");
+    return e ? SYS_E_IO : 0;
+}
+
+int64_t store_pin_read(const struct ostore_pin* pin, uint8_t* dst, struct ostore_block* node) {
+    locked();
+    return ostore_pin_read(&st, pin, dst, node);
+}
+
+void store_unpin(struct ostore_pin* pin) {
+    locked();
+    ostore_unpin(&st, pin);
 }
 
 int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct ostore_block* node) {

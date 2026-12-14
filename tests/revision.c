@@ -8,10 +8,7 @@
  * that a snapshot shows the committed round, not the live one; the
  * reader's OK lets it commit, which is a REVISION to the reader. After
  * every commit it closes the store and opens it again by its id before
- * the next round (docs/snapshots.md 6), so that the reader's snapshots
- * take every path of the pool in turn: the block's unit shared while nothing can
- * write it, the copy when the writer maps it again, the shadow while a
- * round is in the live store, and the old revision pinned across a
+ * the next round. The reader keeps its pinned revision across each
  * commit. DONE at the end, after which the reader ends the run with a
  * fault. */
 #include "cell/cell.h"
@@ -144,8 +141,8 @@ void cell_main(const struct sys_boot_info* boot) {
     le64(msg + 16, committed_at);
     EXPECT(cell_msg_send(peer, msg, sizeof msg, &ro, 1, 0) == 0, "the store to the reader");
     for (uint64_t i = 0; i < ROUNDS; i++) {
-        handle = reopen(); /* a writable map under the reader's snapshot: the split */
-        put_round(i + 1);  /* the live store is a round ahead of the drive */
+        handle = reopen();
+        put_round(i + 1); /* the live store is a round ahead of the drive */
         send_word("revisnCK", i);
         const struct sys_event* e = next_message();
         EXPECT(e->size == 16 && memcmp(e->payload, "revisnOK", 8) == 0, "the reader's OK");

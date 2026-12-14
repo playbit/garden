@@ -37,38 +37,44 @@
  * SYS_E_FULL and keeps the working changes. */
 #define SPACE_DIRTY_MAX OSTORE_TX_BLOCKS_MAX
 
-/* One block's pages, from a window's first access to the block until no
- * window maps it and it is clean, or until eviction. A block's
- * unit is where live windows map it; its shadow holds the committed
- * content once the two part, which the commit diffs against and snapshot
- * windows map; an old revision is a detached shadow or a block's
- * own unit kept for snapshot readers across a discard (docs/snapshots.md 2). */
+/* One saved leaf per (Space, generation, block) with readers. Only the
+ * pin survives eviction. Its optional frame shares the clean queue with
+ * live frames, but never enters the live block table. */
+struct space_pin {
+    struct space_pin*  next;
+    uint64_t           generation;
+    uint32_t           index, refs, unit;
+    struct ostore_pin  saved;
+    struct ostore_hold words[OSTORE_PIN_WORDS_MAX];
+};
+
+static struct space_pin* pins;
+static struct space_pin* pins_free;
+static uint32_t          pins_used, pins_max;
+
+/* One resident block, or a disposable copy for diffing a dirty block. */
 struct unit {
-    uint32_t space;     /* the store's index; NONE when the unit is free */
-    uint32_t index;     /* the block in that space */
-    uint32_t maps;      /* windows onto it, over every cell */
-    uint32_t writers;   /* of those, live windows of a capability with WRITE */
-    uint32_t snaps;     /* of those, snapshot windows */
-    uint16_t snapshot;  /* 1: an old revision, never found for a mapping, never dirty,
-                           freed with its last window (docs/kvr.md 2) */
-    uint16_t busy;      /* scratch during victim selection under the lock */
-    uint32_t shadow;    /* the unit holding this one's committed content, taken while it
-                           was clean (docs/revisions.md 3); NONE when none */
-    uint32_t shadow_of; /* for a shadow: the unit it shadows, never found for a mapping,
-                           never written; NONE for every other unit */
-    uint32_t list;      /* the list it is on, LIST_* below; LIST_NONE free or an old revision */
-    uint32_t older;     /* its neighbours there, the one that joined it before this one */
-    uint32_t newer;     /* and the one after; NONE at either end */
-    uint32_t left;      /* idle_count + 1 as it was when a window of a busy cell left the
-                           unit with its grant still in that cell's VM, which may map
-                           the unit's pages until every VM has been idle once more
-                           (unit_left, unit_release); 0 for never */
+    uint32_t          space;  /* the store's index; NONE when the unit is free */
+    uint32_t          index;  /* the block in that space */
+    uint32_t          maps;   /* windows onto it, over every cell */
+    uint16_t          busy;   /* scratch during victim selection under the lock */
+    struct space_pin* pin;    /* reload from this leaf when set */
+    uint32_t          shadow; /* the unit holding this one's committed content, taken while it
+                                 was clean (docs/revisions.md 3); NONE when none */
+    uint32_t shadow_of;       /* for a shadow: the unit it shadows, never found for a mapping,
+                                 never written; NONE for every other unit */
+    uint32_t list;            /* the list it is on, LIST_* below; LIST_NONE free */
+    uint32_t older;           /* its neighbours there, the one that joined it before this one */
+    uint32_t newer;           /* and the one after; NONE at either end */
+    uint32_t left;            /* idle_count + 1 as it was when a window of a busy cell left the
+                                 unit with its grant still in that cell's VM, which may map
+                                 the unit's pages until every VM has been idle once more
+                                 (unit_left, unit_release); 0 for never */
 };
 
 /* Each kind has three queues, oldest first. A live block joins the
  * dirty queue when its frame becomes authoritative and rejoins the
- * reloadable queue after publication. Free units and pinned old
- * revisions are on none of them. */
+ * reloadable queue after publication. Free units are on none of them. */
 #define LIST_NONE    0
 #define LIST_BLOCKS  1
 #define LIST_SHADOWS 2
@@ -108,7 +114,7 @@ static struct list          dirty_list[2];
 static struct list          blocks_list[2];  /* by kind: huge, small */
 static struct list          shadows_list[2]; /* likewise */
 /* A pending position with an edit is resident dirt or a private leaf.
- * With no edit it is a discard. A snapshot can still hold the old unit. */
+ * With no edit it is a discard. */
 #define BLOCK_WORDS (SYS_SPACE_BLOCKS_MAX / 64)
 _Static_assert(SYS_SPACE_BLOCKS_MAX % 64 == 0, "whole words of pending blocks");
 static uint64_t (*pending)[BLOCK_WORDS];
@@ -154,7 +160,7 @@ _Static_assert(
 /* Window fills, publication and abandonment (docs/project.md 10). */
 static struct {
     uint64_t fills;        /* first accesses, each a block given to a window */
-    uint64_t loads;        /* blocks put into a unit, read or zero, for a fill or a snapshot */
+    uint64_t loads;        /* blocks put into a unit, read or zero, for a fill */
     uint64_t fill_ns;      /* the time of the fills under the lock, together */
     uint64_t publish_most; /* longest publication under lock, including verification */
     uint64_t fill_most;    /* and of the longest */
@@ -204,15 +210,10 @@ const uint8_t* space_window_pages(const struct window* win) {
     const struct unit* u = &units[win->unit];
     if (!u->maps || u->space != win->space || u->index != win->index)
         return NULL;
-    if (win->flags & WINDOW_SNAPSHOT) {
-        if (!u->snaps || u->list == LIST_DIRTY || u->writers || u->shadow != NONE)
-            return NULL;
-    } else if (
-        u->snapshot || u->shadow_of != NONE
+    if (win->pin != u->pin || u->shadow_of != NONE
+        || (u->pin && (u->pin->unit != win->unit || u->list != LIST_BLOCKS))
         || ((win->flags & WINDOW_OPEN) && u->list != LIST_DIRTY))
-    {
         return NULL;
-    }
     return unit_pages(win->unit);
 }
 #endif
@@ -306,6 +307,15 @@ void space_init(void) {
     if (pending == NULL) {
         bedrock_die("the host refused the spaces' table of pending blocks");
     }
+    /* At most 1/32 of startup room for saved leaves, enough for two
+     * full 2,048-window views on the 2 GiB guest. Backed on demand.
+     * The core links individual words, so slots never move. */
+    pins_max = (uint32_t)(room_now() / 32 / sizeof *pins);
+    pins = (struct space_pin*)(void*)host_map_zero(align_up(pins_max * sizeof *pins, room_page()));
+    if (!pins || !pins_max)
+        bedrock_die("cannot map the snapshot pins");
+    pins_used = 0;
+    pins_free = NULL;
     uint64_t half = room_now() / 2 / SYS_BLOCK_SIZE / 64 * 64;
     units_huge = half > UNITS_LEAST ? (uint32_t)half : UNITS_LEAST;
     units_all = units_huge + UNITS_SMALL;
@@ -465,16 +475,6 @@ static void unit_reloadable(uint32_t u) {
     }
 }
 
-/* Unit u, just set (unit_set) or a shadow no longer, its block's unit:
- * found by its space and index, and the newest of its kind's blocks. */
-static void unit_block(uint32_t u) {
-    if (units[u].shadow_of != NONE || units[u].snapshot) {
-        bedrock_die("bug: a shadow or an old revision made its block's unit");
-    }
-    table_put(u);
-    list_add(u, LIST_BLOCKS);
-}
-
 /* Unit u is free: its space NONE, off its list and the table, its bit set
  * in the free map, and a small unit's pages given back to the host, so
  * that a free small unit holds none of the machine's and reads as zero
@@ -484,7 +484,7 @@ static void unit_block(uint32_t u) {
  * completes (unit_left, unit_marked). */
 static void unit_pages_held(uint32_t u, uint64_t pages[PAGE_WORDS]);
 
-/* Window win of c is about to leave unit u, by a detach or a split. */
+/* Window win of c is about to leave unit u, by a detach. */
 static void unit_left(const struct cell* c, const struct window* win, uint32_t u) {
     /* wait4 has retired every grant once cell_finish clears vm_made. */
     if (c->vm_made && c->vm_busy && (win->flags & WINDOW_SLOT) != 0) {
@@ -502,7 +502,12 @@ static void unit_release(uint32_t u) {
     if (units[u].maps != 0 || units[u].space == NONE || units[u].list == LIST_DIRTY) {
         bedrock_die("bug: a unit freed while a window maps it, free, or dirty");
     }
-    if (units[u].list == LIST_BLOCKS) {
+    if (units[u].pin) {
+        if (units[u].pin->unit != u)
+            bedrock_die("bug: snapshot frame lost its pin");
+        units[u].pin->unit = NONE;
+        units[u].pin = NULL;
+    } else if (units[u].list == LIST_BLOCKS) {
         table_remove(u);
     }
     list_remove(u);
@@ -602,55 +607,23 @@ static uint32_t unit_free(int small) {
     return unit_room(u) ? u : NONE;
 }
 
-/* Unit u's shadow, if it has one, is its shadow no more: free when no
- * window maps it, else an old revision, pinned until its last window goes
- * (docs/snapshots.md decision 4). */
 static void unit_detach(uint32_t u) {
     uint32_t s = units[u].shadow;
-    if (s == NONE) {
+    if (s == NONE)
         return;
-    }
-    if (units[s].shadow_of != u || units[s].list == LIST_DIRTY || units[s].snapshot
-        || units[s].writers != 0)
-    {
-        bedrock_die("bug: a shadow of another unit, or one dirty, pinned or written");
-    }
+    if (units[s].shadow_of != u || units[s].list != LIST_SHADOWS)
+        bedrock_die("bug: missing dirty block shadow");
     units[s].shadow_of = NONE;
     units[u].shadow = NONE;
-    list_remove(s);
-    if (units[s].maps == 0) {
-        unit_release(s);
-    } else {
-        units[s].snapshot = 1;
-    }
+    unit_release(s);
 }
 
-/* Unit u, just set (unit_set), the shadow of unit of: on its kind's list
- * of shadows. */
-static void unit_shadow_of(uint32_t u, uint32_t of) {
-    units[u].shadow_of = of;
-    units[of].shadow = u;
-    list_add(u, LIST_SHADOWS);
-}
-
-/* Live frames can leave after all grants are revoked. A mapped
- * committed shadow stays pinned independently. A clean unit temporarily
- * held by an unfinished fill has neither a grant nor dirt. */
+/* An unfinished clean fill has neither grants nor dirt. */
 static int unit_evictable(uint32_t u) {
-    const struct unit* x = &units[u];
-    return x->space != NONE && x->shadow_of == NONE && !x->snapshot && !x->snaps
-        && (x->maps || x->list == LIST_DIRTY);
+    return units[u].maps || units[u].list == LIST_DIRTY;
 }
 
-/* The first unit of list l, the oldest eligible one, or NONE;
- * each unit passed goes to the newest end, so that the next walk begins
- * past it. A unit a walk may not take stays so for a while, for example
- * pinned by a snapshot window: a walk that left it at the old
- * end would pass it again at every load once no unit is free, every
- * pinned unit of a pool that is half the machine. So a unit is passed
- * once until the walks have gone round the list, and a full turn leaves
- * the order as it was. Bound: the list's length when the walk begins,
- * which a unit passed does not change. */
+/* Rotate past ineligible units so the next walk resumes after them. */
 static uint32_t list_take(struct list* l, uint32_t keep) {
     uint32_t length = l->length;
     for (uint32_t n = 0; n < length; n++) {
@@ -659,25 +632,13 @@ static uint32_t list_take(struct list* l, uint32_t keep) {
             bedrock_die("bug: a list of the block pool shorter than its length");
         }
         uint32_t list = units[u].list;
-        if (list == LIST_SHADOWS
-                ? units[u].maps == 0
-                : u != keep && !units[u].busy && unit_evictable(u)
-                      && (list != LIST_DIRTY || !unit_marked(u)))
+        if (u != keep && !units[u].busy && unit_evictable(u)
+            && (list != LIST_DIRTY || !unit_marked(u)))
             return u;
         list_remove(u);
         list_add(u, list);
     }
     return NONE;
-}
-
-/* A shadow of the kind that no window maps, or NONE: disposable, since
- * the block it shadows is hashed at its commit instead (docs/revisions.md
- * 3), and so the first unit given up for a block. The oldest of the
- * kind's shadows, one for each dirty unit that had a free unit at its
- * first store, and one for each clean unit split from snapshot windows,
- * past those that snapshot windows map (list_take). */
-static uint32_t unit_disposable(int small) {
-    return list_take(&shadows_list[small], NONE);
 }
 
 /* A stopped task cannot retire these grants until the lock is dropped.
@@ -712,7 +673,6 @@ static uint32_t unit_victim(int small, uint32_t keep) {
 }
 
 static void window_detach(struct cell* c, uint32_t w);
-static void window_update(struct cell* c, uint32_t w);
 
 /* Unit u evicted: every window onto it, in every cell, loses its grant,
  * so that the cell's next access there exits and loads the block again
@@ -730,7 +690,7 @@ static int64_t unit_evict(uint32_t u) {
             }
         }
     }
-    if (units[u].maps != 0 || units[u].writers != 0) {
+    if (units[u].maps != 0) {
         bedrock_die("bug: an evicted unit's windows are not all found");
     }
     /* linux/task-map.inc garden_unmap retires running tasks' translations
@@ -775,7 +735,7 @@ static uint32_t unit_take(int small, uint32_t keep, int64_t* err) {
         if (u != NONE) {
             return u;
         }
-        u = unit_disposable(small);
+        u = shadows_list[small].oldest;
         if (u != NONE) {
             unit_detach(units[u].shadow_of);
             if (units[u].space != NONE) {
@@ -805,7 +765,7 @@ static uint32_t unit_take(int small, uint32_t keep, int64_t* err) {
 /* Unit s, free, taken: its fields a fresh unit's of block index of space,
  * its content written, its bit in the free map clear. No window, no dirt,
  * no shadow, a shadow of nothing, on no list: the caller makes it its
- * block's unit (unit_block) or a shadow (unit_shadow_of). */
+ * block's unit or a shadow. */
 static void unit_set(uint32_t s, uint32_t space, uint32_t index) {
     uint64_t bit = SYS_U64(1) << (s % 64);
     if (units[s].space != NONE || units[s].list != LIST_NONE || (free_map[s / 64] & bit) == 0) {
@@ -934,7 +894,8 @@ static void unit_fill(uint32_t s, const uint8_t* src, const uint64_t pages[PAGE_
  * resident. Admit the whole grant before reading the store. The unit
  * remains free on an I/O error. */
 static uint32_t unit_read(
-    uint32_t space, uint32_t index, uint32_t keep, bool pending_live, int64_t* err) {
+    uint32_t space, uint32_t index, uint32_t keep, const struct space_pin* pin, int64_t* err) {
+    bool     pending_live = !pin && working(space, index);
     int      small = block_small(index);
     uint32_t u = unit_take(small, keep, err);
     if (u == NONE)
@@ -946,7 +907,8 @@ static uint32_t unit_read(
         return u; /* The old node is needed only if this block is written. */
     }
     uint8_t* data = small ? staged : unit_pages(u);
-    int64_t  r = edit ? store_reload(edit, data, &nodes[u])
+    int64_t  r = pin  ? store_pin_read(&pin->saved, data, &nodes[u])
+               : edit ? store_reload(edit, data, &nodes[u])
                       : store_block_read(space, index, data, &nodes[u]);
     if (r < 0) {
         *err = SYS_E_IO;
@@ -960,13 +922,9 @@ static uint32_t unit_read(
     return u;
 }
 
-/* The shadow of unit u (docs/revisions.md 3, docs/snapshots.md 2): a unit
- * of its kind with u's pages copied in, the committed content, taken
- * while u is clean; the commit that writes u diffs against it, and
- * snapshot windows map it. From a free unit, or with take from any that
- * unit_take gives but u. A huge unit is copied whole; a small one's pages
- * that are not zero. 0, or SYS_E_FULL. */
-static int64_t unit_shadow(uint32_t u, int take) {
+/* A first store can save a diff base if a frame is free. Without
+ * one, commit hashes the block (docs/revisions.md 3). */
+static void unit_shadow(uint32_t u) {
     if (units[u].list == LIST_DIRTY || units[u].shadow != NONE) {
         bedrock_die("bug: a shadow of a dirty or shadowed unit");
     }
@@ -975,175 +933,38 @@ static int64_t unit_shadow(uint32_t u, int take) {
     if (small) {
         unit_pages_held(u, pages);
     }
-    int64_t  err = SYS_E_FULL;
-    uint32_t s = take ? unit_take(small, u, &err) : unit_free(small);
-    if (s == NONE) {
-        return err;
-    }
+    uint32_t s = unit_free(small);
+    if (s == NONE)
+        return;
     if (small) {
         unit_fill(s, unit_pages(u), pages);
     } else {
         memcpy(unit_pages(s), unit_pages(u), SYS_BLOCK_SIZE);
     }
-    /* u is clean, so its node is the committed revision's, which the shadow
-     * holds: written here, where the room was asked for it (unit_room). */
-    memcpy(&nodes[s], &nodes[u], sizeof nodes[s]);
     unit_set(s, units[u].space, units[u].index);
-    unit_shadow_of(s, u);
-    return 0;
+    units[s].shadow_of = u;
+    units[u].shadow = s;
+    list_add(s, LIST_SHADOWS);
 }
 
-/* The shadow of a dirty unit that got none at its first store, the pool
- * being full then: its committed revision read from the drive into a
- * unit, which is what its node describes. 0, SYS_E_FULL or SYS_E_IO. */
-static int64_t unit_shadow_read(uint32_t u) {
-    if ((units[u].list != LIST_DIRTY && !working(units[u].space, units[u].index))
-        || units[u].shadow != NONE)
-    {
-        bedrock_die("bug: a shadow read for a clean or shadowed unit");
-    }
-    int64_t  err = 0;
-    uint32_t s = unit_read(units[u].space, units[u].index, u, false, &err);
-    if (s == NONE) {
-        return err;
-    }
-    unit_set(s, units[u].space, units[u].index);
-    unit_shadow_of(s, u);
-    return 0;
-}
-
-/* The committed unit of a discarded block may still serve snapshot windows.
- * Take it off the live lookup before a zero view is loaded or published. */
-static void unit_pin(uint32_t u) {
-    if (units[u].maps == 0 || units[u].maps != units[u].snaps || units[u].list == LIST_DIRTY
-        || units[u].shadow != NONE)
-        bedrock_die("bug: preserving a revision with live writes or windows");
-    table_remove(u);
-    list_remove(u);
-    units[u].snapshot = 1;
-}
-
-/* The block's pages: the unit it is loaded in, or a unit taken with its
- * content read in (zero when it holds only zeros), keep left alone. NONE
- * with *err set when the pool has no unit for it or it cannot be read
- * here, the latter reported by the store. */
-static uint32_t unit_load(
-    uint32_t space, uint32_t index, uint32_t keep, bool snapshot, int64_t* err) {
-    uint32_t u = unit_find(space, index);
-    bool     pending_live = !snapshot && working(space, index);
-    if (pending_live && u != NONE && units[u].snaps) {
-        unit_pin(u);
-        u = NONE;
-    }
-    if (u != NONE) {
+static uint32_t unit_load(const struct window* win, uint32_t keep, int64_t* err) {
+    struct space_pin* pin = win->pin;
+    uint32_t          u = pin ? pin->unit : unit_find(win->space, win->index);
+    if (u != NONE)
         return u;
-    }
-    u = unit_read(space, index, keep, pending_live, err);
-    if (u != NONE) {
-        unit_set(u, space, index);
-        unit_block(u);
-        fills.loads++;
-    }
-    return u;
-}
-
-/* The unit a snapshot window of the block maps (docs/snapshots.md 2): the
- * block's unit itself while it is clean with no writable window and no
- * shadow, since nothing can change it before a writable map, which
- * splits; else its shadow, the committed content, taken now when it has
- * none. A unit never carries both a shadow and snapshot windows, which
- * is what the split requires. NONE with *err as unit_load. */
-static uint32_t unit_committed(uint32_t space, uint32_t index, int64_t* err) {
-    uint32_t u = unit_load(space, index, NONE, true, err);
-    if (u == NONE) {
+    u = unit_read(win->space, win->index, keep, pin, err);
+    if (u == NONE)
         return NONE;
+    unit_set(u, win->space, win->index);
+    if (pin) {
+        pin->unit = u;
+        units[u].pin = pin;
+    } else {
+        table_put(u);
     }
-    /* With only snapshot windows (including the first map), a pending
-     * replacement can share the original until a live window needs its bytes. */
-    bool working_live = working(space, index) && units[u].maps != units[u].snaps;
-    if (!working_live && units[u].list != LIST_DIRTY && units[u].writers == 0
-        && units[u].shadow == NONE)
-    {
-        return u;
-    }
-    if (units[u].shadow == NONE) {
-        int64_t r =
-            units[u].list == LIST_DIRTY || working_live ? unit_shadow_read(u) : unit_shadow(u, 1);
-        if (r < 0) {
-            *err = r;
-            return NONE;
-        }
-    }
-    return units[u].shadow;
-}
-
-/* A writable window is about to map unit u while snapshot windows share
- * it (docs/snapshots.md decision 3): u's shadow taken, and every such
- * window, in every cell, moved onto it, read-only as it was, so that
- * u's first store finds the committed content apart already. 0, or
- * SYS_E_FULL. */
-static int64_t unit_split(uint32_t u) {
-    if (units[u].list == LIST_DIRTY || units[u].writers != 0 || units[u].shadow != NONE) {
-        bedrock_die("bug: snapshot windows on a unit that is dirty, written or shadowed");
-    }
-    int64_t r = unit_shadow(u, 1);
-    if (r < 0) {
-        return r;
-    }
-    uint32_t s = units[u].shadow;
-    for (uint32_t k = 0; k < bedrock_cell_count; k++) { /* Bound: the slots, "The walks" below */
-        struct cell* c = bedrock_cell(k);
-        for (uint32_t w = 0; w < c->space_window_top; w++) {
-            struct window* win = &c->windows[w];
-            if (win->unit != u || (win->flags & WINDOW_SNAPSHOT) == 0) {
-                continue;
-            }
-            unit_left(c, win, u);
-            win->unit = s;
-            units[u].maps--;
-            units[u].snaps--;
-            units[s].maps++;
-            units[s].snaps++;
-            window_update(c, w); /* onto the shadow, read-only as a snapshot's is */
-        }
-    }
-    if (units[u].snaps != 0) {
-        bedrock_die("bug: snapshot windows left on a split unit");
-    }
-    return 0;
-}
-
-/* Unit u's last window went and u is clean. An old revision, or a block's
- * unit with no shadow: free. A block's unit with a shadow: the shadow,
- * which holds the same content, becomes the block's unit, its snapshot
- * windows sharing it, and u is free; the shadow too when nothing maps it.
- * The shadow is then the newest of its kind's blocks, though it was taken
- * when it was made: only snapshot windows map it then, which keep it from
- * eviction (unit_evictable). */
-static void unit_idle(uint32_t u) {
-    if (units[u].maps != 0 || units[u].list == LIST_DIRTY || units[u].shadow_of != NONE) {
-        bedrock_die("bug: an idle unit that is mapped, dirty or a shadow");
-    }
-    if (working(units[u].space, units[u].index))
-        unit_detach(u); /* a working view may differ from its committed shadow */
-    uint32_t s = units[u].shadow;
-    if (s != NONE) {
-        if (units[s].shadow_of != u || units[s].snapshot) {
-            bedrock_die("bug: a shadow of another unit, or pinned");
-        }
-        memcpy(&nodes[s], &nodes[u], sizeof nodes[s]);
-        units[s].shadow_of = NONE;
-        units[u].shadow = NONE;
-        list_remove(s);
-        if (units[s].maps == 0) {
-            unit_release(s);
-            s = NONE;
-        }
-    }
-    unit_release(u); /* out of the table before the shadow is put in it */
-    if (s != NONE) {
-        unit_block(s);
-    }
+    list_add(u, LIST_BLOCKS);
+    fills.loads++;
+    return u;
 }
 
 /* Make the kernel grant match the window's current unit and permissions.
@@ -1211,7 +1032,7 @@ void space_vm_busy(struct cell* c, bool busy) {
     }
 }
 
-/* The walks of every cell's windows: a split, an eviction, a commit's
+/* The walks of every cell's windows: an eviction, a commit's
  * close and its REVISIONs look at the windows of every slot in use, each up to
  * the cell's space_window_top (bedrock/cell.h), which window_set raises and
  * window_release lowers: the windows a cell maps, two for most (its heap
@@ -1229,7 +1050,7 @@ void space_vm_busy(struct cell* c, bool busy) {
 static void window_attach(struct cell* c, uint32_t w, uint32_t u, int writable) {
     struct window* win = &c->windows[w];
     if (win->space == NONE || win->unit != NONE || units[u].space != win->space
-        || units[u].index != win->index)
+        || units[u].index != win->index || win->pin != units[u].pin || (win->pin && writable))
     {
         bedrock_die("bug: a window given a unit while free, onto one, or onto another block");
     }
@@ -1238,11 +1059,6 @@ static void window_attach(struct cell* c, uint32_t w, uint32_t u, int writable) 
         win->flags |= WINDOW_OPEN;
     }
     units[u].maps++;
-    if ((win->flags & WINDOW_SNAPSHOT) != 0) {
-        units[u].snaps++;
-    } else if ((win->flags & WINDOW_WRITABLE) != 0) {
-        units[u].writers++;
-    }
     window_update(c, w);
 }
 
@@ -1256,15 +1072,68 @@ static void window_detach(struct cell* c, uint32_t w) {
         bedrock_die("a window onto a unit nothing maps");
     }
     u->maps--;
-    if ((win->flags & WINDOW_SNAPSHOT) != 0) {
-        u->snaps--;
-    } else if ((win->flags & WINDOW_WRITABLE) != 0) {
-        u->writers--;
-    }
     unit_left(c, win, win->unit);
     win->unit = NONE;
     win->flags &= (uint16_t)~WINDOW_OPEN;
     window_update(c, w);
+}
+
+/* Map verifies eagerly, even if no frame is available. Every later
+ * fill verifies the same leaf again, independent of the current root. */
+static int64_t pin_window(struct window* win, uint64_t generation) {
+    struct space_pin** head = &store_space_state(win->space)->pins;
+    uint32_t           left = pins_used;
+    for (struct space_pin* p = *head; p; p = p->next) {
+        if (left-- == 0)
+            bedrock_die("bug: cycle in snapshot pins");
+        if (p->index == win->index && p->generation == generation) {
+            if (p->unit == NONE && store_pin_read(&p->saved, NULL, &ram_node) < 0)
+                return SYS_E_IO;
+            p->refs++;
+            win->pin = p;
+            return 0;
+        }
+    }
+    if (!pins_free && pins_used == pins_max)
+        return SYS_E_FULL;
+    struct space_pin* p = pins_free ? pins_free : &pins[pins_used];
+    uint64_t          page = room_page();
+    uint64_t          at = (uint64_t)(uintptr_t)p;
+    uint64_t          from = at & ~(page - 1);
+    uint64_t          to = align_up(at + sizeof *p, page);
+    if (!room_has(room_absent((const uint8_t*)(uintptr_t)from, to - from), ROOM_STORE))
+        return SYS_E_FULL;
+    int64_t err = store_pin(win->space, win->index, &p->saved, p->words);
+    if (err)
+        return err;
+    if (pins_free)
+        pins_free = p->next;
+    else
+        pins_used++;
+    p->unit = NONE;
+    p->index = win->index;
+    p->generation = generation;
+    p->refs = 1;
+    p->next = *head;
+    *head = p;
+    win->pin = p;
+    return 0;
+}
+
+static void unpin_window(struct window* win) {
+    struct space_pin* p = win->pin;
+    win->pin = NULL;
+    if (--p->refs)
+        return;
+    struct space_pin** link = &store_space_state(win->space)->pins;
+    for (uint32_t n = 0; *link && *link != p && n < pins_used; n++)
+        link = &(*link)->next;
+    if (*link != p || p->unit != NONE)
+        bedrock_die("bug: missing or still mapped snapshot pin");
+    *link = p->next;
+    store_unpin(&p->saved);
+    p->next = pins_free;
+    pins_free = p;
 }
 
 /* Window w of cell c free again, keeping its writes with the unit; a unit
@@ -1275,10 +1144,11 @@ static void window_release(struct cell* c, uint32_t w) {
     uint32_t       u = win->unit;
     if (u != NONE) {
         window_detach(c, w);
-        if (units[u].maps == 0 && units[u].list != LIST_DIRTY && units[u].shadow_of == NONE) {
-            unit_idle(u); /* a shadow stays with its block until the commit */
-        }
+        if (!units[u].maps && units[u].list != LIST_DIRTY)
+            unit_release(u);
     }
+    if (win->pin)
+        unpin_window(win);
     win->space = NONE;
     win->index = 0;
     win->cap = 0;
@@ -1332,8 +1202,7 @@ static void discard_windows(uint32_t space, const uint64_t bits[BLOCK_WORDS]) {
         struct cell* c = bedrock_cell(k);
         for (uint32_t w = 0; w < c->space_window_top; w++) {
             const struct window* win = &c->windows[w];
-            if (win->space == space && win->unit != NONE && !(win->flags & WINDOW_SNAPSHOT)
-                && marked(bits, win->index))
+            if (win->space == space && win->unit != NONE && !win->pin && marked(bits, win->index))
                 window_detach(c, w);
         }
     }
@@ -1353,10 +1222,7 @@ static void discard_units(uint32_t space, const uint64_t bits[BLOCK_WORDS]) {
                 continue;
             unit_detach(u);
             unit_reloadable(u);
-            if (units[u].maps)
-                unit_pin(u);
-            else
-                unit_release(u);
+            unit_release(u);
         }
     }
 }
@@ -1374,8 +1240,7 @@ static void abandon(uint32_t space, bool watched) {
         const struct cell* r = bedrock_replicator_cell;
         for (uint32_t w = 0; r && w < r->space_window_top; w++) {
             const struct window* win = &r->windows[w];
-            if (win->space == space && !(win->flags & WINDOW_SNAPSHOT)
-                && store_edit(space, win->index))
+            if (win->space == space && !win->pin && store_edit(space, win->index))
                 return;
         }
         if (state->discarded)
@@ -1395,8 +1260,8 @@ static void abandon(uint32_t space, bool watched) {
 void space_discard(uint32_t space) {
     locked();
     abandon(space, false);
-    if (store_space_state(space)->units)
-        bedrock_die("bug: a unit left of a space without a capability");
+    if (store_space_state(space)->units || store_space_state(space)->pins)
+        bedrock_die("bug: a unit or pin left of a space without a capability");
 }
 
 /* A new space ends at once, so that its id finds nothing from the drop on
@@ -1657,47 +1522,20 @@ static uint32_t windows_run(struct cell* c, uint64_t count) {
     return NONE;
 }
 
-/* The unit a window of the block maps: the committed content for a
- * snapshot, the block's unit for a live map, split off from the snapshot
- * windows that share it when the map is writable (docs/snapshots.md 2).
- * NONE with *err as unit_load, or SYS_E_FULL from the split. */
-static uint32_t unit_for_window(
-    uint32_t space, uint32_t index, int writable, int snapshot, uint32_t keep, int64_t* err) {
-    uint32_t u =
-        snapshot ? unit_committed(space, index, err) : unit_load(space, index, keep, false, err);
-    if (u != NONE && writable && !snapshot && units[u].snaps != 0) {
-        *err = unit_split(u);
-        if (*err < 0) {
-            return NONE;
-        }
-    }
-    return u;
-}
-
 /* Window w of cell c, free until now, onto block index of space through
  * the capability in slot ci, with no unit and so no grant: the cell's
  * first access loads the block (window_fill), and its first store opens
  * the window (docs/m2.md 3). */
 static void window_set(
-    struct cell* c,
-    uint32_t     w,
-    uint32_t     space,
-    uint32_t     index,
-    uint32_t     ci,
-    int          writable,
-    int          snapshot) {
+    struct cell* c, uint32_t w, uint32_t space, uint32_t index, uint32_t ci, int writable) {
     struct window* win = &c->windows[w];
-    if (win->space != NONE || win->unit != NONE) {
+    if (win->space != NONE || win->unit != NONE || win->pin) {
         bedrock_die("bug: a window set that is not free");
     }
     win->space = space;
     win->index = index;
     win->cap = (uint16_t)ci;
-    win->flags =
-        (uint16_t)((win->flags & WINDOW_VM)
-                   | (snapshot   ? WINDOW_SNAPSHOT
-                      : writable ? WINDOW_WRITABLE
-                                 : 0));
+    win->flags = (uint16_t)((win->flags & WINDOW_VM) | (writable ? WINDOW_WRITABLE : 0));
     if (w >= c->space_window_top) {
         c->space_window_top = w + 1;
     }
@@ -1755,40 +1593,37 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     if (w0 == NONE) {
         return SYS_E_FULL;
     }
-    int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
-    if (writable && !snapshot && c == bedrock_replicator_cell && held_by_other(c, space)) {
+    int writable = !snapshot && (cap->rights & SYS_RIGHT_WRITE);
+    if (writable && c == bedrock_replicator_cell && held_by_other(c, space)) {
         return SYS_E_BUSY; /* a live cell holds it: the replicator writes it later (docs/kvr.md 2)
                             */
     }
-    /* A live window loads nothing here: its block is loaded at the cell's
-     * first access to it (docs/project.md 10). A snapshot window is
-     * loaded now, since it is the revision committed at the map, which a
-     * load at a later access would not find once a commit had passed
-     * (the drive keeps a block's current revision alone), and
-     * pinned, never evicted, until it goes (unit_evictable). */
+    /* Both kinds can fault in their frame later. Snapshot bindings
+     * capture and verify the committed leaf now, under the same lock. */
     for (uint64_t i = 0; i < count; i++) {
         uint32_t w = w0 + (uint32_t)i;
         c->windows[w].va = va + i * SYS_BLOCK_SIZE;
-        window_set(c, w, space, (uint32_t)(first + i), ci, writable, snapshot);
+        window_set(c, w, space, (uint32_t)(first + i), ci, writable);
         if (!snapshot) {
             continue;
         }
-        int64_t  err = 0;
-        uint32_t u = unit_for_window(space, (uint32_t)(first + i), 0, 1, NONE, &err);
-        if (u == NONE) {
+        int64_t err = pin_window(&c->windows[w], generation);
+        if (err) {
             for (uint64_t k = 0; k <= i; k++) { /* nothing of this call stays */
                 window_release(c, w0 + (uint32_t)k);
             }
             return err;
         }
-        window_attach(c, w, u, 0);
+        /* A previous reader already loaded this revision. Grant it now
+         * without taking a frame or faulting just to attach the window. */
+        uint32_t u = c->windows[w].pin->unit;
+        if (u != NONE)
+            window_attach(c, w, u, 0);
     }
     struct sys_space_info info = {
         .id = { id[0], id[1] },
         .blocks = blocks,
-        .rights = (cap->rights & SYS_RIGHT_SNAPSHOT)
-                    ? SYS_RIGHT_READ
-                    : cap->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE),
+        .rights = snapshot ? SYS_RIGHT_READ : cap->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE),
         .generation = generation,
         .flags = flags,
     };
@@ -1982,16 +1817,13 @@ static int64_t make_room(uint32_t keep) {
 /* A live frame becomes writable only after admission. Reloaded bytes
  * must be compared with the committed node, never their private node. */
 static enum space_access unit_dirty(struct cell* c, const struct window* win, uint32_t u) {
-    if (units[u].snaps)
-        bedrock_die("bug: a store under snapshot windows");
     if (units[u].list == LIST_DIRTY)
         return SPACE_ACCESS_AGAIN;
     uint32_t space = units[u].space, index = units[u].index;
     uint32_t object = c->caps.slots[win->cap].object;
     bool     was_pending = working(space, index);
     bool     fresh = !was_pending || !store_edit(space, index);
-    if (was_pending && units[u].shadow == NONE
-        && store_block_read(space, index, staged, &ram_node) < 0)
+    if (was_pending && store_block_read(space, index, staged, &ram_node) < 0)
         return SPACE_ACCESS_UNREADABLE;
     uint64_t after[BLOCK_WORDS];
     memcpy(after, pending[object], sizeof after);
@@ -2005,12 +1837,10 @@ static enum space_access unit_dirty(struct cell* c, const struct window* win, ui
         return SPACE_ACCESS_DISK;
     if (r)
         bedrock_die("bug: unknown write admission error");
-    if (was_pending) {
-        uint32_t shadow = units[u].shadow;
-        memcpy(&nodes[u], shadow == NONE ? &ram_node : &nodes[shadow], sizeof nodes[u]);
-    } else if (units[u].shadow == NONE) {
-        (void)unit_shadow(u, 0);
-    }
+    if (was_pending)
+        memcpy(&nodes[u], &ram_node, sizeof nodes[u]);
+    else
+        unit_shadow(u);
     if (fresh)
         edit_mark(u, object);
     list_remove(u);
@@ -2051,32 +1881,26 @@ static uint32_t cell_keep(const struct cell* c) {
 
 /* The first access to window w of cell c since it was mapped or its unit
  * was evicted (docs/project.md 10): the block's unit found or loaded,
- * split from snapshot windows that share it when the window is writable
- * (unit_for_window; docs/snapshots.md 2 had that at the map), and the
- * grant made, writable with the block dirty when the access is a store,
+ * and the grant made, writable with the block dirty for a store,
  * so that a first store is one exit as before. The block's load never
  * evicts the unit of the window the cell's previous fill gave one to
  * (cell_keep): an access across the boundary of two windows faults at
  * each in turn and runs once both have memory, so the second taking the
  * first's unit would have it fault for ever where the pool has one unit
- * to give. The split's shadow may evict it, keeping only the block's own
- * unit (unit_shadow): the first window then faults once more and its load
- * keeps the second's, so the access runs a load later, or the cell ends
- * there when that was the last unit to give. Space grants are non-executable. */
+ * to give. Space grants are non-executable. */
 static enum space_access window_fill(struct cell* c, uint32_t w, int store) {
     struct window* win = &c->windows[w];
     uint64_t       start = bedrock_now_ns();
-    int            writable = (win->flags & WINDOW_WRITABLE) != 0;
     uint32_t       keep = cell_keep(c);
     int64_t        err = 0;
-    uint32_t       u = unit_for_window(win->space, win->index, writable, 0, keep, &err);
+    uint32_t       u = unit_load(win, keep, &err);
     if (u == NONE) {
         return err == SYS_E_IO ? SPACE_ACCESS_UNREADABLE : SPACE_ACCESS_NO_UNIT;
     }
     enum space_access result = store ? unit_dirty(c, win, u) : SPACE_ACCESS_AGAIN;
     if (result != SPACE_ACCESS_AGAIN) {
         if (units[u].maps == 0)
-            unit_idle(u);
+            unit_release(u);
         return result;
     }
     window_attach(c, w, u, store);
@@ -2207,7 +2031,7 @@ static void say_limit(uint32_t space) {
  * every unit of the kind, once, where the cell ends. */
 static void say_no_unit(const struct cell* c, int small) {
     uint32_t dirty = 0;
-    uint32_t pinned = 0;
+    uint32_t shadows = 0;
     uint32_t free = 0;
     uint32_t held = 0;  /* free, and no block's while a busy VM may map them (unit_marked) */
     uint32_t clean = 0; /* evictable: the cell's kept one, or ones the room refused */
@@ -2222,7 +2046,7 @@ static void say_no_unit(const struct cell* c, int small) {
             clean++;
             kept += u == cell_keep(c);
         } else {
-            pinned++;
+            shadows++;
         }
     }
     print_str(BEDROCK_STDERR, " found no unit of the block pool to load it into: of the ");
@@ -2230,8 +2054,8 @@ static void say_no_unit(const struct cell* c, int small) {
     print_str(BEDROCK_STDERR, small ? " small units, " : " huge units, ");
     print_u64(BEDROCK_STDERR, dirty);
     print_str(BEDROCK_STDERR, " hold writes not yet committed, ");
-    print_u64(BEDROCK_STDERR, pinned);
-    print_str(BEDROCK_STDERR, " are pinned by snapshots or are shadows, ");
+    print_u64(BEDROCK_STDERR, shadows);
+    print_str(BEDROCK_STDERR, " are shadows, ");
     print_u64(BEDROCK_STDERR, clean);
     print_str(BEDROCK_STDERR, " are clean, ");
     print_u64(BEDROCK_STDERR, kept);
@@ -2401,10 +2225,6 @@ static void commit_write(uint32_t count) {
             edit_clean(b.space, b.edit);
         if (u == NONE)
             continue;
-        if (units[u].snaps) {
-            unit_pin(u);
-            continue;
-        }
         unit_detach(u);
         unit_reloadable(u);
         if (!b.edit)
@@ -2426,7 +2246,7 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
         int          told = 0;
         for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
-            if (win->unit == NONE || (win->flags & WINDOW_SNAPSHOT) == 0) {
+            if (!win->pin) {
                 continue;
             }
             for (uint32_t i = 0; i < n; i++) {
@@ -2449,7 +2269,7 @@ void space_watch_unlinked(uint32_t space) {
     int          told = 0;
     for (uint32_t w = 0; w < c->space_window_top; w++) {
         struct window* win = &c->windows[w];
-        if (win->space == space && (win->flags & WINDOW_SNAPSHOT))
+        if (win->space == space && win->pin)
             told |= cell_revision(c, win->cap, store_flush_target());
     }
     if (told)
@@ -3036,9 +2856,8 @@ void space_spawn(
 
 void space_report(void) {
     locked();
-    uint32_t live[2] = { 0, 0 }; /* huge, small */
+    uint32_t blocks[2] = { 0, 0 }; /* huge, small */
     uint32_t shadows[2] = { 0, 0 };
-    uint32_t pinned[2] = { 0, 0 };
     for (uint32_t u = 0; u < units_all; u++) {
         uint32_t k = (uint32_t)unit_small(u);
         if (units[u].space == NONE) {
@@ -3046,10 +2865,8 @@ void space_report(void) {
         }
         if (units[u].shadow_of != NONE) {
             shadows[k]++;
-        } else if (units[u].snapshot) {
-            pinned[k]++;
         } else {
-            live[k]++;
+            blocks[k]++;
         }
     }
     /* What the pool holds of the host's memory, in use or not: a huge
@@ -3100,7 +2917,7 @@ void space_report(void) {
         print_u64(BEDROCK_STDERR, fills.publish_most / 1000);
         print_str(BEDROCK_STDERR, " us\n");
     }
-    if (live[0] + live[1] + shadows[0] + shadows[1] + pinned[0] + pinned[1] == 0 && held == 0) {
+    if (blocks[0] + blocks[1] + shadows[0] + shadows[1] == 0 && held == 0) {
         return;
     }
     static const char* const kind[2] = { " huge units ", " small units " };
@@ -3112,12 +2929,10 @@ void space_report(void) {
         print_str(BEDROCK_STDERR, "; of ");
         print_u64(BEDROCK_STDERR, count[k]);
         print_str(BEDROCK_STDERR, kind[k]);
-        print_u64(BEDROCK_STDERR, live[k]);
+        print_u64(BEDROCK_STDERR, blocks[k]);
         print_str(BEDROCK_STDERR, " hold blocks, ");
         print_u64(BEDROCK_STDERR, shadows[k]);
-        print_str(BEDROCK_STDERR, " are shadows, ");
-        print_u64(BEDROCK_STDERR, pinned[k]);
-        print_str(BEDROCK_STDERR, " old revisions pinned");
+        print_str(BEDROCK_STDERR, " are shadows");
     }
     print_str(BEDROCK_STDERR, "\n");
 }
@@ -3194,17 +3009,9 @@ void space_snapshot_check(struct cell* c) {
     print_str(BEDROCK_STDERR, "\n");
 }
 
-/* Whether a unit holds a block of the space for a window or for writes
- * not yet committed. An old revision is not one: it is never written. */
 static int space_held(uint32_t space) {
-    if (store_space_state(space)->dirty || store_space_state(space)->discarded)
-        return 1;
-    for (uint32_t u = 0; u < units_all; u++) { /* Bound: the units; a snapshot's alone */
-        if (units[u].space == space && !units[u].snapshot) {
-            return 1;
-        }
-    }
-    return 0;
+    const struct store_space_state* state = store_space_state(space);
+    return state->dirty || state->discarded || state->units || state->pins;
 }
 
 /* The pages of block i of c's RAM that the snapshot writes, a bit each,

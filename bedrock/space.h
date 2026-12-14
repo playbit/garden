@@ -16,29 +16,28 @@ struct cell;
  * while the block is loaded. They are the slot's, reached
  * through struct cell's windows (bedrock/cell.h) and read and written by
  * bedrock/space.c in the guest. Whoever makes a slot has their storage and so their
- * size, 24 bytes a window. */
+ * size, 32 bytes a window. */
 struct window {
-    uint64_t va;    /* granted VA; retained across a deferred revoke */
-    uint32_t space; /* the store's index of the space; UINT32_MAX when the window is free */
-    uint32_t index; /* the block of it the window maps */
-    uint32_t unit;  /* the pool's unit it maps, through its grant; UINT32_MAX while it
-                       has none: mapped and not touched since, or its unit evicted, and
-                       the cell's next access exits and loads it (docs/project.md 10) */
-    uint16_t cap;   /* the slot index of the capability that mapped it */
-    uint16_t flags; /* WINDOW_* below */
+    struct space_pin* pin; /* saved committed leaf, including while the grant is absent */
+    uint64_t          va;  /* granted VA; retained across a deferred revoke */
+    uint32_t space;        /* the store's index of the space; UINT32_MAX when the window is free */
+    uint32_t index;        /* the block of it the window maps */
+    uint32_t unit;         /* the pool's unit it maps, through its grant; UINT32_MAX while it
+                              has none: mapped and not touched since, or its unit evicted, and
+                              the cell's next access exits and loads it (docs/project.md 10) */
+    uint16_t cap;          /* the slot index of the capability that mapped it */
+    uint16_t flags;        /* WINDOW_* below */
 };
 /* A window's flags. */
 #define WINDOW_WRITABLE 1u /* the capability has WRITE: a store opens the window */
 #define WINDOW_OPEN     2u /* the grant is writable: a store came, no commit since */
-#define WINDOW_SNAPSHOT 4u /* a snapshot window, read-only whatever the rights, onto the */
-                           /* block's committed content (docs/snapshots.md 2) */
 /* What the cell's VM has for the window, which is what the window's record
  * says but while the VM is busy (bedrock/cell.h, vm_busy): these two outlive
  * the window's release, being the VM's state and not the mapping's. */
-#define WINDOW_SLOT      8u  /* the task has a grant at this window's VA */
-#define WINDOW_UNSETTLED 16u /* the record changed while the VM was busy: the grant */
-                             /* is not what the record says until the cell's thread */
-                             /* settles it (space_vm_busy) */
+#define WINDOW_SLOT      4u /* the task has a grant at this window's VA */
+#define WINDOW_UNSETTLED 8u /* the record changed while the VM was busy: the grant */
+                            /* is not what the record says until the cell's thread */
+                            /* settles it (space_vm_busy) */
 #define WINDOW_VM (WINDOW_SLOT | WINDOW_UNSETTLED)
 
 #ifdef BEDROCK_RING_TEST

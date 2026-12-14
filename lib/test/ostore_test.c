@@ -3509,25 +3509,28 @@ static void shared_whole(void) {
 /* Cut the real journal on both sides of every sync. The old and new
  * free counts come from the expected leaf costs, independently of the
  * allocator's count and of the superblock it wrote. */
-static void private_cuts(uint64_t before, uint64_t after, uint8_t old, uint8_t published) {
+static void leaf_cuts(
+    uint64_t block, uint64_t before, uint64_t after, uint8_t old, uint8_t published) {
     uint64_t generation = st.flushed;
     ostore_flush_write(&st);
     check(!j_over && j_nsync == (st.fl_both ? 4 : 2), "every sync journaled");
     for (uint32_t i = 0; i < j_nsync; i++) {
         for (uint32_t pass = 0; pass < 3; pass++) {
             int sb = view_build(j_sync[i] - (pass != 0), pass == 2);
-            check(ostore_open(&vst, &dview, dev_pages) == 0, "private cut opens");
+            check(ostore_open(&vst, &dview, dev_pages) == 0, "leaf cut opens");
             check(vst.flushed == (sb ? st.fl_gen : generation), "generation at a sync cut");
             check(vst.free_pages == (sb ? after : before), "exact free count at a sync cut");
-            check(!vst.temporary_pages && !ostore_verify(&vst, vreach, 1), "private cut verifies");
-            check(ostore_block_read(&vst, 2, 0, readbuf, &nodes[0]) == 0, "recovered leaf");
+            check(
+                !vst.pin_words && !vst.temporary_pages && !ostore_verify(&vst, vreach, 1),
+                "leaf cut verifies");
+            check(ostore_block_read(&vst, 2, block, readbuf, &nodes[0]) == 0, "recovered leaf");
             check(readbuf[0] == (sb ? published : old), "only the published edit recovered");
             view_clear();
             stat_cuts++;
             stat_drops += pass == 2;
         }
     }
-    check(ostore_flush_end(&st) == st.fl_gen, "private flush ends");
+    check(ostore_flush_end(&st) == st.fl_gen, "leaf flush ends");
     journal_reset();
 }
 
@@ -3587,7 +3590,7 @@ static void private_leaves(void) {
 
     m_write(1, 0, BLOCK);
     check(flush_begin() > gen, "unrelated commit");
-    private_cuts(free, free - 3, old, old);
+    leaf_cuts(0, free, free - 3, old, old);
     free -= 3;
     check(st.free_pages == free - 11 && st.temporary_pages == 11, "still held after sync");
 
@@ -3595,7 +3598,7 @@ static void private_leaves(void) {
     check(!ostore_expand(&st, dev_pages), "grow with a private leaf");
     uint64_t grown = free + st.area_end - end;
     check(flush_begin() != 0, "two fronts");
-    private_cuts(free, grown, old, old);
+    leaf_cuts(0, free, grown, old, old);
     check(
         st.free_pages == grown - 11 && !ostore_reload(&st, &a, readbuf, &nodes[0])
             && readbuf[0] == edited,
@@ -3616,9 +3619,9 @@ static void private_leaves(void) {
     check(!ostore_tx_adopt(&st, &a) && ostore_tx_end(&st) > 0, "promote inside the older flush");
     check(st.bitmap_dirty[bitmap], "promotion dirties the bitmap again");
     check(!a.rec && st.temporary_pages == BLOCK, "only the selected places promoted");
-    private_cuts(grown, grown - 2, old, old);
+    leaf_cuts(0, grown, grown - 2, old, old);
     check(flush_begin() != 0, "publish the new root");
-    private_cuts(grown - 2, grown - 13, old, edited);
+    leaf_cuts(0, grown - 2, grown - 13, old, edited);
     check(
         !ostore_reload(&st, &b, readbuf, &nodes[0]) && !memcmp(srcbuf, readbuf, BLOCK_BYTES),
         "the other private leaf survived both flushes");
@@ -3638,7 +3641,7 @@ static void private_leaves(void) {
     uint64_t held = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES;
     check(st.temporary_pages + st.promised == held, "prepared capacity conserved");
     check(ostore_grow(&st, 4, BLOCK) == 2 * BLOCK && flush_begin(), "flush another Space");
-    private_cuts(grown - 13, grown - 15, edited, edited);
+    leaf_cuts(0, grown - 13, grown - 15, edited, edited);
     check(!ostore_reload(&st, &b, readbuf, &nodes[0]) && readbuf[0] == 9, "reload prepared");
     check(
         ostore_resume(&st, &b, &pair) && !memcmp(&pair, &saved, sizeof pair)
@@ -3661,9 +3664,31 @@ static void private_full(void) {
     enum { COUNT = SMALL_PAGES / BLOCK };
     struct ostore_private work[COUNT] = { 0 };
     check(m_create(COUNT * BLOCK, 0) == 2, "space to fill the device");
+    check(m_create(BLOCK, 0) == 3, "one whole extent to retire");
+    m_write(1, 0, 1);
     flush_now();
     journaling = 0;
-    uint64_t free = st.free_pages;
+    struct ostore_pin  pin = { 0 };
+    struct ostore_hold words[8];
+    uint64_t           p = forge_pg(st.table.rec[3].top.place[0]) * PAGE;
+    dmain.mem[p] ^= 1;
+    reports_allowed = 1;
+    check(
+        ostore_pin(&st, 3, 0, &pin, words, 8) == OSTORE_E_IO && !st.pin_words,
+        "eager verification refuses a damaged extent");
+    reports_allowed = 0;
+    dmain.mem[p] ^= 1;
+    check(!ostore_pin(&st, 3, 0, &pin, words, 8), "pin the extent");
+    memset(srcbuf, 0, BLOCK_BYTES);
+    struct ostore_tx_size size = { 0 };
+    ostore_tx_count(&st, &size, 3, 0, 0);
+    check(
+        !ostore_tx_begin(&st, size) && !ostore_tx_write(&st, 3, 0, srcbuf, NULL, &nodes[0])
+            && ostore_tx_end(&st) > 0,
+        "write zeros over the whole extent");
+    flush_now();
+    check(st.temporary_pages == BLOCK, "a retired extent still costs a block");
+    uint64_t free = st.free_pages + BLOCK;
     memset(srcbuf, 3, BLOCK_BYTES);
     uint32_t n = 0;
     while (n < COUNT && !stage(&work[n], 2, n, srcbuf))
@@ -3677,6 +3702,14 @@ static void private_full(void) {
     check(
         !ostore_reload(&st, &work[0], readbuf, &nodes[0]) && readbuf[0] == 3,
         "failed overwrite retains the previous leaf");
+    check(
+        !ostore_pin_read(&st, &pin, readbuf, &nodes[0])
+            && !memcmp(readbuf, dmain.mem + p, BLOCK_BYTES),
+        "a cold reader survives exhaustion");
+    ostore_unpin(&st, &pin);
+    check(
+        st.free_pages == left + BLOCK && !stage(&work[0], 2, 0, srcbuf),
+        "last close alone makes room for retry");
     for (uint32_t i = 0; i < n; i++)
         ostore_abandon(&st, &work[i]);
     check(
@@ -3691,6 +3724,163 @@ static void m_delete(uint32_t k) {
     live.o[k].owner = -1;
     live.o[k].held = 0;
     stat_deletes++;
+}
+
+struct reader {
+    struct ostore_pin   pin;
+    struct ostore_hold  words[OSTORE_PIN_WORDS_MAX];
+    struct ostore_block original;
+};
+
+static void pin_block(struct reader* r, uint64_t rec, uint64_t block) {
+    check(!ostore_block_read(&st, rec, block, readbuf, &r->original), "read the selected revision");
+    check(!ostore_pin(&st, rec, block, &r->pin, r->words, OSTORE_PIN_WORDS_MAX), "pin the leaf");
+}
+
+/* Independently reconstruct the union of the saved leaves and the tree
+ * on disk. Check every bit and every extent, including shared pages. */
+static void check_readers(struct reader* readers, uint32_t count, uint64_t retired) {
+    static uint8_t wanted[2 * SMALL_PAGES];
+    check(st.pages <= sizeof wanted && !st.changed, "check pins after publication");
+    memset(wanted, 0, sizeof wanted);
+    check(
+        !ostore_open(&vst, &dview, dev_pages) && !ostore_verify(&vst, vreach, 1),
+        "durable reach without pins");
+    for (uint32_t i = 0; i < count; i++) {
+        struct reader* r = &readers[i];
+        check(!ostore_pin_read(&st, &r->pin, readbuf, &nodes[0]), "read without a resident frame");
+        for (uint32_t j = 0; j < BLOCK; j++) {
+            uint8_t hash[HASH];
+            sha256(readbuf + (uint64_t)j * PAGE, PAGE, hash);
+            check(!memcmp(hash, r->original.hash[j], HASH), "reader kept the original bytes");
+            if (r->original.place[j])
+                wanted[r->original.place[j]] = 1;
+        }
+        const struct ostore_ptr* leaf = &r->pin.leaf;
+        if (leaf->place[1]) {
+            uint32_t len = forge_form(leaf->place[0]) == OSTORE_FORM_DENSE1 ? 5 : 1;
+            for (uint32_t c = 0; c < 2; c++)
+                memset(wanted + forge_pg(leaf->place[c]), 1, len);
+        }
+    }
+    uint64_t free = 0;
+    for (uint64_t e = 0; e < st.extents; e++) {
+        uint32_t n = 0;
+        for (uint64_t p = e * BLOCK; p < (e + 1) * BLOCK; p++) {
+            int durable_page = vreach[p].kind != 0;
+            int used = durable_page || wanted[p];
+            check((int)(st.live[p / 64] >> (p % 64) & 1) == used, "exact live bitmap");
+            check(
+                (int)(st.temporary[p / 64] >> (p % 64) & 1) == (used && !durable_page),
+                "only retired places held back");
+            n += !used;
+        }
+        check(n == st.efree[e], "exact free count per extent");
+        free += n;
+    }
+    check(
+        st.free_pages == free && vst.free_pages == free + retired && st.temporary_pages == retired
+            && !st.next_pages && !st.prior_pages,
+        "exact live and durable counts");
+}
+
+static void pinned_whole(void) {
+    fresh_on(265, 2 * SMALL_PAGES, SMALL_PAGES);
+    check(m_create(BLOCK, 0) == 2, "one block");
+    m_write(0, 0, 1);
+    check(m_clone(0) == 3, "clone owns the original extent too");
+    op_flush(0);
+    phase = "pinned whole extent and dense replacement";
+    struct reader r[3] = { 0 };
+    uint64_t      free = st.free_pages;
+    check(
+        ostore_pin(&st, 2, 0, &r[0].pin, r[0].words, 7) == OSTORE_E_FULL && !st.pin_words
+            && st.free_pages == free,
+        "short pin storage leaves no holds");
+    pin_block(&r[1], 2, 0);
+    pin_block(&r[2], 2, 0);
+    uint8_t old = readbuf[0];
+    check(r[1].pin.count == 8, "eight words per whole extent");
+    m_write(0, 0, BLOCK);
+    pin_block(&r[0], 2, 0);
+    uint8_t edited = readbuf[0];
+    check(!st.next_pages && st.free_pages == free - 11, "clone still shares 511 pages");
+    m_delete(1);
+    walk_out(0);
+    check(st.next_pages == 1 && flush_begin(), "the clone retires just page zero");
+    leaf_cuts(0, free, free - 10, old, edited);
+    check_readers(r, 3, 1);
+
+    struct ostore_tx_size size = { 0 };
+    ostore_tx_count(&st, &size, 2, 0, 0);
+    check(
+        !ostore_tx_begin(&st, size) && !ostore_tx_write(&st, 2, 0, NULL, NULL, NULL)
+            && ostore_tx_end(&st) > 0 && st.next_pages == BLOCK + 10,
+        "discard dense leaf");
+    uint64_t end = st.area_end;
+    check(!ostore_expand(&st, dev_pages) && flush_begin(), "grow with pending and retired pins");
+    ostore_unpin(&st, &r[2].pin);
+    leaf_cuts(0, free - 10, free + BLOCK + st.area_end - end, edited, 0);
+    check_readers(r, 2, BLOCK + 11);
+    ostore_unpin(&st, &r[1].pin);
+    check_readers(r, 1, BLOCK + 10);
+    ostore_unpin(&st, &r[0].pin);
+    check_readers(r, 0, 0);
+    check(!st.pin_words && !ostore_flush_begin(&st), "dropping pins needs no publication");
+}
+
+static void pinned_sparse(void) {
+    fresh(266);
+    check(m_create(18 * BLOCK, 0) == 2, "an object with an upper path");
+    struct ostore_pin zero = { 0 };
+    check(!ostore_pin(&st, 2, 17, &zero, NULL, 0) && !st.pin_words, "zeros need no hold");
+    m_write(0, 17, BLOCK);
+    op_flush(0);
+    phase = "pin across deletion, record reuse and an older flush";
+    struct reader r[2] = { 0 };
+    uint64_t      free = st.free_pages;
+    pin_block(&r[1], 2, 17);
+    uint8_t first = readbuf[0];
+    m_write(0, 17, BLOCK);
+    check(flush_begin() && st.prior_pages >= 5, "exclude the first revision");
+    pin_block(&r[0], 2, 17);
+    uint8_t second = readbuf[0];
+    m_delete(0);
+    walk_out(0);
+    check(st.next_pages == 5 && !ostore_record(&st, 2), "retire leaf and both upper nodes");
+    uint64_t during = st.free_pages;
+    ostore_unpin(&st, &r[1].pin);
+    check(st.free_pages == during, "early close cannot recycle before sync");
+    leaf_cuts(17, free, free, first, second);
+    check(!st.temporary_pages && st.next_pages == 5, "later releases still pending");
+    check(m_create(18 * BLOCK, 0) == 2, "reuse the record while its reader lives");
+    m_write(0, 17, BLOCK);
+    check(flush_begin(), "publish the reuse");
+    leaf_cuts(17, free, free, second, srcbuf[0]);
+    check_readers(r, 1, 3);
+    check(
+        !ostore_pin_read(&st, &zero, readbuf, &nodes[0]) && all_zero(readbuf, BLOCK_BYTES),
+        "zero revision survives reuse");
+    ostore_unpin(&st, &zero);
+
+    uint64_t p = r[0].original.place[0] * PAGE;
+    uint64_t a = forge_pg(r[0].pin.leaf.place[0]) * PAGE;
+    uint64_t b = forge_pg(r[0].pin.leaf.place[1]) * PAGE;
+    reports_allowed = 1;
+    dmain.mem[p] ^= 1;
+    check(
+        ostore_pin_read(&st, &r[0].pin, readbuf, &nodes[0]) == OSTORE_E_IO,
+        "no fallback to newer data");
+    dmain.mem[p] ^= 1;
+    dmain.mem[a] ^= 1;
+    check(!ostore_pin_read(&st, &r[0].pin, readbuf, &nodes[0]), "second copy still protected");
+    dmain.mem[b] ^= 1;
+    check(
+        ostore_pin_read(&st, &r[0].pin, readbuf, &nodes[0]) == OSTORE_E_IO,
+        "both node copies lost");
+    reports_allowed = 0;
+    ostore_unpin(&st, &r[0].pin);
+    check_readers(r, 0, 0);
 }
 
 /* The refusals, and an object's life: deleted while held it is found by
@@ -4607,6 +4797,8 @@ int main(int argc, char** argv) {
     }
     private_leaves();
     private_full();
+    pinned_whole();
+    pinned_sparse();
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run_seed(seed, 4 * SMALL_PAGES, SMALL_PAGES, OPS);
     }

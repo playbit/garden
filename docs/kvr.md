@@ -31,10 +31,9 @@ flowchart LR
   (docs/snapshots.md 3), so that it knows the committed root. For a
   session it maps the whole store as a snapshot in
   one call, which is one consistent revision, opens it read-only with
-  `kv_open` and attaches a `kvt`; the engine reads from that. A snapshot
-  maps the block's unit in the pool, or its shadow (docs/snapshots.md
-  2), and reads the drive only for a block no one has loaded. Nothing
-  the replicator reads is ever a page a program is writing.
+  `kv_open` and attaches a `kvt`; the engine reads from that. Readers of
+  the same revision can share a [reloadable frame](snapshots.md).
+  Nothing the replicator reads is ever a page a program is writing.
 - **Serving** is from a snapshot, always. **Pulling** lands in one of two
   places. A store no live cell holds a capability to: the replicator
   opens it with WRITE, runs the puller as K3 does, one transaction, and
@@ -66,14 +65,9 @@ flowchart LR
   lock, so that one call is one consistent revision of the range. The
   windows are read-only whatever the capability's rights, READ suffices,
   and a store through one is a data abort: the fault record of
-  tests/readonly, not the opening of the window. Each block's window maps
-  the block's unit in the pool while nothing can write it, else its
-  shadow, the committed content, which is never written and never dirty
-  (docs/snapshots.md 2); the drive is read once for a block no one has
-  loaded. The cost is a memslot per block, a copy of 2 MiB when the
-  owner is writing, and a unit of the pool only for an old revision the
-  holder still reads after a commit, or after the discard of what a
-  cell that ended left uncommitted (docs/snapshots.md 2).
+  tests/readonly, not the opening of the window. Each window
+  [pins a verified leaf](snapshots.md#2-the-pools-rules) at map time.
+  Eviction drops the grant. A later access reloads the original bytes.
 - **Pinned.** Later commits of the space do not change what the holder
   sees: the revision guarantee of docs/hypercell.md 2. When a transaction
   of the space ends, every cell with a snapshot window onto it gets

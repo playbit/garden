@@ -508,8 +508,9 @@ end frees.
 
 A page in use by the superblock on disk is never overwritten. A page
 that is released is written again only after the flush that made its
-release durable has ended: the bitmap a flush writes has it free, and
-Bedrock gives it out again once that flush's superblock is on the drive.
+release durable has ended and its last volatile reader has closed.
+The durable bitmap excludes the page at that flush even if a reader
+remains. After a crash no reader survives and the page is free.
 A flush writes the state as it was at one moment, its begin, and Bedrock
 goes on while it is written (docs/m3.md 3): a transaction that ends
 after the begin is in the flush after it.
@@ -587,8 +588,7 @@ meta page of zeros is a new store, since a block never written reads as
 zero. The tree's committer writes `flags` and `hash` at every commit; a
 fork and a root set copy them with the page, a drop clears them, a
 compaction keeps them; a transaction that is not the tree's leaves them as
-they were. A meta page at version 1 is refused (docs/snapshots.md decision
-6).
+they were. A meta page at version 1 is refused (docs/snapshots.md 3).
 
 ### Tree pages and overflow pages
 

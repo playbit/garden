@@ -1,154 +1,60 @@
-# K6: snapshots in the pool, and the root in the meta page
+# Snapshot windows and the root in the meta page
 
-A snapshot window pins committed blocks read-only. Readers can share a committed live frame. When a writable and a snapshot window need different
-revisions, the pool separates them before granting write access and keeps the old unit until
-its last reader closes. The replicator reads a tree's root hash from its
-watch on the meta page. [Pool rules](#2-the-pools-rules) ·
-[Meta page format](store.md#the-meta-page-page-0) · [Snapshot measurements](measurements/k6-snapshots.md)
+A snapshot window selects a committed revision at map time. Its
+read-only grant can come and go. The replicator reads a tree's root
+hash through a watch on the meta page.
+[Pool rules](#2-the-pools-rules) · [Meta page format](store.md#the-meta-page-page-0)
 
 ## 1) The model
 
 ```mermaid
 flowchart LR
-  subgraph pool["the block pool"]
-    U["the block's unit<br/>live windows, writable or not"]
-    S["its shadow: the committed content<br/>snapshot windows"]
-  end
-  U -- "SPACE_DISCARD with snapshot readers" --> X
-  U -- "a writable window made under snapshots,<br/>or a snapshot taken under a writable window:<br/>a copy, 60 µs" --> S
-  U -- "the first store with no snapshot sharing:<br/>a copy, as K5" --> S
-  S -- "COMMIT: the diff against it#59; then pinned by its windows<br/>as the old revision, or freed" --> X["an old revision in a unit of its own,<br/>until its last window goes"]
-  D["Committed tree"] -->|verified load| U
-  U -->|spill after revocation| P["Private leaf"]
-  P -->|verified live reload| U
-  P -->|adopt at commit| D
+  A["Reader A, block 17"] --> P["Pin on leaf 7"]
+  B["Reader B, block 17"] --> P
+  P -->|read and verify| R["Read-only frame, blue"]
+  R -->|eviction drops both grants| P
+  L["Live windows"] --> W["Writable frame, green"]
+  W -->|spill| D["Private leaf"]
+  D -->|commit| C["Committed leaf 8"]
+  C -->|REVISION to each watching handle| B
 ```
 
-- **Live reads** see a pending replacement when one exists. A private
-  leaf reloads read-only and a discard reads as zeros. In either case
-  a snapshot loads the committed block separately. Without a pending
-  edit, read-only live windows can share committed bytes with snapshots
-  until a writable window touches the block.
-- **The committed content parts from the live content by a copy**, into
-  a free unit, the shadow of docs/revisions.md 3, which the commit diffs
-  against. K5 took it at the first store, lazily, since a writable
-  window that never stores wants no copy. K6 keeps that where no snapshot
-  shares the unit, and takes it before the first store where one does:
-  when a writable window's first access finds a unit that snapshot
-  windows share, the snapshot windows move to the copy; when a snapshot
-  is taken of a clean unit under a writable window, the snapshot maps
-  the copy. Either way the first store finds the shadow in place and
-  copies nothing.
-- **A snapshot of a dirty block** maps its shadow. A dirty block with no
-  shadow, because the pool had no free unit at its first store, reads
-  its committed revision into a unit, as today, and that unit becomes
-  the shadow: its content is what the unit's level 1 node describes, so the commit
-  diffs against it as against any shadow.
-- **At the commit** the live unit becomes the committed content again.
-  The shadow is detached: freed when no window maps it, else kept as the
-  old revision, pinned, never found for a mapping, freed when its last
-  window goes. The holders hear `REVISION` as before; one that remaps
-  gets the live unit, clean, or its new shadow. A discard also detaches
-  the block's own unit when snapshots map it. Those windows pin their
-  original bytes through commit and last close.
-- **The pool holds as many mappings as it did**: a shadow no window maps
-  is disposable and evicted for a load, as since K5 step 3; one that
-  windows map is a mapping's and stays. A snapshot pins a unit of its own
-  only for an old revision someone still reads, or for a block whose
-  owner is writing, where the shadow exists anyway.
+A and B still read blue after the commit, including on a first access.
+A remap selects green. The pin saves the v7 leaf pointer and the
+[allocation bits it needs](persistent-memory.md#readers-and-publication).
+The store can recycle unrelated pages, upper nodes and even the old
+record independently of the pin.
 
 ## 2) The pool's rules
 
-Queue membership records whether a resident unit needs staging. A pending
-edit survives eviction in the Space's working set. The pool has two kinds of unit
-(docs/revisions.md 3): block 0 of a space is in a small unit, on the
-host's small pages, and every later block in a huge one. A block's
-shadow and old revisions are of its kind, so the rules below hold for
-each kind on its own, and a unit is taken and evicted among its kind.
-The meaning of the fields after K6:
+[Bedrock](../bedrock/space.c) serializes the following operations under
+its lock. Block zero uses the sparse pool and later blocks use huge units.
 
-| unit | `shadow_of` | `snapshot` | found by `unit_find` | mapped by |
-|---|---|---|---|---|
-| the block's unit | NONE | 0 | yes | live windows; snapshot windows while clean with no writable window, when the unit holds the committed bytes |
-| its shadow, the committed content | the block's unit | 0 | no | snapshot windows |
-| an old revision | NONE | 1 | no | snapshot windows, until the last goes |
-
-The operations, each under Bedrock's lock:
-
-- **`SPACE_MAP` with `SYS_SPACE_MAP_SNAPSHOT`** of block *b*: `U` is the
-  block's unit, loaded if absent. With a pending replacement, snapshot-only windows can share the original
-  unit until a live access or commit detaches it. If a live window maps
-  working bytes or zeros, the snapshot takes a shadow read from disk. For an
-  ordinary dirty block: its
-  shadow `S`, or, when it has none, a unit read from the committed
-  revision that becomes its shadow; the window maps `S`. If `U` is clean
-  and a writable window maps it in any cell (one that has touched it: a
-  live window gets its unit at its first access, docs/project.md 10),
-  or it has a shadow already:
-  its shadow `S`, taken now as a copy of `U` when it has none; the
-  window maps `S`. If `U` is clean with no writable window and no
-  shadow: the window maps `U`. So a unit never carries both a shadow and
-  snapshot windows, which is what the split below requires. A copy or a
-  read that finds no unit fails the map with `SYS_E_FULL`, nothing of
-  the call staying, as today.
-- **`SPACE_MAP` with WRITE**, live: no unit; the window's first
-  access, a load or a store, finds or loads `U` (`window_fill`). If `U`
-  is clean, has no shadow and snapshot windows map it: a copy `S` is
-  taken, `U`'s shadow, and every snapshot window onto `U`, in every
-  cell, is remapped onto `S`, read-only as it was. Then the window maps
-  `U`, read-only until its first store, as docs/m2.md 3 says, or
-  writable with `U` dirty when the access was the store. When no unit
-  can be had for `U` or for `S`, the cell ends at that access.
-- **The first store** (`window_open`): when `U` has no shadow, a copy is
-  taken if a unit is free, as K5 step 3 does; when it has one, nothing.
-  Either way the store lands in `U`.
-- **The commit** (`commit_write`): the diff against the shadow, or the
-  hashing when there is none; then the shadow detached: `U.shadow` NONE,
-  `S.shadow_of` NONE, `S` free when `S.maps` is 0, else `S.snapshot` 1.
-- **The discard under the replicator's watch** (`space_cap_gone`):
-  pending writes are abandoned when only the replicator and snapshot
-  holders remain and the replicator has no live window onto a pending
-  data block. An evicted frame still has a bound window. Each shadow
-  detaches as at a commit, with
-  no `REVISION`, since nothing was committed: free when `S.maps` is 0,
-  else `S.snapshot` 1, the old revision the watch's window maps until
-  the store's next commit.
-- **A snapshot window released**: `S.maps` down by one; `S` free when
-  that reaches 0 and `S` is an old revision; a shadow stays with its
-  block, evictable while nothing maps it.
-- **Last live window released.** A dirty unit stays until spill,
-  abandonment or commit. A reloadable unit can go immediately. Its
-  shadow can take its place only if both still hold the same committed
-  content. Otherwise mapped shadows remain pinned separately.
-- **Eviction** prefers disposable shadows, then reloadable units, then
-  dirty units. All live grants leave before a spill. Snapshot windows
-  keep their original bytes and hear no event from eviction.
-
-```mermaid
-stateDiagram-v2
-  [*] --> Clean: loaded
-  Clean --> Clean: a snapshot window shares the unit (no writable window)
-  Clean --> Split: a writable window under snapshots, or a snapshot under a writable window (a copy)
-  Clean --> Dirty: the first store (a copy if a unit is free, as K5)
-  Split --> Dirty: the first store (no copy)
-  Dirty --> Private: spill after revocation
-  Private --> Private: verified live read
-  Private --> Dirty: admit rewrite
-  Private --> Clean: COMMIT adopts the leaf
-  Private --> [*]: last live close
-  Dirty --> Clean: COMMIT (the shadow pinned as an old revision while mapped, else freed)
-  Dirty --> [*]: the last capability but the replicator's goes (the unit freed, the shadow pinned as an old revision while mapped, else freed)
-  Split --> Clean: the writable window and the live windows go: the shadow takes over as the block's unit, its snapshots sharing it
-```
-
-Invariants, asserted where they are cheap: a snapshot window is never
-writable; a unit a snapshot window maps that is not the block's unit is
-its shadow or an old revision; a dirty unit has no snapshot windows of
-its own, they are on its shadow; a unit with snapshot windows has no
-shadow; the shadow holds the committed bytes and their level 1 node
-(docs/revisions.md 3), which holds because it is copied while the unit is
-clean or read from the revision, and never written, and is why a shadow
-can take the unit's place with its node.
+- **Map.** Verify every selected leaf eagerly. A reader of the same
+  Space, index and generation shares the pin. If that pin has a frame,
+  grant it read-only during the map. Otherwise verify the leaf without
+  taking a frame.
+  An I/O error or lack of pin storage rolls back the entire range
+  with `SYS_E_IO` or `SYS_E_FULL`.
+- **Read.** On a fault, use the pin's frame or reload through its saved
+  pointer and check hashes again. Never fall back to the current tree.
+  A snapshot has no writable grant, even through a WRITE handle.
+  A checked prepare can report a later read error or frame shortage.
+  An unsatisfied ordinary fault ends the accessing cell.
+- **Write.** Live windows use the Space's working block. A snapshot
+  has a separate cache entry, so both can be resident at once.
+  A first store may take a disposable shadow for the commit diff.
+  No window maps a shadow.
+- **Evict.** Prefer shadows, then reloadable frames of either view,
+  then dirty frames. Revoke every grant on the victim. A stopped VM
+  settles deferred revokes before resuming. The pin survives without
+  a grant and reloads on demand.
+- **Commit.** Publish live edits and discard the diff shadows. Deliver
+  one `REVISION` per watching handle, including handles with no grants.
+  Eviction, discard and abandonment leave the selected revision alone.
+- **Close.** Release the grant if present and return a clean frame when
+  its last mapping leaves. The last window for a pin drops its holds
+  without reading storage. Reuse also requires a durable release.
 
 ## 3) The root in the meta page
 
@@ -183,129 +89,25 @@ that has the page and nothing else, which the replicator's watch is.
 
 ## 4) The replicator
 
-- **The watch** stays a snapshot of block 0 of every store, now a window
-  onto the block's unit or shadow: no unit of its own while the store is
-  loaded, and one read, once, for a store no cell has loaded.
-- **The root** is read from the watch's page: `kv_root_hash` on it, after
-  a remap at `REVISION`. No store is opened and no snapshot of the whole
-  store is taken to learn a root. The magic and the TREE flag say whether
-  the store is a tree, where `kvt_info` over an opened snapshot said it.
-- **The sessions** map the whole store as a snapshot as before, now at
-  the pool's price: nothing for a store whose owner is quiet, a copy per
-  block the owner is writing, a read per block no one has loaded.
-- Nothing in the frames, the rounds, the collect mode or the owner path
-  changes.
+The watch pins block zero. On `REVISION`, map through a fresh handle
+before closing the old watch. Keep the old watch if the map fails.
+A concurrent commit can notify the new handle and cause another remap.
+`kv_root_hash` reads the committed root from this page alone. A session
+that needs the tree maps the whole store at one revision. A pull records
+the remote root it actually pulled, since a hint can arrive mid-session.
 
-## 5) In Bedrock, `lib` and the tools
+## 5) Checks
 
-- `bedrock/space.c`: the snapshot map's choice of unit, the split at a
-  writable map, the shadow kept while mapped, the release and eviction
-  rules (section 2). `bedrock/store.c`: untouched. `cell/sys.h`: untouched.
-- `lib/kv.c`, `lib/kv.h`: the root entry, `kv_root_hash`, the hash
-  through the writer at commit, the version. `lib/kvt.c`: `kvt_commit`
-  writes it; `kvt_verify` checks it. `lib/test/kv_test.c` and
-  `lib/test/kvt_test.c` model the entry.
-- `sys.replicator`: section 4. `docs/store.md`: the meta page.
-
-## 6) Programs
-
-- **`tests/revision`** and **`tests/revreader`** as docs/kvr.md 7, with the
-  writer closing its store's handle after every commit and opening it
-  again before the next write, so that the reader's snapshot takes every
-  path in turn: the shared unit while the writer holds nothing, the copy
-  when the writer maps WRITE under it, the shadow while the writer is
-  mid-round, and the old revision pinned across a commit. The reader
-  prints a snapshot of 1 block and of 32 timed as before.
-- **`tests/pressure`** as docs/revisions.md 6, with its snapshot of block
-  0 now mapping the block's shadow and taking no unit, and a snapshot of
-  a block that never got a shadow reading the committed revision into a
-  unit that becomes its shadow, the commit line saying one fewer block
-  hashed without one.
-- **`tests/kvt`**: every root hash it prints read back from the meta page
-  too; **`lib/test/kv_test.c`**: the entry across forks, root sets, drops
-  and compactions; **`lib/test/kvt_test.c`**: the meta page's hash equal
-  to `kvt_root_hash` after every transaction.
-- The apps of K1 to K5 unchanged, `tests/pages` and `tests/bench` among
-  them: their numbers taken again where the pool changed.
-
-## 7) Acceptance
-
-1. `./run.sh _build/tests/revision.bin _build/tests/revreader.bin`: ten
-   committed records read through snapshots that took each path, no
-   torn read, a fault record at the end; the snapshot of 32 blocks
-   under a millisecond when the writer is quiet.
-2. `_build/kvtest` and `_build/kvttest` pass with the entry's checks;
-   `tests/kv`, `tests/kvt`, `tests/kvsync` and the replicator apps run on a
-   fresh image as before; a version 1 meta page is refused.
-3. Two Gardens linked with `sys.replicator` and `tests/journal`, then
-   `tests/kvrbench`, as docs/kvr.md 8: the same convergence; Bedrock's store
-   report and the replicator's lines show no store opened at a
-   `REVISION`.
-4. docs/measurements/ has, before and after: a snapshot mapping of 1
-   and 32 blocks, shared, split and from the drive; the `REVISION` to
-   the reader; an idle round; a pull of 10 and 1,000 entries; a commit
-   on one Garden to the notice on the other; the pool units the
-   replicator holds with 1 and with 10 tree stores watched.
-5. Tiger style: no new table; every loop over the units and the windows
-   bounded as today; the invariants of section 2 asserted; a snapshot
-   window never writable.
-
-## 8) Watch lifetime
-
-On `REVISION`, map block zero through a fresh handle before closing the
-old one. A concurrent commit can notify the new handle and cause another
-remap. If the pool is full, keep the old watch. A pull records the remote
-root it actually pulled, since a hint can arrive mid-session. A direct
-page-range snapshot without a window remains open.
-
-## 9) Decisions
-
-What else was considered is in parentheses.
-
-1. **One copy of the committed content in the pool.** A snapshot window
-   maps the block's unit while it is clean and unwritten, else its
-   shadow, which K5 keeps for the diff anyway; the drive is read only for
-   a block no one has loaded. (A unit per snapshot, read from the drive:
-   2 MiB and 512 hashes per block per snapshot, and a unit held per
-   watch. Pages shared between units: a window is one memslot over one
-   unit, and 512 memslots per block is not a pool.)
-2. **The split before the first store, never at it.** A map is an op
-   and can say `SYS_E_FULL`; a store cannot, so the copy a snapshot
-   needs is taken when the snapshot is made, or at the writable live
-   window's first access, which loads its block (docs/project.md 10)
-   and ends the cell when no unit can be had, as a load does; the first
-   store finds the copy. Where no snapshot shares the unit, the first store
-   copies lazily as K5 does, so that a writable window that never
-   stores costs nothing. (A copy at every writable map: a program that
-   maps 256 blocks and touches one would fill the pool with shadows.)
-3. **The snapshot windows move to the copy; the live unit keeps its
-   identity.** The block's unit stays what `unit_find` finds and what
-   every live window maps; the few snapshot windows are remapped in
-   their cells' VMs, as `commit_close` remaps windows in other cells
-   today. (The writable mapping taking the copy: every live window of
-   the block would move, and a read-only live window in another cell
-   would read stale content.)
-4. **A shadow with windows outlives its commit as the old revision.**
-   The revision guarantee of docs/hypercell.md 2 holds for the holder,
-   who hears `REVISION` and remaps when it wants the new one. (Freeing
-   the shadow at commit and remapping its holders onto the live unit:
-   a reader's revision changed under it without its say.)
-5. **The root hash in the meta page, written by the tree's committer.**
-   The replicator learns a root from one page, and a program that shows
-   a store's root reads a field. The flag says tree, since an empty
-   tree's hash is zero. (`kvt_info` over a snapshot of the whole store
-   at every `REVISION`: a store opened, a reader begun and the top
-   sought, for one hash. A hash kept by Bedrock: Bedrock knows no trees.)
-6. **The meta page is version 2 and version 1 is refused.** Garden is
-   unreleased (docs/revisions.md decision 6). (Reading both: a second
-   shape of the entry kept for data no one has.)
-7. **A shadow a window maps is not evicted.** It is a mapping's unit;
-   the pool holds as many mappings as it did, since a snapshot no longer
-   takes a unit beside the shadow. (Evicting it and moving its windows
-   to a fresh read of the revision: a read under pressure, for a reader
-   that may be mid-page.) Since clean blocks are evicted
-   (docs/project.md 10) the rule covers every unit a snapshot window
-   maps, the block's own among them, and an old revision: a snapshot's
-   window loads at the map and keeps its unit, since a load at a later
-   access would read whatever is committed then, and the drive keeps
-   no revision but the current one (docs/store.md, "Reading").
+- [The ring model](bedrock_plan.md) shares a snapshot frame between
+  cells, evicts both grants during a deferred revoke and checks that a
+  cold window still receives its event and reloads its original bytes.
+- `tests/revision` with `tests/revreader` checks ten committed rounds,
+  a writer closing and reopening its handle, and the final fault on a
+  snapshot store. The reader [times mapping and first reads](measurements/revision-latency.md#map-through-first-access)
+  of one and 32 blocks.
+- [Pressure](../tests/pressure.c) keeps two snapshots larger than the
+  2 GiB guest's huge pool across publication. [The store model](../lib/test/ostore_test.c)
+  checks physical reachability through deletion, growth and power cuts.
+- [Replication](kvr.md#8-acceptance) checks convergence and updates
+  through live owners. The KV and KVT models check root hashes through
+  forks, root sets, drops and compaction.
