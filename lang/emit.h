@@ -441,10 +441,11 @@ const char* lvalue(struct emitter* em, const char* s, uint32_t t, char* buf);
  * temporary named by out. */
 void xcons(struct emitter* em, uint32_t n, const char* dst, char* out);
 /* xcons in two steps, for a place taken after the values ran: every
- * fixed-size field's value into vals, then the stores into dst; 0 from the
+ * fixed-size field's temporary name (at most fr->D<id>_t<id>) or 0 into
+ * vals, then the stores into dst; 0 from the
  * first when the checker reported the construction. */
-int  cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]);
-void cons_store(struct emitter* em, uint32_t n, char vals[][CX_MAX], const char* dst);
+int  cons_values(struct emitter* em, uint32_t n, char vals[][CNAME_MAX]);
+void cons_store(struct emitter* em, uint32_t n, char vals[][CNAME_MAX], const char* dst);
 /* The lvalue of a field or index to assign to, with the field's declared
  * type: a link field as its int32_t. */
 void xplace(struct emitter* em, uint32_t n, char* out, uint32_t* decl);

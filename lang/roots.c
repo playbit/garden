@@ -3111,7 +3111,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
     } else if (d != 0) {
         fields = at(st, at(st, st->ck->defs[d].node)->a)->a;
     }
-    uint32_t captured[FN_PARAMS_MAX] = { 0 };
+    uint32_t captured[FIELDS_MAX] = { 0 };
     uint32_t passes = is_varsize(st, ntype(st, n)) ? 3 : 2;
     for (uint32_t pass = 0; pass < passes; pass++) {
         uint32_t next = fields;
@@ -3119,7 +3119,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
         for (uint32_t a = e->a; a != 0; a = at(st, a)->next, i++) {
             /* cons_store consumes a fixed field before building any
              * variable-size fields that follow it in source order. */
-            if (pass == 2 && i < FN_PARAMS_MAX && captured[i]) {
+            if (pass == 2 && i < FIELDS_MAX && captured[i]) {
                 uint32_t b = captured[i];
                 bit_set(st->borrowed, b, bit_get(hs.borrowed, b));
             }
@@ -3168,7 +3168,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                 && moved_get(st, v.place.id) && has_handle(st, ft))
             {
                 bit_set(st->borrowed, v.place.id, 1);
-                if (i < FN_PARAMS_MAX)
+                if (i < FIELDS_MAX)
                     captured[i] = v.place.id;
             }
             place_text(st, value, buf, 0);

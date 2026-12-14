@@ -1142,7 +1142,7 @@ static uint32_t cons_def(struct emitter* em, uint32_t n, uint32_t* fields, uint6
 void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
     uint32_t fields;
     uint64_t tag;
-    char     vals[FN_PARAMS_MAX][CX_MAX];
+    char     vals[FIELDS_MAX][CNAME_MAX];
     if (cons_def(em, n, &fields, &tag) == 0) {
         strcpy(out, "0");
         return;
@@ -1156,7 +1156,7 @@ void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
     cons_store(em, n, vals, out);
 }
 
-int cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]) {
+int cons_values(struct emitter* em, uint32_t n, char vals[][CNAME_MAX]) {
     const struct node* e = at(em, n);
     uint32_t           fields;
     uint64_t           tag;
@@ -1165,10 +1165,11 @@ int cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]) {
         return 0;
     }
     uint32_t next = fields;
-    for (uint32_t a = e->a; a != 0 && count < FN_PARAMS_MAX; a = at(em, a)->next, count++) {
+    for (uint32_t a = e->a; a != 0 && count < FIELDS_MAX; a = at(em, a)->next, count++) {
         uint32_t value = at(em, a)->kind == N_NAMED ? at(em, a)->a : a;
         uint32_t field = cons_field(em, fields, a, &next);
         char     v[CX_MAX];
+        char     tmp[CX_MAX];
         vals[count][0] = 0;
         if (field == 0) {
             continue;
@@ -1183,19 +1184,21 @@ int cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]) {
         {
             xemit(em, value, v);
             if (is_ref_type(em, ntype(em, value))) {
-                temp_init(em, ntype(em, value), v, vals[count]); /* the reference, stored below */
+                temp_init(em, ntype(em, value), v, tmp); /* the reference, stored below */
+                strcpy(vals[count], tmp);
             } else {
                 strcpy(vals[count], "0"); /* None */
             }
             continue;
         }
         xas(em, value, ft, v);
-        temp_init(em, ft, v, vals[count]);
+        temp_init(em, ft, v, tmp);
+        strcpy(vals[count], tmp);
     }
     return 1;
 }
 
-void cons_store(struct emitter* em, uint32_t n, char vals[][CX_MAX], const char* dst) {
+void cons_store(struct emitter* em, uint32_t n, char vals[][CNAME_MAX], const char* dst) {
     const struct node* e = at(em, n);
     uint32_t           fields;
     uint64_t           tag;
@@ -1215,7 +1218,7 @@ void cons_store(struct emitter* em, uint32_t n, char vals[][CX_MAX], const char*
     }
     cons_zero(em, n, fields, prefix, em->ck->defs[d].kind == D_VARIANT);
     uint32_t next = fields;
-    for (uint32_t a = e->a; a != 0 && count < FN_PARAMS_MAX; a = at(em, a)->next, count++) {
+    for (uint32_t a = e->a; a != 0 && count < FIELDS_MAX; a = at(em, a)->next, count++) {
         uint32_t value = at(em, a)->kind == N_NAMED ? at(em, a)->a : a;
         uint32_t field = cons_field(em, fields, a, &next);
         char     place[CX_MAX];
@@ -1567,7 +1570,7 @@ static void assign_place(struct emitter* em, uint32_t n, char* p, uint32_t* decl
  * into its payload. */
 static void assign_cons(struct emitter* em, uint32_t n, uint32_t b, uint32_t decl) {
     const struct node* e = at(em, n);
-    char               vals[FN_PARAMS_MAX][CX_MAX];
+    char               vals[FIELDS_MAX][CNAME_MAX];
     char               p[CX_MAX];
     if (!cons_values(em, e->b, vals)) {
         return;
@@ -1590,7 +1593,7 @@ static void assign_cons(struct emitter* em, uint32_t n, uint32_t b, uint32_t dec
  * them (lang.md 2, "The order of evaluation"). */
 static void rebuild_cons(
     struct emitter* em, uint32_t n, const char* ptr, uint32_t want, uint32_t b) {
-    char vals[FN_PARAMS_MAX][CX_MAX];
+    char vals[FIELDS_MAX][CNAME_MAX];
     char lv[CX_MAX];
     if (!cons_values(em, n, vals)) {
         return;
