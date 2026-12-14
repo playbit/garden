@@ -195,7 +195,9 @@ static void g_out_sent(struct g_xfer* x) {
                 g_rchan_drop(*field);
         } else if (x->kind[i] == G_K_MAILBOX) {
             g_mail_forget(*field);
-        } else if (x->kind[i] == G_K_CELL && g_cell_waiters) {
+        } else if (x->kind[i] == G_K_CELL) {
+            /* A later select arm can move a Cell before the earlier
+             * await has parked and entered g_cell_waiters. */
             g_cell_wake((uint64_t)*field, 0);
         }
         *field = 0;

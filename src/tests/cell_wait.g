@@ -84,7 +84,31 @@ fn borrowers = {
   }
 }
 
+fn buffer h ref Holder -> rchan cell = {
+  let out, input = channel cell 1
+  let child = h.worker
+  try send out (try child)
+  input
+}
+
+fn stall input rchan rchan cell = std.time.sleep 10sec
+
+-- The later offer moves the buffered Cell to Bedrock while its await
+-- is still being registered. The outer send cannot win.
+fn registering = {
+  let _, gate = channel int
+  shared.worker = spawn cell delayed gate
+  let out, input = channel rchan cell
+  let _ = try spawn cell stall input
+  select {
+    await shared.worker code => if let _ = code then panic "child still live"
+    send out (buffer shared) _ => panic "nobody listening"
+    until (monotime () + 1sec) => panic "stranded borrower"
+  }
+}
+
 fn main = {
+  registering ()
   borrowers ()
   moved ()
   let release, gate = channel int

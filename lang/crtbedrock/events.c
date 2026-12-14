@@ -305,8 +305,7 @@ static void g_cell_wake(uint64_t handle, int ended) {
 G_RT void g_cell_drop(int64_t h) {
     if (h > 0) {
         g_bedrock_drop((uint64_t)h);
-        if (g_cell_waiters)
-            g_cell_wake((uint64_t)h, 0);
+        g_cell_wake((uint64_t)h, 0);
     }
 }
 
