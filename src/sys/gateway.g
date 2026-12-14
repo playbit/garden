@@ -200,6 +200,8 @@ fn attach state ref State, writer wchan T, reader rchan T = {
 -- leaves the completion queue free for init and Source replies.
 -- A G root chooses the Home reader and waits for attachment
 -- before starting it. It has no init-assigned Home index.
+-- An earlier child can leave an exit queued for Source's slot.
+-- Only init's own cells have a full incarnation in this message.
 fn event state ref State, b ref Boot, port ref Output = {
   if b.kind == u32 BootClient then {
     if home.active then panic "gateway: invalid Home grant"
@@ -215,7 +217,7 @@ fn event state ref State, b ref Boot, port ref Output = {
     if !port.offline then emit port EXITED (encode Exited { b.cell, b.flags & 3, b.code, b.path, b.fullinc })
     home.cells ()
     if home.active && state.homeCell == b.cell then closehome state port
-    if state.sourceCell == int b.cell then {
+    if b.fullinc != 0 && state.sourceCell == int b.cell then {
       state.service.sourceTx = None
       state.service.sourceRx = None
       state.sourceCell = -1

@@ -1023,11 +1023,12 @@ sequenceDiagram
     Init->>Root: Display, Input reader, GPU ring and port
     Root->>Init: Source, gateway and vault hashes and reply writer
     Init->>Source: Start exact front end and grant verified compiler if available
+    Source->>Init: CELL_READY after graph open
+    Init->>Gateway: Inspector, scene reader, Source and operator grants
     opt Verified management and vault port
         Init->>Vault: Start exact vault and grant unlock source
     end
-    Source->>Init: CELL_READY after graph open
-    Init->>Gateway: Inspector, scene reader, Source, Home and operator grants
+    Init->>Gateway: Home link
     Init->>Root: Scene writer and Home link
     Gateway->>Root: Attached
     Root->>GPU: Spawn relay and request client stream

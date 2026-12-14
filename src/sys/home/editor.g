@@ -159,9 +159,16 @@ fn answer result int, text str, err str = {
       phase = Editing
       if build then ask Building else if text.len > 65 then note text[65..text.len] else note "Draft saved."
     } else if phase == Building then {
-      digest = look.words text[0..64]
-      phase = Choosing
-      data.cellsagain ()
+      if data.inspectonly then {
+        phase = Editing
+        wantkeys = true
+        note "Built runtime "
+        data.addtext (ref message) text[0..64]
+      } else {
+        digest = look.words text[0..64]
+        phase = Choosing
+        data.cellsagain ()
+      }
     }
   }
 }

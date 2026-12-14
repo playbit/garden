@@ -60,7 +60,39 @@ fn main = {
   cancelledop ()
   aliaslinks ()
   fragmented ()
+  reusedslot ()
+  runtimebuilt ()
   print "home_source: old and current AP source links resolved\n"
+}
+
+-- An exit queued for a former occupant must leave Source connected.
+fn reusedslot = {
+  use sys.gateway
+  let _, boots = channel gateway.Boot
+  let _, written = channel bool
+  let tx, _ = channel arr byte
+  var state = gateway.State { boots = boots, written = written, sourceCell = 1 }
+  var port = gateway.Output { channel = tx, offline = true }
+  var msg = gateway.Boot { kind = u32 sys.BootExited, cell = 1 }
+  gateway.event state msg port
+  assert state.sourceCell == 1
+  msg.fullinc = 2
+  gateway.event state msg port
+  assert state.sourceCell == -1
+}
+
+-- Both links may build a runtime. Only management can choose a cell to restart.
+fn runtimebuilt = {
+  use sys.home.editor sys.home sys.home.data
+  let result = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+  data.inspectonly = true
+  editor.phase = editor.Building
+  editor.answer 0 result ""
+  assert editor.phase == editor.Editing && home.real.ends editor.message result[0..64]
+  data.inspectonly = false
+  editor.phase = editor.Building
+  editor.answer 0 result ""
+  assert editor.phase == editor.Choosing && data.same editor.digest result[0..64]
 }
 
 -- The same linked word in two sibling blocks can name different definitions.
