@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 
+from portbench import read_all
+
 BUILD = Path("_build")
 
 
@@ -38,7 +40,72 @@ def await_log(name, marker):
         time.sleep(.02)
 
 
-def link(instances, cut, reload, pressure=()):
+def stall(instances, peers):
+    def frame(kind, data=b""):
+        return struct.pack("<IHH", 8 + len(data), kind, 0) + data
+
+    # Hold the leader's OVER. Both ends can now serve a snapshot. Split
+    # HELLO inside its length and join BYE to the next OPEN in one write.
+    hellos = [read_all(s, 26) for s in peers]
+    leader = int(hellos[0][8:24] > hellos[1][8:24])
+    for i, s in enumerate(peers):
+        hello = hellos[1 - i]
+        assert hello == frame(100, hello[8:24] + b"\1\0")
+        s.sendall(hello[:3])
+        s.sendall(hello[3:])
+    a, b = peers[leader], peers[1 - leader]
+    opening = read_all(a, 24)
+    store = opening[8:]
+    assert opening == frame(101, store)
+    a.sendall(frame(103))
+    over = read_all(a, 8)
+    assert over == frame(104)
+
+    request = opening + frame(1, b"\1\0\0\1" + bytes(48)) + frame(6)
+    answers = []
+    for s in peers:
+        s.sendall(request)
+        have = read_all(s, 8)
+        root = read_all(s, 88)
+        # kvrretry has one eight-byte key and a maximum-sized entry.
+        leaves = read_all(s, 26 + (1 << 20))
+        assert have == frame(102) and root == frame(2, root[8:]) and root[8] == 3
+        assert leaves == frame(5, leaves[8:])
+        answers.append(have + root + leaves)
+
+    for s in peers:
+        s.sendall(request * 8)
+    for name in instances:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            log = console(name)
+            assert "peer send failed" not in log and "fault:" not in log, log[-1200:]
+            served = log.count("replicator: served 2 frames")
+            if served >= 4 and re.search(r"cell 1: .*waiting,", garden(name, "cells")):
+                served = console(name).count("replicator: served 2 frames")
+                assert served < 9
+                print(name, "stalled after", served - 1, "undrained snapshots")
+                break
+            time.sleep(.02)
+        else:
+            raise RuntimeError(console(name)[-1200:])
+    for s, answer in zip(peers, answers):
+        for _ in range(8):
+            assert read_all(s, len(answer)) == answer
+
+    # Finish the initial round, then announce the roots from the two
+    # reference answers. From here on, just relay the original streams.
+    b.sendall(over)
+    assert read_all(b, 24) == opening
+    b.sendall(frame(103))
+    assert read_all(b, 8) == over
+    for i, s in enumerate(peers):
+        changed = frame(105, store + answers[1 - i][24:56])
+        s.sendall((over if i == leader else b"") + changed)
+    return leader
+
+
+def link(instances, cut, reload, pressure=(), stalled=False):
     def exchange(writer=None):
         start = last = time.monotonic()
         if writer is not None:
@@ -46,7 +113,7 @@ def link(instances, cut, reload, pressure=()):
         counts = [0, 0]
         pending = [bytearray(), bytearray()]
         turns = [0, 0]
-        changed = [False, False]
+        changed = [None, None]
         settled = False
         while time.monotonic() - start < 30:
             ready = select.select(peers, [], [], .05)[0]
@@ -74,7 +141,7 @@ def link(instances, cut, reload, pressure=()):
                     if kind == 104:
                         turns[i] += 1
                     elif kind == 105:  # CHANGED
-                        changed[i] = True
+                        changed[i] = bytes(frames[24:size])
                     del frames[:size]
                 peers[1 - i].sendall(data)
                 last = time.monotonic()
@@ -93,7 +160,7 @@ def link(instances, cut, reload, pressure=()):
                 event = "link" if writer is None else f"reload {writer}"
                 print(f"{event} to last byte {(last - start) * 1000:.2f} ms, bytes {counts}, "
                       "quiet for 1 s after 400 ms settling")
-                return
+                return changed
         raise RuntimeError("peers did not settle")
 
     with ExitStack() as cleanup:
@@ -103,7 +170,18 @@ def link(instances, cut, reload, pressure=()):
             peer.settimeout(5)
             peer.connect(str(BUILD / f"{name}.peer.sock"))
             peers.append(peer)
-        exchange()
+        if stalled:
+            leader = stall(instances, peers)
+        roots = exchange()
+        if stalled:
+            for name in instances:
+                await_log(name, "kvrretry: refused first batch")
+            garden(instances[leader], "load", "-w", "10", "_build/tests/hello.bin")
+            roots = exchange()
+            for name in instances:
+                await_log(name, "kvrretry: recovered both rows")
+            assert roots[0] and roots[0] == roots[1] and len(roots[0]) == 32, roots
+            print("resumed both streams, matched root", roots[0].hex())
         if pressure:
             direct, live = instances
             for name, refusal in ((direct, "pull failed, error -5"),
@@ -138,19 +216,46 @@ def link(instances, cut, reload, pressure=()):
             if "boot 3: 1000 entries written, 4020 in the tree" not in log:
                 raise RuntimeError(log[-3000:])
             check_owner(console(instances[0]), 1000, 4020)
+        return roots
+
+
+def pair(disks, tight=False):
+    names = []
+    for _ in range(2):
+        disk = tempfile.NamedTemporaryFile(dir=BUILD, prefix="kvr", suffix=".store.img",
+                                           delete=False)
+        with disk:
+            disk.truncate(256 << 20 if tight else 2 << 30)
+        path = Path(disk.name)
+        disks.callback(path.unlink, missing_ok=True)
+        names.append(path.name.removesuffix(".store.img"))
+    return names
+
+
+def backpressure():
+    with ExitStack() as disks:
+        names = pair(disks)
+        with ExitStack() as guests:
+            for name in names:
+                guests.callback(garden, name, "halt")
+                garden(name, "boot", "offscreen=1", "service=0", "gateway=0", "peer=1",
+                       "_build/apps/gateway.g.bin", "_build/tests/kvr_burst.g.bin")
+            roots = link(names, False, False)
+            assert roots == [struct.pack("<Q", 150000) + bytes(24)] * 2, roots
+            print("both bursts delivered the last CHANGED for an unknown store")
+        with ExitStack() as guests:
+            for name in names:
+                guests.callback(garden, name, "halt")
+                garden(name, "boot", "offscreen=1", "service=0", "gateway=0", "replicator=1",
+                       "_build/apps/gateway.g.bin", "_build/apps/replicator.g.bin",
+                       "_build/tests/kvrretry.bin")
+                await_log(name, "is a tree")
+            link(names, False, False, stalled=True)
 
 
 def run(interrupt, tight=False):
     with ExitStack() as disks:
-        names = []
-        for _ in range(2):
-            disk = tempfile.NamedTemporaryFile(dir=BUILD, prefix="kvr", suffix=".store.img",
-                                               delete=False)
-            with disk:
-                disk.truncate(256 << 20 if tight else 2 << 30)
-            path = Path(disk.name)
-            disks.callback(path.unlink, missing_ok=True)
-            names.append(path.name.removesuffix(".store.img"))
+        names = pair(disks, tight)
         for boot in range(1, 3 if interrupt or tight else 5):
             with ExitStack() as guests:
                 for name in names:
@@ -203,6 +308,7 @@ def run(interrupt, tight=False):
 
 
 if __name__ == "__main__":
+    backpressure()
     run(True)
     run(False)
     run(False, tight=True)
