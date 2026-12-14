@@ -79,6 +79,10 @@ delta extents are in this file's history.
   frames. In an entirely dirty pool a miss can go straight to the oldest
   spill candidate. Pinned windows, deferred revokes and the frame kept
   for a crossing instruction can still require a scan of the kind.
+  Before spending a spill on a full pool, Bedrock marks the grants
+  of stopped VMs, walks past those frames and clears the marks under
+  the same lock. Revoking one of those grants would leave its backing
+  held until the VM settles.
   A free small unit holds
   no data. Bedrock punches holes in its backing after revocation. A huge
   unit keeps its pages for the next block.

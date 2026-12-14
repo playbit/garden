@@ -50,8 +50,9 @@ struct unit {
     uint32_t maps;      /* windows onto it, over every cell */
     uint32_t writers;   /* of those, live windows of a capability with WRITE */
     uint32_t snaps;     /* of those, snapshot windows */
-    uint32_t snapshot;  /* 1: an old revision, never found for a mapping, never dirty,
+    uint16_t snapshot;  /* 1: an old revision, never found for a mapping, never dirty,
                            freed with its last window (docs/kvr.md 2) */
+    uint16_t busy;      /* scratch during victim selection under the lock */
     uint32_t shadow;    /* the unit holding this one's committed content, taken while it
                            was clean (docs/revisions.md 3); NONE when none */
     uint32_t shadow_of; /* for a shadow: the unit it shadows, never found for a mapping,
@@ -662,7 +663,10 @@ static uint32_t list_take(struct list* l, uint32_t keep) {
             bedrock_die("bug: a list of the block pool shorter than its length");
         }
         uint32_t list = units[u].list;
-        if (list == LIST_SHADOWS ? units[u].maps == 0 : u != keep && unit_evictable(u))
+        if (list == LIST_SHADOWS
+                ? units[u].maps == 0
+                : u != keep && !units[u].busy && unit_evictable(u)
+                      && (list != LIST_DIRTY || !unit_marked(u)))
             return u;
         list_remove(u);
         list_add(u, list);
@@ -680,10 +684,35 @@ static uint32_t unit_disposable(int small) {
     return list_take(&shadows_list[small], NONE);
 }
 
-/* Prefer reloadable frames, then a bounded synchronous spill. */
+/* A stopped task cannot retire these grants until the lock is dropped.
+ * Walk its windows once each way, independent of the number of victims. */
+static void busy_grants(bool mark) {
+    for (uint32_t k = 0; k < bedrock_cell_count; k++) {
+        const struct cell* c = bedrock_cell(k);
+        if (!c->vm_busy || !c->vm_made)
+            continue;
+        for (uint32_t w = 0; w < c->space_window_top; w++) {
+            const struct window* win = &c->windows[w];
+            if (win->unit != NONE && (win->flags & WINDOW_SLOT))
+                units[win->unit].busy = mark;
+        }
+    }
+}
+
+/* Prefer reloadable frames, then a bounded synchronous spill. If all
+ * backing is occupied, a deferred revoke cannot supply the missing frame. */
 static uint32_t unit_victim(int small, uint32_t keep) {
     uint32_t u = list_take(&blocks_list[small], keep);
-    return u == NONE ? list_take(&dirty_list[small], keep) : u;
+    if (u != NONE || !dirty_list[small].length)
+        return u;
+    if (!vms_busy)
+        return list_take(&dirty_list[small], keep);
+    busy_grants(true);
+    u = list_take(&dirty_list[small], keep);
+    busy_grants(false);
+    if (u == NONE && unit_lowest(small) != NONE)
+        return list_take(&dirty_list[small], keep);
+    return u;
 }
 
 static void window_detach(struct cell* c, uint32_t w);

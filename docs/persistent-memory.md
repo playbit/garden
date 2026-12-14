@@ -398,7 +398,9 @@ history and the stored-data contract.
 4. **Admit and evict live writes (implemented).** The
    [A4 traces](../bedrock/test/ring_test.c) limit each kind to one,
    two or three occupied units and exercise 513 deferred revocations
-   in a 576-frame huge pool. They cover a busy peer, two WRITE handles,
+   in a 576-frame huge pool. With 573 frames pinned and the two oldest
+   writes held by a stopped task, the next miss spills the remaining
+   unmapped write. The traces cover a busy peer, two WRITE handles,
    a READ alias, snapshots on both sides of spill, rewrite after reload,
    failed prepare and retry, publication without a frame, a moved handle
    in transit, last close and slot reuse. [The small-disk guest](../tests/commitroom.c)

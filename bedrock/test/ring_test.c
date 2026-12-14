@@ -207,6 +207,7 @@ static struct {
     uint32_t       nshared;
     struct shared  shared[SHARED];
     uint32_t       unmap_at;           /* run peer_op during this large revoke */
+    bool           expect_deferred;    /* the peer changes a grant on the stopped VM */
     uint64_t       try_handle;         /* lender probes its reserved handle during reap */
     uint64_t       incarnation[CELLS]; /* the task made in each slot */
 
@@ -1068,7 +1069,7 @@ int64_t task_unmap(int pidfd, uint64_t va, uint64_t size) {
     if (m.unmap_at && --m.unmap_at == 0) {
         grant_peer(c, m.peer_op, 0);
         if (m.peer_op.op == SYS_OP_SPACE_PREPARE || m.peer_op.op == SYS_OP_SPACE_DISCARD)
-            CHECK(c->windows_unsettled);
+            CHECK(c->windows_unsettled == m.expect_deferred);
     }
     if (c->vm.reaped)
         return 0;
@@ -5273,12 +5274,13 @@ static struct sys_slot pin_snapshot(struct sys_slot map, uint64_t generation, ui
 
 /* A changes B's windows while B is stopped in a large revoke. B's
  * grants must be settled before B can run again. */
-static void while_reader_busy(struct sys_slot op) {
+static void while_reader_busy(struct sys_slot op, bool deferred) {
     int64_t mem = mail_op(1, (struct sys_slot){ .op = SYS_OP_MEM_CREATE, .a = SYS_BLOCK_SIZE });
     CHECK(mem > 0);
     map_memory(1, (uint64_t)mem, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
     m.unmap_at = 1;
     m.peer_op = op;
+    m.expect_deferred = deferred;
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)mem }) == 0);
     CHECK(!m.unmap_at && !bedrock_cell(1)->windows_unsettled);
 }
@@ -5308,9 +5310,50 @@ static void busy_huge_pool(void) {
     }
     uint64_t last = SYS_SPACE_VA + 63 * SYS_BLOCK_SIZE;
     while_reader_busy(
-        (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = last, .b = SYS_RIGHT_READ });
+        (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = last, .b = SYS_RIGHT_READ }, true);
     CHECK(grant_at(0, last) && !grant_at(0, SYS_SPACE_VA));
     CHECK(!grant_at(1, SYS_SPACE_VA + 512 * SYS_BLOCK_SIZE));
+}
+
+/* Two spills from B would leave both frames held. The only reusable
+ * backing is A's unmapped write, after them in the dirty queue. */
+static void busy_dirty_pool(void) {
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP, .b = 1, .d = out(sizeof(struct sys_space_info)), .f = SYS_SPACE_VA
+    };
+    for (uint32_t k = 0; k < 2; k++) {
+        uint32_t slot = 1 - k;
+        map.a = (uint64_t)space_paid(bedrock_cell(slot), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+        uint64_t grow = slot ? 1 : 574;
+        CHECK(
+            mail_op(slot, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = map.a, .b = grow })
+            == (int64_t)grow + 2);
+        map.c = slot ? 2 : 1;
+        CHECK(mail_op(slot, map) == (int64_t)map.f);
+        for (uint64_t i = 0; i < map.c; i++)
+            trace_fault(slot, map.f + i * SYS_BLOCK_SIZE, true, false);
+    }
+    ((uint8_t*)mapped_block(0, map.f, 3))[0] = 41;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = map.a }) == 0);
+    map.b = 2;
+    map.c = 573;
+    map.e = SYS_SPACE_MAP_SNAPSHOT;
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    map.b = 575;
+    map.c = 1;
+    map.e = 0;
+    map.f += 573 * SYS_BLOCK_SIZE;
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    while_reader_busy(
+        (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = map.f, .b = SYS_RIGHT_READ }, false);
+    CHECK(
+        grant_at(0, map.f) && grant_at(1, SYS_SPACE_VA)
+        && grant_at(1, SYS_SPACE_VA + SYS_BLOCK_SIZE));
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = map.a }) == 0);
+    map.b = 1;
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    trace_fault(0, map.f, false, false);
+    CHECK(mapped_block(0, map.f, 1)[0] == 41);
 }
 #endif
 
@@ -5524,7 +5567,7 @@ static void spill_trace(
     uint64_t        gen = store_flush_target(), free = store_available();
     uint32_t        head = b->cq_head, events = a->cq_head;
     space_test_limit = 2;
-    while_reader_busy(load);
+    while_reader_busy(load, true);
     CHECK(!grant_at(0, va) && !grant_at(0, second.f) && !grant_at(1, va));
     CHECK(mapped_block(1, pin, 1)[off] == 11);
     CHECK(store_flush_target() == gen && store_available() == free && a->share.dirty[!block] == 1);
@@ -5713,7 +5756,7 @@ static void space_trace(void) {
     CHECK(mail_op(0, competing) == SYS_E_FULL && !host_refuse);
     CHECK(
         mapped_block(1, va, 1) == before && mapped_block(1, pin, 1) == before && before[off] == 11);
-    while_reader_busy((struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = va });
+    while_reader_busy((struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = va }, true);
     CHECK(mapped_block(0, va, 3) == before && mapped_block(1, pin, 1) != before);
     ((uint8_t*)mapped_block(0, va, 3))[off] = 22;
     CHECK(mapped_block(1, va, 1)[off] == 22 && mapped_block(1, pin, 1)[off] == 11);
@@ -5741,8 +5784,10 @@ static void space_trace(void) {
     trace_fault(0, other + off, true, false);
     ((uint8_t*)mapped_block(0, other, 3))[off] = 33;
     struct sys_block_range range = { block, 1 };
-    while_reader_busy((struct sys_slot){
-        .op = SYS_OP_SPACE_DISCARD, .a = map.a, .b = put(a, &range, sizeof range), .c = 1 });
+    while_reader_busy(
+        (struct sys_slot){
+            .op = SYS_OP_SPACE_DISCARD, .a = map.a, .b = put(a, &range, sizeof range), .c = 1 },
+        true);
     CHECK(!grant_at(0, va) && !grant_at(1, va) && mapped_block(1, pin, 1)[off] == 11);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = reader }) == 0);
     trace_fault(0, va + off, false, false);
@@ -6120,6 +6165,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     run_start(bytes, size, seed);
     if (seed == 1) {
         busy_huge_pool();
+        world_end();
+        run_start(bytes, size, seed);
+        busy_dirty_pool();
         world_end();
         run_start(bytes, size, seed);
     }
