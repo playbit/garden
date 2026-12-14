@@ -137,3 +137,25 @@ boot means were 113 and 113 µs back to back, 286 and 211 µs when
 spaced by 200 µs. The relay's average interval from forwarding a client
 frame to the next host reply over the whole stream was 164 and 120 µs
 (median of three means).
+
+## Checks at a lower load
+
+In six additional memory Display boots, alternate changing only the
+relay or only the compositor. With the new relay and old compositor
+the stock glyph turn took 6.91 ms (6.73–7.03). With the old relay
+and new compositor it took 7.72 ms (7.47–18.66). Both ends matter.
+
+The load average had fallen to 10–13. At the start of a further
+paired run, two one-second samples showed 66% and 69% CPU idle.
+Using the same binaries and one boot each, the stock glyph turn
+took 9.51 ms before and 6.30 ms after in memory, 1.12 and 0.45 ms
+in the window. With both waits in memory, the median map interval
+was 5.69 and 0.57 ms. Load affects the absolute cost, but the same
+order of improvement in readback held in this sample. Load climbed
+again during the window probes. Keep these checks separate from
+the three-round series.
+
+Two extra attempts with the instrumented bulk window stopped making
+progress between the eight-group and shimmer reports. The cause is
+unresolved. A repeat with both stock and both instrumented windows
+completed, again with zero maps in both probes. All stock runs finished.
