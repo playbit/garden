@@ -1,5 +1,6 @@
 """Draw the installed Noto face with Garden's runtime painter in a private VM."""
 import hashlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -46,6 +47,12 @@ def main():
             subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=900)
         console = log.read_text(errors="replace")
         summary = f"noto: {len(ids)} glyphs at 128 and 32 px/em, {len(ids)} preparations, {len(ids)} uploads"
+        # The runner also returns zero on deadlock. Init can end the run
+        # while the font service is still live, or be the last cell to exit.
+        init = re.search(r"bedrock: cell (\d+) is init:", console)
+        ended = "bedrock: init ended: the run ends" in console or "bedrock: all cells exited" in console
+        if not init or not ended or f"bedrock: cell {init[1]}: exit 0:" not in console:
+            raise RuntimeError(f"incomplete Noto shutdown, see {log}")
         if summary not in console or "bedrock: cell 0: exit 0:" not in console:
             raise RuntimeError(f"incomplete Noto run, see {log}")
         sheets = OUT / "sheets"
