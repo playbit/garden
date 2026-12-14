@@ -1174,6 +1174,7 @@ static void refusals(void) {
     store.prepare = refuse_meta;
     check(kv_begin_write(&store, 0) == -5 && !store.writer.open, "refused writer");
     check(kv_compact(&store) == -5 && !memcmp(vbuf, buf, KV_PAGE_SIZE), "refused empty compaction");
+    check(kv_fork(&store, 0) == -5 && !memcmp(vbuf, buf, KV_PAGE_SIZE), "refused fork");
     store.prepare = NULL;
     int64_t w = kv_begin_write(&store, 0);
     check(w == KV_WRITER, "the small store's writer");
@@ -1254,6 +1255,11 @@ static void refusals(void) {
     check(kv_root_set(&store, 1, 0) == KV_E_INVALID, "a root set on a root not in use");
     int64_t f = kv_fork(&store, 0);
     check(f == 1, "a fork of root 0");
+    memcpy(vbuf, buf, KV_PAGE_SIZE);
+    store.prepare = refuse_meta;
+    check(kv_root_set(&store, 1, 0) == -5 && !memcmp(vbuf, buf, KV_PAGE_SIZE), "refused set");
+    check(kv_root_drop(&store, 1) == -5 && !memcmp(vbuf, buf, KV_PAGE_SIZE), "refused drop");
+    store.prepare = NULL;
     check(kv_root_set(&store, 0, (uint32_t)f) == KV_E_BUSY, "a root set onto the writer's root");
     check(kv_root_set(&store, (uint32_t)f, (uint32_t)f) == KV_E_INVALID, "a root set onto itself");
     check(kv_root_drop(&store, 0) == KV_E_INVALID, "dropping root 0");

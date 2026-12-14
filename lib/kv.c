@@ -696,6 +696,10 @@ int64_t kv_end_read(struct kv* s, int64_t txn) {
     return 0;
 }
 
+static int64_t prepare_meta(struct kv* s) {
+    return s->prepare ? s->prepare(s->base) : 0;
+}
+
 int64_t kv_begin_write(struct kv* s, uint32_t root) {
     const struct meta* m = meta_of(s);
     if (!s->writable) {
@@ -709,11 +713,9 @@ int64_t kv_begin_write(struct kv* s, uint32_t root) {
     }
     /* Commit and even abort after growth write block zero. Admit it
      * before the writer can allocate a page or change the mapping. */
-    if (s->prepare) {
-        int64_t r = s->prepare(s->base);
-        if (r < 0)
-            return r;
-    }
+    int64_t admitted = prepare_meta(s);
+    if (admitted < 0)
+        return admitted;
     /* Growth can survive an abandoned writer. Reopening for a read
      * needs no grant, so account for the extra blocks here. */
     if (m->blocks < s->blocks)
@@ -1302,6 +1304,9 @@ int64_t kv_fork(struct kv* s, uint32_t from) {
     }
     for (uint32_t r = 0; r < KV_ROOTS_MAX; r++) {
         if (m->roots[r].txn == 0) {
+            int64_t admitted = prepare_meta(s);
+            if (admitted < 0)
+                return admitted;
             m->txn++;
             m->roots[r].page = m->roots[from].page;
             m->roots[r].flags = m->roots[from].flags;
@@ -1324,6 +1329,9 @@ int64_t kv_root_set(struct kv* s, uint32_t dst, uint32_t src) {
     if (s->writer.open && s->writer.root == dst) {
         return KV_E_BUSY;
     }
+    int64_t admitted = prepare_meta(s);
+    if (admitted < 0)
+        return admitted;
     m->txn++;
     m->roots[dst].page = m->roots[src].page;
     m->roots[dst].flags = m->roots[src].flags;
@@ -1343,6 +1351,9 @@ int64_t kv_root_drop(struct kv* s, uint32_t root) {
     if (s->writer.open && s->writer.root == root) {
         return KV_E_BUSY;
     }
+    int64_t admitted = prepare_meta(s);
+    if (admitted < 0)
+        return admitted;
     m->txn++;
     memset(&m->roots[root], 0, sizeof m->roots[root]);
     return 0;
@@ -1496,11 +1507,9 @@ int64_t kv_compact(struct kv* s) {
     if (s->writer.open || s->readers_open != 0) {
         return KV_E_BUSY;
     }
-    if (s->prepare) {
-        int64_t r = s->prepare(s->base);
-        if (r < 0)
-            return r;
-    }
+    int64_t admitted = prepare_meta(s);
+    if (admitted < 0)
+        return admitted;
     if (m->blocks < s->blocks)
         meta_adopt_blocks(m, s->blocks);
     struct kv_alloc a;
