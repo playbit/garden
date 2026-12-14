@@ -191,6 +191,17 @@ int64_t cell_spawn(
     uint64_t                      count,
     int64_t                       endpoint,
     uint32_t                      rights);
+/* Independent CELL_SPAWN. The label seeds descendants' table identities.
+ * Only the first cell can open the corresponding heap and store by label.
+ * On failure neither handle is returned. */
+int64_t cell_start_label(struct sys_cell_spawn* a, const void* label, uint64_t len);
+int64_t cell_start_spaces(
+    int64_t     instance,
+    const void* label,
+    uint64_t    len,
+    uint32_t    kind,
+    int64_t*    heap,
+    int64_t*    store);
 /* CELL_PAUSE (cell/sys.h, "Pausing a cell"): the cell a Cell handle names,
  * index 0, or with the Instance handle the cell of that index, paused (how
  * SYS_PAUSE) or resumed (SYS_RESUME): 0, 1 when it was so already, or an

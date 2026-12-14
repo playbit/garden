@@ -13,3 +13,19 @@ const LOG u32 = 5
 
 -- The 16 bytes of this Garden's store identity in peer byte order.
 fn identity -> arr 16 byte
+
+-- Only the first cell with Instance WRITE can open a label's independent
+-- heap and default store. Returns zero and both Spaces, or an error and neither.
+fn spaces instance ref cap Instance, label str -> int, opt cap Space, opt cap Space
+
+-- Admit an independent program with Instance WRITE. The caller verifies
+-- the binary and its boot type. Budget is a positive byte count in whole
+-- blocks. Success moves both Spaces and the reader (RECV only), returning
+-- the index, incarnation and owning Cell before the program reports ready.
+-- A negative index leaves all three grants with the caller. The label
+-- seeds the child table chain. It never names a child of another program.
+fn start instance ref cap Instance, label str, binary ref cap Memory, size int, budget int, heap ref opt cap Space, data ref opt cap Space, boot ref opt rchan T -> int, u64, opt cell
+
+-- Request a stop with Instance WRITE. A zero or stale incarnation fails.
+-- Keep the Cell and wait for exit before reopening the writer's data.
+fn stop instance ref cap Instance, index int, incarnation u64 -> int

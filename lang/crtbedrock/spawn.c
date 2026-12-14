@@ -160,3 +160,46 @@ G_RT void g_spawn_resume(struct g_co* co, uint32_t entry) {
     __asm__ volatile("brk #0");
     __builtin_unreachable();
 }
+
+/* An independent admission returns immediately. In particular a refusal
+ * must leave the caller's reader usable, including any queued messages. */
+G_RT int64_t g_instance_start(
+    int64_t     instance,
+    const void* label,
+    uint64_t    len,
+    int64_t     binary,
+    int64_t     size,
+    int64_t     budget,
+    int64_t     heap,
+    int64_t     store,
+    int64_t     boot,
+    uint64_t*   incarnation,
+    int64_t*    handle) {
+    static struct sys_cell_spawn a; /* Bedrock writes the result in cell RAM. */
+    memset(&a, 0, sizeof a);
+    /* Ordinary promotion traps on a local buffer too large to export. */
+    if (budget <= 0 || g_chan_at(boot)->cap > SYS_CHANNEL_DEPTH
+        || cell_start_label(&a, label, len) < 0)
+        return SYS_E_INVALID;
+    struct g_xfer x = { 0 };
+    if (!g_out_one(&x, &boot, G_K_R))
+        return g_refused == G_NO_ROOM ? SYS_E_FULL : SYS_E_INVALID;
+    a.instance = (uint64_t)instance;
+    a.binary = (uint64_t)binary;
+    a.size = (uint64_t)size;
+    a.ram_share = (uint64_t)budget;
+    a.slot = SYS_CELL_ANY;
+    a.heap = (uint64_t)heap;
+    a.store = (uint64_t)store;
+    a.boot = x.caps[0];
+    a.boot.rights = SYS_RIGHT_RECV;
+    int64_t r = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
+    if (r < 0) {
+        g_out_refused(&x);
+        return r;
+    }
+    g_out_sent(&x);
+    *incarnation = a.incarnation;
+    *handle = r;
+    return (int64_t)a.index;
+}

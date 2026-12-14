@@ -978,6 +978,9 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.map d k` | `opt view byte` | Map display buffer 0 or 1, rooted in the Display. Repeated mapping returns the same view. Invalid index, kind or insufficient rights gives `None`. |
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
+| `std.instance.spaces instance label` | `int, opt cap Space, opt cap Space` | Only the first cell with Instance WRITE can open a labelled heap and default store. Returns zero and both grants or an error and neither. |
+| `std.instance.start instance label binary size budget heap data boot` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
+| `std.instance.stop instance index incarnation` | `int` | With Instance WRITE, request termination of that exact incarnation. Returns zero or a negative error. A zero or stale incarnation is refused. |
 | `std.instance.inspect instance what which offset page` | `int` | With READ, fill a mutable byte view in cell RAM according to the selector in `cell/sys.h`. CELLS, CAPS and SPACES return record counts, DISPLAY returns rows, and LOG returns bytes. Refusal returns a Bedrock error. |
 | `std.input.write input records` | `int` | With WRITE, submit up to 64 consecutive 240-byte input records in cell RAM. Return the accepted count or a Bedrock error. |
 | `std.input.events T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 240-byte `sys_input` layout. |
@@ -2004,6 +2007,28 @@ fn main = {
   assert try await child == 0
 }
 ```
+
+#### Independent starts
+
+Use `spawn prog` when the child can share the caller’s budget and name
+chain. With Instance WRITE, `std.instance.start` can instead fund a new
+share for the program and its descendants. Supply a checked binary as
+readable Memory, its byte length and a positive budget in whole 2 MiB
+blocks. The starter verifies the binary and its boot type. This path
+does no catalog lookup. The caller retains the Memory and Instance.
+
+Pass mutable optionals holding distinct heap and store Spaces with READ,
+WRITE and DELEGATE, and a typed reader for `endpoint T`. Admission moves the
+Spaces and reader and clears all three optionals. The recipient gets RECV
+alone. The same channel rules as for spawn apply to buffered messages.
+A refusal leaves the grants available for retry. Success means admission.
+Keep the Cell alive and use a reply from the program to establish readiness.
+Wait for the old writer to exit before reopening its data.
+
+Use the original label with its Spaces to preserve descendant identities.
+A named child `home` of `#system` and a separate start with the label
+`#system.home` print alike but open distinct tables.
+[Example starter](../src/tests/funded.g)
 
 ### Timers
 

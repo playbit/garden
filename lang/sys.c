@@ -62,6 +62,14 @@ static const struct builtin builtins[] = {
     { "std.display.frames",
       "-> rchan T",
       SB_FRAMES }, /* frames T -> rchan T: the cell's FRAME events, typed */
+    { "std.instance.spaces",
+      "ref cap Instance, str -> int, opt cap Space, opt cap Space",
+      SB_NONE },
+    { "std.instance.start",
+      "ref cap Instance, str, ref cap Memory, int, int, ref opt cap Space, ref opt cap Space, "
+      "ref opt rchan T -> int, u64, opt cell",
+      SB_NONE },
+    { "std.instance.stop", "ref cap Instance, int, u64 -> int", SB_NONE },
     { "std.instance.inspect", "ref cap Instance, u32, u64, u64, view byte -> int", SB_NONE },
     { "std.input.write", "ref cap Input, str -> int", SB_NONE },
     { "std.input.caret", "cap Input, u32, u32, f32, f32, f32, f32 -> bool", SB_NONE },
