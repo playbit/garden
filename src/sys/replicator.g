@@ -100,27 +100,28 @@ fn refuse why str = {
   failed = true
 }
 
-fn emit data str = write (ref handles) data
+fn takepeer h ref Handles -> opt wchan arr byte = h.peer
 
-fn write h ref Handles, data str = {
+fn emit data str = {
   if failed then return
-  let sender = h.peer
-  var tx = try sender
-  if account && data.len > 4000 then {
-    if !large tx data then refuse "large frame send failed"
+  var tx = try takepeer (ref handles)
+  if account then {
+    if data.len > 4000 then {
+      if !large tx data then refuse "large frame send failed"
+    } else if std.mailbox.submit tx data < 0 then refuse "peer send failed"
   } else {
     var pos = 0
     while pos < data.len {
       var end = pos + 4000
       if end > data.len then end = data.len
-      if std.mailbox.submit tx data[pos..end] < 0 then {
+      if !send tx (copy data[pos..end]) then {
         refuse "peer send failed"
         break
       }
       pos = end
     }
   }
-  h.peer = Some tx
+  handles.peer = Some tx
 }
 
 fn sendframe kind u16, payload str = {
@@ -160,6 +161,13 @@ fn hint i int, repeat bool = {
   sendframe CHANGED data
 }
 
+-- A raw follower hints immediately to wake an idle leader. An unknown
+-- store gets no reply, so later hints must not wait for one.
+fn changed i int = {
+  wanted = true
+  if account || !lead then hint i false
+}
+
 fn refresh i int, initial bool -> int = {
   var root = arr 32 byte
   let result = if account then selectedwatch (ref binding) root else std.replica.watch i stores[i].id root
@@ -185,10 +193,7 @@ fn add id Id = {
     if rc < 0 then {
       stores[i].live = false
       print "replicator: cannot watch store, error " rc "\n"
-    } else if rc > 0 && heard && !account then {
-      wanted = true
-      hint i false
-    }
+    } else if rc > 0 && heard && !account then changed i
     return
   }
   print "replicator: the table of stores is full\n"
@@ -327,6 +332,8 @@ fn append h ref Handles, n int = {
   h.batch = Some mem
 }
 
+-- A direct commit needs no hint of its own. Keep any local
+-- change waiting for the leader's next turn.
 fn complete result int = {
   if !account && work == Pulling && owner >= 0 && owners[owner].cell == ownercell then {
     owners[owner].tx = None
@@ -348,7 +355,9 @@ fn complete result int = {
     if owner >= 0 then {
       print "replicator: pulled " result " entries of " id[0..16] " through cell " ownercell ", " applied " applied there, in " frames " frames, " bytes " bytes, " elapsed " us from OPEN to the last ACK\n"
     } else {
+      let quiet = same stores[active].root stores[active].hinted
       copybytes stores[active].root outgoing[0..32]
+      if quiet then stores[active].hinted = stores[active].root
       let digest = short stores[active].root
       print "replicator: pulled " result " entries of " id[0..16] " in " frames " frames, " bytes " bytes, root " digest[0..16] ", " elapsed " us from OPEN to the commit\n"
     }
@@ -451,12 +460,20 @@ fn bootmessage msg std.replica.Boot = {
 
 -- Start a round only on a change. A refused pull stays wanted without
 -- spinning. Recheck holders after each session before choosing the next.
+-- KVTS already bounds replies to one request. Bound unsolicited
+-- output in this direction too, so both writers can't fill up.
 fn advance = {
   if failed || !heard || work != Free || account && !admission.said then return
   if lead && turn == Idle && wanted then {
     wanted = false
     turn = Mine
     cursor = 0
+    if !account then {
+      for i in 0..LIMIT {
+        if stores[i].live && stores[i].tree then hint i false
+        if failed then return
+      }
+    }
   }
   if turn != Mine then return
   var looked = false
@@ -614,7 +631,10 @@ fn rounds remote str = {
   }
   if lead then print "replicator: the lower identity: leading the rounds\n" else print "replicator: the higher identity: following\n"
   wanted = true
-  for i in 0..LIMIT { stores[i].want = stores[i].tree }
+  for i in 0..LIMIT {
+    stores[i].want = stores[i].tree
+    if !account && lead then stores[i].hinted = stores[i].root
+  }
 }
 
 fn frame data str = {
@@ -698,10 +718,7 @@ fn revision mask u64 = {
       deferred = deferred | bit
     }
     if temporary r then retrylater HINT_AGAIN
-    if r > 0 && heard && (!account || admission.said) then {
-      hint i false
-      wanted = true
-    }
+    if r > 0 && heard && (!account || admission.said) then changed i
   }
 }
 

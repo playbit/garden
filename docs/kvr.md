@@ -132,7 +132,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   docs/store.md whose root 0 carries the tree flag is a tree store, and
   the entry's hash is its root. Up to 64 slots join a space id and watch to the committed
   root hash, the root hash last pulled from the other side and the root
-  hash last hinted to it. Block 0 stays mapped for the `REVISION`
+  hash used to detect a pending hint. Block 0 stays mapped for the `REVISION`
   events; a `REVISION` remaps it and reads the new root from the page,
   with no store opened. When the revision marks the store as retiring,
   the replicator closes its watch. An active session ends at the next
@@ -197,6 +197,19 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   pulls, so an idle round costs two frames.
   The leader alone starts rounds, so two sessions never cross on the one
   Channel (docs/kvts.md decision 4 kept).
+- **Raw peer backpressure.** The sender waits for room on each Channel
+  send of up to 4,000 bytes. It advances only after acceptance. A closed
+  Channel ends the link. Losing the Mac socket can drop bytes in the
+  bridge while the guest Channel stays open.
+  KVTS permits one outstanding request. Even a snapshot's ROOT and first
+  LEAVES fit together in the 4 MiB port. Unsolicited CHANGED frames could
+  still fill both ports during simultaneous writes. The leader sends at
+  most one per watched tree at the start of its turn (64 × 56 bytes).
+  The initial round already compares every tree. Later revisions during
+  a round update the watched roots for the next turn. This leaves the
+  leader able to read while the follower sends. The follower hints
+  immediately even when idle, since an unknown store can get no reply
+  and a later hint for another store must still get through.
 - **The replicator's own commits** raise `REVISION` events of their own;
   it recognizes them by the root it just wrote and does not hint them
   back.
@@ -323,6 +336,14 @@ The first reaches an unowned store. The second goes back through the
 first live owner, which must apply the entries and report the new count.
 A fresh pair exercises direct and live pulls of 1,000 and 10 entries.
 The relay counts bytes in both directions through the last turn.
+
+The [burst test](../src/tests/kvr_burst.g) drives 150,000 changes at the
+watch boundary on each side before reading again. Each tree is unknown
+to the other side. The relay must see both final hints and complete turns.
+With two production replicators and `kvrretry`, the harness splits HELLO,
+combines requests, and stops reading until both senders wait. It compares
+eight snapshot replies per side byte for byte, resumes the link, and
+checks both owners' rows and full root hashes after retry.
 
 On two 256 MiB disks, `recordroom` holds write reservations until each
 device refuses another grant. The direct pull and a live owner's APPLY
