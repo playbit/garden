@@ -438,8 +438,11 @@ static void g_promote_resume(struct g_chan* ch) {
          n = g_q_pop(&ch->sendq, &ch->sendq_tail)) { /* Bound: the parked senders */
         struct g_co*   co = &g_cos[n / (int32_t)G_WAIT_MAX];
         struct g_wait* offer = g_node(n);
-        if (co->status == G_WAIT_SELECT) {
-            g_fire(n, -2);
+        if (g_select_pending(co)) {
+            /* The caller may be offering a value to another case of this
+             * very choice. Keep that receiver until it wins or we retry. */
+            co->fired = G_RETRY_ARMED;
+            g_wake(n / (int32_t)G_WAIT_MAX);
         } else {
             offer->seq = G_SEQ_ROOM; /* sent below, in the order they parked */
             g_q_push(&head, &tail, n);
@@ -575,8 +578,13 @@ G_RT int g_chan_post(int64_t h, void* src, int64_t size) {
     int64_t        seq = 0;
     if (ch->check_send && !g_local_admit(ch, src, size))
         return 0;
-    return ch->bedrock ? g_bedrock_msg(ch, src, size, 0, &seq, 0) == 1
-                       : ch->readers && g_chan_send_now(ch, src, size);
+    if (!ch->bedrock)
+        return ch->readers && g_chan_send_now(ch, src, size);
+    if (g_bedrock_msg(ch, src, size, 0, &seq, 0) != 1)
+        return 0;
+    if (!seq)
+        g_bedrock_choices();
+    return 1;
 }
 
 /* recv on a record that crosses: 1 Some, from the stash; 0 None (Bedrock said

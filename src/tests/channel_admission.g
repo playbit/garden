@@ -143,7 +143,37 @@ fn confined = {
   assert (try recv b).len == 4001
 }
 
+type Job = rec m cap Memory, tx wchan int
+
+fn choose rx rchan Job, other wchan int = {
+  select {
+    recv rx input => {
+      let job = try input
+      assert memsize job.m == 4096
+      try send job.tx 42
+    }
+    send other 7 _ => panic "losing offer sent"
+  }
+}
+
+-- The rights check can move both pairs into Bedrock in one operation.
+-- Retrying the side offer must not withdraw the waiting gate receiver.
+fn competing = {
+  let out, gate = channel Job
+  let side, take = channel int
+  let t = spawn coro choose gate (clone side)
+  yield ()
+  let value = try memcreate 4096
+  select {
+    send out Job { value, clone side } ok => try ok
+    default => panic "missing receiver"
+  }
+  assert try recv take == 42
+  try await t
+}
+
 fn main = {
+  competing ()
   self ()
   sizes ()
   packed ()

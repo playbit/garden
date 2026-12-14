@@ -88,7 +88,30 @@ fn winner tx wchan int, rx rchan int, cross bool, poll bool = {
   try await choice
 }
 
+fn take_post rx rchan int, gate rchan cap Memory = {
+  select {
+    recv rx _ => panic "losing receive ran"
+    recv gate v => {
+      let m = try v
+      assert memsize m == 4096
+    }
+  }
+}
+
+fn posted tx wchan int, rx rchan int = {
+  let open, gate = channel cap Memory
+  let choice = spawn coro take_post rx gate
+  yield ()
+  assert std.mailbox.post open (try memcreate 4096)
+  select {
+    send tx 7 _ => panic "immediate post left losing credit"
+    default => { }
+  }
+  try await choice
+}
+
 fn receivers tx wchan int, rx rchan int = {
+  posted (clone tx) (clone rx)
   winner (clone tx) (clone rx) false false
   winner (clone tx) (clone rx) true false
   winner (clone tx) (clone rx) true true

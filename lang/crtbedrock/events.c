@@ -283,7 +283,7 @@ G_RT int g_sel_cell(int64_t h, int64_t* dst, uint8_t* tag) {
 static void g_cell_wake(uint64_t handle, int ended) {
     for (uint32_t i = 1; i <= g_co_count; i++) {
         struct g_co* co = &g_cos[i];
-        if (co->status != G_WAIT_CHAN && co->status != G_WAIT_SELECT && co->status != G_RUNNING)
+        if (co->status != G_WAIT_CHAN && !g_select_pending(co) && co->status != G_RUNNING)
             continue;
         for (uint32_t k = 0; k < co->nwait; k++) {
             struct g_wait* w = &co->w[k];
@@ -561,7 +561,7 @@ static void g_bedrock_choices(void) {
     if ((!g_saved_message || !g_saved_message->kind) && !cell_event_peek(0))
         return;
     for (uint32_t i = 1; i <= g_co_count; i++) {
-        if (g_cos[i].status == G_WAIT_SELECT) {
+        if (g_select_pending(&g_cos[i])) {
             (void)g_bedrock_dispatch(0, NULL, NULL);
             return;
         }
@@ -625,11 +625,11 @@ G_COLD int g_bedrock_waiting(int blocked) {
             continue;
         }
         for (uint32_t k = 0; k < co->nwait; k++) { /* Bound: G_WAIT_MAX */
-            /* ROOM waits behind a blocked head. Direct deliveries and
-             * completions of pending sends can still wake a reader. */
-            if (blocked && co->w[k].is_send && co->w[k].seq <= 0)
-                continue;
             const struct g_chan* ch = &g_chans[co->w[k].ch];
+            /* Only direct deliveries and pending send completions can
+             * pass a blocked head. Device events and ROOM wait behind it. */
+            if (blocked && (co->w[k].is_send ? co->w[k].seq <= 0 : !ch->bedrock_r))
+                continue;
             if (ch->live && ch->bedrock
                 && (co->w[k].is_send ? co->w[k].seq != 0 : !g_recv_dead(ch)))
             {

@@ -17,16 +17,16 @@ Each boot measured a million operations or round trips.
 
 | Workload | Before | With admission |
 |---|---:|---:|
-| `tests/hello`, synchronous NOP | 1,332.5 (1,120–1,342) | 1,333.5 (1,163–1,428) |
-| Batched NOP | 7 (5–8) | 7.5 (5–8) |
-| `tests.ping_pong`, direct | 25.71 (20.16–28.73) | 25.775 (19.36–32.71) |
-| Same cell, forced Bedrock | 6,238.725 (4,969.78–7,099.6) | 5,993.26 (4,991.69–6,246.33) |
+| `tests/hello`, synchronous NOP | 1,318.5 (1,198–1,563) | 1,314 (1,220–1,619) |
+| Batched NOP | 7 (6–7) | 7 (6–8) |
+| `tests.ping_pong`, direct | 25.56 (23.38–26.05) | 26.795 (22.61–29.13) |
+| Same cell, forced Bedrock | 6,089.72 (5,956.85–6,560.26) | 6,209.97 (5,412.62–7,473.95) |
 
 [The original same-cell measurement](channel-placement.md) was
 19.40 ns direct and 4,721 ns forced. Both versions here still took
 seven cell exits for the direct boot and 4,000,015 when forced.
-The direct medians were within 0.07 ns of each other in this run,
-with substantial variation across boots on the shared host.
+The ranges overlap. Boot-to-boot variation on the shared machine
+was larger than the differences between the medians.
 The direct and forced measurements use the same two coroutines in
 one cell. These timings do not measure cross-cell transport.
 
