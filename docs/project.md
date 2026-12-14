@@ -468,9 +468,10 @@ and global graph beyond today's linked instances.
     block at first access. Block 0 uses one of 512 sparse units. Later
     blocks use 2 MiB units from a shared pool sized to half of startup
     memory, with a minimum of 512 units. A load prefers disposable
-    shadows and reloadable blocks before spilling a live write. Snapshot pins stay
-    resident. Pending edits belong to their Space across spills and
-    writer exit. Storage and shared metadata bound admission. A Space's
+    shadows and reloadable blocks before spilling a live write. Snapshots
+    pin verified leaves and reload their frames on demand. Pending edits
+    belong to their Space across spills and writer exit. Storage and
+    shared metadata bound admission. A Space's
     dirty blocks and staged discards must fit a 1,024-block commit.
     An unsatisfied first access ends the cell. The last live close
     outside the replicator discards its uncommitted writes. [Pool and commit](revisions.md#3-the-commit) ·

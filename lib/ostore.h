@@ -55,8 +55,8 @@
  *
  * Nodes, data and the free space are written by a transaction and by the
  * flush (docs/store.md, "Writing"): what a place was is free again at the
- * end of the flush that made its release durable, and a superblock names
- * nothing that was overwritten. */
+ * end of the flush that made its release durable and after its last
+ * volatile reader goes. A superblock names nothing that was overwritten. */
 #ifndef LIB_OSTORE_H
 #define LIB_OSTORE_H
 
@@ -231,6 +231,21 @@ struct ostore_ptr {
     uint8_t  hash[OSTORE_HASH_SIZE];
     uint64_t place[2]; /* form << 60 | page; the second 0 when there is one */
     uint64_t check;    /* a node's, of its bytes as stored; 0 for a page or a whole block */
+};
+
+/* A verified leaf and the bits of the allocation map it needs. A whole
+ * extent spans eight words. At worst each page has its own word and
+ * each five-page node copy straddles two. No holds for a zero leaf. */
+#define OSTORE_PIN_WORDS_MAX (OSTORE_BLOCK_PAGES + 4)
+struct ostore_hold {
+    uint64_t            word, mask;
+    struct ostore_hold* next;
+};
+
+struct ostore_pin {
+    struct ostore_ptr   leaf;
+    struct ostore_hold* words;
+    uint32_t            count;
 };
 
 /* A node as the core holds it: every child's pointer, zero ones too. */
@@ -418,7 +433,8 @@ struct ostore {
     uint64_t next_pages; /* bits set in next, and in prior */
     uint64_t prior_pages;
     uint64_t promised;        /* credits left free for admitted working blocks */
-    uint64_t temporary_pages; /* held in live, never in a flush */
+    uint64_t temporary_pages; /* private work and retired pages still pinned */
+    uint64_t pin_words;       /* entries linked from pins, by bitmap page */
     uint64_t reserve;         /* what a cell's operation leaves free (layout) */
     uint64_t owed;            /* the pages the next flush takes at the most (own_mark) */
     uint64_t run_cursor;      /* extents: where a run, and a second copy, are looked for */
@@ -508,10 +524,11 @@ struct ostore {
     /* The tables, from live on: an open and a format zero what is before
      * them whole, and of them what the volume's bitmap pages and the
      * records reach. Each is reserved at the largest volume's size and
-     * backed for work_pages, the largest volume since. In
-     * use (1) by the bit; released, free at the end of the next flush to
-     * begin; released before the flush in flight began, free at its end;
-     * live zeros an extent. */
+     * backed for work_pages, the largest volume since. Live includes
+     * pending releases (next), releases in flight (prior), and temporary
+     * allocations excluded from disk. Only the last two sets are omitted
+     * from the bitmap frozen at flush begin. efree counts live zeros per
+     * extent. */
     void*                workspace;
     uint64_t             work_bytes; /* its reservation */
     uint64_t             largest;    /* the largest volume the device holds, P at most */
@@ -520,6 +537,7 @@ struct ostore {
     uint64_t*            next;
     uint64_t*            prior;
     uint64_t*            temporary;
+    struct ostore_hold** pins;
     uint16_t*            efree;
     struct ostore_tables table;
     void*                record_arena;
@@ -593,9 +611,9 @@ int64_t ostore_delete(struct ostore* s, uint64_t rec);
  * first record it owns marked so, held or not; else its tree let go of
  * from its progress on, in block order, each page and node unless a
  * relative has it at its position, a bounded part a step (lib/ostore.h,
- * OSTORE_STEP_READS); else its record freed. What is let go of is free at
- * the end of the next flush to begin, which makes the progress durable
- * with it. 1 when it did something. 0 when it could do nothing to any
+ * OSTORE_STEP_READS); else its record freed. The next flush to begin makes
+ * progress and releases durable together. Pinned pages stay temporary
+ * until unpinned. 1 when it did something. 0 when it could do nothing to any
  * record it looked at: each is held, or the list is empty. OSTORE_E_FULL
  * when it came to a record it would do something to and the free pages do
  * not cover OSTORE_FLOOR, what the next flush is owed and
@@ -639,6 +657,21 @@ int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2], int t
  * path do. */
 int64_t ostore_block_read(
     struct ostore* s, uint64_t rec, uint64_t block, uint8_t* dst, struct ostore_block* node);
+/* Pin the committed block outside a transaction, verifying it now.
+ * The caller supplies a zeroed pin and capacity words, stable until
+ * unpin. OSTORE_E_FULL if too few, or the errors of ostore_block_read.
+ * Failure retains nothing. A pin outlives even reclamation of its record.
+ * Read verifies again by the saved pointer. Reopen discards all pins. */
+int64_t ostore_pin(
+    struct ostore*      s,
+    uint64_t            rec,
+    uint64_t            block,
+    struct ostore_pin*  pin,
+    struct ostore_hold* words,
+    uint32_t            capacity);
+int64_t ostore_pin_read(
+    struct ostore* s, const struct ostore_pin* pin, uint8_t* dst, struct ostore_block* node);
+void ostore_unpin(struct ostore* s, struct ostore_pin* pin);
 /* The first block at or after from that holds a page that is not zero,
  * or OSTORE_E_NOTFOUND. */
 int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from);
@@ -693,7 +726,8 @@ int64_t ostore_tx_end(struct ostore* s);
  * and returns its generation, or 0 when nothing changed; write, holding no
  * lock, writes objects 0 and 1 and the free space, syncs, writes the
  * superblock at both its places, syncs; end, under the lock, frees what was
- * released before the begin. The store goes on between begin and end. */
+ * released before the begin except pages still pinned by readers.
+ * The store goes on between begin and end. */
 uint64_t ostore_flush_begin(struct ostore* s);
 void     ostore_flush_write(struct ostore* s);
 uint64_t ostore_flush_end(struct ostore* s);

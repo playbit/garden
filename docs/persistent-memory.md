@@ -14,10 +14,11 @@ A separate full-device run must identify the failing root, leave the old
 revision readable and allow cleanup. A small writer must make progress
 beside a large one while space remains available.
 
-**Implemented through step 5.** Each Space has an ordered pending
+**Implemented through step 6.** Each Space has an ordered pending
 set. Bedrock admits writes before granting them, spills live frames
 to private v7 leaves, reloads them on demand and adopts them at commit.
-The transaction limit, eager snapshot pins, explicit windows
+Snapshot windows retain verified leaves across eviction.
+The transaction limit, explicit windows
 and stored-data contract remain. Mapping checks the 2,048-block Space
 ceiling even for a larger device record.
 
@@ -28,9 +29,8 @@ shared by all live handles. A pending replacement is a block of data or
 a zero subtree. A **window** says which bytes a cell may access and at
 what address. A **grant** makes those bytes resident at that address for
 a while. A **snapshot** selects the committed bytes at map time, even for
-a page first read after publication. Today a **shadow** can hold both
-a reader's committed bytes and the comparison copy for a later commit.
-Once pins can reload their own bytes, every shadow can be disposable.
+a page first read after publication. A **shadow** is a disposable
+comparison copy for a later commit.
 
 [First write and discard](../bedrock/space.c) now mark the same bit.
 Commit enumerates just the named Spaces, once each. Last close visits
@@ -41,7 +41,7 @@ the same bits for one Space. Pending data and discards both survive eviction. Th
 | Clean live block | Current committed leaf | After revoking its grants |
 | Writable live block | Shared resident bytes | After revocation and successful staging |
 | Staged live block | Verified private leaf or zeros | On revocation while the leaf is current |
-| Snapshot | Saved committed leaf or zeros | Once the pin protects every place it needs |
+| Snapshot | Saved committed leaf or zeros | After revoking its grants |
 | Unmapped diff shadow | Never authoritative | Immediately |
 
 The working set needs one current source per block. When a block is
@@ -70,9 +70,9 @@ flowchart LR
     G -->|flush and sync| S["Durable superblock"]
 ```
 
-1. The reader pins revision 7. A live read may share its immutable
-   frame. Before opening the first writable grant, reserve replacement
-   space, separate the reader, and mark block 17 pending. Both live
+1. The reader pins revision 7 and loads its own read-only frame.
+   Before opening the first writable grant, reserve replacement
+   space and mark block 17 pending. Both live
    aliases see green. The reader sees blue. Changing a pointer in one
    cell must never leave another live reader on an obsolete frame.
 2. The editor writes 3 GiB. Prefer free frames, disposable shadows,
@@ -228,7 +228,6 @@ The store uses one extra volatile bit per volume page, `temporary`, a subset of
 `live` excluded from publication. At 8 GiB this costs 256 KiB, at
 1 TiB 32 MiB. The workspace backs the bitmap with the volume
 and clears the added bits on growth. This cost compounds [existing bitmap debt](store_plan.md#12-debt-memory-paid-for-the-limits-not-for-the-store).
-The reader pin transitions below remain proposed.
 
 ```mermaid
 stateDiagram-v2
@@ -271,41 +270,31 @@ ownership independently in the running model.
 
 ## Readers and publication
 
-Pin the **leaf pointer** at each selected block position at snapshot
-map time under the lock. Share identical pins by Space, index and
-places (equal hashes alone do not identify storage). Hold the original
-mapping generation for reporting. A zero pointer needs no disk hold.
-Retaining leaves lets old upper paths go. A future large range may
-justify a root pin, but retaining an entire Space for a one-block watch
-can strand every replacement below that root.
+[Snapshot mapping](snapshots.md) pins one **leaf pointer** per Space,
+block and generation. A zero leaf needs no disk hold. A whole extent
+needs eight 64-bit masks. A scattered leaf can need one mask for
+each of 512 data pages and two for each of the two node copies.
+The store links these masks by allocation bitmap page, one list head
+per 128 MiB of volume. Each mask names a word of the bitmap.
+Equal hashes at different places give no sharing.
 
-Treat pins as volatile relatives in [release_block](../lib/ostore.c).
-Check the same position across the whole clone family, including the
-case where a clone is the last durable owner to let go. Keep a bounded
-index of pins per family and position, paid for at map time. Only
-places whose last durable reference is retired need the extra hold.
-When several pins share one page, transfer its hold to a remaining
-reader or release on the last drop. The release path must account for
-a whole extent partially reused by a sparse leaf. Refuse a snapshot
-atomically if its metadata cannot be charged. Keep reads verifiable
-by the saved pointer and keep snapshot grants read-only.
+The existing family walk decides when the last durable owner releases
+each physical page. This works even if a clone goes last or a sparse
+leaf borrows only part of a whole extent. No reader retains an ancestor,
+a family membership or a record slot. At flush end intersect the masks
+with the releases in `prior`. Move each matching bit to `temporary` once.
+Last close removes the masks and gives back only temporary bits with
+no other reader. Close needs no I/O, even if both copies of a node
+have since failed. Neither the masks nor the temporary bits reach disk.
 
-Today snapshot mapping verifies content eagerly and returns IO to
-the caller. First allow eviction **after** this check. For eventual
-lazy snapshots, explicitly move content errors to the load or checked
-prepare, with tests for corruption and callers that expect map-time
-failure.
-
-Today a live `SPACE_MAP` with WRITE reserves a window without copying
-the block. If snapshots still share the clean unit on first access
-through that window, even a read copies the block to a shadow and
-moves the snapshot grants there. An untouched window costs no copy.
-[Snapshot mapping](snapshots.md)
-
-Once a fault can reload a pinned revision, let reads keep sharing
-the clean unit. Revoke the snapshot grants on the first write and
-let readers reload from their pins. Keep a disposable diff buffer
-only if the measured hash savings justify it.
+Bedrock reserves address space for pins up to 1/32 of available memory
+at startup. This fits two full 2,048-block views on a 2 GiB guest.
+Slots have stable addresses and backing is checked before use. Only
+the used prefix of the mask array is touched. Reuse free slots first.
+A full arena refuses a new pin and rolls back the map. A reader can
+share an existing pin even then. Readers of that revision share a
+reloadable frame. A live frame can coexist with it, keeping the writer
+independent of snapshot grants.
 
 The current 1,024-block bound pays for two things, Bedrock's
 transaction array and the core's worst-case node range array. Both
@@ -410,8 +399,8 @@ history and the stored-data contract.
 4. **Admit and evict live writes (implemented).** The
    [A4 traces](../bedrock/test/ring_test.c) limit each kind to one,
    two or three occupied units and exercise 513 deferred revocations
-   in a 576-frame huge pool. With 573 frames pinned and the two oldest
-   writes held by a stopped task, the next miss spills the remaining
+   in a 576-frame huge pool. With a three-frame limit and the
+   two oldest writes held by a stopped task, the next miss spills the remaining
    unmapped write. The traces cover a busy peer, two WRITE handles,
    a READ alias, snapshots on both sides of spill, rewrite after reload,
    failed prepare and retry, publication without a frame, a moved handle
@@ -425,14 +414,13 @@ history and the stored-data contract.
    descriptor arena, frees one entry and retries. It also moves a READ
    through a mailbox, reuses the writer's slot and reloads the private
    leaf. [Pressure and metadata costs](measurements/space-edits.md)
-6. **Pin revisions independently of frames.** Add the leaf holds and
-   release checks above. Delete the pinned-frame veto, permanent
-   `unit.snapshot` units, `unit_pin`, `unit_split`, snapshot-specific
-   shadow promotion in `unit_idle`, and `unit.writers` when no longer
-   needed. Remove the A4 rule that every snapshot has a grant.
-   Check a cold pin across multiple commits, discard, deletion, clone
-   retirement and both orders of flush and unpin. Run `revision`
-   with `revreader`, then the replicator watch and pressure tests.
+6. **Pin revisions independently of frames (implemented).** The store
+   model checks a cold pin across commits, discard, deletion, clone
+   retirement and both orders of flush and unpin. A4 checks notifications
+   without grants and a failed reload followed by repair.
+   [Guest checks](snapshots.md#5-checks) exercise
+   revision readers, replicator watches and pressure.
+   [Mapping, notification and memory costs](measurements/revision-pins.md)
 7. **Stream one atomic commit.** Remove `commit_blocks`,
    `SPACE_DIRTY_MAX`, the combined refusal in `commit_check`,
    `OSTORE_TX_BLOCKS_MAX`, `TX_RANGES` and the 8,192-entry
