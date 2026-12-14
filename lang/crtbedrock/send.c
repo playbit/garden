@@ -207,9 +207,6 @@ G_COLD int g_bedrock_msg(
     x.n = 0;
     if (!g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
-        /* No ROOM event can report a change to a local attachment. */
-        if (g_refused == G_BUFFERED)
-            *seq = G_SEQ_DRAIN;
         return 0;
     }
     uint64_t a = (uint64_t)(uintptr_t)p;

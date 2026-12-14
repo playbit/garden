@@ -545,8 +545,7 @@ G_COLD int g_bedrock_waiting(void) {
         for (uint32_t k = 0; k < co->nwait; k++) { /* Bound: G_WAIT_MAX */
             const struct g_chan* ch = &g_chans[co->w[k].ch];
             if (ch->live && ch->bedrock
-                && (co->w[k].is_send ? co->w[k].seq != 0 && co->w[k].seq != G_SEQ_DRAIN
-                                     : !g_recv_dead(ch)))
+                && (co->w[k].is_send ? co->w[k].seq != 0 : !g_recv_dead(ch)))
             {
                 return 1;
             }

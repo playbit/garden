@@ -319,13 +319,8 @@ fn full promoted bool = {
 
 fn release_writer tx wchan wchan cap Memory = { drop tx }
 
-fn drain rx rchan cap Memory = {
-  let m = try recv rx
-  assert memsize m == 4096
-}
-
--- The outer channel already has room. Only draining the inner queue
--- can make the writer transferable and wake this select.
+-- A nondelegable loan prevents promotion. Retain the writer and retry
+-- after returning the loan, just as with an ordinary send.
 fn retry_writer = {
   let offer, take = channel cap Memory 1
   let m = try memcreate 4096
@@ -334,10 +329,16 @@ fn retry_writer = {
   try send tx (try recv take)
   let outer, back = channel wchan cap Memory 1
   let _ = try spawn cell release_writer (clone outer)
-  let t = spawn coro drain (clone rx)
-  select { send outer (clone tx) ok => try ok }
-  try await t
+  select {
+    send outer (clone tx) ok => assert !ok
+    default => panic "borrowed grant mistaken for backpressure"
+  }
+  {
+    let loan = try recv rx
+    assert memsize loan == 4096
+  }
   await m
+  select { send outer tx ok => try ok }
   let other = try recv back
   try send other m
   let first = try recv rx
@@ -448,8 +449,6 @@ fn nine = {
 }
 
 fn drop_bytes tx wchan wchan arr byte = { drop tx }
-fn read_bytes rx rchan arr byte = { assert (try recv rx).len == 4096 }
-fn discard_bytes rx rchan arr byte = { drop rx }
 
 fn park_bytes tx wchan arr byte = {
   let bytes = arr 4096 byte
@@ -464,9 +463,10 @@ fn choose_bytes tx wchan arr byte, ready rchan int = {
   }
 }
 
--- A byte array may fit locally but exceed the wire limit. Its removal
--- must wake the send even though the array itself has no handles.
+-- A byte array may fit locally but exceed the wire limit. Draining
+-- or discarding it permits a fresh offer of the same endpoint.
 -- A parked oversized offer never became part of the accepted FIFO.
+-- Preparation can fail before Bedrock sees the closed destination.
 fn oversized = {
   let tx, rx = channel arr byte 5
   let bytes = arr 4096 byte
@@ -474,17 +474,19 @@ fn oversized = {
   let outer, back = channel wchan arr byte 1
   let _ = try spawn cell drop_bytes (clone outer)
   assert !send outer (clone tx)
-  let t = spawn coro read_bytes (clone rx)
+  select {
+    send outer (clone tx) ok => assert !ok
+    default => panic "waited for drain"
+  }
+  assert (try recv rx).len == 4096
   select { send outer tx ok => try ok }
-  try await t
   let w = try recv back
   try send w (copy bytes[0..4000])
   assert (try recv rx).len == 4000
   let orphan, unread = channel arr byte 5
   try send orphan (copy bytes[0..4096])
-  let dropping = spawn coro discard_bytes unread
+  drop unread
   select { send outer orphan ok => try ok }
-  try await dropping
   let closed = try recv back
   assert !send closed (copy bytes[0..1])
   let full_tx, kept = channel arr byte 5
@@ -500,6 +502,14 @@ fn oversized = {
   for n in 1..6 { assert (try recv kept).len == n }
   try await blocked
   try await choosing
+  drop back
+  let last, local = channel arr byte 5
+  try send last (copy bytes[0..4096])
+  select {
+    send outer last ok => assert !ok
+    default => panic "missed closed channel"
+  }
+  assert (try recv local).len == 4096
 }
 
 fn send_second tx wchan int = { try send tx 2 }

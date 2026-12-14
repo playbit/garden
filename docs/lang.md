@@ -1808,10 +1808,9 @@ send still receives its completion after the capability moves.
   wins with `false` and a drained closed receive with `None`. When another case
   wins, even a late wake cannot send the losing value. As for a local
   `select`, canceling the task leaves the choice pending.
-  If a buffered value prevents the transfer of a channel, a blocking send
-  case retries when a local reader takes or discards a value from a queue
-  that can contain attachments or an oversized payload. The offending
-  value can be in a channel carried by another queued value.
+  As with ordinary `send`, an offer of a channel whose buffered values
+  cannot cross cells completes with `false`. To retry, keep a clone and
+  drain or discard those values before making a fresh offer.
   A losing case can leave a wake request on a handle the cell keeps.
   When all 128 pending slots are in use, blocking send cases that
   need a new request share a wake for the next free slot. They retry
