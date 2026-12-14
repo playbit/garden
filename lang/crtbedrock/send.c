@@ -196,6 +196,10 @@ G_COLD int g_bedrock_msg(
         G_FAIL("send: a value of this type does not cross cells\n");
     }
     int wire = g_wire_refusal(m, src, size);
+    if (wire && (flags & SYS_MSG_NOW)) {
+        g_refused = G_NO_WAY;
+        return 0;
+    }
     if (wire == G_WIRE_BYTES)
         G_FAIL("send: a message larger than SYS_MSG_MAX\n");
     if (wire == G_WIRE_CAPS)

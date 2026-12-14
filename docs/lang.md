@@ -1766,7 +1766,8 @@ send still receives its completion after the capability moves.
 - **Select.** A send case can win only when the Channel accepts its
   value immediately. A buffered Channel needs space within its depth.
   A rendezvous needs a receiving cell that can take the message now.
-  A free pending slot alone cannot satisfy either case. A blocking
+  A free pending slot alone cannot satisfy either case. An offer over a
+  promoted Channel's payload or attachment limit cannot win. A blocking
   `select` keeps the value and its handles while it waits. A wake to
   retry a send runs the cases again in source order, with the original
   operands and deadline. Another sender may have gone first. A close

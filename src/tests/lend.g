@@ -447,6 +447,14 @@ fn park_bytes tx wchan arr byte = {
   assert !send tx (copy bytes[0..4096])
 }
 
+fn choose_bytes tx wchan arr byte, ready rchan int = {
+  let bytes = arr 4096 byte
+  select {
+    send tx (copy bytes[0..4096]) => panic "oversized choice won"
+    recv ready n => assert n == 42
+  }
+}
+
 -- A byte array may fit locally but exceed the wire limit. Its removal
 -- must wake the send even though the array itself has no handles.
 -- A parked oversized offer never became part of the accepted FIFO.
@@ -473,12 +481,16 @@ fn oversized = {
   let full_tx, kept = channel arr byte 5
   for n in 1..6 { try send full_tx (copy bytes[0..n]) }
   let blocked = spawn coro park_bytes (clone full_tx)
+  let finish, ready = channel int 1
+  let choosing = spawn coro choose_bytes (clone full_tx) ready
   yield ()
   try send outer full_tx
+  try send finish 42
   let moved = try recv back
   drop moved
   for n in 1..6 { assert (try recv kept).len == n }
   try await blocked
+  try await choosing
 }
 
 fn send_second tx wchan int = { try send tx 2 }
