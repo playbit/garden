@@ -1422,6 +1422,40 @@ static void hold_channel(struct stacks* st, uint32_t n, const struct xr* ch) {
     hold_wide(st, ch->place, all, 1);
 }
 
+/* The binding consume in lang/emit.c takes at the store. A block or
+ * choice has already moved its result into a temporary by then. */
+uint32_t consumed_name(const struct stacks* st, uint32_t n) {
+    uint32_t m = n;
+    /* through try, and through Some: the opt takes the value (lang/roots.c
+     * walk_call), so the binding inside it moved */
+    for (uint32_t depth = 0; depth <= PARSE_DEPTH_MAX; depth++) {
+        const struct node* e = at(st, m);
+        if (e->kind == N_PREFIX && st->ck->u->toks[e->tok].kind == T_TRY) {
+            m = e->a;
+        } else if (
+            e->kind == N_CALL && at(st, e->a)->kind == N_NAME
+            && tok_is(st->ck, at(st, e->a)->tok, "Some") && e->b != 0)
+        {
+            m = e->b;
+        } else {
+            break;
+        }
+    }
+    if (at(st, m)->kind != N_NAME || st->ck->u->toks[at(st, m)->tok].kind != T_LOWER) {
+        return 0;
+    }
+    return m;
+}
+
+/* A later operand must not drop a handle captured but not yet stored. */
+static uint32_t hold_capture(struct stacks* st, uint32_t n, const struct xr* v) {
+    if (v->place.kind != R_BIND || !st->binds[v->place.id].mut || !moved_get(st, v->place.id)
+        || !has_handle(st, v->type) || !consumed_name(st, n))
+        return 0;
+    bit_set(st->borrowed, v->place.id, 1);
+    return v->place.id;
+}
+
 /* A value the emitter evaluates before its place, an assignment's or a
  * push's (lang.md 2, "The order of evaluation"): the roots of its
  * references and its links held while the place, or the buffer pushed
@@ -1430,14 +1464,10 @@ static void hold_channel(struct stacks* st, uint32_t n, const struct xr* ch) {
  * value holds every binding it may be in, but only until hold_end, since
  * what is stored is copied or kept as a link whose root store_check
  * bounds. */
-static void hold_before_place(struct stacks* st, const struct xr* v) {
+static void hold_before_place(struct stacks* st, uint32_t n, const struct xr* v) {
     hold_wide(st, v->root, v->wide, 0);
     hold_root(st, v->link);
-    /* A plain handle, also through Some or try, is consumed at the store.
-     * Computing the destination must not drop the captured handle. */
-    if (v->place.kind == R_BIND && st->binds[v->place.id].mut && moved_get(st, v->place.id)
-        && has_handle(st, v->type))
-        bit_set(st->borrowed, v->place.id, 1);
+    hold_capture(st, n, v);
 }
 
 static int      by_address(struct stacks* st, uint32_t t);
@@ -2189,7 +2219,7 @@ static struct root arg_root(const struct stacks* st, uint32_t pt, const struct x
 }
 
 /* The arguments of a call against the parameter types in list, each into
- * args; a block argument against its fn type. With move, an argument
+ * args; a block argument against its fn type. With held, an argument
  * copied into a value parameter is taken by the callee (lang.md 4: a
  * handle passed moves), and the binding each argument holds a reference
  * rooted in is held, its id in held, 0 for none or one held already, for
@@ -2200,7 +2230,12 @@ static struct root arg_root(const struct stacks* st, uint32_t pt, const struct x
  * every argument is evaluated. A pinned copy goes to no parameter, a
  * reference one included, whose links the callee would read. */
 static uint32_t walk_args(
-    struct stacks* st, uint32_t first, uint32_t list, struct xr* args, int move, uint32_t* held) {
+    struct stacks* st,
+    uint32_t       first,
+    uint32_t       list,
+    struct xr*     args,
+    int            defer_moves,
+    uint32_t*      held) {
     uint32_t         count = 0;
     char             buf[TYPE_STR_MAX];
     char             buf2[TYPE_STR_MAX];
@@ -2228,17 +2263,21 @@ static uint32_t walk_args(
                 walk_block_arg(st, a, pt, &args[count]);
                 continue;
             }
-            uint32_t pos = move && pt != 0 && !is_ref_type(st, pt) ? P_VALUE | P_MOVE : P_VALUE;
+            uint32_t pos =
+                held != NULL && pt != 0 && !is_ref_type(st, pt) ? P_VALUE | P_MOVE : P_VALUE;
             xwalk(st, a, pos, &args[count]);
+            /* Unlike a call, a spawn consumes its arguments together. */
+            if (defer_moves && (pos & P_MOVE))
+                hold_capture(st, a, &args[count]);
             as_borrow(
                 st, pt, &args[count]); /* a value given at a reference: as ref_root roots it */
             struct root r = arg_root(st, pt, &args[count]);
             global_hold(st, r); /* until the call's arguments are evaluated */
             if (held == NULL && has_handle(st, args[count].type)) {
                 hold_channel(st, a, &args[count]);
-            } else if (held != NULL && move && args[count].wide) {
+            } else if (held != NULL && args[count].wide) {
                 lent_root(st, r, 1); /* every root it may reach, for the scope */
-            } else if (held != NULL && move && r.kind == R_BIND && !held_get(st, r.id)) {
+            } else if (held != NULL && r.kind == R_BIND && !held_get(st, r.id)) {
                 held[count] = r.id; /* the call's until it returns (call_shrinks) */
                 held_set(st, r.id, 1);
             }
@@ -2268,6 +2307,8 @@ static uint32_t walk_args(
     if (held == NULL) {
         hold_end(st, &hs);
     } else {
+        if (defer_moves)
+            memcpy(st->borrowed, hs.borrowed, sizeof hs.borrowed);
         st->gheld = hs.gheld; /* the call's own shrinks and wait are checked against args */
     }
     return count;
@@ -2593,7 +2634,7 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
     if (g) {
         tuple_operands(st, args, list, st->ck->gnodes[g].bindings, 1);
     }
-    uint32_t na = walk_args(st, args, list, xa, 1, held);
+    uint32_t na = walk_args(st, args, list, xa, 0, held);
     call_shrinks(st, args, list, xa, na, g, held);
     if (g != 0 && st->ginfo[g].globals != 0) {
         call_globals(st, d, g, list, xa, na);
@@ -2639,7 +2680,7 @@ static void walk_call_block(
     uint32_t  held[FN_PARAMS_MAX];
     uint32_t  list = ty(st, st->binds[b].type)->a;
     tuple_operands(st, args, list, NULL, 1);
-    uint32_t na = walk_args(st, args, list, xa, 1, held);
+    uint32_t na = walk_args(st, args, list, xa, 0, held);
     call_shrinks(st, args, list, xa, na, 0, held);
     /* the block this instance was given for b, the k-th fn-typed parameter */
     uint32_t k = 0;
@@ -2702,7 +2743,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
                 xwalk(st, v, pos, &xa[1]);
             } else {
                 xwalk(st, v, pos | (at(st, v)->kind == N_CONS ? P_PLACE : 0), &xa[1]);
-                hold_before_place(st, &xa[1]);
+                hold_before_place(st, v, &xa[1]);
                 xwalk(st, args, P_VALUE, &xa[0]);
             }
             hold_end(st, &hs);
@@ -2947,7 +2988,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     {
         /* Native calls read earlier views after evaluating later arguments. */
         uint32_t held[FN_PARAMS_MAX], list = ty(st, sig)->a;
-        uint32_t na = walk_args(st, args, list, xa, 1, held);
+        uint32_t na = walk_args(st, args, list, xa, 0, held);
         call_shrinks(st, args, list, xa, na, 0, held);
         return;
     }
@@ -3167,23 +3208,15 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             if (rb != 0) {
                 bit_set(st->rebuilt, rb, was);
             }
-            /* cons_values captures a fixed field but cons_store consumes
-             * its binding. A later operand must not overwrite that owner
-             * and drop the handle before the store. */
-            if (pass != 2 && v.place.kind == R_BIND && st->binds[v.place.id].mut
-                && moved_get(st, v.place.id) && has_handle(st, ft))
-            {
-                bit_set(st->borrowed, v.place.id, 1);
-                if (i < FIELDS_MAX)
-                    captured[i] = v.place.id;
-            }
+            if (pass != 2 && i < FIELDS_MAX)
+                captured[i] = hold_capture(st, value, &v);
             place_text(st, value, buf, 0);
             copied_check(st, &v, !is_ref_type(st, ft), buf); /* a view field takes no copy */
             if (ty(st, ft)->kind == TY_SLICE) {
                 /* its elements copied behind the holder at the store, after
                  * every field's value (lang/cexpr.c cons_store): what they
                  * lie in held until then, and no reference kept after */
-                hold_before_place(st, &v);
+                hold_before_place(st, value, &v);
                 continue;
             }
             as_borrow(st, ft, &v); /* an arr given to a view field is a view of it */
@@ -4091,7 +4124,7 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
                 moved_set(st, b, 0);
             }
         }
-        hold_before_place(st, &v);
+        hold_before_place(st, e->b, &v);
         xwalk(st, e->a, P_VALUE, &pl);
     }
     hold_end(st, &hs);

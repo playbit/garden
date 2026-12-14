@@ -35,6 +35,8 @@
 -- expect: E022 wrapped:3 Shrunk m under a reference into it held elsewhere
 -- expect: E027 skipped_move:4 Moved m moved at skipped_move:2
 -- expect: E027 skipped_move:5 Moved m moved at skipped_move:2
+-- expect: E027 captured_arg:2 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 captured_arg:2 Shrunk m under a reference into it held elsewhere
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -163,4 +165,9 @@ fn skipped_move tx wchan cap Memory = {
   let _ = false && { m = try memcreate 8192; true }
   try send tx (lend m)
   await m
+}
+fn use_arg m cap Memory, n int = { assert memsize m == n }
+fn captured_arg = {
+  var m = try memcreate 4096
+  let _ = spawn coro use_arg m (1 + { m = try memcreate 8192; 4095 })
 }

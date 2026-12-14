@@ -2418,25 +2418,9 @@ void handle_drops(struct emitter* em, uint32_t from) {
 }
 
 void consume(struct emitter* em, uint32_t n) {
-    uint32_t m = n;
-    /* through try, and through Some: the opt takes the value (lang/roots.c
-     * walk_call), so the binding inside it moved */
-    for (uint32_t depth = 0; depth <= PARSE_DEPTH_MAX; depth++) {
-        const struct node* e = at(em, m);
-        if (e->kind == N_PREFIX && em->ck->u->toks[e->tok].kind == T_TRY) {
-            m = e->a;
-        } else if (
-            e->kind == N_CALL && at(em, e->a)->kind == N_NAME
-            && tok_is(em->ck, at(em, e->a)->tok, "Some") && e->b != 0)
-        {
-            m = e->b;
-        } else {
-            break;
-        }
-    }
-    if (at(em, m)->kind != N_NAME || em->ck->u->toks[at(em, m)->tok].kind != T_LOWER) {
+    uint32_t m = consumed_name(em->st, n);
+    if (!m)
         return;
-    }
     uint32_t b = bind_find(em, at(em, m)->tok);
     if (b != 0 && em->binds[b].kind == EB_NARROW) {
         b = em->binds[b].node;

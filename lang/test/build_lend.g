@@ -2,6 +2,7 @@
 -- suspends: fn call
 -- suspends: fn worker need 0
 -- suspends: fn wide
+-- suspends: fn sized need 0
 -- suspends: fn main
 -- run: lend ok
 type Report = rec size int, note arr byte
@@ -31,6 +32,7 @@ fn wide = {
   await m
   assert (try map u32 m)[0] == 42
 }
+fn sized m cap Memory, n int = { assert memsize m == n }
 fn main = {
   wide ()
   let tx, rx = channel Job
@@ -39,5 +41,13 @@ fn main = {
   assert (try map u32 m)[9] == 9
   let r = Label { m, { m = try memcreate 8192; copy "ok" } }
   assert memsize r.old == 4096 && memsize m == 8192
+  var rows = arr 1 opt cap Memory
+  rows[{ m = try memcreate 4096; 0 }] = { m }
+  assert memsize (try rows[0]) == 8192 && memsize m == 4096
+  sized m (4095 + { m = try memcreate 12288; 1 })
+  let t = spawn coro sized m 12288
+  m = try memcreate 4096
+  try await t
+  assert memsize m == 4096
   print "lend ok\n"
 }
