@@ -1371,9 +1371,11 @@ flowchart LR
 ```
 
 Growth beyond the run, the 2,048-block space limit, the cell’s 2,048 windows,
-the available block pool or the dirty-block limit ends the cell. The
-per-program dirty share is 256 blocks (512 MiB). One space has a limit of
-1,024 dirty blocks across holders. A commit releases dirty units for eviction.
+the available block pool or the dirty-block limit ends the cell. Each
+slot can dirty 256 block-zero units and 256 later blocks. Bedrock can
+evict live writes before commit. The first writer's slot keeps the charge
+until commit, discard or last live close. A Space's dirty blocks and
+staged discards together cannot exceed 1,024 blocks across holders.
 
 ### A type that changed
 
