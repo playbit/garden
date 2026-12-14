@@ -96,6 +96,8 @@ fn fragments = {
   let tx, rx = channel arr byte 4
   let unused, other = channel arr byte 1
   var source = ap.Source { out = unused, inbox = rx }
+  assert send tx (copy "")
+  assert (ap.incoming source true).len == 0 && !source.closed
   var first = arr 4000 byte
   first[0] = 16
   first[1] = 1
@@ -119,6 +121,8 @@ fn fragments = {
   assert send tx (copy small[0..3])
   let next = ap.incoming source true
   assert next.len == 1 && next[0] == 5
+  drop tx
+  assert (ap.incoming source true).len == 0 && source.closed
   -- Both fragments and their length prefixes need just over 4 KiB.
   let sender, queue = channel arr byte 5
   var peer = ap.Source { out = sender, inbox = other }
@@ -143,9 +147,7 @@ fn dialogeof = {
     sign_in.pending = true
     sign_in.committing = true
     sign_in.dialog = true
-    let out, replies = channel std.scene.Msg
-    let _ = spawn coro sys.home.accountreplies (closedreplies ()) out
-    sign_in.reply (try recv replies)
+    sign_in.disconnected ()
     assert !sign_in.available && !sign_in.pending && !sign_in.committing
     assert sign_in.error == sign_in.Unconfirmed && sign_in.name.len == signedin
     sign_in.cancel ()
@@ -213,11 +215,6 @@ fn resetpending seed arr 16 byte = {
     sign_in.cancel ()
     assert !sign_in.dialog && sign_in.secret.len == 0
   }
-}
-
-fn closedreplies -> rchan std.scene.Msg = {
-  let _, reader = channel std.scene.Msg
-  reader
 }
 
 -- Exercise both G streaming entry points with different transport write and

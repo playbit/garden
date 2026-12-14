@@ -143,7 +143,8 @@ fn mark m int -> u32 = u32 (m * 2246822519 % 4294967296)
 
 -- Nothing on the device's events.
 fn quiet g ref std.wgpu.Gpu = select {
-  recv g.events e => {
+  recv g.events message => {
+    let e = try message
     print "wgpu_limits: FAILED: the device said "
     std.wgpu.say e
     exit 1

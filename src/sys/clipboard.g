@@ -728,8 +728,8 @@ fn main = {
   var host = Host { }
   loop {
     select {
-      recv boot grant => {
-        var g = grant
+      recv boot message => {
+        var g = try message
         let slot = g.slot
         if let device = g.device then {
           var owned = device
@@ -745,7 +745,8 @@ fn main = {
           }
         }
       }
-      recv events e => {
+      recv events message => {
+        let e = try message
         if ports[e.peer].gen == e.generation && !ready ports e.peer then {
           ports[e.peer].reader = None
           if e.peer != HOST then try send admin Grant { slot = e.peer }

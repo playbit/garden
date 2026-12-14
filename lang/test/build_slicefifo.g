@@ -14,7 +14,7 @@ fn main = {
   -- The wrapped entry ends at the head. One of three slots is unused,
   -- but the write would overlap the second record.
   select {
-    send tx Text { text = bytes[0..232] } => panic "overwrote an unread record"
+    send tx Text { text = bytes[0..232] } _ => panic "overwrote an unread record"
     default => { }
   }
   let second = try recv rx

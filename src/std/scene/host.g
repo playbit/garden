@@ -361,7 +361,7 @@ fn live -> int = {
 fn offer c ref PeerCaps, k int, t wchan Msg, bytes Msg -> bool = {
   var went = false
   if k == own then went = send t bytes else went = select {
-    send t bytes => true
+    send t bytes ok => ok
     default => false
   }
   c.txs[k] = Some t
@@ -438,24 +438,26 @@ fn attach c ref PeerCaps, m ref Boot = {
 -- A client's messages into the one channel main takes them from, tagged
 -- with its slot and the slot's generation, until main says the client is
 -- gone (stop); then what Bedrock still holds of it, taken without a wait, and
--- a last Fwd that says it ended. A closed Channel makes no case of a
--- select ready, so the GONE, not the close, ends the loop.
+-- a last Fwd that says it ended. EOF alone does not revoke a living
+-- client's resources. Wait for the independent cell exit notification.
 fn forward k int, gen int, rx rchan Up, stop rchan bool, out wchan Fwd -> int = {
-  var on = true
-  while on {
+  loop {
     select {
-      recv rx m => if !send out Fwd { k, gen, m, false } then return 0
-      recv stop _ => on = false
+      recv stop _ => break
+      recv rx message => if let m = message then {
+        if !send out Fwd { k, gen, m, false } then return 0
+      } else {
+        let _ = recv stop
+        break
+      }
     }
   }
-  var n = 0
-  while n < DRAIN {
+  for _ in 0..DRAIN {
     select {
-      recv rx m => {
+      recv rx message => if let m = message then {
         if !send out Fwd { k, gen, m, false } then return 0
-        n = n + 1
-      }
-      default => n = DRAIN
+      } else break
+      default => break
     }
   }
   if !send out Fwd { k, gen, Up { }, true } then return 0
@@ -632,7 +634,7 @@ fn gpu c ref PeerCaps, k int, w ref Fwd = {
       }
     }
     select {
-      send reply wgpu.Grant { reason = wgpu.GONE_NO_SERVICE } => { }
+      send reply wgpu.Grant { reason = wgpu.GONE_NO_SERVICE } _ => { }
       default => print "compositor: cell " clients[k].cell ": the refusal of a GPU stream did not go: nobody takes it on the channel it asked with\n"
     }
   } else print "compositor: cell " clients[k].cell ": asked for a GPU stream with no channel to answer on, dropped\n"

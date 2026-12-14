@@ -72,9 +72,10 @@ static int g_mail_waiting(int64_t port) {
 static void g_mail_grant(int64_t port) {
     if (port <= 0 || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, port, 0, 0, 0, 0, 0) < 0)
         return; /* A capability without RECV cannot have standing messages. */
-    /* Slot zero holds the grant itself. Remove newest first and prepend, so
-     * the list delivers this endpoint's messages in their original order. */
-    for (uint32_t k = SYS_CQ_ENTRIES - 1; k != 0; k--) {
+    /* The grant may have left a full CQ, so its first message can be at
+     * offset zero. Remove newest first and prepend to preserve order. */
+    for (uint32_t i = SYS_CQ_ENTRIES; i > 0; i--) {
+        uint32_t                k = i - 1;
         const struct sys_event* e = cell_event_peek(k);
         if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port)
             continue;
@@ -301,14 +302,15 @@ static uint32_t g_chan_free(void) {
     return n;
 }
 
-static int g_bedrock_deliver(struct g_chan* ch, const struct sys_event* e, void* direct);
+static int g_bedrock_deliver(
+    struct g_chan* ch, const struct sys_event* e, void* direct, int standing);
 
 /* The first stashed value into dst: 1, or 0 when there is none. */
 static int g_bedrock_stashed(struct g_chan* ch, void* dst) {
     if (ch->duplex) {
         const struct sys_event* e;
         while ((e = g_mail_take(ch->bedrock_r))) {
-            if (g_bedrock_deliver(ch, e, dst) == 2)
+            if (g_bedrock_deliver(ch, e, dst, 1) == 2)
                 return 1;
             if (ch->strict && ch->malformed)
                 return 0;

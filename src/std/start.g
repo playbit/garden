@@ -6,7 +6,6 @@ global readboot bool
 
 type Grants = rec
   reading opt rchan bool,
-  waiters int,
   clip opt clipboard.Link,
   compartment opt clipboard.Link,
   sceneout opt wchan scene.Msg,
@@ -21,7 +20,6 @@ fn read = {
   let state = ref grants
   if let waiting = state.reading then {
     state.reading = Some (clone waiting)
-    state.waiters = state.waiters + 1
     select { recv waiting _ => { } }
     return
   }
@@ -31,8 +29,8 @@ fn read = {
     var left = 1
     while left > 0 {
       select {
-        recv boot next => {
-          var g = next
+        recv boot message => {
+          var g = try message
           assert g.kind == u32 sys.BootClient
           left = left - 1
           if g.flags == 0 then {
@@ -49,6 +47,6 @@ fn read = {
     }
     readboot = true
     state.reading = None
-    while state.waiters > 0 { select { send done true => { state.waiters = state.waiters - 1 } } }
+    drop done
   } else readboot = true
 }

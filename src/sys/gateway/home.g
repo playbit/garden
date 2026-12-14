@@ -196,7 +196,7 @@ fn run port ref Output, homeout ref Output, payload str = {
     done homeout kind (-1)
     return
   }
-  if port.offline then {
+  if port.channel then { } else {
     done homeout kind (-1)
     return
   }

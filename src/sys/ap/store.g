@@ -79,7 +79,7 @@ fn fence = {
 fn notify h ref Binding = {
   if let tx = h.wake then {
     let _ = select {
-      send tx true => true
+      send tx true ok => ok
       default => false
     }
     h.wake = Some tx
@@ -400,7 +400,7 @@ fn selections input rchan arr byte, wake wchan bool -> int = {
       if !choose selected then continue
     } else continue
     let _ = select {
-      send wake true => true
+      send wake true ok => ok
       default => false
     }
   }
@@ -409,17 +409,7 @@ fn selections input rchan arr byte, wake wchan bool -> int = {
   0
 }
 
--- Forward a closed provider as an explicit event: a closed direction
--- by itself cannot wake a G select. One arm can survive a selection change.
-fn expiries input rchan std.quic.StreamOffer, done wchan bool = {
-  for reply in input {
-    if reply.head.op != std.quic.WaitRetry || reply.head.status != std.quic.Ok then break
-    if !send done true then return
-  }
-  let _ = send done false
-}
-
-fn waitretry pending ref bool, clock ref std.quic.RetryClock, ms u32, changes rchan bool, expired rchan bool, version int -> bool = {
+fn waitretry pending ref bool, clock ref std.quic.RetryClock, ms u32, changes rchan bool, version int -> bool = {
   if !current version then return true
   if !copy pending then {
     if !std.quic.retryafter clock ms then return false
@@ -427,11 +417,13 @@ fn waitretry pending ref bool, clock ref std.quic.RetryClock, ms u32, changes rc
   }
   loop {
     select {
-      recv expired ok => {
+      recv clock.inbox result => {
         pending = false
-        return ok
+        if let reply = result then return reply.head.op == std.quic.WaitRetry && reply.head.status == std.quic.Ok
+        return false
       }
-      recv changes changed => {
+      recv changes message => {
+        let changed = try message
         if !changed then return false
         if !current version then return true
       }
@@ -447,8 +439,6 @@ fn serve timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte,
   let wake, changes = channel bool 1
   binding.wake = Some (clone wake)
   let _ = spawn coro selections input wake
-  let ticks, expired = channel bool 1
-  let _ = spawn coro expiries (clone clock.inbox) ticks
   var pending = false
   var backoff = u32 100
   loop {
@@ -470,7 +460,7 @@ fn serve timer std.quic.RetryClock, keeper std.vault.Link, input rchan arr byte,
     }
     end binding
     if binding.closed then break
-    if !waitretry pending clock backoff (clone changes) (clone expired) version then break
+    if !waitretry pending clock backoff (clone changes) version then break
     if backoff < 3200 then backoff = backoff * 2
   }
   binding.wake = None

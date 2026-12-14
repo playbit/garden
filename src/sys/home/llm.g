@@ -164,7 +164,6 @@ fn closed t int = {
 -- which wakes the slot's coroutine.
 fn take m str = {
   use std.llm
-  if m.len == 0 then return gone ()
   let h = if let x = llm.header m then x else return
   if h.kind == u32 llm.Ready && h.id == 0 && h.size == 0 then {
     loaded = true
@@ -194,18 +193,19 @@ fn take m str = {
   }
 }
 
--- The llm cell ended (sys.home, desktop, turns its Channel's end into an
--- empty message): an ask out that has no Done fails, and Home no longer
+-- The model reply channel closed. An ask out that has no Done fails, and Home no longer
 -- answers its threads, so that the outside agent may. A Done that came
 -- before the end is the ask's answer.
+-- Slots with a Done may still nudge Home for their Source operations.
 fn gone = {
+  ends = Ends { }
   on = false
   data.agent = buffer 64 byte
   for s in 0..SLOTS {
     if slots[s].used && slots[s].asking && !slots[s].answered then {
       slots[s].status = u32 std.llm.Failed
       slots[s].why = buffer 128 byte
-      data.add128 (ref slots[s].why) "the llm cell ended"
+      data.add128 (ref slots[s].why) "the model reply channel closed"
       slots[s].answered = true
       wake s
     }
@@ -246,7 +246,7 @@ fn wake s int = {
     let w2 = clone w
     q.wake = Some w
     select {
-      send w2 1 => { }
+      send w2 1 _ => { }
       default => { }
     }
   }
@@ -498,7 +498,7 @@ fn end s int, me ref Me -> int = {
 
 -- The serve loop woken to draw what changed and send what was queued.
 fn nudge me ref Me = select {
-  send me.poke 1 => { }
+  send me.poke 1 _ => { }
   default => { }
 }
 

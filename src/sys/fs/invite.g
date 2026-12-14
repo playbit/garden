@@ -152,15 +152,19 @@ fn custody s ref Service -> opt std.vault.Link = {
 }
 
 -- These receivers never touch the exclusive mount or its account state.
-fn refuse client rchan std.fs.Attach, source rchan std.fs.Attach -> int = {
+fn refuse client rchan std.fs.Attach, source opt rchan std.fs.Attach -> int = {
+  var extra = source
   loop {
     let request = select {
-      recv client incoming => incoming
-      recv source incoming => incoming
+      recv client incoming => try incoming
+      recv extra incoming => if let a = incoming then a else {
+        extra = None
+        continue
+      }
     }
     if request.acknowledge then {
       select {
-        send request.tx std.fs.Reply { status = std.fs.Denied } => { }
+        send request.tx std.fs.Reply { status = std.fs.Denied } _ => { }
         default => { }
       }
     }
@@ -171,13 +175,7 @@ fn refuse client rchan std.fs.Attach, source rchan std.fs.Attach -> int = {
 fn bootservice -> opt Service = {
   let _, boot = endpoint Boot
   var b = try recv boot
-  let _, idle = channel std.fs.Attach
-  var source = idle
-  if let root = b.mount.source then {
-    source = clone root
-    b.mount.source = Some root
-  }
-  let sessions = spawn coro refuse (clone b.mount.root) source
+  let sessions = spawn coro refuse (clone b.mount.root) b.mount.source
   let tx = b.tx
   let rx = b.rx
   let out = try tx

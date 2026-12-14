@@ -159,17 +159,17 @@ fn main = {
     fs.Conflict => { print "fs: private filesystem creation conflicts with the existing archive\n" }
     _ => print "fs: private filesystem creation refused, status " (int (u32 result)) "\n"
   }
-  let _, idle = channel fs.Attach
-  var source = idle
-  if let root = m.source then source = root
   loop {
     let a = select {
-      recv m.root request => request
-      recv source request => request
+      recv m.root request => try request
+      recv m.source request => if let a = request then a else {
+        m.source = None
+        continue
+      }
     }
     if a.acknowledge then {
       select {
-        send a.tx fs.Reply { status = fs.Denied } => { }
+        send a.tx fs.Reply { status = fs.Denied } _ => { }
         default => { }
       }
     }

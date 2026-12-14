@@ -66,7 +66,7 @@ fn checkconflicts root ref std.fs.Root, observer ref std.fs.Session = {
       try send tx fs.Request { op = fs.CLOSE, file = file, mode = fs.SYNC, request = fs_client.id (u64 (20 + round)) }
       for _ in 0..4 { assert (fs.info observer probe).status == fs.Ok }
       select {
-        recv rx result => assert result.status == (if round == 0 then fs.Conflict else fs.Occupied)
+        recv rx result => assert (try result).status == (if round == 0 then fs.Conflict else fs.Occupied)
         default => panic "close hashed a known conflict"
       }
     } else panic "session closed"

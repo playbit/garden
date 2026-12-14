@@ -83,7 +83,7 @@ fn worker requests rchan Operation, dest Provider -> int = {
       }
     } else result = request op provider
     if let reply = op.reply then select {
-      send reply result => { }
+      send reply result _ => { }
       default => { }
     }
   }
@@ -302,7 +302,7 @@ fn request q ref Operation, provider ref Provider -> std.fs.Reply = {
         if let tx = q.progress then {
           q.progress = Some (clone tx)
           select {
-            send tx fs.Reply { status = fs.Busy, info = fs.FileInfo { file = ordinal } } => { }
+            send tx fs.Reply { status = fs.Busy, info = fs.FileInfo { file = ordinal } } _ => { }
             default => { }
           }
         }
@@ -338,7 +338,7 @@ fn resolve id std.fs.Digest, tx wchan std.fs.Reply, client ref Client, ready std
       if let work = client.out then {
         client.out = Some (clone work)
         let queued = select {
-          send work Operation { op = fs.SHARE_RANGE, digest = id, reply = Some (clone tx) } => true
+          send work Operation { op = fs.SHARE_RANGE, digest = id, reply = Some (clone tx) } ok => ok
           default => false
         }
         if queued then return
@@ -347,7 +347,7 @@ fn resolve id std.fs.Digest, tx wchan std.fs.Reply, client ref Client, ready std
     }
   }
   select {
-    send tx meta => { }
+    send tx meta _ => { }
     default => { }
   }
 }
@@ -361,7 +361,7 @@ fn pages slot int, id std.fs.Digest, tx wchan std.fs.Reply, requests rchan std.f
   let size = load int meta.info.descriptor 8
   let manifest = try decode fs.Digest meta.info.descriptor[32..64]
   let sent = select {
-    send tx meta => true
+    send tx meta ok => ok
     default => false
   }
   drop tx
@@ -439,7 +439,7 @@ fn queuepage id std.fs.Digest, offset int, size int, answer wchan std.fs.PageRep
   if let work = client.out then {
     client.out = Some (clone work)
     let queued = select {
-      send work Operation { op = PAGE, offset = offset, count = size, digest = id } => true
+      send work Operation { op = PAGE, offset = offset, count = size, digest = id } ok => ok
       default => false
     }
     if queued then return
@@ -475,7 +475,7 @@ fn grantpage k std.fs.Digest, extent int -> std.fs.PageReply = {
 -- no resources and cannot keep the transfer worker waiting.
 fn answerpage reply wchan std.fs.PageReply, answer std.fs.PageReply = {
   select {
-    send reply answer => { }
+    send reply answer _ => { }
     default => { }
   }
 }

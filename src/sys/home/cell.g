@@ -297,7 +297,7 @@ const LIVE int = 256
 global status int = LIVE
 global loaded bool
 global unavailable bool
-global nextread MonoTime = std.timer.NEVER
+global nextread opt MonoTime
 global past u64
 global cleared u64
 global nrows int
@@ -316,14 +316,14 @@ fn openlog id int, inc u64 = {
     cleared = 0
     nrows = 0
   }
-  if data.live && (!loaded || status == LIVE) then nextread = monotime () else nextread = std.timer.NEVER
+  if data.live && (!loaded || status == LIVE) then nextread = Some (monotime ()) else nextread = None
 }
 
-fn deadline -> MonoTime = if selected == PageCell then nextread else std.timer.NEVER
+fn deadline -> opt MonoTime = if selected == PageCell then nextread else None
 
 fn poll = {
-  nextread = monotime () + 1sec
-  if real.nasks < 32 && real.queuecell real.AskLog selcell selinc then nextread = std.timer.NEVER
+  nextread = Some (monotime () + 1sec)
+  if real.nasks < 32 && real.queuecell real.AskLog selcell selinc then nextread = None
 }
 
 -- A sys_log_header followed by its stdout chunks in order. Join a line
@@ -338,7 +338,7 @@ fn readlog id int, inc u64, result int, s str -> bool = {
   let code = load int s 8
   let count = (s.len - 16) / 272
   if count > 32 || u64 count > end then return false
-  if code == LIVE then nextread = monotime () + 1sec
+  if code == LIVE then nextread = Some (monotime () + 1sec)
   if loaded && !unavailable && end == past && code == status then return false
   nrows = 0
   trim logbytes

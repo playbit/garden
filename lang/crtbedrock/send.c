@@ -44,6 +44,8 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
     return 1;
 }
 
+static const struct sys_event* g_bedrock_next(void);
+
 /* The record of next, an rchan the sending coroutine receives from as
  * the next thing it does (lang/cco.c send_then), when that receive would
  * park and its WAIT would be the cell's next doorbell; else 0. Then the
@@ -59,8 +61,8 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
  * (g_moves_quietly). Its WAIT would come next: nothing else in the cell is
  * ready, no spawn waits and no record settles, which would each run or
  * ring first, and no event is on the queue, looked at last since the
- * look takes what is the runtime's own (cell_event_next), as the
- * scheduler's dispatch does before its WAIT; and the coroutine is not
+ * look includes a message held aside from a full CQ and takes what is
+ * the runtime's own, as dispatch does before WAIT; and the coroutine is not
  * canceled, which sends with SYS_MSG_NOW and receives nothing. The WAIT
  * sleeps only when the send was not refused (cell/sys.h, SYS_OP_WAIT),
  * and then the coroutine would have slept in its receive or on the send's
@@ -73,7 +75,7 @@ static struct g_chan* g_bedrock_then(int64_t next, const struct g_xfer* x) {
     struct g_chan* rc = g_chan_at(next);
     if (!rc->bedrock || rc->bedrock_r == 0 || rc->aliased || g_recv_dead(rc) || rc->count != 0
         || rc->recvq != 0 || rc->then_seq != 0 || (rc->duplex && g_mail_waiting(rc->bedrock_r))
-        || !g_moves_quietly(x, rc) || cell_event_next() != (const struct sys_event*)0)
+        || !g_moves_quietly(x, rc) || g_bedrock_next() != (const struct sys_event*)0)
     {
         return (struct g_chan*)0;
     }
@@ -160,7 +162,7 @@ static int g_wire_refusal(const struct g_msgt* m, const uint8_t* p, int64_t size
  * the seq its TAKEN or CLOSED names; 0 not sent, g_refused saying why when
  * no close did it; 2 refused but, asked with
  * SYS_MSG_ROOM, Bedrock says when to send again (SYS_EVENT_ROOM, g_bedrock_resend);
- * 3 not now, with SYS_MSG_NOW. Decision: nothing a peer can bring about
+ * Decision: nothing a peer can bring about
  * ends the cell here. A full queue is a wait, since its depth and fill
  * are the other side's choice (docs/mailbox.md 3); a refusal for room Bedrock
  * tells nothing more of is false (G_NO_ROOM): clipboard or network, or a cell
@@ -207,9 +209,6 @@ G_COLD int g_bedrock_msg(
     x.n = 0;
     if (!g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
-        /* No ROOM event can report a change to a local attachment. */
-        if (g_refused == G_BUFFERED)
-            *seq = G_SEQ_DRAIN;
         return 0;
     }
     uint64_t a = (uint64_t)(uintptr_t)p;
@@ -251,7 +250,7 @@ G_COLD int g_bedrock_msg(
     }
     if (r == SYS_E_FULL) {
         g_refused = G_NO_ROOM;
-        return (flags & SYS_MSG_NOW) != 0 ? 3 : 0;
+        return 0;
     }
     if (r == SYS_E_INVALID || r == SYS_E_RIGHTS) {
         if (x.n != 0 || n == 0) { /* an empty message: a port's end takes none */

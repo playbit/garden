@@ -69,10 +69,8 @@ fn main = {
 fn reusedslot = {
   use sys.gateway
   let _, boots = channel gateway.Boot
-  let _, written = channel bool
-  let tx, _ = channel arr byte
-  var state = gateway.State { boots = boots, written = written, sourceCell = 1 }
-  var port = gateway.Output { channel = tx, offline = true }
+  var state = gateway.State { boots = boots, sourceCell = 1 }
+  var port = gateway.Output { }
   var msg = gateway.Boot { kind = u32 sys.BootExited, cell = 1 }
   gateway.event state msg port
   assert state.sourceCell == 1
@@ -241,11 +239,10 @@ fn continuedheader first str = {
 -- replacement. Home finishes sending the text before it can reply.
 fn fragmented = {
   use sys.gateway.home std.gateway
-  let tx, _ = channel arr byte 1
   home.attach false
   assert !home.allowed (u32 gateway.MsgStart) "" && !home.allowed (u32 gateway.MsgRun) ""
-  var port = sys.gateway.Output { channel = clone tx, homeGeneration = home.generation }
-  var out = sys.gateway.Output { channel = tx, homeGeneration = home.generation }
+  var port = sys.gateway.Output { homeGeneration = home.generation }
+  var out = sys.gateway.Output { homeGeneration = home.generation }
   var part = arr 4000 byte
   store part 0 (u32 gateway.MsgSource)
   store part 4 (u32 (35 * 4000 - 8))

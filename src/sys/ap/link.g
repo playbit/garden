@@ -49,7 +49,7 @@ global incompatible bool
 fn notifyhome route ref Route = {
   if let tx = route.home then {
     select {
-      send tx true => { }
+      send tx true _ => { }
       default => { }
     }
     route.home = Some tx
@@ -124,7 +124,7 @@ fn ensure slot byte, version int = {
 fn interruptproof route ref Route = {
   if let wake = route.interrupt then {
     select {
-      send wake false => { }
+      send wake false _ => { }
       default => { }
     }
   }

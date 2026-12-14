@@ -155,7 +155,7 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
     let terminal = status == quic.Lost || status == quic.Drained
     loop {
       let ready = if terminal && active > 0 then recv inbox else select {
-        recv inbox event => Some event
+        recv inbox event => event
         default => None
       }
       if let e = ready then {
@@ -190,7 +190,7 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
       if !send dest stream then return false
       workers[i].out = Some dest
     } else if status == quic.Lost then return select {
-      recv done code => code == 0x100
+      recv done code => try code == 0x100
       default => true
     } else if status == quic.Drained then {
       let code = try recv done

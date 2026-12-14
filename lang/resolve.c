@@ -1383,11 +1383,8 @@ static void walk(struct resolver* rs, uint32_t n) {
         case N_SELECT: walk_list(rs, e->a); break;
         case N_CASE:
             walk(rs, e->a);
-            if (e->b != 0 && length(rs, e->tok) == 4 && memcmp(text(rs, e->tok), "recv", 4) == 0) {
-                bind_names(rs, e->b);
-            } else {
-                walk(rs, e->b);
-            }
+            walk(rs, e->b);
+            bind_names(rs, e->d);
             walk(rs, e->c);
             rs->local_count = mark;
             break;

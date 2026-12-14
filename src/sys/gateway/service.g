@@ -107,28 +107,19 @@ fn submit state ref State, source bool, writer wchan arr byte, request str, data
   FULL
 }
 
--- select ignores closed directions. Forward the result of one receive
--- so both a malformed reply and a closed service end the pending request.
-fn receive rx rchan std.mailbox.Packet, result wchan std.mailbox.Packet = {
-  let reply = if let msg = recv rx then msg else std.mailbox.Packet { size = -1 }
-  let _ = send result reply
-}
-
 -- Init can report a cell exit while either service is still working.
 -- Drain these notices in the same coroutine that writes complete port
 -- records, including when the request being served came from Home.
 fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, source bool -> opt std.mailbox.Packet = {
-  let result, replies = channel std.mailbox.Packet
-  let _ = spawn coro receive rx result
-  var port = Output { channel = clone out.channel }
+  var port = Output { channel = operator out }
   loop {
     select {
-      recv state.boots msg => {
-        var b = msg
+      recv state.boots message => {
+        var b = try message
         event state b port
         if source && state.sourceCell < 0 then return None
       }
-      recv replies reply => return if reply.size < 0 then None else Some reply
+      recv rx reply => return reply
     }
   }
 }
