@@ -1,17 +1,13 @@
-/* tests/pages: page revisions (docs/revisions.md 6, acceptance 1). Its
- * default store, used raw, grown to 32 blocks on the first boot: one byte
- * written in block 0 and committed, which the commit line shows as one
- * page; a byte in every block, 32 pages; the same page of block 0 written
- * and committed a thousand times, the commits timed; ten pages of block 0
- * one per commit, which once the block's pages lie in eight runs fold its
- * shortest run into the new one; then a snapshot mapping of the store
- * reads every page back. Every later boot checks what the one before
- * left and commits one more. After tools/corrupt.sh node broke a copy of
- * block 0's node the other serves and the boot goes on; after
- * tools/corrupt.sh page broke page 7's page the boot ends at its first
- * access to block 0, which the store names (docs/store.md, "Reading").
- * With fork=0 the boot runs on forks and leaves the originals as they
- * were. */
+/* tests/pages: page revisions (docs/revisions.md 6, acceptance 1).
+ * Grow the default store to 32 blocks. Commit one byte in block 0,
+ * then one byte in every block. Time a thousand commits to page 7
+ * of block 0. Ten more pages, one per commit, fold the shortest run
+ * into the new one once the block occupies eight runs. A snapshot
+ * reads every mark back. Each later boot checks the previous value
+ * and commits one more. With fork=0 the originals stay unchanged.
+ * Between boots, use storeverify --places and tools/corrupt.sh on
+ * disposable copies. One bad copy of block 0's node leaves the other
+ * usable. Damage to page 7 ends the cell at its first load of block 0. */
 #include "cell/cell.h"
 
 #define BLOCKS     32
@@ -138,11 +134,7 @@ void cell_main(const struct sys_boot_info* boot) {
         check(p, rec->last, "boot");
         rec->last = *page7(p) + 1;
         *page7(p) = rec->last;
-        /* the store first, alone, so that its commit line names block
-         * 0's node and page 7's page for tools/corrupt.sh; then the
-         * record */
-        EXPECT(cell_commit(&handle, 1, 0) > 0, "the boot's commit of the store");
-        EXPECT(cell_commit(both, 1, 0) > 0, "the boot's commit of the record");
+        EXPECT(cell_commit(both, 2, 0) > 0, "the store and record commit together");
         SAY("pages: boot ");
         put_u64(rec->boots);
         SAY(": committed ");
@@ -152,7 +144,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     p[0] = MARK;
     EXPECT(cell_commit(&handle, 1, 0) > 0, "one byte commits");
-    SAY("pages: one byte in block 0 committed: the commit line says one page\n");
+    SAY("pages: one byte in block 0 committed\n");
     for (uint64_t b = 0; b < BLOCKS; b++) {
         p[b * SYS_BLOCK_SIZE + 3 * SYS_PAGE_SIZE] = (uint8_t)(b + 1);
     }

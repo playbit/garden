@@ -68,7 +68,7 @@ func standaloneAlert(_ title: String, _ message: String) {
 // and then Bedrock's last word. The counts end with the count of objects,
 // always (bedrock/main.c, reports), and are Bedrock's and of no cell: the lines
 // that are so and end at the last line of that count are taken out. A
-// line of Bedrock's own directly before its counts, as a commit's, goes with
+// line of Bedrock's own directly before its counts goes with
 // them. Only the last counts in the console are taken out: after a
 // restart those are the last life's, with an earlier life's far above
 // unless the last life was a few lines, or the earlier life's when the

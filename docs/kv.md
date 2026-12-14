@@ -479,8 +479,8 @@ flowchart LR
   its rollback, a fork that diverges and is dropped, `kv_root_set`,
   `kv_verify`, `kv_compact`, then `cell_commit` of store and heap with
   `SYNC`; the next boot checks every entry. Every refusal; a line with the
-  store's blocks, free blocks and frontier. Bedrock's commit line says how
-  many blocks each store transaction had.
+  store's blocks, free blocks and frontier. Bedrock reports the largest
+  transaction in blocks at shutdown.
 - **`tests/notes`**, the small real program: each boot a note, `note/<n>`
   with its text and the id of a photo space of 8 blocks filled with a
   pattern, and `by/<author>/<n>`, one `kv_commit`, then `cell_commit` of
