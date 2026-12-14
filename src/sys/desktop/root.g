@@ -36,7 +36,7 @@ fn run source prog arr byte = {
   let control, commands = channel host.Boot 16
   let shown, frames = channel host.Boot
   try send home std.gateway.Boot { control = Some commands, ready = Some shown }
-  try send home std.gateway.Boot { kind = u32 BootClient, send = link.tx, recv = Some replies }
+  try send home std.gateway.Boot { kind = u32 BootClient, cell = 0xFFFFFFFF, send = link.tx, recv = Some replies }
   let _ = try spawn prog sys.home.main homein
   try send control host.Boot { kind = u32 BootDisplay, flags = BOOT_DISPLAY_GPU, display = devices.display }
   try send control host.Boot { kind = u32 BootInput, input = devices.input }

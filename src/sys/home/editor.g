@@ -24,7 +24,7 @@ global newinc u64
 
 fn eligible c int -> bool = {
   let row = data.cells[c]
-  data.live && row.named && !row.role && !row.home && row.id == row.share && real.ends row.program ".main"
+  data.live && !data.inspectonly && row.named && !row.role && !row.home && row.id == row.share && real.ends row.program ".main"
 }
 
 fn dirty -> bool = saved != std.ui.edit.edits

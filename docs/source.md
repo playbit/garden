@@ -1001,8 +1001,12 @@ writer and Home's two directional channels. The gateway acknowledges
 attachment on the link before the root passes it to Home. The root
 chooses Home and the GPU relay with `spawn prog`. Home can inspect the
 instance and use Source. Its link cannot submit init requests on behalf
-of the operator. A minimal root that declares readiness without asking
-for services leaves the agent port with init for PING and HALT.
+of the operator. Home omits controls that would require that authority.
+The root can start other children before requesting desktop services.
+Bedrock chooses free slots for the services, and init targets controls
+at the recorded incarnation of each application. A minimal root that
+declares readiness without asking for services leaves the agent port
+with init for PING and HALT.
 
 After Home's first shown presentation, the root sends readiness with
 the display control writer. Init sends CLIENT and GONE on that writer

@@ -26,7 +26,16 @@ def exercise(profile):
     (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
     (tree / "system.g").write_text("""fn main = {
   bedrock platform.BEDROCK
+  let tx, rx = channel int
+  let _ = try spawn prog helper tx
+  assert try recv rx == 1
   sys.desktop.root.run (binary platform.SOURCE)
+}
+
+fn helper = {
+  let tx, _ = endpoint int
+  try send tx 1
+  select { until (monotime () + 400000000000) => exit 0 }
 }
 """)
     app = (ROOT / "src/tests/clicker.g").read_text().replace("4000000000 +", "400000000000 +")
@@ -97,6 +106,9 @@ def exercise(profile):
         assert jobs() == 0
         one = garden("src", "hash", "main", "editor.main").split()[1]
         cells = garden("cells")
+        # A child started before the desktop holds the former gateway slot.
+        assert "cell 1: #system#0," in cells, cells
+        assert "refuses to pause" in garden("pause", "1", ok=False)
         for role in ("#system", "#gateway", "source", "vault", "#system.home"):
             slot = re.search(r"cell (\d+): " + re.escape(role) + ",", cells)
             assert slot, cells
@@ -123,6 +135,8 @@ def exercise(profile):
         two = garden("src", "hash", "main", "editor.main").split()[1]
         assert one != two
         cell = launch(two, 2, 3)
+        assert "is paused" in garden("pause", cell)
+        assert "is running" in garden("resume", cell)
         assert jobs() == 2
         garden("src", "open", "main", "broken")
         garden("src", "put", "broken", "editor", stdin="fn revision -> int = false\n")

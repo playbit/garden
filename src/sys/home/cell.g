@@ -183,6 +183,7 @@ fn toolbar c int = {
   use std.ui
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
+  let controls = !data.inspectonly && !cell.role
   let busy = data.acting == cell.id
   var over = 0
   ui.box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center } {
@@ -191,9 +192,9 @@ fn toolbar c int = {
       ui.text (state cell.state busy) look.BLACK
     }
     ui.box { w = ui.FILL, padx = 8 } { ui.cut (tipname tip) look.GREY ui.End }
-    if paused && !cell.role && tool 3 ui.icons.Stop (ref over) && !busy then data.stop cell.id
+    if paused && controls && tool 3 ui.icons.Stop (ref over) && !busy then data.stop cell.id
     if cell.program.len > 0 && tool 1 ui.icons.BookOpen (ref over) then showsource c
-    if !cell.role && cell.state != data.Stopped then {
+    if controls && cell.state != data.Stopped then {
       if paused then {
         if tool 4 ui.icons.Play (ref over) && !busy then data.resume cell.id
       } else if tool 2 ui.icons.Pause (ref over) && !busy then data.pause cell.id

@@ -939,9 +939,9 @@ static int64_t cell_start(
     /* A pager cannot serve the filesystem, transport or credential service
      * on which it depends. Catalog admission also runs during bootstrap. */
     bool remote =
-        slot == SYS_CELL_ANY
-        || ((int64_t)slot != fs && (int64_t)slot != quic && (int64_t)slot != quic_client
-            && (int64_t)slot != vault);
+        store_kind != SYS_SPACE_OPEN_PRIVATE_STORE
+        && (slot == SYS_CELL_ANY
+            || ((int64_t)slot != fs && (int64_t)slot != quic && (int64_t)slot != quic_client));
     int64_t assets = binary_assets(mem, size, 0, remote, remote);
     if (assets < 0) {
         if (resource_refused)
@@ -1086,7 +1086,10 @@ static void tell_or_say(
  * The llm cell is left the same way, its model a blob the store may lack,
  * and its role is gone (start_llm). A refused role or any other refusal
  * ends init. */
-static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
+static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot) {
+    /* Only a packaged line binds binary indices to physical slots. The G
+     * root starts first at zero and may spawn children before its services. */
+    bool    dynamic = system_root.ready && k != 0;
     int64_t o0 = 0;
     int64_t o1 = 0;
     /* The local clipboard has no replication owner channel, and neither has
@@ -1102,7 +1105,7 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     struct started made;
     bool           resource_refused;
     int64_t        r = cell_start(
-        (uint64_t)k,
+        dynamic ? SYS_CELL_ANY : (uint64_t)k,
         flags,
         binaries[k].mem,
         binaries[k].size,
@@ -1133,12 +1136,12 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
         if (binaries[k].gpu_client && to_gpu != 0) {
             tell_or_say(to_gpu, SYS_BOOT_GONE, k, NULL);
         }
-        return;
+        return NONE;
     }
-    if (r != k) {
-        fail("CELL_SPAWN of a binary of the line");
+    if (r < 0 || (!dynamic && r != k)) {
+        fail("CELL_SPAWN of a boot binary");
     }
-    struct cell* c = cell_add(k, &made);
+    struct cell* c = cell_add(r, &made);
     if (c == NULL) {
         fail("bug: no record for a binary of the line");
     }
@@ -1149,9 +1152,10 @@ static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     memcpy(c->launch.name, binaries[k].path, sizeof c->launch.name);
     c->from = binaries[k].object;
     c->gpu_client = binaries[k].gpu_client;
-    if (finish(c, flags, made.incarnation, 0, o1, binaries[k].path) != k) {
-        fail("a binary of the line could not be wired");
+    if (finish(c, flags, made.incarnation, 0, o1, binaries[k].path) != r) {
+        fail("a boot binary could not be wired");
     }
+    return r;
 }
 
 /* ---- The boot messages ------------------------------------------------- */
@@ -1776,7 +1780,7 @@ static void source_catalog(void) {
     }
 }
 
-static void start_source(void) {
+static int64_t start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
     if (source_asset_session) {
@@ -1832,7 +1836,7 @@ static void start_source(void) {
         if (build_port)
             SAY("init: build port withheld: source or runner grant failed verification\n");
     }
-    start_binary(source_cell, 0, child); /* under source, which roles() made its path */
+    int64_t index = start_binary(source_cell, 0, child);
     if (ap_client) {
         int64_t source;
         pair_or_fail(&source, &ap_source);
@@ -1842,13 +1846,14 @@ static void start_source(void) {
         peer_cell = NONE;
         peer = 0;
     }
-    say_cell(source_cell, "is the source cell: the source graph, its default store");
+    say_cell(index, "is the source cell: the source graph, its default store");
+    return index;
 }
 
 static void start_gateway(void) {
     int64_t child;
     to_gateway = boot_channel(&child);
-    start_binary(gateway, 0, child);
+    gateway = start_binary(gateway, 0, child);
     /* Queue the services before letting the gateway read the agent port. */
     tell_or_fail(
         to_gateway,
@@ -2353,7 +2358,7 @@ static void start_vault(void) {
     to_vault = boot_channel(&child);
     if (uncounted(child) < 0)
         fail("MSG_RECV with no credit on the vault's boot endpoint");
-    start_binary(vault, 0, child);
+    vault = start_binary(vault, 0, child);
     if (vault_grant(VAULT_GRANT_PORT, vault_port, NULL, 0) < 0)
         fail("the vault's unlock source");
     vault_port = 0;
@@ -6456,6 +6461,15 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
         int64_t      r = INIT_E_ROLE;
         struct cell* target = cell_of((int64_t)q.cell);
         if (!holds_role(q.cell) && (!system_root.ready || (q.cell && target && target->live))) {
+            /* An EXITED can still be in our queue after a G child took
+             * this slot. Never apply a control to that new occupant. */
+            if (system_root.ready) {
+                if (q.incarnation && q.incarnation != target->incarnation) {
+                    reply(q.kind, SYS_E_INVALID, NULL, 0);
+                    return 1;
+                }
+                q.incarnation = target->incarnation;
+            }
             if (kind == INIT_STOP)
                 r = hcall(SYS_OP_CELL_STOP, (uint64_t)instance_, q.cell, q.incarnation, 0, 0, 0);
             else if (q.cell != self_index)
@@ -6939,7 +6953,7 @@ struct services {
 static void source_services(const struct services* q) {
     source_cell = source_role(ROLE_SOURCE, q->source, "source");
     gateway = source_role(ROLE_GATEWAY, q->gateway, "#gateway");
-    start_source();
+    int64_t index = start_source();
     system_root.managed =
         agent && build_jobs && !memcmp(q->gateway, gateway_code, 32)
         && verified_service(gateway, gateway_code);
@@ -6948,15 +6962,18 @@ static void source_services(const struct services* q) {
         if (memcmp(q->vault, vault_code, 32) || !verified_service(vault, vault_code))
             fail("vault differs from boot manifest");
     }
+    /* Reserve the labels from the binary table before switching to the
+     * live indices returned by Bedrock. */
     prepare_roles();
-    if (vault != NONE)
-        start_vault();
+    source_cell = index;
 }
 
 /* Source has opened its graph. Only the scene writer and Home's
  * directional channels travel back through the root's reply writer. */
 static void source_link(void) {
     start_gateway();
+    if (vault != NONE)
+        start_vault();
     connect_home();
     int64_t               tx = cell_cap_clone(home_gateway, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
     struct sys_cap_slot   slots[3] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
