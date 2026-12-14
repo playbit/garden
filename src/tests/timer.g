@@ -14,7 +14,7 @@
 -- sent the second number, so a cell that slept through the deadline in
 -- the send's own WAIT would wait for good. A cell may sleep while a
 -- message it has no room for yet heads its queue: two of 3 KB sent before
--- the cell started, which it receives after 20 ms; that cell's exits on
+-- the cell started. It reads both after 20 ms. If it spins, exits on
 -- the console, thousands where the others have ten, say it went round
 -- its WAIT meanwhile. Last, a fully disabled select is a deadlock.
 -- Exit 2, with the report.
@@ -161,6 +161,7 @@ fn hoard rx rchan Big, done wchan int = {
   std.time.sleep 20ms
   let a = try recv rx
   let b = try recv rx
+  assert a.n == 1 && b.n == 2
   try send done (a.n + b.n)
 }
 

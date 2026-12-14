@@ -1848,17 +1848,17 @@ send still receives its completion after the capability moves.
   the sender's thread. A refused send returns at once; a send that
   completes leaves the cell asleep where its receive would have slept; a
   pending send waits for its `TAKEN` as before.
-- **Completion queue.** Apart from polling, explicit yields, spawns and loan returns, the scheduler
-  services incoming events when no coroutine is runnable. A message waits at
-  the queue head if there is no room to stash it or import its handles. If
-  the cell can then only wait on other cells, it ends with a diagnostic.
-  The scheduler can read startup and return events past such a message
-  if the queue has room for the event. A cell with a `select` waiting
-  [until a deadline](#timers) does not end either, since that coroutine may
-  wake and receive the message. Until it does the cell's `WAIT` returns at
-  once, the message being unread, so the cell spins, and one that keeps a
-  repeating timer and never receives the message spins for good with no
-  diagnostic. Two read ends of the same
+- **Completion queue.** The scheduler dispatches ordinary events in order.
+  A message waits if there is no room to stash it or import its handles.
+  Only spawn completions and loan returns can pass it. Either can wake a
+  reader, as can a [deadline](#timers). The scheduler reads the queue head
+  before dispatch and [waits for it to change](m3.md#2-waiting-and-waking)
+  or for the earliest deadline. An arrival during the scan ends the wait
+  immediately. If the queue is full, the scheduler can hold the oldest
+  message in one reusable pool page to free a slot. It retries that message
+  first. If the slot fills with another ordinary event before the reader
+  can run, or no completion or deadline can wake a reader, the cell ends
+  with a diagnostic. Two read ends of the same
   Bedrock channel imported independently have separate local records.
   A message can wait in one while a coroutine waits on the other.
 
@@ -2030,7 +2030,9 @@ flowchart LR
   timers wait. Written first it is tried every time, for one reading of
   the clock.
 
-The scheduler submits `WAIT` and `CLOCK` together for a finite deadline.
+For a finite deadline the scheduler batches `WAIT` and `CLOCK` when the
+queue is empty. Behind an unread message it waits for a change to the
+observed head or the deadline, then reads the clock separately.
 The reading follows the wait even when an event arrived first. When a
 channel wins a parked select, the scheduler removes its deadline as it
 makes the coroutine ready. If that was the last sleeper, dispatch has

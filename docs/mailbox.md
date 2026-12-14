@@ -913,6 +913,64 @@ flowchart TB
   objects under 2 MiB, or a mapping of its own for a binary of 2 MiB or
   more. Nothing allocates on the cell-to-Bedrock path.
 
+### Pooled I/O storage
+
+**Proposed experiment.** Separate the order of operations from the
+storage of their bytes. Today each direction reserves 16 full messages
+even when empty. Both [queues](../bedrock/cap.h) together cost 136 KiB
+on 4 KiB pages before endpoint objects. A unidirectional G Channel
+leaves one of them idle. Keep the duplex capability model while testing
+whether small FIFO headers and pooled records remove that cost.
+
+Try one I/O budget per cell across Channels, ports and other Bedrock
+operations that retain bytes. Bedrock owns the records in a bounded
+pool allocated at startup. Each FIFO holds indices. An operation that
+finishes with its caller's bytes during the call needs no record.
+Keep the submission ring and completion queue unchanged for this trial.
+
+```mermaid
+flowchart LR
+    A["Cell A sends 16 bytes to a full buffer"] --> P["Bedrock charges pending record 7 to A"]
+    P --> F["FIFO holds index 7 behind buffered messages"]
+    F --> Q["As a slot opens, charge 7 to the Channel credit"]
+    Q --> R["Current reader takes bytes and attachments"]
+    F --> D["Last reader drops and Bedrock disposes of attachments"]
+    Q --> D
+    R --> Free["Return record 7 and its charge"]
+    D --> Free
+```
+
+The receiver may be unknown at send time. The sender may exit before
+delivery. Keep the value accounted for until taken or discarded,
+even if a cell slot is reused. Give Bedrock-originated work
+its own bounded allowance. Never leave accepted bytes writable by the
+sender. Validate and reserve everything needed before moving handles
+or committing a selected send.
+
+**Progress is the constraint.** A coroutine can fill two depth-eight
+Channels before it reads either. A hard limit of eight shared records
+would make send nine wait forever. Preserve promised capacity at
+admission. First try reserving credit for the declared depth in each
+usable direction when creating a Channel. Draw records only as sends
+arrive. Pending sends beyond that depth draw on the sender's allowance.
+Account for each record once as it enters the buffer. Keep room for
+progress on receive, close, loan return and error. A waiter
+for shared space must wake even if a different queue releases it.
+Test two peers under simultaneous pressure and a slow reader alongside
+unrelated traffic. Reject a design that turns a legal sequence into a
+deadlock or silently reduces depth.
+
+Start with automatic sizing. Try eight reusable 16-byte payloads as
+a cache backed by the pool. A miss must still handle a valid 4,000-byte
+message. Compare against the same pool without a cache. Consider a
+startup hint like `std.iobuf.init 16 8` only if the measurements justify
+it. Boot and spawn grants must work before any G code runs.
+
+Measure charged and resident bytes, occupancy, latency and throughput
+for idle Channels, sparse traffic, bursts and large messages. Check
+cache behavior before claiming a locality benefit. This experiment
+can run independently of [Channel placement](cells_plan.md#3-channel-placement).
+
 ## 9) The runtime and the language
 
 - **`cell/cell.h`, `cell/hcall.c`:** `cell_channel_create(depth,
