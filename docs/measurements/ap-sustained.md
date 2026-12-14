@@ -93,9 +93,10 @@ sequenceDiagram
     L-->>P: Space for the next value
 ```
 
-* **Channel.** The offer grants the proxy one attached direction.
+* **Channel.** Ping offers a request reader and a reply writer. They
+  occupy two of eight attached lanes. Bulk travels on the request lane.
   A local send can finish in the source queue. The link cell retains
-  one opening and up to four records per attached lane, eight lanes.
+  one opening and up to four records per attached lane.
   Encoding adds eight bytes. Split 4,008 into 64 and 3,944 and add 40
   to each. The retained pair survives redial. Local link and AP cells
   exchange copied frames on depth-four Channels. Ready output can
@@ -134,8 +135,10 @@ Lose a QUIC ACK and a later range can still cover the packet. Loss
 recovery can send the same stream offsets under a fresh packet number.
 The receiver suppresses duplicates. Neither action returns delivery
 credit. Lose Taken and a later cumulative Taken can cover the gap.
-Otherwise the sender retries both parts after five 100 ms ticks and
-the receiver acknowledges an already delivered sequence without
+Otherwise both parts become eligible for retry 500 ms after the
+complete attempt. The live link checks elapsed time on every event
+and wakes after 100 ms when idle. The seeded test counts five ticks.
+The receiver acknowledges an already delivered sequence without
 sending it locally again. Lose Prefix and Tail alone cannot advance
 the sequence. If the destination stays blocked, there is no Taken.
 A depth-16 source accepts exactly 20, the reverse direction and renewal
@@ -246,8 +249,8 @@ cover 153 µs. At 6.19 MiB/s a continuously full four-record window
 would turn in 2.47 ms. Holding that feedback time fixed would need
 65 credits to reach 100 MiB/s. A depth-16 source could then accept 81
 ahead of a blocked reader instead of 20. It would need at least 244,000
-more retained payload bytes per full lane. This estimate assumes a full window. It does not measure network RTT.
-Keep the existing acceptance bound.
+more retained payload bytes per full lane. This estimate assumes a
+full window. It does not measure network RTT.
 
 Keep the shared provider. Test one immutable submission of the two
 sealed Sends with one completion for local admission. The provider
