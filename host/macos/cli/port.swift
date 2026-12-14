@@ -1788,10 +1788,6 @@ func parseHash(_ s: String) throws -> [UInt8] {
     return out
 }
 
-func tooBig(_ what: String, _ bytes: Int) -> Failure {
-    Failure("\(what): \(bytes) bytes, more than the \(CACHE_BINARY_MAX) bytes of the largest binary that fits in startup RAM (docs/store.md, \"The binary cache\")")
-}
-
 struct PushResult {
     let hash: String
     let bytes: Int
@@ -1815,7 +1811,9 @@ func push(_ c: Connection, binary: String) throws -> PushResult {
 // agent_push), in order; the last one's answer is the binary's.
 func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult {
     if bytes.isEmpty { throw Failure("\(binary): the binary is empty") }
-    if bytes.count > CACHE_BINARY_MAX { throw tooBig(binary, bytes.count) }
+    if bytes.count > CACHE_BINARY_MAX {
+        throw Failure("\(binary) has \(bytes.count) bytes, exceeding the startup RAM limit of \(CACHE_BINARY_MAX) bytes for a binary")
+    }
     let piece = AGENT_RECORD_MAX - 16
     let start = DispatchTime.now().uptimeNanoseconds
     var at = 0
@@ -1823,7 +1821,7 @@ func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult 
         let end = min(at + piece, bytes.count)
         let (records, result) = try request(c, AGENT_PUSH, le64(UInt64(bytes.count)) + le64(UInt64(at)) + bytes[at..<end])
         switch result {
-        case INIT_E_TOOBIG: throw tooBig(binary, bytes.count)
+        case INIT_E_TOOBIG: throw Failure("the running instance rejected \(binary) because \(bytes.count) bytes exceed its binary size limit")
         case SYS_E_FULL: throw Failure("the binary cache is at its cap with nothing to collect, or the store has no room for the bytes, so \(binary) has no room: garden unpin binaries, then garden collect")
         case SYS_E_INVALID: throw Failure("the push was refused (-1): a piece init does not take, as when another push began before this one ended, or " + collectionRefused)
         case ..<0: throw Failure("the push was refused: \(result)")

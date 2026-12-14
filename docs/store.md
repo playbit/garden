@@ -1648,6 +1648,12 @@ blocks in the transaction, leaving room for the cache index. A push
 can still run out of device space, and loading requires a Memory object
 charged to init's share.
 
+An older init with the 160-block loading limit treats cached binaries
+larger than 320 MiB as invalid. After a rollback, starting such a binary
+or collecting the cache can delete its entry and Space even if the hash
+is pinned. Keep the source or binary outside the cache for a later
+rebuild or push.
+
 The 65-byte compiled key selects this layout. Offsets are bytes.
 
 | Offset | Bytes | Value |
