@@ -426,9 +426,10 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRec
                 throw Failure("a DONE for another request", lost: true)
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
-        case AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START,
+        case AGENT_SHOT_TAKEN where request == AGENT_SHOT, AGENT_PIXELS where request == AGENT_SHOT,
+             AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START,
              AGENT_SOURCE_OUT where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
-            guard let onRecord else { throw Failure("unexpected START record", lost: true) }
+            guard let onRecord else { throw Failure("unexpected reply record", lost: true) }
             try onRecord(r.type, r.payload)
         case AGENT_ERROR: throw refused(c, r.payload)
         default: throw Failure("a reply that is not DONE: type \(r.type)", lost: true)
