@@ -502,6 +502,29 @@ and attenuate on delivery. Local selection and Pair may arrive in either
 order. Replacing a selection retires any Pair bound to it. Closing the
 owner's APPLY Channel withdraws the selection.
 
+AP can stop taking local frames while it waits for a relay receipt.
+The paired replicator sends at most one CHANGED before the peer's first
+OVER and one between successive peer OVERs. A revision or Retry after
+that hint leaves one repeat pending. On the next peer OVER, send the
+latest watched root, even if a Retry repeats the same root. End discards
+this state. Either side can send the first hint while idle. The leader
+starts a round for a local change or a received hint, so both sides get
+another turn without a timer. This keeps a burst of commits from filling
+the 16 data slots needed for protocol replies.
+
+```mermaid
+sequenceDiagram
+    participant O as Owner
+    participant R as sys.replicator
+    participant A as Garden AP
+    O->>R: Commit root A
+    R->>A: CHANGED A
+    O->>R: Commit roots B through Z
+    Note over R: Keep latest root Z
+    A->>R: Peer OVER
+    R->>A: CHANGED Z
+```
+
 One data message carries exactly one complete KVR or KVTS frame. For 8
 through 4,000 bytes the message is the frame itself, with no attachment.
 For 4,001 through 1,050,118 bytes (`KVTS_FRAME_MAX`) the payload is just
