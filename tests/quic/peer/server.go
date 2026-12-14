@@ -165,7 +165,7 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 		InitialStreamReceiveWindow: 4096, MaxStreamReceiveWindow: 4096,
 		InitialConnectionReceiveWindow: 32768, MaxConnectionReceiveWindow: 32768,
 	}
-	if mode == "stream" {
+	if mode == "stream" || mode == "upload" || mode == "mixed" {
 		qconf.InitialStreamReceiveWindow, qconf.MaxStreamReceiveWindow = 256<<10, 256<<10
 		qconf.InitialConnectionReceiveWindow, qconf.MaxConnectionReceiveWindow = 512<<10, 512<<10
 	}
@@ -287,6 +287,60 @@ func implicit(ctx context.Context, c *quic.Conn) error {
 	return low.Close()
 }
 
+// Verify the offset pattern independently of the caller's write boundaries.
+// A warmup receipt keeps setup out of the guest's measured interval.
+func upload(ctx context.Context, c *quic.Conn, s *quic.Stream, mixed bool) error {
+	deadline, _ := ctx.Deadline()
+	if err := s.SetDeadline(deadline); err != nil {
+		return err
+	}
+	var block [16384]byte
+	const warm = 256 << 10
+	const size = 32 << 20
+	probes := make(chan error, 1)
+	for pos := 0; pos < warm+size; pos += len(block) {
+		if _, err := io.ReadFull(s, block[:]); err != nil {
+			return err
+		}
+		for i, b := range block {
+			n := pos + i
+			if b != byte((n*13)^(n>>8)^(n>>13)) {
+				return fmt.Errorf("upload mismatch at %d", n)
+			}
+		}
+		if pos+len(block) == warm {
+			if _, err := s.Write([]byte{'W'}); err != nil {
+				return err
+			}
+			if mixed {
+				p, err := c.AcceptStream(ctx)
+				if err != nil {
+					return err
+				}
+				if err := p.SetDeadline(deadline); err != nil {
+					return err
+				}
+				go func() {
+					_, err := io.CopyN(p, p, 2*(size/(64<<10)))
+					probes <- err
+				}()
+			}
+		}
+	}
+	if n, err := s.Read(block[:1]); n != 0 || err != io.EOF {
+		return fmt.Errorf("expected upload FIN, read %d: %v", n, err)
+	}
+	if mixed {
+		if err := <-probes; err != nil {
+			return err
+		}
+	}
+	if _, err := s.Write([]byte{'K'}); err != nil {
+		return err
+	}
+	return s.Close()
+}
+
 func serve(ctx context.Context, l *quic.Listener, test string, restart *restartSocket) error {
 	if test == "drain" {
 		for range 5 {
@@ -329,6 +383,8 @@ func serve(ctx context.Context, l *quic.Listener, test string, restart *restartS
 		return err
 	}
 	switch test {
+	case "upload", "mixed":
+		return upload(ctx, c, s, test == "mixed")
 	case "drain-one":
 		mode, err := io.ReadAll(io.LimitReader(s, 2))
 		if err != nil || len(mode) != 1 || mode[0] > 2 {

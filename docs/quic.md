@@ -305,6 +305,22 @@ For sustained throughput, `gmake quic-echo QUIC_CASE=stream` echoes
 peer. Compare with `QUIC_CASE=bulk` at 4 and 32 KiB respectively.
 Read CONNECT and verified bytes per second separately in the guest log.
 
+Two opt-in cases use the stream peer windows. Run
+`gmake quic-echo QUIC_CASE=upload` for a 256 KiB warmup and a 32 MiB
+upload. The peer checks each byte and FIN before issuing the final receipt.
+Divide 32 MiB by the guest interval through receipt and EOF. It includes
+the separately printed drain. `QUIC_CASE=mixed` adds a second stream,
+with 512 sequential one-byte echoes before the timed upload and one
+after each 64 KiB accepted. The caller pauses bulk writes for each probe.
+The provider can still have data in flight. These are nearest-rank
+percentiles of round trips on the guest clock.
+
+After a build, `gmake quic-bench` runs both endpoints in one cell, starting
+with established keys. It verifies 8 MiB through packet protection, recovery
+and flow control, first returning feedback after one packet, then after up
+to eight. Only the outer elapsed time uses the guest clock. Advancing the
+protocol clock 1 ms per turn isolates execution cost from pacing and I/O.
+
 For cutover, the 256 KiB verified echo must deliver at least 128 KiB/s.
 Peak resident memory for the provider's Linux process must stay at or
 below 64 MiB. Qualify peak memory on the bulk peer and with four concurrent
