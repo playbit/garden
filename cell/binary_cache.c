@@ -1,0 +1,71 @@
+#include "cell/binary_cache.h"
+#include "cell/kv_internal.h"
+
+/* Check a committed block at a time, so an unreadable block returns
+ * an error. Hash the very bytes copied to mem or dst. Only the managed
+ * cache owner decides whether to retire a corrupt entry. */
+int64_t cell_binary_read(
+    const struct binary_entry* e, const uint8_t hash[SHA256_SIZE], int64_t mem, uint8_t* dst) {
+    int64_t h = cell_space_open(cell_store_handle(), e->space);
+    if (h < 0) {
+        return h == SYS_E_INVALID ? KV_E_CORRUPT : h;
+    }
+    uint64_t      blocks = (e->size - 1) / SYS_BLOCK_SIZE + 1;
+    struct sha256 sum;
+    int64_t       r = 0;
+    sha256_init(&sum);
+    for (uint64_t b = 0; b < blocks && r == 0; b++) { /* Bound: INIT_BINARY_MAX */
+        struct sys_space_info info;
+        uint64_t              va = cell_space_reserve(h, 1);
+        uint64_t              from = b * SYS_BLOCK_SIZE;
+        uint64_t end = e->size - from < SYS_BLOCK_SIZE ? e->size : from + SYS_BLOCK_SIZE;
+        r = va == 0 ? SYS_E_FULL : cell_space_snapshot_at(h, b, 1, va, &info);
+        if (r == 0 && info.blocks != blocks) {
+            r = KV_E_CORRUPT;
+        }
+        for (uint64_t at = from; r == 0 && at < end; at += SYS_MEM_COPY_MAX) {
+            uint64_t n = end - at < SYS_MEM_COPY_MAX ? end - at : SYS_MEM_COPY_MAX;
+            uint8_t* bytes = (uint8_t*)(uintptr_t)va + (at - from);
+            sha256_update(&sum, bytes, n);
+            if (mem)
+                cell_assert(cell_mem_copy(mem, (int64_t)at, bytes, (int64_t)n, SYS_RIGHT_WRITE));
+            if (dst)
+                memcpy(dst + at, bytes, n);
+        }
+        cell_space_unmap(h);
+    }
+    cell_assert(cell_space_close(h) == 0);
+    uint8_t got[SHA256_SIZE];
+    sha256_final(&sum, got);
+    if (r == SYS_E_IO || (r == 0 && memcmp(got, hash, SHA256_SIZE) != 0)) {
+        r = KV_E_CORRUPT;
+    }
+    return r;
+}
+
+/* The first cell reads only the committed cache. It never enters the
+ * build resolver, opens a writer or needs a pool of evictable objects. */
+int64_t cell_cached_program(const uint8_t hash[SHA256_SIZE], int64_t* size) {
+    uint8_t key[BINARY_KEY];
+    binary_key(key, hash);
+    uint8_t row[sizeof(struct binary_entry)];
+    int64_t r = cell_kv_get_inline_snapshot(cell_store_handle(), key, sizeof key, row, sizeof row);
+    if (r < 0)
+        return r;
+    struct binary_entry e;
+    r = entry_read(row, sizeof row, &e);
+    if (r < 0)
+        return r;
+    if (e.size > SYS_PROGRAM_SIZE_MAX)
+        return SYS_E_BOUNDS;
+    uint64_t bytes = (e.size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1);
+    int64_t  writer = cell_mem_create(bytes);
+    if (writer < 0)
+        return writer;
+    r = cell_binary_read(&e, hash, writer, NULL);
+    int64_t frozen = r < 0 ? r : cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
+    cell_assert(cell_cap_drop(writer) == 0);
+    if (frozen > 0)
+        *size = (int64_t)e.size;
+    return frozen;
+}

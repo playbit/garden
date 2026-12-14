@@ -117,11 +117,11 @@ or run headless by editing G alone. Keep each step runnable.
      sender. Test the Instance alone and with its second grant, ports
      and the boot Space. Receive through ordinary G Channels. Delete
      test-only retagging. Preserve counts, rights and restricted boots.
-   - **4b. Read one cached executable.** Run a G first cell without
-     `persist` on an existing populated store. Use a digest from the
-     selected slot to load the image through the checked KV and Space path.
-     Verify the bytes and trailer. Refuse a missing entry, a short
-     image and a digest mismatch without building or mutating the cache.
+   - **4b. Read one cached executable (implemented).** The [G reader](../src/sys/bootstrap.g)
+     uses the selected source slot, the populated plain KV index and a
+     snapshot of the executable’s Space. The [test](running.md#read-a-staged-binary-from-g)
+     checks length, digest and program interface, including refusals
+     without building or changing the cache. [Measurements](measurements/g4-cache-reader.md)
    - **4c. Install the staged programs.** Publish the G closure and
      start `#system` with step 3. Exercise assets and C content leaves.
      Test sharing one frozen root image between catalog and launch.

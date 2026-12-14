@@ -144,6 +144,27 @@ int64_t cell_space_snapshot_at(
     return map_at(handle, first, count, va, info, SYS_SPACE_MAP_SNAPSHOT);
 }
 
+int64_t cell_space_read(int64_t handle, int64_t block, uint8_t* dst, int64_t size) {
+    if (handle <= 0 || block < 0 || block >= SYS_SPACE_BLOCKS_MAX || size <= 0
+        || (uint64_t)size > SYS_BLOCK_SIZE)
+        return SYS_E_INVALID;
+    /* Unmap releases every slot on this handle. Preserve existing views. */
+    for (uint32_t i = 0; i < SYS_SPACE_SLOTS; i++)
+        if (slot_handle[i] == handle)
+            return SYS_E_BUSY;
+    uint64_t va = cell_space_reserve(handle, 1);
+    if (!va)
+        return SYS_E_FULL;
+    struct sys_space_info info;
+    int64_t               r = cell_space_snapshot_at(handle, (uint64_t)block, 1, va, &info);
+    if (!r) {
+        memcpy(dst, (const void*)(uintptr_t)va, (size_t)size);
+        r = (int64_t)info.blocks;
+    }
+    cell_space_unmap(handle);
+    return r;
+}
+
 void* cell_space_map(int64_t handle, uint64_t first, uint64_t count) {
     uint64_t va = cell_space_reserve(handle, count);
     if (va == 0) {
