@@ -39,14 +39,15 @@ fn arms s Shape -> float = match s {
   Dot => 0
 }
 fn cases a rchan int, b wchan int -> int = select {
-  recv a v => {
+  recv a message => {
+    let v = try message
     print "a " v "\n"
     print "b " v "\n"
     print "c " v "\n"
     print "d " v "\n"
     0
   }
-  send b 1 => 1
+  send b 1 _ => 1
   default => 2
 }
 fn args xs view int -> buffer int = filter xs {

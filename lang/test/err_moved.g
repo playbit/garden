@@ -23,6 +23,8 @@
 -- expect: E027 matched:6 Moved o moved at matched:5
 -- expect: E027 somed:3 Moved tx moved at somed:2
 -- expect: E027 somechoice:4 Moved tx moved at somechoice:3
+-- expect: E027 conditional:2 Moved tx moved at conditional:1
+-- expect: E027 selected:1 Moved r moved at selected:1
 -- Handles are single-owner (lang.md 4): a handle bound to another name,
 -- passed to a function, sent, stored in a construction or given to spawn coro
 -- moves, and the name it came from is dead; so is a dropped one. A handle
@@ -108,4 +110,10 @@ fn somechoice c bool = {
   let ty, _ = channel int
   match Some (if c then tx else ty) { Some t => try send t 1; None => {}; }
   try send tx 2
+}
+
+fn conditional out opt wchan wchan int, tx wchan int = { select { send out tx _ => {}; default => {} }; drop tx }
+
+fn selected rx rchan wchan int = {
+  select { recv rx r => { let _ = try r; drop r } }
 }

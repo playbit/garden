@@ -10,7 +10,7 @@
 --     let quit = try std.timer.after ts 10sec
 --     loop {
 --       select {
---         recv inbox m => handle m
+--         recv inbox m => handle (try m)
 --         until (std.timer.next ts) => {
 --           let now = monotime ()
 --           loop {
@@ -34,11 +34,6 @@
 
 -- The most timers a set runs at once.
 const LIMIT int = 64
-
--- The deadline that is never reached: a select's until case with it is
--- never ready and keeps no cell awake (docs/lang.md 4, "Timers"). It is
--- what next gives for a set that runs no timer.
-const NEVER MonoTime = 0x7fffffffffffffff
 
 -- One timer: when it is due, how long after that it is due again, 0 for a
 -- timer due once, and its name.
@@ -81,9 +76,8 @@ fn stop ts ref Timers, id int = {
   }
 }
 
--- When the soonest timer is due, or NEVER with none: what the loop waits
--- until.
-fn next ts ref Timers -> MonoTime = if ts.count == 0 then NEVER else ts.heap[0].when
+-- When the soonest timer is due. An empty set disables until.
+fn next ts ref Timers -> opt MonoTime = if ts.count == 0 then None else Some ts.heap[0].when
 
 -- Takes one timer due at now, the soonest: its name, or None when none
 -- is due. A timer that is due again is put back a period after it was

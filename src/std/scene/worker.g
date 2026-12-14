@@ -86,7 +86,8 @@ fn fail what str = {
 -- What the device said: nothing, or the worker ends, since it sends the
 -- GPU nothing its client chose but numbers the scene has checked.
 fn said g ref wgpu.Gpu = select {
-  recv g.events e => {
+  recv g.events message => {
+    let e = try message
     print "worker: FAILED: the GPU's device: "
     wgpu.say e
     exit 1

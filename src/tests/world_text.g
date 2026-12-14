@@ -195,11 +195,14 @@ fn play g ref std.wgpu.Gpu, r Room, surface std.wgpu.Surface, input rchan sys.In
     var more = true
     while more {
       select {
-        recv input e => if e.kind == sys.Key && e.value != 0 then {
-          if e.logical == std.scene.KEY_NAMED + 1 then return
-          if step e.logical e.value then {
-            print "world_text: through the door\n"
-            return
+        recv input event => {
+          let e = try event
+          if e.kind == sys.Key && e.value != 0 then {
+            if e.logical == std.scene.KEY_NAMED + 1 then return
+            if step e.logical e.value then {
+              print "world_text: through the door\n"
+              return
+            }
           }
         }
         default => more = false

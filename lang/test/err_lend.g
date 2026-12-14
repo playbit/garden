@@ -85,7 +85,7 @@ fn leave tx wchan cap Memory, m cap Memory = {
   }
 }
 fn chosen tx wchan cap Memory, m cap Memory = {
-  select { send tx (lend m) => 1; default => 0 }
+  select { send tx (lend m) _ => 1; default => 0 }
 }
 
 type Report = rec size int, note arr byte

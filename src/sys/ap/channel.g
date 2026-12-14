@@ -103,7 +103,7 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
 fn nextframe p ref Path, s ref std.quic.Stream, r ref std.ap.Reader, quiet MonoTime -> opt arr byte = {
   use std.quic
   select {
-    recv p.outgoing frame => return Some frame
+    recv p.outgoing frame => return frame
     default => { }
   }
   if r.begin != r.end then return Some (copy "")
@@ -111,9 +111,9 @@ fn nextframe p ref Path, s ref std.quic.Stream, r ref std.ap.Reader, quiet MonoT
   var payload = copy ""
   var reply = copy ""
   select {
-    recv s.inbox data => reply = data
-    recv p.outgoing frame => {
-      payload = frame
+    recv s.inbox data => if let bytes = data then reply = bytes else return None
+    recv p.outgoing message => {
+      if let frame = message then payload = frame else return None
       if !send s.out (encode quic.Header { op = quic.Interrupt }) then return None
       if let data = recv s.inbox then reply = data else return None
     }

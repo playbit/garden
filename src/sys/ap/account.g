@@ -293,7 +293,7 @@ fn serve keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan
   loop {
     use std.account
     select {
-      recv rx command => {
+      recv rx message => if let command = message then {
         if command.len >= 9 then {
           let generation = account.serial command
           let op = command[0]
@@ -342,13 +342,18 @@ fn serve keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan
             }
           }
         }
+      } else {
+        job.worker = None
+        release v slot
+        return recv rebind
       }
       recv rebind next => {
         job.worker = None
         release v slot
-        return Some next
+        return next
       }
-      recv results value => {
+      recv results message => {
+        let value = try message
         if value.serial == serial && pending then {
           job.worker = None
           candidate = value

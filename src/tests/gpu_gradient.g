@@ -208,16 +208,19 @@ fn heard g ref std.wgpu.Gpu = {
   var more = true
   while more {
     select {
-      recv g.events e => match e {
-        std.wgpu.Error _ _ _ => {
-          print "gpu_gradient: the device said: "
-          std.wgpu.say e
-          errors = errors + 1
-        }
-        std.wgpu.Lost _ _ _ => {
-          print "gpu_gradient: FAILED: "
-          std.wgpu.say e
-          exit 1
+      recv g.events event => {
+        let e = try event
+        match e {
+          std.wgpu.Error _ _ _ => {
+            print "gpu_gradient: the device said: "
+            std.wgpu.say e
+            errors = errors + 1
+          }
+          std.wgpu.Lost _ _ _ => {
+            print "gpu_gradient: FAILED: "
+            std.wgpu.say e
+            exit 1
+          }
         }
       }
       default => { more = false }

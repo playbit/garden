@@ -740,7 +740,7 @@ fn grows = {
   ui.changed = false
   ui.handle (encode scene.Scrolled { kind = scene.MsgScrolled, node = end.id, scrollx = 0, scrolly = end.scrolly + 1 })
   let moved = select {
-    recv window.inbox msg => (try decode scene.Up msg).caret
+    recv window.inbox msg => (try decode scene.Up (try msg)).caret
     default => scene.Caret { }
   }
   assert !ui.changed && moved.node == report.node && moved.generation == report.generation && moved.x == report.x && moved.y == report.y + 1

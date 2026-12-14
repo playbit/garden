@@ -22,14 +22,12 @@ fn run = {
   try send start gateway.Desktop { grants = grantsin, tx = answers, rx = incoming, tree = clone tree, ready = started }
   try sendraw ready (encode (int 3)) operator
   assert try recv status == 1
-  let _ = spawn coro watchgateway status
   let relay, gpuin = channel gpu.Boot
   let _ = try spawn prog gpu.main gpuin
   try send relay gpu.Boot { kind = u32 BootGpuRing, ring = devices.ring }
   try send relay gpu.Boot { kind = u32 BootGpu, count = 1, port = devices.port }
   let grants = gpu.client relay
   var stream = try recv grants
-  let _ = spawn coro watch grants
   let home, homein = channel std.gateway.Boot 2
   let control, commands = channel host.Boot
   let shown, frames = channel host.Boot
@@ -40,20 +38,18 @@ fn run = {
   try send control host.Boot { kind = u32 BootInput, input = devices.input }
   try send control host.Boot { kind = u32 BootTree, memory = Some tree }
   try send control host.Boot { kind = u32 BootGpuCell, gpusend = stream.tx, gpurecv = stream.rx }
-  let _ = try recv frames
-  try send ready 1
-  for _ in frames { }
-  panic "display owner ended"
-}
-
--- Home can be waiting indefinitely for a window tick. Observe EOF directly
--- because a closed channel cannot win a select.
-fn watch grants rchan std.wgpu.Grant = {
-  let _ = recv grants
-  panic "desktop: GPU stream ended"
-}
-
-fn watchgateway status rchan int = {
-  let _ = recv status
-  panic "desktop: gateway ended"
+  var live = false
+  loop {
+    select {
+      recv status _ => panic "desktop: gateway ended"
+      recv grants _ => panic "desktop: GPU stream ended"
+      recv frames frame => {
+        if frame then { } else panic "display owner ended"
+        if !live then {
+          try send ready 1
+          live = true
+        }
+      }
+    }
+  }
 }

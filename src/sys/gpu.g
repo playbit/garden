@@ -535,17 +535,20 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
     yield ()
     var work = false
     select {
-      recv boots msg => {
-        var b = msg
+      recv boots message => {
+        var b = try message
         boot caps b
         work = true
       }
-      recv inbox msg => {
-        var e = msg
+      recv inbox message => {
+        var e = try message
         event caps e
         work = true
       }
-      recv knocksin _ => work = true
+      recv knocksin knock => {
+        let _ = try knock
+        work = true
+      }
       default => { }
     }
     if moved != 0 || work then {
@@ -565,15 +568,15 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
       }
     }
     select {
-      recv boots msg => {
-        var b = msg
+      recv boots message => {
+        var b = try message
         boot caps b
       }
-      recv inbox msg => {
-        var e = msg
+      recv inbox message => {
+        var e = try message
         event caps e
       }
-      recv knocksin _ => { }
+      recv knocksin knock => { let _ = try knock }
     }
     if !held then { let _ = atomic.swap ring CELL_ASLEEP (u32 0) }
     start = cpuTicks ()

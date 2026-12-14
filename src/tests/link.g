@@ -164,7 +164,7 @@ fn roundtrips seed int = {
     advance path
     assert path.near.expired == 0 && path.far.expired == 0
     if select {
-      recv done ok => ok
+      recv done ok => try ok
       default => false
     } then {
       try await p
@@ -280,7 +280,7 @@ fn pause = {
   let pair = spawn coro replies tx
   for _ in 0..8 { advance path }
   assert !select {
-    recv sent v => v
+    recv sent v => try v
     default => false
   }
   assert !select {
@@ -296,7 +296,7 @@ fn pause = {
   try await pair
   for _ in back.data { panic "link: duplicate reply\n" }
   assert !select {
-    recv sent v => v
+    recv sent v => try v
     default => false
   }
   assert net.accepted == 16 + link.WINDOW && net.taken[3] == 0
@@ -306,7 +306,7 @@ fn pause = {
   for _ in 0..2000 {
     advance path
     if select {
-      recv read v => v
+      recv read v => try v
       default => false
     } then break
   }
@@ -348,7 +348,7 @@ fn reuse = {
   for _ in 0..100 {
     advance path
     if select {
-      recv back.data v => v == 42
+      recv back.data v => try v == 42
       default => false
     } then {
       received = true
@@ -540,7 +540,8 @@ fn drainframes frames rchan arr byte, commands rchan int, back wchan int = {
   for limit in commands {
     for _ in 0..limit {
       select {
-        recv frames bytes => {
+        recv frames message => {
+          let bytes = try message
           let f = try decode sys.link.Frame bytes
           if f.kind == sys.link.Tail then try send back f.id
         }

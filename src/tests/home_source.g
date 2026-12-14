@@ -209,10 +209,9 @@ fn continuedheader first str = {
 -- replacement. Home finishes sending the text before it can reply.
 fn fragmented = {
   use sys.gateway.home std.gateway
-  let tx, _ = channel arr byte 1
   home.attach ()
-  var port = sys.gateway.Output { channel = clone tx, homeGeneration = home.generation }
-  var out = sys.gateway.Output { channel = tx, homeGeneration = home.generation }
+  var port = sys.gateway.Output { homeGeneration = home.generation }
+  var out = sys.gateway.Output { homeGeneration = home.generation }
   var part = arr 4000 byte
   store part 0 (u32 gateway.MsgSource)
   store part 4 (u32 (35 * 4000 - 8))

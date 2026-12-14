@@ -115,7 +115,7 @@ fn busy stop rchan int = {
     try send sendto i
     assert try recv answer == i
     if select {
-      recv stop n => n
+      recv stop n => try n
       default => 0
     } == 1 then {
       ready = true
@@ -163,12 +163,19 @@ fn quit rx rchan cap Memory = {
   exit 0
 }
 
+-- A nondelegable grant cannot be forwarded, even with a ready
+-- receiver. This refusal completes the case and returns the loan.
 fn forward rx rchan cap Memory, out wchan cap Memory = {
   let m = try recv rx
   assert !send out (lend m)
   await m
   assert memsize m == 4096
   assert !send out m
+  let grant = try recv rx
+  select {
+    send out grant ok => assert !ok
+    default => panic "terminal refusal mistaken for backpressure"
+  }
 }
 
 fn nondelegable = {
@@ -181,6 +188,8 @@ fn nondelegable = {
   let other, input = channel cap Memory
   let out, back = channel cap Memory
   let _ = try spawn cell forward input out
+  try send other (lend m)
+  await m
   try send other (lend m)
   if let _ = recv back then panic "borrower forwarded Memory"
   await m
@@ -253,7 +262,7 @@ fn retry_writer = {
   let outer, back = channel wchan cap Memory 1
   let _ = try spawn cell release_writer (clone outer)
   let t = spawn coro drain (clone rx)
-  select { send outer (clone tx) => { } }
+  select { send outer (clone tx) ok => try ok }
   try await t
   await m
   let other = try recv back

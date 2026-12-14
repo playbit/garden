@@ -85,12 +85,6 @@ fn reader c int, s int, gen int, rx rchan arr byte, events wchan Event -> int = 
   0
 }
 
-fn listen rx rchan std.quic.Request, requests wchan std.quic.Request, events wchan Event -> int = {
-  for q in rx { if !send requests q then return 0 }
-  let _ = send events Event { c = -1 }
-  0
-}
-
 fn watch port ref Port, c int, s int, rx rchan arr byte, events wchan Event = {
   serial = serial + 1
   port.gen = serial
@@ -99,7 +93,7 @@ fn watch port ref Port, c int, s int, rx rchan arr byte, events wchan Event = {
 
 fn connectreply out wchan std.quic.ConnOffer, op std.quic.Op, status std.quic.Status = {
   let _ = select {
-    send out std.quic.ConnOffer { head = std.quic.Header { op, status } } => true
+    send out std.quic.ConnOffer { head = std.quic.Header { op, status } } ok => ok
     default => false
   }
 }
@@ -117,7 +111,7 @@ fn reserveclock q ref std.quic.Request, events wchan Event = {
   let put, get = channel quic.StreamOffer 1
   let offer = quic.ConnOffer { head = quic.Header { quic.WaitRetry, quic.Ok }, out = Some tx, inbox = Some get }
   let sent = select {
-    send q.reply offer => true
+    send q.reply offer ok => ok
     default => false
   }
   if sent then {
@@ -272,7 +266,7 @@ fn offer connections ref arr 4 Connection, c int, out wchan std.quic.ConnOffer, 
   let op = if connections[c].prefixed then quic.ConnectOpen else quic.Connect
   let ack = quic.ConnOffer { head = quic.Header { op, quic.Ok }, out = Some tx, inbox = Some get }
   let sent = select {
-    send out ack => true
+    send out ack ok => ok
     default => false
   }
   if sent then {
@@ -287,7 +281,7 @@ fn streamoffer connections ref arr 4 Connection, c int, s int, op std.quic.Op, o
   let put, get = channel arr byte 1
   let ack = std.quic.StreamOffer { head = std.quic.Header { op, std.quic.Ok }, out = Some tx, inbox = Some get }
   let sent = select {
-    send out ack => true
+    send out ack ok => ok
     default => false
   }
   if sent then {
@@ -433,7 +427,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
                 if !sent then transport.release states[c] index
               } else {
                 sent = select {
-                  send out quic.StreamOffer { head = quic.Header { quic.AcceptUni, accepted } } => true
+                  send out quic.StreamOffer { head = quic.Header { quic.AcceptUni, accepted } } ok => ok
                   default => false
                 }
               }
@@ -519,7 +513,7 @@ fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Ev
         if !sent then quic.transport.release states[c] s
       } else {
         sent = select {
-          send out quic.StreamOffer { head = quic.Header { h.op, status } } => true
+          send out quic.StreamOffer { head = quic.Header { h.op, status } } ok => ok
           default => false
         }
       }
@@ -551,7 +545,7 @@ fn respond stream ref Stream, op std.quic.Op, result std.quic.Result -> bool = {
   for i in 0..n { response[8 + i] = result.bytes[i] }
   if let out = stream.reply then {
     let sent = select {
-      send out (copy response[0..8 + n]) => true
+      send out (copy response[0..8 + n]) ok => ok
       default => false
     }
     stream.reply = Some out
@@ -722,18 +716,16 @@ fn main = {
   let _, boot = endpoint device.Grants
   var g = try recv boot
   let events, inbox = channel Event
-  let forward, pending = channel std.quic.Request
-  let _ = spawn coro listen (clone g.calls) forward (clone events)
+  var listening = Some (clone g.calls)
   try device.route g
   var routed = false
   var connections = arr 4 Connection
-  var serviceclosed = false
   var lookup = Lookup { }
   var armed = ZERO
   loop {
     let transportdue = pump connections g routed (clone events)
     let next = dnspump lookup connections g transportdue
-    if serviceclosed then {
+    if listening then { } else {
       var live = lookup.count != 0 || count != 0
       for c in 0..4 { live = live || connections[c].live }
       if !live && retry.port.gen == 0 then break
@@ -743,11 +735,12 @@ fn main = {
       armed = next
     }
     select {
-      recv pending request => {
+      recv listening message => if let request = message then {
         var req = request
         if req.head.op == std.quic.WaitRetry then reserveclock req (clone events) else dial lookup connections req
-      }
-      recv g.packets pkt => {
+      } else listening = None
+      recv g.packets message => {
+        let pkt = try message
         if pkt.len == 16 && load u16 pkt 0 == 2 then {
           if ZERO + int (load u64 pkt 8) * 1ns == armed then armed = 0
         } else if pkt.len == 8 && load u16 pkt 0 == 3 then {
@@ -755,11 +748,9 @@ fn main = {
           for i in 0..4 { resolver.ip[i] = pkt[4 + i] }
         } else incoming lookup connections pkt
       }
-      recv inbox event => {
-        if event.c == -1 then serviceclosed = true else {
-          var e = event
-          if e.c == -2 then armclock e else handle connections g e (clone events)
-        }
+      recv inbox message => {
+        var e = try message
+        if e.c == -2 then armclock e else handle connections g e (clone events)
       }
     }
   }

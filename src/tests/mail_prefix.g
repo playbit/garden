@@ -25,7 +25,7 @@ fn receiver input rchan Record, bytes rchan arr byte, ack wchan int = {
   let task = spawn coro release control
   select {
     recv rx _ => panic "unexpected early packet"
-    recv ready n => assert n == 1
+    recv ready n => assert try n == 1
   }
   assert await task
   try send ack 0

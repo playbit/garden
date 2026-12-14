@@ -47,8 +47,9 @@ fn main = {
     var got = false
     while !got {
       select {
-        recv records r => say r
-        recv shown v => {
+        recv records r => say (try r)
+        recv shown message => {
+          let v = try message
           s = v
           got = true
         }

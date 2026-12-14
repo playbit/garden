@@ -92,6 +92,17 @@ fn copied ok bool = {
   std.ui.again ()
 }
 
+fn unavailable = {
+  if copyhash then {
+    copyhash = false
+    copied false
+  }
+  if wantpaste then {
+    wantpaste = false
+    pastefailed ()
+  }
+}
+
 fn pump out ref std.clipboard.Link = {
   if !sign_in.pasting || wantpaste then {
     erasebytes received[0..received.len]
@@ -104,7 +115,7 @@ fn pump out ref std.clipboard.Link = {
   if copyhash then {
     copyhash = false
     copyid = next ()
-    if !available || !std.clipboard.publishtext out copyid (look.sourcehash sharing.root) then copied false
+    if !std.clipboard.publishtext out copyid (look.sourcehash sharing.root) then copied false
   }
   if wantcopy then {
     wantcopy = false
@@ -116,12 +127,14 @@ fn pump out ref std.clipboard.Link = {
     pasteid = next ()
     chosen = false
     offer = 0
-    if !available || !std.clipboard.paste out pasteid gesture then {
-      sign_in.pasting = false
-      if editor.phase == editor.Editing then editor.note "Clipboard unavailable."
-      if sharing.phase == sharing.Entry then sharing.note "Clipboard unavailable. Type the source hash."
-    }
+    if !std.clipboard.paste out pasteid gesture then pastefailed ()
   }
+}
+
+fn pastefailed = {
+  sign_in.pasting = false
+  if editor.phase == editor.Editing then editor.note "Clipboard unavailable."
+  if sharing.phase == sharing.Entry then sharing.note "Clipboard unavailable. Type the source hash."
 }
 
 fn reply out ref std.clipboard.Link, packet str = {

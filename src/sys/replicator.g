@@ -703,7 +703,6 @@ type Admission = rec
   selected u64,
   generation u64,
   pair u64,
-  ownerbinding u64,
   logical Id,
   remote Id,
   said bool,
@@ -714,7 +713,12 @@ type Admission = rec
   selectionclosed bool,
   controlclosed bool
 
-type Binding = rec grant opt cap Space, peerreader opt task int, ownerreader opt task int
+type Binding = rec
+  grant opt cap Space,
+  selection opt rchan std.replica.Control,
+  control opt rchan std.replica.Control,
+  peerreader opt rchan std.mailbox.Packet,
+  ownerreader opt rchan std.mailbox.Packet
 
 global account bool
 global admission Admission
@@ -832,36 +836,9 @@ fn ready = {
   if heard then rounds admission.remote
 }
 
--- A cancelled reader can still finish one send, including a close.
--- Pair numbers never repeat. Select can rebind the same generation,
--- so each owner reader needs its own serial.
-type Event = rec
-  selection bool,
-  control std.replica.Control,
-  closed bool,
-  peer bool,
-  serial u64,
-  data std.mailbox.Packet,
-  input bool
-
-fn controls input rchan std.replica.Control, selection bool, tx wchan Event -> int = {
-  for msg in input { if !send tx Event { selection = selection, control = msg } then return 0 }
-  let _ = send tx Event { selection = selection, closed = true }
-  0
-}
-
-fn packets port rchan std.mailbox.Packet, peerdata bool, serial u64, tx wchan Event -> int = {
-  var input = port
-  if std.mailbox.valid input then {
-    for msg in input {
-      if !send tx Event { input = true, peer = peerdata, serial = serial, data = msg } then return 0
-    }
-  }
-  let _ = send tx Event { input = true, peer = peerdata, serial = serial, closed = true }
-  0
-}
-
-fn selectowner control std.replica.Control, generation u64, events wchan Event = {
+-- Retiring a pair or owner drops its reader. No delivery from the old
+-- binding can reach the next one, even for the same generation.
+fn selectowner control std.replica.Control, generation u64 = {
   var msg = control
   if msg.kind == RETRY then {
     if generation == admission.selected && owners[0].live then retryround PULL_AGAIN
@@ -879,13 +856,16 @@ fn selectowner control std.replica.Control, generation u64, events wchan Event =
     binding.grant = Some space
     let tx, rx = std.mailbox.packets (try port)
     owners[0] = Owner { live = true, tx = Some tx }
-    admission.ownerbinding = admission.ownerbinding + 1
-    binding.ownerreader = Some (spawn coro packets rx false admission.ownerbinding events)
+    var reader = rx
+    if std.mailbox.valid reader then binding.ownerreader = Some reader else {
+      endselection ()
+      return
+    }
     ready ()
   } else endselection ()
 }
 
-fn pair control std.replica.Control, number u64, events wchan Event = {
+fn pair control std.replica.Control, number u64 = {
   var msg = control
   if msg.kind == END then {
     if number == admission.pair then endpair ()
@@ -906,24 +886,18 @@ fn pair control std.replica.Control, number u64, events wchan Event = {
   let port = msg.port
   let tx, rx = std.mailbox.packets (try port)
   handles.peer = Some tx
-  binding.peerreader = Some (spawn coro packets rx true number events)
+  var reader = rx
+  if std.mailbox.valid reader then binding.peerreader = Some reader else {
+    endpair ()
+    return
+  }
   ready ()
 }
 
-fn controlmessage event Event, events wchan Event = {
-  var e = event
-  if !e.closed then {
-    let generation = load u64 e.control.body 0
-    if e.control.reserved != 0 || generation == 0 then return
-    let msg = std.replica.Control { kind = e.control.kind, body = e.control.body, grant = e.control.grant, port = e.control.port }
-    if e.selection then selectowner msg generation events else pair msg generation events
-  } else {
-    if e.selection then {
-      admission.selectionclosed = true
-      endselection ()
-    } else admission.controlclosed = true
-    endpair ()
-  }
+fn controlmessage msg std.replica.Control, selection bool = {
+  let generation = load u64 msg.body 0
+  if msg.reserved != 0 || generation == 0 then return
+  if selection then selectowner msg generation else pair msg generation
 }
 
 -- This ACK releases the bytes even if its error ends the Pair.
@@ -989,31 +963,29 @@ fn receivepacket packet std.mailbox.Packet -> bool = {
   true
 }
 
-fn dispatch event Event, events wchan Event = {
-  var e = event
-  if e.input then {
-    if e.peer then {
-      if admission.generation == 0 || e.serial != admission.pair then return
-    } else if !owners[0].live || e.serial != admission.ownerbinding then return
-  }
-  if !e.input then controlmessage e events else if e.closed then {
-    if e.peer then endpair () else endselection ()
-  } else {
-    let msg = std.mailbox.Packet { size = e.data.size, gift = e.data.gift, bytes = e.data.bytes }
-    if !e.peer then ownerpacket msg else if !receivepacket msg then refuse "invalid paired frame"
-  }
-}
-
 fn paired selection rchan std.replica.Control, control rchan std.replica.Control = {
   account = true
+  binding.selection = Some selection
+  binding.control = Some control
   let revisions = std.replica.revisions ()
-  let tx, rx = channel Event
-  let _ = spawn coro controls selection true (clone tx)
-  let _ = spawn coro controls control false (clone tx)
   while !admission.controlclosed || !admission.selectionclosed {
     select {
-      recv rx event => dispatch event (clone tx)
-      recv revisions mask => revision mask
+      recv binding.selection msg => if let update = msg then controlmessage update true else {
+        binding.selection = None
+        admission.selectionclosed = true
+        endselection ()
+        endpair ()
+      }
+      recv binding.control msg => if let update = msg then controlmessage update false else {
+        binding.control = None
+        admission.controlclosed = true
+        endpair ()
+      }
+      recv binding.ownerreader msg => if let data = msg then ownerpacket data else endselection ()
+      recv binding.peerreader msg => if let data = msg then {
+        if !receivepacket data then refuse "invalid paired frame"
+      } else endpair ()
+      recv revisions mask => revision (try mask)
     }
     advance ()
     if failed then endpair ()
@@ -1042,15 +1014,13 @@ fn main = {
   spaces true
   identity = std.instance.identity ()
   sayhello 1
-  let _, quiet = channel arr byte
   while !failed {
-    var reply = clone quiet
-    if waiting then { reply = try reader (ref owners[owner]) }
+    let reply = if waiting then reader (ref owners[owner]) else None
     select {
-      recv boots msg => bootmessage msg
-      recv revisions mask => revision mask
-      recv reply data => ack data
-      recv rx chunk => feed chunk
+      recv boots msg => bootmessage (try msg)
+      recv revisions mask => revision (try mask)
+      recv reply data => if let bytes = data then ack bytes else ownerended owner
+      recv rx chunk => if let bytes = chunk then feed bytes else return
     }
     advance ()
   }

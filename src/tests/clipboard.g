@@ -194,8 +194,8 @@ fn main = {
       ui.text "Clipboard round trip" 0x3C003C003C003C00
       keys (ref port)
     } else select {
-      recv win.inbox message => ui.handle message
-      recv port.inbox packet => provider (ref port) packet
+      recv win.inbox message => ui.handle (try message)
+      recv port.inbox packet => provider (ref port) (try packet)
     }
   }
 }

@@ -142,7 +142,7 @@ static int64_t g_bedrock_ride(
  * the seq its TAKEN or CLOSED names; 0 not sent, g_refused saying why when
  * no close did it; 2 refused but, asked with
  * SYS_MSG_ROOM, Bedrock says when to send again (SYS_EVENT_ROOM, g_bedrock_resend);
- * 3 not now, with SYS_MSG_NOW. Decision: nothing a peer can bring about
+ * Decision: nothing a peer can bring about
  * ends the cell here. A full queue is a wait, since its depth and fill
  * are the other side's choice (docs/mailbox.md 3); a refusal for room Bedrock
  * tells nothing more of is false (G_NO_ROOM): a device's end, or a cell
@@ -227,7 +227,7 @@ G_COLD int g_bedrock_msg(
     }
     if (r == SYS_E_FULL) {
         g_refused = G_NO_ROOM;
-        return (flags & SYS_MSG_NOW) != 0 ? 3 : 0;
+        return 0;
     }
     if (r == SYS_E_INVALID || r == SYS_E_RIGHTS) {
         if (x.n != 0 || n == 0) { /* an empty message: a port's end takes none */

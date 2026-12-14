@@ -2,20 +2,19 @@
 
 fn run = {
   let out, boot = endpoint std.scene.host.Boot
-  let _, unused = channel std.scene.Msg
-  drive boot out None unused
+  drive boot out None None
 }
 
 type Local = rec replies wchan std.scene.Msg, icons std.ui.Asset, copies wchan bool
 
-fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands rchan std.scene.Msg = {
+fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands opt rchan std.scene.Msg = {
   use std.scene.host std.scene
   var first = try recv boot
   if first.kind != u32 BootDisplay then host.fail "the first boot message is not the Display: run with compositor=<this cell>"
   stay = first.flags & BOOT_DISPLAY_STAY != 0
   let fwdtx, fwdrx = channel host.Fwd
   if let d = first.display then {
-    var caps = Caps { display = d, boot = boot, ready = ready, shown = std.display.frames host.Shown, records = std.input.events InputRecord, fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
+    var caps = Caps { display = d, boot = Some (clone boot), ready = ready, shown = std.display.frames host.Shown, records = std.input.events InputRecord, fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
     if first.flags & BOOT_DISPLAY_GPU == 0 then host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.g.bin"
     if let grants = local then {
       var ui = grants
@@ -32,10 +31,10 @@ fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local 
     if first.flags & BOOT_DISPLAY_CLIPBOARD != 0 then {
       let _ = sendraw caps.ready (encode (u32 0x80000000)) None
     }
-    var second = try recv caps.boot
+    var second = try recv boot
     while second.kind != u32 BootGpuCell {
       bootmsg caps second false
-      second = try recv caps.boot
+      second = try recv boot
     }
     if let tx = second.gpusend then {
       if let rx = second.gpurecv then std.wgpu.runsurfaceon tx rx { g s =>
@@ -326,16 +325,16 @@ global keyswanted bool = false
 -- so that a tick is not kept waiting by whatever else comes.
 fn waitgpu c ref Caps, g ref std.wgpu.Gpu -> opt InputRecord = {
   select {
-    recv g.rx n => std.wgpu.heard g n
-    recv c.shown f => onframe c f
-    recv c.commands m => localcommand c m
-    recv c.records r => return Some r
-    recv c.boot b => {
-      var m = b
+    recv g.rx n => std.wgpu.heard g (try n)
+    recv c.shown f => onframe c (try f)
+    recv c.commands m => localcommand c (try m)
+    recv c.records r => return Some (try r)
+    recv c.boot message => {
+      var m = try message
       bootmsg c m true
     }
-    recv c.fwd w => {
-      var x = w
+    recv c.fwd message => {
+      var x = try message
       clientmsg c x
     }
   }
@@ -373,16 +372,16 @@ fn turn c ref Caps, g ref std.wgpu.Gpu = {
     if !told || std.scene.store.endings != host.toldendings then host.tellends c.peers
     told = true
     select {
-      recv c.shown f => onframe c f
-      recv c.commands m => localcommand c m
-      recv c.records r => record = Some r
-      recv c.boot b => {
-        var m = b
+      recv c.shown f => onframe c (try f)
+      recv c.commands m => localcommand c (try m)
+      recv c.records r => record = Some (try r)
+      recv c.boot message => {
+        var m = try message
         bootmsg c m true
         more = true
       }
-      recv c.fwd w => {
-        var x = w
+      recv c.fwd message => {
+        var x = try message
         clientmsg c x
         more = true
       }
@@ -420,13 +419,13 @@ type Caps = rec
   input opt cap Input,
   tree opt std.paint.Mapped,
   display cap Display,
-  boot rchan std.scene.host.Boot,
+  boot opt rchan std.scene.host.Boot,
   heldboot opt rchan std.scene.host.Boot,
   ready wchan std.scene.host.Boot,
   announced bool,
   shown rchan std.scene.host.Shown,
   records rchan InputRecord,
-  commands rchan std.scene.Msg,
+  commands opt rchan std.scene.Msg,
   copies opt wchan bool,
   clipworker opt task int,
   fwd rchan std.scene.host.Fwd
@@ -578,7 +577,8 @@ fn publishcopies grant rchan std.clipboard.Grant, requests rchan bool -> int = {
     var id = u32 0
     loop {
       select {
-        recv requests _ => {
+        recv requests request => {
+          if request then { } else return 0
           let s = copied ()
           id = id + 1
           if id == 0 then id = 1
@@ -587,7 +587,7 @@ fn publishcopies grant rchan std.clipboard.Grant, requests rchan bool -> int = {
             return 1
           }
         }
-        recv port.inbox _ => { }
+        recv port.inbox packet => if packet then { } else return 1
       }
     }
   }
@@ -646,9 +646,7 @@ fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
   if running && host.live () == host.CLIENTS then {
     for k in 0..host.CLIENTS {
       if host.clients[k].leaving && !host.clients[k].gone then {
-        let _, closed = channel host.Boot
-        c.heldboot = Some (clone c.boot)
-        c.boot = closed
+        c.heldboot = c.boot
         break
       }
     }
@@ -679,7 +677,7 @@ fn forget k int, hiddenframe int = {
 fn clientmsg c ref Caps, w ref std.scene.host.Fwd = {
   use std.scene.host
   host.receive c.peers w
-  if w.end && host.live () < host.CLIENTS then { if let boot = c.heldboot then c.boot = boot }
+  if w.end && host.live () < host.CLIENTS then { if let boot = c.heldboot then c.boot = Some boot }
   routes ()
   updatecaret c
 }
@@ -1295,7 +1293,7 @@ fn input c ref Caps, r InputRecord = {
         copysize = bytes.len
         for i in 0..copysize { copybytes[i] = bytes[i] }
         select {
-          send tx true => { }
+          send tx true _ => { }
           default => { }
         }
       }

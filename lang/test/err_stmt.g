@@ -10,6 +10,7 @@
 -- expect: E001 f:1 Unexpected expected "=>", got "1"
 -- expect: E001 f:1 Unexpected expected a name, got "=>"
 -- expect: E001 f:1 Unexpected expected an expression, got "=>"
+-- expect: E001 f:1 Unexpected expected a name, got "=>"
 -- expect: E001 f:1 Unexpected expected "recv", "send", "until" or "default", got "other"
 -- expect: E001 f:1 Unexpected expected "in", got "xs"
 -- expect: E001 f:1 Unexpected expected "{", got ";"
@@ -38,6 +39,7 @@ fn f = { match a { b => 1; }; }
 fn f = { match a { B 1 => 1; }; }
 fn f = { select { recv a => 1; }; }
 fn f = { select { send a => 1; }; }
+fn f = { select { send a 1 => 1; }; }
 fn f = { select { other => 1; }; }
 fn f = { for x xs { }; }
 fn f = { for x in xs; }
