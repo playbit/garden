@@ -189,7 +189,9 @@ fn late sendto wchan int = {
   }
 }
 
-fn deadlines = {
+-- A pause during setup can let either case complete on entry.
+-- Only compare deadlines when both choices parked before either was due.
+fn deadline_trial -> bool = {
   let out, gate = channel int
   let side, take = channel int
   let finished, results = channel int 2
@@ -197,6 +199,11 @@ fn deadlines = {
   let a = spawn coro due (clone gate) (clone side) limit (clone finished) 1
   let b = spawn coro due gate (clone side) (limit - 5ms) finished 2
   yield ()
+  if monotime () >= limit - 5ms then {
+    try await a
+    try await b
+    return false
+  }
   let peer = spawn coro late out
   let jobs, pending = channel Job 1
   try send jobs Job { try memcreate 4096, side }
@@ -209,6 +216,12 @@ fn deadlines = {
   try await b
   drop pending
   drop take
+  true
+}
+
+fn deadlines = {
+  for _ in 0..4 { if deadline_trial () then return }
+  panic "could not park both choices before the deadline"
 }
 
 fn main = {
