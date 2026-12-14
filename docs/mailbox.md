@@ -974,61 +974,88 @@ flowchart TB
 
 ### Pooled I/O storage
 
-**Proposed experiment.** Separate the order of operations from the
-storage of their bytes. Today each direction reserves 16 full messages
-even when empty. Both [queues](../bedrock/cap.h) together cost 136 KiB
-on 4 KiB pages before endpoint objects. A unidirectional G Channel
-leaves one of them idle. Keep the duplex capability model while testing
-whether small FIFO headers and pooled records remove that cost.
+[Pool ownership and admission](#pooled-records-and-progress) are independent
+of G Channel placement. The following is the integration contract for the
+placement follow-up. There is no withdrawal operation in this version.
 
-Try one I/O budget per cell across Channels, ports and other Bedrock
-operations that retain bytes. Bedrock owns the records in a bounded
-pool allocated at startup. Each FIFO holds indices. An operation that
-finishes with its caller's bytes during the call needs no record.
-Keep the submission ring and completion queue unchanged for this trial.
+#### Withdrawing an ordinary pending send
+
+Keep an ordinary offer in the receiver's FIFO. A polling receive
+(`SYS_RECV_NOW`) must be able to take it even when the declared depth is
+zero. A ROOM waiter has no value to offer. Serialize withdrawal, receiver
+acceptance, promotion and close under the same Bedrock lock. A poll that
+finds no room on its CQ leaves the offer pending. A successful take or
+promotion into the declared buffer wins irrevocably, even if the sender
+has yet to see TAKEN.
+
+**Identity.** Match the calling cell slot and incarnation, the positive
+message sequence and a still-pending ordinary offer. The sequence must
+remain unique throughout the lifetime of a possible request. Guard against
+wrap before reusing a sequence. A sender handle can move, be loaned or
+disappear (`sends_forget`). It cannot be the identity of the send.
+A cell that later holds that handle has no authority to cancel the offer.
+
+A live SEND handle can locate the peer queue. Inspect at most 16
+logical positions, from `depth` up to `count` exclusive. A sequence-only
+lookup after a handle leaves could scan the live ordinary endpoint
+queues under the lock with no extra storage, but the bound is the
+whole object table times 16. Avoid that cost on the usual path.
+For bounded fast lookup after transfer the follow-up could instead keep
+a destination object number with the sender's pending sequence, at most
+128 per live sender. Retire it on promotion, take, withdrawal, close and
+exit. Always revalidate the endpoint and match in its queue. A pointer,
+object number, FIFO position or pool index alone is never sufficient.
+The current record already
+has the sequence, sender and incarnation. The follow-up must distinguish
+withdrawable offers from explicit posts and deferred device writes at
+submission. Today's pending bit covers all of them.
+
+**Order.** With depth two and head 14, the logical positions span the end
+of the circular array. The numbers below are private pool indices.
 
 ```mermaid
-flowchart LR
-    A["Cell A sends 16 bytes to a full buffer"] --> P["Bedrock charges pending record 7 to A"]
-    P --> F["FIFO holds index 7 behind buffered messages"]
-    F --> Q["As a slot opens, charge 7 to the Channel credit"]
-    Q --> R["Current reader takes bytes and attachments"]
-    F --> D["Last reader drops and Bedrock disposes of attachments"]
-    Q --> D
-    R --> Free["Return record 7 and its charge"]
-    D --> Free
+flowchart TD
+    A["Slots 14, 15, 0, 1, 2<br/>Buffered 4, 9 · Pending 6, 42, 8"]
+    A -->|sender withdraws sequence on record 42| B["Move index 8 from slot 2 to 1<br/>Count 4, head 14"]
+    B --> C["Buffered 4, 9 · Pending 6, 8<br/>Dispose of 42 and release it"]
+    A -->|reader takes 4| D["Buffered 9, 6 · Pending 42, 8"]
+    D -->|reader takes 9| E["Buffered 6, 42 · Pending 8<br/>Too late to withdraw 42"]
 ```
 
-The receiver may be unknown at send time. The sender may exit before
-delivery. Keep the value accounted for until taken or discarded,
-even if a cell slot is reused. Give Bedrock-originated work
-its own bounded allowance. Never leave accepted bytes writable by the
-sender. Validate and reserve everything needed before moving handles
-or committing a selected send.
+Save the victim index, shift later indices one logical position toward
+the head modulo 16, then decrement the count. At most 15 four-byte
+indices move. No allocation, message copy, head change or promotion is
+needed. The old tail lies outside the count. Popping that tail would
+release the wrong record. Only the saved index is released.
 
-**Progress is the constraint.** A coroutine can fill two depth-eight
-Channels before it reads either. A hard limit of eight shared records
-would make send nine wait forever. Preserve promised capacity at
-admission. First try reserving credit for the declared depth in each
-usable direction when creating a Channel. Draw records only as sends
-arrive. Pending sends beyond that depth draw on the sender's allowance.
-Account for each record once as it enters the buffer. Keep room for
-progress on receive, close, loan return and error. A waiter
-for shared space must wake even if a different queue releases it.
-Test two peers under simultaneous pressure and a slow reader alongside
-unrelated traffic. Reject a design that turns a legal sequence into a
-deadlock or silently reduces depth.
+**Retirement.** A successful withdrawal must settle exactly once.
 
-Start with automatic sizing. Try eight reusable 16-byte payloads as
-a cache backed by the pool. A miss must still handle a valid 4,000-byte
-message. Compare against the same pool without a cache. Consider a
-startup hint like `std.iobuf.init 16 8` only if the measurements justify
-it. Boot and spawn grants must work before any G code runs.
-
-Measure charged and resident bytes, occupancy, latency and throughput
-for idle Channels, sparse traffic, bursts and large messages. Check
-cache behavior before claiming a locality benefit. This experiment
-can run independently of [Channel placement](cells_plan.md#3-channel-placement).
+- Unlink first and mark the offer terminal before releasing anything
+  that could wake a cell. Detach the sender's matching `send_waits`
+  and conditional acceptance state, and suppress the victim's deferred
+  `then_pull`. Leave a newer send's state alone. A conditional pull
+  already triggered by acceptance stands.
+- Follow the discard rules in `mailbox_discard`. Repay each charged
+  Space to its recorded payer, release each transferred hold once and
+  return each loan through the reserved claim, checking lender incarnation
+  and dormant handle. A move already committed to Bedrock cannot simply
+  restore a possibly reused slot. Finish disposal before recycling the
+  record. Run the normal iterative close and reachability work.
+- With a synchronous withdrawal result, retire one sender pending slot
+  directly and issue no TAKEN or CLOSED for the victim. If the follow-up
+  chooses a terminal note instead, that note retains the slot until CQ
+  publication. Never do both. Recheck the cell-wide retry, queue ROOM
+  waiters, receiver readiness and drained close. A freed position can
+  matter even when the declared buffer remains full.
+- If acceptance or close won, leave the record, attachment ownership,
+  pending accounting, queued notes and published events to that path.
+  A miss alone cannot distinguish these outcomes. The runtime must still
+  consume any owed completion by sequence. Repeating a withdrawal must
+  have no further effect.
+- Existing messages survive sender exit. A dead sender gets no note,
+  and its replacement cannot withdraw or inherit a completion. A future
+  exit policy for ordinary offers would need to withdraw them under the
+  lock before slot reuse. Explicit posts that survive exit retain backing.
 
 ## 9) The runtime and the language
 

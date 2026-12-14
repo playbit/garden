@@ -26,7 +26,7 @@ apply to Bedrock Channels regardless of how the compiler places a G Channel.
 [tests/io_pool.c](../../tests/io_pool.c) creates 256 one-way depth-eight
 Channels. The cell cancels credit on every reader so the CQ cannot hide
 queue occupancy. Each phase fills all selected FIFOs before draining any.
-One separate instrumented boot per variant sampled at the six CLOCK calls
+The first instrumented boot per variant sampled at six CLOCK calls
 under the Bedrock lock. Sum FIFO counts and the share's object and queue
 charges. Count resident bytes as mapped page spans less `room_absent`
 using guest pagemap, for the old queues or the pooled headers, payloads
@@ -68,6 +68,32 @@ messages fit. Keeping 16 bytes in every occupied header instead costs
 32 KiB of additional resident headers at that peak and avoids touching
 the large rows for all 2,048. The benefit concerns pages touched.
 These measurements do not establish a CPU cache speedup.
+
+### Saturating buffers and pending sends
+
+A second instrumented run added two saturation phases and a final
+depth-16 run to the same test. With 256 depth-eight Channels the first
+16 FIFOs each hold eight buffered and eight pending messages. All 128
+pending slots are now occupied. Fill the remaining 240 buffers with
+NOW sends before reading any. Check refusal at a full FIFO and at a
+queue with physical room but no sender slot left. Drain in order, checking
+every TAKEN sequence against its promoted message. Finally reopen all
+256 Channels at depth 16 and fill all 4,096 positions with 4,000 bytes.
+
+| Occupied positions | Arrays, KiB | Plain, KiB | Eight slots, KiB | Inline 16, KiB |
+|---|---:|---:|---:|---:|
+| 2,176 × 16 bytes | 34,816 | 9,192 | 9,168 | 720 |
+| 2,176 × 4,000 bytes | 34,816 | 9,192 | 9,196 | 9,224 |
+| 4,096 × 4,000 bytes | 34,816 | 17,284 | 17,288 | 17,348 |
+
+Charges stayed the same at both depths. The intervening 2,048 large
+records now touch 8,720 KiB with inline storage, including 44 KiB of
+headers retained from the new short burst. The six-sample series above
+preceded that change. The inline choice adds 65,536 charged bytes over
+the plain pool for 256 Channels. At saturation the eight-slot cache saves
+24 KiB over plain for short messages and adds 4 KiB for large ones.
+Inline saves 8,472 KiB for short messages and adds 32 KiB for large ones
+at the same 2,176 positions.
 
 ## Timing
 
@@ -112,7 +138,7 @@ The six-sample median input rates were 300.5 (155.4–932.1) and
 in the separate stalled-reader test. The considerable variation within
 each build leaves the effect on port latency unresolved.
 
-### Final comparison
+### Direct comparison
 
 After separating send acceptance from the pending record pointer for
 conditional pulls, we repeated the eight-boot direct comparison. The first
@@ -143,6 +169,31 @@ ping 1,000 of each round trip. Counted ping varied widely. An earlier
 four-boot series had medians of 32,760 ns for arrays and 23,012 for inline.
 Repeat on an idle host before drawing conclusions about handoff latency.
 
+### Saturated delivery
+
+After rebasing on `d1d826b8`, the Bedrock binary matched the inline
+binary from the direct comparison byte for byte. Repeat the four-way
+boot order above with the extended test. One untimed saturation pass
+per size samples occupancy. Then time 16 passes of 2,176 values including
+the two refusals, receipt and sequence checks in each pass. The one-queue
+loops follow. All 16 timed boots completed. Medians of four means and
+ranges in ns per value follow. Compare columns within this series, since
+absolute timings changed substantially between sittings.
+
+| Operation | Arrays | Plain | Eight slots | Inline 16 |
+|---|---:|---:|---:|---:|
+| 16 bytes, single | 4,838.5 (4,717–5,296) | 4,792.5 (4,701–4,954) | 4,773 (4,729–4,819) | 4,771.5 (4,701–4,842) |
+| 16 bytes, eight | 2,699.5 (2,668–3,001) | 2,661.5 (2,654–2,824) | 2,687 (2,670–2,704) | 2,683 (2,665–2,698) |
+| 16 bytes, saturated | 2,789.5 (2,687–3,131) | 2,783 (2,659–2,823) | 2,782 (2,677–2,839) | 2,779.5 (2,641–2,917) |
+| 4,000 bytes, single | 4,871.5 (4,832–5,316) | 4,842 (4,785–4,872) | 4,855.5 (4,825–4,989) | 4,885.5 (4,795–5,199) |
+| 4,000 bytes, eight | 2,831 (2,779–2,963) | 2,798.5 (2,742–2,843) | 2,806.5 (2,790–2,910) | 2,834.5 (2,784–2,884) |
+| 4,000 bytes, saturated | 3,176 (3,025–3,425) | 2,962.5 (2,939–3,078) | 2,962 (2,905–2,986) | 2,991 (2,886–3,122) |
+
+Median saturated rates in the same order were 358,497, 359,341,
+359,456 and 360,087 values/s for 16 bytes and 314,985, 337,562,
+337,615 and 334,462 values/s for 4,000 bytes. The short-message
+ranges overlap. The case for inline storage rests on residency.
+
 ## Sizing decision
 
 Keep automatic reservation by usable direction and 16 inline bytes.
@@ -153,11 +204,41 @@ in the direct comparisons. Maximum messages still copy into Bedrock and
 back out. Nothing here supports exposing a G tuning knob or splitting
 duplex endpoints.
 
-The conservative reservation is the remaining cost. With just one
-sender, reserving eight positions per Channel plus 128 pending would
-promise 2,176 records in this workload, against 4,096 today. That estimate
-fails with more senders or repeated sender exit. An accepted pending send
-survives its sender and cannot compete with a new cell for the same
-credit. The prototype keeps that credit with the pair. Device input and
-deferred clipboard writes share the pool. Dedicated stream output rings
-remain separate so draining them can always free a blocked sender.
+### Can pending storage follow the sender?
+
+Withdrawal alone does not lower the peak. Every sender can leave every
+offer live until a reader arrives. A smaller promise is possible if
+ordinary offers have a hard aggregate limit, remain charged to their
+sender until promotion or take, and are withdrawn before its credit
+is reused on exit. For ordinary traffic alone, sum the declared depths
+and add the smaller of the combined pending tails and 128 positions per
+admitted sender. Charge each sender allowance once across all its queues.
+The 128 is an upper bound because outstanding notes and ROOM waits share it.
+
+| Model for 256 one-way Channels at depth eight | Records | Bytes including 512 objects |
+|---|---:|---:|
+| Declared buffers only | 2,048 | 9,106,176 |
+| Buffers plus one sender's 128 | 2,176 | 9,661,200 |
+| Buffers plus 16 senders' 128 each, or the present guarantee | 4,096 | 17,986,560 |
+
+These are calculated charges. The one-sender estimate saves 8,325,360
+bytes of promise. For the same occupied records it saves no resident
+payload pages. A separate 128-record allowance alone costs 555,024
+bytes per sender. Reserving it unconditionally could cost more than
+the current tail for a sender with few queues.
+
+A split needs admission before a new sender can use its rights, including
+after transfer. Promotion hands the existing record to the buffer charge
+under the lock. A rendezvous returns the sender's storage directly.
+A still-owed completion continues to consume a pending slot. A tentative
+NOW offer may need temporary room even when all pending allowances are
+busy. Nobody can depend on another reader draining to provide it.
+
+Explicit asynchronous posts, deferred device writes and offers allowed
+to outlive a sender need guaranteed independent backing. Sixteen
+successive senders can each leave 128 pending behind the same 2,048
+buffered records, even if just one sender runs at a time. Recycling
+a sender allowance on exit would spend that promise twice. Reserving
+all 16 positions per usable direction still covers these legal sequences
+and needs no migration on promotion, cancellation or exit. Keep that
+guarantee pending a separate admission and lifetime policy.
