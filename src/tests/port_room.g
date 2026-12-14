@@ -2,6 +2,9 @@
 -- reader stalled until a nonblocking submit reports a full ring.
 global payload arr 1048576 byte
 
+-- A leader turn of CHANGED hints, ROOT and one maximum frame.
+const REPLY int = 64 * 56 + 88 + std.kvts.FRAME_MAX
+
 fn write tx wchan arr byte, n int -> bool = send tx (copy payload[0..n])
 
 fn choose tx wchan arr byte -> bool = {
@@ -11,8 +14,12 @@ fn choose tx wchan arr byte -> bool = {
   }
 }
 
--- Fill the short remainder too, then park three clones on one
--- handle. Cancel the first while the reader is still stopped.
+-- Fill the short remainder too. A drain between submissions can
+-- free more than one message. Park three clones on one handle and
+-- cancel the first while the reader is still stopped.
+-- The peer writes a burst before reading. Once it starts, finish a
+-- maximum reply before reading the rest of its burst. Small writes
+-- exhaust console descriptors before they can hide a short ring.
 fn main = {
   let writer, reader = endpoint arr byte
   var tx = writer
@@ -26,25 +33,37 @@ fn main = {
   }
   assert sent < 8192
   var tail = 0
-  while tail < 4000 {
+  while tail < payload.len {
     let result = std.mailbox.submit tx payload[0..1]
     if result == -5 then break
     assert result == 0
     tail = tail + 1
   }
-  assert tail < 4000
+  assert tail < payload.len
   let large = spawn coro write (clone tx) 4000
   let small = spawn coro write (clone tx) 1
   let choice = spawn coro choose (clone tx)
   yield ()
   drop large
   yield ()
-  print "port_room: stalled after " sent " pieces and " tail " bytes\n"
+  print "port_room: stalled after " sent " pieces and " tail " bytes, reply " REPLY "\n"
   assert try await small
   assert try await choice
-  var out = sys.gateway.Output { channel = Some tx }
+  var out = sys.gateway.Output { channel = Some (clone tx) }
   for i in 0..8 { sys.gateway.emit out (u32 i) payload }
-  let ack = try recv reader
-  assert ack.len == 1 && ack[0] == 1
+  let first = try recv reader
+  var received = first.len
+  var pos = 0
+  while pos < REPLY {
+    let n = if REPLY - pos < 128 then REPLY - pos else 128
+    let offset = pos % payload.len
+    assert send tx (copy payload[offset..offset + n])
+    pos = pos + n
+  }
+  while received < 4 * payload.len {
+    let chunk = try recv reader
+    received = received + chunk.len
+  }
+  assert received == 4 * payload.len
   print "port_room: ok\n"
 }

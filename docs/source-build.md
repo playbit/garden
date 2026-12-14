@@ -110,9 +110,9 @@ stage/status combinations and truncation flags are protocol errors.
 Both ends validate the header, direction, ID and length before allocating
 or invoking a tool. They read exact lengths across splits and coalesced
 records. The source sends slices of at most `SYS_MSG_MAX`, retaining its
-offset on `SYS_E_FULL` while the worker drains the stream. Port framing
-therefore imposes no single-message or 4 MiB output-ring limit on a
-translation unit. The first header byte starts a single 120-second
+offset on `SYS_E_FULL` while the worker drains the stream. A translation
+unit can span many fills of the 4 KiB output ring. The first header
+byte starts a single 120-second
 monotonic deadline for input, compilation and linking. Garden's Linux
 kernel omits `setitimer`, so the service polls the pipes and each child's
 pidfd with the remaining time. It kills and reaps an overdue child and

@@ -23,12 +23,6 @@
 #define PORT_BUILD 3 /* private pipes from checked Source to the guest compiler */
 #define PORT_VAULT 4 /* /dev/vport<n>p9: the vault's unlock source (docs/vault.md) */
 #define PORT_COUNT 5
-#define PORT_OUT_MAX                                                         \
-    0x400000 /* bytes kept for a port while it is not writable: a whole tree \
-              */
-/* The same for the vault port, whose cell answers a record with 8 bytes:
- * a page, since Bedrock's static data is memory no cell gets (bedrock/room.c). */
-#define PORT_VAULT_OUT_MAX 0x1000
 
 #define PORT_NODE_SIZE 15 /* "/dev/vport0p11" and its NUL */
 
@@ -67,8 +61,7 @@ int port_readable(int64_t fd, uint32_t events);
 uint32_t port_of_endpoint(uint32_t endpoint);
 /* n bytes sent on the port's end, which port_of_endpoint named: written
  * now, or kept until the port is writable. 0, or SYS_E_FULL when the
- * port's ring, PORT_OUT_MAX or the vault port's PORT_VAULT_OUT_MAX, would
- * not hold them. Under the lock. */
+ * port's ring would not hold them. Under the lock. */
 int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n);
 /* Messages were taken: a port whose full queue paused its reading resumes
  * when the queue has room again. Return the endpoint of a newly queued

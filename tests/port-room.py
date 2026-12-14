@@ -16,7 +16,8 @@ def main():
     try:
         for line in vm.stdout:
             print(line.decode(errors="replace"), end="")
-            stalled = re.search(rb"port_room: stalled after (\d+) pieces and (\d+) bytes", line)
+            stalled = re.search(
+                rb"port_room: stalled after (\d+) pieces and (\d+) bytes, reply (\d+)", line)
             if stalled:
                 break
         else:
@@ -32,7 +33,11 @@ def main():
             for i in range(8):
                 assert read_all(s, 8) == struct.pack("<II", i, len(payload))
                 assert read_all(s, len(payload)) == payload
-            s.sendall(b"\1")
+            # Cross a burst larger than the input queues with a full turn
+            # of CHANGED hints, ROOT and a maximum-sized LEAVES frame.
+            s.sendall(payload * 4)
+            reply = int(stalled[3])
+            assert read_all(s, reply) == (payload * 2)[:reply]
             output = vm.stdout.read()
             print(output.decode(errors="replace"), end="")
             assert b"port_room: ok" in output

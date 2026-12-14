@@ -195,10 +195,16 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   send of up to 4,000 bytes. It advances only after acceptance. A closed
   Channel ends the link. Losing the Mac socket can drop bytes in the
   bridge while the guest Channel stays open.
-  KVTS permits one outstanding request. Even a snapshot's ROOT and first
-  LEAVES fit together in the 4 MiB port. Unsolicited CHANGED frames could
-  still fill both ports during simultaneous writes. The leader sends at
-  most one per watched tree at the start of its turn (64 × 56 bytes).
+  KVTS permits one outstanding request. A snapshot's ROOT and first
+  LEAVES can arrive together. Further chunks wait for NEXT. The leader
+  must be able to accept that first reply into its port even if the
+  follower is busy sending CHANGED and needs the leader to read.
+  [Bedrock](../bedrock/port.c) reserves the 88-byte ROOT, one
+  [maximum frame](../lib/kvts.h) and a turn of hints, rounded up to
+  1,032 KiB. [Crossed writes](measurements/port-output.md#what-the-peer-needs-to-hold)
+  can stall both writers with smaller buffers.
+  The leader sends at most one CHANGED per watched tree at the start
+  of its turn (64 × 56 bytes).
   The initial round already compares every tree. Later revisions during
   a round update the watched roots for the next turn. This leaves the
   leader able to read while the follower sends. The follower hints
@@ -334,8 +340,9 @@ The relay counts bytes in both directions through the last turn.
 The [burst test](../src/tests/kvr_burst.g) drives 150,000 changes at the
 watch boundary on each side before reading again. Each tree is unknown
 to the other side. The relay must see both final hints and complete turns.
-With two production replicators and `kvrretry`, the harness splits HELLO,
-combines requests, and stops reading until both senders wait. It compares
+With two production replicators and `kvrretry`, the harness splits HELLO
+and sends a burst of hints before reading a snapshot reply. It then
+combines requests and stops reading until both senders wait. It compares
 eight snapshot replies per side byte for byte, resumes the link, and
 checks both owners' rows and full root hashes after retry.
 

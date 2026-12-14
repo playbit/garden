@@ -12,8 +12,9 @@
 
 #include "lib/kvt.h"
 
-#define KVTS_VERSION 1
-#define KVTS_HEADER  8 /* size, type, flags */
+#define KVTS_VERSION   1
+#define KVTS_HEADER    8  /* size, type, flags */
+#define KVTS_ROOT_SIZE 80 /* status 1, levels 1, bf 1, zero 5, root 32, clock 8, key 32 */
 /* One leaf of the largest value and its framing, with room to spare. */
 #define KVTS_FRAME_MAX (KVTS_HEADER + 1024 + KVT_KEY_MAX + KVT_HEADER + KVT_VALUE_MAX)
 /* Branch members per MEMBERS frame: what a puller keeps per level while it
