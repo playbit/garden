@@ -125,7 +125,13 @@ def run(host, native, first_action):
         tree = cli(friend, "tree")
         assert f"color {colour.lower()}" in tree
         assert f'"source-{short_hash}"' in tree
-        cli(friend, "shot", "-f", str(private / shot))
+        # Clicker presents every frame. A snapshot can race all the CLI's reads.
+        for attempt in range(3):
+            result = pong.garden("shot", friend, "-f", str(private / shot), check=False)
+            if not result.returncode:
+                break
+            if attempt == 2 or "the picture was being written" not in result.stderr:
+                raise RuntimeError(result.stderr)
         print(f"{shot}: rectangle 10 has linear P3 color {colour}", flush=True)
 
     try:
@@ -156,8 +162,15 @@ def run(host, native, first_action):
         root = pong.src(author, "hash", "main", "tests.clicker.main").split()[0]
         binary = pong.BUILD / "pins" / root / "program.g.bin"
         assert not binary.exists()
-        for word in ("tests", "clicker", "main", "Share"):
-            click(author, word)
+        # The commit notification reloads the browser at the root.
+        # Let it finish before selecting a namespace.
+        time.sleep(.5)
+        click(author, "tests")
+        click(author, "clicker")
+        # Wait for Clicker's definitions. The branch selector also says "main".
+        label(author, "APP")
+        click(author, "main")
+        click(author, "Share")
         # Move main after the Share click, while its hash is waiting for sign-in.
         label(author, "Email")
         pong.src(author, "open", "main", "later")
@@ -231,6 +244,8 @@ def run(host, native, first_action):
             cli(friend, "shot", "-f", str(private / "building.png"))
             click(friend, "Close")
             click(friend, "Add by hash...")
+            # Loading the installed pin moves the dialog's buttons.
+            label(friend, "tests.clicker.main")
             click(friend, "Cancel")
         play("added.png")
         assert pong.src(friend, "status", root).startswith("installed ")
@@ -263,6 +278,7 @@ def run(host, native, first_action):
             label(friend, "Building and opening the program...")
             cli(friend, "input", "key 1 down", "key 1 up")
             click(friend, "Add by hash...")
+            label(friend, "tests.clicker.main")
             click(friend, "Cancel")
         play("offline.png")
         assert pong.src(friend, "log", "main") == original
