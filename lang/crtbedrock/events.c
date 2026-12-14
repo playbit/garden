@@ -415,11 +415,13 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
     for (uint32_t turn = 0; turn < 4 * SYS_CQ_ENTRIES; turn++) {
         const struct sys_event* e = notices_only || blocked ? cell_event_peek(k) : g_bedrock_next();
         if (!e) {
-            if (notices_only || blocked)
+            if (notices_only)
                 return G_BLOCKED;
             for (uint32_t i = 1; g_settling != 0 && i <= G_CHANNELS_MAX; i++) {
                 struct g_chan* ch = &g_chans[i]; /* Bound: the table */
-                if (ch->live && ch->settling) {
+                /* A blocked scan also drained every standing delivery for
+                 * a reader that still has storage. Other imports must wait. */
+                if (ch->live && ch->settling && (!blocked || ch->recvq || ch == target)) {
                     g_settled(ch);
                     g_bedrock_pull(ch);
                 }
@@ -432,7 +434,7 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
                         g_bedrock_pull(ch);
                 }
             }
-            return G_DRAINED;
+            return blocked ? G_BLOCKED : G_DRAINED;
         }
         if (g_bedrock_notice(e)) {
             cell_event_remove(k);
@@ -602,8 +604,9 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
     enum g_dispatch state = g_bedrock_dispatch(0, ch, dst);
     if (state == G_RECEIVED)
         return 1;
-    if (state == G_DRAINED && result == SYS_E_CLOSED) {
-        /* A completion or message owed by an earlier pull is read first. */
+    if (state != G_MORE && result == SYS_E_CLOSED) {
+        /* A complete scan drained this handle, even when another
+         * handle still has a message waiting for stash space. */
         ch->closed_r = 1;
     }
     return g_bedrock_stashed(ch, dst);

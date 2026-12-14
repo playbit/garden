@@ -5,12 +5,16 @@ fn canceled rx rchan cap Memory -> int = {
   0
 }
 
-fn release tx wchan int, report wchan bool = {
+type Report = rec accepted bool, next rchan int
+
+fn release tx wchan int, report rchan Report = {
   drop tx
   drop report
 }
 
-fn offer tx wchan int, report wchan bool = { try send report (send tx 1) }
+fn offer tx wchan int, report wchan Report, next rchan int = {
+  try send report Report { send tx 1, next }
+}
 
 fn borrower rx rchan cap Memory = {
   let a = try recv rx
@@ -29,6 +33,8 @@ fn borrower rx rchan cap Memory = {
 -- A sender completion, child start and end, and loan returns pass the unread grants.
 -- Close wins before drop. Its completion needs a slot in the full CQ.
 -- The report must reach its waiting receiver behind the unread grants.
+-- The newly imported reader has no standing deliveries. It can pull
+-- and poll before the unrelated grants leave the completion queue.
 fn main = {
   let tx, rx = channel cap Memory 16
   let m = try memcreate 4096
@@ -39,9 +45,10 @@ fn main = {
   }
   await m
   let out, input = channel int
-  let report, result = channel bool 1
-  let _ = try spawn cell release (clone out) (clone report)
-  let sender = spawn coro offer out report
+  let w, r = channel int 1
+  let report, result = channel Report 1
+  let _ = try spawn cell release (clone out) (clone result)
+  let sender = spawn coro offer out report r
   let hold, held = channel arr 4080 byte 16
   {
     var tasks = buffer 16 task int
@@ -51,8 +58,22 @@ fn main = {
   }
   drop input
   drop sender
-  assert !try recv result
-  if let _ = recv result then panic "report after closure"
+  let reply = try recv result
+  assert !reply.accepted
+  select {
+    recv result value => if let _ = value then panic "report after closure"
+    default => panic "missed EOF behind unread grants"
+  }
+  try send w 42
+  select {
+    recv reply.next value => assert try value == 42
+    until (monotime () + 1sec) => panic "imported reader never pulled"
+  }
+  try send w 43
+  select {
+    recv reply.next value => assert try value == 43
+    default => panic "missed imported reader"
+  }
   yield ()
   let deadline = monotime () + 10ms
   select { until deadline => { } }
