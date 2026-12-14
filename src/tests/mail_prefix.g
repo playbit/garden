@@ -4,12 +4,14 @@ type Record = rec value u64, reply opt wchan int, tail u64
 
 type Prefix = rec value u64, tag u64, handle u64
 
-fn release control wchan int = { try send control 1 }
+fn release control wchan int, tx wchan Record, grant wchan int = {
+  try sendraw tx (encode Prefix { value = 17, tag = 1 }) grant
+  try send control 1
+}
 
--- Let the local sender run only after the select parks. Its win leaves
--- a credit on rx, so the short record and grant arrive in the stash
--- while the receiver waits on byteinput.
-fn receiver input rchan Record, bytes rchan arr byte, ack wchan int = {
+-- Bedrock posts the short record before the local case wins. The
+-- receiver must keep the record and grant while waiting on byteinput.
+fn receiver input rchan Record, bytes rchan arr byte, ack wchan int, tx wchan Record, grant wchan int = {
   use std.mailbox
   var rx = input
   var byteinput = bytes
@@ -22,7 +24,7 @@ fn receiver input rchan Record, bytes rchan arr byte, ack wchan int = {
   assert mailbox.valid rx
   yield ()
   let control, ready = channel int
-  let task = spawn coro release control
+  let task = spawn coro release control tx grant
   select {
     recv rx _ => panic "unexpected early packet"
     recv ready n => assert try n == 1
@@ -51,11 +53,10 @@ fn main = {
   assert !std.mailbox.padded local 24 31
   let ack, replies = channel int 1
   var heard = replies
-  let _ = try spawn cell receiver local byteinput ack
+  let grant, accepted = channel int
+  let _ = try spawn cell receiver local byteinput ack (clone tx) grant
   assert !std.mailbox.padded heard 4 31
   assert try recv heard == 0
-  let grant, accepted = channel int
-  try sendraw tx (encode Prefix { value = 17, tag = 1 }) grant
   try send proceed (copy "continue")
   assert try recv accepted == 17
   try send tx Record { value = 31, tail = 92 }
