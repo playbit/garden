@@ -218,9 +218,9 @@ void store_flush_write(void) {
     host_wake(&flush_state); /* store_flush, at most one: it holds the lock */
 }
 
-/* The end, under the lock: every transaction up to the flush's generation
- * is durable, and the places released before the begin are free. Those
- * released since stay pending: the records this flush wrote reach them. */
+/* Under the lock, every transaction up to the flush's generation is
+ * durable. Earlier releases still pinned stay temporary until unpinned.
+ * Releases since begin stay pending because this flush still reaches them. */
 uint64_t store_flush_end(void) {
     locked();
     if (__atomic_load_n(&flush_state, __ATOMIC_ACQUIRE) != FLUSH_WRITTEN) {

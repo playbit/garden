@@ -611,9 +611,9 @@ int64_t ostore_delete(struct ostore* s, uint64_t rec);
  * first record it owns marked so, held or not; else its tree let go of
  * from its progress on, in block order, each page and node unless a
  * relative has it at its position, a bounded part a step (lib/ostore.h,
- * OSTORE_STEP_READS); else its record freed. What is let go of is free at
- * the end of the next flush to begin, which makes the progress durable
- * with it. 1 when it did something. 0 when it could do nothing to any
+ * OSTORE_STEP_READS); else its record freed. The next flush to begin makes
+ * progress and releases durable together. Pinned pages stay temporary
+ * until unpinned. 1 when it did something. 0 when it could do nothing to any
  * record it looked at: each is held, or the list is empty. OSTORE_E_FULL
  * when it came to a record it would do something to and the free pages do
  * not cover OSTORE_FLOOR, what the next flush is owed and
@@ -726,7 +726,8 @@ int64_t ostore_tx_end(struct ostore* s);
  * and returns its generation, or 0 when nothing changed; write, holding no
  * lock, writes objects 0 and 1 and the free space, syncs, writes the
  * superblock at both its places, syncs; end, under the lock, frees what was
- * released before the begin. The store goes on between begin and end. */
+ * released before the begin except pages still pinned by readers.
+ * The store goes on between begin and end. */
 uint64_t ostore_flush_begin(struct ostore* s);
 void     ostore_flush_write(struct ostore* s);
 uint64_t ostore_flush_end(struct ostore* s);

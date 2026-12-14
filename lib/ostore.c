@@ -53,8 +53,8 @@ int   memcmp(const void* a, const void* b, size_t n);
 #define HOLDS_SOME 2 /* its own pointer at the position, in *x */
 
 /* What a page of the bitmap has bits for among the released (s->released). */
-#define REL_NEXT  1 /* in next: free at the end of the next flush to begin */
-#define REL_PRIOR 2 /* in prior: free at the end of the flush in flight */
+#define REL_NEXT  1 /* in next, released by the next flush to begin */
+#define REL_PRIOR 2 /* in prior, released by the flush in flight */
 
 struct super { /* a superblock, 4,096 bytes */
     uint64_t          magic;
@@ -2547,8 +2547,8 @@ static void temporary_range(struct ostore* s, uint64_t page, uint32_t n, enum li
 
 /* Volatile readers name physical places. The family walk still releases
  * exactly what loses its last durable owner, even if a different clone
- * goes last. Keep the verified places so neither deletion nor close
- * needs to read an old node that may since have been damaged. */
+ * goes last. Keep the verified places so unpin need not reread an old
+ * node that may since have been damaged. */
 static int pin_page(struct ostore_pin* pin, uint32_t capacity, uint64_t p) {
     uint64_t w = p / 64;
     uint32_t i = 0;
@@ -2864,9 +2864,9 @@ int64_t ostore_tx_end(struct ostore* s) {
  * (rel_walk), so of two that share a page the one that passes it second
  * lets go of it.
  *
- * What a step lets go of is free at the end of the next flush to begin,
- * and that flush writes the record with its progress and the bitmap
- * without those pages, so the drive never has one without the other.
+ * The next flush to begin writes the record with its progress and the
+ * bitmap without the released pages, even those still pinned in memory.
+ * The drive never has one without the other.
  * After a power cut the walk goes on from the progress the drive has. */
 
 /* Whether the walk, standing at block, passes what old[level] names at
@@ -3393,8 +3393,7 @@ uint64_t ostore_flush_begin(struct ostore* s) {
     }
     s->fl_gen = s->generation;
     s->flush_gen = s->generation;
-    /* What was released since the last begin is this flush's to free: by
-     * the bitmap's page, only those that have any. */
+    /* Collect releases since the last begin by bitmap page. */
     for (uint32_t b = 0; b < s->bitmap_pages; b++) {
         need(s, (s->released[b] & REL_PRIOR) == 0, "store: a flush's releases left from the last");
         if ((s->released[b] & REL_NEXT) == 0) {

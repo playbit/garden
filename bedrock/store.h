@@ -197,7 +197,8 @@ int64_t store_tx_end(void);
  * there is no flush. store_flush_write, by the thread that began, holding
  * no lock: the records and the free space, fsync, the superblock, fsync.
  * store_flush_end, under the lock, by whoever finds the flush written: the
- * places released before the begin are free; the generation on the drive.
+ * places released before the begin are free unless pinned. Returns the
+ * generation on the drive.
  * Transactions and record changes go on between a begin and its end, into
  * the next flush. */
 uint64_t store_flush_begin(void);
