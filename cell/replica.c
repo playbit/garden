@@ -234,19 +234,15 @@ int64_t cell_replica_reclaim(struct kv* s) {
     return r < 0 ? r : 0;
 }
 
-int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn) {
-    if (!replica.host || !kn || kn > KVT_KEY_MAX || vn > KVT_VALUE_MAX)
-        return SYS_E_INVALID;
-    int64_t prepared = cell_space_prepare(replica.base);
-    if (prepared == 0)
-        prepared = cell_replica_reclaim(&replica);
-    if (prepared < 0)
-        return prepared;
+static int64_t replica_edit(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn) {
+    int64_t r = cell_replica_reclaim(&replica);
+    if (r < 0)
+        return r;
     int64_t w = kvt_begin_write(&tree, 0, kvt_now_ms(cell_time()));
     if (w < 0)
         return w;
-    int64_t r = vn ? kvt_put(&tree, w, key, (uint32_t)kn, value, (uint32_t)vn)
-                   : kvt_del(&tree, w, key, (uint32_t)kn);
+    r = vn ? kvt_put(&tree, w, key, (uint32_t)kn, value, (uint32_t)vn)
+           : kvt_del(&tree, w, key, (uint32_t)kn);
     if (r < 0) {
         if (tree.w.open)
             cell_assert(!kvt_abort(&tree, w));
@@ -264,6 +260,22 @@ int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, 
         cell_assert(w >= 0 && !kv_abort(&replica, w));
     }
     return r;
+}
+
+int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn) {
+    if (!replica.host || !kn || kn > KVT_KEY_MAX || vn > KVT_VALUE_MAX)
+        return SYS_E_INVALID;
+    int64_t r = cell_space_prepare(replica.base);
+    if (r < 0)
+        return r;
+    r = replica_edit(key, kn, value, vn);
+    if (r >= 0)
+        return r;
+    /* The KVT writer has restored the logical rows. This private
+     * owner stays open, so settle its grants before reporting refusal. */
+    cell_assert(!replica.writer.open);
+    int64_t g = cell_commit(&replica.host, 1, 0);
+    return g < 0 ? g : r;
 }
 
 /* Sum the live leaves with this prefix. Node and tombstone bytes are

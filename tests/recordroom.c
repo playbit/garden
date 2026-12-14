@@ -46,6 +46,29 @@ static void retry_write(void) {
     cell_assert(!cell_record_adopt(0, 0) && !cell_record_adopt(1, 0));
 }
 
+/* Put the replica frontier beyond block zero. Give back one grant,
+ * enough for metadata but not for a new leaf. A different writer must
+ * get that grant back while the replica and the pressure stay open. */
+static void replica_refusal(void) {
+    static uint8_t payload[800 * 1024];
+    uint8_t        other[32] = { 1 };
+    for (uint8_t i = 1; i <= 3; i++) {
+        other[0] = i;
+        cell_assert(cell_replica_write(other, sizeof other, payload, sizeof payload) >= 0);
+    }
+    uint64_t id[2];
+    int64_t  h = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, id);
+    cell_assert(h > 0);
+    uint8_t* spare = cell_space_map(h, 0, 1);
+    cell_assert(spare && !cell_space_prepare(spare));
+    int64_t full = pressure();
+    cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);
+    cell_assert(cell_replica_write(key, sizeof key, other, sizeof other) == SYS_E_DISK_FULL);
+    cell_assert(!cell_space_prepare(spare));
+    cell_assert(cell_record_retry(0) == 1 && !cell_space_close(full));
+    cell_assert(!cell_space_close(h));
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     (void)boot;
     struct ids* ids = cell_root();
@@ -61,6 +84,7 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_assert(!cell_replica_open(logical, 16, ids->replica, 16, 1));
         cell_assert(cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC) > 0);
         cell_assert(cell_replica_write(key, sizeof key, value, sizeof value) >= 0);
+        replica_refusal();
         retry_write();
         cell_write("recordroom: retry ok\n", sizeof "recordroom: retry ok\n" - 1);
         return;
