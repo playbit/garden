@@ -3,6 +3,60 @@
  * toward Bedrock (lang/crtbedrock.c): written into each program's C behind
  * lang/crtbedrock/xfer.c and before lang/crtbedrock/send.c. */
 
+#if G_LOANS
+/* Keep the original handle in its binding. Only the send's private copy
+ * is negative, so a refused send drops moves but skips offers. A valid
+ * handle is positive with a nonzero generation. Small negative errors
+ * (a refused capability in a message) must never become handles. */
+G_RT int64_t g_offer(int64_t h) {
+    return h > 0 ? -h : h;
+}
+
+/* Bedrock counts a loan until posting RETURNED. The cell can also have
+ * one posted return per unread CQ entry. Track only accepted attachments,
+ * including a send still pending TAKEN, until dispatch or abandonment. */
+static struct {
+    uint64_t handle;
+    int32_t  waiter;
+} g_loans[SYS_LOANS_MAX + SYS_CQ_ENTRIES];
+static uint32_t g_loan_count, g_loan_waiters;
+
+static void g_loan_end(uint64_t h) {
+    for (uint32_t i = 0; i < g_loan_count; i++) {
+        if (g_loans[i].handle != h)
+            continue;
+        if (g_loans[i].waiter) {
+            g_loan_waiters--;
+            g_wake(g_loans[i].waiter);
+        }
+        g_loans[i] = g_loans[--g_loan_count];
+        return;
+    }
+    /* A drop may race a notice already in the CQ. */
+}
+
+G_RT void g_memory_drop(int64_t h) {
+    if (h > 0) {
+        g_loan_end((uint64_t)h);
+        g_bedrock_drop((uint64_t)h);
+    }
+}
+
+G_RT int g_loan_wait(int64_t h) {
+    for (uint32_t i = 0; i < g_loan_count; i++) {
+        if (g_loans[i].handle == (uint64_t)h) {
+            g_loans[i].waiter = g_current;
+            g_loan_waiters++;
+            g_cos[g_current].status = G_WAIT_RETURN;
+            return 1;
+        }
+    }
+    return 0; /* refused, skipped, or RETURNED before await */
+}
+#else
+    #define g_loan_waiters 0
+#endif
+
 /* One handle of a message prepared: the capability that goes, which is
  * the side's own when this is its last handle in the cell, else a clone
  * of it; a Memory or Cell capability goes as it is. Nothing changes in
@@ -25,7 +79,6 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
             return 0;
         }
         if (!ch->bedrock && !g_promote(ch)) {
-            g_refused = G_NO_ROOM;
             return 0;
         }
         int64_t own = kind == G_K_W ? ch->bedrock_w : ch->bedrock_r;
@@ -53,7 +106,14 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
     } else if (cap == 0) {
         G_FAIL("send: a field holds no capability\n");
     }
-    x->caps[x->n] = (struct sys_attachment){ cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    uint32_t disposition = SYS_CAP_MOVE;
+#if G_LOANS
+    if (kind == G_K_CAP && *field <= -(int64_t)SYS_HANDLE(1, 1)) {
+        cap = (uint64_t)-*field;
+        disposition = SYS_CAP_LEND;
+    }
+#endif
+    x->caps[x->n] = (struct sys_attachment){ cap, SYS_RIGHT_SAME, disposition };
     x->field[x->n] = field;
     x->kind[x->n] = kind;
     x->made[x->n] = made;
@@ -97,6 +157,14 @@ static void g_bedrock_room_gone(struct g_chan* ch) {
 static void g_out_sent(struct g_xfer* x) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
         int64_t* field = x->field[i];
+#if G_LOANS
+        if (x->caps[i].disposition == SYS_CAP_LEND) {
+            if (g_loan_count == SYS_LOANS_MAX + SYS_CQ_ENTRIES)
+                G_FAIL("send: too many accepted loans\n");
+            g_loans[g_loan_count].handle = x->caps[i].handle;
+            g_loans[g_loan_count++].waiter = 0;
+        }
+#endif
         if (x->kind[i] == G_K_W || x->kind[i] == G_K_R) {
             struct g_chan* ch = g_chan_at(*field);
             if (!x->made[i]) {

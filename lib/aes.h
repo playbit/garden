@@ -8,4 +8,7 @@
 int aes_encrypt(
     const uint8_t* keys, int64_t size, const uint8_t* block, int64_t len, uint8_t out[16]);
 
+/* GHASH field product in wire bit order, high word first. */
+void ghash_multiply(uint64_t xhi, uint64_t xlo, uint64_t hhi, uint64_t hlo, uint64_t out[2]);
+
 #endif

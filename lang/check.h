@@ -32,7 +32,7 @@
 #define VARIANTS_MAX   256u                  /* variants of one enum, and arms of one match */
 #define FIELDS_MAX     256u                  /* fields of one rec or variant */
 #define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
-#define SYS_MAX        119u                  /* builtins, lang/sys.c */
+#define SYS_MAX        120u                  /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
 /* How deep one instance of a generic type may make another as its fields
  * are typed, "type Grow T = rec next opt link Grow (Box T)": a type whose
@@ -704,6 +704,7 @@ enum sys_special {
     SB_ENVELOPE, /* std.start.envelope T: init's optional service-grant channel */
     SB_DECODE,
     SB_EMPTY,
+    SB_LEND,  /* lend m: a Memory attachment of send */
     SB_CLONE, /* clone h: a second handle with the same right (lang.md 4) */
     SB_DROP,  /* drop h: the handle's early drop, which ends its binding */
     SB_LOAD,  /* load T bytes off -> T: a number read from bytes (lang.md 2) */

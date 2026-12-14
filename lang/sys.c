@@ -120,6 +120,7 @@ static const struct builtin builtins[] = {
     { "recorddrop", "str -> int", SB_NONE },
     { "recordgrant", "str -> int, opt cap Space", SB_NONE },
     { "recordmap", "cap Space, int -> int, str", SB_NONE },
+    { "std.crypto.ghashmul", "u64, u64, u64, u64 -> arr 2 u64", SB_NONE },
     { "std.crypto.aes", "str, str -> arr 16 byte", SB_NONE },
     { "sha256", "str -> arr 32 byte", SB_NONE }, /* lib/sha256.c: the content address */
     /* conversions (lang.md 2): a scalar's name is the checked conversion to it */
@@ -136,6 +137,7 @@ static const struct builtin builtins[] = {
     /* channels (lang.md 4) */
     { "send", "wchan T, T -> bool", SB_NONE },
     { "recv", "rchan T -> opt T", SB_NONE },
+    { "lend", "", SB_LEND },
     { "clone", "", SB_CLONE },       /* clone h -> the same type: a second holder of a
                                         wchan or rchan; of a Memory capability, one that
                                         reads */

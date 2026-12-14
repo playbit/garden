@@ -130,6 +130,8 @@ static void walk_call(struct co* co, uint32_t n) {
         return;
     }
     const char* name = sys_at(s)->name;
+    if (sys_at(s)->special == SB_LEND)
+        co->loans = 1;
     if (!strcmp(name, "send") || !strcmp(name, "recv") || !strcmp(name, "yield")) {
         co->direct[co->gnode] = 1;
         co->conc = 1;
@@ -451,6 +453,7 @@ uint32_t co_mark(struct co* co, struct checker* ck) {
     memset(co->rneed, 0, sizeof(uint32_t) * ck->gnode_count);
     memset(co->called, 0, sizeof(uint32_t) * ck->gnode_count);
     co->conc = 0;
+    co->loans = 0;
     co->select_max = 1;
     /* A handle type anywhere needs the runtime that counts its holders,
      * whatever the program does with it: a binding of it drops at its

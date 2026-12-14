@@ -117,23 +117,9 @@ fn schedule key str -> arr 176 byte = {
 
 type Field = rec hi u64, lo u64
 
--- NIST SP 800-38D algorithms 1 and 2. MSB first, with reduction
--- by x^128 + x^7 + x^2 + x + 1 in the reflected representation.
 fn multiply x Field, h Field -> Field = {
-  var bits = x
-  var v = h
-  var z = Field { }
-  for _ in 0..128 {
-    let mask = (bits.hi >> 63) * 0xffffffffffffffff
-    z.hi = z.hi ^ v.hi & mask
-    z.lo = z.lo ^ v.lo & mask
-    bits.hi = bits.hi << 1 | bits.lo >> 63
-    bits.lo = bits.lo << 1
-    let rem = (v.lo & 1) * 0xe100000000000000
-    v.lo = v.lo >> 1 | v.hi << 63
-    v.hi = v.hi >> 1 ^ rem
-  }
-  z
+  let product = std.crypto.ghashmul x.hi x.lo h.hi h.lo
+  Field { product[0], product[1] }
 }
 
 fn paddedword bytes str, pos int -> u64 = {

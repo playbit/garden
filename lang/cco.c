@@ -696,6 +696,15 @@ static void await_one(struct emitter* em, uint32_t a, uint32_t rt, uint32_t stac
 void xawait(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
     char     part[CX_MAX];
+    if (t == TY_UNIT) {
+        xemit(em, at(em, n)->a, part);
+        eline(em, "if (g_loan_wait(%s)) {", part);
+        em->indent++;
+        suspend_point(em);
+        eclose(em);
+        out[0] = 0;
+        return;
+    }
     if (ty(em, t)->kind != TY_TUPLE) {
         await_one(em, at(em, n)->a, t, n, out);
         return;
@@ -947,12 +956,16 @@ static int stack_between(struct emitter* em) {
 static void send_call(
     struct emitter* em,
     uint32_t        n,
+    bool            loans,
     const char*     c,
     const char*     addr,
     const char*     sz,
     char*           out,
     size_t          cap) {
-    if (n != 0 && n == em->then_send && !stack_between(em)) {
+    bool ride = n != 0 && n == em->then_send && !stack_between(em);
+    if (loans) {
+        snprintf(out, cap, "g_send_lent(%s, %s, %s, %s)", c, addr, sz, ride ? em->then_recv : "0");
+    } else if (ride) {
         snprintf(out, cap, "g_send_then(%s, %s, %s, %s)", c, addr, sz, em->then_recv);
     } else {
         snprintf(out, cap, "g_send(%s, %s, %s)", c, addr, sz);
@@ -981,7 +994,14 @@ void xsend(struct emitter* em, uint32_t n, char* out, int post) {
         return;
     }
     xoperand(em, ch, may_run(em, v), c);
+    bool outer = em->lending;
+    em->lending = false;
     xemit(em, v, val);
+    bool loans = em->lending;
+    em->lending = outer;
+    /* A loan promotes even a local channel. Its entire message must cross. */
+    if (loans && !msg_bedrock_ok(em, elem, sz, 1))
+        return;
     const char* why = "send: a link in the value lands on no value of its type";
     if (varsize(em, elem)) {
         send_slot(em, n, elem, val, slot, sz, why);
@@ -997,7 +1017,7 @@ void xsend(struct emitter* em, uint32_t n, char* out, int post) {
     if (post) {
         snprintf(init, sizeof init, "g_chan_post(%s, %s, %s)", c, addr, sz);
     } else {
-        send_call(em, n, c, addr, sz, init, sizeof init);
+        send_call(em, n, loans, c, addr, sz, init, sizeof init);
     }
     consume(em, v);
     temp_c(em, "int", init, r);
@@ -1104,9 +1124,8 @@ int vemit_co(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
 
 /* clone h: a second handle with the same right; the count goes up. Of a
  * Memory capability: CAP_CLONE with READ, a handle of Bedrock's that reads and
- * never writes (docs/mailbox.md 5); a refusal ends the cell with a message:
- * its one cause is the cell's own capability table being full, which no
- * other cell's allocation brings about. */
+ * never writes (docs/mailbox.md 5). A refusal, including an attempt to
+ * clone a borrowed capability, ends the cell with a message. */
 void xclone(struct emitter* em, uint32_t n, char* out) {
     uint32_t h = at(em, n)->b;
     uint32_t t = ntype(em, n);
@@ -1226,6 +1245,10 @@ void try_fail(struct emitter* em, uint32_t v) {
         eline(em, "if (co->refused == G_NO_ROOM) {");
         em->indent++;
         emit_fail(em, "send across cells: no room for the message or another pending send");
+        eclose(em);
+        eline(em, "if (co->refused == G_BUFFERED) {");
+        em->indent++;
+        emit_fail(em, "send: a buffered handle cannot be transferred");
         eclose(em);
         eline(em, "if (co->refused == G_NO_WAY) {");
         em->indent++;

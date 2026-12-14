@@ -225,6 +225,107 @@ static void bulk(struct endpoint s, uint32_t size, int qualify) {
         EXPECT((uint64_t)size * 1000000000 / elapsed >= 128 * 1024, "128 KiB/s transport budget");
 }
 
+static uint64_t now_ns(void) {
+    return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+}
+
+static void checked_reply(struct endpoint s, uint8_t expected) {
+    uint32_t status;
+    do {
+        status = command(s, QUIC_WAIT_READ, 0);
+    } while (status == QUIC_AGAIN);
+    EXPECT(status == QUIC_OK && reply_size == 1 && reply.bytes[0] == expected, "peer receipt");
+}
+
+/* A probe pauses the producer after a write. The provider and peer can
+ * still have bulk data in flight. Sort outside the measured interval. */
+static uint64_t probe(struct endpoint s, uint32_t i) {
+    uint64_t start = now_ns();
+    EXPECT(write_bytes(s, i, 1) == QUIC_OK, "probe write");
+    checked_reply(s, value(i));
+    return now_ns() - start;
+}
+
+static void percentiles(uint64_t* times, uint32_t n) {
+    for (uint32_t i = 1; i < n; i++) {
+        uint64_t sample = times[i];
+        uint32_t j = i;
+        while (j && times[j - 1] > sample) {
+            times[j] = times[j - 1];
+            j--;
+        }
+        times[j] = sample;
+    }
+    say_number(times[(n * 50 + 99) / 100 - 1]);
+    SAY("/");
+    say_number(times[(n * 95 + 99) / 100 - 1]);
+    SAY("/");
+    say_number(times[(n * 99 + 99) / 100 - 1]);
+}
+
+/* The peer checks a warmup, then every byte up to FIN before replying.
+ * Include the receipt and FIN in the rate. Report the final drain separately.
+ */
+static void upload(struct endpoint conn, struct endpoint s, int mixed) {
+    enum { warm = 256 << 10, size = 32 << 20, stride = 64 << 10, samples = size / stride };
+    uint64_t        idle[samples], loaded[samples];
+    struct endpoint ping = { 0 };
+    uint32_t        retries = 0;
+    uint64_t        start = now_ns();
+    for (uint32_t pos = 0; pos < warm + size; pos += QUIC_DATA_MAX) {
+        if (pos == warm) {
+            checked_reply(s, 'W');
+            if (mixed) {
+                ping = stream(conn, QUIC_OPEN);
+                for (uint32_t i = 0; i < samples; i++)
+                    idle[i] = probe(ping, i);
+            }
+            retries = 0;
+            start = now_ns();
+        }
+        uint32_t status;
+        do {
+            status = write_bytes(s, pos, QUIC_DATA_MAX);
+            retries += status == QUIC_AGAIN;
+        } while (status == QUIC_AGAIN);
+        EXPECT(status == QUIC_OK, "upload write");
+        if (mixed && pos >= warm && (pos + QUIC_DATA_MAX) % stride == 0) {
+            uint32_t i = (pos - warm) / stride;
+            loaded[i] = probe(ping, samples + i);
+        }
+    }
+    uint64_t drain = now_ns();
+    uint32_t status;
+    do {
+        status = command(s, QUIC_FIN, 0);
+    } while (status == QUIC_AGAIN);
+    EXPECT(status == QUIC_OK, "upload FIN");
+    checked_reply(s, 'K');
+    do {
+        status = command(s, QUIC_WAIT_READ, 0);
+    } while (status == QUIC_AGAIN);
+    EXPECT(status == QUIC_EOF, "upload receipt FIN");
+    uint64_t end = now_ns();
+    release(s);
+    SAY("quic caller: verified ");
+    say_number(size);
+    SAY(" bytes in ");
+    say_number(end - start);
+    SAY(" ns including drain ");
+    say_number(end - drain);
+    SAY(" ns, write retries ");
+    say_number(retries);
+    SAY("\n");
+    if (mixed) {
+        release(ping);
+        SAY("quic caller: probe p50/p95/p99 ns idle ");
+        percentiles(idle, samples);
+        SAY(" loaded ");
+        percentiles(loaded, samples);
+        SAY("\n");
+    }
+}
+
 static void slow_reader(struct endpoint conn, struct endpoint first) {
     EXPECT(write_bytes(first, 0, 1) == QUIC_OK, "announce receive test");
     struct endpoint signal = stream(conn, QUIC_OPEN);
@@ -495,7 +596,7 @@ void cell_main(const struct sys_boot_info* boot) {
             && received.send > 0 && received.recv > 0 && reply_size == 0,
         "authenticated connection");
     struct endpoint conn = received;
-    if (CASE("bulk") || CASE("stream")) {
+    if (CASE("bulk") || CASE("stream") || CASE("upload") || CASE("mixed")) {
         SAY("quic caller: CONNECT ");
         say_number((cell_ticks() - start) * 1000000000 / cell_ticks_per_second());
         SAY(" ns\n");
@@ -507,6 +608,8 @@ void cell_main(const struct sys_boot_info* boot) {
         slow_reader(conn, s);
     } else if (CASE("bulk") || CASE("stream") || CASE("reorder")) {
         bulk(s, CASE("stream") ? 4 * 1024 * 1024 : 256 * 1024, !CASE("reorder"));
+    } else if (CASE("upload") || CASE("mixed")) {
+        upload(conn, s, CASE("mixed"));
     } else if (CASE("streams")) {
         streams(conn, s);
     } else if (CASE("disconnect") || CASE("restart") || CASE("restartlong") || CASE("cleanup")) {

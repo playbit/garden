@@ -183,6 +183,9 @@ G_COLD int g_bedrock_msg(
     x.n = 0;
     if (!g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
+        /* No ROOM event can report a change to a local attachment. */
+        if (g_refused == G_BUFFERED)
+            *seq = G_SEQ_DRAIN;
         return 0;
     }
     uint64_t a = (uint64_t)(uintptr_t)p;
@@ -289,6 +292,75 @@ static void g_bedrock_resend(struct g_chan* ch) {
     }
 }
 
+/* Before replaying even the first message, check for borrowed grants
+ * throughout the local buffers it would take along. Walk copies of the
+ * cursors, visiting each channel once even when the queues form a cycle.
+ *
+ * Only Bedrock knows TRANSFER. On a private rendezvous with no receive
+ * credit, NOW checks the attachments but cannot move them (mailbox.md
+ * 3, 5). A transferable batch gets SYS_E_FULL. */
+G_COLD int g_buffer_transferable(struct g_chan* first) {
+    static int64_t reader;
+    int64_t        writer = 0;
+    struct g_chan* todo[G_CHANNELS_MAX] = { first };
+    uint8_t        seen[G_CHANNELS_MAX + 1] = { 0 };
+    seen[first - g_chans] = 1;
+    uint32_t count = 1;
+    int      ok = 1;
+    for (uint32_t i = 0; ok && i < count; i++) {
+        struct g_chan        q = *todo[i];
+        const struct g_msgt* m = &g_msgs[q.tag];
+        int64_t              size = 0;
+        while (ok && q.count) {
+            const uint8_t* p = g_buf_first(&q, &size);
+            int64_t        handles[SYS_MSG_CAPS];
+            uint32_t       n = 0;
+            for (uint32_t k = 0; k < m->ncaps; k++) {
+                const struct g_capd* d = &g_caps[m->caps + k];
+                if (d->opt && !p[d->opt - 1])
+                    continue;
+                int64_t h = *(const int64_t*)(const void*)(p + d->off);
+                if (d->kind == G_K_W || d->kind == G_K_R) {
+                    struct g_chan* ch = g_chan_at(h);
+                    if (!ch->bedrock && ch->count && !seen[h]) {
+                        todo[count++] = ch;
+                        seen[h] = 1;
+                    }
+                } else {
+                    if (n == SYS_MSG_CAPS)
+                        G_FAIL("channel: too many buffered handles\n");
+                    handles[n++] = h;
+                }
+            }
+            g_buf_pop(&q);
+            if (!n)
+                continue;
+            if (!writer) {
+                writer = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &reader);
+                if (writer == SYS_E_FULL) {
+                    g_refused = G_NO_ROOM;
+                    return 0;
+                }
+                if (writer <= 0
+                    || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, reader, 0, 0, 0, 0, 0) < 0)
+                    G_FAIL("channel: cannot check buffered handles\n");
+            }
+            int64_t r = cell_msg_send(writer, NULL, 0, handles, n, SYS_MSG_NOW);
+            if (r == SYS_E_RIGHTS || r == SYS_E_INVALID) {
+                g_refused = G_BUFFERED;
+                ok = 0;
+            } else if (r != SYS_E_FULL) {
+                G_FAIL("channel: unexpected result checking buffered handles\n");
+            }
+        }
+    }
+    if (writer) {
+        g_bedrock_drop((uint64_t)writer);
+        g_bedrock_drop((uint64_t)reader);
+    }
+    return ok;
+}
+
 /* A record becomes a Channel of Bedrock, at the first handle of it that leaves
  * the cell: its depth the buffer's count, SEND on one endpoint and RECV
  * on the other, the cell counted on it before anything is sent. What the
@@ -317,6 +389,8 @@ static int g_promote(struct g_chan* ch) {
             "channel: a buffer of more than SYS_CHANNEL_DEPTH values does not cross "
             "cells\n");
     }
+    if (ch->count && m->ncaps && !g_buffer_transferable(ch))
+        return 0;
     int64_t w = hcall(
         SYS_OP_CHANNEL_CREATE,
         (uint64_t)(uintptr_t)&other,
@@ -325,8 +399,10 @@ static int g_promote(struct g_chan* ch) {
         SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         0,
         0);
-    if (w == SYS_E_FULL)
+    if (w == SYS_E_FULL) {
+        g_refused = G_NO_ROOM;
         return 0;
+    }
     if (w <= 0)
         G_FAIL("channel: Bedrock refused to make a Channel\n");
     int64_t r = (int64_t)other;
@@ -379,6 +455,18 @@ static int g_promote(struct g_chan* ch) {
     }
     return 1;
 }
+
+/* Even a same-cell borrower needs a distinct, nondelegable grant. */
+#if G_LOANS
+G_RT int g_send_lent(int64_t h, void* src, int64_t size, int64_t next) {
+    struct g_chan* ch = g_chan_at(h);
+    if (!ch->bedrock && (!ch->readers || !g_promote(ch))) {
+        g_cos[g_current].refused = ch->readers ? g_refused : 0;
+        return 0;
+    }
+    return g_bedrock_send(ch, h, src, size, next);
+}
+#endif
 
 /* send on a record that crosses: 1 true; 0 false (no receiver is left,
  * Bedrock has no room it tells of, Bedrock will not carry the value's handles

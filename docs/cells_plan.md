@@ -8,8 +8,8 @@ set aside on 2026-12-04, because a thread could do no I/O and its fault
 would end the whole cell.
 
 Lines marked **Guess** are not checked against code or a measurement.
-Rasmus's decisions are marked **Decided** where they arose (2.1, 4 and
-5). Step C1 still waits on three choices of his (section 3).
+Rasmus's decisions are marked **Decided** where they arose (2.1 and 4).
+Step C1 still waits on three choices of his (section 3).
 
 [G specification, section 4](lang.md#4-concurrency-coroutines-in-a-cell-cells-across-cores) ·
 [Mailbox protocol](mailbox.md) · [Concurrency in a cell](concurrency.md)
@@ -40,14 +40,12 @@ What the numbers say:
   cores keep their workers alive and feed them, they do not start one per
   job.
 
-A program that wants many cores needs three more things from G and
-Garden, which are sections 3 to 5:
+The remaining work for programs that use many cores is in sections 3 and 4:
 
 | A program that does this | Is held back today by | Step |
 |---|---|---|
 | Hands many small jobs to a pool: a build, a search, a server's requests | 100 µs for each hand-off | C1 |
 | Works in place on shared pixels, samples or an index | C2a supports typed indexing. Vectorizing a mapped loop still needs proof of exclusive access. | C2b |
-| Passes a large buffer to a worker and gets it back: a tile, a frame, a file | a copy, or a move with no promise of return | C3 |
 
 ## 2) One word to start things: `spawn coro`, `spawn cell`, `spawn prog`
 
@@ -216,60 +214,11 @@ clones able to read. C3 by itself does not give that proof.
 
 ## 5) Step C3: lend memory for the length of a call
 
-A message carries at most 4,000 bytes, so anything larger already crosses
-as a `cap Memory`. G can move one in a message today, and the worker can
-move it back. What a move lacks is the promise of return: a worker that
-fails or forgets keeps the memory.
-
-Bedrock already has loans
-([mailbox.md, section 5](mailbox.md#5-handle-rights-moves-and-loans)).
-An attachment can be sent as LEND. The lender's mappings are revoked and
-its handle is reserved. The borrower can use the object but can neither
-clone nor pass it on. When the borrower drops the handle or ends, the
-lender gets its handle back with a `RETURNED` event. A cell can have 32
-loans out. G does not expose any of this (no use of `SYS_CAP_LEND` under
-`lang/` or `src/`).
-
-```mermaid
-sequenceDiagram
-    participant A as lender coroutine
-    participant S as Bedrock
-    participant B as worker cell
-    A->>S: send Job with pixels lent
-    S->>B: Job, pixels mapped by B
-    Note over A: other coroutines of the cell keep running
-    B->>B: work in place
-    B->>S: drop pixels, or end
-    S->>A: RETURNED
-    Note over A: maps pixels again and continues
-```
-
-What G needs:
-
-1. A way to mark a handle in a sent value as lent. Sketch: `send tx Job {
-   pixels: lend m, lo, hi }`. The binding `m` is then reserved: it can be
-   dropped, which gives up the claim, or waited for.
-2. A suspension point that waits for the return and makes the binding
-   usable again. Sketch: `await m`. It suspends one coroutine, as every
-   other wait in G does, so the cell keeps serving its other work.
-3. On the worker's side nothing new: the handle arrives in the message
-   with the lent rights, and its scope end returns it.
-
-A call with a result is then a lend, a `recv` of the reply and an `await`
-of the loan, which a library function can wrap.
-
-Cost. **Guess:** a loan and its return are two trips through
-Bedrock plus a map on each side, about 250 µs today (map and unmap
-measured near 30 µs, a trip near 100 µs). Copying runs near 10 GiB a
-second, so a loan pays above roughly 2 MiB. The ring cannot carry it,
-because handles cross only through Bedrock. If loans of small
-buffers matter, the answer is a long-lived shared object and typed views
-(C2), not a faster loan.
-
-**Decided 2026-12-09 (was Q5):** the two pieces, `lend m` in a sent value
-and `await m` for its return. There is no call form of the language that
-sends, waits and returns the reply together: that is the library function
-above.
+**C3 is built.** [Lending Memory](lang.md#lending-memory) describes
+`send tx Job { pixels: lend m, lo, hi }`, `await m` and failure.
+[Measurements](measurements/memory-lending.md) compare lending, moving
+the handle back and copying through long-lived mappings. The worker
+uses ordinary typed views. A result travels in a separate message.
 
 ## 6) Order
 

@@ -417,6 +417,8 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
  * capability in Bedrock, so its drop cannot be pushed as a bare syscall. */
 static int direct_cap_drop(struct emitter* em, uint32_t arg) {
     const struct type* t = ty(em, ntype(em, arg));
+    if (em->co->loans && t->kind == TY_CAP && t->a == CAP_MEMORY)
+        return 0; /* the drop can abandon a loan */
     return t->kind == TY_CAP && (!em->co->conc || (t->a != CAP_MAILBOX && t->a != CAP_ANY));
 }
 
@@ -716,7 +718,13 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_OBJREF:     xchild(em, n, bi->special, out); return;
         case SB_COMMIT:     xcommit(em, n); return;
         case SB_CHANNEL:    xchannel(em, n, out); return;
-        case SB_CLONE:      xclone(em, n, out); return;
+        case SB_LEND:
+            em->lending = true;
+            xemit(em, args, v);
+            temp_new(em, ntype(em, n), out);
+            eline(em, "%s = g_offer(%s);", out, v);
+            return;
+        case SB_CLONE: xclone(em, n, out); return;
         case SB_DROP:
             if (direct_cap_drop(em, args)) {
                 xsys(em, "drop", n, out); /* CAP_DROP in Bedrock */
@@ -1308,6 +1316,13 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     }
     if (strncmp(bi->name, "std.atomic.", 11) == 0) { /* store, add, swap, cas */
         xatomic(em, bi->name, n, out);
+        return;
+    }
+    if (strcmp(bi->name, "std.crypto.ghashmul") == 0) {
+        char a[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);
+        temp_new(em, ntype(em, n), out);
+        eline(em, "ghash_multiply(%s, %s, %s, %s, %s.a);", a[0], a[1], a[2], a[3], out);
         return;
     }
     if (strcmp(bi->name, "std.crypto.aes") == 0) {
