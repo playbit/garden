@@ -26,13 +26,13 @@ game
   let game = start_game grants.devices (prog my.game.main)
   try recv game.first_frame
   confirm_boot
-  await game.child
+  try await game.child
 
 server
   let server = start_server grants.store grants.listener (prog my.web.main)
   try recv server.listening
   confirm_boot
-  await server.child
+  try await server.child
 ```
 
 For example, `start_game` creates a typed Channel, passes the reader to
@@ -72,21 +72,110 @@ is a transition. Freeze its list of roles. A new shell, app or service
 should require edits only to the programs that use it. Keep build and
 cache operations reusable separately from desktop wiring.
 
-## Changing the first cell
+## Booting a staged system offline
 
-Install the first cell with a trusted build. It must start from the
-slot's inline binary and read the selected root from the existing
-[binary cache](store.md#the-binary-cache) before a compiler is available.
-Preserve the first cell's heap and default store identity. Bedrock
-currently derives both from `/garden/_build/apps/init.bin` in
-[`boot_root_cells`](../bedrock/main.c). Changing the implementation
-must leave those spaces reachable.
+**A successful stage leaves everything needed for offline startup on the
+instance.** Stage the [headless example](../tests/fixtures/g4/system.g),
+disconnect the build port and network, then cold boot. The selected root
+starts a [child](../tests/fixtures/g4/child.g) and checks that it replies
+with 7. Only the root knows what 7 means. Here is the G4 target.
 
-Stage into trial and activate as current. Confirm only the running build
-after the root reports success. A new first cell changes the build binding
-even when the root source hash is unchanged. Keep good and its binaries
-available offline through failed attempts. An old slot boots its own
-Bedrock and first cell, including any role parsing they need.
+```mermaid
+sequenceDiagram
+  participant B as Bedrock
+  participant F as Trusted G first cell
+  participant K as Binary cache
+  participant R as Selected root
+  participant C as Child
+  B->>F: Inline first cell, selected slot and initial grants
+  F->>K: Look up the slot's executable digests
+  K-->>F: Checked entries naming private Spaces
+  F->>B: Publish verified G images in the program catalog
+  F->>R: Start #system with a reader
+  F->>R: Startup record with grants and a reply writer
+  R->>C: Spawn program with report writer
+  C-->>R: 7
+  R-->>F: Ready
+  opt Activated current awaiting confirmation
+    F->>F: Commit this build as good and reset attempts
+  end
+  R-->>F: Cell completion
+```
+
+### Resolve at stage time
+
+Staging can use Source, the compiler and the network. Resolve the root's
+dependencies, verify provenance and make the startup assets available
+locally. Write trial only after its dependencies are durable. The
+[version 3 slot](store.md#the-boot-space) already binds the source hash,
+Bedrock and first-cell digests and up to sixteen code and executable
+hash pairs, root first. Keep the listed binaries reachable through
+collection. Old slots boot their own Bedrock and first cell.
+
+On boot, Bedrock selects and checks the slot and starts its inline first
+cell. The first cell reads that exact list. Publish the G programs so
+ordinary `spawn prog` can find them. Preserve the separate checks for C
+content leaves. The root decides which programs run. A missing or corrupt
+required image fails the boot. Calling the build resolver here would make
+even a cache hit depend on a running compiler service.
+
+### Use the existing storage
+
+Keep the first cell and its dependencies free of G `persist` declarations.
+Its [binary cache](store.md#the-binary-cache) occupies root 0 of the
+default store as a plain key-value map. The G persistent root loader
+expects a tree and refuses that populated map before `main`. Keep the
+checked map reader. Look up an executable by its byte digest, validate
+its entry and read the private Space through the owning store. Check
+length and digest. For G programs, also check the trailer against the
+expected code and startup type and verify required assets before use.
+
+Preserve both identities derived from `/garden/_build/apps/init.bin` by
+[`boot_root_cells`](../bedrock/main.c). The heap also holds the
+[original vault label and pending retirement](store.md#the-vaults-root).
+Keep those records intact across an upgrade and a return to an older
+system. The headless boot needs no new persistent state.
+
+Aim for one immutable Memory object per staged executable. Today
+[`publish_object`](../apps/init.c) copies the image so catalog references
+do not pin init's eviction pool. For a fixed closure, publish the frozen
+image while the first cell is its sole holder. Retain the root image for
+the independent start. Drop the first cell's temporary handles as the
+catalog and running cells take their references. Verify the existing
+rights, asset and lifetime checks before relying on this order. This
+would remove the copy, eviction pool and capability-table scans from
+offline boot. Dynamic launches and collection have separate lifetimes.
+
+### Two handoffs and one confirmation
+
+Bedrock sends initial grants as ordinary typed messages. Tag each
+attachment at the sender, including the Instance with its optional
+second grant, ports and the boot Space. Preserve order and rights.
+The selected-slot message ends this initial sequence on a source boot.
+The first cell can use `recv` without interpreting untagged handles or
+waiting for a quiet interval.
+
+Start `#system` with its own data and budget. Pass a reader for one
+typed startup record containing the authorized grants and a readiness
+writer. The first cell keeps the reply reader and owning Cell. The root
+reports success after its first useful result. Stage the new first cell
+and root together. Earlier builds still use their writer-only handshake.
+
+An accepted readiness reply still counts if the root exits immediately.
+Observe it before deciding that an exit means startup failed. Neither
+`CELL_READY` nor exit alone confirms a boot. Confirm once, only for an
+eligible activated current, and only if its build binding still matches
+the running selection. Explicit selection by hash never promotes a slot.
+Commit good and the reset attempt counters together. A failed commit
+leaves the previous good available for [fallback](source.md#9-the-binary-cache-boot-and-the-way-back).
+
+Supervise the root with its Cell. With the complete catalog installed
+and no further consumers, close the initial grant reader. Bedrock can
+then release queued exit reports and stop sending instance-wide exits.
+A managed system must keep servicing that endpoint while it needs
+program requests or global lifecycle reports. Keep building, staging,
+collection and label management separately callable by authorized code.
+The offline boot path needs none of those services running.
 
 ## Two ways to start a program
 

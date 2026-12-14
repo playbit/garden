@@ -19,6 +19,11 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
         if (x->kind[i] == G_K_MAILBOX)
             return 0; /* retiring its standing traffic may drop attachments */
+        if (x->kind[i] == G_K_CELL) {
+            if (g_cell_waiters)
+                return 0; /* the move can wake a local borrower before WAIT */
+            continue;
+        }
         if (x->kind[i] == G_K_CAP) {
             continue;
         }

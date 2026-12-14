@@ -187,7 +187,7 @@ sequenceDiagram
 3. Lower a proven private Channel to direct operations only when the
    observable contract holds. Keep the existing support for values that
    must stay local, such as [WGPU events](../src/std/wgpu.g) and
-   [the gateway's optional bytes](../src/sys/gateway.g). Establish their
+   [optional bytes](../src/tests/select_recv.g). Establish their
    legality independently of optimization. A missed optimization must
    never turn a valid program into a compile error or a failed send.
 4. For everything placed in Bedrock, create the endpoints at the declared
@@ -196,11 +196,11 @@ sequenceDiagram
    probe Channel, recursive queue checks, replay of buffered and parked
    sends, and the select wait for a local queue to drain.
 
-**First check.** Report the placement and reason for each construction
-in a compiler experiment before changing code generation. Both Channels
-in `tests.ping_pong` should stay local through `spawn coro`. Both in
-`tests.ping` must start in Bedrock. Check the desktop example above
-and count the inconclusive sites in system programs.
+**First check.** The [compiler experiment](measurements/channel-escape.md)
+found both Channels in `tests.ping_pong` private through `spawn coro`
+and both in `tests.ping` exported at cell spawn. The
+[prefilled boot test](../src/tests/channel_boot.g) preserves the example
+above even when the desktop changes. Its five pairs all need Bedrock.
 
 **Acceptance.** Compare forced Bedrock and direct execution where both
 are legal. Check FIFO and declared depth, rendezvous, acceptance, close
@@ -209,14 +209,27 @@ the disposal of losing values. Include clones through helpers, a nested
 Channel inside a buffered message, a parked sender at spawn, a loan and
 a receiver that exits. Exercise desktop startup and the gateway.
 
-Resolve today's differences explicitly before switching the default.
-A borrowed grant can move locally but cannot be delegated. A local
-queue can hold its own reader. Bedrock limits depth to 16 and checks
-payload size and attachments. Preserve the [cancellation rule](lang.md#handles)
-for both placements.
-The choice of code generation must never decide any of these outcomes.
-Keep tests of rights, ownership and FIFO when retiring tests specific
-to migration.
+### Admission before lowering
+
+**Decided 2026-12-14.** The [Channel contract](lang.md#channels-across-cells)
+determines transferability from message representation and declared
+depth independently of escape analysis. Keep [local-only layouts and
+depths](measurements/channel-escape.md#local-support) supported. A missed
+optimization must never change message admission or cancellation.
+
+Keep [tests.channel_admission](../src/tests/channel_admission.g),
+[tests.lend](../src/tests/lend.g) and the
+[transfer-only writer test](../src/tests/channel_promotion.g) when
+removing migration. Repeat the [two placement controls](measurements/channel-admission.md)
+after lowering changes.
+
+Start direct lowering with private pairs for which those checks and
+storage are straightforward, such as a rendezvous of integers. Keep
+rights-sensitive transfers on Bedrock until direct delivery has the
+same ownership effects. Propagate that choice to all nested endpoints
+before allocation. For shared filesystem provider code, the same
+constructor can serve a local worker and an imported provider. If their
+uses cannot be separated, choose Bedrock for the shared site.
 
 ### C1 after fixed placement
 

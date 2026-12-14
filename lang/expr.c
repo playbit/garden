@@ -1059,11 +1059,11 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
         } else if (cs->a != 0) {
             uint32_t ch = check_expr(ck, cs->a, 0, 0, NULL);
             uint32_t elem = TY_ERR;
-            uint8_t  want = tok_is(ck, cs->tok, "recv") ? TY_RCHAN : TY_WCHAN;
+            uint8_t  want = tok_is(ck, cs->tok, "await") ? TY_CELL : cs->b ? TY_WCHAN : TY_RCHAN;
             if (ck->types[ch].kind == TY_OPT)
                 ch = ck->types[ch].a;
             if (ck->types[ch].kind == want) {
-                elem = ck->types[ch].a;
+                elem = want == TY_CELL ? TY_INT : ck->types[ch].a;
             } else if (ch != TY_ERR) {
                 check_error(
                     ck,
@@ -1417,7 +1417,9 @@ static uint32_t check_await(struct checker* ck, uint32_t n) {
             }
             return TY_UNIT;
         }
-        if (ck->types[t].kind == TY_TASK) {
+        if (ck->types[t].kind == TY_CELL) {
+            items[count++] = type_new(ck, TY_OPT, TY_INT, 0);
+        } else if (ck->types[t].kind == TY_TASK) {
             uint32_t r = ck->types[t].a;
             items[count++] = r == TY_UNIT ? TY_BOOL : type_new(ck, TY_OPT, r, 0);
         } else {
@@ -1426,7 +1428,7 @@ static uint32_t check_await(struct checker* ck, uint32_t n) {
                     ck,
                     8,
                     "Type",
-                    "await takes a task or lent Memory, got %s",
+                    "await takes a task, cell or lent Memory, got %s",
                     type_str(ck, t, buf));
             }
             items[count++] = TY_ERR;

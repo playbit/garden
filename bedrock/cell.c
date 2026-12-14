@@ -2738,6 +2738,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_CELL_SPAWN:       return op_cell_spawn(c, s);
         case SYS_OP_CELL_FORK:        return maps_large(c) ? op_leaving(c, s) : op_cell_fork(c, s);
         case SYS_OP_CELL_READY:       return op_cell_ready(c, s);
+        case SYS_OP_CELL_TAKE:        return op_cell_take(c, s);
         case SYS_OP_CAP_DROP:         return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
         case SYS_OP_SPACE_CREATE:
         case SYS_OP_SPACE_GROW:
