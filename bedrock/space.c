@@ -1614,6 +1614,11 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
             }
             return err;
         }
+        /* A previous reader already loaded this revision. Grant it now
+         * without taking a frame or faulting just to attach the window. */
+        uint32_t u = c->windows[w].pin->unit;
+        if (u != NONE)
+            window_attach(c, w, u, 0);
     }
     struct sys_space_info info = {
         .id = { id[0], id[1] },

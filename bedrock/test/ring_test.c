@@ -5858,7 +5858,6 @@ static void space_trace(void) {
     peer.a = (uint64_t)mail_op(
         0, (struct sys_slot){ .op = SYS_OP_CAP_CLONE, .a = map.a, .b = SYS_RIGHT_SNAPSHOT });
     CHECK(mail_op(0, peer) == (int64_t)peer.f);
-    trace_fault(0, pin, false, false);
     CHECK(mapped_block(0, pin, 1) == mapped_block(1, pin, 1));
     CHECK(mail_op(0, map) == (int64_t)map.f);
     trace_fault(0, peer.f + (1 - block) * SYS_BLOCK_SIZE, false, false);

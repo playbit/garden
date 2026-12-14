@@ -31,8 +31,9 @@ record independently of the pin.
 its lock. Block zero uses the sparse pool and later blocks use huge units.
 
 - **Map.** Verify every selected leaf eagerly. A reader of the same
-  Space, index and generation shares the pin and can use an already
-  verified resident frame. Without one, verification reads the leaf.
+  Space, index and generation shares the pin. If that pin has a frame,
+  grant it read-only during the map. Otherwise verify the leaf without
+  taking a frame.
   An I/O error or lack of pin storage rolls back the entire range
   with `SYS_E_IO` or `SYS_E_FULL`.
 - **Read.** On a fault, use the pin's frame or reload through its saved
@@ -102,7 +103,8 @@ the remote root it actually pulled, since a hint can arrive mid-session.
   cold window still receives its event and reloads its original bytes.
 - `tests/revision` with `tests/revreader` checks ten committed rounds,
   a writer closing and reopening its handle, and the final fault on a
-  snapshot store. The reader times maps of one and 32 blocks.
+  snapshot store. The reader [times mapping and first reads](measurements/revision-latency.md#map-through-first-access)
+  of one and 32 blocks.
 - [Pressure](../tests/pressure.c) keeps two snapshots larger than the
   2 GiB guest's huge pool across publication. [The store model](../lib/test/ostore_test.c)
   checks physical reachability through deletion, growth and power cuts.
