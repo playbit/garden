@@ -1,18 +1,3 @@
--- first=2. The test adapter tags the two untagged first-cell grants.
-type Boot = rec
-  kind u32,
-  index u32,
-  code int,
-  flags u32,
-  incarnation u32,
-  path arr 232 byte,
-  display opt cap Display,
-  input opt cap Input,
-  binary opt cap Memory,
-  instance opt cap Instance,
-  space opt cap Space,
-  pad arr 48 byte
-
 type Grants = rec heap opt cap Space, data opt cap Space, reader opt rchan wchan int
 
 type Running = rec
@@ -67,7 +52,7 @@ fn conflict authority ref cap Instance, binary ref cap Memory, size int = {
   } else panic "lost reader"
 }
 
-fn stop authority ref cap Instance, events rchan Boot, running Running, count int = {
+fn stop authority ref cap Instance, events rchan std.instance.Boot, running Running, count int = {
   assert std.instance.stop authority running.index running.incarnation == 0
   var matched = false
   for _ in 0..count {
@@ -81,40 +66,79 @@ fn stop authority ref cap Instance, events rchan Boot, running Running, count in
   assert matched
 }
 
-fn main = {
-  let _, events = endpoint Boot
-  loop {
-    var notice = try recv events
-    if notice.kind == 7 then {
-      var authority = if let handle = notice.instance then handle else panic "missing boot grant"
-      let words = try recv events
-      assert words.kind == 11
-      var a = try recv events
-      var b = try recv events
-      assert a.kind == 12 && b.kind == 12
-      var parent = if let handle = a.binary then handle else panic "missing boot grant"
-      var counter = if let handle = b.binary then handle else panic "missing boot grant"
-      let first = launch authority "#system" parent a.code 1
-      stop authority (clone events) first 2
-      let app = launch authority "#system.home" counter b.code 1
-      conflict authority counter b.code
-      let old = app.incarnation
-      let slot = app.index
-      stop authority (clone events) app 1
-      let next = launch authority "#system.home" counter b.code 2
-      assert slot == next.index && old != next.incarnation
-      assert std.instance.stop authority slot 0 == -1
-      assert std.instance.stop authority slot old == -1
-      let reply, result = channel int
-      try send next.requests reply
-      assert try recv result == 2
-      stop authority (clone events) next 1
-      let other = launch authority "other" counter b.code 1
-      stop authority (clone events) other 1
-      let again = launch authority "#system" parent a.code 2
-      stop authority (clone events) again 2
-      print "funded starts passed\n"
-      return
-    }
+-- The second run supplies the UDP endpoint beside INSTANCE, four ports
+-- and a GPU ring. Receive every grant before the test line's binaries.
+fn port events rchan std.instance.Boot, kind u32 = {
+  var grant = try recv events
+  assert grant.kind == kind
+  var handle = if let h = grant.port then h else panic "missing port"
+  let _ = try std.mailbox.duplicate handle
+}
+
+fn initial events rchan std.instance.Boot -> cap Instance = {
+  var screen = try recv events
+  assert screen.kind == 1
+  if let h = screen.display then drop h else panic "missing Display"
+  for flag in 0..2 {
+    var input = try recv events
+    assert input.kind == 4 && input.flags == u32 flag
+    if let h = input.input then drop h else panic "missing Input"
   }
+  var notice = try recv events
+  if notice.kind == 23 then {
+    if let h = notice.memory then drop h else panic "missing public catalog"
+    notice = try recv events
+  }
+  assert notice.kind == 7
+  if let udp = notice.port then {
+    var socket = udp
+    let _ = try std.mailbox.duplicate socket
+    var device = try recv events
+    assert device.kind == 18
+    if let h = device.clipboard then drop h else panic "missing Clipboard"
+    port (clone events) 6
+    port (clone events) 9
+    port (clone events) 26
+    var ring = try recv events
+    assert ring.kind == 14
+    if let h = ring.memory then drop h else panic "missing GPU ring"
+    port (clone events) 15
+    let mount = try recv events
+    assert mount.kind == 20
+    print "Instance with UDP and ports\n"
+  } else print "Instance alone\n"
+  var words = try recv events
+  assert words.kind == 11 && words.code == 2
+  if let h = words.space then drop h else panic "missing boot Space"
+  if let handle = notice.instance then handle else panic "missing Instance"
+}
+
+fn main = {
+  let _, events = endpoint std.instance.Boot
+  var authority = initial (clone events)
+  var a = try recv events
+  var b = try recv events
+  assert a.kind == 12 && b.kind == 12 && a.index == 0 && b.index == 1
+  var parent = if let handle = a.memory then handle else panic "missing boot grant"
+  var counter = if let handle = b.memory then handle else panic "missing boot grant"
+  let first = launch authority "#system" parent a.code 1
+  stop authority (clone events) first 2
+  let app = launch authority "#system.home" counter b.code 1
+  conflict authority counter b.code
+  let old = app.incarnation
+  let slot = app.index
+  stop authority (clone events) app 1
+  let next = launch authority "#system.home" counter b.code 2
+  assert slot == next.index && old != next.incarnation
+  assert std.instance.stop authority slot 0 == -1
+  assert std.instance.stop authority slot old == -1
+  let reply, result = channel int
+  try send next.requests reply
+  assert try recv result == 2
+  stop authority (clone events) next 1
+  let other = launch authority "other" counter b.code 1
+  stop authority (clone events) other 1
+  let again = launch authority "#system" parent a.code 2
+  stop authority (clone events) again 2
+  print "funded starts passed\n"
 }

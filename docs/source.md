@@ -867,15 +867,20 @@ sequenceDiagram
   Note over I: runs for the life of the instance: starts on request, hears every exit
 ```
 
-- **The root capabilities.** Bedrock sends init, on its boot endpoint, one
-  message per root capability in the shape the compositor and the
-  gateway get theirs today (`struct sys_boot_message`, a kind and a
-  capability): the Display, the Input once to read and once to write,
-  the Instance with READ and WRITE, the agent port's Channel, the peer
-  port's, the build port's, the optional Clipboard, and for `gpu=` or a source root with a GPU
-  port, that port and the GPU ring (docs/m7.md 3). The boot space has READ
-  and WRITE (section 9), the authority over what the next boot runs,
-  Bedrock included. That list is all the authority there is.
+- **The root capabilities.** The first cell reads
+  [`std.instance.Boot`](../src/std/instance.g) with ordinary `recv`.
+  Bedrock tags the optional fields of each `struct sys_boot_message`
+  in attachment order. Display comes first, then Input for reading and
+  Input for writing, the public asset catalog when present and Instance
+  with READ and WRITE. A network boot includes the duplex UDP endpoint
+  **after** Instance in the same message. Each other port gets one
+  message and one duplex capability. The boot may also supply a Clipboard
+  device, GPU ring and filesystem options.
+  `WORDS` ends the initial grants with the boot Space, READ and WRITE
+  (section 9), the authority over what the next boot runs, Bedrock
+  included. On a test line its count tells how many `BINARY` messages
+  follow. The tags describe the grants supplied by the installed system.
+  They give no additional rights.
   Init can keep a handle, move it, lend it, or duplicate a subset of its
   rights. Input comes as separate read and write grants. The display owner
   receives a nontransferable read clone. The gateway receives the input

@@ -29,3 +29,23 @@ fn start instance ref cap Instance, label str, binary ref cap Memory, size int, 
 -- Request a stop with Instance WRITE. A zero or stale incarnation fails.
 -- Keep the Cell and wait for exit before reopening the writer's data.
 fn stop instance ref cap Instance, index int, incarnation u64 -> int
+
+-- Bedrock's messages to the first cell (struct sys_boot_message).
+-- The Instance can carry a second grant in port. WORDS supplies the
+-- boot Space and ends the grants on a source boot. On a test line its
+-- code counts the BINARY messages that follow.
+type Boot = rec
+  kind u32,
+  index u32,
+  code int,
+  flags u32,
+  incarnation u32,
+  path arr 232 byte,
+  display opt cap Display,
+  input opt cap Input,
+  memory opt cap Memory,
+  instance opt cap Instance,
+  space opt cap Space,
+  port opt cap Mailbox,
+  reply opt wchan int,
+  clipboard opt cap Clipboard
