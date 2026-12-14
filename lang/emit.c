@@ -2262,14 +2262,24 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
         default:        break;
     }
     snprintf(buf, CX_MAX, "g_drop_%s", tname(em, t, tn));
+    struct ebuf* b = &em->decls;
     if (em->dropfn[t]) {
+        /* A message may carry a reader of its own type. Declare the
+         * enclosing drop before the inner one that calls it. */
+        if (em->dropfn[t] == 1) {
+            if (x->kind == TY_RCHAN || x->kind == TY_TASK)
+                ebuf_printf(b, "static void %s(int64_t h);\n", buf);
+            else
+                ebuf_printf(b, "static void %s(%s* p);\n", buf, ctype(em, t, cb));
+            em->dropfn[t] = 2;
+        }
         return buf;
     }
     em->dropfn[t] = 1;
     ctype(em, t, cb);
-    struct ebuf* b = &em->decls;
     if (x->kind == TY_RCHAN || x->kind == TY_TASK) {
         drop_fn_def_handle(em, b, t, buf);
+        em->dropfn[t] = 2;
         return buf;
     }
     /* the inner functions first */
@@ -2295,6 +2305,7 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
             break;
         default: drop_fn(em, x->a, efn); break;
     }
+    em->dropfn[t] = 2;
     ebuf_printf(b, "static void %s(%s* p) {\n", buf, cb);
     switch (x->kind) {
         case TY_REC:

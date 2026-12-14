@@ -168,7 +168,7 @@ struct emitter {
     struct offers* loop_statement[PARSE_DEPTH_MAX];
     uint32_t       bind_node;          /* the node lang/roots.c keyed the next binding's item by */
     uint32_t       seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
-    uint8_t        dropfn[TYPES_MAX];  /* the type's g_drop function was emitted */
+    uint8_t        dropfn[TYPES_MAX];  /* g_drop: 1 visiting, 2 declared or defined */
     uint8_t        okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */
     uint32_t okin[TYPES_MAX];   /* a type holding a link: the root its g_ok was last emitted for */
     uint32_t ats[ATFNS_MAX][2]; /* the g_at functions emitted: a type, a link's target in it */
