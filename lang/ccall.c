@@ -1318,6 +1318,13 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         xatomic(em, bi->name, n, out);
         return;
     }
+    if (strcmp(bi->name, "std.crypto.ghashmul") == 0) {
+        char a[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);
+        temp_new(em, ntype(em, n), out);
+        eline(em, "ghash_multiply(%s, %s, %s, %s, %s.a);", a[0], a[1], a[2], a[3], out);
+        return;
+    }
     if (strcmp(bi->name, "std.crypto.aes") == 0) {
         char a[FN_PARAMS_MAX][CX_MAX];
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);

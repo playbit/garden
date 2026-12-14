@@ -10,6 +10,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 |---|---|---|
 | K4, 1,000 rows each way, two VMs | Direct 46.02 ms in G and 46.06 ms in C, live 59.52 and 56.62 ms. Medians of five pairs. | [Dec 12, replicator in G](kvr-g.md) |
 | Paired filesystem sync, two VMs, 27 groups after convergence | G 253.0 ms and C 245.7 ms, medians of ten pairs. Transport CPU across both cells was 2.92 ms and 2.26 ms in five more pairs. | [Dec 12, G filesystem transport](fs-transport.md) |
+| Protected QUIC memory transfer, eight packets per turn | 75.28 MiB/s for both endpoints on one M5 Max core, median of three boots. | [Dec 13, GHASH](quic-ghash.md) |
 | 32 MiB verified QUIC upload to a native peer | 9.76 MiB/s, median of three M5 Max boots. | [Dec 13, upload and packet engine](quic-upload.md) |
 | 4 MiB QUIC echo to a native peer | 7.564 MiB/s useful, median of three boots on the M5 Max. | [Dec 12, STREAM and credit](quic-stream.md) |
 | Channel through the AP, two Mac minis over Thunderbolt | 3.666 ms mean RTT, 3.739 MiB/s useful at 64 records, 5.509 at 512. Medians of three pairs. | [Dec 12, AP window](ap-window.md) · [QUIC](quic-stream.md) · [Arm AES](network-aes.md) |
