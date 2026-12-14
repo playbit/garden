@@ -417,6 +417,17 @@ int64_t cell_wait_until(uint64_t deadline) {
     return n;
 }
 
+/* Bedrock stops the drain at WAIT and resumes there before serving CLOCK.
+ * If only one slot was free, ring_enqueue rings between them. CLOCK still
+ * occupies the next slot, so the WAIT result is intact in either case. */
+int64_t cell_wait_clock(uint64_t deadline) {
+    cell_assert(deadline != 0 && !cell_handling_fault);
+    uint32_t wait = ring_enqueue(SYS_OP_WAIT, deadline, 0, 0, 0, 0, 0);
+    int64_t  now = hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+    cell_assert(ring->slots[wait].result >= 0 && now >= 0);
+    return now;
+}
+
 uint32_t cell_event_head(void) {
     return ring->cq_head;
 }

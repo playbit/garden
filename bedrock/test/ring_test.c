@@ -3750,7 +3750,9 @@ static void wait_deadline_handoff(void) {
     object_create_channel(1, 0, &a->share, &left, &right);
     int64_t         ah = give(a, left, both), bh = give(b, right, both);
     struct sys_slot wait = { .op = SYS_OP_WAIT };
-    struct sys_slot send_wait[2] = { { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait };
+    struct sys_slot send_wait[] = {
+        { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait, { .op = SYS_OP_CLOCK }
+    };
     struct cell*    c = bedrock_cell(2);
     struct sys_slot pause = { .op = SYS_OP_CELL_PAUSE, .a = instance_of(b), .c = SYS_PAUSE };
     struct sys_slot resume = pause;
@@ -3765,7 +3767,8 @@ static void wait_deadline_handoff(void) {
         CHECK(b->state == CELL_WAITING && mail_step(1));
         uint64_t until = timed ? m.clock + 20000 : 0;
         send_wait[1].a = until;
-        mail_ring(0, 0, send_wait, 2);
+        /* A CLOCK after the timed WAIT must still allow the lend (lends[1]). */
+        mail_ring(0, 0, send_wait, how == 1 ? 3 : 2);
         CHECK(a->state == CELL_WAITING && b->state == CELL_RUNNABLE);
         CHECK(
             a->ring->slots[(a->ring_tail + SYS_RING_SLOT_COUNT - 1) % SYS_RING_SLOT_COUNT].result
@@ -3816,6 +3819,8 @@ static void wait_deadline_handoff(void) {
             uint32_t pos = a->ring_tail;
             CHECK(!mail_step(0) && a->state == CELL_RUNNABLE); /* A's WAIT, at its deadline */
             CHECK(a->ring->slots[pos].result == 0 && a->ring_tail == a->ring->head);
+            if (how == 1)
+                CHECK(a->ring->slots[(pos + 1) % SYS_RING_SLOT_COUNT].result >= (int64_t)until);
             mail_ring(0, 0, &wait, 1);
             CHECK(a->state == CELL_WAITING && cell_wake_by(a) == 0);
         } else {
@@ -3836,12 +3841,11 @@ static void wait_deadline_handoff(void) {
             CHECK(mail_step(0) && a->state == CELL_WAITING); /* A waits on, for B's answer */
         }
         CHECK(b->ring_tail == b->ring->head);
+        uint32_t answer = a->ring_tail;
         b->ring->cq_tail = b->cq_head;
         CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)bh }) == 0);
         CHECK(a->state == CELL_RUNNABLE && !mail_step(0) && a->ring_tail == a->ring->head);
-        CHECK(
-            a->ring->slots[(a->ring_tail + SYS_RING_SLOT_COUNT - 1) % SYS_RING_SLOT_COUNT].result
-            == 1);
+        CHECK(a->ring->slots[answer].result == 1);
     }
     a->ring->cq_tail = a->cq_head;
     b->ring->cq_tail = b->cq_head;

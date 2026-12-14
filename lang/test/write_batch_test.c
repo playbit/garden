@@ -108,6 +108,11 @@ int64_t cell_wait(void) {
     fail("unexpected wait", __LINE__);
 }
 
+int64_t cell_wait_clock(uint64_t deadline) {
+    (void)deadline;
+    fail("unexpected timed wait", __LINE__);
+}
+
 void cell_msg_recv(int64_t endpoint, uint64_t credits) {
     (void)endpoint;
     (void)credits;

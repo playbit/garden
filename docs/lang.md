@@ -1958,8 +1958,10 @@ fn patient rx rchan int -> int = {
 ```mermaid
 flowchart LR
   a["select { …#59; until t => e }"] -- "not ready: t kept on the coroutine" --> s["scheduler: nothing can run"]
-  s -- "WAIT, a = the soonest t" --> bedrock["Bedrock: an event, or 0 at the deadline"]
-  bedrock -- "the clock read: each select whose t it reached runs its until case" --> a
+  s -- "WAIT for earliest t, then CLOCK" --> bedrock["Bedrock resumes the drain on event or deadline"]
+  bedrock -- "time after WAIT" --> due["Wake due selects in deadline order"]
+  due --> dispatch["Deliver events and retire deadlines of woken selects"]
+  dispatch --> a
 ```
 
 - **The case.** `until t => e` takes a `MonoTime`, written as an atom like a
@@ -1996,8 +1998,13 @@ flowchart LR
   timers wait. Written first it is tried every time, for one reading of
   the clock.
 
-A deadline costs a cell a reading of the clock where it hands out
-events. While a coroutine waits until one, the cell's `WAIT` carries it:
+The scheduler submits `WAIT` and `CLOCK` together for a finite deadline.
+The reading follows the wait even when an event arrived first. When a
+channel wins a parked select, the scheduler removes its deadline as it
+makes the coroutine ready. If that was the last sleeper, dispatch has
+no further clock to read.
+
+While a coroutine waits until a deadline, the cell's `WAIT` carries it:
 a `send` shares its doorbell with the `recv` after it, and Bedrock
 lends the cell's thread no later than the deadline
 ([the hand-off](m3.md#the-hand-off)). A request and its reply between two
