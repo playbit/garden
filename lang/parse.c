@@ -1186,12 +1186,14 @@ static uint32_t parse_cons(struct parser* p, uint32_t name) {
     p->nobrace = NB_NONE;
     uint32_t head = 0;
     uint32_t tail = 0;
+    int      compact = 0;
     while (kind(p) != T_RBRACE && kind(p) != T_EOF) {
         uint32_t e = parse_expr(p);
         if (e == 0) {
             return 0;
         }
-        if (kind(p) == T_EQ) {
+        if (kind(p) == T_EQ || kind(p) == T_COLON) {
+            compact |= kind(p) == T_COLON;
             /* a field's name: one lower word, and no reference, so no "@" */
             if (p->u->nodes[e].kind != N_NAME || kind_at(p, p->u->nodes[e].tok) != T_LOWER
                 || p->u->toks[p->u->nodes[e].tok].full)
@@ -1200,7 +1202,7 @@ static uint32_t parse_cons(struct parser* p, uint32_t name) {
                 return 0;
             }
             uint32_t named = node(p, N_NAMED, p->u->nodes[e].tok);
-            advance(p); /* = */
+            advance(p); /* = or : */
             uint32_t v = parse_expr(p);
             if (v == 0) {
                 return 0;
@@ -1216,6 +1218,24 @@ static uint32_t parse_cons(struct parser* p, uint32_t name) {
     p->nobrace = saved;
     if (expect(p, T_RBRACE, "\"}\"") == 0) {
         return 0;
+    }
+    /* Job { pixels: lend m, lo, hi } has the same tree and full form
+     * as Job { pixels = lend m, lo = lo, hi = hi }. Leave positional
+     * constructions and the existing check for mixed fields alone. */
+    if (compact) {
+        for (uint32_t* a = &head; *a; a = &p->u->nodes[*a].next) {
+            struct node* v = &p->u->nodes[*a];
+            if (v->kind != N_NAME || kind_at(p, v->tok) != T_LOWER || v->a
+                || p->u->toks[v->tok].full)
+                continue;
+            uint32_t field = node(p, N_NAMED, v->tok);
+            if (!field)
+                return 0;
+            p->u->nodes[field].a = *a;
+            p->u->nodes[field].next = v->next;
+            v->next = 0;
+            *a = field;
+        }
     }
     p->u->nodes[c].a = head;
     return c;

@@ -1239,6 +1239,24 @@ static uint32_t call_builtin(
             handles[1] = type_new(ck, TY_RCHAN, t, 0);
             return type_new(ck, TY_TUPLE, type_list(ck, handles, 2), 0);
         }
+        case SB_LEND: {
+            if (count_list(ck, args) != 1) {
+                check_error(ck, 9, "Arity", "lend takes 1 argument, got %u", count_list(ck, args));
+                return TY_ERR;
+            }
+            struct place pl;
+            uint32_t     t = check_expr(ck, args, 0, 0, &pl);
+            if (t == TY_ERR)
+                return TY_ERR;
+            if (at(ck, args)->kind != N_NAME || !pl.bind || ck->scope[pl.bind].type != t
+                || ck->scope[pl.bind].kind == B_NARROW || ck->types[t].kind != TY_CAP
+                || ck->types[t].a != CAP_MEMORY)
+            {
+                check_error(ck, 19, "Place", "lend takes a binding that owns cap Memory");
+                return TY_ERR;
+            }
+            return t;
+        }
         case SB_CLONE: {
             /* Decision: clone takes a wchan or rchan, the handles whose holders the
              * runtime counts, or a Memory capability, whose clone reads: write

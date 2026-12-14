@@ -136,6 +136,7 @@ static const struct builtin builtins[] = {
     /* channels (lang.md 4) */
     { "send", "wchan T, T -> bool", SB_NONE },
     { "recv", "rchan T -> opt T", SB_NONE },
+    { "lend", "", SB_LEND },
     { "clone", "", SB_CLONE },       /* clone h -> the same type: a second holder of a
                                         wchan or rchan; of a Memory capability, one that
                                         reads */

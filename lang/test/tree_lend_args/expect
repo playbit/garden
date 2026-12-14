@@ -1,0 +1,5 @@
+$ check
+= 1
+E022 app.encrypt:1 Shrunk m under a reference into it held elsewhere
+$ fmt
+= 0

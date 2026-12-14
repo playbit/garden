@@ -2241,6 +2241,10 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
         case TY_WCHAN: strcpy(buf, "g_wchan_drop"); return buf;
         case TY_CELL:  /* a Cell capability: its drop ends the cell (docs/mailbox.md 6) */
         case TY_CAP:
+            if (x->kind == TY_CAP && x->a == CAP_MEMORY && em->co->loans) {
+                strcpy(buf, "g_memory_drop");
+                return buf;
+            }
             strcpy(
                 buf,
                 x->kind == TY_CAP && (x->a == CAP_MAILBOX || x->a == CAP_ANY) && em->co->conc
@@ -2345,6 +2349,8 @@ void need_drop_protos(struct emitter* em) {
         return;
     }
     em->rt_protos = 1;
+    if (em->co->loans)
+        ebuf_put(&em->decls, "static void g_memory_drop(int64_t h);\n");
     if (em->co->conc) {
         ebuf_put(
             &em->decls,

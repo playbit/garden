@@ -79,10 +79,13 @@
  *    cell, as a refused CELL_FORK does, when the cell ended in its start. The
  *    start is looked for between every two turns of the scheduler while a
  *    spawn waits, and behind a message the cell cannot take yet, and each
- *    READY and ENDED so read is taken out of the queue (g_bedrock_starts). The
+ *    READY and ENDED so read is taken out of the queue (g_bedrock_notices). The
  *    program rings CELL_READY itself (cell_starts_itself, lang/emit.c), so a
  *    start is all that runs before the entry: the roots, the globals'
  *    initializers and, in a spawned cell, the check of its first message.
+ *  - Lending. Track the original Memory handle until RETURNED or drop.
+ *    A waiting lender uses the same scan as a waiting spawn. Bedrock
+ *    owns the grant even while the message is pending.
  *  - Kinds. No op says what a capability is, so one that arrived is what the
  *    sender's field said (the record's foreign bit): a wrong one reads as a
  *    closed channel where it is used, and goes on whole, as it came, where
@@ -92,10 +95,10 @@
  * say (lang.md 8): a cell that waits on other cells while a message it has no room for
  * heads its queue ends with a message, which a
  * peer that sends it large or handle-laden messages unasked can bring
- * about, but for a spawn, whose start is read from behind that message
- * (g_bedrock_starts) in a loop of WAITs that return at once, for want of an op
+ * about, but for a spawn or loan waiting for a notice behind that message
+ * (g_bedrock_notices) in a loop of WAITs that return at once, for want of an op
  * that sleeps until a new event, unless what came unasked fills the whole
- * queue, which leaves no room for the start, and but for a cell with a
+ * queue, which leaves no room for the notice, and but for a cell with a
  * select that waits until a deadline, whose coroutine may receive the
  * message once awake, in the same loop until then; two rchans of one Channel
  * that reached a cell by different ways are two records, and Bedrock names

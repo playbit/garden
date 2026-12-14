@@ -500,6 +500,7 @@ declaration order. An omitted field without a zero is `E009`.
 | `place = e` | Assign to a writable binding, field, element or reference target. |
 | `p.x`, `xs[i]`, `xs.len`, `xs[a..b]` | Field, checked index, length (`int`), checked half-open range. Require `0 <= i < xs.len` and `0 <= a <= b <= xs.len`. A range yields a view, or a slice when taken from a slice. |
 | `R { x, y }`, `R { f = x }`, `A { x }`, `Dot` | Positional and named construction, variant with fields, fieldless variant. A multiline field list may end in a comma. |
+| `R { f: x, y }` | A colon in a named construction lets a bare local stand for the field of the same name. The canonical spelling is `R { f = x, y = y }`. |
 | `g { f = x }`, `g { }` | A construction as a function's argument may leave out its type's name where the parameter's declared type is that name: `ui.box { gap = 8 } { … }` is `ui.box ui.Box { gap = 8 } { … }`. The callee's signature tells braces apart there: `{ }` and `{ f = x }` construct where the parameter takes a value and are a block where it takes a fn. The full form writes the name, `@std.ui.Box { gap = 8 }`, so the two are one definition. The short form leaves it out wherever the fields are named, and puts the braces in parentheses after an upper-case name, where `N {` would construct an `N`. Anywhere else a construction names its type (`E008`). |
 | `if c then x else y`, `if let v = e then x else y` | A condition takes `bool` or `opt T`. `if let` binds the contents of `Some` in its first branch. `else` is optional in statement position, and may begin the next line. The canonical form writes `then` before a block too: `if c then { … }`. A `{` in place of `then` also ends the condition and begins the first branch when its braces close where the branch ends, before a line's end, a `;`, an `else` or a `}`: `if c { … }` and `if n < MAX { … }` read and render as `if c then { … }` and `if n < MAX then { … }`. Any other `{` in a condition is what it is elsewhere, a construction after an upper-case name or a call's argument in braces, as in `if has xs { x => x > 0 } then …`. |
 | `match e { A x y => expr; B => expr }` | An arm per variant, binding payload fields in order, or `_` for those without one (next row). For `opt T` use `Some x` and `None`. Branch values must agree where a value is used. In a `match`, `for` or `while` header a `{` begins the body, so parenthesize a construction there: `match f (R { 1 }) { … }`. |
@@ -704,7 +705,11 @@ operand can retain a place that a later operand changes. These forms have specif
 | `sendraw ch bytes gift` | Evaluate the channel, then the gift, then the bytes. A gift’s source binding has moved when the bytes are evaluated. |
 
 A construction evaluates its ordinary fixed-size field operands before
-any store, even when assigning over its own inputs. Zero omitted fields
+any store, even when assigning over its own inputs. When a field takes a
+handle from a binding, another operand cannot assign over that binding
+before the field is stored (`E027`). This includes evaluating the destination
+index of an assignment or `push`. A later variable-size field can assign
+to the binding once the handle has been stored. Zero omitted fields
 individually. Build variable-size fields and fields holding slices in their
 destination after the other operands. A variable-size `T`, including a
 record that holds a slice, becomes `opt T` implicitly only as a field, a
@@ -995,7 +1000,7 @@ on a page boundary and the stride preserves natural alignment. A partial
 last element fails the whole mapping. Count, index and range bounds are
 in elements.
 
-All forms borrow the handle. Dropping, overwriting or moving it invalidates
+All forms borrow the handle. Dropping, overwriting, lending or moving it invalidates
 the mapping under the [ordinary borrow rules](#binding-and-references).
 Each call asks Bedrock, which reuses the window for that handle.
 Window or mapping-count exhaustion fails the call. A page-table allocation
@@ -1238,8 +1243,8 @@ flowchart LR
   V -->|no| D["None on decode, discard on receipt"]
 ```
 
-The compiler describes each handle’s offset and kind. Sending moves present
-handles into attachments in descriptor order and zeros their payload slots.
+The compiler describes each handle’s offset and kind. Sending puts present
+handles into MOVE or [LEND](#lending-memory) attachments in descriptor order and zeros their payload slots.
 Receiving matches the attachment count to the descriptor and reconstructs
 the fields. A C peer uses `sys_cap_slot` for optional capabilities, with the
 presence tag set. A type descriptor can contain up to 16 capability fields. A message can
@@ -1529,7 +1534,7 @@ drops the handles it held.
 
 | Operation | Ownership effect |
 |---|---|
-| `send tx v`, `recv rx`, `await t`, `map m`, display operations, `select` channel operands | Use the bound handle in place. The sent value transfers any handles it contains. |
+| `send tx v`, `recv rx`, `await t`, `map m`, display operations, `select` channel operands | Use the bound handle in place. The sent value moves its handles except those explicitly lent. |
 | `clone tx`, `clone rx` | New holder of the same channel side. |
 | `clone m` on `cap Memory` | Requires READ and DUPLICATE. The clone has both rights and retains TRANSFER if `m` has it. The byte form faults on a write. A typed writable map returns `None` and `map slice T m` gives read-only access. If Bedrock refuses the clone, the cell ends with `clone failed`. |
 | Move or drop Memory | Invalidates borrows of the mapping. A function may return the handle it mapped. A Memory gift of `sendraw` keeps the mapping, and an `in` field can carry a view with its handle. |
@@ -1560,12 +1565,92 @@ a variant whose fields hold a handle, or `Some` of one, has an arm of its
 own (`E013`).
 
 Canceling is cooperative. In a canceled coroutine `recv`, `send` and
-`await` complete when ready, otherwise return `None` or `false` without
+task `await` complete when ready, otherwise return `None` or `false` without
 waiting. A `select` has no cancellation result and continues to wait, to
 its [`until`](#timers) case's deadline when it has one. So a canceled
 coroutine whose loop only sleeps does not learn of it and runs on.
 The coroutine runs until it returns. Children started by it are born
 canceled. Dropping its remaining tasks propagates cancellation.
+
+### Lending Memory
+
+In an ordinary `send`, write `lend m` for a local or value parameter
+that owns a `cap Memory`. It can be the message itself, as in
+`send tx (lend m)`, or a field of the message being constructed,
+including inside `Some`. It cannot be saved, passed to a function,
+sent by `select` or given to a spawn. Other handles in the same message
+move as usual. Even on a local channel the entire message must meet
+the [cross-cell rules](#messages-are-flat) and the channel depth must
+fit Bedrock's limit of 16.
+
+```
+type Job = rec pixels cap Memory, lo int, hi int
+
+fn fill rx rchan Job = {
+  let job = try recv rx
+  let p = try map u32 job.pixels
+  for i in job.lo..job.hi { p[i] = u32 i }
+}
+
+fn main = {
+  let tx, rx = channel Job
+  let _ = try spawn cell fill rx
+  let m = try memcreate 4096
+  let lo = 8
+  let hi = 10
+  try send tx Job { pixels: lend m, lo, hi }
+  await m
+  assert (try map u32 m)[9] == 9
+}
+```
+
+Lending requires the same freedom from live borrows as moving (`E022`).
+End the scope of any view of `m` first. Once evaluated, `lend m` reserves
+the binding. Later operands cannot use it. After the send, only
+`await m` or `drop m` is allowed (`E027`). Leaving scope also drops it.
+A possible loan on any branch reserves the binding after the choice.
+An outer binding must leave a loop iteration, including a break or
+continue, in the loan state it entered with. A trailing block can lend
+only its own bindings.
+
+Bedrock revokes the lender's mappings on acceptance. The receiver gets
+the same access to the whole object, without DUPLICATE or TRANSFER.
+A READ clone stays read-only. An attempted clone ends the borrowing cell
+and a send across cells that tries to move or lend the grant fails.
+Other handles to the object keep their mappings, so ordinary shared
+access rules still apply. A cell can have 32 loans out at once.
+
+`await m` has no result. It waits for this handle alone, even in a
+canceled coroutine. The other coroutines keep running. Dropping the
+grant, borrower exit and disposal of an undelivered message all return
+the handle. Map it again after the wait. Dropping the original binding
+or ending the lending cell abandons the claim and leaves the grant valid
+until release.
+
+Use `await m` even after `send` gives `false`. If Bedrock refused the
+message, the wait completes immediately, as it does for a skipped send
+or a return already dispatched. A canceled sender can get `false` after
+Bedrock accepted the message and must still wait to reuse the handle.
+Return alone says nothing about the work performed. For a result, send
+a reply writer with the loan and receive the answer separately.
+
+```mermaid
+sequenceDiagram
+    participant A as Lender
+    participant S as Bedrock
+    participant B as Worker
+    A->>S: send Job with lend m
+    S->>B: Job with access to pixels
+    Note over A: await m parks this coroutine
+    B->>B: Invert pixels through map u32
+    B->>S: Drop grant or exit
+    S->>A: RETURNED with original handle
+    A->>A: Map m again
+```
+
+[Loan protocol](mailbox.md#5-handle-rights-moves-and-loans) ·
+[Worker and failure cases](../src/tests/lend.g) ·
+[Timing comparison](measurements/memory-lending.md)
 
 ### Channels
 
@@ -1578,7 +1663,7 @@ different channels. Endpoints close by holder count.
 
 | Form | Completion |
 |---|---|
-| `send tx v -> bool` | A receiver takes the value or there is room to buffer it. `false` when no receiver remains. An undelivered value drops its handles. |
+| `send tx v -> bool` | A receiver takes the value or there is room to buffer it. `false` when no receiver remains. An undelivered value drops moves and releases loans. |
 | `recv rx -> opt T` | `Some v` when a value arrives. After the last writer drops, drain buffered values, then return `None`. Dropping the last reader discards buffered values and drops their handles. |
 | `for v in rx { … }`, `for var v in rx { … }` | Receive until `None`. Both forms own each message. The second binds it directly in writable storage so its optional handles can be taken in place. |
 | `select { recv rx v => e; send tx x => e; until t => e; default => e }` | Evaluate channels, send values and the deadline once in source order. Run the first ready case, or the optional `default`. Otherwise suspend. A closed channel alone makes no case ready. An `until` case is ready once the clock has reached `t` ([Timers](#timers)). Handles offered by unselected send cases drop. The selected arm supplies the result in value position. |
@@ -1596,8 +1681,19 @@ next `spawn coro`. RAM refused for a frame ends the cell.
 ### Channels across cells
 
 A channel stays local until a handle crosses in a message, `spawn cell` or
-`spawn prog`. The
-runtime then creates Bedrock endpoints at the declared depth, transfers
+`spawn prog`, or a send lends Memory. Even a same-cell loan needs a
+distinct grant with restricted rights. Before moving buffered values, the
+runtime checks their capabilities, including those in local channels
+carried by the values. If a buffer holds a borrowed Memory grant, a send
+that would transfer it returns `false` and leaves the queue intact. Drain
+that buffer before retrying. Transferable handles can stay queued.
+
+For buffered capabilities the check uses one temporary rendezvous
+channel. Its reader has no credit, so an immediate send checks transfer
+rights without delivering the value. The runtime releases both ends
+before creating the permanent channel. Empty queues skip this check.
+
+The runtime creates Bedrock endpoints at the declared depth, transfers
 buffered values and parked sends in order, and routes all local holders
 through Bedrock. A cell holds one capability per side regardless of
 its local holder count. If Bedrock runs out of room transferring
@@ -1661,6 +1757,10 @@ send still receives its completion after the capability moves.
   alone wins no case. When another case wins, even a late wake cannot
   send the losing value. As for a local `select`, canceling the task
   leaves the choice pending.
+  If a buffered grant prevents the transfer of a channel, a blocking
+  send case retries when a local reader takes or discards a value from
+  a queue whose messages can hold handles. The grant can be in a
+  channel carried by another queued value.
   A losing case can leave a wake request on a handle the cell keeps.
   When all 128 pending slots are in use, blocking send cases that
   need a new request share a wake for the next free slot. They retry
@@ -1697,12 +1797,12 @@ send still receives its completion after the capability moves.
   the sender's thread. A refused send returns at once; a send that
   completes leaves the cell asleep where its receive would have slept; a
   pending send waits for its `TAKEN` as before.
-- **Completion queue.** Apart from polling, explicit yields and spawn completion, the scheduler
+- **Completion queue.** Apart from polling, explicit yields, spawns and loan returns, the scheduler
   services incoming events when no coroutine is runnable. A message waits at
   the queue head if there is no room to stash it or import its handles. If
   the cell can then only wait on other cells, it ends with a diagnostic.
-  A waiting spawn can read its startup event past such a message, provided
-  the queue has room to receive the event. A cell with a `select` waiting
+  The scheduler can read startup and return events past such a message
+  if the queue has room for the event. A cell with a `select` waiting
   [until a deadline](#timers) does not end either, since that coroutine may
   wake and receive the message. Until it does the cell's `WAIT` returns at
   once, the message being unread, so the cell spins, and one that keeps a
@@ -1781,7 +1881,9 @@ store changes.
 Either form returns `None` for `SYS_E_BUSY`. A live named child can hold
 the name, a WRITE grant can hold a named one-writer child's table, or
 the replicator can have a writable window on the heap or store. The
-moved argument handles are dropped. A `spawn cell` refused with
+moved argument handles are dropped. Passing a channel whose local buffer
+holds a handle that cannot cross cells ends the spawner with a diagnostic.
+Drain the buffer before passing the channel. A `spawn cell` refused with
 `SYS_E_INVALID` ends the spawner and reports the refusal. Slot or
 object-share exhaustion ends the spawner. A child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an
@@ -1884,9 +1986,9 @@ kept nowhere and costs nothing.
 
 A FIFO run queue dispatches fixed-size coroutine frames by tag. Direct calls
 that suspend are inlined state machines. When all coroutines wait, the
-scheduler dispatches completion-queue events to their channels or waiting
-spawns and issues `WAIT` if needed, no later than the soonest deadline a
-`select` waits until. Spawn completion is also checked between
+scheduler dispatches completion-queue events to their channels, waiting
+spawns or loan owners and issues `WAIT` if needed, no later than the soonest deadline a
+`select` waits until. Spawn and loan completion are also checked between
 runnable coroutine turns. A cell with only unsatisfiable local waits exits
 with status 2 and a report of each sleeping coroutine and its wait. Inter-cell
 deadlock is reported by Bedrock. A `print` formats and writes after
