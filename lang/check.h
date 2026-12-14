@@ -32,7 +32,7 @@
 #define VARIANTS_MAX   256u                  /* variants of one enum, and arms of one match */
 #define FIELDS_MAX     256u                  /* fields of one rec or variant */
 #define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
-#define SYS_MAX        120u                  /* builtins, lang/sys.c */
+#define SYS_MAX        121u                  /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
 /* How deep one instance of a generic type may make another as its fields
  * are typed, "type Grow T = rec next opt link Grow (Box T)": a type whose
@@ -140,6 +140,7 @@ struct def {
     uint8_t  in_prog;    /* in checker.prog; a variant's is its enum's */
     uint8_t  resolved;   /* lang/resolve.c walked it */
     uint8_t  named;      /* D_FN: a prog names it, so it is a program (lang/resolve.c) */
+    uint8_t  binary;     /* D_CONST: binary names this digest in the executable closure */
     uint8_t  needs_init; /* D_GLOBAL: zero-filled storage has an undeclared enum tag */
     uint32_t ns;         /* the namespace it is a name of; a variant's is its enum's */
     uint32_t file;       /* the file it is written in */
@@ -718,6 +719,7 @@ enum sys_special {
     SB_FRAMES,      /* std.display.frames T -> rchan T: the cell's frame events, typed */
     SB_INPUTS,      /* std.input.events T -> rchan T: the cell's input events, typed */
     SB_BEDROCK,
+    SB_BINARY,
     SB_PROG /* prog f: the program rooted at f, its code hash (docs/source.md 8, 11) */
 };
 

@@ -26,7 +26,8 @@ sequenceDiagram
     I->>Q: UDP Channel and service endpoint
     I->>A: Service endpoint
     A->>Q: CONNECT with identity, trust and reply capability
-    Q->>S: Datagram and loss deadline
+    Q->>S: Datagram
+    Q->>Q: Wait for input or the loss deadline
     S->>P: UDP over virtio-net
     P->>Q: Handshake packets via the UDP Channel
     Q->>A: Authenticated connection endpoints
@@ -96,7 +97,7 @@ overlapping deadline closes the clock. Arm messages carry no capabilities.
 The G channel runtime discards a message with an unexpected attachment
 before the provider sees it. A second reservation receives AGAIN while the
 clock is held. Ordinary connection
-load cannot occupy its queue or its place on the provider's UDP timer.
+load cannot occupy its queue or its place in the dispatcher’s deadline calculation.
 
 The UDP endpoint sends and receives one `sys_udp_datagram` per message. Its
 eight-byte header contains kind, a port in native byte order, and four IPv4
@@ -107,12 +108,9 @@ The IPv4 socket sets Don't Fragment. If Linux rejects a send of at most
 1,200 bytes with EMSGSIZE, the device returns a header-only
 `SYS_UDP_PATH_TOO_SMALL` event for that destination. The provider stops its
 connections to that peer.
-A `sys_udp_timer` replaces the endpoint's one-shot monotonic deadline.
-Zero disarms it. Expiration echoes the armed deadline, so the caller can
-recognize an event already queued before a replacement. A `sys_udp_route`
-asks when datagrams have somewhere to go, and the same eight bytes come
+A `sys_udp_route` asks when datagrams have somewhere to go, and the same eight bytes come
 back once as the answer. Every cell can read up to 256 bytes of kernel entropy per `SYS_OP_RANDOM` call.
-The final receive capability's release closes the socket and timer.
+The final receive capability's release closes the socket.
 
 ## Caller contract
 
@@ -204,13 +202,21 @@ closed endpoint's last event from acting on the next user of its slot.
 flowchart LR
     Caller[Caller cell] -->|Channel requests| Dispatcher[G dispatcher]
     Dispatcher -->|Stream operations| Streams[Stream windows and byte offsets]
-    Network[UDP and timer capabilities] -->|Packets and deadlines| Dispatcher
+    Network[UDP Channel] -->|Packets and route| Dispatcher
+    Dispatcher -->|Earliest deadline| Wait[G select]
+    Wait -->|Input or timeout| Dispatcher
     Dispatcher -->|Datagram and time| Transport[QUIC packet engine]
     Transport <--> TLS[Authenticated TLS 1.3 handshake]
     Transport <--> Recovery[ACK ranges and NewReno recovery]
     Transport <--> Streams
     Transport -->|Protected datagram| Network
 ```
+
+Each turn services due reconnect, transport, stream and DNS work before
+taking one input. A steady supply of packets therefore cannot postpone a
+timeout. The dispatcher waits in G’s `select` until the earliest deadline
+or the next input. With no deadline, `std.timer.NEVER` leaves the cell’s
+WAIT untimed. No expiry uses a slot in the UDP queue.
 
 The client uses TLS 1.3 AES-128-GCM/SHA-256. For Garden AP connections the
 ClientHello offers one group, X25519MLKEM768, with fresh X25519 and ML-KEM-768
@@ -290,6 +296,13 @@ most 8 KiB left across all streams.
 RFC 9002 recovery tracks at most 128 in-flight packets per
 connection across three packet number spaces. The dispatcher sends at most
 ten packets per connection before scheduling its next wake.
+A connection can spend ten pacing tokens across turns. Before the first
+RTT sample a token returns every 100 µs. Then divide the smoothed RTT
+by the number of whole maximum datagrams in the congestion window,
+with a one-nanosecond floor. Each in-flight packet costs one token,
+including short ones. Pure ACKs are free. A PTO probe may still go
+through a closed window. The independent byte and packet limits apply
+even when a late wake has restored all ten tokens.
 
 The [client conformance table](quic-conformance.md) maps RFC obligations to evidence,
 profile limitations and open checks. Use a built checkout for the vectors and independent peers.

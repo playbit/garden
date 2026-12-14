@@ -42,6 +42,7 @@ struct window {
 #define WINDOW_VM (WINDOW_SLOT | WINDOW_UNSETTLED)
 
 #ifdef BEDROCK_RING_TEST
+extern uint32_t space_test_limit;
 /* The host pages for a window whose unit still holds the right block. */
 const uint8_t* space_window_pages(const struct window* win);
 #endif
@@ -77,10 +78,9 @@ enum space_access {
                                 it into: the cell ends, the run goes on (space_access_say) */
     SPACE_ACCESS_UNREADABLE, /* the block cannot be read here, a page or a node of it
                                 failing, which the store reported: likewise */
-    SPACE_ACCESS_LIMIT,      /* a store would make a clean block dirty past the share of the
-                                storing cell's slot (cell/sys.h, SYS_DIRTY_SHARE), or past
-                                what one COMMIT writes of its space's, every slot's
-                                together (bedrock/space.c, SPACE_DIRTY_MAX): likewise */
+    SPACE_ACCESS_DISK,       /* no room for the next working leaf */
+    SPACE_ACCESS_NO_EDIT,    /* no descriptor or backing for another pending block */
+    SPACE_ACCESS_LIMIT,      /* another block would exceed the Space's COMMIT bound */
 };
 
 /* A store the cell made faulted at ipa, in the window region with no
@@ -93,11 +93,7 @@ enum space_access space_store(struct cell* c, uint64_t ipa);
  * block loaded when the window has no unit; else another cell's commit was
  * remapping it at that moment and it is back by now (docs/m3.md 4). */
 enum space_access space_load(struct cell* c, uint64_t ipa);
-/* The rest of the line that says why the access at ipa ended cell c, for
- * SPACE_ACCESS_NO_UNIT, SPACE_ACCESS_UNREADABLE and SPACE_ACCESS_LIMIT:
- * the block, the space and, for the first, what holds the pool's units of
- * the block's kind, for the last, what the slot's cells hold dirty. Returns
- * the short reason for the retained cell log. */
+/* Print the refused block, Space and reason. Return a short reason for the cell log. */
 const char* space_access_say(const struct cell* c, uint64_t ipa, enum space_access why);
 
 /* Unmaps every window the capability in slot cap_index of c mapped (for
@@ -118,11 +114,8 @@ void space_release_cell(struct cell* c);
  * been idle once more (bedrock/space.c, unit_release). Under the lock, on the
  * thread that serves the cell. */
 void space_vm_busy(struct cell* c, bool busy);
-/* The last capability to the space went, from a table or a message
- * (bedrock/mailbox.c, cap_release): its writes not yet committed go with it, its
- * units free and no longer charged to any share, so that the next to open
- * it, by id or by a binary's name, reads what was committed, as the next
- * boot would (docs/m2.md 1: uncommitted writes are lost with the cell). */
+/* When the last capability leaves a table or message, abandon pending
+ * edits and release frames. Reopening reads the committed revision. */
 void space_discard(uint32_t space);
 /* After space_discard, once the space's object is freed: Bedrock holds nothing
  * of the space, and when it is on the store's dying list, new or being

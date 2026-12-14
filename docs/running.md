@@ -377,14 +377,17 @@ python3 tests/boot-source.py
 The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 It checks that a child over 2 MiB leaves trial intact. It also boots a
-root naming Home, the gateway and the GPU relay, collects the binary
+root naming Home, the gateway, Source and the GPU relay, collects the binary
 cache, checks the surviving Home image over 1 MiB and boots again without the network
 or compiler. In a copy of Home it changes a sidebar label and checks
 that a pointer click opens Source and typing reaches the composer. Losing
-the relay or the gateway before Home presents and losing the root before
+Source, the relay or the gateway before Home presents and losing the root before
 confirmation each test fallback to good. After activation the CLI checks
 the cell list, clicks the gateway row and reads its capabilities in Home's
-scene before halting.
+scene. It opens the child namespace and its main function in Home, compares
+their definition hashes with the CLI and checks the graph revision against
+the management boot. It also tests a minimal root's PING and HALT and
+refusal of an unrelated binary under the Source label.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's Bedrock, init and gateway. Its Bedrock must
 support the disk's store format and its init must understand the image's
@@ -441,9 +444,9 @@ disk boots current twice, then boots good and prints the first edition.
 
 ### Boot Home from a local G root
 
-After `gmake`, put the Bedrock digest and a root function beside a
-copy of the libraries. A management boot imports them. The hash names
-the whole desktop, including Home, the gateway and the GPU relay.
+After `gmake`, put the Bedrock and Source digests and a root function
+beside a copy of the libraries. A management boot imports them. The hash
+names the whole desktop, including Home, Source, the gateway and the GPU relay.
 
 ```sh
 name=g4-home-$(date +%s)
@@ -452,10 +455,11 @@ tree=$(mktemp -d)
 cp -R src/prelude.g src/std.g src/std src/sys.g src/sys "$tree/"
 bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
 printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
+printf 'const SOURCE str = "%s"\n' "$(cat src/c/source.binary.g)" >> "$tree/platform.g"
 cat > "$tree/system.g" <<'G'
 fn main = {
   bedrock platform.BEDROCK
-  sys.desktop.root.run ()
+  sys.desktop.root.run (binary platform.SOURCE)
 }
 G
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
@@ -468,9 +472,10 @@ garden boot background=1 network=0 "$desktop"
 
 The CLI stages a missing selection on this disk and streams the console
 until interrupted. Under This instance, open the first `#system#0` to see
-the gateway’s read-only Instance. The second is the GPU relay. The
-number in parentheses is the slot in `garden cells`. Close the window
-or interrupt the foreground command.
+the gateway’s read-only Instance. The second is the GPU relay.
+The number in parentheses is the slot in `garden cells`.
+Open Source and select `sys.desktop.root.run` to read its stored definition.
+Close the window or interrupt the foreground command.
 Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
 to require the stored build. A bare hash runs headless.
 
@@ -861,6 +866,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
+| Channel backpressure on a port | `python3 tests/port-room.py` stalls the peer port, then drains the gateway writer and checks every record. The ring test covers partial drains, competing writers and closure. |
 | Bedrock clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#bedrock-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
 | Standalone display clipboard grant | `./run.sh incognito=1 compositor=0 clipboard=1 _build/tests/displayclip.bin _build/apps/clipboard.g.bin` checks the display’s boot endpoint, its private grant inbox and both clipboard session directions. |
 | Capabilities and cell lifetime | `channel`, `spawn`, `churn`, `captable`, `incarnation`. [Rights, loans and return after slot reuse](../tests/loan.c) · [Refused starts and retries](../tests/refuse.c) · [Cell counts and exits owed to init](../tests/cells.c) |
@@ -873,16 +879,16 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Persistent G object fields | After `gmake` and `gmake _build/storeverify`, run `python3 tests/objfields.py`. Eight boots share a disposable disk. Two power cuts bracket replacement. The test compares live child ids, checks field values across a schema upgrade, and verifies refusal of a duplicate writable open and a partial move commit. Two more boots exercise 34 growing children in a variable-size document. |
 | Persistent G slices | After `gmake`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
 | Offline file namespace (M13) | After `gmake`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
-| Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` with `hello`, or `hoard` with `tidy`. [Four writers at the commit limit](../tests/spacedirt.c) |
-| KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused commit and measures reuse below 2,400 free pages. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
-| A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries and collects them. [Fixtures](../tests/fixtures/binary-cache-big.c) |
-| Source and binary cache under disk pressure | `python3 tests/store-services.py` runs a named disposable 256 MiB instance. It forces a source settlement to fail, reads the previous graph, collects 45 of 48 cached binaries, retries the edit in the same source cell and checks the pins and source after reboot. |
+| Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
+| KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
+| A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries, checks that refused activation and pin updates keep the previous slots and pin, and collects the binaries past a batch of 16 stale entries. [Fixtures](../tests/fixtures/binary-cache-big.c) |
+| Source and binary cache under disk pressure | `python3 tests/store-services.py` runs a named disposable 256 MiB instance. It fills one disk before the first cache listing and checks that init survives the refusal. On a second disk it unpins two names of the same binary after all write capacity is consumed and verifies collection after the last unpin. On a fresh disk it forces two write preparations to fail, reads the previous graph, unpins an absent name and tries to stage a missing boot binary. It checks another writer can prepare a block before any extra space is freed, collects 45 of 48 cached binaries, retries the edit in the same source cell and checks the pins and source after reboot. |
 | Key-value trees and sync | `kv`, `kvbench`, `kvt`, `kvtbench`. Run two copies of `kvsync` or `kvsyncbench` with `incognito=1 fork=1`. For two instances use `peer=` and `garden link`. Use `replicator=` with `journal` or `kvrbench` for [replication](kvr.md). |
 | Selected-store AP transport (M13) | Run the [guest vectors and three-Garden fixture](../ap/guest.md#one-selected-store) for admission, endpoint retirement and maximum frame size. |
 | Account store sync (M13) | [Package and run the two-disk check](kvr.md#booting-the-packaged-pair) to exercise production AP and KVR, a one-peer reconnect, and an offline comparison of both reopened roots and rows. |
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
-| Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
+| Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Short and full mailbox records | Build with `tools/build-app.sh tests.mail_prefix.main` and run `./run.sh incognito=1 _build/tests/mail_prefix.g.bin`. The test spawns its own peer, receives a queued short record with its channel grant, checks the full record and rejects invalid lengths and missing grants. [Test](../src/tests/mail_prefix.g) |
@@ -1322,7 +1328,7 @@ and the reply window. The normal blob suite uses
 extents, malformed lengths and reclamation of damaged abandoned edits. Separate
 guests seed the original revision and verify the recovered receipts and bytes.
 A two-boot record test checks the adoption length and retries recovery after
-mapping windows become available. The quota guest checks that repeated discards
+mapping windows become available. The `blobroom` guest retries an append and a seal on a full device and checks that repeated discards
 leave the archive KV frontier and transaction number unchanged.
 
 ### Local blob cache eviction

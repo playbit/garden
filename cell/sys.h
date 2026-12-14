@@ -369,8 +369,9 @@
  * and names 0 if the handle leaves before posting. A new wait needs one
  * pending slot, else SYS_E_FULL for an ordinary send. At that limit
  * NOW with ROOM returns SYS_E_AGAIN and shares one cell-wide ROOM
- * (endpoint 0) when a pending slot frees. Device ends give no ROOM on
- * SYS_E_FULL. The next bit after NOW. */
+ * (endpoint 0) when a pending slot frees. A byte-stream port tells all
+ * waiters on any output drain or close. Clipboard and network device
+ * ends give no ROOM on SYS_E_FULL. The next bit after NOW. */
 #define SYS_MSG_ROOM 0x2
 /* MSG_RECV's slot flag, with b = 0: the cell's credits on the endpoint are
  * cleared (docs/mailbox.md 4). */
@@ -496,43 +497,16 @@
  * less than this, and keeps that size for the run: a machine of
  * 2,048 MiB has this, one of 128 GiB caches 64 GiB of blocks
  * (bedrock/space.c, space_init). A block is loaded into a unit at the first
- * access through a window that maps it, not at the map, and stays while a
- * window maps it, until a load finds no free unit and evicts it: a block
- * with writes not yet committed, or that a snapshot window maps, is not
- * evicted. Block 0 of every space is not in it: Bedrock holds it in a unit of
+ * access through a live window. A snapshot pins its frame. A live write
+ * can leave the pool after its grants are revoked and its bytes staged.
+ * The edit belongs to the Space across eviction and writer exit.
+ * Pending blocks including discards must fit one COMMIT per Space.
+ * Naming more across Spaces returns SYS_E_FULL without publication.
+ * Block 0 of every space is not in it: Bedrock holds it in a unit of
  * its own on the host's small pages, 512 of them whatever the machine,
  * which takes what the block holds and no more (bedrock/space.c), so that a
  * small object costs what it touches. */
 #define SYS_BLOCK_POOL_LEAST SYS_U64(0x40000000)
-/* A slot's share of the block pool's units that hold writes not yet
- * committed, in units of each kind: of the huge units, and as many of
- * the small ones that hold the spaces' blocks 0. A unit with such writes
- * cannot be evicted, so without it a program that stores and never
- * commits fills the pool, and every other cell's first access to a block
- * of the kind then ends that cell. A store that would make a clean block
- * dirty past the share ends the storing cell instead, with a line that
- * names it, since a store has no result to return (docs/project.md 10).
- * A dirty unit is charged to the slot of the cell whose store found it
- * clean, as a Memory object is charged, until a commit or a range discard
- * releases the dirty unit, or its
- * space's last live capability outside the replicator goes (bedrock/space.c,
- * space_cap_gone), which discards the writes, so that what
- * a cell leaves uncommitted at its end is charged on only while another
- * holder can still commit it. Half of the least pool, whatever the
- * machine, where a share of memory is a half of the machine: the largest
- * transaction a program makes, tests/bench's 512 MiB, is 255 huge units
- * and a small one, a slot's whole share is half of what one COMMIT writes
- * at the most (lib/ostore.h, OSTORE_TX_BLOCKS_MAX, 1,024 blocks), and on
- * the least
- * pool a program at its share leaves the other half to every other cell.
- * A quota and no reservation: two programs at theirs fill the least
- * pool. A space's dirty blocks and staged discards together must fit one
- * COMMIT (bedrock/space.c, SPACE_DIRTY_MAX). One slot can reach this bound
- * with discards, which have no dirty-memory charge. A store that adds a
- * block past it ends the cell. A commit naming more blocks across several
- * spaces returns SYS_E_FULL. Evicting uncommitted writes is future work
- * (docs/project.md 10). */
-#define SYS_DIRTY_SHARE (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE / 2)
 /* Where a cell sees its heap: the midpoint of the 48-bit TTBR0 range, block i at the base plus
  * i blocks, in every cell and every run, so that a pointer into the heap
  * is just a pointer (docs/m2.md 1). The runtime maps it before cell_main. */
@@ -568,7 +542,7 @@
 #define SYS_COMMIT_SYNC 0x1
 /* Retire only Spaces held solely by the submitted handle. */
 #define SYS_COMMIT_UNHELD 0x2
-/* CREATE, GROW and COMMIT can distinguish a disk reservation refusal. */
+/* CREATE, GROW, write PREPARE and COMMIT can distinguish a disk reservation refusal. */
 #define SYS_REPORT_DISK_FULL 0x4
 
 /* ---- Data stacks and the page pool ----------------------------------- */
@@ -847,12 +821,13 @@
 /* SPACE_DISCARD: WRITE handle a; b/c point to/count sorted disjoint block
  * ranges in cell RAM. Atomically replace their live bytes with zeros. A
  * snapshot keeps its committed bytes. A later COMMIT naming the space
- * publishes the zeros with its writes. No dirty RAM is charged until a
- * cell stores into a discarded block. Returns 0, SYS_E_INVALID for bad
+ * publishes the zeros with its writes. A discard needs no data frame.
+ * Returns 0, SYS_E_INVALID for bad
  * arguments, ranges or a deleting space, SYS_E_BOUNDS for an invalid RAM
  * range, SYS_E_RIGHTS for the replicator or without WRITE, SYS_E_FULL if
- * the space would exceed its transaction bound, or SYS_E_IO for a leaf
- * that cannot be read. A refusal preserves every working block. */
+ * the space would exceed its transaction bound or cannot reserve the
+ * replacement paths and record update, or SYS_E_IO for an unreadable
+ * leaf. A refusal preserves every working block. */
 #define SYS_OP_SPACE_DISCARD 36
 /* At most this many disjoint runs are needed to name alternating blocks. */
 #define SYS_DISCARD_RANGES_MAX (SYS_SPACE_BLOCKS_MAX / 2)
@@ -868,7 +843,8 @@
  * retirements publish in one generation. New owners must exist by then.
  * SYS_E_INVALID for a bad handle, owner or list, SYS_E_RIGHTS without
  * WRITE, SYS_E_BOUNDS for a list outside RAM, SYS_E_FULL for insufficient
- * room. Refusal publishes nothing. SYNC waits for durability, otherwise
+ * room, SYS_E_IO if a private leaf fails verification.
+ * Refusal publishes nothing. SYNC waits for durability, otherwise
  * COMMITTED announces it at or past the returned generation. */
 #define SYS_OP_COMMIT       15
 #define SYS_OP_DISPLAY_INFO 16     /* a = Display handle, b = IPA of a struct    */
@@ -1109,9 +1085,10 @@
 #define SYS_RANDOM_MAX 256 /* Linux getrandom(2) guarantees a small read once seeded. */
 
 /* Prepare the mapped window at the block-aligned VA in a, c..f = 0.
- * With b = 0 make it writable and hold the dirty block under the caller's
- * quota until commit or last close. With b = READ, load it for a read,
- * also from the fault slot. Both return FULL or IO on a failed fill. */
+ * With b = 0 admit a write and keep its disk reservation through eviction
+ * until commit, discard or last live close. SYS_REPORT_DISK_FULL selects
+ * DISK_FULL for disk refusal. With b = READ and flags = 0, load it for
+ * a read, also from the fault slot. Both can return FULL or IO. */
 #define SYS_OP_SPACE_PREPARE 37
 
 /* Instance WRITE, b = boot catalog index. With c = 0, d receives the binary length
@@ -1367,7 +1344,6 @@
 #define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
 #define SYS_BOOT_GPU_CELL   17
 #define SYS_UDP_DATAGRAM    1
-#define SYS_UDP_TIMER       2
 #define SYS_UDP_ROUTE       3
 #define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 
@@ -1645,17 +1621,6 @@ struct sys_udp_datagram {
 _Static_assert(offsetof(struct sys_udp_datagram, data) == 8, "UDP header");
 _Static_assert(sizeof(struct sys_udp_datagram) <= SYS_MSG_MAX, "one datagram per message");
 
-/* One replaceable one-shot deadline on this Channel. Send zero to disarm.
- * A timer event contains the fired deadline. A queued event can predate a
- * rearm or cancellation, so match its deadline before acting. */
-struct sys_udp_timer {
-    uint16_t kind; /* SYS_UDP_TIMER */
-    uint16_t reserved;
-    uint32_t zero;
-    uint64_t deadline_ns; /* absolute SYS_OP_CLOCK */
-};
-_Static_assert(sizeof(struct sys_udp_timer) == 16, "UDP timer");
-
 /* Sent, it asks when datagrams have somewhere to go. The answer is this
  * message back, once: at once when the address and route are in place,
  * else when they arrive, which on a network that is asked for its address
@@ -1879,9 +1844,7 @@ struct sys_boot_slot {
      * SYS_CELL_ANY as the slot is the lowest free one, which is what a
      * load at run time asks for; init names the slot of a binary's place
      * on the line, so that a cell's index is the one typed. A slot is free
-     * for a root when no cell runs in it and its share holds no unit with
-     * writes not yet committed and no live cell spawned under it
-     * (SYS_DIRTY_SHARE), whose writes the new cell would be charged with,
+     * for a root when no cell runs in it and its share holds no live descendant,
      * and of what its cells made that is not freed yet (SYS_MEMORY_SIZE_MAX)
      * no more than one object's entry, which the Cell object of the root
      * that ran there is until its starter drops it.

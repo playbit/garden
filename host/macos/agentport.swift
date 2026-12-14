@@ -41,26 +41,12 @@
 // run restarted under it, is sent again with a new number, until one is.
 // What a client waits for its own request is the turns before it, which may
 // be many and long, so vzrun tells it: while a record of a client's waits
-// in its queue behind a turn of another client's, of vzrun's own RAN or a
-// shot's hold, the client is sent a WAITING each second, which vzrun
+// in its queue behind another client's turn or vzrun's own RAN,
+// the client is sent a WAITING each second, which vzrun
 // sends and the gateway never does, with the milliseconds it waited since
 // the last; garden counts its own wait for an answer from its turn on
 // (host/macos/cli/port.swift, portNow). Behind a resync PING nobody is
 // told: a guest that answers nothing is not waited for without end.
-//
-// A SHOT keeps its picture in the gateway until the next SHOT, whoever asks
-// (cell/agent.h), and its rows are asked for after it, a ROWS at a time. So
-// a client whose SHOT counted rows holds the turns while its next record
-// is a ROWS, and no longer than the shot needs: the hold ends at a record
-// of another kind, at a ROWS the gateway refused, at the ROWS that read
-// the shot's last row, a quarter of a second after a ROWS's answer with no
-// next one (garden sends it at once), at the client's end, and five
-// seconds after the SHOT whatever comes. A hold that ended lets another
-// client's SHOT replace the picture, so vzrun keeps whose SHOT the kept one
-// is, and answers a ROWS of any other client's itself, never sending it to
-// the guest: DONE with SYS_E_BUSY, take the shot again, which garden does
-// (host/macos/cli/shot.swift). Its rows would be of another picture than
-// the one its SHOT took, of the same size and so passing every check.
 //
 // The bounds: 32 clients at once, a connection past them closed at once; 16
 // records waiting in a client's queue, past which its reader waits; 64 MiB
@@ -72,8 +58,8 @@ import Foundation
 import Virtualization
 
 fileprivate let AGENT_RECORD_MAX = 0x100000
-fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17, AGENT_SHOT: UInt32 = 20
-fileprivate let AGENT_ROWS: UInt32 = 21, AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
+fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17
+fileprivate let AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
 fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_STAGE_SOURCE: UInt32 = 35
 fileprivate let AGENT_PONG: UInt32 = 101, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 fileprivate let AGENT_RUN_ASKED: UInt32 = 123
@@ -203,7 +189,6 @@ struct AgentTurn {
     var blobReadAfterProbe: QueuedRequest?
     var blobReadProbeAnswered = false
     var building = false
-    var rowsEnd: UInt64 = 0 // a ROWS's first row and its count, added
 }
 
 // A Unix stream socket of the agent port holds a record's payload each way,
@@ -245,11 +230,6 @@ final class AgentPort {
     var numbered = 0
     var nextClient = 0 // where the round of turns goes on
     var turn: AgentTurn? = nil
-    var holder: AgentClient? = nil // took a SHOT: its ROWS go first
-    var holdUntil: UInt64 = 0 // the hold ends unless the holder's next ROWS came by then
-    var holdEnd: UInt64 = 0 // the hold ends then whatever comes
-    var holdRows: UInt64 = 0 // the shot's rows, which SHOT's DONE counted
-    var shotOwner: AgentClient? = nil // sent the last SHOT, whose picture the gateway keeps: ROWS are its alone
     var runner: AgentClient? = nil // said RUNNER: RUN_ASKED goes to it
     var runOut: [UInt8]? = nil // the id of the RUN_ASKED the runner was given and has sent no RAN for
     var own: [[UInt8]] = [] // vzrun's own records for the guest, a RAN, first in the round
@@ -271,8 +251,6 @@ final class AgentPort {
     static let pingSeconds: UInt64 = 2
     static let otherSeconds: UInt64 = 30
     static let resyncSeconds: UInt64 = 5
-    static let holdGapNs: UInt64 = 250_000_000 // garden sends the next ROWS at once
-    static let holdSeconds: UInt64 = 5 // a full half-float shot fits in about 32 ROWS
 
     var haltWasAsked: Bool {
         lock.lock()
@@ -339,9 +317,9 @@ final class AgentPort {
                 return
             }
             let t = now()
-            let busy = (turn.map { $0.client != nil || $0.marker == 0 } ?? false) || holder != nil
+            let busy = turn.map { $0.client != nil || $0.marker == 0 } ?? false
             for c in clients where !c.gone {
-                if c.inbox.isEmpty || !busy || c === turn?.client || c === holder {
+                if c.inbox.isEmpty || !busy || c === turn?.client {
                     c.waitNoted = 0
                 } else if c.waitNoted == 0 {
                     c.waitNoted = t
@@ -418,8 +396,6 @@ final class AgentPort {
             if let id = runOut { ownRan(id, AGENT_RAN_FAILED, "the agent service went away before it said what became of the run") }
             runOut = nil
         }
-        if holder === c { holder = nil }
-        if shotOwner === c { shotOwner = nil }
         lock.broadcast()
         lock.unlock()
         c.ended() // the writer writes what waits, and ends
@@ -441,8 +417,6 @@ final class AgentPort {
             // A reply on the discarded stream can never finish its turn.
             // A source request has its own closed status. Other clients
             // get a bridge error: only the guest can attest the outcome.
-            holder = nil
-            shotOwner = nil
             if !closing {
                 if let t = turn, let c = t.client, !c.gone {
                     if t.type == AGENT_SOURCE {
@@ -518,8 +492,8 @@ final class AgentPort {
         }
     }
 
-    // One request at a time to the guest: vzrun's own first, then the
-    // holder of a shot's ROWS, then a record of each client in turn.
+    // One request at a time to the guest: vzrun's own first,
+    // then a record of each client in turn.
     func scheduler() {
         while true { // Bound: the run
             lock.lock()
@@ -550,14 +524,7 @@ final class AgentPort {
                     continue
                 }
                 next = pick()
-                if next == nil {
-                    if holder != nil {
-                        let left = holdUntil > n ? holdUntil - n : 0
-                        if left == 0 { holder = nil } else { lock.wait(until: Date().addingTimeInterval(Double(left) / 1e9)) }
-                    } else {
-                        lock.wait()
-                    }
-                }
+                if next == nil { lock.wait() }
             }
             if pendingMarker != 0 {
                 let marker = pendingMarker
@@ -608,15 +575,6 @@ final class AgentPort {
                 continue
             }
             let type = word(bytes, 0)
-            if type == AGENT_ROWS, let c = next!.client, c !== shotOwner {
-                // another client's SHOT replaced the picture this one took (above)
-                if !c.give(record(AGENT_DONE, le32(AGENT_ROWS) + le32(0) + le64(UInt64(bitPattern: SYS_E_BUSY)))) { cutOff(c) }
-                if holder === c { holder = nil }
-                lock.broadcast()
-                lock.unlock()
-                continue
-            }
-            if type == AGENT_SHOT { shotOwner = next!.client }
             let ack = type == AGENT_ACTIVATE && bytes.count == 44 && word(bytes, 40) == 1 // INIT_ACTIVATE_ACK
             let building = isSourceBuild(bytes)
             let l = AgentPort.limits(type, building: building)
@@ -627,7 +585,6 @@ final class AgentPort {
             turn!.blobReadAfterProbe = readAfterProbe
             turn!.building = building
             if type == AGENT_PING { turn!.ping = Array(bytes[8...]) }
-            if type == AGENT_ROWS && bytes.count == 16 { turn!.rowsEnd = UInt64(word(bytes, 8)) + UInt64(word(bytes, 12)) }
             if next!.client != nil && type == AGENT_HALT && bytes.count == 8 { haltPassed = true }
             // The gateway accepts a 24-byte agent_ran plus up to AGENT_RAN_TEXT_MAX
             // bytes (cell/agent.h). A refused record leaves disconnect recovery armed.
@@ -644,18 +601,6 @@ final class AgentPort {
     // The next request, taken from its queue, or nil; under the lock.
     func pick() -> (client: AgentClient?, request: QueuedRequest)? {
         if !own.isEmpty { return (nil, QueuedRequest(bytes: own.removeFirst(), buildRefusal: 0)) }
-        if let h = holder {
-            if h.gone || now() >= holdEnd {
-                holder = nil
-            } else if let first = h.inbox.first {
-                if word(first.bytes, 0) != AGENT_ROWS { holder = nil } // the hold ends; the record is served all the same
-                return (h, h.inbox.removeFirst())
-            } else if now() < holdUntil {
-                return nil
-            } else {
-                holder = nil
-            }
-        }
         if clients.isEmpty { return nil }
         for k in 0..<clients.count {
             let c = clients[(nextClient + k) % clients.count]
@@ -831,23 +776,9 @@ final class AgentPort {
             return
         }
         turn = nil
-        // The hold of a shot (above): from a SHOT's DONE that counted rows,
-        // while the holder's ROWS are served and leave some to read.
-        let result: Int64 = type == AGENT_DONE && bytes.count == 24
-            ? Int64(bitPattern: UInt64(word(bytes, 16)) | UInt64(word(bytes, 20)) << 32) : -1
-        if t.type == AGENT_SHOT && result > 0 && !c.gone {
-            holder = c
-            holdRows = UInt64(result)
-            holdEnd = now() + AgentPort.holdSeconds * 1_000_000_000
-            holdUntil = min(now() + AgentPort.holdGapNs, holdEnd)
-        } else if t.type == AGENT_ROWS && holder === c {
-            if result > 0 && t.rowsEnd < holdRows && !c.gone {
-                holdUntil = min(now() + AgentPort.holdGapNs, holdEnd)
-            } else {
-                holder = nil // refused, or the last rows read
-            }
-        }
         if t.type == AGENT_ACTIVATE && type == AGENT_DONE {
+            let result = bytes.count == 24
+                ? Int64(bitPattern: UInt64(word(bytes, 16)) | UInt64(word(bytes, 20)) << 32) : -1
             if t.acknowledgeActivation && !c.gone && result == 0 && word(bytes, 8) == AGENT_ACTIVATE {
                 t.awaitingReceipt = true
                 t.deadline = now() + AgentPort.otherSeconds * 1_000_000_000

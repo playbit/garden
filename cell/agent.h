@@ -63,29 +63,13 @@ struct agent_header {
 #define AGENT_GOOD 18  /* no payload: DONE, 0, or SYS_E_INVALID when the run was not */
                        /* booted from current, or SYS_E_BUSY after committing a replacement */
 #define AGENT_ROOTS 19 /* no payload: a ROOT per slot, then DONE with their count */
-/* The display's pixels (docs/m6.md 6). A shot is taken whole, in one
- * INSTANCE_INSPECT, or from the picture the compositor keeps in the tree object
- * when it draws on a window's surface (cell/scene.h, "The picture"), and
- * kept by the gateway until the next SHOT, whichever connection asks;
- * its rows are asked for after, a record at a time, so that what the
- * port holds waiting stays one record for an agent that reads each DONE
- * before it asks again, as garden does. One that asks and does not read
- * fills the port's buffer, which ends the gateway, as with any reply
- * (src/sys/gateway.g, emit). */
-#define AGENT_SHOT 20 /* a struct agent_rect, zeros for the whole display: the rectangle of */
-                      /* the picture, or of the frame presented last, taken and kept: a    */
-                      /* SHOT_TAKEN, then DONE with its rows, 0 when nothing was presented  */
-                      /* yet; SYS_E_INVALID for a rectangle not within the display or a     */
-                      /* picture that is not cell/scene.h's, SYS_E_FULL for a rectangle of  */
-                      /* more than AGENT_SHOT_MAX bytes, SYS_E_BUSY for a picture that was  */
-                      /* being written, or that does not hold the rectangle and is behind   */
-                      /* the tree: ask again                                                */
-#define AGENT_ROWS 21 /* a struct agent_rows: those rows of the shot kept, as one PIXELS,   */
-                      /* then DONE with their count; SYS_E_INVALID for rows the shot has    */
-                      /* not, SYS_E_FULL for more than a record holds. One shot is kept:   */
-                      /* vzrun's port, which many clients speak through, answers a ROWS     */
-                      /* itself with SYS_E_BUSY when another client's SHOT has replaced    */
-                      /* the asker's (host/macos/agentport.swift): take the shot again     */
+/* Capture one frame from the Display or the compositor picture (docs/m6.md 6).
+ * SHOT_TAKEN describes it, then PIXELS records carry consecutive whole rows
+ * from top to bottom, each at most AGENT_RECORD_MAX. DONE counts the rows. */
+#define AGENT_SHOT 20 /* a struct agent_rect, zeros for the whole display. Zero rows before */
+                      /* presentation, SYS_E_INVALID for an invalid rectangle or picture,  */
+                      /* SYS_E_FULL past AGENT_SHOT_PIXELS_MAX, SYS_E_BUSY while writing   */
+                      /* or if a stale picture does not yet contain the rectangle.         */
 /* The source graph (docs/source.md 6), asked of the source cell. */
 #define AGENT_SOURCE 22 /* a struct source_request and its text's bytes (cell/source.h): */
                         /* SOURCE_OUT, _ERR, _FILE and _BASE records as the operation says */
@@ -273,7 +257,6 @@ struct agent_source_changed {
 
 /* The same 4 Mi pixels at either depth, including a 2560 by 1600 display. */
 #define AGENT_SHOT_PIXELS_MAX 0x400000
-#define AGENT_SHOT_MAX        (8 * AGENT_SHOT_PIXELS_MAX)
 #define AGENT_SHOT_XRGB8888   1
 #define AGENT_SHOT_RGBA16F    2 /* associated alpha, linear extended Display P3 */
 
@@ -288,13 +271,8 @@ struct agent_shot {
                      /* a picture, which is behind while that is later, and is of an */
                      /* effect's frame since while it is earlier; for the Display's */
                      /* frame, that frame */
-    uint32_t format; /* AGENT_SHOT_* pixel format, also used by ROWS */
+    uint32_t format; /* AGENT_SHOT_* pixel format */
     uint32_t reserved;
-};
-
-struct agent_rows {
-    uint32_t first; /* from the shot's top */
-    uint32_t rows;
 };
 
 struct agent_start {

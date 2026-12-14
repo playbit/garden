@@ -587,8 +587,8 @@ static void give_line(uint32_t flags) {
     bedrock_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
 
-/* A UDP socket is unbound until its holder's first send and its timer
- * disarmed until the first deadline. No input can race init's handoff.
+/* A UDP socket is unbound until its holder's first send.
+ * No input can race init's handoff.
  * Put the capability beside INSTANCE to keep every boot within 16 messages. */
 static void give_instance(uint32_t ep, uint32_t object, int network, int dhcp) {
     struct sys_boot_message msg = { .kind = SYS_BOOT_INSTANCE };
@@ -1026,7 +1026,7 @@ _Static_assert(
  * index would need, which PID 1 may, and takes what it is given where it may not (a process on a
  * Pi: the hard limit). BEDROCK_FDS_OWN, 64, is more than twice Bedrock's own: the console's three,
  * the shared memory file, the store, the epoll and its timers, the display, eight input devices, a
- * script, three ports, the UDP socket and timer, the time's, /proc/meminfo and /proc/self/pagemap,
+ * script, three ports, the UDP socket, the time's, /proc/meminfo and /proc/self/pagemap,
  * and the two or three a file read holds for a moment. Never below BEDROCK_LINE_BINARIES_MAX, what
  * a line may boot. The kernel's table of those descriptors Bedrock has grown once, at startup
  * (descriptors_table), so that no start waits for it. cells=<n> on Bedrock's line sets the limit
@@ -1300,23 +1300,9 @@ static int slot_reserved(uint32_t index) {
     return index < BEDROCK_INIT_SLOT && reserved[index];
 }
 
-/* Whether slot i's share is held by more than one object's entry
- * (cell/sys.h, SYS_DIRTY_SHARE and SYS_MEMORY_SIZE_MAX): by units
- * of the block pool with writes not yet committed, which a program
- * charged to the slot left in spaces another cell still holds; by a live
- * cell charged to it, spawned by such a program and outliving it through
- * a Cell capability sent away, which may write more; or by what its
- * cells made that another cell still holds: a Memory object's bytes, a
- * Channel's queues, and objects' entries past one, which are all in the
- * one sum the slot's RAM and its tables are held against (bedrock/cap.h,
- * share_held). A cell started there would be charged with those writes
- * and ended at a store that its own did not take past the share, or
- * refused its start, or ended at its first unit of RAM, for memory it
- * never made, so a start passes the slot over until the writes are
- * committed or let go of, the cells have ended and the objects are
- * freed; a spawned cell, charged to its spawner's share, may take it.
- * So does what the shares hanging from it hold (struct share, below):
- * a slot whose share they hang from is theirs while they hold anything.
+/* A new root must not inherit the charges for live descendants or
+ * retained Memory, queues and objects (SYS_MEMORY_SIZE_MAX). A spawned
+ * cell can use such a slot because it uses its spawner's share.
  * One entry does not hold a slot: a root's own Cell object is of its
  * share (bedrock_cell_spawn) and its starter's to drop, after it has heard
  * the end, and a slot that waited for that would not be the next
@@ -1324,8 +1310,8 @@ static int slot_reserved(uint32_t index) {
  * next root's to have beside (slot_share_room). */
 static bool slot_share_held(uint32_t i) {
     const struct share* share = &bedrock_cell(i)->share;
-    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0
-        || share->queues != 0 || share->objects > 1 || share->below != 0;
+    return share->cells != 0 || share->bytes != 0 || share->queues != 0 || share->objects > 1
+        || share->below != 0;
 }
 
 /* Whether slot i's share, at the limit a root's spawn names, has room
@@ -1378,7 +1364,7 @@ static void start_adopt_assets(struct cell* c, uint32_t assets) {
 
 /* The index of a slot for a cell at run time: the lowest one a cell left,
  * or the next never used; for a root, of blocks and charge in a share of
- * limit, not one whose share holds dirty units, live cells or objects
+ * limit, not one whose share holds live cells or objects
  * past one entry (slot_share_held) or lacks room for it
  * (slot_share_room), so that a root goes where it fits; SYS_E_FULL when
  * every slot of the table runs a cell or keeps one whose EXITED init's
@@ -2587,7 +2573,7 @@ void bedrock_cell_stopped(void) {
         return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
     }
     if (port_pending() || udp_pending() || clipboard_pending()) {
-        return; /* a console port, a bound UDP socket or an armed timer can deliver input */
+        return; /* a console port, a bound UDP socket or the clipboard can deliver input */
     }
     if (cell_timed_any()) {
         return; /* a WAIT's deadline completes it: its thread sleeps or lends until then */

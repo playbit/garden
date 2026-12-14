@@ -2675,9 +2675,9 @@ static int64_t disk_admission(struct cell* c, const struct sys_slot* s) {
 }
 
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
-    if (s->flags != 0 && s->op != SYS_OP_SPACE_CREATE && s->op != SYS_OP_SPACE_GROW
-        && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND && s->op != SYS_OP_MSG_RECV
-        && s->op != SYS_OP_CELL_FORK) { /* those check their own */
+    if (s->flags != 0 && s->op != SYS_OP_SPACE_PREPARE && s->op != SYS_OP_SPACE_CREATE
+        && s->op != SYS_OP_SPACE_GROW && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
+        && s->op != SYS_OP_MSG_RECV && s->op != SYS_OP_CELL_FORK) { /* those check their own */
         return SYS_E_INVALID;
     }
     switch (s->op) {
@@ -3522,7 +3522,7 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
 
 /* A reported fault requests a RAM unit or space window. If Bedrock grants it,
  * Linux restores the original signal context and the instruction retries
- * in the cell. Failure to load, verify or charge a block ends that cell. */
+ * in the cell. Failure to load, verify or admit a block ends that cell. */
 static void cell_access(struct cell* c, const struct vm_exit* e) {
     if (e->addr >= SYS_CELL_RAM_IPA && e->addr < SYS_CELL_RAM_END) {
         ram_access(c, e);
@@ -3531,6 +3531,8 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     enum space_access r = e->is_write ? space_store(c, e->addr) : space_load(c, e->addr);
     switch (r) {
         case SPACE_ACCESS_AGAIN:      return;
+        case SPACE_ACCESS_DISK:
+        case SPACE_ACCESS_NO_EDIT:
         case SPACE_ACCESS_NO_UNIT:
         case SPACE_ACCESS_UNREADABLE:
         case SPACE_ACCESS_LIMIT:

@@ -316,8 +316,8 @@ int run_runtime(struct checker* ck, char* after, struct out* out) {
     }
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         const struct def* d = &ck->defs[ck->prog[i]];
-        if (d->kind == D_GLOBAL || d->kind == D_PERSIST || d->builtin || d->named || d->bedrock
-            || (d->kind == D_FN && !ck->u->nodes[d->node].c))
+        if (d->kind == D_GLOBAL || d->kind == D_PERSIST || d->builtin || d->named || d->binary
+            || d->bedrock || (d->kind == D_FN && !ck->u->nodes[d->node].c))
         {
             out_put(ck->u->err, "lang: runtime must be freestanding and stateless\n");
             return 1;

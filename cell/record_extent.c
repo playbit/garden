@@ -286,6 +286,14 @@ int64_t record_draft_adopt(int slot, int64_t size) {
     return r < 0 ? r : grow_manifest(d, record_manifest_blocks(size));
 }
 
+/* The caller can retire a cached record and retry this very write.
+ * Keep its draft usable until the final, non-reporting attempt. */
+static int64_t draft_refused(struct draft* d, int64_t r) {
+    if (r != SYS_E_DISK_FULL)
+        d->error = r;
+    return r;
+}
+
 int64_t record_draft_write(int slot, int64_t offset, const uint8_t* bytes, int64_t size) {
     struct draft* d = &drafts[slot];
     close_draft_reader(d);
@@ -302,7 +310,7 @@ int64_t record_draft_write(int slot, int64_t offset, const uint8_t* bytes, int64
             n = size;
         int64_t r = cell_space_prepare(d->manifest);
         if (r < 0)
-            return d->error = r;
+            return draft_refused(d, r);
         memcpy(d->manifest->prefix + offset, bytes, (size_t)n);
         offset += n;
         bytes += n;
@@ -312,10 +320,8 @@ int64_t record_draft_write(int slot, int64_t offset, const uint8_t* bytes, int64
     while (size) {
         int64_t pos = offset - RECORD_PREFIX, at = pos % RECORD_EXTENT_SIZE;
         int64_t r = select_extent(d, pos / RECORD_EXTENT_SIZE);
-        if (r == SYS_E_DISK_FULL)
-            return r;
         if (r < 0)
-            return d->error = r;
+            return draft_refused(d, r);
         int64_t n = RECORD_EXTENT_SIZE - at;
         if (n > size)
             n = size;
@@ -326,7 +332,7 @@ int64_t record_draft_write(int slot, int64_t offset, const uint8_t* bytes, int64
             if (!d->prepared[b]) {
                 r = cell_space_prepare(d->bytes + b * SYS_BLOCK_SIZE);
                 if (r < 0)
-                    return d->error = r;
+                    return draft_refused(d, r);
                 d->prepared[b] = 1;
             }
         }

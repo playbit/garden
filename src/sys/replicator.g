@@ -141,8 +141,18 @@ fn ownerof cell u32 -> int = {
   -1
 }
 
+-- Each paired hint makes the leader run a round. Until the peer's
+-- next OVER, keep later revisions in the watch instead of filling AP's
+-- Channel. A Retry can require another hint even for the same root.
 fn hint i int, repeat bool = {
   if !repeat && same stores[i].root stores[i].hinted then return
+  if account then {
+    if admission.notice != Clear then {
+      admission.notice = Again
+      return
+    }
+    admission.notice = Sent
+  }
   stores[i].hinted = stores[i].root
   var data = arr 48 byte
   store data 0 stores[i].id
@@ -328,7 +338,9 @@ fn complete result int = {
     print "replicator: served " frames " frames, " bytes " bytes\n"
   } else if result < 0 || lost || applied < 0 then {
     stores[active].want = true
-    print "replicator: pull failed, kept for the next change\n"
+    if result < 0 then {
+      print "replicator: pull failed, error " result ", kept for the next change\n"
+    } else print "replicator: pull failed, kept for the next change\n"
   } else {
     stores[active].synced = true
     stores[active].pulled = target
@@ -641,6 +653,11 @@ fn frame data str = {
   } else if work != Free || turn != (if lead then Theirs else Idle) then refuse "frame out of turn" else if kind == OPEN && body.len == 16 then serve body else if kind == OVER && body.len == 0 then {
     turn = if lead then Idle else Mine
     cursor = 0
+    if account then {
+      let again = admission.notice == Again
+      admission.notice = Clear
+      if again && stores[0].live then hint 0 true
+    }
   } else refuse "invalid peer frame"
 }
 
@@ -697,6 +714,8 @@ fn reader src ref Owner -> opt rchan arr byte = {
   None
 }
 
+type Notice = enum#u32 Clear#0 | Sent#1 | Again#2
+
 -- A Pair and a Select travel on independent mailboxes. A future Pair
 -- may already have received HELLO while the old owner is going away.
 type Admission = rec
@@ -705,6 +724,7 @@ type Admission = rec
   pair u64,
   logical Id,
   remote Id,
+  notice Notice,
   said bool,
   stale bool,
   served bool,
@@ -795,6 +815,7 @@ fn endpair = {
   stores[0] = Store { }
   admission.generation = 0
   admission.stale = admission.stale || waiting
+  admission.notice = Clear
   admission.retry = 0
   admission.full = false
   admission.said = false

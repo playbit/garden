@@ -201,10 +201,13 @@ sequenceDiagram
   A wait is one of the cell's pending sends until its event
   is on the CQ. A request on a handle already waiting still returns
   `SYS_E_AGAIN`. Per-handle ROOM, TAKEN and CLOSED notes are posted in the order
-  they arose. An end Bedrock keeps for a device, the clipboard's, a
-  port's or the network's, sends no ROOM event, and its refusal stays
-  `SYS_E_FULL`. The language's `send` asks, and parks its coroutine
-  until the send completes (lang.md 4).
+  they arose. A byte-stream port uses the same list at its end of the
+  Channel. It accepts a whole nonempty message into its byte ring or
+  none. Any drain, even a partial write, wakes the list since a smaller
+  send may now fit. A device close or loss of the last cell-side RECV
+  also wakes it. Clipboard and network device refusals stay `SYS_E_FULL`.
+  The language's `send` asks and parks its coroutine until the send
+  completes (lang.md 4).
 - **At the pending limit.** An ordinary send needing a new wait returns
   `SYS_E_FULL`. With NOW and ROOM the result is `SYS_E_AGAIN`. Instead
   of adding a waiter to that queue, Bedrock remembers one request for
@@ -1081,7 +1084,7 @@ Each is a `Decision:` comment at the place in the code.
     slot. Many senders at one full queue are all woken for one slot; a
     fairer hand-out waits for a program that needs it. NOW and ROOM
     compose so that a `select` can wait without committing any send.
-    A device's end gives no such wake (section 3).
+    This includes byte-stream ports (section 3).
 15. **A stop makes a waiting cell runnable** before waking it, so that the
     deadlock rule counts a cell about to end as one that can act
     (sections 6 and 8).

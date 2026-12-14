@@ -1,5 +1,5 @@
 /* On the 256 MiB kvreclaim disk, fill another object. Leave room for a two-block
- * commit. A refused seven-block write can roll back and retry there. */
+ * commit. Refuse a checked grant before the write. Retry after commit. */
 #include "cell/cell.h"
 
 #define INITIAL_BLOCKS 115
@@ -23,16 +23,31 @@ void cell_main(const struct sys_boot_info* boot) {
             memset(data + (uint64_t)b * SYS_BLOCK_SIZE, b + 1, SYS_BLOCK_SIZE);
             cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);
         }
-        for (uint32_t b = 0; b < 7; b++)
-            data[(uint64_t)b * SYS_BLOCK_SIZE] = 0;
-        cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) == SYS_E_FULL);
-        for (uint32_t b = 1; b < 6; b++)
-            data[(uint64_t)b * SYS_BLOCK_SIZE] = (uint8_t)(b + 1);
+        cell_assert(cell_record_retry(1) == 0);
+        uint32_t b = 0;
+        for (; b < 7; b++) {
+            uint8_t* block = data + (uint64_t)b * SYS_BLOCK_SIZE;
+            int64_t  r = cell_space_prepare(block);
+            if (r == SYS_E_DISK_FULL) {
+                cell_assert(*block == b + 1);
+                break;
+            }
+            cell_assert(r == 0);
+            if (!b)
+                *block = 0;
+        }
+        cell_assert(b && b < 7 && !data[0]);
+        cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);
+        cell_assert(cell_space_prepare(data + (uint64_t)b * SYS_BLOCK_SIZE) == 0);
+        cell_assert(cell_record_retry(0) == 1);
+        data[6ull * SYS_BLOCK_SIZE] = 0;
         int64_t gen = cell_commit(&h, 1, SYS_COMMIT_SYNC);
         cell_assert(gen > 0);
-        /* The whole dirty set can also be equal. It still earns a generation. */
-        for (uint32_t b = 0; b < 7; b++)
-            data[(uint64_t)b * SYS_BLOCK_SIZE + 1] = (uint8_t)(b + 1);
+        /* Ordinary writes can spill under disk pressure. Even unchanged
+         * blocks earn a generation, including the nonresident ones. */
+        for (uint32_t i = 0; i < 7; i++)
+            data[(uint64_t)i * SYS_BLOCK_SIZE + 1] = (uint8_t)(i + 1);
+        cell_assert(!data[0] && !data[6ull * SYS_BLOCK_SIZE]);
         cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > gen);
         /* Leave room for the KV table's two nonzero block writes, with
          * one common parent. Charging an ancestor per clear does not fit. */

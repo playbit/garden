@@ -5,13 +5,15 @@ Apple M5 Max, macOS 27.2, 16 KiB host pages. Garden Linux 7.3.3 with
 EL0 cells and nesting off.
 
 Five alternating pairs of headless boots on a shared Mac. Each pair ran
-the image from `5e6cc1bf` first, then the image with ordinary select
-results, optional operands and migrated callers. Each boot used a fresh store clone. All ten finished.
+a control image built from `d575165b` with just init, Source and Hello,
+then the full image with ordinary select results, optional operands and
+migrated callers. Bedrock and Hello were byte-identical across the two
+images. Each boot used a fresh store clone. All ten finished.
 
 | `tests/hello`, ns per NOP | Before, median (range) | After, median (range) |
 |---|---:|---:|
-| Synchronous | 1,236 (1,109–1,362) | 1,202 (1,120–1,423) |
-| Batched | 6 (5–7) | 6 (5–6) |
+| Synchronous | 1,411 (1,238–1,464) | 1,362 (1,269–1,985) |
+| Batched | 7 (7–8) | 7 (7–7) |
 
 Each boot ran one million synchronous NOPs and one million batched NOPs,
 1,000 per doorbell. The ranges overlap. Hello is a C control. The

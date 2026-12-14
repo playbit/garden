@@ -564,30 +564,40 @@ static int64_t put_index(
     uint8_t index[33] = { 0 };
     memcpy(index + 1, key, 32);
     struct kv* s = &mounted_index;
-    int64_t    r = mounted ? cell_space_prepare(s->base) : cell_store_prepared(&s);
+    int64_t    r = mounted ? 0 : cell_store_prepared(&s);
     if (r < 0)
         return r;
     int64_t w = kv_begin_write(s, 0);
     if (w < 0)
         return w;
+    int64_t (*prepare)(const void*) = s->prepare;
     s->prepare = cell_space_prepare;
     r = kv_put(s, w, index, sizeof index, value, size);
-    s->prepare = NULL;
+    s->prepare = prepare;
     if (r < 0) {
-        cell_assert(kv_abort(s, w) == 0);
-        return r == KV_E_FULL && cell_space_grow_refused() ? SYS_E_DISK_FULL : r;
-    }
-    /* KV COW only changes the meta page at commit. Restore it upon a
-     * refused multi-space commit and return any grown pages to the allocator. */
-    uint8_t before[KV_PAGE_SIZE];
-    memcpy(before, s->base, sizeof before);
-    cell_assert(kv_commit(s, w) >= 0);
-    int64_t handles[] = { record_owner(), child, journal };
-    r = cell_commit(handles, journal ? 3 : 2, flags);
-    if (r < 0) {
+        if (r == KV_E_FULL && cell_space_grow_refused())
+            r = SYS_E_DISK_FULL;
+    } else {
+        /* Only the meta page publishes the COW edits. Restore it on a
+         * refused multi-Space commit before accounting for any growth. */
+        uint8_t before[KV_PAGE_SIZE];
+        memcpy(before, s->base, sizeof before);
+        cell_assert(kv_commit(s, w) >= 0);
+        int64_t handles[] = { record_owner(), child, journal };
+        r = cell_commit(handles, journal ? 3 : 2, flags);
+        if (r >= 0)
+            return r;
         memcpy(s->base, before, sizeof before);
         w = kv_begin_write(s, 0);
-        cell_assert(w >= 0 && kv_abort(s, w) == 0);
+        cell_assert(w >= 0);
+    }
+    cell_assert(kv_abort(s, w) == 0);
+    /* The dedicated archive stays open. Release its grants without
+     * publishing the default store's unrelated pending edits. */
+    if (mounted) {
+        int64_t g = cell_commit(&mounted, 1, 0);
+        if (g < 0)
+            return g;
     }
     return r;
 }

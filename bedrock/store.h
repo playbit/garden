@@ -15,7 +15,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "lib/ostore.h"
+#include "lib/ostore_private.h"
 #include "bedrock/sha256.h"
 
 #define STORE_PAGES OSTORE_BLOCK_PAGES /* pages of a block: SYS_BLOCK_SIZE / SYS_PAGE_SIZE */
@@ -37,16 +37,27 @@ void store_random_id(uint64_t id[2]);
 int64_t store_space_find(const uint64_t id[2]);
 /* Includes hidden ownerless NEW records for collision and pending-birth checks. */
 int64_t store_space_lookup(const uint64_t id[2]);
-/* Unlink, or the last close of a NEW record whose unlink must wait,
- * expires any admitted grant before the record can be used again. */
+/* One pending data block in index order. A resident writer holds a
+ * reserved pair. A spill exchanges it for a verified working leaf. */
+struct store_edit {
+    struct store_edit*    next;
+    uint32_t              index;
+    bool                  prepared;
+    struct ostore_pair    pair;
+    struct ostore_private work;
+};
 struct store_space_state {
-    uint64_t incarnation;
-    uint32_t units, dirty, discarded;
-    uint32_t object; /* pending bitmap row while dirty or discarded is nonzero */
+    uint64_t           incarnation;
+    uint32_t           units, dirty, discarded;
+    uint32_t           object; /* pending bitmap row while dirty or discarded is nonzero */
+    struct store_edit* edits;
+    uint32_t           groups, paths;
+    struct ostore_pair path[6]; /* four groups of 512 blocks, two higher levels */
 };
 struct store_space_state* store_space_state(uint32_t space);
-uint64_t                  store_space_incarnation(uint32_t space);
-void                      store_space_expire(uint32_t space);
+/* Unlink expires admitted grants before the record can be reused. */
+uint64_t store_space_incarnation(uint32_t space);
+void     store_space_expire(uint32_t space);
 /* A new space of blocks blocks with this id (nonzero, the caller's) and
  * flags (SYNCED, PRIVATE or 0 with optional DELETABLE, or NEW for a
  * pending start root), owned by the space owner, or by none for
@@ -104,7 +115,16 @@ int store_space_listed(uint32_t space);
  * is not new ends Bedrock: the caller asks. */
 int64_t store_space_born(uint32_t space);
 /* Room for every metadata change in one COMMIT, including a blockless one. */
-int store_commit_room(struct ostore_tx_size size, uint32_t births, uint32_t deletes);
+int                store_commit_room(uint32_t births, uint32_t deletes);
+bool               store_paths(uint32_t space, uint32_t groups);
+uint64_t           store_available(void);
+struct store_edit* store_edit(uint32_t space, uint32_t index);
+int64_t            store_admit(uint32_t space, uint32_t index, uint32_t groups);
+void               store_forget(uint32_t space, struct store_edit* e);
+int64_t            store_stage(uint32_t space, struct store_edit* e, const uint8_t* src);
+int64_t            store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* node);
+int64_t            store_publish(const uint32_t* spaces, uint32_t n, uint32_t blocks);
+void               store_adopt(struct store_edit* e);
 /* Unlink under the lock. The walk waits for the remaining capabilities. */
 int64_t store_space_delete(uint32_t space);
 /* One step of the walk (ostore_step), under the lock and outside a
@@ -138,9 +158,6 @@ int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_P
 
 /* ---- Transactions (docs/m2.md 3) -------------------------------------- */
 
-/* Count one write in transaction order. A block cleared to zeros contributes
- * only its ancestors and record. Begin takes room for the complete set. */
-void    store_tx_count(struct ostore_tx_size* size, uint32_t space, uint32_t index, bool data);
 int64_t store_tx_begin(struct ostore_tx_size size);
 /* Block index of a space from src (SYS_BLOCK_SIZE bytes), against node,
  * its level-1 node as store_block_read filled it, which is refilled: the

@@ -157,18 +157,10 @@ _Static_assert(
                                /* source cell or the home, or for a pause init itself: what */
                                /* runs the system is neither stopped nor paused through it */
 
-/* The largest binary the cache holds, 160 blocks. The cache keeps a
- * binary in a Space of its own (docs/store.md, "The binary cache"), whose
- * blocks hold writes not yet committed until the one COMMIT that stores
- * it. Bedrock charges them to init's share (cell/sys.h, SYS_DIRTY_SHARE), and
- * a store past the share ends the cell, so the share less
- * INIT_DIRTY_RESERVE is the most a binary takes: the reserve is for what
- * else init may have written and not committed meanwhile, its own store
- * through a compaction and the boot space's slots (apps/init.c checks the
- * sum). A binary as large as the RAM a cell may start with needs a store
- * of several commits. */
-#define INIT_DIRTY_RESERVE 96
-#define INIT_BINARY_MAX    ((uint64_t)(SYS_DIRTY_SHARE - INIT_DIRTY_RESERVE) * SYS_BLOCK_SIZE)
+/* Bedrock's binary_blocks requires the initial RAM to hold the image
+ * and at least SYS_POOL_MIN beyond it. The declared RAM, actual Memory
+ * backing and available storage are checked separately. */
+#define INIT_BINARY_MAX (SYS_RAM_BLOCKS_MAX * SYS_BLOCK_SIZE - SYS_POOL_MIN)
 /* Each transfer object: the longest record of cell/agent.h, which a PUSH's
  * piece comes in, and a listing of 21,000 binaries. */
 #define INIT_TRANSFER_SIZE 0x100000

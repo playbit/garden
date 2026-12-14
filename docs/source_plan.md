@@ -3,7 +3,7 @@
 Garden builds graph revisions on a cache miss (G2) and replaces a running
 app under its label (G3). A small system boots by G root source hash
 (G4), including on a recipient that fetches its source. A local root
-can start Home, the gateway and the GPU relay. Packaged desktop conversion remains.
+can start Home, Source, the gateway and the GPU relay. Packaged desktop conversion remains.
 
 ## Where it stands
 
@@ -74,9 +74,10 @@ The packaged desktop still boots `apps/init.c` and its line of role
 hashes, including `home=`. G can receive capabilities (A7) and name
 a program in an app record (L5). The local G4 slice stages a G root,
 selects its Bedrock and starts children with `spawn prog`. The
-[desktop](../src/sys/desktop/root.g) starts the gateway, GPU relay
-and Home. Home inspects live cells through the gateway. A managed
-instance also accepts CLI inspection, input and halt. The root confirms
+[desktop](../src/sys/desktop/root.g) starts the gateway, Source,
+GPU relay and Home. Home inspects live cells and reads the same source graph
+as the CLI through the [gateway](source.md#8-init-and-the-root-function).
+A managed instance also accepts CLI inspection, input and halt. The root confirms
 an activated current after Home presents. The boot runtime remains
 pinned to the selected Bedrock.
 [Run the local acceptance](running.md#boot-a-local-g-system)
@@ -85,14 +86,12 @@ pinned to the selected Bedrock.
 
 Remaining desktop work:
 
-1. Give the root a way to start the existing Source binary and connect
-   the gateway to it. Verify the same namespace read from Home and the CLI.
-2. Connect checked builds and labelled starts to the desktop. Exercise
+1. Connect checked builds and labelled starts to the desktop. Exercise
    replacement, retirement and recovery with the packaged transcript.
-3. Compose the remaining services as their program entries become
+2. Compose the remaining services as their program entries become
    available. Change a child, stage the new root, activate it and boot
    the previous desktop offline before switching the package.
-4. Remove `apps/init.c` and the role line once the G desktop passes
+3. Remove `apps/init.c` and the role line once the G desktop passes
    the packaged transcripts. Move the remaining contracts to permanent docs.
 
 ## Not in this plan

@@ -6,7 +6,7 @@ type Devices = rec
   ring opt cap Memory,
   port opt cap Mailbox
 
-fn run = {
+fn run source prog arr byte = {
   use std.scene.host sys.gpu
   let ready, _ = endpoint int
   let reply, inbox = channel Devices 1
@@ -16,11 +16,13 @@ fn run = {
   let requests, incoming = channel std.scene.Msg 8
   let answers, replies = channel std.scene.Msg 8
   let operator, grantsin = channel gateway.Operator 1
+  let grant, service = channel opt cap Mailbox 1
   let start, gatewayin = channel gateway.Desktop
   let started, status = channel int
   let _ = try spawn prog gateway.desktop gatewayin
-  try send start gateway.Desktop { grants = grantsin, tx = answers, rx = incoming, tree = clone tree, ready = started }
+  try send start gateway.Desktop { grants = grantsin, service = service, tx = answers, rx = incoming, tree = clone tree, ready = started }
   try sendraw ready (encode (int 3)) operator
+  try sendraw ready (encode source) grant
   assert try recv status == 1
   let relay, gpuin = channel gpu.Boot
   let _ = try spawn prog gpu.main gpuin

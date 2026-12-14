@@ -532,11 +532,15 @@ flowchart LR
   compaction for every 2 MiB written. The source cell has the same rule
   after every operation that changed the store, and then commits the
   store's space alone with `SYNC` before its answer ends, since the
-  answer is the asker's word that the write is kept. If compaction or
-  the space commit fails, the source cell restores the committed revision
-  through a snapshot mapping, one block at a time. The source cell commits
-  a local pin change before it advertises a publication, stops serving
-  one, or reports a completed install. A compaction moves
+  answer is the asker's word that the write is kept. If write preparation,
+  compaction or the Space commit fails, the source cell restores the
+  committed revision through a snapshot mapping, one block at a time.
+  This also rolls back earlier KV transactions in the same operation.
+  When a write grant succeeded, Source commits the restored bytes to
+  release its reservations. As with any unchanged write, a watch may see
+  a new Space generation with the same graph hash.
+  The source cell commits a local pin change before it advertises a
+  publication, stops serving one, or reports a completed install. A compaction moves
   pages and no entry, so the tree's root hash, all the replicator
   compares, stays.
 
@@ -967,8 +971,19 @@ sequenceDiagram
   select itself as reader. The root creates channels and
   starts children with `spawn prog`, choosing the program, the direction
   of each boot grant and any namespace bindings in G.
+- **Starting a C service.** Before readiness the root can send a 32-byte
+  binary digest with one reply writer. Init accepts it once, only for the
+  content leaf admitted at staging. The current grant is for Source.
+  Init opens the heap and default store under `source` as on a packaged boot,
+  starts the exact cached binary with one end of a duplex channel and gives
+  it the public asset catalog when present. Source signals `CELL_READY` after
+  opening the graph and restoring retained runs. Init then moves the other
+  end with SEND and RECV alone to the selected reader. A pending handoff
+  prevents confirmation. Init holds the Cell handle and fails the system
+  on its ENDED event, even while Home waits for a frame. No request
+  supplies a label, flags or executable bytes.
 - **The C bootstrap.** In a source slot, init admits the staged
-  executables to the ordinary program catalog and directly starts the G
+  G executables to the ordinary program catalog and directly starts the G
   root under the reserved label `#system`. Ordinary app starts and retirement
   exclude `#`, so the heap, default store and descendant table of an app
   labelled `system` remain its own. Init gives the root the readiness endpoint
@@ -981,7 +996,9 @@ sequenceDiagram
 [The G desktop](../src/sys/desktop/root.g) creates two channels between
 Home and the gateway and shares a scene Memory object with them. The
 [desktop entry](../src/sys/gateway.g) attaches Home and runs the same
-gateway loop as the packaged entry. Home asks for the live cells and
+gateway loop as the packaged entry. Both entries open the Source endpoint
+with `std.mailbox.packets`. Home and the CLI share the gateway's existing
+request queue, reply Memory and PART/TAKEN/DONE exchange. Home asks for the live cells and
 their capabilities even on a console boot without an agent port. It
 identifies its own row by the Display it holds. Init leaves the port
 unread until the root requests the grant or declares readiness without
@@ -1002,6 +1019,10 @@ sequenceDiagram
     Root->>Gateway: Spawn with Home link, scene reader and grant inbox
     Root->>Init: 3 and writer for the grant inbox
     Init->>Gateway: Inspector and optional operator grants
+    Root->>Init: Source byte hash and writer to the gateway
+    Init->>Source: Start under source with duplex boot endpoint
+    Source->>Init: CELL_READY after graph open
+    Init->>Gateway: Other end with SEND and RECV
     Gateway->>Root: Attached
     Root->>GPU: Spawn sys.gpu.main and send ring, port and reply writer
     GPU->>Root: Client stream
@@ -1015,6 +1036,10 @@ sequenceDiagram
     opt Automatic current
         Init->>Init: Copy current to good
     end
+    Home->>Gateway: List child
+    Gateway->>Source: SOURCE_LIST at main
+    Source-->>Gateway: Namespace records and DONE
+    Gateway-->>Home: Definitions with source hashes
     opt Managed VM
         CLI->>Gateway: HALT
         Gateway->>CLI: DONE
@@ -1031,9 +1056,10 @@ sequenceDiagram
   case-insensitive volume the publisher can restore the spelling of a
   miscapitalized suffix when its bytes already match the expected digest.
   Other contents at a conflicting suffix are refused before publication.
-  A root names
-  `c.compositor` as it names a function, and the entry becomes a
-  function when the program is ported.
+  The desktop recipe copies the digest of `c.source` into a G string
+  constant. [`binary platform.SOURCE`](lang.md#cells) names that
+  content in the root's immutable closure. A later edit to the C leaf
+  cannot silently change the selected program.
 
 ## 9) The binary cache, boot and the way back
 
@@ -1075,8 +1101,10 @@ cell to walk that immutable closure and check its root. The result names
 the executable code hash for the existing toolchain-specific build cache.
 Its authenticated metadata supplies the Bedrock requirement. This slice
 accepts the Bedrock in the local build manifest. Init follows the checked
-build edges, verifies each binary and program trailer, and commits the build identities
-to trial. Each published program must fit one 2 MiB block. The slot holds
+build edges and verifies each G binary and its program trailer. A content
+edge must match the manifest digest of the Source binary serving this build.
+Init copies those verified bytes to the cache and checks their digest again.
+It commits the [pairs of identities](store.md#the-boot-space) to trial. Each published program must fit one 2 MiB block. The slot holds
 only its code and binary hashes. The separate 1 MiB region for init in
 the [boot space](store.md#the-boot-space) is unchanged. The root entry must run
 without external namespace bindings. Ordinary code-hash starts and catalog
@@ -1132,8 +1160,8 @@ sequenceDiagram
   | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
 
 - **A binary is stored in a Space its entry names**, the store's own
-  rule for what is larger than a value (docs/kv.md 2). So a binary is as
-  large as init stores in one commit, 160 blocks, and a push of one
+  rule for what is larger than a value (docs/kv.md 2). The maximum binary size follows
+  the loader's [initial RAM limit](../cell/init.h). A push
   comes in pieces, a megabyte of the agent port's record each
   (docs/m6.md 5). A collection retires a deleted entry's Space.
   [Entries, Spaces and caps](store.md#the-binary-cache)
@@ -1713,8 +1741,8 @@ Each of these is open to being overruled:
 22. **An allow-list for `asm`**, over a deny-list (section 10).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
-24. **The binary cache stores a binary in one commit**, which bounds
-    one at 160 blocks. A build's result is bounded sooner, at 16 MiB
+24. **The binary cache stores a binary in one commit** with its entry.
+    A build's result is bounded sooner, at 16 MiB
     less its digest, by the buffer the source cell takes it in.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** Bedrock stops knowing who the compositor and the gateway are.

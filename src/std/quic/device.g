@@ -5,12 +5,6 @@ type Grants = rec udp wchan arr byte, packets rchan arr byte, calls rchan Reques
 type Address = rec port u16, ip arr 4 byte
 type Datagram = rec kind u16, port u16, ip arr 4 byte
 
-type Timer = rec
-  kind u16,
-  reserved u16,
-  zero u32,
-  deadline u64
-
 fn sendpacket g ref Grants, peer ref Address, bytes str -> bool = {
   if bytes.len == 0 || bytes.len > 1452 then return false
   var pkt = arr 1460 byte
@@ -18,8 +12,6 @@ fn sendpacket g ref Grants, peer ref Address, bytes str -> bool = {
   for i in 0..bytes.len { pkt[8 + i] = bytes[i] }
   sendraw g.udp pkt[0..8 + bytes.len] None
 }
-
-fn timer g ref Grants, deadline MonoTime -> bool = sendraw g.udp (encode Timer { kind = 2, deadline = u64 deadline }) None
 
 type Route = rec kind u16, reserved u16, resolver arr 4 byte
 

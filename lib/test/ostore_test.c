@@ -3531,6 +3531,17 @@ static void private_cuts(uint64_t before, uint64_t after, uint8_t old, uint8_t p
     journal_reset();
 }
 
+static int64_t stage(
+    struct ostore_private* work, uint64_t rec, uint64_t block, const uint8_t* src) {
+    struct ostore_pair pair;
+    if (!ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES))
+        return OSTORE_E_FULL;
+    int64_t e = ostore_stage(&st, work, rec, block, src, &pair, 0);
+    if (e < 0)
+        ostore_return_work(&st, &pair, 1, OSTORE_RUN_PAGES);
+    return e;
+}
+
 static void private_leaves(void) {
     fresh_on(263, 2 * SMALL_PAGES, SMALL_PAGES);
     check(m_create(BLOCK, 0) == 2 && m_create(BLOCK, 0) == 3, "two Spaces");
@@ -3543,11 +3554,11 @@ static void private_leaves(void) {
     struct ostore_private a = { 0 }, b = { 0 };
     check(!ostore_block_read(&st, 2, 0, srcbuf, &nodes[0]), "the original block");
     uint8_t old = srcbuf[0];
-    check(!ostore_stage(&st, &a, 2, 0, srcbuf) && !st.temporary_pages, "unchanged");
+    check(!stage(&a, 2, 0, srcbuf) && !st.temporary_pages, "unchanged");
     srcbuf[0] ^= 1;
-    check(!ostore_stage(&st, &a, 2, 0, srcbuf) && st.temporary_pages == 11, "borrow 511 pages");
+    check(!stage(&a, 2, 0, srcbuf) && st.temporary_pages == 11, "borrow 511 pages");
     srcbuf[0] ^= 2;
-    check(!ostore_stage(&st, &a, 2, 0, srcbuf) && st.free_pages == free - 11, "overwrite");
+    check(!stage(&a, 2, 0, srcbuf) && st.free_pages == free - 11, "overwrite");
     check(
         !ostore_reload(&st, &a, readbuf, &nodes[0]) && !memcmp(srcbuf, readbuf, BLOCK_BYTES),
         "reload replacement");
@@ -3570,7 +3581,7 @@ static void private_leaves(void) {
     dmain.mem[page * PAGE] ^= 1;
     ostore_abandon(&st, &a);
     check(st.free_pages == free && !st.temporary_pages && !st.next_pages, "abort");
-    check(!ostore_stage(&st, &a, 2, 0, srcbuf), "stage again");
+    check(!stage(&a, 2, 0, srcbuf), "stage again");
     uint8_t edited = srcbuf[0];
     check(!ostore_flush_begin(&st) && st.generation == gen, "no publication from staging");
 
@@ -3591,10 +3602,10 @@ static void private_leaves(void) {
         "growth preserved the hold");
 
     memset(srcbuf, 0, BLOCK_BYTES);
-    check(!ostore_stage(&st, &b, 3, 0, srcbuf) && !b.leaf.place[0], "private zero");
+    check(!stage(&b, 3, 0, srcbuf) && !b.leaf.place[0], "private zero");
     memset(srcbuf, 7, BLOCK_BYTES);
     check(
-        !ostore_stage(&st, &b, 3, 0, srcbuf) && st.temporary_pages == 11 + BLOCK,
+        !stage(&b, 3, 0, srcbuf) && st.temporary_pages == 11 + BLOCK,
         "a second Space holds a private extent");
     uint32_t bitmap = (uint32_t)(forge_pg(a.leaf.place[0]) / OSTORE_BITMAP_BITS);
     check(ostore_grow(&st, 2, BLOCK) == 2 * BLOCK, "a taller path around the base");
@@ -3615,6 +3626,33 @@ static void private_leaves(void) {
     check(
         !st.temporary_pages && st.free_pages == grown - 13 && !ostore_verify(&st, reach, 1),
         "after abort the live allocator agrees exactly with recovery");
+
+    /* The held pair, its unused tails and the credits all survive
+     * another Space's flush. No new range search on a checked rewrite. */
+    struct ostore_pair pair;
+    check(ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES), "prepare");
+    struct ostore_pair saved = pair;
+    memset(srcbuf, 0, BLOCK_BYTES);
+    srcbuf[0] = 9;
+    check(!ostore_stage(&st, &b, 3, 0, srcbuf, &pair, 1), "spill prepared write");
+    uint64_t held = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES;
+    check(st.temporary_pages + st.promised == held, "prepared capacity conserved");
+    check(ostore_grow(&st, 4, BLOCK) == 2 * BLOCK && flush_begin(), "flush another Space");
+    private_cuts(grown - 13, grown - 15, edited, edited);
+    check(!ostore_reload(&st, &b, readbuf, &nodes[0]) && readbuf[0] == 9, "reload prepared");
+    check(
+        ostore_resume(&st, &b, &pair) && !memcmp(&pair, &saved, sizeof pair)
+            && st.promised == OSTORE_RUN_PAGES,
+        "recover the reserved pair and credits");
+    memset(srcbuf, 8, BLOCK_BYTES);
+    check(
+        !ostore_stage(&st, &b, 3, 0, srcbuf, &pair, 1) && st.temporary_pages + st.promised == held,
+        "prepared whole replacement");
+    ostore_abandon(&st, &b);
+    check(
+        !st.temporary_pages && !st.promised && st.free_pages == grown - 15
+            && !ostore_verify(&st, reach, 1),
+        "abort returns the entire promise");
 }
 
 static void private_full(void) {
@@ -3628,13 +3666,13 @@ static void private_full(void) {
     uint64_t free = st.free_pages;
     memset(srcbuf, 3, BLOCK_BYTES);
     uint32_t n = 0;
-    while (n < COUNT && !ostore_stage(&st, &work[n], 2, n, srcbuf))
+    while (n < COUNT && !stage(&work[n], 2, n, srcbuf))
         n++;
     check(n && n < COUNT && !work[n].rec, "staging reached the reserve");
     uint64_t left = st.free_pages;
     srcbuf[0]++;
     check(
-        ostore_stage(&st, &work[0], 2, 0, srcbuf) == OSTORE_E_FULL && st.free_pages == left,
+        stage(&work[0], 2, 0, srcbuf) == OSTORE_E_FULL && st.free_pages == left,
         "failed overwrite spends nothing");
     check(
         !ostore_reload(&st, &work[0], readbuf, &nodes[0]) && readbuf[0] == 3,

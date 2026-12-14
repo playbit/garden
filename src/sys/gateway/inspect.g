@@ -1,5 +1,5 @@
 -- Read access to the Instance and the compositor's published tree. The
--- retained shot never aliases the next frame the compositor may draw.
+-- captured shot never aliases the next frame the compositor may draw.
 type Mapping = rec mem cap Memory, bytes view byte in mem
 
 type State = rec instance opt cap Instance, input opt cap Input, tree opt Mapping
@@ -8,13 +8,11 @@ type State = rec instance opt cap Instance, input opt cap Input, tree opt Mappin
 const INPUT u32 = 2
 
 const SHOT u32 = 20
-const ROWS u32 = 21
 const SHOT_TAKEN u32 = 113
 const PIXELS u32 = 114
 const XRGB8888 u32 = 1
 const RGBA16F u32 = 2
 const INVALID int = -1
-const FULL int = -5
 const BUSY int = -7
 const SHOT_MAX int = 0x2000000
 const SHOT_BUFFER int = 32 + SHOT_MAX
@@ -45,7 +43,6 @@ type Taken = rec
   format u32,
   reserved u32
 
-global kept Taken
 global calls int
 global minimum int
 global maximum int
@@ -157,7 +154,7 @@ fn treeanswer state ref State, out ref Output, kind u32 = {
 
 fn whole rect Rect -> bool = rect.x == 0 && rect.y == 0 && rect.w == 0 && rect.h == 0
 
-fn display state ref State, rect Rect -> int = {
+fn display state ref State, rect Rect, taken ref Taken -> int = {
   let status = inspect state std.instance.DISPLAY 0 0 shot[0..32]
   if status != 0 then return status
   var r = rect
@@ -175,12 +172,12 @@ fn display state ref State, rect Rect -> int = {
   if n >= 0 then {
     r.h = u16 n
     let d = try decode Display shot[0..32]
-    kept = Taken { display = d, rect = r, latest = d.frame, format = XRGB8888 }
+    taken = Taken { display = d, rect = r, latest = d.frame, format = XRGB8888 }
   }
   n
 }
 
-fn picture tree str, rect Rect -> int = {
+fn picture tree str, rect Rect, taken ref Taken -> int = {
   for _ in 0..3 {
     use std.scene.host std.atomic
     let p = try decode host.Picture tree[host.PICTURE..host.PICTURE + 32]
@@ -206,38 +203,40 @@ fn picture tree str, rect Rect -> int = {
     }
     atomic.fence ()
     if atomic.load u64 tree host.PICTURE == p.frame then {
-      kept = Taken { display = Display { w = p.w, h = p.h, frame = p.frame }, rect = r, latest = atomic.load u64 tree 0, format = RGBA16F }
+      taken = Taken { display = Display { w = p.w, h = p.h, frame = p.frame }, rect = r, latest = atomic.load u64 tree 0, format = RGBA16F }
       return int r.h
     }
   }
   BUSY
 }
 
+-- Capture is complete before any send can park. Only this turn
+-- uses shot, so all records describe the same frame.
 fn capture state ref State, out ref Output, kind u32, rect Rect = {
-  kept = Taken { }
+  var taken = Taken { }
   var n = INVALID
   if let tree = state.tree then {
     if std.atomic.load u32 tree.bytes (std.scene.host.PICTURE + 8) != 0 then {
-      n = picture tree.bytes rect
+      n = picture tree.bytes rect taken
     } else {
-      n = display state rect
+      n = display state rect taken
       std.atomic.fence ()
       if std.atomic.load u32 tree.bytes (std.scene.host.PICTURE + 8) != 0 then n = BUSY
     }
     state.tree = Some tree
-  } else n = display state rect
-  if n >= 0 then emit out SHOT_TAKEN (encode kept) else kept = Taken { }
-  done out kind n
-}
-
-fn rows out ref Output, kind u32, payload str = {
-  let first = int (load u32 payload 0)
-  let n = int (load u32 payload 4)
-  let row = int kept.rect.w * (if kept.format == RGBA16F then 8 else 4)
-  if n == 0 || first + n > int kept.rect.h then done out kind INVALID else if n * row > RECORD_MAX then done out kind FULL else {
-    emit out PIXELS shot[32 + first * row..32 + (first + n) * row]
-    done out kind n
+  } else n = display state rect taken
+  if n >= 0 then emit out SHOT_TAKEN (encode taken)
+  if n > 0 then {
+    let row = int taken.rect.w * (if taken.format == RGBA16F then 8 else 4)
+    let step = RECORD_MAX / row
+    var first = 0
+    while first < n {
+      let end = min (first + step) n
+      emit out PIXELS shot[32 + first * row..32 + end * row]
+      first = end
+    }
   }
+  done out kind n
 }
 
 fn handle state ref State, out ref Output, kind u32, payload str -> bool = {
@@ -261,8 +260,6 @@ fn handle state ref State, out ref Output, kind u32, payload str -> bool = {
     if n == 0 then treeanswer state out kind else bad out kind (u32 n) gateway.ErrorSize
   } else if kind == SHOT then {
     if n == 8 then capture state out kind (try decode Rect payload) else bad out kind (u32 n) gateway.ErrorSize
-  } else if kind == ROWS then {
-    if n == 8 then rows out kind payload else bad out kind (u32 n) gateway.ErrorSize
   } else if kind == u32 gateway.MsgLog then {
     if n != 16 then bad out kind (u32 n) gateway.ErrorSize else {
       let result = if load u32 payload 4 != 0 then INVALID else inspect state std.instance.LOG (u64 (load u32 payload 0)) (load u64 payload 8) page

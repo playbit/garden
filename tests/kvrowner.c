@@ -3,6 +3,7 @@
  * See docs/kvr.md, "One selected replica". */
 #include "cell/cell.h"
 #include "cell/kvr.h"
+#include "tests/store_pressure.h"
 
 #define SAY(s) cell_write(s, sizeof(s) - 1)
 #define CHECK(expr)                              \
@@ -372,9 +373,9 @@ static void retry_and_rebind(void) {
     no_message();
 }
 
-/* The child allocates past block zero. Clean its allocation block, then
- * let a different Space use the cell's dirty allowance for large blocks. */
-static void dirty_quota(void) {
+/* A sibling holds checked reservations. With room the APPLY proceeds.
+ * On a small disk, the owner must preserve the old root and allow retry. */
+static void storage_pressure(void) {
     for (uint64_t key = 10; child.blocks == 1 && key < 14; key++) {
         int64_t w = kvt_begin_write(&selected, 0, kvt_now_ms(cell_time()));
         CHECK(w == KV_WRITER);
@@ -385,21 +386,23 @@ static void dirty_quota(void) {
     int64_t w = send_while_busy(9);
     CHECK(kvt_abort(&selected, w) == 0);
     CHECK(cell_commit(&child.host, 1, 0) > 0);
-    uint64_t id[2];
-    int64_t  pressure = cell_space_create(
-        cell_store_handle(), SYS_DIRTY_SHARE + 1, SYS_SPACE_PRIVATE, id);
-    uint8_t* blocks = cell_space_map(pressure, 0, SYS_DIRTY_SHARE + 1);
-    CHECK(blocks != NULL);
-    for (uint64_t i = 1; i <= SYS_DIRTY_SHARE; i++)
-        CHECK(cell_space_prepare(blocks + i * SYS_BLOCK_SIZE) == 0);
-    struct sync_message ack = receive_ack(1);
-    CHECK(ack.applied == SYS_E_FULL && !ack.generation && !child.writer.open);
-    check_row(&selected, 9, 0);
-    CHECK(cell_space_close(pressure) == 0);
-    w = send_while_busy(9);
-    CHECK(kvt_abort(&selected, w) == 0);
-    check_ack(9, 1);
-    SAY("kvrowner: dirty quota refused a leaf and retry committed it\n");
+    uint32_t admitted;
+    int64_t  pressure = store_pressure(320, &admitted);
+    CHECK(cell_record_retry(0) == 1);
+    if (admitted < 320) {
+        struct sync_message ack = receive_ack(1);
+        CHECK(ack.applied == SYS_E_FULL && !ack.generation && !child.writer.open);
+        check_row(&selected, 9, 0);
+        CHECK(cell_space_close(pressure) == 0);
+        w = send_while_busy(9);
+        CHECK(kvt_abort(&selected, w) == 0);
+        check_ack(9, 1);
+        SAY("kvrowner: disk refusal preserved the root, retry committed\n");
+    } else {
+        check_ack(9, 1);
+        CHECK(cell_space_close(pressure) == 0);
+        SAY("kvrowner: committed beside 320 prepared blocks\n");
+    }
 }
 
 /* Space publication refuses a child whose parent has yet to be born.
@@ -434,7 +437,7 @@ static void refused_publication(void) {
     w = send_while_busy(8);
     CHECK(kvt_abort(&selected, w) == 0);
     check_ack(8, 1);
-    dirty_quota();
+    storage_pressure();
     CHECK(cell_kv_close(&child) == 0 && cell_space_close(parent) == 0);
     CHECK(cell_cap_drop(sender) == 0 && cell_cap_drop(memory) == 0);
     SAY("kvrowner: refused publication preserved the prior root; retry committed\n");
@@ -496,7 +499,7 @@ static int64_t refuse_import(
     return refusal;
 }
 
-static uint32_t receive_frame(void) {
+static uint32_t receive_message(void) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         CHECK(e->kind != SYS_EVENT_CLOSED || (int64_t)e->endpoint != data);
@@ -531,6 +534,13 @@ static uint32_t receive_frame(void) {
         CHECK(n >= 8 && n == size);
         if (wire[4] == 101 || wire[4] == 105)
             CHECK(n >= 24 && !memcmp(wire + 8, expected_id, 16));
+        return n;
+    }
+}
+
+static uint32_t receive_frame(void) {
+    for (;;) {
+        uint32_t n = receive_message();
         if (wire[4] != 105)
             return n;
         CHECK(n == 56);
@@ -547,7 +557,7 @@ static void expect_frame(uint16_t type, uint32_t size) {
 static void pair(uint64_t generation, uint64_t account_generation) {
     int64_t  end;
     uint32_t both = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
-    data = cell_channel_create(4, both, both | SYS_RIGHT_TRANSFER, &end);
+    data = cell_channel_create(SYS_CHANNEL_DEPTH, both, both | SYS_RIGHT_TRANSFER, &end);
     CHECK(data > 0);
     uint8_t m[56] = { KVR_PAIR };
     memcpy(m + 8, &generation, 8);
@@ -651,6 +661,32 @@ static void wait_closed(int64_t endpoint) {
     CHECK(!cell_cap_drop(endpoint));
 }
 
+/* Hold the answer to OPEN and stop taking messages as AP can while it
+ * awaits a relay receipt. The first hint proves KVR saw a revision. */
+static void stalled_ap(struct kvt* tree) {
+    CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, data, 0, 0, 0, 0, 0));
+    write_row(tree, 100);
+    CHECK(cell_commit(&tree->s->host, 1, SYS_COMMIT_SYNC) > 0);
+    cell_msg_recv(data, 1);
+    CHECK(receive_message() == 56 && wire[4] == 105);
+    for (unsigned i = 0; i < 4 * SYS_CHANNEL_DEPTH; i++) {
+        write_row(tree, 101 + i);
+        CHECK(cell_commit(&tree->s->host, 1, SYS_COMMIT_SYNC) > 0);
+    }
+    uint8_t root[32];
+    root_hash(tree, root);
+    int before = hints;
+    control_frame(103, NULL, 0);
+    cell_msg_recv(data, SYS_CHANNEL_DEPTH);
+    expect_frame(104, 8);
+    CHECK(hints == before);
+    control_frame(104, NULL, 0);
+    expect_frame(104, 8);
+    CHECK(hints == before + 1 && !memcmp(last_hint, root, 32));
+    control_frame(104, NULL, 0);
+    SAY("kvrowner: stalled AP got the latest committed root on the same Pair\n");
+}
+
 /* B's admission arrives while A is selected. Closing A's owner must
  * preserve the waiting B endpoint. A delayed admission for A after the
  * switch has a fresh pair generation and must still close without HELLO. */
@@ -682,9 +718,7 @@ static void replace_account(int64_t selection) {
     pair(14, account_a);
     wait_closed(data);
     data = current;
-    control_frame(103, NULL, 0);
-    expect_frame(104, 8);
-    control_frame(104, NULL, 0);
+    stalled_ap(&tree);
     end_pair(13);
     wait_closed(data);
     CHECK(!cell_kv_close(&replacement));

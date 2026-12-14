@@ -40,8 +40,11 @@ static void locked(void) {
 static void* device;
 /* The record table and transaction buffers live here. The free-space
  * and flush tables are allocated from recorded geometry during open. */
-static struct ostore st;
-static uint8_t       zero_hash[SHA256_SIZE]; /* of a page of zeros, at open */
+static struct ostore      st;
+static struct store_edit *edits, *returned;
+static uint32_t           edit_count, edit_limit;
+static uint64_t           edit_backed;
+static uint8_t            zero_hash[SHA256_SIZE]; /* of a page of zeros, at open */
 /* A flush (docs/store.md, "Writing"; docs/m3.md 3) is three steps, so that
  * the drive is waited for outside Bedrock's lock: store_flush_begin takes what
  * the flush writes, under the lock; store_flush_write writes it, holding
@@ -306,6 +309,24 @@ void store_open(const char* path, uint64_t hwcap) {
     if (pages < OSTORE_DEVICE_MIN) {
         bedrock_die("store: the device is smaller than the format's 268435456 bytes");
     }
+    if (!edits) {
+        /* Retained metadata, even after abandonment. Budget 1% of startup
+         * room, comparable to the decoded nodes per resident block. Cap
+         * at one edit per device page even for unchanged or zero leaves
+         * that spill without allocating a page. Admit backing separately. */
+        uint64_t page = room_page();
+        uint64_t limit = (room_now() / 100 / page * page) / sizeof *edits;
+        if (limit > pages)
+            limit = pages;
+        if (limit > UINT32_MAX)
+            limit = UINT32_MAX;
+        edit_limit = (uint32_t)limit;
+        uint64_t bytes = (limit * sizeof *edits + page - 1) / page * page;
+        if (bytes)
+            edits = ostore_host_reserve(NULL, 0, bytes);
+        if (!edits)
+            bedrock_die("store: cannot reserve working leaf descriptors");
+    }
     uint8_t zero[SYS_PAGE_SIZE];
     memset(zero, 0, sizeof zero);
     sha256(zero, sizeof zero, zero_hash);
@@ -381,7 +402,7 @@ void store_identity(uint64_t id[2]) {
  * again; a refusal of the tables' memory said and the volume left. */
 static bool grown(void) {
     locked();
-    if (tx_open || st.free_pages >= st.pages / 2 || 2 * st.pages > st.largest) {
+    if (tx_open || st.free_pages - st.promised >= st.pages / 2 || 2 * st.pages > st.largest) {
         return false;
     }
     uint64_t start_ns = bedrock_now_ns();
@@ -437,7 +458,7 @@ int64_t store_space_find(const uint64_t id[2]) {
 }
 
 bool store_owned_create_room(void) {
-    return st.free_pages >= st.reserve + st.owed + OSTORE_OWED_OWNED;
+    return store_available() >= OSTORE_OWED_OWNED;
 }
 
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
@@ -532,20 +553,12 @@ int64_t store_space_born(uint32_t space) {
     return 0;
 }
 
-int store_commit_room(struct ostore_tx_size size, uint32_t births, uint32_t deletes) {
+int store_commit_room(uint32_t births, uint32_t deletes) {
     locked();
     uint64_t marks = births * OSTORE_OWED(1) + deletes * OSTORE_OWED_DELETE;
-    if (marks == 0)
+    if (!marks || st.free_pages >= OSTORE_FLOOR + st.owed + st.promised + marks)
         return 1;
-    /* A tx leaves the reserve in addition to its metadata debt. Account
-     * for its worst-case allocation only when that reserve cannot cover
-     * all the unlinks and births together. No unlink funds a write. */
-    if (size.blocks && OSTORE_FLOOR + marks <= st.reserve)
-        return 1;
-    uint64_t writes = size.blocks ? OSTORE_TX_PAGES(size) + OSTORE_OWED(size.records) : 0;
-    if (st.free_pages < OSTORE_FLOOR + st.owed + marks + writes && !grown())
-        return 0;
-    return st.free_pages >= OSTORE_FLOOR + st.owed + marks + writes;
+    return grown() && st.free_pages >= OSTORE_FLOOR + st.owed + st.promised + marks;
 }
 
 int64_t store_space_delete(uint32_t space) {
@@ -637,6 +650,132 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
     return rec - 2;
 }
 
+/* One pair per touched level-two group and one per level above it.
+ * The Space limit is four groups. A taller on-disk object can still
+ * name the same prefix. One record promise covers every pending block. */
+static int path_room(struct store_space_state* state, uint32_t groups, uint32_t height) {
+    uint32_t nodes = groups && height > 1 ? groups + height - 2 : 0;
+    uint32_t had = state->paths;
+    if (nodes > sizeof state->path / sizeof state->path[0])
+        bedrock_die("store: a working path past the Space limit");
+    if (nodes > had || (groups && !state->groups)) {
+        uint64_t credit = state->groups ? 0 : OSTORE_OWED(1);
+        if (!ostore_reserve_work(&st, state->path + had, nodes - had, credit))
+            return 0;
+    } else if (nodes < had || (!groups && state->groups)) {
+        ostore_return_work(&st, state->path + nodes, had - nodes, groups ? 0 : OSTORE_OWED(1));
+    }
+    state->paths = nodes;
+    state->groups = groups;
+    return 1;
+}
+
+bool store_paths(uint32_t space, uint32_t groups) {
+    locked();
+    struct store_space_state* state = store_space_state(space);
+    uint32_t height = (uint32_t)space_record(space, "store: no Space for work")->height;
+    return path_room(state, groups, height) || (grown() && path_room(state, groups, height));
+}
+
+uint64_t store_available(void) {
+    uint64_t held = st.reserve + st.owed + st.promised;
+    return st.free_pages < held ? 0 : st.free_pages - held;
+}
+
+/* Reuse returned entries before admitting another host page. */
+static struct store_edit* edit_take(void) {
+    if (returned) {
+        struct store_edit* edit = returned;
+        returned = edit->next;
+        return edit;
+    }
+    if (edit_count == edit_limit)
+        return NULL;
+    uint64_t end = (uint64_t)(edit_count + 1) * sizeof *edits;
+    if (end > edit_backed) {
+        uint64_t page = room_page();
+        if (!ostore_host_room(page))
+            return NULL;
+        ostore_host_back((uint8_t*)edits + edit_backed, page);
+        edit_backed += page;
+    }
+    return &edits[edit_count++];
+}
+
+/* At most OSTORE_TX_BLOCKS_MAX entries in one Space. */
+static struct store_edit** edit_at(struct store_space_state* state, uint32_t index) {
+    struct store_edit** at = &state->edits;
+    for (uint32_t i = 0; *at && (*at)->index < index; i++) {
+        if (i == OSTORE_TX_BLOCKS_MAX)
+            bedrock_die("store: invalid working list");
+        at = &(*at)->next;
+    }
+    return at;
+}
+
+struct store_edit* store_edit(uint32_t space, uint32_t index) {
+    struct store_edit* e = *edit_at(store_space_state(space), index);
+    return e && e->index == index ? e : NULL;
+}
+
+int64_t store_admit(uint32_t space, uint32_t index, uint32_t groups) {
+    locked();
+    struct store_space_state* state = store_space_state(space);
+    struct store_edit**       at = edit_at(state, index);
+    bool                      fresh = !*at || (*at)->index != index;
+    struct store_edit*        e = fresh ? edit_take() : *at;
+    if (!e)
+        return SYS_E_FULL;
+    if (fresh)
+        *e = (struct store_edit){ .index = index, .next = *at };
+    if (e->prepared) {
+        if (!ostore_resume(&st, &e->work, &e->pair))
+            return SYS_E_IO;
+        return 0;
+    }
+    if (!ostore_reserve_work(&st, &e->pair, 1, OSTORE_RUN_PAGES)
+        && !(grown() && ostore_reserve_work(&st, &e->pair, 1, OSTORE_RUN_PAGES)))
+        goto fail;
+    if (!store_paths(space, groups)) {
+        ostore_return_work(&st, &e->pair, 1, OSTORE_RUN_PAGES);
+        goto fail;
+    }
+    if (fresh)
+        *at = e;
+    else
+        ostore_abandon(&st, &e->work);
+    return 0;
+fail:
+    if (fresh) {
+        e->next = returned;
+        returned = e;
+    }
+    return SYS_E_DISK_FULL;
+}
+
+void store_forget(uint32_t space, struct store_edit* e) {
+    struct store_edit** at = edit_at(store_space_state(space), e->index);
+    if (*at != e)
+        bedrock_die("store: edit not found");
+    if (e->work.rec)
+        ostore_abandon(&st, &e->work);
+    if (e->pair.page[0])
+        ostore_return_work(&st, &e->pair, 1, OSTORE_RUN_PAGES);
+    *at = e->next;
+    e->next = returned;
+    returned = e;
+}
+
+int64_t store_stage(uint32_t space, struct store_edit* e, const uint8_t* src) {
+    locked();
+    return ostore_stage(&st, &e->work, rec_of(space), e->index, src, &e->pair, e->prepared);
+}
+
+int64_t store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* node) {
+    locked();
+    return ostore_reload(&st, &e->work, dst, node);
+}
+
 int64_t store_space_grow(uint32_t space, uint64_t blocks, uint32_t flags) {
     locked();
     require_store();
@@ -645,14 +784,23 @@ int64_t store_space_grow(uint32_t space, uint64_t blocks, uint32_t flags) {
     if (blocks == 0) {
         bedrock_die("store: space_grow arguments not checked by the caller");
     }
-    if (blocks > SYS_SPACE_BLOCKS_MAX - r->size / STORE_PAGES) {
+    if (r->size / STORE_PAGES > SYS_SPACE_BLOCKS_MAX
+        || blocks > SYS_SPACE_BLOCKS_MAX - r->size / STORE_PAGES)
+    {
         return SYS_E_FULL;
     }
+    struct store_space_state* state = store_space_state(space);
+    uint32_t                  height = (uint32_t)r->height;
+    uint32_t                  to = blocks + r->size / STORE_PAGES > STORE_PAGES ? 3 : 2;
+    if (state->groups && height < to && !path_room(state, state->groups, to)
+        && !(grown() && path_room(state, state->groups, to)))
+        return flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
     int64_t size = ostore_grow(&st, rec_of(space), blocks * STORE_PAGES);
     if (size == OSTORE_E_FULL && grown()) {
         size = ostore_grow(&st, rec_of(space), blocks * STORE_PAGES);
     }
     if (size == OSTORE_E_FULL) {
+        (void)path_room(state, state->groups, height);
         return flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
     }
     if (size < 0) {
@@ -730,9 +878,62 @@ int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_P
 
 /* ---- Transactions ----------------------------------------------------- */
 
-void store_tx_count(struct ostore_tx_size* size, uint32_t space, uint32_t index, bool data) {
+static void tx_started(void) {
+    tx_open = 1;
+    tx_start_ns = bedrock_now_ns();
+    tx_blocks = 0;
+    tx_hashed = 0;
+    tx_first = 0;
+    ostore_stats(&st, &tx_before);
+}
+
+/* Verify every spilled leaf before a single path, charge or reservation
+ * changes. Then hand the existing allocator its own ranges back. */
+int64_t store_publish(const uint32_t* spaces, uint32_t n, uint32_t blocks) {
     locked();
-    ostore_tx_count(&st, size, rec_of(space), index, data);
+    struct ostore_tx_size size = { .blocks = blocks };
+    for (uint32_t i = 0; i < n; i++) {
+        struct store_space_state* state = store_space_state(spaces[i]);
+        if (!state->groups)
+            continue;
+        size.records++;
+        size.nodes += state->paths;
+        uint32_t left = state->dirty;
+        for (struct store_edit* e = state->edits; e; e = e->next) {
+            if (!left--)
+                bedrock_die("store: too many edits");
+            if (e->work.rec) {
+                if (ostore_check_work(&st, &e->work) < 0)
+                    return SYS_E_IO;
+            } else {
+                size.nodes++;
+                size.data++;
+            }
+        }
+        if (left)
+            bedrock_die("store: missing edits");
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        struct store_space_state* state = store_space_state(spaces[i]);
+        if (!state->groups)
+            continue;
+        ostore_use_work(&st, state->path, state->paths, OSTORE_OWED(1));
+        state->paths = state->groups = 0;
+        struct store_edit* e = state->edits;
+        for (uint32_t j = 0; j < state->dirty; j++, e = e->next)
+            if (!e->work.rec)
+                ostore_use_work(&st, &e->pair, 1, OSTORE_RUN_PAGES);
+    }
+    ostore_tx_reserved(&st, size);
+    tx_started();
+    return 0;
+}
+
+void store_adopt(struct store_edit* e) {
+    locked();
+    if (!tx_open || ostore_tx_adopt(&st, &e->work) < 0)
+        bedrock_die("store: working leaf lost after verification");
+    tx_blocks++;
 }
 
 int64_t store_tx_begin(struct ostore_tx_size size) {
@@ -750,12 +951,7 @@ int64_t store_tx_begin(struct ostore_tx_size size) {
     if (e < 0) {
         bedrock_die("store: a transaction the core refused");
     }
-    tx_open = 1;
-    tx_start_ns = bedrock_now_ns();
-    tx_blocks = 0;
-    tx_hashed = 0;
-    tx_first = 0;
-    ostore_stats(&st, &tx_before);
+    tx_started();
     return 0;
 }
 
@@ -955,6 +1151,23 @@ void store_report(void) {
     }
     struct ostore_stats s;
     ostore_stats(&st, &s);
+    if (edit_backed || st.temporary_pages || st.promised) {
+        print_str(BEDROCK_STDERR, "bedrock: store pages: ");
+        print_u64(BEDROCK_STDERR, st.temporary_pages);
+        print_str(BEDROCK_STDERR, " temporary, ");
+        print_u64(BEDROCK_STDERR, st.promised);
+        print_str(BEDROCK_STDERR, " promised, ");
+        print_u64(BEDROCK_STDERR, st.next_pages + st.prior_pages);
+        print_str(BEDROCK_STDERR, " pending release, ");
+        print_u64(BEDROCK_STDERR, store_available());
+        print_str(BEDROCK_STDERR, " available, edit RAM bytes ");
+        print_u64(BEDROCK_STDERR, edit_backed);
+        print_str(BEDROCK_STDERR, ", edit high water ");
+        print_u64(BEDROCK_STDERR, edit_count);
+        print_str(BEDROCK_STDERR, " of ");
+        print_u64(BEDROCK_STDERR, edit_limit);
+        print_str(BEDROCK_STDERR, "\n");
+    }
     if (s.commits == 0 && st_births == 0 && st_steps == 0 && s.dying == 0) {
         return;
     }

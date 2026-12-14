@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check KV block reuse and physical page reclamation and retry a refused commit on a nearly full disk."""
+"""Check KV block reuse and physical page reclamation and retry a refused write preparation on a nearly full disk."""
 import argparse
 from pathlib import Path
 import re
@@ -81,7 +81,20 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             f.truncate(size_mib << 20)
         check_compaction(disk, tight=size_mib == 256)
 
-    disk = Path(tmp) / "quota.img"
+    disk = Path(tmp) / "records.img"
+    with disk.open("wb") as f:
+        f.truncate(256 << 20)
+    for phase in ("retry", "reopen"):
+        assert f"recordroom: {phase} ok" in boot("recordroom", disk)
+    subprocess.run([build / "storeverify", disk], check=True)
+
+    disk = Path(tmp) / "owner.img"
+    with disk.open("wb") as f:
+        f.truncate(256 << 20)
+    assert "disk refusal preserved the root, retry committed" in boot("kvrowner", disk)
+    subprocess.run([build / "storeverify", disk], check=True)
+
+    disk = Path(tmp) / "discard.img"
     with disk.open("wb") as f:
         f.truncate(2048 << 20)
     assert "spacediscard: ok" in boot("spacediscard", disk)

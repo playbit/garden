@@ -203,7 +203,7 @@ head of an ordinary call a local hides a builtin.
 | `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Mailbox`, `Display`, `Input`, `Instance`, `Clipboard`, `Space`, `Any`. |
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
 | `task T`, `cell` | Coroutine result handle and spawned-cell handle. |
-| `prog T` | Program code hash, 32 bytes. `T` is its boot endpoint’s message type. |
+| `prog T` | 32-byte program identity. `prog f` holds a G code hash and `binary DIGEST` holds an executable SHA-256. `T` is the boot endpoint’s message type. |
 
 An array or buffer count is an integer literal or integer constant in
 `1..4294967295` inclusive. In a declaration `arr N Item` has count `N`
@@ -1307,7 +1307,7 @@ are build errors (`E030`). A direct start supplies no bindings.
 At startup all bound names read one snapshot of the parent's committed
 table. Fixed-size entries are copied and checked. Object entries are
 opened through the snapshot capability and their committed values are
-copied into private working spaces, subject to the mapping and dirty
+copied into private working spaces, subject to the mapping and transaction
 limits. Startup maps through the last byte of the committed value, even
 when a trim has left the storage object larger. Compatible older object layouts are converted in that copy.
 Startup checks that the table generation still matches after copying
@@ -1370,10 +1370,11 @@ flowchart LR
   S --> D["Commit counts allocated minus live element bytes"]
 ```
 
-Growth beyond the run, the 2,048-block space limit, the cell’s 2,048 windows,
-the available block pool or the dirty-block limit ends the cell. The
-per-program dirty share is 256 blocks (512 MiB). One space has a limit of
-1,024 dirty blocks across holders. A commit releases dirty units for eviction.
+A growth fault ends the cell if it exceeds the run, the 2,048-block Space
+limit, the cell’s 2,048 windows or available memory or storage. Bedrock can
+evict live writes before commit. The Space keeps pending changes until
+commit, discard or last live close. A Space's dirty blocks and
+staged discards together cannot exceed 1,024 blocks across holders.
 
 ### A type that changed
 
@@ -1400,7 +1401,7 @@ that change and preserves the entry.
 | Same schema | Open in place for an object or validate and load an entry. |
 | Entry lacks fields | Convert known fields by position and supply the zero value for appended fields. |
 | Entry has fields or variants absent from the program | Read the known fields and retain the union schema and unknown data in a runtime Memory object for the next commit. An active unknown variant, or a known link into an unknown field, cannot be represented. |
-| Object in an earlier compatible form | Measure and convert the entire value into a new object before mapping roots. Match growing tails to each other and fixed fields by position. Check source lengths and links, turn a dangling optional link into `None`, and reject a dangling bare link. Publish the new entry with the new object atomically. The same commit retires the previous cell-created object. Pre-3c allocations remain on their first rewrite. The rewrite must fit the mapping and dirty limits before commit. |
+| Object in an earlier compatible form | Measure and convert the entire value into a new object before mapping roots. Match growing tails to each other and fixed fields by position. Check source lengths and links, turn a dangling optional link into `None`, and reject a dangling bare link. Publish the new entry with the new object atomically. The same commit retires the previous cell-created object. Pre-3c allocations remain on their first rewrite. The rewrite must fit the mapping and transaction limits before commit. |
 | Object in a later form, or any incompatible change | End startup with the root, path and reason. Leave the stored entry intact. |
 
 For an entry with unknown data, `commit` overlays known fields onto the
@@ -1772,10 +1773,10 @@ send still receives its completion after the capability moves.
   canceled while it waits for room has sent nothing. `send` gives `false`
   on closure, insufficient room to create a channel for a handle in the
   message, a disallowed handle transfer (including the channel’s own
-  handle), an empty payload to a port, a device’s end that has no room
-  (a port’s, the clipboard’s, the network’s), where Bedrock tells
-  of none, or a send that needs a new pending slot when the cell has used
-  all 128. A pending `sendraw` counts even after it returns. A pending send
+  handle), an empty payload to a port, a full clipboard or network
+  device, or a send that needs a new pending slot when the cell has used
+  all 128. A full byte-stream port supports the same wait for room.
+  A pending `sendraw` counts even after it returns. A pending send
   or a wait for room can also outlive a canceled coroutine.
   `try send` ends the sender with the reason. A sender that must
   not wait for its peer, as a service that tells a client, writes the send
@@ -1867,7 +1868,14 @@ Bedrock binary's SHA-256. The all-zero digest is reserved for a program with
 no declaration. The checked build records the requirement. A staged
 root receives the sending end of `endpoint int` and sends 1 to declare
 startup complete. Before that it may [request devices](source.md#8-init-and-the-root-function)
-on the same endpoint. Its children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
+on the same endpoint. Its G children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
+
+`binary DIGEST` takes a named string constant containing a nonzero
+SHA-256 in 64 lowercase hexadecimal digits. It gives a `prog arr byte`
+with those 32 bytes and records a content dependency of this executable.
+The digest travels with the source closure. A C service needs a
+[bootstrap grant](source.md#8-init-and-the-root-function) for its duplex
+channel and data label. It has no G program trailer for ordinary child spawn.
 
 `spawn prog` starts a cell of another program and takes one end of a
 channel. Its target is the name of a program's main function or a value
@@ -2307,8 +2315,8 @@ hash. Sort distinct resulting hashes into classes. Hash the unit’s class
 bodies with intra-unit references replaced by class numbers, then hash each
 member as the unit hash and its class number. [Hash encoding](../lang/hash.c)
 
-The program hash in `prog T` is its root function’s code hash. It excludes the toolchain
-and source locations. Equal hashes can produce different binary bytes through
+For a G program, `prog f` holds the root function’s code hash. It excludes
+the toolchain and source locations. Equal hashes can produce different binary bytes through
 duplicate structurally identical definitions or embedded persistent-root
 source locations and type names. Different hashes can also compile to the
 same bytes. A parameterless entry whose dependencies reach persistent state or program
@@ -2316,6 +2324,10 @@ spawn includes its namespace in its code hash. This covers the implicit
 child name and relative persistent keys. The boot endpoint’s structural
 message type is a graph dependency, including the types carried by
 channel and program values.
+
+For a C program, `binary DIGEST` pins the exact executable bytes. Updating
+the digest constant to select a new binary changes the identity of the G
+program that names it.
 
 ### The source graph
 

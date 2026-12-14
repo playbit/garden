@@ -8,11 +8,14 @@ fn main = {
   var broadcast = device.Address { port = 443 }
   for i in 0..4 { broadcast.ip[i] = 255 }
   assert !device.sendpacket grants broadcast "x"
-  let due = monotime () + 5ms
-  try device.timer grants due
-  let record = try recv grants.packets
-  let timer = try decode device.Timer record
-  assert timer.kind == 2 && timer.reserved == 0 && timer.zero == 0 && int timer.deadline == int due
-  assert monotime () >= due && walltime () > 0
-  print "quic_device: refused broadcast and monotonic expiry\n"
+  try device.route grants
+  select {
+    recv grants.packets message => {
+      let record = try message
+      let route = try decode device.Route record
+      assert route.kind == 3 && route.reserved == 0
+    }
+    until (monotime () + 5sec) => panic "no UDP route"
+  }
+  print "quic_device: refused broadcast and received route\n"
 }
