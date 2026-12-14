@@ -15,7 +15,7 @@
  * _build/apps/gpu.g.bin
  *   ./run.sh compositor=0 gpu=3 _build/apps/compositor.g.bin _build/tests/scenebench.bin
  * _build/tests/hello.bin _build/apps/gpu.g.bin */
-#include "cell/cell.h"
+#include "tests/scene_label.h"
 #include "tests/bench_color.h"
 
 #define SAY(s)  cell_write(s, sizeof s - 1)
@@ -249,27 +249,18 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_node_delete(2) <= 0) {
         fail("NODE_DELETE of the image");
     }
-    /* 5. Fifty lines of text. */
-    const uint8_t* font = cell_font();
+    /* 5. Fifty lines of text, three packets per row. */
+    uint32_t next = 1000;
     for (uint32_t i = 0; i < LINES; i++) {
-        struct {
-            struct scene_node n;
-            char              text[SCENE_TEXT_MAX];
-        } line;
-        node(&line.n, 1000 + i, SCENE_NODE_TEXT);
-        line.n.x = 8;
-        line.n.y = (float)(4 + i * 14);
-        line.n.color = 0x3C003C003C003C00ULL;
-        memcpy(line.n.resource, font, sizeof line.n.resource);
+        char line[GLYPHS];
         for (uint32_t k = 0; k < GLYPHS; k++) {
-            line.text[k] = (char)(33 + (i + k) % 94);
+            line[k] = (char)(33 + (i + k) % 94);
         }
-        line.n.text_size = GLYPHS;
-        put(&line.n);
+        next = label(next, 0, 8, (float)(4 + i * 14), 0x3C003C003C003C00ULL, line, GLYPHS);
     }
     measure("50 lines of 48 glyphs");
-    for (uint32_t i = 0; i < LINES; i++) {
-        if (cell_node_delete(1000 + i) <= 0) {
+    for (uint32_t id = 1000; id < next; id++) {
+        if (cell_node_delete(id) <= 0) {
             fail("NODE_DELETE of a line");
         }
     }

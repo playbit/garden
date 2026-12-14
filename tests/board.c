@@ -8,7 +8,7 @@
  * checks that a READ-only capability to the heap cannot commit. With
  * three messages it also edits one byte of the oldest photo and commits
  * that alone with SYNC: one block. */
-#include "cell/cell.h"
+#include "tests/scene_label.h"
 
 #define PHOTO_BLOCKS 32  /* 64 MiB */
 #define THUMB        64  /* the thumbnail's side */
@@ -65,41 +65,28 @@ static void wait_durable(int64_t tx) {
     }
 }
 
-/* A text node of a, b and c joined, at (x, y) in parent, in color. */
+/* A label of a, b and c joined, at (x, y) in parent, in color. */
 static void text_line(
-    uint32_t       id,
-    uint32_t       parent,
-    float          x,
-    float          y,
-    uint64_t       color,
-    const uint8_t* font,
-    const char*    a,
-    const char*    b,
-    const char*    c) {
-    struct {
-        struct scene_node n;
-        char              text[SCENE_TEXT_MAX];
-    } line;
-    memset(&line.n, 0, sizeof line.n);
-    line.n.id = id;
-    line.n.parent = parent;
-    line.n.kind = SCENE_NODE_TEXT;
-    line.n.x = x;
-    line.n.y = y;
-    line.n.color = color;
-    memcpy(line.n.resource, font, sizeof line.n.resource);
+    uint32_t    id,
+    uint32_t    parent,
+    float       x,
+    float       y,
+    uint64_t    color,
+    const char* a,
+    const char* b,
+    const char* c) {
+    char     line[SCENE_TEXT_MAX];
     uint32_t n = 0;
     for (const char* s = a; *s != 0 && n < SCENE_TEXT_MAX; s++) {
-        line.text[n++] = *s;
+        line[n++] = *s;
     }
     for (const char* s = b; *s != 0 && n < SCENE_TEXT_MAX; s++) {
-        line.text[n++] = *s;
+        line[n++] = *s;
     }
     for (const char* s = c; *s != 0 && n < SCENE_TEXT_MAX; s++) {
-        line.text[n++] = *s;
+        line[n++] = *s;
     }
-    line.n.text_size = n;
-    cell_assert(cell_node_put(&line.n) > 0);
+    label(id, parent, x, y, color, line, n);
 }
 
 /* The message's thumbnail: the first block of its photo, a word per
@@ -138,7 +125,6 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
         SAY("board: no compositor: no view\n");
         return;
     }
-    const uint8_t*    font = cell_font();
     struct scene_node n;
     memset(&n, 0, sizeof n);
     n.id = 1; /* the background */
@@ -160,7 +146,7 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
         *d++ = digits[--k];
     }
     *d = 0;
-    text_line(2, 0, 16, 12, 0x3C003C003C003C00ULL, font, count, " messages, newest first", "");
+    text_line(4, 0, 16, 12, 0x3C003C003C003C00ULL, count, " messages, newest first", "");
     memset(&n, 0, sizeof n);
     n.id = 3; /* the list: a clipping group */
     n.kind = SCENE_NODE_GROUP;
@@ -174,7 +160,8 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
     for (const struct message* m = b->newest; m != NULL && i < 64; m = m->next, i++) {
         thumbnail(m, &r);
         memset(&n, 0, sizeof n);
-        n.id = 10 + i * 2;
+        /* One thumbnail and up to seven 16-glyph packets for name, separator and message. */
+        n.id = 10 + i * 8;
         n.parent = 3;
         n.kind = SCENE_NODE_BOX;
         n.y = (float)(i * ROW_H);
@@ -186,12 +173,11 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
         memcpy(n.resource, r.hash, sizeof n.resource);
         cell_assert(cell_node_put(&n) > 0);
         text_line(
-            11 + i * 2,
+            11 + i * 8,
             3,
             THUMB + 16,
             (float)(i * ROW_H + 24),
             0x3C0039F739F739F7ULL,
-            font,
             m->by->name,
             ": ",
             m->text);

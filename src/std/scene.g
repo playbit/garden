@@ -8,9 +8,6 @@
 -- message) and received as bytes that decode verifies per kind after the
 -- leading word is read. The ring of node records is a Memory object
 -- written with store at the ring's head, by put, one ring to a program.
--- The font is the runtime's (cell/font.c), drawn here from a copy of its
--- glyph table, since cell_font sends through the C scene library's own
--- channel.
 
 -- What a compositor's client puts on its boot endpoint and gets back: the
 -- bytes of one of cell/scene.h's messages, its leading word the kind, under
@@ -192,7 +189,7 @@ type Record = rec size u32, kind RecordKind, seq u64
 -- its parent, kept on the display: a menu (cell/scene.h, "Surfaces").
 -- A Canvas shows the draws of its display list, clipped to its
 -- rectangle (std.scene.list).
-type NodeKind = enum#u32 Group#1 | Box#2 | Text#3 | Cell#4 | Outline#5 | GlyphRun#6 | Surface#7 | Canvas#8
+type NodeKind = enum#u32 Group#1 | Box#2 | Cell#4 | Outline#5 | GlyphRun#6 | Surface#7 | Canvas#8
 
 -- How many surfaces a scene holds, and how near a display's edge the
 -- compositor leaves one (cell/scene.h).
@@ -331,7 +328,7 @@ fn round r f32 -> arr 4 f32 = {
 global seq u64
 global tail int
 
--- A record of the node and its text into the ring, padded to 16 behind a
+-- A record of the node and its payload into the ring, padded to 16 behind a
 -- padding record when it would cross the end (cell/scene.h): the head is
 -- the free-running count of bytes written, the tail the compositor's of
 -- bytes read, told in its last Frame, and the store of the head is what
@@ -469,14 +466,14 @@ fn publish ring view byte, pos int, body int = {
 }
 
 -- The resources: an image, straight RGBA8 Display P3 or linear RGBA16Float, rows
--- top down, a font atlas of cells in a row, or a prepared quadratic outline.
+-- top down, a prepared quadratic outline or a COLRv1 font.
 
 fn samename a arr 32 byte, b arr 32 byte -> bool = {
   for i in 0..32 { if a[i] != b[i] then return false }
   true
 }
 
-type ResourceKind = enum#u32 NoResource#0 | ImageResource#1 | FontResource#2 | OutlineResource#3 | ColorFontResource#4
+type ResourceKind = enum#u32 NoResource#0 | ImageResource#1 | OutlineResource#3 | ColorFontResource#4
 
 const FORMAT_RGBA8 u32 = 1
 const FORMAT_RGBA16F u32 = 2
@@ -486,133 +483,9 @@ type Resource = rec
   kind ResourceKind,
   w u32,
   h u32,
-  cellw u32,
-  cellh u32,
-  first u32,
-  count u32,
   format u32,
   size u64,
   hash arr 32 byte
-
--- The runtime's font as a resource (docs/m4.md 5.2): 95 cells of 8 x 16
--- for code points 32 to 126 in a row, a glyph of 5 x 9 drawn in each one
--- pixel in from the left and three down, RGBA8 white; the
--- hash of the atlas is the name text nodes use.
-fn sendfont ch wchan Msg -> arr 32 byte = {
-  let obj = try memcreate 49152
-  atlas (try map u32 obj)
-  let bytes = try map obj
-  let hash = sha256 bytes[0..48640]
-  let r = Resource { kind = FontResource, format = FORMAT_RGBA8, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash }
-  try sendraw ch (encode Up { kind = MsgResource, resource = r, tag = 1 }) (Some obj)
-  hash
-}
-
--- The glyphs of cell/font.c, nine rows of five per code point from the
--- space, "#" a pixel and "/" between rows.
-fn atlas px view u32 = {
-  glyph px 0 "...../...../...../...../...../...../...../...../....."
-  glyph px 1 "..#../..#../..#../..#../..#../...../..#../...../....."
-  glyph px 2 ".#.#./.#.#./.#.#./...../...../...../...../...../....."
-  glyph px 3 ".#.#./.#.#./#####/.#.#./#####/.#.#./.#.#./...../....."
-  glyph px 4 "..#../.####/#.#../.###./..#.#/####./..#../...../....."
-  glyph px 5 "##.../##..#/...#./..#../.#.../#..##/...##/...../....."
-  glyph px 6 ".##../#..#./#.#../.#.../#.#.#/#..#./.##.#/...../....."
-  glyph px 7 "..#../..#../.#.../...../...../...../...../...../....."
-  glyph px 8 "...#./..#../.#.../.#.../.#.../..#../...#./...../....."
-  glyph px 9 ".#.../..#../...#./...#./...#./..#../.#.../...../....."
-  glyph px 10 "...../..#../#.#.#/.###./#.#.#/..#../...../...../....."
-  glyph px 11 "...../..#../..#../#####/..#../..#../...../...../....."
-  glyph px 12 "...../...../...../...../...../..##./..#../.#.../....."
-  glyph px 13 "...../...../...../#####/...../...../...../...../....."
-  glyph px 14 "...../...../...../...../...../.##../.##../...../....."
-  glyph px 15 "....#/...#./...#./..#../.#.../.#.../#..../...../....."
-  glyph px 16 ".###./#...#/#..##/#.#.#/##..#/#...#/.###./...../....."
-  glyph px 17 "..#../.##../..#../..#../..#../..#../.###./...../....."
-  glyph px 18 ".###./#...#/....#/...#./..#../.#.../#####/...../....."
-  glyph px 19 "#####/...#./..#../...#./....#/#...#/.###./...../....."
-  glyph px 20 "...#./..##./.#.#./#..#./#####/...#./...#./...../....."
-  glyph px 21 "#####/#..../####./....#/....#/#...#/.###./...../....."
-  glyph px 22 "..##./.#.../#..../####./#...#/#...#/.###./...../....."
-  glyph px 23 "#####/....#/...#./..#../.#.../.#.../.#.../...../....."
-  glyph px 24 ".###./#...#/#...#/.###./#...#/#...#/.###./...../....."
-  glyph px 25 ".###./#...#/#...#/.####/....#/...#./.##../...../....."
-  glyph px 26 "...../.##../.##../...../.##../.##../...../...../....."
-  glyph px 27 "...../.##../.##../...../.##../..#../.#.../...../....."
-  glyph px 28 "...#./..#../.#.../#..../.#.../..#../...#./...../....."
-  glyph px 29 "...../...../#####/...../#####/...../...../...../....."
-  glyph px 30 ".#.../..#../...#./....#/...#./..#../.#.../...../....."
-  glyph px 31 ".###./#...#/....#/...#./..#../...../..#../...../....."
-  glyph px 32 ".###./#...#/#.###/#.#.#/#.###/#..../.###./...../....."
-  glyph px 33 ".###./#...#/#...#/#####/#...#/#...#/#...#/...../....."
-  glyph px 34 "####./#...#/#...#/####./#...#/#...#/####./...../....."
-  glyph px 35 ".###./#...#/#..../#..../#..../#...#/.###./...../....."
-  glyph px 36 "###../#..#./#...#/#...#/#...#/#..#./###../...../....."
-  glyph px 37 "#####/#..../#..../####./#..../#..../#####/...../....."
-  glyph px 38 "#####/#..../#..../####./#..../#..../#..../...../....."
-  glyph px 39 ".###./#...#/#..../#.###/#...#/#...#/.####/...../....."
-  glyph px 40 "#...#/#...#/#...#/#####/#...#/#...#/#...#/...../....."
-  glyph px 41 ".###./..#../..#../..#../..#../..#../.###./...../....."
-  glyph px 42 "..###/...#./...#./...#./...#./#..#./.##../...../....."
-  glyph px 43 "#...#/#..#./#.#../##.../#.#../#..#./#...#/...../....."
-  glyph px 44 "#..../#..../#..../#..../#..../#..../#####/...../....."
-  glyph px 45 "#...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#/...../....."
-  glyph px 46 "#...#/#...#/##..#/#.#.#/#..##/#...#/#...#/...../....."
-  glyph px 47 ".###./#...#/#...#/#...#/#...#/#...#/.###./...../....."
-  glyph px 48 "####./#...#/#...#/####./#..../#..../#..../...../....."
-  glyph px 49 ".###./#...#/#...#/#...#/#.#.#/#..#./.##.#/...../....."
-  glyph px 50 "####./#...#/#...#/####./#.#../#..#./#...#/...../....."
-  glyph px 51 ".####/#..../#..../.###./....#/....#/####./...../....."
-  glyph px 52 "#####/..#../..#../..#../..#../..#../..#../...../....."
-  glyph px 53 "#...#/#...#/#...#/#...#/#...#/#...#/.###./...../....."
-  glyph px 54 "#...#/#...#/#...#/#...#/#...#/.#.#./..#../...../....."
-  glyph px 55 "#...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#/...../....."
-  glyph px 56 "#...#/#...#/.#.#./..#../.#.#./#...#/#...#/...../....."
-  glyph px 57 "#...#/#...#/.#.#./..#../..#../..#../..#../...../....."
-  glyph px 58 "#####/....#/...#./..#../.#.../#..../#####/...../....."
-  glyph px 59 ".###./.#.../.#.../.#.../.#.../.#.../.###./...../....."
-  glyph px 60 "#..../.#.../.#.../..#../...#./...#./....#/...../....."
-  glyph px 61 ".###./...#./...#./...#./...#./...#./.###./...../....."
-  glyph px 62 "..#../.#.#./#...#/...../...../...../...../...../....."
-  glyph px 63 "...../...../...../...../...../...../#####/...../....."
-  glyph px 64 ".#.../..#../...#./...../...../...../...../...../....."
-  glyph px 65 "...../...../.###./....#/.####/#...#/.####/...../....."
-  glyph px 66 "#..../#..../####./#...#/#...#/#...#/####./...../....."
-  glyph px 67 "...../...../.###./#..../#..../#...#/.###./...../....."
-  glyph px 68 "....#/....#/.####/#...#/#...#/#...#/.####/...../....."
-  glyph px 69 "...../...../.###./#...#/#####/#..../.###./...../....."
-  glyph px 70 "..##./.#..#/.#.../###../.#.../.#.../.#.../...../....."
-  glyph px 71 "...../...../.####/#...#/#...#/.####/....#/#...#/.###."
-  glyph px 72 "#..../#..../####./#...#/#...#/#...#/#...#/...../....."
-  glyph px 73 "..#../...../.##../..#../..#../..#../.###./...../....."
-  glyph px 74 "...#./...../..##./...#./...#./...#./...#./#..#./.##.."
-  glyph px 75 "#..../#..../#..#./#.#../##.../#.#../#..#./...../....."
-  glyph px 76 ".##../..#../..#../..#../..#../..#../.###./...../....."
-  glyph px 77 "...../...../##.#./#.#.#/#.#.#/#.#.#/#...#/...../....."
-  glyph px 78 "...../...../####./#...#/#...#/#...#/#...#/...../....."
-  glyph px 79 "...../...../.###./#...#/#...#/#...#/.###./...../....."
-  glyph px 80 "...../...../####./#...#/#...#/####./#..../#..../#...."
-  glyph px 81 "...../...../.####/#...#/#...#/.####/....#/....#/....#"
-  glyph px 82 "...../...../#.##./##..#/#..../#..../#..../...../....."
-  glyph px 83 "...../...../.####/#..../.###./....#/####./...../....."
-  glyph px 84 ".#.../.#.../###../.#.../.#.../.#..#/..##./...../....."
-  glyph px 85 "...../...../#...#/#...#/#...#/#..##/.##.#/...../....."
-  glyph px 86 "...../...../#...#/#...#/#...#/.#.#./..#../...../....."
-  glyph px 87 "...../...../#...#/#...#/#.#.#/#.#.#/.#.#./...../....."
-  glyph px 88 "...../...../#...#/.#.#./..#../.#.#./#...#/...../....."
-  glyph px 89 "...../...../#...#/#...#/#...#/.####/....#/#...#/.###."
-  glyph px 90 "...../...../#####/...#./..#../.#.../#####/...../....."
-  glyph px 91 "...##/..#../..#../.#.../..#../..#../...##/...../....."
-  glyph px 92 "..#../..#../..#../..#../..#../..#../..#../...../....."
-  glyph px 93 "##.../..#../..#../...#./..#../..#../##.../...../....."
-  glyph px 94 "...../...../.#..#/#.#.#/#..#./...../...../...../....."
-}
-
-fn glyph px view u32, g int, s str = {
-  for r in 0..9 {
-    for c in 0..5 { if s[r * 6 + c] == 35 then { px[(3 + r) * 760 + g * 8 + 1 + c] = 0xFFFFFFFF } }
-  }
-}
 
 -- Successive primary presses can form one gesture within half a second
 -- and five scene units of the preceding press on each axis.

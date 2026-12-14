@@ -35,7 +35,7 @@
  * limit is refused with a line. */
 #define SCENE_CLIENTS_MAX  7
 #define SCENE_NODE_MAX     4096              /* per client: a screen of text is a few hundred */
-#define SCENE_TEXT_MAX     256               /* a line, not a paragraph */
+#define SCENE_TEXT_MAX     256               /* placements, optional offsets and source */
 #define SCENE_DEPTH_MAX    32                /* the renderer's stack */
 #define SCENE_RING_SIZE    SYS_U64(0x100000) /* 1 MiB: 5,040 box puts after the header */
 #define SCENE_RESOURCE_MAX 192 /* the compositor's capabilities to resources at once, */
@@ -101,8 +101,7 @@
  * whose standard deviation is blur units, a shadow: each pixel takes the
  * Gaussian's integral over the shape, so the fill spreads past its edge
  * and thins inside it. Such a box has no border. */
-#define SCENE_NODE_BOX  2
-#define SCENE_NODE_TEXT 3 /* the text after the record, with a font resource */
+#define SCENE_NODE_BOX 2
 /* CELL: the tree of the client of cell, its origin at the node's, clipped
  * to w x h, to the node's radii and to the home's groups around it; w x h
  * is the client's tile: its
@@ -428,7 +427,7 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  *
  * A field that a node's kind does not name below is zero, as a number: a
  * binary32's negative zero is zero. */
-struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph placements */
+struct scene_node {        /* 192 bytes, then text_size bytes: glyph run payload */
                            /* and the said_size bytes they say */
     uint32_t id;           /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
     uint32_t parent;       /* 0 the root, or a node of this client */
@@ -439,7 +438,7 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
                            /* glyph run: bounds; cell: the tile; surface: what is kept */
                            /* on the display */
     float    radii[4];     /* box, cell, group: the corners' radii, from the top left clockwise */
-    uint64_t color;        /* box: a COLOR paint's fill; text, outline, glyph run: the ink; */
+    uint64_t color;        /* box: a COLOR paint's fill; outline, glyph run: the ink; */
                            /* group: with SCENE_NODE_OPACITY, its opacity as the alpha */
     uint64_t border_color; /* box: its border's */
     float    border;       /* box: the border's width; 0 for none */
@@ -454,9 +453,9 @@ struct scene_node {        /* 192 bytes, then text_size bytes: UTF-8, or glyph p
     uint32_t flags;  /* SCENE_NODE_*, or 0 */
     uint32_t curve;  /* SCENE_CURVE_* */
     uint32_t duration_ms;  /* with a curve: how long the motion takes; else zero */
-    uint32_t text_size;    /* TEXT or GLYPH_RUN payload bytes, 0..SCENE_TEXT_MAX */
+    uint32_t text_size;    /* GLYPH_RUN payload bytes, 0..SCENE_TEXT_MAX */
     uint32_t cell;         /* CELL: the cell whose client it shows */
-    uint8_t  resource[32]; /* IMAGE paint, text font, outline or glyph run: the hash; else zero */
+    uint8_t  resource[32]; /* IMAGE paint, outline or glyph run: the hash; else zero */
     float    bounce;       /* CURVE_SPRING: -SCENE_BOUNCE_MAX to SCENE_BOUNCE_MAX; else zero */
     uint32_t said_size;    /* glyph run: the payload's last bytes, the UTF-8 it shows; else zero */
     float    blur;         /* box, COLOR paint, no border: its Gaussian's standard deviation; */
@@ -564,7 +563,7 @@ struct scene_ring {
     uint8_t  pad[48];
 };
 
-#define SCENE_RECORD_NODE_PUT     1 /* a struct scene_node and its text */
+#define SCENE_RECORD_NODE_PUT     1 /* a struct scene_node and its payload */
 #define SCENE_RECORD_NODE_DELETE  2 /* a uint32_t id: the node and its subtree go */
 #define SCENE_RECORD_PAD          3 /* nothing: fills the ring to its end */
 #define SCENE_RECORD_NODE_STATE   4 /* a struct scene_state: how a node looks in a state */
@@ -690,8 +689,7 @@ struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
 #define SCENE_RESOURCE_COLOR_FONT 4 /* sfnt bytes for runtime COLRv1 glyph runs, size and hash */
 #define SCENE_RESOURCE_IMAGE      1 /* rows top down in the declared format */
 #define SCENE_RESOURCE_OUTLINE    3 /* linear RGBA8 words: std.outline.prepare */
-#define SCENE_RESOURCE_FONT       2 /* an image of count cells of cell_w x cell_h, in a row */
-/* A side of an image or an atlas, at most; the size caps the area. 8192
+/* A side of an image, at most; the size caps the area. 8192
  * is the largest side of a texture a WebGPU device has by default, and
  * the compositor makes a texture of each resource (docs/m7.md 7). */
 #define SCENE_IMAGE_SIDE_MAX 8192
@@ -699,14 +697,12 @@ struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
 #define SCENE_FORMAT_RGBA8   1 /* straight Display P3, sRGB transfer curve */
 #define SCENE_FORMAT_RGBA16F 2 /* straight linear extended Display P3, finite RGB */
 
-struct scene_resource {      /* in the RESOURCE message; the bytes are in the object */
-    uint32_t kind;           /* SCENE_RESOURCE_* */
-    uint32_t w, h;           /* the image's size, or the atlas's */
-    uint32_t cell_w, cell_h; /* font: one glyph's box; else zero */
-    uint32_t first, count;   /* font: the code points, first..first + count - 1; else zero */
-    uint32_t format;         /* SCENE_FORMAT_*; font atlases use RGBA8 coverage in alpha */
-    uint64_t size;           /* the bytes, from the object's start */
-    uint8_t  hash[32];       /* SHA-256 of the bytes: the name nodes use */
+struct scene_resource { /* in the RESOURCE message; the bytes are in the object */
+    uint32_t kind;      /* SCENE_RESOURCE_* */
+    uint32_t w, h;      /* image or outline dimensions */
+    uint32_t format;    /* SCENE_FORMAT_* */
+    uint64_t size;      /* the bytes, from the object's start */
+    uint8_t  hash[32];  /* SHA-256 of the bytes: the name nodes use */
 };
 
 /* ---- Messages ---------------------------------------------------------------- */
@@ -960,7 +956,7 @@ union scene_reply {
 /* cell_scene_open, once, with the boot info: the ring made and sent, the
  * root's size and the period asked and put in info; 0, or SYS_E_INVALID
  * when the cell has no Channel to a compositor. cell_node_put: the record,
- * with text_size payload bytes following it in RAM for TEXT or GLYPH_RUN, into
+ * with text_size payload bytes following it in RAM for GLYPH_RUN, into
  * the ring; its sequence number, or SYS_E_FULL when the ring is full,
  * which a present and a wait for its frame cure. cell_node_delete: the
  * same for a delete. cell_present: the doorbell. cell_next: a FRAME for
@@ -982,9 +978,7 @@ int64_t  cell_next(void);
 int64_t  cell_resource_put(struct scene_resource* r, const void* bytes);
 uint32_t cell_scene_event(union scene_reply* reply);
 void     cell_scene_follow_size(void);
-/* The runtime's font (cell/font.c), sent as a resource the first time: the
- * hash text nodes name, 32 bytes. After cell_scene_open. */
-const uint8_t* cell_font(void);
+
 _Static_assert(sizeof(struct scene_node) == 192, "a node record is 192 bytes");
 _Static_assert(offsetof(struct scene_node, blur) == 172, "a node's blur is at 172");
 _Static_assert(offsetof(struct scene_node, effect) == 176, "a node's effect is at 176");
@@ -993,11 +987,11 @@ _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes")
 _Static_assert(sizeof(struct scene_list) == 8, "a list's header is 8 bytes");
 _Static_assert(sizeof(struct scene_texture) == 20, "a canvas's texture is 20 bytes");
 _Static_assert(sizeof(struct scene_state) == 40, "a state is 40 bytes");
-_Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
+_Static_assert(sizeof(struct scene_resource) == 56, "a resource is 56 bytes");
 _Static_assert(
-    sizeof(struct scene_msg_client) == 144 && offsetof(struct scene_msg_client, object) == 80
-        && offsetof(struct scene_msg_client, reply) == 96
-        && offsetof(struct scene_msg_client, caret) == 112,
+    sizeof(struct scene_msg_client) == 128 && offsetof(struct scene_msg_client, object) == 64
+        && offsetof(struct scene_msg_client, reply) == 80
+        && offsetof(struct scene_msg_client, caret) == 96,
     "client message keeps its object and reply slots before the caret");
 _Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 bytes");
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");

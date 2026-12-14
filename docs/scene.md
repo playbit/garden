@@ -22,11 +22,11 @@ and what is open.
 
 | Part | What it is | Source |
 |---|---|---|
-| Node kinds | GROUP, BOX, TEXT, CELL, OUTLINE, GLYPH_RUN, SURFACE, CANVAS. A record is 192 bytes, in float units | `cell/scene.h` |
+| Node kinds | GROUP, BOX, CELL, OUTLINE, GLYPH_RUN, SURFACE, CANVAS. A record is 192 bytes, in float units | `cell/scene.h` |
 | Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
 | Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
-| Renderer | One pipeline of the painter's own, 128-byte float instances: a box with radii, fill and border, a bitmap glyph, an outline. An effect has a pipeline of its own, built when it is first drawn (3.7). Glyph runs and emoji have their own paths | `std.paint`, `std.fx` |
+| Renderer | One pipeline of the painter's own, 128-byte float instances: a box with radii, fill and border, an outline. An effect has a pipeline of its own, built when it is first drawn (3.7). Glyph runs and emoji have their own paths | `std.paint`, `std.fx` |
 | Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
@@ -187,8 +187,7 @@ the same scene. That run's display position plus its first placement
 gives the row's starting x and baseline. The compositor rounds each to
 a device pixel and shifts all the row's glyphs by the same amount,
 including glyphs in later packets. A missing id, another kind of node
-or another parent makes the run use its own first placement. Fixed-cell
-text also starts on a device pixel. A frame keeps its placement when a
+or another parent makes the run use its own first placement. A frame keeps its placement when a
 group moves again or its first glyph run changes. Packet origins, the
 row's shift and signed 26.6 glyph offsets are added in binary64 before
 conversion to the painter's binary32 coordinates. A far-off packet

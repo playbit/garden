@@ -112,6 +112,9 @@ fn pointword p Point, b Bounds -> u32 = {
   x | y << 16
 }
 
+-- Padding on each side as a fraction of the longer ink dimension.
+const PAD f32 = 0.125
+
 -- Choose a padded quad so fragments just outside the ink receive coverage.
 -- Reject an unfinished contour and an inkless path before touching the output.
 -- Include both adjacent bands at a quantized boundary.
@@ -133,7 +136,7 @@ fn prepare path ref Path, words view byte, first int -> opt Prepared = {
   let w = xmax - xmin
   let h = ymax - ymin
   if !(w > 0 && h > 0 && w < 1000000000000.0 && h < 1000000000000.0) then return None
-  let pad = high w h * 0.125
+  let pad = high w h * PAD
   let b = Bounds { xmin - pad, ymin - pad, w + 2 * pad, h + 2 * pad }
   var marks = buffer 255 u32
   if !crossings.find segments b (ref marks) then return None

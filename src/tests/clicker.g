@@ -13,7 +13,7 @@
 -- ./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250
 -- _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.g.bin
 -- The protocol is cell/scene.h's, spoken in the language by scene
--- (src/std/scene.g): the messages, the ring of node records and the font.
+-- (src/std/scene.g): the messages, the ring of node records and positioned glyphs.
 -- run: clicker: pointer enter node 10 at 60,40, t <ms> ms
 -- run: ... one line per pointer and key message of tests/clicker.input
 -- run: clicker: 14 pointer messages, 2 key messages; on: 16
@@ -32,7 +32,6 @@ fn main = {
   let reply = try recv inbox
   let info = try decode scene.Info reply
   if info.kind != scene.MsgInfo then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n"
-  font = scene.sendfont (clone out)
   layout bytes info
   if info.period == 0 then panic "clicker: FAILED: a period of zero\n"
   let frames = int ((4000000000 + info.period / 2) / info.period)
@@ -171,6 +170,8 @@ global clicked u32
 global when u64
 
 -- The line under the grid: which box was clicked last and when.
+-- Sixteen placements leave room for the whole label on the first packet.
+-- The face name is the SHA-256 of src/std/text/inter.ttf in little-endian words.
 fn line ring view byte = {
   var t = buffer 64 byte
   for c in "clicked: " { push t c }
@@ -182,7 +183,56 @@ fn line ring view byte = {
     digits t (int when)
     for c in " ms" { push t c }
   }
-  std.scene.put ring { id = LINE_ID, kind = std.scene.Text, x = 40, y = f32 (60 + rows * step + 20), color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len]
+  var name = arr 32 byte
+  store name 0 (u64 0x11B52FE5F54A04DC)
+  store name 8 (u64 0xB9707A40077E2ED4)
+  store name 16 (u64 0x55565990F088B2AA)
+  store name 24 (u64 0x715F3B891776B8DA)
+  var x = 40
+  let packets = (t.len + 15) / 16
+  for i in 0..packets {
+    var payload = buffer 256 byte
+    var pen = 0
+    let end = (i + 1) * 16
+    for j in i * 16..(if end < t.len then end else t.len) {
+      let id, advance = letter t[j]
+      for b in encode (std.scene.Placement { id, i32 (pen * 64), 13 * 64 }) { push payload b }
+      pen = pen + advance
+    }
+    if i == 0 then for b in t { push payload b }
+    std.scene.put ring { id = LINE_ID + u32 i, kind = std.scene.GlyphRun, rowfirst = LINE_ID, x = f32 x, y = f32 (60 + rows * step + 20), w = f32 pen, h = 16, em = 14, weight = 16384, color = WHITE, resource = name, textsize = u32 payload.len, saidsize = (if i == 0 then u32 t.len else 0) } payload[0..payload.len]
+    x = x + pen
+  }
+  for i in packets..previous_packets { assert std.scene.trydelete ring (LINE_ID + u32 i) }
+  previous_packets = packets
+}
+
+global previous_packets int
+
+-- This fixture travels with std.scene alone in the source-sharing tests.
+-- Only the letters of its label, in the same 14-unit Inter as the C twin.
+fn letter c byte -> u32, int = {
+  if c == " "[0] then return 246, 4
+  if c == "+"[0] then return 200, 9
+  if c >= "0"[0] && c <= "9"[0] then {
+    let digit = int (c - "0"[0])
+    let advance = if digit == 1 then 6 else if digit == 5 || digit == 7 then 8 else 9
+    return u32 (147 + digit), advance
+  }
+  if c == ":"[0] then return 189, 4
+  if c == "a"[0] then return 68, 8
+  if c == "c"[0] then return 79, 8
+  if c == "d"[0] then return 82, 9
+  if c == "e"[0] then return 83, 8
+  if c == "i"[0] then return 92, 3
+  if c == "k"[0] then return 100, 8
+  if c == "l"[0] then return 102, 3
+  if c == "m"[0] then return 104, 12
+  if c == "n"[0] then return 106, 8
+  if c == "o"[0] then return 109, 8
+  if c == "s"[0] then return 122, 7
+  if c == "t"[0] then return 125, 5
+  panic "unexpected clicker label"
 }
 
 -- A number of units, as tests/clicker.c prints it: whole, or to two
@@ -223,6 +273,3 @@ fn what w std.scene.PointerAction -> str = match w {
 }
 
 fn keyword v std.scene.KeyAction -> str = if v == std.scene.KeyDown then " down" else if v == std.scene.KeyUp then " up" else " repeat"
-
--- The font's name, once std.scene.sendfont has sent it: what a text node names.
-global font arr 32 byte

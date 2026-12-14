@@ -7,7 +7,7 @@
  * 240 frames at 60 Hz, 480 at 120, then exits.
  *   ./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250
  * _build/apps/compositor.g.bin _build/tests/clicker.bin _build/apps/gpu.g.bin */
-#include "cell/cell.h"
+#include "tests/scene_label.h"
 
 #define SAY(s)  cell_write(s, sizeof s - 1)
 #define ROWS    3
@@ -16,11 +16,10 @@
 #define BOX_H   80
 #define SECONDS 4 /* of the display's frames: the scripts fit in them */
 
-static const uint8_t* font;
-static uint8_t        on[ROWS * COLS];
-static uint32_t       pointer_messages;
-static uint32_t       key_messages;
-static uint64_t       first_ns; /* the first pointer message's time: the line's zero */
+static uint8_t  on[ROWS * COLS];
+static uint32_t pointer_messages;
+static uint32_t key_messages;
+static uint64_t first_ns; /* the first pointer message's time: the line's zero */
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -82,25 +81,15 @@ static void box(uint32_t i) {
  * first pointer message, to 10 ms, so that a scripted boot's frames hash
  * the same as the last boot's. */
 static void line(uint32_t i, uint64_t when_ms) {
-    struct {
-        struct scene_node n;
-        char              text[SCENE_TEXT_MAX];
-    } t;
-    memset(&t.n, 0, sizeof t.n);
-    t.n.id = 2;
-    t.n.kind = SCENE_NODE_TEXT;
-    t.n.x = 40;
-    t.n.y = 440;
-    t.n.color = 0x3C003C003C003C00ULL;
-    memcpy(t.n.resource, font, sizeof t.n.resource);
+    char        text[64];
     const char* a = "clicked: ";
     uint32_t    k = 0;
     while (a[k] != 0) {
-        t.text[k] = a[k];
+        text[k] = a[k];
         k++;
     }
     if (i == 0) {
-        memcpy(t.text + k, "none", 4);
+        memcpy(text + k, "none", 4);
         k += 4;
     } else {
         char     d[20];
@@ -111,9 +100,9 @@ static void line(uint32_t i, uint64_t when_ms) {
             v /= 10;
         } while (v != 0);
         while (m != 0) {
-            t.text[k++] = d[--m];
+            text[k++] = d[--m];
         }
-        memcpy(t.text + k, " at +", 5);
+        memcpy(text + k, " at +", 5);
         k += 5;
         v = when_ms;
         m = 0;
@@ -122,13 +111,16 @@ static void line(uint32_t i, uint64_t when_ms) {
             v /= 10;
         } while (v != 0);
         while (m != 0) {
-            t.text[k++] = d[--m];
+            text[k++] = d[--m];
         }
-        memcpy(t.text + k, " ms", 3);
+        memcpy(text + k, " ms", 3);
         k += 3;
     }
-    t.n.text_size = k;
-    put(&t.n);
+    static uint32_t end = 2;
+    uint32_t        next = label(2, 0, 40, 440, 0x3C003C003C003C00ULL, text, k);
+    while (end > next)
+        cell_assert(cell_node_delete(--end) > 0);
+    end = next;
 }
 
 static void say_pointer(const struct scene_msg_pointer* p) {
@@ -170,7 +162,6 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_scene_open(boot, &info) != 0) {
         fail("opening the scene: run with compositor=0 and the compositor first");
     }
-    font = cell_font();
     struct scene_node bg;
     memset(&bg, 0, sizeof bg);
     bg.id = 1;

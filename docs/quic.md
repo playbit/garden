@@ -204,6 +204,8 @@ flowchart LR
     Dispatcher -->|Stream operations| Streams[Stream windows and byte offsets]
     Network[UDP Channel] -->|Packets and route| Dispatcher
     Dispatcher -->|Earliest deadline| Wait[G select]
+    Wait -->|Timed scheduler wait| Ring[WAIT then CLOCK]
+    Ring -->|Time after WAIT| Wait
     Wait -->|Input or timeout| Dispatcher
     Dispatcher -->|Datagram and time| Transport[QUIC packet engine]
     Transport <--> TLS[Authenticated TLS 1.3 handshake]
