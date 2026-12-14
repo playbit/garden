@@ -463,7 +463,9 @@ _Static_assert(PORT_COUNT <= CAP_AHEAD_MAX, "a table has a record for every port
 static void give_port(uint32_t which, uint32_t kind) {
     uint32_t p0; /* the port's end: what is sent there goes out */
     uint32_t p1; /* the cell's end: the port's bytes queue here */
-    object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_BEDROCK, NULL, &p0, &p1);
+    if (!object_create_channel(
+            SYS_CHANNEL_DEPTH, CHANNEL_TO_SECOND, OBJECT_OWNER_BEDROCK, NULL, &p0, &p1))
+        bedrock_die("no room for a boot Channel");
     bedrock_holds(p0);
     endpoint_count_ahead(p1, &bedrock_init_cell->caps, bedrock_init_cell->index);
     struct sys_boot_message m;
@@ -600,7 +602,9 @@ static void give_instance(uint32_t ep, uint32_t object, int network, int dhcp) {
     if (network) {
         uint32_t device;
         uint32_t cell;
-        object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_BEDROCK, NULL, &device, &cell);
+        if (!object_create_channel(
+                SYS_CHANNEL_DEPTH, CHANNEL_TO_SECOND, OBJECT_OWNER_BEDROCK, NULL, &device, &cell))
+            bedrock_die("no room for a boot Channel");
         bedrock_holds(device);
         udp_open(cell, device, dhcp);
         caps[1] = (struct msg_cap){
@@ -668,7 +672,9 @@ static void give_init(
     }
     uint32_t b0;
     uint32_t b1;
-    object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_BEDROCK, NULL, &b0, &b1);
+    if (!object_create_channel(
+            SYS_CHANNEL_DEPTH, CHANNEL_TO_SECOND, OBJECT_OWNER_BEDROCK, NULL, &b0, &b1))
+        bedrock_die("no room for a boot Channel");
     bedrock_holds(b0); /* the far end is Bedrock's for the run (docs/mailbox.md 1) */
     int64_t h = cell_cap_give(c, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     if (h < 0) {
@@ -2113,10 +2119,10 @@ int64_t bedrock_request_program(struct cell* c, const struct sys_program_key* ke
         return SYS_E_INVALID;
     if (object_queue(init_endpoint)->count >= SYS_CHANNEL_DEPTH - 1)
         return SYS_E_BUSY;
-    if (cell_cap_reserve(c, 1) < 0 || !channels_room(cell_share(c)))
-        return SYS_E_FULL;
     uint32_t rx, tx;
-    object_create_channel(1, c->charged, cell_share(c), &rx, &tx);
+    if (cell_cap_reserve(c, 1) < 0
+        || !object_create_channel(1, CHANNEL_TO_FIRST, c->charged, cell_share(c), &rx, &tx))
+        return SYS_E_FULL;
     int64_t handle = cell_cap_give(c, rx, SYS_RIGHT_RECV);
     if (handle < 0)
         bedrock_die("reserved program lookup capability");
@@ -2751,12 +2757,11 @@ static void boot_bare(
     {
         return;
     }
-    if (!channels_room(NULL)) {
-        bedrock_die("no room for the boot channel");
-    }
     uint32_t e0;
     uint32_t e1;
-    object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_BEDROCK, NULL, &e0, &e1);
+    if (!object_create_channel(
+            SYS_CHANNEL_DEPTH, CHANNEL_BOTH, OBJECT_OWNER_BEDROCK, NULL, &e0, &e1))
+        bedrock_die("no room for a boot Channel");
     int64_t h0 = cell_cap_give(
         bedrock_cell(0), e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     int64_t h1 = cell_cap_give(

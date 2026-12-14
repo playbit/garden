@@ -90,6 +90,10 @@ int64_t host_discard(void* at, uint64_t size) {
     return p == MAP_FAILED ? -errno : 0;
 }
 
+uint64_t room_absent(const uint8_t* at, uint64_t size) {
+    return room_shared_absent(at, size);
+}
+
 uint64_t room_page(void) {
     long page = sysconf(_SC_PAGESIZE);
     assert(page > 0);
