@@ -93,15 +93,6 @@
 /* A single transaction can name at most this many blocks. */
 #define OSTORE_TX_BLOCKS_MAX 1024
 #define OSTORE_NODE_PAGES    7 /* the longest node, OSTORE_FORM_UPPER_DENSE */
-/* A commit's allocation bound. Each nonzero write can take a whole block
- * and a level-1 node in its run. Each node needs a pair of reserved ranges.
- * The last record and block locate the previous path when counting a sorted list. */
-struct ostore_tx_size {
-    uint32_t blocks, data, nodes, records;
-    uint64_t last_rec, last_block;
-};
-#define OSTORE_TX_PAGES(size) \
-    ((size).data * (OSTORE_BLOCK_PAGES + 5) + (size).nodes * (2 * OSTORE_NODE_PAGES))
 /* A changed metadata page can have a distinct ancestor at each level
  * below the top. All pages of one tree share the level-four ancestor. */
 #define OSTORE_OWED(n)     (2 * (OSTORE_LEVELS * (uint64_t)(n) + 1))
@@ -333,7 +324,7 @@ struct ostore_reach {
     uint64_t pos;    /* its position at its level: the page, the block, ... */
 };
 
-/* A range of pages taken for nodes at a transaction's begin. */
+/* One run of pages, or one copy of a reserved node. */
 struct ostore_range {
     uint64_t page;
     uint32_t pages;
@@ -459,21 +450,16 @@ struct ostore {
 
     /* A transaction. */
     uint32_t            tx_open;
-    uint32_t            tx_obj; /* a block of the object being written changed */
-    uint32_t            tx_nranges;
-    uint32_t            tx_pair; /* the next pair of tx_range a node takes */
-    uint64_t            tx_keep; /* reserve at admission, floor for already promised writes */
-    uint64_t            tx_owed; /* what owed may be at its end: the begin's, and its records */
+    uint32_t            tx_obj;   /* a block of the object being written changed */
+    uint32_t            tx_paths; /* pairs still held by the current object's path */
+    struct ostore_pair* tx_path;
     uint64_t            tx_gen;
-    uint64_t            tx_blocks; /* the begin's */
     uint64_t            tx_written;
-    uint64_t            tx_data_left; /* how many changed blocks may still write nonzero content */
-    uint32_t            tx_records_left; /* the record changes admitted for the flush */
-    uint64_t            tx_rec;          /* the object being written, 0 for none yet */
+    uint64_t            tx_rec; /* the object being written, 0 for none yet */
     uint64_t            tx_block;
     struct ostore_ptr   tx_top;                  /* its new top so far */
     struct ostore_path  path[OSTORE_LEVELS + 1]; /* levels 2 to 4 */
-    struct ostore_range tx_range[OSTORE_TX_BLOCKS_MAX * 8];
+    struct ostore_range node_range[2];           /* one node being encoded */
 
     /* The flush. */
     uint32_t flush_state;
@@ -681,26 +667,26 @@ int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from);
 int64_t ostore_block_pages(
     struct ostore* s, uint64_t rec, uint64_t block, uint64_t pages[OSTORE_BLOCK_PAGES / 64]);
 
-/* The worst case for up to blocks writes, or a tighter bound made from
- * zero by counting the writes in transaction order. A zero result needs
- * no data or level-1 node. Shared ancestors and records count once. */
-struct ostore_tx_size ostore_tx_full(uint32_t blocks);
-void                  ostore_tx_count(
-    const struct ostore* s, struct ostore_tx_size* size, uint64_t rec, uint64_t block, int data);
-/* Reserve the transaction's nodes before any write. OSTORE_E_FULL if the
- * ranges, data pages, disk reserve or flush debt cannot all be covered. */
-int64_t ostore_tx_begin(struct ostore* s, struct ostore_tx_size size);
+/* All fallible admission precedes begin. Supply one object's reserved
+ * upper pairs at a time, held until the next object or end. Each object
+ * owes OSTORE_OWED(1) credits. Feed its blocks in increasing order. */
+void ostore_tx_begin(struct ostore* s);
+void ostore_tx_object(struct ostore* s, uint64_t rec, struct ostore_pair* path, uint32_t paths);
 /* Discard a complete leaf, including a known hash with no local pages.
  * Its ancestors must be readable. */
 int64_t ostore_tx_discard(struct ostore* s, uint64_t rec, uint64_t block);
 
-struct ostore_spill;
-/* Write one block from src. With spill NULL, install the new leaf in the
+struct ostore_target {
+    struct ostore_pair*    pair;   /* reserved with OSTORE_RUN_PAGES */
+    struct ostore_private* work;   /* NULL to install directly in the transaction */
+    int                    retain; /* keep unused capacity for a checked rewrite */
+};
+/* Write one block from src. With work NULL, install the new leaf in the
  * open transaction and release replaced places after checking relatives.
  * Supply the node from ostore_block_read. Write each object's blocks
  * together in increasing order.
  *
- * With a spill (ostore_private.h), verify the committed base from storage
+ * With private work (ostore_private.h), verify the committed base from storage
  * instead and keep the new leaf private. An unreadable base returns
  * OSTORE_E_IO before consuming any reservation.
  *
@@ -709,13 +695,13 @@ struct ostore_spill;
  * Reuse the other hashes without touching unmarked zero pages of src.
  * Return OSTORE_E_INVALID for a nonzero page past the object's size. */
 int64_t ostore_stage(
-    struct ostore*             s,
-    uint64_t                   rec,
-    uint64_t                   block,
-    const uint8_t*             src,
-    const uint64_t*            changed,
-    struct ostore_block*       node,
-    const struct ostore_spill* spill);
+    struct ostore*       s,
+    uint64_t             rec,
+    uint64_t             block,
+    const uint8_t*       src,
+    const uint64_t*      changed,
+    struct ostore_block* node,
+    struct ostore_target target);
 /* The nodes above the blocks written, twice, and the records: the
  * transaction's generation, a new one when a block was written, changed
  * or not, so that a commit of what was dirty is followed by a flush as

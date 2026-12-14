@@ -70,7 +70,7 @@ static uint64_t unlink_start_ns, reclaimed_ns;
 /* The volume a new store is formatted with, 8 GiB, or the largest the
  * device holds when that is smaller; it doubles as it fills (grown), to
  * the largest the device holds. Half of it is more than the reserve and
- * the largest transaction's pages (OSTORE_TX_PAGES of OSTORE_TX_BLOCKS_MAX
+ * the largest transaction's pages (OSTORE_TX_BLOCKS_MAX
  * blocks), so a refusal for want of pages finds it at least half used.
  * Its tables are 1 MiB of Bedrock's memory. */
 #define STORE_FIRST_PAGES (UINT64_C(1) << 21)
@@ -382,13 +382,11 @@ void store_identity(uint64_t id[2]) {
  * doubled, where the device holds a larger one and at least half of the
  * volume is in use (docs/store.md, "The device"). A refusal for want of
  * pages leaves less than half of a volume of STORE_FIRST_PAGES or more
- * free, more than the reserve and the largest transaction's pages
- * (OSTORE_TX_PAGES), once the flush a refusal is retried after has
- * paid what the last one owed; a refusal with half free is for something
- * else, the records' memory, and grows nothing. A volume grows between
- * flushes: everything so far flushed first, the flush in flight's end
- * told the cells (bedrock_flush). Whether it grew, for the caller to ask
- * again; a refusal of the tables' memory said and the volume left. */
+ * free, more than the reserve and the largest transaction's pages, once the flush a refusal is
+ * retried after has paid what the last one owed; a refusal with half free is for something else,
+ * the records' memory, and grows nothing. A volume grows between flushes: everything so far flushed
+ * first, the flush in flight's end told the cells (bedrock_flush). Whether it grew, for the caller
+ * to ask again; a refusal of the tables' memory said and the volume left. */
 static bool grown(void) {
     locked();
     if (st.tx_open || st.free_pages - st.promised >= st.pages / 2 || 2 * st.pages > st.largest) {
@@ -881,69 +879,42 @@ int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_P
 
 /* ---- Transactions ----------------------------------------------------- */
 
-/* Verify every spilled leaf before a single path, charge or reservation
- * changes. Then hand the existing allocator its own ranges back. */
-int64_t store_publish(const uint32_t* spaces, uint32_t n, uint32_t blocks) {
+/* A failure here must still leave the whole commit retryable. Do not
+ * transfer any path, pair or credit until all private leaves verify. */
+int64_t store_check(const uint32_t* spaces, uint32_t n) {
     locked();
-    struct ostore_tx_size size = { .blocks = blocks };
     for (uint32_t i = 0; i < n; i++) {
-        struct store_space_state* state = store_space_state(spaces[i]);
-        if (!state->groups)
-            continue;
-        size.records++;
-        size.nodes += state->paths;
-        uint32_t left = state->dirty;
-        for (struct store_edit* e = state->edits; e; e = e->next) {
+        const struct store_space_state* state = store_space_state(spaces[i]);
+        uint32_t                        left = state->dirty;
+        for (const struct store_edit* e = state->edits; e; e = e->next) {
             if (!left--)
                 bedrock_die("store: too many edits");
-            if (e->work.rec) {
-                if (ostore_check_work(&st, &e->work) < 0)
-                    return SYS_E_IO;
-            } else {
-                size.nodes++;
-                size.data++;
-            }
+            if (e->work.rec && ostore_check_work(&st, &e->work) < 0)
+                return SYS_E_IO;
         }
         if (left)
             bedrock_die("store: missing edits");
     }
-    for (uint32_t i = 0; i < n; i++) {
-        struct store_space_state* state = store_space_state(spaces[i]);
-        if (!state->groups)
-            continue;
-        ostore_use_work(&st, state->path, state->paths, OSTORE_OWED(1));
-        state->paths = state->groups = 0;
-        struct store_edit* e = state->edits;
-        for (uint32_t j = 0; j < state->dirty; j++, e = e->next)
-            if (!e->work.rec)
-                ostore_use_work(&st, &e->pair, 1, OSTORE_RUN_PAGES);
-    }
-    ostore_tx_reserved(&st, size);
     return 0;
+}
+
+/* The path writer borrows this Space's pairs through the next Space
+ * or transaction end. The store lock excludes changes to the Space. */
+void store_tx_space(uint32_t space) {
+    locked();
+    struct store_space_state* state = store_space_state(space);
+    if (!state->groups)
+        bedrock_die("store: no path reservation");
+    if (!st.tx_open)
+        ostore_tx_begin(&st);
+    ostore_tx_object(&st, rec_of(space), state->path, state->paths);
+    state->paths = state->groups = 0;
 }
 
 void store_adopt(struct store_edit* e) {
     locked();
     if (!st.tx_open || ostore_tx_adopt(&st, &e->work) < 0)
         bedrock_die("store: working leaf lost after verification");
-}
-
-int64_t store_tx_begin(struct ostore_tx_size size) {
-    locked();
-    require_store();
-    if (st.tx_open)
-        bedrock_die("store: a transaction begun inside another");
-    int64_t e = ostore_tx_begin(&st, size);
-    if (e == OSTORE_E_FULL && grown()) {
-        e = ostore_tx_begin(&st, size);
-    }
-    if (e == OSTORE_E_FULL) {
-        return SYS_E_FULL;
-    }
-    if (e < 0) {
-        bedrock_die("store: a transaction the core refused");
-    }
-    return 0;
 }
 
 /* Whether two pages differ. Every byte is looked at, no early return, so
@@ -992,21 +963,19 @@ int64_t store_stage(
     struct ostore_block* node,
     const uint8_t*       shadow,
     const uint64_t*      held,
-    struct store_edit*   spill) {
+    struct store_edit*   edit) {
     locked();
     require_store();
-    if (spill && (spill->index != index || spill->work.rec))
-        bedrock_die("store: invalid spill");
+    if (!edit || edit->index != index || edit->work.rec)
+        bedrock_die("store: invalid write reservation");
     uint64_t        changed[STORE_PAGES / 64];
     const uint64_t* says = NULL; /* every page hashed */
     if (shadow != NULL || held != NULL) {
         changed_pages(src, shadow, held, changed);
         says = changed;
     }
-    struct ostore_spill dest;
-    if (spill)
-        dest = (struct ostore_spill){ &spill->work, &spill->pair, spill->prepared };
-    int64_t e = ostore_stage(&st, rec_of(space), index, src, says, node, spill ? &dest : NULL);
+    struct ostore_target target = { &edit->pair, st.tx_open ? NULL : &edit->work, edit->prepared };
+    int64_t              e = ostore_stage(&st, rec_of(space), index, src, says, node, target);
     if (e == OSTORE_E_IO)
         return SYS_E_IO;
     if (e < 0)

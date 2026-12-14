@@ -63,19 +63,17 @@ device. [Bitmap format](store.md#free-space)
 
 Admission reserves space for the operation, changed metadata owed to
 the next flush and a reserve of 1/64 of the device. A page count alone
-cannot guarantee consecutive ranges for nodes. A transaction obtains
-the required ranges before writing and returns unused ones at its end.
+cannot guarantee consecutive ranges for nodes. Before granting a write,
+Bedrock reserves data credits and a pair of ranges for the leaf. The
+Space holds one pair per distinct ancestor and one record promise.
+A discard needs only the path and record. Admission takes no credit for
+pages the flush will free. [Reservation rules](persistent-memory.md#reservation)
 
-If the dirty blocks do not fit, Bedrock checks them against
-their committed page hashes with their write windows closed. For the
-retry it counts the changed blocks in transaction order. Each nonzero
-block reserves its data and level-1 node. Every distinct ancestor takes
-one pair of ranges. The preceding block in the same object tells which
-ancestors were already counted. A cleared block has a zero level-1
-pointer, so when its path was counted it needs no more ranges. Each
-affected object's record counts once towards the next flush. The
-reservation takes no credit for pages the flush will free. An entirely
-unchanged dirty set still submits one block and advances the generation.
+Commit walks pending blocks in order. The path writer spends one pair
+at a time and returns any unused part as it finishes that node. A leaf
+already written on eviction needs no new allocation. Finishing the
+object refunds unused pairs and accounts for the actual record change.
+An entirely unchanged dirty set still advances the generation.
 
 A block's changed pages and first node copy form a run. Small runs prefer
 partly used extents. A commit folds short runs together to limit a block

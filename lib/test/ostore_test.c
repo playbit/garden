@@ -862,10 +862,39 @@ static int m_pick(uint32_t what) {
     return n == 0 ? -1 : (int)c[below(n)];
 }
 
+/* Test writers keep their own leaf and path promises, as a Space does.
+ * The simple single-object cases below touch just one upper path. */
+struct test_path {
+    struct ostore_pair pairs[MODEL_BLOCKS * (OSTORE_LEVELS - 1)];
+    uint32_t           count;
+};
+
+static int begin_one(uint64_t rec, struct test_path* path, struct ostore_pair* leaves, uint32_t n) {
+    path->count = (uint32_t)st.table.rec[rec].height - 1;
+    if (!ostore_reserve_work(&st, path->pairs, path->count, OSTORE_OWED(1)))
+        return 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!ostore_reserve_work(&st, &leaves[i], 1, OSTORE_RUN_PAGES)) {
+            ostore_return_work(&st, leaves, i, i * OSTORE_RUN_PAGES);
+            ostore_return_work(&st, path->pairs, path->count, OSTORE_OWED(1));
+            return 0;
+        }
+    }
+    ostore_tx_begin(&st);
+    ostore_tx_object(&st, rec, path->pairs, path->count);
+    return 1;
+}
+
+static struct ostore_target resident(struct ostore_pair* pair) {
+    return (struct ostore_target){ .pair = pair };
+}
+
 /* The picks committed in one transaction: each block read first, against
  * the model, for its node; then written with its picked seeds. */
 static void m_commit(uint32_t np) {
-    struct ostore_tx_size size = { 0 };
+    struct test_path   paths[TX_MAX] = { 0 };
+    struct ostore_pair leaves[TX_MAX] = { 0 };
+    uint32_t           first = 0;
     for (uint32_t p = 0; p < np; p++) {
         struct mobj*   o = &live.o[picks[p].obj];
         struct mblock* b = &o->b[picks[p].slot];
@@ -873,36 +902,55 @@ static void m_commit(uint32_t np) {
             ostore_block_read(&st, o->rec, b->block, readbuf, &nodes[p]) == 0,
             "a block read before its write");
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "a block as the model has it");
+
+        /* Admit each pick against the ancestors it adds to this object. */
+        if (!p || picks[p - 1].obj != picks[p].obj)
+            first = p;
+        struct test_path* path = &paths[first];
+        uint32_t          add = 0;
+        for (uint32_t l = 1; l < st.table.rec[o->rec].height; l++) {
+            if (p != first && !((b->block ^ o->b[picks[p - 1].slot].block) >> (9 * l)))
+                break;
+            add++;
+        }
+        check(path->count + add <= MODEL_BLOCKS * (OSTORE_LEVELS - 1), "model paths fit");
+        if (!ostore_reserve_work(
+                &st, path->pairs + path->count, add, p == first ? OSTORE_OWED(1) : 0))
+            goto full;
+        path->count += add;
         uint32_t i = 0;
         while (i < BLOCK && picks[p].seed[i] == 0)
             i++;
-        ostore_tx_count(&st, &size, o->rec, b->block, i != BLOCK);
-    }
-    int64_t e = ostore_tx_begin(&st, size);
-    if (e == OSTORE_E_FULL) {
+        /* Exercise both discard and writing a resident frame of zeros. */
+        if ((i == BLOCK && !below(2)) || ostore_reserve_work(&st, &leaves[p], 1, OSTORE_RUN_PAGES))
+            continue;
+        if (p == first)
+            ostore_return_work(&st, path->pairs, path->count, OSTORE_OWED(1));
+    full:
+        for (uint32_t j = 0; j < p; j++) {
+            if (!j || picks[j - 1].obj != picks[j].obj)
+                ostore_return_work(&st, paths[j].pairs, paths[j].count, OSTORE_OWED(1));
+            if (leaves[j].page[0])
+                ostore_return_work(&st, &leaves[j], 1, OSTORE_RUN_PAGES);
+        }
         stat_full++;
         return;
     }
-    check(e == 0, "a transaction begins");
+    ostore_tx_begin(&st);
     for (uint32_t p = 0; p < np; p++) {
         struct mobj*   o = &live.o[picks[p].obj];
         struct mblock* b = &o->b[picks[p].slot];
+        if (!p || picks[p - 1].obj != picks[p].obj)
+            ostore_tx_object(&st, o->rec, paths[p].pairs, paths[p].count);
+        if (!leaves[p].page[0]) {
+            check(!ostore_tx_discard(&st, o->rec, b->block), "a discard");
+            block_set(b, picks[p].seed);
+            continue;
+        }
         /* Half the writes say which pages may have changed, the pages that
          * did and a few more, as Bedrock's diff against a shadow does; a page
          * of zeros before and after without its bit is garbage in src,
          * which the core must not read. */
-        /* Submit half the all-zero revisions as whole-block discards,
-         * including blocks that a fork still reads. */
-        if (picks[p].seed[0] == 0 && !below(2)) {
-            uint32_t i = 1;
-            while (i < BLOCK && !picks[p].seed[i])
-                i++;
-            if (i == BLOCK) {
-                check(ostore_tx_discard(&st, o->rec, b->block) == 0, "a discard");
-                block_set(b, picks[p].seed);
-                continue;
-            }
-        }
         uint64_t chg[BLOCK / 64];
         int      say = below(2) == 0;
         memset(chg, 0, sizeof chg);
@@ -918,7 +966,9 @@ static void m_commit(uint32_t np) {
             }
         }
         check(
-            ostore_stage(&st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p], NULL) == 0,
+            ostore_stage(
+                &st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p], resident(&leaves[p]))
+                == 0,
             "a write");
         block_set(b, picks[p].seed);
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "the node a write leaves");
@@ -1898,8 +1948,9 @@ static void fill(void) {
         if (stat_full != before) {
             full++;
             check(
-                st.free_pages < st.reserve + st.owed + OSTORE_OWED(n)
-                                    + OSTORE_TX_PAGES(ostore_tx_full(n)) + BLOCK,
+                st.free_pages
+                    < st.reserve + st.owed + OSTORE_OWED(n)
+                          + n * (OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES * OSTORE_LEVELS) + BLOCK,
                 "a begin refused with room");
             op_flush(0);
         }
@@ -2168,7 +2219,7 @@ static uint64_t room_gap(void) {
 }
 
 static void room(void) {
-    const uint64_t block_pages = OSTORE_TX_PAGES(ostore_tx_full(1));
+    const uint64_t block_pages = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES * OSTORE_LEVELS;
     const uint64_t begin1 = block_pages + OSTORE_OWED(1); /* a begin of one block */
     fresh(111);
     phase = "room";
@@ -2204,14 +2255,12 @@ static void room(void) {
     check(
         room_gap() >= block_pages && room_gap() < begin1,
         "room for a block and not for its record's page at the flush");
+    struct ostore_pair pairs[OSTORE_LEVELS];
     check(
-        ostore_tx_begin(&st, ostore_tx_full(1)) == OSTORE_E_FULL,
-        "a begin refused for what its flush would owe");
-    struct ostore_tx_size clears = { 0 };
-    for (uint32_t i = 0; i < 150; i++)
-        ostore_tx_count(&st, &clears, 3 + i, 0, 0);
+        !ostore_reserve_work(&st, pairs, OSTORE_LEVELS, OSTORE_RUN_PAGES + OSTORE_OWED(1)),
+        "a reservation refused for what its flush would owe");
     check(
-        clears.nodes == 0 && ostore_tx_begin(&st, clears) == OSTORE_E_FULL,
+        !ostore_reserve_work(&st, NULL, 0, 150 * OSTORE_OWED(1)),
         "the cleared blocks fit but their 150 records' flush debt does not");
     uint64_t id[2] = { 0, 0x99 };
     int64_t  e = 0;
@@ -2244,7 +2293,7 @@ static void room(void) {
         free - st.free_pages > 500 && st.free_pages >= st.reserve,
         "the flush found its pages, and above the reserve");
     check(
-        ostore_tx_begin(&st, ostore_tx_full(1)) == OSTORE_E_FULL,
+        !ostore_reserve_work(&st, pairs, OSTORE_LEVELS, OSTORE_RUN_PAGES + OSTORE_OWED(1)),
         "a begin before the flush's end refused");
     check(ostore_room(&st, id, 0, 0) == 1, "room for no record, during a flush too");
     ostore_flush_write(&st);
@@ -2603,12 +2652,16 @@ static void dense_write(uint64_t rec, uint64_t from, uint64_t to, uint64_t step)
         for (uint64_t k = 0; k < n; k++) {
             check(ostore_block_read(&st, rec, list[k], readbuf, &nodes[k]) == 0, "a block read");
         }
-        check(ostore_tx_begin(&st, ostore_tx_full(n)) == 0, "a begin");
+        struct test_path   path;
+        struct ostore_pair leaves[8];
+        check(begin_one(rec, &path, leaves, (uint32_t)n), "a begin");
         for (uint64_t k = 0; k < n; k++) {
             memset(srcbuf, 0, BLOCK_BYTES);
             page_fill(srcbuf, dense_seed(rec, 0, list[k]));
             page_fill(srcbuf + PAGE, dense_seed(rec, 1, list[k]));
-            check(ostore_stage(&st, rec, list[k], srcbuf, NULL, &nodes[k], NULL) == 0, "a write");
+            check(
+                ostore_stage(&st, rec, list[k], srcbuf, NULL, &nodes[k], resident(&leaves[k])) == 0,
+                "a write");
         }
         (void)ostore_tx_end(&st);
     }
@@ -2730,30 +2783,22 @@ static void dense(void) {
     dense_lost();
 }
 
-/* The embedder must reserve both data writes and every changed record.
- * Start fresh after each deliberate contract failure. */
-static void reservation_test(int undercount_data) {
+/* Omit one credit deliberately. No other owner can cover it here. */
+static void reservation_test(int data) {
     fresh(260);
     phase = "transaction reservations";
-    check(m_create(BLOCK, 0) == 2 && m_create(BLOCK, 0) == 3, "two single-block objects");
-    struct ostore_tx_size size = { 0 };
-    ostore_tx_count(&st, &size, 2, 0, 1);
-    ostore_tx_count(&st, &size, 3, 0, !undercount_data);
-    if (!undercount_data)
-        size.records = 1;
-    check(ostore_tx_begin(&st, size) == 0, "the stated reservation fits");
-    memset(srcbuf, 1, BLOCK * PAGE);
+    check(m_create(BLOCK, 0) == 2, "one single-block object");
+    struct ostore_pair pair;
+    check(ostore_reserve_work(&st, &pair, 1, data ? OSTORE_OWED(1) : 0), "hold a pair");
+    check(!ostore_block_read(&st, 2, 0, readbuf, &nodes[0]), "read the original");
+    memset(srcbuf, 1, BLOCK_BYTES);
     expected_failure =
-        undercount_data
-            ? "store: more nonzero block writes than the begin admitted"
-            : "store: more record changes than the begin admitted";
+        data ? "store: missing data credits" : "store: invalid or unreserved transaction object";
     if (setjmp(failure_return) == 0) {
-        for (uint64_t rec = 2; rec <= 3; rec++) {
-            check(ostore_block_read(&st, rec, 0, readbuf, &nodes[0]) == 0, "read a fresh leaf");
-            check(ostore_stage(&st, rec, 0, srcbuf, NULL, &nodes[0], NULL) == 0, "a whole write");
-        }
-        (void)ostore_tx_end(&st);
-        check(0, "exceeded a transaction reservation without a refusal");
+        ostore_tx_begin(&st);
+        ostore_tx_object(&st, 2, NULL, 0);
+        (void)ostore_stage(&st, 2, 0, srcbuf, NULL, &nodes[0], resident(&pair));
+        check(0, "exceeded the reservation without a refusal");
     }
     expected_failure = NULL;
 }
@@ -2764,10 +2809,9 @@ static void discard_nonresident(void) {
     check(m_create(BLOCK, 0) == 2, "a single-block object");
     /* The format can name content by hash alone. It owns no local extent. */
     st.table.rec[2].top.hash[0] ^= 1;
-    struct ostore_tx_size size = { 0 };
-    ostore_tx_count(&st, &size, 2, 0, 0);
-    uint64_t free_before = st.free_pages;
-    check(ostore_tx_begin(&st, size) == 0, "reserve the discard");
+    struct test_path path;
+    uint64_t         free_before = st.free_pages;
+    check(begin_one(2, &path, NULL, 0), "reserve the discard");
     check(ostore_tx_discard(&st, 2, 0) == 0, "discard the hash");
     check(ostore_tx_end(&st) > 0 && st.free_pages == free_before, "no local pages to release");
     check(ostore_block_read(&st, 2, 0, readbuf, &nodes[0]) == 0, "read the new zero leaf");
@@ -2800,10 +2844,13 @@ static void limits(void) {
     check(ostore_block_read(&st, 2, 0, readbuf, &nodes[0]) == 0, "block 0");
     memset(srcbuf, 0, BLOCK_BYTES);
     srcbuf[7 * PAGE] = 1;
-    check(ostore_tx_begin(&st, ostore_tx_full(1)) == 0, "a begin");
+    struct test_path   path;
+    struct ostore_pair pair;
+    check(begin_one(2, &path, &pair, 1), "a begin");
     check(
-        ostore_stage(&st, 2, 0, srcbuf, NULL, &nodes[0], NULL) == OSTORE_E_INVALID,
+        ostore_stage(&st, 2, 0, srcbuf, NULL, &nodes[0], resident(&pair)) == OSTORE_E_INVALID,
         "a page past refused");
+    ostore_return_work(&st, &pair, 1, OSTORE_RUN_PAGES);
     (void)ostore_tx_end(&st);
     check(m_create(OSTORE_SIZE_MAX, 0) == 3, "an object of the largest size");
     static const uint64_t far[3] = { 0, 1ull << 18, (1ull << 27) - 1 };
@@ -3535,8 +3582,8 @@ static int64_t stage(
     struct ostore_pair pair;
     if (!ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES))
         return OSTORE_E_FULL;
-    struct ostore_spill spill = { work, &pair, 0 };
-    int64_t             e = ostore_stage(&st, rec, block, src, NULL, &nodes[0], &spill);
+    struct ostore_target spill = { &pair, work, 0 };
+    int64_t              e = ostore_stage(&st, rec, block, src, NULL, &nodes[0], spill);
     if (e < 0)
         ostore_return_work(&st, &pair, 1, OSTORE_RUN_PAGES);
     return e;
@@ -3558,15 +3605,15 @@ static void private_leaves(void) {
     srcbuf[0] ^= 1;
     struct ostore_pair reserve;
     check(ostore_reserve_work(&st, &reserve, 1, OSTORE_RUN_PAGES), "reserve for retry");
-    struct ostore_spill retry = { &a, &reserve, 0 };
-    struct ostore_pair  before = reserve;
+    struct ostore_target retry = { &reserve, &a, 0 };
+    struct ostore_pair   before = reserve;
     nodes[1] = nodes[0];
     uint64_t bad = nodes[0].place[0] * PAGE;
     dmain.mem[bad] ^= 1;
     reports_allowed = 1;
     uint64_t changed[BLOCK / 64] = { 1 };
     check(
-        ostore_stage(&st, 2, 0, srcbuf, changed, &nodes[0], &retry) == OSTORE_E_IO
+        ostore_stage(&st, 2, 0, srcbuf, changed, &nodes[0], retry) == OSTORE_E_IO
             && !memcmp(&nodes[0], &nodes[1], sizeof nodes[0])
             && !memcmp(&reserve, &before, sizeof reserve) && st.promised == OSTORE_RUN_PAGES
             && st.free_pages == free - 2 * OSTORE_NODE_PAGES && a.rec == 2,
@@ -3574,7 +3621,7 @@ static void private_leaves(void) {
     reports_allowed = 0;
     dmain.mem[bad] ^= 1;
     check(
-        !ostore_stage(&st, 2, 0, srcbuf, changed, &nodes[0], &retry) && st.temporary_pages == 11
+        !ostore_stage(&st, 2, 0, srcbuf, changed, &nodes[0], retry) && st.temporary_pages == 11
             && !ostore_reload(&st, &a, readbuf, &nodes[1])
             && !memcmp(&nodes[0], &nodes[1], sizeof nodes[0])
             && !memcmp(srcbuf, readbuf, BLOCK_BYTES),
@@ -3590,13 +3637,14 @@ static void private_leaves(void) {
         check((st.live[p / 64] >> (p % 64)) & 1, "every place live");
         check(((st.temporary[p / 64] >> (p % 64)) & 1) == (i == 0), "borrowed pages stay public");
     }
+    check(!ostore_check_work(&st, &a), "private data verifies at preflight");
+    /* Damage after preflight must still be detected by adoption. */
     dmain.mem[page * PAGE] ^= 1;
     reports_allowed = 1;
     check(ostore_reload(&st, &a, readbuf, &nodes[0]) == OSTORE_E_IO, "no fallback on corruption");
-    struct ostore_tx_size size = { 0 };
-    ostore_tx_count(&st, &size, 2, 0, 0);
+    struct test_path path;
     check(
-        !ostore_tx_begin(&st, size) && ostore_tx_adopt(&st, &a) == OSTORE_E_IO
+        begin_one(2, &path, NULL, 0) && ostore_tx_adopt(&st, &a) == OSTORE_E_IO
             && ostore_tx_end(&st) == (int64_t)gen,
         "corruption refuses adoption");
     reports_allowed = 0;
@@ -3632,9 +3680,7 @@ static void private_leaves(void) {
     uint32_t bitmap = (uint32_t)(forge_pg(a.leaf.place[0]) / OSTORE_BITMAP_BITS);
     check(ostore_grow(&st, 2, BLOCK) == 2 * BLOCK, "a taller path around the base");
     check(flush_begin() != 0, "freeze the old roots and allocation map");
-    size = (struct ostore_tx_size){ 0 };
-    ostore_tx_count(&st, &size, 2, 0, 0);
-    check(!ostore_tx_begin(&st, size), "reserve the taller path");
+    check(begin_one(2, &path, NULL, 0), "reserve the taller path");
     check(!ostore_tx_adopt(&st, &a) && ostore_tx_end(&st) > 0, "promote inside the older flush");
     check(st.bitmap_dirty[bitmap], "promotion dirties the bitmap again");
     check(!a.rec && st.temporary_pages == BLOCK, "only the selected places promoted");
@@ -3656,8 +3702,8 @@ static void private_leaves(void) {
     struct ostore_pair saved = pair;
     memset(srcbuf, 0, BLOCK_BYTES);
     srcbuf[0] = 9;
-    struct ostore_spill spill = { &b, &pair, 1 };
-    check(!ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], &spill), "spill prepared write");
+    struct ostore_target spill = { &pair, &b, 1 };
+    check(!ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], spill), "spill prepared write");
     uint64_t held = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES;
     check(st.temporary_pages + st.promised == held, "prepared capacity conserved");
     check(ostore_grow(&st, 4, BLOCK) == 2 * BLOCK && flush_begin(), "flush another Space");
@@ -3669,7 +3715,7 @@ static void private_leaves(void) {
         "recover the reserved pair and credits");
     memset(srcbuf, 8, BLOCK_BYTES);
     check(
-        !ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], &spill)
+        !ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], spill)
             && st.temporary_pages + st.promised == held,
         "prepared whole replacement");
     ostore_abandon(&st, &b);
@@ -3677,6 +3723,55 @@ static void private_leaves(void) {
         !st.temporary_pages && !st.promised && st.free_pages == grown - 15
             && !ostore_verify(&st, reach, 1),
         "abort returns the entire promise");
+}
+
+/* Two changing relatives, three different level-two groups. Leave an
+ * older revision pinned across the flush, then compare with recovery. */
+static void stream_relatives(void) {
+    fresh(274);
+    phase = "streamed replacements";
+    check(m_create(1401 * BLOCK, 0) == 2, "three groups");
+    m_write(0, 17, BLOCK);
+    m_write(0, 620, BLOCK);
+    m_write(0, 1400, BLOCK);
+    check(m_clone(0) == 3, "shared tree");
+    op_flush(0);
+    uint64_t           free = st.free_pages;
+    struct ostore_pin  pin = { 0 };
+    struct ostore_hold holds[8];
+    check(!ostore_pin(&st, 2, 1400, &pin, holds, 8), "pin the shared discard");
+    struct ostore_private work = { 0 };
+    memset(srcbuf, 0, BLOCK_BYTES);
+    srcbuf[0] = 90;
+    check(!stage(&work, 2, 620, srcbuf), "spill the middle group");
+    struct ostore_pair path[4], other[2], leaf;
+    check(
+        ostore_reserve_work(&st, path, 4, OSTORE_OWED(1))
+            && ostore_reserve_work(&st, other, 2, OSTORE_OWED(1))
+            && ostore_reserve_work(&st, &leaf, 1, OSTORE_RUN_PAGES),
+        "two paths and one data write");
+    check(!ostore_block_read(&st, 2, 17, srcbuf, &nodes[0]), "resident base");
+    uint8_t old = srcbuf[0];
+    srcbuf[0] ^= 1;
+    check(!ostore_check_work(&st, &work), "preflight");
+    ostore_tx_begin(&st);
+    ostore_tx_object(&st, 2, path, 4);
+    check(!ostore_stage(&st, 2, 17, srcbuf, NULL, &nodes[0], resident(&leaf)), "first group");
+    check(!ostore_tx_adopt(&st, &work), "second group");
+    check(!ostore_tx_discard(&st, 2, 1400), "last group");
+    ostore_tx_object(&st, 3, other, 2);
+    check(!ostore_tx_discard(&st, 3, 1400), "last owner discards");
+    check(ostore_tx_end(&st) > 0 && !st.promised && !st.temporary_pages, "all promises spent");
+    /* Two new leaves, two groups and two roots cost 14. The old root,
+     * discarded group and discarded leaf return 7, of which 3 are pinned. */
+    check(st.free_pages == free - 14 && st.next_pages == 7 && flush_begin(), "exact releases");
+    leaf_cuts(17, free, free - 7, old, srcbuf[0]);
+    check(st.free_pages == free - 10 && st.temporary_pages == 3, "pin holds just the leaf");
+    check(!ostore_block_read(&st, 2, 620, readbuf, &nodes[0]) && readbuf[0] == 90, "adopted");
+    for (uint64_t rec = 2; rec <= 3; rec++)
+        check(!ostore_block_read(&st, rec, 1400, readbuf, &nodes[0]) && !readbuf[0], "discarded");
+    ostore_unpin(&st, &pin);
+    check(st.free_pages == free - 7 && !ostore_verify(&st, reach, 1), "live agrees with recovery");
 }
 
 static void private_full(void) {
@@ -3701,10 +3796,11 @@ static void private_full(void) {
     dmain.mem[p] ^= 1;
     check(!ostore_pin(&st, 3, 0, &pin, words, 8), "pin the extent");
     memset(srcbuf, 0, BLOCK_BYTES);
-    struct ostore_tx_size size = { 0 };
-    ostore_tx_count(&st, &size, 3, 0, 0);
+    struct test_path   path;
+    struct ostore_pair pair;
     check(
-        !ostore_tx_begin(&st, size) && !ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], NULL)
+        begin_one(3, &path, &pair, 1)
+            && !ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], resident(&pair))
             && ostore_tx_end(&st) > 0,
         "write zeros over the whole extent");
     flush_now();
@@ -3832,10 +3928,9 @@ static void pinned_whole(void) {
     leaf_cuts(0, free, free - 10, old, edited);
     check_readers(r, 3, 1);
 
-    struct ostore_tx_size size = { 0 };
-    ostore_tx_count(&st, &size, 2, 0, 0);
+    struct test_path path;
     check(
-        !ostore_tx_begin(&st, size) && !ostore_tx_discard(&st, 2, 0) && ostore_tx_end(&st) > 0
+        begin_one(2, &path, NULL, 0) && !ostore_tx_discard(&st, 2, 0) && ostore_tx_end(&st) > 0
             && st.next_pages == BLOCK + 10,
         "discard dense leaf");
     uint64_t end = st.area_end;
@@ -4025,17 +4120,6 @@ static void delete_tall(uint32_t order) {
     }
     op_flush(0);
     check(m_clone(0) == 3, "its clone");
-    /* Adjacent blocks share every ancestor. Crossing the level-2 and
-     * level-3 boundaries adds one and two nodes; the clone has its own path. */
-    struct ostore_tx_size size = { 0 };
-    ostore_tx_count(&st, &size, 2, 0, 1);
-    ostore_tx_count(&st, &size, 2, 1, 0);
-    ostore_tx_count(&st, &size, 2, at[1], 0);
-    ostore_tx_count(&st, &size, 2, at[2], 0);
-    ostore_tx_count(&st, &size, 3, 0, 0);
-    check(
-        size.blocks == 5 && size.data == 1 && size.nodes == 10 && size.records == 2,
-        "one leaf, nine distinct ancestors and two records");
     m_write(1, at[1], 5);
     op_flush(0);
     for (uint32_t turn = 0; turn < 2; turn++) {
@@ -4219,14 +4303,16 @@ static void many_owned(void) {
  * the begin said. */
 static int64_t write_fresh(uint64_t rec, uint64_t block, uint32_t every) {
     check(ostore_block_read(&st, rec, block, srcbuf, &nodes[0]) == 0, "a block read to write");
-    int64_t e = ostore_tx_begin(&st, ostore_tx_full(1));
-    if (e != 0) {
-        return e;
-    }
+    struct test_path   path;
+    struct ostore_pair pair;
+    if (!begin_one(rec, &path, &pair, 1))
+        return OSTORE_E_FULL;
     for (uint32_t i = 0; i < BLOCK; i += every) {
         page_fill(srcbuf + (uint64_t)i * PAGE, rnd() | 1);
     }
-    check(ostore_stage(&st, rec, block, srcbuf, NULL, &nodes[0], NULL) == 0, "a block written");
+    check(
+        ostore_stage(&st, rec, block, srcbuf, NULL, &nodes[0], resident(&pair)) == 0,
+        "a block written");
     (void)ostore_tx_end(&st);
     return 0;
 }
@@ -4371,8 +4457,9 @@ static void fill_delete(void) {
     check(
         st.free_pages + own1 == free0 + own0,
         "the free pages are a fresh store's but for the records' own");
-    check(ostore_tx_begin(&st, ostore_tx_full(1)) == 0, "and a transaction begins");
-    (void)ostore_tx_end(&st);
+    struct ostore_pair pair;
+    check(ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES), "can reserve again");
+    ostore_return_work(&st, &pair, 1, OSTORE_RUN_PAGES);
 }
 
 /* What a delete may owe the flush is what it is admitted for, and no
@@ -4817,6 +4904,7 @@ int main(int argc, char** argv) {
         debug_page = strtoull(getenv("OSTORE_DEBUG_PAGE"), NULL, 10);
     }
     private_leaves();
+    stream_relatives();
     private_full();
     pinned_whole();
     pinned_sparse();

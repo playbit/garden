@@ -14,8 +14,6 @@ struct ostore_pair {
 #define OSTORE_RUN_PAGES (OSTORE_BLOCK_PAGES + 5)
 int  ostore_reserve_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n, uint64_t credit);
 void ostore_return_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n, uint64_t credit);
-void ostore_use_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n, uint64_t credit);
-void ostore_tx_reserved(struct ostore* s, struct ostore_tx_size size);
 
 struct ostore_private {
     uint64_t          rec, block;
@@ -26,18 +24,12 @@ struct ostore_private {
     uint32_t            credit;
 };
 
-struct ostore_spill {
-    struct ostore_private* work;
-    struct ostore_pair*    pair;
-    int                    retain; /* keep unused capacity for a checked rewrite */
-};
-
 int     ostore_resume(struct ostore* s, struct ostore_private* work, struct ostore_pair* pair);
 int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work);
 int64_t ostore_reload(
     struct ostore* s, const struct ostore_private* work, uint8_t* dst, struct ostore_block* node);
 void ostore_abandon(struct ostore* s, struct ostore_private* work);
-/* Count as a write with data = 0. A failed verification consumes neither
+/* Adopt without a data reservation. A failed verification consumes neither
  * the working leaf nor a transaction position. */
 int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work);
 

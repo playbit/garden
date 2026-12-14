@@ -14,11 +14,12 @@ A separate full-device run must identify the failing root, leave the old
 revision readable and allow cleanup. A small writer must make progress
 beside a large one while space remains available.
 
-**Implemented through step 7a.** Each Space has an ordered pending
+**Implemented through step 7b.** Each Space has an ordered pending
 set. Bedrock admits writes before granting them, spills live frames
 to private v7 leaves, reloads them on demand and adopts them at commit.
 Snapshot windows retain verified leaves across eviction. Eviction and
-resident commit share one block encoder.
+resident commit share one block encoder. Commit feeds replacements
+directly to the path writer under the existing lock.
 The transaction limit, explicit windows
 and stored-data contract remain. Mapping checks the 2,048-block Space
 ceiling even for a larger device record.
@@ -193,10 +194,23 @@ cover up to four groups of 512 blocks and two levels above them.
 A checked write retains the unused ends of its two node ranges and any
 unspent data credits when spilled. After verified reload, the allocator
 can restore exactly those ranges and credits under the lock. Ordinary
-writes return excess capacity at spill. Before any adoption, commit checks
-the entire set of private leaves, then transfers the reserved ranges into
-the usual transaction scratch and streams the ordered replacements through
-the same path writer. [Measurements](measurements/live-writes.md)
+writes return excess capacity at spill. [Measurements](measurements/live-writes.md)
+
+Before consuming any reservation, commit checks every private leaf.
+A failed check returns `SYS_E_IO` with all edits available for retry.
+Adoption checks the leaf again. A later read can fail or return different
+bytes. Once installation has started, a lost leaf stops Bedrock.
+
+For each Space the path writer borrows its upper pairs until the next
+Space or transaction end. Bedrock walks pending bits in order. A matching
+head edit supplies a resident frame and its pair or a private leaf.
+A bit without an edit supplies a discard. Only one node needs its two
+ranges active. Finishing the node returns unused capacity. Finishing
+the Space returns spare pairs and settles its record debt. Boot attempts
+and RAM snapshots use the same admission and writer. The snapshot admits
+blocks in reverse order so each insertion goes at the head, then consumes
+them in increasing order. A refusal refunds the entire prefix admitted
+so far. [Scratch and read costs](measurements/streamed-replacements.md)
 
 ### Reservation
 
@@ -501,12 +515,9 @@ history and the stored-data contract.
 
    - **7a. Shared block staging.** [One encoder](#one-allocator-two-lifetimes)
      serves resident commit and spill. [Hashing, verification and timings](measurements/block-staging.md)
-   - **7b. Stream ordered replacements.** Remove `commit_list`,
-     `commit_blocks`, transaction-wide sizing (`ostore_tx_size`) and
-     reservation gathering, `TX_RANGES` and the 8,192-entry `tx_range`
-     array. Convert boot and RAM snapshot writers to the same bounded
-     primitives. Retain the pending
-     bitmap and the existing admission limit.
+   - **7b. Stream ordered replacements.** [One path and one active pair](measurements/streamed-replacements.md)
+     serve Space commits, boot attempts and RAM snapshots. The pending
+     bitmap and the 1,024-block limit remain.
    - **7c. Separate preparation from publication.** Prove page accounting,
      then bound lock holds in Bedrock. Interleave other flushes, two
      changing relatives, pin release, read failure and writer exit.
