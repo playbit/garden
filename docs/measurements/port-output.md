@@ -291,6 +291,25 @@ peer slot. Close the descriptors, stop flushing, wake waiters so retries
 see CLOSED and queue EOF after prior input once space permits. Releasing
 the last receiver closes those transports. I did not run the browser.
 
+## Hello
+
+On the same M5 Max configuration as the gateway runs, alternate four
+pairs of headless boots, reversing the order every pair. Keep the same
+image inputs and substitute Bedrock built with the merge base's port
+and KVTS sources (`6bc58d26`) for the baseline. Each boot of
+[`tests/hello`](../../tests/hello.c) runs one million synchronous NOPs
+and one million batched NOPs, 1,000 per doorbell. All eight boots
+completed. Times are ns per operation in boot order within each row.
+
+| Bedrock | Synchronous | Median | Batched | Median |
+|---|---|---:|---|---:|
+| Merge base | 1,730, 1,418, 1,380, 1,414 | 1,416 | 8, 7, 7, 7 | 7 |
+| Smaller rings | 1,483, 1,423, 1,412, 1,371 | 1,417.5 | 7, 8, 8, 7 | 7.5 |
+
+Hello checks the cost of the unchanged submission and completion path.
+It does not exercise port throughput. The synchronous median difference
+is small compared with the variation between boots.
+
 ## Other checks and scope
 
 - The three [GPU clients](../../tests/gpu_client.c) exercised the two
