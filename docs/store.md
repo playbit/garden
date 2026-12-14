@@ -2445,7 +2445,11 @@ Bedrock digest, C init digest, little-endian program count and the
 counted pairs in order. Source and the local SDK establish provenance
 at staging. The boot space protects the resulting record. Bedrock
 checks the checksum and both inline binaries before executing the slot.
-Init obtains each program from the byte cache and checks its code trailer.
+For a G program init checks the cached executable's code trailer. A C
+leaf uses the executable SHA-256 for both hashes. Only a non-root pair
+can have this form. The staging init admits the verified Source binary
+and the slot's own init checks its bytes before the service starts.
+Earlier source slots contain only G pairs and keep their original init.
 Current inherits confirmation only when good holds the same build binding.
 A rebuild under the same source hash can therefore use the ordinary attempt
 budget and fall back to the earlier build.

@@ -203,7 +203,7 @@ head of an ordinary call a local hides a builtin.
 | `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Mailbox`, `Display`, `Input`, `Instance`, `Clipboard`, `Space`, `Any`. |
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
 | `task T`, `cell` | Coroutine result handle and spawned-cell handle. |
-| `prog T` | Program code hash, 32 bytes. `T` is its boot endpoint’s message type. |
+| `prog T` | 32-byte program identity. `prog f` holds a G code hash and `binary DIGEST` holds an executable SHA-256. `T` is the boot endpoint’s message type. |
 
 An array or buffer count is an integer literal or integer constant in
 `1..4294967295` inclusive. In a declaration `arr N Item` has count `N`
@@ -1835,7 +1835,14 @@ Bedrock binary's SHA-256. The all-zero digest is reserved for a program with
 no declaration. The checked build records the requirement. A staged
 root receives the sending end of `endpoint int` and sends 1 to declare
 startup complete. Before that it may [request devices](source.md#8-init-and-the-root-function)
-on the same endpoint. Its children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
+on the same endpoint. Its G children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
+
+`binary DIGEST` takes a named string constant containing a nonzero
+SHA-256 in 64 lowercase hexadecimal digits. It gives a `prog arr byte`
+with those 32 bytes and records a content dependency of this executable.
+The digest travels with the source closure. A C service needs a
+[bootstrap grant](source.md#8-init-and-the-root-function) for its duplex
+channel and data label. It has no G program trailer for ordinary child spawn.
 
 `spawn prog` starts a cell of another program and takes one end of a
 channel. Its target is the name of a program's main function or a value
@@ -2277,8 +2284,8 @@ hash. Sort distinct resulting hashes into classes. Hash the unit’s class
 bodies with intra-unit references replaced by class numbers, then hash each
 member as the unit hash and its class number. [Hash encoding](../lang/hash.c)
 
-The program hash in `prog T` is its root function’s code hash. It excludes the toolchain
-and source locations. Equal hashes can produce different binary bytes through
+For a G program, `prog f` holds the root function’s code hash. It excludes
+the toolchain and source locations. Equal hashes can produce different binary bytes through
 duplicate structurally identical definitions or embedded persistent-root
 source locations and type names. Different hashes can also compile to the
 same bytes. A parameterless entry whose dependencies reach persistent state or program
@@ -2286,6 +2293,10 @@ spawn includes its namespace in its code hash. This covers the implicit
 child name and relative persistent keys. The boot endpoint’s structural
 message type is a graph dependency, including the types carried by
 channel and program values.
+
+For a C program, `binary DIGEST` pins the exact executable bytes. Updating
+the digest constant to select a new binary changes the identity of the G
+program that names it.
 
 ### The source graph
 

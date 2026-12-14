@@ -743,6 +743,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_CONV:        xconv(em, n, out); return;
         case SB_EMPTY:       xempty(em, n, out); return;
         case SB_BEDROCK:     return; /* consumed when the system is staged */
+        case SB_BINARY:
         case SB_PROG:        xprog(em, n, out); return;
         default:             break;
     }

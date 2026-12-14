@@ -416,6 +416,8 @@ void fmt_comments(struct unit* u, uint32_t def);
 void tree_begin(struct unit* u);
 /* After loading the files, drop directories with no source anywhere below them. */
 void tree_finish(struct unit* u);
+/* A binary leaf or a pinned digest in source, in lowercase hexadecimal. */
+int tree_digest(const char hex[64], uint8_t digest[32]);
 /* The child of namespace ns named by the len bytes at s, made when ns has
  * none of the name. 0, said with path as what is at fault, when the name
  * is no namespace's or a limit is met. */

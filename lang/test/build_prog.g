@@ -2,6 +2,7 @@
 -- run: 7 32
 -- run: none
 -- run: 0
+-- run: 171 205
 -- prog f and prog T (docs/source.md 8, 11). client's program names
 -- endpoint Msg, a named type, and prog client is a prog Msg; silent's names
 -- none and prog silent is a prog arr byte, what a C binary is to the
@@ -11,6 +12,7 @@
 -- construction leaves it out.
 type Msg = arr byte
 type Entry = rec n int, main prog Msg
+const IMAGE str = "ab000000000000000000000000000000000000000000000000000000000000cd"
 fn client = {
   let _, _ = endpoint Msg
   exit 0
@@ -32,5 +34,7 @@ fn main = {
   if let _ = decode prog arr byte "short" then print "some\n" else print "none\n"
   let z = Entry { n = 0 }
   print (encode z.main)[31] "\n"
+  let image = encode (binary IMAGE)
+  print image[0] " " image[31] "\n"
   exit 0
 }

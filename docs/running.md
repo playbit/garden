@@ -377,14 +377,17 @@ python3 tests/boot-source.py
 The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 It checks that a child over 2 MiB leaves trial intact. It also boots a
-root naming Home, the gateway and the GPU relay, collects the binary
+root naming Home, the gateway, Source and the GPU relay, collects the binary
 cache, checks the surviving Home image over 1 MiB and boots again without the network
 or compiler. In a copy of Home it changes a sidebar label and checks
 that a pointer click opens Source and typing reaches the composer. Losing
-the relay or the gateway before Home presents and losing the root before
+Source, the relay or the gateway before Home presents and losing the root before
 confirmation each test fallback to good. After activation the CLI checks
 the cell list, clicks the gateway row and reads its capabilities in Home's
-scene before halting.
+scene. It opens the child namespace and its main function in Home, compares
+their definition hashes with the CLI and checks the graph revision against
+the management boot. It also tests a minimal root's PING and HALT and
+refusal of an unrelated binary under the Source label.
 Pass `--packaged-build /path/to/older/_build` to also boot a version 2
 root with that build's Bedrock, init and gateway. Its Bedrock must
 support the disk's store format and its init must understand the image's
@@ -441,9 +444,9 @@ disk boots current twice, then boots good and prints the first edition.
 
 ### Boot Home from a local G root
 
-After `gmake`, put the Bedrock digest and a root function beside a
-copy of the libraries. A management boot imports them. The hash names
-the whole desktop, including Home, the gateway and the GPU relay.
+After `gmake`, put the Bedrock and Source digests and a root function
+beside a copy of the libraries. A management boot imports them. The hash
+names the whole desktop, including Home, Source, the gateway and the GPU relay.
 
 ```sh
 name=g4-home-$(date +%s)
@@ -452,10 +455,11 @@ tree=$(mktemp -d)
 cp -R src/prelude.g src/std.g src/std src/sys.g src/sys "$tree/"
 bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
 printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
+printf 'const SOURCE str = "%s"\n' "$(cat src/c/source.binary.g)" >> "$tree/platform.g"
 cat > "$tree/system.g" <<'G'
 fn main = {
   bedrock platform.BEDROCK
-  sys.desktop.root.run ()
+  sys.desktop.root.run (binary platform.SOURCE)
 }
 G
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
@@ -468,9 +472,10 @@ garden boot background=1 network=0 "$desktop"
 
 The CLI stages a missing selection on this disk and streams the console
 until interrupted. Under This instance, open the first `#system#0` to see
-the gateway’s read-only Instance. The second is the GPU relay. The
-number in parentheses is the slot in `garden cells`. Close the window
-or interrupt the foreground command.
+the gateway’s read-only Instance. The second is the GPU relay.
+The number in parentheses is the slot in `garden cells`.
+Open Source and select `sys.desktop.root.run` to read its stored definition.
+Close the window or interrupt the foreground command.
 Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
 to require the stored build. A bare hash runs headless.
 

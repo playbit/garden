@@ -293,10 +293,19 @@ type Operator = rec
 
 type Desktop = rec
   grants rchan Operator,
+  service rchan opt cap Mailbox,
   tx opt wchan std.scene.Msg,
   rx opt rchan std.scene.Msg,
   tree opt cap Memory,
   ready wchan int
+
+fn sourceport state ref State, device cap Mailbox = {
+  let tx, rx = std.mailbox.packets device
+  var checked = rx
+  assert std.mailbox.valid checked
+  state.service.sourceTx = Some tx
+  state.service.sourceRx = Some checked
+}
 
 fn desktop = {
   let _, boot = endpoint Desktop
@@ -305,6 +314,7 @@ fn desktop = {
   let _, idle = channel Boot
   let _, written = channel bool
   var state = State { written = written, sourceCell = -1, boots = idle }
+  sourceport state (try try recv link.service)
   state.inspect.instance = grants.instance
   if let t = link.tree then inspect.attach (ref state.inspect) t else panic "gateway: no tree"
   if let writer = link.tx then {
@@ -327,10 +337,9 @@ fn desktop = {
 
 -- Init grants the services before the operator port starts the event loop.
 fn main = {
-  use std.mailbox
   let _, initial = endpoint Boot
   var boots = initial
-  assert mailbox.padded boots 384 (u32 BootExited)
+  assert std.mailbox.padded boots 384 (u32 BootExited)
   let _, written = channel bool
   var state = State { written = written, sourceCell = -1, boots = clone boots }
   for msg in boots {
@@ -342,26 +351,22 @@ fn main = {
       BOOT_AP_SETUP => state.ap.writer = b.tx
       13 => {
         if let device = b.port then {
-          let tx, rx = mailbox.packets device
+          let tx, rx = std.mailbox.packets device
           var checked = rx
-          assert mailbox.valid checked
+          assert std.mailbox.valid checked
           state.service.initTx = Some tx
           state.service.initRx = Some checked
         } else panic "gateway: missing init grant"
       }
       16 => {
         if let device = b.port then {
-          let tx, rx = mailbox.packets device
-          var checked = rx
-          assert mailbox.valid checked
-          state.service.sourceTx = Some tx
-          state.service.sourceRx = Some checked
+          sourceport state device
         } else panic "gateway: missing Source grant"
         state.sourceCell = int b.cell
       }
       6 => {
         if let device = b.port then {
-          let tx, rx = mailbox.open device
+          let tx, rx = std.mailbox.open device
           var port = Output { channel = tx }
           run state port rx
           return

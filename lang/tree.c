@@ -231,6 +231,18 @@ uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const
     return child;
 }
 
+int tree_digest(const char hex[64], uint8_t digest[32]) {
+    memset(digest, 0, 32);
+    for (uint32_t i = 0; i < 64; i++) {
+        char c = hex[i];
+        int  v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (v < 0)
+            return 0;
+        digest[i / 2] |= (uint8_t)(v << (i % 2 ? 0 : 4));
+    }
+    return 1;
+}
+
 int tree_binary(
     struct unit* u,
     uint32_t     parent,
@@ -246,14 +258,9 @@ int tree_binary(
     uint32_t n = tree_ns(u, parent, name, len, path);
     if (!n)
         return 0;
-    for (uint32_t i = 0; i < 64; i++) {
-        char c = bytes[i];
-        int  v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-        if (v < 0) {
-            out_printf(u->err, "lang: %s: expected lowercase SHA-256\n", path);
-            return 0;
-        }
-        u->nss[n].digest[i / 2] |= (uint8_t)(v << (i % 2 ? 0 : 4));
+    if (!tree_digest(bytes, u->nss[n].digest)) {
+        out_printf(u->err, "lang: %s: expected lowercase SHA-256\n", path);
+        return 0;
     }
     u->nss[n].is_binary = 1;
     return 1;
