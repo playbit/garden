@@ -57,11 +57,8 @@ def write_pieces(directory, start):
         (directory / f"piece{i}.g").write_text(f'fn part = "{text}"\n')
 
 
-# A boot pair fills the disk before init has even formatted its cache.
-# A listing must be able to refuse that write and leave the gateway alive.
-with disk.open("xb") as f:
-    f.truncate(256 << 20)
-try:
+def boot_full():
+    # Fill another Space before init's first cache lookup.
     garden("boot", "offscreen=1", "service=0", "gateway=2", "_build/tests/settleroom.bin",
            "_build/tests/hello.bin", "_build/apps/gateway.g.bin")
     console = build / (name + ".console")
@@ -71,9 +68,47 @@ try:
         time.sleep(0.1)
     else:
         raise AssertionError("the boot pair did not fill the disk")
+
+
+# A listing that needs to format the cache can refuse and leave the gateway alive.
+with disk.open("xb") as f:
+    f.truncate(256 << 20)
+try:
+    boot_full()
     refused = garden("binaries", check=False)
     assert refused.returncode and "listing was refused: -5" in refused.stderr, refused
     garden("roots")
+    garden("halt")
+    subprocess.run([build / "storeverify", disk], check=True)
+finally:
+    garden("halt", check=False)
+    disk.unlink(missing_ok=True)
+
+
+# Commit a single large binary under two names before exhausting the
+# device. Only the last unpin makes the Space available for collection.
+with disk.open("xb") as f:
+    f.truncate(256 << 20)
+try:
+    boot()
+    with tempfile.NamedTemporaryFile(dir=build) as binary:
+        binary.write(b"x" * (8 << 20))
+        binary.flush()
+        digest = re.search(r"[0-9a-f]{64}", garden("push", binary.name).stdout)[0]
+    for label in ("first", "last"):
+        garden("pin", label, digest)
+    garden("halt")
+    boot_full()
+    assert "1 binaries, 2 pins" in garden("binaries").stdout
+    garden("unpin", "first")
+    garden("collect", check=False)
+    listing = garden("binaries").stdout
+    assert digest in listing and "pinned as last" in listing, listing
+    garden("unpin", "last")
+    assert "1 binaries deleted" in garden("collect").stdout
+    garden("halt")
+    boot()
+    assert "0 binaries, 0 pins" in garden("binaries").stdout
     garden("halt")
     subprocess.run([build / "storeverify", disk], check=True)
 finally:
@@ -117,6 +152,8 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
             assert refused.returncode and "store refused write preparation (-5)" in detail, detail
             assert garden("src", "log", "main").stdout == baseline
             assert garden("src", "hash", "main", "large.piece0.part").stdout == old_part
+        missing = garden("unpin", "absent", check=False)
+        assert missing.returncode and "no pin named absent" in missing.stderr, missing
         missing_trial(pins["keep0"])
         run_pressure(pins["keep0"])
         assert "45 binaries deleted" in garden("collect").stdout

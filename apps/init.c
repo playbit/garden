@@ -2875,8 +2875,11 @@ struct pin {
     uint32_t len;
     char     name[INIT_PIN_NAME_MAX + 8];
 };
-static struct pin pins[PINS_MAX]; /* the store's, as pins_load last read them */
+/* Live pins first, followed by names still to delete from the index.
+ * Removing a pin always fits, even when only retirement can make room. */
+static struct pin pins[PINS_MAX];
 static uint32_t   pin_count;
+static uint32_t   unpins;
 
 static const uint8_t* transfer;                /* the gateway's object, READ, from the first PUSH */
 static uint8_t*       listing;                 /* init's object for BINARIES, mapped with WRITE */
@@ -2910,7 +2913,12 @@ static int garbage = 1;
  * runs (rooted): a PIN's, a PUSH's. NULL between requests. */
 static const uint8_t* held;
 
+static int64_t write_unpins(void);
+
 static int64_t cache_commit(void) {
+    int64_t r = write_unpins();
+    if (r < 0)
+        return r;
     int64_t handle = cell_store_handle();
     int64_t g = cell_commit(&handle, 1, 0);
     if (g >= 0) {
@@ -3004,6 +3012,8 @@ static int64_t entry_get(const uint8_t hash[SHA256_SIZE], struct binary_entry* e
  * than PINS_MAX, which the requests never make. A value that is not a
  * hash is not a pin. */
 static int64_t pins_load(struct kv* s, int64_t txn) {
+    if (unpins)
+        return 0; /* the live prefix already excludes the pending deletions */
     struct kv_cursor c;
     uint8_t          p = 'p';
     pin_count = 0;
@@ -3048,6 +3058,34 @@ static int64_t pin_find(const char* name, uint32_t len) {
 }
 
 static int64_t collect(void);
+
+/* Flush the suffix before another writer can change the pin set or
+ * publish the cache. A failed batch leaves all its names pending. */
+static int64_t write_unpins(void) {
+    if (!unpins)
+        return 0;
+    cell_assert(pin_count + unpins <= PINS_MAX);
+    int64_t w = kv_begin_write(cache, 0);
+    if (w < 0)
+        return w;
+    uint8_t key[1 + INIT_PIN_NAME_MAX] = { 'p' };
+    for (uint32_t i = pin_count; i < pin_count + unpins; i++) {
+        memcpy(key + 1, pins[i].name, pins[i].len);
+        int64_t r = kv_del(cache, w, key, 1 + pins[i].len);
+        if (r < 0) {
+            cell_assert(!kv_abort(cache, w));
+            return store_error(r);
+        }
+    }
+    cell_assert(kv_commit(cache, w) >= 0);
+    unpins = 0;
+    return changed();
+}
+
+static int64_t cache_writer(void) {
+    int64_t r = write_unpins();
+    return r < 0 ? r : kv_begin_write(cache, 0);
+}
 
 /* The bytes of the binaries the cache holds, as its entries say them, or
  * the store's error. */
@@ -3120,7 +3158,7 @@ static int64_t fs_archive(uint64_t id[2]) {
     int64_t archive = cell_space_create(owner, 1, SYS_SPACE_PRIVATE, id);
     if (archive < 0)
         return archive;
-    int64_t r = kv_begin_write(cache, 0);
+    int64_t r = cache_writer();
     if (r >= 0) {
         int64_t w = r;
         r = kv_put(cache, w, key, sizeof key - 1, (const uint8_t*)id, 16);
@@ -3377,7 +3415,7 @@ static int64_t cache_write(
     if (r < 0) {
         return r;
     }
-    int64_t w = kv_begin_write(cache, 0);
+    int64_t w = cache_writer();
     if (w < 0) {
         return w;
     }
@@ -3410,7 +3448,7 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     r = room(0);
     if (r < 0)
         return r;
-    int64_t writer = kv_begin_write(cache, 0);
+    int64_t writer = cache_writer();
     if (writer < 0)
         return writer;
     r = kv_put(cache, writer, key, 1 + len, hash, SHA256_SIZE);
@@ -3436,12 +3474,19 @@ static int64_t finish_pin(int64_t writer, int64_t result) {
 
 /* The pin name deleted: 0, INIT_E_NOBINARY for no such pin, or the error. */
 static int64_t pin_del(const char* name, uint32_t len) {
-    uint8_t key[1 + INIT_PIN_NAME_MAX];
-    key[0] = 'p';
-    memcpy(key + 1, name, len);
-    int64_t r = cache_write(key, 1 + len, NULL, 0);
-    garbage |= r == 0;
-    return r == KV_E_NOTFOUND ? INIT_E_NOBINARY : r;
+    int64_t r = pins_read();
+    if (r < 0)
+        return r;
+    int64_t i = pin_find(name, len);
+    if (i < 0)
+        return INIT_E_NOBINARY;
+    struct pin removed = pins[i];
+    pin_count--;
+    pins[i] = pins[pin_count];
+    pins[pin_count] = removed;
+    unpins++;
+    garbage = 1;
+    return changed();
 }
 
 static uint32_t app_pin(char pin[INIT_PIN_NAME_MAX], const char* label) {
@@ -3627,7 +3672,7 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX], uint32_t* at_len
 static uint8_t meta_before[KV_PAGE_SIZE];
 
 static int64_t entries_delete(struct kv* s, uint32_t n) {
-    int64_t w = kv_begin_write(s, 0);
+    int64_t w = cache_writer();
     int64_t r = w;
     for (uint32_t i = 0; i < n && r >= 0; i++) {
         r = kv_del(s, w, doomed[i].key, doomed[i].key_len);
@@ -4966,6 +5011,9 @@ static void root_binaries(void) {
 
 /* The boot space and the cache, committed with SYNC: 0, or the error. */
 static int64_t slots_commit(void) {
+    int64_t r = write_unpins();
+    if (r < 0)
+        return r;
     int64_t handles[2] = { boot_space, cell_store_handle() };
     int64_t g = cell_commit(handles, 2, SYS_COMMIT_SYNC);
     if (g >= 0) {

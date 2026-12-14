@@ -1749,10 +1749,13 @@ ended, a pin or a push refused after its collection kept an entry
 nothing else names), and refuses the write when the cache is still at
 the cap, or when the collection itself was refused, for a slot of the
 boot space it cannot read (below); the hash the request is about is kept
-by that collection. A delete, an unpin or the drop of a corrupt entry, is
-never refused: the store may grow to 256 blocks, a delete needs a page,
-and it is what makes room, so a cache full of pinned binaries is shrunk
-by unpinning and collecting.
+by that collection. Those caps exempt deletes, including unpins and drops
+of corrupt entries. On a full device init can still unpin and collect.
+The live pins occupy the front of the 64-entry table. Names awaiting
+deletion follow them. Collection marks only the live pins along with
+its other roots, so retiring an unreferenced binary can fund the index
+write. Init applies the pending deletions before writing another pin
+or publishing the cache. An absent name opens no writer.
 
 A binary stored is committed there and then, its entry and its Space in
 one `COMMIT` without `SYNC`. A pin and an unpin change the store in
