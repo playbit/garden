@@ -1735,10 +1735,16 @@ Locally buffered arrays reserve space for the length and 4,000 payload
 bytes. A local-only variable-size queue retains its shared allowance
 of 1 KiB per slot. Its value must fit the available bytes and count.
 A cell has 128 coroutines at once (including entry), 64 Channel headers
-and 64 KiB for local buffers. A transferable queue whose buffer does
-not fit that arena starts in Bedrock. Programs that receive
-Input events reserve an additional 256 entries for that queue (62 KiB
-including entry headers). Exhaustion ends the cell. A coroutine's frame is the size of its root's, taken from the
+and 64 KiB for ordinary local buffers and stashed deliveries.
+The first direct buffered Channel for transferable variable-size
+messages reserves a separate 64 KiB from the cell’s RAM pool for
+whole slots.
+The cell reuses that storage for its lifetime. This keeps a depth-16
+array queue from crowding out a later local-only queue. A transferable
+queue whose buffer does not fit its arena starts in Bedrock.
+Programs that receive Input events reserve an additional 256 entries
+for that queue (62 KiB including entry headers). Exhaustion ends the
+cell. A coroutine's frame is the size of its root's, taken from the
 cell's RAM at `spawn coro` and kept after the coroutine ends for that root's
 next `spawn coro`. RAM refused for a frame ends the cell.
 

@@ -27,7 +27,7 @@
  * across its slots (lang.md 4). */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
 #define CO_CHANNELS_MAX      64u    /* channels live at once */
-#define CO_CHANNEL_BYTES_MAX 65536u /* the buffers of every channel, together */
+#define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */
 #define CO_CHANNEL_VBYTES    1024u  /* bytes per local-only variable-size value */
 
 /* ---- the diagnostics (lang.md 5) -------------------------------------------- */

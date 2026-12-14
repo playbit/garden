@@ -3,7 +3,7 @@
  * docs/lang_plan.md A6, A6b and A7): C text written into the declarations after
  * every coroutine root is emitted (lang/cco.c), since it lists them.
  * Nothing here is in cell/: the whole of it is per program, in its .bss,
- * but the frames, which are in the cell's pool.
+ * except for frames and variable slots allocated from the cell's pool.
  *
  *  - The frames. One table of G_COROUTINES_MAX records, each a header and
  *    its frame: one variant of the frames enum of lang.md 4, its root's
@@ -19,8 +19,9 @@
  *    spawn coro takes its need of consecutive stacks from the free list above the
  *    static count. At release they become available for reuse or quota
  *    reclamation (lang.md 3, "Stacks are a coroutine's").
- *  - The channels. One table of G_CHANNELS_MAX records and one arena of
- *    G_CHANNEL_BYTES_MAX for their buffers. A channel counts its senders
+ *  - The channels. One table of G_CHANNELS_MAX records and two arenas of
+ *    G_CHANNEL_BYTES_MAX, one for ordinary storage and one for whole
+ *    variable slots when needed. A channel counts its senders
  *    and its receivers (lang.md 4, "Handles are single-owner"): clone adds
  *    one, a drop takes one away, the last sender's drop closes it for
  *    receiving (what is buffered is drained, then None), the last
@@ -48,11 +49,9 @@
  *    ends the cell with 0, as exit does; in a cell spawn started the root
  *    of its entry is.
  *  - Across cells (lang/crtbedrock.c, docs/mailbox.md 9). A channel record is the
- *    cell's own until one of its handles leaves the cell, in a message or
- *    as an argument of spawn; from then on it stands for a Channel of Bedrock
- *    and its sends, receives, closes and counts go there. One branch on
- *    the record tells the two apart in send and recv, and the in-cell path
- *    is otherwise what it was (docs/measurements/lang-a7-actors.md).
+ *    cell's own until transfer, a loan, a rights check or a reservation
+ *    that needs Bedrock storage. From then on its sends, receives, closes
+ *    and counts go through Bedrock.
  *
  * Nothing is iterated in address order: queues are indices, and the
  * report walks the table from 1. Decisions are marked "Decision:". */
@@ -242,6 +241,9 @@ static void rt_tables(struct emitter* em) {
         "static struct g_chan g_chans[G_CHANNELS_MAX + 1];\n"
         "static _Alignas(8) uint8_t g_chan_bytes[G_CHANNEL_BYTES_MAX + G_INPUT_STASH_BYTES + "
         "G_PREFETCH_BYTES];\n"
+        "/* Whole variable slots must not displace a later local-only buffer.\n"
+        " * One reusable pool run, allocated on the first such queue. */\n"
+        "static uint8_t* g_variable_slots;\n"
         "static uint32_t      g_co_count;  /* slots ever taken */\n"
         "static int32_t       g_co_free;   /* the free list */\n"
         "static int32_t       g_runq;\n"
@@ -590,6 +592,7 @@ static void rt_queues(struct emitter* em) {
         "}\n"
         "\n"
         "static uint8_t* g_buf(struct g_chan* ch) {\n"
+        "    if (ch->slot) return g_variable_slots + (ch->off - sizeof g_chan_bytes);\n"
         "    return g_chan_bytes + ch->off;\n"
         "}\n"
         "\n"
@@ -741,8 +744,15 @@ static void rt_queues(struct emitter* em) {
         "G_CHANNEL_VBYTES);\n"
         "        if (bytes > G_CHANNEL_BYTES_MAX)\n"
         "            G_FAIL(\"channel: buffer exceeds G_CHANNEL_BYTES_MAX bytes\\n\");\n"
-        "        uint32_t at = g_arena_find(0, G_CHANNEL_BYTES_MAX, (uint32_t)bytes, NULL);\n"
+        "        uint32_t start = ch->slot ? (uint32_t)sizeof g_chan_bytes : 0;\n"
+        "        uint32_t at = g_arena_find(start, start + G_CHANNEL_BYTES_MAX, (uint32_t)bytes, "
+        "NULL);\n"
         "        if (at != UINT32_MAX) {\n"
+        "            if (ch->slot && !g_variable_slots) {\n"
+        "                g_variable_slots = cell_pool_run(G_CHANNEL_BYTES_MAX / SYS_PAGE_SIZE);\n"
+        "                if (!g_variable_slots) G_FAIL(\"channel: no RAM for variable "
+        "slots\\n\");\n"
+        "            }\n"
         "            ch->off = at;\n"
         "            ch->room = (uint32_t)bytes;\n"
         "        } else if (!wire || !g_promote(ch)) {\n"

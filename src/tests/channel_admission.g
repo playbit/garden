@@ -80,8 +80,12 @@ fn packed = {
 }
 
 -- Both reservations cannot fit in the local buffer arena at once.
+-- A full direct reservation cannot crowd out a later local-only pair.
 fn depth = {
   let a, b = channel arr byte 16
+  let deep, local = channel arr byte 17
+  try send deep (copy "kept")
+  assert (try recv local).len == 4
   let x, y = channel arr byte 16
   var data = arr 4000 byte
   for i in 0..16 {
