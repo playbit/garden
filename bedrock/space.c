@@ -467,14 +467,6 @@ static void list_remove(uint32_t u) {
     units[u].newer = NONE;
 }
 
-/* A staged, committed or abandoned frame no longer owns the write. */
-static void unit_reloadable(uint32_t u) {
-    if (units[u].list == LIST_DIRTY) {
-        list_remove(u);
-        list_add(u, LIST_BLOCKS);
-    }
-}
-
 /* Unit u is free: its space NONE, off its list and the table, its bit set
  * in the free map, and a small unit's pages given back to the host, so
  * that a free small unit holds none of the machine's and reads as zero
@@ -618,6 +610,15 @@ static void unit_detach(uint32_t u) {
     unit_release(s);
 }
 
+/* A staged, committed or abandoned frame no longer owns the write. */
+static void unit_reloadable(uint32_t u) {
+    if (units[u].list == LIST_DIRTY) {
+        unit_detach(u);
+        list_remove(u);
+        list_add(u, LIST_BLOCKS);
+    }
+}
+
 /* An unfinished clean fill has neither grants nor dirt. */
 static int unit_evictable(uint32_t u) {
     return units[u].maps || units[u].list == LIST_DIRTY;
@@ -672,7 +673,8 @@ static uint32_t unit_victim(int small, uint32_t keep) {
     return u;
 }
 
-static void window_detach(struct cell* c, uint32_t w);
+static void    window_detach(struct cell* c, uint32_t w);
+static int64_t unit_stage(uint32_t u, struct store_edit* spill);
 
 /* Unit u evicted: every window onto it, in every cell, loses its grant,
  * so that the cell's next access there exits and loads the block again
@@ -699,25 +701,11 @@ static int64_t unit_evict(uint32_t u) {
     if (units[u].list == LIST_DIRTY) {
         uint32_t           space = units[u].space;
         struct store_edit* e = store_edit(space, units[u].index);
-        if (!e || e->work.rec)
+        if (!e)
             bedrock_die("bug: no reservation for eviction");
-        const uint8_t* src = unit_pages(u);
-        if (unit_small(u)) {
-            uint64_t held[PAGE_WORDS];
-            unit_pages_held(u, held);
-            memset(staged, 0, sizeof staged);
-            for (uint32_t i = 0; i < STORE_PAGES; i++) {
-                uint64_t off = (uint64_t)i * SYS_PAGE_SIZE;
-                if ((held[i / 64] >> (i % 64)) & 1)
-                    memcpy(staged + off, src + off, SYS_PAGE_SIZE);
-            }
-            src = staged;
-        }
-        if (store_stage(space, e, src) < 0)
+        if (unit_stage(u, e) < 0)
             return SYS_E_IO; /* still authoritative, now with no grants */
-        unit_reloadable(u);
     }
-    unit_detach(u);
     unit_release(u);
     fills.evictions++;
     return 0;
@@ -852,6 +840,34 @@ static void pages_present(const uint8_t* at, uint64_t pages[PAGE_WORDS]) {
         uint32_t h = i / per;
         pages[i / 64] |= ((present[h / 64] >> (h % 64)) & 1) << (i % 64);
     }
+}
+
+/* All writable grants are closed. Frame lifetime is the caller's choice.
+ * A pending discard can leave the frame all zeros over nonzero base pages,
+ * so include the base even when there is no shadow. */
+static int64_t unit_stage(uint32_t u, struct store_edit* spill) {
+    const struct unit* unit = &units[u];
+    if (unit->list != LIST_DIRTY || unit->pin)
+        bedrock_die("bug: staging a unit without a live write");
+    const uint8_t* shadow = unit->shadow == NONE ? NULL : unit_pages(unit->shadow);
+    uint64_t       held[PAGE_WORDS];
+    if (unit_small(u)) {
+        store_node_pages(&nodes[u], held);
+        pages_present(unit_pages(u), held);
+        if (shadow)
+            pages_present(shadow, held);
+    }
+    int64_t result = store_stage(
+        unit->space,
+        unit->index,
+        unit_pages(u),
+        &nodes[u],
+        shadow,
+        unit_small(u) ? held : NULL,
+        spill);
+    if (result == 0)
+        unit_reloadable(u);
+    return result;
 }
 
 /* The nonzero pages of a unit. For small units, touch only pages the
@@ -1220,7 +1236,6 @@ static void discard_units(uint32_t space, const uint64_t bits[BLOCK_WORDS]) {
                 edit_clean(space, e);
             if (u == NONE)
                 continue;
-            unit_detach(u);
             unit_reloadable(u);
             unit_release(u);
         }
@@ -2200,33 +2215,13 @@ static void commit_write(uint32_t count) {
             state->discarded--;
         } else if (b.edit->work.rec) {
             store_adopt(b.edit);
-        } else {
-            struct unit* unit = &units[u];
-            uint32_t     s = unit->shadow;
-            uint64_t     held[PAGE_WORDS]; /* a small unit's: what it or its shadow may hold */
-            if (unit_small(u)) {
-                /* A write replacing a pending discard may have no shadow
-                 * and its live pages began as zeros over committed data. */
-                store_node_pages(&nodes[u], held);
-                pages_present(unit_pages(u), held);
-                if (s != NONE) {
-                    pages_present(unit_pages(s), held);
-                }
-            }
-            store_tx_write(
-                unit->space,
-                unit->index,
-                unit_pages(u),
-                &nodes[u],
-                s == NONE ? NULL : unit_pages(s),
-                unit_small(u) ? held : NULL);
+        } else if (unit_stage(u, NULL) < 0) {
+            bedrock_die("bug: resident write failed after admission");
         }
         if (b.edit)
             edit_clean(b.space, b.edit);
         if (u == NONE)
             continue;
-        unit_detach(u);
-        unit_reloadable(u);
         if (!b.edit)
             store_zero_node(&nodes[u]);
         if (!units[u].maps)
@@ -3116,8 +3111,16 @@ void space_snapshot(struct cell* c) {
             unread++;
             continue;
         }
-        store_tx_write(
-            (uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, &ram_node, NULL, held);
+        if (store_stage(
+                (uint32_t)space,
+                i,
+                c->ram + (uint64_t)i * SYS_BLOCK_SIZE,
+                &ram_node,
+                NULL,
+                held,
+                NULL)
+            < 0)
+            bedrock_die("bug: RAM snapshot write failed after admission");
     }
     (void)store_tx_end();
     uint64_t generation = bedrock_flush();

@@ -255,7 +255,7 @@ struct ostore_node {
 
 /* A loaded block's level-1 node as the embedder keeps it beside the
  * block's bytes, what version 2 kept as a manifest: ostore_block_read fills it,
- * ostore_tx_write reads and refills it. 20 KiB. */
+ * ostore_stage reads and refills it. 20 KiB. */
 struct ostore_block {
     uint8_t  hash[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE];
     uint64_t place[OSTORE_BLOCK_PAGES]; /* 0 for a page of zeros */
@@ -690,25 +690,32 @@ void                  ostore_tx_count(
 /* Reserve the transaction's nodes before any write. OSTORE_E_FULL if the
  * ranges, data pages, disk reserve or flush debt cannot all be covered. */
 int64_t ostore_tx_begin(struct ostore* s, struct ostore_tx_size size);
-/* Block block of an object from src, against node, its level-1 node as
- * read: the pages that changed are written, as one run with the node's
- * first copy at its start, or the block whole; the replaced places that
- * no relative holds at the same position are released; node refilled.
- * With src, changed and node all NULL, discard the complete leaf, including
- * a known hash with no local pages. Its ancestor nodes must be readable.
- * changed, when not NULL, has a bit for each page that may differ from
- * the node's (bit i % 64 of word i / 64): a page without it is the node's
- * page, its hash taken from node, and where the node has zeros src is not
- * read there; only a page with it is hashed. An object's blocks come in
- * increasing order, an object's writes together. 0, or OSTORE_E_INVALID (a
- * page past the size not zero). */
-int64_t ostore_tx_write(
-    struct ostore*       s,
-    uint64_t             rec,
-    uint64_t             block,
-    const uint8_t*       src,
-    const uint64_t*      changed,
-    struct ostore_block* node);
+/* Discard a complete leaf, including a known hash with no local pages.
+ * Its ancestors must be readable. */
+int64_t ostore_tx_discard(struct ostore* s, uint64_t rec, uint64_t block);
+
+struct ostore_spill;
+/* Write one block from src. With spill NULL, install the new leaf in the
+ * open transaction and release replaced places after checking relatives.
+ * Supply the node from ostore_block_read. Write each object's blocks
+ * together in increasing order.
+ *
+ * With a spill (ostore_private.h), verify the committed base from storage
+ * instead and keep the new leaf private. An unreadable base returns
+ * OSTORE_E_IO before consuming any reservation.
+ *
+ * In both cases, refill node on success. When changed is supplied, bit
+ * i % 64 of word i / 64 says page i may differ from the committed base.
+ * Reuse the other hashes without touching unmarked zero pages of src.
+ * Return OSTORE_E_INVALID for a nonzero page past the object's size. */
+int64_t ostore_stage(
+    struct ostore*             s,
+    uint64_t                   rec,
+    uint64_t                   block,
+    const uint8_t*             src,
+    const uint64_t*            changed,
+    struct ostore_block*       node,
+    const struct ostore_spill* spill);
 /* The nodes above the blocks written, twice, and the records: the
  * transaction's generation, a new one when a block was written, changed
  * or not, so that a commit of what was dirty is followed by a flush as

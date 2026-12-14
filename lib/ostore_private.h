@@ -26,14 +26,12 @@ struct ostore_private {
     uint32_t            credit;
 };
 
-int64_t ostore_stage(
-    struct ostore*         s,
-    struct ostore_private* work,
-    uint64_t               rec,
-    uint64_t               block,
-    const uint8_t*         src,
-    struct ostore_pair*    pair,
-    int                    retain);
+struct ostore_spill {
+    struct ostore_private* work;
+    struct ostore_pair*    pair;
+    int                    retain; /* keep unused capacity for a checked rewrite */
+};
+
 int     ostore_resume(struct ostore* s, struct ostore_private* work, struct ostore_pair* pair);
 int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work);
 int64_t ostore_reload(

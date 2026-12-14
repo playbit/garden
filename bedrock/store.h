@@ -122,7 +122,6 @@ uint64_t           store_available(void);
 struct store_edit* store_edit(uint32_t space, uint32_t index);
 int64_t            store_admit(uint32_t space, uint32_t index, uint32_t groups);
 void               store_forget(uint32_t space, struct store_edit* e);
-int64_t            store_stage(uint32_t space, struct store_edit* e, const uint8_t* src);
 int64_t            store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* node);
 int64_t            store_publish(const uint32_t* spaces, uint32_t n, uint32_t blocks);
 void               store_adopt(struct store_edit* e);
@@ -165,9 +164,11 @@ int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_P
 /* ---- Transactions (docs/m2.md 3) -------------------------------------- */
 
 int64_t store_tx_begin(struct ostore_tx_size size);
-/* Block index of a space from src (SYS_BLOCK_SIZE bytes), against node,
- * its level-1 node as store_block_read filled it, which is refilled: the
- * pages that changed are written. The transaction's blocks come space by
+void    store_tx_discard(uint32_t space, uint32_t index);
+/* Stage privately into spill or install immediately in the open transaction
+ * when spill is NULL. An unreadable base leaves the spill reservation intact.
+ * Write the changed pages of src (SYS_BLOCK_SIZE bytes) and refill node
+ * with their hashes and places. The transaction's blocks come space by
  * space, each space's blocks in increasing order. The pages that changed
  * are found against shadow, the block's bytes as node describes them
  * (docs/revisions.md 3), or by hashing every page when it is NULL. held,
@@ -175,14 +176,14 @@ int64_t store_tx_begin(struct ostore_tx_size size);
  * src or shadow may hold other than zeros; a page without it is zero in
  * both and neither is read there, which on memory the host backs a page
  * at a time spares a fault for each page it has none for. */
-void store_tx_discard(uint32_t space, uint32_t index);
-void store_tx_write(
+int64_t store_stage(
     uint32_t             space,
     uint32_t             index,
     const uint8_t*       src,
     struct ostore_block* node,
     const uint8_t*       shadow,
-    const uint64_t*      held);
+    const uint64_t*      held,
+    struct store_edit*   spill);
 /* Closes the transaction, if one was begun: the generation now current,
  * durable at the end of the next flush to begin. */
 int64_t store_tx_end(void);

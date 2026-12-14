@@ -1,8 +1,8 @@
 # K5: page revisions
 
-A 2 MiB block's revision is the hash of its 512 page hashes. A commit
-compares dirty blocks with their shadows and writes changed pages. The
-store can hash every page when a shadow is unavailable. Zero pages need
+A 2 MiB block's revision is the hash of its 512 page hashes. Eviction
+and commit stage dirty blocks with the same page comparisons and writes.
+The store can hash every page when a shadow is unavailable. Zero pages need
 no data allocation. Folding limits the number of reads needed to reload
 a fragmented block. [Disk format and compatibility](store.md) ·
 [Commit and pool](#3-the-commit) · [Measured costs](measurements/store-v3.md)
@@ -33,10 +33,10 @@ flowchart LR
   an earlier commit put it, which the node says. A block of which more
   than 256 pages changed is written whole into a free extent, page i at
   page i, and no node is stored for it.
-- **A commit** compares the dirty block against its shadow, the block as
-  it was at the transaction's first write, hashes the pages that differ,
-  and writes them with a new node. The pages that did not change keep
-  their hashes and their places.
+- **Staging** uses a shadow when available to find changed pages.
+  The new leaf can reuse hashes and places from the committed base.
+  Commit installs the leaf immediately for a resident write or adopts
+  a previously staged private leaf.
 - **The fold** keeps a block's pages within eight runs: when a commit's
   run would be the ninth, the pages of the shortest run are written
   again with the new ones, copied from the block in memory, and that run
@@ -105,24 +105,21 @@ delta extents are in this file's history.
   nonzero data, found among its resident shmem pages with `mincore`. A unit that is dirty already, or with no
   free unit of its kind, gets none. Every shadow is
   disposable: a load that finds no free unit of its kind takes such
-  a shadow's before it evicts a block, and that block is hashed at its
-  commit, so each kind holds as many loaded blocks as it did without
+  a shadow's before it evicts a block, and that block is hashed when
+  staged, so each kind holds as many loaded blocks as it did without
   shadows. Bedrock counts the blocks it compared with a shadow and
   reports the total at shutdown. A shadow stays with the
   unit until eviction, spill, commit or discard. A private leaf always compares
   against the committed base on its next rewrite.
-- **The diff.** At commit, a dirty block with a shadow is compared to it
-  page by page, every byte of a page folded into one, which Bedrock's
-  compiler vectorizes (its `memcmp` is a byte loop), 2 MiB in well under
-  100 µs; the pages that differ are hashed and are the revision's own,
-  and a page that is its shadow's is what the node says, zeros or the
-  page committed. Without a shadow every page is hashed and compared to
-  the node, 2 MiB of hashing, 1 ms, the same answer slower. For a small unit only the pages the host has a page
-  for, in the unit or its shadow, are looked at: the rest are zero in
-  both, and reading them would be a fault each in Bedrock for the host's
-  zero page. What the diff finds goes to the core as a bit a page that
-  may have changed (lib/ostore.h, `ostore_tx_write`), which hashes
-  those alone and reads no page of zeros without one.
+- **The diff.** At spill or commit Bedrock compares a dirty block with
+  its shadow page by page when it has one. A vectorized byte comparison
+  identifies the pages that may have changed. Without a shadow, all
+  pages are candidates. For block zero the candidates are limited to
+  pages backed in the unit or shadow and nonzero pages in the cached
+  base. Including the base handles a write after a pending discard.
+  [`ostore_stage`](../lib/ostore.h) reuses hashes outside the mask and
+  the known zero hash for pages of zeros. Missing zero pages outside
+  the mask stay untouched. [Measurements](measurements/block-staging.md)
 - **The block's level 1 node** holds its committed page hashes and places,
   20 KiB per unit. A live unit loaded as working zeros for a pending discard
   needs no node. Its first write loads the previous node for the diff, or
@@ -143,10 +140,10 @@ delta extents are in this file's history.
   kept pages is written again with the new ones, from the unit in
   memory, since an unchanged page in the unit is the committed page,
   and so on until they do not (docs/store_plan.md decision 14).
-- **Releases.** The write releases both old node copies and the pages
+- **Releases.** Installing the leaf at commit releases both old node copies and the pages
   it changed or folded unless another family member still holds them at
   that position. Reuse waits for the releasing flush and the
-  [last reader](snapshots.md). The shadow is free at commit.
+  [last reader](snapshots.md). Staging frees any remaining shadow.
 - **Atomicity**: the pages and nodes are written before the records
   reach them, the records before the superblock, so a crash leaves the
   older superblock reaching nothing that was overwritten.
@@ -196,11 +193,9 @@ includes 2 MiB for heap block zero if no existing unit holds it.
   reports the largest such count at shutdown alongside the totals for
   commits, pages, nodes, folds and flushes. A successful commit needs no
   console output. Read errors still report the affected places.
-- `bedrock/space.c`: the shadow unit taken at `window_open`, handed to
-  `store_tx_write` at commit, freed after; and the node kept per unit,
-  filled by every load and handed to every write, since the pool is
-  where a loaded block lives. A unit's content is what it was. The two
-  kinds of unit, each block's chosen by its index.
+- `bedrock/space.c` saves a shadow at the first write when possible.
+  It passes the cached node, bytes and any shadow to `store_stage` for
+  both eviction and commit. Successful staging makes the frame reloadable.
 - `tools/corrupt.sh page <n>` and `node <n> [<m>]`: a page or a node's
   copy broken, for the test.
 - `cell/sys.h`: nothing. The commit's result, `COMMITTED`, `REVISION`

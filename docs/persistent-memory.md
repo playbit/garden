@@ -14,10 +14,11 @@ A separate full-device run must identify the failing root, leave the old
 revision readable and allow cleanup. A small writer must make progress
 beside a large one while space remains available.
 
-**Implemented through step 6.** Each Space has an ordered pending
+**Implemented through step 7a.** Each Space has an ordered pending
 set. Bedrock admits writes before granting them, spills live frames
 to private v7 leaves, reloads them on demand and adopts them at commit.
-Snapshot windows retain verified leaves across eviction.
+Snapshot windows retain verified leaves across eviction. Eviction and
+resident commit share one block encoder.
 The transaction limit, explicit windows
 and stored-data contract remain. Mapping checks the 2,048-block Space
 ceiling even for a larger device record.
@@ -135,27 +136,34 @@ flowchart LR
 
 ## One allocator, two lifetimes
 
-Keep [v7](store.md) intact. Reuse the page allocator, leaf forms,
-hashes, fold, verified read, upper path writer and flush. Today
-`leaf_build` writes the changed bytes without touching the old leaf.
-`tx_install` immediately consumes the new pointer and per-page scratch.
-It retires replaced places after checking the clone family and updates
-the path. Calling `ostore_tx_write` for a spill would still perform
-both steps, and `object_finish` would install a root.
-Holding a transaction open also excludes the next transaction and
-`ostore_flush_begin`. A regular clone would consume a family slot
-(limit 16), allocate a durable record and enter lookup and recovery.
-None of those results belongs to eviction.
+[Bedrock](../bedrock/space.c) closes writable grants before sampling
+a dirty frame. `unit_stage` gathers the same page mask and diff shadow
+for either destination. The [store](../lib/ostore.c) hashes the selected
+nonzero pages once and constructs or reuses a [v7](store.md) leaf. Success refills the cached
+node, drops the shadow and makes the frame reloadable. The caller can
+keep a read-only frame or release it.
+
+- A resident commit checks the cached node against the transaction
+  path. For a changed block, `tx_install` consumes the leaf and page places immediately,
+  checks relatives before retiring replaced places and updates the path.
+  There is no private allocation or adoption round trip.
+- A spill verifies the committed base before spending the edit's pair
+  and data credits. The new places stay private and the path stays
+  unchanged. Failure leaves the bytes, cached node and reservation
+  available for retry. A later commit verifies and adopts the leaf.
 
 ### Live frame lifetime
 
 ```mermaid
 flowchart LR
   W["Two writers and a live reader"] -->|aliases| U["One writable frame"]
-  U -->|revoke all live grants| P["Verified private leaf"]
-  P -->|read fault| R["Shared read-only frame"]
+  U -->|close writable grants| E["Stage block 17"]
+  E -->|spill| P["Private leaf"]
+  E -->|resident commit| C["New revision"]
+  C -->|retain frame| R["Shared read-only frame"]
+  P -->|verified reload| R
   R -->|admit rewrite| U
-  P -->|commit| C["New revision"]
+  P -->|adopt at commit| C
   P -->|last live close| F["Return pages and descriptor"]
   S["Snapshot"] -->|pinned| O["Old revision"]
 ```
@@ -491,10 +499,8 @@ history and the stored-data contract.
 7. **[Stream one atomic commit](#streaming-one-atomic-commit).** Keep the
    independent bounds of 64 publish and 16 delete handles.
 
-   - **7a. Share block staging.** Unify the resident commit and eviction
-     writers. Check identical bytes after reload, rewrite, refusal and
-     retry. Compare sparse and dense commits with and without eviction.
-     Check hashing and verification work as well as elapsed time.
+   - **7a. Shared block staging.** [One encoder](#one-allocator-two-lifetimes)
+     serves resident commit and spill. [Hashing, verification and timings](measurements/block-staging.md)
    - **7b. Stream ordered replacements.** Remove `commit_list`,
      `commit_blocks`, transaction-wide sizing (`ostore_tx_size`) and
      reservation gathering, `TX_RANGES` and the 8,192-entry `tx_range`
