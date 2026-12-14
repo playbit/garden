@@ -29,10 +29,19 @@ manifest. Init checks the private executable object for the selected
 source role against the manifest and starts the source cell from those
 same bytes before transferring the endpoint to it alone. This check
 applies to the binary selected by `source=` on a direct boot and to
-the binary that `root_binaries()` loads on a boot from current, good or
-trial. A mismatch leaves the role without the grant and an attempted
-build reports why. End the old port session on restart or fallback and
-repeat the checks before granting a fresh one. [Boot-slot selection](../bedrock/boot.c)
+the Source object loaded from current, good or trial, including the
+content leaf of a G desktop. A Source mismatch withholds the compiler
+grant and an attempted build reports why. Restart and fallback end the
+old port session and repeat the checks before granting a fresh one.
+
+For a source slot the image also names the G code hashes of the gateway
+and vault. Init looks up each local code hash with the active toolchain
+and authenticates the cached build. Only a match with the slot's exact
+executable object qualifies for the application management channel or
+vault unlock port. This lookup never invokes the compiler. Collection
+retains those build records while a slot names the corresponding services.
+Across VM launches this requires the same persistent profile key.
+[Boot-slot selection](../bedrock/boot.c)
 · [Root binaries and role wiring](../apps/init.c)
 
 Apps and the gateway may ask for a program by identity. The vouched-for
@@ -329,8 +338,9 @@ contributes BUILD_CODE. Both enter the authenticated row. Init admits
 the local Source digest, using the private image it verified before
 granting the compiler. A pushed artifact alone cannot qualify. The slot
 pins the content hash directly. The G root can [request that service](source.md#8-init-and-the-root-function)
-without granting compiler access on the new boot. Only G targets with
-checked trailers enter Bedrock's child-spawn catalog.
+on a later boot. The compiler grant requires fresh verification on that
+boot. Only G targets with checked trailers enter Bedrock's child-spawn
+catalog.
 
 **Catalog lifetime.** A caller supplies P and the expected boot type.
 Init selects T internally. Each boot has one

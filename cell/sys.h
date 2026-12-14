@@ -1327,8 +1327,9 @@
  * GPU's cell holds the other end, from a CLIENT message that names the
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
-#define SYS_BOOT_BUILD \
-    19 /* build Channel; path to init contains Source, init and Bedrock digests */
+#define SYS_BOOT_BUILD                                                                        \
+    19 /* build Channel; path to init contains Source, init, Bedrock byte hashes, gateway and \
+          vault code hashes */
 /* Optional grants for init's filesystem mount, in path. */
 #define SYS_BOOT_FS_MOUNT                                                   \
     20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \

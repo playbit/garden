@@ -127,6 +127,13 @@ static int64_t       to_ap;
 static int64_t       build_port;
 static uint8_t       source_digest[32], bootstrap_digest[32], bedrock_digest[32];
 static bool          promote_source;
+static uint8_t       gateway_code[32], vault_code[32];
+/* A source slot starts #system in slot zero. Its bootstrap writer has no
+ * path to the management Channel, even when it names the local gateway. */
+static struct {
+    int64_t ready, pending, halt;
+    bool    confirmed, managed;
+} system_root;
 static const struct sys_boot_slot* staging; /* cache roots while filling a candidate */
 static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
 static uint64_t                    fs_nonce[2], fs_started;
@@ -407,13 +414,16 @@ static int64_t tell(
             m.gpu_send.tag = 1;
     }
     int64_t r;
-    if (kind == SYS_BOOT_AGENT && endpoint == to_gateway) {
-        /* The gateway reads and writes the operator port. Moving it without
-         * delegation lets it batch future reads on the sole receive handle. */
-        struct sys_attachment port = {
-            (uint64_t)cap, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE
-        };
-        r = cell_msg_send_attached(endpoint, &m, sizeof m, &port, 1, 0);
+    if (endpoint == to_gateway && n == 1 && (system_root.ready || kind == SYS_BOOT_AGENT)) {
+        /* A source-selected gateway cannot delegate these grants. The agent
+         * port always has a single reader for batched receives. */
+        uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+        if (kind == SYS_BOOT_INSTANCE || kind == SYS_BOOT_TREE)
+            rights = SYS_RIGHT_READ;
+        else if (kind == SYS_BOOT_INPUT)
+            rights = SYS_RIGHT_WRITE;
+        struct sys_attachment grant = { (uint64_t)cap, rights, SYS_CAP_MOVE };
+        r = cell_msg_send_attached(endpoint, &m, sizeof m, &grant, 1, 0);
     } else if (
         split && kind == SYS_BOOT_CLIENT
         && (flags == SYS_BOOT_CLIENT_CLIPBOARD || flags == SYS_BOOT_CLIENT_COMPARTMENT))
@@ -426,7 +436,13 @@ static int64_t tell(
         };
         r = cell_msg_send_attached(endpoint, &m, sizeof m, a, 2, 0);
     } else {
-        r = cell_msg_send(endpoint, &m, sizeof m, n == 0 ? NULL : caps, n, 0);
+        r = cell_msg_send(
+            endpoint,
+            &m,
+            sizeof m,
+            n == 0 ? NULL : caps,
+            n,
+            system_root.ready && endpoint == to_display ? SYS_MSG_NOW : 0);
     }
     if (split) {
         drop(r >= 0 ? cap : caps[0]); /* the end went as its clones, or they go */
@@ -1167,6 +1183,8 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             memcpy(source_digest, m->path, sizeof source_digest);
             memcpy(bootstrap_digest, m->path + 32, 32);
             memcpy(bedrock_digest, m->path + 64, 32);
+            memcpy(gateway_code, m->path + 96, 32);
+            memcpy(vault_code, m->path + 128, 32);
             return;
         case SYS_BOOT_SYSTEM_ASSETS:
             if (system_catalog || e->ncaps != 1 || m->code <= 0
@@ -1489,6 +1507,9 @@ static void system_labels(void) {
  * those bytes is refused. Every other name is whole, and compared exactly. */
 static int system_label(const char* name) {
     uint64_t n = length(name, SYS_BOOT_PATH_MAX);
+    if (system_root.ready
+        && ((n == 7 && !memcmp(name, "gateway", 7)) || (n == 5 && !memcmp(name, "vault", 5))))
+        return 1;
     if (init_data && !memcmp(init_data->vault_label, name, n + 1))
         return 1;
     uint64_t seen = sizeof inspect_cells[0].name - 1;
@@ -1596,10 +1617,10 @@ static void start_replicator(void) {
 
 /* Is k a binary without a role? */
 static int plain(int64_t k) {
-    return binaries[k].present && k != display_owner && k != gateway && k != peer_cell
-        && k != replicator && k != gpu_cell && k != source_cell && k != quic && k != quic_client
-        && k != clipboard && k != fs && k != fs_client && k != vault && k != store_owner
-        && k != llm_cell;
+    return !(system_root.ready && k == 0) && binaries[k].present && k != display_owner
+        && k != gateway && k != peer_cell && k != replicator && k != gpu_cell && k != source_cell
+        && k != quic && k != quic_client && k != clipboard && k != fs && k != fs_client
+        && k != vault && k != store_owner && k != llm_cell;
 }
 
 /* The compositor, and every plain binary as its client: the CLIENT
@@ -1828,15 +1849,6 @@ static void start_gateway(void) {
     int64_t child;
     to_gateway = boot_channel(&child);
     start_binary(gateway, 0, child);
-    int64_t theirs;
-    requests = cell_channel_create(
-        SYS_CHANNEL_DEPTH,
-        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
-        SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
-        &theirs);
-    if (requests < 0) {
-        fail("CHANNEL_CREATE");
-    }
     /* Queue the services before letting the gateway read the agent port. */
     tell_or_fail(
         to_gateway,
@@ -1845,11 +1857,30 @@ static void start_gateway(void) {
         0,
         NULL,
         cell_cap_clone(instance_, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE));
-    tell_or_fail(to_gateway, SYS_BOOT_INPUT, gateway, SYS_BOOT_INPUT_WRITE, NULL, input_write);
+    if (agent)
+        tell_or_fail(to_gateway, SYS_BOOT_INPUT, gateway, SYS_BOOT_INPUT_WRITE, NULL, input_write);
     if (tree_read != 0) {
         tell_or_fail(to_gateway, SYS_BOOT_TREE, gateway, 0, NULL, tree_read);
     }
-    tell_or_fail(to_gateway, SYS_BOOT_INIT, gateway, 0, NULL, theirs);
+    int64_t theirs;
+    if (!system_root.ready || system_root.managed) {
+        requests = cell_channel_create(
+            SYS_CHANNEL_DEPTH,
+            SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            &theirs);
+        if (requests < 0)
+            fail("CHANNEL_CREATE");
+        tell_or_fail(to_gateway, SYS_BOOT_INIT, gateway, 0, NULL, theirs);
+    } else if (agent) {
+        system_root.halt = cell_channel_create(
+            1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &theirs);
+        struct sys_boot_message m = { .kind = SYS_BOOT_INIT, .send.tag = 1 };
+        struct sys_attachment   grant = { (uint64_t)theirs, SYS_RIGHT_SEND, SYS_CAP_MOVE };
+        if (system_root.halt < 0
+            || cell_msg_send_attached(to_gateway, &m, sizeof m, &grant, 1, 0) < 0)
+            fail("gateway halt grant");
+    }
     if (ap_setup && ap_client) {
         int64_t writer = cell_channel_create(
             SYS_CHANNEL_DEPTH,
@@ -1875,9 +1906,12 @@ static void start_gateway(void) {
      * before a send from the home waits. In the other direction a single
      * gateway writer waits on a pending send, so a slow home leaves the
      * operator port available. Only the home gets this Channel. */
-    if (home_cell != NONE && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
+    if ((home_cell != NONE || system_root.ready)
+        && pair_of(SYS_CHANNEL_DEPTH / 2, &gateway_home, &home_gateway) < 0)
         fail("CHANNEL_CREATE");
     tell_or_fail(to_gateway, SYS_BOOT_AGENT, gateway, 0, NULL, agent);
+    if (!agent)
+        drop(input_write);
     agent = input_write = tree_read = 0;
     say_cell(gateway, "is the gateway: the agent port, the Instance and the Input");
 }
@@ -2665,8 +2699,18 @@ static int64_t fs_payload_boot(int64_t root) {
     return child;
 }
 
-static void wire(void) {
-    if (display_owner != NONE && gateway != NONE) {
+static void prepare_roles(void) {
+    if (vault != NONE) {
+        if (!init_data) {
+            init_data = cell_set_root(cell_palloc(sizeof *init_data));
+            memcpy(init_data->vault_label, binaries[vault].path, SYS_BOOT_PATH_MAX);
+            if (cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC) < 0)
+                fail("record the vault's data label");
+        }
+        memcpy(binaries[vault].path, init_data->vault_label, SYS_BOOT_PATH_MAX);
+    }
+    system_labels();
+    if ((display_owner != NONE || system_root.ready) && gateway != NONE) {
         tree = cell_mem_create(SYS_TREE_SIZE);
         tree_read = tree < 0 ? -1 : cell_cap_clone(tree, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
         if (tree_read < 0) {
@@ -2674,6 +2718,10 @@ static void wire(void) {
         }
         SAY("init: the tree object: the compositor writes it, the gateway reads it\n");
     }
+}
+
+static void wire(void) {
+    prepare_roles();
     if (gpu_cell != NONE) {
         gpu_clients();
     }
@@ -4864,7 +4912,7 @@ struct root_line {
 static uint8_t* slots; /* the boot space's blocks, mapped at a boot from it (root_binaries), */
                        /* or else at the first request that needs them */
 static uint8_t slot_save[SYS_BLOCK_SIZE]; /* a slot as it was, until the commit that changed it */
-static uint8_t slot_hashes[SYS_BOOT_SLOTS * (2 + BOOT_PROGRAMS_MAX)][SHA256_SIZE];
+static uint8_t slot_hashes[SYS_BOOT_SLOTS * (2 + 2 * BOOT_PROGRAMS_MAX)][SHA256_SIZE];
 _Static_assert(BOOT_PROGRAMS_MAX >= ROOT_ROLES, "room for either slot format");
 static uint32_t slot_hash_count; /* the hashes the slots name, for a collection */
 
@@ -4967,6 +5015,16 @@ static const uint8_t root_slot_for_role[ROOT_ROLES] = {
     0, 1, 2, 3, 4, 5, 2, 6, 7, ROOT_SLOT_FREE, ROOT_SLOT_FREE, 8, ROOT_SLOT_FREE, ROOT_SLOT_FREE
 };
 _Static_assert(SYS_BOOT_BINARIES_MAX >= 11, "nine slots of fixed roles and the filesystem's two");
+static void root_binary(uint32_t slot, int64_t o, const char* label) {
+    struct binary* b = &binaries[slot];
+    b->present = 1;
+    b->mem = objects[o].mem;
+    b->size = objects[o].size;
+    memcpy(b->path, label, length(label, SYS_BOOT_PATH_MAX - 1) + 1);
+    b->object = (uint8_t)(o + 1);
+    binary_count++;
+}
+
 static void root_binaries(void) {
     if (slots_map() == NULL || !slot_root(root_slot)) {
         fail("the slot Bedrock booted is not a root in the boot space");
@@ -5014,12 +5072,7 @@ static void root_binaries(void) {
             cell_exit(1);
         }
         uint32_t slot = slots_for_role[k];
-        binaries[slot].present = 1;
-        binaries[slot].mem = objects[o].mem;
-        binaries[slot].size = objects[o].size;
-        memcpy(binaries[slot].path, root_labels[k], length(root_labels[k], 16) + 1);
-        binaries[slot].object = (uint8_t)(o + 1);
-        binary_count++;
+        root_binary(slot, o, root_labels[k]);
         const char* word = root_keys[k];
         memcpy(words + n, word, length(word, 16));
         n += length(word, 16);
@@ -5078,8 +5131,13 @@ static int64_t slot_hashes_load(void) {
         memcpy(slot_hashes[slot_hash_count++], s->bedrock_hash, SHA256_SIZE);
         memcpy(slot_hashes[slot_hash_count++], s->init_hash, SHA256_SIZE);
         if (s->version == SYS_BOOT_SLOT_SOURCE) {
-            for (uint32_t i = 0; i < s->program_count; i++)
-                memcpy(slot_hashes[slot_hash_count++], s->programs[i].binary, 32);
+            for (uint32_t i = 0; i < s->program_count; i++) {
+                const struct sys_boot_program* p = &s->programs[i];
+                memcpy(slot_hashes[slot_hash_count++], p->binary, 32);
+                /* A managed reboot also needs the authenticated build row. */
+                if (!memcmp(p->code, gateway_code, 32) || !memcmp(p->code, vault_code, 32))
+                    memcpy(slot_hashes[slot_hash_count++], p->code, 32);
+            }
             continue;
         }
         if (line_parse(s->line, s->line_len, &r) < 0) {
@@ -5099,7 +5157,8 @@ static int slot_named(const uint8_t hash[SHA256_SIZE]) {
         if (!memcmp(hash, staging->init_hash, 32) || !memcmp(hash, staging->bedrock_hash, 32))
             return 1;
         for (uint32_t i = 0; i < staging->program_count; i++)
-            if (!memcmp(hash, staging->programs[i].binary, 32))
+            if (!memcmp(hash, staging->programs[i].binary, 32)
+                || !memcmp(hash, staging->programs[i].code, 32))
                 return 1;
     }
     for (uint32_t i = 0; i < slot_hash_count; i++) {
@@ -5974,7 +6033,15 @@ static void exited(const struct sys_boot_message* m) {
     int64_t      k = m->cell;
     struct cell* c = cell_of(k);
     int          ours = c != NULL && c->live && m->incarnation == (uint32_t)c->incarnation;
-    if (to_gateway != 0 && !(ours && k == gateway)) {
+    if (system_root.ready && ours) {
+        if (k == 0)
+            leave(system_root.confirmed && !m->code ? 0 : 1);
+        if (k == source_cell)
+            fail("Source ended");
+        if (k == gateway)
+            fail("desktop: gateway ended");
+    }
+    if (to_gateway != 0 && !(ours && k == gateway) && (!system_root.ready || system_root.managed)) {
         struct init_exited end = { .event = *m, .incarnation = ours ? c->incarnation : 0 };
         if (cell_msg_send(to_gateway, &end, sizeof end, NULL, 0, 0) < 0)
             SAY("init: a message to the gateway dropped\n");
@@ -6381,6 +6448,12 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     }
     cell_event_remove(index);
     uint32_t kind = request_fields(&q) ? q.kind : 0;
+    /* A desktop manages applications. Only the staging boot manages
+     * slots. In particular GOOD must never bypass first presentation. */
+    if (system_root.ready
+        && (kind == INIT_STAGE || kind == INIT_STAGE_SOURCE || kind == INIT_ACTIVATE
+            || kind == INIT_GOOD || kind == INIT_ROOTS))
+        kind = 0;
     if (kind == INIT_HALT) {
         if (q.flags && !activated) {
             reply(q.kind, SYS_E_INVALID, NULL, 0);
@@ -6391,8 +6464,9 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
         fail("INSTANCE_HALT returned");
     }
     if (kind == INIT_STOP || kind == INIT_PAUSE || kind == INIT_RESUME) {
-        int64_t r = INIT_E_ROLE;
-        if (!holds_role(q.cell)) {
+        int64_t      r = INIT_E_ROLE;
+        struct cell* target = cell_of((int64_t)q.cell);
+        if (!holds_role(q.cell) && (!system_root.ready || (q.cell && target && target->live))) {
             if (kind == INIT_STOP)
                 r = hcall(SYS_OP_CELL_STOP, (uint64_t)instance_, q.cell, q.incarnation, 0, 0, 0);
             else if (q.cell != self_index)
@@ -6659,7 +6733,11 @@ done:
     return 1;
 }
 
+static bool source_event(const struct sys_event* e);
+
 static void lifecycle(const struct sys_event* e) {
+    if (system_root.ready && source_event(e))
+        return;
     if (build_jobs && e->endpoint == (uint64_t)build_jobs && e->kind == SYS_EVENT_MESSAGE) {
         if (e->size != sizeof(struct build_export) || e->ncaps != 1)
             fail("invalid competing cache lookup");
@@ -6764,37 +6842,6 @@ static void source_devices(int64_t reply) {
     drop(reply);
 }
 
-/* sys.gateway.Operator. Deliver directly to the selected reader. Even a
- * managed root gets no Instance WRITE, boot space or general init service.
- * Leave the port counted with zero credit until its sole reader takes it. */
-static void source_operator(int64_t reply) {
-    int64_t inspector = cell_cap_clone(instance_, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
-    if (inspector < 0)
-        fail("cannot clone the inspector");
-    int64_t halt = 0;
-    if (agent) {
-        requests = cell_channel_create(
-            1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &halt);
-        if (requests < 0)
-            fail("cannot create halt channel");
-    }
-    struct sys_cap_slot         slots[4] = { 0 };
-    const struct sys_attachment caps[] = {
-        { (uint64_t)inspector, SYS_RIGHT_READ, SYS_CAP_MOVE },
-        { (uint64_t)input_write, SYS_RIGHT_WRITE, SYS_CAP_MOVE },
-        { (uint64_t)agent, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE },
-        { (uint64_t)halt, SYS_RIGHT_SEND, SYS_CAP_MOVE },
-    };
-    uint32_t n = agent ? 4 : 1;
-    for (uint32_t i = 0; i < n; i++)
-        slots[i].tag = 1;
-    if (cell_msg_send_attached(reply, slots, sizeof slots, caps, n, SYS_MSG_NOW) < 0)
-        fail("cannot deliver source operator grants");
-    if (agent)
-        input_write = agent = 0;
-    drop(reply);
-}
-
 /* A managed minimal root can declare readiness without taking the port.
  * Only then answer the bridge's PING and HALT here. The byte stream may
  * split or combine records. Consume refused payloads without buffering. */
@@ -6862,49 +6909,141 @@ static void source_agent(const struct sys_event* e) {
     cell_msg_recv(agent, 1);
 }
 
-/* A C leaf has no G trailer. Init alone can start it with the existing
- * label and duplex boot endpoint. The slot binds both halves to its SHA. */
-static int64_t start_graph(const uint8_t hash[32]) {
-    int64_t o = object_for(hash);
-    if (o < 0)
-        fail("source service binary missing or corrupt");
-    int64_t child;
-    pair_or_fail(&source_end, &child);
-    source_catalog();
-    struct started made;
-    if (cell_start(
-            SYS_CELL_ANY,
-            0,
-            objects[o].mem,
-            objects[o].size,
-            "source",
-            child,
-            false,
-            0,
-            0,
-            &made,
-            NULL,
-            NULL,
-            NULL,
-            SYS_SPACE_OPEN_DEFAULT_STORE)
-        < 0)
-        fail("cannot start Source");
-    return made.handle;
+/* Resolve only the selected slot's checked edges. object_for checks the
+ * byte digest on the private object that start_binary will actually use. */
+static int64_t source_role(uint32_t role, const uint8_t code[32], const char* label) {
+    const struct sys_boot_slot* s = slot_at(root_slot);
+    for (uint32_t i = 1; i < s->program_count; i++) {
+        const struct sys_boot_program* p = &s->programs[i];
+        if (memcmp(p->code, code, 32))
+            continue;
+        if ((role == ROLE_SOURCE) != !memcmp(p->code, p->binary, 32))
+            break;
+        int64_t o = object_for(p->binary);
+        if (o < 0)
+            break;
+        uint32_t slot = root_slot_for_role[role];
+        root_binary(slot, o, label);
+        return slot;
+    }
+    fail("missing or invalid desktop service");
+    return NONE;
 }
 
-/* The slot's build closure is a catalog, not a list of starts. Only G
- * chooses a child and the recipient of its grants. */
-static _Noreturn void source_boot(const struct sys_boot_slot* s) {
-    int64_t        root = -1;
-    const uint8_t* service = NULL;
+/* A slot pins bytes. To grant authority, additionally require the local
+ * program's authenticated build to name that very object. Never compile
+ * while deciding which services can receive management endpoints. */
+static bool verified_service(int64_t slot, const uint8_t code[32]) {
+    uint8_t             key[COMPILED_KEY];
+    struct build_result result;
+    compiled_key(key, code, active_toolchain);
+    int64_t o = compiled_object(key, &result);
+    return o >= 0 && o + 1 == binaries[slot].object;
+}
+
+/* sys.desktop.root.Services. Neither the root nor a forwarded writer
+ * can stand in for the management gateway or the vault. */
+struct services {
+    uint8_t source[32], gateway[32], vault[32];
+};
+
+static void source_services(const struct services* q) {
+    source_cell = source_role(ROLE_SOURCE, q->source, "source");
+    gateway = source_role(ROLE_GATEWAY, q->gateway, "#gateway");
+    start_source();
+    system_root.managed =
+        agent && build_jobs && !memcmp(q->gateway, gateway_code, 32)
+        && verified_service(gateway, gateway_code);
+    if (system_root.managed && vault_port) {
+        vault = source_role(ROLE_VAULT, q->vault, "vault");
+        if (memcmp(q->vault, vault_code, 32) || !verified_service(vault, vault_code))
+            fail("vault differs from boot manifest");
+    }
+    prepare_roles();
+    if (vault != NONE)
+        start_vault();
+}
+
+/* Source has opened its graph. Only the scene writer and Home's
+ * directional channels travel back through the root's reply writer. */
+static void source_link(void) {
+    start_gateway();
+    connect_home();
+    int64_t               tx = cell_cap_clone(home_gateway, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
+    struct sys_cap_slot   slots[3] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
+    struct sys_attachment caps[] = {
+        { (uint64_t)tree, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
+        { (uint64_t)tx, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
+        { (uint64_t)home_gateway, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE }
+    };
+    if (tx < 0
+        || cell_msg_send_attached(system_root.pending, slots, sizeof slots, caps, 3, SYS_MSG_NOW)
+               < 0)
+        fail("cannot deliver desktop link");
+    drop(system_root.pending);
+    system_root.pending = tree = home_gateway = 0;
+}
+
+static bool source_event(const struct sys_event* e) {
+    if (system_root.pending && e->kind == SYS_EVENT_READY
+        && e->endpoint == (uint64_t)cell_of(source_cell)->handle)
+    {
+        source_link();
+        return true;
+    }
+    if (e->kind != SYS_EVENT_MESSAGE)
+        return false;
+    if (system_root.halt && e->endpoint == (uint64_t)system_root.halt) {
+        static const struct init_request halt = { .kind = INIT_HALT };
+        if (e->ncaps || e->size != sizeof halt || memcmp(e->payload, &halt, sizeof halt))
+            fail("invalid source halt request");
+        hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, 0, 0, 0, 0, 0);
+        fail("INSTANCE_HALT returned");
+    }
+    if (agent && e->endpoint == (uint64_t)agent) {
+        source_agent(e);
+        return true;
+    }
+    if (e->endpoint != (uint64_t)system_root.ready)
+        return false;
+    if (system_root.confirmed || system_root.pending)
+        fail("unexpected source root message");
+    if (e->size == sizeof(struct services) && e->ncaps == 1 && gateway == NONE && !display) {
+        struct services q;
+        memcpy(&q, e->payload, sizeof q);
+        system_root.pending = (int64_t)e->caps[0];
+        source_services(&q);
+        return true;
+    }
+    int64_t signal = 0;
+    if (e->size == sizeof signal)
+        memcpy(&signal, e->payload, sizeof signal);
+    if (signal == 2 && e->ncaps == 1 && display && gateway == NONE) {
+        source_devices((int64_t)e->caps[0]);
+        return true;
+    }
+    if (signal != 1 || e->ncaps != (gateway != NONE))
+        fail("invalid source root message");
+    if (gateway != NONE)
+        to_display = (int64_t)e->caps[0];
+    if (promote_source && good() < 0)
+        fail("cannot commit good source root");
+    SAY("init: G root ready");
+    if (promote_source)
+        SAY(", current copied to good");
+    SAY("\n");
+    system_root.confirmed = true;
+    if (agent)
+        cell_msg_recv(agent, 1);
+    return true;
+}
+
+/* The slot's build closure is a catalog, not a list of starts. */
+static void source_boot(const struct sys_boot_slot* s) {
     for (uint32_t i = s->program_count; i-- > 0;) {
         const struct sys_boot_program* p = &s->programs[i];
-        if (i && !memcmp(p->code, p->binary, 32)) {
-            if (service)
-                fail("unexpected second content leaf");
-            service = p->binary;
+        if (i && !memcmp(p->code, p->binary, 32))
             continue;
-        }
         int64_t            o = object_for(p->binary);
         struct sys_program trailer;
         if (o < 0 || objects[o].size < sizeof trailer)
@@ -6915,99 +7054,15 @@ static _Noreturn void source_boot(const struct sys_boot_slot* s) {
         if (publish_object(o, &trailer.key) < 0)
             fail("cannot publish a source slot program");
         if (!i)
-            root = o;
+            root_binary(0, o, "#system");
     }
     int64_t child;
-    int64_t ready = cell_channel_create(
+    system_root.ready = cell_channel_create(
         1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &child);
-    if (ready < 0)
+    if (system_root.ready < 0)
         fail("cannot create source root readiness channel");
-    struct started made;
-    int64_t        index = cell_start(
-        SYS_CELL_ANY,
-        0,
-        objects[root].mem,
-        objects[root].size,
-        "#system", /* START and RETIRE reserve #, including on packaged boots. */
-        child,
-        false,
-        0,
-        0,
-        &made,
-        NULL,
-        NULL,
-        NULL,
-        SYS_SPACE_OPEN_DEFAULT_STORE);
-    if (index < 0)
-        fail("cannot start the G system root");
+    start_binary(0, 0, child);
     SAY("init: started G root\n");
-    bool    confirmed = false, granted = false;
-    int64_t graph = 0, pending = 0;
-    for (;;) {
-        const struct sys_event* e = cell_event_wait();
-        if (graph && e->endpoint == (uint64_t)graph && e->kind == SYS_EVENT_ENDED)
-            fail("Source ended");
-        if (graph && e->endpoint == (uint64_t)graph && e->kind == SYS_EVENT_READY) {
-            struct sys_cap_slot   slot = { .tag = 1 };
-            struct sys_attachment port = {
-                (uint64_t)source_end, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE
-            };
-            if (cell_msg_send_attached(pending, &slot, sizeof slot, &port, 1, SYS_MSG_NOW) < 0)
-                fail("cannot grant Source channel");
-            drop(pending);
-            pending = source_end = 0;
-        } else if (e->kind == SYS_EVENT_MESSAGE && requests && e->endpoint == (uint64_t)requests) {
-            static const struct init_request halt = { .kind = INIT_HALT };
-            if (e->ncaps || e->size != sizeof halt || memcmp(e->payload, &halt, sizeof halt))
-                fail("invalid source halt request");
-            hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, 0, 0, 0, 0, 0);
-            fail("INSTANCE_HALT returned");
-        } else if (e->kind == SYS_EVENT_MESSAGE && agent && e->endpoint == (uint64_t)agent) {
-            source_agent(e);
-        } else if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ready) {
-            /* A binary program hash and a reply writer, once before ready. */
-            if (!confirmed && !graph && service && e->size == 32 && e->ncaps == 1
-                && !memcmp(e->payload, service, 32))
-            {
-                pending = (int64_t)e->caps[0];
-                graph = start_graph(service);
-                cell_event_done();
-                continue;
-            }
-            int64_t signal = 0;
-            if (e->size == sizeof signal)
-                memcpy(&signal, e->payload, sizeof signal);
-            if (!confirmed && signal == 2 && e->ncaps == 1 && display) {
-                source_devices((int64_t)e->caps[0]);
-                cell_event_done();
-                continue;
-            }
-            if (!confirmed && signal == 3 && e->ncaps == 1 && !granted) {
-                source_operator((int64_t)e->caps[0]);
-                granted = true;
-                cell_event_done();
-                continue;
-            }
-            if (signal != 1 || e->ncaps || confirmed || pending)
-                fail("invalid source root message");
-            if (promote_source && good() < 0)
-                fail("cannot commit good source root");
-            SAY("init: G root ready");
-            if (promote_source)
-                SAY(", current copied to good");
-            SAY("\n");
-            confirmed = true;
-            if (agent)
-                cell_msg_recv(agent, 1);
-        } else if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
-            struct sys_boot_message m;
-            boot_message(e, &m);
-            if (m.kind == SYS_BOOT_EXITED && m.cell == (uint32_t)index
-                && m.incarnation == (uint32_t)made.incarnation)
-                leave(confirmed && !m.code ? 0 : 1);
-        }
-        cell_event_done();
-    }
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -7017,25 +7072,17 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     read_boot();
     self_look();
-    if (root_boot) {
-        if (slots_map() && slot_root(root_slot)
-            && slot_at(root_slot)->version == SYS_BOOT_SLOT_SOURCE)
-            source_boot(slot_at(root_slot));
-        root_binaries();
-    }
-    roles();
     init_data = cell_root();
-    if (vault != NONE) {
-        if (!init_data) {
-            init_data = cell_set_root(cell_palloc(sizeof *init_data));
-            memcpy(init_data->vault_label, binaries[vault].path, SYS_BOOT_PATH_MAX);
-            if (cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC) < 0)
-                fail("record the vault's data label");
-        }
-        memcpy(binaries[vault].path, init_data->vault_label, SYS_BOOT_PATH_MAX);
+    if (root_boot && slots_map() && slot_root(root_slot)
+        && slot_at(root_slot)->version == SYS_BOOT_SLOT_SOURCE)
+    {
+        source_boot(slot_at(root_slot));
+    } else {
+        if (root_boot)
+            root_binaries();
+        roles();
+        wire();
     }
-    system_labels();
-    wire();
     for (;;) { /* Bound: every cell's end, or a HALT */
         if ((live_count == 0
              || (live_count == 1 && fs != NONE && (fs_client != NONE || fs_pair[0].scope)

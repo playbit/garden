@@ -431,19 +431,15 @@ fn finish = {
                         raise RuntimeError(console.read_text()[-3000:])
                     time.sleep(.05)
                 cells = garden("cells")
-                # The two stateless children share their printed name.
-                # Find the inspector by its grants, then click its slot in Home.
                 home = re.search(r"cell (\d+): #system.home, .*holds the Display", cells)
-                children = re.findall(r"cell (\d+): #system#0,", cells)
-                assert home and len(children) == 2, cells
-                grants = {slot: garden("caps", slot) for slot in children}
-                inspector, = [slot for slot, caps in grants.items() if "Instance READ," in caps]
-                assert "Input WRITE," in grants[inspector], grants
+                gateway = re.search(r"cell (\d+): #gateway,", cells)
+                assert home and gateway, cells
+                grants = garden("caps", gateway[1])
+                assert "Instance READ," in grants and "Input WRITE," in grants, grants
                 assert "Instance" not in garden("caps", home[1])
-                label = re.escape(f'"#system#0 ({inspector})"')
                 while True:
                     scene = garden("tree")
-                    row = re.search(rf'cell/{home[1]}/node/.* visible ([\d.]+),([\d.]+) .*{label}', scene)
+                    row = re.search(rf'cell/{home[1]}/node/.* visible ([\d.]+),([\d.]+) .*"#gateway"', scene)
                     if row or time.monotonic() >= until:
                         break
                     time.sleep(.05)
@@ -537,8 +533,8 @@ fn finish = {
         # abort both trials without confirming a desktop with no operator.
         gateway = tree / "sys/gateway.g"
         original = gateway.read_text()
-        gateway.write_text(original.replace("  try send link.ready 1",
-            "  try send link.ready 1\n    let _ = spawn coro crash ()")
+        gateway.write_text(original.replace("        state.homeCell = b.cell",
+            "        state.homeCell = b.cell\n        let _ = spawn coro crash ()")
             + '\nfn crash = { select { until (monotime () + 400000000) => panic "G4 lost gateway" } }\n')
         manage()
         failed_gateway = stage()
@@ -565,9 +561,9 @@ fn finish = {
         garden("halt")
 
         # Break the actual service before Home can confirm either attempt.
-        gateway.write_text(original.replace("  state.inspect.instance = grants.instance",
-            '  if let tx = state.service.sourceTx then { try sendraw tx "bad" None }\n'
-            '  state.inspect.instance = grants.instance'))
+        gateway.write_text(original.replace("        state.sourceCell = int b.cell",
+            '        if let tx = state.service.sourceTx then { try sendraw tx "bad" None }\n'
+            '        state.sourceCell = int b.cell'))
         manage()
         failed_source = stage()
         garden("halt")
@@ -580,8 +576,8 @@ fn finish = {
         # Fail between the first presentation and confirmation. Both
         # attempts and the return to good use the same VM without the compiler.
         program = tree / "sys/desktop/root.g"
-        program.write_text(program.read_text().replace("  try send ready 1",
-            '  if cpuTicks () > 0 then panic "G4 failed after present"\n  try send ready 1'))
+        program.write_text(program.read_text().replace("  try sendraw ready (encode (int 1)) control",
+            '  if cpuTicks () > 0 then panic "G4 failed after present"\n  try sendraw ready (encode (int 1)) control'))
         manage()
         broken = stage()
         assert broken != changed

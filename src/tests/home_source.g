@@ -210,7 +210,8 @@ fn continuedheader first str = {
 fn fragmented = {
   use sys.gateway.home std.gateway
   let tx, _ = channel arr byte 1
-  home.attach ()
+  home.attach false
+  assert !home.allowed (u32 gateway.MsgStart) "" && !home.allowed (u32 gateway.MsgRun) ""
   var port = sys.gateway.Output { channel = clone tx, homeGeneration = home.generation }
   var out = sys.gateway.Output { channel = tx, homeGeneration = home.generation }
   var part = arr 4000 byte

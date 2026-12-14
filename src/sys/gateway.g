@@ -192,12 +192,14 @@ fn attach state ref State, writer wchan T, reader rchan T = {
   state.writer = Some (spawn coro writehome writer messages ack)
   state.reader = Some (spawn coro readhome reader tx)
   state.homeRx = Some incoming
-  home.attach ()
+  home.attach (state.homeCell != 0xFFFFFFFF)
 }
 
 -- Init can grant the reader with several full Home messages already
 -- delivered. Keep them with the Mailbox so a slow handoff from readhome
 -- leaves the completion queue free for init and Source replies.
+-- A G root chooses the Home reader and waits for attachment
+-- before starting it. It has no init-assigned Home index.
 fn event state ref State, b ref Boot, port ref Output = {
   if b.kind == u32 BootClient then {
     if home.active then panic "gateway: invalid Home grant"
@@ -205,11 +207,12 @@ fn event state ref State, b ref Boot, port ref Output = {
       if let reader = b.rx then {
         let _, rx = std.mailbox.open reader
         state.homeCell = b.cell
+        if b.cell == 0xFFFFFFFF then try send tx (encode (int 1))
         attach state tx rx
       } else panic "gateway: missing Home reader"
     } else panic "gateway: missing Home writer"
   } else if b.kind == u32 BootExited then {
-    emit port EXITED (encode Exited { b.cell, b.flags & 3, b.code, b.path, b.fullinc })
+    if !port.offline then emit port EXITED (encode Exited { b.cell, b.flags & 3, b.code, b.path, b.fullinc })
     home.cells ()
     if home.active && state.homeCell == b.cell then closehome state port
     if state.sourceCell == int b.cell then {
@@ -306,56 +309,12 @@ fn run state ref State, port ref Output, reader rchan arr byte = {
   }
 }
 
--- The root supplies the Home link and a read clone of the scene.
--- Init sends Operator directly to the chosen reader, without delegation.
-type Operator = rec
-  instance opt cap Instance,
-  input opt cap Input,
-  port opt cap Mailbox,
-  halt opt wchan service.Request
-
-type Desktop = rec
-  grants rchan Operator,
-  service rchan opt cap Mailbox,
-  tx opt wchan std.scene.Msg,
-  rx opt rchan std.scene.Msg,
-  tree opt cap Memory,
-  ready wchan int
-
 fn sourceport state ref State, device cap Mailbox = {
   let tx, rx = std.mailbox.packets device
   var checked = rx
   assert std.mailbox.valid checked
   state.service.sourceTx = Some tx
   state.service.sourceRx = Some checked
-}
-
-fn desktop = {
-  let _, boot = endpoint Desktop
-  var link = try recv boot
-  var grants = try recv link.grants
-  let _, idle = channel Boot
-  let _, written = channel bool
-  var state = State { written = written, sourceCell = -1, boots = idle }
-  sourceport state (try try recv link.service)
-  state.inspect.instance = grants.instance
-  if let t = link.tree then inspect.attach (ref state.inspect) t else panic "gateway: no tree"
-  if let writer = link.tx then {
-    if let reader = link.rx then attach state writer reader else panic "gateway: missing Home reader"
-  } else panic "gateway: missing Home writer"
-  if let device = grants.port then {
-    state.inspect.input = grants.input
-    state.service.halt = grants.halt
-    let tx, rx = std.mailbox.open device
-    var port = Output { channel = tx }
-    try send link.ready 1
-    run state port rx
-  } else {
-    let tx, rx = channel arr byte
-    var port = Output { channel = tx, offline = true }
-    try send link.ready 1
-    run state port rx
-  }
 }
 
 -- Init grants the services before the operator port starts the event loop.
@@ -373,7 +332,7 @@ fn main = {
       8 => { if let mem = b.tree then inspect.attach (ref state.inspect) mem }
       BOOT_AP_SETUP => state.ap.writer = b.tx
       13 => {
-        if let device = b.port then {
+        if let halt = b.tx then state.service.halt = Some halt else if let device = b.port then {
           let tx, rx = std.mailbox.packets device
           var checked = rx
           assert std.mailbox.valid checked
@@ -394,7 +353,10 @@ fn main = {
           run state port rx
           return
         }
-        panic "gateway: missing agent port"
+        let tx, rx = channel arr byte
+        var port = Output { channel = tx, offline = true }
+        run state port rx
+        return
       }
       _ => panic "gateway: unexpected initial grant"
     }
