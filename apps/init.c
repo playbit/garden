@@ -1047,7 +1047,11 @@ static int64_t finish(
     int64_t k = c->index;
     int64_t r = 0;
     if (e0 != 0) {
-        r = to_display == 0 ? SYS_E_CLOSED : tell(to_display, SYS_BOOT_CLIENT, k, 0, name, e0, inc);
+        /* A start parked behind EXITED can resume during a Home handoff.
+         * The new inbox cannot take CLIENT until it has DISPLAY. */
+        r = !to_display || system_root.home_boot
+              ? SYS_E_CLOSED
+              : tell(to_display, SYS_BOOT_CLIENT, k, 0, name, e0, inc);
         if (r >= 0) {
             e0 = 0; /* moved */
         }
