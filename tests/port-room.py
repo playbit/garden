@@ -16,7 +16,7 @@ def main():
     try:
         for line in vm.stdout:
             print(line.decode(errors="replace"), end="")
-            stalled = re.search(rb"port_room: stalled after (\d+) pieces", line)
+            stalled = re.search(rb"port_room: stalled after (\d+) pieces and (\d+) bytes", line)
             if stalled:
                 break
         else:
@@ -27,6 +27,8 @@ def main():
             s.connect("_build/garden.peer.sock")
             for _ in range(int(stalled[1])):
                 assert read_all(s, 4000) == payload[:4000]
+            assert read_all(s, int(stalled[2])) == bytes(int(stalled[2]))
+            assert read_all(s, 3) == b"\0\0\1"
             for i in range(8):
                 assert read_all(s, 8) == struct.pack("<II", i, len(payload))
                 assert read_all(s, len(payload)) == payload

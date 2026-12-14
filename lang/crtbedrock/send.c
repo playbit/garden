@@ -247,9 +247,9 @@ G_COLD int g_bedrock_msg(
  * sends are retried in the order they parked: woken to true,
  * or to false with the reason kept (g_send_resume) when Bedrock refuses the
  * value or the direction has closed, or left parked on the seq of a send
- * that is pending now; until one finds every slot used still, which Bedrock
- * tells of again, the rest behind it. Called when Bedrock says there is room
- * (SYS_EVENT_ROOM) and for the senders a promotion finds parked. The
+ * that is pending now. A refusal blocks later ordinary sends until
+ * another ROOM or cancellation. Still wake every select: a smaller
+ * port send may fit. Also used for senders a promotion finds parked. The
  * coroutine stays parked throughout, its value where it left it. One
  * canceled is woken and leaves the queue at its own turn (g_task_drop,
  * g_chan_resume), which may come after this: it is passed over, and has
@@ -258,6 +258,7 @@ G_COLD int g_bedrock_msg(
  * capability on its way out, which wakes those that wait
  * (g_bedrock_room_gone). Bound: the parked senders. */
 static void g_bedrock_resend(struct g_chan* ch) {
+    int     blocked = 0;
     int64_t seq = 0;
     int32_t next = 0;
     for (int32_t n = ch->sendq; n != 0; n = next) {
@@ -272,14 +273,15 @@ static void g_bedrock_resend(struct g_chan* ch) {
             g_fire(n, -2);
             continue;
         }
-        if (co->status != G_WAIT_CHAN || co->canceled)
-            continue; /* already woken, or canceled and yet to leave */
+        if (blocked || co->status != G_WAIT_CHAN || co->canceled)
+            continue;
         wn->seq = 0;
         int sent = g_bedrock_msg(ch, wn->data, wn->size, SYS_MSG_ROOM, &seq, 0);
         next = wn->next; /* before a fire takes the node off the queue */
         if (sent == 2) {
             wn->seq = G_SEQ_ROOM;
-            return;
+            blocked = 1;
+            continue;
         }
         if (sent != 1) {
             co->refused = g_refused;

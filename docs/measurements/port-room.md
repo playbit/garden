@@ -6,7 +6,7 @@ vCPUs per incognito VM, EL0 cells, nesting off. The shared machine
 also ran other builds.
 
 Compare `27722c44` (A) with the same tree plus port ROOM and the G
-gateway retry (B). Switch the initramfs and gateway together. Run
+gateway retry at `661dadd2` (B). Switch the initramfs and gateway together. Run
 A B B A A B for hello, one boot each time, one million synchronous
 NOPs then one million batched 1,000 per doorbell. For each of the
 first four runs, use two further boots and three passes per workload
@@ -58,3 +58,19 @@ The repeat also has lower median outbound throughput and higher PING
 latency with B. B won two of the four adjacent outbound boot pairs
 by median. Treat the slowdown as a risk. These runs do not isolate
 a cost to the gateway or the supervisor.
+
+## Shared-handle cancellation
+
+After adjusting retries on a canceled G send and waking selects behind
+a blocked ordinary send, repeat the first series in reverse order,
+new, A, A, new, new, A. Again three hello boots each and six passes
+per port workload, all completed. The port passes are unchanged.
+These are the numbers for the final version.
+
+| Workload | A | Final |
+|---|---:|---:|
+| Hello synchronous, ns per trip | 1,453 (1,352–1,601) | 1,393 (1,359–1,575) |
+| Hello batched, ns per op | 7 (7–53) | 8 (7–8) |
+| In, MB/s | 437.75 (264.9–695.6) | 709.75 (591–958.7) |
+| Out, MB/s | 1,946.6 (1,494–2,084.5) | 884.85 (458.6–913) |
+| PING, µs per trip | 77.95 (66.2–142.7) | 73.45 (71.5–79.2) |
