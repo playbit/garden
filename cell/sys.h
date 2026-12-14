@@ -1209,10 +1209,12 @@
 /* The one pixel format of a frame buffer, in struct sys_display_info: 4
  * bytes per pixel, in memory B, G, R and a byte nothing reads. */
 #define SYS_DISPLAY_XRGB8888 1
-/* The boot messages (docs/source.md 8): a struct sys_boot_message each,
- * with one capability at most, except for CLIENT, GPU_CELL and INSTANCE, each
- * in the slot of its kind (struct sys_cap_slot). Bedrock sends them on the boot endpoint of init,
- * the cell first=<cell> names or the root's init: DISPLAY, INPUT twice,
+/* Each boot message (docs/source.md 8) is a struct sys_boot_message.
+ * Bedrock tags each capability it sends to the first cell in its
+ * std.instance.Boot slot. Only INSTANCE can carry two, the Instance
+ * followed by the UDP port. All other messages from Bedrock carry at
+ * most one. The first cell (first=<cell> or the root's init) receives
+ * these on its boot endpoint: DISPLAY, INPUT twice,
  * INSTANCE, AGENT when the line has gateway= (a root's init: when the agent
  * port is open), PEER when it has peer= or replicator= (a root's init:
  * when the peer port is open), GPU_RING and GPU when it has gpu= (a
