@@ -342,18 +342,16 @@ fn desktop = {
       attach state writer
     } else panic "gateway: missing Home reader"
   } else panic "gateway: missing Home writer"
-  if let device = grants.port then {
+  var port = Output { }
+  let input = if let device = grants.port then {
     state.inspect.input = grants.input
     state.service.halt = grants.halt
     let tx, rx = std.mailbox.open device
-    var port = Output { channel = Some tx }
-    try send link.ready 1
-    run state port (Some rx)
-  } else {
-    var port = Output { }
-    try send link.ready 1
-    run state port None
-  }
+    port.channel = Some tx
+    Some rx
+  } else None
+  try send link.ready 1
+  run state port input
 }
 
 -- Init grants the services before the operator port starts the event loop.

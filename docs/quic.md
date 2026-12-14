@@ -215,8 +215,7 @@ flowchart LR
 Each turn services due reconnect, transport, stream and DNS work before
 taking one input. A steady supply of packets therefore cannot postpone a
 timeout. The dispatcher waits in G’s `select` until the earliest deadline
-or the next input. With no deadline, `std.timer.NEVER` leaves the cell’s
-WAIT untimed. No expiry uses a slot in the UDP queue.
+or the next input. With no deadline, `until None` leaves the cell’s WAIT untimed. No expiry uses a slot in the UDP queue.
 
 The client uses TLS 1.3 AES-128-GCM/SHA-256. For Garden AP connections the
 ClientHello offers one group, X25519MLKEM768, with fresh X25519 and ML-KEM-768

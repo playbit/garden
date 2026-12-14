@@ -719,41 +719,60 @@ fn incoming lookup ref Lookup, connections ref arr 4 Connection, bytes str = {
 -- Every turn runs both pumps before taking at most one input. Even a
 -- continuously ready socket cannot postpone due work. A timeout just
 -- starts the next turn when there is no input.
+-- Only calls[0] is enabled. After a request give packets first turn.
+-- Immediate remote completions need not park. Give local stream
+-- readers a turn, then take their waiting rendezvous first.
 fn main = {
-  let _, boot = endpoint std.quic.device.Grants
+  use std.quic
+  let _, boot = endpoint quic.device.Grants
   var g = try recv boot
   let events, inbox = channel Event
-  var listening = Some (clone g.calls)
-  try std.quic.device.route g
+  var calls = arr 2 opt rchan quic.Request
+  calls[0] = Some (clone g.calls)
+  var first = 0
+  var burst = 0
+  try quic.device.route g
   var routed = false
   var connections = arr 4 Connection
   var lookup = Lookup { }
   loop {
+    if burst == 8 then {
+      burst = 0
+      yield ()
+    }
     let transportdue = pump connections g routed (clone events)
     let next = dnspump lookup connections g transportdue
-    if listening then { } else {
+    if calls[0] then { } else {
       var live = lookup.count != 0 || count != 0
       for c in 0..4 { live = live || connections[c].live }
       if !live && retry.port.gen == 0 then break
     }
-    select {
-      recv listening message => if let request = message then {
-        var req = request
-        if req.head.op == std.quic.WaitRetry then reserveclock req (clone events) else dial lookup connections req
-      } else listening = None
+    let call = select {
+      recv inbox message => {
+        var e = try message
+        if e.c == -2 then armclock e else handle connections g e (clone events)
+        continue
+      }
+      recv calls[first] message => message
       recv g.packets message => {
         let pkt = try message
         if pkt.len == 8 && load u16 pkt 0 == 3 then {
           routed = true
           for i in 0..4 { resolver.ip[i] = pkt[4 + i] }
         } else incoming lookup connections pkt
+        first = 0
+        burst = burst + 1
+        continue
       }
-      recv inbox message => {
-        var e = try message
-        if e.c == -2 then armclock e else handle connections g e (clone events)
-      }
-      until next => { }
+      recv calls[1 - first] message => message
+      until next => continue
     }
+    if let request = call then {
+      var req = request
+      if req.head.op == quic.WaitRetry then reserveclock req (clone events) else dial lookup connections req
+      first = 1
+      burst = burst + 1
+    } else calls[0] = None
   }
   print "quic: native provider stopped\n"
 }
