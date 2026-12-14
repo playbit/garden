@@ -196,7 +196,9 @@ fn take m str = {
 -- The model reply channel closed. An ask out that has no Done fails, and Home no longer
 -- answers its threads, so that the outside agent may. A Done that came
 -- before the end is the ask's answer.
+-- Slots with a Done may still nudge Home for their Source operations.
 fn gone = {
+  ends = Ends { }
   on = false
   data.agent = buffer 64 byte
   for s in 0..SLOTS {

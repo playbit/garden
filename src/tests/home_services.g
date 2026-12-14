@@ -3,7 +3,7 @@
 -- Hold a frame in flight so the real desktop loop handles messages without
 -- a display. A rendezvous after EOF needs the loop to park again.
 fn main = {
-  use sys.home.sign_in sys.home sys.home.llm std.scene std.gateway std.ui
+  use sys.home sys.home.sign_in sys.home.llm sys.home.clip std.scene std.gateway std.ui
   ui.inflight = true
   let display, events = channel scene.Msg
   let sink, _ = channel scene.Msg 16
@@ -17,6 +17,9 @@ fn main = {
   h.account = Some gateway.Gateway { out = clone sink, inbox = replies }
   h.vault = Some gateway.Gateway { out = clone sink, inbox = kept }
   h.llm = Some gateway.Gateway { out = sink, inbox = answers }
+  let packets, clipboard = channel arr byte
+  let requests, _ = channel arr byte
+  h.clipboard = Some std.clipboard.Link { out = requests, inbox = clipboard }
   let _ = spawn coro home.desktop h window None
   sign_in.available = true
   try send account (copy "")
@@ -24,6 +27,13 @@ fn main = {
   try send model (copy "")
   yield ()
   assert sign_in.available && sign_in.keeps && llm.on
+  sign_in.pasting = true
+  clip.offer = 1
+  clip.chosen = true
+  push clip.received 65
+  drop packets
+  yield ()
+  assert !clip.available && !sign_in.pasting && !clip.chosen && clip.offer == 0 && clip.received.len == 0
   sign_in.pending = true
   sign_in.depositing = true
   drop vault
@@ -44,9 +54,15 @@ fn main = {
   llm.slots[0].id = 2
   llm.slots[0].answered = false
   llm.slots[0].wake = Some wake
-  drop model
-  assert try recv woken == 1
-  assert !llm.on && llm.slots[0].answered && llm.slots[0].status == u32 std.llm.Failed
+  let ends = ref llm.ends
+  if let poke = ends.poke then {
+    ends.poke = Some (clone poke)
+    drop model
+    assert try recv woken == 1
+    assert !llm.on && llm.slots[0].answered && llm.slots[0].status == u32 std.llm.Failed
+    try send poke 1
+    try send poke 2
+  } else panic "missing poke"
   try send display (encode scene.Info { kind = scene.MsgInfo, w = 701 })
   yield ()
   assert ui.winw == 701

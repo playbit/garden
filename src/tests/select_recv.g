@@ -118,7 +118,7 @@ fn handles = {
 }
 
 -- The acknowledgement follows the last writer drop. No previous receive
--- has given Bedrock credit, so default must observe both data and EOF.
+-- has given Bedrock credit, so neither default nor an expired deadline can win.
 fn finish tx wchan opt int, ready wchan bool = {
   try send tx None
   drop tx
@@ -136,7 +136,7 @@ fn immediate = {
   }
   select {
     recv rx r => if let _ = r then panic "expected EOF"
-    default => panic "missed immediate EOF"
+    until 0 => panic "missed immediate EOF"
   }
 }
 
@@ -289,7 +289,39 @@ fn cancel tx wchan int, gate wchan int = {
   assert !try recv answer
 }
 
+-- The later operand leaves the function before any operation is tried.
+fn abandon out opt wchan wchan int, gift wchan int = {
+  select {
+    send out gift _ => panic "sent"
+    until {
+      return
+      monotime ()
+    } => panic "deadline"
+  }
+}
+
+fn wrap out opt wchan opt arr byte, bytes arr byte = {
+  select {
+    send out bytes ok => try ok
+    default => panic "missed send"
+  }
+}
+
+fn offers = {
+  let out, input = channel wchan int 1
+  let gift, check = channel int
+  abandon (Some out) gift
+  if let _ = recv check then panic "abandoned offer leaked"
+  drop input
+  let tx, rx = channel opt arr byte 1
+  wrap (Some tx) (copy "abc")
+  let result = recv rx
+  let bytes = try try result
+  assert bytes.len == 3 && bytes[2] == 99
+}
+
 fn main = {
+  offers ()
   ordered ()
   closewhileparked false
   closewhileparked true

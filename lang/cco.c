@@ -738,11 +738,13 @@ static void send_slot(
     struct emitter* em,
     uint32_t        site,
     uint32_t        elem,
+    uint32_t        actual,
     const char*     val,
     char*           slot,
     char*           size,
     const char*     why) {
-    if (!slice_message(em->st, elem)) {
+    int wrap = actual != elem && ty(em, elem)->kind == TY_OPT;
+    if (!wrap && !slice_message(em->st, elem)) {
         snprintf(slot, CX_MAX, "%s", val);
         value_size(em, elem, slot, size);
         out_check(em, elem, slot, why);
@@ -750,15 +752,26 @@ static void send_slot(
     }
     char k[CX_MAX], cb[CX_MAX], init[CX_MAX * 2 + 32];
     if (!stack_expr(em, site, k)) {
-        check_error(em->ck, E_STACKS, "Stacks", "a slice message has no stack");
+        check_error(em->ck, E_STACKS, "Stacks", "a send offer has no stack");
         return;
     }
     snprintf(init, sizeof init, "g_stack(%s, 1)", k);
     ctype(em, elem, cb);
     strcat(cb, "*");
     temp_c(em, cb, init, slot);
-    temp_new(em, TY_INT, size);
-    pack_message(em, elem, slot, val, size, why);
+    if (wrap) {
+        /* The implicit Some needs its own header ahead of the payload. */
+        char part[CX_MAX + 8];
+        eline(em, "memset(%s, 0, sizeof *%s);", slot, slot);
+        eline(em, "%s->tag = 1;", slot);
+        snprintf(part, sizeof part, "(&%s->v)", slot);
+        copy_line(em, actual, part, val);
+        value_size(em, elem, slot, size);
+        out_check(em, elem, slot, why);
+    } else {
+        temp_new(em, TY_INT, size);
+        pack_message(em, elem, slot, val, size, why);
+    }
 }
 
 /* channel T, channel T n: a channel of the cell's table and its two
@@ -1004,7 +1017,7 @@ void xsend(struct emitter* em, uint32_t n, char* out, int post) {
         return;
     const char* why = "send: a link in the value lands on no value of its type";
     if (varsize(em, elem)) {
-        send_slot(em, n, elem, val, slot, sz, why);
+        send_slot(em, n, elem, ntype(em, v), val, slot, sz, why);
     } else {
         coerce(em, val, ntype(em, v), elem, val);
         temp_init(em, elem, val, slot);
@@ -1375,6 +1388,8 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
     char               vals[FN_PARAMS_MAX][CX_MAX];
     char               sizes[FN_PARAMS_MAX][CX_MAX];
     char               f[CX_MAX];
+    uint32_t           offers = scope_mark(em);
+    uint32_t           owners[FN_PARAMS_MAX] = { 0 };
     char               until[CX_MAX * 2 + 32];
     char               ok[CX_MAX] = { 0 };
     char               init[CX_MAX * 3 + 48];
@@ -1443,7 +1458,7 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
             temp_new(em, elem, vals[count]);
         } else if (varsize(em, elem)) {
             xemit(em, cs->b, v);
-            send_slot(em, c, elem, v, vals[count], sizes[count], sel_link);
+            send_slot(em, c, elem, ntype(em, cs->b), v, vals[count], sizes[count], sel_link);
             consume(em, cs->b);
         } else {
             char addr[CX_MAX + 1];
@@ -1457,6 +1472,13 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         }
         if (skip)
             eline(em, "disabled%u: ;", skip);
+        /* An early exit in a later operand must also drop prepared offers. */
+        if (!recv && has_handle(em->st, elem)) {
+            struct ebind* offer = bind_local(em, 0, "", elem, vals[count]);
+            owners[count] = em->bind_count;
+            snprintf(init, sizeof init, "!%s", chans[count]);
+            temp_init(em, TY_BOOL, optional ? init : "0", offer->mflag);
+        }
         if (recv) {
             const char* v = vals[count];
             if (varsize(em, elem)) {
@@ -1499,7 +1521,7 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
                 chans[count],
                 vals[count],
                 op,
-                has_default,
+                has_default || cs->next != 0,
                 vals[count],
                 op);
         } else {
@@ -1537,24 +1559,14 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
     }
     eclose(em);
     /* Only a successful send transferred its offer. */
-    count = 0;
-    for (uint32_t c = e->a; c != 0; c = at(em, c)->next) {
-        const struct node* cs = at(em, c);
-        if (cs->a == 0 || case_until(em, cs)) {
-            continue;
+    for (uint32_t j = 0; j < count; j++) {
+        if (owners[j]) {
+            const struct ebind* offer = &em->binds[owners[j] - 1];
+            eline(em, "if (%s == %u && %s) %s = 1;", f, j, ok, offer->mflag);
         }
-        uint32_t ct = ntype(em, cs->a);
-        if (ty(em, ct)->kind == TY_OPT)
-            ct = ty(em, ct)->a;
-        uint32_t elem = ty(em, ct)->a;
-        if (cs->b != 0 && has_handle(em->st, elem)) {
-            eline(em, "if (%s && (%s != %u || !%s)) {", chans[count], f, count, ok);
-            em->indent++;
-            handle_drop(em, elem, vals[count], varsize(em, elem));
-            eclose(em);
-        }
-        count++;
     }
+    handle_drops(em, offers);
+    scope_release(em, offers);
     count = 0;
     uint32_t i = 0;
     for (uint32_t c = e->a; c != 0; c = at(em, c)->next, i++) {

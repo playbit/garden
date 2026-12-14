@@ -121,9 +121,7 @@ fn received h ref std.gateway.Home, services ref Services, packet opt arr byte =
   } else {
     services.clipboard = None
     h.clipboard = None
-    clip.available = false
-    if clip.copyid != 0 then clip.copied false
-    sign_in.pasting = false
+    clip.gone ()
   }
 }
 
@@ -195,7 +193,6 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv g.inbox a => real.take g (try a)
         recv services.model m => if let packet = m then llm.take packet else {
           services.model = None
-          services.poked = None
           llm.gone ()
         }
         recv services.poked event => if event then { } else services.poked = None

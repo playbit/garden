@@ -92,6 +92,16 @@ fn copied ok bool = {
   std.ui.again ()
 }
 
+fn gone = {
+  available = false
+  erasebytes received[0..received.len]
+  trim received
+  offer = 0
+  chosen = false
+  if copyid != 0 then copied false
+  if sign_in.pasting then pastefailed ()
+}
+
 fn unavailable = {
   if copyhash then {
     copyhash = false

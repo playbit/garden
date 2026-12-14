@@ -29,6 +29,7 @@
 -- expect: E022 pushed:3 Shrunk m under a reference into it held elsewhere
 -- expect: E027 tooearly:2 Moved m assigned over, which drops the handle its form uses after this
 -- expect: E022 tooearly:2 Shrunk m under a reference into it held elsewhere
+-- expect: E027 skippedawait:3 Moved m is lent
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -140,4 +141,10 @@ type Label = rec old cap Memory, note arr byte
 fn tooearly = {
   var m = try memcreate 4096
   let _ = Label { note = { m = try memcreate 8192; copy "ok" }, old = m }
+}
+
+fn skippedawait tx wchan cap Memory, m cap Memory, optional opt wchan bool = {
+  try send tx (lend m)
+  select { send optional { await m; true } _ => {}; default => {} }
+  let _ = map m
 }

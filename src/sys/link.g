@@ -121,15 +121,11 @@ fn takeone id int, rx rchan T, done wchan int -> opt T = {
   v
 }
 
--- A second large arrival can block the queue ahead of the very poll
--- that would let us send the offer. Yield to admit those arrivals and
--- take only stashed values. An expired deadline leaves no receive
--- credit and, unlike default, never polls the sender for another value.
+-- Yield to admit early arrivals and make room for the offer.
 fn takeoffer input rchan Offer H T, done wchan int -> opt Opening H T = {
   if let m = recv input then {
     var opening = Opening { msg = m }
     if let rx = opening.msg.rx then {
-      let now = monotime ()
       for _ in 0..BACKLOG {
         yield ()
         select {
@@ -138,7 +134,7 @@ fn takeoffer input rchan Offer H T, done wchan int -> opt Opening H T = {
             for b in encode v { push saved.bytes b }
             push opening.early saved
           } else break
-          until now => break
+          default => break
         }
       }
       opening.msg.rx = Some rx

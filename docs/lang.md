@@ -1801,8 +1801,8 @@ send still receives its completion after the capability moves.
   their choices then, even if another Channel freed the slot. Until
   then the other cases and deadline still apply. Even with `default`, a send
   asks for ROOM to distinguish temporary pressure from a terminal
-  refusal. A receive with `default` checks the completion queue and polls
-  Bedrock once if it needs a message. An empty poll leaves earlier
+  refusal. A receive before another case or in a choice with `default`
+  checks the completion queue and asks Bedrock once if it needs a message. An empty poll leaves earlier
   receive requests in place, including requests on another handle for
   the same endpoint. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
 - **A send and the receive after it.** A send whose next step is a

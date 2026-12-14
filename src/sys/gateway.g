@@ -11,7 +11,7 @@ type Boot = rec
   input opt cap Input,
   tree opt cap Memory,
   tx opt wchan arr byte,
-  rx opt rchan std.scene.Msg,
+  rx opt cap Mailbox,
   port opt cap Mailbox,
   pad arr 32 byte,
   fullinc u64
@@ -147,6 +147,10 @@ fn feed state ref State, tx ref Output, chunk str = {
   }
 }
 
+-- Init grants a Mailbox, which retains even a burst of full requests
+-- already delivered at handoff. The desktop root sends a typed channel.
+type HomeInputs = rec remote opt rchan arr byte, local opt rchan std.scene.Msg
+
 type State = rec
   inspect inspect.State,
   service service.State,
@@ -154,7 +158,7 @@ type State = rec
   input opt rchan arr byte,
   ap provision.State,
   homeTx opt wchan arr byte,
-  homeRx opt rchan std.scene.Msg,
+  homeRx HomeInputs,
   writer opt task int,
   written opt rchan bool,
   busy bool,
@@ -171,19 +175,18 @@ type Exited = rec
 fn closehome state ref State, port ref Output = {
   home.close port
   state.homeTx = None
-  state.homeRx = None
+  state.homeRx = HomeInputs { }
   state.written = None
   state.busy = false
   state.writer = None
 }
 
-fn attach state ref State, writer wchan T, reader rchan std.scene.Msg = {
+fn attach state ref State, writer wchan T = {
   let output, messages = channel arr byte 1
   state.homeTx = Some output
   let ack, written = channel bool 1
   state.written = Some written
   state.writer = Some (spawn coro writehome writer messages ack)
-  state.homeRx = Some reader
   home.attach ()
 }
 
@@ -193,7 +196,9 @@ fn event state ref State, b ref Boot, port ref Output = {
     if let tx = b.tx then {
       if let reader = b.rx then {
         state.homeCell = b.cell
-        attach state tx reader
+        let _, rx = std.mailbox.open reader
+        state.homeRx.remote = Some rx
+        attach state tx
       } else panic "gateway: missing Home reader"
     } else panic "gateway: missing Home writer"
   } else if b.kind == u32 BootExited then {
@@ -226,20 +231,10 @@ fn writehome tx wchan T, input rchan arr byte, ack wchan bool -> int = {
   0
 }
 
-fn homeinput state ref State -> opt rchan std.scene.Msg = {
-  if !state.busy && home.ready () || home.relaying () then {
-    if let rx = state.homeRx then {
-      let input = clone rx
-      state.homeRx = Some rx
-      return Some input
-    }
-  }
-  None
-}
-
 -- Each port message holds at most 4,000 bytes. Earlier messages in
 -- this batch cannot finish the record, even if Home takes a turn.
 fn run state ref State, port ref Output, reader opt rchan arr byte = {
+  var paused = HomeInputs { }
   state.input = reader
   loop {
     let left = if have >= 8 then 8 + int (load u32 packet 4) - have else skip
@@ -264,7 +259,7 @@ fn run state ref State, port ref Output, reader opt rchan arr byte = {
         }
       }
     }
-    let next = homeinput state
+    let active = !state.busy && home.ready () || home.relaying ()
     select {
       recv state.boots msg => {
         var b = try msg
@@ -279,7 +274,10 @@ fn run state ref State, port ref Output, reader opt rchan arr byte = {
         state.service.sourceTx = None
         home.share ()
       }
-      recv next msg => {
+      recv (if active then ref state.homeRx else ref paused).remote msg => {
+        if let bytes = msg then servehome state port bytes else closehome state port
+      }
+      recv (if active then ref state.homeRx else ref paused).local msg => {
         if let bytes = msg then servehome state port bytes else closehome state port
       }
       recv state.input bytes => if let data = bytes then feed state port data else return
@@ -310,7 +308,10 @@ fn desktop = {
   state.inspect.instance = grants.instance
   if let t = link.tree then inspect.attach (ref state.inspect) t else panic "gateway: no tree"
   if let writer = link.tx then {
-    if let reader = link.rx then attach state writer reader else panic "gateway: missing Home reader"
+    if let reader = link.rx then {
+      state.homeRx.local = Some reader
+      attach state writer
+    } else panic "gateway: missing Home reader"
   } else panic "gateway: missing Home writer"
   if let device = grants.port then {
     state.inspect.input = grants.input

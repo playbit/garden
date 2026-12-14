@@ -17,10 +17,33 @@ fn main = {
   print "select_send: rendezvous\n"
   handles ()
   print "select_send: handles and close\n"
+  interleave ()
   fragments ()
   limit ()
   print "select_send: pending limit\n"
   print "select_send: ok\n"
+}
+
+-- A receive probe can pick up the earlier send's ROOM before park.
+-- The reply cannot arrive until the last offer has been accepted.
+fn interleave = {
+  let tx, rx = channel int 1
+  let reply, ack = channel bool
+  let _ = try spawn cell echo rx reply
+  let end = monotime () + 2sec
+  for i in 0..512 {
+    select {
+      send tx i ok => try ok
+      recv ack _ => panic "early acknowledgement"
+      until end => panic "lost wake"
+    }
+  }
+  assert try recv ack
+}
+
+fn echo rx rchan int, reply wchan bool = {
+  for i in 0..512 { assert try recv rx == i }
+  try send reply true
 }
 
 fn compete tx wchan int, rx rchan int, first int = {

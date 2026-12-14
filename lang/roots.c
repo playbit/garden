@@ -2915,7 +2915,10 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         hold_end(st, &hs);
         place_text(st, at(st, args)->next, buf, 0);
         copied_check(st, &xa[1], 1, "the message");
-        if (slice_message(st, xa[1].type)) {
+        uint32_t elem = ty(st, xa[0].type)->a;
+        if (slice_message(st, xa[1].type)
+            || (elem != xa[1].type && ty(st, elem)->kind == TY_OPT && is_varsize(st, elem)))
+        {
             item_add(st, 0, n, stack_take(st, 1), 0); /* packed message while send waits */
         }
         if (!strcmp(bi->name, "send"))
@@ -3797,9 +3800,23 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                     holders[nheld++] = stack_take(st, 1);
                 }
             } else {
+                uint32_t ct = ntype(st, cs->a);
+                int      optional = ty(st, ct)->kind == TY_OPT;
+                if (optional) {
+                    ct = ty(st, ct)->a;
+                    branches_begin(st, &paths);
+                }
                 xwalk(st, cs->b, P_VALUE | P_MOVE, &v);
                 copied_check(st, &v, 1, "the message");
-                if (slice_message(st, v.type)) {
+                if (optional) {
+                    branch_end(st, &paths);
+                    branch_end(st, &paths); /* None skips the entire value */
+                    branches_join(st, &paths);
+                }
+                uint32_t elem = ty(st, ct)->a;
+                if (slice_message(st, v.type)
+                    || (elem != v.type && ty(st, elem)->kind == TY_OPT && is_varsize(st, elem)))
+                {
                     item_add(st, 0, c, stack_take(st, 1), 0); /* each send case owns its bytes */
                 }
             }

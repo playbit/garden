@@ -512,6 +512,7 @@ fn toclients caps ref Caps, ring view byte -> int = {
 fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan Boot = {
   let notify, inbox = channel Event 16
   var caps = Caps { notify = notify }
+  var grants = Some boots
   var ready = false
   var start = cpuTicks ()
   loop {
@@ -535,11 +536,11 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
     yield ()
     var work = false
     select {
-      recv boots message => {
-        var b = try message
+      recv grants message => if let grant = message then {
+        var b = grant
         boot caps b
         work = true
-      }
+      } else grants = None
       recv inbox message => {
         var e = try message
         event caps e
@@ -568,10 +569,10 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
       }
     }
     select {
-      recv boots message => {
-        var b = try message
+      recv grants message => if let grant = message then {
+        var b = grant
         boot caps b
-      }
+      } else grants = None
       recv inbox message => {
         var e = try message
         event caps e

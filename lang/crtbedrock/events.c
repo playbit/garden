@@ -408,6 +408,15 @@ G_COLD int g_bedrock_dispatch(void) {
             uint64_t       endpoint = e->endpoint;
             struct g_chan* ch = g_bedrock_record(endpoint, 0);
             cell_event_done();
+            /* A receive probe may dispatch ROOM for an earlier send in the
+             * same choice, registered but not on the queue yet. Make park
+             * retry it just as for a channel promoted during selection. */
+            struct g_co* me = &g_cos[g_current];
+            for (uint32_t k = 0; k < me->nwait; k++) {
+                struct g_wait* w = &me->w[k];
+                if (w->seq == G_SEQ_ROOM && (!endpoint || ch == &g_chans[w->ch]))
+                    w->seq = G_SEQ_LOCAL;
+            }
             if (ch != (struct g_chan*)0) {
                 g_bedrock_resend(ch);
             } else if (endpoint == 0) {
@@ -478,7 +487,7 @@ G_COLD int g_bedrock_dispatch(void) {
     return 2;
 }
 
-/* A select with default never parks. Read queued events and ring any
+/* Check before a competing case can win. Read queued events and ring any
  * pending pull for this record. With no pull of its own, poll once:
  * earlier credits, including those on another handle for this endpoint,
  * receive first. Only a MESSAGE actually posted counts toward the stash. */
