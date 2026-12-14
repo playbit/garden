@@ -13,9 +13,8 @@ type Event = rec
 
 type Port = rec reader opt task int, gen int
 
--- The reading 0 of the clock, which stands for no deadline. The transport
--- and the timer's packet hold a deadline as its nanoseconds from here, and
--- ZERO + n * 1ns is that deadline again.
+-- Transport deadlines are nanoseconds from the monotonic clock origin.
+-- A transport with no deadline returns zero.
 const ZERO MonoTime = 0
 
 type Stream = rec port Port, reply opt wchan arr byte, readdeadline MonoTime
@@ -143,7 +142,7 @@ fn retrydeadline now MonoTime -> MonoTime = {
       if sent then clock.reply = Some reply else clock.port = Port { }
     }
   }
-  clock.due
+  if clock.due == 0 then std.timer.NEVER else clock.due
 }
 
 fn valid q ref std.quic.Request -> bool = {
@@ -389,7 +388,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
       }
       var wait = 0
       if routed then {
-        if flush connections g c now && (next == 0 || next > now + 1ms) then next = now + 1ms
+        if flush connections g c now && next > now + 1ms then next = now + 1ms
       } else wait = transport.held states[c] now
       let status = transport.status states[c]
       if status != quic.Again then {
@@ -443,7 +442,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
                 continue
               }
             }
-          } else if next == 0 || next > acceptby then next = acceptby
+          } else if next > acceptby then next = acceptby
         }
         for s in 0..connections[c].streams.len {
           let until = connections[c].streams[s].readdeadline
@@ -453,11 +452,11 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
             if r.status != quic.Again || now >= until then {
               connections[c].streams[s].readdeadline = 0
               if !respond connections[c].streams[s] quic.WaitRead r then release connections c s
-            } else if next == 0 || until < next then next = until
+            } else if until < next then next = until
           }
         }
         let due = ZERO + (if routed then transport.deadline states[c] else wait) * 1ns
-        if due > 0 && (next == 0 || due < next) then next = due
+        if due > 0 && due < next then next = due
       }
     }
   }
@@ -668,7 +667,7 @@ fn dnspump lookup ref Lookup, connections ref arr 4 Connection, g ref std.quic.d
     }
     if lookup.retry < due then due = lookup.retry
   }
-  if next == 0 || next > due then due else next
+  if next > due then due else next
 }
 
 -- RFC 9000 §9: the client discards packets from unknown server addresses.
@@ -717,19 +716,21 @@ fn incoming lookup ref Lookup, connections ref arr 4 Connection, bytes str = {
   }
 }
 
+-- Every turn runs both pumps before taking at most one input. Even a
+-- continuously ready socket cannot postpone due work. A timeout just
+-- starts the next turn when there is no input.
 fn main = {
-  use std.quic.device
-  let _, boot = endpoint device.Grants
+  use std.quic
+  let _, boot = endpoint quic.device.Grants
   var g = try recv boot
   let events, inbox = channel Event
-  let forward, pending = channel std.quic.Request
+  let forward, pending = channel quic.Request
   let _ = spawn coro listen (clone g.calls) forward (clone events)
-  try device.route g
+  try quic.device.route g
   var routed = false
   var connections = arr 4 Connection
   var serviceclosed = false
   var lookup = Lookup { }
-  var armed = ZERO
   loop {
     let transportdue = pump connections g routed (clone events)
     let next = dnspump lookup connections g transportdue
@@ -738,19 +739,13 @@ fn main = {
       for c in 0..4 { live = live || connections[c].live }
       if !live && retry.port.gen == 0 then break
     }
-    if next != armed then {
-      try device.timer g next
-      armed = next
-    }
     select {
       recv pending request => {
         var req = request
-        if req.head.op == std.quic.WaitRetry then reserveclock req (clone events) else dial lookup connections req
+        if req.head.op == quic.WaitRetry then reserveclock req (clone events) else dial lookup connections req
       }
       recv g.packets pkt => {
-        if pkt.len == 16 && load u16 pkt 0 == 2 then {
-          if ZERO + int (load u64 pkt 8) * 1ns == armed then armed = 0
-        } else if pkt.len == 8 && load u16 pkt 0 == 3 then {
+        if pkt.len == 8 && load u16 pkt 0 == 3 then {
           routed = true
           for i in 0..4 { resolver.ip[i] = pkt[4 + i] }
         } else incoming lookup connections pkt
@@ -761,6 +756,7 @@ fn main = {
           if e.c == -2 then armclock e else handle connections g e (clone events)
         }
       }
+      until next => { }
     }
   }
   print "quic: native provider stopped\n"

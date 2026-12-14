@@ -474,10 +474,9 @@ session's rights. The proposed split leaves the port in Bedrock.
 
 **B3. Test facilities.** The frame dump (`png.c` and the hashes in
 `display.c`) can be a cell that reads frames through `INSTANCE_INSPECT`, which
-`inspect_display` already serves. The input script needs a timer in a
-cell. The UDP Channel's deadline is one caller of such a thing and the
-script would be the second, so a general one-shot deadline on a Channel
-is justified only when both use it.
+`inspect_display` already serves. An input script in G can wait for the next event
+time with `select` and `until`, as the QUIC dispatcher does for its next
+deadline. The UDP Channel carries datagrams, path errors and route discovery.
 
 **B4. Store placement.** Keep the `bedrock/store.h` interface exercised by A4.
 Three constraints govern a later placement trial.

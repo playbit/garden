@@ -587,8 +587,8 @@ static void give_line(uint32_t flags) {
     bedrock_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
 
-/* A UDP socket is unbound until its holder's first send and its timer
- * disarmed until the first deadline. No input can race init's handoff.
+/* A UDP socket is unbound until its holder's first send.
+ * No input can race init's handoff.
  * Put the capability beside INSTANCE to keep every boot within 16 messages. */
 static void give_instance(uint32_t ep, uint32_t object, int network, int dhcp) {
     struct sys_boot_message msg = { .kind = SYS_BOOT_INSTANCE };
@@ -1026,7 +1026,7 @@ _Static_assert(
  * index would need, which PID 1 may, and takes what it is given where it may not (a process on a
  * Pi: the hard limit). BEDROCK_FDS_OWN, 64, is more than twice Bedrock's own: the console's three,
  * the shared memory file, the store, the epoll and its timers, the display, eight input devices, a
- * script, three ports, the UDP socket and timer, the time's, /proc/meminfo and /proc/self/pagemap,
+ * script, three ports, the UDP socket, the time's, /proc/meminfo and /proc/self/pagemap,
  * and the two or three a file read holds for a moment. Never below BEDROCK_LINE_BINARIES_MAX, what
  * a line may boot. The kernel's table of those descriptors Bedrock has grown once, at startup
  * (descriptors_table), so that no start waits for it. cells=<n> on Bedrock's line sets the limit
@@ -2587,7 +2587,7 @@ void bedrock_cell_stopped(void) {
         return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
     }
     if (port_pending() || udp_pending() || clipboard_pending()) {
-        return; /* a console port, a bound UDP socket or an armed timer can deliver input */
+        return; /* a console port, a bound UDP socket or the clipboard can deliver input */
     }
     if (cell_timed_any()) {
         return; /* a WAIT's deadline completes it: its thread sleeps or lends until then */

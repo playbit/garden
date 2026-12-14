@@ -53,7 +53,7 @@ extern uint32_t             bedrock_cell_count;
 /* fd joins the main thread's wait (bedrock/main.c), reported by its own number. */
 void bedrock_watch(int64_t fd);
 /* Set the epoll registration and its event identity. The UDP socket and
- * timer use private keys so queued events survive a descriptor's close. */
+ * DHCP lease use private keys so stale events cannot name a reused fd. */
 void bedrock_watch_event(int64_t fd, int64_t op, uint32_t events, uint64_t key);
 
 /* The Display's holder: the cell whose table has the Display with WRITE,
