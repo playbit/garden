@@ -1,13 +1,13 @@
 -- expect: E027 loose:1 Moved lend belongs in the value of send
--- expect: E027 fresh:1 Moved await needs a lent Memory binding
--- expect: E027 twice:3 Moved await needs a lent Memory binding
+-- expect: E027 fresh:1 Moved await needs a lent binding
+-- expect: E027 twice:3 Moved await needs a lent binding
 -- expect: E022 mapped:2 Shrunk m under p
 -- expect: E022 held:2 Shrunk m under p
 -- expect: E027 read:2 Moved m is lent
 -- expect: E027 still:2 Moved m is lent
 -- expect: E027 moved:2 Moved m is lent
 -- expect: E027 duplicate:1 Moved m is lent
--- expect: E027 during:1 Moved await needs a lent Memory binding
+-- expect: E027 during:1 Moved await needs a lent binding
 -- expect: E027 offered:1 Moved m is lent
 -- expect: E027 branch:3 Moved m is lent
 -- expect: E027 skipped:3 Moved m is lent
@@ -45,6 +45,8 @@
 -- expect: E022 captured_field_take:5 Shrunk holder.slots[] is read out of holder
 -- expect: E022 captured_field_write:5 Shrunk holder.slots[] is read out of holder
 -- expect: E027 skippedawait:3 Moved m is lent
+-- expect: E022 pixels:2 Shrunk d under p
+-- expect: E027 show:2 Moved d is lent
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -261,4 +263,13 @@ fn skippedawait tx wchan cap Memory, m cap Memory, optional opt wchan bool = {
   try send tx (lend m)
   select { send optional { await m; true } _ => {}; default => {} }
   let _ = map m
+}
+fn pixels tx wchan cap Display, d cap Display = {
+  let p = try std.display.map d 0
+  try send tx (lend d)
+  p[0] = 0
+}
+fn show tx wchan cap Display, d cap Display = {
+  try send tx (lend d)
+  let _ = std.display.present d 0
 }

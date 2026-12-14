@@ -227,6 +227,12 @@ sequenceDiagram
   W-->>R: Counter continued in the same cell
 ```
 
+[The isolated G supervisor](../src/tests/display_lend.g) exercises the
+two loans and first presentation on the in-memory Display. It starts
+three owners in turn. The first drops the grants before exiting. The
+second faults with both grants. The replacement resumes from the scene
+page and presents the next frame. [Run it](running.md#tests-by-subsystem).
+
 Observe termination through the unique [Cell](mailbox.md#6-cell_fork-and-the-cell-object).
 Dropping it requests a stop and gives up the end notification. To wait
 for shutdown, keep the handle while asking the child to quit or having

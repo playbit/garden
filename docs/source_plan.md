@@ -99,11 +99,10 @@ or run headless by editing G alone. Keep each step runnable.
    directly or in a `select` after spawn. [Acceptance tests](running.md#tests-by-subsystem)
    cover exit, fault, stop, startup failure, cancellation, moves and a full
    queue. Instance-wide exit reporting stays with init.
-2. **Lend the Display.** Extend [Memory lending](lang.md#lending-memory)
-   to the Display with a real display owner. Show that a fault returns
-   both loans and that the supervisor can reuse them once it has seen
-   both returns and the exit, in any order. Use the same Channel transfer
-   and cancellation rules.
+2. **Lend the Display (implemented).** [Lend Display and scene Memory](lang.md#lending-memory-and-display)
+   under the same Channel and cancellation rules. The [isolated supervisor](../src/tests/display_lend.g)
+   waits for both returns and the child’s end in either order, then starts
+   a replacement with the same resources.
 3. **Start an independently funded program from G.** Exercise one real
    start with explicit data, budget, binary and boot grants. Refusal must
    leave the starter's grants intact. Check replacement by incarnation,
