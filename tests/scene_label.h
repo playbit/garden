@@ -50,9 +50,11 @@ static uint32_t label(
                       .parent = parent,
                       .kind = SCENE_NODE_GLYPH_RUN,
                       .row_first = first,
-                      .x = x,
-                      .y = y,
-                      .h = 16,
+                      /* At 14 units per em the ink of j, _ and | can reach past the
+                       * pen or line by less than one unit on each side. */
+                      .x = x - 1,
+                      .y = y - 1,
+                      .h = 18,
                       .color = color,
                       .em = 14,
                       .weight = 16384 }
@@ -63,7 +65,7 @@ static uint32_t label(
         for (unsigned i = 0; i < 16 && at < size; i++) {
             uint32_t               begin = at;
             uint8_t                c = (uint8_t)s[at++];
-            struct scene_placement p = { .x = pen * 64, .y = 13 * 64 };
+            struct scene_placement p = { .x = (pen + 1) * 64, .y = 14 * 64 };
             if (c >= 32 && c <= 126) {
                 p.id = label_ascii[c - 32].id;
                 pen += label_ascii[c - 32].advance;
@@ -75,13 +77,13 @@ static uint32_t label(
             memcpy(run.payload + run.node.text_size, &p, sizeof p);
             run.node.text_size += sizeof p;
         }
-        run.node.w = (float)pen;
+        run.node.w = (float)pen + 2;
         run.node.said_size = size <= 64 ? (start == 0 ? size : 0) : at - start;
         cell_assert(run.node.text_size + run.node.said_size <= sizeof run.payload);
         memcpy(run.payload + run.node.text_size, s + start, run.node.said_size);
         run.node.text_size += run.node.said_size;
         cell_assert(cell_node_put(&run.node) > 0);
-        x += run.node.w;
+        x += (float)pen;
     }
     return id;
 }
