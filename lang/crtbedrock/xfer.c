@@ -19,8 +19,8 @@
 static int g_promote(struct g_chan* ch);
 
 /* Why g_bedrock_msg did not send, when no close did it: Bedrock has no room for the
- * message and says nothing of when it will (clipboard, network, or a cell
- * with as many sends pending as it may have), or Bedrock will not carry these
+ * message or its capabilities and says nothing of when it will (clipboard,
+ * network, or a cell at its pending limit), or Bedrock will not carry these
  * handles on this channel. A failed try names it (lang/cco.c try_fail). */
 enum { G_NO_ROOM = 1, G_NO_WAY, G_BUFFERED };
 static uint8_t g_refused;
@@ -31,7 +31,7 @@ static void g_require_xfer_room(void) {
     if (g_refused == G_NO_ROOM)
         G_FAIL("channel: Bedrock has no room to transfer the channel value\n");
     if (g_refused == G_BUFFERED)
-        G_FAIL("channel: a buffered handle cannot be transferred\n");
+        G_FAIL("channel: a buffered value cannot be transferred\n");
 }
 
 /* A negative handle is a capability Bedrock refused the cell in an event, SYS_E_FULL in
