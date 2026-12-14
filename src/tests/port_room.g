@@ -20,6 +20,8 @@ fn choose tx wchan arr byte -> bool = {
 -- The peer writes a burst before reading. Once it starts, finish a
 -- maximum reply before reading the rest of its burst. Small writes
 -- exhaust console descriptors before they can hide a short ring.
+-- The host acknowledges the reply only after verifying every byte.
+-- Its acknowledgement can arrive with the last bytes of the burst.
 fn main = {
   let writer, reader = endpoint arr byte
   var tx = writer
@@ -60,10 +62,12 @@ fn main = {
     assert send tx (copy payload[offset..offset + n])
     pos = pos + n
   }
-  while received < 4 * payload.len {
+  let total = 4 * payload.len + 1
+  while received < total {
     let chunk = try recv reader
     received = received + chunk.len
+    if received == total then assert chunk[chunk.len - 1] == 1
   }
-  assert received == 4 * payload.len
+  assert received == total
   print "port_room: ok\n"
 }

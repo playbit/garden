@@ -38,6 +38,7 @@ def main():
             s.sendall(payload * 4)
             reply = int(stalled[3])
             assert read_all(s, reply) == (payload * 2)[:reply]
+            s.sendall(b"\1")  # The guest can now exit without losing queued output.
             output = vm.stdout.read()
             print(output.decode(errors="replace"), end="")
             assert b"port_room: ok" in output
