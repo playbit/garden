@@ -1219,6 +1219,9 @@
  * path, and the compositor's end of the Channel to it as two
  * capabilities, a clone with SEND and one with RECV, which init makes and
  * drops the end; the cell holds the other end as its boot capability.
+ * A CLIENT sent to the gateway carries the Home link. Its cell is the
+ * Home index assigned by init, or UINT32_MAX for a root-supplied Home.
+ * The latter gets inspection and Source access without management.
  * GONE: that cell exited. */
 #define SYS_BOOT_DISPLAY 1
 #define SYS_BOOT_CLIENT  2
@@ -1246,7 +1249,8 @@
  * every cell's from Bedrock and tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
- * is the agent port, with SEND and RECV; INSTANCE, the Instance with READ.
+ * is the agent port, with SEND and RECV. AGENT without a capability
+ * starts the gateway offline. INSTANCE carries the Instance with READ.
  * Init gets the Instance with READ and WRITE. In a quic= boot its second
  * capability is the network Channel, kept beside INSTANCE so every boot
  * message still fits the queue before init runs. */
@@ -1293,7 +1297,8 @@
  * Init's own slot comes next (bedrock/main.c, BEDROCK_INIT_SLOT). */
 #define SYS_BOOT_BINARIES_MAX 11
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
- * records are cell/init.h's: the starts, stops and halts the agent asks for. */
+ * records are cell/init.h's: the starts, stops and halts the agent asks for.
+ * A gateway restricted to HALT gets only a SEND writer in send. */
 #define SYS_BOOT_INIT 13
 /* To the cell gpu= names (docs/m7.md 3, 4; cell/gpu.h): GPU_RING, the GPU
  * ring, a Memory object of GPU_RING_SIZE with READ and WRITE, which vzrun
@@ -1321,8 +1326,9 @@
  * GPU's cell holds the other end, from a CLIENT message that names the
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
-#define SYS_BOOT_BUILD \
-    19 /* build Channel; path to init contains Source, init and Bedrock digests */
+#define SYS_BOOT_BUILD                                                                        \
+    19 /* build Channel; path to init contains Source, init, Bedrock byte hashes, gateway and \
+          vault code hashes */
 /* Optional grants for init's filesystem mount, in path. */
 #define SYS_BOOT_FS_MOUNT                                                   \
     20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
@@ -1754,8 +1760,9 @@ struct sys_boot_message {
      * cell/gpu.h are not a client's messages. The Instance, a space and a
      * Channel sent to init go beside the payload with no tag. Init gives
      * the GPU relay its duplex port in gpu_send. From init to the gateway,
-     * INSTANCE uses display, AGENT, INIT and SOURCE use gpu_send for a
-     * single duplex Channel, and AP_SETUP uses send for its writer. */
+     * INSTANCE uses display. A duplex AGENT, INIT or SOURCE uses gpu_send.
+     * A halt-only INIT and AP_SETUP use send for their writers. An offline
+     * AGENT has no tag. */
     struct sys_cap_slot display;         /* DISPLAY */
     struct sys_cap_slot input;           /* INPUT */
     struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */

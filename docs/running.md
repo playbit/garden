@@ -446,11 +446,16 @@ disk boots current twice, then boots good and prints the first edition.
 
 After `gmake`, put the Bedrock and Source digests and a root function
 beside a copy of the libraries. A management boot imports them. The hash
-names the whole desktop, including Home, Source, the gateway and the GPU relay.
+names the whole desktop, including Home, Source, the gateway, vault and GPU relay.
+Use the profile's `disk.img` outside the guest share so the runner can
+[authenticate the staged builds](source-build.md#the-private-compiler-endpoint)
+on the next boot.
 
 ```sh
 name=g4-home-$(date +%s)
 export GARDEN_PROFILE=$(mktemp -d)
+mkfile -n 512m "$GARDEN_PROFILE/disk.img"
+ln -s "$GARDEN_PROFILE/disk.img" "_build/$name.store.img"
 tree=$(mktemp -d)
 cp -R src/prelude.g src/std.g src/std src/sys.g src/sys "$tree/"
 bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
@@ -471,9 +476,9 @@ garden boot background=1 network=0 "$desktop"
 ```
 
 The CLI stages a missing selection on this disk and streams the console
-until interrupted. Under This instance, open the first `#system#0` to see
-the gateway’s read-only Instance. The second is the GPU relay.
-The number in parentheses is the slot in `garden cells`.
+until interrupted. Under This instance, open `#gateway` to see
+the gateway’s read-only Instance. The GPU relay is `#system#0`.
+For unnamed children the number in parentheses is the slot in `garden cells`.
 Open Source and select `sys.desktop.root.run` to read its stored definition.
 Close the window or interrupt the foreground command.
 Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
@@ -484,7 +489,7 @@ The gateway can answer ping before Home starts, so wait for the root to
 confirm presentation before inspecting the desktop.
 
 ```sh
-garden boot offscreen=1 service=0 network=0 buildport=0 system="$desktop"
+garden boot offscreen=1 service=0 network=0 system="$desktop"
 console="_build/$name.console"
 tries=100
 while ! grep -q 'init: G root ready' "$console" && [ "$tries" -gt 0 ]; do
@@ -503,7 +508,16 @@ garden halt
 
 The gateway also serves a managed VM after `garden activate "$desktop"`.
 A ping can succeed while the display sleeps. Confirmation still waits
-for Home's frame. Use a management boot for builds and staging.
+for Home's frame. With the matching local gateway, use `garden src build`
+and `garden start HASH LABEL [client]` on this boot. Staging and activation
+still require the management boot. With `buildport=0`, an edited gateway
+or a different build-cache key, the desktop keeps inspection, Source
+and halt without application management.
+
+Run `python3 tests/desktop-start.py` after `gmake` for a cold client start,
+explicit cache hit, edit and replacement, failed build, reboot, vault-backed
+retirement and a modified gateway. `python3 tests/boot-source.py` exercises
+compiler-free restart and fallback to good.
 
 ### Boot a shared G system
 

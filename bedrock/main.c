@@ -473,6 +473,8 @@ static void give_port(uint32_t which, uint32_t kind) {
         memcpy(m.path, build_grants[2], 32);
         memcpy(m.path + 32, build_grants[1], 32); /* verified C bootstrap for source slots */
         memcpy(m.path + 64, build_grants[0], 32);
+        memcpy(m.path + 96, build_grants[3], 32);
+        memcpy(m.path + 128, build_grants[4], 32);
     }
     bedrock_send(init_endpoint, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     port_bind(which, p1, p0);
@@ -627,6 +629,8 @@ static void give_fs_option(uint32_t endpoint, const char* value, uint32_t kind) 
     bedrock_send(endpoint, &m, UINT32_MAX, 0);
 }
 
+static int vault_port_open(void);
+
 /* Init (docs/source.md 8): a boot endpoint whose other end Bedrock keeps, and on
  * it every root capability: the Display, READ and WRITE; the Input, READ,
  * then WRITE; the Instance, READ and WRITE; the ports' Channels that are
@@ -642,7 +646,7 @@ static void give_init(
     bool filesystem = root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL;
     bool source = root ? boot_root_role("source=", 7) : env_value(envp, "source=") != NULL;
     int  build = 0;
-    if (boot_build_worker() && !boot_root_source()) {
+    if (boot_build_worker()) {
         uint8_t digest[32];
         sha256(object_at(c->binary_object)->host, c->binary_size, digest);
         if (!memcmp(digest, build_grants[1], sizeof digest))
@@ -651,6 +655,9 @@ static void give_init(
             print_str(
                 BEDROCK_STDERR, "bedrock: build port withheld: init differs from boot manifest\n");
     }
+    /* Only the verified bootstrap may connect a source slot to the local vault. */
+    if (build && agent && boot_root_source())
+        vault = vault_port_open();
     uint32_t objects =
         (build ? 13u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u) + (vault ? 2u : 0u);
     _Static_assert(
