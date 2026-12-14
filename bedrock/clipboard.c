@@ -102,7 +102,14 @@ int64_t clipboard_open(struct cell* c, const struct sys_slot* slot) {
     if (result < 0) {
         return result;
     }
-    if (!channels_room(cell_share(c))) {
+    if (!object_create_channel(
+            SYS_CHANNEL_DEPTH,
+            CHANNEL_BOTH,
+            c->charged,
+            cell_share(c),
+            &free->client,
+            &free->device))
+    {
         return SYS_E_FULL;
     }
     free->id = ++next_id;
@@ -112,8 +119,6 @@ int64_t clipboard_open(struct cell* c, const struct sys_slot* slot) {
         free->incarnation = c->incarnation;
         free->handle = slot->a;
     }
-    object_create_channel(
-        SYS_CHANNEL_DEPTH, c->charged, cell_share(c), &free->client, &free->device);
     object_hold(free->device, SYS_RIGHT_SEND);
     uint32_t delegate = rights & SYS_RIGHT_DELEGATE;
     int64_t  tx = cell_cap_give(c, free->client, SYS_RIGHT_SEND | delegate);
@@ -184,7 +189,6 @@ int64_t clipboard_send(
     m->pending = 1;
     c->pending++;
     c->send_waits = m;
-    c->send_waits_seq = m->seq;
     deferred++;
     return (int64_t)m->seq;
 }

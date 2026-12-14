@@ -458,7 +458,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->needs_send_slot = false;
     c->pull_refused = 0;
     c->send_refused = 0;
-    c->send_done = 0;
+    c->send_accepted = 0;
     c->send_waits = NULL;
     c->parked = 0;
     c->lent = NULL;
@@ -2816,7 +2816,7 @@ static void serve_range(struct cell* c, uint32_t n) {
                 /* Nor after this one refused; a send taken after it and
                  * before the WAIT has the cell wait again (op_wait). */
                 c->send_refused = slot->result < 0;
-                c->send_done = slot->result == 0; /* a MSG_RECV with SYS_RECV_IF_SENT pulls */
+                c->send_accepted = slot->result >= 0; /* even if already completed by discard */
             }
         }
         host_check_grants();
@@ -2835,7 +2835,7 @@ static void serve_range(struct cell* c, uint32_t n) {
  * still copied out before validation. Serving stops at a WAIT whose event
  * condition is unmet (the cell waits, tail at that slot) and after an EXIT
  * (the cell is done). Two callers: the doorbell message (cell_drain), which starts a
- * doorbell and clears what pull_refused, send_refused, send_done and
+ * doorbell and clears what pull_refused, send_refused, send_accepted and
  * send_waits say of the one before, and the thread that runs a cell
  * runnable again after its WAIT parked, which finishes the doorbell's
  * drain (cell_turn) and keeps them: a send before that WAIT and a
@@ -2939,7 +2939,7 @@ static void cell_drain(struct cell* c) {
     }
     c->pull_refused = 0; /* a new doorbell (serve_slots) */
     c->send_refused = 0;
-    c->send_done = 0;
+    c->send_accepted = 0;
     c->send_waits = NULL;
     serve(c);
 }

@@ -53,8 +53,8 @@ flowchart LR
   nothing closes under a cell Bedrock talks to, and a cell's send toward one
   is `SYS_E_CLOSED`, as nothing could ever take it (a port's end while its
   port is bound excepted: the bytes go to the port, section 3).
-- **The queue's slots are 16** (`SYS_CHANNEL_DEPTH`), one page of payload
-  each; the **depth** is a number 0 to 16 set at `CHANNEL_CREATE`, the
+- **The queue's slots are 16** (`SYS_CHANNEL_DEPTH`), each admitting a full
+  message with its attachments. The **depth** is a number 0 to 16 set at `CHANNEL_CREATE`, the
   same for both directions, saying how many of the slots are the buffer
   Go's semantics name (section 3). A Channel Bedrock makes has depth 16: its
   sends complete at once or refuse.
@@ -65,6 +65,65 @@ flowchart LR
   or a holder of RECV does, and that holder may be passing it on. Only an
   answer says the program a message was meant for has it.
   [Channels between machines](concurrency.md#61-channels-between-machines)
+
+### Pooled records and progress
+
+Bedrock reserves address space once for a bitmap, message headers and
+4,000-byte payloads. The bound is 16 records per possible object index.
+Each endpoint holds 16 indices in space other object kinds use for their
+own fields. All queues draw from the same pool under the Bedrock lock.
+The submission ring, completion pages and local G channels are unchanged.
+
+**Admission.** A direction needs storage if one initial handle can send
+and the opposite one can receive. Delegation can only narrow rights.
+Bedrock also names the directions its devices queue into. Creation checks
+the creator's share and its ancestors for the two entries and 16 records
+per usable direction. The machine promises the additional pages covering
+the pool's combined reservations. Bedrock's own boot and device Channels
+draw on machine room without a cell charge. A pair keeps its reservation
+until both endpoints are freed.
+
+**Why reserve the pending tail?** A sender can leave 16 pending values in
+a rendezvous mailbox and exit. Its replacement can fill a second mailbox
+while nobody has read the first. A quota of 128 records per live sender
+would need to withhold slots from the replacement or find new backing
+after acceptance. Even a single sender needs 16 buffered records to fill
+two depth-eight Channels before reading either. Reserving all legal
+positions keeps both guarantees, at the cost of the same reservation for
+depth zero and depth 16. The existing per-cell limit of 128 pending
+operations still applies across all handles, including deferred device
+writes and room notifications.
+
+```mermaid
+flowchart LR
+    A["Depth 8, eight buffered"] -->|ninth send, 16 bytes| B["Record 42, sender uses one pending slot"]
+    B -->|reader takes oldest| C["Record 42 enters buffer, post TAKEN"]
+    C -->|reader takes record 42| D["Copy bytes and grants to CQ"]
+    B -->|last RECV drops| E["Post CLOSED and release grants"]
+    D --> F["Free index 42"]
+    E --> F
+```
+
+**Occupation.** The lowest free index must be inside the reservation.
+A queue with a vacant position means fewer occupied records than promised
+positions. Even a tentative NOW offer fits. Bedrock copies bytes and
+attachment descriptors before offering, including up to 16 payload bytes
+in the header. A refused offer frees its tail index and leaves the handles
+in place. An accepted record stays put through promotion into the buffer.
+Only the completion obligation changes. Space charges and loan claims
+follow section 5. A departed sender receives no notification. Before an
+index can be reused, a completion also retires any pointer for a
+conditional pull in the sender's interrupted doorbell.
+
+**Reclamation.** A pop or discard clears a bit. Pages stay warm for reuse.
+If a pair goes away, a different FIFO may still name a record above the
+smaller reserved range. Those bytes are already backed and cannot grow.
+On memory pressure Bedrock discards whole free pages beyond the reservation
+and counts the missing pages inside it through Linux pagemap. The pool
+never moves a live record. No take, close or return needs another
+reservation and there is no shared-space wait to wake.
+
+[Storage inventory, sizing experiments and measurements](measurements/pooled-io.md)
 
 ## 2) Holders and the close rule
 
@@ -868,7 +927,7 @@ flowchart TB
   `queue_push` takes the array; `cap_clone` is a `cap_alloc` with the
   counts; a helper decrements an endpoint's counts for a capability's
   rights and returns which directions closed, and `object_create_channel`
-  takes the depth.
+  takes the depth and usable directions.
 - **`bedrock/mailbox.c`.** `op_channel_create`, `op_msg_send` (the validation of
   every handle before the move, the array, NOW, position against depth,
   the pending count, the port's end) and `op_msg_recv`. Clones, spawns, drops

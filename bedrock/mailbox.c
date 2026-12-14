@@ -578,12 +578,14 @@ int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
-    if (!channels_room(cell_share(c))) {
+    uint32_t directions = 0;
+    if ((s->c & SYS_RIGHT_RECV) && (s->d & SYS_RIGHT_SEND))
+        directions |= CHANNEL_TO_FIRST;
+    if ((s->d & SYS_RIGHT_RECV) && (s->c & SYS_RIGHT_SEND))
+        directions |= CHANNEL_TO_SECOND;
+    uint32_t e0, e1;
+    if (!object_create_channel((uint32_t)s->b, directions, c->charged, cell_share(c), &e0, &e1))
         return SYS_E_FULL;
-    }
-    uint32_t e0;
-    uint32_t e1;
-    object_create_channel((uint32_t)s->b, c->charged, cell_share(c), &e0, &e1);
     int64_t h0 = cell_cap_give(c, e0, (uint32_t)s->c);
     int64_t h1 = cell_cap_give(c, e1, (uint32_t)s->d);
     if (h0 < 0 || h1 < 0) {
@@ -699,6 +701,10 @@ static void note_push(const struct message* m, uint32_t kind) {
     {
         return; /* the sender ended, or its slot runs another cell */
     }
+    /* A WAIT may split a doorbell between MSG_SEND and RECV_IF_SENT.
+     * Retire its pointer before a different queue can reuse this record. */
+    if (k->send_waits == m)
+        k->send_waits = NULL;
     if (k->note_count == SYS_SENDS_PENDING_MAX) {
         bedrock_die("bug: a cell owed more notes than it has sends pending");
     }
@@ -875,8 +881,8 @@ void cell_device_complete(struct queue* q, uint32_t kind) {
         bedrock_die("bug: no pending device send to complete");
     }
     m->pending = 0;
+    note_push(m, kind);
     queue_pop(q);
-    note_push(m, kind); /* queue_pop leaves the message bytes until the next push */
 }
 
 static void deliver_later(struct cell* c);
@@ -907,13 +913,12 @@ static void queue_take(uint32_t e, uint32_t taker_index) {
     struct object*  o = object_at(e);
     struct queue*   q = object_queue(e);
     struct message* m = queue_peek(q);
-    uint32_t        taken_pending = o->depth == 0 && m->pending;
-    m->pending = 0;
+    if (!o->depth && m->pending) {
+        m->pending = 0;
+        note_push(m, SYS_EVENT_TAKEN); /* delivery defers this wake until after the pop */
+    }
     queue_pop(q);
     o->cursor = taker_index;
-    if (taken_pending) {
-        note_push(m, SYS_EVENT_TAKEN); /* m's slot holds its bytes until a push reuses it */
-    }
     if (o->depth != 0 && q->count >= o->depth) {
         struct message* b = queue_at(q, o->depth - 1);
         if (b->pending) {
@@ -1356,10 +1361,9 @@ int64_t mailbox_page_request(struct cell* c, const struct sys_slot* s) {
         return SYS_ASSET_PAGE_FULL;
     if (cell_cap_reserve(c, 1) < 0)
         return SYS_E_FULL;
-    if (!channels_room(share_of(owner)))
-        return SYS_ASSET_PAGE_FULL;
     uint32_t rx, tx;
-    object_create_channel(1, owner, share_of(owner), &rx, &tx);
+    if (!object_create_channel(1, CHANNEL_TO_FIRST, owner, share_of(owner), &rx, &tx))
+        return SYS_ASSET_PAGE_FULL;
     int64_t h = cell_cap_give(c, rx, SYS_RIGHT_RECV);
     if (h < 0)
         bedrock_die("bug: no slot for reserved pager reply");
@@ -1732,7 +1736,6 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         m->pending = 1;
         c->pending++;
         c->send_waits = m;
-        c->send_waits_seq = seq;
         result = (int64_t)seq;
     }
     send_done_with(c, sent, caps, n);
@@ -1746,8 +1749,8 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
  * its credits cleared. What the credits let it take is delivered now, so
  * that a WAIT in the same doorbell finds it. With SYS_RECV_IF_SENT, the
  * pull follows the latest MSG_SEND of this doorbell that no such MSG_RECV
- * followed yet: made now if the send completed at once (serve_slots,
- * send_done) or since, left on its message if it is pending, to be made
+ * followed yet: made now if the send has completed,
+ * left on its message if it is pending, to be made
  * when the send completes (note_push), and nothing if it was refused or
  * there is none, once the slot is found well formed, b = 1. */
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
@@ -1807,15 +1810,17 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
             return SYS_E_INVALID; /* a pending send's message holds one credit's pull */
         }
         struct message* m = c->send_waits;
-        int             done = c->send_done;
-        c->send_done = 0;
+        int             accepted = c->send_accepted;
+        c->send_accepted = 0;
         c->send_waits = NULL;
-        if (m != NULL && m->pending && m->seq == c->send_waits_seq) {
+        if (m != NULL) {
+            if (!m->pending)
+                bedrock_die("bug: deferred pull on a completed message");
             m->then_pull = s->a; /* its TAKEN or CLOSED makes the pull */
             m->then_object = ep->object;
             return 0;
         }
-        if (!done && m == NULL) {
+        if (!accepted) {
             return 0; /* nothing was sent, or the send was refused */
         }
     }

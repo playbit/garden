@@ -104,7 +104,7 @@ struct share {
                         /* limit (share_held) */
     uint32_t objects;   /* entries of the object table, charged Space capabilities and */
                         /* the objects bound to its blob tables: objects_charge of each */
-    uint32_t queues;    /* those of its entries that are Channel endpoints, a queue each */
+    uint32_t queues;    /* usable directions, each with SYS_CHANNEL_DEPTH records */
                         /* (queues_charge) */
     uint32_t cells;     /* the live cells charged to the slot, runnable or waiting: the */
                         /* slot's own and those spawned under it (bedrock/main.c, */
@@ -173,12 +173,8 @@ uint32_t share_depth(const struct share* share);
 uint64_t share_chain_left(const struct share* first);
 bool     share_chain_fits(const struct share* first, uint64_t bytes);
 
-/* What n objects cost the share that pays for them, in bytes: an entry
- * of the object table and its rows of the tables kept by object index
- * each, as a step of the table is asked of the machine's room (bedrock/cap.c,
- * objects_grow), 430 bytes. And what n Channel endpoints cost besides:
- * the host's pages of a queue each, written when the Channel is made,
- * 68 KiB on a host of 4 KiB pages. */
+/* Entry and side tables per object, plus the maximum record storage
+ * promised per usable mailbox, whether occupied or empty. */
 uint64_t objects_charge(uint32_t n);
 uint64_t queues_charge(uint32_t n);
 
@@ -207,27 +203,29 @@ static inline uint64_t share_held(const struct share* share) {
  * inside a message. */
 #define OBJECT_NO_HOLDER UINT32_MAX
 
+struct queue {
+    uint32_t records[SYS_CHANNEL_DEPTH];
+    bool     reserved; /* the initial rights allow messages to queue here */
+    uint32_t head;     /* the oldest message, when count > 0 */
+    uint32_t count;    /* 0..SYS_CHANNEL_DEPTH */
+    /* The slots that wait for room here (docs/mailbox.md 3): capabilities
+     * with SEND on the peer endpoint whose send could not proceed and
+     * asked to be told (SYS_MSG_ROOM), a list through them in the order
+     * they came (struct cap, room): the first's cell and its index in that
+     * cell's table, and the last's, a slot 0 for none. A port uses this
+     * list for space in its byte ring instead of message slots. */
+    uint32_t room_cell;
+    uint32_t room_slot;
+    uint32_t room_last_cell;
+    uint32_t room_last_slot;
+};
+
 struct object {
-    uint32_t kind;  /* SYS_OBJ_*; 0: the entry is free, and but for peer and queue_made zero */
-    uint32_t holds; /* the capabilities naming it: in every table, in transit inside
-                       messages, and Bedrock's own; at zero the object is freed */
-    uint32_t owner; /* the slot charged for it, or OBJECT_OWNER_BEDROCK */
-    uint32_t peer;  /* Channel: the index of the other endpoint */
-    uint64_t size;  /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
-    uint8_t* host;  /* Memory: the pages, SYS_MAP_ALIGN aligned */
-    /* Memory, an object of a block or more: the mapping of Bedrock's that is
-     * the object's alone, as vm_extent_free takes it (NULL for an object
-     * of the pool); the object's part of what Bedrock owes for such objects
-     * (bedrock/cap.c, large_owed), its promise when it is made and what a
-     * recount found it to lack after that; and whether a recount found
-     * it whole, which it then stays, no page leaving a mapping Bedrock holds. */
-    uint8_t* mapping;
-    uint64_t owed;
-    bool     whole;
-    bool     start_root;     /* Space: ownerless NEW record awaiting a successful CELL_SPAWN */
-    bool     retiring_root;  /* Space: init opened this inactive label root to retire it */
-    bool     labelled_store; /* the default-store derivation below was checked by Bedrock */
-    uint64_t table_root[2];  /* key for named tables on disks written before owners */
+    uint32_t kind;           /* SYS_OBJ_*; 0: the entry is free, zero */
+    uint32_t holds;          /* the capabilities naming it: in every table, in transit inside
+                                messages, and Bedrock's own; at zero the object is freed */
+    uint32_t owner;          /* the slot charged for it, or OBJECT_OWNER_BEDROCK */
+    uint32_t peer;           /* Channel: the index of the other endpoint */
     uint32_t bound;          /* Memory: one plus its list of bound objects (object_bind), 0 */
                              /* for none */
     uint32_t snapshot_holds; /* Space: handles limited to committed pages */
@@ -250,36 +248,52 @@ struct object {
     uint32_t         cursor;
     uint32_t         recv_count; /* the records in the list */
     struct receiver* recv_first; /* the lowest cell's; NULL when no cell holds RECV on it */
-    /* A Cell (docs/mailbox.md 6): the slot and the incarnation that ran in
-     * it when the object was made, so that a drop after the slot was
-     * reused is a no-op. */
-    uint32_t cell;
-    uint64_t incarnation;
-    /* What the holder of its capability is told (cell/sys.h,
-     * SYS_EVENT_READY and SYS_EVENT_ENDED; bedrock/mailbox.c, cell_tell): the
-     * slot of the cell whose table holds the capability, OBJECT_NO_HOLDER
-     * while it is in transit, and its handle there, which the events name;
-     * whether the cell rang CELL_READY, whether it has ended, and its code;
-     * and whether an event waits for the holder, which goes with the
-     * capability to its next table. */
-    uint32_t holder;
-    uint64_t holder_handle;
-    bool     ready;
-    bool     ended;
-    bool     tell;
-    /* Whatever the kind, and of a free entry too: the queue at this index
-     * is made, its pages the host's, an endpoint's or kept for the next
-     * (bedrock/cap.c, queue_open). In the padding, as writers is. */
-    bool queue_made;
     /* Memory and Space: the capabilities with WRITE on the object, in every table and in
      * transit inside messages, as holds counts them. A frozen Memory mapping
      * requires zero writers. A start of a program
      * whose store has one writer is refused while a live cell's is among
-     * them (cell/sys.h, SYS_BINARY_ONE_WRITER; bedrock/space.c,
-     * space_has_writer). Here, in the padding before code, so that the
-     * table of objects, Bedrock's static data, does not grow by it. */
+     * them (cell/sys.h, SYS_BINARY_ONE_WRITER). */
     uint32_t writers;
-    int64_t  code;
+    /* A Channel uses the space other kinds use for Memory, Space and
+     * Cell details. Its FIFO never moves while a delivery holds it. */
+    union {
+        struct queue queue;
+        struct {
+            uint64_t size; /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
+            uint8_t* host; /* Memory: the pages, SYS_MAP_ALIGN aligned */
+            /* Memory, an object of a block or more: the mapping of Bedrock's that is
+             * the object's alone, as vm_extent_free takes it (NULL for an object
+             * of the pool); the object's part of what Bedrock owes for such objects
+             * (bedrock/cap.c, large_owed), its promise when it is made and what a
+             * recount found it to lack after that; and whether a recount found
+             * it whole, which it then stays, no page leaving a mapping Bedrock holds. */
+            uint8_t* mapping;
+            uint64_t owed;
+            bool     whole;
+            bool     start_root; /* Space: ownerless NEW record awaiting a successful CELL_SPAWN */
+            bool     retiring_root;  /* Space: init opened this inactive label root to retire it */
+            bool     labelled_store; /* the default-store derivation below was checked by Bedrock */
+            uint64_t table_root[2];  /* key for named tables on disks written before owners */
+            /* A Cell (docs/mailbox.md 6): the slot and the incarnation that ran in
+             * it when the object was made, so that a drop after the slot was
+             * reused is a no-op. */
+            uint32_t cell;
+            /* What the holder of its capability is told (cell/sys.h,
+             * SYS_EVENT_READY and SYS_EVENT_ENDED; bedrock/mailbox.c, cell_tell): the
+             * slot of the cell whose table holds the capability, OBJECT_NO_HOLDER
+             * while it is in transit, and its handle there, which the events name;
+             * whether the cell rang CELL_READY, whether it has ended, and its code;
+             * and whether an event waits for the holder, which goes with the
+             * capability to its next table. */
+            uint32_t holder;
+            uint64_t incarnation;
+            uint64_t holder_handle;
+            bool     ready;
+            bool     ended;
+            bool     tell;
+            int64_t  code;
+        };
+    };
 };
 
 /* A capability inside a message: in transit between tables. */
@@ -311,24 +325,8 @@ struct message {
     uint64_t       then_pull;     /* a handle of the sender's with RECV that one credit is */
                                   /* pulled on when the send completes, 0 for none: a */
                                   /* MSG_RECV with SYS_RECV_IF_SENT behind it (op_msg_recv) */
-    uint8_t payload[SYS_MSG_MAX];
-};
-
-struct queue {
-    struct message msgs[SYS_CHANNEL_DEPTH];
-    uint32_t       head;  /* the oldest message, when count > 0 */
-    uint32_t       count; /* 0..SYS_CHANNEL_DEPTH */
-    /* The slots that wait for room here (docs/mailbox.md 3): capabilities
-     * with SEND on the peer endpoint whose send could not proceed and
-     * asked to be told (SYS_MSG_ROOM), a list through them in the order
-     * they came (struct cap, room): the first's cell and its index in that
-     * cell's table, and the last's, a slot 0 for none. A port uses this
-     * list for space in its byte ring instead of message slots. In the queue's last page, which its
-     * messages leave room in. */
-    uint32_t room_cell;
-    uint32_t room_slot;
-    uint32_t room_last_cell;
-    uint32_t room_last_slot;
+    uint8_t* payload;
+    uint8_t  small[16]; /* keep short messages off the full payload pages */
 };
 
 /* A slot of a cell's table. Free, generation 0, it is on the table's free
@@ -468,7 +466,7 @@ int64_t cap_handle(const struct cap_table* t, const struct cap* c);
 void cap_drop(struct cap_table* t, struct cap* c);
 
 /* Maps the pool of the small Memory objects, and reserves the object
- * table and its queues, with no entry made. -1 after printing why, if the
+ * table and I/O pool, with no entry made. -1 after printing why, if the
  * host refuses. */
 int64_t objects_init(void);
 /* A table by object index, row bytes an index, for a file that keeps one:
@@ -494,22 +492,9 @@ void* objects_side_table(uint64_t row);
 uint64_t object_memory_charge(const struct object* o);
 void    object_adopt_memory(struct object* o, struct share* from, uint32_t owner, struct share* to);
 int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share);
-/* The Memory objects' part of what Bedrock has promised and the host has not
- * backed (bedrock/room.h). An object's bytes are promised whole when it is
- * made, and taken from the host when a cell or Bedrock touches them, which Bedrock
- * is not told of. For the pool: the bytes the host has no page for in
- * the blocks that hold an object; a sum that rises by what a new object's
- * blocks lack and falls by what a freed block lacked when it went. For
- * the objects of a block or more: the sum of each one's part (struct
- * object, owed), its whole promise when it is made, a mapping new from
- * the host holding no page, and off the sum when it is freed, with no
- * read of the host. memory_owed is the two sums, never below what is
- * owed. memory_recount gives the pool's blocks that hold no object back
- * to the host, then asks the host, for each block of the pool that
- * holds an object and each large object that was not found whole before
- * (room_absent, 1.2 us for each 2 MiB on the Mac,
- * docs/measurements/memory-room.md), and is the sum from then on: for
- * room_has, when the sum alone would say no. */
+/* Unbacked promises for Memory objects and I/O records (bedrock/room.h).
+ * memory_owed is a conservative sum. On pressure memory_recount returns
+ * unused pages and checks the remaining mappings for actual residency. */
 uint64_t memory_owed(void);
 uint64_t memory_recount(void);
 /* The free entries objects_room keeps made while the machine has room for
@@ -532,18 +517,18 @@ int share_room(const struct share* share, uint32_t n);
  * an entry, for a walk of the table. And those of them that are free. */
 uint32_t objects_made(void);
 uint32_t objects_free(void);
-/* Whether the owner may make a Channel now: its share has room for two
- * entries and two queues, the table has the entries (objects_room), and
- * the machine has room for the queues that the entries they take have
- * not kept. Asked right before object_create_channel, with no object
- * made in between. */
-int channels_room(const struct share* share);
-/* Two Channel endpoint objects, each the other's peer, with empty queues
- * and the depth (0..SYS_CHANNEL_DEPTH, checked by the caller); the caller
- * checked channels_room(), or at boot, where the machine has the room,
- * objects_room() for two. */
-void object_create_channel(
-    uint32_t depth, uint32_t owner, struct share* share, uint32_t* endpoint0, uint32_t* endpoint1);
+/* Which endpoints can receive queued messages. The initial rights may
+ * only narrow. Ports with byte-ring output need just their input FIFO. */
+enum { CHANNEL_TO_FIRST = 1, CHANNEL_TO_SECOND = 2, CHANNEL_BOTH = 3 };
+/* Admit both objects and all promised records together. False on a full
+ * share, object table or machine, with neither endpoint created. */
+bool object_create_channel(
+    uint32_t      depth,
+    uint32_t      directions,
+    uint32_t      owner,
+    struct share* share,
+    uint32_t*     endpoint0,
+    uint32_t*     endpoint1);
 /* The one object for a space (a store index), shared by every capability
  * to it while one exists: its index, or -1 when it has none now. */
 int64_t object_find_space(uint32_t space);
@@ -701,7 +686,7 @@ uint32_t queue_caps(const struct queue* q);
 /* The oldest message, or NULL when empty. */
 struct message* queue_peek(struct queue* q);
 /* The message at position i from the oldest; i < count. */
-struct message* queue_at(struct queue* q, uint32_t i);
+struct message* queue_at(const struct queue* q, uint32_t i);
 /* Removes the oldest message; the queue was not empty. */
 void queue_pop(struct queue* q);
 /* Removes the newest message: a send with SYS_MSG_NOW that could not

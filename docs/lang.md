@@ -1752,8 +1752,8 @@ For an imported end with TRANSFER but no DUPLICATE, a successful send
 transfers the original. Every local direction backed by that capability
 then closes, including both directions of a duplex boot endpoint.
 Dropping the last local handle drops that side’s capability. A promoted
-channel is two Bedrock objects and their queues, 137 KiB of the program
-group’s share of memory on a host of 4 KiB pages. The boot
+channel costs the program group two Bedrock entries and one
+[mailbox reservation](mailbox.md#pooled-records-and-progress), about 69 KiB. The boot
 endpoint keeps one local channel record for the cell’s lifetime. A pending
 send still receives its completion after the capability moves.
 
