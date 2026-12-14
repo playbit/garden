@@ -1,24 +1,25 @@
 -- Benchmark-only persistent tier. Store complete GPU upload records in pages.
 -- At most one face, one preparation format, 64 records and 2 MiB per bank.
+type Page = rec b arr 4096 byte
 type Record = rec id int, first int, paints int, words int, end int
-type Index = rec format int, face arr 32 byte, count int, allocated int, payload obj buffer std.wgpu.Page, entries buffer Record
+type Index = rec format int, face arr 32 byte, count int, allocated int, payload obj buffer Page, entries buffer Record
 persist index Index
 const LIMIT int = 512
 fn count bytes int -> int = (bytes + 4095) / 4096
 
-fn loadbytes pages ref buffer std.wgpu.Page, first int, dst view byte = {
+fn loadbytes pages ref buffer Page, first int, dst view byte = {
   for p in 0..count dst.len {
     let n = std.ui.min 4096 (dst.len - p * 4096)
-    std.wgpu.blit dst (p * 4096) pages[first + p].b 0 n
+    std.blit dst[p * 4096..p * 4096 + n] pages[first + p].b[0..n]
   }
 }
 
-fn savebytes pages ref buffer std.wgpu.Page, bytes str = {
+fn savebytes pages ref buffer Page, bytes str = {
   for p in 0..count bytes.len {
     let n = std.ui.min 4096 (bytes.len - p * 4096)
-    if n == 4096 then push pages (try decode std.wgpu.Page bytes[p * 4096..p * 4096 + 4096]) else {
-      var page = std.wgpu.Page { }
-      std.wgpu.blit page.b 0 bytes (p * 4096) n
+    if n == 4096 then push pages (try decode Page bytes[p * 4096..p * 4096 + 4096]) else {
+      var page = Page { }
+      std.blit page.b[0..n] bytes[p * 4096..p * 4096 + n]
       push pages page
     }
   }
@@ -59,7 +60,7 @@ fn save id int, paints str, words str, end int = {
     index.count = 0
     index.format = format
     index.face = face
-    var empty = buffer std.wgpu.Page
+    var empty = buffer Page
     newobj index.payload empty
     index.allocated = 0
   }

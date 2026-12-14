@@ -116,7 +116,7 @@ fn listing state ref State, out ref Output, kind u32, which u64 = {
 fn snap tree str -> int = {
   var unwritten = 0
   for _ in 0..3 {
-    blit snapshot[0..128] tree[0..128]
+    std.blit snapshot[0..128] tree[0..128]
     std.atomic.fence ()
     let frame = load u64 snapshot 0
     if frame == 0 then {
@@ -126,7 +126,7 @@ fn snap tree str -> int = {
     let count = int (load u32 snapshot 8)
     if count > std.scene.host.TREE_NODES_MAX then continue
     let end = 128 + count * 504
-    blit snapshot[128..end + 8] tree[128..end + 8]
+    std.blit snapshot[128..end + 8] tree[128..end + 8]
     std.atomic.fence ()
     if load u64 snapshot end == frame && std.atomic.load u64 tree 0 == frame then return count
   }
@@ -199,7 +199,7 @@ fn picture tree str, rect Rect, taken ref Taken -> int = {
     let start = host.PICTURE_ROWS + int r.y * int p.pitch + int r.x * 8
     for i in 0..int r.h {
       let offset = start + i * int p.pitch
-      blit shot[32 + i * row..32 + (i + 1) * row] tree[offset..offset + row]
+      std.blit shot[32 + i * row..32 + (i + 1) * row] tree[offset..offset + row]
     }
     atomic.fence ()
     if atomic.load u64 tree host.PICTURE == p.frame then {
