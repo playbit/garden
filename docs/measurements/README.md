@@ -20,7 +20,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | G pixel worker, 4 MiB round trip | 505.20 µs lending, 574.43 µs moving back, 1,220.23 µs copying. Medians of seven boots on M5 Max. | [Dec 14, G scheduler](queued-wait.md#channels-and-lending) · [Dec 12, G Memory loans](memory-lending.md) |
 | G pixel tile | 4.093 ns/pixel with byte offsets, 0.313 through a shared u32 view and 0.101 in a private array. Seven boots on M5 Max. Only the byte store has a release barrier. | [Dec 12, typed Memory](typed-memory.md) |
 | Live runtime replacement | Restart one label with edited code in 2.07 ms, switch back in 1.48 ms. One extra 4 KiB page per distinct live alternate runtime on this guest. | [Dec 12, per-cell runtimes](per-cell-runtime.md) |
-| G first cell, read and check a 71,476-byte staged root | 1.832 ms (1.375–3.951), median of five M5 Max boots. | [Dec 14, G cache reader](g4-cache-reader.md) |
+| G first cell, read and check a 71,476-byte staged root | 1.084 ms (0.845–9.165), median of five M5 Max boots. | [Dec 14, G cache reader](g4-cache-reader.md) |
 | Staged G desktop, offline boot to readiness | M5 Max, 430 ms with live Home and 391 ms with sample Home, medians of five alternating pairs. | [Dec 12, G desktop gateway](g4-desktop-gateway.md) |
 | Shared cell runtime, desktop binaries plus supervisor and launcher | 2,640 bytes smaller for six programs. All six map one physical page. Cell page tables total 844 KiB in both builds. | [Dec 11, shared runtime](shared-cell-runtime.md) |
 | Sparse block zero, 768 Spaces, 2 GiB | 769 candidate pages, down from 132,096. Cell wall time fell from 190.5 to 158.5 ms in the quieter four pairs. | [Dec 14, shared staging](block-staging.md) |

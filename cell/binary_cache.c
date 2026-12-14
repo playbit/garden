@@ -43,8 +43,8 @@ int64_t cell_binary_read(
     return r;
 }
 
-/* The first cell reads only the committed cache. It never enters the
- * build resolver, opens a writer or needs a pool of evictable objects. */
+/* The private Space inherits the store's rights. Read only committed
+ * snapshots, without a writable KV view, cache edits or build resolver. */
 int64_t cell_cached_program(const uint8_t hash[SHA256_SIZE], int64_t* size) {
     uint8_t key[BINARY_KEY];
     binary_key(key, hash);
