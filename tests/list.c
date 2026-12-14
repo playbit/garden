@@ -10,7 +10,7 @@
  * with the cell.
  *   ./run.sh compositor=0 gpu=2 input=tests/list.input frames=60 _build/apps/compositor.g.bin
  * _build/tests/list.bin _build/apps/gpu.g.bin */
-#include "cell/cell.h"
+#include "tests/scene_label.h"
 
 #define SAY(s)  cell_write(s, sizeof s - 1)
 #define LINES   100
@@ -22,9 +22,8 @@
  * 64 SCROLLED. */
 #define HELD_MAX 256
 
-static const uint8_t* font;
-static float          list_w;
-static uint32_t       scrolled;
+static float    list_w;
+static uint32_t scrolled;
 
 /* The messages read while the cell waits for a frame, handled after it in
  * the order they came, so that a SCROLLED is not lost to a wait. Wheel
@@ -136,7 +135,6 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_scene_open(boot, &info) != 0) {
         fail("opening the scene: run with compositor=0 and the compositor first");
     }
-    font = cell_font();
     list_w = (float)(info.w - 80);
     struct scene_node n;
     memset(&n, 0, sizeof n);
@@ -148,25 +146,20 @@ void cell_main(const struct sys_boot_info* boot) {
     put(&n);
     group(0);
     for (uint32_t i = 0; i < LINES; i++) {
-        struct {
-            struct scene_node n;
-            char              text[SCENE_TEXT_MAX];
-        } line;
-        memset(&line.n, 0, sizeof line.n);
-        line.n.id = 10 + i;
-        line.n.parent = 3;
-        line.n.kind = SCENE_NODE_TEXT;
-        line.n.x = 8;
-        line.n.y = (float)(i * LINE_H + 2);
-        line.n.color = i % 10 == 0 ? 0x3C0034483A083BA3ULL : 0x3C0039EA397B3920ULL;
-        memcpy(line.n.resource, font, sizeof line.n.resource);
-        memcpy(line.text, "Line ", 5);
-        line.text[5] = (char)('0' + (i + 1) / 100);
-        line.text[6] = (char)('0' + (i + 1) / 10 % 10);
-        line.text[7] = (char)('0' + (i + 1) % 10);
-        memcpy(line.text + 8, " of one hundred, scrolled by the wheel in the compositor", 56);
-        line.n.text_size = 64;
-        put(&line.n);
+        char line[64];
+        memcpy(line, "Line ", 5);
+        line[5] = (char)('0' + (i + 1) / 100);
+        line[6] = (char)('0' + (i + 1) / 10 % 10);
+        line[7] = (char)('0' + (i + 1) % 10);
+        memcpy(line + 8, " of one hundred, scrolled by the wheel in the compositor", 56);
+        label(
+            10 + i * 4,
+            3,
+            8,
+            (float)(i * LINE_H + 2),
+            i % 10 == 0 ? 0x3C0034483A083BA3ULL : 0x3C0039EA397B3920ULL,
+            line,
+            sizeof line);
     }
     present_and_wait();
     SAY("list: shown; the wheel scrolls it now\n");

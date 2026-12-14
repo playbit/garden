@@ -84,7 +84,7 @@ def run(host, native, first_action):
 
     visible = r' visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) color '
     def label(instance, text):
-        return find(instance, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "' + re.escape(text) + '"')
+        return find(instance, r'glyph-run at [^\n]*?' + visible + r'\w+ "' + re.escape(text) + '"')
 
     def dots(instance, count, timeout=20):
         """Wait until Home draws a secret of `count` characters as that many dots (std.ui.latin), none of it said."""
@@ -120,12 +120,20 @@ def run(host, native, first_action):
 
     def play(shot):
         x, y = find(friend, r'node/10 box at [^\n]*?' + visible + r'3c002f5b2e352d55', timeout=120)
-        cli(friend, "input", f"move {x} {y}", "down left", "up left")
-        find(friend, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "clicked: 10 at \+\d+ ms"', timeout=3)
+        cli(friend, "input", f"move {x} {y}")
+        time.sleep(.2)
+        cli(friend, "input", "down left", "up left")
+        find(friend, r'glyph-run at [^\n]*?' + visible + r'\w+ "clicked: 10 at \+\d+ ms"', timeout=3)
         tree = cli(friend, "tree")
         assert f"color {colour.lower()}" in tree
         assert f'"source-{short_hash}"' in tree
-        cli(friend, "shot", "-f", str(private / shot))
+        # Hold the clicked frame still for the full-desktop capture.
+        cell = re.search(r'cell/(\d+)/node/2 glyph-run [^\n]*"clicked: 10 at ', tree)[1]
+        cli(friend, "pause", cell)
+        try:
+            cli(friend, "shot", "-f", str(private / shot))
+        finally:
+            cli(friend, "resume", cell)
         print(f"{shot}: rectangle 10 has linear P3 color {colour}", flush=True)
 
     try:
@@ -156,15 +164,22 @@ def run(host, native, first_action):
         root = pong.src(author, "hash", "main", "tests.clicker.main").split()[0]
         binary = pong.BUILD / "pins" / root / "program.g.bin"
         assert not binary.exists()
-        for word in ("tests", "clicker", "main", "Share"):
-            click(author, word)
+        # The commit notification reloads the browser at the root.
+        # Let it finish before selecting a namespace.
+        time.sleep(.5)
+        click(author, "tests")
+        click(author, "clicker")
+        # Wait for Clicker's definitions. The branch selector also says "main".
+        label(author, "APP")
+        click(author, "main")
+        click(author, "Share")
         # Move main after the Share click, while its hash is waiting for sign-in.
         label(author, "Email")
         pong.src(author, "open", "main", "later")
         pong.src(author, "put", "later", "tests.clicker", text="const ON u64 = 0x3C00000000000000\n")
         pong.src(author, "commit", "later", "Change the author branch again")
         signin(author, "alice")
-        find(author, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online')
+        find(author, r'glyph-run at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online')
         share_hash = base58(bytes.fromhex(root))
         short_hash = share_hash[:6] + "..."
         label(author, share_hash)
@@ -231,6 +246,8 @@ def run(host, native, first_action):
             cli(friend, "shot", "-f", str(private / "building.png"))
             click(friend, "Close")
             click(friend, "Add by hash...")
+            # Loading the installed pin moves the dialog's buttons.
+            label(friend, "tests.clicker.main")
             click(friend, "Cancel")
         play("added.png")
         assert pong.src(friend, "status", root).startswith("installed ")
@@ -244,12 +261,12 @@ def run(host, native, first_action):
         end = time.monotonic() + 90
         while len(retired.read_text().splitlines()) < 3 and time.monotonic() < end:
             time.sleep(.25)
-        find(author, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "Hash copied\. Unable to serve')
+        find(author, r'glyph-run at [^\n]*?' + visible + r'\w+ "Hash copied\. Unable to serve')
         # The first admission can try a saved token and then the account key.
         assert retired.read_text().splitlines() in (["denied"] * 3, ["denied"] * 4)
         retired.unlink()
         click(author, "Retry")
-        find(author, r'(?:text|glyph-run) at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online', timeout=30)
+        find(author, r'glyph-run at [^\n]*?' + visible + r'\w+ "Hash copied\. Keep Garden online', timeout=30)
         print("Home reported publisher admission failure and recovered on Retry", flush=True)
         halt(author)
         halt(friend)
@@ -262,7 +279,15 @@ def run(host, native, first_action):
             click(friend, "tests.clicker.main")
             label(friend, "Building and opening the program...")
             cli(friend, "input", "key 1 down", "key 1 up")
+            # The underlying Add button is in the tree even while the
+            # dialog still owns input. Wait for Escape to dismiss it.
+            deadline = time.monotonic() + 5
+            while '"Building and opening the program..."' in cli(friend, "tree"):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Escape did not dismiss the build dialog")
+                time.sleep(.05)
             click(friend, "Add by hash...")
+            label(friend, "tests.clicker.main")
             click(friend, "Cancel")
         play("offline.png")
         assert pong.src(friend, "log", "main") == original

@@ -1,11 +1,5 @@
--- CPU layout and mask readback in a cell with only its boot console.
--- Overlong A, a surrogate and a value past U+10FFFF each fall back byte by byte.
--- The fixed-cell cases lay out on a face of code points 32 to 126 in
--- cells of 3 by 4, the baseline under row 2, its ink one pixel of A at
--- row 0, column 1 and one of ! at row 2, column 1; a cell's pixel at
--- row y, column x is at ((y * 95 + id) * 3 + x) * 4.
+-- Shaping and outline checks in a cell with only its boot console.
 fn main = {
-  use std.text
   shaped "AV" "AV"
   shaped "office" "office"
   shaped "arrow" "->"
@@ -49,30 +43,11 @@ fn main = {
   outlines ()
   fontoutlines ()
   maxoutline ()
-  let face = text.Face { 3, 4, 3, 32, 95 }
-  var pixels = arr 4560 byte
-  pixels[((0 * 95 + 33) * 3 + 1) * 4 + 3] = 255
-  pixels[((2 * 95 + 1) * 3 + 1) * 4 + 3] = 255
-  var glyphs = arr 12 text.Glyph
-  let empty = text.layout face pixels "" glyphs
-  assert empty.advance == 0 && empty.count == 0 && empty.right == 0
-  let spaces = text.layout face pixels "  " glyphs
-  assert spaces.advance == 6 && spaces.right == 0
-  let line = text.layout face pixels "A!" glyphs
-  assert line.advance == 6 && line.count == 2 && line.left == 1 && line.top == -3 && line.right == 5 && line.bottom == 0
-  assert glyphs[0].id == 33 && glyphs[1].x == 3 && glyphs[1].offset == 1 && glyphs[1].y == -3
-  var atlas = arr 16 byte
-  atlas[3] = 128
-  atlas[15] = 255
-  let custom = text.Face { 1, 2, 1, 233, 2 }
   var encoded = arr 4 byte
   encoded[0] = 0xC3
   encoded[1] = 0xA9
   encoded[2] = 0xFF
   encoded[3] = 0xC3
-  let test = text.layout custom atlas encoded glyphs
-  assert test.count == 3 && test.advance == 3 && test.left == 0 && test.top == -1 && test.right == 3 && test.bottom == 1
-  assert glyphs[0].id == 0 && glyphs[1].id == 1 && glyphs[1].offset == 2 && glyphs[2].offset == 3 && glyphs[2].id == 1
   var bad = arr 10 byte
   bad[0] = 0xC1
   bad[1] = 0x81
@@ -86,21 +61,15 @@ fn main = {
   bad[9] = 65
   shaped "malformed" bad
   shaped "truncated" encoded
-  let invalid = text.layout face pixels bad glyphs
-  assert invalid.count == 10 && invalid.advance == 30
-  for i in 0..9 { assert glyphs[i].offset == i && glyphs[i].id == face.count - 1 }
-  assert glyphs[9].offset == 9 && glyphs[9].id == 33
+  for i in 0..9 {
+    let cp, n = std.text.codepoint bad i
+    assert cp == 0xFFFFFFFF && n == 1
+  }
   bad[6] = 0x8F
   bad[7] = 0xBF
   bad[8] = 0xBF
-  let highest, bytes = text.codepoint bad 5
+  let highest, bytes = std.text.codepoint bad 5
   assert highest == 0x10FFFF && bytes == 4
-  var mask = arr 2 byte
-  text.mask custom atlas 0 mask
-  assert mask[0] == 128 && mask[1] == 0
-  text.mask custom atlas 1 mask
-  assert mask[0] == 0 && mask[1] == 255
-  print "text: advances, ink, byte offsets, fallback and coverage passed\n"
   stops ()
   long ()
 }

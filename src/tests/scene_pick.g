@@ -40,7 +40,7 @@ fn main = {
   bad = box
   bad.source[2] = 8
   assert store.put 0 bad "" 0 scene.NoReason == scene.BadKind
-  assert store.put 0 { id = 5, kind = scene.Text, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
+  assert store.put 0 { id = 5, kind = scene.GlyphRun, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
   assert store.put 0 { id = 5, kind = scene.Group, w = 100, radii = scene.round 4 } "" 0 scene.NoReason == scene.BadKind
   assert store.put 0 box "" 0 scene.NoReason == scene.NoReason
   host.compose 1 1 0 0 true 1 1 1 false

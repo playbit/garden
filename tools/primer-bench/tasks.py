@@ -45,11 +45,11 @@ def code(source):
     return "\n".join(out)
 
 
-# A text node's line of the tree: its visible rectangle and its text. The
+# A glyph run's line of the tree: its visible rectangle and its text. The
 # head is matched word for word and the text is all that is after the
 # line's first quote, so nothing a cell wrote in the text is read as the
 # node's rectangle.
-TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ (?:text|glyph-run) at \S+(?: \S+)? visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+)[^"]*"(.*)"$')
+TEXTNODE = re.compile(r'^\s*cell/\d+/node/\d+ glyph-run at \S+(?: \S+)? visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+)[^"]*"(.*)"$')
 
 
 def unquoted(s):

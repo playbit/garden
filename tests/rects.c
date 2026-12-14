@@ -21,10 +21,9 @@
 
 static uint8_t disc_image[DISC * DISC * 4];
 static uint8_t big_image[BIG * BIG * 4];
-static uint8_t font_image[16 * 16 * 4]; /* two cells of 8 x 16: a font, not an image */
-static int64_t compositor;              /* the boot capability */
-#define SURFACE 20                      /* the first surface's id; the others follow it */
-static uint32_t ended;                  /* bit i: the compositor said surface SURFACE + i ended */
+static int64_t compositor; /* the boot capability */
+#define SURFACE 20         /* the first surface's id; the others follow it */
+static uint32_t ended;     /* bit i: the compositor said surface SURFACE + i ended */
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -260,10 +259,8 @@ static void refusals(const struct scene_resource* disc) {
     node(&n, 7, 0, SCENE_NODE_SURFACE);
     n.w = 16;
     expect_refusal("a surface of no height", &n, SCENE_REASON_KIND);
-    node(&n, 7, 0, SCENE_NODE_TEXT);
-    n.radii[0] = 4;
-    expect_refusal(
-        "a radius on a text node, a field its kind does not name", &n, SCENE_REASON_KIND);
+    node(&n, 7, 0, 3); /* gap in the wire tags */
+    expect_refusal("an unknown node kind", &n, SCENE_REASON_KIND);
     node(&n, 7, 0, SCENE_NODE_BOX);
     n.x = __builtin_nanf("");
     n.w = 16;
@@ -291,8 +288,13 @@ static void refusals(const struct scene_resource* disc) {
     }
     node(&n, 100 + SCENE_DEPTH_MAX, 100 + SCENE_DEPTH_MAX - 1, SCENE_NODE_GROUP);
     expect_refusal("a chain deeper than the limit", &n, SCENE_REASON_PARENT);
-    node(&n, 9, 0, SCENE_NODE_TEXT);
+    node(&n, 9, 0, SCENE_NODE_BOX);
+    n.text_size = 1;
+    if (cell_node_put(&n) != SYS_E_INVALID)
+        fail("the library allowed a payload on a box");
+    node(&n, 9, 0, SCENE_NODE_GLYPH_RUN);
     n.text_size = SCENE_TEXT_MAX + 1;
+    n.said_size = 5; /* Otherwise valid, 21 placements and five source bytes. */
     if (cell_node_put(&n) != SYS_E_INVALID) {
         fail("text one byte too long was not refused by the library");
     }
@@ -303,6 +305,10 @@ static void refusals(const struct scene_resource* disc) {
         uint8_t                said[4];
     } run = { 0 };
     node(&run.node, 9, 0, SCENE_NODE_GLYPH_RUN);
+    run.node.text_size = sizeof run.glyph;
+    run.node.radii[0] = 4;
+    expect_refusal("a radius on a glyph run", &run.node, SCENE_REASON_KIND);
+    run.node.radii[0] = 0;
     run.node.text_size = sizeof run.glyph - 1;
     if (cell_node_put(&run.node) != SYS_E_INVALID) {
         fail("partial glyph placement was not refused by the library");
@@ -337,28 +343,11 @@ static void refusals(const struct scene_resource* disc) {
     run.node.text_size = 2;
     run.node.said_size = 2;
     expect_refusal("source-only run naming an unknown face", &run.node, SCENE_REASON_RESOURCE);
-    /* A font where an image is wanted: the font is taken, the node is not. */
-    struct scene_resource font;
-    memset(&font, 0, sizeof font);
-    font.kind = SCENE_RESOURCE_FONT;
-    font.format = SCENE_FORMAT_RGBA8;
-    font.w = 16;
-    font.h = 16;
-    font.cell_w = 8;
-    font.cell_h = 16;
-    font.first = 32;
-    font.count = 2;
-    font.size = sizeof font_image;
-    memset(font_image, 0xff, sizeof font_image);
-    resource_put(&font, font_image, "a font of two cells");
-    node(&n, 13, 0, SCENE_NODE_BOX);
+    node(&n, 13, 0, SCENE_NODE_OUTLINE);
     n.w = 16;
     n.h = 16;
-    n.paint = SCENE_PAINT_IMAGE;
-    n.source[2] = 16;
-    n.source[3] = 16;
-    memcpy(n.resource, font.hash, sizeof n.resource);
-    expect_refusal("a font where an image is wanted", &n, SCENE_REASON_RESOURCE);
+    memcpy(n.resource, disc->hash, sizeof n.resource);
+    expect_refusal("an image where an outline is wanted", &n, SCENE_REASON_RESOURCE);
     node(&n, 14, 0, SCENE_NODE_BOX);
     n.w = 64;
     n.h = 64;
@@ -370,6 +359,10 @@ static void refusals(const struct scene_resource* disc) {
     expect_refusal("a source rectangle outside the image", &n, SCENE_REASON_SOURCE);
     /* A resource whose bytes do not hash to its name, and one whose header lies. */
     struct scene_resource bad = *disc;
+    bad.kind = 2; /* gap in the wire tags */
+    expect_resource_refusal(
+        "an unknown resource kind", &bad, disc_image, disc->size, SCENE_REASON_KIND);
+    bad = *disc;
     bad.hash[0] ^= 0xff;
     expect_resource_refusal(
         "a hash that is not the bytes'", &bad, disc_image, disc->size, SCENE_REASON_HASH);

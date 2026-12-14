@@ -1,12 +1,14 @@
 -- Color probes for tests/edr.py. Present once and keep the snapshot available.
 -- Boxes of a color occupy the first row, then a two-texel image at native size
 -- and averaged to one pixel, then a glyph with half coverage.
+-- Inter Regular's I has a straight left edge at 180/2048 em. At 256
+-- units it starts at 22.5. The group clips out just that half pixel.
 -- INFO follows the resource on the channel. Changing the sender's
 -- pixels after admission must leave the submitted texel in the shot.
 -- Two adjacent cells submit identical bytes under different descriptors.
 -- The odd cell shows opaque green and the even cell shows black at 60/255 alpha.
 fn main = {
-  use std.scene
+  use std.scene std.text
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
@@ -33,13 +35,11 @@ fn main = {
   store pixels 0 (u64 0)
   imagebox bytes 6 0 1 2 0 2 hash
   imagebox bytes 7 2 1 1 0 2 hash
-  let font = try memcreate 4096
-  let atlas = try map font
-  store atlas 0 (u32 0x80000000)
-  let glyph = sha256 atlas[0..4]
-  let f = scene.Resource { kind = scene.FontResource, format = scene.FORMAT_RGBA8, w = 1, h = 1, cellw = 1, cellh = 1, first = 65, count = 1, size = 4, hash = glyph }
-  try sendraw out (encode scene.Up { kind = scene.MsgResource, resource = f, tag = 1 }) (Some font)
-  scene.put bytes { id = 8, kind = scene.Text, y = 2, color = 0x3800000000004000, textsize = 1, resource = glyph } "A"
+  text.fontinit ()
+  let id = try text.truetype.glyph text.inter.FONT text.face (u32 "I"[0])
+  let glyph = encode scene.Placement { u32 id, 0, 128 * 64 }
+  scene.put bytes { id = 8, kind = scene.Group, y = 2, w = 1, h = 1 } ""
+  scene.put bytes { id = 14, parent = 8, kind = scene.GlyphRun, x = -22, w = 64, h = 256, em = 256, weight = 16384, color = 0x3800000000004000, textsize = u32 glyph.len, resource = text.fontname } glyph
   let ramp = try memcreate 4096
   let gray = try map ramp
   store gray 0 (u32 0xFF000000)

@@ -841,7 +841,7 @@ fn hold c ref PeerCaps, k int, r store.Resource, o paint.Mapped = {
     print ": a COLRv1 font, " r.size " bytes, hashed in " took " us\n"
     return
   }
-  if r.kind == u32 ImageResource then print ": an image " else if r.kind == u32 OutlineResource then print ": an outline " else print ": a font "
+  if r.kind == u32 ImageResource then print ": an image " else print ": an outline "
   print r.w "x" r.h ", hashed in " took " us\n"
 }
 

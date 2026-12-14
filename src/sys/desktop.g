@@ -1544,7 +1544,7 @@ fn summary = {
 
 fn install peers ref std.scene.host.PeerCaps, asset ref std.ui.Asset = {
   let a = asset.desc
-  let r = std.scene.store.Resource { kind = u32 a.kind, w = a.w, h = a.h, cellw = a.cellw, cellh = a.cellh, first = a.first, count = a.count, format = a.format, size = a.size, hash = a.hash }
+  let r = std.scene.store.Resource { kind = u32 a.kind, w = a.w, h = a.h, format = a.format, size = a.size, hash = a.hash }
   let object = clone asset.object
   let bytes = try map object
   std.scene.host.hold peers 0 r std.paint.Mapped { object, bytes }
