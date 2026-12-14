@@ -63,10 +63,10 @@ flowchart TB
   root's page in a table in RAM, never in the store: a reader does not
   survive a boot, and the format does not know one existed.
 - **Checked writes.** When the embedder supplies `prepare`, opening a
-  writer and starting compaction first prepare block zero. Even an abort
-  after growth updates its free bitmap. The allocator prepares the blocks
-  it may write before each edit. A refusal to prepare metadata leaves
-  the writer closed and the roots unchanged. If growth survived an
+  writer, changing a root and starting compaction first prepare block
+  zero. Even an abort after growth updates its free bitmap. The allocator
+  prepares the blocks it may write before each edit. A refusal at writer
+  open leaves the writer closed and the roots unchanged. If growth survived an
   abandoned write, reopening counts the excess blocks as free. The
   next writer or compaction records them after preparing block zero.
 - **Durability is the space's.** `kv_commit` writes memory. The app calls
@@ -258,9 +258,10 @@ sequenceDiagram
   before `cell_commit`. Only publication makes them reachable from the
   committed Space. Recovery sees the meta page and its tree together,
   either before the transaction or after it.
-- **Abort.** `kv_abort(w)` sets the frontier back to where the transaction
-  began and releases the writer; the meta is untouched, the pages are
-  garbage.
+- **Abort.** `kv_abort(w)` releases the writer. The committed roots and
+  frontier stay unchanged. If the Space grew, the meta page records
+  its new block count and marks the added blocks free. The abandoned
+  pages are garbage.
 - **Roots.** `kv_fork(store, from)` takes an unused entry, gives it the
   source root's page, flag and hash and the next `txn`, and returns its
   number; `KV_E_FULL` when all `KV_ROOTS_MAX` are in use. `kv_root_set(store,
