@@ -53,8 +53,8 @@ int   memcmp(const void* a, const void* b, size_t n);
 #define HOLDS_SOME 2 /* its own pointer at the position, in *x */
 
 /* What a page of the bitmap has bits for among the released (s->released). */
-#define REL_NEXT  1 /* in next: free at the end of the next flush to begin */
-#define REL_PRIOR 2 /* in prior: free at the end of the flush in flight */
+#define REL_NEXT  1 /* in next, released by the next flush to begin */
+#define REL_PRIOR 2 /* in prior, released by the flush in flight */
 
 struct super { /* a superblock, 4,096 bytes */
     uint64_t          magic;
@@ -348,7 +348,7 @@ static void take(struct ostore* s, uint64_t page, uint64_t n) {
     s->free_pages -= n;
 }
 
-/* Pages taken but never published: free at once, since nothing names them. */
+/* Pages no superblock can name: free at once. */
 static void give_back(struct ostore* s, uint64_t page, uint64_t n) {
     for (uint64_t i = 0; i < n; i++) {
         uint64_t p = page + i;
@@ -364,7 +364,7 @@ static void give_back(struct ostore* s, uint64_t page, uint64_t n) {
     s->free_pages += n;
 }
 
-/* Pages nothing in memory names any more: free at the end of the next
+/* Pages no committed tree names any more: retire at the end of the next
  * flush to begin (prior 0), or of the one beginning (prior 1), since until
  * then a superblock on the drive names a tree that holds them. The
  * distinction is version 2's extent_pending, a page at a time. */
@@ -1755,14 +1755,18 @@ static int64_t leaf_read(
     return block_nodes(s, x, dst, out);
 }
 
-int64_t ostore_block_read(
-    struct ostore* s, uint64_t rec, uint64_t block, uint8_t* dst, struct ostore_block* out) {
+static int64_t block_leaf(struct ostore* s, uint64_t rec, uint64_t block, struct ostore_ptr* leaf) {
     const struct ostore_record* r = object_at(s, rec);
     if (r == NULL || block >= blocks_of(r)) {
         return OSTORE_E_INVALID;
     }
+    return path_to(s, r, block, leaf);
+}
+
+int64_t ostore_block_read(
+    struct ostore* s, uint64_t rec, uint64_t block, uint8_t* dst, struct ostore_block* out) {
     struct ostore_ptr x;
-    int64_t           e = path_to(s, r, block, &x);
+    int64_t           e = block_leaf(s, rec, block, &x);
     if (e < 0) {
         return e;
     }
@@ -2541,6 +2545,102 @@ static void temporary_range(struct ostore* s, uint64_t page, uint32_t n, enum li
         give_back(s, page, n);
 }
 
+/* Volatile readers name physical places. The family walk still releases
+ * exactly what loses its last durable owner, even if a different clone
+ * goes last. Keep the verified places so unpin need not reread an old
+ * node that may since have been damaged. */
+static int pin_page(struct ostore_pin* pin, uint32_t capacity, uint64_t p) {
+    uint64_t w = p / 64;
+    uint32_t i = 0;
+    while (i < pin->count && pin->words[i].word != w)
+        i++;
+    if (i == pin->count) {
+        if (i == capacity)
+            return 0;
+        pin->words[pin->count++] = (struct ostore_hold){ .word = w };
+    }
+    pin->words[i].mask |= 1ull << (p % 64);
+    return 1;
+}
+
+int64_t ostore_pin(
+    struct ostore*      s,
+    uint64_t            rec,
+    uint64_t            block,
+    struct ostore_pin*  pin,
+    struct ostore_hold* words,
+    uint32_t            capacity) {
+    need(s, !s->tx_open && is_zero(&pin->leaf, sizeof pin->leaf), "store: invalid pin");
+    struct ostore_pin next = { .words = words };
+    int64_t           e = block_leaf(s, rec, block, &next.leaf);
+    if (e < 0)
+        return e;
+    if (leaf_read(s, &next.leaf, NULL, &s->scratch) < 0)
+        return OSTORE_E_IO;
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        uint64_t p = s->scratch.place[i];
+        if (p && !pin_page(&next, capacity, p))
+            return OSTORE_E_FULL;
+    }
+    if (next.leaf.place[1]) {
+        uint32_t len = form_pages(form_of(next.leaf.place[0]));
+        for (uint32_t c = 0; c < 2; c++)
+            for (uint32_t i = 0; i < len; i++)
+                if (!pin_page(&next, capacity, pg(next.leaf.place[c]) + i))
+                    return OSTORE_E_FULL;
+    }
+    for (uint32_t i = 0; i < next.count; i++) {
+        struct ostore_hold* h = &words[i];
+        uint64_t            b = h->word / (PAGE / 8);
+        need(
+            s,
+            (s->live[h->word] & h->mask) == h->mask
+                && !((s->next[h->word] | s->prior[h->word] | s->temporary[h->word]) & h->mask),
+            "store: pin outside committed storage");
+        h->next = s->pins[b];
+        s->pins[b] = h;
+    }
+    s->pin_words += next.count;
+    *pin = next;
+    return 0;
+}
+
+int64_t ostore_pin_read(
+    struct ostore* s, const struct ostore_pin* pin, uint8_t* dst, struct ostore_block* node) {
+    need(s, pin->count || zero_at(s, &pin->leaf, 1), "store: read without a pin");
+    return leaf_read(s, &pin->leaf, dst, node);
+}
+
+/* Only the intersection with temporary has passed its releasing flush.
+ * Leave next and prior alone, even while that flush is being written. */
+void ostore_unpin(struct ostore* s, struct ostore_pin* pin) {
+    need(s, pin->count || zero_at(s, &pin->leaf, 1), "store: unpin without a pin");
+    for (uint32_t i = 0; i < pin->count; i++) {
+        struct ostore_hold*  h = &pin->words[i];
+        struct ostore_hold** head = &s->pins[h->word / (PAGE / 8)];
+        struct ostore_hold** link = head;
+        uint64_t             left = s->pin_words;
+        while (*link && *link != h && left) {
+            link = &(*link)->next;
+            left--;
+        }
+        need(s, left && *link == h, "store: missing reader hold");
+        *link = h->next;
+        s->pin_words--;
+        uint64_t drop = s->temporary[h->word] & h->mask;
+        left = s->pin_words;
+        for (struct ostore_hold* other = *head; drop && other; other = other->next) {
+            need(s, left-- > 0, "store: cycle in reader holds");
+            if (other->word == h->word)
+                drop &= ~other->mask;
+        }
+        for (uint32_t j = 0; drop && j < 64; j++, drop >>= 1)
+            if (drop & 1)
+                temporary_range(s, h->word * 64 + j, 1, ABANDON);
+    }
+    *pin = (struct ostore_pin){ 0 };
+}
+
 int ostore_reserve_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n, uint64_t credit) {
     need(s, !s->tx_open && !s->tx_nranges && n <= OSTORE_LEVELS + 2, "store: invalid reservation");
     if (!room_for(s, credit + 2 * n * OSTORE_NODE_PAGES, 0)
@@ -2764,9 +2864,9 @@ int64_t ostore_tx_end(struct ostore* s) {
  * (rel_walk), so of two that share a page the one that passes it second
  * lets go of it.
  *
- * What a step lets go of is free at the end of the next flush to begin,
- * and that flush writes the record with its progress and the bitmap
- * without those pages, so the drive never has one without the other.
+ * The next flush to begin writes the record with its progress and the
+ * bitmap without the released pages, even those still pinned in memory.
+ * The drive never has one without the other.
  * After a power cut the walk goes on from the progress the drive has. */
 
 /* Whether the walk, standing at block, passes what old[level] names at
@@ -3293,8 +3393,7 @@ uint64_t ostore_flush_begin(struct ostore* s) {
     }
     s->fl_gen = s->generation;
     s->flush_gen = s->generation;
-    /* What was released since the last begin is this flush's to free: by
-     * the bitmap's page, only those that have any. */
+    /* Collect releases since the last begin by bitmap page. */
     for (uint32_t b = 0; b < s->bitmap_pages; b++) {
         need(s, (s->released[b] & REL_PRIOR) == 0, "store: a flush's releases left from the last");
         if ((s->released[b] & REL_NEXT) == 0) {
@@ -3394,6 +3493,17 @@ uint64_t ostore_flush_end(struct ostore* s) {
             continue;
         }
         s->released[b] &= (uint8_t)~REL_PRIOR;
+        /* The durable bitmap already excludes these releases. Move the
+         * pinned subset straight to temporary, once per physical page
+         * even when several readers saved it. No change to live or efree. */
+        uint64_t left = s->pin_words;
+        for (struct ostore_hold* h = s->pins[b]; h; h = h->next) {
+            need(s, left-- > 0, "store: cycle in reader holds");
+            uint64_t keep = s->prior[h->word] & h->mask;
+            s->prior[h->word] &= ~keep;
+            s->temporary[h->word] |= keep;
+            s->temporary_pages += popcount(keep);
+        }
         uint64_t w0 = (uint64_t)b * (PAGE / 8);
         for (uint64_t w = w0; w < w0 + PAGE / 8; w++) {
             uint64_t freed = s->prior[w];
@@ -3466,7 +3576,7 @@ static uint64_t largest_in(uint64_t device) {
 /* The volume's tables in the workspace, laid out as record_layout lays
  * out the records' for the largest volume the device holds and backed
  * from a volume of before pages, 0 for none, to one of after: the
- * bitmap's three, a page of each a bitmap page; the area's items; each
+ * four bitmaps and the reader list per bitmap page; the area's items; each
  * extent's free count; what a flush looks at by the bitmap's page and by
  * the item. With base, the tables' places set. */
 static struct table_layout work_layout(
@@ -3483,6 +3593,7 @@ static struct table_layout work_layout(
     uint64_t*           prior = table_slice(&layout, bm, bb, ba, PAGE);
     uint64_t*           temporary = table_slice(&layout, bm, bb, ba, PAGE);
     void*               fl_item = table_slice(&layout, im, ib, ia, PAGE);
+    void*               pins = table_slice(&layout, bm, bb, ba, sizeof *s->pins);
     uint16_t*           efree = table_slice(
         &layout, s->largest / BLOCK, before / BLOCK, after / BLOCK, sizeof *s->efree);
     void*    item_hash = table_slice(&layout, im, ib, ia, HASH);
@@ -3496,6 +3607,7 @@ static struct table_layout work_layout(
         s->next = next;
         s->prior = prior;
         s->temporary = temporary;
+        s->pins = pins;
         s->fl_item = fl_item;
         s->efree = efree;
         s->item_hash = item_hash;
@@ -3574,6 +3686,7 @@ static int reset(struct ostore* s, void* dev, uint64_t pages, uint64_t largest) 
     memset(s->next, 0, (uint64_t)s->bitmap_pages * PAGE);
     memset(s->prior, 0, (uint64_t)s->bitmap_pages * PAGE);
     memset(s->temporary, 0, (uint64_t)s->bitmap_pages * PAGE);
+    memset(s->pins, 0, s->bitmap_pages * sizeof *s->pins);
     /* Geometry can change even when rounded reservations have equal sizes. */
     s->backed_pages = 0;
     return record_capacity(s, 1) ? 0 : OSTORE_E_FULL;
@@ -3650,6 +3763,7 @@ int64_t ostore_expand(struct ostore* s, uint64_t pages) {
     memset(s->next + from * (PAGE / 8), 0, n * PAGE);
     memset(s->prior + from * (PAGE / 8), 0, n * PAGE);
     memset(s->temporary + from * (PAGE / 8), 0, n * PAGE);
+    memset(s->pins + from, 0, n * sizeof *s->pins);
     memset(s->released + from, 0, n);
     /* The new end in use from now; the old one in use until the end of
      * the flush that writes the new, both superblocks, which names it no

@@ -235,9 +235,9 @@ a fresh 256 MiB buffer per run. The [store test](../lib/test/ostore_test.c)
 continues to cover power cuts and recovery.
 
 For each window the model checks the cell's active handle, block,
-address and rights. A live window can lack a grant before a fault or
-after eviction. A snapshot has a read-only grant from the map until
-release. The model compares each grant with the pool's backing pages.
+address and rights. Either view can lack a grant before a fault or
+after eviction. A snapshot has a pin until release and any grant is
+read-only. The model compares each grant with the pool's backing pages.
 While a task is stopped in a large revoke, another cell can change which
 pages its windows should map. The task must settle those changes before
 resuming.
@@ -248,14 +248,17 @@ sequenceDiagram
     participant S as Space pool
     participant B as Reader
     A->>S: Commit block with byte 11 and unmap
-    B->>S: Map a snapshot and read the live block
-    S-->>B: Two read-only grants to the same pages
+    B->>S: Read snapshot of 11
+    A->>S: Read same snapshot through a second handle
+    S-->>B: Both readers share a read-only frame
     B->>S: Drop large Memory, stop with lock released
     A->>S: Prepare block for writing
-    S-->>B: Replace snapshot grant with shadow before resume
-    A->>S: Write 22 and commit
-    S-->>A: Live grant read-only again
-    S-->>B: REVISION, live byte 22 and snapshot byte 11
+    S-->>B: Evict both snapshot grants before resume
+    A->>S: Write 22, spill, reload and write 23
+    A->>S: Spill and commit
+    S-->>B: REVISION without a snapshot grant
+    B->>S: Reload both views
+    S-->>B: Live byte 23 and snapshot byte 11
     B->>S: Drop another large Memory
     A->>S: Discard live block
     S-->>B: Revoke live grant before resume, snapshot still 11
@@ -263,10 +266,10 @@ sequenceDiagram
 
 Two opens through a writable owner can grant WRITE to the same block.
 The trace checks that commit closes both writable grants and that dropping
-one handle keeps the other mapped. Under memory pressure the pool must
-refuse a competing load while the only candidate is pinned. A clean
-unpinned block can be evicted and reloaded. The trace also checks rollback
-of a partial snapshot map, the last live close and slot reuse. Writes to
+one handle keeps the other mapped. Under memory pressure the pool can evict
+the last snapshot frame and reload it after publication. The trace also
+checks rollback of a partial map, an unreadable leaf at map and on
+checked reload, retry after repair, the last live close and slot reuse. Writes to
 two Spaces interleave. A commit naming only the child must leave the
 unmapped owner's edits pending. A second commit names the child once and
 the owner twice, publishing a discard and both edits. Last live close under
