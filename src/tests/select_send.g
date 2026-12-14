@@ -14,6 +14,11 @@ fn main = {
   print "select_send: buffered\n"
   let out, input = channel int
   compete out input 0
+  let local, reader = channel int
+  poll local reader
+  let shared, inbox = channel int
+  let _ = try spawn cell dropwriter (clone shared)
+  poll shared inbox
   print "select_send: rendezvous\n"
   handles ()
   print "select_send: handles and close\n"
@@ -57,20 +62,34 @@ fn compete tx wchan int, rx rchan int, first int = {
   }
   let a = spawn coro offer (clone tx) 1
   let b = spawn coro offer (clone tx) 2
-  let accepted = spawn coro pending (clone tx)
+  let waiting = spawn coro pending (clone tx)
   yield ()
-  drop accepted
+  drop waiting
   yield ()
   try send start 1
   assert try await a == 1
   assert try await b == 2
   drop tx
-  assert try recv sum == first + 8 + 3
+  assert try recv sum == first + 3
 }
 
 -- This ordinary send can go pending beside the uncommitted offers.
--- Canceling its task leaves the accepted message with the receiver.
+-- Cancellation withdraws it while the gate is shut.
 fn pending tx wchan int -> bool = send tx 8
+
+fn dropwriter tx wchan int = { drop tx }
+
+-- A receiver can take a waiting ordinary send on its first poll.
+-- Waiting for the sender to run again would let default win.
+fn poll tx wchan int, rx rchan int = {
+  let sender = spawn coro pending tx
+  yield ()
+  select {
+    recv rx value => assert try value == 8
+    default => panic "missed parked sender"
+  }
+  assert try await sender
+}
 
 fn drain rx rchan int, gate rchan int, report wchan int = {
   try recv gate

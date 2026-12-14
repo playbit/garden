@@ -236,6 +236,12 @@ flowchart LR
 - **A completed send was accepted, not received.** The message is in the
   buffer or with a holder of the receiving end, which may be passing it
   on. Only an answer says the program it was meant for has it.
+- **Cancellation withdraws an incomplete ordinary Channel operation.**
+  A poll can take a waiting send until withdrawal. Acceptance in the
+  declared buffer or by a receiver is irrevocable. A sender that gets
+  `false` can rely on its message never being delivered. A canceled
+  receiver leaves no new demand. Its cell owns messages already accepted.
+  Dropping a task in a `select` leaves the choice pending.
 - **Order is per direction of one Channel.** Messages sent on different
   Channels arrive in no promised order relative to each other.
 - **Memory in a message that may cross machines is frozen.** One machine

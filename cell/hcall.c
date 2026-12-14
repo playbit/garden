@@ -199,7 +199,7 @@ int64_t cell_msg_send(
  * in the same doorbell or that rule would not see the send: slots pushed
  * before are flushed first when the ring has no room for two more, or
  * three with pull, a MSG_RECV of one credit between the two with
- * SYS_RECV_IF_SENT, made when the send completes, not if refused, and
+ * SYS_RECV_IF_SENT, skipped after refusal or a pending OFFER, and
  * checked as a pushed pull is (cell_ring_doorbell). */
 int64_t cell_msg_send_pull_wait(
     int64_t                      endpoint,

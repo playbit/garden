@@ -43,17 +43,16 @@
  *    or network, or from a cell at SYS_SENDS_PENDING_MAX. The
  *    coroutine keeps which it was, and a failed try says so. A message is
  *    at most SYS_MSG_MAX bytes; a canceled ordinary send uses SYS_MSG_NOW
- *    and never waits; a send Bedrock holds pending cannot be taken back, so a
- *    sender canceled while it waits for its TAKEN may still be received,
- *    and one canceled while it waits for room has sent nothing. A send
+ *    and never waits. Dropping an ordinary sender withdraws its pending
+ *    offer by sequence or leaves the result to TAKEN or CLOSED. A sender
+ *    canceled while waiting for room has sent nothing. A send
  *    whose next step is a recv, which the compiler finds (lang/cco.c
  *    send_then), rides with that recv's pull and WAIT when nothing else
  *    in the cell would run or ring first (lang/crtbedrock/send.c g_bedrock_then):
  *    one doorbell where a request and its reply rang two, and the one
  *    that ends in WAIT, which Bedrock's hand-off needs (docs/m3.md 2). Bedrock makes
- *    the pull when the send completes, at once or as its TAKEN or CLOSED
- *    is owed (SYS_RECV_IF_SENT), so that no credit is out for a recv the
- *    coroutine has not reached.
+ *    the pull only for an immediate completion (SYS_RECV_IF_SENT).
+ *    A pending sender asks when its coroutine reaches recv.
  *  - Receiving. The cell is counted on every endpoint it receives from, by
  *    a MSG_RECV with SYS_RECV_COUNTED when the record is made, and pulls one
  *    credit per receiver parked on the record, pushed, so that the WAIT of
@@ -66,8 +65,8 @@
  *    exists because a message can be here with no receiver: a cell stands
  *    on an endpoint from the moment the capability is in its table until
  *    its first MSG_RECV, so what was sent in between came unasked, and a
- *    select that fired on another case, or a canceled receiver, leaves a
- *    credit behind. A record made for an arrived capability is settling
+ *    losing case or canceled receiver can retire only unused demand.
+ *    A message already posted remains with the cell. A record made for an arrived capability is settling
  *    until the queue has been read out once: what is on it came unasked
  *    and consumes no credit. The boot channel's record is made before main
  *    runs, for the same reason. Decision: a value is taken when the cell

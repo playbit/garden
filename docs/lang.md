@@ -1571,6 +1571,17 @@ choice. `_` takes nothing, so in a `match` that takes,
 a variant whose fields hold a handle, or `Some` of one, has an arm of its
 own (`E013`).
 
+Dropping a task withdraws a waiting ordinary Channel operation before
+another coroutine can poll it. A completed operation is irrevocable.
+A send completes when the message enters the declared buffer or a
+receiver accepts it. A poll can accept a waiting sender, even at depth
+zero. If cancellation wins, the sender gets `false`, its message can
+never arrive and its moved values are disposed of once. If acceptance
+wins, the sender gets `true` even if it has yet to resume. A canceled
+waiting receive returns `None`. Any message already taken by its cell
+remains that cell's responsibility. Explicit asynchronous submissions
+such as `std.mailbox.submit` have their own lifetime.
+
 Canceling is cooperative. In a canceled coroutine `recv`, `send` and
 task `await` complete when ready, otherwise return `None` or `false` without
 waiting. A `select` has no cancellation result and continues to wait, to
@@ -1636,8 +1647,9 @@ until release.
 
 Use `await m` even after `send` gives `false`. If Bedrock refused the
 message, the wait completes immediately, as it does for a skipped send
-or a return already dispatched. A canceled sender can get `false` after
-Bedrock accepted the message and must still wait to reuse the handle.
+or a return already dispatched. Withdrawing a pending loan prevents a
+future borrower. Its return event may still be on the way. An accepted
+loan remains with its borrower until release.
 Return alone says nothing about the work performed. For a result, send
 a reply writer with the loan and receive the answer separately.
 
@@ -1762,16 +1774,17 @@ send still receives its completion after the capability moves.
   accepted and no more: the cell that took it may be passing it on, and
   only an answer says the program it was meant for has it.
   [Channels between machines](concurrency.md#61-channels-between-machines)
-  A sender waiting for the `TAKEN`
-  event can be canceled while its message remains deliverable. A receiver
+  The pending message stays visible to polls until withdrawal. Bedrock
+  settles acceptance, close and withdrawal under the same lock. A receiver
   normally requests one message per parked coroutine. When the runtime
   finds two reader records for the same endpoint in a cell, it lets existing
   requests drain, then shares one blocking request across those records.
   This limit stays with each record even after the other reader drops.
   A byte-stream reader may also prefetch a bounded batch with
-  `std.mailbox.prefetch`. Messages can arrive before the first request,
-  or on credit left by a canceled receive or
-  `select` that took another case. They wait locally for a reader. When a raw
+  `std.mailbox.prefetch`. Canceling a receive or losing a `select` case
+  removes unused demand beyond what the remaining readers share.
+  Messages already accepted by the cell wait locally for a reader.
+  Messages can also arrive before the first request. When a raw
   `cap Mailbox` arrives, the runtime switches it to counted delivery and
   saves messages already on the completion queue. Each saved message uses
   one page of cell RAM. Reading or discarding it makes the page available
@@ -1791,8 +1804,8 @@ send still receives its completion after the capability moves.
   handle), an empty payload to a port, a full clipboard or network
   device, or a send that needs a new pending slot when the cell has used
   all 128. A full byte-stream port supports the same wait for room.
-  A pending `sendraw` counts even after it returns. A pending send
-  or a wait for room can also outlive a canceled coroutine.
+  A pending `sendraw` counts even after it returns. A request for a
+  room notification can outlive a canceled coroutine. It holds no value.
   `try send` ends the sender with the reason. A sender that must
   not wait for its peer, as a service that tells a client, writes the send
   as a `select` case beside a `default`: it goes only if it completes at
@@ -1831,28 +1844,23 @@ send still receives its completion after the capability moves.
   endpoint with another reader record in the cell always requests the
   receive separately. Otherwise, when the send crosses cells, the
   receive would wait (its channel crosses, is open, holds nothing that
-  arrived, has no other receiver waiting and no request that waits for
-  an earlier send to complete, and the message moves no
+  arrived, has no other receiver waiting, and the message moves no
   channel end whose release would close or drop something in this cell,
   other than the sending end of the receive's own channel), and nothing else in the cell would run or
   reach Bedrock first (no coroutine ready, the completion queue
   empty, no spawn waiting, no newly arrived channel settling, the sender
   not canceled), the send, the receive's request and the `WAIT` go to
   Bedrock together, the `WAIT` no later than the soonest deadline a
-  `select` waits until ([Timers](#timers)), the request made when the send completes, at once
-  or when its message is taken or discarded, as the receive would have
-  made it then (except that, for a pending send, a request another
-  receiver of the channel left unused meanwhile is not reused, so one
-  more value may come and wait for the next receive). A request and its
-  reply then cost each cell one exit, and Bedrock can run the woken peer on
-  the sender's thread. A refused send returns at once; a send that
-  completes leaves the cell asleep where its receive would have slept; a
-  pending send waits for its `TAKEN` as before.
+  `select` waits until ([Timers](#timers)). Bedrock makes the request
+  only if the send completes immediately. The request and reply can then
+  cost each cell one exit. A refused send returns at once. For a pending
+  send the coroutine waits for completion or withdrawal and requests its
+  reply when it reaches `recv`.
 - **Completion queue.** The scheduler dispatches ordinary events in order.
   A probing `select` can receive the first message directly after older
   readers, even when there is no room to stash it. Without a receiver,
   a message waits if there is no room to stash it or import its handles.
-  Only spawn completions and loan returns can pass it. Either can wake a
+  Spawn completions, loan returns and send completions can pass it. Each can wake a
   reader, as can a [deadline](#timers). The scheduler reads the queue head
   before dispatch and [waits for it to change](m3.md#2-waiting-and-waking)
   or for the earliest deadline. An arrival during the scan ends the wait

@@ -55,8 +55,7 @@ static const struct sys_event* g_bedrock_next(void);
  * once the message x is made, whose promotions may wake coroutines
  * (g_promote). The receive would park: its record crosses, is not closed,
  * holds nothing stashed and has no receiver parked ahead of it, nor a
- * ride whose send is pending, whose credit is not the record's yet (a
- * ride after it would ask for none and sleep without its own), and x
+ * request from an aliased reader, and x
  * moves nothing that Bedrock having it would close or drop here
  * (g_moves_quietly). Its WAIT would come next: nothing else in the cell is
  * ready, no spawn waits and no record settles, which would each run or
@@ -74,7 +73,7 @@ static struct g_chan* g_bedrock_then(int64_t next, const struct g_xfer* x) {
     }
     struct g_chan* rc = g_chan_at(next);
     if (!rc->bedrock || rc->bedrock_r == 0 || rc->aliased || g_recv_dead(rc) || rc->count != 0
-        || rc->recvq != 0 || rc->then_seq != 0 || (rc->duplex && g_mail_waiting(rc->bedrock_r))
+        || rc->recvq != 0 || (rc->duplex && g_mail_waiting(rc->bedrock_r))
         || !g_moves_quietly(x, rc) || g_bedrock_next() != (const struct sys_event*)0)
     {
         return (struct g_chan*)0;
@@ -82,28 +81,10 @@ static struct g_chan* g_bedrock_then(int64_t next, const struct g_xfer* x) {
     return rc;
 }
 
-/* The send of g_bedrock_msg, n bytes at p with x's handles, ridden with the
- * recv on then (g_bedrock_then): the send, then's pull of one credit when it
- * has none, and a WAIT as one doorbell. Bedrock makes the pull when the send
- * completes (SYS_RECV_IF_SENT), which is when the coroutine goes on to
- * its recv: now, and the credit is counted asked; or for a pending send
- * as its TAKEN or CLOSED is owed, ahead of any message the credit lets
- * in, and the record keeps the seq until that event counts the credit
- * (g_bedrock_note), so that a receiver that parks on it meanwhile still asks
- * for its own (g_bedrock_pull). Behind a refused send nothing is asked, as
- * without the ride. Decision: a pending send's credit is asked whatever
- * the record holds by the time the send completes, where the recv
- * unridden would reuse a credit another receiver left over meanwhile (a
- * select's other case won, a poll, a cancel), so the record may let in
- * one message more, which waits in its stash for the next receive; and a
- * coroutine canceled while its send is pending leaves the credit out, as
- * one canceled parked in its recv does. Telling the cell whether Bedrock made
- * the pull would cost the TAKEN and CLOSED events a field. The WAIT
- * carries the soonest deadline of a parked select (lang/crt.c g_until), as
- * the scheduler's would: one that ends with nothing unread behind a send
- * that was not refused ended at that deadline, and what is due wakes
- * (g_timers) before the coroutine goes on to its recv. With an event the
- * clock is read where the scheduler hands it out, as after its own WAIT. */
+/* Batch the next receive only when the request completes immediately.
+ * A pending ordinary send can be withdrawn. Even if it wins, its
+ * coroutine may be canceled before reaching recv, so no credit rides
+ * on its eventual TAKEN or CLOSED. WAIT still observes select deadlines. */
 static int64_t g_bedrock_ride(
     struct g_chan* ch,
     const uint8_t* p,
@@ -125,8 +106,6 @@ static int64_t g_bedrock_ride(
     if (pull != 0 && r == 0) {
         then->credits = 1;
         then->asked = g_rings;
-    } else if (pull != 0 && r > 0) {
-        then->then_seq = r;
     }
     g_pulls = 0;
     g_rings++;
@@ -273,10 +252,9 @@ G_COLD int g_bedrock_msg(
  * that is pending now. A refusal blocks later ordinary sends until
  * another ROOM or cancellation. Still wake every select: a smaller
  * port send may fit. Also used for senders a promotion finds parked. The
- * coroutine stays parked throughout, its value where it left it. One
- * canceled is woken and leaves the queue at its own turn (g_task_drop,
- * g_chan_resume), which may come after this: it is passed over, and has
- * sent nothing. A node waits for no room while it is sent, and what
+ * coroutine stays parked throughout, its value where it left it. A
+ * canceled waiter has already left the queue. A node waits for no
+ * room while it is sent, and what
  * follows it is read after: a value's handle may be the record's own
  * capability on its way out, which wakes those that wait
  * (g_bedrock_room_gone). Bound: the parked senders. */
@@ -299,7 +277,7 @@ static void g_bedrock_resend(struct g_chan* ch) {
         if (blocked || co->status != G_WAIT_CHAN || co->canceled)
             continue;
         wn->seq = 0;
-        int sent = g_bedrock_msg(ch, wn->data, wn->size, SYS_MSG_ROOM, &seq, 0);
+        int sent = g_bedrock_msg(ch, wn->data, wn->size, SYS_MSG_ROOM | SYS_MSG_OFFER, &seq, 0);
         next = wn->next; /* before a fire takes the node off the queue */
         if (sent == 2) {
             wn->seq = G_SEQ_ROOM;
@@ -537,7 +515,8 @@ G_RT int g_send_lent(int64_t h, void* src, int64_t size, int64_t next) {
 G_COLD int g_bedrock_send(struct g_chan* ch, int64_t h, void* src, int64_t size, int64_t next) {
     struct g_co* me = &g_cos[g_current];
     int64_t      seq = 0;
-    int sent = g_bedrock_msg(ch, src, size, me->canceled ? SYS_MSG_NOW : SYS_MSG_ROOM, &seq, next);
+    int          sent = g_bedrock_msg(
+        ch, src, size, me->canceled ? SYS_MSG_NOW : SYS_MSG_ROOM | SYS_MSG_OFFER, &seq, next);
     if (sent == 2) {
         seq = G_SEQ_ROOM;
     } else if (sent != 1) {
@@ -565,10 +544,12 @@ G_RT int g_chan_post(int64_t h, void* src, int64_t size) {
  * no sender is left and the stash is drained, or canceled where it would
  * wait); 2 parked, with a credit pulled for it. */
 G_COLD int g_bedrock_recv(struct g_chan* ch, int64_t h, void* dst) {
+    if (g_cos[g_current].canceled)
+        return g_bedrock_poll(ch, dst, 1);
     if (g_bedrock_stashed(ch, dst)) {
         return 1;
     }
-    if (g_recv_dead(ch) || g_cos[g_current].canceled) {
+    if (g_recv_dead(ch)) {
         return 0;
     }
     g_cos[g_current].nwait = 0;

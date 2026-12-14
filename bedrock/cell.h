@@ -218,7 +218,7 @@ struct cell {
                             /* does not park (docs/mailbox.md 4) */
     uint32_t send_refused;  /* the latest MSG_SEND of this doorbell was refused: the */
                             /* same (docs/mailbox.md 3) */
-    uint32_t send_accepted; /* the latest MSG_SEND of this doorbell succeeded or is pending */
+    uint32_t send_accepted; /* the latest MSG_SEND can trigger a conditional pull */
                             /* and has no SYS_RECV_IF_SENT yet (docs/mailbox.md 4) */
     int64_t  page_reply;    /* private counted RECV until the fault resolves or the cell ends */
     uint32_t parked;        /* a WAIT stopped the drain with its slot at the tail: the */
@@ -231,10 +231,13 @@ struct cell {
                          /* none: written at every park (op_wait), so it says */
                          /* something only while the state is CELL_WAITING */
     uint64_t wait_after; /* the observed CQ head plus 1, or 0 for any unread event */
-    /* The message the latest MSG_SEND of this doorbell left pending.
+    /* A pending MSG_SEND eligible for a deferred pull (never an OFFER).
      * NULL when there is none: a MSG_RECV with SYS_RECV_IF_SENT
      * leaves its pull there, made when the send completes (op_msg_recv). */
-    struct message*  send_waits;
+    struct message* send_waits;
+    /* Each outstanding offer pins its queue until taken or discarded.
+     * Store one plus the destination index so a writer move cannot lose it. */
+    uint32_t         offers[SYS_SENDS_PENDING_MAX];
     struct cell_note notes[SYS_SENDS_PENDING_MAX];
     uint32_t         note_head;
     uint32_t         note_count;

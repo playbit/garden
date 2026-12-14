@@ -1471,6 +1471,10 @@ int64_t clipboard_send(
     fail("clipboard_send with no clipboard", 0);
 }
 
+void clipboard_withdraw(void) {
+    fail("clipboard_withdraw with no clipboard", 0);
+}
+
 void clipboard_closed(uint32_t endpoint) {
     (void)endpoint;
 }
@@ -4340,6 +4344,78 @@ static uint32_t room_queue(struct cell* t, int64_t* recv, uint32_t* sending) {
     return receiving;
 }
 
+/* A sequence belongs to this incarnation even when the writer moves.
+ * The cell may already be owed a completion when withdrawal arrives. */
+static void withdraw_offers(struct cell* t) {
+    struct cell*    c = bedrock_cell(0);
+    uint32_t        sending;
+    int64_t         rx;
+    struct queue*   q = object_queue(room_queue(t, &rx, &sending));
+    uint64_t        tx = (uint64_t)give(c, sending, SYS_RIGHT_SEND);
+    uint32_t        had = c->pending, head = c->cq_head, received = t->cq_head;
+    struct sys_slot send = { .op = SYS_OP_MSG_SEND, .a = tx, .flags = SYS_MSG_OFFER };
+    CHECK(mail_op(0, send) == SYS_E_INVALID);
+    send.flags |= SYS_MSG_ROOM;
+    int64_t first = mail_op(0, send);
+    int64_t middle = mail_op(0, send);
+    send.flags = 0;
+    int64_t post = mail_op(0, send);
+    CHECK(first > 0 && middle > first && post > middle && q->count == 3);
+    struct sys_slot cancel = { .op = SYS_OP_MSG_WITHDRAW };
+    CHECK(mail_op(0, cancel) == SYS_E_INVALID);
+    cancel.a = (uint64_t)post;
+    CHECK(mail_op(0, cancel) == 0);
+    cancel.a = (uint64_t)middle;
+    CHECK(mail_op(1, cancel) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = tx }) == 0);
+    CHECK(mail_op(0, cancel) == 1 && mail_op(0, cancel) == 0);
+    CHECK(c->pending == had + 2 && c->cq_head == head && q->count == 2);
+    struct sys_slot poll = {
+        .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .b = 1, .flags = SYS_RECV_NOW
+    };
+    CHECK(mail_op(3, poll) == 1 && mail_event(t, received)->seq == (uint64_t)first);
+    cancel.a = (uint64_t)first;
+    CHECK(mail_op(0, cancel) == 0 && mail_event(c, head)->kind == SYS_EVENT_TAKEN);
+    CHECK(mail_op(3, poll) == 1 && mail_event(t, received + 1)->seq == (uint64_t)post);
+    CHECK(c->pending == had && c->cq_head == head + 2 && !q->count);
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)rx }) == 0);
+    c->ring->cq_tail = c->cq_head;
+    t->ring->cq_tail = t->cq_head;
+}
+
+/* A pending offer cannot reserve a reply. Two aliases share credit,
+ * including an event that was already posted before the drop. */
+static void withdraw_credit(struct cell* t) {
+    uint32_t        sending;
+    int64_t         rx;
+    uint32_t        endpoint = room_queue(t, &rx, &sending);
+    uint64_t        alias = (uint64_t)give(t, endpoint, SYS_RIGHT_RECV);
+    uint64_t        tx = (uint64_t)give(t, sending, SYS_RIGHT_SEND);
+    struct sys_slot ops[] = {
+        { .op = SYS_OP_MSG_SEND, .a = tx, .flags = SYS_MSG_ROOM | SYS_MSG_OFFER },
+        { .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .b = 1, .flags = SYS_RECV_IF_SENT }
+    };
+    int64_t results[2];
+    mail_ops(3, ops, 2, results);
+    CHECK(results[0] > 0 && results[1] == 0);
+    CHECK(
+        mail_op(3, (struct sys_slot){ .op = SYS_OP_MSG_WITHDRAW, .a = (uint64_t)results[0] }) == 1);
+    struct sys_slot pull = { .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .b = 2 };
+    CHECK(mail_op(3, pull) == 2);
+    struct sys_slot now = { .op = SYS_OP_MSG_SEND, .a = tx, .flags = SYS_MSG_NOW };
+    CHECK(mail_op(3, now) == 0);
+    pull.flags = SYS_RECV_CANCEL;
+    pull.a = alias;
+    CHECK(mail_op(3, pull) == 0);
+    pull.a = (uint64_t)rx;
+    CHECK(mail_op(3, pull) == 1 && mail_op(3, pull) == 0);
+    CHECK(mail_op(3, now) == SYS_E_FULL);
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = tx }) == 0);
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias }) == 0);
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)rx }) == 0);
+    t->ring->cq_tail = t->cq_head;
+}
+
 /* The limit (cell/sys.h, SYS_SENDS_PENDING_MAX): a cell with as many
  * sends pending as it may have asks for room at a full queue and is
  * refused SYS_E_FULL, with no slot waiting and nothing more pending,
@@ -4590,6 +4666,8 @@ static void room_waiters(void) {
         bedrock_cell(k)->ring->cq_tail = bedrock_cell(k)->cq_head;
         had[k] = bedrock_cell(k)->pending;
     }
+    withdraw_offers(t);
+    withdraw_credit(t);
     room_port();
     room_rendezvous(t);
     uint32_t sending, receiving;
