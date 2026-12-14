@@ -1350,7 +1350,6 @@
 #define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
 #define SYS_BOOT_GPU_CELL   17
 #define SYS_UDP_DATAGRAM    1
-#define SYS_UDP_TIMER       2
 #define SYS_UDP_ROUTE       3
 #define SYS_UDP_MAX         1452 /* fits a 1500-byte path even with a 40-byte IPv6 header */
 
@@ -1627,17 +1626,6 @@ struct sys_udp_datagram {
 };
 _Static_assert(offsetof(struct sys_udp_datagram, data) == 8, "UDP header");
 _Static_assert(sizeof(struct sys_udp_datagram) <= SYS_MSG_MAX, "one datagram per message");
-
-/* One replaceable one-shot deadline on this Channel. Send zero to disarm.
- * A timer event contains the fired deadline. A queued event can predate a
- * rearm or cancellation, so match its deadline before acting. */
-struct sys_udp_timer {
-    uint16_t kind; /* SYS_UDP_TIMER */
-    uint16_t reserved;
-    uint32_t zero;
-    uint64_t deadline_ns; /* absolute SYS_OP_CLOCK */
-};
-_Static_assert(sizeof(struct sys_udp_timer) == 16, "UDP timer");
 
 /* Sent, it asks when datagrams have somewhere to go. The answer is this
  * message back, once: at once when the address and route are in place,

@@ -1,12 +1,12 @@
-/* An opt-in Linux UDP socket and its one-shot monotonic timer. The Channel
- * is made and handed to init at boot. Calls changing it run under Bedrock's lock. */
+/* An opt-in Linux UDP socket. Init receives its Channel at boot.
+ * Calls changing it run under Bedrock's lock. */
 #ifndef BEDROCK_UDP_H
 #define BEDROCK_UDP_H
 #include <stdint.h>
 
 void udp_open(uint32_t endpoint, uint32_t peer, int dhcp);
 void udp_closed(uint32_t endpoint);
-/* Whether the watched socket or timer can wake a waiting cell. */
+/* Whether the watched socket can wake a waiting cell. */
 int     udp_pending(void);
 int     udp_peer(uint32_t object);
 void    udp_resume(void);
