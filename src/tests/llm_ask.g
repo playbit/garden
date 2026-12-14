@@ -164,6 +164,8 @@ fn rebind = {
 
 -- A client can cancel while the engine is waiting for it to take a reply.
 -- The engine must be able to finish before the client reads the old record.
+-- Let the first delivery actually wait at send. Later iterations
+-- also exercise cancellation before the worker gets to run.
 fn blockedreply = {
   use sys.llm
   let out, inbox = channel std.scene.Msg 1
@@ -185,6 +187,7 @@ fn blockedreply = {
     yield ()
     let slot = ref llm.outs[0]
     if let parked = slot.delivery then slot.delivery = Some parked else fail "send did not park"
+    if i == 0 then yield ()
     if i == 0 then llm.asked (ref links) (encode std.llm.AskRecord { magic = std.llm.MAGIC, kind = std.llm.Ask, id = 12, size = 8, maxtokens = 0 })
     llm.asked (ref links) (encode std.llm.Header { magic = std.llm.MAGIC, kind = u32 std.llm.Cancel, id = 10 })
     llm.outs[0] = llm.Out { used = true, client = 11, serial = 45 }

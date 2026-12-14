@@ -1950,6 +1950,8 @@ int endpoint_receiving(uint32_t index) {
 
 uint64_t message_seq_next(void) {
     locked();
+    if (message_seq == INT64_MAX)
+        bug("mailbox sequence exhausted");
     return ++message_seq;
 }
 
@@ -1992,6 +1994,7 @@ struct message* queue_push(
     m->payer = OBJECT_OWNER_BEDROCK; /* a cell's send names its own (op_msg_send) */
     m->ncaps = ncaps;
     m->pending = 0;
+    m->offer = 0;
     for (uint32_t i = 0; i < ncaps; i++) { /* Bound: SYS_MSG_CAPS */
         m->caps[i] = caps[i];
     }
@@ -2044,6 +2047,19 @@ void queue_pop(struct queue* q) {
     io_release(q->records[q->head]);
     q->head = (q->head + 1) % SYS_CHANNEL_DEPTH;
     q->count--;
+}
+
+void queue_withdraw(struct queue* q, uint32_t i) {
+    locked();
+    if (i >= q->count || !queue_at(q, i)->pending || !queue_at(q, i)->offer)
+        bug("queue_withdraw without a pending offer");
+    uint32_t id = q->records[(q->head + i) % SYS_CHANNEL_DEPTH];
+    for (; i + 1 < q->count; i++) { /* Bound: SYS_CHANNEL_DEPTH */
+        q->records[(q->head + i) % SYS_CHANNEL_DEPTH] =
+            q->records[(q->head + i + 1) % SYS_CHANNEL_DEPTH];
+    }
+    q->count--;
+    io_release(id);
 }
 
 void queue_pop_last(struct queue* q) {

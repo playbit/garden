@@ -224,6 +224,14 @@ static void refill(void) {
     }
 }
 
+void clipboard_withdraw(void) {
+    if (!deferred)
+        bedrock_die("bug: no deferred clipboard frame to withdraw");
+    deferred--;
+    refill();
+    interest();
+}
+
 static void queue_closes(void) {
     for (uint32_t i = 0; i < SESSIONS && OUT_SIZE - count >= PREFIX; i++) {
         struct session* s = &sessions[i];

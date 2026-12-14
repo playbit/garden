@@ -208,62 +208,30 @@ static int g_bedrock_message(const struct sys_event* e, struct g_chan* target, v
     return g_bedrock_deliver(ch, e, ch && ch == target && !ch->recvq ? dst : NULL, 0);
 }
 
-/* TAKEN and CLOSED (docs/mailbox.md 2, 3). With a seq: a pending send of
- * this cell completed, or its message was discarded with the last
- * receiver; the sender parked on the seq is woken to true or false, and
- * one that left meanwhile (canceled) is told nothing; the record whose
- * pull rode with the send counts the credit Bedrock made with the event
- * (g_bedrock_ride, then_seq). Without: the
- * direction the cell pulls from has no sender left and is drained, so
- * every receiver parked on the record finds None, and later ones too. */
-static void g_bedrock_note(const struct sys_event* e) {
-    uint64_t seq = 0;
-    if (e->size >= sizeof seq) {
-        memcpy(&seq, e->payload, sizeof seq);
-    }
-    if (seq != 0) {
-        for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) { /* Bound: the records */
-            if (g_chans[i].live && g_chans[i].then_seq == (int64_t)seq) {
-                g_chans[i].then_seq = 0;
-                g_chans[i].credits++;
-                break;
-            }
-        }
-        struct g_chan* ch = g_bedrock_record(e->endpoint, 0);
-        if (!ch) {
-            /* Moving a writer retires its handle. Bedrock still completes each send by seq. */
-            for (uint32_t i = 1; i <= g_co_count; i++) {
-                struct g_co* co = &g_cos[i];
-                if (co->status == G_WAIT_CHAN && co->w[0].is_send && co->w[0].seq == (int64_t)seq) {
-                    ch = g_chan_at(co->w[0].ch);
-                    break;
-                }
-            }
-            if (!ch)
-                return;
-        }
-        if (e->kind == SYS_EVENT_CLOSED) {
-            ch->closed_w = 1;
-        }
-        for (int32_t n = ch->sendq; n != 0; n = g_node(n)->next) { /* Bound: the senders */
-            if (g_node(n)->seq == (int64_t)seq) {
-                g_q_remove(&ch->sendq, &ch->sendq_tail, n);
-                g_fire(n, e->kind == SYS_EVENT_TAKEN ? n % (int32_t)G_WAIT_MAX : -2);
-                return;
-            }
-        }
+/* A pending sender is identified by sequence alone. Its writer may
+ * have moved and its old handle may already name another Channel.
+ * An asynchronous post has no matching waiter. */
+static void g_bedrock_completion(uint64_t seq, uint32_t kind) {
+    for (uint32_t i = 1; i <= g_co_count; i++) {
+        struct g_co*   co = &g_cos[i];
+        struct g_wait* w = &co->w[0];
+        if (co->status != G_WAIT_CHAN || !w->is_send || w->seq != (int64_t)seq)
+            continue;
+        if (kind == SYS_EVENT_CLOSED)
+            g_chan_at(w->ch)->closed_w = 1;
+        g_fire((int32_t)(i * G_WAIT_MAX), kind == SYS_EVENT_TAKEN ? 0 : -2);
         return;
     }
-    if (e->kind != SYS_EVENT_CLOSED) {
-        return;
-    }
+}
+
+/* Receive closure stays behind all messages on this handle. */
+static void g_bedrock_closed(const struct sys_event* e) {
     struct g_chan* ch = g_bedrock_record(e->endpoint, 1);
     if (ch == (struct g_chan*)0) {
         return;
     }
     ch->closed_r = 1;
     ch->credits = 0;
-    ch->then_seq = 0;
     g_settled(ch);
     for (int32_t n = g_q_pop(&ch->recvq, &ch->recvq_tail); n != 0;
          n = g_q_pop(&ch->recvq, &ch->recvq_tail)) { /* Bound: the parked receivers */
@@ -336,15 +304,21 @@ static int g_bedrock_notice(const struct sys_event* e) {
         g_bedrock_cell(e);
         return 1;
     }
+    /* Send completions can pass a blocked message. Receive-side CLOSED
+     * has no sequence and stays behind the messages it closes. */
+    if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {
+        uint64_t seq = 0;
+        if (e->size >= sizeof seq)
+            memcpy(&seq, e->payload, sizeof seq);
+        if (seq) {
+            g_bedrock_completion(seq, e->kind);
+            return 1;
+        }
+    }
     return g_bedrock_program_reply(e);
 }
 
 enum g_dispatch { G_DRAINED, G_BLOCKED, G_MORE, G_RECEIVED };
-
-/* An unchanged full CQ cannot even wait for a deadline. Hold its oldest
- * message in one pool page, still ahead of every ordinary event, to leave
- * Bedrock a slot for a wakeup. Never grow a second queue under pressure. */
-static struct sys_event* g_saved_message;
 
 static const struct sys_event* g_bedrock_next(void) {
     return g_saved_message && g_saved_message->kind ? g_saved_message : cell_event_next();
@@ -434,8 +408,8 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
         int taken = 1;
         if (e->kind == SYS_EVENT_MESSAGE) {
             taken = g_bedrock_message(e, target, dst);
-        } else if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {
-            g_bedrock_note(e);
+        } else if (e->kind == SYS_EVENT_CLOSED) {
+            g_bedrock_closed(e);
 #if G_REVISIONS
         } else if (e->kind == SYS_EVENT_REVISION) {
             /* A watch is level triggered. Keep at most one mask while the
@@ -522,7 +496,6 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
     if (state == G_DRAINED && result == SYS_E_CLOSED) {
         /* A completion or message owed by an earlier pull is read first. */
         ch->closed_r = 1;
-        ch->then_seq = 0;
     }
     return g_bedrock_stashed(ch, dst);
 }
@@ -531,7 +504,7 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
  * a record that crosses and is not closed, a send Bedrock holds pending or one
  * that waits for room (G_SEQ_ROOM), a Memory return, or a cell's start, which comes
  * whatever this cell does. */
-G_COLD int g_bedrock_waiting(void) {
+G_COLD int g_bedrock_waiting(int notices_only) {
     if (g_spawns || g_loan_waiters) {
         return 1;
     }
@@ -541,6 +514,10 @@ G_COLD int g_bedrock_waiting(void) {
             continue;
         }
         for (uint32_t k = 0; k < co->nwait; k++) { /* Bound: G_WAIT_MAX */
+            /* A pending send can still wake the reader of a blocked
+             * message, even after a drop lost to acceptance or close. */
+            if (notices_only && (!co->w[k].is_send || co->w[k].seq <= 0))
+                continue;
             const struct g_chan* ch = &g_chans[co->w[k].ch];
             if (ch->live && ch->bedrock
                 && (co->w[k].is_send ? co->w[k].seq != 0 : !g_recv_dead(ch)))

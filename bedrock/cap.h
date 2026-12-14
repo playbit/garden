@@ -316,7 +316,8 @@ struct message {
                             /* capability inside until a cell takes it; OBJECT_OWNER_BEDROCK */
                             /* for none: Bedrock's own messages, whose capabilities pay nothing */
     uint32_t       ncaps;   /* the capabilities moving with it */
-    uint32_t       pending; /* 1: its sender waits for TAKEN or CLOSED */
+    uint16_t       pending; /* 1: its sender waits for TAKEN or CLOSED */
+    uint16_t       offer;   /* 1 + index in the sender's offers, 0 for a post */
     struct msg_cap caps[SYS_MSG_CAPS];
     uint32_t       sender;      /* the sender's slot; UINT32_MAX for a message of Bedrock's */
     uint32_t       then_object; /* the endpoint then_pull named when it was left here */
@@ -692,5 +693,7 @@ void queue_pop(struct queue* q);
 /* Removes the newest message: a send with SYS_MSG_NOW that could not
  * complete (docs/mailbox.md 3); the queue was not empty. */
 void queue_pop_last(struct queue* q);
+/* Remove one unaccepted offer while preserving order and all other record addresses. */
+void queue_withdraw(struct queue* q, uint32_t i);
 
 #endif /* BEDROCK_CAP_H */

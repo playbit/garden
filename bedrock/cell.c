@@ -455,6 +455,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->stopping = 0;
     c->paused = false; /* the last cell's, ended paused */
     c->pending = 0;
+    memset(c->offers, 0, sizeof c->offers);
     c->needs_send_slot = false;
     c->pull_refused = 0;
     c->send_refused = 0;
@@ -2549,7 +2550,7 @@ static void mappings_ahead(struct cell* c, const struct sys_slot* s, struct ahea
             ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
             const uint32_t flags = SYS_MSG_NOW | SYS_MSG_ROOM;
             if (ep == NULL || (ep->rights & SYS_RIGHT_SEND) == 0 || s->f != 0
-                || (s->flags & ~flags) != 0)
+                || ((s->flags & ~flags) != 0 && s->flags != (SYS_MSG_OFFER | SYS_MSG_ROOM)))
             {
                 return;
             }
@@ -2732,6 +2733,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_CHANNEL_CREATE:   return op_channel_create(c, s);
         case SYS_OP_MSG_SEND:         return maps_large(c) ? op_leaving(c, s) : op_msg_send(c, s);
         case SYS_OP_MSG_RECV:         return op_msg_recv(c, s);
+        case SYS_OP_MSG_WITHDRAW:     return op_msg_withdraw(c, s);
         case SYS_OP_CAP_CLONE:        return op_cap_clone(c, s);
         case SYS_OP_CELL_SPAWN:       return op_cell_spawn(c, s);
         case SYS_OP_CELL_FORK:        return maps_large(c) ? op_leaving(c, s) : op_cell_fork(c, s);
@@ -2816,7 +2818,8 @@ static void serve_range(struct cell* c, uint32_t n) {
                 /* Nor after this one refused; a send taken after it and
                  * before the WAIT has the cell wait again (op_wait). */
                 c->send_refused = slot->result < 0;
-                c->send_accepted = slot->result >= 0; /* even if already completed by discard */
+                c->send_accepted =
+                    slot->result == 0 || (slot->result > 0 && !(s.flags & SYS_MSG_OFFER));
             }
         }
         host_check_grants();

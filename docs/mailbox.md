@@ -209,7 +209,9 @@ sequenceDiagram
 
 - **`MSG_SEND`** 8: a = the endpoint handle (SEND), b = the payload's
   IPA, c = its size, 0 to `SYS_MSG_MAX`, d = the IPA of a `sys_attachment[e]` array or 0, e = their count, 0 to `SYS_MSG_CAPS`, f = 0; the
-  slot may set either or both of `SYS_MSG_NOW` and `SYS_MSG_ROOM`. The payload is copied at once.
+  slot may set either or both of `SYS_MSG_NOW` and `SYS_MSG_ROOM`.
+  Ordinary blocking sends set `SYS_MSG_ROOM | SYS_MSG_OFFER` to allow
+  [withdrawal](#withdrawing-an-ordinary-pending-send). The payload is copied at once.
 - **A send completes at once or is pending.** The message is queued at E
   and Bedrock offers it to E's takers (section 4) before the op returns. It
   completes at once, result 0, when a taker took it during the send, or
@@ -340,10 +342,9 @@ sequenceDiagram
   so a send or a pull pushed long before its `WAIT` is still the
   `WAIT`'s. A pull pushed before the two (`cell_msg_recv`, section 4)
   goes out with them. A pull pushed between the two with
-  `SYS_RECV_IF_SENT` is made when that send completes, at once or as
-  its TAKEN or CLOSED is owed, section 4: a sender that receives next
-  asks for its answer in the same exit, and its credit is out from when
-  it would have reached its receive, not before. What it saves is in
+  `SYS_RECV_IF_SENT` lets an immediately completed send ask for its
+  reply in the same exit. Section 4 describes the handling of a pending
+  send. What it saves is in
   docs/measurements/send-wait-one-doorbell.md and hand-off.md: the exits
   of a round trip halve, and Bedrock hands the thread of a cell that ends a
   doorbell so to the one cell the doorbell woke (docs/m3.md 2, the
@@ -367,15 +368,14 @@ sequenceDiagram
 ```
 
 - **A pending send is bounded.** A cell has `SYS_SENDS_PENDING_MAX`
-  slots. A pending send holds one until its TAKEN or CLOSED reaches the
-  CQ. Count each active per-handle wait and each unposted per-handle
+  slots. A pending send holds one until withdrawal or until its TAKEN
+  or CLOSED reaches the CQ. Count each active per-handle wait and each unposted per-handle
   ROOM separately. For example, two deferred ROOM notes and a new wait
   on the same handle occupy three slots. The cell-wide retry costs no
   slot. At the limit, an ordinary send needing a slot returns `SYS_E_FULL`.
   The limit of 128 matches the language's coroutine table. A pending
-  `sendraw` counts even after the call returns. A pending send or a
-  handle's wait for room also keeps its slot when the coroutine waiting
-  for it is canceled. One blocking `select` can ask on several handles.
+  `sendraw` counts even after the call returns. A handle's wait for
+  room can keep its slot after the waiting coroutine is canceled. One blocking `select` can ask on several handles.
   A losing case's wait can outlive the choice, but has no value or
   handles to send.
 - **Who is told.** TAKEN and CLOSED for a sender name the sender's handle
@@ -442,7 +442,10 @@ sequenceDiagram
   can reserve future arrivals on the port. When a handle that issued
   `SYS_RECV_COUNTED` leaves the table, unused credits naming that handle
   expire. Another slot can then read the next message at its own pace.
-  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint.
+  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint
+  and returns 0. With b in 1 to `SYS_CQ_ENTRIES` it retires up to b unused
+  credits naming this handle and returns the actual number removed.
+  Events already posted and another handle's pulls are unaffected.
   `SYS_RECV_NOW` polls for up to b queued messages (1 to `SYS_CQ_ENTRIES`).
   Outstanding credits receive first on their existing handle. The result
   counts the further MESSAGE events delivered on the polling handle. With
@@ -451,7 +454,9 @@ sequenceDiagram
   each poll. It leaves no credit and posts no CLOSED of its own.
   `SYS_RECV_IF_SENT`, with b = 1, ties the pull to the latest `MSG_SEND`
   before it in the same doorbell that no such `MSG_RECV` followed yet:
-  the pull is made now when that send completed at once (or has
+  a pending `SYS_MSG_OFFER` skips the pull even if the offer completes
+  before that slot runs. For other sends, the pull is made now when
+  that send completed at once (or has
   completed since), and is left on its message when it is pending, made
   as its TAKEN or CLOSED is owed, so that the event is on the CQ ahead of
   any message the pull lets in, unless the handle has left the cell (a
@@ -465,7 +470,7 @@ sequenceDiagram
   result is 0 when the pull is not made now, and else any `MSG_RECV`'s
   (0 again when a message that waited used the credit, so the result
   does not tell whether the pull was made: it is made behind a send
-  whose result is 0, and by the time a pending send's TAKEN or CLOSED
+  whose result is 0, and by the time a pending post's TAKEN or CLOSED
   is on the CQ), and
   standing or counted the cell stays as it was until the pull is made
   (combining flags is `SYS_E_INVALID`).
@@ -479,7 +484,7 @@ sequenceDiagram
   become one CLOSED event instead, section 2), or
   `SYS_E_INVALID` when the outstanding credits would exceed
   `SYS_CQ_ENTRIES`: a cell cannot hold more events than its CQ, so a
-  credit is a byte and the bound is the CQ's. CANCEL returns 0.
+  credit is a byte and the bound is the CQ's.
 - **A pull costs no exit.** A `MSG_RECV` pushed with `hcall_push` and
   flushed by the next `cell_wait` is one doorbell with the `WAIT`: Bedrock
   serves the pull, delivers what it can take, and the `WAIT` after it
@@ -863,9 +868,11 @@ and CLOSED.
 | `SYS_OP_CAP_CLONE` | 26 | |
 | `SYS_OP_CELL_FORK` | 27 | |
 | `SYS_OP_CELL_READY` | 28 | section 6 |
+| `SYS_OP_MSG_WITHDRAW` | 46 | after `INPUT_CARET`, [withdraw an ordinary offer](#withdrawing-an-ordinary-pending-send) |
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
 | `SYS_MSG_ROOM` | 2 | `MSG_SEND`'s slot flag, the next bit after `SYS_MSG_NOW` |
-| `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
+| `SYS_MSG_OFFER` | 4 | next bit after ROOM, used with ROOM for ordinary sends |
+| `SYS_RECV_CANCEL` | 1 | clear all credit or retire a bounded number of unused pulls on the delivery handle |
 | `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_RECV_COUNTED` | 4 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_RECV_NOW` | 8 | `MSG_RECV`'s slot flag, the next bit |
@@ -975,40 +982,29 @@ flowchart TB
 ### Pooled I/O storage
 
 [Pool ownership and admission](#pooled-records-and-progress) are independent
-of G Channel placement. The following is the integration contract for the
-placement follow-up. There is no withdrawal operation in this version.
+of G Channel placement.
 
 #### Withdrawing an ordinary pending send
 
-Keep an ordinary offer in the receiver's FIFO. A polling receive
-(`SYS_RECV_NOW`) must be able to take it even when the declared depth is
-zero. A ROOM waiter has no value to offer. Serialize withdrawal, receiver
-acceptance, promotion and close under the same Bedrock lock. A poll that
-finds no room on its CQ leaves the offer pending. A successful take or
-promotion into the declared buffer wins irrevocably, even if the sender
-has yet to see TAKEN.
+`MSG_WITHDRAW` 46 takes a positive sequence in a, with zero flags and
+b through f zero. It returns 1 for a successful withdrawal and 0 when
+the calling cell has no such pending offer. Repeating it has no effect.
+Only `MSG_SEND` with `SYS_MSG_ROOM | SYS_MSG_OFFER` can be withdrawn.
+Explicit asynchronous posts stay submitted. A ROOM waiter has no value
+in the FIFO.
 
-**Identity.** Match the calling cell slot and incarnation, the positive
-message sequence and a still-pending ordinary offer. The sequence must
-remain unique throughout the lifetime of a possible request. Guard against
-wrap before reusing a sequence. A sender handle can move, be loaned or
-disappear (`sends_forget`). It cannot be the identity of the send.
-A cell that later holds that handle has no authority to cancel the offer.
+A polling receive can take the offer even at depth zero. Bedrock's lock
+serializes withdrawal with take, entry into the declared buffer and
+close. A full receiving CQ leaves a rendezvous pending. Acceptance wins
+even if the sender has yet to see TAKEN. After a lost race the sender
+waits for the existing TAKEN or CLOSED to determine the result.
 
-A live SEND handle can locate the peer queue. Inspect at most 16
-logical positions, from `depth` up to `count` exclusive. A sequence-only
-lookup after a handle leaves could scan the live ordinary endpoint
-queues under the lock with no extra storage, but the bound is the
-whole object table times 16. Avoid that cost on the usual path.
-For bounded fast lookup after transfer the follow-up could instead keep
-a destination object number with the sender's pending sequence, at most
-128 per live sender. Retire it on promotion, take, withdrawal, close and
-exit. Always revalidate the endpoint and match in its queue. A pointer,
-object number, FIFO position or pool index alone is never sufficient.
-The current record already
-has the sequence, sender and incarnation. The follow-up must distinguish
-withdrawable offers from explicit posts and deferred device writes at
-submission. Today's pending bit covers all of them.
+**Identity.** Each cell records at most 128 destination object numbers,
+one per outstanding offer. Each message names its slot in that table.
+Withdrawal checks the slot, sender, incarnation and positive sequence in
+the destination FIFO. Each queue contains at most 16 record indices.
+A writer may move or disappear. Its new holder gains no authority to
+withdraw the offer. Sequences never wrap.
 
 **Order.** With depth two and head 14, the logical positions span the end
 of the circular array. The numbers below are private pool indices.
@@ -1028,34 +1024,18 @@ indices move. No allocation, message copy, head change or promotion is
 needed. The old tail lies outside the count. Popping that tail would
 release the wrong record. Only the saved index is released.
 
-**Retirement.** A successful withdrawal must settle exactly once.
+**Retirement.** Withdrawal clears the slot and releases one pending
+send without a completion. Bedrock saves the attachments and payer,
+unlinks the record, then releases the transferred holds, repays Space
+charges and returns loans using the normal discard rules. No handle is
+restored into a possibly reused slot. Removing the offer can unblock
+ROOM waiters, a cell-wide retry, clipboard output or drained close.
+A pending offer never carries a deferred reply pull.
 
-- Unlink first and mark the offer terminal before releasing anything
-  that could wake a cell. Detach the sender's matching `send_waits`
-  and conditional acceptance state, and suppress the victim's deferred
-  `then_pull`. Leave a newer send's state alone. A conditional pull
-  already triggered by acceptance stands.
-- Follow the discard rules in `mailbox_discard`. Repay each charged
-  Space to its recorded payer, release each transferred hold once and
-  return each loan through the reserved claim, checking lender incarnation
-  and dormant handle. A move already committed to Bedrock cannot simply
-  restore a possibly reused slot. Finish disposal before recycling the
-  record. Run the normal iterative close and reachability work.
-- With a synchronous withdrawal result, retire one sender pending slot
-  directly and issue no TAKEN or CLOSED for the victim. If the follow-up
-  chooses a terminal note instead, that note retains the slot until CQ
-  publication. Never do both. Recheck the cell-wide retry, queue ROOM
-  waiters, receiver readiness and drained close. A freed position can
-  matter even when the declared buffer remains full.
-- If acceptance or close won, leave the record, attachment ownership,
-  pending accounting, queued notes and published events to that path.
-  A miss alone cannot distinguish these outcomes. The runtime must still
-  consume any owed completion by sequence. Repeating a withdrawal must
-  have no further effect.
-- Existing messages survive sender exit. A dead sender gets no note,
-  and its replacement cannot withdraw or inherit a completion. A future
-  exit policy for ordinary offers would need to withdraw them under the
-  lock before slot reuse. Explicit posts that survive exit retain backing.
+Acceptance and close clear the slot when they queue the ordinary
+completion. Its pending charge lasts until CQ publication. Sender exit
+preserves queued messages. Its replacement inherits neither authority
+to withdraw them nor their completions.
 
 ## 9) The runtime and the language
 
@@ -1087,16 +1067,16 @@ release the wrong record. Only the saved index is released.
   Either can alias an active reader. Normally G pushes one credit per
   parked coroutine with the WAIT. When two records identify the same
   receiver, they share a single pull once earlier credits drain. A
-  blocking pull left by a canceled wait can serve a parked alias.
-  Messages taken explicitly by NOW stay with their polling record.
-  G retries deferred readers when it has drained the CQ. On a channel
-  without aliases,
-  a send whose next step is a `recv` (lang.md 4) goes out with that
-  receive's credit, made by Bedrock when the send completes, now or as its
-  TAKEN or CLOSED is owed (the record counts a pending one's only once
-  that event comes, so that another receiver that parks meanwhile asks
-  for its own), and its WAIT, `cell_msg_send_pull_wait`, when nothing else in the cell would
-  run or ring first, with the deadline the scheduler's `WAIT` would carry;
+  canceled wait or losing case retires only surplus unused credit.
+  An already posted message may serve another parked alias. When the
+  pull's handle leaves, G reroutes its unread shared deliveries in place,
+  including the oldest saved message, and replaces unused demand on a
+  surviving reader. Messages taken explicitly by NOW stay with their
+  polling record. G retries
+  deferred readers when it has drained the CQ. On a channel without
+  aliases, an immediate send can ride with the next receive's credit
+  and WAIT when nothing else in the cell would run or ring first.
+  A pending ordinary send requests its reply only upon reaching `recv`.
   `for v in rx` ends on CLOSED; `spawn cell f args` is `CELL_FORK` with the
   arguments as the first message and the root's tag as the entry;
   `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`
