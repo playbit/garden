@@ -42,13 +42,22 @@ fn moved = {
 
 fn receive input rchan cell = observe (try recv input) 255
 
-global shared opt cell
+type Holder = rec worker opt cell
 
-fn watching -> int = select { await shared code => if let n = code then n else 0 }
+global shared Holder
 
+fn watching -> int = select { await shared.worker code => if let n = code then n else 0 }
+
+fn transfer h ref Holder -> cell = {
+  let child = h.worker
+  try spawn cell observe (try child) 71
+}
+
+-- A reference can take the field while a borrower is asleep. The
+-- old borrower must wake even if the new holder keeps the child live.
 fn borrowers = {
   let open, gate = channel int
-  shared = spawn cell delayed gate
+  shared.worker = spawn cell delayed gate
   let a = spawn coro watching
   let b = spawn coro watching
   yield ()
@@ -56,13 +65,21 @@ fn borrowers = {
   let x, y = await a, b
   assert try x + try y == 23
   let _, held = channel int
-  shared = spawn cell delayed held
+  shared.worker = spawn cell delayed held
   let c = spawn coro watching
   yield ()
-  shared = None
+  shared.worker = None
   assert try await c == 0
+  let release, input = channel int
+  shared.worker = spawn cell delayed input
+  let d = spawn coro watching
+  yield ()
+  let owner = transfer shared
+  assert try await d == 0
+  try send release 71
+  assert try await owner == 0
   select {
-    await shared _ => panic "disabled case"
+    await shared.worker _ => panic "disabled case"
     default => { }
   }
 }

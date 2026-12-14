@@ -1548,7 +1548,7 @@ drops the handles it held.
 | Move or drop Memory | Invalidates borrows of the mapping. A function may return the handle it mapped. A Memory gift of `sendraw` keeps the mapping, and an `in` field can carry a view with its handle. |
 | Move a writable optional field or element | **Take** the value and write `None` in its place. Binding, passing, sending, `if let` and `match` can take. Ordinary parts cannot be moved out separately. |
 | Drop a task | Cancel its coroutine. Drop an unawaited result and its handles when disposed. |
-| Drop a `cell` | Stop the cell if it is still running. A handle to an ended cell is inert. |
+| Drop a `cell` | Stop the cell if it is still running. Give up any untaken result. |
 
 Only channel ends and Memory capabilities support `clone`.
 
@@ -1891,9 +1891,10 @@ For either kind of spawn, `await child` borrows the Cell and returns
 `opt int`. The first successful wait gives `Some code`. Exit codes are
 0–255. External stop gives `std.cell.STOPPED` (−1) and a fault gives
 `std.cell.FAULTED` (−2). Further waits give `None`. When several
-coroutines borrow the same global, only one gets the code. Overwriting
-the handle wakes any remaining waiters with `None`. A canceled wait
-that would block gives `None` and leaves the result available.
+coroutines borrow the same global, only one gets the code. Dropping
+the handle or transferring it to another cell wakes borrowers of the
+old handle with `None`. A canceled wait that would block gives `None` and
+leaves the result available.
 Use `await a, b` to wait in order.
 
 A `select` case `await child code => …` binds the same result. Only a

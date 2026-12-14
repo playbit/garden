@@ -276,8 +276,8 @@ G_RT int g_sel_cell(int64_t h, int64_t* dst, uint8_t* tag) {
 }
 
 /* Several coroutines may borrow one global Cell. Only one can take its
- * result. Wake the rest as closed, also when assignment drops the Cell. */
-static void g_cell_wake(uint64_t handle) {
+ * result. A drop or transfer closes the old handle for every borrower. */
+static void g_cell_wake(uint64_t handle, int ended) {
     for (uint32_t i = 1; i <= g_co_count; i++) {
         struct g_co* co = &g_cos[i];
         if (co->status != G_WAIT_CHAN && co->status != G_WAIT_SELECT && co->status != G_RUNNING)
@@ -291,9 +291,10 @@ static void g_cell_wake(uint64_t handle) {
                 w->seq = G_CELL_RETRY;
             } else {
                 /* As on Channel close, a select retries to bind None. */
-                int result = g_cell_take(w->cell, w->data);
+                int result = ended ? g_cell_take(w->cell, w->data) : 0;
                 if (result == 2)
-                    G_FAIL("await: live Cell after ENDED or drop\n");
+                    G_FAIL("await: live Cell after ENDED\n");
+                ended = 0;
                 g_fire((int32_t)(i * G_WAIT_MAX + k), result ? (int32_t)k : -2);
             }
             break;
@@ -305,7 +306,7 @@ G_RT void g_cell_drop(int64_t h) {
     if (h > 0) {
         g_bedrock_drop((uint64_t)h);
         if (g_cell_waiters)
-            g_cell_wake((uint64_t)h);
+            g_cell_wake((uint64_t)h, 0);
     }
 }
 
@@ -313,7 +314,7 @@ G_RT void g_cell_drop(int64_t h) {
  * A later ENDED can pass a blocked message just like the start. */
 static void g_bedrock_cell(const struct sys_event* e) {
     if (e->kind == SYS_EVENT_ENDED)
-        g_cell_wake(e->endpoint);
+        g_cell_wake(e->endpoint, 1);
     for (uint32_t i = 1; g_spawns && i <= g_co_count; i++) {
         struct g_co* co = &g_cos[i];
         if (co->status != G_WAIT_CELL || (uint64_t)co->task != e->endpoint) {

@@ -794,9 +794,9 @@ sequenceDiagram
   a false deadlock, since the child's thread has not run yet. The cascade
   through the Cell capabilities the ending cell holds is `cell_finish`'s
   loop over its slots, each drop a flag and a kick, so a tree of spawned
-  cells ends without recursion. A spawned cell that has exited leaves its
-  capability valid and inert; the gateway's `STOP` ends a spawned cell as
-  any other.
+  cells ends without recursion. The gateway can `STOP` a spawned cell like
+  any other. Once it ends, its Cell retains the result. Dropping the
+  handle discards any untaken result.
 - **The holder hears the start and the end.** The cell's runtime rings
   `CELL_READY` 28 alone once its start is done: a C program's just before
   `cell_main` (cell/start.S), one in the language just before its entry,

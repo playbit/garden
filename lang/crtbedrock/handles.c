@@ -154,6 +154,8 @@ static void g_bedrock_room_gone(struct g_chan* ch) {
     }
 }
 
+static void g_cell_wake(uint64_t handle, int ended);
+
 /* Bedrock has the message: each handle left its holder. The record lets go of
  * the capability it gave away whole, and its count falls as a drop's
  * does; the sender's field is no handle from here. */
@@ -193,6 +195,8 @@ static void g_out_sent(struct g_xfer* x) {
                 g_rchan_drop(*field);
         } else if (x->kind[i] == G_K_MAILBOX) {
             g_mail_forget(*field);
+        } else if (x->kind[i] == G_K_CELL && g_cell_waiters) {
+            g_cell_wake((uint64_t)*field, 0);
         }
         *field = 0;
     }
@@ -238,7 +242,7 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take) {
         if (d->kind == G_K_MAILBOX) {
             g_mail_grant((int64_t)cap);
             *field = (int64_t)cap;
-        } else if (d->kind == G_K_CAP) {
+        } else if (d->kind == G_K_CAP || d->kind == G_K_CELL) {
             *field = (int64_t)cap;
         } else {
             *field = g_chan_import(cap, d->kind == G_K_R, d->tag);
