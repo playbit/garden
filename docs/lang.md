@@ -1683,10 +1683,11 @@ sequenceDiagram
 
 [The Display supervisor](../src/tests/display_lend.g) lends a Display and
 scene Memory in one message. A child reports its first frame after
-`std.display.frames` delivers the matching presentation. It can release
-both grants and keep running. If it faults while drawing, the supervisor
-can observe the end first. Before restarting, wait for the Cell and
-`await` each loan separately. Remap the buffers in the new owner.
+`std.display.frames` delivers the matching presentation. The first child
+releases both grants and keeps running. The second faults after reporting
+its frame, with both grants still live. The supervisor awaits that Cell
+first. Before restarting, wait for the Cell and `await` each loan
+separately. Remap the buffers in the new owner.
 
 [Loan protocol](mailbox.md#5-handle-rights-moves-and-loans) ·
 [Worker and failure cases](../src/tests/lend.g) ·
