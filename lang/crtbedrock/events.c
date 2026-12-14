@@ -327,53 +327,54 @@ static int g_bedrock_program_reply(const struct sys_event* e) {
     return 0;
 }
 
-/* Hand out spawn and loan notices between runnable coroutines' turns
- * and behind a message the cell cannot take yet (g_bedrock_dispatch
- * returned 1). Either waiter may be the reader that can free room.
- * Remove each notice, leaving the events around it in order. What is
- * handed so takes no entry of the queue, which Bedrock needs for what it owes
- * this cell next. 1 when the queue has room after it, which Bedrock fills with
- * the cell's own events before any message (bedrock/mailbox.c deliver_one), at
- * the next doorbell, a WAIT that returns at once behind the message; 0
- * when it is full of others, messages that came unasked and have no
- * room, where no notice can come. Bound: the queue's entries, and four
- * queues' worth of what Bedrock appends meanwhile. */
-G_COLD int g_bedrock_notices(void) {
-    uint32_t k = 0;
-    for (uint32_t turn = 0; turn < 4 * SYS_CQ_ENTRIES; turn++) {
-        const struct sys_event* e = cell_event_peek(k);
-        if (e == (const struct sys_event*)0) {
-            return k < SYS_CQ_ENTRIES;
-        }
+/* Only these completions can pass an unread message. They name a
+ * particular waiter and never take a value from a Channel. */
+static int g_bedrock_notice(const struct sys_event* e) {
 #if G_LOANS
-        if (e->kind == SYS_EVENT_RETURNED) {
-            g_loan_end(e->endpoint);
-            cell_event_remove(k);
-            continue;
-        }
-#endif
-        if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
-            g_bedrock_cell(e);
-            cell_event_remove(k);
-        } else if (g_bedrock_program_reply(e)) {
-            cell_event_remove(k);
-        } else {
-            k++;
-        }
+    if (e->kind == SYS_EVENT_RETURNED) {
+        g_loan_end(e->endpoint);
+        return 1;
     }
-    return 1;
+#endif
+    if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
+        g_bedrock_cell(e);
+        return 1;
+    }
+    return g_bedrock_program_reply(e);
 }
 
-/* The queue read out, each event to its record, in order. 0 the queue is
- * empty: every settling record has seen what came unasked and pulls for
- * its receivers from here; 1 a message waits at the head (g_bedrock_message);
- * 2 the turn's bound yields to a runnable receiver, so a peer feeding
- * the queue as fast as it is read cannot keep the coroutines it woke
- * from running. Bound: four queues of events a call. */
-G_COLD int g_bedrock_dispatch(void) {
+enum g_dispatch { G_DRAINED, G_BLOCKED, G_MORE };
+
+/* An unchanged full CQ cannot even wait for a deadline. Hold its oldest
+ * message in one pool page, still ahead of every ordinary event, to leave
+ * Bedrock a slot for a wakeup. Never grow a second queue under pressure. */
+static struct sys_event* g_saved_message;
+
+static const struct sys_event* g_bedrock_next(void) {
+    return g_saved_message && g_saved_message->kind ? g_saved_message : cell_event_next();
+}
+
+static void g_bedrock_make_room(void) {
+    const struct sys_event* e = cell_event_peek(0);
+    if (!e || e->kind != SYS_EVENT_MESSAGE || (g_saved_message && g_saved_message->kind))
+        G_FAIL("events: completion queue full with no room for a wakeup\n");
+    if (!g_saved_message && !(g_saved_message = cell_pool_run(1)))
+        G_FAIL("events: no RAM to hold the first message of a full queue\n");
+    *g_saved_message = *e;
+    cell_event_done();
+}
+
+/* Dispatch in order until a message cannot fit. From there, and between
+ * runnable turns, take only notices. Removal preserves the skipped prefix
+ * and leaves the next event at the same offset. The budget includes both
+ * skipped and consumed events. G_MORE always gets another turn before WAIT. */
+G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only) {
+    uint32_t k = 0;
     for (uint32_t turn = 0; turn < 4 * SYS_CQ_ENTRIES; turn++) {
-        const struct sys_event* e = cell_event_next();
-        if (e == (const struct sys_event*)0) {
+        const struct sys_event* e = notices_only ? cell_event_peek(k) : g_bedrock_next();
+        if (!e) {
+            if (notices_only)
+                return G_BLOCKED;
             for (uint32_t i = 1; g_settling != 0 && i <= G_CHANNELS_MAX; i++) {
                 struct g_chan* ch = &g_chans[i]; /* Bound: the table */
                 if (ch->live && ch->settling) {
@@ -389,19 +390,16 @@ G_COLD int g_bedrock_dispatch(void) {
                         g_bedrock_pull(ch);
                 }
             }
-            return 0;
+            return G_DRAINED;
         }
-        if (g_bedrock_program_reply(e)) {
-            cell_event_done();
+        if (g_bedrock_notice(e)) {
+            cell_event_remove(k);
             continue;
         }
-#if G_LOANS
-        if (e->kind == SYS_EVENT_RETURNED) {
-            g_loan_end(e->endpoint);
-            cell_event_done();
+        if (notices_only) {
+            k++;
             continue;
         }
-#endif
         if (e->kind == SYS_EVENT_ROOM) {
             /* Released first: the sends below ring, and Bedrock has the entry
              * for what they bring. */
@@ -428,14 +426,11 @@ G_COLD int g_bedrock_dispatch(void) {
             }
             continue;
         }
+        int taken = 1;
         if (e->kind == SYS_EVENT_MESSAGE) {
-            if (!g_bedrock_message(e)) {
-                return 1;
-            }
+            taken = g_bedrock_message(e);
         } else if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {
             g_bedrock_note(e);
-        } else if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
-            g_bedrock_cell(e);
 #if G_REVISIONS
         } else if (e->kind == SYS_EVENT_REVISION) {
             /* A watch is level triggered. Keep at most one mask while the
@@ -463,19 +458,22 @@ G_COLD int g_bedrock_dispatch(void) {
             }
 #endif
         } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {
-            if (!g_bedrock_deliver(&g_chans[g_frames_chan], e, NULL)) {
-                return 1;
-            }
+            taken = g_bedrock_deliver(&g_chans[g_frames_chan], e, NULL);
         } else if (e->kind == SYS_EVENT_INPUT && g_inputs_chan != 0) {
-            if (!g_bedrock_deliver(&g_chans[g_inputs_chan], e, NULL)) {
-                return 1;
-            }
+            taken = g_bedrock_deliver(&g_chans[g_inputs_chan], e, NULL);
         } else {
             g_events_dropped++;
         }
-        cell_event_done();
+        if (!taken) {
+            notices_only = 1;
+            k = e == g_saved_message ? 0 : 1;
+        } else if (e == g_saved_message) {
+            g_saved_message->kind = 0;
+        } else {
+            cell_event_done();
+        }
     }
-    return 2;
+    return G_MORE;
 }
 
 /* A select with default never parks. Read queued events and ring any
@@ -489,7 +487,7 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
     if (!poll || g_recv_dead(ch)) {
         return 0;
     }
-    (void)g_bedrock_dispatch();
+    (void)g_bedrock_dispatch(0);
     if (g_bedrock_stashed(ch, dst)) {
         return 1;
     }
@@ -512,7 +510,7 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
     }
     g_pulls = 0;
     g_rings++;
-    if (g_bedrock_dispatch() == 0 && result == SYS_E_CLOSED) {
+    if (g_bedrock_dispatch(0) == G_DRAINED && result == SYS_E_CLOSED) {
         /* A completion or message owed by an earlier pull is read first. */
         ch->closed_r = 1;
         ch->then_seq = 0;
