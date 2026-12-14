@@ -123,11 +123,8 @@ static int64_t snapshot_timed(const uint64_t id[2], uint64_t blocks, uint64_t* u
     return h;
 }
 
-/* A snapshot of blocks blocks of a space of its own, written and
- * committed first, three times (docs/snapshots.md 7): under the writer's
- * handle, which is the copy; with the writer's handle closed, which
- * shares the block's unit; and once nothing maps it, which reads the
- * drive. The costs in microseconds. */
+/* Time a fresh pin under the writer, a second reader while the first
+ * still has grants, and a fresh pin after both readers close. */
 static void snapshot_cost(uint64_t blocks, uint64_t us[3]) {
     uint64_t id[2];
     int64_t  h = cell_space_create(cell_store_handle(), blocks, 0, id);
@@ -138,10 +135,10 @@ static void snapshot_cost(uint64_t blocks, uint64_t us[3]) {
         p[b * SYS_BLOCK_SIZE] = (uint8_t)(b + 1); /* every block a revision */
     }
     EXPECT(cell_commit(&h, 1, 0) > 0, "the space commits");
-    int64_t copy = snapshot_timed(id, blocks, &us[0]);
+    int64_t first = snapshot_timed(id, blocks, &us[0]);
     EXPECT(cell_space_close(h) == 0, "the writer's handle closes");
     int64_t shared = snapshot_timed(id, blocks, &us[1]);
-    EXPECT(cell_space_close(copy) == 0 && cell_space_close(shared) == 0, "the snapshots close");
+    EXPECT(cell_space_close(first) == 0 && cell_space_close(shared) == 0, "the snapshots close");
     int64_t drive = snapshot_timed(id, blocks, &us[2]);
     EXPECT(cell_space_close(drive) == 0, "the last snapshot closes");
 }

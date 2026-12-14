@@ -833,6 +833,25 @@ static void say_block(uint32_t space, uint32_t index) {
     print_u64(BEDROCK_STDERR, index);
 }
 
+int64_t store_pin(
+    uint32_t space, uint32_t index, struct ostore_pin* pin, struct ostore_hold* words) {
+    locked();
+    int64_t e = ostore_pin(&st, rec_of(space), index, pin, words, OSTORE_PIN_WORDS_MAX);
+    if (e && e != OSTORE_E_IO)
+        bedrock_die("store: invalid snapshot position or insufficient pin storage");
+    return e ? SYS_E_IO : 0;
+}
+
+int64_t store_pin_read(const struct ostore_pin* pin, uint8_t* dst, struct ostore_block* node) {
+    locked();
+    return ostore_pin_read(&st, pin, dst, node);
+}
+
+void store_unpin(struct ostore_pin* pin) {
+    locked();
+    ostore_unpin(&st, pin);
+}
+
 int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct ostore_block* node) {
     locked();
     require_store();

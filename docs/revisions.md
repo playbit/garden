@@ -64,9 +64,9 @@ delta extents are in this file's history.
   pending blocks including discards. A load tries a free unit, a disposable
   shadow, the oldest reloadable block and finally a dirty victim.
   Bedrock revokes every live grant before encoding a dirty frame. A
-  busy task settles its stale grant before resuming. A mapped snapshot
-  frame stays pinned. A load reads the device through the kernel's page cache,
-  which is so a second cache behind the pool: a block that left the pool
+  busy task settles its stale grant before resuming. A snapshot
+  reloads through its saved leaf. A load reads the device through the
+  kernel's page cache. A block that left the pool
   is read again in about 70 µs, where the device takes 350 at the least
   ([measured](measurements/store-direct-reads.md)). Block zero uses a sparse
   2 MiB shmem unit. Only nonzero pages are copied in. A later access,
@@ -78,7 +78,7 @@ delta extents are in this file's history.
   by a table from its space and index. A bitmap tracks free units.
   Each kind has separate lists for shadows, reloadable frames and dirty
   frames. In an entirely dirty pool a miss can go straight to the oldest
-  spill candidate. Pinned windows, deferred revokes and the frame kept
+  spill candidate. Deferred revokes and the frame kept
   for a crossing instruction can still require a scan of the kind.
   Before spending a spill on a full pool, Bedrock marks the grants
   of stopped VMs, walks past those frames and clears the marks under
@@ -103,15 +103,13 @@ delta extents are in this file's history.
   unit's 2 MiB in about 60 µs on a unit used before and several hundred
   on one the host has not faulted in; a small unit's pages that hold
   nonzero data, found among its resident shmem pages with `mincore`. A unit that is dirty already, or with no
-  free unit of its kind, gets none. A shadow no window maps is
+  free unit of its kind, gets none. Every shadow is
   disposable: a load that finds no free unit of its kind takes such
   a shadow's before it evicts a block, and that block is hashed at its
   commit, so each kind holds as many loaded blocks as it did without
   shadows. A commit reports how
-  many of its blocks were hashed without one. Snapshot windows
-  map a shadow too, since it is the committed content, and keep it
-  (docs/snapshots.md 2). Otherwise the shadow stays with the
-  unit until spill, commit or discard. A private leaf always compares
+  many of its blocks were hashed without one. A shadow stays with the
+  unit until eviction, spill, commit or discard. A private leaf always compares
   against the committed base on its next rewrite.
 - **The diff.** At commit, a dirty block with a shadow is compared to it
   page by page, every byte of a page folded into one, which Bedrock's
@@ -145,12 +143,10 @@ delta extents are in this file's history.
   kept pages is written again with the new ones, from the unit in
   memory, since an unchanged page in the unit is the committed page,
   and so on until they do not (docs/store_plan.md decision 14).
-- **Releases.** What the write replaced, the old node's two copies and
-  the places of the pages it changed or folded, is released, unless a
-  relative, a fork, holds it at the same position; a place released is
-  free at the end of the first flush that began after the release. The
-  shadow's unit is free, or stays as the old revision while snapshot
-  windows map it.
+- **Releases.** The write releases both old node copies and the pages
+  it changed or folded unless another family member still holds them at
+  that position. Reuse waits for the releasing flush and the
+  [last reader](snapshots.md). The shadow is free at commit.
 - **Atomicity**: the pages and nodes are written before the records
   reach them, the records before the superblock, so a crash leaves the
   older superblock reaching nothing that was overwritten.
@@ -178,8 +174,8 @@ after it in one read, up to eight pages, and each run of its pages that
 read did not cover; zero pages zeroed, every page hashed against the node. A page
 that fails fails the block, reported once with its place, and a node
 whose two copies both fail fails every block under it: a snapshot's map
-returns `SYS_E_IO` and a live window's cell ends at the access
-(docs/project.md 10). A block written whole is read in one read of
+returns `SYS_E_IO`. Failure on a later ordinary fault ends the accessing
+cell in either view (docs/project.md 10). A block written whole is read in one read of
 2 MiB, its pages hashed to give its node and the node's hash checked.
 The node stays with the unit for the next commit. A huge unit is read
 into whole. Before either kind is loaded, Bedrock admits all its
@@ -225,18 +221,9 @@ includes 2 MiB for heap block zero if no existing unit holds it.
   `tools/corrupt.sh page` on page 7's page: the next boot names the page
   and ends at its first access to block 0. The bytes are Bedrock's: the
   pages in every commit line, the totals in its report.
-- **`tests/pressure`**: a space of three fifths of the pool's huge
-  units, 307 blocks, 306 of them in huge units of 512, a byte stored in
-  every block, which fills the rest of the huge units with shadows; then
-  a snapshot of block 0 onto its small shadow, a snapshot of the last
-  block, which got no shadow, read into a unit that becomes its shadow
-  by taking an unmapped shadow's, and the mapping of a fresh space's
-  block 1, which takes one too; a commit of both spaces, whose line says
-  how many blocks were hashed without a shadow; four blocks read back
-  from the drive: block 1, whose shadow was evicted, the last block,
-  block 0 and the fresh space's; and a snapshot under a read-only window
-  after the writer closed, which maps the shadow, so that a writable map
-  after it splits nothing (docs/snapshots.md 6).
+- [`tests/pressure`](../tests/pressure.c) maps 514 blocks, writes and
+  publishes three revisions and reloads two older snapshots after
+  eviction. It checks the latest bytes again after reopening.
 - The apps of M2 to K4 unchanged: `tests/counter`, `tests/race`, `tests/bench`, `tests/notes`, `tests/board`,
   `tests/kv`, `tests/kvt`, `tests/kvsync`, `tests/revision` with
   `tests/revreader`, `sys.replicator` with `tests/journal`; their numbers
