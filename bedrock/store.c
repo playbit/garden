@@ -755,11 +755,6 @@ void store_forget(uint32_t space, struct store_edit* e) {
     returned = e;
 }
 
-int64_t store_stage(uint32_t space, struct store_edit* e, const uint8_t* src) {
-    locked();
-    return ostore_stage(&st, &e->work, rec_of(space), e->index, src, &e->pair, e->prepared);
-}
-
 int64_t store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* node) {
     locked();
     return ostore_reload(&st, &e->work, dst, node);
@@ -966,7 +961,7 @@ static bool page_differs(const uint8_t* a, const uint8_t* b) {
  * held has a bit for, or every page without it, and of those the ones that
  * differ from the shadow, or every one without it. A page that is its
  * shadow's is the node's, and a page held has no bit for is zero in both. */
-static void tx_changed(
+static void changed_pages(
     const uint8_t*  src,
     const uint8_t*  shadow,
     const uint64_t* held,
@@ -986,34 +981,39 @@ static void tx_changed(
 
 void store_tx_discard(uint32_t space, uint32_t index) {
     locked();
-    if (!st.tx_open || ostore_tx_write(&st, rec_of(space), index, NULL, NULL, NULL) < 0)
+    if (!st.tx_open || ostore_tx_discard(&st, rec_of(space), index) < 0)
         bedrock_die("store: discard outside its admitted transaction");
 }
 
-void store_tx_write(
+int64_t store_stage(
     uint32_t             space,
     uint32_t             index,
     const uint8_t*       src,
     struct ostore_block* node,
     const uint8_t*       shadow,
-    const uint64_t*      held) {
+    const uint64_t*      held,
+    struct store_edit*   spill) {
     locked();
     require_store();
-    if (!st.tx_open) {
-        bedrock_die("store: a write outside a transaction");
-    }
+    if (spill && (spill->index != index || spill->work.rec))
+        bedrock_die("store: invalid spill");
     uint64_t        changed[STORE_PAGES / 64];
     const uint64_t* says = NULL; /* every page hashed */
     if (shadow != NULL || held != NULL) {
-        tx_changed(src, shadow, held, changed);
+        changed_pages(src, shadow, held, changed);
         says = changed;
     }
-    if (shadow != NULL) {
+    struct ostore_spill dest;
+    if (spill)
+        dest = (struct ostore_spill){ &spill->work, &spill->pair, spill->prepared };
+    int64_t e = ostore_stage(&st, rec_of(space), index, src, says, node, spill ? &dest : NULL);
+    if (e == OSTORE_E_IO)
+        return SYS_E_IO;
+    if (e < 0)
+        bedrock_die("store: invalid stage");
+    if (shadow)
         st_shadowed++;
-    }
-    if (ostore_tx_write(&st, rec_of(space), index, src, says, node) < 0) {
-        bedrock_die("store: tx_write arguments not checked by the caller");
-    }
+    return 0;
 }
 
 int64_t store_tx_end(void) {

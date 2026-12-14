@@ -2280,7 +2280,7 @@ static void runs_write(struct ostore* s, const uint8_t* src, uint32_t nseg) {
 
 /* A block written whole into a wholly free extent: page i at its page i,
  * zeros too, and no node stored. A write a run of pages of zeros or not,
- * the zeros from s->run and never from src, which ostore_tx_write may not
+ * the zeros from s->run and never from src, which ostore_stage may not
  * read there. */
 static void write_whole(struct ostore* s, uint64_t e, const uint8_t* src, struct ostore_ptr* nw) {
     uint64_t at = e * BLOCK;
@@ -2364,7 +2364,7 @@ static void write_nodes(
 }
 
 /* The hash of each page of a block to write: the node's for a page that
- * changed has no bit for (ostore_tx_write), the zero hash for a page of
+ * changed has no bit for (ostore_stage), the zero hash for a page of
  * zeros, known without hashing it, else its hash. 0 when a page at or past
  * the object's size is not zeros. */
 static int src_hash(
@@ -2397,14 +2397,7 @@ static int src_hash(
  * the old node, its places and the transaction path alone. On success
  * nw and s->page_new describe the new leaf. Return 0 for no change. */
 static int leaf_build(
-    struct ostore*             s,
-    const uint8_t*             src,
-    const struct ostore_block* node,
-    const struct ostore_ptr*   old,
-    struct ostore_ptr*         nw) {
-    uint8_t h[HASH];
-    sha256(node->hash, sizeof node->hash, h);
-    need(s, hash_eq(h, old->hash), "store: a block written against a node it does not have");
+    struct ostore* s, const uint8_t* src, const struct ostore_block* node, struct ostore_ptr* nw) {
     uint32_t own = 0;
     if (classify(s, node, &own) == 0)
         return 0;
@@ -2492,36 +2485,17 @@ static void tx_position(struct ostore* s, uint64_t rec, uint64_t block, struct o
     path_old(s, block, old);
 }
 
-int64_t ostore_tx_write(
-    struct ostore*       s,
-    uint64_t             rec,
-    uint64_t             block,
-    const uint8_t*       src,
-    const uint64_t*      changed,
-    struct ostore_block* node) {
-    need(s, s->tx_open, "store: a write outside a transaction");
+int64_t ostore_tx_discard(struct ostore* s, uint64_t rec, uint64_t block) {
+    need(s, s->tx_open, "store: a discard outside a transaction");
     const struct ostore_record* r = object_at(s, rec);
-    if (r == NULL || block >= blocks_of(r)) {
+    if (!r || block >= blocks_of(r))
         return OSTORE_E_INVALID;
-    }
-    if (src && !src_hash(s, r, block, src, changed, node)) {
-        return OSTORE_E_INVALID; /* a page past the size: refused, the rest goes on */
-    }
     struct ostore_ptr old[OSTORE_LEVELS + 1];
     tx_position(s, rec, block, old);
-    struct ostore_ptr leaf;
-    if (src) {
-        if (!leaf_build(s, src, node, &old[1], &leaf))
-            return 0;
-    } else {
-        if (zero_at(s, &old[1], 1))
-            return 0;
+    if (!zero_at(s, &old[1], 1)) {
+        struct ostore_ptr leaf;
         set_zero(s, &leaf, 1);
-    }
-    tx_install(s, old, &leaf, src ? node->place : NULL, s->page_new);
-    if (src) {
-        memcpy(node->hash, s->page_hash, sizeof node->hash);
-        memcpy(node->place, s->page_new, sizeof node->place);
+        tx_install(s, old, &leaf, NULL, NULL);
     }
     return 0;
 }
@@ -2761,48 +2735,89 @@ int64_t ostore_reload(
     return leaf_read(s, &work->leaf, dst, node);
 }
 
-int64_t ostore_stage(
-    struct ostore*         s,
-    struct ostore_private* work,
-    uint64_t               rec,
-    uint64_t               block,
-    const uint8_t*         src,
-    struct ostore_pair*    pair,
-    int                    retain) {
-    need(s, !s->tx_open, "store: staging inside a transaction");
-    const struct ostore_record* r = object_at(s, rec);
-    if (!r || block >= blocks_of(r) || (work->rec && (work->rec != rec || work->block != block)))
-        return OSTORE_E_INVALID;
-    struct ostore_private next = { .rec = rec, .block = block };
-    if (path_to(s, r, block, &next.base) < 0)
-        return OSTORE_E_IO;
-    if (work->rec && memcmp(&next.base, &work->base, sizeof next.base))
-        return OSTORE_E_INVALID;
-    if (leaf_read(s, &next.base, NULL, &s->scratch) < 0)
-        return OSTORE_E_IO;
-    if (!src_hash(s, r, block, src, NULL, &s->scratch))
-        return OSTORE_E_INVALID;
-    uint64_t free = s->free_pages;
-    ostore_use_work(s, pair, 1, OSTORE_RUN_PAGES);
-    s->tx_data_left = 1;
-    if (leaf_build(s, src, &s->scratch, &next.base, &next.leaf))
-        private_places(s, &next, s->page_new, STAGE);
-    else
-        next.leaf = next.base;
-    if (retain) {
+static void spill_finish(
+    struct ostore*             s,
+    const struct ostore_spill* spill,
+    struct ostore_private*     next,
+    uint64_t                   free) {
+    if (spill->retain) {
         need(s, free - s->free_pages <= OSTORE_RUN_PAGES, "store: rewrite exceeded its credit");
-        next.credit = OSTORE_RUN_PAGES - (uint32_t)(free - s->free_pages);
-        s->promised += next.credit;
+        next->credit = OSTORE_RUN_PAGES - (uint32_t)(free - s->free_pages);
+        s->promised += next->credit;
         for (uint32_t c = 0; c < 2; c++) {
             struct ostore_range* r = &s->tx_range[c];
-            next.retained[c] = *r;
+            next->retained[c] = *r;
             temporary_range(s, r->page + r->used, r->pages - r->used, STAGE);
             r->used = r->pages;
         }
     }
     ranges_free(s);
-    ostore_abandon(s, work);
-    *work = next;
+    ostore_abandon(s, spill->work);
+    *spill->work = *next;
+}
+
+int64_t ostore_stage(
+    struct ostore*             s,
+    uint64_t                   rec,
+    uint64_t                   block,
+    const uint8_t*             src,
+    const uint64_t*            changed,
+    struct ostore_block*       node,
+    const struct ostore_spill* spill) {
+    need(s, spill ? !s->tx_open : s->tx_open, "store: wrong staging destination");
+    const struct ostore_record* r = object_at(s, rec);
+    if (!r || block >= blocks_of(r) || !src || !node)
+        return OSTORE_E_INVALID;
+
+    struct ostore_ptr          old[OSTORE_LEVELS + 1];
+    const struct ostore_block* base = node;
+    if (spill) {
+        const struct ostore_private* work = spill->work;
+        if (work->rec && (work->rec != rec || work->block != block))
+            return OSTORE_E_INVALID;
+        if (path_to(s, r, block, &old[1]) < 0)
+            return OSTORE_E_IO;
+        if (work->rec && memcmp(&old[1], &work->base, sizeof old[1]))
+            return OSTORE_E_INVALID;
+        /* A spill can still fail. Leave both the frame and its cached
+         * node intact until even the pages being replaced verify. */
+        if (leaf_read(s, &old[1], NULL, &s->scratch) < 0)
+            return OSTORE_E_IO;
+        base = &s->scratch;
+    }
+    if (!src_hash(s, r, block, src, changed, base))
+        return OSTORE_E_INVALID;
+
+    uint64_t free = s->free_pages;
+    if (spill) {
+        ostore_use_work(s, spill->pair, 1, OSTORE_RUN_PAGES);
+        s->tx_data_left = 1;
+    } else {
+        tx_position(s, rec, block, old);
+        /* leaf_read already checked this for a spill. A cached node
+         * must still match the path we are about to update. */
+        uint8_t h[HASH];
+        sha256(node->hash, sizeof node->hash, h);
+        need(s, hash_eq(h, old[1].hash), "store: a block written against a node it does not have");
+    }
+    struct ostore_ptr leaf;
+    int               replaced = leaf_build(s, src, base, &leaf);
+    if (spill) {
+        struct ostore_private next = {
+            .rec = rec, .block = block, .base = old[1], .leaf = replaced ? leaf : old[1]
+        };
+        if (replaced)
+            private_places(s, &next, s->page_new, STAGE);
+        spill_finish(s, spill, &next, free);
+    } else if (replaced) {
+        tx_install(s, old, &leaf, node->place, s->page_new);
+    }
+    if (replaced) {
+        memcpy(node->hash, s->page_hash, sizeof node->hash);
+        memcpy(node->place, s->page_new, sizeof node->place);
+    } else if (spill) {
+        *node = *base;
+    }
     return 0;
 }
 

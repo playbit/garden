@@ -898,7 +898,7 @@ static void m_commit(uint32_t np) {
             while (i < BLOCK && !picks[p].seed[i])
                 i++;
             if (i == BLOCK) {
-                check(ostore_tx_write(&st, o->rec, b->block, NULL, NULL, NULL) == 0, "a discard");
+                check(ostore_tx_discard(&st, o->rec, b->block) == 0, "a discard");
                 block_set(b, picks[p].seed);
                 continue;
             }
@@ -918,7 +918,7 @@ static void m_commit(uint32_t np) {
             }
         }
         check(
-            ostore_tx_write(&st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p]) == 0,
+            ostore_stage(&st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p], NULL) == 0,
             "a write");
         block_set(b, picks[p].seed);
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "the node a write leaves");
@@ -2608,7 +2608,7 @@ static void dense_write(uint64_t rec, uint64_t from, uint64_t to, uint64_t step)
             memset(srcbuf, 0, BLOCK_BYTES);
             page_fill(srcbuf, dense_seed(rec, 0, list[k]));
             page_fill(srcbuf + PAGE, dense_seed(rec, 1, list[k]));
-            check(ostore_tx_write(&st, rec, list[k], srcbuf, NULL, &nodes[k]) == 0, "a write");
+            check(ostore_stage(&st, rec, list[k], srcbuf, NULL, &nodes[k], NULL) == 0, "a write");
         }
         (void)ostore_tx_end(&st);
     }
@@ -2750,7 +2750,7 @@ static void reservation_test(int undercount_data) {
     if (setjmp(failure_return) == 0) {
         for (uint64_t rec = 2; rec <= 3; rec++) {
             check(ostore_block_read(&st, rec, 0, readbuf, &nodes[0]) == 0, "read a fresh leaf");
-            check(ostore_tx_write(&st, rec, 0, srcbuf, NULL, &nodes[0]) == 0, "a whole write");
+            check(ostore_stage(&st, rec, 0, srcbuf, NULL, &nodes[0], NULL) == 0, "a whole write");
         }
         (void)ostore_tx_end(&st);
         check(0, "exceeded a transaction reservation without a refusal");
@@ -2768,7 +2768,7 @@ static void discard_nonresident(void) {
     ostore_tx_count(&st, &size, 2, 0, 0);
     uint64_t free_before = st.free_pages;
     check(ostore_tx_begin(&st, size) == 0, "reserve the discard");
-    check(ostore_tx_write(&st, 2, 0, NULL, NULL, NULL) == 0, "discard the hash");
+    check(ostore_tx_discard(&st, 2, 0) == 0, "discard the hash");
     check(ostore_tx_end(&st) > 0 && st.free_pages == free_before, "no local pages to release");
     check(ostore_block_read(&st, 2, 0, readbuf, &nodes[0]) == 0, "read the new zero leaf");
     check(!memcmp(st.table.rec[2].top.hash, st.zero_hash[1], HASH), "zero subtree hash");
@@ -2802,7 +2802,7 @@ static void limits(void) {
     srcbuf[7 * PAGE] = 1;
     check(ostore_tx_begin(&st, ostore_tx_full(1)) == 0, "a begin");
     check(
-        ostore_tx_write(&st, 2, 0, srcbuf, NULL, &nodes[0]) == OSTORE_E_INVALID,
+        ostore_stage(&st, 2, 0, srcbuf, NULL, &nodes[0], NULL) == OSTORE_E_INVALID,
         "a page past refused");
     (void)ostore_tx_end(&st);
     check(m_create(OSTORE_SIZE_MAX, 0) == 3, "an object of the largest size");
@@ -3535,7 +3535,8 @@ static int64_t stage(
     struct ostore_pair pair;
     if (!ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES))
         return OSTORE_E_FULL;
-    int64_t e = ostore_stage(&st, work, rec, block, src, &pair, 0);
+    struct ostore_spill spill = { work, &pair, 0 };
+    int64_t             e = ostore_stage(&st, rec, block, src, NULL, &nodes[0], &spill);
     if (e < 0)
         ostore_return_work(&st, &pair, 1, OSTORE_RUN_PAGES);
     return e;
@@ -3555,7 +3556,29 @@ static void private_leaves(void) {
     uint8_t old = srcbuf[0];
     check(!stage(&a, 2, 0, srcbuf) && !st.temporary_pages, "unchanged");
     srcbuf[0] ^= 1;
-    check(!stage(&a, 2, 0, srcbuf) && st.temporary_pages == 11, "borrow 511 pages");
+    struct ostore_pair reserve;
+    check(ostore_reserve_work(&st, &reserve, 1, OSTORE_RUN_PAGES), "reserve for retry");
+    struct ostore_spill retry = { &a, &reserve, 0 };
+    struct ostore_pair  before = reserve;
+    nodes[1] = nodes[0];
+    uint64_t bad = nodes[0].place[0] * PAGE;
+    dmain.mem[bad] ^= 1;
+    reports_allowed = 1;
+    uint64_t changed[BLOCK / 64] = { 1 };
+    check(
+        ostore_stage(&st, 2, 0, srcbuf, changed, &nodes[0], &retry) == OSTORE_E_IO
+            && !memcmp(&nodes[0], &nodes[1], sizeof nodes[0])
+            && !memcmp(&reserve, &before, sizeof reserve) && st.promised == OSTORE_RUN_PAGES
+            && st.free_pages == free - 2 * OSTORE_NODE_PAGES && a.rec == 2,
+        "a damaged base preserves the cache, private leaf and reservation");
+    reports_allowed = 0;
+    dmain.mem[bad] ^= 1;
+    check(
+        !ostore_stage(&st, 2, 0, srcbuf, changed, &nodes[0], &retry) && st.temporary_pages == 11
+            && !ostore_reload(&st, &a, readbuf, &nodes[1])
+            && !memcmp(&nodes[0], &nodes[1], sizeof nodes[0])
+            && !memcmp(srcbuf, readbuf, BLOCK_BYTES),
+        "retry borrows 511 pages and refills the retained frame's node");
     srcbuf[0] ^= 2;
     check(!stage(&a, 2, 0, srcbuf) && st.free_pages == free - 11, "overwrite");
     check(
@@ -3633,7 +3656,8 @@ static void private_leaves(void) {
     struct ostore_pair saved = pair;
     memset(srcbuf, 0, BLOCK_BYTES);
     srcbuf[0] = 9;
-    check(!ostore_stage(&st, &b, 3, 0, srcbuf, &pair, 1), "spill prepared write");
+    struct ostore_spill spill = { &b, &pair, 1 };
+    check(!ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], &spill), "spill prepared write");
     uint64_t held = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES;
     check(st.temporary_pages + st.promised == held, "prepared capacity conserved");
     check(ostore_grow(&st, 4, BLOCK) == 2 * BLOCK && flush_begin(), "flush another Space");
@@ -3645,7 +3669,8 @@ static void private_leaves(void) {
         "recover the reserved pair and credits");
     memset(srcbuf, 8, BLOCK_BYTES);
     check(
-        !ostore_stage(&st, &b, 3, 0, srcbuf, &pair, 1) && st.temporary_pages + st.promised == held,
+        !ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], &spill)
+            && st.temporary_pages + st.promised == held,
         "prepared whole replacement");
     ostore_abandon(&st, &b);
     check(
@@ -3679,7 +3704,7 @@ static void private_full(void) {
     struct ostore_tx_size size = { 0 };
     ostore_tx_count(&st, &size, 3, 0, 0);
     check(
-        !ostore_tx_begin(&st, size) && !ostore_tx_write(&st, 3, 0, srcbuf, NULL, &nodes[0])
+        !ostore_tx_begin(&st, size) && !ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], NULL)
             && ostore_tx_end(&st) > 0,
         "write zeros over the whole extent");
     flush_now();
@@ -3810,8 +3835,8 @@ static void pinned_whole(void) {
     struct ostore_tx_size size = { 0 };
     ostore_tx_count(&st, &size, 2, 0, 0);
     check(
-        !ostore_tx_begin(&st, size) && !ostore_tx_write(&st, 2, 0, NULL, NULL, NULL)
-            && ostore_tx_end(&st) > 0 && st.next_pages == BLOCK + 10,
+        !ostore_tx_begin(&st, size) && !ostore_tx_discard(&st, 2, 0) && ostore_tx_end(&st) > 0
+            && st.next_pages == BLOCK + 10,
         "discard dense leaf");
     uint64_t end = st.area_end;
     check(!ostore_expand(&st, dev_pages) && flush_begin(), "grow with pending and retired pins");
@@ -4201,7 +4226,7 @@ static int64_t write_fresh(uint64_t rec, uint64_t block, uint32_t every) {
     for (uint32_t i = 0; i < BLOCK; i += every) {
         page_fill(srcbuf + (uint64_t)i * PAGE, rnd() | 1);
     }
-    check(ostore_tx_write(&st, rec, block, srcbuf, NULL, &nodes[0]) == 0, "a block written");
+    check(ostore_stage(&st, rec, block, srcbuf, NULL, &nodes[0], NULL) == 0, "a block written");
     (void)ostore_tx_end(&st);
     return 0;
 }

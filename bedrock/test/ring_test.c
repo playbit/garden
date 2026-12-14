@@ -5783,6 +5783,13 @@ static void spill_trace(
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = map.a }) == 0);
     CHECK(mail_op(0, map) == (int64_t)map.f);
     trace_fault(0, other, false, false);
+    m.corrupt_reads = true;
+    CHECK(mail_op(0, load) == SYS_E_IO);
+    m.corrupt_reads = false;
+    CHECK(!grant_at(0, second.f) && !grant_at(1, va));
+    CHECK(store_flush_target() == gen && store_available() == free);
+    trace_fault(1, va, false, false);
+    CHECK(mapped_block(1, va, 1)[off] == 23);
     CHECK(mail_op(0, load) == 0 && !grant_at(0, second.f) && !grant_at(1, va));
     CHECK(store_flush_target() == gen && a->cq_head == events && b->cq_head == head);
     CHECK(!grant_at(1, pin) && !grant_at(0, late.f));
@@ -5955,7 +5962,10 @@ static void space_trace(void) {
     CHECK(again > 0);
     spill_trace(map, owner, (uint64_t)again, block, off);
     uint32_t head = b->cq_head;
-    int64_t  second = mail_op(0, commit);
+    m.corrupt_reads = true;
+    CHECK(mail_op(0, commit) == SYS_E_IO && b->cq_head == head);
+    m.corrupt_reads = false;
+    int64_t second = mail_op(0, commit);
     CHECK(second > first && b->cq_head == head + 1);
     const struct sys_event* event = mail_event(b, head);
     uint64_t                revision[2] = { snap.a, (uint64_t)second };

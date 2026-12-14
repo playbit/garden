@@ -395,7 +395,8 @@ static int count_attempt(uint32_t space, uint32_t k) {
         return 0;
     }
     s->attempts++;
-    store_tx_write(space, k, slot_buf, &slot_node, NULL, NULL);
+    if (store_stage(space, k, slot_buf, &slot_node, NULL, NULL, NULL) < 0)
+        bedrock_die("bug: boot slot write failed after admission");
     (void)store_tx_end();
     (void)store_flush();
     return 1;
