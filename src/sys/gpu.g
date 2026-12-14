@@ -41,8 +41,7 @@ type Boot = rec
   flags u32,
   incarnation u32,
   path arr 232 byte,
-  answer opt wchan Grant,
-  unused arr 16 byte,
+  unused arr 32 byte,
   ring opt cap Memory,
   tx opt wchan std.wgpu.Note,
   rx opt rchan Ask,
@@ -78,7 +77,6 @@ type Mapped = rec mem cap Memory, bytes view byte in mem
 
 type Caps = rec
   txs arr STREAMS opt wchan std.wgpu.Note,
-  grants arr STREAMS opt wchan Grant,
   readers arr STREAMS opt task int,
   writers arr STREAMS opt task int,
   ours arr STREAMS opt Mapped,
@@ -207,7 +205,6 @@ fn gone caps ref Caps, k int = {
   for i in 0..STREAMS { if clients[i].voucher == k + 1 then clients[i].voucher = 0 }
   if c.minted then minted = minted - 1 else ended = ended + 1
   caps.txs[k] = None
-  caps.grants[k] = None
   caps.readers[k] = None
   caps.writers[k] = None
   caps.ours[k] = None
@@ -227,18 +224,6 @@ fn makequeues caps ref Caps, k int -> bool = {
     }
   }
   false
-}
-
--- The two sides of the stream speak different types over the same
--- wire. The relay reads Ask, the client writes Note, as for NoteMint.
--- BootClient with a reply writer in the first capability slot.
-fn client relay wchan Boot -> rchan std.wgpu.Grant = {
-  let answer, reply = channel std.wgpu.Grant 1
-  var request = arr 384 byte
-  store request[0..4] 0 (u32 BootClient)
-  request[256] = 1
-  try sendraw relay request[0..384] answer
-  reply
 }
 
 fn mint caps ref Caps, voucher int, name u32, reply wchan Grant = {
@@ -321,7 +306,6 @@ fn ringfailed caps ref Caps, why str = {
   fail why
 }
 
--- Keep the reply open until this stream ends, including relay exit.
 fn boot caps ref Caps, b ref Boot = {
   var old = -1
   var free = -1
@@ -331,16 +315,6 @@ fn boot caps ref Caps, b ref Boot = {
     if !c.used && (free < 0 || u32 k == b.cell) then free = k
   }
   if b.kind == u32 BootClient && old < 0 then {
-    if let answer = b.answer then {
-      if free < 0 then ringfailed caps "no space for the requested client stream"
-      let requests, inbox = channel Ask
-      let out, replies = channel std.wgpu.Note
-      if !std.mailbox.post answer Grant { tx = Some requests, rx = Some replies } then ringfailed caps "cannot grant the requested client stream"
-      caps.grants[free] = Some answer
-      attach caps free b.cell 0 0 out inbox
-      seen = seen + 1
-      return
-    }
     if let tx = b.tx then if let rx = b.rx then {
       seen = seen + 1
       if free < 0 then {
@@ -512,7 +486,6 @@ fn toclients caps ref Caps, ring view byte -> int = {
 fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan Boot = {
   let notify, inbox = channel Event 16
   var caps = Caps { notify = notify }
-  var grants = Some boots
   var ready = false
   var start = cpuTicks ()
   loop {
@@ -536,11 +509,11 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
     yield ()
     var work = false
     select {
-      recv grants message => if let grant = message then {
-        var b = grant
+      recv boots message => {
+        var b = try message
         boot caps b
         work = true
-      } else grants = None
+      }
       recv inbox message => {
         var e = try message
         event caps e
@@ -569,10 +542,10 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
       }
     }
     select {
-      recv grants message => if let grant = message then {
-        var b = grant
+      recv boots message => {
+        var b = try message
         boot caps b
-      } else grants = None
+      }
       recv inbox message => {
         var e = try message
         event caps e

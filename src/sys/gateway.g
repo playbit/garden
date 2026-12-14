@@ -202,18 +202,21 @@ fn attach state ref State, writer wchan T = {
 }
 
 -- Init grants a Mailbox so full requests already delivered survive handoff.
--- A root-supplied Home waits for attachment and has no init-assigned index.
+-- A source-selected Home has no management identity. A new grant
+-- retires its previous link even if EOF is still queued.
 -- An earlier child can leave an exit queued for Source's slot.
 -- Only init's own cells have a full incarnation in this message.
 fn event state ref State, b ref Boot, port ref Output = {
   if b.kind == u32 BootClient then {
-    if home.active then panic "gateway: invalid Home grant"
+    if home.active then {
+      if state.homeCell != 0xFFFFFFFF then panic "gateway: invalid Home grant"
+      closehome state port
+    }
     if let tx = b.tx then {
       if let reader = b.rx then {
         state.homeCell = b.cell
         let _, rx = std.mailbox.open reader
         state.inputs.home = Some rx
-        if b.cell == 0xFFFFFFFF then try send tx (encode (int 1))
         attach state tx
       } else panic "gateway: missing Home reader"
     } else panic "gateway: missing Home writer"

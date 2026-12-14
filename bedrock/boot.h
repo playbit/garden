@@ -13,8 +13,9 @@
 /* At Bedrock's start as PID 1: the environment and the file Bedrock was executed
  * from (AT_EXECFN), kept for the restart. Whether this life is one an
  * earlier life executed (restart=1): the mounts are made already. */
-/* Manifest inside the verified initramfs, enabled by the runner's boot word. */
-extern uint8_t build_grants[5][32]; /* Bedrock, init, Source bytes, gateway and vault code */
+/* Verified initramfs manifest, enabled by the runner's boot word.
+ * Bedrock, init and Source bytes, then gateway, vault and clipboard code. */
+extern uint8_t build_grants[6][32];
 int            boot_build_worker(void);
 void           boot_build_check(void);
 void           boot_start(const char** envp, const char* self);

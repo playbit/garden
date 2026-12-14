@@ -871,12 +871,12 @@ sequenceDiagram
   gateway get theirs today (`struct sys_boot_message`, a kind and a
   capability): the Display, the Input once to read and once to write,
   the Instance with READ and WRITE, the agent port's Channel, the peer
-  port's, the build port's, and for `gpu=` or a source root with a GPU
+  port's, the build port's, the optional Clipboard, and for `gpu=` or a source root with a GPU
   port, that port and the GPU ring (docs/m7.md 3). The boot space has READ
   and WRITE (section 9), the authority over what the next boot runs,
   Bedrock included. That list is all the authority there is.
   Init can keep a handle, move it, lend it, or duplicate a subset of its
-  rights. Input comes as separate read and write grants. The packaged compositor
+  rights. Input comes as separate read and write grants. The display owner
   receives a nontransferable read clone. The gateway receives the input
   injection grant. See [handle rights and loans](mailbox.md#5-handle-rights-moves-and-loans).
 - **Recovering the desktop.** Init lends the compositor the Display and the
@@ -958,21 +958,22 @@ sequenceDiagram
   or a G string constant. It is part of the checked function and its source
   closure. At startup the function takes `endpoint int`. Its SEND end
   authorizes one readiness message, the integer 1. Before declaring
-  readiness the root can send 2 once with a reply writer for a buffered
-  channel. Init moves Display (read and write), Input (read), GPU ring
-  (read and write) and GPU port (send and receive) in one reply, each
-  transferable without duplication. A missing GPU port or failed
-  nonblocking reply ends the attempt.
-- **Desktop services.** After taking the devices and before readiness,
-  [the desktop root](../src/sys/desktop/root.g) sends the three identities
-  in `Services` and a buffered reply writer. The first identity is the
-  admitted Source content hash. The others are the G program hashes of
-  the gateway and vault. Init looks up each service it starts in the
-  selected slot and verifies its executable. The request supplies no
-  executable bytes, labels or flags. Init starts Source under `source`.
-  It waits for Source to open the graph and restore retained runs before
-  starting the gateway under `#gateway`. Init holds both Cell handles.
-  Either exit ends this system, including during startup.
+  readiness the root may request a desktop once.
+- **Desktop services.** [The desktop root](../src/sys/desktop/root.g)
+  sends the checked identities in `Services` and a buffered reply writer.
+  Source is a content hash. The gateway, vault, clipboard, GPU relay and
+  Home are G program hashes. Init resolves each program it starts in the
+  selected slot. The request supplies no executable bytes, labels or
+  flags. Init starts `source` and waits for its graph and retained runs.
+  Both boot paths then use the same session startup and private grants.
+  A missing GPU port or loss of Source, the gateway or the GPU relay
+  ends the source desktop.
+- **Session clipboard.** Init starts [the clipboard](clipboard.md) under
+  `#clipboard`. An authenticated build of the image's clipboard is required
+  for a managed desktop and for access to the native device. Without the
+  compiler grant a desktop can still copy and paste locally. Init keeps the
+  administration channel and gives each Home incarnation a fresh private
+  port. The service and headless providers survive display recovery.
 - **Management authority.** Init starts the gateway directly with a
   private boot endpoint. The gateway gets Instance READ and the Source
   channel. With an agent port it also gets the port and Input WRITE.
@@ -992,49 +993,43 @@ sequenceDiagram
   and keeps Instance WRITE and the boot space. Init copies
   current to good on readiness only when Bedrock selected current
   automatically for confirmation. The G root's exit ends init, so the
-  existing attempt and fallback policy applies. Packaged systems retain
-  their own init's role parser and service wiring.
+  existing attempt and fallback policy applies. Packaged systems select
+  the same services using their role line.
 
 Both desktops use [the same gateway entry](../src/sys/gateway.g).
-Init creates the scene Memory and Home link. The G root gets the scene
-writer and Home's two directional channels. The gateway acknowledges
-attachment on the link before the root passes it to Home. The root
-chooses Home and the GPU relay with `spawn prog`. Home can inspect the
-instance and use Source. Its link cannot submit init requests on behalf
-of the operator. Home omits controls that would require that authority.
-The root can start other children before requesting desktop services.
-Bedrock chooses free slots for the services, and init targets controls
-at the recorded incarnation of each application. A minimal root that
-declares readiness without asking for services leaves the agent port
-with init for PING and HALT.
+Init creates the scene Memory and connects Home to the gateway. Source-selected
+Home can inspect the instance and use Source. Its link cannot submit init
+requests for the operator and it receives no vault control. The G root
+can start other children before requesting desktop services. Bedrock chooses
+free slots for the services, and init targets controls at the recorded
+incarnation of each application. A minimal root that declares readiness
+without asking for services leaves the agent port with init for PING and HALT.
 
-After Home's first shown presentation, the root sends readiness with
-the display control writer. Init sends CLIENT and GONE on that writer
-for ordinary graphical starts. A cursor frame cannot confirm a boot.
-A sleeping display leaves the gateway available while confirmation
-waits. The root monitors the GPU stream. Init handles exits, build
-requests, cache exports and label replacement in the same event loop
-as a packaged boot.
+After Home's first shown presentation, init acknowledges the frame on
+the supplied writer. Only then can the G root confirm readiness. A cursor
+frame cannot confirm a boot. A sleeping display leaves the gateway available
+while confirmation waits. Init retains the display control writer for
+graphical starts and recovery. Both boots handle exits, build requests,
+cache exports and label replacement in the same event loop.
 
 ```mermaid
 sequenceDiagram
     Init->>Root: Start #system with bootstrap writer
-    Root->>Init: 2 and reply writer
-    Init->>Root: Display, Input reader, GPU ring and port
-    Root->>Init: Source, gateway and vault hashes and reply writer
+    Root->>Init: Services and presentation reply writer
     Init->>Source: Start exact front end and grant verified compiler if available
     Source->>Init: CELL_READY after graph open
+    Init->>Clipboard: Private administration channel and optional device
+    Init->>GPU: Ring and port
     Init->>Gateway: Inspector, scene reader, Source and operator grants
     opt Verified management and vault port
         Init->>Vault: Start exact vault and grant unlock source
     end
+    Init->>Clipboard: Home port
+    Init->>Home: Gateway link, clipboard port, display grants and GPU stream
     Init->>Gateway: Home link
-    Init->>Root: Scene writer and Home link
-    Gateway->>Root: Attached
-    Root->>GPU: Spawn relay and request client stream
-    Root->>Home: Spawn with Home link, display controls and GPU stream
-    Home->>Root: First frame shown
-    Root->>Init: 1 and display control writer
+    Home->>Init: First frame shown
+    Init->>Root: Presentation acknowledged
+    Root->>Init: 1
     opt Automatic current
         Init->>Init: Copy current to good
     end

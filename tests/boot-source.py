@@ -514,7 +514,7 @@ fn finish = {
         report(log)
 
         # While the delayed UI has no frame in flight, lose the relay.
-        # EOF must abort the root even though Home is waiting for input.
+        # Its exit must abort the root even though Home is waiting for input.
         relay = tree / "sys/gpu.g"
         relay_text = relay.read_text()
         relay.write_text(relay_text.replace("  let notify, inbox = channel Event 16",
@@ -576,8 +576,8 @@ fn finish = {
         # Fail between the first presentation and confirmation. Both
         # attempts and the return to good use the same VM without the compiler.
         program = tree / "sys/desktop/root.g"
-        program.write_text(program.read_text().replace("  try sendraw ready (encode (int 1)) control",
-            '  if cpuTicks () > 0 then panic "G4 failed after present"\n  try sendraw ready (encode (int 1)) control'))
+        program.write_text(program.read_text().replace("  try send ready 1",
+            '  if cpuTicks () > 0 then panic "G4 failed after present"\n  try send ready 1'))
         manage()
         broken = stage()
         assert broken != changed

@@ -203,7 +203,7 @@ static void hash_self(void) {
     sha256_final(&h, self_hash);
 }
 
-uint8_t build_grants[5][SHA256_SIZE];
+uint8_t build_grants[6][SHA256_SIZE];
 
 int boot_build_worker(void) {
     const char* value = word("buildworker=");
