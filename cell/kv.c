@@ -374,6 +374,7 @@ static int sync_take(const struct sync_message* m) {
         s->prepare = cell_space_prepare;
         applied = sync_merge(s, m, &generation);
         s->prepare = prepare;
+        applied = cell_replica_settle(s, applied);
     }
     sync.pending.kind = 0;
     return sync_ack(applied, generation);

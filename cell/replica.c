@@ -1,7 +1,7 @@
 /* One owner-selected KVT in a private child Space. The caller persists the
  * new child's ID before its first flush and fences selection before retirement.
  */
-#include "cell/cell.h"
+#include "cell/kv_internal.h"
 #include "cell/kvr.h"
 
 static struct kv  replica;
@@ -268,8 +268,11 @@ int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, 
     int64_t r = cell_space_prepare(replica.base);
     if (r < 0)
         return r;
-    r = replica_edit(key, kn, value, vn);
-    if (r >= 0)
+    return cell_replica_settle(&replica, replica_edit(key, kn, value, vn));
+}
+
+int64_t cell_replica_settle(struct kv* s, int64_t r) {
+    if (s != &replica || r >= 0)
         return r;
     /* The KVT writer has restored the logical rows. This private
      * owner stays open, so settle its grants before reporting refusal. */
