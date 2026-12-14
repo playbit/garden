@@ -4,9 +4,8 @@
 // A shot is a rectangle of the frame the Display's holder presented last,
 // read through the gateway: Bedrock copies the rows out of the Display's
 // buffer in one INSTANCE_INSPECT, so every row is of one frame, and the gateway
-// hands them over a record at a time (cell/agent.h, AGENT_SHOT and
-// AGENT_ROWS). The compositor publishes a premultiplied, linear Display P3
-// RGBA16Float snapshot at one pixel per scene unit. A memory Display
+// hands them over in one reply (cell/agent.h, AGENT_SHOT). The compositor
+// publishes a premultiplied, linear Display P3 RGBA16Float snapshot at one pixel per scene unit. A memory Display
 // without a compositor picture supplies XRGB8888. TIFF copies the native
 // floating-point samples. PNG and the text legend show SDR sRGB values.
 // As text it is one character a pixel with a legend of the colours, for
@@ -19,7 +18,7 @@ import Foundation
 import CoreGraphics
 import ImageIO
 
-let AGENT_SHOT: UInt32 = 20, AGENT_ROWS: UInt32 = 21, AGENT_SHOT_TAKEN: UInt32 = 113, AGENT_PIXELS: UInt32 = 114
+let AGENT_SHOT: UInt32 = 20, AGENT_SHOT_TAKEN: UInt32 = 113, AGENT_PIXELS: UInt32 = 114
 let shotPixelsMax = 0x400000 // AGENT_SHOT_PIXELS_MAX
 
 enum ShotFormat: UInt32 {
@@ -77,23 +76,8 @@ struct Shot {
 
 // The rectangle, or with nil the whole display. A rectangle is checked by
 // Bedrock against the display; here only that it can be said in the record.
-// The gateway keeps one picture, the last SHOT's, whichever connection
-// sent it, and vzrun answers the ROWS of a connection whose picture
-// another's SHOT replaced with SYS_E_BUSY (host/macos/agentport.swift):
-// the shot is then taken again, three times at most.
 func shot(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?) throws -> Shot {
     let start = DispatchTime.now().uptimeNanoseconds
-    for _ in 0..<3 { // Bound: three shots, each replaced before its rows were read
-        // each with its own half second for a picture being written or
-        // behind, since a shot taken again comes long after the first was
-        // asked; the time the shot says is the whole, from the first
-        if let s = try shotOnce(c, rect, start, DispatchTime.now().uptimeNanoseconds) { return s }
-    }
-    throw Failure("another connection's shot replaced this one's before its rows were read, three times: take it again")
-}
-
-// A shot, or nil when another connection's SHOT replaced its picture.
-func shotOnce(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?, _ start: UInt64, _ asked: UInt64) throws -> Shot? {
     var payload: [UInt8] = []
     let r = rect ?? (0, 0, 0, 0)
     for v in [r.x, r.y, r.w, r.h] {
@@ -106,50 +90,57 @@ func shotOnce(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?, _ star
     // is behind the desktop, or that was being written (SYS_E_BUSY), is
     // asked for again, for half a second at most: a picture still behind
     // then is of the last rest of a desktop in motion, and says so.
-    let deadline = asked + 500_000_000
-    var (records, result) = try request(c, AGENT_SHOT, payload)
-    while DispatchTime.now().uptimeNanoseconds < deadline { // Bound: half a second
-        let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload
-        let behind = result > 0 && (t.map { $0.count == 56 && (u64($0[40..<48]) == 0 || u64($0[40..<48]) > u64($0[8..<16])) } ?? false)
-        if result != -7 && !behind { break }
-        usleep(10_000)
-        (records, result) = try request(c, AGENT_SHOT, payload)
-    }
-    if result == -1 { throw Failure("the rectangle \(r.w)x\(r.h) at \(r.x),\(r.y) is not within the display, or the picture is not cell/scene.h's") }
-    if result == -5 { throw Failure("the rectangle is more than a shot holds, 4 Mi pixels: take a part of it") }
-    if result == -7 { throw Failure("the picture was being written, or did not hold the rectangle and was behind the desktop, whenever it was asked for, for half a second") }
-    if result < 0 { throw Failure("Bedrock refused: \(result)") }
-    guard let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload, t.count == 56,
-          let format = ShotFormat(rawValue: u32(t[48..<52])) else { throw Failure("no SHOT_TAKEN", lost: true) }
-    let frame = u64(t[8..<16]), latest = u64(t[40..<48])
-    if result == 0 || frame == 0 { throw Failure("nothing was presented on the display yet: no cell holds it, or its holder has not drawn") }
-    let x = Int(t[32]) | Int(t[33]) << 8, y = Int(t[34]) | Int(t[35]) << 8
-    let w = Int(t[36]) | Int(t[37]) << 8, h = Int(t[38]) | Int(t[39]) << 8
-    let displayW = Int(u32(t[0..<4])), displayH = Int(u32(t[4..<8]))
-    // What the gateway says it took is checked before it sizes anything:
-    // the rows DONE counted, within the display, no more than a shot holds,
-    // and the rectangle asked for when one was.
-    if Int64(h) != result || w == 0 || x + w > displayW || y + h > displayH || w * h > shotPixelsMax
-        || (rect != nil && (x != r.x || y != r.y || w != r.w || h != r.h)) {
-        throw Failure("a SHOT_TAKEN of \(w)x\(h) at \(x),\(y) for \(result) rows of a display of \(displayW)x\(displayH)", lost: true)
-    }
-    var pixels: [UInt8] = []
-    let rowBytes = w * format.bytesPerPixel
-    pixels.reserveCapacity(rowBytes * h)
-    let step = max(1, AGENT_RECORD_MAX / rowBytes)
-    var first = 0
-    while first < h { // Bound: the shot's rows
-        let rows = min(step, h - first)
-        let (got, n) = try request(c, AGENT_ROWS, le32(UInt32(first)) + le32(UInt32(rows)))
-        if n == SYS_E_BUSY { return nil }
-        guard n == Int64(rows), let p = got.first(where: { $0.type == AGENT_PIXELS })?.payload, p.count == rows * rowBytes else {
-            throw Failure("rows \(first) to \(first + rows) of the shot did not come: \(n)", lost: true)
+    let deadline = start + 500_000_000
+    while true {
+        try sendRecord(c, AGENT_SHOT, payload)
+        var header: (bytes: [UInt8], format: ShotFormat, width: Int, height: Int)?
+        var pixels: [UInt8] = []
+        var rowBytes = 0, expected = 0
+        let done = try recvDone(c, for: AGENT_SHOT, timeoutMs: 10000) { type, bytes in
+            if type == AGENT_SHOT_TAKEN {
+                guard header == nil, bytes.count == 56, let format = ShotFormat(rawValue: u32(bytes[48..<52])) else {
+                    throw Failure("invalid SHOT_TAKEN", lost: true)
+                }
+                let w = Int(bytes[36]) | Int(bytes[37]) << 8, h = Int(bytes[38]) | Int(bytes[39]) << 8
+                guard w * h <= shotPixelsMax else { throw Failure("oversized shot", lost: true) }
+                header = (bytes, format, w, h)
+                rowBytes = w * format.bytesPerPixel
+                expected = rowBytes * h
+                pixels.reserveCapacity(expected)
+            } else {
+                guard rowBytes > 0, !bytes.isEmpty, bytes.count % rowBytes == 0, bytes.count <= expected - pixels.count else {
+                    throw Failure("invalid PIXELS in shot", lost: true)
+                }
+                pixels += bytes
+            }
         }
-        pixels += p
-        first += rows
+        guard let result = done else { throw Failure("no DONE for the shot", lost: true) }
+        if result < 0 && header != nil { throw Failure("refusal after SHOT_TAKEN", lost: true) }
+        if result == SYS_E_BUSY && DispatchTime.now().uptimeNanoseconds < deadline {
+            usleep(10_000)
+            continue
+        }
+        if result == -1 { throw Failure("the rectangle \(r.w)x\(r.h) at \(r.x),\(r.y) is not within the display, or the picture is not cell/scene.h's") }
+        if result == -5 { throw Failure("the rectangle is more than a shot holds, 4 Mi pixels: take a part of it") }
+        if result == SYS_E_BUSY { throw Failure("the picture was being written, or did not hold the rectangle and was behind the desktop, whenever it was asked for, for half a second") }
+        if result < 0 { throw Failure("Bedrock refused: \(result)") }
+        guard let (t, format, w, h) = header else { throw Failure("no SHOT_TAKEN", lost: true) }
+        let frame = u64(t[8..<16]), latest = u64(t[40..<48])
+        guard result == Int64(h), pixels.count == expected else { throw Failure("incomplete shot", lost: true) }
+        if result == 0 || frame == 0 { throw Failure("nothing was presented on the display yet: no cell holds it, or its holder has not drawn") }
+        let x = Int(t[32]) | Int(t[33]) << 8, y = Int(t[34]) | Int(t[35]) << 8
+        let displayW = Int(u32(t[0..<4])), displayH = Int(u32(t[4..<8]))
+        if w == 0 || x + w > displayW || y + h > displayH
+            || (rect != nil && (x != r.x || y != r.y || w != r.w || h != r.h)) {
+            throw Failure("a SHOT_TAKEN of \(w)x\(h) at \(x),\(y) for \(result) rows of a display of \(displayW)x\(displayH)", lost: true)
+        }
+        if (latest == 0 || latest > frame) && DispatchTime.now().uptimeNanoseconds < deadline {
+            usleep(10_000)
+            continue
+        }
+        return Shot(displayW: displayW, displayH: displayH, frame: frame, latest: latest, x: x, y: y, w: w, h: h, format: format, pixels: pixels,
+                    us: (DispatchTime.now().uptimeNanoseconds - start) / 1000)
     }
-    return Shot(displayW: displayW, displayH: displayH, frame: frame, latest: latest, x: x, y: y, w: w, h: h, format: format, pixels: pixels,
-                us: (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }
 
 // ---- The picture ------------------------------------------------------------

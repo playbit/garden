@@ -5,20 +5,19 @@ nothing but the gateway behind it (docs/measurements/port-pulls.md).
   in    records of a type the gateway does not know, each answered with an
         ERROR once its whole payload is reassembled (src/sys/gateway.g, feed):
         bytes from the Mac to the gateway, and 24 bytes back a record.
-  out   ROWS of a SHOT the gateway keeps, each answered with one PIXELS it
-        copies from its own buffer, then DONE: bytes from the gateway to
-        the Mac. Needs an instance that has presented a frame.
+  out   complete SHOT replies, including capture and all PIXELS records.
+        Needs an instance that has presented a frame.
   ping  PING and PONG: what a record costs with no payload.
 
 usage: portbench.py <socket> in <payload bytes> <records> [passes]
-       portbench.py <socket> out <records> [passes]
+       portbench.py <socket> out <shots> [passes]
        portbench.py <socket> ping <count> [passes]
 
   ./run.sh agent=1 incognito=1 compositor=0 gateway=1 gpu=2 \\
     _build/apps/compositor.g.bin _build/apps/gateway.g.bin _build/apps/gpu.g.bin \\
     _build/tests/inputbench.bin &
   python3 tests/portbench.py _build/garden.sock in 1048576 128 3
-  python3 tests/portbench.py _build/garden.sock out 128 3
+  python3 tests/portbench.py _build/garden.sock out 8 3
   _build/garden halt
 
 A line a pass: the bytes, the seconds, MB/s of 1e6 bytes, and microseconds
@@ -32,7 +31,7 @@ import struct
 import sys
 import time
 
-PING, SHOT, ROWS = 1, 20, 21
+PING, SHOT = 1, 20
 PONG, EXITED, DONE, ERROR, SHOT_TAKEN, PIXELS, WAITING = 101, 106, 107, 108, 113, 114, 200
 UNKNOWN = 99  # no record of the gateway's: ERROR, AGENT_E_TYPE
 RECORD_MAX = 1 << 20  # AGENT_RECORD_MAX
@@ -54,6 +53,8 @@ def record(s):
     """The next record that answers a request: its type and payload."""
     while True:
         kind, size = struct.unpack("<II", read_all(s, 8))
+        if size > RECORD_MAX:
+            raise SystemExit(f"oversized record: {size}")
         payload = read_all(s, size) if size else b""
         if kind not in (EXITED, WAITING):  # unasked, or vzrun's about another client's turn
             return kind, payload
@@ -80,28 +81,28 @@ def bench_in(s, size, count):
 
 
 def bench_out(s, count):
-    send(s, SHOT, bytes(8))  # the whole display
-    kind, shot = record(s)
-    if kind != SHOT_TAKEN:
-        raise SystemExit(f"out: no shot: type {kind}, {shot.hex()}: has the instance presented a frame?")
-    # struct agent_shot: a struct sys_inspect_display of 32 bytes, the rectangle, latest, format
-    width, height = struct.unpack_from("<HH", shot, 32 + 4)
-    pixel_format, = struct.unpack_from("<I", shot, 32 + 8 + 8)
-    row = width * (8 if pixel_format == RGBA16F else 4)
-    rows = min(height, RECORD_MAX // row) if row else 0
-    if record(s)[0] != DONE or rows == 0:
-        raise SystemExit(f"out: a shot of {width}x{height}: has the instance presented a frame?")
     total = 0
     start = time.perf_counter()
     for _ in range(count):
-        send(s, ROWS, struct.pack("<II", 0, rows))
-        kind, pixels = record(s)
-        if kind != PIXELS or len(pixels) != rows * row:
-            raise SystemExit(f"out: not the PIXELS asked for: type {kind}, {len(pixels)} bytes")
-        if record(s)[0] != DONE:
-            raise SystemExit("out: no DONE after the PIXELS")
-        total += len(pixels) + 8
-    line(f"out {rows * row}x{count}", total, time.perf_counter() - start)
+        send(s, SHOT, bytes(8))
+        kind, shot = record(s)
+        if kind != SHOT_TAKEN or len(shot) != 56:
+            raise SystemExit(f"out: no shot: type {kind}, {shot[:16].hex()}")
+        width, height = struct.unpack_from("<HH", shot, 36)
+        pixel_format, = struct.unpack_from("<I", shot, 48)
+        if not 0 < width * height <= 0x400000 or pixel_format not in (1, RGBA16F):
+            raise SystemExit(f"out: invalid shot {width}x{height}, format {pixel_format}")
+        row = width * (8 if pixel_format == RGBA16F else 4)
+        remaining = height * row
+        while remaining:
+            kind, pixels = record(s)
+            if kind != PIXELS or not 0 < len(pixels) <= min(remaining, RECORD_MAX) or len(pixels) % row:
+                raise SystemExit(f"out: invalid PIXELS: type {kind}, {len(pixels)} bytes")
+            total += len(pixels) + 8
+            remaining -= len(pixels)
+        if record(s) != (DONE, struct.pack("<IIq", SHOT, 0, height)):
+            raise SystemExit("out: missing or incorrect SHOT completion")
+    line(f"out {count} shots", total, time.perf_counter() - start)
 
 
 def bench_ping(s, count):
