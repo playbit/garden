@@ -5,9 +5,10 @@ index. Linked instances exchange graph changes. On native Garden,
 Source sends its checked G output to Clang and LLD inside the guest.
 Explicit builds and starts share init’s authenticated binary cache.
 Boot slots and fallback are in use. A start replaces the cell at its label.
-A G root boots by its source hash and chooses its children and their grants.
+A local G root boots by its source hash and chooses its children and their grants.
 On a local miss, Garden can fetch the published revision. The packaged desktop
-still uses its role line. [Build protocol](source-build.md) · [Implementation plan](source_plan.md)
+still uses its role line. [Composing a Garden in G](system.md) ·
+[Build protocol](source-build.md) · [Implementation plan](source_plan.md)
 
 ## Goal
 
@@ -1697,8 +1698,10 @@ Open:
    Child namespaces stay in the order of their names until something
    reads an order of theirs.
 4. **A name resolves in its own namespace, then the enclosing ones.**
-5. **The root gets a list of every root capability** and hands on what
-   it chooses; the language has no capability types of its own.
+5. **The trusted first cell receives the initial capabilities.** It
+   grants the selected root only what the installed system allows.
+   The root composes its children with explicit grants.
+   [Who chooses what runs](system.md#who-chooses-what-runs)
 6. **A running Garden runs Garden code;** compiled code is a cache that
    a start fills on a miss, and that can be collected.
 7. **A binary is stored in a Space its entry names**, whatever its

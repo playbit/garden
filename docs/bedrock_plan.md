@@ -570,12 +570,16 @@ functions.
 
 ### C2. Init in G, and checked
 
-`apps/init.c` holds the root capabilities and chooses each cell's data
-grants. G programs can spawn children. Porting init also requires a G
-interface for its Instance capability, including `CELL_SPAWN`, `CELL_STOP`,
-`INSTANCE_HALT` and `INSTANCE_INSPECT`. Once C1 covers init, the first proof target is
-its grant policy. Reopening a data label must return the same spaces,
-and distinct labels must receive distinct spaces.
+[G4](source_plan.md#g4-the-root-function-in-the-language) replaces
+`apps/init.c` with a trusted first cell and ordinary G programs.
+G already has child spawn and [Instance inspection](../src/std/instance.g).
+Expose independent start, stop by incarnation and halt as their authorized
+callers move to G. Keep desktop choices in the desktop.
+
+Once C1 covers the G starter, check its grant policy. Reopening a data
+label must return the same spaces, and distinct labels must receive
+distinct spaces. A [child name chain](system.md#two-ways-to-start-a-program)
+must remain distinct from a label with the same printed name.
 
 ## Decisions
 
@@ -584,7 +588,7 @@ and distinct labels must receive distinct spaces.
 - The invariant test runs in `gmake` and gates Bedrock's link.
 - G is the destination, for Bedrock and for init.
 - B1: the starter decides which data a cell gets. Init implements B1 in `apps/init.c`.
-  C2 carries this policy into the G root.
+  G4 moves this policy to the G starter. C2 checks it.
 
 Open:
 
