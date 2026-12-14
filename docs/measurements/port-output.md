@@ -82,7 +82,7 @@ writer, separate from the two-production-guest runs below.
 
 The [baseline](https://github.com/playbit/garden/blob/07a5be15/bedrock/port.c) reserved four 4 MiB arrays and
 one 4 KiB array in BSS. [room.c](../../bedrock/room.c) counts absent
-pages as machine commitments. No cell pays a new share charge for output.
+pages as machine commitments. The rings are charged to the machine.
 Opening a port also reserves a [one-way Channel](../../bedrock/main.c)
 for **input**. Its 16 records, the read scratch and device, kernel and
 host queues are separate. All rings had zero private pages on an idle
@@ -163,7 +163,7 @@ The shared Mac varied substantially. Baseline SHOT passes ranged from
 2,206 to 3,500 MB/s and the larger-peer-only trial from 3,240 to 3,822.
 Even the two rows with identical 4 KiB agent code differ. These samples
 establish working throughput and the effect of a slow reader. They do
-not establish a speedup. [AgentPort](../../host/macos/AgentPort.swift)
+not establish a speedup. [AgentPort](../../host/macos/agentport.swift)
 can queue 64 MiB per client, so delaying reads alone need not fill
 Bedrock. The raw peer test forces that condition.
 
@@ -310,3 +310,10 @@ the last receiver closes those transports. I did not run the browser.
   regression needs a diagnostic hook in Bedrock. With the peer ring
   reduced to 64 KiB as a control, the host timed out writing the burst
   before it could read the reply.
+
+The capacity calculation above covers the raw replicator. A direct
+[Source pack](../source-pack.md#backpressure-on-the-direct-byte-link)
+can exceed the peer ring after a single WANT. Source now retains the
+unsent bytes in its own share when that happens. That temporary cost,
+up to ten 2 MiB blocks per direct publisher, is outside the fixed
+Bedrock reservation in these tables.

@@ -801,6 +801,10 @@ building and starting both programs. It also checks the old authored commit,
 the recipient's existing main, and collection after pin removal. The
 printed store paths can be inspected after both VMs halt.
 
+Run `python3 tools/sharing/test-pack-room.py` to fetch two large programs
+in opposite directions. The relay stops reading both peer ports for one
+second after WANT, then checks that both programs install by hash.
+
 For the [desktop closure measurement](measurements/desktop-source-sharing.md),
 build the [offline origin](#installed-ranges-with-an-offline-origin) above,
 then run `python3 tools/sharing/test-desktop.py`. The origin also holds the

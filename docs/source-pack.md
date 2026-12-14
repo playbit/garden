@@ -57,6 +57,39 @@ the payloads. Source packs carry neither payload bytes
 nor author filesystem IDs, file IDs, private descriptor IDs or keys.
 [Blob descriptor](store.md#private-records-and-local-blobs) · [Sharing and retention](file_system.md#sharing-and-retention)
 
+## Backpressure on the direct byte link
+
+One WANT can produce a whole pack. Both ends may be publishing while
+fetching, so each [Source cell](../apps/source.c) must keep reading
+when its [peer port](kvr.md#3-the-replicator) fills. It keeps the refused
+fragment and subsequent bytes in order, retries on ROOM and frees each
+block as the port accepts its last byte. The AP has its own transport.
+
+```mermaid
+sequenceDiagram
+    participant A as Source A
+    participant P as A's peer port
+    participant B as Source B
+    B->>A: WANT for A's program
+    A->>B: WANT for B's program
+    A->>P: PACK fragment
+    P-->>A: AGAIN
+    Note over A: Save this fragment through END
+    B->>A: PACK for B's program
+    P->>B: Earlier bytes drain
+    P-->>A: ROOM
+    A->>P: Retry saved bytes in order
+```
+
+Source pays for this output only under pressure. The limit is ten
+2 MiB Memory blocks. Eight cover 8 MiB of objects even if every byte
+needs escaping. One covers the record lengths, framing, unused tails
+and requests going the other way. One allows for a partly drained
+first block. The queue is volatile and a disconnected byte link can
+leave bytes pending until a reader returns.
+
+## Inventory limits
+
 Offers start at index zero with the requested root and cover the inventory
 in order, without gaps or duplicate hashes. Providers send all batches
 before waiting. The order after the root is provider-local. Limits are

@@ -1034,7 +1034,72 @@ static void detach_ap(void) {
     SAY("source: AP endpoint closed\n");
 }
 
-static int ap_event(const struct sys_event* e) {
+/* A raw WANT can produce a whole pack without another request. Both
+ * publishers must keep receiving while their ports are full. Keep only
+ * the unsent suffix in Source's share, one Memory block at a time.
+ * Allow twice the inventory for escaping, one block for record lengths,
+ * frame headers and control messages, and one partially drained front. */
+#define PEER_BLOCKS (2 * SHARE_BYTES / SYS_BLOCK_SIZE + 2)
+static struct peer_block {
+    int64_t  handle;
+    uint8_t* data;
+    uint32_t start, end;
+} peer_blocks[PEER_BLOCKS];
+static uint32_t peer_count;
+
+static int queue_peer(const uint8_t* bytes, uint32_t size) {
+    struct peer_block* b = peer_count ? &peer_blocks[peer_count - 1] : NULL;
+    if (!b || size > SYS_BLOCK_SIZE - b->end) {
+        if (peer_count == PEER_BLOCKS)
+            return 0;
+        int64_t h = cell_mem_create(SYS_BLOCK_SIZE);
+        if (h < 0)
+            return 0;
+        uint8_t* data = cell_mem_map(h, NULL);
+        if (!data) {
+            if (cell_cap_drop(h) < 0)
+                fail("drop unmapped peer output");
+            return 0;
+        }
+        b = &peer_blocks[peer_count++];
+        *b = (struct peer_block){ .handle = h, .data = data };
+    }
+    memcpy(b->data + b->end, bytes, size);
+    b->end += size;
+    return 1;
+}
+
+static void drain_peer(void) {
+    while (peer_count) {
+        struct peer_block* b = &peer_blocks[0];
+        uint32_t           n = b->end - b->start;
+        if (n > SYS_MSG_MAX)
+            n = SYS_MSG_MAX;
+        /* MSG_SEND only accepts a payload in cell RAM. */
+        uint8_t bytes[SYS_MSG_MAX];
+        memcpy(bytes, b->data + b->start, n);
+        int64_t r = cell_msg_send(peer_port, bytes, n, NULL, 0, SYS_MSG_NOW | SYS_MSG_ROOM);
+        if (r == SYS_E_AGAIN)
+            return;
+        if (r != 0)
+            fail("drain peer output");
+        b->start += n;
+        if (b->start == b->end) {
+            if (cell_cap_drop(b->handle) < 0)
+                fail("drop peer output");
+            peer_count--;
+            memmove(peer_blocks, peer_blocks + 1, peer_count * sizeof *b);
+        }
+    }
+}
+
+static int peer_event(const struct sys_event* e) {
+    if (!ap_link && peer_port && e->kind == SYS_EVENT_ROOM
+        && (!e->endpoint || e->endpoint == (uint64_t)peer_port))
+    {
+        drain_peer();
+        return 1;
+    }
     if (!ap_link || (e->kind != SYS_EVENT_TAKEN && e->kind != SYS_EVENT_CLOSED))
         return 0;
     if (closed_ap_port && e->endpoint == closed_ap_port)
@@ -1108,9 +1173,14 @@ static int send_peer(void* arg, const uint8_t* frame, uint32_t size) {
         return send_ap(AP_RECORD, frame, size);
     uint8_t  wire[SHARE_WIRE_MAX];
     uint32_t n = share_encode(frame, size, wire);
+    if (peer_count)
+        return n && queue_peer(wire, n);
     for (uint32_t i = 0; i < n;) {
         uint32_t step = n - i > SYS_MSG_MAX ? SYS_MSG_MAX : n - i;
-        if (cell_msg_send(peer_port, wire + i, step, NULL, 0, 0) != 0)
+        int64_t  r = cell_msg_send(peer_port, wire + i, step, NULL, 0, SYS_MSG_NOW | SYS_MSG_ROOM);
+        if (r == SYS_E_AGAIN)
+            return queue_peer(wire + i, n - i);
+        if (r != 0)
             return 0;
         i += step;
     }
@@ -2092,7 +2162,7 @@ static void wait_taken(void) {
             cell_event_done();
             continue;
         }
-        if (asset_event(e) || compiler_event(e) || ap_event(e)) {
+        if (asset_event(e) || compiler_event(e) || peer_event(e)) {
             cell_event_done();
             continue;
         }
@@ -2267,7 +2337,7 @@ void cell_main(const struct sys_boot_info* boot) {
                 fail("private build completion");
             continue;
         }
-        if (asset_event(e) || compiler_event(e) || ap_event(e)) {
+        if (asset_event(e) || compiler_event(e) || peer_event(e)) {
             cell_event_done();
             continue;
         }
