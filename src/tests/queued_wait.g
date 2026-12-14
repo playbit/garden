@@ -48,11 +48,33 @@ fn main = {
   await n
   await m
   assert (try map u32 n)[0] == 2 && (try map u32 m)[0] == 1
+  select {
+    recv rx value => {
+      let first = try value
+      assert memsize first == 4096
+    }
+    until 0 => panic "missed saved grant"
+  }
+  select {
+    recv rx value => {
+      let second = try value
+      assert memsize second == 8192
+    }
+    default => panic "missed queued grant"
+  }
   drop hold
   drop held
-  for i in 0..16 {
+  for i in 2..16 {
     let got = try recv rx
     assert memsize got == (i + 1) * 4096
+  }
+  try send tx (try memcreate 4096)
+  select {
+    recv rx value => {
+      let next = try value
+      assert memsize next == 4096
+    }
+    until (monotime () + 1sec) => panic "stale receive credit"
   }
   print "queued_wait: ok\n"
 }

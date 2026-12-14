@@ -94,13 +94,16 @@ fn test g ref std.wgpu.Gpu = {
   var more = true
   while more {
     select {
-      recv g.events e => match e {
-        wgpu.Lost d r m => {
-          if lost || d.id != dev.id || r != wgpu.LOST_DESTROYED then unexpected e
-          print "wgpu_test: the device destroyed and lost: " m "\n"
-          lost = true
+      recv g.events event => {
+        let e = try event
+        match e {
+          wgpu.Lost d r m => {
+            if lost || d.id != dev.id || r != wgpu.LOST_DESTROYED then unexpected e
+            print "wgpu_test: the device destroyed and lost: " m "\n"
+            lost = true
+          }
+          wgpu.Error _ _ _ => unexpected e
         }
-        wgpu.Error _ _ _ => unexpected e
       }
       default => { more = false }
     }
@@ -356,13 +359,16 @@ fn broken g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue = {
   var more = true
   while more {
     select {
-      recv g.events e => match e {
-        wgpu.Error d k m => {
-          if said || d.id != dev.id || k != wgpu.ERROR_VALIDATION then unexpected e
-          print "wgpu_test: a WGSL compile error: " m "\n"
-          said = true
+      recv g.events event => {
+        let e = try event
+        match e {
+          wgpu.Error d k m => {
+            if said || d.id != dev.id || k != wgpu.ERROR_VALIDATION then unexpected e
+            print "wgpu_test: a WGSL compile error: " m "\n"
+            said = true
+          }
+          wgpu.Lost _ _ _ => unexpected e
         }
-        wgpu.Lost _ _ _ => unexpected e
       }
       default => { more = false }
     }
@@ -373,7 +379,7 @@ fn broken g ref std.wgpu.Gpu, dev std.wgpu.Device, queue std.wgpu.Queue = {
 
 -- Nothing on the device's events.
 fn quiet g ref std.wgpu.Gpu = select {
-  recv g.events e => unexpected e
+  recv g.events e => unexpected (try e)
   default => { }
 }
 

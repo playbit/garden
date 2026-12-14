@@ -200,7 +200,7 @@ type Msgb = arr byte
 type RQs = rec o wchan Msgb, n int
 fn trrq xs ref buffer RQs -> opt cap Memory = { trim xs; None; }
 fn consumew w wchan int -> int = { drop w; 7; }
-fn lsel = { var qs = buffer Qs; let w, _ = channel int 1; push qs Qs { w, 0 }; select { send qs[0].tx (trq qs) => { }; default => { }; }; }
+fn lsel = { var qs = buffer Qs; let w, _ = channel int 1; push qs Qs { w, 0 }; select { send qs[0].tx (trq qs) _ => { }; default => { }; }; }
 fn lraw = { var rqs = buffer RQs; let out, _ = endpoint Msgb; push rqs RQs { out, 0 }; var bs = buffer byte; push bs 1; let _ = sendraw rqs[0].o bs[0..1] (trrq rqs); }
 fn lmv = { let w, _ = channel int 1; let _ = send w (consumew w); }
 fn lrawb = { var qs = buffer Qs; let w, _ = channel int 1; push qs Qs { w, 0 }; var bs = buffer byte; push bs 1; let _ = sendraw qs[0].tx bs[0..trq qs] None; }
@@ -244,7 +244,7 @@ fn ldk d cap Display = { var ds = buffer Ds; push ds Ds { d, 0 }; let _ = std.di
 type Wm = rec tx wchan int, m cap Memory
 fn sinkm x Wm -> int = 1
 fn lmw c bool = { let w, _ = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let _ = send (if c then a else b).tx (sinkm b); }
-fn lselw c bool = { let w, _ = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; select { send (if c then a else b).tx (sinkm b) => { }; default => { }; }; }
+fn lselw c bool = { let w, _ = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; select { send (if c then a else b).tx (sinkm b) _ => { }; default => { }; }; }
 fn lpw c bool = { var ps = buffer Pn; var qs = buffer Pn; push qs Pn { "a", 1 }; push (if c then ref ps else ref qs) (mkp (trp qs)); }
 fn lhw c bool = { var ps = buffer Pn; var qs = buffer Pn; push ps Pn { "a", 1 }; push qs Pn { "a", 1 }; (if c then ref ps else ref qs)[0] = mkp (trp qs); }
 fn lmk c bool = { let w, _ = channel int 1; let a = Wm { clone w, try memcreate 4096 }; let b = Wm { clone w, try memcreate 4096 }; let _ = send (if c then a else b).tx 1; let _ = sinkm b; }

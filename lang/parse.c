@@ -1603,7 +1603,7 @@ static uint32_t parse_match(struct parser* p) {
     return n;
 }
 
-/* recv ch x => stmt, send ch v => stmt, until t => stmt or default => stmt:
+/* recv ch x => stmt, send ch v ok => stmt, until t => stmt or default => stmt:
  * one case. until is a word only here, as recv and send are. */
 static uint32_t parse_case(struct parser* p) {
     uint32_t c = node(p, N_CASE, p->pos);
@@ -1611,26 +1611,23 @@ static uint32_t parse_case(struct parser* p) {
     uint32_t arg = 0;
     if (kind(p) == T_DEFAULT) {
         advance(p);
-    } else if (tok_is_word(p, p->pos, "recv")) {
+    } else if (tok_is_word(p, p->pos, "recv") || tok_is_word(p, p->pos, "send")) {
+        int send = tok_is_word(p, p->pos, "send");
         advance(p);
         chan = parse_atom(p);
-        if (chan == 0 || !binding_token(kind(p))) {
-            if (chan != 0) {
-                unexpected(p, "a name");
-            }
+        if (chan == 0)
+            return 0;
+        if (send) {
+            arg = parse_atom(p);
+            if (arg == 0)
+                return 0;
+        }
+        if (!binding_token(kind(p))) {
+            unexpected(p, "a name");
             return 0;
         }
-        arg = leaf(p, N_NAME);
-    } else if (tok_is_word(p, p->pos, "send")) {
-        advance(p);
-        chan = parse_atom(p);
-        if (chan == 0) {
-            return 0;
-        }
-        arg = parse_atom(p);
-        if (arg == 0) {
-            return 0;
-        }
+        uint32_t result = leaf(p, N_NAME);
+        p->u->nodes[c].d = result;
     } else if (tok_is_word(p, p->pos, "until")) {
         advance(p);
         chan = parse_atom(p); /* the deadline */

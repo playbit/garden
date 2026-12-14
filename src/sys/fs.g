@@ -906,7 +906,6 @@ fn authorized owner int -> bool = {
 
 type Sessions = rec
   installed arr 8 opt task int,
-  watcher opt task int,
   count int,
   workers arr SESSIONS opt task int,
   provider shared.Client,
@@ -980,7 +979,7 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, given std.f
   if slot < 0 then {
     sweep table custody
     slot = select {
-      recv retired i => finish table i
+      recv retired i => finish table (try i)
       default => -1
     }
   }
@@ -1006,17 +1005,10 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, given std.f
     }
   } else if a.acknowledge then {
     select {
-      send a.tx std.fs.Reply { status = std.fs.Full } => { }
+      send a.tx std.fs.Reply { status = std.fs.Full } _ => { }
       default => { }
     }
   }
-}
-
--- Forward closure as a final wake so a vault exit also closes idle private sessions.
-fn watch notices rchan std.vault.FsNotice, wake wchan bool -> int = {
-  for _ in notices { if !send wake true then return 0 }
-  let _ = send wake true
-  0
 }
 
 type Opening = rec port opt std.fs.Attach, source bool
@@ -1026,24 +1018,18 @@ fn sessions m ref Mount, mounted std.fs.Status = {
   if mounted != fs.Ok then print "fs: archive unavailable\n"
   var table = Sessions { }
   var custody = journal.Custody { }
-  let wake, changes = channel bool 1
   if let notices = m.notices then if let first = recv notices then {
     var grant = first
     if let tx = grant.out then if let rx = grant.inbox then {
       custody.link = Some (std.vault.link tx rx)
-      table.watcher = Some (spawn coro watch notices wake)
+      m.notices = Some notices
     }
   }
   let ask, checks = channel journal.Check
   table.gate.out = Some ask
   let notify, retired = channel int SESSIONS
-  let _, idle = channel fs.Attach
-  var source = idle
   var transfers = journal.current.pinned
-  if let root = m.source then {
-    source = root
-    transfers = true
-  }
+  if m.source then transfers = true
   if transfers then {
     let port, work = channel shared.Operation 1
     table.provider.out = Some port
@@ -1057,14 +1043,29 @@ fn sessions m ref Mount, mounted std.fs.Status = {
   loop {
     var opening = Opening { }
     select {
-      recv changes _ => sweep table custody
-      recv retired i => { let _ = finish table i }
-      recv m.root a => { opening.port = Some a }
-      recv source a => {
+      recv m.notices change => {
+        if change then { } else m.notices = None
+        sweep table custody
+      }
+      recv retired message => {
+        let i = try message
+        let _ = finish table i
+      }
+      recv m.root message => {
+        let a = try message
+        opening.port = Some a
+      }
+      recv m.source message => {
+        if message then { } else {
+          m.source = None
+          continue
+        }
+        let a = try message
         opening.source = true
         opening.port = Some a
       }
-      recv checks request => {
+      recv checks message => {
+        let request = try message
         let owner = request.owner
         if mounted == fs.Ok && !request.payload && epoch_archive.fence == fs.Unavailable then {
           if let held = custody.link then {

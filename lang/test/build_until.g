@@ -37,7 +37,7 @@ fn main = {
   select { recv rx _ => panic "until: a value from nowhere\n"; until (t1 + 5ms) => print "until: timeout\n" }
   assert monotime () - t1 >= 5ms
   let f = spawn coro feeder (clone tx) 2ms
-  select { recv rx v => print "until: recv " v "\n"; until (monotime () + 1sec) => panic "until: the deadline before the value\n" }
+  select { recv rx v => print "until: recv " (try v) "\n"; until (monotime () + 1sec) => panic "until: the deadline before the value\n" }
   try await f
   let a = spawn coro sleeper (clone tx) 30ms 3
   let b = spawn coro sleeper (clone tx) 10ms 1
@@ -46,15 +46,15 @@ fn main = {
   try await a
   try await b
   try await c
-  let picked = select { recv rx v => v; until (monotime () + 1ms) => 1 }
+  let picked = select { recv rx v => (try v); until (monotime () + 1ms) => 1 }
   print "until: value " picked "\n"
   select { until (monotime () + 1sec) => panic "until: a deadline ahead was ready\n"; default => print "until: default\n" }
-  select { until 0x7fffffffffffffff => panic "until: never came\n"; default => print "until: never\n" }
+  select { until None => panic "until: never came\n"; default => print "until: never\n" }
   let s = spawn coro sleeper (clone tx) 2ms 1
   var woke = 0
   while woke == 0 {
     yield ()
-    select { recv rx v => woke = v; default => { } }
+    select { recv rx v => woke = (try v); default => { } }
   }
   try await s
   print "until: busy\n"

@@ -182,7 +182,7 @@ fn scrolled node u32, dx f32, dy f32 = {
         a.x = a.x + dx
         a.y = a.y + dy
         let went = select {
-          send caretout[0] (encode scene.Up { kind = scene.MsgCaret, caret = a }) => true
+          send caretout[0] (encode scene.Up { kind = scene.MsgCaret, caret = a }) ok => ok
           default => false
         }
         if !went then {

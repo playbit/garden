@@ -121,24 +121,20 @@ fn takeone id int, rx rchan T, done wchan int -> opt T = {
   v
 }
 
--- A second large arrival can block the queue ahead of the very poll
--- that would let us send the offer. Yield to admit those arrivals and
--- take only stashed values. An expired deadline leaves no receive
--- credit and, unlike default, never polls the sender for another value.
+-- Yield to admit early arrivals and make room for the offer.
 fn takeoffer input rchan Offer H T, done wchan int -> opt Opening H T = {
   if let m = recv input then {
     var opening = Opening { msg = m }
     if let rx = opening.msg.rx then {
-      let now = monotime ()
       for _ in 0..BACKLOG {
         yield ()
         select {
-          recv rx v => {
+          recv rx message => if let v = message then {
             var saved = Saved { }
             for b in encode v { push saved.bytes b }
             push opening.early saved
-          }
-          until now => break
+          } else break
+          default => break
         }
       }
       opening.msg.rx = Some rx
@@ -289,7 +285,7 @@ fn deliver s ref State H T, i int, f Frame, v H = {
 fn emit s ref State H T, bytes str -> bool = {
   if s.realtime then {
     select {
-      send s.out (copy bytes) => return true
+      send s.out (copy bytes) ok => return ok
       default => return false
     }
   }
@@ -560,7 +556,7 @@ fn run port Port H T, incoming rchan arr byte, out wchan arr byte, term int, mar
     yield ()
     loop {
       let id = select {
-        recv events v => v
+        recv events v => try v
         default => -1
       }
       if id == -1 then break
@@ -622,7 +618,10 @@ fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wcha
   loop {
     let confirmed = select {
       until (monotime () + 100ms) => false
-      recv incoming _ => true
+      recv incoming record => if record then true else {
+        exit 0
+        false
+      }
     }
     if elapsed clock >= s.term then exit 0
     if confirmed then break
@@ -634,8 +633,10 @@ fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wcha
     var frame = copy ""
     let event = select {
       until (monotime () + 100ms) => -1
-      recv events id => id
-      recv incoming data => {
+      recv events id => try id
+      recv incoming message => {
+        if message then { } else exit 0
+        let data = try message
         if data.len == 0 then s.nextask = 0
         frame = data
         -1

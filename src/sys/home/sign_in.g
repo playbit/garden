@@ -138,11 +138,6 @@ fn begin = {
 -- holds that slot, so the other is tried once.
 fn kept packet str = {
   use std.vault
-  if packet.len == 0 then {
-    keeps = false
-    if depositing || resetting || retrydeposit () then unavailable ()
-    return
-  }
   if let reply = decode vault.Reply packet then {
     if reply.serial != asked || !depositing && !resetting then return
     if resetting then {
@@ -181,6 +176,11 @@ fn kept packet str = {
   }
 }
 
+fn vaultgone = {
+  keeps = false
+  if depositing || resetting || retrydeposit () then unavailable ()
+}
+
 fn disconnected = {
   let unconfirmed = committing || error == Unconfirmed
   available = false
@@ -199,10 +199,6 @@ fn cancel = {
 
 fn reply packet str = {
   use std.account std.ui
-  if packet.len == 0 then {
-    disconnected ()
-    return
-  }
   if packet.len < 9 then return
   let serial = account.serial packet
   if serial != generation && serial != 0 then return

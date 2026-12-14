@@ -90,8 +90,7 @@ enum node_kind {
                  or a constant) or an N_INT, or 0 for _ */
     N_SELECT, /* a = cases */
     N_CASE,   /* tok = recv, send, until or default; a = channel, or the deadline
-                 (until), b = the name bound (recv) or the value sent (send),
-                 c = body */
+                 (until), b = value sent, c = body, d = result binding (recv or send) */
     N_LOOP,   /* a = block */
     N_WHILE,  /* a = condition, b = block */
     N_FOR,    /* tok = name, a = iterated, b = block */

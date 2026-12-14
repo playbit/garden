@@ -217,20 +217,24 @@ fn live g ref std.wgpu.Gpu, r Renderer, s std.wgpu.Surface, input rchan sys.Inpu
     }
     wgpu.asktick g
     select {
-      recv g.rx note => wgpu.heard g note
-      recv g.events e => {
+      recv g.rx note => wgpu.heard g (try note)
+      recv g.events message => {
+        let e = try message
         print "text_wave: FAILED: "
         wgpu.say e
         exit 1
       }
-      recv input e => if e.kind == sys.Key && e.value == 1 then {
-        if e.logical == 32 then {
-          grid = if grid == 1 then 4 else 1
-          if grid == 1 then print "text_wave: single specimen\n" else print "text_wave: 16 specimens\n"
-        }
-        if e.logical == std.scene.KEY_NAMED + 1 then {
-          print "text_wave: presented " drawn " frames\n"
-          return
+      recv input event => {
+        let e = try event
+        if e.kind == sys.Key && e.value == 1 then {
+          if e.logical == 32 then {
+            grid = if grid == 1 then 4 else 1
+            if grid == 1 then print "text_wave: single specimen\n" else print "text_wave: 16 specimens\n"
+          }
+          if e.logical == std.scene.KEY_NAMED + 1 then {
+            print "text_wave: presented " drawn " frames\n"
+            return
+          }
         }
       }
     }

@@ -162,6 +162,7 @@ const ASSETS byte = 7
 type Source = rec
   out wchan arr byte,
   inbox rchan arr byte,
+  wake opt rchan arr byte,
   pending arr 4097 byte,
   used int,
   need int,
@@ -176,31 +177,30 @@ type Transfer = rec
   request arr 8 byte,
   wantby MonoTime
 
--- Forward a terminal sentinel as well as messages. A select receive alone
--- does not wake on closure, so an idle remote subscription also ends.
-fn forward input rchan arr byte, out wchan arr byte = {
-  for packet in input { if !send out packet then return }
-  let _ = send out (copy "")
-}
-
+-- Source records and local changes have independent lifetimes. An empty
+-- fragment carries no command. Only EOF ends the subscription.
 fn incoming source ref Source, wait bool -> arr byte = {
-  var chunk = copy ""
-  if wait then {
-    if let data = recv source.inbox then chunk = data
-  } else {
-    select {
-      recv source.inbox data => chunk = data
-      default => return copy ""
+  let chunk = if wait then select {
+    recv source.wake event => if event then event else {
+      source.wake = None
+      return copy ""
     }
+    recv source.inbox data => data
+  } else select {
+    recv source.wake event => if event then event else {
+      source.wake = None
+      return copy ""
+    }
+    recv source.inbox data => data
+    default => return copy ""
   }
-  fragment source chunk
+  if let data = chunk then return fragment source data
+  source.closed = true
+  copy ""
 }
 
 fn fragment source ref Source, chunk str -> arr byte = {
-  if chunk.len == 0 then {
-    source.closed = true
-    return copy ""
-  }
+  if chunk.len == 0 then return copy ""
   if chunk.len == 1 && chunk[0] == 0 then return copy "\0"
   if chunk[0] == 255 then {
     if source.need == 0 || chunk.len != source.need - source.used + 1 then panic "source fragment"
@@ -227,7 +227,7 @@ fn fragment source ref Source, chunk str -> arr byte = {
 fn sendpart source ref Source, bytes str, deadline MonoTime -> bool = {
   select {
     until deadline => false
-    send source.out (copy bytes) => true
+    send source.out (copy bytes) ok => ok
   }
 }
 
@@ -783,8 +783,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     blobwork.worker = Some (spawn coro blobstreams std.quic.Service { clone q.out } requests)
   }
   let queue, inbox = channel arr byte
-  let _ = spawn coro forward (try rx) (clone queue)
-  var source = Source { out = try tx, inbox = inbox, epoch = epoch }
+  var source = Source { out = try tx, inbox = try rx, wake = Some inbox, epoch = epoch }
   let offer, result = channel opt Profile
   var h = HomeWork { }
   var recover = false
@@ -794,17 +793,16 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     link.queue.home = Some notifyhome
     h.worker = Some (spawn coro homes channelin records (std.vault.share v) commands out (clone queue))
   }
-  let _ = spawn coro unlock setup compartment.profile (std.vault.share v) offer (clone queue) recover
+  let _ = spawn coro unlock setup compartment.profile (std.vault.share v) offer queue recover
   var t = Transfer { }
   var ready = false
   while !ready {
     select {
-      recv result value => { if let _ = value then { ready = true } else return }
-      recv source.inbox chunk => {
-        let command = fragment source chunk
-        if source.closed then return
+      recv result value => { if let _ = try value then { ready = true } else return }
+      recv source.inbox chunk => if let data = chunk then {
+        let command = fragment source data
         let _ = choose t source command
-      }
+      } else return
     }
   }
   var storework = HomeWork { }
@@ -905,8 +903,8 @@ fn homes bindings rchan Boot, updates rchan bool, keeper std.vault.Link, input r
   let _ = spawn coro homeaccount keeper HomeBinding { input, clone dest, false } (clone wake) changes bound
   loop {
     select {
-      recv bindings grant => {
-        var next = grant
+      recv bindings grant => if let binding = grant then {
+        var next = binding
         if let tx = next.tohome then if let rx = next.home then {
           dest = tx
           if !send replace HomeBinding { rx, clone dest, ready } then return 0
@@ -915,11 +913,11 @@ fn homes bindings rchan Boot, updates rchan bool, keeper std.vault.Link, input r
           } else return 0
           if ready then { let _ = send dest (status ()) }
         }
-      }
-      recv updates _ => {
+      } else return 0
+      recv updates event => if event then {
         ready = true
         let _ = send dest (status ())
-      }
+      } else return 0
     }
   }
   0
