@@ -1277,7 +1277,7 @@ func units(_ v: Float) -> String {
     return s == "-0" ? "0" : s
 }
 
-let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run", "surface", "canvas"]
+let nodeKinds = ["?", "group", "box", "?", "cell", "outline", "glyph-run", "surface", "canvas"]
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
@@ -1302,7 +1302,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let backdrop: Float // the backdrop paint's blur, its Gaussian's standard deviation: source[0]
     let flags: UInt32
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
-    let text: String // a text node's string, or what a glyph run says: empty for one that says nothing
+    let text: String // what a glyph run says: empty for one that says nothing
     let glyphs: [String] // a glyph run's placements: each glyph's ID and baseline origin in 26.6 units
     var kindName: String {
         if bar != 0 { return bar == 1 ? "scrollbar" : "scrollbar-x" }
@@ -1366,7 +1366,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if w != 0 || h != 0 { line += " \(units(w))x\(units(h))" }
         line += visW != 0 && visH != 0 ? " visible \(units(visX)),\(units(visY)) \(units(visW))x\(units(visH))"
             : shown ? " not visible" : " not shown"
-        if (kind == 2 && paint != 1) || kind == 3 || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
+        if (kind == 2 && paint != 1) || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
         if kind == 2 && paint == 1 { line += " image" }
         // What an effect makes of the color before it: the catalog's entry by its name, one this reader does not know by its number.
         if (kind == 2 || kind == 6) && paint == 2 { line += effect == 1 ? " effect shimmer" : " effect \(effect)" }
@@ -1378,7 +1378,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if kind == 2 && blur != 0 { line += " blur \(units(blur))" }
         if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(units(scrollX)),\(units(scrollY))" }
         if kind == 6 && withGlyphs { line += " " + glyphs.joined(separator: " ") }
-        if kind == 3 || (kind == 6 && !text.isEmpty) { line += " " + quoted }
+        if kind == 6 && !text.isEmpty { line += " " + quoted }
         if kind == 6 && text.isEmpty && !withGlyphs { line += " \(glyphs.count) glyph\(glyphs.count == 1 ? "" : "s")" }
         if kind == 4 { line += " shows cell \(shows)" }
         if !flagNames.isEmpty { line += " [" + flagNames.joined(separator: " ") + "]" }
@@ -1420,7 +1420,8 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
         }
         description = String(decoding: p[(240 + textSize - saidSize)..<(240 + textSize)], as: UTF8.self)
     } else {
-        description = String(decoding: p[240..<(240 + min(textSize, 256))], as: UTF8.self)
+        guard textSize == 0, saidSize == 0 else { throw Failure("unexpected scene payload") }
+        description = ""
     }
     return TreeNode(cell: u32(p[0..<4]), incarnation: u64(p[496..<504]), tile: u32(p[4..<8]), id: u32(p[n..<(n + 4)]), kind: kind,
                     depth: u32(p[32..<36]), x: f32(p[8..<12]), y: f32(p[12..<16]),

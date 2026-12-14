@@ -186,7 +186,7 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
         v = fill * blurred(q.box - pos.xyxy, q.radii * scale, q.params.y * scale);
     } else {
         var paint = fill;
-        if (kind != 0u) {
+        if (kind == 1u) {
             let at = q.source.xy + ((pos - q.box.xy) / scale) * q.source.zw;
             let ax = axis(at.x, q.source.z / scale, q.limit.x, q.limit.z);
             let ay = axis(at.y, q.source.w / scale, q.limit.y, q.limit.w);
@@ -206,7 +206,6 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
             }
             if (wx * wy <= 0.0) { discard; }
             paint = sum / (wx * wy);
-            if (kind == 2u) { paint = fill * paint.a; }
         }
         let edges = q.box - pos.xyxy;
         let cov = cover(edges, q.radii * scale);

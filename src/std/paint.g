@@ -1,6 +1,6 @@
 -- std.paint: draws in order become instances and passes, in linear
 -- Display P3, on a texture view the caller owns (docs/scene.md 3.1). It
--- knows a box, an image, a glyph and an outline, each inside a clip, and
+-- knows a box, an image and an outline, each inside a clip, and
 -- nothing of nodes, time or clients. A cell has one painter: its
 -- pipeline, the instances staged for the part being drawn and the
 -- textures made with it are this library's, and nothing else is kept
@@ -8,7 +8,7 @@
 --
 --     std.paint.start g device queue format     once, with the cell's device
 --     std.paint.begin g screen rounds           a frame onto a target of that size and scale
---     std.paint.box clip box fill dim           draws, in order: box, image, glyph, contour,
+--     std.paint.box clip box fill dim           draws, in order: box, image, contour,
 --                                               std.paint.glyphs.run and std.paint.emoji.run
 --     std.paint.backdrop g under clip box blur tint turn     a box of what is under it on
 --                                               the target under, blurred: glass, in TURNS turns
@@ -24,7 +24,7 @@
 -- RGBA16Float fill and border, and params the border width and shadow
 -- blur in units. source holds the texel at the origin and the texels per
 -- unit, or the four numbers of another pipeline (shade). limit holds the
--- texture edges the draw may read. kind identifies the box, image, glyph
+-- texture edges the draw may read. kind identifies the box, image
 -- or outline, its DIM bit and the rounded clips it is inside.
 --
 -- The fragment stage fs is shaded of the instance's fill, ink: shaded
@@ -58,7 +58,7 @@
 -- Gaussian's integral summed numerically it is within 0.00054 of full
 -- coverage for a blur of a pixel or more, 0.00215 for half a pixel and
 -- 0.01381 for a quarter (tests.canvas).
-const SHADER str = blob "C8dKoQXH9z9NHnk7xTiuwp9CPCSxxRmPtyXLrFMX6wT6"
+const SHADER str = blob "D8VEsVTCaTR874GTmnULymCs7Dc2JuTVG2FE38wSJPJ"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -90,7 +90,7 @@ type Instance = rec
   first u32,
   pad u32
 
-type QuadKind = enum#u32 BoxQuad#0 | ImageQuad#1 | GlyphQuad#2 | OutlineQuad#3
+type QuadKind = enum#u32 BoxQuad#0 | ImageQuad#1 | OutlineQuad#3
 
 const FLAG_DIM u32 = 4
 
@@ -268,9 +268,7 @@ fn fade v f32 = { batch.fade = v }
 -- The pipeline that draws every box and contour from now on, one that
 -- pipeline made, and the four numbers its stage reads as the
 -- instance's source: the zero pipeline, the painter's own, reads no
--- numbers. An image and a glyph of a fixed-cell face
--- read their source for themselves: none is drawn while a pipeline is
--- named.
+-- numbers. An image reads its own source and needs the default pipeline.
 fn shade p wgpu.RenderPipeline, numbers arr 4 f32 = {
   batch.pipeline = p
   batch.numbers = numbers
@@ -655,12 +653,6 @@ fn rest g ref wgpu.Gpu = if scratch.w != 0 then {
   for i in 0..2 { release g scratch.pair[i] }
   scratch.w = 0
   scratch.h = 0
-}
-
--- A glyph of a fixed-cell face, group's atlas, its ink color.
-fn glyph k Clip, x f32, baseline f32, face text.Face, placed text.Glyph, color u64, group wgpu.BindGroup, dim u32 = {
-  let u = f32 (int placed.id * face.cellw)
-  let _ = quad k { x = x + f32 placed.x, y = baseline + f32 placed.y, w = f32 face.cellw, h = f32 face.cellh } { fill = color, srcx = u, stepx = 1, stepy = 1, limx0 = u, limx1 = u + f32 face.cellw, limy1 = f32 face.cellh, kind = u32 GlyphQuad | dim } group
 }
 
 -- The least an outline's box may be across, in pixels, to be drawn: a

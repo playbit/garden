@@ -1,5 +1,5 @@
 /* tests/typer: a client that types (docs/m5.md 6). One field, a box that
- * asks for input with a text node in it; a click gives it the focus, and
+ * asks for input with a line of glyphs in it; a click gives it the focus, and
  * keys supply their UTF-8 text, backspace takes
  * one back, and the line is put again on every change. Every key message
  * is printed. It presents once per frame for four seconds of the
@@ -7,15 +7,14 @@
  * what the field holds.
  *   ./run.sh compositor=0 gpu=2 input=tests/typer.input frames=250 _build/apps/compositor.g.bin
  * _build/tests/typer.bin _build/apps/gpu.g.bin */
-#include "cell/cell.h"
+#include "tests/scene_label.h"
 
 #define SAY(s)  cell_write(s, sizeof s - 1)
 #define SECONDS 4 /* of the display's frames: the script fits in them */
 
-static const uint8_t* font;
-static char           field[SCENE_TEXT_MAX];
-static uint32_t       length;
-static uint32_t       key_messages;
+static char     field[256];
+static uint32_t length;
+static uint32_t key_messages;
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -42,25 +41,6 @@ static void put(const struct scene_node* n) {
     if (cell_node_put(n) <= 0) {
         fail("NODE_PUT into the ring");
     }
-}
-
-static void text(
-    uint32_t id, uint32_t parent, float x, float y, uint64_t color, const char* s, uint32_t n) {
-    struct {
-        struct scene_node n;
-        char              text[SCENE_TEXT_MAX];
-    } t;
-    memset(&t.n, 0, sizeof t.n);
-    t.n.id = id;
-    t.n.parent = parent;
-    t.n.kind = SCENE_NODE_TEXT;
-    t.n.x = x;
-    t.n.y = y;
-    t.n.color = color;
-    memcpy(t.n.resource, font, sizeof t.n.resource);
-    memcpy(t.text, s, n);
-    t.n.text_size = n;
-    put(&t.n);
 }
 
 static void key(const struct scene_msg_key* k) {
@@ -95,7 +75,11 @@ static void key(const struct scene_msg_key* k) {
         memcpy(field + length, k->text, k->text_size);
         length += k->text_size;
     }
-    text(3, 2, 8, 12, 0x3C00236523652365ULL, field, length);
+    static uint32_t end = 10;
+    uint32_t        next = label(10, 3, 8, 12, 0x3C00236523652365ULL, field, length);
+    while (end > next)
+        cell_assert(cell_node_delete(--end) > 0);
+    end = next;
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -103,7 +87,6 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_scene_open(boot, &info) != 0) {
         fail("opening the scene: run with compositor=0 and the compositor first");
     }
-    font = cell_font();
     struct scene_node n;
     memset(&n, 0, sizeof n);
     n.id = 1; /* the background */
@@ -122,9 +105,14 @@ void cell_main(const struct sys_boot_info* boot) {
     n.h = 40;
     n.color = 0x3C003A753A753A75ULL;
     put(&n);
-    text(3, 2, 8, 12, 0x3C00236523652365ULL, field, 0);
+    /* The group clips the runs to the field. A box paints only itself. */
+    n.id = 3;
+    n.kind = SCENE_NODE_GROUP;
+    n.flags = 0;
+    n.color = 0;
+    put(&n);
     static const char hint[] = "click the field and type; backspace takes one back";
-    text(4, 0, 40, 120, 0x3C0036E0363E35BDULL, hint, sizeof hint - 1);
+    label(4, 0, 40, 120, 0x3C0036E0363E35BDULL, hint, sizeof hint - 1);
     if (info.period_ns == 0) {
         fail("a period of zero");
     }
