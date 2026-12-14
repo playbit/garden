@@ -183,6 +183,9 @@ G_COLD int g_bedrock_msg(
     x.n = 0;
     if (!g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
+        /* No ROOM event can report a change to a local attachment. */
+        if (g_refused == G_BUFFERED)
+            *seq = G_SEQ_DRAIN;
         return 0;
     }
     uint64_t a = (uint64_t)(uintptr_t)p;
@@ -344,7 +347,7 @@ G_COLD int g_buffer_transferable(struct g_chan* first) {
             }
             int64_t r = cell_msg_send(writer, NULL, 0, handles, n, SYS_MSG_NOW);
             if (r == SYS_E_RIGHTS || r == SYS_E_INVALID) {
-                g_refused = G_NO_WAY;
+                g_refused = G_BUFFERED;
                 ok = 0;
             } else if (r != SYS_E_FULL) {
                 G_FAIL("channel: unexpected result checking buffered handles\n");

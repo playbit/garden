@@ -235,6 +235,33 @@ fn buffered = {
   await m
 }
 
+fn release_writer tx wchan wchan cap Memory = { drop tx }
+
+fn drain rx rchan cap Memory = {
+  let m = try recv rx
+  assert memsize m == 4096
+}
+
+-- The outer channel already has room. Only draining the inner queue
+-- can make the writer transferable and wake this select.
+fn retry_writer = {
+  let offer, take = channel cap Memory 1
+  let m = try memcreate 4096
+  try send offer (lend m)
+  let tx, rx = channel cap Memory 1
+  try send tx (try recv take)
+  let outer, back = channel wchan cap Memory 1
+  let _ = try spawn cell release_writer (clone outer)
+  let t = spawn coro drain (clone rx)
+  select { send outer (clone tx) => { } }
+  try await t
+  await m
+  let other = try recv back
+  try send other m
+  let first = try recv rx
+  assert memsize first == 4096
+}
+
 -- Return the second loan first. Only its lender can release the first.
 fn ordered rx rchan cap Memory, held rchan int = {
   let a = try recv rx
@@ -314,6 +341,7 @@ fn main = {
   abandon ()
   nondelegable ()
   buffered ()
+  retry_writer ()
   clone_denied ()
   print "lend: ok\n"
 }

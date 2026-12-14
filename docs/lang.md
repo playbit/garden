@@ -1757,6 +1757,10 @@ send still receives its completion after the capability moves.
   alone wins no case. When another case wins, even a late wake cannot
   send the losing value. As for a local `select`, canceling the task
   leaves the choice pending.
+  If a buffered grant prevents the transfer of a channel, a blocking
+  send case retries when a local reader takes or discards a value from
+  a queue whose messages can hold handles. The grant can be in a
+  channel carried by another queued value.
   A losing case can leave a wake request on a handle the cell keeps.
   When all 128 pending slots are in use, blocking send cases that
   need a new request share a wake for the next free slot. They retry
@@ -1877,7 +1881,9 @@ store changes.
 Either form returns `None` for `SYS_E_BUSY`. A live named child can hold
 the name, a WRITE grant can hold a named one-writer child's table, or
 the replicator can have a writable window on the heap or store. The
-moved argument handles are dropped. A `spawn cell` refused with
+moved argument handles are dropped. Passing a channel whose local buffer
+holds a handle that cannot cross cells ends the spawner with a diagnostic.
+Drain the buffer before passing the channel. A `spawn cell` refused with
 `SYS_E_INVALID` ends the spawner and reports the refusal. Slot or
 object-share exhaustion ends the spawner. A child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an

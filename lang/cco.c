@@ -1246,6 +1246,10 @@ void try_fail(struct emitter* em, uint32_t v) {
         em->indent++;
         emit_fail(em, "send across cells: no room for the message or another pending send");
         eclose(em);
+        eline(em, "if (co->refused == G_BUFFERED) {");
+        em->indent++;
+        emit_fail(em, "send: a buffered handle cannot be transferred");
+        eclose(em);
         eline(em, "if (co->refused == G_NO_WAY) {");
         em->indent++;
         emit_fail(em, "send of a value Bedrock will not carry on this channel");
