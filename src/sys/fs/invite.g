@@ -13,7 +13,7 @@ fn read p ref Port, out view byte -> bool = {
   while pos < out.len {
     if !web_read.fill (ref p.wire) then return false
     let n = if out.len - pos < p.wire.end - p.wire.pos then out.len - pos else p.wire.end - p.wire.pos
-    for i in 0..n { out[pos + i] = p.wire.bytes[p.wire.pos + i] }
+    std.blit out[pos..pos + n] p.wire.bytes[p.wire.pos..p.wire.pos + n]
     p.wire.pos = p.wire.pos + n
     pos = pos + n
   }
@@ -41,12 +41,12 @@ fn start p ref Port -> bool = {
 }
 
 fn reply p ref Port, status byte, payload str -> bool = {
-  var frame = buffer 3390 byte
+  var frame = arr 3390 byte
   assert payload.len <= 3373
-  for b in p.tag { push frame b }
-  push frame status
-  for b in payload { push frame b }
-  send p.wire.out (copy frame[0..frame.len])
+  store frame 0 p.tag
+  frame[16] = status
+  std.blit frame[17..17 + payload.len] payload
+  send p.wire.out (copy frame[0..17 + payload.len])
 }
 
 -- Every historical certificate must be transferable to the fresh device.

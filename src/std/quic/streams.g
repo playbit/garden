@@ -194,7 +194,10 @@ fn write s ref State, index int, data str -> Status = {
   if state != Ok then return state
   let p = ref s.slots[index]
   if data.len > p.tx.len - (p.written - p.offered) || data.len > MAXIMUM - p.written then return Again
-  for i in 0..data.len { p.tx[(p.written + i) % p.tx.len] = data[i] }
+  let start = p.written % p.tx.len
+  let first = minimum data.len (p.tx.len - start)
+  blit p.tx[start..start + first] data[0..first]
+  if first < data.len then blit p.tx[0..data.len - first] data[first..data.len]
   p.written = p.written + data.len
   Ok
 }
@@ -396,7 +399,10 @@ fn next s ref State -> arr byte = {
           packet.put b pos p.id
           packet.put b pos p.offered
           packet.put b pos count
-          for j in 0..count { b[pos + j] = p.tx[(p.offered + j) % p.tx.len] }
+          let start = p.offered % p.tx.len
+          let first = minimum count (p.tx.len - start)
+          blit b[pos..pos + first] p.tx[start..start + first]
+          if first < count then blit b[pos + first..pos + count] p.tx[0..count - first]
           pos = pos + count
           p.offered = p.offered + count
           if count > 0 then {

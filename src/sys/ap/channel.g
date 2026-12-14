@@ -68,7 +68,7 @@ fn message p ref Path, state ref std.ap.Session, s ref std.quic.Stream, r ref st
   var data = arr 4000 byte
   let result = std.ap.readmessage state r s n peer { pos bytes =>
     if n > 4089 || p.version != epoch then return false
-    for i in 0..bytes.len { data[pos + i] = bytes[i] }
+    std.blit data[pos..pos + bytes.len] bytes
     true
   }
   if let verified = result then {

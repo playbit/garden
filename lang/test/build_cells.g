@@ -27,12 +27,11 @@
 -- channel not ready; one without waits on a channel of the cell and one
 -- across cells, which a cell two spawns away answers through a handle
 -- that was passed on. Two coroutines receive on one channel across cells,
--- each its value, in order. A canceled receiver finds None, and the credit
--- it left takes the next value into the cell, where the next recv finds
--- it. A send to a cell that returned is false. A select that offers a
--- seventeenth value to a channel of sixteen takes its default while the
--- reader waits elsewhere. An empty string crosses. A select with default polls a
--- channel across cells and gets its values. Sixteen requests of five
+-- each its value, in order. A canceled receiver finds None. The next
+-- receive takes the next value. A send to a cell that returned is false.
+-- A select offering a seventeenth value to a channel of sixteen takes its
+-- default while the reader waits elsewhere. An empty string crosses. A select
+-- with default polls a channel across cells and gets its values. Sixteen requests of five
 -- handles each, buffered before the cell that answers them ran, take no
 -- more records there than it has. Twenty unbuffered channels whose rchans
 -- went to another cell cost their holder no buffer. A select whose first

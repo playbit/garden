@@ -7,9 +7,9 @@
  * key order and opens every photo. The heap's root record holds the
  * count. With tools/corrupt.sh super newer between two boots, the
  * superblock's copy at the device's end serves and the next boot finds
- * every note; with super newer both, the next boot runs from the older
- * superblock and finds one note fewer and its photo gone with it: the
- * transaction held across three spaces. With fork=0 the boot posts into
+ * every note. With super newer both, check the older generation if
+ * it still verifies. Its count, notes and photos must agree. It may
+ * already include the last note. With fork=0 the boot posts into
  * forks of heap and store, and the next boot without it finds the count
  * as it was. */
 #include "cell/cell.h"

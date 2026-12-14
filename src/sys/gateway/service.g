@@ -84,11 +84,6 @@ fn takeReply holder ref ReplyMemory -> opt Mapped = {
 
 -- The producer keeps its writer and gives each reader a READ clone on
 -- the first request with bulk data. A TAKEN carries no bulk data.
-fn fill mem view byte, data str = {
-  let bytes = mem[0..data.len]
-  for i in 0..data.len { bytes[i] = data[i] }
-}
-
 fn submit state ref State, source bool, writer wchan arr byte, request str, data str -> int = {
   if data.len == 0 then return if sendraw writer request None then 0 else CLOSED
   if data.len > TRANSFER_SIZE then return INVALID
@@ -96,7 +91,7 @@ fn submit state ref State, source bool, writer wchan arr byte, request str, data
     if let mem = memcreate TRANSFER_SIZE then state.transfer = mapped mem
   }
   if let obj = state.transfer then {
-    fill obj.bytes data
+    std.blit obj.bytes[0..data.len] data
     let first = if source then !state.sentSource else !state.sentInit
     let ok = if first then sendraw writer request (Some (clone obj.memory)) else sendraw writer request None
     state.transfer = Some obj

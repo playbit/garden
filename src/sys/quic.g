@@ -77,7 +77,7 @@ global resolver std.quic.device.Address
 fn reader c int, s int, gen int, rx rchan arr byte, events wchan Event -> int = {
   for bytes in rx {
     var e = Event { c = c, stream = s, gen = gen, size = bytes.len }
-    if bytes.len <= 2056 then for i in 0..bytes.len { e.body[i] = bytes[i] }
+    if bytes.len <= 2056 then std.blit e.body[0..bytes.len] bytes
     if !send events e then return 0
   }
   let _ = send events Event { c = c, stream = s, gen = gen, size = -1 }
@@ -180,7 +180,7 @@ fn valid q ref std.quic.Request -> bool = {
 fn cachekey q ref std.quic.Request, end int -> arr 32 byte = {
   var tuple = arr 3980 byte
   store tuple 0 Origin { q.port, q.namesize, q.alpnsize, q.casize }
-  for i in 0..end { tuple[8 + i] = q.body[i] }
+  std.blit tuple[8..8 + end] q.body[0..end]
   std.quic.crypto.hmac q.body[end + 2..end + 34] (sha256 tuple[0..8 + end])
 }
 
@@ -546,7 +546,7 @@ fn respond stream ref Stream, op std.quic.Op, result std.quic.Result -> bool = {
   assert n <= 2048
   var response = arr 2056 byte
   store response 0 std.quic.Header { op, result.status }
-  for i in 0..n { response[8 + i] = result.bytes[i] }
+  std.blit response[8..8 + n] result.bytes
   if let out = stream.reply then {
     let sent = select {
       send out (copy response[0..8 + n]) ok => ok
@@ -758,7 +758,7 @@ fn main = {
         let pkt = try message
         if pkt.len == 8 && load u16 pkt 0 == 3 then {
           routed = true
-          for i in 0..4 { resolver.ip[i] = pkt[4 + i] }
+          std.blit resolver.ip pkt[4..8]
         } else incoming lookup connections pkt
         first = 0
         burst = burst + 1

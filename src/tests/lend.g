@@ -371,27 +371,39 @@ fn simultaneous = {
   assert (try map u32 a)[0] == 1
 }
 
--- A canceled pending send returns false even though its loan is in
--- Bedrock. A canceled await must still wait for the actual return.
-fn pending tx wchan cap Memory, done wchan int = {
+-- Withdrawal returns the loan without a borrower. A canceled await
+-- still waits for the actual return before touching the mapping.
+fn pending tx wchan cap Memory, done wchan int, accepted bool = {
   let m = try memcreate 4096
-  assert !send tx (lend m)
+  assert send tx (lend m) == accepted
   await m
   try send done (int (try map u32 m)[0])
 }
 
+-- A poll wins first. Cancellation must preserve both the send result
+-- and the outstanding loan until its borrower releases the grant.
 fn cancel = {
   let tx, rx = channel cap Memory
   let done, result = channel int 1
-  let t = spawn coro pending tx done
+  let t = spawn coro pending tx done false
   yield ()
   drop t
+  if let _ = recv rx then panic "withdrawn loan reached a borrower"
+  assert try recv result == 0
+  let write, read = channel cap Memory
+  let finish, finished = channel int 1
+  let accepted = spawn coro pending write finish true
   yield ()
-  {
-    let m = try recv rx
-    (try map u32 m)[0] = 42
+  select {
+    recv read value => {
+      let grant = try value
+      drop accepted
+      yield ()
+      (try map u32 grant)[0] = 42
+    }
+    default => panic "waiting loan invisible"
   }
-  assert try recv result == 42
+  assert try recv finished == 42
 }
 
 -- A clone attempt must end only this cell. The lender sees the value

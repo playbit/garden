@@ -53,12 +53,15 @@ fn put s ref std.fs.Session, f std.fs.Token, offset int, data str = {
 }
 
 fn reads s ref std.fs.Session, f std.fs.Token, expected str = {
-  use std.fs
+  use std.fs sys.fs.blobs
   var bytes = arr 64 byte
+  for i in 0..bytes.len { bytes[i] = 255 }
   let status, n = fs.read s f 0 bytes
-  assert status == fs.Ok && sys.fs.blobs.same bytes[0..n] expected
+  assert status == fs.Ok && blobs.same bytes[0..n] expected
   let eof, end = fs.read s f 9223372036854775807 bytes
   assert eof == fs.Ok && end == 0
+  assert blobs.same bytes[0..n] expected
+  for i in n..bytes.len { assert bytes[i] == 255 }
 }
 
 fn closeok s ref std.fs.Session, f std.fs.Token, flags int, n u64 -> std.fs.FileInfo = {

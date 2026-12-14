@@ -122,7 +122,7 @@ fn cached g ref wgpu.Gpu, f ref Font, fontdata str, id int, clip text.color.Clip
 fn setup g ref wgpu.Gpu = {
   use wgpu.device
   let dev = renderer.device
-  let kernel = text.colr.module g dev COMPUTE
+  let kernel = outline.gpu.module g dev COMPUTE
   painter = device.createcomputepipeline g dev kernel "main"
   layout = wgpu.compute_pipeline.getbindgrouplayout g painter 0
   wgpu.shader_module.release g kernel
@@ -158,6 +158,7 @@ fn room g ref wgpu.Gpu, n int = {
   wgpu.bind_group_layout.release g b
 }
 
+-- Align the tile rectangle to 16 bytes.
 type Draw = rec
   x0 f32,
   y0 f32,
@@ -169,8 +170,8 @@ type Draw = rec
   alpha u32,
   width f32,
   height f32,
-  slot u32,
   dim u32,
+  pad u32,
   left u32,
   top u32,
   w u32,
@@ -298,10 +299,10 @@ fn tile g ref wgpu.Gpu, u Draw, glyph wgpu.BindGroup, target wgpu.TextureView = 
 }
 
 -- The WGSL is src/std/paint/emoji-compute.wgsl.
-const COMPUTE str = blob "CX6ftc5BHCH59Me6G7DPeE5q6pw5BncNzYfuSTtus8zq"
+const COMPUTE str = blob "79zHFX8dbQ2VugAE5CNyvQrvFinBjAE4f1ASc8ZjzPEd"
 
 -- The WGSL is src/std/paint/emoji-resolve.wgsl.
-const RESOLVE str = blob "8ZU5anhyJ617LWahoiFEZyNJLPiCPy2RFW2Umzo2ZLPo"
+const RESOLVE str = blob "6CcVaqCjkHus4ED9NUSqLNiWKZjqEnqieXhSi3Mq7AN"
 
 -- The first eight bytes of a font's name in hexadecimal, as a scene's
 -- host says a resource's.

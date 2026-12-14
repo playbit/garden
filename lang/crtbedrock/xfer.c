@@ -170,36 +170,59 @@ static int g_count_reader(struct g_chan* ch) {
     return 1;
 }
 
-/* Keep all outstanding pulls on one handle. A select or cancellation
- * can leave credit on a record with no waiter. In that case the next
- * event can serve a parked alias. Retry deferred pulls when the CQ drains,
- * including after a close, move, or drop of the previous reader. */
+/* Aliases share one blocking credit. Another record can take a
+ * delivery already posted for a waiter which left. */
 static int g_deferred_pulls;
 
 static void g_alias_pull(struct g_chan* ch) {
-    struct g_chan* owner = ch;
     for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
         struct g_chan* other = &g_chans[i];
-        if (!other->live || !other->bedrock_r || other->receiver != ch->receiver)
-            continue;
-        if (other->credits) {
+        if (other->live && other->bedrock_r && other->receiver == ch->receiver && other->credits) {
             g_deferred_pulls = 1;
             return;
         }
-        if (other->then_seq)
-            owner = other; /* a send already pending when the alias arrived */
     }
-    if (owner != ch)
-        g_deferred_pulls = 1;
-    g_pull_push(owner->bedrock_r, 1);
-    owner->credits = 1;
-    owner->asked = g_rings;
+    g_pull_push(ch->bedrock_r, 1);
+    ch->credits = 1;
+    ch->asked = g_rings;
 }
 
-/* One credit per receiver parked on the record, at most what a completion
- * queue holds with the one a pending send's completion will make
- * (then_seq, g_bedrock_ride); a settling record pulls once the queue was read
- * out. */
+/* Subtract only unused demand. Credits include accepted messages still
+ * in the CQ. A poll or explicit prefetch belongs to its own reader. */
+G_COLD void g_bedrock_unwait(struct g_chan* ch) {
+    struct g_chan* owner = ch;
+    uint32_t       want = 0;
+    if (ch->aliased) {
+        for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+            struct g_chan* other = &g_chans[i];
+            if (other == ch || !other->live || !other->bedrock_r || other->receiver != ch->receiver)
+                continue;
+            if (other->credits > other->polled)
+                owner = other;
+            for (int32_t n = other->recvq; n; n = g_node(n)->next)
+                want++;
+        }
+    }
+    if (owner->credits <= owner->polled)
+        return;
+    for (int32_t n = ch->recvq; n; n = g_node(n)->next)
+        want++;
+    if (want < owner->polled)
+        want = owner->polled;
+    if (owner->credits <= want)
+        return;
+    uint32_t surplus = owner->credits - want;
+    int64_t  removed = hcall_flags(
+        SYS_OP_MSG_RECV, SYS_RECV_CANCEL, owner->bedrock_r, surplus, 0, 0, 0, 0);
+    if (removed < 0 || removed > surplus)
+        G_FAIL("recv: Bedrock refused credit withdrawal\n");
+    owner->credits -= (uint32_t)removed;
+    g_pulls = 0;
+    g_rings++;
+}
+
+/* One credit per parked receiver up to the CQ bound. A settling
+ * record pulls once the queue has been read out. */
 G_COLD void g_bedrock_pull(struct g_chan* ch) {
     if (ch->bedrock_r == 0 || g_recv_dead(ch) || ch->settling) {
         return;
@@ -210,7 +233,7 @@ G_COLD void g_bedrock_pull(struct g_chan* ch) {
         return;
     }
     uint32_t want = 0;
-    uint32_t most = SYS_CQ_ENTRIES - (ch->then_seq != 0);
+    uint32_t most = SYS_CQ_ENTRIES;
     for (int32_t n = ch->recvq; n != 0 && want < most; n = g_node(n)->next) {
         want++;
     }
@@ -221,6 +244,56 @@ G_COLD void g_bedrock_pull(struct g_chan* ch) {
     }
 }
 
+/* First message held aside from a full CQ to leave a slot for a wakeup.
+ * It remains ahead of every ordinary event (g_bedrock_make_room). */
+static struct sys_event* g_saved_message;
+
+/* A shared pull can deliver to a handle whose last reader just left.
+ * Once the handle has moved, been dropped or retired its pulls, Bedrock
+ * can post nothing more for it. Keep already accepted messages in order,
+ * routing them to a surviving alias. Unread CQ slots belong to this cell
+ * (cell/sys.h, Protocol). Explicit polls stay with the original reader. */
+static void g_reader_left(struct g_chan* ch, const struct g_xfer* moved) {
+    if (!ch->aliased || ch->credits <= ch->polled)
+        return;
+    struct g_chan* next = NULL;
+    for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
+        struct g_chan* other = &g_chans[i];
+        if (other == ch || !other->live || !other->bedrock_r || !other->readers
+            || other->receiver != ch->receiver || g_recv_dead(other))
+            continue;
+        /* A single send can move several aliases out together. */
+        if (moved) {
+            uint32_t k = 0;
+            while (k < moved->n && moved->caps[k].handle != (uint64_t)other->bedrock_r)
+                k++;
+            if (k != moved->n)
+                continue;
+        }
+        next = other;
+        if (other->recvq)
+            break;
+    }
+    if (!next)
+        return;
+    uint32_t skip = ch->polled;
+    for (uint32_t i = 0; i <= SYS_CQ_ENTRIES; i++) {
+        const struct sys_event* e = i == 0 ? g_saved_message : cell_event_peek(i - 1);
+        if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)ch->bedrock_r)
+            continue;
+        if (skip) {
+            skip--;
+            continue;
+        }
+        ((struct sys_event*)e)->endpoint = (uint64_t)next->bedrock_r;
+        if (!next->settling)
+            next->credits++;
+    }
+    ch->credits = 0;
+    if (next->recvq)
+        g_bedrock_pull(next); /* replace an unused pull retired with the handle */
+}
+
 #if G_PREFETCH_BYTES
 /* Request a batch from a counted byte channel. Start with a drained stash
  * and enough space for every requested message, so even a caller that
@@ -229,7 +302,7 @@ G_RT int g_bedrock_prefetch(struct g_chan* ch, int64_t count) {
     if (!ch->bedrock || !ch->bedrock_r || ch->events || g_recv_dead(ch) || count < 1 || ch->settling
         || count > SYS_CQ_ENTRIES)
         return 0;
-    if (ch->credits || ch->count || ch->then_seq || (ch->duplex && g_mail_waiting(ch->bedrock_r)))
+    if (ch->credits || ch->count || (ch->duplex && g_mail_waiting(ch->bedrock_r)))
         return 1;
     uint32_t room = (uint32_t)count * (uint32_t)g_entry(8 + SYS_MSG_MAX);
     uint32_t off = ch->off;
@@ -260,7 +333,7 @@ G_RT int g_bedrock_prefetch(struct g_chan* ch, int64_t count) {
         ch->cap = SYS_CQ_ENTRIES;
         ch->head = ch->tail = 0;
     }
-    ch->polled = ch->sole_port ? 0 : (uint8_t)n;
+    ch->polled = (uint8_t)n; /* explicit prefetch, independent of parked waiters */
     ch->credits = (uint32_t)n;
     return 1;
 }

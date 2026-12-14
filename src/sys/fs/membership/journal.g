@@ -105,7 +105,7 @@ fn bind account std.vault.FsAccount, invitation str -> std.fs.Status = {
   var bytes = arr ANCHOR byte
   store bytes 0 (load u64 "GRDNMNT1" 0)
   store bytes 8 account
-  for i in 0..invitation.len { bytes[56 + i] = invitation[i] }
+  std.blit bytes[56..56 + invitation.len] invitation
   let saved = write (anchorkey ()) bytes true
   if saved != fs.Ok then return saved
   current = next

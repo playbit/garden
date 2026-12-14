@@ -54,7 +54,7 @@ fn packet h Head, body str -> arr byte = {
   store bytes 5 h.offer
   store bytes 13 h.item
   store bytes 15 h.format
-  for i in 0..body.len { bytes[HEADER + i] = body[i] }
+  blit bytes[HEADER..HEADER + body.len] body
   copy bytes[0..HEADER + body.len]
 }
 
@@ -65,7 +65,7 @@ fn format port ref Link, h Head, name str, promised bool -> bool = {
   if name.len < 1 || name.len > 255 then return false
   var bytes = arr 256 byte
   if promised then bytes[0] = 1
-  for i in 0..name.len { bytes[1 + i] = name[i] }
+  blit bytes[1..1 + name.len] name
   emit port { op = FORMAT, request = h.request, offer = h.offer, item = h.item, format = h.format } bytes[0..name.len + 1]
 }
 

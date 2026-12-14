@@ -3479,10 +3479,8 @@ static void shared_whole(void) {
 
     uint64_t free_before = st.free_pages;
     m_write(0, 0, BLOCK);
-    struct ostore_ptr leaf;
-    ostore_tx_last(&st, &leaf);
+    struct ostore_ptr leaf = st.table.rec[2].top;
     check(forge_form(leaf.place[0]) == OSTORE_FORM_DENSE1, "a dense replacement");
-    check(!memcmp(&leaf, &st.table.rec[2].top, sizeof leaf), "the installed leaf");
     check(free_before - st.free_pages == 11 && !st.next_pages, "one page and two five-page nodes");
     uint64_t first = forge_pg(whole.place[0]);
     for (uint32_t i = 0; i < BLOCK; i++)
@@ -3491,9 +3489,7 @@ static void shared_whole(void) {
     free_before = st.free_pages;
     uint64_t generation = st.generation;
     m_commit(1); /* the same bytes again */
-    struct ostore_ptr last;
-    ostore_tx_last(&st, &last);
-    check(!last.place[0] && st.generation == generation + 1, "unchanged write advances generation");
+    check(st.generation == generation + 1, "unchanged write advances generation");
     check(!memcmp(&leaf, &st.table.rec[2].top, sizeof leaf), "unchanged leaf kept");
     check(st.free_pages == free_before && !st.next_pages, "no allocation or release");
     op_flush(0);

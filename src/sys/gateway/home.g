@@ -65,7 +65,7 @@ fn append kind u32, bytes str = {
   assert 8 + bytes.len <= OUT_SIZE - tail
   store output tail kind
   store output (tail + 4) (u32 bytes.len)
-  for i in 0..bytes.len { output[tail + 8 + i] = bytes[i] }
+  std.blit output[tail + 8..tail + 8 + bytes.len] bytes
   tail = tail + 8 + bytes.len
 }
 
@@ -209,7 +209,7 @@ fn run port ref Output, homeout ref Output, payload str = {
   running = nextid
   runGeneration = generation
   var request = arr 208 byte
-  for i in 0..208 { request[i] = payload[i] }
+  std.blit request payload
   store request 0 running
   emit port RUN_ASKED request
   done homeout kind (int running)
@@ -225,7 +225,7 @@ fn port out ref Output, kind u32, payload str -> bool = {
       let matched = running != 0 && load u32 payload 0 == running
       if matched then running = 0
       if active && (!matched || runGeneration == generation) then {
-        for i in 0..payload.len { outcome[i] = payload[i] }
+        std.blit outcome[0..payload.len] payload
         resultsize = payload.len
       }
       done out kind 0
@@ -325,7 +325,7 @@ fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
     let slot = (first + count) % SLOTS
     saved[slot].last = remaining == 0
     if remaining == 0 then requests = requests + 1
-    for i in 0..msg.len { saved[slot].bytes[i] = msg[i] }
+    std.blit saved[slot].bytes[0..msg.len] msg
     saved[slot].size = msg.len
     count = count + 1
     if requests == STASH || count == SLOTS then {
@@ -357,7 +357,7 @@ fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
     want = 0
     return None
   }
-  for i in 0..msg.len { assembly[have + i] = msg[i] }
+  std.blit assembly[have..have + msg.len] msg
   have = have + msg.len
   if have < want then return None
   want = 0

@@ -52,7 +52,7 @@ fn signal p ref Port, kind byte = {
   packet[0] = kind
   store packet 1 epochid
   if kind == READY then {
-    for i in 0..32 { packet[33 + i] = ids[i] }
+    std.blit packet[33..65] ids[0..32]
     emit p packet
   } else emit p packet[0..33]
 }
@@ -192,7 +192,7 @@ fn compare p ref Port, pulling bool -> bool = {
       kvts.KEY => {
         if wants.len >= GENERATIONS || count != 40 then refuse ()
         var k = arr 40 byte
-        for i in 0..k.len { k[i] = wire[i] }
+        std.blit k wire[0..count]
         push wants k
       }
       kvts.INPUT => {
@@ -226,7 +226,7 @@ fn take p ref Port, owner ref Link, k Key -> bool = {
   let size = int (load u32 header 0)
   if size < 1 || size > peer.MAX then refuse ()
   var digest = arr 32 byte
-  for i in 0..digest.len { digest[i] = k[8 + i] }
+  std.blit digest k[8..k.len]
   let _ = local owner { op = 3, index = int serial, size = size, digest = digest }
   var off = 0
   while off < size {

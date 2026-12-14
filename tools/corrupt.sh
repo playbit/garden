@@ -10,12 +10,14 @@
 #                                                 front copy, or of both
 #
 # One byte, the first of the page or the copy, XOR 0xFF: the hash or the
-# check over it fails on the next read. Bedrock's commit line names where the
-# first block that stored something went: "node at page <n> and <m>,
-# pages from <p>", the two copies of its level 1 node and the first of
-# the pages it wrote, or "whole at page <w>". A data page has no second
-# copy and no older revision: the next boot names it and its block cannot
-# be read. A node's second copy serves when its first is broken; with
+# check over it fails on the next read. On the stopped, undamaged image, run
+#   gmake _build/storeverify
+#   _build/storeverify <image> --places
+# Use the physical page after "at" for a data page or each node copy.
+# See docs/revisions.md section 6 for tests/pages.
+#
+# A data page has no second copy. The next boot names it and its block
+# cannot be read. A node's second copy serves when its first is broken; with
 # both broken the node is lost, and every block under it with it. A dense
 # level 1 node is five pages, its places in the fifth: `page <n + 4>`
 # breaks those, which the node's check finds. "newer" is the superblock

@@ -107,8 +107,8 @@ delta extents are in this file's history.
   disposable: a load that finds no free unit of its kind takes such
   a shadow's before it evicts a block, and that block is hashed at its
   commit, so each kind holds as many loaded blocks as it did without
-  shadows. A commit reports how
-  many of its blocks were hashed without one. A shadow stays with the
+  shadows. Bedrock counts the blocks it compared with a shadow and
+  reports the total at shutdown. A shadow stays with the
   unit until eviction, spill, commit or discard. A private leaf always compares
   against the committed base on its next rewrite.
 - **The diff.** At commit, a dirty block with a shadow is compared to it
@@ -191,7 +191,11 @@ includes 2 MiB for heap block zero if no existing unit holds it.
   run, the fold, the block written whole, the zero hashes.
 - `bedrock/store.c`, which embeds it: the diff of a block against its shadow
   and the pages a small unit holds, made the core's bits of what may
-  have changed.
+  have changed. The store counts each block it accepts in a transaction,
+  including unchanged writes, discards and adopted private leaves. Bedrock
+  reports the largest such count at shutdown alongside the totals for
+  commits, pages, nodes, folds and flushes. A successful commit needs no
+  console output. Read errors still report the affected places.
 - `bedrock/space.c`: the shadow unit taken at `window_open`, handed to
   `store_tx_write` at commit, freed after; and the node kept per unit,
   filled by every load and handed to every write, since the pool is
@@ -204,23 +208,35 @@ includes 2 MiB for heap block zero if no existing unit holds it.
 
 ## 6) Programs
 
-- **`tests/pages`**: its default store, used raw, grown to 32 blocks on
-  the first boot; one byte written in block 0 and committed: the commit's
-  line says one page, and the drive got a page and two copies of a node,
-  not 2 MiB; a byte in every block: 32 pages; the same page of block 0
-  written and committed 1,000 times, timed: a thousand commits of one
-  page and its block's node, the store's level 2 node above it, and no
-  fold; then ten pages of block 0, one per commit: once the block's pages
-  lie in eight runs, every commit folds the shortest, the commit lines
-  saying two pages, and Bedrock's report at the end the folds; a snapshot
-  mapping of the store reads back every page. Every later boot checks
-  what the boot before left and commits one more value into the page;
-  with `fork=0` it does so on forks of heap and store, leaving the
-  originals as they were. `tools/corrupt.sh node` on a copy of block 0's
-  node between boots: the next boot reports it and reads the other;
-  `tools/corrupt.sh page` on page 7's page: the next boot names the page
-  and ends at its first access to block 0. The bytes are Bedrock's: the
-  pages in every commit line, the totals in its report.
+- [`tests/pages`](../tests/pages.c) grows its default store to 32 blocks.
+  It commits one byte in block 0, then one byte in each block. It times
+  1,000 commits to page 7 of block 0. Ten more single-page writes trigger
+  folds once the block occupies eight runs. The shutdown report gives
+  the total folds. A snapshot checks every mark. Each later boot checks
+  the previous value and commits the next value and its heap record
+  together. With `fork=0` the originals stay unchanged.
+
+  To test recovery, boot `tests/pages` twice on a disposable disk. Stop
+  the guest and find the current locations before damaging any copy.
+
+  ```sh
+  gmake _build/storeverify
+  _build/storeverify disk.img --places
+  ```
+
+  Find the record with logical page 515 (block 1, page 3). For that
+  record, take the physical numbers after `at` for page 7 and both node
+  copies of block 0. Use `P` for page 7, `N` for `node copy 0` and `M`
+  for `node copy 1`. The verifier lists each reachable data page and
+  each page of a level 1 node under the first record that reaches it.
+  Use a separate copy of the disk for each case. Locations can change
+  after a commit.
+
+  - `tools/corrupt.sh -f copy.img node N` breaks the first copy.
+    The next boot reports the damage and reads the second copy.
+    Use `node N M` to break both copies.
+  - `tools/corrupt.sh -f copy.img page P` breaks the data page. The next
+    boot reports the failed hash and faults on first access to block 0.
 - [`tests/pressure`](../tests/pressure.c) maps 514 blocks, writes and
   publishes three revisions and reloads two older snapshots after
   eviction. It checks the latest bytes again after reopening.

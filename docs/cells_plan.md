@@ -212,7 +212,8 @@ a receiver that exits. Exercise desktop startup and the gateway.
 Resolve today's differences explicitly before switching the default.
 A borrowed grant can move locally but cannot be delegated. A local
 queue can hold its own reader. Bedrock limits depth to 16 and checks
-payload size and attachments. A canceled receive can leave a credit.
+payload size and attachments. Preserve the [cancellation rule](lang.md#handles)
+for both placements.
 The choice of code generation must never decide any of these outcomes.
 Keep tests of rights, ownership and FIFO when retiring tests specific
 to migration.

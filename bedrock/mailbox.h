@@ -17,6 +17,7 @@ int64_t mailbox_page_request(struct cell* c, const struct sys_slot* s);
 void    mailbox_page_finish(struct cell* c);
 int64_t op_channel_create(struct cell* c, const struct sys_slot* s);
 int64_t op_msg_send(struct cell* c, const struct sys_slot* s);
+int64_t op_msg_withdraw(struct cell* c, const struct sys_slot* s);
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s);
 int64_t op_cell_ready(struct cell* c, const struct sys_slot* s);
 int64_t read_handles(

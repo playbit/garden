@@ -450,7 +450,17 @@ void cell_cap_close(struct cell* c, struct cap* k) {
     loan_return(&claim);
 }
 
-static void note_push(const struct message* m, uint32_t kind);
+static void note_push(struct message* m, uint32_t kind);
+
+static void discard_caps(uint32_t payer, const struct msg_cap* caps, uint32_t ncaps) {
+    for (uint32_t i = 0; i < ncaps; i++) { /* Bound: SYS_MSG_CAPS */
+        if (payer != OBJECT_OWNER_BEDROCK && object_at(caps[i].object)->kind == SYS_OBJ_SPACE) {
+            share_repay(share_of(payer), 1);
+        }
+        cap_release(caps[i].object, caps[i].rights);
+        loan_return(&caps[i].claim);
+    }
+}
 
 /* Every discard listed, each queue once: a pending sender told CLOSED, the
  * capabilities inside each message released, which may list more. Bound:
@@ -470,15 +480,7 @@ void mailbox_discard(void) {
                 m->pending = 0;
                 note_push(m, SYS_EVENT_CLOSED);
             }
-            for (uint32_t i = 0; i < m->ncaps; i++) { /* Bound: SYS_MSG_CAPS */
-                if (m->payer != OBJECT_OWNER_BEDROCK
-                    && object_at(m->caps[i].object)->kind == SYS_OBJ_SPACE)
-                {
-                    share_repay(share_of(m->payer), 1);
-                }
-                cap_release(m->caps[i].object, m->caps[i].rights);
-                loan_return(&m->caps[i].claim);
-            }
+            discard_caps(m->payer, m->caps, m->ncaps);
             queue_pop(q);
         }
         cell_tell_room(e);     /* a send again is SYS_E_CLOSED: nothing is left to wait for */
@@ -691,7 +693,7 @@ static void pull_after_send(struct cell* k, uint64_t handle, uint32_t object) {
  * sender, if it is still the cell that sent, is owed the event, which
  * mailbox_deliver puts on its CQ as its notes' turn comes, and the pull
  * that rode with the send is made (pull_after_send). */
-static void note_push(const struct message* m, uint32_t kind) {
+static void note_push(struct message* m, uint32_t kind) {
     if (m->sender >= bedrock_cell_count) {
         return; /* Bedrock's own message: nobody waits for it */
     }
@@ -705,6 +707,10 @@ static void note_push(const struct message* m, uint32_t kind) {
      * Retire its pointer before a different queue can reuse this record. */
     if (k->send_waits == m)
         k->send_waits = NULL;
+    if (m->offer) {
+        k->offers[m->offer - 1] = 0;
+        m->offer = 0;
+    }
     if (k->note_count == SYS_SENDS_PENDING_MAX) {
         bedrock_die("bug: a cell owed more notes than it has sends pending");
     }
@@ -1657,6 +1663,64 @@ static uint32_t offer_paid(
     return cost;
 }
 
+/* The ordinary send retains its sequence even if the handle moves.
+ * Deferred IF_SENT applies only to irrevocable submissions: the next
+ * receive of a pending ordinary sender must wait for its actual result. */
+static int64_t track_offer(struct cell* c, uint32_t peer, struct message* m) {
+    for (uint32_t i = 0; i < SYS_SENDS_PENDING_MAX; i++) {
+        if (!c->offers[i]) {
+            c->offers[i] = peer + 1;
+            m->offer = (uint16_t)(i + 1);
+            c->send_waits = NULL;
+            return (int64_t)m->seq;
+        }
+    }
+    bedrock_die("bug: more offers than pending slots");
+}
+
+/* Under bedrock_lock a pending message is either still outside the
+ * buffer, or its completion has already retired the offer. Do not touch
+ * a completion in flight or match by a possibly reused handle. */
+int64_t op_msg_withdraw(struct cell* c, const struct sys_slot* s) {
+    if (s->a == 0 || s->a > INT64_MAX || (s->b | s->c | s->d | s->e | s->f))
+        return SYS_E_INVALID;
+    for (uint32_t i = 0; i < SYS_SENDS_PENDING_MAX; i++) {
+        if (!c->offers[i])
+            continue;
+        uint32_t      peer = c->offers[i] - 1;
+        struct queue* q = object_queue(peer);
+        for (uint32_t j = 0; j < q->count; j++) { /* Bound: SYS_CHANNEL_DEPTH */
+            struct message* m = queue_at(q, j);
+            if (m->seq != s->a || m->offer != i + 1 || m->sender != c->index
+                || m->sender_incarnation != c->incarnation)
+                continue;
+            if (!m->pending || !c->pending)
+                bedrock_die("bug: withdrawing a completed send");
+            c->offers[i] = 0;
+            c->pending--;
+            /* Releasing a last writer or returning a loan can start delivery.
+             * Remove the record first. Only its attachments survive the pop. */
+            uint32_t       payer = m->payer, ncaps = m->ncaps;
+            struct msg_cap caps[SYS_MSG_CAPS];
+            memcpy(caps, m->caps, ncaps * sizeof *caps);
+            queue_withdraw(q, j);
+            if (clipboard_peer(peer)) {
+                clipboard_withdraw();
+            } else {
+                if (q->room_slot)
+                    cell_tell_room(peer);
+                bedrock_queue_left(peer);
+                cell_offer(peer);
+            }
+            discard_caps(payer, caps, ncaps);
+            mailbox_discard();
+            mailbox_deliver(c); /* a shared retry may now have a slot */
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* MSG_SEND (docs/mailbox.md 3, 5): the payload at b (c bytes) and the e
  * handles at d queue at the peer endpoint and go to its takers; then each
  * handle leaves this cell's table, so that a refused send moves nothing.
@@ -1667,7 +1731,8 @@ static uint32_t offer_paid(
  * a ROOM event (waiter_add). */
 int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     const uint32_t flags = SYS_MSG_NOW | SYS_MSG_ROOM;
-    if (s->f != 0 || (s->flags & ~flags) != 0) {
+    bool           offer = s->flags == (SYS_MSG_ROOM | SYS_MSG_OFFER);
+    if (s->f != 0 || (!offer && (s->flags & ~flags) != 0)) {
         return SYS_E_INVALID;
     }
     struct cap* ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
@@ -1693,7 +1758,8 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     /* A port's end: the bytes go to the Mac (docs/m6.md 2). */
     if (clipboard_peer(peer)) {
-        return n == 0 ? clipboard_send(c, s, peer, payload) : SYS_E_INVALID;
+        int64_t r = n == 0 ? clipboard_send(c, s, peer, payload) : SYS_E_INVALID;
+        return offer && r > 0 ? track_offer(c, peer, c->send_waits) : r;
     }
     if (udp_peer(peer)) {
         return n == 0 ? udp_send(payload, s->c) : SYS_E_INVALID;
@@ -1736,7 +1802,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         m->pending = 1;
         c->pending++;
         c->send_waits = m;
-        result = (int64_t)seq;
+        result = offer ? track_offer(c, peer, m) : (int64_t)seq;
     }
     send_done_with(c, sent, caps, n);
     mailbox_discard();
@@ -1769,6 +1835,15 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     }
     const struct object* o = object_at(ep->object);
     struct receiver*     r = cap_receiver(&c->caps, ep); /* the handle's slot's own: no search */
+    if (s->flags == SYS_RECV_CANCEL && s->b != 0) {
+        if (s->b > SYS_CQ_ENTRIES)
+            return SYS_E_INVALID;
+        if (r->pull_handle != s->a)
+            return 0;
+        uint8_t remove = r->credit < s->b ? r->credit : (uint8_t)s->b;
+        r->credit -= remove;
+        return remove;
+    }
     if (s->flags == SYS_RECV_COUNTED || s->flags == SYS_RECV_CANCEL) {
         if (s->b != 0) {
             return SYS_E_INVALID;

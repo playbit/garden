@@ -73,6 +73,6 @@ fn storeid account str -> arr 16 byte = {
   for b in "vault.account.v1" { push input b }
   let hash = sha256 input
   var id = arr 16 byte
-  for i in 0..16 { id[i] = hash[i] }
+  blit id hash[0..16]
   id
 }

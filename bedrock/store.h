@@ -184,8 +184,7 @@ void store_tx_write(
     const uint8_t*       shadow,
     const uint64_t*      held);
 /* Closes the transaction, if one was begun: the generation now current,
- * printed as one line with what it wrote and the time since its begin.
- * Durable at the end of the next flush to begin. */
+ * durable at the end of the next flush to begin. */
 int64_t store_tx_end(void);
 
 /* ---- The flush (docs/store.md, "Writing"; docs/m3.md 3) --------------- */
@@ -215,9 +214,9 @@ uint64_t store_flushed(void);
  * caller that waits for the drive waits for store_flushed to reach. Under
  * the lock. */
 uint64_t store_flush_target(void);
-/* At the end of a run: the commits, the blocks written whole, the nodes,
- * the pages written, the folds, the blocks a shadow told apart, the new
- * spaces born, the steps of the walk and the records on its list. */
+/* At the end of a run: commit count, peak blocks per transaction,
+ * blocks written whole, nodes, pages written, folds, blocks a shadow
+ * told apart, new spaces born, steps of the walk and records on its list. */
 void store_report(void);
 
 #endif /* BEDROCK_STORE_H */

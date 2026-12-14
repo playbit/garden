@@ -2,17 +2,21 @@
 -- messages. It must fit in the ordinary stash whichever reader reserves first.
 type Reply = rec value int, memory opt cap Memory, bytes arr 3968 byte
 
-fn release control wchan int = { try send control 1 }
+fn release control wchan int, reply wchan Reply = {
+  let mem = try memcreate 4096
+  try send reply Reply { value = 42, memory = Some mem }
+  try send control 1
+}
 
--- The local sender runs after the select parks. The credit on replies
--- then brings the Memory grant into the stash before proceed arrives.
-fn peer grants rchan rchan arr byte, replies rchan Reply, proceed rchan int, ack wchan int, first bool = {
+-- The reply uses the parked case's credit before the local case wins.
+-- Its Memory grant must still fit in the stash beside the byte window.
+fn peer grants rchan rchan arr byte, replies rchan Reply, proceed rchan int, ack wchan int, first bool, reply wchan Reply = {
   try send ack 1
   var input = try recv grants
   assert try recv proceed == 1
   if first then assert std.mailbox.prefetch input 16
   let control, ready = channel int
-  let task = spawn coro release control
+  let task = spawn coro release control reply
   select {
     recv replies _ => panic "unexpected early reply"
     recv ready n => assert try n == 1
@@ -34,16 +38,14 @@ fn peer grants rchan rchan arr byte, replies rchan Reply, proceed rchan int, ack
 fn exercise first bool = {
   let tx, rx = channel arr byte 1
   let grant, grants = channel rchan arr byte 1
-  let reply, replies = channel Reply 1
+  let reply, replies = channel Reply
   let notify, proceed = channel int 1
   let ack, progress = channel int 1
-  let _ = try spawn cell peer grants replies proceed ack first
+  let _ = try spawn cell peer grants replies proceed ack first reply
   assert try recv progress == 1
   try send grant rx
   try send notify 1
   assert try recv progress == 2
-  let mem = try memcreate 4096
-  try send reply Reply { value = 42, memory = Some mem }
   try send notify 2
   var bytes = arr 4000 byte
   for i in 0..16 {

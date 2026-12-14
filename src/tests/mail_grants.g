@@ -178,8 +178,8 @@ fn granted grants rchan Grants -> cap Mailbox = {
 
 fn request_alias control wchan Grants = { try sendraw control "B" None }
 
--- The request runs after the select parks. Receiving the grant leaves a
--- credit on the first handle. Keep the duplicate unopened as that handle
+-- The request runs after the select parks. Receiving the grant retires
+-- the losing case’s credit. Keep the duplicate unopened as that handle
 -- goes away and an unrelated signal wakes this cell.
 fn inherited control wchan Grants, grants rchan Grants, ready rchan int = {
   let output, reader = std.mailbox.open (granted (clone grants))

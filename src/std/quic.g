@@ -70,15 +70,16 @@ fn dial q ref Service, ip arr 4 byte, port u16, name str, alpn str, ca str, op O
   if port == 0 || name.len == 0 || name.len > 253 || alpn.len == 0 || alpn.len > 63 || ca.len == 0 || ca.len > 3972 - name.len - alpn.len - extra then return Invalid, None
   let reply, result = channel ConnOffer 1
   var request = Request { head = Header { op = op }, ip = ip, port = port, namesize = u16 name.len, alpnsize = u16 alpn.len, casize = u16 ca.len, reply = reply }
-  for i in 0..name.len { request.body[i] = name[i] }
-  for i in 0..alpn.len { request.body[name.len + i] = alpn[i] }
-  for i in 0..ca.len { request.body[name.len + alpn.len + i] = ca[i] }
+  let caoffset = name.len + alpn.len
+  let end = caoffset + ca.len
+  blit request.body[0..name.len] name
+  blit request.body[name.len..caoffset] alpn
+  blit request.body[caoffset..end] ca
   if op == ConnectOpen then {
-    let end = name.len + alpn.len + ca.len
     request.body[end] = byte (prefix.len % 256)
     request.body[end + 1] = byte (prefix.len / 256)
-    for i in 0..32 { request.body[end + 2 + i] = scope[i] }
-    for i in 0..prefix.len { request.body[end + 34 + i] = prefix[i] }
+    blit request.body[end + 2..end + 34] scope
+    blit request.body[end + 34..end + extra] prefix
   }
   if !send q.out request then return Lost, None
   if let response = recv result then {
@@ -159,7 +160,7 @@ fn write s ref Stream, bytes str -> Status = {
   if bytes.len == 0 || bytes.len > 2048 then return Invalid
   var packet = arr 2056 byte
   store packet 0 Header { op = Write }
-  for i in 0..bytes.len { packet[8 + i] = bytes[i] }
+  blit packet[8..8 + bytes.len] bytes
   if !send s.out (copy packet[0..8 + bytes.len]) then return Lost
   writestatus s Write
 }
@@ -185,7 +186,7 @@ fn readreply op Op, r str, dest ref arr 2048 byte -> Status, int = {
   if r.len >= 8 && r.len <= 2056 then if let h = decode Header r[0..8] then {
     if h.op == op then {
       if h.status == Ok && r.len > 8 then {
-        for i in 8..r.len { dest[i - 8] = r[i] }
+        blit dest[0..r.len - 8] r[8..r.len]
         return Ok, r.len - 8
       }
       if h.status != Ok && r.len == 8 then return h.status, 0

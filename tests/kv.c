@@ -6,8 +6,7 @@
  * root 0, a READ-only mapping, every refusal, kv_verify and kv_compact,
  * then commits store and heap in one transaction with SYNC. Every later
  * boot opens the store by id, reads every entry back, puts one entry, under
- * the same key each time, and commits again; Bedrock's line says how many blocks
- * that took. */
+ * the same key each time, and commits again. */
 #include "cell/cell.h"
 
 #define ENTRIES 1000

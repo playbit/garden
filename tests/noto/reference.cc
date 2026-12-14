@@ -1,5 +1,5 @@
 // Paint the original font through HarfBuzz and Cairo on a floating-point,
-// linear-light surface. The Garden compiler, page data and shader are independent.
+// linear-light surface. This reference uses no Garden paint data.
 #include <hb-ot.h>
 #include <cairo.h>
 #include <algorithm>

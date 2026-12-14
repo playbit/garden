@@ -73,7 +73,7 @@ fn link state ref gateway.State, out ref Output, payload str, q ref Request -> i
   if r.bytes != 40 then return INVALID
   if let obj = state.service.answers.ready then {
     let valid = load u32 obj.bytes 0 == u32 std.gateway.MsgSourceOut && load u32 obj.bytes 4 == 32
-    if valid then for i in 0..32 { q.hash[i] = obj.bytes[8 + i] }
+    if valid then std.blit q.hash obj.bytes[8..40]
     state.service.answers.ready = Some obj
     if valid then return 0
   }

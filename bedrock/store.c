@@ -53,25 +53,14 @@ static uint8_t            zero_hash[SHA256_SIZE]; /* of a page of zeros, at open
  * go on, into the next flush. The core keeps the flush; this is the futex
  * a flush under the lock sleeps on while another thread writes one. */
 #define FLUSH_IDLE    0
-#define FLUSH_WRITING 1               /* begun: the core's flush is the writing thread's */
-#define FLUSH_WRITTEN 2               /* on the drive; the end is to come */
-static volatile uint32_t flush_state; /* a futex: store_flush sleeps on it while WRITING */
-static uint64_t          flushed;     /* the generation on the drive */
-/* The transaction being built, for its line. */
-static int                 tx_open;
-static uint64_t            tx_start_ns;
-static uint32_t            tx_blocks; /* written, changed or not */
-static uint32_t            tx_hashed; /* of them, those hashed whole for want of a shadow */
-static struct ostore_stats tx_before; /* the counts at its begin */
-static int                 tx_first;  /* a block of it stored something: the line names it */
-static uint32_t            tx_first_space;
-static uint32_t            tx_first_index;
-static struct ostore_ptr   tx_first_ptr;              /* where its node or its extent went */
-static uint64_t            tx_first_page;             /* its lowest page written, 0 for none */
-static uint64_t            tx_old_place[STORE_PAGES]; /* a block's places before its write */
-static uint64_t            st_shadowed;               /* the run's blocks a shadow told apart */
-static uint64_t            st_steps;                  /* steps of the walk that did something */
-static uint64_t            st_births;                 /* new spaces a commit named */
+#define FLUSH_WRITING 1                  /* begun: the core's flush is the writing thread's */
+#define FLUSH_WRITTEN 2                  /* on the drive; the end is to come */
+static volatile uint32_t flush_state;    /* a futex: store_flush sleeps on it while WRITING */
+static uint64_t          flushed;        /* the generation on the drive */
+static uint64_t          st_peak_blocks; /* most blocks in one transaction */
+static uint64_t          st_shadowed;    /* the run's blocks a shadow told apart */
+static uint64_t          st_steps;       /* steps of the walk that did something */
+static uint64_t          st_births;      /* new spaces a commit named */
 
 /* Time productive walk steps under the lock, and the last unlink through
  * the flush that frees the last pages. Report once at shutdown. */
@@ -192,7 +181,7 @@ uint64_t store_flush_begin(void) {
     if (!device) {
         return 0;
     }
-    if (tx_open) {
+    if (st.tx_open) {
         bedrock_die("store: flush inside a transaction");
     }
     if (flush_state != FLUSH_IDLE) {
@@ -402,7 +391,7 @@ void store_identity(uint64_t id[2]) {
  * again; a refusal of the tables' memory said and the volume left. */
 static bool grown(void) {
     locked();
-    if (tx_open || st.free_pages - st.promised >= st.pages / 2 || 2 * st.pages > st.largest) {
+    if (st.tx_open || st.free_pages - st.promised >= st.pages / 2 || 2 * st.pages > st.largest) {
         return false;
     }
     uint64_t start_ns = bedrock_now_ns();
@@ -536,7 +525,7 @@ int store_space_listed(uint32_t space) {
 int64_t store_space_born(uint32_t space) {
     locked();
     require_store();
-    if (tx_open) {
+    if (st.tx_open) {
         bedrock_die("store: a birth inside a transaction");
     }
     int64_t e = ostore_born(&st, rec_of(space));
@@ -564,7 +553,7 @@ int store_commit_room(uint32_t births, uint32_t deletes) {
 int64_t store_space_delete(uint32_t space) {
     locked();
     require_store();
-    if (tx_open)
+    if (st.tx_open)
         bedrock_die("store: a delete inside a transaction");
     uint64_t start = bedrock_now_ns();
     int64_t  e = ostore_delete(&st, rec_of(space));
@@ -584,7 +573,7 @@ int64_t store_space_delete(uint32_t space) {
 int64_t store_step(void) {
     locked();
     require_store();
-    if (tx_open) {
+    if (st.tx_open) {
         bedrock_die("store: a step inside a transaction");
     }
     uint64_t start = bedrock_now_ns();
@@ -897,15 +886,6 @@ int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_P
 
 /* ---- Transactions ----------------------------------------------------- */
 
-static void tx_started(void) {
-    tx_open = 1;
-    tx_start_ns = bedrock_now_ns();
-    tx_blocks = 0;
-    tx_hashed = 0;
-    tx_first = 0;
-    ostore_stats(&st, &tx_before);
-}
-
 /* Verify every spilled leaf before a single path, charge or reservation
  * changes. Then hand the existing allocator its own ranges back. */
 int64_t store_publish(const uint32_t* spaces, uint32_t n, uint32_t blocks) {
@@ -944,21 +924,19 @@ int64_t store_publish(const uint32_t* spaces, uint32_t n, uint32_t blocks) {
                 ostore_use_work(&st, &e->pair, 1, OSTORE_RUN_PAGES);
     }
     ostore_tx_reserved(&st, size);
-    tx_started();
     return 0;
 }
 
 void store_adopt(struct store_edit* e) {
     locked();
-    if (!tx_open || ostore_tx_adopt(&st, &e->work) < 0)
+    if (!st.tx_open || ostore_tx_adopt(&st, &e->work) < 0)
         bedrock_die("store: working leaf lost after verification");
-    tx_blocks++;
 }
 
 int64_t store_tx_begin(struct ostore_tx_size size) {
     locked();
     require_store();
-    if (tx_open)
+    if (st.tx_open)
         bedrock_die("store: a transaction begun inside another");
     int64_t e = ostore_tx_begin(&st, size);
     if (e == OSTORE_E_FULL && grown()) {
@@ -970,7 +948,6 @@ int64_t store_tx_begin(struct ostore_tx_size size) {
     if (e < 0) {
         bedrock_die("store: a transaction the core refused");
     }
-    tx_started();
     return 0;
 }
 
@@ -1007,33 +984,10 @@ static void tx_changed(
     }
 }
 
-/* The first block of the transaction that stored something, for the line:
- * where its node or its extent went, and the lowest of its pages written,
- * a place a page did not have before. */
-static void tx_name_first(uint32_t space, uint32_t index, const struct ostore_block* node) {
-    struct ostore_ptr last;
-    ostore_tx_last(&st, &last);
-    if (tx_first || last.place[0] == 0) {
-        return;
-    }
-    tx_first = 1;
-    tx_first_space = space;
-    tx_first_index = index;
-    tx_first_ptr = last;
-    tx_first_page = 0;
-    for (uint32_t i = 0; i < STORE_PAGES; i++) {
-        uint64_t p = node->place[i];
-        if (p != 0 && p != tx_old_place[i] && (tx_first_page == 0 || p < tx_first_page)) {
-            tx_first_page = p;
-        }
-    }
-}
-
 void store_tx_discard(uint32_t space, uint32_t index) {
     locked();
-    if (!tx_open || ostore_tx_write(&st, rec_of(space), index, NULL, NULL, NULL) < 0)
+    if (!st.tx_open || ostore_tx_write(&st, rec_of(space), index, NULL, NULL, NULL) < 0)
         bedrock_die("store: discard outside its admitted transaction");
-    tx_blocks++;
 }
 
 void store_tx_write(
@@ -1045,7 +999,7 @@ void store_tx_write(
     const uint64_t*      held) {
     locked();
     require_store();
-    if (!tx_open) {
+    if (!st.tx_open) {
         bedrock_die("store: a write outside a transaction");
     }
     uint64_t        changed[STORE_PAGES / 64];
@@ -1056,112 +1010,20 @@ void store_tx_write(
     }
     if (shadow != NULL) {
         st_shadowed++;
-    } else {
-        tx_hashed++;
-    }
-    if (!tx_first) {
-        memcpy(tx_old_place, node->place, sizeof tx_old_place);
     }
     if (ostore_tx_write(&st, rec_of(space), index, src, says, node) < 0) {
         bedrock_die("store: tx_write arguments not checked by the caller");
-    }
-    tx_blocks++;
-    tx_name_first(space, index, node);
-}
-
-/* The commit's line, built here and written once: a write to the console
- * is an exit to the host, and the line in two dozen writes was 250 us of
- * every commit of tests/pages, under the lock (docs/measurements/
- * store-v3.md). Bound: each append stops at the buffer's end. */
-struct line {
-    char     buf[256];
-    uint32_t n;
-};
-
-static void line_str(struct line* l, const char* s) {
-    for (; *s != 0 && l->n < sizeof l->buf; s++) {
-        l->buf[l->n++] = *s;
-    }
-}
-
-static void line_u64(struct line* l, uint64_t v) {
-    char     d[20]; /* 2^64 - 1 has 20 digits */
-    uint32_t i = sizeof d;
-    do {
-        d[--i] = (char)('0' + v % 10);
-        v /= 10;
-    } while (v != 0 && i > 0);
-    for (; i < sizeof d && l->n < sizeof l->buf; i++) {
-        l->buf[l->n++] = d[i];
-    }
-}
-
-/* What the commit wrote and where its first block that stored something
- * went, which tools/corrupt.sh takes (docs/store.md). */
-static void tx_say(uint64_t generation) {
-    struct ostore_stats s;
-    struct line         l = { .n = 0 };
-    ostore_stats(&st, &s);
-    uint64_t data = s.data_pages - tx_before.data_pages;
-    uint64_t nodes = s.node_pages - tx_before.node_pages;
-    line_str(&l, "bedrock: commit ");
-    line_u64(&l, generation);
-    line_str(&l, ": ");
-    line_u64(&l, tx_blocks);
-    line_str(&l, tx_blocks == 1 ? " block, " : " blocks, ");
-    line_u64(&l, data);
-    line_str(&l, data == 1 ? " page and " : " pages and ");
-    line_u64(&l, nodes);
-    line_str(&l, nodes == 1 ? " page of nodes, " : " pages of nodes, ");
-    line_u64(&l, (data + nodes) * SYS_PAGE_SIZE);
-    line_str(&l, " bytes, in ");
-    line_u64(&l, (bedrock_now_ns() - tx_start_ns) / 1000u);
-    line_str(&l, " us");
-    if (tx_hashed != 0) { /* the pool had no unit for a shadow, or the caller has none */
-        line_str(&l, ", ");
-        line_u64(&l, tx_hashed);
-        line_str(&l, " hashed without a shadow");
-    }
-    if (tx_first) {
-        line_str(&l, "; space ");
-        line_u64(&l, tx_first_space);
-        line_str(&l, " block ");
-        line_u64(&l, tx_first_index);
-        uint64_t p0 = tx_first_ptr.place[0] & OSTORE_PLACE_PAGE;
-        if (tx_first_ptr.place[0] >> 60 == OSTORE_FORM_WHOLE) {
-            line_str(&l, " whole at page ");
-            line_u64(&l, p0);
-        } else {
-            line_str(&l, ": node at page ");
-            line_u64(&l, p0);
-            line_str(&l, " and ");
-            line_u64(&l, tx_first_ptr.place[1] & OSTORE_PLACE_PAGE);
-            if (tx_first_page != 0) {
-                line_str(&l, ", pages from ");
-                line_u64(&l, tx_first_page);
-            }
-        }
-    }
-    line_str(&l, "\n");
-    if (write_record(BEDROCK_STDERR, l.buf, l.n) < 0) {
-        bedrock_exit(BEDROCK_EXIT_BEDROCK_ERROR);
     }
 }
 
 int64_t store_tx_end(void) {
     locked();
     require_store();
-    if (!tx_open) {
-        struct ostore_stats s;
-        ostore_stats(&st, &s);
-        return (int64_t)s.generation;
-    }
-    int64_t generation = ostore_tx_end(&st);
-    tx_open = 0;
-    if (tx_blocks != 0) {
-        tx_say((uint64_t)generation);
-    }
-    return generation;
+    if (!st.tx_open)
+        return (int64_t)st.generation;
+    if (st.tx_written > st_peak_blocks)
+        st_peak_blocks = st.tx_written;
+    return ostore_tx_end(&st);
 }
 
 void store_report(void) {
@@ -1217,7 +1079,9 @@ void store_report(void) {
     print_u64(BEDROCK_STDERR, s.folds);
     print_str(BEDROCK_STDERR, " folds, ");
     print_u64(BEDROCK_STDERR, st_shadowed);
-    print_str(BEDROCK_STDERR, " blocks diffed by their shadow; ");
+    print_str(BEDROCK_STDERR, " blocks diffed by their shadow; peak transaction ");
+    print_u64(BEDROCK_STDERR, st_peak_blocks);
+    print_str(BEDROCK_STDERR, " blocks, ");
     print_u64(BEDROCK_STDERR, s.flushes);
     print_str(BEDROCK_STDERR, " flushes, ");
     print_u64(BEDROCK_STDERR, s.free_pages);

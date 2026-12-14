@@ -179,11 +179,11 @@ static void g_out_sent(struct g_xfer* x) {
                     g_bedrock_room_gone(ch);
                 }
                 if (ch->bedrock_r == moved) {
+                    g_reader_left(ch, x);
                     g_settled(ch);
                     ch->bedrock_r = 0;
                     ch->closed_r = 1;
                     ch->credits = 0;
-                    ch->then_seq = 0;
                     g_chan_closed(ch, &ch->recvq, &ch->recvq_tail);
                 }
             }
@@ -307,20 +307,21 @@ G_COLD void g_bedrock_last_r(struct g_chan* ch) {
         g_mail_forget(ch->bedrock_r);
     /* With the writer alive the slot stays in Bedrock, so dropping it cannot
      * retire a pull. Only a reader that asked may cancel the shared credit. */
-    if (ch->bedrock_r && ch->bedrock_r == ch->bedrock_w && ch->credits > ch->polled
+    if (ch->bedrock_r && ch->bedrock_r == ch->bedrock_w && ch->credits
+        && (ch->sole_port || ch->credits > ch->polled)
         && hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, ch->bedrock_r, 0, 0, 0, 0, 0) != 0)
         G_FAIL("channel: Bedrock refused to retire a reader's credit\n");
     g_stash_drop(ch);
     ch->room = 0; /* only readers use the stash; a surviving writer needs no extent */
     ch->cap = 0;
     g_settled(ch);
-    ch->credits = 0;
-    ch->then_seq = 0;
     if (ch->bedrock_r != 0) {
         if (ch->bedrock_r != ch->bedrock_w)
             g_bedrock_drop((uint64_t)ch->bedrock_r);
+        g_reader_left(ch, NULL);
         ch->bedrock_r = 0;
     }
+    ch->credits = 0;
     if (ch->writers == 0) {
         ch->live = 0;
     }

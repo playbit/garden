@@ -5,6 +5,9 @@ fn canceled rx rchan cap Memory -> int = {
   0
 }
 
+fn release tx wchan int = { drop tx }
+fn offer tx wchan int, report wchan bool = { try send report (send tx 1) }
+
 fn borrower rx rchan cap Memory = {
   let a = try recv rx
   {
@@ -15,11 +18,12 @@ fn borrower rx rchan cap Memory = {
   (try map u32 a)[0] = 1
 }
 
--- Cross into Bedrock with a loan. Cancel sixteen parked readers,
--- leaving their credits behind, then fill the CQ with Memory grants.
+-- Fill the CQ while sixteen readers are parked. Drop the tasks
+-- after Bedrock accepted the grants but before G dispatches them.
 -- Leave less than one stash free in the 64 KiB channel arena.
 -- No grant can be stashed until the local buffer goes away.
--- Only a startup notice and loan returns can pass the unread grants.
+-- A sender completion, startup notice and loan returns pass the unread grants.
+-- Close wins before drop. Its completion needs a slot in the full CQ.
 fn main = {
   let tx, rx = channel cap Memory 16
   let m = try memcreate 4096
@@ -29,14 +33,21 @@ fn main = {
     drop grant
   }
   await m
+  let out, input = channel int
+  let _ = try spawn cell release (clone out)
+  let report, result = channel bool 1
+  let sender = spawn coro offer out report
+  let hold, held = channel arr 4080 byte 16
   {
     var tasks = buffer 16 task int
     for _ in 0..16 { push tasks (spawn coro canceled (clone rx)) }
     yield ()
+    for i in 0..16 { try send tx (try memcreate ((i + 1) * 4096)) }
   }
+  drop input
+  drop sender
+  assert !try recv result
   yield ()
-  let hold, held = channel arr 4080 byte 16
-  for i in 0..16 { try send tx (try memcreate ((i + 1) * 4096)) }
   let deadline = monotime () + 10ms
   select { until deadline => { } }
   assert monotime () >= deadline

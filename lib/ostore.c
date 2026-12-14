@@ -2448,11 +2448,15 @@ static void release_leaf(struct ostore* s, uint64_t rec, uint64_t b, const struc
     release_block(s, rec, b, old);
 }
 
-/* Install tx_last on the current path. Compare old and new places
+/* Install the replacement leaf on the current path. Compare old and new places
  * before walking the family, which reuses rel_page. A discard has no
  * cached node and a hash-only leaf has no local places to release. */
 static void tx_install(
-    struct ostore* s, const struct ostore_ptr* old, const uint64_t* before, const uint64_t* after) {
+    struct ostore*           s,
+    const struct ostore_ptr* old,
+    const struct ostore_ptr* leaf,
+    const uint64_t*          before,
+    const uint64_t*          after) {
     uint64_t rec = s->tx_rec;
     uint64_t block = s->tx_block;
     if (before) {
@@ -2463,9 +2467,9 @@ static void tx_install(
         release_leaf(s, rec, block, old);
     }
     if (s->table.rec[rec].height == 1) {
-        s->tx_top = s->tx_last;
+        s->tx_top = *leaf;
     } else {
-        s->path[2].node.child[block & (BLOCK - 1)] = s->tx_last;
+        s->path[2].node.child[block & (BLOCK - 1)] = *leaf;
         s->path[2].dirty = 1;
     }
     s->tx_obj = 1;
@@ -2478,7 +2482,6 @@ static void tx_position(struct ostore* s, uint64_t rec, uint64_t block, struct o
         s,
         rec == s->tx_rec ? block > s->tx_block : r->generation != s->tx_gen,
         "store: an object's blocks out of order, or its writes apart");
-    set_zero(s, &s->tx_last, 1);
     s->tx_written++;
     if (rec != s->tx_rec) {
         object_finish(s);
@@ -2506,13 +2509,16 @@ int64_t ostore_tx_write(
     }
     struct ostore_ptr old[OSTORE_LEVELS + 1];
     tx_position(s, rec, block, old);
+    struct ostore_ptr leaf;
     if (src) {
-        if (!leaf_build(s, src, node, &old[1], &s->tx_last))
+        if (!leaf_build(s, src, node, &old[1], &leaf))
             return 0;
-    } else if (zero_at(s, &old[1], 1)) {
-        return 0;
+    } else {
+        if (zero_at(s, &old[1], 1))
+            return 0;
+        set_zero(s, &leaf, 1);
     }
-    tx_install(s, old, src ? node->place : NULL, s->page_new);
+    tx_install(s, old, &leaf, src ? node->place : NULL, s->page_new);
     if (src) {
         memcpy(node->hash, s->page_hash, sizeof node->hash);
         memcpy(node->place, s->page_new, sizeof node->place);
@@ -2825,15 +2831,10 @@ int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work) {
     tx_position(s, work->rec, work->block, old);
     if (memcmp(&work->leaf, &work->base, sizeof work->base)) {
         private_places(s, work, s->scratch.place, PROMOTE);
-        s->tx_last = work->leaf;
-        tx_install(s, old, s->rel_page, s->scratch.place);
+        tx_install(s, old, &work->leaf, s->rel_page, s->scratch.place);
     }
     memset(work, 0, sizeof *work);
     return 0;
-}
-
-void ostore_tx_last(const struct ostore* s, struct ostore_ptr* out) {
-    *out = s->tx_last;
 }
 
 int64_t ostore_tx_end(struct ostore* s) {

@@ -792,7 +792,7 @@ bedrock-reachable: $(RUNTIME).h
 # beside the model's store, or by run.sh, without a source cell.
 SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/ap/amazon-root-ca-4.der \
     src/std/paint.wgsl src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl \
-    src/std/paint/emoji-resolve.wgsl src/std/outline/gpu.wgsl src/std/text/colr.wgsl \
+    src/std/paint/emoji-resolve.wgsl src/std/outline/gpu.wgsl \
     src/std/fx/shimmer.wgsl src/std/paint/backdrop.wgsl src/sys/ui_gallery.wgsl src/sys/ui_gallery/italic.ttf \
     src/sys/llm/qwen4.wgsl src/tests/llm_engine.ids src/tests/llm_tok/corpus.txt \
     src/tests/wgpu_limits.wgsl
@@ -1177,64 +1177,22 @@ clangd:
 	@cmp --silent .clangd $(B)/clangd.yaml || { mv $(B)/clangd.yaml .clangd; echo "Updated .clangd"; }
 endif
 
-# Optional Noto COLRv1 rendering prototype. Keep its generated vector data
-# out of the live source graph and the release image.
-COLRV1_DIR := $(B)/colrv1
-COLRV1_TREE := $(COLRV1_DIR)/src
-COLRV1_PYTHON ?= python3
-
-.PHONY: colrv1
-colrv1: $(B)/tests/colrv1.g.bin
-
-$(COLRV1_TREE)/tests/colrv1/fixture.g: tests/colrv1/prepare.py tools/ui-assets/colr/prepare_page.py tests/colrv1/paint.wgsl tests/colrv1/Noto-subset.ttf
-	@mkdir -p $(@D)
-	@$(COLRV1_PYTHON) tests/colrv1/prepare.py $@.tmp
-	@mv $@.tmp $@
-
-$(B)/tests/colrv1.g.bin: $(COLRV1_TREE)/tests/colrv1/fixture.g tests/colrv1/cell.g tests/noto/unpack.g $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
-	@ln -sfn $(abspath src/prelude.g) $(COLRV1_TREE)/prelude.g
-	@ln -sfn $(abspath src/std) $(COLRV1_TREE)/std
-	@ln -sfn $(abspath src/sys.g) $(COLRV1_TREE)/sys.g
-	@ln -sfn $(abspath src/sys) $(COLRV1_TREE)/sys
-	@ln -sfn $(abspath tests/noto/unpack.g) $(COLRV1_TREE)/tests/fontfixture.g
-	@ln -sfn $(abspath tests/colrv1/cell.g) $(COLRV1_TREE)/tests/colrv1.g
-	@tools/build-app.sh --emit _build/lang $(COLRV1_TREE) tests.colrv1.main > $(COLRV1_DIR)/cell.c
-	@$(B)/app-backend --direct $(B)/app.env $(COLRV1_DIR)/cell.c $(COLRV1_DIR)
-	@mkdir -p $(@D)
-	@mv $(COLRV1_DIR)/app.bin $@
-
-# Full-face color-glyph acceptance. The immutable pages carry the original
-# glyph IDs. Compile one test cell per page to bound the guest's working set.
+# Optional full-face acceptance. One cell draws the installed font at both sizes.
 NOTO := $(B)/noto
-NOTO_PACK := tools/ui-assets/colr
-$(NOTO)/pages/index.json: $(NOTO)/Noto-COLRv1.ttf $(NOTO_PACK)/pack.py $(NOTO_PACK)/prepare_page.py
-	@$(COLRV1_PYTHON) $(NOTO_PACK)/pack.py $(@D)
+.PHONY: noto
+noto: $(NOTO)/reference $(NOTO)/app.bin $(NOTO)/origin
 
-# The inventory normally writes every page. A missing page can be rebuilt
-# independently from the original glyph IDs, including under parallel make.
-.PRECIOUS: $(NOTO)/pages/page-%.bin
-$(NOTO)/pages/page-%.bin: | $(NOTO)/pages/index.json
-	@$(COLRV1_PYTHON) $(NOTO_PACK)/pack.py $(@D) $(@F)
+$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c $(SRC_TREE) $(B)/app.env $(B)/system-assets
+	@python3 tests/installed-blobs/build.py $@ $<
 
-$(NOTO)/page-%/cell.bin: $(NOTO)/pages/page-%.bin $(NOTO)/pages/index.json tests/noto/cell.g tests/noto/unpack.g tests/noto/fixture.py tests/noto/paint.wgsl tools/build-app.sh $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
+$(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl tools/build-app.sh $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
 	@mkdir -p $(@D)/src/tests/noto
-	@ln -sfn $(abspath src/prelude.g) $(@D)/src/prelude.g
-	@ln -sfn $(abspath src/std) $(@D)/src/std
-	@ln -sfn $(abspath src/sys.g) $(@D)/src/sys.g
-	@ln -sfn $(abspath src/sys) $(@D)/src/sys
-	@ln -sfn $(abspath tests/noto/unpack.g) $(@D)/src/tests/fontfixture.g
-	@ln -sfn $(abspath tests/noto/cell.g) $(@D)/src/tests/noto.g
-	@$(COLRV1_PYTHON) tests/noto/fixture.py $< $(@D)/src/tests/noto/fixture.g
+	@for f in prelude.g std std.g sys sys.g; do ln -sfn "$(abspath src)/$$f" $(@D)/src/$$f; done
+	@ln -sfn $(abspath $<) $(@D)/src/tests/noto.g
+	@python3 -c 'import json,sys; print("const PANELS str =",json.dumps(sys.stdin.read()))' < tests/noto/panels.wgsl > $(@D)/src/tests/noto/panels.g
 	@tools/build-app.sh --emit _build/lang $(@D)/src tests.noto.main > $(@D)/cell.c
 	@$(B)/app-backend --direct $(B)/app.env $(@D)/cell.c $(@D)
-	@mv $(@D)/app.bin $@
 
-.PHONY: noto
 $(NOTO)/reference: tests/noto/reference.cc
 	@mkdir -p $(@D)
 	@$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror $< $$(pkg-config --cflags --libs harfbuzz cairo) -o $@
-
-noto: $(NOTO)/pages/index.json $(NOTO)/reference $(B)/app.env
-	@goals=$$(python3 -c 'import json,sys; print(" ".join("$(NOTO)/pages/%s $(NOTO)/%s/cell.bin" % (p["file"], p["file"][:-4]) for p in json.load(open(sys.argv[1]))["pages"]))' "$<") || exit 1; \
-	test -n "$$goals" || { echo "noto: empty page list in $<" >&2; exit 1; }; \
-	$(MAKE) $$goals

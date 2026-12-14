@@ -41,7 +41,7 @@ fn rootRows b str, out ref Output, result int, trial bool -> int = {
     store root 0 (u32 i)
     store root 4 (if u32 i == booted then u32 1 else u32 0)
     let start = 8 + i * 1280
-    for j in 0..1280 { root[8 + j] = b[start + j] }
+    std.blit root[8..root.len] b[start..start + 1280]
     emit out ROOT root
   }
   result
@@ -69,7 +69,7 @@ fn request kind u32, b str -> Request = {
     q.size = u64 b.len
   } else if kind == u32 std.gateway.MsgStart then {
     q.kind = INIT_START
-    for i in 0..32 { q.hash[i] = b[i] }
+    std.blit q.hash b[0..32]
     if b.len == 48 then {
       q.cell = load u64 b 32
       q.incarnation = load u64 b 40
@@ -78,33 +78,33 @@ fn request kind u32, b str -> Request = {
     q.flags = load u32 b 32
     q.size = u64 (load u32 b 36) << 20
     let n = length b[40..272]
-    if n < 232 then for i in 0..n { q.name[i] = b[40 + i] }
+    if n < 232 then std.blit q.name[0..n] b[40..40 + n]
   } else if kind == PIN then {
     q.kind = INIT_PIN
-    for i in 0..32 { q.hash[i] = b[i] }
+    std.blit q.hash b[0..32]
     let n = length b[32..280]
-    if n <= 240 then for i in 0..n { q.name[i] = b[32 + i] }
+    if n <= 240 then std.blit q.name[0..n] b[32..32 + n]
   } else if kind == UNPIN || kind == RETIRE then {
     q.kind = if kind == UNPIN then INIT_UNPIN else INIT_RETIRE
-    if length b == b.len then for i in 0..b.len { q.name[i] = b[i] }
+    if length b == b.len then std.blit q.name[0..b.len] b
   } else if kind == STAGE then {
     q.kind = INIT_STAGE
-    for i in 0..32 { q.hash[i] = b[i] }
-    for i in 0..32 { q.initHash[i] = b[32 + i] }
+    std.blit q.hash b[0..32]
+    std.blit q.initHash b[32..64]
     let n = length b[64..1088]
     if n == 1024 then return Request { }
-    for i in 0..n { q.name[i] = b[64 + i] }
+    std.blit q.name[0..n] b[64..64 + n]
   } else if kind == ACTIVATE then {
     if b.len == 0 then return Request { kind = INIT_HALT, flags = 1 }
     q.kind = INIT_ACTIVATE
-    for i in 0..32 { q.hash[i] = b[i] }
+    std.blit q.hash b[0..32]
     if b.len == 36 then {
       q.flags = load u32 b 32
       if q.flags != 1 then return Request { }
     }
   } else if kind == STAGE_SOURCE then {
     q.kind = INIT_STAGE_SOURCE
-    for i in 0..32 { q.hash[i] = b[i] }
+    std.blit q.hash b[0..32]
   } else {
     q.kind = if kind == u32 std.gateway.MsgBinaries then INIT_BINARIES else match kind {
       COLLECT => INIT_COLLECT

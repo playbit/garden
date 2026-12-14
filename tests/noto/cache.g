@@ -13,19 +13,6 @@ fn register peers ref std.scene.host.PeerCaps, bytes str -> arr 32 byte = {
   hash
 }
 
-fn inventory font str = {
-  use std.text.color
-  var face = try color.open font
-  let d = font[face.colr.off..face.colr.off+face.colr.len]
-  let n = color.u d face.bases 4
-  assert n == 4012
-  for i in 0..n {
-    let id = color.u d (face.bases+4+i*6) 2
-    assert color.paint.compile font face id (color.bounds d face id)
-  }
-  print "color cache: prepared all " n " Noto base glyphs\n"
-}
-
 fn pressure g ref std.wgpu.Gpu, f ref std.paint.emoji.Font, bytes str, fonts ref std.paint.emoji.Fonts, second arr 32 byte = {
   use std.paint.emoji std.text.color std.scene std.scene.store
   let d = bytes[f.face.colr.off..f.face.colr.off+f.face.colr.len]
@@ -65,7 +52,7 @@ fn draw g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, row ref std.scene.s
   paint.emoji.draw g fonts row.resource n.resource (paint.clipto row.clip row.tree.x row.tree.y n.w n.h) (float row.tree.x) (float row.tree.y) n.em (std.scene.store.clampalpha n.color) row.tree.text[0..int n.textsize] 0 sys.desktop.gpu.targets[1].view
 }
 
--- Read back a reference tile in linear Display P3.
+-- Read back the synthetic face in linear Display P3.
 fn reference g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, name arr 32 byte, gid u32, scrolled bool = {
   use std.scene std.scene.store sys.desktop.gpu std.paint.emoji
   let fractional = gid == 37 || gid >= 43 && gid <= 53
@@ -204,28 +191,13 @@ fn main = std.wgpu.runsurface { g _ =>
     pressure g f file.bytes[0..f.size] fonts square
     fonts.active[index] = Some file
   } else assert false
-  var ids = arr 17 u32
-  ids[0] = 1743
-  ids[1] = 3830
-  ids[2] = 3766
-  ids[3] = 37
-  ids[4] = 41
-  ids[5] = 42
-  ids[6] = 43
-  ids[7] = 45
-  ids[8] = 46
-  ids[9] = 47
-  ids[10] = 48
-  ids[11] = 49
-  ids[12] = 50
-  ids[13] = 51
-  ids[14] = 52
-  ids[15] = 53
-  ids[16] = 37
-  for i in 0..ids.len { reference g fonts (if i < 3 then noto else square) ids[i] (i == 16) }
+  reference g fonts square 37 false
+  reference g fonts square 37 true
+  for gid in 41..54 {
+    if gid != 44 then reference g fonts square (u32 gid) false
+  }
   overlap g fonts square
   tiles g fonts square
-  inventory std.text.noto.FONT
 }
 
 -- No rounded clip: what every frame here begins with.
