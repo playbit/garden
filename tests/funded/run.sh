@@ -1,18 +1,26 @@
 #!/bin/sh
-# After gmake, run the G starter as first in a disposable Garden.
+# Run the unmodified G first cell with and without the UDP grant. The
+# second line names ports directly because run.sh adds C init for roles.
 set -eu
-. ./_build/app.env
-dir=_build/tests/funded
-mkdir -p "$dir"
-$APP_CC -c tests/funded/boot.c -o "$dir/boot.o"
-$APP_LD -Wl,--wrap=cell_event_next $APP_OBJS _build/obj/tests/funded.g.o "$dir/boot.o" -o "$dir/start.elf"
-$APP_OBJCOPY -O binary "$dir/start.elf" "$dir/start.bin"
+dir=$(mktemp -d _build/funded.XXXXXX)
+trap 'rm -f "$dir/console" "$dir/agent" "$dir/peer" "$dir/vault"; rmdir "$dir"' EXIT
 counter=_build/tests/funded_counter.g.bin
-./run.sh incognito=1 first=2 prog="$counter" _build/tests/funded_parent.g.bin "$counter" \
-    "$dir/start.bin" > "$dir/console" 2>&1 || {
+parent=_build/tests/funded_parent.g.bin
+starter=_build/tests/funded.g.bin
+check() {
+    expected=$1
+    shift
+    "$@" > "$dir/console" 2>&1 || { cat "$dir/console"; exit 1; }
     cat "$dir/console"
-    exit 1
+    grep -q "^$expected" "$dir/console"
+    grep -q '^funded starts passed' "$dir/console"
+    grep -Eq 'cell [0-9]+: exit 0:' "$dir/console"
 }
-cat "$dir/console"
-grep -q '^funded starts passed' "$dir/console"
-grep -Eq 'cell [0-9]+: exit 0:' "$dir/console"
+
+check 'Instance alone' ./run.sh incognito=1 first=2 prog="$counter" "$parent" "$counter" "$starter"
+
+line="console=hvc0 share=garden driver_async_probe=virtio-pci first=2 prog0=/garden/$counter"
+line="$line quic=0 gateway=0 peer=1 vault=1 gpu=0 fs=0 -- /garden/$parent /garden/$counter /garden/$starter"
+check 'Instance with UDP and ports' _build/vzrun _build/linux/Image _build/initramfs.cpio \
+    "$line" 2048 4 "share=$PWD" disk=_build/store.img incognito=1 display=1 background=1 gpu=1 \
+    "agent=$PWD/$dir/agent" "peer=$PWD/$dir/peer" "vault=$PWD/$dir/vault"

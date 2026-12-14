@@ -414,6 +414,42 @@ static void bedrock_holds(uint32_t endpoint) {
 _Static_assert(
     16 <= SYS_CHANNEL_DEPTH && 16 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
 _Static_assert(SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "binary messages fit after the grants");
+
+/* The first cell receives std.instance.Boot. Its first three slots agree
+ * with init's outgoing messages. A duplex port occupies one slot, even
+ * when it follows the Instance in the same message. */
+static int initial_slots(struct sys_boot_message* m, uint32_t count) {
+    switch (m->kind) {
+        case SYS_BOOT_INSTANCE:
+            m->send.tag = 1; /* instance */
+            if (count == 1)
+                return 1;
+            m->gpu_send.tag = 1; /* UDP port */
+            return 2;
+        case SYS_BOOT_AGENT:
+        case SYS_BOOT_BUILD:
+        case SYS_BOOT_PEER:
+        case SYS_BOOT_BLOB_READ:
+        case SYS_BOOT_VAULT:
+        case SYS_BOOT_GPU:
+            m->gpu_send.tag = 1; /* port */
+            return 1;
+        case SYS_BOOT_WORDS:
+            m->recv.tag = 1; /* boot Space */
+            return 1;
+        case SYS_BOOT_CLIPBOARD: m->clipboard_grant.tag = 1; return 1;
+        case SYS_BOOT_PROGRAM_REQUEST:
+            m->gpu_recv.tag = 1; /* reply writer */
+            return 1;
+        case SYS_BOOT_DISPLAY:
+        case SYS_BOOT_INPUT:
+        case SYS_BOOT_SYSTEM_ASSETS:
+        case SYS_BOOT_BINARY:
+        case SYS_BOOT_GPU_RING:      return sys_boot_slots(m, 1);
+        default:                     return 0; /* Attachment-free options. */
+    }
+}
+
 static void bedrock_send_caps(
     uint32_t                       endpoint,
     const struct sys_boot_message* m,
@@ -423,7 +459,7 @@ static void bedrock_send_caps(
         bedrock_die("bug: too many boot capabilities");
     }
     struct sys_boot_message tagged = *m; /* the capability's slot, by the kind (cell/sys.h) */
-    if (sys_boot_slots(&tagged, ncaps) < 0) {
+    if (initial_slots(&tagged, ncaps) != (int)ncaps) {
         bedrock_die(
             "bug: a boot message of Bedrock's with capabilities its kind's slots do not hold");
     }

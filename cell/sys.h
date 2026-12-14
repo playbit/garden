@@ -1209,10 +1209,12 @@
 /* The one pixel format of a frame buffer, in struct sys_display_info: 4
  * bytes per pixel, in memory B, G, R and a byte nothing reads. */
 #define SYS_DISPLAY_XRGB8888 1
-/* The boot messages (docs/source.md 8): a struct sys_boot_message each,
- * with one capability at most, but for CLIENT's and GPU_CELL's two, each
- * in the slot of its kind (struct sys_cap_slot). Bedrock sends them on the boot endpoint of init,
- * the cell first=<cell> names or the root's init: DISPLAY, INPUT twice,
+/* Each boot message (docs/source.md 8) is a struct sys_boot_message.
+ * Bedrock tags each capability it sends to the first cell in its
+ * std.instance.Boot slot. Only INSTANCE can carry two, the Instance
+ * followed by the UDP port. All other messages from Bedrock carry at
+ * most one. The first cell (first=<cell> or the root's init) receives
+ * these on its boot endpoint: DISPLAY, INPUT twice,
  * INSTANCE, AGENT when the line has gateway= (a root's init: when the agent
  * port is open), PEER when it has peer= or replicator= (a root's init:
  * when the peer port is open), GPU_RING and GPU when it has gpu= (a
@@ -1355,7 +1357,7 @@
 #define SYS_BOOT_AP_SETUP   28 /* init to gateway: SEND-only development provisioning Channel */
 #define SYS_BOOT_FS_CONSENT 29 /* operator-selected invitation action and expected account */
 #define SYS_BOOT_FS_PAYLOAD 21 /* restrict fsclient to this hex descriptor ID */
-#define SYS_BOOT_CLIPBOARD  18 /* untagged capability for init, when a host offers a clipboard */
+#define SYS_BOOT_CLIPBOARD  18 /* device for init when the host offers a clipboard */
 #define SYS_BOOT_GPU_CELL   17
 #define SYS_UDP_DATAGRAM    1
 #define SYS_UDP_ROUTE       3
@@ -1765,8 +1767,10 @@ struct sys_boot_message {
      * RECV, which a program in the language holds as a wchan and an
      * rchan; GPU_CELL's two likewise, in slots of their own, since a
      * slot's handle has one type in the language and the notes of
-     * cell/gpu.h are not a client's messages. The Instance, a space and a
-     * Channel sent to init go beside the payload with no tag. Init gives
+     * cell/gpu.h are not a client's messages. From Bedrock to the first
+     * cell (std.instance.Boot), the last five slots hold the Instance,
+     * boot Space, duplex port (including UDP), program reply writer and
+     * Clipboard device, in that order. Init gives
      * the GPU relay its duplex port in gpu_send. From init to the gateway,
      * INSTANCE uses display. A duplex AGENT, INIT or SOURCE uses gpu_send.
      * A halt-only INIT and AP_SETUP use send for their writers. An offline
