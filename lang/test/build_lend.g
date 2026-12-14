@@ -48,6 +48,10 @@ fn main = {
   let t = spawn coro sized m 12288
   m = try memcreate 4096
   try await t
+  m = m
   assert memsize m == 4096
+  var owner = Some m
+  owner = Some (try owner)
+  assert memsize (try owner) == 4096
   print "lend ok\n"
 }

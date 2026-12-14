@@ -1737,9 +1737,11 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         strcpy(v, tmp);
     }
     assign_place(em, e->a, p, &decl);
-    prepare_overwrite(em, b, p, decl, 0); /* what it held is its no more */
-    assign_value(em, decl, p, v, indirect(em, e->a));
+    /* The value's binding holds it through place evaluation. Its move
+     * mark also protects it when that binding is the destination. */
     consume(em, e->b);
+    prepare_overwrite(em, b, p, decl, 0);
+    assign_value(em, decl, p, v, indirect(em, e->a));
 }
 
 static int stack_result(struct emitter* em, const char* dest, uint32_t want) {
