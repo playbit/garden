@@ -8,7 +8,8 @@
  *
  *  - A record crosses. A channel is a record of the cell's table (lang/crt.c)
  *    until one of its handles leaves the cell, as a field of a message on a
- *    channel that crosses already or as an argument of spawn. Then the
+ *    channel that crosses already or as an argument of spawn. A loan or a
+ *    send needing Bedrock to check transfer rights also crosses. Then the
  *    record is promoted: CHANNEL_CREATE with its depth, SEND on one
  *    endpoint and RECV on the other, what it buffered and what its parked
  *    senders hold sent into the Channel in order, and from then on its

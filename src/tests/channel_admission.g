@@ -1,0 +1,150 @@
+-- run: channel_admission: ok
+
+-- The same assertions run with direct queues and with Bedrock queues.
+-- A failure wins its arm even without a taker. A writer clone is valid.
+type Loop = rec reader opt rchan Loop, writer opt wchan Loop
+
+fn self = {
+  let tx, rx = channel Loop 1
+  assert !send tx Loop { reader = Some (clone rx) }
+  try send tx Loop { writer = Some (clone tx) }
+  select {
+    send tx Loop { reader = Some (clone rx) } ok => assert !ok
+    recv rx _ => panic "skipped a terminal refusal"
+  }
+  var m = try recv rx
+  let w = m.writer
+  drop tx
+  try send (try w) Loop { }
+  let _ = try recv rx
+}
+
+-- A short record followed by full records must leave one whole slot
+-- available after each pop, including at the wrap point.
+fn sizes = {
+  let tx, rx = channel arr byte 2
+  var a = arr 4001 byte
+  try send tx (copy "")
+  for i in 1..7 {
+    a[0] = byte i
+    select {
+      send tx (copy a[0..4000]) ok => try ok
+      default => panic "partial buffer slot"
+    }
+    assert !send tx (copy a[0..4001])
+    select {
+      send tx (copy a[0..4001]) ok => assert !ok
+      default => panic "oversize offer waited for room"
+    }
+    select {
+      send tx (copy "") _ => panic "exceeded declared depth"
+      default => { }
+    }
+    let prior = try recv rx
+    if i == 1 then assert prior.len == 0 else assert prior.len == 4000 && int prior[0] == i - 1
+  }
+  drop tx
+  assert (try recv rx)[0] == 6
+  if let _ = recv rx then panic "oversize value queued"
+  let out, input = channel arr byte 1
+  select {
+    send out (sys.fs.transfer.chunk 2048 a) ok => try ok
+    default => panic "web body needs a waiting reader"
+  }
+  assert (try recv input).len == 2052
+}
+
+-- A packed slice carries its header and padding on the wire. Refusal
+-- must still release the only writer, even when the tail did not fit.
+type Packet = rec reply wchan int, body slice byte
+
+fn packed = {
+  let tx, rx = channel Packet 1
+  var data = arr 3977 byte
+  let last, check = channel int
+  assert !send tx Packet { last, data }
+  if let _ = recv check then panic "oversize packet retained its writer"
+  let out, result = channel int 1
+  try send tx Packet { out, data[0..3976] }
+  let lost, closed = channel int
+  select {
+    recv rx value => {
+      let packet = try value
+      assert packet.body.len == 3976
+      try send packet.reply 42
+    }
+    send tx Packet { lost, data } _ => panic "skipped earlier receiver"
+  }
+  if let _ = recv closed then panic "losing packet retained its writer"
+  assert try recv result == 42
+}
+
+-- Both reservations cannot fit in the local buffer arena at once.
+fn depth = {
+  let a, b = channel arr byte 16
+  let x, y = channel arr byte 16
+  var data = arr 4000 byte
+  for i in 0..16 {
+    data[3999] = byte i
+    try send a (copy data[0..4000])
+    try send x (copy data[0..4000])
+  }
+  for i in 0..16 {
+    assert int (try recv b)[3999] == i
+    assert int (try recv y)[3999] == i
+  }
+}
+
+type Many = rec
+  a opt wchan int,
+  b opt wchan int,
+  c opt wchan int,
+  d opt wchan int,
+  e opt wchan int,
+  f opt wchan int,
+  g opt wchan int,
+  h opt wchan int,
+  i opt wchan int
+
+fn attachments = {
+  let tx, rx = channel Many 1
+  let w, r = channel int 1
+  let last, check = channel int
+  assert !send tx Many { clone w, clone w, clone w, clone w, clone w, clone w, clone w, clone w, last }
+  if let _ = recv check then panic "refusal kept a writer"
+  try send tx Many { clone w, None, clone w, clone w, clone w, clone w, clone w, clone w, w }
+  var first = try recv rx
+  let sent = first.i
+  try send (try sent) 7
+  assert try recv r == 7
+}
+
+-- Both pairs are local by definition. Their endpoints cannot enter a
+-- transferable queue, even when its reader is in this cell.
+fn confined = {
+  let tx, rx = channel int 17
+  let out, input = channel wchan int 1
+  assert !send out (clone tx)
+  drop out
+  if let _ = recv input then panic "deep writer crossed"
+  for n in 0..17 { try send tx n }
+  for n in 0..17 { assert try recv rx == n }
+  let a, b = channel arr 4001 byte 1
+  let give, take = channel rchan arr 4001 byte 1
+  assert !send give (clone b)
+  drop give
+  if let _ = recv take then panic "large reader crossed"
+  let data = arr 4001 byte
+  try send a data
+  assert (try recv b).len == 4001
+}
+
+fn main = {
+  self ()
+  sizes ()
+  packed ()
+  depth ()
+  attachments ()
+  confined ()
+  print "channel_admission: ok\n"
+}

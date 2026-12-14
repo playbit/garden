@@ -120,21 +120,60 @@ static int64_t g_bedrock_ride(
     return r;
 }
 
-/* Local sends can hold a larger payload or more attachments than Bedrock. */
-enum { G_WIRE_BYTES = 1, G_WIRE_CAPS };
-
-static int g_wire_refusal(const struct g_msgt* m, const uint8_t* p, int64_t size) {
+/* Count the wire payload and only present attachments. A local channel
+ * can check its own endpoints, but only Bedrock knows the rights of a
+ * capability. Use the real send for those values, even within one cell. */
+static int g_fits(const struct g_msgt* m, const uint8_t* p, int64_t size) {
     int64_t bytes = size - (m->elem ? 8 : 0);
     if (bytes < 0 || bytes > SYS_MSG_MAX)
-        return G_WIRE_BYTES;
-    if (m->ncaps <= SYS_MSG_CAPS)
         return 0;
+    if (m->ncaps <= SYS_MSG_CAPS)
+        return 1;
     uint32_t present = 0;
     for (uint32_t k = 0; k < m->ncaps; k++) {
         const struct g_capd* d = &g_caps[m->caps + k];
         if ((!d->opt || p[d->opt - 1]) && ++present > SYS_MSG_CAPS)
-            return G_WIRE_CAPS;
+            return 0;
     }
+    return 1;
+}
+
+G_COLD int g_local_admit(struct g_chan* ch, const void* src, int64_t size) {
+    const struct g_msgt* m = &g_msgs[ch->tag];
+    const uint8_t*       p = src;
+    struct g_co*         me = &g_cos[g_current];
+    if (!ch->readers) {
+        me->refused = 0;
+        return 0;
+    }
+    if (!g_transferable(ch)) {
+        if (size <= SYS_MSG_MAX)
+            return 1; /* local-only slice record */
+        goto refuse;
+    }
+    if (!g_fits(m, p, size))
+        goto refuse;
+    int rights = 0;
+    for (uint32_t k = 0; k < m->ncaps; k++) {
+        const struct g_capd* d = &g_caps[m->caps + k];
+        if (d->opt && !p[d->opt - 1])
+            continue;
+        if (d->kind == G_K_W || d->kind == G_K_R) {
+            struct g_chan* end = g_chan_at(*(const int64_t*)(const void*)(p + d->off));
+            if ((end == ch && d->kind == G_K_R) || (!end->bedrock && !g_transferable(end)))
+                goto refuse;
+            rights |= end->bedrock;
+        } else {
+            rights = 1;
+        }
+    }
+    if (rights && !g_promote(ch)) {
+        me->refused = g_refused;
+        return 0;
+    }
+    return 1;
+refuse:
+    me->refused = G_NO_WAY;
     return 0;
 }
 
@@ -152,8 +191,8 @@ static int g_wire_refusal(const struct g_msgt* m, const uint8_t* p, int64_t size
  * with SYS_SENDS_PENDING_MAX sends pending; a refusal of
  * the capability closes a record whose capability arrived, which is then
  * no endpoint with SEND; a refusal of a message with handles, or of an
- * empty one, is false (G_NO_WAY): Bedrock carries no handle of a channel
- * through that channel, and a handle that arrived may be one, and a
+ * empty one, is false (G_NO_WAY): Bedrock refuses the channel's own reader,
+ * and a handle that arrived may be one. A
  * port's end takes no empty message. Any other refusal is a bug in the
  * program and ends the cell. With next, the rchan the sender receives
  * from next, the send may ride with that receive's pull and the WAIT it
@@ -180,15 +219,10 @@ G_COLD int g_bedrock_msg(
     } else if (m->size == 0) {
         G_FAIL("send: a value of this type does not cross cells\n");
     }
-    int wire = g_wire_refusal(m, src, size);
-    if (wire && (flags & SYS_MSG_NOW)) {
+    if (!g_fits(m, src, size)) {
         g_refused = G_NO_WAY;
         return 0;
     }
-    if (wire == G_WIRE_BYTES)
-        G_FAIL("send: a message larger than SYS_MSG_MAX\n");
-    if (wire == G_WIRE_CAPS)
-        G_FAIL("send: more than SYS_MSG_CAPS handles in a message\n");
     x.n = 0;
     if (!g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
@@ -319,16 +353,12 @@ G_COLD uint32_t g_promotion_queues(struct g_chan** todo) {
         struct g_chan        q = *todo[i];
         const struct g_msgt* m = &g_msgs[q.tag];
         int64_t              size = 0;
-        if ((!m->size && !m->elem) || q.cap > SYS_CHANNEL_DEPTH) {
+        if (!g_transferable(&q)) {
             refused = G_BUFFERED;
             break;
         }
         while (!refused && q.count) {
-            uint8_t* p = g_buf_first(&q, &size);
-            if (g_wire_refusal(m, p, size)) {
-                refused = G_BUFFERED;
-                break;
-            }
+            uint8_t*      p = g_buf_first(&q, &size);
             struct g_xfer x = { 0 };
             for (uint32_t k = 0; !refused && k < m->ncaps; k++) {
                 const struct g_capd* d = &g_caps[m->caps + k];
@@ -397,18 +427,14 @@ G_COLD uint32_t g_promotion_queues(struct g_chan** todo) {
  * imported endpoint whole. Selects retry all cases. Ordinary senders
  * keep their order and wait for ROOM or TAKEN as on any Bedrock send. */
 static void g_promote_resume(struct g_chan* ch) {
-    const struct g_msgt* m = &g_msgs[ch->tag];
-    int32_t              head = 0;
-    int32_t              tail = 0;
+    int32_t head = 0;
+    int32_t tail = 0;
     for (int32_t n = g_q_pop(&ch->sendq, &ch->sendq_tail); n != 0;
          n = g_q_pop(&ch->sendq, &ch->sendq_tail)) { /* Bound: the parked senders */
         struct g_co*   co = &g_cos[n / (int32_t)G_WAIT_MAX];
         struct g_wait* offer = g_node(n);
         if (co->status == G_WAIT_SELECT) {
             g_fire(n, -2);
-        } else if (!co->canceled && g_wire_refusal(m, offer->data, offer->size)) {
-            co->refused = G_NO_WAY;
-            g_fire(n, -3);
         } else {
             offer->seq = G_SEQ_ROOM; /* sent below, in the order they parked */
             g_q_push(&head, &tail, n);
@@ -417,6 +443,7 @@ static void g_promote_resume(struct g_chan* ch) {
     ch->sendq = head;
     ch->sendq_tail = tail;
     g_bedrock_resend(ch);
+    ch->slot = 0;
     ch->room = 0; /* the buffer goes back to the arena; a stash comes with a need */
     ch->cap = 0;
     if (--ch->readers != 0) {
@@ -435,12 +462,11 @@ static void g_promote_resume(struct g_chan* ch) {
  * last handle. No local coroutine runs here. Each promotion started by a parked
  * sender visits only channels that are still local. */
 static int g_promote(struct g_chan* first) {
-    static int64_t       other; /* in cell RAM for CHANNEL_CREATE */
-    const struct g_msgt* m = &g_msgs[first->tag];
-    if (!m->size && !m->elem)
-        G_FAIL("channel: values of its type do not cross cells\n");
-    if (first->cap > SYS_CHANNEL_DEPTH)
-        G_FAIL("channel: a buffer of more than SYS_CHANNEL_DEPTH values does not cross cells\n");
+    static int64_t other; /* in cell RAM for CHANNEL_CREATE */
+    if (!g_transferable(first)) {
+        g_refused = G_NO_WAY;
+        return 0;
+    }
 
     struct g_chan* todo[G_CHANNELS_MAX] = { first };
     uint32_t       count = g_promotion_queues(todo);
@@ -471,6 +497,7 @@ static int g_promote(struct g_chan* first) {
         struct g_chan* ch = todo[i];
         if (!g_count_reader(ch))
             G_FAIL("channel: Bedrock refused the pull on a new Channel\n");
+        ch->check_send = 0;
         ch->bedrock = 1;
         ch->writers++;
         ch->readers++;
@@ -541,6 +568,8 @@ G_COLD int g_bedrock_send(struct g_chan* ch, int64_t h, void* src, int64_t size,
 G_RT int g_chan_post(int64_t h, void* src, int64_t size) {
     struct g_chan* ch = g_chan_at(h);
     int64_t        seq = 0;
+    if (ch->check_send && !g_local_admit(ch, src, size))
+        return 0;
     return ch->bedrock ? g_bedrock_msg(ch, src, size, 0, &seq, 0) == 1
                        : ch->readers && g_chan_send_now(ch, src, size);
 }

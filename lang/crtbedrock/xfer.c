@@ -16,8 +16,6 @@
  * (docs/measurements/lang-a7-actors.md). */
 #define G_COLD static __attribute__((noinline))
 
-static int g_promote(struct g_chan* ch);
-
 /* Why g_bedrock_msg did not send, when no close did it: Bedrock has no room for the
  * message or its capabilities and says nothing of when it will (clipboard,
  * network, or a cell at its pending limit), or Bedrock will not carry these

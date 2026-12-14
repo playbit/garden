@@ -1,7 +1,7 @@
 -- expect: ok
 -- run: slicelimit: malformed forms, counts and elements rejected
 -- run: message larger than SYS_MSG_MAX
--- The final local send of 4001 bytes must fail before queueing.
+-- An oversized Channel offer returns false. Encoding still fails.
 type Bits = rec flags slice bool
 type Text = rec name str
 fn reject bytes str = {
@@ -26,7 +26,11 @@ fn main = {
   reject short
   print "slicelimit: malformed forms, counts and elements rejected\n"
   var data = arr 3985 byte
-  let tx, _ = channel Text 4
-  try send tx Text { name = data }
-  panic "sent 4001 bytes"
+  let tx, rx = channel Text 1
+  assert !send tx Text { name = data }
+  try send tx Text { name = data[0..3984] }
+  let got = try recv rx
+  assert got.name.len == 3984
+  let _ = encode Text { name = data }
+  panic "encoded 4001 bytes"
 }
