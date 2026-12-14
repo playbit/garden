@@ -46,16 +46,25 @@ static void retry_write(void) {
     cell_assert(!cell_record_adopt(0, 0) && !cell_record_adopt(1, 0));
 }
 
-/* Put the replica frontier beyond block zero. Give back one grant,
- * enough for metadata but not for a new leaf. A different writer must
- * get that grant back while the replica and the pressure stay open. */
-static void replica_refusal(void) {
+/* Move both frontiers beyond block zero. The last grant can admit
+ * metadata but no new leaf. After each refusal a different writer
+ * must get it back with both owners and the pressure still live. */
+static void index_refusals(void) {
     static uint8_t payload[800 * 1024];
     uint8_t        other[32] = { 1 };
     for (uint8_t i = 1; i <= 3; i++) {
         other[0] = i;
         cell_assert(cell_replica_write(other, sizeof other, payload, sizeof payload) >= 0);
     }
+    /* Each record commits separately, copying the leaf and then its parent. */
+    uint8_t name[32] = { 9 };
+    for (uint32_t i = 0; i < 320; i++) {
+        memcpy(name + 1, &i, sizeof i);
+        cell_assert(!cell_record_stage(1));
+        cell_assert(cell_record_finish(name, sizeof name, 0) >= 0);
+    }
+    name[0]++;
+    cell_assert(!cell_record_stage(1));
     uint64_t id[2];
     int64_t  h = cell_space_create(cell_store_handle(), 1, SYS_SPACE_PRIVATE, id);
     cell_assert(h > 0);
@@ -65,12 +74,25 @@ static void replica_refusal(void) {
     cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);
     cell_assert(cell_replica_write(key, sizeof key, other, sizeof other) == SYS_E_DISK_FULL);
     cell_assert(!cell_space_prepare(spare));
-    cell_assert(cell_record_retry(0) == 1 && !cell_space_close(full));
-    cell_assert(!cell_space_close(h));
+    cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);
+    cell_assert(cell_record_retry(0) == 1);
+    cell_assert(cell_record_finish(name, sizeof name, 0) == SYS_E_FULL);
+    cell_assert(!cell_space_prepare(spare));
+    cell_assert(!cell_space_close(h) && !cell_space_close(full));
+    cell_assert(!cell_record_stage(1));
+    cell_assert(cell_record_finish(name, sizeof name, SYS_COMMIT_SYNC) >= 0);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
-    (void)boot;
+    /* K4 holds the same pressure until the test stops this cell. */
+    if (boot->sync) {
+        (void)pressure();
+        cell_write("recordroom: holding\n", sizeof "recordroom: holding\n" - 1);
+        for (;;) { /* until STOP */
+            (void)cell_event_wait();
+            cell_event_done();
+        }
+    }
     struct ids* ids = cell_root();
     uint8_t     value[1074] = { 37 };
     if (!ids) {
@@ -84,7 +106,7 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_assert(!cell_replica_open(logical, 16, ids->replica, 16, 1));
         cell_assert(cell_commit(&cell_heap, 1, SYS_COMMIT_SYNC) > 0);
         cell_assert(cell_replica_write(key, sizeof key, value, sizeof value) >= 0);
-        replica_refusal();
+        index_refusals();
         retry_write();
         cell_write("recordroom: retry ok\n", sizeof "recordroom: retry ok\n" - 1);
         return;
