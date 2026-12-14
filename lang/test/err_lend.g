@@ -29,6 +29,21 @@
 -- expect: E022 pushed:3 Shrunk m under a reference into it held elsewhere
 -- expect: E027 tooearly:2 Moved m assigned over, which drops the handle its form uses after this
 -- expect: E022 tooearly:2 Shrunk m under a reference into it held elsewhere
+-- expect: E027 plain:3 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 plain:3 Shrunk m under a reference into it held elsewhere
+-- expect: E027 wrapped:3 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 wrapped:3 Shrunk m under a reference into it held elsewhere
+-- expect: E027 skipped_move:4 Moved m moved at skipped_move:2
+-- expect: E027 skipped_move:5 Moved m moved at skipped_move:2
+-- expect: E027 captured_arg:2 Moved m assigned over, which drops the handle its form uses after this
+-- expect: E022 captured_arg:2 Shrunk m under a reference into it held elsewhere
+-- expect: E027 captured_view:4 Moved slots[] assigned over, in a, whose handle its form uses after this
+-- expect: E022 captured_view_call:4 Shrunk slots under a reference into it held elsewhere
+-- expect: E027 captured_take:4 Moved slots[] out of a, whose handle its form uses after this
+-- expect: E022 captured_take_call:4 Shrunk slots under a reference into it held elsewhere
+-- expect: E027 captured_take_choice:8 Moved slots[] may take a handle out of a, which its form uses after this
+-- expect: E022 captured_field_take:5 Shrunk holder.slots[] is read out of holder
+-- expect: E022 captured_field_write:5 Shrunk holder.slots[] is read out of holder
 type Job = rec m cap Memory, n int
 type Pair = rec x cap Memory, y cap Memory
 
@@ -140,4 +155,103 @@ type Label = rec old cap Memory, note arr byte
 fn tooearly = {
   var m = try memcreate 4096
   let _ = Label { note = { m = try memcreate 8192; copy "ok" }, old = m }
+}
+fn plain = {
+  var m = try memcreate 4096
+  var rows = arr 1 opt cap Memory
+  rows[{ m = try memcreate 8192; 0 }] = m
+}
+fn wrapped = {
+  var m = try memcreate 4096
+  var rows = arr 1 buffer 1 opt cap Memory
+  push rows[{ m = try memcreate 8192; 0 }] (Some m)
+}
+fn skipped_move tx wchan cap Memory = {
+  var m = try memcreate 4096
+  let _ = m
+  let _ = false && { m = try memcreate 8192; true }
+  try send tx (lend m)
+  await m
+}
+fn use_arg m cap Memory, n int = { assert memsize m == n }
+fn captured_arg = {
+  var m = try memcreate 4096
+  let _ = spawn coro use_arg m (1 + { m = try memcreate 8192; 4095 })
+}
+
+fn send_slots values arr 1 opt wchan int, n int = {
+  var owned = values
+  if let w = owned[0] then try send w n
+}
+
+fn replace_slot slots view opt wchan int, w wchan int -> int = {
+  slots[0] = w
+  7
+}
+
+fn captured_view tx wchan int, other wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  let _ = spawn coro send_slots a (1 + { slots[0] = other; 6 })
+}
+
+fn captured_view_call tx wchan int, other wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  let _ = spawn coro send_slots a (replace_slot slots other)
+}
+
+fn discard_direct value opt wchan int -> int = {
+  if let w = value then drop w
+  7
+}
+
+fn discard_indirect slots view opt wchan int -> int = {
+  if let w = slots[0] then drop w
+  7
+}
+
+fn captured_take tx wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  let _ = spawn coro send_slots a (discard_direct slots[0])
+}
+
+fn captured_take_call tx wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  let _ = spawn coro send_slots a (discard_indirect slots)
+}
+
+fn captured_take_choice tx wchan int, other wchan int, first bool = {
+  let a = arr 1 opt wchan int
+  let b = arr 1 opt wchan int
+  let sa = a[0..1]
+  let sb = b[0..1]
+  sa[0] = tx
+  sb[0] = other
+  let slots = if first then sa else sb
+  let _ = spawn coro send_slots a (discard_direct slots[0])
+}
+
+type HeldSlots = rec slots view opt wchan int
+
+fn captured_field_take tx wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  var holder = HeldSlots { slots }
+  let _ = spawn coro send_slots a (discard_direct holder.slots[0])
+}
+
+fn captured_field_write tx wchan int, other wchan int = {
+  let a = arr 1 opt wchan int
+  let slots = a[0..1]
+  slots[0] = tx
+  var holder = HeldSlots { slots }
+  let _ = spawn coro send_slots a (1 + { holder.slots[0] = other; 6 })
 }

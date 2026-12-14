@@ -90,10 +90,13 @@ fn capacity = {
     push tasks (spawn coro hold (clone y))
   }
   yield ()
-  let z, c = channel cap Memory 1
+  let z, c = channel cap Memory 2
+  try send z (try memcreate 8192)
   let m = try memcreate 4096
   assert !send z (lend m)
   await m
+  let kept = try recv c
+  assert memsize kept == 8192
   assert (try map u32 m).len == 1024
   drop a
   drop b
@@ -235,6 +238,76 @@ fn buffered = {
   await m
 }
 
+-- A reader cannot cross through its own queue. Check it before the
+-- first move. After promotion the same offer fails at the send.
+type Loop = rec m cap Memory, reader opt rchan Loop
+
+fn own_reader = {
+  let tx, rx = channel Loop 3
+  try send tx Loop { try memcreate 4096, None }
+  try send tx Loop { try memcreate 8192, Some (clone rx) }
+  let m = try memcreate 16384
+  assert !send tx Loop { lend m, None }
+  await m
+  {
+    let v = try recv rx
+    assert memsize v.m == 4096
+  }
+  {
+    let v = try recv rx
+    assert memsize v.m == 8192
+  }
+  try send tx Loop { lend m, None }
+  assert !send tx Loop { try memcreate 8192, Some (clone rx) }
+  drop tx
+  {
+    let v = try recv rx
+    assert memsize v.m == 16384
+  }
+  if let _ = recv rx then panic "extra value"
+  await m
+}
+
+fn move_next tx wchan cap Memory = { try send tx (try memcreate 8192) }
+
+fn take_three rx rchan cap Memory = {
+  {
+    let v = try recv rx
+    assert memsize v == 4096
+  }
+  {
+    let v = try recv rx
+    assert memsize v == 8192
+  }
+  {
+    let v = try recv rx
+    assert memsize v == 16384
+  }
+  if let _ = recv rx then panic "extra value"
+}
+
+-- Start full, with an ordinary sender parked ahead of the loan.
+fn full promoted bool = {
+  let tx, rx = channel cap Memory 1
+  let m = try memcreate 16384
+  if promoted then {
+    try send tx (lend m)
+    let grant = try recv rx
+    drop grant
+    await m
+  }
+  try send tx (try memcreate 4096)
+  let t = spawn coro move_next (clone tx)
+  yield ()
+  let reader = spawn coro take_three rx
+  try send tx (lend m)
+  drop tx
+  try await t
+  try await reader
+  await m
+  assert memsize m == 16384
+}
+
 fn release_writer tx wchan wchan cap Memory = { drop tx }
 
 fn drain rx rchan cap Memory = {
@@ -330,6 +403,115 @@ fn clone_denied = {
   assert (try map u32 m)[0] == 7
 }
 
+-- Nine present fields fit locally. Count even the endpoints which
+-- do not have Bedrock capabilities yet.
+type Many = rec
+  m cap Memory,
+  a opt wchan int,
+  b opt wchan int,
+  c opt wchan int,
+  d opt wchan int,
+  e opt wchan int,
+  f opt wchan int,
+  g opt wchan int,
+  h opt wchan int
+
+fn nine = {
+  let tx, rx = channel Many 2
+  let w, r = channel int 1
+  try send tx Many { try memcreate 4096, clone w, clone w, clone w, clone w, clone w, clone w, clone w, w }
+  let m = try memcreate 8192
+  assert !send tx Many { lend m, None, None, None, None, None, None, None, None }
+  await m
+  {
+    var first = try recv rx
+    assert memsize first.m == 4096
+    let last = if let h = first.h then h else panic "missing ninth attachment"
+    try send last 7
+    try send tx Many { try memcreate 12288, clone last, clone last, clone last, clone last, clone last, clone last, last, None }
+  }
+  assert try recv r == 7
+  try send tx Many { lend m, None, None, None, None, None, None, None, None }
+  let accepted = try recv rx
+  assert memsize accepted.m == 12288
+  drop rx
+  await m
+}
+
+fn drop_bytes tx wchan wchan arr byte = { drop tx }
+fn read_bytes rx rchan arr byte = { assert (try recv rx).len == 4096 }
+fn discard_bytes rx rchan arr byte = { drop rx }
+
+fn park_bytes tx wchan arr byte = {
+  let bytes = arr 4096 byte
+  assert !send tx (copy bytes[0..4096])
+}
+
+fn choose_bytes tx wchan arr byte, ready rchan int = {
+  let bytes = arr 4096 byte
+  select {
+    send tx (copy bytes[0..4096]) => panic "oversized choice won"
+    recv ready n => assert n == 42
+  }
+}
+
+-- A byte array may fit locally but exceed the wire limit. Its removal
+-- must wake the send even though the array itself has no handles.
+-- A parked oversized offer never became part of the accepted FIFO.
+fn oversized = {
+  let tx, rx = channel arr byte 5
+  let bytes = arr 4096 byte
+  try send tx (copy bytes[0..4096])
+  let outer, back = channel wchan arr byte 1
+  let _ = try spawn cell drop_bytes (clone outer)
+  assert !send outer (clone tx)
+  let t = spawn coro read_bytes (clone rx)
+  select { send outer tx => { } }
+  try await t
+  let w = try recv back
+  try send w (copy bytes[0..4000])
+  assert (try recv rx).len == 4000
+  let orphan, unread = channel arr byte 5
+  try send orphan (copy bytes[0..4096])
+  let dropping = spawn coro discard_bytes unread
+  select { send outer orphan => { } }
+  try await dropping
+  let closed = try recv back
+  assert !send closed (copy bytes[0..1])
+  let full_tx, kept = channel arr byte 5
+  for n in 1..6 { try send full_tx (copy bytes[0..n]) }
+  let blocked = spawn coro park_bytes (clone full_tx)
+  let finish, ready = channel int 1
+  let choosing = spawn coro choose_bytes (clone full_tx) ready
+  yield ()
+  try send outer full_tx
+  try send finish 42
+  let moved = try recv back
+  drop moved
+  for n in 1..6 { assert (try recv kept).len == n }
+  try await blocked
+  try await choosing
+}
+
+fn send_second tx wchan int = { try send tx 2 }
+fn release_reader_sender tx wchan rchan int = { drop tx }
+
+-- The outer FIFO holds the only reader. Replay must copy the inner FIFO
+-- even after that reader has left the local Channel record.
+fn nested_reader = {
+  let tx, rx = channel int 1
+  try send tx 1
+  let pending = spawn coro send_second tx
+  yield ()
+  let outer, readers = channel rchan int 1
+  try send outer rx
+  let _ = try spawn cell release_reader_sender outer
+  let reader = try recv readers
+  assert try recv reader == 1
+  assert try recv reader == 2
+  try await pending
+}
+
 fn main = {
   pixels ()
   early ()
@@ -341,6 +523,12 @@ fn main = {
   abandon ()
   nondelegable ()
   buffered ()
+  own_reader ()
+  nested_reader ()
+  nine ()
+  oversized ()
+  full false
+  full true
   retry_writer ()
   clone_denied ()
   print "lend: ok\n"

@@ -374,7 +374,7 @@ fn resourceof k int, hash arr 32 byte -> int = {
   -1
 }
 
--- A put into scene k, with the record's text at textat in v: NoReason or
+-- A put into scene k, with the record's payload at textat in v: NoReason or
 -- the reason it is refused for, the tree untouched. cell is a host's
 -- verdict on a CELL node, which only a host can judge, returned where
 -- the checks reach it; NoReason without a host. A CELL node has no
@@ -403,17 +403,12 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     if ri < 0 || resources[ri].r.kind != u32 OutlineResource then return BadResource
     resource = ri + 1
   }
-  if r.kind == Text then {
-    let ri = resourceof k r.resource
-    if ri < 0 || resources[ri].r.kind != u32 FontResource then return BadResource
-    resource = ri + 1
-  }
   if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
   if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT | NODE_QUIET | NODE_STATES | NODE_OPACITY | NODE_SELECTABLE)) != 0 then return BadKind
   if r.flags & NODE_DIM != 0 && r.kind != Cell then return BadKind
   if r.flags & NODE_QUIET != 0 && r.flags & NODE_INPUT == 0 || r.flags & (NODE_STATES | NODE_OPACITY) != 0 && r.kind != Group || r.flags & NODE_SELECTABLE != 0 && r.kind != Group && r.kind != GlyphRun && r.kind != Box then return BadKind
   if r.kind == Box && r.flags & NODE_SELECTABLE != 0 && (r.flags != NODE_SELECTABLE || r.paint != ColorPaint) then return BadKind
-  if int r.textsize > TEXT_MAX || r.kind != Text && r.kind != GlyphRun && r.textsize != 0 then return BadText
+  if int r.textsize > TEXT_MAX || r.kind != GlyphRun && r.textsize != 0 then return BadText
   var payload = arr TEXT_MAX byte
   if r.textsize != 0 then {
     if textat < 0 || textat > v.len - int r.textsize then return BadText
@@ -563,7 +558,6 @@ fn plain r scene.Node -> bool = {
   if r.kind != Group && (r.scrollx != 0 || r.scrolly != 0) then return false
   if r.flags & NODE_SCROLL == 0 && (r.contentw != 0 || r.contenth != 0) then return false
   if r.kind != GlyphRun && (r.em != 0 || r.weight != 0) then return false
-  if r.kind == Text && (r.w != 0 || r.h != 0) then return false
   if r.curve == NoCurve && r.duration != 0 || r.curve != Spring && r.bounce != 0 then return false
   if r.kind == Group || r.kind == Cell || r.kind == Surface || r.kind == Canvas || box && !image then {
     for i in 0..32 { if r.resource[i] != 0 then return false }
@@ -750,16 +744,12 @@ fn sourcefits ri int, s arr 4 f32 -> bool = s[0] >= 0 && s[1] >= 0 && s[2] > 0 &
 
 -- ---- Resources ----
 
--- struct scene_resource: the image or the font atlas, named by the
+-- struct scene_resource: an image, outline or color font, named by the
 -- SHA-256 of its bytes.
 type Resource = rec
   kind u32,
   w u32,
   h u32,
-  cellw u32,
-  cellh u32,
-  first u32,
-  count u32,
   format u32,
   size u64,
   hash arr 32 byte
@@ -807,7 +797,7 @@ fn clampalpha v u64 -> u64 = {
 -- Whether a resource's header describes bytes of its size: NoReason or its refusal reason.
 fn resourcecheck r Resource -> RefusalReason = {
   if r.kind == u32 ColorFontResource then {
-    if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w != 0 || r.h != 0 || r.cellw != 0 || r.cellh != 0 || r.first != 0 || r.count != 0 || r.format != 0 then return BadKind
+    if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w != 0 || r.h != 0 || r.format != 0 then return BadKind
     return NoReason
   }
   if r.size == 0 || r.size > RESOURCE_SIZE_MAX || r.w == 0 || r.h == 0 || r.w > IMAGE_SIDE_MAX || r.h > IMAGE_SIDE_MAX then return BadKind
@@ -815,11 +805,6 @@ fn resourcecheck r Resource -> RefusalReason = {
   if r.size != u64 r.w * u64 r.h * u64 bytes then return BadKind
   if r.kind == u32 ImageResource || r.kind == u32 OutlineResource then {
     if r.kind == u32 OutlineResource && (r.format != FORMAT_RGBA8 || r.w != u32 outline.WIDTH || r.h > u32 outline.MAX_ROWS) then return BadKind
-    if r.cellw != 0 || r.cellh != 0 || r.first != 0 || r.count != 0 then return BadKind
-    return NoReason
-  }
-  if r.kind == u32 FontResource then {
-    if r.format != FORMAT_RGBA8 || r.cellw == 0 || r.cellh == 0 || r.count == 0 || r.cellw > r.w || r.count > r.w || r.cellw * r.count != r.w || r.cellh != r.h then return BadKind
     return NoReason
   }
   BadKind
@@ -853,7 +838,7 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
   for i in 0..resourcecount {
     if !resources[i].used || !samename resources[i].r.hash hash then continue
     let other = resources[i].r
-    let matches = other.kind == r.kind && other.format == r.format && other.w == r.w && other.h == r.h && other.cellw == r.cellw && other.cellh == r.cellh && other.first == r.first && other.count == r.count
+    let matches = other.kind == r.kind && other.format == r.format && other.w == r.w && other.h == r.h
     if resources[i].sent[k] then {
       if matches then resources[i].left[k] = false
       return Admit { (if matches then Sent else Conflicting), i, ticks }
@@ -2050,7 +2035,7 @@ const GROUP_ROUNDS int = 16
 -- surfaces' (a host sets both). scale is the target's pixels to a unit,
 -- and ux, uy how many units a pixel of the input's own is each way, by
 -- which a point of it is found in this frame once it is shown, whatever
--- the scale is by then; faces are the font resources' cells. It has
+-- the scale is by then. It has
 -- room for a row of every node of every scene and, past those, for the
 -- bars' rows (placebars): three an axis, two axes, of BARS groups, 48.
 -- rounds are the fractional clips for picking, drawrounds their snapped
@@ -2078,7 +2063,6 @@ type Frame = rec
   scale f32,
   ux f32,
   uy f32,
-  faces arr 192 text.Face,
   rounds arr 23 paint.Round,
   drawrounds arr 23 paint.Round,
   roundn int,
@@ -2109,10 +2093,6 @@ fn open f ref Frame, id int, scale f32, ux f32, uy f32 = {
   trim f.rows
   stillmoving = 0
   effects = 0
-  for i in 0..resourcecount {
-    let r = resources[i].r
-    if resources[i].used && r.kind == u32 FontResource then f.faces[i] = text.Face { int r.cellw, int r.cellh, int r.cellh, r.first, r.count }
-  }
 }
 
 -- Which CELL node shows each scene, by the scene shown: the scene the
@@ -2271,8 +2251,8 @@ fn walk f ref Frame, region u32 = {
     let py = e.oy + float nodes[i].cur[1]
     let x = f32 px
     let y = f32 py
-    let w = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hitw i else nodes[i].cur[2]
-    let h = if nodes[i].n.kind == Text && nodes[i].resource != 0 then hith i else nodes[i].cur[3]
+    let w = nodes[i].cur[2]
+    let h = nodes[i].cur[3]
     var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, scrollx = nodes[i].cur[SX], scrolly = nodes[i].cur[SY], node = nodes[i].n }
     if nodes[i].moving || nodes[i].styled then tr.node = shown i
     let vis = clipwide e.k px py w h
@@ -2427,12 +2407,6 @@ fn drawnof r ref Placed, f ref Frame -> paint.Clip = {
   let scale = f.scale
   let n = ref r.tree.node
   if n.kind == Group || n.kind == Cell || n.kind == Surface || n.kind == Canvas && drawsof r == 0 then return paint.Clip { }
-  if n.kind == Text && r.resource >= 0 then {
-    let face = f.faces[r.resource]
-    let x = f32 (pixel r.x scale) / scale
-    let y = f32 (pixel (r.y + float face.baseline) scale) / scale - f32 face.baseline
-    return paint.clipto r.clip x y (f32 (int n.textsize * face.cellw)) (f32 face.cellh)
-  }
   if n.kind == GlyphRun then return clipwide r.clip r.x r.y n.w n.h
   if n.kind == Canvas then return paint.cut r.clip (snapedges r.x r.y n.w n.h scale) scale 0
   if n.kind == Outline then {
@@ -2644,11 +2618,6 @@ const BACKDROPS int = 8
 fn faded color u64, gone f32 -> u64 = if gone == 0 then color else color & 0x0000FFFFFFFFFFFF | tohalf (unhalf (color >> 48) * float (1 - gone)) << 48
 
 -- ---- The hit test (docs/m5.md 4) ----
-
--- The width of a node for the hit test: text by its glyphs' cells.
-fn hitw i int -> f32 = if nodes[i].n.kind == Text then f32 (int nodes[i].n.textsize * int resources[int nodes[i].resource - 1].r.cellw) else nodes[i].n.w
-
-fn hith i int -> f32 = if nodes[i].n.kind == Text then f32 resources[int nodes[i].resource - 1].r.cellh else nodes[i].n.h
 
 -- Include selectable groups among the pointer targets of a selection press.
 const PICK_SELECT int = -2
@@ -3000,9 +2969,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           worldy = worldy + float n.y
         }
       } else if !glassy || turn == paint.TURNS - 1 then i = i + 1
-      var x = f32 worldx
-      var y = f32 worldy
-      let most = if n.kind == Text then int n.textsize else if n.kind == GlyphRun then glyphcount n else 1
+      let most = if n.kind == GlyphRun then glyphcount n else 1
       if wet.id != 0 || !paint.room most then paint.part g (if wet.id != 0 then wet else onto)
       wet = wgpu.TextureView { }
       if glassy then {
@@ -3034,7 +3001,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           paint.box k b (clampalpha n.color) dim
         }
       } else if n.kind == Outline then {
-        paint.contour k x y outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim 0
+        paint.contour k (f32 worldx) (f32 worldy) outline.Bounds { 0, 0, n.w, n.h } (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim 0
       } else if n.kind == GlyphRun then {
         let size = glyphcount n * PLACEMENT
         var gx = worldx
@@ -3051,19 +3018,6 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           scene.list.glyphrun g (Some fonts) resource n.resource run gx gy n.em n.weight (clampalpha n.color) dim onto {
             if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
           }
-        }
-      } else if n.kind == Text && r.resource >= 0 then {
-        let face = f.faces[r.resource]
-        x = f32 (pixel worldx f.scale) / f.scale
-        let baseline = f32 (pixel (worldy + float face.baseline) f.scale) / f.scale
-        let bytes = r.tree.text[0..int n.textsize]
-        var pen = 0
-        var offset = 0
-        while offset < bytes.len && x + f32 pen < r.clip.x1 && baseline > k.y0 && baseline - f32 face.cellh < k.y1 {
-          let glyph, after = text.place face bytes offset pen
-          paint.glyph k x baseline face glyph (clampalpha n.color) groups[f.id % 2][r.resource * SCENES + r.slot] dim
-          pen = pen + face.cellw
-          offset = after
         }
       }
       if lit then paint.shade { } (arr 4 f32)

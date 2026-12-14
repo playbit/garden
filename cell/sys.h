@@ -499,20 +499,14 @@
  * (bedrock/space.c, space_init). A block is loaded into a unit at the first
  * access through a live window. A snapshot pins its frame. A live write
  * can leave the pool after its grants are revoked and its bytes staged.
- * The edit and its charge survive eviction.
+ * The edit belongs to the Space across eviction and writer exit.
+ * Pending blocks including discards must fit one COMMIT per Space.
+ * Naming more across Spaces returns SYS_E_FULL without publication.
  * Block 0 of every space is not in it: Bedrock holds it in a unit of
  * its own on the host's small pages, 512 of them whatever the machine,
  * which takes what the block holds and no more (bedrock/space.c), so that a
  * small object costs what it touches. */
 #define SYS_BLOCK_POOL_LEAST SYS_U64(0x40000000)
-/* A slot can dirty half the least pool of each kind, block zero and
- * later blocks counted separately. The first writer pays until commit,
- * discard or last live close outside the replicator, even across spill
- * and transfer. An ordinary store past the share ends the writing cell.
- * A Space's dirty blocks and staged discards together must fit one
- * COMMIT (bedrock/space.c, SPACE_DIRTY_MAX). A commit naming more
- * blocks across several Spaces returns SYS_E_FULL. */
-#define SYS_DIRTY_SHARE (SYS_BLOCK_POOL_LEAST / SYS_BLOCK_SIZE / 2)
 /* Where a cell sees its heap: the midpoint of the 48-bit TTBR0 range, block i at the base plus
  * i blocks, in every cell and every run, so that a pointer into the heap
  * is just a pointer (docs/m2.md 1). The runtime maps it before cell_main. */
@@ -827,8 +821,8 @@
 /* SPACE_DISCARD: WRITE handle a; b/c point to/count sorted disjoint block
  * ranges in cell RAM. Atomically replace their live bytes with zeros. A
  * snapshot keeps its committed bytes. A later COMMIT naming the space
- * publishes the zeros with its writes. No dirty RAM is charged until a
- * cell stores into a discarded block. Returns 0, SYS_E_INVALID for bad
+ * publishes the zeros with its writes. A discard needs no data frame.
+ * Returns 0, SYS_E_INVALID for bad
  * arguments, ranges or a deleting space, SYS_E_BOUNDS for an invalid RAM
  * range, SYS_E_RIGHTS for the replicator or without WRITE, SYS_E_FULL if
  * the space would exceed its transaction bound or cannot reserve the
@@ -1225,6 +1219,9 @@
  * path, and the compositor's end of the Channel to it as two
  * capabilities, a clone with SEND and one with RECV, which init makes and
  * drops the end; the cell holds the other end as its boot capability.
+ * A CLIENT sent to the gateway carries the Home link. Its cell is the
+ * Home index assigned by init, or UINT32_MAX for a root-supplied Home.
+ * The latter gets inspection and Source access without management.
  * GONE: that cell exited. */
 #define SYS_BOOT_DISPLAY 1
 #define SYS_BOOT_CLIENT  2
@@ -1252,7 +1249,8 @@
  * every cell's from Bedrock and tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
- * is the agent port, with SEND and RECV; INSTANCE, the Instance with READ.
+ * is the agent port, with SEND and RECV. AGENT without a capability
+ * starts the gateway offline. INSTANCE carries the Instance with READ.
  * Init gets the Instance with READ and WRITE. In a quic= boot its second
  * capability is the network Channel, kept beside INSTANCE so every boot
  * message still fits the queue before init runs. */
@@ -1299,7 +1297,8 @@
  * Init's own slot comes next (bedrock/main.c, BEDROCK_INIT_SLOT). */
 #define SYS_BOOT_BINARIES_MAX 11
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
- * records are cell/init.h's: the starts, stops and halts the agent asks for. */
+ * records are cell/init.h's: the starts, stops and halts the agent asks for.
+ * A gateway restricted to HALT gets only a SEND writer in send. */
 #define SYS_BOOT_INIT 13
 /* To the cell gpu= names (docs/m7.md 3, 4; cell/gpu.h): GPU_RING, the GPU
  * ring, a Memory object of GPU_RING_SIZE with READ and WRITE, which vzrun
@@ -1761,8 +1760,9 @@ struct sys_boot_message {
      * cell/gpu.h are not a client's messages. The Instance, a space and a
      * Channel sent to init go beside the payload with no tag. Init gives
      * the GPU relay its duplex port in gpu_send. From init to the gateway,
-     * INSTANCE uses display, AGENT, INIT and SOURCE use gpu_send for a
-     * single duplex Channel, and AP_SETUP uses send for its writer. */
+     * INSTANCE uses display. A duplex AGENT, INIT or SOURCE uses gpu_send.
+     * A halt-only INIT and AP_SETUP use send for their writers. An offline
+     * AGENT has no tag. */
     struct sys_cap_slot display;         /* DISPLAY */
     struct sys_cap_slot input;           /* INPUT */
     struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */
@@ -1851,9 +1851,7 @@ struct sys_boot_slot {
      * SYS_CELL_ANY as the slot is the lowest free one, which is what a
      * load at run time asks for; init names the slot of a binary's place
      * on the line, so that a cell's index is the one typed. A slot is free
-     * for a root when no cell runs in it and its share holds no unit with
-     * writes not yet committed and no live cell spawned under it
-     * (SYS_DIRTY_SHARE), whose writes the new cell would be charged with,
+     * for a root when no cell runs in it and its share holds no live descendant,
      * and of what its cells made that is not freed yet (SYS_MEMORY_SIZE_MAX)
      * no more than one object's entry, which the Cell object of the root
      * that ran there is until its starter drops it.

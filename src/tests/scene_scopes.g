@@ -767,7 +767,7 @@ fn after step int = {
       assert !put { id = 3, kind = scene.Box, w = 4, h = 4, flags = scene.NODE_OPACITY, color = HALF }
       assert !put { id = 3, kind = scene.Group, flags = scene.NODE_OPACITY, color = HALF | RED }
       assert !put { id = 3, kind = scene.Group, color = HALF }
-      assert !put { id = 3, kind = scene.Text, radii = scene.round 2 }
+      assert !put { id = 3, kind = scene.GlyphRun, radii = scene.round 2 }
       assert !put { id = 3, kind = scene.Group, w = 20, radii = scene.round 2 } && !put { id = 3, kind = scene.Group, radii = scene.round 2 }
       print "scene_scopes: a frame with no such group made no target, and an opacity on a box, a group's color beyond its alpha and the radii of a group that does not clip were refused\n"
     }

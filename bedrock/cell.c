@@ -1116,8 +1116,9 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
 }
 
 /* ---- The hand-off (docs/m3.md 2) ---------------------------------------
- * When a final WAIT parks its cell and that doorbell made exactly one peer
- * runnable, its Bedrock thread can serve the peer's next turn directly.
+ * When a WAIT parks its cell at the end of a doorbell (possibly before
+ * a trailing CLOCK) and that doorbell made exactly one peer runnable,
+ * its Bedrock thread can serve the peer's next turn directly.
  * Execution stays in the peer's own Linux task. A third party can wake the
  * lender using the borrowed task's eventfd. A hand-off never chains.
  *
@@ -2861,17 +2862,20 @@ static void serve_slots(struct cell* c) {
     serve_range(c, n);
 }
 
-/* Is the last slot c has pending a WAIT, the only way a doorbell can end
- * with its cell parked? Asked before the slots are served, of a ring that
- * is untrusted: an answer the serving then contradicts costs a wake put
+/* Look for a final WAIT, allowing the scheduler's CLOCK after it. That
+ * reading runs only after the WAIT completes. This is a hint from an
+ * untrusted ring. A wrong answer costs at most a wake put
  * off to the doorbell's end, or a hand-off not taken, and nothing else. */
 static int ends_in_wait(const struct cell* c) {
     uint32_t head = c->ring->head;
     if (head >= SYS_RING_SLOT_COUNT || head == c->ring_tail) {
         return 0; /* serve_slots ends the cell for the first */
     }
-    volatile const struct sys_slot* last =
-        &c->ring->slots[head == 0 ? SYS_RING_SLOT_COUNT - 1 : head - 1];
+    uint32_t                        pos = head == 0 ? SYS_RING_SLOT_COUNT - 1 : head - 1;
+    volatile const struct sys_slot* last = &c->ring->slots[pos];
+    if (last->op == SYS_OP_CLOCK && pos != c->ring_tail) {
+        last = &c->ring->slots[pos == 0 ? SYS_RING_SLOT_COUNT - 1 : pos - 1];
+    }
     return last->op == SYS_OP_WAIT && last->flags == 0;
 }
 
@@ -3522,7 +3526,7 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
 
 /* A reported fault requests a RAM unit or space window. If Bedrock grants it,
  * Linux restores the original signal context and the instruction retries
- * in the cell. Failure to load, verify or charge a block ends that cell. */
+ * in the cell. Failure to load, verify or admit a block ends that cell. */
 static void cell_access(struct cell* c, const struct vm_exit* e) {
     if (e->addr >= SYS_CELL_RAM_IPA && e->addr < SYS_CELL_RAM_END) {
         ram_access(c, e);
@@ -3532,6 +3536,7 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     switch (r) {
         case SPACE_ACCESS_AGAIN:      return;
         case SPACE_ACCESS_DISK:
+        case SPACE_ACCESS_NO_EDIT:
         case SPACE_ACCESS_NO_UNIT:
         case SPACE_ACCESS_UNREADABLE:
         case SPACE_ACCESS_LIMIT:

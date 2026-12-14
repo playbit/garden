@@ -195,19 +195,25 @@ fn exhaust pinned ref sys.fs.blobs.Pin = {
   let n = 8388608
   for attempt in 0..64 {
     use sys.fs.blobs
-    let started = blobs.begin n
-    if started != blobs.Ok then panic "expected space for staging"
-    for _ in 0..n / buf.len { assert blobs.append buf == blobs.Ok }
-    let result = blobs.seal 0 attempt
-    if result.status == blobs.Full then {
+    var status = blobs.begin n
+    assert status == blobs.Ok
+    for _ in 0..n / buf.len {
+      status = blobs.append buf
+      if status == blobs.Full then break
+      assert status == blobs.Ok
+    }
+    let complete = status == blobs.Ok
+    if complete then status = (blobs.seal 0 attempt).status else assert blobs.discard () == blobs.Ok
+    if status == blobs.Full then {
       assert (blobs.pin pinned.id).status == blobs.Ok
       assert blobs.begin 1 == blobs.Ok
       assert blobs.append "!" == blobs.Ok
       assert (blobs.seal 0 attempt).status == blobs.Ok
-      print "blobs: storage full on seal after " attempt " bodies, tiny retry durable\n"
+      let phase = if complete then "seal" else "grow"
+      print "blobs: storage full on " phase " after " attempt " bodies, tiny retry durable\n"
       return
     }
-    assert result.status == blobs.Ok
+    assert status == blobs.Ok
   }
   panic "expected device exhaustion"
 }

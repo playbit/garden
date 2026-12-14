@@ -1,6 +1,7 @@
 /* Two boots on 256 MiB. Exhaust write admission with a separate Space
  * while an extent is open, then before reopening an archive and a replica. */
 #include "cell/record_internal.h"
+#include "tests/store_pressure.h"
 
 struct ids {
     uint64_t archive[2];
@@ -9,27 +10,11 @@ struct ids {
 
 static const uint8_t key[32] = { 42 }, logical[16] = { 1 };
 
-static int64_t pressure(void) {
-    uint64_t id[2];
-    int64_t  h = cell_space_create(cell_store_handle(), 128, SYS_SPACE_PRIVATE, id);
-    cell_assert(h > 0);
-    uint8_t* p = cell_space_map(h, 0, 128);
-    cell_assert(p && !cell_record_retry(1));
-    for (uint32_t i = 0; i < 128; i++) {
-        int64_t r = cell_space_prepare(p + i * SYS_BLOCK_SIZE);
-        if (r == SYS_E_DISK_FULL)
-            return h;
-        cell_assert(!r);
-    }
-    cell_assert(0);
-    return 0;
-}
-
 static void retry_write(void) {
     uint8_t b = 17;
     cell_assert(!cell_record_edit(0, 0, &b, 0));
     cell_assert(!cell_record_edit(1, RECORD_PREFIX, &b, 1));
-    int64_t h = pressure();
+    int64_t h = store_pressure(128, NULL);
     int64_t off = RECORD_PREFIX + SYS_BLOCK_SIZE;
     cell_assert(cell_record_edit(0, 0, &b, 1) == SYS_E_DISK_FULL);
     cell_assert(cell_record_edit(1, off, &b, 1) == SYS_E_DISK_FULL);
@@ -37,7 +22,7 @@ static void retry_write(void) {
     cell_assert(!cell_record_edit(0, 0, &b, 1));
     cell_assert(!cell_record_edit(1, off, &b, 1));
     cell_assert(cell_record_retry(0) == 1);
-    h = pressure();
+    h = store_pressure(128, NULL);
     off += SYS_BLOCK_SIZE;
     cell_assert(cell_record_edit(1, off, &b, 1) == SYS_E_DISK_FULL);
     cell_assert(cell_record_retry(0) == 1);
@@ -70,7 +55,7 @@ static void index_refusals(void) {
     cell_assert(h > 0);
     uint8_t* spare = cell_space_map(h, 0, 1);
     cell_assert(spare && !cell_space_prepare(spare));
-    int64_t full = pressure();
+    int64_t full = store_pressure(128, NULL);
     cell_assert(cell_commit(&h, 1, SYS_COMMIT_SYNC) > 0);
     cell_assert(cell_replica_write(key, sizeof key, other, sizeof other) == SYS_E_DISK_FULL);
     cell_assert(!cell_space_prepare(spare));
@@ -86,7 +71,7 @@ static void index_refusals(void) {
 void cell_main(const struct sys_boot_info* boot) {
     /* K4 holds the same pressure until the test stops this cell. */
     if (boot->sync) {
-        (void)pressure();
+        (void)store_pressure(128, NULL);
         cell_write("recordroom: holding\n", sizeof "recordroom: holding\n" - 1);
         for (;;) { /* until STOP */
             (void)cell_event_wait();
@@ -111,7 +96,7 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_write("recordroom: retry ok\n", sizeof "recordroom: retry ok\n" - 1);
         return;
     }
-    int64_t h = pressure();
+    int64_t h = store_pressure(128, NULL);
     int64_t archive = cell_space_open(cell_store_handle(), ids->archive);
     /* The same checked view used by direct pulls can open a populated
      * index here. Starting a merge must return the refusal to the caller. */

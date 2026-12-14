@@ -1307,23 +1307,9 @@ static int slot_reserved(uint32_t index) {
     return index < BEDROCK_INIT_SLOT && reserved[index];
 }
 
-/* Whether slot i's share is held by more than one object's entry
- * (cell/sys.h, SYS_DIRTY_SHARE and SYS_MEMORY_SIZE_MAX): by units
- * of the block pool with writes not yet committed, which a program
- * charged to the slot left in spaces another cell still holds; by a live
- * cell charged to it, spawned by such a program and outliving it through
- * a Cell capability sent away, which may write more; or by what its
- * cells made that another cell still holds: a Memory object's bytes, a
- * Channel's queues, and objects' entries past one, which are all in the
- * one sum the slot's RAM and its tables are held against (bedrock/cap.h,
- * share_held). A cell started there would be charged with those writes
- * and ended at a store that its own did not take past the share, or
- * refused its start, or ended at its first unit of RAM, for memory it
- * never made, so a start passes the slot over until the writes are
- * committed or let go of, the cells have ended and the objects are
- * freed; a spawned cell, charged to its spawner's share, may take it.
- * So does what the shares hanging from it hold (struct share, below):
- * a slot whose share they hang from is theirs while they hold anything.
+/* A new root must not inherit the charges for live descendants or
+ * retained Memory, queues and objects (SYS_MEMORY_SIZE_MAX). A spawned
+ * cell can use such a slot because it uses its spawner's share.
  * One entry does not hold a slot: a root's own Cell object is of its
  * share (bedrock_cell_spawn) and its starter's to drop, after it has heard
  * the end, and a slot that waited for that would not be the next
@@ -1331,8 +1317,8 @@ static int slot_reserved(uint32_t index) {
  * next root's to have beside (slot_share_room). */
 static bool slot_share_held(uint32_t i) {
     const struct share* share = &bedrock_cell(i)->share;
-    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0 || share->bytes != 0
-        || share->queues != 0 || share->objects > 1 || share->below != 0;
+    return share->cells != 0 || share->bytes != 0 || share->queues != 0 || share->objects > 1
+        || share->below != 0;
 }
 
 /* Whether slot i's share, at the limit a root's spawn names, has room
@@ -1385,7 +1371,7 @@ static void start_adopt_assets(struct cell* c, uint32_t assets) {
 
 /* The index of a slot for a cell at run time: the lowest one a cell left,
  * or the next never used; for a root, of blocks and charge in a share of
- * limit, not one whose share holds dirty units, live cells or objects
+ * limit, not one whose share holds live cells or objects
  * past one entry (slot_share_held) or lacks room for it
  * (slot_share_room), so that a root goes where it fits; SYS_E_FULL when
  * every slot of the table runs a cell or keeps one whose EXITED init's

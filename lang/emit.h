@@ -168,7 +168,7 @@ struct emitter {
     struct offers* loop_statement[PARSE_DEPTH_MAX];
     uint32_t       bind_node;          /* the node lang/roots.c keyed the next binding's item by */
     uint32_t       seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
-    uint8_t        dropfn[TYPES_MAX];  /* the type's g_drop function was emitted */
+    uint8_t        dropfn[TYPES_MAX];  /* g_drop: 1 visiting, 2 declared or defined */
     uint8_t        okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */
     uint32_t okin[TYPES_MAX];   /* a type holding a link: the root its g_ok was last emitted for */
     uint32_t ats[ATFNS_MAX][2]; /* the g_at functions emitted: a type, a link's target in it */
@@ -441,10 +441,11 @@ const char* lvalue(struct emitter* em, const char* s, uint32_t t, char* buf);
  * temporary named by out. */
 void xcons(struct emitter* em, uint32_t n, const char* dst, char* out);
 /* xcons in two steps, for a place taken after the values ran: every
- * fixed-size field's value into vals, then the stores into dst; 0 from the
+ * fixed-size field's temporary name (at most fr->D<id>_t<id>) or 0 into
+ * vals, then the stores into dst; 0 from the
  * first when the checker reported the construction. */
-int  cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]);
-void cons_store(struct emitter* em, uint32_t n, char vals[][CX_MAX], const char* dst);
+int  cons_values(struct emitter* em, uint32_t n, char vals[][CNAME_MAX]);
+void cons_store(struct emitter* em, uint32_t n, char vals[][CNAME_MAX], const char* dst);
 /* The lvalue of a field or index to assign to, with the field's declared
  * type: a link field as its int32_t. */
 void xplace(struct emitter* em, uint32_t n, char* out, uint32_t* decl);

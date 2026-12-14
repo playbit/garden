@@ -49,7 +49,7 @@ let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let INSPECT_NAME_MAX = 192 // struct sys_inspect_cell's name with its NUL: what the inspector shows of a name
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
 let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
-let CACHE_BINARY_MAX = 160 * 2_097_152 // INIT_BINARY_MAX (cell/init.h): what the cache stores in one commit
+let CACHE_BINARY_MAX = 511 * 2_097_152 - 524_288 // INIT_BINARY_MAX (cell/init.h), startup RAM less SYS_POOL_MIN
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
@@ -426,9 +426,10 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRec
                 throw Failure("a DONE for another request", lost: true)
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
-        case AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START,
+        case AGENT_SHOT_TAKEN where request == AGENT_SHOT, AGENT_PIXELS where request == AGENT_SHOT,
+             AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START,
              AGENT_SOURCE_OUT where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
-            guard let onRecord else { throw Failure("unexpected START record", lost: true) }
+            guard let onRecord else { throw Failure("unexpected reply record", lost: true) }
             try onRecord(r.type, r.payload)
         case AGENT_ERROR: throw refused(c, r.payload)
         default: throw Failure("a reply that is not DONE: type \(r.type)", lost: true)
@@ -1277,7 +1278,7 @@ func units(_ v: Float) -> String {
     return s == "-0" ? "0" : s
 }
 
-let nodeKinds = ["?", "group", "box", "text", "cell", "outline", "glyph-run", "surface", "canvas"]
+let nodeKinds = ["?", "group", "box", "?", "cell", "outline", "glyph-run", "surface", "canvas"]
 
 struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
     let cell: UInt32
@@ -1302,7 +1303,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let backdrop: Float // the backdrop paint's blur, its Gaussian's standard deviation: source[0]
     let flags: UInt32
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
-    let text: String // a text node's string, or what a glyph run says: empty for one that says nothing
+    let text: String // what a glyph run says: empty for one that says nothing
     let glyphs: [String] // a glyph run's placements: each glyph's ID and baseline origin in 26.6 units
     var kindName: String {
         if bar != 0 { return bar == 1 ? "scrollbar" : "scrollbar-x" }
@@ -1366,7 +1367,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if w != 0 || h != 0 { line += " \(units(w))x\(units(h))" }
         line += visW != 0 && visH != 0 ? " visible \(units(visX)),\(units(visY)) \(units(visW))x\(units(visH))"
             : shown ? " not visible" : " not shown"
-        if (kind == 2 && paint != 1) || kind == 3 || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
+        if (kind == 2 && paint != 1) || kind == 5 || kind == 6 { line += " color \(String(format: "%016llx", color))" }
         if kind == 2 && paint == 1 { line += " image" }
         // What an effect makes of the color before it: the catalog's entry by its name, one this reader does not know by its number.
         if (kind == 2 || kind == 6) && paint == 2 { line += effect == 1 ? " effect shimmer" : " effect \(effect)" }
@@ -1378,7 +1379,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if kind == 2 && blur != 0 { line += " blur \(units(blur))" }
         if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(units(scrollX)),\(units(scrollY))" }
         if kind == 6 && withGlyphs { line += " " + glyphs.joined(separator: " ") }
-        if kind == 3 || (kind == 6 && !text.isEmpty) { line += " " + quoted }
+        if kind == 6 && !text.isEmpty { line += " " + quoted }
         if kind == 6 && text.isEmpty && !withGlyphs { line += " \(glyphs.count) glyph\(glyphs.count == 1 ? "" : "s")" }
         if kind == 4 { line += " shows cell \(shows)" }
         if !flagNames.isEmpty { line += " [" + flagNames.joined(separator: " ") + "]" }
@@ -1420,7 +1421,8 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
         }
         description = String(decoding: p[(240 + textSize - saidSize)..<(240 + textSize)], as: UTF8.self)
     } else {
-        description = String(decoding: p[240..<(240 + min(textSize, 256))], as: UTF8.self)
+        guard textSize == 0, saidSize == 0 else { throw Failure("unexpected scene payload") }
+        description = ""
     }
     return TreeNode(cell: u32(p[0..<4]), incarnation: u64(p[496..<504]), tile: u32(p[4..<8]), id: u32(p[n..<(n + 4)]), kind: kind,
                     depth: u32(p[32..<36]), x: f32(p[8..<12]), y: f32(p[12..<16]),
@@ -1788,10 +1790,6 @@ func parseHash(_ s: String) throws -> [UInt8] {
     return out
 }
 
-func tooBig(_ what: String, _ bytes: Int) -> Failure {
-    Failure("\(what): \(bytes) bytes, more than the \(CACHE_BINARY_MAX) bytes of the largest binary the cache holds, which it stores in one commit (docs/store.md, \"The binary cache\")")
-}
-
 struct PushResult {
     let hash: String
     let bytes: Int
@@ -1815,7 +1813,9 @@ func push(_ c: Connection, binary: String) throws -> PushResult {
 // agent_push), in order; the last one's answer is the binary's.
 func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult {
     if bytes.isEmpty { throw Failure("\(binary): the binary is empty") }
-    if bytes.count > CACHE_BINARY_MAX { throw tooBig(binary, bytes.count) }
+    if bytes.count > CACHE_BINARY_MAX {
+        throw Failure("\(binary) has \(bytes.count) bytes, exceeding the startup RAM limit of \(CACHE_BINARY_MAX) bytes for a binary")
+    }
     let piece = AGENT_RECORD_MAX - 16
     let start = DispatchTime.now().uptimeNanoseconds
     var at = 0
@@ -1823,7 +1823,7 @@ func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult 
         let end = min(at + piece, bytes.count)
         let (records, result) = try request(c, AGENT_PUSH, le64(UInt64(bytes.count)) + le64(UInt64(at)) + bytes[at..<end])
         switch result {
-        case INIT_E_TOOBIG: throw tooBig(binary, bytes.count)
+        case INIT_E_TOOBIG: throw Failure("the running instance rejected \(binary) because \(bytes.count) bytes exceed its binary size limit")
         case SYS_E_FULL: throw Failure("the binary cache is at its cap with nothing to collect, or the store has no room for the bytes, so \(binary) has no room: garden unpin binaries, then garden collect")
         case SYS_E_INVALID: throw Failure("the push was refused (-1): a piece init does not take, as when another push began before this one ended, or " + collectionRefused)
         case ..<0: throw Failure("the push was refused: \(result)")

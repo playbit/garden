@@ -1156,8 +1156,8 @@ sequenceDiagram
   | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
 
 - **A binary is stored in a Space its entry names**, the store's own
-  rule for what is larger than a value (docs/kv.md 2). So a binary is as
-  large as init stores in one commit, 160 blocks, and a push of one
+  rule for what is larger than a value (docs/kv.md 2). The maximum binary size follows
+  the loader's [initial RAM limit](../cell/init.h). A push
   comes in pieces, a megabyte of the agent port's record each
   (docs/m6.md 5). A collection retires a deleted entry's Space.
   [Entries, Spaces and caps](store.md#the-binary-cache)
@@ -1738,8 +1738,8 @@ Each of these is open to being overruled:
 22. **An allow-list for `asm`**, over a deny-list (section 10).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
-24. **The binary cache stores a binary in one commit**, which bounds
-    one at 160 blocks. A build's result is bounded sooner, at 16 MiB
+24. **The binary cache stores a binary in one commit** with its entry.
+    A build's result is bounded sooner, at 16 MiB
     less its digest, by the buffer the source cell takes it in.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** Bedrock stops knowing who the compositor and the gateway are.

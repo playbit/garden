@@ -115,8 +115,8 @@ if __name__ == "__main__":
     }.items():
         got = hdr(x, y)
         assert got == expected, (x, y, hex(got), hex(expected))
-    # Coverage is 128/255, ink has alpha 0.5 and red 2.
-    coverage = 128 / 255
+    # Coverage is one half, ink has alpha 0.5 and red 2.
+    coverage = 0.5
     word = lambda v: int.from_bytes(struct.pack("<e", v), "little")
     assert hdr(0, 2) == word(coverage) | word(coverage / 2) << 48
     # An intermediate encoded channel exercises the SDR texture's transfer curve.

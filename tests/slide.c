@@ -17,7 +17,7 @@
  * _build/apps/gpu.g.bin
  *   ./run.sh compositor=0 gpu=2 frames=125 _build/apps/compositor.g.bin _build/tests/slide.bin
  * _build/apps/gpu.g.bin */
-#include "cell/cell.h"
+#include "tests/scene_label.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
 #define LINES    20
@@ -109,7 +109,6 @@ void cell_main(const struct sys_boot_info* boot) {
     g.content_w = list_w;
     g.content_h = LINES * LINE_H;
     put(&g);
-    const uint8_t* font = cell_font();
     for (uint32_t i = 0; i < LINES; i++) {
         box(10 + i,
             3,
@@ -118,21 +117,12 @@ void cell_main(const struct sys_boot_info* boot) {
             list_w,
             24,
             i % 2 == 0 ? 0x3C0035452F592C07ULL : 0x3C0037F632CD304EULL);
-        struct {
-            struct scene_node n;
-            char              text[SCENE_TEXT_MAX];
-        } line;
-        node(&line.n, 40 + i, 3, SCENE_NODE_TEXT);
-        line.n.x = 8;
-        line.n.y = (float)(i * LINE_H + 4);
-        line.n.color = 0x3C003C003C003C00ULL;
-        memcpy(line.n.resource, font, sizeof line.n.resource);
-        memcpy(line.text, "Line ", 5);
-        line.text[5] = (char)('0' + (i + 1) / 10);
-        line.text[6] = (char)('0' + (i + 1) % 10);
-        memcpy(line.text + 7, " of twenty, scrolling up over two seconds", 41);
-        line.n.text_size = 48;
-        put(&line.n);
+        char line[48];
+        memcpy(line, "Line ", 5);
+        line[5] = (char)('0' + (i + 1) / 10);
+        line[6] = (char)('0' + (i + 1) % 10);
+        memcpy(line + 7, " of twenty, scrolling up over two seconds", 41);
+        label(40 + i * 3, 3, 8, (float)(i * LINE_H + 4), 0x3C003C003C003C00ULL, line, sizeof line);
     }
     uint64_t at_rest = present_and_wait();
     SAY("slide: at rest in frame ");

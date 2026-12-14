@@ -461,9 +461,9 @@ every superblock page it read there is zero.
 `SPACE_DISCARD` takes a writable Space handle and sorted, disjoint ranges
 of whole 2 MiB blocks. Bedrock checks the entire request before
 revoking live grants. It records each backed block in the space's working
-set and refunds the charge for any dirty unit it supersedes. Discarded
-blocks count toward the space's transaction limit and consume no dirty RAM
-units. A subsequent store charges the writing slot as usual. Snapshot
+set and releases any superseded edit and its reservation. Discarded
+blocks count toward the Space's transaction limit. A subsequent store
+reserves space for the new data. Snapshot
 windows continue to read their pinned revision. A commit of another space
 leaves the discard pending. The last live holder can abandon it just like
 other uncommitted writes. The replicator cannot stage a discard. The disk
@@ -1600,7 +1600,7 @@ refuse. A pin may name a hash the cache does not hold. A binary's entry,
 |---|---|---|---|
 | 0 | 4 | version | 3 |
 | 4 | 4 | flags | zero |
-| 8 | 8 | size | the binary's bytes, 1 to 335,544,320: 160 blocks, what one `COMMIT` of init's stores (`INIT_BINARY_MAX`) |
+| 8 | 8 | size | positive byte length, subject to init’s loading limit (`INIT_BINARY_MAX`) |
 | 16 | 16 | space | the id of the Space that holds the bytes, not zero |
 
 The Space is `PRIVATE`, owned by the store's own space, and as many
@@ -1640,18 +1640,19 @@ collection deletes it. Collection follows the roots and edges below for
 valid entries. After an app exits, its last successful start is still
 reachable through its label pin until the pin changes or is removed.
 
-A binary's blocks hold writes not yet committed until that one `COMMIT`,
-and Bedrock ends a cell that writes more blocks than its slot's share
-before committing (`SYS_DIRTY_SHARE`, 256). So a binary is at most 160
-blocks, the share less the 96 kept for what else init may have written
-meanwhile: its own store through a compaction and the slots of the boot
-space. A larger one is refused before its first byte is stored. A binary
-as large as the RAM a cell may start with, 511 blocks, needs a store of
-several commits, and that a record of the unfinished Space, so that a
-crash leaves none that nothing names. And a running binary's Memory
-object is charged to init's slot, so the binaries that run at once fit
-init's share of memory together, the machine's room at boot. Both
-are debts of this design and no part of the format.
+Init admits at most 511 initial RAM blocks less the 512 KiB minimum
+page pool, 1,071,120,384 bytes. [The loader](../bedrock/cell.c) also
+checks the binary's declared RAM. The existing 64-bit length, entry
+version and v7 encoding stay unchanged. The binary takes at most 511
+blocks in the transaction, leaving room for the cache index. A push
+can still run out of device space, and loading requires a Memory object
+charged to init's share.
+
+An older init with the 160-block loading limit treats cached binaries
+larger than 320 MiB as invalid. After a rollback, starting such a binary
+or collecting the cache can delete its entry and Space even if the hash
+is pinned. Keep the source or binary outside the cache for a later
+rebuild or push.
 
 The 65-byte compiled key selects this layout. Offsets are bytes.
 

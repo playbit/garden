@@ -658,7 +658,7 @@ static void push_len(struct emitter* em, uint32_t xt, const char* p, const char*
 static void push_cons(struct emitter* em, uint32_t n, uint32_t xt, char* out) {
     uint32_t xs = at(em, n)->b;
     uint32_t v = at(em, xs)->next;
-    char     vals[FN_PARAMS_MAX][CX_MAX];
+    char     vals[FIELDS_MAX][CNAME_MAX];
     char     p[CX_MAX];
     char     b[CX_MAX];
     char     slot[CX_MAX];

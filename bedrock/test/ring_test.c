@@ -428,8 +428,7 @@ int64_t bedrock_cell_stop(uint64_t index) {
 
 static bool slot_held(const struct cell* c) {
     const struct share* s = &c->share;
-    return s->dirty[0] + s->dirty[1] != 0 || s->cells != 0 || s->bytes != 0 || s->queues != 0
-        || s->objects > 1 || s->below != 0;
+    return s->cells != 0 || s->bytes != 0 || s->queues != 0 || s->objects > 1 || s->below != 0;
 }
 
 /* The slot's thread, made at the first start into it (bedrock/main.c,
@@ -1541,8 +1540,11 @@ uint8_t* host_map_zero(uint64_t size) {
     return p < 0 ? NULL : (uint8_t*)(uintptr_t)p;
 }
 
-uint64_t room_now(void) {
-    return 2 * 576 * SYS_BLOCK_SIZE; /* huge pool one word larger than the small pool */
+/* Size the huge pool one word larger than the small pool. At store
+ * open give the edit arena just one host page to exercise refusal. */
+static uint64_t startup_room = 2 * 576 * SYS_BLOCK_SIZE;
+uint64_t        room_now(void) {
+    return startup_room;
 }
 
 void room_own(const uint8_t* at, uint64_t size, bool shared) {
@@ -2643,6 +2645,9 @@ static void world_make(void) {
         space_windows_empty(c->windows);
         cap_table_place(&c->caps, i);
     }
+#ifndef RING_FUZZ
+    startup_room = 100 * room_page();
+#endif
     store_open("model", 0);
     m.binary = cell_binary_load("model", &m.binary_size);
     m.objects = object_at(m.binary) - m.binary;
@@ -2701,7 +2706,7 @@ static void world_end(void) {
         struct cell*        c = bedrock_cell(i);
         const struct share* s = &c->share;
         CHECK(c->state == CELL_FREE && !c->vm_made && m.ngrants[i] == 0);
-        CHECK(!s->dirty[0] && !s->dirty[1] && !c->space_window_top);
+        CHECK(!c->space_window_top);
         CHECK(s->bytes == 0 && s->objects == 0 && s->cells == 0 && s->ram == 0);
         CHECK(s->cap_bytes == 0 && s->stack_pages == 0 && s->below == 0 && s->parent == NULL);
         if (c->ram != NULL)
@@ -3745,7 +3750,9 @@ static void wait_deadline_handoff(void) {
     object_create_channel(1, 0, &a->share, &left, &right);
     int64_t         ah = give(a, left, both), bh = give(b, right, both);
     struct sys_slot wait = { .op = SYS_OP_WAIT };
-    struct sys_slot send_wait[2] = { { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait };
+    struct sys_slot send_wait[] = {
+        { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait, { .op = SYS_OP_CLOCK }
+    };
     struct cell*    c = bedrock_cell(2);
     struct sys_slot pause = { .op = SYS_OP_CELL_PAUSE, .a = instance_of(b), .c = SYS_PAUSE };
     struct sys_slot resume = pause;
@@ -3760,7 +3767,8 @@ static void wait_deadline_handoff(void) {
         CHECK(b->state == CELL_WAITING && mail_step(1));
         uint64_t until = timed ? m.clock + 20000 : 0;
         send_wait[1].a = until;
-        mail_ring(0, 0, send_wait, 2);
+        /* A CLOCK after the timed WAIT must still allow the lend (lends[1]). */
+        mail_ring(0, 0, send_wait, how == 1 ? 3 : 2);
         CHECK(a->state == CELL_WAITING && b->state == CELL_RUNNABLE);
         CHECK(
             a->ring->slots[(a->ring_tail + SYS_RING_SLOT_COUNT - 1) % SYS_RING_SLOT_COUNT].result
@@ -3811,6 +3819,8 @@ static void wait_deadline_handoff(void) {
             uint32_t pos = a->ring_tail;
             CHECK(!mail_step(0) && a->state == CELL_RUNNABLE); /* A's WAIT, at its deadline */
             CHECK(a->ring->slots[pos].result == 0 && a->ring_tail == a->ring->head);
+            if (how == 1)
+                CHECK(a->ring->slots[(pos + 1) % SYS_RING_SLOT_COUNT].result >= (int64_t)until);
             mail_ring(0, 0, &wait, 1);
             CHECK(a->state == CELL_WAITING && cell_wake_by(a) == 0);
         } else {
@@ -3831,12 +3841,11 @@ static void wait_deadline_handoff(void) {
             CHECK(mail_step(0) && a->state == CELL_WAITING); /* A waits on, for B's answer */
         }
         CHECK(b->ring_tail == b->ring->head);
+        uint32_t answer = a->ring_tail;
         b->ring->cq_tail = b->cq_head;
         CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)bh }) == 0);
         CHECK(a->state == CELL_RUNNABLE && !mail_step(0) && a->ring_tail == a->ring->head);
-        CHECK(
-            a->ring->slots[(a->ring_tail + SYS_RING_SLOT_COUNT - 1) % SYS_RING_SLOT_COUNT].result
-            == 1);
+        CHECK(a->ring->slots[answer].result == 1);
     }
     a->ring->cq_tail = a->cq_head;
     b->ring->cq_tail = b->cq_head;
@@ -5339,6 +5348,47 @@ static void while_reader_busy(struct sys_slot op, bool deferred) {
 }
 
 #ifndef RING_FUZZ
+/* No descriptor for the last block. Rewriting an existing block still
+ * works, and discarding it makes its descriptor available immediately. */
+static void edit_room(void) {
+    struct cell* a = bedrock_cell(0);
+    uint64_t     h = (uint64_t)space_paid(a, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    uint64_t     n = room_page() / sizeof(struct store_edit);
+    CHECK(n > 1 && n < OSTORE_TX_BLOCKS_MAX);
+    CHECK(
+        mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = h, .b = n - 1 })
+        == (int64_t)n + 1);
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = h,
+        .c = n + 1,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_SPACE_VA
+    };
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    struct sys_slot prepare = {
+        .op = SYS_OP_SPACE_PREPARE, .flags = SYS_REPORT_DISK_FULL, .a = map.f
+    };
+    for (uint64_t i = 0; i < n; i++) {
+        CHECK(mail_op(0, prepare) == 0);
+        ((uint8_t*)mapped_block(0, prepare.a, 3))[0] = 57;
+        prepare.a += SYS_BLOCK_SIZE;
+    }
+    uint64_t available = store_available();
+    CHECK(mail_op(0, prepare) == SYS_E_FULL && !grant_at(0, prepare.a));
+    CHECK(store_available() == available && mapped_block(0, map.f, 3)[0] == 57);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = map.f }) == 0);
+    struct sys_block_range first = { 0, 1 };
+    CHECK(
+        mail_op(
+            0,
+            (struct sys_slot){
+                .op = SYS_OP_SPACE_DISCARD, .a = h, .b = put(a, &first, sizeof first), .c = 1 })
+        == 0);
+    CHECK(mail_op(0, prepare) == 0 && mapped_block(0, prepare.a, 3)[0] == 0);
+    CHECK(mapped_block(0, map.f + SYS_BLOCK_SIZE, 3)[0] == 57);
+}
+
 /* B's 513 oldest frames all need a deferred revoke. A can still
  * recycle its own oldest frame without waiting for B to resume. */
 static void busy_huge_pool(void) {
@@ -5623,7 +5673,7 @@ static void spill_trace(
     while_reader_busy(load, true);
     CHECK(!grant_at(0, va) && !grant_at(0, second.f) && !grant_at(1, va));
     CHECK(mapped_block(1, pin, 1)[off] == 11);
-    CHECK(store_flush_target() == gen && store_available() == free && a->share.dirty[!block] == 1);
+    CHECK(store_flush_target() == gen && store_available() == free);
     struct sys_slot prepare = { .op = SYS_OP_SPACE_PREPARE, .a = second.f };
     CHECK(mail_op(0, prepare) == SYS_E_FULL); /* pressure's grant is kept */
     CHECK(!grant_at(0, second.f) && mapped_block(1, pin, 1)[off] == 11);
@@ -5656,14 +5706,14 @@ static void spill_trace(
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = owner }) == 0);
 }
 
-/* A moved READ in a mailbox keeps the private leaf and its original
- * charge alive even after the writer exits. */
+/* The READ keeps the private leaf alive through the writer's exit and
+ * slot reuse. Use the boot Channel and release it before reuse. */
 static void spill_move(void) {
-    struct cell* a = bedrock_cell(0);
-    struct cell* b = bedrock_cell(1);
-    uint32_t     left, right;
-    object_create_channel(1, 0, &a->share, &left, &right);
-    int64_t tx = give(a, left, SYS_RIGHT_SEND), rx = give(b, right, SYS_RIGHT_RECV);
+    struct cell*                a = bedrock_cell(0);
+    struct cell*                b = bedrock_cell(1);
+    const struct sys_boot_info* sender = (const void*)cell_ram_at(a, SYS_BOOT_INFO_IPA);
+    const struct sys_boot_info* receiver = (const void*)cell_ram_at(b, SYS_BOOT_INFO_IPA);
+    int64_t                     tx = (int64_t)sender->boot_cap, rx = (int64_t)receiver->boot_cap;
     CHECK(
         mail_op(
             1,
@@ -5698,7 +5748,7 @@ static void spill_move(void) {
     ((uint8_t*)mapped_block(0, va, 3))[0] = 57;
     trace_fault(0, map.f + (1 - block) * SYS_BLOCK_SIZE, false, false);
     trace_fault(0, pressure.f + block * SYS_BLOCK_SIZE, false, false);
-    CHECK(!grant_at(0, va) && a->share.dirty[!block] == 1);
+    CHECK(!grant_at(0, va));
     space_test_limit = 0;
 
     /* With only the replicator holding this Space, closing its watch
@@ -5712,24 +5762,27 @@ static void spill_move(void) {
     CHECK(mail_op(0, watch) == (int64_t)watch.f);
     CHECK(!mapped_block(0, watch.f + block * SYS_BLOCK_SIZE, 1)[0]);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = watch.a }) == 0);
-    CHECK(!grant_at(0, va) && a->share.dirty[!block] == 1);
+    CHECK(!grant_at(0, va));
     bedrock_replicator_cell = NULL;
 
     /* Cross a level boundary with a private leaf. The new ancestor
      * needs a pair before growth, refunded with the original path. */
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = map.a, .b = 511 }) == 513);
-    CHECK(send_space(tx, h, SYS_CAP_MOVE) == 0 && a->share.dirty[!block] == 1);
-    map.a = (uint64_t)take_space(rx);
+    CHECK(send_space(tx, h, SYS_CAP_MOVE) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0);
-    CHECK(a->state == CELL_FREE && a->share.dirty[!block] == 1);
+    CHECK(a->state == CELL_FREE);
+    map.a = (uint64_t)take_space(rx);
+    /* Drop the boot Channel that A paid for, leaving only B's READ. */
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)rx }) == 0);
+    CHECK(free_slot(true, BEDROCK_CELL_RAM, SHARE_BLOCKS * SYS_BLOCK_SIZE) == 0);
+    uint64_t incarnation = a->incarnation;
+    CHECK(boot_cell(0) == a && a->incarnation != incarnation);
+    cell_wake(a);
     CHECK(mail_op(1, map) == (int64_t)map.f);
     trace_fault(1, va, false, false);
     CHECK(mapped_block(1, va, 1)[0] == 57);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = map.a }) == 0);
-    CHECK(!grant_at(1, va) && !a->share.dirty[!block]);
-    uint64_t incarnation = a->incarnation;
-    CHECK(boot_cell(0) == a && a->incarnation != incarnation);
-    cell_wake(a);
+    CHECK(!grant_at(1, va));
 }
 
 static void space_trace(void) {
@@ -5847,7 +5900,7 @@ static void space_trace(void) {
     CHECK(mapped_block(0, va, 1)[off] == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = map.a }) == 0);
     CHECK(!grant_at(0, va) && mapped_block(1, pin, 1)[off] == 11);
-    CHECK(!grant_at(0, other) && !a->share.dirty[0] && !a->share.dirty[1]);
+    CHECK(!grant_at(0, other));
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_SPACE_UNMAP, .a = snap.a }) == 0);
     CHECK(mail_op(1, snap) == (int64_t)snap.f && mapped_block(1, pin, 1)[off] == 23);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0);
@@ -6217,6 +6270,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_end();
     run_start(bytes, size, seed);
     if (seed == 1) {
+        edit_room();
+        world_end();
+        run_start(bytes, size, seed);
         busy_huge_pool();
         world_end();
         run_start(bytes, size, seed);

@@ -99,6 +99,9 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
             if (c > 0) {
                 cap = (uint64_t)c;
                 made = 1;
+            } else if (c == SYS_E_FULL) {
+                g_refused = G_NO_ROOM;
+                return 0;
             } else if (!ch->foreign || (c != SYS_E_RIGHTS && c != SYS_E_INVALID)) {
                 G_FAIL("send: Bedrock refused the clone of a channel's capability\n");
             }

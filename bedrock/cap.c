@@ -636,8 +636,6 @@ static struct share_field share_field(struct share* share, enum share_count what
         case SHARE_BYTES:       return field64(&share->bytes, "bytes");
         case SHARE_OBJECTS:     return field32(&share->objects, "objects");
         case SHARE_QUEUES:      return field32(&share->queues, "queues");
-        case SHARE_DIRTY_HUGE:  return field32(&share->dirty[0], "huge dirty units");
-        case SHARE_DIRTY_SMALL: return field32(&share->dirty[1], "small dirty units");
         case SHARE_CELLS:       return field32(&share->cells, "live cells");
         case SHARE_RAM:         return field32(&share->ram, "blocks of RAM");
         case SHARE_CAP_BYTES:   return field64(&share->cap_bytes, "table bytes");
@@ -650,14 +648,12 @@ static struct share_field share_field(struct share* share, enum share_count what
  * that. objects_charge and queues_charge are linear, and fixed once any
  * share holds an object: side_bytes grows only before the table's first
  * step (objects_side_table), and a queue's pages are the host's page
- * size. The dirty units are not in share_held, and nest in no chain. */
+ * size. */
 static uint64_t share_weight(enum share_count what) {
     switch (what) {
         case SHARE_BYTES:       return 1;
         case SHARE_OBJECTS:     return objects_charge(1);
         case SHARE_QUEUES:      return queues_charge(1);
-        case SHARE_DIRTY_HUGE:
-        case SHARE_DIRTY_SMALL: return 0;
         case SHARE_CELLS:       return BEDROCK_CELL_RAM;
         case SHARE_RAM:         return SYS_BLOCK_SIZE;
         case SHARE_CAP_BYTES:   return 1;

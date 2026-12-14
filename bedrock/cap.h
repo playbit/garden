@@ -106,9 +106,6 @@ struct share {
                         /* the objects bound to its blob tables: objects_charge of each */
     uint32_t queues;    /* those of its entries that are Channel endpoints, a queue each */
                         /* (queues_charge) */
-    uint32_t dirty[2];  /* units of the block pool with writes not yet committed, huge and */
-                        /* small, the slot's cells' stores having found them clean; kept by */
-                        /* bedrock/space.c (cell/sys.h, SYS_DIRTY_SHARE) */
     uint32_t cells;     /* the live cells charged to the slot, runnable or waiting: the */
                         /* slot's own and those spawned under it (bedrock/main.c, */
                         /* bedrock_cell_state_set) */
@@ -137,13 +134,11 @@ struct share {
 };
 
 /* A count of a share's, as share_add and share_sub name it: a field of
- * struct share each, dirty[0] the huge units and dirty[1] the small. */
+ * struct share each. */
 enum share_count {
     SHARE_BYTES,
     SHARE_OBJECTS,
     SHARE_QUEUES,
-    SHARE_DIRTY_HUGE,
-    SHARE_DIRTY_SMALL,
     SHARE_CELLS,
     SHARE_RAM,
     SHARE_CAP_BYTES,
@@ -151,8 +146,7 @@ enum share_count {
 };
 
 /* n more, or n fewer, of what in share's count, and its bytes in below of
- * each share up its chain (struct share, parent): the dirty units, which
- * share_held does not count, in no other. A count taken below zero or
+ * each share up its chain (struct share, parent). A count taken below zero or
  * past its field's width is Bedrock's bug, which ends it; so is no share. The
  * callers checked what their op asks first, of share and its chain
  * (share_chain_fits), so that a refusal is theirs and not one of these.

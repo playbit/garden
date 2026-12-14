@@ -707,10 +707,14 @@ operand can retain a place that a later operand changes. These forms have specif
 A construction evaluates its ordinary fixed-size field operands before
 any store, even when assigning over its own inputs. When a field takes a
 handle from a binding, another operand cannot assign over that binding
-before the field is stored (`E027`). This includes evaluating the destination
-index of an assignment or `push`. A later variable-size field can assign
-to the binding once the handle has been stored. Zero omitted fields
-individually. Build variable-size fields and fields holding slices in their
+before the field is stored (`E027`). This covers writes and takes through a
+reference or view, and evaluation of the destination of an assignment or `push`.
+A later variable-size field can assign
+to the binding once the handle has been stored. A block or choice that moves
+its result into a temporary also lets a later operand reinitialize the source
+binding. A call takes fixed-size arguments as it captures them. A spawn holds
+the source binding of a captured handle until all arguments have been evaluated.
+Zero omitted fields individually. Build variable-size fields and fields holding slices in their
 destination after the other operands. A variable-size `T`, including a
 record that holds a slice, becomes `opt T` implicitly only as a field, a
 pushed element or an assigned value. As a function's result, a branch's
@@ -768,7 +772,8 @@ rejects a shrink with a live borrow into the affected storage (`E022`).
   the possible roots through the scope. A reference read from a container
   is bounded by that container and may target any storage it references.
   The same restrictions apply to shrinking or storing through it, including
-  through a function result. A cursor cannot retarget to it. Reading a
+  through a function result. Taking or overwriting an owned handle through
+  such a reference is a shrink. A cursor cannot retarget to it. Reading a
   relative link has a known pool root.
 - A borrow in a construction, an earlier operand, an assigned value while locating
   its destination, or a loop’s borrowed collection protects its storage for
@@ -1307,7 +1312,7 @@ are build errors (`E030`). A direct start supplies no bindings.
 At startup all bound names read one snapshot of the parent's committed
 table. Fixed-size entries are copied and checked. Object entries are
 opened through the snapshot capability and their committed values are
-copied into private working spaces, subject to the mapping and dirty
+copied into private working spaces, subject to the mapping and transaction
 limits. Startup maps through the last byte of the committed value, even
 when a trim has left the storage object larger. Compatible older object layouts are converted in that copy.
 Startup checks that the table generation still matches after copying
@@ -1370,11 +1375,10 @@ flowchart LR
   S --> D["Commit counts allocated minus live element bytes"]
 ```
 
-Growth beyond the run, the 2,048-block space limit, the cell’s 2,048 windows,
-the available block pool or the dirty-block limit ends the cell. Each
-slot can dirty 256 block-zero units and 256 later blocks. Bedrock can
-evict live writes before commit. The first writer's slot keeps the charge
-until commit, discard or last live close. A Space's dirty blocks and
+A growth fault ends the cell if it exceeds the run, the 2,048-block Space
+limit, the cell’s 2,048 windows or available memory or storage. Bedrock can
+evict live writes before commit. The Space keeps pending changes until
+commit, discard or last live close. A Space's dirty blocks and
 staged discards together cannot exceed 1,024 blocks across holders.
 
 ### A type that changed
@@ -1402,7 +1406,7 @@ that change and preserves the entry.
 | Same schema | Open in place for an object or validate and load an entry. |
 | Entry lacks fields | Convert known fields by position and supply the zero value for appended fields. |
 | Entry has fields or variants absent from the program | Read the known fields and retain the union schema and unknown data in a runtime Memory object for the next commit. An active unknown variant, or a known link into an unknown field, cannot be represented. |
-| Object in an earlier compatible form | Measure and convert the entire value into a new object before mapping roots. Match growing tails to each other and fixed fields by position. Check source lengths and links, turn a dangling optional link into `None`, and reject a dangling bare link. Publish the new entry with the new object atomically. The same commit retires the previous cell-created object. Pre-3c allocations remain on their first rewrite. The rewrite must fit the mapping and dirty limits before commit. |
+| Object in an earlier compatible form | Measure and convert the entire value into a new object before mapping roots. Match growing tails to each other and fixed fields by position. Check source lengths and links, turn a dangling optional link into `None`, and reject a dangling bare link. Publish the new entry with the new object atomically. The same commit retires the previous cell-created object. Pre-3c allocations remain on their first rewrite. The rewrite must fit the mapping and transaction limits before commit. |
 | Object in a later form, or any incompatible change | End startup with the root, path and reason. Leave the stored entry intact. |
 
 For an entry with unknown data, `commit` overlays known fields onto the
@@ -1686,21 +1690,29 @@ next `spawn coro`. RAM refused for a frame ends the cell.
 A channel stays local until a handle crosses in a message, `spawn cell` or
 `spawn prog`, or a send lends Memory. Even a same-cell loan needs a
 distinct grant with restricted rights. Before moving buffered values, the
-runtime checks their capabilities, including those in local channels
-carried by the values. If a buffer holds a borrowed Memory grant, a send
-that would transfer it returns `false` and leaves the queue intact. Drain
-that buffer before retrying. Transferable handles can stay queued.
+runtime checks their size and present attachments, including the values
+buffered in local channels they carry. If a queued value cannot cross, the
+send that would promote the channel returns `false` with the queues intact.
+Examples include a payload over 4,000 bytes, more than eight attachments,
+a borrowed Memory grant, a channel’s own reader and two copies of an
+imported endpoint that can move only once. Drain the offending value
+before retrying. A full queue alone does not prevent promotion.
 
 For buffered capabilities the check uses one temporary rendezvous
 channel. Its reader has no credit, so an immediate send checks transfer
-rights without delivering the value. The runtime releases both ends
-before creating the permanent channel. Empty queues skip this check.
+rights without delivering the value. The runtime drops any temporary
+endpoint clones after each check and releases both ends before creating
+the permanent channels. Empty queues need no probe.
 
-The runtime creates Bedrock endpoints at the declared depth, transfers
-buffered values and parked sends in order, and routes all local holders
-through Bedrock. A cell holds one capability per side regardless of
-its local holder count. If Bedrock runs out of room transferring
-a previously buffered value or a spawn argument, the cell ends with a
+The runtime creates Bedrock endpoints at the declared depth for every
+local channel reached by the check. If it runs out of room preparing
+capabilities or creating endpoints before replay, it releases what it
+made and leaves the queues local. Otherwise it
+replays each FIFO before retrying any parked send on those channels.
+It holds both ends through replay, including when a buffered value
+carries the last local reader. A cell then holds one capability per side
+regardless of its local holder count. If Bedrock runs out of room during
+replay or while transferring a spawn argument, the cell ends with a
 capacity error. Passing the last holder transfers its capability.
 If other holders remain, the runtime first tries to clone the capability.
 For an imported end with TRANSFER but no DUPLICATE, a successful send
@@ -1738,9 +1750,11 @@ send still receives its completion after the capability moves.
   and pending sends together occupy at most 16 slots. Another send waits
   for room: its coroutine parks, Bedrock says when a slot is free,
   and the cell’s parked senders send in the order they parked. A sender
-  canceled while it waits for room has sent nothing. `send` gives `false`
-  on closure, insufficient room to create a channel for a handle in the
-  message, a disallowed handle transfer (including the channel’s own
+  canceled while it waits for room has sent nothing. An ordinary send
+  parked before promotion returns `false` if its value exceeds the new
+  payload or attachment limit. `send` gives `false`
+  on closure, insufficient room to prepare a channel or its capability,
+  a disallowed handle transfer (including the channel’s own
   handle), an empty payload to a port, a full clipboard or network
   device, or a send that needs a new pending slot when the cell has used
   all 128. A full byte-stream port supports the same wait for room.
@@ -1753,17 +1767,18 @@ send still receives its completion after the capability moves.
 - **Select.** A send case can win only when the Channel accepts its
   value immediately. A buffered Channel needs space within its depth.
   A rendezvous needs a receiving cell that can take the message now.
-  A free pending slot alone cannot satisfy either case. A blocking
+  A free pending slot alone cannot satisfy either case. An offer over a
+  promoted Channel's payload or attachment limit cannot win. A blocking
   `select` keeps the value and its handles while it waits. A wake to
   retry a send runs the cases again in source order, with the original
   operands and deadline. Another sender may have gone first. A close
   alone wins no case. When another case wins, even a late wake cannot
   send the losing value. As for a local `select`, canceling the task
   leaves the choice pending.
-  If a buffered grant prevents the transfer of a channel, a blocking
-  send case retries when a local reader takes or discards a value from
-  a queue whose messages can hold handles. The grant can be in a
-  channel carried by another queued value.
+  If a buffered value prevents the transfer of a channel, a blocking send
+  case retries when a local reader takes or discards a value from a queue
+  that can contain attachments or an oversized payload. The offending
+  value can be in a channel carried by another queued value.
   A losing case can leave a wake request on a handle the cell keeps.
   When all 128 pending slots are in use, blocking send cases that
   need a new request share a wake for the next free slot. They retry
@@ -1943,8 +1958,10 @@ fn patient rx rchan int -> int = {
 ```mermaid
 flowchart LR
   a["select { …#59; until t => e }"] -- "not ready: t kept on the coroutine" --> s["scheduler: nothing can run"]
-  s -- "WAIT, a = the soonest t" --> bedrock["Bedrock: an event, or 0 at the deadline"]
-  bedrock -- "the clock read: each select whose t it reached runs its until case" --> a
+  s -- "WAIT for earliest t, then CLOCK" --> bedrock["Bedrock resumes the drain on event or deadline"]
+  bedrock -- "time after WAIT" --> due["Wake due selects in deadline order"]
+  due --> dispatch["Deliver events and retire deadlines of woken selects"]
+  dispatch --> a
 ```
 
 - **The case.** `until t => e` takes a `MonoTime`, written as an atom like a
@@ -1981,8 +1998,13 @@ flowchart LR
   timers wait. Written first it is tried every time, for one reading of
   the clock.
 
-A deadline costs a cell a reading of the clock where it hands out
-events. While a coroutine waits until one, the cell's `WAIT` carries it:
+The scheduler submits `WAIT` and `CLOCK` together for a finite deadline.
+The reading follows the wait even when an event arrived first. When a
+channel wins a parked select, the scheduler removes its deadline as it
+makes the coroutine ready. If that was the last sleeper, dispatch has
+no further clock to read.
+
+While a coroutine waits until a deadline, the cell's `WAIT` carries it:
 a `send` shares its doorbell with the `recv` after it, and Bedrock
 lends the cell's thread no later than the deadline
 ([the hand-off](m3.md#the-hand-off)). A request and its reply between two
