@@ -147,6 +147,53 @@ and stacks are per instance either way. **Guess:** what is left to save
 is page tables, well under 1 MiB a cell. Memory per idle worker cell is
 not measured. That measurement comes before any of this work.
 
+### 2.3 Retire global exit reporting
+
+**Target.** [Cell completion and observation](concurrency.md#cell-completion-and-observation)
+lets a supervisor wait for its own child without involving init. Today
+Bedrock also sends every exit in order to init. Init forwards them to
+the gateway and uses selected exits to trigger replication scans. Keep
+the current path until each consumer has a replacement.
+
+1. **Make release observable through the Cell.** Check the ordering in
+   [`cell_finish`](../bedrock/cell.c). It calls `cell_notify_ended`
+   before releasing Spaces and capabilities. An owner on another core
+   can read its completion queue while Bedrock holds the lock. Check
+   both publication of `ENDED` and collection through `CELL_TAKE`,
+   including across any unlock during teardown. Preserve the result if
+   the handle moves between the two.
+   Interleave stop, fault and exit with commit preparation, a full
+   completion queue and a handle in transit. Reopen the child's named
+   table immediately after await. Repeat with a queued conflicting grant
+   and require refusal until it is released. Preserve startup failure
+   information and one result even when an earlier holder got the notice.
+2. **Exercise a system with no listener.** In [G4](source_plan.md#g4-the-root-function-in-the-language)
+   close the initial reader after installing the offline catalog.
+   Run thousands of workers with a bounded live set. Retain an early
+   result past slot reuse. Check exact results, fault isolation, dropped
+   handles, bounded memory and progress without the first cell reading
+   exits. Keep serving program requests on managed boots.
+3. **Move the consumers independently.** Let supervisors account for
+   the children they start. Preserve client teardown before reusing a
+   connection, vault grant retirement before regrant and first-frame
+   acknowledgement before boot confirmation. Replace exit-triggered
+   [replication scans](kvr.md#progress-without-cell-exits) and
+   [agent broadcasts](m6.md#targeted-completion-and-live-inspection)
+   separately. Keep the incarnation check on external controls.
+4. **Remove the ordered stream.** Once all callers and fixtures have
+   moved, delete `SYS_BOOT_EXITED`, the owed-exit list and counters,
+   `exit_owed`, `exit_next`, `bedrock_queue_left` and the lifecycle
+   reservation in the program request queue. Remove init's
+   `pending_behind` chains once a new occupant can be wired without
+   waiting for an old broadcast. Keep genuine pending resource requests.
+   Delete obsolete protocol tests and constants with their last users.
+
+Run the churn test again with the management reader open and deliberately
+behind. Measure worker throughput, peak occupied slots and memory.
+Retain fault records, deadlock and last-cell rules, the first cell's
+restart policy and replicator writer exclusion. None requires a global
+exit history.
+
 ## 3) Channel placement
 
 **Decided 2026-12-14, implementation pending.** Keep `channel T`,
@@ -299,6 +346,20 @@ the handle back and copying through long-lived mappings. The worker
 uses ordinary typed views. A result travels in a separate message.
 
 ## 6) Order
+
+The [global exit transition](#23-retire-global-exit-reporting) can
+proceed alongside Channel placement. Each consumer has its own test.
+
+```mermaid
+flowchart LR
+  C["Cell completion after release"] --> G["G4 supervision and worker churn"]
+  C --> A["Targeted launch results"]
+  S["Store discovery and retry"] --> D["Delete global exit reporting"]
+  G --> D
+  A --> D
+```
+
+For Channel placement and shared Memory, follow this order.
 
 ```mermaid
 flowchart LR

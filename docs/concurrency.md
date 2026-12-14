@@ -50,6 +50,51 @@ This is the target for [B2 and A7](cells_plan.md#3-channel-placement).
 [Today's G runtime](lang.md#channels-across-cells) still promotes live
 queues. Pooling storage for I/O is an independent decision.
 
+### Cell completion and observation
+
+**Design target, 2026-12-14.** The result of a cell belongs to its
+Cell capability. A change in resource availability belongs to the
+resource. A slow observer must never delay reclamation or slot reuse.
+[Today's global reporting](m6.md#5-cells-at-run-time) still holds ended
+slots when init falls behind. [Transition plan](cells_plan.md#23-retire-global-exit-reporting)
+
+Consider a program that runs a thousand short jobs, reusing a handful
+of worker slots. It can keep the first worker's Cell and await it after
+another worker has run in that slot. An idle desktop or disconnected
+debugger has no part in either operation.
+
+```mermaid
+sequenceDiagram
+  participant P as Owner
+  participant B as Bedrock
+  participant W as Worker
+  participant N as Next worker
+  P->>B: Start W
+  B-->>P: Owning Cell
+  W-->>B: Exit with code 7
+  B->>B: Finish teardown and retain result on the Cell
+  B->>N: Reuse the execution slot
+  P->>B: Await the original Cell
+  B-->>P: 7, once
+```
+
+| Question | Where the answer lives |
+|---|---|
+| How did this child end? | [Await its Cell](lang.md#cells). Moving the handle carries the unconsumed result. |
+| Can the session deliver more messages? | Receive until its Channel closes and drains. Endpoints may outlive their creator. |
+| Can I reuse a lent object? | Await that object's return. A Cell completion and a loan return can arrive in either order. |
+| What is running now? | Inspect the instance. Address a particular occupant by slot and full incarnation. |
+| Can a blocked operation proceed? | Recheck the resource after a relevant change. Only the operation can grant access. |
+
+By the time completion becomes observable, the cell can no longer run
+or hold grants. A grant in a queued message or another holder's table
+can still prevent access. Reuse the execution slot when local teardown
+finishes, even if the owner has a full completion queue. Keep the
+result on the [Cell object](mailbox.md#6-cell_fork-and-the-cell-object)
+until taken or abandoned. Dropping the last owning handle requests a
+stop and gives up observation. A supervisor that needs the result keeps
+the handle while requesting shutdown.
+
 ## 2) What a cell is, so that it can move
 
 A cell has fixed Garden addresses and capabilities. Its launcher seals the

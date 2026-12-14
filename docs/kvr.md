@@ -214,6 +214,36 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   it recognizes them by the root it just wrote and does not hint them
   back.
 
+### Progress without cell exits
+
+**Planned for the raw link.** Today [`bootmessage`](../src/sys/replicator.g)
+uses `EXITED` to forget owners, discover stores and retry pending pulls.
+Init even examines the printed name of a spawned cell to decide whether
+to wake the replicator. [Retiring global reporting](cells_plan.md#23-retire-global-exit-reporting)
+requires separate answers to those questions.
+
+- Keep `REVISION` for committed content and retirement of a watched
+  Space. Discover a newly visible store even if its creator keeps running.
+- A live app can drop its last conflicting grant. A dying app can leave
+  the grant in a message. Retry when access may have changed, including
+  after a queued grant is discarded. Reinspect holders and let Bedrock
+  enforce exclusion on every writable map.
+- Retire the owner connection on closure or explicit replacement.
+  Cover idle owners as well as an outstanding APPLY. A late reply from
+  an old session must never affect a replacement in the same slot.
+
+First test a coalesced indication that the visible Spaces or relevant
+holdings may have changed. Arm before inspecting, or compare a generation
+when sleeping, so a change during a paged scan cannot be missed. An idle
+watch must sleep. The replicator's own scans and temporary grants must
+not cause a retry loop. Measure wakeups and scans under unrelated churn.
+If rescans dominate, compare a targeted retry on a blocked Space while
+retaining discovery of new stores. The notification interface is open.
+
+Prove progress with no unrelated traffic and no timer. Repeat with a
+transfer to another holder, pressure, unlink and a saturated peer.
+Keep private Spaces excluded and the selected account path independent.
+
 ## 4) The engine's collect mode
 
 `kvts_pull_begin_collect(p, t, root, now_ms, replica_id)`: `t` is attached

@@ -132,8 +132,10 @@ or run headless by editing G alone. Keep each step runnable.
      source slot with that image and its pinned Bedrock. Disconnect the
      compiler and network. Boot without Source, gateway or desktop.
      Have the root check the child's 7, report readiness and exit
-     immediately. Observe completion with step 1. Exercise more exits
-     than the initial queue can hold with its reader closed.
+     immediately. Observe completion with step 1. Run the
+     [worker churn test](cells_plan.md#23-retire-global-exit-reporting)
+     with the initial reader closed after installation. Preserve managed
+     program requests on boots that still use the reader.
      Check failure before readiness, failed confirmation, explicit
      selection without promotion and a rebuild of the same source hash.
      Exhaust the attempt budget and boot the previous good system
@@ -142,7 +144,10 @@ or run headless by editing G alone. Keep each step runnable.
 5. **Recover a custom desktop.** Run the [counter example](system.md#one-desktop-recovery).
    Check continuity of the counter and clipboard, fresh connections,
    stable client data, first presentation, intentional exit and failed
-   replacement. Boot a game directly with the same primitives.
+   replacement. The G root holds Home's Cell and supervises it directly.
+   Wait for both loans and the exit in any order. Retire old client and
+   GPU connections before reusing their identities. Boot a game directly
+   with the same primitives.
 6. **Move the remaining starter work to G.** Reuse the authenticated
    [cache](store.md#the-binary-cache) and existing data identities.
    Exercise a miss, a hit, replacement and retirement. Deliver restricted
