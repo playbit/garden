@@ -24,6 +24,6 @@ void cell_main(const struct sys_boot_info* boot) {
     memcpy(&value, e->payload, sizeof value);
     cell_assert(value == 42);
     cell_event_done();
-    static const char ok[] = "channel promotion peer: writer delivered 42\n";
+    static const char ok[] = "channel transfer peer: writer delivered 42\n";
     cell_write(ok, sizeof ok - 1);
 }

@@ -913,6 +913,14 @@ if [ "$(printf '%s\n' "$index_body" | grep -c 'g_slice_data')" != 1 ] ||
 else
   passed=$((passed + 1))
 fi
+# Depth identifies the site. The last argument requests Bedrock for
+# transferable pairs. Only the private field used by a coroutine stays direct.
+placements=$(sed -nE 's/^.* = g_chan_new\(.*, ([0-9]+), [0-9]+, ([01])\);$/\1=\2/p' "$OUT/build_placement.c" | tr '\n' ' ')
+if [ "$placements" != "1=0 2=1 0=1 3=1 4=1 " ]; then
+  fail placement "unexpected Channel placements ($placements)"
+else
+  passed=$((passed + 1))
+fi
 # Which sends ride with the recv after them (lang/cco.c send_then): in
 # main the channels named yes_ and no_, in each coroutine function its
 # one send.

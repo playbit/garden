@@ -74,11 +74,8 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
     }
     if (kind == G_K_W || kind == G_K_R) {
         struct g_chan* ch = g_chan_at(*field);
-        if (ch->duplex) {
+        if (!ch->bedrock || ch->duplex) {
             g_refused = G_NO_WAY;
-            return 0;
-        }
-        if (!ch->bedrock && !g_promote(ch)) {
             return 0;
         }
         int64_t own = kind == G_K_W ? ch->bedrock_w : ch->bedrock_r;

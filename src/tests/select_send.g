@@ -129,7 +129,7 @@ fn handles = {
   select {
     send local 7 ok => try ok
     send tx (clone local) _ => panic "gate still shut"
-    until (monotime () + 2sec) => panic "missed promotion"
+    until (monotime () + 2sec) => panic "missed delivery"
   }
   assert try await take == 7
   let lost, empty = channel int
@@ -156,8 +156,8 @@ fn handles = {
   if let _ = recv closed then panic "late offer"
 }
 
--- The second offer promotes the first offer's channel before the
--- select parks. This reader then pulls through Bedrock.
+-- The second offer carries the first offer's channel. This reader
+-- pulls through Bedrock after the select parks.
 fn read rx rchan int -> int = try recv rx
 
 -- Both cases share one wake, with no competitor to take the credit.

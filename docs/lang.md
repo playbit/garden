@@ -1793,28 +1793,22 @@ flowchart TD
     R -->|no| W[Wait or continue selection]
 ```
 
-The current runtime promotes a queue when an endpoint crosses, a send
-lends a capability or a message requires a Bedrock rights check. The actual
-send checks opaque capabilities and imported ends. A direct send can
-validate local endpoints itself. During promotion the runtime still
-walks the buffered queues to prepare nested endpoints and checks
-existing capabilities on a temporary rendezvous before replay.
+A Channel keeps its queue for its lifetime. The compiler may use a
+direct queue when both ends stay in the cell and local admission
+preserves the same rights and ownership. It chooses Bedrock for
+transferable pairs whose uses are uncertain, including pairs that may
+carry borrowed grants or imported endpoints. Passing a handle never
+inspects or moves queued values or changes a pending operation.
 
-The runtime creates Bedrock endpoints at the declared depth for every
-local channel reached by the check. If it runs out of room preparing
-capabilities or creating endpoints before replay, it releases what it
-made and leaves the queues local. Otherwise it
-replays each FIFO before retrying any parked send on those channels.
-It holds both ends through replay, including when a buffered value
-carries the last local reader. A cell then holds one capability per side
-regardless of its local holder count. If Bedrock runs out of room during
-replay or while transferring a spawn argument, the cell ends with a
-capacity error. Passing the last holder transfers its capability.
+A Bedrock Channel has its declared depth and a counted reader before
+the first operation. Exhausting Channel capacity at creation ends the
+cell. The cell holds one capability per side regardless of its local
+holder count. Passing the last holder transfers its capability.
 If other holders remain, the runtime first tries to clone the capability.
 For an imported end with TRANSFER but no DUPLICATE, a successful send
 transfers the original. Every local direction backed by that capability
 then closes, including both directions of a duplex boot endpoint.
-Dropping the last local handle drops that side’s capability. A promoted
+Dropping the last local handle drops that side’s capability. A Bedrock
 channel costs the program group two Bedrock entries and one
 [mailbox reservation](mailbox.md#pooled-records-and-progress), about 69 KiB. The boot
 endpoint keeps one local channel record for the cell’s lifetime. A pending

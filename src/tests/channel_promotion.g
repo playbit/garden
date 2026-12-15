@@ -1,4 +1,4 @@
--- run: channel promotion: accepted writer kept before parked offer
+-- run: channel transfer: accepted writer kept before parked offer
 type Grant = rec writer opt wchan int
 
 type Offer = rec nested opt wchan opt wchan int, writer opt wchan int
@@ -42,5 +42,5 @@ fn main = {
   try await parked
   if let _ = recv buffered then panic "parked value crossed"
   if let w = last.writer then try send w 42 else panic "accepted writer lost"
-  print "channel promotion: accepted writer kept before parked offer\n"
+  print "channel transfer: accepted writer kept before parked offer\n"
 }

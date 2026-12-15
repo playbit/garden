@@ -30,7 +30,7 @@ predate the current doorbell. Remeasure before using them to size jobs.
 
 | Work | Next step |
 |---|---|
-| Many small jobs for workers | Fix Channel placement, then reassess the benefit of a shared ring (C1). |
+| Many small jobs for workers | Reassess the benefit of a shared ring (C1). |
 | Loops over shared pixels, samples or an index | C2a supports typed indexing. Vectorizing a mapped loop still needs proof of exclusive access (C2b). |
 
 ## 2) One word to start things: `spawn coro`, `spawn cell`, `spawn prog`
@@ -191,10 +191,10 @@ exit history.
 
 ## 3) Channel placement
 
-**Decided 2026-12-14, implementation pending.** Keep `channel T`,
+**Implemented 2026-12-14.** Keep `channel T`,
 `wchan T`, `rchan T` and the operations on them. Choose the queue once,
 at construction. [Lifetime rule](concurrency.md#channel-placement) ·
-[Current promotion](lang.md#channels-across-cells)
+[Channel contract](lang.md#channels-across-cells)
 
 For example, suppose a G launcher puts two
 messages containing other endpoints on Home's Channel before it starts
@@ -217,61 +217,48 @@ sequenceDiagram
 
 ### Compiler and runtime
 
-1. Classify each construction site. Follow **both** ends through clones,
-   calls and returns, coroutine arguments, globals, aggregates, queues and
-   choices. Mark sites reaching a cell or program spawn, a raw gift or
-   another export. A send with `lend` requires Bedrock even within one
-   cell. Imported endpoints already have a home.
-2. Propagate that requirement back through the values a Bedrock queue
-   may carry, including nested endpoints, until the set stops growing.
-   The same function can receive either kind of endpoint. Unknown uses of
-   transferable endpoints take the Bedrock path from creation.
-3. Lower a proven private Channel to direct operations only when the
-   observable contract holds. Keep the existing support for values that
-   must stay local, such as [WGPU events](../src/std/wgpu.g) and
-   [optional bytes](../src/tests/select_recv.g). Establish their
-   legality independently of optimization. A missed optimization must
-   never turn a valid program into a compile error or a failed send.
-4. For everything placed in Bedrock, create the endpoints at the declared
-   depth and count the reader before the first operation. Transfer the
-   endpoint by the ordinary holder rules. Delete promotion, the temporary
-   probe Channel, recursive queue checks, replay of buffered and parked
-   sends, and the select wait for a local queue to drain.
+The [placement pass](../lang/placement.c) runs during the typed
+[ownership walk](../lang/roots.c) for each compiled program. It joins
+the two ends and places that can refer to the same endpoint, including
+clones, globals, arguments, return values, coroutine results and select
+bindings. Calls share their callee's parameters. Array indices, tuple
+members and variants share a decision. Reads and writes of a record
+field meet through the same enclosing value and field declaration.
+Repeat until joining enclosing values no longer joins more fields.
 
-**First check.** The [compiler experiment](measurements/channel-escape.md)
-found both Channels in `tests.ping_pong` private through `spawn coro`
-and both in `tests.ping` exported at cell spawn. The
-[prefilled boot test](../src/tests/channel_boot.g) preserves the example
-above even when the desktop changes. Its five pairs all need Bedrock.
-
-**Acceptance.** Compare forced Bedrock and direct execution where both
-are legal. Check FIFO and declared depth, rendezvous, acceptance, close
-after draining, cancellation, `select` with competing ready cases and
-the disposal of losing values. Include clones through helpers, a nested
-Channel inside a buffered message, a parked sender at spawn, a loan and
-a receiver that exits. Exercise desktop startup and the gateway.
+A cell or program spawn, raw gift, imported end or unknown boundary
+requires Bedrock. A message connects the carrier to all endpoints it
+might contain, recursively through the **types and uses in the program**.
+A Bedrock carrier must be able to transfer those ends. In the other
+direction, a carrier of imported ends may need Bedrock to check rights.
+For example, a filesystem worker can use a local provider or a provider
+in another cell. The shared constructors in
+[putobject](../src/sys/fs/shared.g) must work for both.
 
 ### Admission before lowering
 
-**Decided 2026-12-14.** The [Channel contract](lang.md#channels-across-cells)
-determines transferability from message representation and declared
-depth independently of escape analysis. Keep [local-only layouts and
-depths](measurements/channel-escape.md#local-support) supported. A missed
-optimization must never change message admission or cancellation.
+A loan or a message layout with opaque capabilities such as Memory,
+Display or Cell requires Bedrock rights checks. Buffered carriers of
+endpoints take the conservative path too. The local arena might lack
+room for the entire buffer when the pair is created. All endpoints it
+can carry must already work with Bedrock in that case. Private
+rendezvous can pass private endpoints directly.
 
-Keep [tests.channel_admission](../src/tests/channel_admission.g),
-[tests.lend](../src/tests/lend.g) and the
-[transfer-only writer test](../src/tests/channel_promotion.g) when
-removing migration. Repeat the [two placement controls](measurements/channel-admission.md)
-after lowering changes.
+The analysis bounds its tables and field passes. Hitting a limit
+requests Bedrock for all transferable sites in that program.
+[Construction](../lang/crt.c) always keeps local-only layouts and depths
+in the cell, including WGPU events and optional bytes. Otherwise it
+reserves the entire direct buffer or creates the Bedrock pair and
+counts its reader before returning. All later operations use that
+queue, including after a transfer.
 
-Start direct lowering with private pairs for which those checks and
-storage are straightforward, such as a rendezvous of integers. Keep
-rights-sensitive transfers on Bedrock until direct delivery has the
-same ownership effects. Propagate that choice to all nested endpoints
-before allocation. For shared filesystem provider code, the same
-constructor can serve a local worker and an imported provider. If their
-uses cannot be separated, choose Bedrock for the shared site.
+[Experiment](measurements/channel-escape.md) ·
+[Admission](measurements/channel-admission.md) ·
+[Fixed placement measurements](measurements/channel-fixed.md) ·
+[Compiler regression](../lang/test/build_placement.g) ·
+[Private queues](../src/tests/channel_private.g) ·
+[Prefilled boot](../src/tests/channel_boot.g) ·
+[Transfer-only writer](../src/tests/channel_promotion.g)
 
 ### C1 after fixed placement
 
@@ -334,7 +321,7 @@ For Channel placement and shared Memory, follow this order.
 
 ```mermaid
 flowchart LR
-    M["Same-cell measurements"] --> P["Fixed placement and removal of promotion"]
+    M["Same-cell measurements"] --> P["Fixed Channel placement"]
     M --> B["Measure pooled I/O storage"]
     P --> C1["Reassess C1"]
     C2a["C2a typed views"] --> C3["C3 lending"]

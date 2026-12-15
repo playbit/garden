@@ -3,8 +3,8 @@
 -- type is a record with a wchan int, so each request carries a capability
 -- that the type's descriptor places (lang.md 3, "Messages are flat"). For
 -- each of three numbers a fresh channel of one value is made, its sending
--- handle moves to the other cell inside the request, which promotes the
--- channel to one of Bedrock's, and the square comes back on it. main's exit
+-- handle moves to the other cell inside the request and the square
+-- comes back on the same Bedrock Channel. main's exit
 -- closes the boot Channel for the answering cell, which ends its loop.
 -- ./run.sh _build/tests/ask.g.bin _build/tests/answer.g.bin
 -- run: ask: 1 squared is 1

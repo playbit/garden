@@ -1,4 +1,4 @@
--- A12c. The first packet is queued before spawn promotes the channel.
+-- A12c. The first packet is queued before the reader moves to another cell.
 -- The child replies from the same binary and injects malformed wire bytes.
 type Packet = rec label str, text str, words slice i32
 
@@ -84,7 +84,7 @@ fn main = {
   let next = try recv results
   second next
   first saved
-  print "slice_msg: local, promoted and reply channels preserved both strings and five i32s\n"
+  print "slice_msg: local, cross-cell and reply channels preserved both strings and five i32s\n"
   print "slice_msg: malformed offset dropped before the next valid reply\n"
   var data = buffer byte
   for i in 0..3952 { push data (byte (i % 248)) }

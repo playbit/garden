@@ -462,7 +462,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
   next
 }
 
--- Bound the aggregate number of promoted G channels and reader stacks.
+-- Bound the aggregate number of Bedrock Channels and reader stacks.
 fn open connections ref arr 4 Connection, c int, op std.quic.Op -> std.quic.Status, int = {
   use std.quic
   if connections[c].peerclosed then {
