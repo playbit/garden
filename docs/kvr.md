@@ -152,15 +152,16 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   runs the puller through the session to BYE, lands it (section 1), and
   goes on; then OVER. The follower does the same for its wants and says
   OVER. Then both wait. A `REVISION` on the leader starts a round; on the
-  follower it sends CHANGED, which the leader answers with a round. A
-  CHANGED from the leader tells the follower what to pull in its turn.
-  Hints that arrive during a round are kept for the next one. A round
-  starts for a change only, never for a store a round could not pull
-  (a cell holding it, a pool with no unit), which stays wanted until the
-  next change; a store whose page says a tree but which does not open as
-  one, or whose tree does not begin, is left alone, unwanted, until its
-  page changes, and served as NONE. A side compares roots before it
-  pulls, so an idle round costs two frames.
+  follower it sends CHANGED. For a known store, even a repeat of the
+  same root requests a turn and clears a cached NONE. The leader can
+  hand over the turn with OVER alone if it already pulled that root.
+  It ignores unknown stores. A CHANGED from the leader tells the follower
+  what to pull in its turn. Hints during a round request at most one
+  more round. A refused pull stays wanted until a change can help.
+  Refusal alone starts no round. A store whose page says a tree but
+  which does not open as one, or whose tree does not begin, is left
+  alone until its page changes and served as NONE. A side compares
+  roots before it pulls, so an idle round costs two frames.
   The leader alone starts rounds, so two sessions never cross on the one
   Channel (docs/kvts.md decision 4 kept).
 - **Raw peer backpressure.** The sender waits for room on each Channel
@@ -480,6 +481,10 @@ sequenceDiagram
 - **`garden boot ... replicator=<cell>`**, `garden link`.
 
 ## 8) Acceptance
+
+Run `python3 tests/kvr_repeat.py` for the [quiet link](measurements/kvr-progress.md).
+One raw leader clears NONE, ignores an unknown store, grants a repeated
+root a turn without OPEN, and coalesces 1,000 more requests behind OVER.
 
 Run `python3 tests/kvr.py` after `gmake` for the G cell on the raw peer
 port. It cuts a reply mid-transfer, reboots both stores and compares the
