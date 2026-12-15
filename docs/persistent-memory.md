@@ -471,6 +471,16 @@ another full data reservation. A sparse host image can still run out
 of host storage. Today [device write failures](../bedrock/store_device.c)
 stop Bedrock. Logical admission cannot guarantee host disk space.
 
+**[K4 retry](kvr.md#retry-on-a-change-that-can-help), planned.** A
+direct pull or an owner's APPLY refused for physical capacity must be
+able to resume when an unrelated Space returns reservations, even if its
+holder keeps running. Preserve the cause of refusal across the runtime
+and ACK. Test relief between refusal and sleep, release after a flush
+and a fragmented request. A free-page count alone cannot establish
+admission. Returning the failed attempt's own temporary credits must
+not sustain a retry loop. Check prolonged refusal with no peer traffic.
+Keep the choice of wakeup mechanism separate from 7c publication.
+
 Try local growth, an owed flush and bounded reclamation. Reuse the
 existing limit of 16 batches of up to 64 walk steps, stop on no
 progress, and cap the number of victims encoded per fault. Never wait

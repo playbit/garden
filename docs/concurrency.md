@@ -175,8 +175,16 @@ A mirrored app runs one independent cell per device. Its structured
 records converge through tree comparison and merge. The replicator syncs
 eligible tree stores on two explicitly paired instances. It reads a
 committed snapshot and delivers batches to a live owner's runtime between
-turns. It can apply updates itself while the owner is absent.
+turns. On the raw link it can apply updates itself if Bedrock admits a
+writable mapping. A grant queued in a Channel still excludes that
+mapping after its sender exits.
 [Tree merge](kvt.md) · [Peer comparison](kvts.md) · [Owner and replicator](kvr.md)
+
+**[K4 target](kvr.md#progress-without-cell-exits).** An explicit binding
+identifies the store an owner will update. Closure retires that binding.
+A resource change can wake a refused operation. Only the operation
+establishes whether it can proceed. Neither discovery nor retry depends
+on observing a cell exit.
 
 Raw pages have no general merge rule. A growing G root keeps its bytes in
 a local space, while its ID is held in the document table. Sharing raw
