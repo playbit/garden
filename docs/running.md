@@ -278,6 +278,7 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | To exercise | Options or procedure |
 |---|---|
 | A single disposable boot | `incognito=1` runs on a copy-on-write clone of `_build/store.img` and discards it at power-off. Leave this off to verify a commit across boots on a test store. |
+| A time limit for a test | `timeout=30` gives the run 30 seconds. Use a positive whole number of seconds. Runs with `display=` or `agent=1` have no default time limit. Other test runs default to 120 seconds. If the guest is still running at the deadline, the runner exits with status 3. |
 | Memory limits | `mem=<MiB>` sets the VM's memory (default 2048). A gateway's `load` and `start` accept `ram=<MiB>` for the slot's share; init gives one that names none a half of the machine. A line without init gets `cellshare=2`, each cell Bedrock boots a half, unless it names its own `cellshare=<n>`. [Large-cell recipe](../tests/grown.c) |
 | A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
 | Persistence and recovery | `fork=<cell>` forks the selected heap and store for the lifetime of the run. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
@@ -1133,7 +1134,7 @@ Walk through the opening to finish. R resets the room and Escape exits.
 ```sh
 ./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=1 \
   _build/tests/world_text.g.bin _build/apps/gpu.g.bin
-./run.sh display=800x600 background=1 incognito=1 compositor=0 gpu=1 input=tests/world_text.input \
+./run.sh display=800x600 background=1 incognito=1 timeout=120 compositor=0 gpu=1 input=tests/world_text.input \
   _build/tests/world_text.g.bin _build/apps/gpu.g.bin
 ./run.sh incognito=1 compositor=0 gpu=1 frames=2 \
   _build/tests/world_text.g.bin _build/apps/gpu.g.bin
