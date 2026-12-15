@@ -2,6 +2,7 @@
 """After gmake, run python3 tests/sketch.py [--out DIR] on an Apple silicon Mac."""
 
 import argparse
+import hashlib
 import math
 import re
 import shutil
@@ -45,33 +46,36 @@ def settle(before):
 
 
 def stroke(*points):
-    # Each short gesture fits the window's input queue.
+    # Keep each gesture short and leave time to drain between bursts.
     moves = [f"move {x} {y}" for x, y in points]
     garden("input", moves[0], "down left", *moves[1:], "up left")
     time.sleep(0.04)
 
 
-def capture(label, before, out, pair=False):
+def snapshot(label, before, out):
     garden("input", "move 5 5")
     path = settle(before)
     if out:
         shutil.copyfile(path, out / f"{label}.png")
-    pixel = png(path)
-
-    def sheet(left):
-        return bytes(c for y in range(133, 645) for x in range(left, left + 512) for c in pixel(x, y))
-
-    paper = sheet(64 if pair else 384)
-    if pair:
-        assert paper == sheet(704), f"{label}: clients disagree"
     print(f"{label} in {path.name}")
+    return png(path)
+
+
+def sheet(pixel, left):
+    return bytes(c for y in range(133, 645) for x in range(left, left + 512) for c in pixel(x, y))
+
+
+def capture(label, before, out, pair=False):
+    pixel = snapshot(label, before, out)
+    paper = sheet(pixel, 64 if pair else 384)
+    if pair:
+        assert paper == sheet(pixel, 704), f"{label}: clients disagree"
     return paper
 
 
-def exercise(out):
-    settle(1)
+def landscape(label, out):
     before = frame()
-    # Mira draws the ridgeline, snow and a setting sun before Leo joins.
+    # Draw the ridgeline, snow and a setting sun.
     stroke((449, 435), (532, 295), (566, 334), (646, 229), (718, 337), (750, 302), (833, 435))
     stroke((502, 346), (526, 337), (541, 351), (561, 330))
     stroke((597, 294), (621, 286), (637, 304), (655, 286), (677, 304), (687, 291))
@@ -88,11 +92,68 @@ def exercise(out):
     for x, y, width in [(450, 461, 46), (772, 468, 60), (476, 499, 65), (730, 518, 53),
                         (554, 550, 23), (632, 566, 48), (510, 574, 33)]:
         stroke((x, y), (x + width, y))
-    solo = capture("solo", before, out)
+    solo = capture(label, before, out)
     horizon = 3 * ((435 - 133) * 512 + 640 - 384)
     red, green, blue = solo[horizon:horizon + 3]
     assert blue > green > red, "first line after switching to blue used the previous ink"
 
+    return solo
+
+
+def standalone(out):
+    binary = BUILD / "programs/sketch.g.bin"
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    garden("push", str(binary))
+    before = frame()
+    garden("start", digest, "left", "client")
+    settle(before)
+    left = landscape("private", out)
+
+    before = frame()
+    garden("start", digest, "right", "client")
+    pair = snapshot("windows", before, out)
+    blank = sheet(pair, 704)
+    assert sheet(pair, 64) == left and blank == b"\xff" * len(left)
+    before = frame()
+    stroke((828, 702))  # green
+    for x, y in [(840, 251), (1040, 319), (1108, 274)]:
+        stroke((x, y), (x, 501))
+        for dy in (50, 84, 118, 152):
+            w = dy // 3
+            stroke((x - w, y + dy), (x, y + dy - 38), (x + w, y + dy))
+    stroke((770, 501), (1158, 501))
+    pair = snapshot("independent", before, out)
+    assert sheet(pair, 64) == left and sheet(pair, 704) != blank
+    assert pair(960, 384) == (255, 255, 255)
+
+    # Increase display scale. The smaller paper must map input back to
+    # paper coordinates. Put a dot in the center and restore the scale.
+    before = frame()
+    garden("input", "key 125 down", "key 13 down", "key 13 up", "key 125 up")
+    settle(before)
+    before = frame()
+    stroke((960, 384))
+    resized = snapshot("resized", before, out)
+    assert sheet(resized, 64) != left, "the scale did not change"
+    before = frame()
+    garden("input", "key 125 down", "key 12 down", "key 12 up", "key 125 up")
+    pair = snapshot("restored", before, out)
+    assert sheet(pair, 64) == left
+    red, green, blue = pair(960, 384)
+    assert green > blue > red, "the resized paper missed the green dot"
+
+    before = frame()
+    garden("start", digest, "right", "client")
+    pair = snapshot("fresh", before, out)
+    assert sheet(pair, 64) == left and sheet(pair, 704) == blank
+    assert not re.search("fault:|FAILED|did not go|refused", console()), console()[-1800:]
+    return left
+
+
+def exercise(out, private):
+    settle(1)
+    solo = landscape("solo", out)
+    assert solo == private, "same strokes produced different private and shared sheets"
     before = frame()
     stroke((824, 86))
     assert capture("joined", before, out, True) == solo
@@ -169,10 +230,17 @@ def main():
     assert "cell 0: exit 0" in result.stdout and "fault:" not in result.stdout, result.stdout
     print("Concurrent stream and page limit passed")
     garden("boot", "network=0", "offscreen=1", "incognito=1", "frames=4000", "service=0",
-           "compositor=0", "gateway=1", "gpu=2", "prog0=/garden/_build/programs/sketch/client.g.bin",
-           "_build/programs/sketch.g.bin", "_build/apps/gateway.g.bin", "_build/apps/gpu.g.bin")
+           "compositor=0", "gateway=1", "gpu=2", "_build/apps/compositor.g.bin",
+           "_build/apps/gateway.g.bin", "_build/apps/gpu.g.bin")
     try:
-        exercise(out)
+        private = standalone(out)
+    finally:
+        garden("halt")
+    garden("boot", "network=0", "offscreen=1", "incognito=1", "frames=4000", "service=0",
+           "compositor=0", "gateway=1", "gpu=2", "prog0=/garden/_build/tests/sketch_demo/viewer.g.bin",
+           "_build/tests/sketch_demo.g.bin", "_build/apps/gateway.g.bin", "_build/apps/gpu.g.bin")
+    try:
+        exercise(out, private)
     finally:
         garden("halt")
 

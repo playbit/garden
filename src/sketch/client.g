@@ -1,72 +1,45 @@
-type Window = rec out wchan std.scene.host.Up, inbox rchan std.scene.Msg
-type Controls = rec join opt wchan bool, joined opt rchan bool
-type Resources = rec window Window, drawing drawing.Drawing, controls Controls
-
-const REPLACE int = 1
-
--- No lookup or boot protocol below here. A private drawing and a
--- subscription to a shared one give the pen exactly the same ends.
--- This small fixed toolbar and one image fit in a single ring.
-fn main resources Resources = {
-  use std.scene std.ui std.scene.host
-  var r = resources
-  let ring = try memcreate scene.RING_SIZE
-  let bytes = try map ring
-  store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  try send r.window.out host.Up { kind = u32 scene.MsgRing, object = Some (clone ring) }
-  try send r.window.out host.Up { kind = u32 scene.MsgInfo }
-  let info = try decode scene.Info (try recv r.window.inbox)
-  ui.start info (arr 32 byte)
-  if let sendjoin = r.controls.join then {
-    first = true
-    r.controls.join = Some sendjoin
-  } else ink = 2
-  for i in 0..pixels.len { pixels[i] = 255 }
-  while apply (try recv r.drawing.updates) == drawing.BATCH { }
+fn run window std.ui.Window, subscription drawing.Drawing = {
+  var w = window
+  var d = subscription
+  begin (ref d)
   loop {
-    if ui.due () then {
-      if dirty then publish (ref r.window)
-      ui.describe { screen () }
-      if request then {
-        request = false
-        if let join = r.controls.join then {
-          try send join true
-          r.controls.join = Some join
-        }
-      }
-      ui.changes { remove id n text =>
-        if remove then assert scene.trydelete bytes id else scene.put bytes n text
-      }
-      for i in 0..ui.nstates { assert scene.trystate bytes ui.stateouts[i] }
-      try send r.window.out host.Up { kind = u32 scene.MsgPresent }
-      ui.inflight = true
+    if std.ui.due () then {
+      if dirty then publish (ref w)
+      std.ui.frame (ref w) { screen (u64 SOFT) { } }
     }
     select {
-      recv r.window.inbox msg => {
-        let m = try msg
-        if try scene.kind m == scene.MsgPointer then {
-          let p = try decode scene.Pointer m
-          if int p.node < ui.sent.len then {
-            let owner = ui.sent[int p.node].owner
-            if owner == canvas then {
-              point (ref r.drawing) p
-              continue
-            }
-            if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT then pick owner
-          }
-        }
-        ui.handle m
-      }
-      recv r.drawing.updates update => {
-        let _ = apply (try update)
-        ui.again ()
-      }
-      recv r.controls.joined status => {
-        joined = try status
-        ui.again ()
-      }
+      recv w.inbox msg => handle (ref d) (try msg)
+      recv d.updates batch => update (try batch)
     }
   }
+}
+
+fn begin d ref drawing.Drawing = {
+  for i in 0..pixels.len { pixels[i] = 255 }
+  while apply (try recv d.updates) == drawing.BATCH { }
+}
+
+fn update batch arr drawing.Stroke = {
+  let _ = apply batch
+  std.ui.again ()
+}
+
+-- Handle every delivered pen sample and palette press in arrival order.
+-- The kit can combine multiple pointer moves in one frame.
+fn handle d ref drawing.Drawing, m std.scene.Msg = {
+  use std.scene std.ui
+  if try scene.kind m == scene.MsgPointer then {
+    let p = try decode scene.Pointer m
+    if int p.node < ui.sent.len then {
+      let owner = ui.sent[int p.node].owner
+      if owner == canvas then {
+        point d p
+        return
+      }
+      if p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT then pick owner
+    }
+  }
+  ui.handle m
 }
 
 fn apply batch arr drawing.Stroke -> int = {
@@ -141,20 +114,16 @@ fn paint s drawing.Stroke = {
   }
 }
 
--- Send an immutable copy only once per displayed frame. Identical
--- pixels name the same resource, including when erasing blank paper.
-fn publish w ref Window = {
-  use std.scene
+-- Identical pixels name one resource. Releasing the old name after
+-- erasing blank paper would also release the new image.
+fn publish w ref std.ui.Window = {
   dirty = false
-  let name = sha256 pixels[0..BYTES]
-  if scene.samename image.name name then return
   let memory = try memcreate BYTES
   let bytes = try map memory
   std.blit bytes[0..BYTES] pixels[0..BYTES]
-  let resource = scene.store.Resource { kind = u32 scene.ImageResource, w = u32 drawing.SIDE, h = u32 drawing.SIDE, format = scene.FORMAT_RGBA8, size = u64 BYTES, hash = name }
-  try send w.out scene.host.Up { kind = u32 scene.MsgResource, resource = resource, object = Some (clone memory) }
-  if image.w != 0 then try send w.out scene.host.Up { kind = u32 scene.MsgRelease, resource = scene.store.Resource { hash = image.name } }
-  image = std.ui.image.Image { name, drawing.SIDE, drawing.SIDE }
+  let next = std.ui.image.send (clone w.out) (clone memory) bytes drawing.SIDE drawing.SIDE
+  if image.w != 0 && !std.scene.samename next.name image.name then std.ui.image.release (clone w.out) image
+  image = next
 }
 
 -- Display P3 in RGBA8 for the paper and linear half floats for the kit.
@@ -179,21 +148,10 @@ fn swatch i int -> Color = match i {
 
 fn radius i int -> int = if i == 0 then 1 else if i == 1 then 3 else drawing.THICK
 
-global first bool = false
-global joined bool = false
-global request bool = false
-
-fn button key int, label str, primary bool -> bool = {
-  let p = std.ui.press key { row = true, h = 34, padx = 16, radius = 17, across = std.ui.Center, color = (if primary then BLUE else WHITE), hover = (if primary then INK else RULE) } { _ =>
-    std.ui.title label (if primary then WHITE else INK)
-  }
-  p.clicked
-}
-
-fn screen = {
+fn screen background u64, header (fn) = {
   use std.ui
   side = ui.max 1 (ui.min drawing.SIDE (ui.min (ui.winw - 48) (ui.winh - 180)))
-  ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, gap = 20, color = (if first then SOFT else 0x3C003AD73B1A3B2C) } {
+  ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, gap = 20, color = background } {
     ui.box { w = side, row = true, across = ui.Center, gap = 10, h = 36 } {
       ui.box { row = true, gap = 3, across = ui.Center } {
         for i in 0..3 {
@@ -201,18 +159,7 @@ fn screen = {
         }
       }
       ui.title "Sketch" INK
-      ui.text (if first then "Mira" else "Leo") 0x3C0033A1312F3040
-      ui.rect { w = ui.FILL }
-      if first then {
-        if joined then ui.title "Drawing together" INK else if button 1 "Join as Leo" true then {
-          request = true
-          joined = true
-          ui.again ()
-        }
-      } else {
-        if button 2 "Replace" false then exit REPLACE
-        if button 3 "Leave" false then exit 0
-      }
+      header ()
     }
     ui.box { pad = 8, radius = 18, color = WHITE, shadow = 14, shadowy = 4, shadowcolor = 0x2E002C4427DD24BC } {
       let _ = ui.press 4 { w = side, h = side, watch = true, color = WHITE } { _ =>
