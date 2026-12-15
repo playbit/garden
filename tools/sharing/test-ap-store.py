@@ -122,6 +122,10 @@ def run(host):
                 if time.monotonic() > deadline:
                     raise RuntimeError("relay did not withhold the queued OPEN receipt")
                 time.sleep(.02)
+            # Record the outsider before A also joins Bob's discovery topic.
+            outsiders = [line.split()[2] for line in (private / "routes").read_text().splitlines()
+                         if line.startswith("bob ")]
+            assert len(outsiders) == 1
             profile(a, "bob", True)
             adapter.wait_log(a, b"fixture End 2")
             adapter.wait_log(a, b"Garden AP enrolled", count=2)
@@ -133,9 +137,6 @@ def run(host):
                 time.sleep(.02)
             observer = (pong.BUILD / (c + ".console")).read_text(errors="replace")
             assert not re.search(r"\bfault:", observer) and "assert failed" not in observer
-            outsiders = [line.split()[2] for line in (private / "routes").read_text().splitlines()
-                         if line.startswith("bob ")]
-            assert len(outsiders) == 1
             subprocess.run(["node", Path(__file__).with_name("check-store-capture.mjs"),
                             private / "capture", outsiders[0], aid, bid, fresh], check=True)
             print("Verified C first, bidirectional exchange, B-only reconnect and account replacement.", flush=True)

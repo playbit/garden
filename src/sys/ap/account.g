@@ -284,6 +284,9 @@ fn signout v ref std.vault.Link -> bool = {
 -- Settle the old Home’s candidate before binding its replacement.
 fn serve keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan arr byte, rebind rchan HomeBinding -> opt HomeBinding = {
   var v = keeper
+  let signal, updates = channel bool 1
+  instances.reader.out = Some signal
+  if instances.latest.generation != 0 then instances.wake instances.reader
   let out, results = channel Candidate 1
   var job = HomeWork { }
   var serial = u64 0
@@ -293,6 +296,9 @@ fn serve keeper std.vault.Link, rx rchan arr byte, tx wchan arr byte, wake wchan
   loop {
     use std.account
     select {
+      recv updates _ => {
+        let _ = send tx (account.packet account.MEMBERS 0 (encode instances.latest))
+      }
       recv rx message => if let command = message then {
         if command.len >= 9 then {
           let generation = account.serial command

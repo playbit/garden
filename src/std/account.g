@@ -1,4 +1,4 @@
--- The private Home-to-account Channel. Every reply echoes the request
+-- The private Home-to-account Channel. Solicited replies echo the request
 -- generation. A BEGIN's body is the attempt's key slot and the email. Home
 -- deposits the account key with the vault under that slot's name first, so
 -- the key itself never crosses this Channel (docs/vault.md).
@@ -14,8 +14,11 @@ const OFFLINE byte = 8
 const UNCONFIRMED byte = 9
 const INCOMPATIBLE byte = 10
 
+-- Unsolicited replacement view, including up to 32 boot IDs.
+const MEMBERS byte = 11
+
 fn packet op byte, serial u64, body str -> arr byte = {
-  var bytes = buffer 300 byte
+  var bytes = buffer 560 byte
   push bytes op
   for i in 0..8 { push bytes (byte (serial >> u64 (i * 8) & 255)) }
   for b in body { push bytes b }

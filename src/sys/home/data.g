@@ -21,7 +21,7 @@ type LoadState = enum#u32 Unasked#0 | Asked#1 | Filled#2 | Refused#3
 
 -- ---- Instances ----
 
-type Machine = rec name buffer 64 byte, here bool
+type Machine = rec name buffer 64 byte, here bool, key int
 
 -- A cell's state: runnable or running, ended, waiting for a message, or
 -- paused (cell/sys.h, "Pausing a cell").
@@ -55,7 +55,7 @@ type Cell = rec
 
 const NOPARENT int = -1
 
-global machines arr 4 Machine = arr 4 Machine
+global machines arr 32 Machine
 global nmachines int = 0
 global cells arr 64 Cell = arr 64 Cell
 global ncells int = 0

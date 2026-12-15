@@ -537,8 +537,9 @@ and global graph beyond today's linked instances.
     The [vault](vault.md) keeps the account key, signs its proofs and gives
     ordinary programs compartments under their data labels. Its
     [plan](vault_plan.md) covers a password on hardware and sync.
-    The replicator pairs two instances explicitly. Account-wide discovery,
-    selection of stores, published symbols and the account index remain open.
+    [Account membership](../ap/guest.md#instance-discovery) lists connected
+    instances. The replicator pairs two instances explicitly. Selection of
+    stores, published symbols and the account index remain open.
     Two paired filesystems can already sync complete edit groups. Encrypted
     membership between accounts is [filesystem step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts).
     The [post-quantum migration plan](pqc_plan.md) starts with Garden-to-AP
