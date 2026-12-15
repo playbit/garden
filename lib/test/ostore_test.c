@@ -977,11 +977,17 @@ static void commit_picks(uint32_t np, int prepare) {
                 page_fill(srcbuf + (uint64_t)i * PAGE, picks[p].seed[i]);
             }
         }
-        struct ostore_target target = { &leaves[p], prepare ? &work[p] : NULL, (int)(p & 1) };
+        /* Mix resident proposals with checked and ordinary spills in
+         * the same power-cut runs. Only a spill needs adoption. */
+        struct ostore_target target = { .pair = &leaves[p] };
+        if (prepare) {
+            target.work = &work[p];
+            target.mode = p % 3 == 0 ? OSTORE_PROPOSE : p % 3 == 1 ? OSTORE_RETAIN : OSTORE_SPILL;
+        }
         check(
             ostore_stage(&st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p], target) == 0,
             "a write");
-        if (prepare)
+        if (prepare && target.mode != OSTORE_PROPOSE)
             check(!ostore_tx_adopt(&st, &work[p]), "adopt the staged write");
         block_set(b, picks[p].seed);
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "the node a write leaves");
@@ -3611,7 +3617,7 @@ static int64_t stage(
     struct ostore_pair pair;
     if (!ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES))
         return OSTORE_E_FULL;
-    struct ostore_target spill = { &pair, work, 0 };
+    struct ostore_target spill = { &pair, work, OSTORE_SPILL };
     int64_t              e = ostore_stage(&st, rec, block, src, NULL, &nodes[0], spill);
     if (e < 0)
         ostore_return_work(&st, &pair, 1, OSTORE_RUN_PAGES);
@@ -3634,7 +3640,7 @@ static void private_leaves(void) {
     srcbuf[0] ^= 1;
     struct ostore_pair reserve;
     check(ostore_reserve_work(&st, &reserve, 1, OSTORE_RUN_PAGES), "reserve for retry");
-    struct ostore_target retry = { &reserve, &a, 0 };
+    struct ostore_target retry = { &reserve, &a, OSTORE_SPILL };
     struct ostore_pair   before = reserve;
     nodes[1] = nodes[0];
     uint64_t bad = nodes[0].place[0] * PAGE;
@@ -3731,7 +3737,7 @@ static void private_leaves(void) {
     struct ostore_pair saved = pair;
     memset(srcbuf, 0, BLOCK_BYTES);
     srcbuf[0] = 9;
-    struct ostore_target spill = { &pair, &b, 1 };
+    struct ostore_target spill = { &pair, &b, OSTORE_RETAIN };
     check(!ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], spill), "spill prepared write");
     uint64_t held = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES;
     check(st.temporary_pages + st.promised == held, "prepared capacity conserved");
@@ -3739,7 +3745,7 @@ static void private_leaves(void) {
     leaf_cuts(0, grown - 13, grown - 15, edited, edited);
     check(!ostore_reload(&st, &b, readbuf, &nodes[0]) && readbuf[0] == 9, "reload prepared");
     check(
-        ostore_resume(&st, &b, &pair) && !memcmp(&pair, &saved, sizeof pair)
+        ostore_resume(&st, &b, &pair, NULL) && !memcmp(&pair, &saved, sizeof pair)
             && st.promised == OSTORE_RUN_PAGES,
         "recover the reserved pair and credits");
     memset(srcbuf, 8, BLOCK_BYTES);
@@ -4034,7 +4040,9 @@ static void prepare_edits(struct pending edits[2]) {
             ostore_reserve_work(&st, edits[i].path, 3, OSTORE_OWED(1))
                 && ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES),
             "hold paths and data");
-        struct ostore_target target = { &pair, &edits[i].work, i == 0 };
+        struct ostore_target target = {
+            &pair, &edits[i].work, i == 0 ? OSTORE_RETAIN : OSTORE_SPILL
+        };
         check(!ostore_stage(&st, 2 + i, 17, srcbuf, NULL, &nodes[0], target), "stage replacement");
     }
 }

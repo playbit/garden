@@ -2683,10 +2683,13 @@ void ostore_return_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n,
     s->promised -= credit;
 }
 
+/* At staging only places different from the base are ours. From
+ * then on temporary distinguishes our pages from borrowed ones. */
 static void private_places(
     struct ostore*               s,
     const struct ostore_private* work,
     const uint64_t*              places,
+    const uint64_t*              base,
     enum lifetime                how) {
     const struct ostore_ptr* x = &work->leaf;
     if (!x->place[0] || same_places(x, &work->base))
@@ -2698,7 +2701,7 @@ static void private_places(
     }
     for (uint32_t i = 0; i < BLOCK; i++) {
         uint64_t p = places[i];
-        if (p && (how == STAGE ? p != s->scratch.place[i] : bit(s->temporary, p)))
+        if (p && (base ? p != base[i] : bit(s->temporary, p)))
             temporary_range(s, p, 1, how);
     }
     for (uint32_t i = 0; i < 2; i++)
@@ -2719,11 +2722,15 @@ static void unretain(struct ostore* s, const struct ostore_private* work) {
 
 /* A checked rewrite recovers exactly its old pair, including the part
  * occupied by the leaf. Verify the inventory before consuming anything. */
-int ostore_resume(struct ostore* s, struct ostore_private* work, struct ostore_pair* pair) {
+int ostore_resume(
+    struct ostore*             s,
+    struct ostore_private*     work,
+    struct ostore_pair*        pair,
+    const struct ostore_block* cached) {
     need(s, (!s->tx_open || s->plan) && work->retained[0].pages, "store: resume without a promise");
-    if (!rel_pages(s, &work->leaf))
+    if (!cached && !rel_pages(s, &work->leaf))
         return 0;
-    private_places(s, work, s->rel_page, ABANDON);
+    private_places(s, work, cached ? cached->place : s->rel_page, NULL, ABANDON);
     unretain(s, work);
     for (uint32_t c = 0; c < 2; c++) {
         uint64_t p = work->retained[c].page;
@@ -2743,7 +2750,7 @@ void ostore_abandon(struct ostore* s, struct ostore_private* work) {
     /* If both node copies failed, leave the temporary places quarantined
      * until reopen. Never infer their ownership from damaged bytes. */
     if (work->rec && !same_places(&work->leaf, &work->base) && rel_pages(s, &work->leaf))
-        private_places(s, work, s->rel_page, ABANDON);
+        private_places(s, work, s->rel_page, NULL, ABANDON);
     memset(work, 0, sizeof *work);
 }
 
@@ -2756,7 +2763,7 @@ int64_t ostore_reload(
 
 static void spill_finish(
     struct ostore* s, struct ostore_target target, struct ostore_private* next, uint64_t free) {
-    if (target.retain) {
+    if (target.mode != OSTORE_SPILL) {
         need(s, free - s->free_pages <= OSTORE_RUN_PAGES, "store: rewrite exceeded its credit");
         next->credit = OSTORE_RUN_PAGES - (uint32_t)(free - s->free_pages);
         s->promised += next->credit;
@@ -2789,7 +2796,10 @@ int64_t ostore_stage(
 
     struct ostore_ptr          old[OSTORE_LEVELS + 1];
     const struct ostore_block* base = node;
-    if (target.work) {
+    int                        preparing = target.mode == OSTORE_PROPOSE;
+    if (preparing)
+        need(s, s->plan && target.work && !target.work->rec, "store: invalid resident proposal");
+    if (target.work && !preparing) {
         const struct ostore_private* work = target.work;
         if (work->rec && (work->rec != rec || work->block != block))
             return OSTORE_E_INVALID;
@@ -2806,8 +2816,9 @@ int64_t ostore_stage(
     if (!src_hash(s, r, block, src, changed, base))
         return OSTORE_E_INVALID;
 
-    if (!target.work) {
-        tx_position(s, rec, block, old);
+    if (!target.work || preparing) {
+        if (!tx_position(s, rec, block, old))
+            return OSTORE_E_IO;
         /* leaf_read already checked this for a spill. A cached node
          * must still match the path we are about to update. */
         uint8_t h[HASH];
@@ -2825,16 +2836,19 @@ int64_t ostore_stage(
             .rec = rec, .block = block, .base = old[1], .leaf = replaced ? leaf : old[1]
         };
         if (replaced)
-            private_places(s, &next, s->page_new, STAGE);
+            private_places(s, &next, s->page_new, base->place, STAGE);
         spill_finish(s, target, &next, free);
-    } else if (replaced) {
+    }
+    if (replaced && (!target.work || preparing)) {
+        if (preparing)
+            private_places(s, target.work, s->page_new, NULL, PROPOSE);
         tx_install(s, old, &leaf, node->place, s->page_new);
     }
     node_end(s);
     if (replaced) {
         memcpy(node->hash, s->page_hash, sizeof node->hash);
         memcpy(node->place, s->page_new, sizeof node->place);
-    } else if (target.work) {
+    } else if (base != node) {
         *node = *base;
     }
     return 0;
@@ -2883,7 +2897,7 @@ int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work) {
         (void)tx_position(s, work->rec, work->block, old);
     }
     if (memcmp(&work->leaf, &work->base, sizeof work->base)) {
-        private_places(s, work, s->scratch.place, s->plan ? PROPOSE : PROMOTE);
+        private_places(s, work, s->scratch.place, NULL, s->plan ? PROPOSE : PROMOTE);
         tx_install(s, old, &work->leaf, s->rel_page, s->scratch.place);
     }
     if (!s->plan)

@@ -705,6 +705,7 @@ static int64_t unit_evict(uint32_t u) {
             bedrock_die("bug: no reservation for eviction");
         if (unit_stage(u, e) < 0)
             return SYS_E_IO; /* still authoritative, now with no grants */
+        unit_reloadable(u);
     }
     unit_release(u);
     fills.evictions++;
@@ -849,6 +850,11 @@ static int64_t unit_stage(uint32_t u, struct store_edit* edit) {
     const struct unit* unit = &units[u];
     if (unit->list != LIST_DIRTY || unit->pin)
         bedrock_die("bug: staging a unit without a live write");
+    if (edit->refresh) {
+        if (store_block_read(unit->space, unit->index, staged, &nodes[u]) < 0)
+            return SYS_E_IO;
+        edit->refresh = false;
+    }
     const uint8_t* shadow = unit->shadow == NONE ? NULL : unit_pages(unit->shadow);
     uint64_t       held[PAGE_WORDS];
     if (unit_small(u)) {
@@ -857,7 +863,7 @@ static int64_t unit_stage(uint32_t u, struct store_edit* edit) {
         if (shadow)
             pages_present(shadow, held);
     }
-    int64_t result = store_stage(
+    return store_stage(
         unit->space,
         unit->index,
         unit_pages(u),
@@ -865,9 +871,6 @@ static int64_t unit_stage(uint32_t u, struct store_edit* edit) {
         shadow,
         unit_small(u) ? held : NULL,
         edit);
-    if (result == 0)
-        unit_reloadable(u);
-    return result;
 }
 
 /* The nonzero pages of a unit. For small units, touch only pages the
@@ -1753,19 +1756,25 @@ void space_cap_gone(uint32_t object) {
     abandon(o->space, true);
 }
 
-/* Copy both bounded lists out of cell RAM. Saves the capabilities to
- * consume so their numbers are never fetched from the cell after validation. */
+/* Each named Space and its object, once. Only the admission pass needs
+ * the caller's capabilities. The publisher keeps independent WRITE holds. */
 struct commit {
-    uint32_t    spaces[SYS_TX_SPACES_MAX + SYS_TX_DELETES_MAX];
-    struct cap* consume[SYS_TX_DELETES_MAX];
-    uint32_t    count;
-    uint32_t    deletes;
-    uint32_t    births;
-    uint32_t    dirty;
+    uint64_t start;
+    uint32_t spaces[SYS_TX_SPACES_MAX + SYS_TX_DELETES_MAX];
+    uint32_t objects[SYS_TX_SPACES_MAX + SYS_TX_DELETES_MAX];
+    uint32_t count;
+    uint32_t deletes;
+    uint32_t births;
+    uint32_t dirty;
 };
 
 static int64_t commit_handles(
-    struct cell* c, struct commit* tx, uint64_t ipa, uint32_t count, int deleting, bool unheld) {
+    struct cell*   c,
+    struct commit* tx,
+    uint64_t       ipa,
+    uint32_t       count,
+    struct cap**   consume,
+    bool           unheld) {
     if (count && !cell_in_ram(c, ipa, count * sizeof(int64_t)))
         return SYS_E_BOUNDS;
     for (uint32_t i = 0; i < count; i++) {
@@ -1782,14 +1791,14 @@ static int64_t commit_handles(
         while (j < end && tx->spaces[j] != space)
             j++;
         if (j < end) {
-            if (deleting)
+            if (consume)
                 return SYS_E_INVALID;
             continue; /* publishing twice has always named the space once */
         }
         uint64_t flags = space_flags(space);
         if (flags & SYS_SPACE_DELETING)
             return SYS_E_INVALID;
-        if (deleting) {
+        if (consume) {
             if (unheld && object_at(cap->object)->holds != 1)
                 return SYS_E_BUSY;
             if (!(flags & SYS_SPACE_DELETABLE)) {
@@ -1799,13 +1808,14 @@ static int64_t commit_handles(
                 if (o->holds != 1)
                     return SYS_E_BUSY;
             }
-            tx->consume[tx->deletes++] = cap;
+            consume[tx->deletes++] = cap;
         } else {
             tx->count++;
             tx->dirty += store_space_state(space)->dirty + store_space_state(space)->discarded;
             tx->births += (flags & SYS_SPACE_NEW) && store_space_owner(space) != STORE_NO_OWNER;
         }
         tx->spaces[end] = space;
+        tx->objects[end] = cap->object;
     }
     return 0;
 }
@@ -2149,6 +2159,7 @@ static void commit_close(const uint32_t* spaces, uint32_t n) {
             for (uint32_t i = 0; i < n; i++) {
                 if (spaces[i] == win->space) {
                     win->flags &= (uint16_t)~WINDOW_OPEN;
+                    win->flags |= WINDOW_FROZEN;
                     window_update(c, w);
                     break;
                 }
@@ -2159,37 +2170,9 @@ static void commit_close(const uint32_t* spaces, uint32_t n) {
 
 /* ---- COMMIT ------------------------------------------------------------- */
 
-/* All private leaves have verified. Consume the head edit with its
- * pending bit. A bit without an edit supplies a zero subtree. */
-static void commit_block(uint32_t space, struct store_space_state* state, uint32_t index) {
-    struct store_edit* e = state->edits;
-    uint32_t           u = unit_find(space, index);
-    if (e && e->index < index)
-        bedrock_die("bug: edit without a pending bit");
-    if (e && e->index == index) {
-        if ((u != NONE && units[u].list == LIST_DIRTY) == !!e->work.rec)
-            bedrock_die("bug: pending block needs one source");
-        if (e->work.rec)
-            store_adopt(e);
-        else if (unit_stage(u, e) < 0)
-            bedrock_die("bug: resident write failed after admission");
-        edit_clean(space, e);
-    } else {
-        if (!state->discarded)
-            bedrock_die("bug: pending block without a discard");
-        store_tx_discard(space, index);
-        pending_remove(state, index);
-        state->discarded--;
-        if (u != NONE)
-            store_zero_node(&nodes[u]);
-    }
-    if (u != NONE && !units[u].maps)
-        unit_release(u);
-}
-
-/* commit_handles deduplicated the Spaces. Each word is a copy since
- * consuming a replacement clears the bit in the Space's bitmap. */
-static void commit_write(const struct commit* tx) {
+/* A frozen resident stays dirty, with its shadow, until the decision.
+ * Its edit now also holds the encoded leaf and its full rewrite credit. */
+static int64_t commit_write(const struct commit* tx) {
     uint32_t left = tx->dirty;
     for (uint32_t i = 0; i < tx->count; i++) {
         uint32_t                  space = tx->spaces[i];
@@ -2197,19 +2180,94 @@ static void commit_write(const struct commit* tx) {
         if (!state->dirty && !state->discarded)
             continue;
         store_tx_space(space);
-        const uint64_t* bits = pending[state->object];
+        struct store_edit* e = state->edits;
+        const uint64_t*    bits = pending[state->object];
         for (uint32_t j = 0; j < BLOCK_WORDS; j++) {
             for (uint64_t word = bits[j]; word; word &= word - 1) {
-                if (!left--)
-                    bedrock_die("bug: too many pending blocks");
-                commit_block(space, state, j * 64 + (uint32_t)__builtin_ctzll(word));
+                uint32_t index = j * 64 + (uint32_t)__builtin_ctzll(word);
+                if (!left-- || (e && e->index < index))
+                    bedrock_die("bug: inconsistent pending blocks");
+                if (!e || e->index != index) {
+                    if (store_tx_discard(space, index) < 0)
+                        return SYS_E_IO;
+                    continue;
+                }
+                uint32_t u = unit_find(space, index);
+                if ((u != NONE && units[u].list == LIST_DIRTY) == !!e->work.rec)
+                    bedrock_die("bug: pending block needs one source");
+                if ((e->work.rec ? store_adopt(e) : unit_stage(u, e)) < 0)
+                    return SYS_E_IO;
+                e = e->next;
             }
         }
-        if (state->edits || state->dirty || state->discarded)
-            bedrock_die("bug: pending data or discard count mismatch");
+        if (e)
+            bedrock_die("bug: edit without a pending bit");
     }
     if (left)
         bedrock_die("bug: missing pending blocks");
+    return 0;
+}
+
+/* The plan has erased all its marks. Only a resident proposal has
+ * both a dirty frame and a private leaf. Spills stay exactly as they were. */
+static void commit_restore(const struct commit* tx) {
+    for (uint32_t i = 0; i < tx->count; i++) {
+        uint32_t                  space = tx->spaces[i];
+        struct store_space_state* state = store_space_state(space);
+        uint32_t                  left = state->dirty;
+        for (struct store_edit* e = state->edits; e; e = e->next) {
+            if (!left--)
+                bedrock_die("bug: too many edits");
+            uint32_t u = unit_find(space, e->index);
+            if (e->work.rec && u != NONE && units[u].list == LIST_DIRTY)
+                store_restore(e, &nodes[u]);
+        }
+    }
+    for (uint32_t k = 0; k < bedrock_cell_count; k++) {
+        struct cell* c = bedrock_cell(k);
+        for (uint32_t w = 0; w < c->space_window_top; w++) {
+            struct window* win = &c->windows[w];
+            if (win->flags & WINDOW_FROZEN) {
+                win->flags &= (uint16_t)~WINDOW_FROZEN;
+                win->flags |= WINDOW_OPEN;
+                window_update(c, w);
+            }
+        }
+    }
+}
+
+/* The switch transferred the pages and returned the path tails. Drop
+ * rewrite credits and cached shadows without consulting the device. */
+static void commit_clean(uint32_t space) {
+    struct store_space_state* state = store_space_state(space);
+    if (!state->dirty && !state->discarded)
+        return;
+    state->groups = state->paths = 0;
+    uint64_t* bits = pending[state->object];
+    for (uint32_t j = 0; j < BLOCK_WORDS; j++) {
+        for (uint64_t word = bits[j]; word; word &= word - 1) {
+            uint32_t           index = j * 64 + (uint32_t)__builtin_ctzll(word);
+            uint32_t           u = unit_find(space, index);
+            struct store_edit* e = state->edits;
+            if (e && e->index == index) {
+                store_consumed(e);
+                edit_clean(space, e);
+                if (u != NONE)
+                    unit_reloadable(u);
+            } else {
+                if (!state->discarded)
+                    bedrock_die("bug: missing discard");
+                pending_remove(state, index);
+                state->discarded--;
+                if (u != NONE)
+                    store_zero_node(&nodes[u]);
+            }
+            if (u != NONE && !units[u].maps)
+                unit_release(u);
+        }
+    }
+    if (state->edits || state->dirty || state->discarded)
+        bedrock_die("bug: pending data or discard count mismatch");
 }
 
 /* Every handle with a snapshot window onto one of these spaces hears that
@@ -2224,6 +2282,8 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
         int          told = 0;
         for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
+            if (win->flags & WINDOW_FROZEN)
+                win->flags &= (uint16_t)~WINDOW_FROZEN;
             if (!win->pin) {
                 continue;
             }
@@ -2260,12 +2320,13 @@ static int needs_birth(uint32_t space) {
     return (space_flags(space) & SYS_SPACE_NEW) && store_space_owner(space) != STORE_NO_OWNER;
 }
 
-static int64_t commit_check(struct cell* c, const struct sys_slot* s, struct commit* tx) {
+static int64_t commit_check(
+    struct cell* c, const struct sys_slot* s, struct commit* tx, struct cap** consume) {
     memset(tx, 0, sizeof *tx);
-    int64_t r = commit_handles(c, tx, s->a, (uint32_t)s->b, 0, false);
+    int64_t r = commit_handles(c, tx, s->a, (uint32_t)s->b, NULL, false);
     if (r < 0)
         return r;
-    r = commit_handles(c, tx, s->c, (uint32_t)s->d, 1, (s->flags & SYS_COMMIT_UNHELD) != 0);
+    r = commit_handles(c, tx, s->c, (uint32_t)s->d, consume, (s->flags & SYS_COMMIT_UNHELD) != 0);
     if (r < 0)
         return r;
     if (tx->dirty > OSTORE_TX_BLOCKS_MAX)
@@ -2294,8 +2355,8 @@ static int64_t commit_check(struct cell* c, const struct sys_slot* s, struct com
 }
 
 /* All metadata was admitted together. Birth owners first. Mark every
- * retirement before closing any handle, since a last close steps the walk. */
-static void commit_metadata(struct cell* c, const struct commit* tx) {
+ * retirement before releasing any hold, since a last close steps the walk. */
+static void commit_metadata(const struct commit* tx) {
     uint32_t left = tx->births;
     for (uint32_t turn = 0; turn < tx->count && left; turn++) {
         for (uint32_t i = 0; i < tx->count; i++) {
@@ -2313,45 +2374,80 @@ static void commit_metadata(struct cell* c, const struct commit* tx) {
         if (store_space_delete(tx->spaces[tx->count + i]) < 0)
             bedrock_die("store: admitted unlink failed");
     }
-    for (uint32_t i = 0; i < tx->deletes; i++)
-        cell_cap_close(c, tx->consume[i]);
 }
 
-int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
+/* Only the publisher owns this state past the decision. No pointer
+ * into the caller's table, execution slot or stack survives in it. */
+static struct commit publisher;
+
+int64_t space_commit_decide(struct cell* c, const struct sys_slot* s) {
     locked();
     if ((s->e | s->f)
         || (s->flags & ~(uint32_t)(SYS_COMMIT_SYNC | SYS_COMMIT_UNHELD | SYS_REPORT_DISK_FULL))
         || ((s->flags & SYS_COMMIT_UNHELD) && !s->d) || s->b > SYS_TX_SPACES_MAX
         || s->d > SYS_TX_DELETES_MAX || !(s->b | s->d))
         return SYS_E_INVALID;
-    struct commit tx;
+    struct cap*    consume[SYS_TX_DELETES_MAX];
+    struct commit* tx = &publisher;
     for (unsigned attempt = 0; attempt < 2; attempt++) {
-        int64_t r = commit_check(c, s, &tx);
+        if (c->stopping)
+            return SYS_E_INVALID;
+        int64_t r = commit_check(c, s, tx, consume);
         if (r < 0)
             return r;
-        if (store_commit_room(tx.births, tx.deletes))
+        if (store_commit_room(tx->births, tx->deletes))
             break;
         if (attempt)
             return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
-        (void)bedrock_flush_wait();
+        (void)bedrock_flush_wait(); /* recheck both lists after any unlock */
     }
-    uint64_t start = bedrock_now_ns();
-    commit_close(tx.spaces, tx.count);
-    if (tx.dirty && store_check(tx.spaces, tx.count) < 0)
-        return SYS_E_IO;
-    commit_write(&tx);
-    int64_t generation = store_tx_end();
-    commit_metadata(c, &tx);
-    if (!tx.dirty && (tx.births || tx.deletes))
+    tx->start = bedrock_now_ns();
+    commit_close(tx->spaces, tx->count);
+    store_plan_begin();
+    int64_t r = commit_write(tx);
+    bool    publish = !r && !c->stopping;
+    if (store_decide(publish, tx->births, tx->deletes) < 0 || !publish) {
+        (void)store_tx_end();
+        commit_restore(tx);
+        return c->stopping ? SYS_E_INVALID : SYS_E_IO;
+    }
+    /* Irreversible. Take the writer holds before consuming a retirement
+     * or allowing any of the initiating cell's handles to disappear. */
+    for (uint32_t i = 0; i < tx->count + tx->deletes; i++)
+        object_hold(tx->objects[i], SYS_RIGHT_WRITE);
+    for (uint32_t i = 0; i < tx->deletes; i++)
+        cell_cap_close(c, consume[i]);
+    if (!(s->flags & SYS_COMMIT_SYNC) && (tx->dirty || tx->births || tx->deletes))
+        bedrock_flush_later(c);
+    return 0;
+}
+
+int64_t space_publish(void) {
+    locked();
+    const struct commit* tx = &publisher;
+    int64_t              generation = store_tx_end();
+    commit_metadata(tx);
+    if (!tx->dirty && (tx->births || tx->deletes))
         generation = (int64_t)store_flush_target();
-    revision_notify(tx.spaces, tx.count, (uint64_t)generation);
-    uint64_t ns = bedrock_now_ns() - start;
+    for (uint32_t i = 0; i < tx->count; i++)
+        commit_clean(tx->spaces[i]);
+    revision_notify(tx->spaces, tx->count, (uint64_t)generation);
+    for (uint32_t i = 0; i < tx->count + tx->deletes; i++)
+        mailbox_release_space(tx->objects[i]);
+    return generation;
+}
+
+int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
+    bool    sync = s->flags & SYS_COMMIT_SYNC;
+    int64_t r = space_commit_decide(c, s);
+    if (r < 0)
+        return r;
+    int64_t  generation = space_publish();
+    uint64_t ns = bedrock_now_ns() - publisher.start;
     if (ns > fills.publish_most)
         fills.publish_most = ns;
-    if (s->flags & SYS_COMMIT_SYNC)
+    if (sync)
         generation = (int64_t)bedrock_flush_wait();
-    else if (tx.dirty || tx.births || tx.deletes)
-        bedrock_flush_later(c);
     return generation;
 }
 

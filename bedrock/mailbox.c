@@ -396,6 +396,12 @@ static void cap_release(uint32_t object, uint32_t rights) {
     }
 }
 
+void mailbox_release_space(uint32_t object) {
+    if (object_at(object)->kind != SYS_OBJ_SPACE)
+        bedrock_die("bug: publisher held a non-Space");
+    cap_release(object, SYS_RIGHT_WRITE);
+}
+
 /* A reservation keeps the object's original rights alive while the borrower
  * holds a separate, attenuated grant. Only its return claim can reactivate it. */
 static void loan_return(const struct loan_claim* claim) {

@@ -92,9 +92,10 @@ delta extents are in this file's history.
   selects either resident bytes or a verified private leaf. Commit
   adopts the latter without a frame. A bit alone means zeros, even
   if an old reader still holds a frame. Overwriting a discard replaces it in place.
-  Unmap leaves the set intact. Commit visits the named Spaces once
-  each in handle order, enumerating blocks in increasing order within
-  each Space. Last live close outside the replicator uses the same set to abandon
+  Unmap leaves the set intact. Commit prepares the named Spaces in
+  handle order, enumerating blocks in increasing order within each
+  Space. After publication a second pass cleans the pending blocks.
+  Last live close outside the replicator uses the same set to abandon
   its work. A replicator still mapping a pending write keeps it live.
   [Storage-bounded design](persistent-memory.md)
 - **The shadow.** A writable window's first store in a transaction
@@ -143,7 +144,9 @@ delta extents are in this file's history.
 - **Releases.** Installing the leaf at commit releases both old node copies and the pages
   it changed or folded unless another family member still holds them at
   that position. Reuse waits for the releasing flush and the
-  [last reader](snapshots.md). Staging frees any remaining shadow.
+  [last reader](snapshots.md). A spill or successful publication frees any remaining shadow.
+  [Cancellation](persistent-memory.md#bedrock-publication-and-cell-completion)
+  restores the write grants and keeps the shadow for retry.
 - **Atomicity**: the pages and nodes are written before the records
   reach them, the records before the superblock, so a crash leaves the
   older superblock reaching nothing that was overwritten.
@@ -159,7 +162,13 @@ sequenceDiagram
   S->>S: close grants#59; diff resident writes and adopt private leaves
   S->>S: hash the changed pages#59; the node from the old one#59; the fold#59; hash the node
   S->>D: one write: the node's first copy and the pages#59; its second copy#59; the nodes above
-  S->>S: the record's top moved#59; the replaced places released#59; the shadow freed
+  alt preparation fails
+    S->>S: erase marks and restore reservations and grants
+  else decide to publish
+    S->>S: take WRITE holds and consume retirement handles
+    S->>S: switch roots and metadata, clean edits and notify readers
+    S->>S: release holds
+  end
 ```
 
 ## 4) Reading
