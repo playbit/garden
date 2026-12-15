@@ -4659,6 +4659,69 @@ static void start_backlog(const char* path) {
     check(r == OSTORE_E_FULL && ostore_find(&st, id) == pending, "abandoned root still indexed");
 }
 
+/* A page count cannot tell a waiter whether two copies will fit. */
+static void fragmented_admission(void) {
+    fresh(294);
+    phase = "fragmented reservation";
+    struct ostore_pair held, candidate;
+    check(ostore_reserve_work(&st, &held, 1, 0), "hold a pair");
+    /* Synthetic occupancy for this allocator test only. Break every
+     * node-sized run outside one extent, except the held second copy. */
+    for (uint64_t p = st.area_first; p < st.area_end; p++) {
+        uint64_t bit = UINT64_C(1) << (p % 64);
+        if (p / BLOCK == held.page[0] / BLOCK || p % OSTORE_NODE_PAGES || (st.live[p / 64] & bit))
+            continue;
+        st.live[p / 64] |= bit;
+        st.efree[p / BLOCK]--;
+        st.free_pages--;
+    }
+    uint64_t before = st.free_pages;
+    uint64_t pair = 2 * OSTORE_NODE_PAGES;
+    check(before >= st.reserve + st.owed + pair + OSTORE_RUN_PAGES, "enough pages in total");
+    for (int i = 0; i < 1000; i++) {
+        check(!ostore_reserve_work(&st, &candidate, 1, OSTORE_RUN_PAGES), "no second extent");
+        check(
+            st.free_pages == before && !st.promised && st.temporary_pages == pair,
+            "failed search returned the first copy and spent no credit");
+    }
+    ostore_return_work(&st, &held, 1, 0);
+    check(ostore_reserve_work(&st, NULL, 0, pair), "replace runs with credits");
+    check(
+        st.free_pages - st.promised == before
+            && ostore_reserve_work(&st, &candidate, 1, OSTORE_RUN_PAGES),
+        "same available count, usable pair");
+    ostore_return_work(&st, &candidate, 1, OSTORE_RUN_PAGES + pair);
+    check(st.free_pages == before + pair && !st.promised && !st.temporary_pages, "all returned");
+}
+
+static void flush_admission(void) {
+    fresh(295);
+    phase = "reclaim through flush";
+    check(m_create(BLOCK, 0) == 2, "victim");
+    m_write(0, 0, 1);
+    flush_now();
+    m_delete(0);
+    for (int i = 0; walk_left() && i < 64; i++)
+        check(step() != OSTORE_E_FULL, "reclaim victim");
+    check(!walk_left() && flush_begin() && st.prior_pages >= BLOCK, "await physical release");
+    uint64_t           before = st.free_pages, retired = st.prior_pages;
+    uint64_t           request = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES;
+    uint64_t           credit = before - st.reserve - request + 1;
+    struct ostore_pair pair;
+    check(ostore_reserve_work(&st, NULL, 0, credit), "one page short through sync");
+    check(!ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES), "walk alone cannot admit");
+    ostore_flush_write(&st);
+    check(!ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES), "sync alone cannot admit");
+    (void)ostore_flush_end(&st);
+    check(st.free_pages == before + retired && !st.prior_pages, "flush end releases retired pages");
+    check(ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES), "retry after flush end");
+    ostore_return_work(&st, &pair, 1, OSTORE_RUN_PAGES + credit);
+    check(
+        st.free_pages == before + retired && !st.promised && !st.temporary_pages
+            && !ostore_verify(&st, reach, 1),
+        "reclaimed disk verifies");
+}
+
 /* A device filled to its reserve and emptied by deletes. Eight thousand
  * objects of no pages, then blocks until a begin is refused. Deletes go
  * into the reserve with no flush between, until what they would owe the
@@ -5178,6 +5241,8 @@ int main(int argc, char** argv) {
     plan_generations();
     prepare_roots(0);
     prepare_roots(1);
+    fragmented_admission();
+    flush_admission();
     private_full();
     pinned_whole();
     pinned_sparse();
