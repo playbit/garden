@@ -716,7 +716,7 @@ int64_t store_admit(uint32_t space, uint32_t index, uint32_t groups) {
     if (fresh)
         *e = (struct store_edit){ .index = index, .next = *at };
     if (e->prepared) {
-        if (!ostore_resume(&st, &e->work, &e->pair))
+        if (!ostore_resume(&st, &e->work, &e->pair, NULL))
             return SYS_E_IO;
         return 0;
     }
@@ -879,22 +879,22 @@ int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_P
 
 /* ---- Transactions ----------------------------------------------------- */
 
-/* A failure here must still leave the whole commit retryable. Do not
- * transfer any path, pair or credit until all private leaves verify. */
-int64_t store_check(const uint32_t* spaces, uint32_t n) {
+static struct ostore_plan plan;
+_Static_assert(SYS_TX_SPACES_MAX <= OSTORE_PLAN_ROOTS, "a plan covers every publish handle");
+
+void store_plan_begin(void) {
     locked();
-    for (uint32_t i = 0; i < n; i++) {
-        const struct store_space_state* state = store_space_state(spaces[i]);
-        uint32_t                        left = state->dirty;
-        for (const struct store_edit* e = state->edits; e; e = e->next) {
-            if (!left--)
-                bedrock_die("store: too many edits");
-            if (e->work.rec && ostore_check_work(&st, &e->work) < 0)
-                return SYS_E_IO;
-        }
-        if (left)
-            bedrock_die("store: missing edits");
-    }
+    ostore_plan_begin(&st, &plan);
+}
+
+int64_t store_decide(bool publish, uint32_t births, uint32_t deletes) {
+    locked();
+    uint64_t marks = births * OSTORE_OWED(1) + deletes * OSTORE_OWED_DELETE;
+    int64_t  e = ostore_decide(&st, publish, marks);
+    if (e == OSTORE_E_IO)
+        return SYS_E_IO;
+    if (e)
+        bedrock_die("store: admitted commit lost its metadata reservation");
     return 0;
 }
 
@@ -908,13 +908,27 @@ void store_tx_space(uint32_t space) {
     if (!st.tx_open)
         ostore_tx_begin(&st);
     ostore_tx_object(&st, rec_of(space), state->path, state->paths);
-    state->paths = state->groups = 0;
+    if (!st.plan)
+        state->paths = state->groups = 0;
 }
 
-void store_adopt(struct store_edit* e) {
+int64_t store_adopt(struct store_edit* e) {
     locked();
-    if (!st.tx_open || ostore_tx_adopt(&st, &e->work) < 0)
-        bedrock_die("store: working leaf lost after verification");
+    return ostore_tx_adopt(&st, &e->work) < 0 ? SYS_E_IO : 0;
+}
+
+/* Keep the frame writable. Its node describes the abandoned proposal,
+ * so refresh the committed base before the next diff, even on eviction. */
+void store_restore(struct store_edit* e, const struct ostore_block* node) {
+    locked();
+    if (!ostore_resume(&st, &e->work, &e->pair, node))
+        bedrock_die("store: failed to recover a cached reservation");
+    e->refresh = true;
+}
+
+void store_consumed(struct store_edit* e) {
+    locked();
+    ostore_consumed(&st, &e->work);
 }
 
 /* Whether two pages differ. Every byte is looked at, no early return, so
@@ -950,10 +964,9 @@ static void changed_pages(
     }
 }
 
-void store_tx_discard(uint32_t space, uint32_t index) {
+int64_t store_tx_discard(uint32_t space, uint32_t index) {
     locked();
-    if (!st.tx_open || ostore_tx_discard(&st, rec_of(space), index) < 0)
-        bedrock_die("store: discard outside its admitted transaction");
+    return ostore_tx_discard(&st, rec_of(space), index) < 0 ? SYS_E_IO : 0;
 }
 
 int64_t store_stage(
@@ -974,8 +987,14 @@ int64_t store_stage(
         changed_pages(src, shadow, held, changed);
         says = changed;
     }
-    struct ostore_target target = { &edit->pair, st.tx_open ? NULL : &edit->work, edit->prepared };
-    int64_t              e = ostore_stage(&st, rec_of(space), index, src, says, node, target);
+    struct ostore_target target = {
+        .pair = &edit->pair,
+        .work = st.tx_open && !st.plan ? NULL : &edit->work,
+        .mode = st.plan        ? OSTORE_PROPOSE
+              : edit->prepared ? OSTORE_RETAIN
+                               : OSTORE_SPILL
+    };
+    int64_t e = ostore_stage(&st, rec_of(space), index, src, says, node, target);
     if (e == OSTORE_E_IO)
         return SYS_E_IO;
     if (e < 0)
@@ -990,9 +1009,19 @@ int64_t store_tx_end(void) {
     require_store();
     if (!st.tx_open)
         return (int64_t)st.generation;
+    if (st.plan) {
+        /* At most one step per bitmap page, one per Space (at most
+         * six pairs here), then one switch. Keep the lock throughout. */
+        uint32_t left = st.bitmap_pages + plan.count;
+        while (!ostore_plan_step(&st))
+            if (!left--)
+                bedrock_die("store: publication exceeded its bound");
+        if (plan.state == OSTORE_CANCEL)
+            return (int64_t)st.generation;
+    }
     if (st.tx_written > st_peak_blocks)
         st_peak_blocks = st.tx_written;
-    return ostore_tx_end(&st);
+    return st.tx_open ? ostore_tx_end(&st) : (int64_t)st.generation;
 }
 
 void store_report(void) {

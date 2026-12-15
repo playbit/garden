@@ -38,7 +38,8 @@ struct window {
 #define WINDOW_UNSETTLED 8u /* the record changed while the VM was busy: the grant */
                             /* is not what the record says until the cell's thread */
                             /* settles it (space_vm_busy) */
-#define WINDOW_VM (WINDOW_SLOT | WINDOW_UNSETTLED)
+#define WINDOW_FROZEN 16u   /* was open before the publisher closed writable aliases */
+#define WINDOW_VM     (WINDOW_SLOT | WINDOW_UNSETTLED)
 
 #ifdef BEDROCK_RING_TEST
 extern uint32_t space_test_limit;
@@ -67,6 +68,10 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s);
 int64_t space_op_discard(struct cell* c, const struct sys_slot* s);
 int64_t space_op_grow(struct cell* c, const struct sys_slot* s);
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s);
+/* Hold the lock across both calls. On success the publisher owns the
+ * decision. Finish once, even if the caller is stopping. */
+int64_t space_commit_decide(struct cell* c, const struct sys_slot* s);
+int64_t space_publish(void);
 
 /* What space_store and space_load answer. */
 enum space_access {

@@ -43,6 +43,7 @@ struct store_edit {
     struct store_edit*    next;
     uint32_t              index;
     bool                  prepared;
+    bool                  refresh; /* cancelled resident proposal, reload base on next encode */
     struct ostore_pair    pair;
     struct ostore_private work;
 };
@@ -123,8 +124,13 @@ struct store_edit* store_edit(uint32_t space, uint32_t index);
 int64_t            store_admit(uint32_t space, uint32_t index, uint32_t groups);
 void               store_forget(uint32_t space, struct store_edit* e);
 int64_t            store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* node);
-int64_t            store_check(const uint32_t* spaces, uint32_t n);
-void               store_adopt(struct store_edit* e);
+/* The single plan borrows the Spaces' reservations. Decide once, then
+ * store_tx_end finishes cancellation or publication without reading. */
+void    store_plan_begin(void);
+int64_t store_decide(bool publish, uint32_t births, uint32_t deletes);
+int64_t store_adopt(struct store_edit* e);
+void    store_restore(struct store_edit* e, const struct ostore_block* node);
+void    store_consumed(struct store_edit* e);
 /* Unlink under the lock. The walk waits for the remaining capabilities. */
 int64_t store_space_delete(uint32_t space);
 /* One step of the walk (ostore_step), under the lock and outside a
@@ -164,19 +170,17 @@ int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_P
 /* ---- Transactions (docs/m2.md 3) -------------------------------------- */
 
 /* The first Space opens the transaction. Each later Space finishes the previous path. */
-void store_tx_space(uint32_t space);
-void store_tx_discard(uint32_t space, uint32_t index);
-/* Consume the edit's reservation. Install immediately in an open transaction,
- * otherwise stage privately. An unreadable base leaves the reservation intact.
- * Write the changed pages of src (SYS_BLOCK_SIZE bytes) and refill node
- * with their hashes and places. The transaction's blocks come space by
- * space, each space's blocks in increasing order. The pages that changed
- * are found against shadow, the block's bytes as node describes them
- * (docs/revisions.md 3), or by hashing every page when it is NULL. held,
- * when not NULL, has a bit per page (bit i % 64 of word i / 64) set where
- * src or shadow may hold other than zeros; a page without it is zero in
- * both and neither is read there, which on memory the host backs a page
- * at a time spares a fault for each page it has none for. */
+void    store_tx_space(uint32_t space);
+int64_t store_tx_discard(uint32_t space, uint32_t index);
+/* A resident proposal retains its reservation for rollback. A direct
+ * transaction consumes it. Outside a transaction, stage privately. An unreadable base leaves the
+ * reservation intact. Write the changed pages of src (SYS_BLOCK_SIZE bytes) and refill node with
+ * their hashes and places. The transaction's blocks come space by space, each space's blocks in
+ * increasing order. The pages that changed are found against shadow, the block's bytes as node
+ * describes them (docs/revisions.md 3), or by hashing every page when it is NULL. held, when not
+ * NULL, has a bit per page (bit i % 64 of word i / 64) set where src or shadow may hold other than
+ * zeros; a page without it is zero in both and neither is read there, which on memory the host
+ * backs a page at a time spares a fault for each page it has none for. */
 int64_t store_stage(
     uint32_t             space,
     uint32_t             index,

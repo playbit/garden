@@ -14,13 +14,13 @@ A separate full-device run must identify the failing root, leave the old
 revision readable and allow cleanup. A small writer must make progress
 beside a large one while space remains available.
 
-**Bedrock implements through step 7b.** Each Space has an ordered pending
+**Step 7c, publication under one lock.** Each Space has an ordered pending
 set. Bedrock admits writes before granting them, spills live frames
 to private v7 leaves, reloads them on demand and adopts them at commit.
 Snapshot windows retain verified leaves across eviction. Eviction and
 resident commit share one block encoder. Commit feeds replacements
-directly to the path writer under the existing lock. The store model
-also exercises [7c page accounting](#account-for-pages-and-publish).
+directly to the path writer. Bedrock uses the [reversible plan](#account-for-pages-and-publish)
+for cell commits and keeps the lock from grant closure through publication.
 The transaction limit, explicit windows
 and stored-data contract remain. Mapping checks the 2,048-block Space
 ceiling even for a larger device record.
@@ -142,13 +142,13 @@ flowchart LR
 a dirty frame. `unit_stage` gathers the same page mask and diff shadow
 for either destination. The [store](../lib/ostore.c) hashes the selected
 nonzero pages once and constructs or reuses a [v7](store.md) leaf. Success refills the cached
-node, drops the shadow and makes the frame reloadable. The caller can
-keep a read-only frame or release it.
+node. A spill or successful publication drops the shadow and makes the
+frame reloadable. The caller can keep a read-only frame or release it.
 
-- A resident commit checks the cached node against the transaction
-  path. For a changed block, `tx_install` consumes the leaf and page places immediately,
-  checks relatives before retiring replaced places and updates the path.
-  There is no private allocation or adoption round trip.
+- A resident proposal checks the cached node against the path. Use
+  the places just encoded to mark promotions and retirements. Keep the
+  full rewrite promise, frame and shadow until the decision. No reread
+  of the new leaf is needed.
 - A spill verifies the committed base before spending the edit's pair
   and data credits. The new places stay private and the path stays
   unchanged. Failure leaves the bytes, cached node and reservation
@@ -161,7 +161,9 @@ flowchart LR
   W["Two writers and a live reader"] -->|aliases| U["One writable frame"]
   U -->|close writable grants| E["Stage block 17"]
   E -->|spill| P["Private leaf"]
-  E -->|resident commit| C["New revision"]
+  E -->|resident| D["Proposed leaf and cached places"]
+  D -->|publish| C["New revision"]
+  D -->|cancel| U
   C -->|retain frame| R["Shared read-only frame"]
   P -->|verified reload| R
   R -->|admit rewrite| U
@@ -197,21 +199,17 @@ unspent data credits when spilled. After verified reload, the allocator
 can restore exactly those ranges and credits under the lock. Ordinary
 writes return excess capacity at spill. [Measurements](measurements/live-writes.md)
 
-Before consuming any reservation, commit checks every private leaf.
-A failed check returns `SYS_E_IO` with all edits available for retry.
-Adoption checks the leaf again. A later read can fail or return different
-bytes. Once installation has started, a lost leaf stops Bedrock.
-
-For each Space the path writer borrows its upper pairs until the next
-Space or transaction end. Bedrock walks pending bits in order. A matching
-head edit supplies a resident frame and its pair or a private leaf.
-A bit without an edit supplies a discard. Only one node needs its two
-ranges active. Finishing the node returns unused capacity. Finishing
-the Space returns spare pairs and settles its record debt. Boot attempts
-and RAM snapshots use the same admission and writer. The snapshot admits
-blocks in reverse order so each insertion goes at the head, then consumes
-them in increasing order. A refusal refunds the entire prefix admitted
-so far. [Scratch and read costs](measurements/streamed-replacements.md)
+Commit verifies each private leaf once when proposing it. A failed
+check, even on a later relative, returns `SYS_E_IO` after rollback.
+Bedrock walks pending bits in order alongside the Space's sorted edits.
+A matching edit supplies a resident frame or a private leaf. A bit alone
+supplies a discard. The path writer borrows upper pairs until the plan
+finishes. Each successful publication walks the bits again to clean
+frames, drop rewrite credits and remove edits. Boot attempts and RAM
+snapshots still write directly with the same encoder and path writer.
+The snapshot admits blocks in reverse order so each insertion goes at
+the head, then consumes them in increasing order. A refusal refunds
+the entire prefix admitted so far. [Scratch and read costs](measurements/streamed-replacements.md)
 
 ### Reservation
 
@@ -426,35 +424,55 @@ lock. The embedder must apply the admitted births and unlinks before
 releasing that lock. Drop each consumed edit's remaining credits without
 rereading it. Only the next flush can make this publication durable.
 
-### Bedrock integration still to do
+### Bedrock publication and Cell completion
 
-Bedrock still uses the direct writer. Keep plan ownership, frozen Spaces
-and grants independent of the calling cell. On refusal restore access
-and leave handles available for retry. After the decision the publisher
-must run to completion even on exit, without waiting for a flush it
-defers. Bound cleanup and coordinate competing publishers.
+[Cell commits](../bedrock/space.c) run under one lock from closing
+writable aliases through the switch and cleanup. Admission can wait for
+a flush first. After that wait, check the lists and caller again.
 
-Install the roots, owner-first births and unlinks together under the
-lock. Assign one generation, make the matching allocation state available
-to the next flush and notify watchers once per watching handle. Preserve
-the existing generation rules for writes that restore the original bytes,
-metadata alone and empty commits. Readers keep their pins until close.
-Only SYNC waits for this commit to become durable.
+```mermaid
+flowchart LR
+  W["Writer changes block 17"] --> G["Close writable aliases"]
+  G --> P["Prepare the Space’s root"]
+  P -->|stop or failed read| R["Restore grants and reservations"]
+  P -->|decide| H["Publisher holds the Space"]
+  H --> F["Switch roots and release holds"]
+  F --> D["A flush makes the change durable"]
+```
 
-Exercise [Cell completion](concurrency.md#cell-completion-and-observation)
-on both sides of the publication decision. Stop the writer during
-preparation and again during publication. By the time its owner observes
-completion, no remaining work may rely on that cell's handles or execution
-slot. Make any independent publisher holds explicit. Check that a new
-writer cannot race an unfinished publication and can proceed once those
-holds are released, even if nobody reads a global exit notice.
+On refusal clear the marks first. A dirty frame with a proposed leaf
+has the exact new page locations in its cached node. Recover the pair
+and credits from those places and the retained tails, without reading
+the device. The latest bytes and original shadow stay resident. Refresh
+the committed node before the next encode. Reopen just the writable
+aliases closed here. A busy VM settles its grants before resuming.
+Earlier spills, pending discards and retirement handles remain available.
 
-Bound work per lock hold, including revocation, bitmap changes, retirement,
-cleanup and notification. Measure the longest hold, the delay to a new
-flush and a small independent writer's progress. The current
-[spill](measurements/dirty-pool.md) and [publication](measurements/publication.md)
-measurements give baselines. Keep the 1,024-block limit until the bounds
-and progress checks hold.
+The successful decision and transfer happen together under the lock.
+Bedrock takes one independent WRITE hold per named object, including
+retirements, before consuming deletion handles. The holds keep the
+Spaces alive and count as writers. Only object and Space indices,
+counts and timing survive in the publisher. `space_publish` needs no
+calling cell. It switches roots, applies births owner first and unlinks
+retirements, cleans the edits, notifies each watching handle once and
+drops the holds through ordinary last close. Only SYNC waits for durability.
+
+The [ring model](../bedrock/test/ring_test.c) stops a writer during
+encoding. A live peer retries after the writer exits. It also forces
+teardown, pin release and slot reuse between decision and switch, with
+an outstanding retirement. The publisher remains the only writer until
+it finishes. No global exit reader is involved. In the image another
+thread cannot yet enter that interval.
+
+### Remaining work in 7c
+
+Before dropping the lock, coordinate competing publishers, conflicting
+writers, last close, reclamation and flushes. Exercise the
+[Cell completion contract](concurrency.md#cell-completion-and-observation)
+with concurrent stops and actual observers. Bound each lock hold,
+including revocation, retirement, cleanup and notification. Compare
+[lock holds, flush delay and independent progress](measurements/bedrock-publication.md).
+Keep the 1,024-block limit until these checks hold.
 
 ## Pressure and addresses
 
@@ -563,9 +581,9 @@ history and the stored-data contract.
    - **7b. Stream ordered replacements.** [One path and one active pair](measurements/streamed-replacements.md)
      serve Space commits, boot attempts and RAM snapshots. The pending
      bitmap and the 1,024-block limit remain.
-   - **7c. Separate preparation from publication.** The store model
-     covers [page accounting](#account-for-pages-and-publish). Next bound
-     lock holds in Bedrock. Exercise refusal, exit, flushes, coupled birth
+   - **7c. Separate preparation from publication.** Bedrock uses
+     [prepared roots](#bedrock-publication-and-cell-completion) under one
+     lock. Next bound individual lock holds. Exercise refusal, exit, flushes, coupled birth
      and retirement, power cuts and an independent writer under load.
    - **7d. Remove the block ceiling.** Delete `SPACE_DIRTY_MAX`,
      `OSTORE_TX_BLOCKS_MAX`, the combined refusal in `commit_check` and

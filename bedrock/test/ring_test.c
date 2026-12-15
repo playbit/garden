@@ -206,7 +206,9 @@ static struct {
     uint32_t       writes;  /* what the other tasks still write in this step */
     uint32_t       nshared;
     struct shared  shared[SHARED];
-    uint32_t       unmap_at;           /* run peer_op during this large revoke */
+    uint32_t       unmap_at;      /* run peer_op during this large revoke */
+    bool           stop_on_write; /* stop slot 1 inside preparation */
+    bool           damage_after_write;
     bool           corrupt_reads;      /* damage both node copies in the read buffer */
     bool           expect_deferred;    /* the peer changes a grant on the stopped VM */
     uint64_t       try_handle;         /* lender probes its reserved handle during reap */
@@ -1521,6 +1523,14 @@ void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
 void ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages) {
     CHECK(page <= OSTORE_DEVICE_MIN && pages <= OSTORE_DEVICE_MIN - page);
     memcpy((uint8_t*)dev + page * OSTORE_PAGE_SIZE, buf, pages * OSTORE_PAGE_SIZE);
+    if (m.stop_on_write) {
+        m.stop_on_write = false;
+        CHECK(!bedrock_cell_stop(1));
+    }
+    if (m.damage_after_write) {
+        m.damage_after_write = false;
+        m.corrupt_reads = true;
+    }
 }
 
 void ostore_host_sync(void* dev) {
@@ -5570,6 +5580,149 @@ static struct sys_slot dirty_block(uint32_t slot) {
     return (struct sys_slot){ .op = SYS_OP_COMMIT, .a = put(c, &h, sizeof h), .b = 1 };
 }
 
+#ifndef RING_FUZZ
+/* Force the two sides of the decision separately. The image holds the
+ * lock across both. Here even the writer's slot can be gone at the switch. */
+static void publication_exit(bool after) {
+    struct cell*    a = bedrock_cell(0);
+    struct cell*    b = bedrock_cell(1);
+    struct sys_slot write = dirty_block(1);
+    uint64_t        h;
+    memcpy(&h, cell_ram_at(b, write.a), sizeof h);
+    uint32_t object = cap_lookup(&b->caps, h, SYS_OBJ_SPACE)->object;
+    uint32_t space = object_at(object)->space;
+    uint32_t rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+    CHECK(mail_op(1, write) > 0);
+    struct sys_slot snapshot = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = (uint64_t)charged(b, give(b, object, SYS_RIGHT_SNAPSHOT)),
+        .c = 1,
+        .d = out(sizeof(struct sys_space_info)),
+        .e = SYS_SPACE_MAP_SNAPSHOT,
+        .f = SYS_EXTENT_VA
+    };
+    CHECK(mail_op(1, snapshot) == (int64_t)snapshot.f && store_space_state(space)->pins);
+    trace_fault(1, SYS_SPACE_VA, true, false);
+    ((uint8_t*)mapped_block(1, SYS_SPACE_VA, 3))[0] = 33;
+    uint64_t id[2];
+    if (after) {
+        store_random_id(id);
+        uint32_t old = made(store_space_create(id, 1, SYS_SPACE_DELETABLE, space));
+        uint64_t retire = (uint64_t)charged(b, give(b, made(object_create_space(old)), rights));
+        write.c = put(b, &retire, sizeof retire);
+        write.d = 1;
+        write.flags = SYS_COMMIT_UNHELD;
+    }
+    uint64_t gen = store_flush_target(), free = store_available();
+    uint64_t alias = 0;
+    if (!after)
+        alias = (uint64_t)charged(a, give(a, object, rights));
+    m.stop_on_write = !after;
+    int64_t r = space_commit_decide(b, &write);
+    CHECK(!m.stop_on_write && store_flush_target() == gen);
+    CHECK(mapped_block(1, SYS_SPACE_VA, after ? 1 : 3)[0] == 33);
+    if (after)
+        CHECK(!r && !bedrock_cell_stop(1));
+    else
+        CHECK(r < 0 && b->stopping && free == store_available());
+    uint64_t incarnation = b->incarnation;
+    m.thread = 1;
+    CHECK(!cell_step(b) && b->state == CELL_FREE && b->exit_code == SYS_EXIT_STOPPED);
+    m.thread = NO_THREAD;
+    CHECK(!m.ngrants[1] && !store_space_state(space)->pins && object_at(object)->writers == 1);
+    CHECK(free_slot(true, BEDROCK_CELL_RAM, SHARE_BLOCKS * SYS_BLOCK_SIZE) == 1);
+    CHECK(boot_cell(1) == b && b->incarnation != incarnation);
+    cell_wake(b);
+    if (after) {
+        int64_t holder;
+        CHECK(space_has_writer(object, a, NULL, &holder) && holder == -1);
+        CHECK(store_space_find(id) >= 0);
+        CHECK(space_publish() > 0 && object_find_space(space) < 0 && store_space_find(id) < 0);
+        CHECK(!b->tx_unflushed && !b->cq_head);
+        alias = (uint64_t)charged(a, give(a, made(object_create_space(space)), rights));
+    } else {
+        CHECK(store_space_state(space)->dirty == 1 && store_flush_target() == gen);
+        write.a = put(a, &alias, sizeof alias);
+        CHECK(mail_op(0, write) > 0);
+    }
+    audit();
+    CHECK(!store_space_state(space)->dirty);
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = alias,
+        .c = 1,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_SPACE_VA
+    };
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    trace_fault(0, map.f, true, false);
+    CHECK(mapped_block(0, map.f, 3)[0] == 33);
+    ((uint8_t*)mapped_block(0, map.f, 3))[0] = 22;
+    write.a = put(a, &alias, sizeof alias);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_COMMIT, .a = write.a, .b = 1 }) > 0);
+}
+
+/* A changes the shared page, B changes the next one. Fail both copies
+ * of a node after encoding A. Restore even a second writable alias and
+ * leave the deletion handle with the caller. Retry with a new byte. */
+static void publication_retry(void) {
+    struct cell*    a = bedrock_cell(0);
+    struct sys_slot op = dirty_block(0);
+    uint64_t        handles[2], id[2];
+    memcpy(handles, cell_ram_at(a, op.a), sizeof handles[0]);
+    uint32_t object = cap_lookup(&a->caps, handles[0], SYS_OBJ_SPACE)->object;
+    uint32_t space = object_at(object)->space;
+    ((uint8_t*)mapped_block(0, SYS_SPACE_VA, 3))[SYS_PAGE_SIZE] = 12;
+    CHECK(mail_op(0, op) > 0);
+    store_random_id(id);
+    uint32_t clone = made(store_space_fork(space, id));
+    uint32_t rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+    handles[1] = (uint64_t)charged(a, give(a, made(object_create_space(clone)), rights));
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = handles[1],
+        .c = 1,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_EXTENT_VA
+    };
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    map.a = (uint64_t)charged(bedrock_cell(1), give(bedrock_cell(1), object, rights));
+    CHECK(mail_op(1, map) == (int64_t)map.f);
+    trace_fault(1, map.f, true, false);
+    trace_fault(0, map.f, true, false);
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = SYS_SPACE_VA }));
+    ((uint8_t*)mapped_block(0, SYS_SPACE_VA, 3))[0] = 33;
+    ((uint8_t*)mapped_block(0, map.f, 3))[SYS_PAGE_SIZE] = 44;
+    store_random_id(id);
+    uint32_t gone = made(store_space_create(id, 1, SYS_SPACE_DELETABLE, space));
+    uint64_t retire = (uint64_t)charged(a, give(a, made(object_create_space(gone)), rights));
+    op.a = put(a, handles, sizeof handles);
+    op.b = 2;
+    op.c = put(a, &retire, sizeof retire);
+    op.d = 1;
+    op.flags = SYS_COMMIT_UNHELD | SYS_COMMIT_SYNC;
+    uint64_t           gen = store_flush_target(), free = store_available();
+    struct ostore_pair pair = store_edit(space, 0)->pair;
+    m.damage_after_write = true;
+    CHECK(mail_op(0, op) == SYS_E_IO && m.corrupt_reads);
+    m.corrupt_reads = false;
+    CHECK(store_available() == free && store_flush_target() == gen);
+    CHECK(!memcmp(&pair, &store_edit(space, 0)->pair, sizeof pair));
+    CHECK(cap_lookup(&a->caps, retire, SYS_OBJ_SPACE) && store_space_find(id) == gone);
+    CHECK(mapped_block(0, SYS_SPACE_VA, 3) == mapped_block(1, map.f, 3));
+    CHECK(mapped_block(0, map.f, 3)[SYS_PAGE_SIZE] == 44);
+    ((uint8_t*)mapped_block(1, map.f, 3))[0] = 55;
+    int64_t result = mail_op(0, op);
+    CHECK(result > 0 && !cap_lookup(&a->caps, retire, SYS_OBJ_SPACE) && store_space_find(id) < 0);
+    CHECK(mapped_block(1, map.f, 1)[0] == 55 && mapped_block(0, map.f, 1)[0] == 11);
+    for (uint32_t i = 0; i < 2; i++) {
+        uint64_t blocks, generation, flags;
+        store_space_info(i ? clone : space, id, &blocks, &generation, &flags);
+        CHECK(generation == (uint64_t)result);
+    }
+}
+#endif
+
 static uint64_t committed(struct cell* c, uint32_t pos) {
     const struct sys_event* e = mail_event(c, pos);
     uint64_t                generation;
@@ -6464,6 +6617,15 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         world_end();
         run_start(bytes, size, seed);
         busy_huge_pool();
+        world_end();
+        run_start(bytes, size, seed);
+        publication_exit(false);
+        world_end();
+        run_start(bytes, size, seed);
+        publication_exit(true);
+        world_end();
+        run_start(bytes, size, seed);
+        publication_retry();
         world_end();
         run_start(bytes, size, seed);
         busy_dirty_pool();

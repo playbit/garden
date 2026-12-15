@@ -24,7 +24,13 @@ struct ostore_private {
     uint32_t            credit;
 };
 
-int     ostore_resume(struct ostore* s, struct ostore_private* work, struct ostore_pair* pair);
+/* After cancelling a resident proposal, its just-encoded node supplies
+ * the places. Otherwise pass NULL to verify the inventory from storage. */
+int ostore_resume(
+    struct ostore*             s,
+    struct ostore_private*     work,
+    struct ostore_pair*        pair,
+    const struct ostore_block* cached);
 int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work);
 int64_t ostore_reload(
     struct ostore* s, const struct ostore_private* work, uint8_t* dst, struct ostore_block* node);
