@@ -95,9 +95,9 @@ type Client = rec clipboard Link, sceneout opt wchan scene.Msg, scenein opt rcha
 
 fn open -> opt Client = {
   start.read ()
-  let grants = ref start.grants
-  if let port = grants.clip then {
-    var client = Client { clipboard = port }
+  let grants = ref start.state.grants
+  if let out = grants.clipout then if let inbox = grants.clipin then {
+    var client = Client { clipboard = Link { out, inbox } }
     if let tx = grants.sceneout then {
       client.sceneout = Some (clone tx)
       grants.sceneout = Some tx
