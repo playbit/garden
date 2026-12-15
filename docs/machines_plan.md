@@ -1,16 +1,42 @@
-# Cells on other machines
+# Running Garden on other machines
 
-A program starts a cell on another machine by saying where at the spawn:
-its own machine, a named one, or a kind of machine that a policy resolves
-to one. The two cells talk over a Channel that promises the same as a
-local one. Playbit can then offer machines in the cloud, billed by use.
-Nothing here moves a running cell: that is [hypercell.md](hypercell.md).
+## One Garden across many instances
 
-Rasmus's decisions are marked **Decided**, all on 2026-12-10. The rest is
-the design as discussed that day, which he asked to have written down.
-Lines marked **Guess** are not checked against code or a measurement.
-Remove this plan with its last step, after moving what is then true into
-the permanent documents.
+Sign in to Home in two VMs on the same Mac. Both show the same Source
+refs and files. Both list two instances. Start three hosted instances
+and sign them in to the same account. Every Home now lists five,
+including any that run without a desktop. Each display can show a
+different page. Each instance runs its own tree of cells.
+
+This is the [account model](project.md#the-vision) we want to support.
+One person's Garden spans all those instances. The source graph is
+global. The account owns its index, refs, file systems and other data.
+An instance can keep a local replica and work offline. Updates must
+converge after reconnection. Seeing a peer does not imply its latest
+changes have arrived.
+
+Now run a test on the Mac in the studio from a laptop. The studio Mac
+has a boot configuration called `dev`. This is **proposed CLI syntax**.
+
+```sh
+garden boot -n studio/dev
+garden run -n studio/dev -w 10 tests.hello.main
+garden cells -n studio/dev
+garden halt -n studio/dev
+```
+
+Use `dev` locally or `playbit/dev` on a hosted machine. The same CLI
+and MCP operations should work wherever the system offers them.
+
+**Decided 2026-12-15.** Start with remote management. Running an
+instance on a host requires no change to G programs. Later a
+program can choose where to start a worker and communicate with it over
+a Channel. The two operations have different owners and lifetimes.
+Neither moves a running cell ([migration](hypercell.md)).
+
+The earlier placement and link decisions date from 2026-12-10.
+**Guess** marks claims that need checking. Retire this plan after moving
+the results into the permanent documents.
 
 [Channels between machines](concurrency.md#61-channels-between-machines) ·
 [Mailbox protocol](mailbox.md) · [AP wire protocol](../ap/protocol.md) ·
@@ -18,13 +44,19 @@ the permanent documents.
 
 ## 1) Where Garden stands
 
+- The [Mac CLI and MCP](m6.md#7-garden-on-the-mac) share the agent
+  protocol. [Instance](../host/macos/cli/port.swift) derives local socket,
+  PID, console and store paths from the name. Boot launches
+  [vzrun](vzrun.md). A name containing `/` is refused today.
+- The [trusted G first cell](system.md#booting-a-staged-system-offline)
+  can start a staged headless root and confirm it offline. A system can
+  run without the desktop, Source or an agent gateway.
 - A `prog` value is a program's code hash, 32 bytes, and an instance
   builds it only from source it already holds (apps/source.c). Source is
   shared by another hash, the source hash, which an instance fetches from
   a publisher that is online, directly or through the AP
   ([source.md](source.md#sharing-source-by-hash)). A blob is fetched by
-  its hash. So a start elsewhere sends no code, and it needs the source
-  hash beside the code hash (step 5).
+  its hash. Remote worker placement uses both hashes (step 5).
 - `CELL_SPAWN` starts a root on an Instance capability with a share of
   memory, `ram_share`. `SYS_CELL_CHECK` asks whether a start would be
   admitted without making it (cell/sys.h, `struct sys_cell_spawn`).
@@ -35,6 +67,98 @@ the permanent documents.
   (step 2) or a topic on the authenticated AP connection (step 3).
 
 ## 2) The design
+
+### Finding the running instances
+
+Give [Home](home.md) and, later, the placer one view of the account's
+live instances. Sign-in and connectivity drive membership. It must work
+without Home or a gateway on the joining instance. A disconnected Home
+can still show its own instance and must distinguish stale information.
+
+```mermaid
+flowchart LR
+  M["Two VMs on one Mac"] -->|Sign in| A["One account"]
+  H["Three hosted VMs"] -->|Sign in| A
+  A -->|Current membership and changes| L["Instances in each Home<br/>five rows"]
+  A -->|Source refs and file systems| R["Local replicas on each instance"]
+```
+
+Start with the AP's [Joined and Presence](../ap/protocol.md) for a
+snapshot followed by ordered changes. A peer ID lasts one topic
+membership. A rejoin can change it within a boot. Keep one row per
+running instance, including the local one. A reboot starts a new
+instance even if the name and disk are reused. Never apply an old
+selection or cell action to a new boot. Listing an instance grants no
+right to inspect it, run code or read its data.
+
+Keep discovery independent of replication. Today the
+[store binding](../src/sys/ap/store.g) requires a unique other peer in
+its topic. A third member of the account there prevents pairing.
+Measure convergence with three instances before choosing how to
+connect replicas. Membership changes alone must never delete data.
+
+### Managing an instance
+
+`studio/dev` selects a host and a boot configuration there, even before
+guest sign-in. Keep the short local spelling. A missing remote must
+fail explicitly even if a local configuration has the same name.
+Authenticate the caller and check access to the target before acting.
+The name grants no authority and creates no account namespace.
+
+| Who answers | Operations | Lifetime |
+|---|---|---|
+| Host | List, boot, halt, read console, connect and explicitly destroy | The name, boot configuration and store can survive many runs. |
+| Running instance | Start and stop apps, inspect cells, build, stage and activate | Each boot has its own agent stream and Cell identities. |
+| G program placing a worker | `spawn prog` with a place, then Channel operations | The owning handle and the link lease bound the worker's lifetime (2.4). |
+
+Keep host operations usable when a root omits the gateway or fails
+before opening it. Report host state, agent availability and the root's
+own readiness separately. Prefer orderly shutdown and report failure
+if the host cannot establish a clean halt. An ordinary halt preserves
+the store. Destruction is a separate, explicit operation. A disposable
+boot discards only its disposable state.
+
+The host opens an authorized stream to the existing agent port. Reuse
+the [agent records](../cell/agent.h) and keep app labels and desktop
+roles inside Garden. Report unavailable services explicitly.
+
+```mermaid
+sequenceDiagram
+  participant C as Laptop CLI
+  participant H as Host studio
+  participant G as Instance dev
+  C->>H: Boot dev with its saved store
+  H->>G: Start selected system
+  C->>H: Connect to dev
+  H-->>C: Agent stream for this boot
+  C->>G: Run tests.hello.main and request completion
+  G-->>C: STARTED 4/9, DONE
+  G-->>C: COMPLETED 4/9, code 0
+  C->>H: Halt dev
+  H-->>C: Stopped, store retained
+```
+
+The studio instance owns the application. Disconnecting the laptop ends
+observation and leaves the application running. If the client loses the
+reply to a start, replacement or activation, the outcome is unknown.
+Reconnect to inspect before deciding what to do. Never replay the
+request automatically on a new stream.
+
+### Run where the source lives
+
+Today [`runAt`](../host/macos/cli/mcp.swift) builds, obtains the binary
+and pushes it back to the instance. Use the destination's graph and
+[checked start](source-build.md#selecting-a-runtime) to resolve the
+requested program at one immutable snapshot. Preserve the label, runtime
+selection, diagnostics and cache checks. A warm run needs no export of
+the source tree or round trip of the executable. Transfer missing content
+by hash when available. Keep explicit local binary upload and export.
+
+For a server, stage the system by source hash, activate it and let the
+root confirm after its first useful result. Use the same
+[pinned boot and fallback](system.md#two-handoffs-and-one-confirmation)
+as a desktop. A host reporting a running VM cannot confirm a build.
+Explicit selection by hash never promotes a slot.
 
 ### 2.1 Where a cell runs is a capability
 
@@ -61,9 +185,9 @@ A program that wants "a GPU and 8 GiB" asks a placer, which is a cell and
 answers with an Instance capability. Bedrock learns no language of
 constraints.
 
-- For the account's own machines the placer reads a directory of the
-  account's instances and their facts, memory and GPU among them. The
-  directory's home is the AP, which already knows them.
+- Start from the [same live instances as Home](#finding-the-running-instances).
+  Obtain facts such as memory and GPU from eligible candidates and
+  check placement authority separately.
 - The choice is a small G function that a person can replace.
 - For Playbit's cloud the placer starts an instance of a named size. It
   does not pick from a pool, and a price needs a name.
@@ -162,29 +286,95 @@ cable is Thunderbolt Bridge, with no kernel extension.
 
 ### 2.6 Playbit's cloud
 
-- **One instance per account.** The hypervisor parts one person's cells
-  from another's.
-- **The host meters,** at the boundary of the VM. A person can boot a
-  root of their own, so a guest cannot be trusted to count its own use.
-- **aarch64 only.** **Guess:** that leaves Apple silicon, NVIDIA's
-  Grace-based machines and Graviton with a GPU as the hosts with one.
+A host can keep several named boot configurations even if the account
+can run only one at a time. Each has its own store and boot selection.
+A stopped entry in the host's `garden instances` inventory can be
+booted again. It has no row in Home's live list. Destroying a hosted
+configuration removes its local state and can lose unsynced changes.
+It must never issue deletes against the account's refs or files.
+
+For example, a person could resize a server between runs.
+
+```sh
+garden halt -n playbit/www
+garden boot -n playbit/www size=large
+```
+
+Start a fresh VM with the same store and boot configuration. Require
+exclusive use of that store across concurrent boot requests. Preserve
+the source graph, labels and application data. Cell identities belong
+to one boot.
+
+Use aarch64 hosts. Isolate accounts at the VM boundary and enforce
+resource limits and meter use there. The guest can boot a root of its
+owner's choosing. Keep host size and billing independent of the memory
+share a supervisor grants one app.
 
 ## 3) Steps
 
 ```mermaid
 flowchart LR
-  S0["0 · Channel rules · this change"] --> S1["1 · A sender waits for room"]
+  M["Agent operations over a remote connection"] --> T["Two Macs"]
+  T --> H["Headless aarch64 host"]
+  H --> P["Hosted instances"]
+  S0["0 · Channel rules"] --> S1["1 · A sender waits for room"]
   S1 --> S2["2 · A link on one instance"]
   S2 --> S3["3 · A link through the AP"]
   S3 --> S4["4 · The G model on another machine"]
   S3 --> S5["5 · A start on another instance"]
   S3 --> S7["7 · A direct path"]
   S5 --> S6["6 · Choosing a machine"]
-  S6 --> S8["8 · Playbit's cloud"]
+  S6 --> S8["8 · Place a worker on a hosted instance"]
+  P --> S8
 ```
 
 Each step is its own change with its own review, and each keeps the tree
 building and `tests/hello` running.
+
+### Management first
+
+1. **Exercise the agent protocol over a delayed stream.** Verify
+   [targeted completion](m6.md#targeted-completion-and-live-inspection)
+   and destination-side runs independently. Count turns and bytes on a
+   cold and a warm run. A second client can inspect while the first
+   awaits a test. Cover disconnect before the reply and restart during
+   a wait. Keep first-frame reporting separate from Cell completion.
+2. **Use two Macs.** Run the opening example through the second Mac's
+   existing runner. Verify the guest result, inspect through MCP, halt,
+   reboot and read a persisted value. Refuse an unauthorized target.
+   Check that `dev` on the laptop stays untouched. Use the two working
+   implementations to decide what belongs in the shared host interface.
+3. **Boot headless on an aarch64 host.** Establish the actual image,
+   device, storage and shutdown requirements on a candidate host.
+   Boot a staged G root without graphics or a build service. Exercise
+   recovery without a gateway and distinguish a failed boot from a
+   running headless service. A Mac running offscreen alone cannot
+   establish that another host can run the image.
+4. **Offer hosted instances.** Repeat the two-Mac checks with a
+   hosted destination. Verify independent names, admission limits,
+   exclusive boot, resize across halt, persistence, disposal and host
+   accounting. Check the previous good system still boots offline
+   after a failed update.
+
+### One account across instances
+
+Test these independently of remote boot. Local VMs can stand in for
+hosted instances until the host is available.
+
+1. **Membership.** Repeat the opening example. Every connected Home
+   goes from two to five rows, then four when one signs out. Rejoin,
+   reboot under the same name and switch accounts. Check that rows
+   never duplicate, cross accounts or retarget an old cell action.
+2. **Data.** Change a ref on one instance and a file on another. Verify
+   the same ref and contents on all five after sync, including a late
+   joiner. Disconnect one, make independent edits, reconnect and check
+   convergence under the respective merge rules. Halt one and verify
+   the other four retain the data.
+
+### Placing workers from G
+
+Keep the existing step numbers for the Channel and placement work.
+Steps 0 through 3 are built. Hosted management can ship before step 5.
 
 0. **The rules a Channel keeps.** Written down as
    [concurrency.md 6.1](concurrency.md#61-channels-between-machines),
@@ -247,17 +437,18 @@ building and `tests/hello` running.
    which did not hold the program. It ends when its handle drops. When
    the link is cut for longer than the grace period, in both directions
    or in one, it ends before its spawner hears CLOSED.
-6. **Choosing a machine.** The directory of an account's instances at the
-   AP, the placer and its policy function (2.2). Acceptance: a start
+6. **Choosing a machine.** Use account membership with the placer
+   and its policy function (2.2). Acceptance: a start
    that asks for "a GPU and 8 GiB" runs on the machine that has them,
    and is `None` when none does.
 7. **A direct path.** The QUIC cell listens, and two instances on one
    network or cable connect without the relay. Acceptance: the round
    trip over Thunderbolt Bridge, measured beside the relay's.
-8. **Playbit's cloud.** An instance of a named size started on demand
-   and metered by its host (2.6). Acceptance: a start on "Playbit's
-   cloud" runs on an instance made for it, and the host has a record of
-   its use.
+8. **Place a worker on a hosted instance.** Let the placer request a
+   named size through the host service (2.6). Check the worker obeys
+   the same lease and Channel rules as in step 5 and the host records
+   its use. Ending the lease ends the worker. It does not authorize
+   deletion of the host's stored replica.
 
 By need, after these: frozen Memory in a message, a third machine reached
 without the first, and credit from end to end for a program that must
@@ -265,6 +456,11 @@ have nothing in flight.
 
 ## 4) Open questions
 
+- How a client discovers hosts and obtains access, and which transport
+  carries the agent stream. Test with the second Mac before fixing a
+  provider interface or command spelling.
+- Which aarch64 hosting environment can run the headless image and
+  provide reliable console, shutdown and persistent storage.
 - G's spelling for the place a `spawn prog` names.
 - A far machine that sleeps. The term's clock must count the sleep, and
   the cell must not run after a wake before the term is checked.
