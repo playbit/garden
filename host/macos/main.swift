@@ -4,7 +4,7 @@
 //
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
 //         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
-//         [fullscreen=1]
+//         [fullscreen=1] [timeout=<seconds>]
 //         [agent=<socket> [service=1]] [peer=<socket>] [vault=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
 //   vzrun
 //
@@ -39,8 +39,8 @@
 // With agent=<path>, a second port of the console device carries
 // the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
 // which any number of the Mac's garden processes connect to at once, their
-// requests taking turns (agentport.swift); the run then has no timeout but
-// the start's (startSeconds), since the agent ends it with HALT. With
+// requests taking turns (agentport.swift). With a window or an agent port
+// the run has no time limit unless timeout= sets one. With
 // service=1 as well, Garden.app's agent service, garden agent, runs beside
 // it for as long as vzrun does (docs/vzrun.md 9). With
 // pid=<file>, the process id is written
@@ -81,10 +81,6 @@ import AppKit
 import Foundation
 import Virtualization
 
-// Long enough for tests/hello's million synchronous round trips (M0 measured
-// 33 s nested); a guest that is still up after this has hung.
-let timeoutSeconds = 120.0
-
 // How long a guest has to bring Bedrock up. Bedrock asks for the time once it has
 // the store and before any cell runs (bedrock/main.c, devices_open), and vzrun
 // puts time=host on every line, so the first ask on the time port says
@@ -92,8 +88,8 @@ let timeoutSeconds = 120.0
 // to: its kernel hung on the way to init, as it does when Virtualization
 // refuses the console's first bytes and never gives the buffer back
 // (docs/vzrun.md 8), or it has no console to start Bedrock on. It never ends
-// by itself, so the run is ended for it, with agent= as well, which has
-// no other clock. vzrun knows that Bedrock is not up, not why.
+// by itself, so the run is ended for it even on an untimed run.
+// vzrun knows that Bedrock is not up, not why.
 let startSeconds = 10.0
 
 // The clone of the disk image an incognito=1 run is on (below), named until
@@ -134,12 +130,12 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [vault=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket> [service=1]] [peer=<socket>] [vault=<socket>] [network=1 [mac=<address>]] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>] [timeout=<seconds>]"
 // With no arguments in a Garden.app that holds a disk, the arguments are
 // standalone.swift's: Garden by itself (docs/vzrun.md 9).
 let standalone = standaloneArguments()
 let args = standalone?.arguments ?? CommandLine.arguments
-if args.count < 6 || args.count > 21 {
+if args.count < 6 || args.count > 22 {
     fail(usage)
 }
 let kernelURL = URL(fileURLWithPath: args[1])
@@ -167,6 +163,7 @@ var clipboard: ClipboardPort? // belongs to this window and instance
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
 var wgpuNull = false // wgpu=null: every stream of the ring on Dawn's Null backend (docs/m7.md 6)
 var pauseSeconds: Double? = nil // pause=<seconds>: the VM paused that long, three seconds in
+var timeoutSeconds: UInt32?
 let timePort = TimePort() // the time port (docs/time.md)
 for arg in args.dropFirst(6) {
     if arg.hasPrefix("share=") {
@@ -204,6 +201,11 @@ for arg in args.dropFirst(6) {
             fail("pause=: not a positive number of seconds")
         }
         pauseSeconds = seconds
+    } else if arg.hasPrefix("timeout=") {
+        guard timeoutSeconds == nil, let seconds = UInt32(arg.dropFirst("timeout=".count)), seconds > 0 else {
+            fail("timeout= needs one positive whole number of seconds")
+        }
+        timeoutSeconds = seconds
     } else if arg.hasPrefix("pid=") {
         let path = String(arg.dropFirst("pid=".count))
         do {
@@ -1549,17 +1551,18 @@ func didStart(_ result: Result<Void, Error>) {
 // Ordinary runs are timed from the VM start request. Fullscreen runs share
 // one deadline for entering fullscreen and running, starting at window setup.
 func armRunTimeout() {
-    // The CLI owns a foreground system until the guest powers off or the
-    // operator ends the CLI. A line of test binaries still has its deadline.
-    let timedRun = agentPath == nil && !reportBoot
+    // Only headless tests have a default run limit. Even an untimed
+    // fullscreen run has a deadline for entering fullscreen.
+    let timedRun = timeoutSeconds != nil || (displaySize == nil && agentPath == nil && !reportBoot)
     if !fullscreen && !timedRun { return }
+    let seconds = timeoutSeconds ?? 120
     let queue = fullscreen ? DispatchQueue.main : DispatchQueue.global()
-    queue.asyncAfter(deadline: .now() + timeoutSeconds) {
+    queue.asyncAfter(deadline: .now() + .seconds(Int(seconds))) {
         if fullscreen && !windowDelegate.started {
-            fail("fullscreen=1: the window is not fullscreen after \(Int(timeoutSeconds)) s, and the VM was not started")
+            fail("fullscreen=1: the window is not fullscreen after \(seconds) s, and the VM was not started")
         }
         if timedRun && runLock.withLock({ guestRuns }) {
-            fail("the guest is still running after \(Int(timeoutSeconds)) s", status: 3)
+            fail("the guest is still running after \(seconds) s", status: 3)
         }
     }
 }

@@ -199,9 +199,7 @@ or for USB.
   fails during AppKit startup. The ring serves GPU streams once the host
   has configured the rendering backend. The VM start callback unlinks the
   incognito disk and arms the boot watchdog independently of AppKit.
-  An ordinary test run without an agent has 120 seconds from its VM start
-  request. A foreground CLI system boot runs until the guest powers off or
-  the CLI exits. The main thread updates the window and shows alerts.
+  The main thread updates the window and shows alerts.
 
   ```mermaid
   flowchart LR
@@ -214,6 +212,14 @@ or for USB.
   ```
 
   This diagram shows an ordinary windowed boot. [First-frame timings](measurements/home-first-frame.md)
+- Headless tests without an agent have 120 seconds from the VM start
+  request. Runs with a window or an agent port have no default time limit.
+  A foreground CLI system boot runs until the guest powers off or the CLI
+  exits. `timeout=<seconds>` sets an explicit limit in positive whole
+  seconds. If the guest is still running at the deadline, `vzrun` exits
+  with status 3. With `fullscreen=1`, the limit includes the time to enter
+  fullscreen. Without an explicit limit, the window still has 120 seconds
+  to enter fullscreen. The Bedrock startup check applies to every run.
 - `Garden.app` holds the Mac's programs: `vzrun`, whose file is
   named `GardenVM` so that a list of the Mac's processes says what it
   is: `top` shows that name however it was started, and `ps` shows the

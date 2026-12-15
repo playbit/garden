@@ -5,7 +5,8 @@ _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service, and the G model when the store holds it"
-  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [home=<cell>] [llm=<cell>] [prog=<G binary>]... [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
+  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [home=<cell>] [llm=<cell>] [prog=<G binary>]... [incognito=1] [pause=<seconds>] [timeout=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
+  echo "       timeout= limits the run in positive whole seconds. Only headless runs without agent=1 default to 120 seconds."
   exit 0
 elif [ $# -eq 0 ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
@@ -55,6 +56,7 @@ programs=0
 roles=""
 raw=""
 display=""
+timeout=""
 vzrun_opts=""
 peer_ports=""
 network_mac=""
@@ -62,6 +64,9 @@ mem=2048
 for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
+  timeout=*)
+    [ -z "$timeout" ] || _err "duplicate timeout="
+    timeout="$arg" ;;
   prog=*)
     path=${arg#prog=}
     [ -f "$path" ] || _err "$path: no such program binary"
@@ -147,4 +152,4 @@ done
 
 # 2 GiB: Bedrock's block pool is 1 GiB (docs/m2.md 5). The repository is the share
 # and _build/store.img the store.
-exec $args "$cmdline" "$mem" 4 "share=$PWD" disk=_build/store.img $display $vzrun_opts ${network_mac:+"$network_mac"}
+exec $args "$cmdline" "$mem" 4 "share=$PWD" disk=_build/store.img $display $vzrun_opts ${network_mac:+"$network_mac"} ${timeout:+"$timeout"}
