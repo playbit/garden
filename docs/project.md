@@ -10,6 +10,16 @@ This section is what Garden is for. The rest of the document is the
 design that serves it and the plan, and says of each part whether it is
 built.
 
+**I have one Garden.** I can open it on any device that runs Garden.
+If I sign in on two VMs on my Mac and three hosted machines, I see
+the same source refs, files and five running instances in each Home.
+I can close my laptop and leave a training job running elsewhere.
+
+**A program is identified by its source.** It declares what it needs
+and can run wherever those needs can be met. I can share the program,
+the resources it uses, or both. As the source evolves, a new revision
+can replace a running program.
+
 - **A substrate, not a desktop with apps on it.** People are expected to
   make everything on Garden: an "OS" of their own, full-screen games,
   little apps. [PR 89](https://playbit.garden/historical/pr89.md)
@@ -20,8 +30,9 @@ built.
   the first programs on it. Its compositor and its home are two of
   those programs, in the source tree like any other (`sys.compositor`,
   `sys.home`), and a person's own can take their place.
-- **An instance is one running Garden**, virtualized or on hardware. An
-  instance has a tree of running cells.
+- **An instance** runs Garden on virtual or physical hardware and has
+  its own tree of cells. I can ask to run a program on an instance with
+  enough GPU memory for a job, or choose a particular instance myself.
 - **The source graph and the data are an account's, not a computer's.**
   Neither is specific to one computer: both are associated with a user
   account. So the source of a cell can be changed on one instance and
@@ -32,11 +43,15 @@ built.
 - **All source is public but not indexed: its hash reveals it.** Nothing
   lists what the graph holds. What a person has of it is their index,
   which is their account's.
-- **Software is passed on by a hash.** I make something as a cell and
-  send the hash of that cell's program to a friend. My friend chooses
-  "Add by hash...", enters the hash, and their index now includes the
-  cell I made, with everything it depends on, which the graph gives
-  under that hash.
+- **Share a program.** I can send a friend a link to an exact source
+  hash or a published name that resolves to a hash. They can run it or
+  keep it in their index with its dependencies. Each Garden decides
+  which resources to grant. Sharing the code alone gives my friend
+  no access to my files.
+- **Invite someone to a session.** We can each run the program in our
+  own Garden and work together on the same data. The session identifies
+  the current source revision and the resources we share. An update
+  cannot grant itself additional access.
 
 ```mermaid
 flowchart TB
@@ -58,8 +73,20 @@ flowchart TB
   end
   X1 -- "names parts by hash" --> G
   X2 -- "names parts by hash" --> G
-  I1 -. "a program's hash, sent by any means#59;<br/>Add by hash" .-> X2
+  I1 -. "Share program by hash" .-> X2
+  S["Drawing session"]
+  S -->|"Current source hash"| I1
+  S -->|"Current source hash"| I3
+  I1 <-->|"Strokes"| D["Shared drawing"]
+  I3 <-->|"Strokes"| D
 ```
+
+**The first session we want to try is two people drawing together.**
+I draw a line, then send an invitation. My friend opens it and sees
+the line. We both draw and see each other's strokes as we work. I add
+a brush to the program and share the update with the session. Both
+of us can use the new brush without losing the drawing. My friend
+leaves, opens the invitation again and sees what we drew.
 
 [Milestones and acceptance criteria](#6-milestones-after-m0) · [Open questions](#7-open-questions)
 
