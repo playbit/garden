@@ -53,7 +53,7 @@ static const struct builtin builtins[] = {
     { "std.mailbox.read", "ref cap Mailbox, view byte -> int, opt cap Memory", SB_NONE },
     { "std.mailbox.prefetch", "ref rchan arr byte, int -> bool", SB_NONE },
     { "std.mailbox.submit", "ref wchan arr byte, str -> int", SB_NONE },
-    { "std.mailbox.share", "ref wchan arr byte, str, ref cap Memory -> int", SB_NONE },
+    { "std.mailbox.share", "ref wchan T, str, ref cap Memory -> int", SB_NONE },
     { "std.mailbox.submit_many", "ref wchan arr byte, str, int, view int -> bool", SB_NONE },
     { "std.mailbox.write", "ref cap Mailbox, str, opt cap Memory -> bool", SB_NONE },
     { "std.clipboard.device.open",

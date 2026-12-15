@@ -931,6 +931,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `map T m` | `opt view T` | Borrow the whole object as writable [plain elements](#typed-mappings). Requires READ and WRITE. Failure gives `None`. |
 | `map slice T m` | `slice T` | Borrow the same elements read-only. Requires READ. Failure gives an empty slice. |
 | `std.mailbox.split T port` | `wchan T, rchan T` | Consume a native duplex Mailbox carrying protocol `T` in both directions. Both views share one capability. |
+| `std.mailbox.share writer bytes memory` | `int` | Submit raw bytes and a READ-only Memory clone through a native Mailbox writer of any protocol type. The caller retains the Memory. Returns a send sequence, zero for delivery or a negative Bedrock error. As with `sendraw`, the receiver checks the wire format. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from Bedrock. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle Bedrock will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
@@ -1752,7 +1753,7 @@ per declared slot. A short value cannot consume room from the next slot.
 Locally buffered arrays reserve space for the length and 4,000 payload
 bytes. A local-only variable-size queue retains its shared allowance
 of 1 KiB per slot. Its value must fit the available bytes and count.
-A cell has 128 coroutines at once (including entry), 64 Channel headers
+A cell has 128 coroutines at once (including entry), 68 Channel headers
 and 64 KiB for ordinary local buffers and stashed deliveries.
 The first direct buffered Channel for transferable variable-size
 messages reserves a separate 64 KiB from the cell’s RAM pool for

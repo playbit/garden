@@ -72,7 +72,7 @@ static int64_t offer(int64_t store) {
     };
     struct sys_attachment caps[] = {
         { (uint64_t)proof, SYS_RIGHT_SNAPSHOT, SYS_CAP_MOVE },
-        { (uint64_t)port, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DUPLICATE, SYS_CAP_MOVE }
+        { (uint64_t)port, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE }
     };
     CHECK(proof > 0);
     uint64_t deadline = cell_ticks() + cell_ticks_per_second();
@@ -86,8 +86,8 @@ static int64_t offer(int64_t store) {
 
 /* The test retains only RECV on an idle endpoint. The other side has
  * to observe EOF and drop its end before this reader can return. */
-static void fill(void) {
-    int64_t first = 0;
+static int64_t fill(void) {
+    int64_t first = 0, second = 0;
     for (int i = 1; i <= 64; i++) {
         uint64_t id[2];
         int64_t  h = cell_space_create(cell_store_handle(), 1, 0, id);
@@ -95,6 +95,8 @@ static void fill(void) {
         int64_t granted = offer(h);
         if (i == 1)
             first = granted;
+        if (i == 2)
+            second = granted;
         if (i == 64) {
             closed(granted); /* the default store occupies slot zero */
             CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, first, 1, 0, 0, 0, 0));
@@ -109,6 +111,7 @@ static void fill(void) {
         drop(h);
     }
     SAY("raw owner: full table and idle closure\n");
+    return second;
 }
 
 static void frame(uint16_t kind, const void* body, uint32_t size) {
@@ -269,7 +272,7 @@ void cell_main(const struct sys_boot_info* boot) {
     closed(offer(remote_db.host)); /* private grants cannot designate a raw owner */
     int64_t broken = offer(grant);
     closed(offer(grant));
-    fill();
+    int64_t idle = fill();
     uint8_t hello[18];
     memset(hello, 255, 16);
     hello[16] = 1;
@@ -294,6 +297,42 @@ void cell_main(const struct sys_boot_info* boot) {
     turn();
     CHECK(refusals == 2 && packet[4] == 104);
     SAY("raw owner: short and attached replies retired their bindings\n");
+    /* A refusal lasts through an idle period and an unrelated owner's
+     * Retry. Only the refusing endpoint can request another turn. */
+    int64_t full = offer(grant);
+    closed(offer(grant));
+    frame(104, NULL, 0);
+    turn();
+    drop(batch(full));
+    ack.applied = KV_E_FULL;
+    CHECK(cell_msg_send(full, &ack, sizeof ack, NULL, 0, 0) >= 0);
+    turn();
+    CHECK(refusals == 3 && packet[4] == 104);
+    frame(104, NULL, 0);
+    struct sync_message retry = { .kind = SYNC_RETRY };
+    CHECK(cell_msg_send(idle, &retry, sizeof retry, NULL, 0, 0) >= 0);
+    uint64_t until = build_now() + UINT64_C(2200000000);
+    while (build_now() < until) {
+        CHECK(cell_wait_until(until) >= 0);
+        const struct sys_event* e;
+        while ((e = cell_event_next())) {
+            CHECK(e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED);
+            cell_event_done();
+        }
+    }
+    CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, link, 1, 0, 0, 0, 0));
+    CHECK(cell_msg_send(full, &retry, sizeof retry, NULL, 0, 0) >= 0);
+    turn();
+    CHECK(next_on(full, SYS_EVENT_MESSAGE)->payload[0] == SYNC_APPLY);
+    cell_event_done();
+    /* Close SEND during APPLY. No ACK or cell exit will arrive. */
+    int64_t reader_only = cell_cap_clone(full, SYS_RIGHT_RECV);
+    CHECK(reader_only > 0);
+    drop(full);
+    closed(reader_only);
+    turn();
+    CHECK(refusals == 4 && packet[4] == 104);
+    SAY("raw owner: binding-specific Retry and close during APPLY\n");
     int64_t old = offer(grant);
     closed(offer(grant));
     frame(104, NULL, 0);
@@ -308,18 +347,19 @@ void cell_main(const struct sys_boot_info* boot) {
     CHECK(!cell_kv_close(&other_db));
     int64_t client = replace();
     turn(); /* finish the interrupted turn */
-    CHECK(refusals == 3 && packet[4] == 104);
+    CHECK(refusals == 5 && packet[4] == 104);
     put(&remote, 1);
     frame(104, NULL, 0);
     turn();
     next_on(client, SYS_EVENT_MESSAGE);
     cell_event_done();
     struct sync_message stale = { .kind = SYNC_ACK, .applied = 1 };
+    CHECK(cell_msg_send(old, &retry, sizeof retry, NULL, 0, 0) == SYS_E_CLOSED);
     CHECK(cell_msg_send(old, &stale, sizeof stale, NULL, 0, 0) == SYS_E_CLOSED);
     CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, link, 1, 0, 0, 0, 0));
     CHECK(cell_msg_send(client, NULL, 0, NULL, 0, 0) >= 0);
     turn();
-    CHECK(packet[4] == 104 && refusals == 4);
+    CHECK(packet[4] == 104 && refusals == 6);
     CHECK(!memcmp(saved, bytes, sizeof saved));
     h = cell_space_open(cell_store_handle(), other_id);
     CHECK(h > 0 && !cell_kv_open_snapshot(h, &other_db, NULL));

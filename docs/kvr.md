@@ -226,8 +226,9 @@ Keep the wanted root until success or retirement. Arm interest with the
 refusal or compare a generation before sleeping. A change between the
 failed attempt and sleep must be observable, even after its temporary
 handle closes. Coalesce wakes, recheck on retry and cancel interest
-when work ends. A wake grants no rights and reserves no capacity. The
-notification interface remains open.
+when work ends. A wake grants no rights and reserves no capacity. Direct
+WRITE conflicts and physical admission still need independent wakeups.
+Section 5 describes the owner signal.
 
 The leader can start another round. A follower can request one by
 repeating CHANGED for a known store, even with the same root. The leader
@@ -285,13 +286,9 @@ behind the cursor still earns a fresh pass from zero.
 
 #### Retirement order
 
-1. Keep inspection for discovery while it has a caller. With explicit
-   bindings and direct admission in place, prove follower retry, discovery
-   and the two kinds of capacity recovery. On [the production link](../tests/kvr.py), release
-   reservations while the pressure cell lives and raise an owner's
-   limit without starting `hello`. Exercise both peer roles, a saturated
-   link, unchanged roots and prolonged refusal. Require quiet after
-   convergence and during a persistent block.
+1. Prove that releasing reservations while the pressure cell lives and
+   dropping the last conflicting grant each resume a direct pull on
+   an otherwise quiet link. Keep these tests separate from owner Retry.
 2. With all paths working together, delete raw `EXITED` handling,
    [init's forwarding and name test](../apps/init.c) and tests waiting
    for exit log lines. Keep other [exit consumers](cells_plan.md#23-retire-global-exit-reporting)
@@ -323,8 +320,8 @@ The raw replicator trusts the writer of its boot Channel. The starter
 clones SNAPSHOT from the exact default Space it passes to `CELL_SPAWN`
 and creates a fresh duplex Channel. The new cell gets one endpoint
 as `sync`, with SEND and RECV. After a successful start, the starter
-moves the snapshot and the other endpoint in one OWNER. Only that
-endpoint has DUPLICATE. A check or refusal publishes neither grant.
+moves the snapshot and the other SEND + RECV endpoint in one OWNER.
+A check or refusal publishes neither grant.
 The local Clipboard and vault stay outside this path.
 
 ```mermaid
@@ -339,7 +336,10 @@ sequenceDiagram
     B-->>R: Space ID for A
     R->>R: Release snapshot grant
     R->>A: HELLO with read-only batch Memory, then APPLY for A
-    A-->>R: ACK
+    A-->>R: ACK with KV_E_FULL
+    Note over A: Increase local capacity
+    A-->>R: Retry on the same binding
+    R->>R: Leader schedules a round or follower repeats CHANGED
     Note over A: Also holds unrelated tree B
     R->>B: Request WRITE for unbound B
     B-->>R: BUSY while held
@@ -351,21 +351,30 @@ sequenceDiagram
   Reject a duplicate unless the starter sets `SYS_BOOT_OWNER_REPLACE`
   for a labelled replacement or recovery. A full table refuses another
   store by dropping the offered endpoint.
-- **Closure.** Keep up to 64 Mailbox grants and open a temporary reader
-  for the active pull. While bindings exist, check idle endpoints once
-  a second with nonblocking reads, also checking on boot notices.
-  The deadline is checked between turns through the event loop even
-  under continuous input. Only the active reader takes an outstanding
-  ACK. Replacing or closing an endpoint drops its reader and Memory,
-  discards further winners of the old pull and drains that exchange
-  to its normal frame boundary. The root stays wanted. A late ACK
-  cannot travel on the fresh Channel. A malformed reply retires the
-  raw binding because it leaves ownership of the batch unresolved.
+- **Replies.** Each of up to 64 owners has one duplex Channel and a
+  G coroutine reading `Sync`. The reader hands one message or EOF,
+  with slot and binding serial, to the main loop on an unbuffered
+  Channel before reading again. Boot, peer, Space changes and that
+  handoff bring the [total to 68](measurements/kvr-owner-replies.md).
+- **Closure.** EOF or a malformed reply retires the binding. Drop
+  its task, writer and Memory. Discard remaining winners and drain
+  the interrupted exchange to its normal boundary. The root stays
+  wanted. Before admitting a replacement, yield so the cancelled
+  reader can release its header even at full occupancy. Discard any
+  reply whose serial no longer matches the slot.
+- **Retry.** After an ACK reports `KV_E_FULL` or a quota refusal, the
+  raw owner can signal increased capacity with `SYNC_RETRY` on the
+  same endpoint, all other fields zero. Consume the refusal once.
+  If the store still needs a pull, the leader requests another round
+  or the follower repeats CHANGED even for an unchanged root. Retry
+  never acknowledges APPLY. Success and retirement clear the refusal.
+  Physical admission failure (`SYS_E_FULL`) is separate.
 - **Batch lifetime.** At first use each binding gets its own 2 MiB Memory
   object. SYNC_HELLO gives the runtime READ. The replicator reuses the
-  bytes only after ACK on that binding. An old reader retaining a grant
-  can finish reading the old bytes. On APPLY the runtime copies the
-  declared bytes into private batch Memory before processing or deferring.
+  bytes only after ACK on that binding. At most 128 MiB belongs to live
+  bindings. An old READ grant can keep its earlier object alive separately.
+  On APPLY the runtime copies the declared bytes into private batch
+  Memory before processing or deferring.
 - **APPLY.** A batch is in the object: `count` entries, each `u32
   key_len, u32 entry_len`, the key and the leaf's entry bytes as they are
   in a tree (docs/kvt.md 2), 8-aligned. The message, cell/sync.h's
@@ -434,8 +443,9 @@ sequenceDiagram
 
 - **`tests/kvrbinding`** runs the raw G replicator with a local peer,
   fills the owner table, checks idle closure and a malformed reply,
-  replaces a binding with APPLY outstanding and checks that a second
-  held tree stays unchanged.
+  holds a refusal through an unrelated Retry, then closes and replaces
+  bindings during APPLY. It also checks stale replies, retained bytes
+  and an unrelated held tree.
   Run after `gmake` and look for `unrelated tree passed` and exit 0.
 
   ```sh
@@ -485,8 +495,11 @@ to the other side. The relay must see both final hints and complete turns.
 With two production replicators and `kvrretry`, the harness splits HELLO
 and sends a burst of hints before reading a snapshot reply. It then
 combines requests and stops reading until both senders wait. It compares
-eight snapshot replies per side byte for byte, resumes the link, and
-checks both owners' rows and full root hashes after retry.
+eight snapshot replies per side byte for byte. Replay one snapshot each
+way to force both owners to refuse. Each raises its own capacity and
+sends Retry. Hold back the follower's repeated CHANGED until the leader
+independently sends OPEN. Resume the link and check both owners' rows,
+full root hashes and silence after convergence.
 
 On two 256 MiB disks, `recordroom` holds write reservations until each
 device refuses another grant. The direct pull and a live owner's APPLY
@@ -633,10 +646,6 @@ They pull in both directions across a reconnect with an outstanding owner
 ACK. The fixture compares committed roots and checks the second tree's
 sentinel after attempting to open its actual Space ID on the pair.
 
-For the production retry check, run `tests/kvrretry` as a live owner on
-both ends of a `replicator=` link. When each reports its first refusal,
-load `tests/hello` on the leader to trigger another round. Both owners
-must recover both rows with the extra capacity.
 [Batch contract](../cell/sync.h)
 
 #### Local selection and AP handoff

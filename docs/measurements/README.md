@@ -10,6 +10,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 |---|---|---|
 | G program arguments, M5 Max | Reader 368.26 µs, writer 385.26 µs and five mixed grants 381.24 µs including exit and await. Mixed grants save 70,260 bytes of peak sampled charge. | [Dec 15, owned arguments](program-arguments.md) |
 | G, 64 MiB in memory, M5 Max | Fragmented replication input 2.06 ms, file staging 1.15 ms, QUIC stream send and ACK 26.69 ms. Medians of six boots. | [Dec 14, byte transfers](g-blit-streams.md) |
+| K4, raw replication, 64 idle owners | 142 to zero vCPU exits over 2.2 s. Median observed closure 699,633 to 75 µs at one sweep phase. Five M5 Max pairs. | [Dec 15, owner replies](kvr-owner-replies.md) |
 | K4, selected account store, two VMs | Median start to remote APPLY fell from 1,415 to 44 ms for six single edits and from 2,827 to 80.5 ms for three concurrent pairs. Idle AP exits rose from 25.75 to 30–30.25/s. | [Dec 15, store wakeup](ap-store-wake.md) |
 | K4, raw G replication | 46 discovery handles to zero at idle. Commit to CHANGED 174.44 µs at 46 visible Spaces, 285.21 µs with 4,096 private Spaces added. Six M5 Max pairs. | [Dec 14, raw discovery](kvr-raw-discovery.md) |
 | K4, visible Space discovery, 64 trees | One changed root in 82.46 µs at 69 rows and 141.17 µs at 4,165 rows. Cross-cell commit to wake 50.67 µs. Six M5 Max boots. | [Dec 14, collection wake](kvr-spaces.md) |
