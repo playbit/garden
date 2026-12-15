@@ -427,7 +427,8 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRec
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
         case AGENT_SHOT_TAKEN where request == AGENT_SHOT, AGENT_PIXELS where request == AGENT_SHOT,
-             AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START,
+             AGENT_CELL where request == AGENT_CELLS, AGENT_ROOT where request == AGENT_STAGE_SOURCE,
+             AGENT_SOURCE_ERR where request == AGENT_START,
              AGENT_SOURCE_OUT where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
             guard let onRecord else { throw Failure("unexpected reply record", lost: true) }
             try onRecord(r.type, r.payload)
@@ -464,11 +465,9 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? 
     }
 }
 
-// EXITED records for seconds: the one for the cell asked about is returned
-// when it comes, every other one goes to the handler; nil at the deadline.
-// With no cell, every EXITED goes to the handler until the deadline (-w).
-func watchExited(_ c: Connection, seconds: Double, cell: UInt32?, incarnation: UInt64? = nil) throws -> Exited? {
-    if let incarnation, let end = c.startEnd, end.cell == cell && end.incarnation == incarnation { return end }
+// Only the exit of this exact launch answers its wait.
+func watchExited(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UInt64) throws -> Exited? {
+    if let end = c.startEnd, end.cell == cell && end.incarnation == incarnation { return end }
     let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1_000_000_000)
     // One sample of the clock for the comparison and the subtraction: with
     // two, the deadline can pass between them and the unsigned difference
@@ -478,7 +477,7 @@ func watchExited(_ c: Connection, seconds: Double, cell: UInt32?, incarnation: U
         guard let r = try recvRecord(c, timeoutMs: left) else { return nil }
         if r.type != AGENT_EXITED { throw Failure("a record of type \(r.type) while watching for a cell's end", lost: true) }
         let x = try c.receivedExit(r.payload)
-        if let want = cell, x.cell == want && (incarnation == nil || x.incarnation == incarnation) { return x }
+        if x.cell == cell && x.incarnation == incarnation { return x }
         exitedHandler(c.instance, x)
     }
     return nil
@@ -1154,20 +1153,26 @@ struct CellInfo { // struct sys_inspect_cell
     var line: String {
         if state == 0 { return "cell \(index): free, the last exit \(code); \(memory)" }
         return "cell \(index): \(name), \(stateName), \(exits) exits" + (holds.isEmpty ? "" : "; " + holds.joined(separator: ", "))
-            + (state == 3 ? ", exit \(code)" : "") + "; " + memory
+            + (state == 3 ? ", exit \(code)" : "") + ", incarnation \(incarnation); " + memory
     }
 }
 
 func cells(_ c: Connection) throws -> [CellInfo] {
-    let (records, result) = try request(c, AGENT_CELLS, [])
-    if result < 0 { throw Failure("Bedrock refused: \(result)") }
+    // STOP relies on a complete listing to establish disappearance.
+    try sendRecord(c, AGENT_CELLS, [])
     var out: [CellInfo] = []
-    for r in records where r.type == AGENT_CELL && r.payload.count == 256 {
-        let p = r.payload
+    let count = try recvDone(c, for: AGENT_CELLS, timeoutMs: 10000) { _, p in
+        guard p.count == 256, u64(p[32..<40]) != 0, u32(p[4..<8]) < cellStates.count,
+              out.last.map({ $0.index < u32(p[0..<4]) }) ?? true else {
+            throw Failure("invalid CELL in inspection", lost: true)
+        }
         out.append(CellInfo(index: u32(p[0..<4]), state: u32(p[4..<8]), code: Int64(bitPattern: u64(p[8..<16])),
                             exits: u64(p[16..<24]), flags: u64(p[24..<32]), incarnation: u64(p[32..<40]), name: cstring(p[40..<232]),
                             share: u32(p[232..<236]), held: u64(p[240..<248]), limit: u64(p[248..<256])))
     }
+    guard let count else { throw Failure("no DONE for the cells within 10 s", lost: true) }
+    if count < 0 { throw Failure("Bedrock refused: \(count)") }
+    guard count == out.count else { throw Failure("incomplete cell inspection", lost: true) }
     return out
 }
 
@@ -2064,27 +2069,67 @@ func firstFrame(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UIn
     return hidden
 }
 
-// A STOP's, a PAUSE's or a RESUME's payload (cell/agent.h): the slot alone,
-// whichever cell runs there, which is what a person at a shell names; or
-// with an incarnation, struct agent_target, the cell a record showed, which
-// Bedrock refuses when another has started in the slot since. An agent's tools
-// send the second: its turn is seconds to minutes after what it read.
+// Only PAUSE and RESUME can still address whichever cell is in the slot.
 func target(_ cell: UInt32, _ incarnation: UInt64) -> [UInt8] {
     incarnation == 0 ? le32(cell) : le32(cell) + le32(0) + le64(incarnation)
 }
 
-// The cell ends as if it had exited; its EXITED follows, which the caller
-// may wait for with watchExited.
-func stop(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0) throws {
-    try sendRecord(c, AGENT_STOP, target(cell, incarnation))
-    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the stop within 5 s", lost: true) }
+struct StopResult {
+    let cell: UInt32
+    let incarnation: UInt64
+    var observedGone = false
+    var inspectionError: Failure?
+
+    var line: String {
+        let accepted = "stop accepted for cell \(cell), incarnation \(incarnation)"
+        if observedGone { return accepted + ". That incarnation is gone." }
+        if let inspectionError { return accepted + ". Inspection failed. " + inspectionError.message }
+        return accepted + ". Disappearance was not confirmed within the wait."
+    }
+}
+
+// Freeze the target once. A racing replacement can cause a refusal, never
+// a retry against its successor. STOP gives no right to take a Cell result.
+func stop(_ c: Connection, cell: UInt32, incarnation: UInt64?, seconds: Double) throws -> StopResult {
+    let id: UInt64
+    if let incarnation {
+        guard incarnation != 0 else { throw Failure("stop requires a nonzero incarnation") }
+        id = incarnation
+    } else {
+        guard let current = try cells(c).first(where: { $0.index == cell }),
+              current.state != 0 && current.state != 3 else {
+            throw Failure("cell \(cell) is not running")
+        }
+        id = current.incarnation
+    }
+    try sendRecord(c, AGENT_STOP, target(cell, id))
+    guard let result = try recvDone(c, for: AGENT_STOP, timeoutMs: 5000) else {
+        throw Failure("no DONE for the stop within 5 s", lost: true)
+    }
     if result == INIT_E_ROLE {
         throw Failure("init refuses to stop cell \(cell): it holds a role of the root and ends with the instance")
     }
-    if result < 0 {
-        throw Failure("the stop was refused: \(result) (not a running cell, or init"
-            + (incarnation == 0 ? ")" : ", or the cell of incarnation \(incarnation) is not the one in slot \(cell) now)"))
+    guard result == 0 else {
+        throw Failure("stop refused for cell \(cell), incarnation \(id) (\(result))")
     }
+
+    // DONE acknowledges the request. A slot in state DONE can still be
+    // tearing down. EXITED can be early, unrelated or missing altogether.
+    var answer = StopResult(cell: cell, incarnation: id)
+    let start = DispatchTime.now().uptimeNanoseconds
+    do {
+        repeat {
+            guard let current = try cells(c).first(where: { $0.index == cell }),
+                  current.state != 0, current.incarnation == id else {
+                answer.observedGone = true
+                break
+            }
+            usleep(20_000)
+        } while Double(DispatchTime.now().uptimeNanoseconds - start) < seconds * 1e9
+    } catch let error as Failure {
+        answer.inspectionError = error
+    }
+    return answer
 }
 
 // A cell paused or resumed (cell/sys.h, "Pausing a cell"): what became of

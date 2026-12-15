@@ -121,6 +121,8 @@ Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
+Run `python3 tests/stop.py` to check the CLI and MCP against scripted
+STOP replies, slot reuse and incomplete inspection.
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
 

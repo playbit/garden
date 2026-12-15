@@ -88,7 +88,7 @@ func log(_ level: String, _ data: [String: Any]) {
 func noteExited(_ instance: Instance, _ x: Exited) {
     let level = x.fault ? "error" : x.code == 0 || x.code == EXIT_STOPPED ? "info" : "warning"
     log(level, ["instance": instance.name, "cell": Int(x.cell), "name": x.name, "how": x.how, "code": Int(x.code),
-                "fault": x.fault, "start": x.start, "incarnation": Int(truncatingIfNeeded: x.incarnation), "text": "\(instance.name): " + x.line])
+                "fault": x.fault, "start": x.start, "incarnation": x.incarnation, "text": "\(instance.name): " + x.line])
 }
 
 // ---- The connections ---------------------------------------------------------
@@ -305,10 +305,10 @@ let tools: [Tool] = [
              + "the store compacted. The result is how many were deleted.",
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_stop",
-         description: "Stop a cell by its index: it ends as if it had exited, and the compositor forgets its tile. The compositor and "
-             + "the gateway cannot be stopped. The result says how it ended. Give the incarnation that garden_cells or the cell's "
-             + "start said: an index is used again by the next cell started once its cell ends, and with the incarnation a stop "
-             + "meant for a cell that is gone is refused where without it it ends whichever cell is there now.",
+         description: "Ask init to stop one cell. Give the incarnation from garden_cells or the start result, "
+             + "or omit it to select the current occupant once. Root roles remain protected. "
+             + "accepted reports acceptance and observedGone says whether inspection confirmed that incarnation "
+             + "disappeared. Only a launch wait reports how it ended.",
          properties: ["cell": prop("integer", "the cell's index"), "incarnation": incarnationProp], required: ["cell"], readOnly: false),
     Tool(name: "garden_pause",
          description: "Pause a cell by its index: it runs no instruction, a loop that never yields included, and keeps everything "
@@ -569,6 +569,15 @@ struct Arguments {
         if let s = v as? String, let n = Int(s) { return n }
         guard let n = v as? Int else { throw RPCError(-32602, "\(key) is an integer") }
         return n
+    }
+    // An explicit null, Boolean or overflowing number must never select
+    // a different cell. Keep the integer token out of Int and Double.
+    func unsigned(_ key: String) throws -> UInt64? {
+        guard let value = values[key] else { return nil }
+        if let text = value as? String, let id = UInt64(text) { return id }
+        if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+           let id = UInt64(n.stringValue) { return id }
+        throw RPCError(-32602, "\(key) must be an unsigned integer")
     }
     func double(_ key: String) throws -> Double? {
         guard let v = values[key], !(v is NSNull) else { return nil }
@@ -834,16 +843,14 @@ func namespaceMains(_ tree: String) throws -> Set<String> {
 // result with the incarnation init returned for that start.
 let incarnationProp = prop("integer", "the cell's incarnation, as garden_cells or the cell's start said it; left out, whichever cell is at the index")
 
-func incarnationArg(_ a: Arguments) throws -> UInt64 {
-    guard let n = try a.int("incarnation") else { return 0 }
-    if n < 1 { throw RPCError(-32602, "incarnation: 1 or more, as garden_cells says it") }
-    return UInt64(n)
+func incarnationArg(_ a: Arguments) throws -> UInt64? {
+    guard let id = try a.unsigned("incarnation") else { return nil }
+    guard id != 0 else { throw RPCError(-32602, "incarnation must be positive") }
+    return id
 }
 
-
-
 func cellJSON(_ c: CellInfo) -> [String: Any] {
-    return ["index": Int(c.index), "incarnation": Int(truncatingIfNeeded: c.incarnation), "name": c.name, "state": c.stateName,
+    return ["index": Int(c.index), "incarnation": c.incarnation, "name": c.name, "state": c.stateName,
             "exits": Int(c.exits), "holds": c.holds, "code": Int(c.code),
             "share": Int(c.share), "held_bytes": Int(c.held), "limit_bytes": Int(c.limit)]
 }
@@ -1155,14 +1162,14 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let r = try runAt(c, program: program, at: at, client: client)
         return try followStart(c, cell: r.start.cell, incarnation: r.start.incarnation, client: client, wait: try a.double("wait") ?? 0,
                                lines: r.build.lines + [r.build.line, r.push.line, r.start.line],
-                               structured: ["incarnation": Int(truncatingIfNeeded: r.start.incarnation), "cell": Int(r.start.cell), "label": r.start.label, "binary": r.build.binary, "hash": r.push.hash])
+                               structured: ["incarnation": r.start.incarnation, "cell": Int(r.start.cell), "label": r.start.label, "binary": r.build.binary, "hash": r.push.hash])
     case "garden_load":
         let c = try connection(try a.instance)
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let client = try a.bool("client") ?? false
         let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
-                               structured: ["incarnation": Int(truncatingIfNeeded: r.incarnation), "cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
+                               structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
     case "garden_push":
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let r = try push(try connection(try a.instance), binary: binary)
@@ -1174,7 +1181,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let client = try a.bool("client") ?? false
         let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
-                               structured: ["incarnation": Int(truncatingIfNeeded: r.incarnation), "cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
+                               structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
     case "garden_binaries":
         let l = try binaries(try connection(try a.instance))
         return ToolResult(lines: l.lines + ["\(l.binaries.count) binaries, \(l.pins.count) pins"],
@@ -1192,17 +1199,22 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let r = try collect(try connection(try a.instance))
         return ToolResult(lines: ["\(r.deleted) binaries deleted in \(r.us) us"], structured: ["deleted": Int(r.deleted), "us": Int(r.us)])
     case "garden_stop":
-        let c = try connection(try a.instance)
-        guard let cell = try a.int("cell"), cell >= 0 else { throw RPCError(-32602, "cell: the index") }
-        try stop(c, cell: UInt32(cell), incarnation: try incarnationArg(a))
-        if let x = try watchExited(c, seconds: 2, cell: UInt32(cell)) {
-            return ToolResult(lines: [x.line], structured: ["cell": cell, "how": x.how, "code": Int(x.code), "start": x.start])
+        guard let index = try a.unsigned("cell"), let cell = UInt32(exactly: index) else {
+            throw RPCError(-32602, "cell must be a slot index")
         }
-        return ToolResult(lines: ["cell \(cell) was told to stop; its end did not come within 2 s"])
+        let incarnation = try incarnationArg(a)
+        let c = try connection(try a.instance)
+        let r = try stop(c, cell: cell, incarnation: incarnation, seconds: 2)
+        var data: [String: Any] = ["cell": cell, "incarnation": r.incarnation, "accepted": true, "observedGone": r.observedGone]
+        if let error = r.inspectionError {
+            data["inspectionError"] = error.message
+            if error.lost { drop(c.instance.name, error.message) }
+        }
+        return ToolResult(lines: [r.line], structured: data)
     case "garden_pause", "garden_resume":
         let c = try connection(try a.instance)
         guard let cell = try a.int("cell"), cell >= 0, cell <= Int(UInt32.max) else { throw RPCError(-32602, "cell: the index") }
-        let r = try pause(c, cell: UInt32(cell), incarnation: try incarnationArg(a), resume: name == "garden_resume")
+        let r = try pause(c, cell: UInt32(cell), incarnation: try incarnationArg(a) ?? 0, resume: name == "garden_resume")
         return ToolResult(lines: [r.line], structured: ["cell": cell, "paused": r.paused, "changed": r.changed])
     case "garden_stage":
         let gateway = try a.string("gateway")
