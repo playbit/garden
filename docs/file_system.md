@@ -45,6 +45,31 @@ neither the filesystem key nor an account-wide catalog. A grant to mutate a
 file's contents and a grant to change its binding in its parent are distinct.
 The latter is needed for move and delete.
 
+A caller holding `std.fs.Root` can open a fresh session rooted at a File ID.
+`std.fs.subtree` permits the operations the mount authorizes there.
+`std.fs.readonly` further restricts the session to reads. The filesystem
+worker enforces this choice for the lifetime of the session, including
+when its Channels move to another cell. Both sessions still require
+current membership on a private mount. Passing a session gives no
+ability to attach another one.
+
+For example, give a trainer read-only access to the samples and ordinary
+access to a separate results subtree. The trainer can copy samples into
+results. Copying into the samples, renaming or deleting a sample and
+publishing a write there are denied. Choose disjoint subtrees so the
+writable grant cannot also reach the samples. A subtree includes the
+selected file's children.
+
+```mermaid
+flowchart LR
+    C[Caller] -->|readonly · samples ID| F[sys.fs]
+    C -->|subtree · results ID| F
+    F -->|Two private sessions| C
+    C -->|Input and output sessions| T[Trainer]
+    T -->|Read sample on input| F
+    T -->|Save model on output| F
+```
+
 `sys.fs` serves both file and blob requests in the guest. Its file
 interface resolves names under a root grant. Its blob interface seals,
 retains and serves immutable data independently of any filename. Init can

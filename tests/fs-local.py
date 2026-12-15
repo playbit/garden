@@ -251,11 +251,13 @@ def main():
             ("fs_cross", "cross-filesystem refusal preserved both bindings", ""),
             ("fs_scope", "scoped writers verified", "fsids=5100-5150"),
             ("fs_scope", "leaf replacement and scoped close receipts reopened", ""),
+            ("fs_training", "trainer saved model from read-only input", "fsids=5200-5250 prog0=/tests/fs_trainer.g.bin"),
+            ("fs_training", "reopened training grants and model", ""),
         ]:
             log = boot(moves, grant, program=program)
             assert marker in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", moves], check=True)
-        print("Garden fs: move, replacement, scope and observed delete verified")
+        print("Garden fs: move, replacement, read-only training input and observed delete verified")
         backlinks = tmp / "backlinks.img"
         with backlinks.open("wb") as file:
             file.truncate(256 << 20)

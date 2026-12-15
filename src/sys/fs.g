@@ -817,13 +817,14 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     provider.out = Some work
   }
   var port = a
-  var ready = if source && (port.scope != 0 || port.payload) then fs.Invalid else mounted
+  let payload = port.access == fs.Payload
+  var ready = if source && (port.scope != 0 || port.access != fs.Ordinary) then fs.Invalid else mounted
   var info = fs.FileInfo { }
   var scope = -1
   var cached = false
-  if ready == fs.Ok && !source then ready = journal.check keeper port.scope port.payload false
-  if ready == fs.Ok && !port.payload && !source then ready = resolvescope port.scope scope
-  if ready == fs.Ok && port.payload then {
+  if ready == fs.Ok && !source then ready = journal.check keeper port.scope payload false
+  if ready == fs.Ok && !payload && !source then ready = resolvescope port.scope scope
+  if ready == fs.Ok && payload then {
     var found = blobs.descriptor port.blob port.blob
     if found.status == blobs.Unavailable then {
       found = blobs.descriptor (blobs.cachekey port.blob) port.blob
@@ -850,10 +851,11 @@ fn serve slot int, owner int, a std.fs.Attach, mounted std.fs.Status, dest share
     if source then {
       let progress = if request.op == fs.SHARE_EXPORT_RANGE && request.mode == 1 then Some (clone port.tx) else None
       if ready != fs.Ok then reply.status = ready else if request.op == fs.SHARE_HOLDS then reply.status = cache.holds request else reply = shared.call provider request progress
-    } else if port.payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
-      let access = journal.check keeper port.scope port.payload (writable owner request)
+    } else if payload && request.op != fs.MAP then reply.status = fs.Denied else if ready == fs.Ok then {
+      let writing = writable owner request
+      let access = if writing && port.access == fs.ReadOnly then fs.Denied else journal.check keeper port.scope payload writing
       if access != fs.Ok then reply.status = access else if keeper.owner == 0 || authorized owner then {
-        if port.payload && request.offset == 0 && request.count == 0 then reply = mapbody info (if cached then blobs.cachekey info.blob else info.blob) else if port.payload then reply = mapbytes info request.offset request.count cached else reply = handle owner port.scope scope request prefix keeper
+        if payload && request.offset == 0 && request.count == 0 then reply = mapbody info (if cached then blobs.cachekey info.blob else info.blob) else if payload then reply = mapbytes info request.offset request.count cached else reply = handle owner port.scope scope request prefix keeper
       }
       if keeper.owner != 0 && !authorized owner then {
         keeper.retired = true
@@ -959,12 +961,13 @@ fn installedinbox table ref Sessions, a ref std.fs.Attach, mounted std.fs.Status
 }
 
 fn admit table ref Sessions, custody ref membership.journal.Custody, given std.fs.Attach, mounted std.fs.Status, source bool, notify wchan int, retired rchan int = {
+  use std.fs
   var a = given
-  if source && a.payload && !a.acknowledge && a.scope < 0 && a.scope >= -ranges.MAX_CHUNKS * ranges.CHUNK then {
+  if source && a.access == fs.Payload && !a.acknowledge && a.scope < 0 && a.scope >= -ranges.MAX_CHUNKS * ranges.CHUNK then {
     installedinbox table (ref a) mounted
     return
   }
-  let lookup = if a.pages then false else source && a.payload && a.scope == 0 && a.acknowledge
+  let lookup = if a.pages then false else source && a.access == fs.Payload && a.scope == 0 && a.acknowledge
   if lookup then {
     shared.resolve a.blob (clone a.tx) (ref table.provider) mounted
     return
@@ -993,7 +996,7 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, given std.f
     leases[slot] = Lease { owner = table.count }
     var opening = a
     if let pages = opening.pages then {
-      let ready = if source && opening.payload && opening.scope == 0 then mounted else std.fs.Denied
+      let ready = if source && opening.access == fs.Payload && opening.scope == 0 then mounted else fs.Denied
       table.workers[slot] = Some (spawn coro shared.pages slot opening.blob (clone opening.tx) pages dest ready notify)
     } else {
       var keeper = membership.journal.Gate { owner = table.count }
@@ -1005,7 +1008,7 @@ fn admit table ref Sessions, custody ref membership.journal.Custody, given std.f
     }
   } else if a.acknowledge then {
     select {
-      send a.tx std.fs.Reply { status = std.fs.Full } _ => { }
+      send a.tx fs.Reply { status = fs.Full } _ => { }
       default => { }
     }
   }

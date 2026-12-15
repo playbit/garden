@@ -2674,13 +2674,16 @@ static int64_t fs_session_open(
     int64_t r = pair(&server, &client);
     if (r < 0)
         return r;
+    /* std.fs.Attach and std.fs.Access. Init opens only ordinary and payload sessions. */
+    enum { FS_ORDINARY = 0, FS_PAYLOAD = 1, FS_READ_ONLY = 2 };
     struct {
         int64_t             rx, tx;
-        uint8_t             pinned, blob[32], acknowledge, pad[6];
+        uint8_t             access, blob[32], acknowledge, pad[6];
         int64_t             scope;
         struct sys_cap_slot pages;
-    } attach = { .pinned = blob != NULL, .acknowledge = acknowledge };
-    if (attach.pinned)
+    } attach = { .access = blob ? FS_PAYLOAD : FS_ORDINARY, .acknowledge = acknowledge };
+    _Static_assert(sizeof(attach) == 80, "std.fs.Attach");
+    if (blob)
         memcpy(attach.blob, blob, sizeof attach.blob);
     int64_t caps[3] = {
         cell_cap_clone(server, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE),

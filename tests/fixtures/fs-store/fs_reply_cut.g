@@ -9,7 +9,7 @@ fn main = {
   assert fs.archive.restore fs.GENERATIONS == std.fs.Ok
   for attachment in m.root {
     var a = attachment
-    assert !a.payload && a.scope == 1
+    assert a.access == std.fs.Ordinary && a.scope == 1
     if a.acknowledge then try send a.tx std.fs.Reply { }
     var scope = 0
     for request in a.rx {
