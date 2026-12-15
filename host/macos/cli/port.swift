@@ -1811,17 +1811,8 @@ struct PushResult {
 // file is read on the Mac, so it may be anywhere; a relative path is the
 // repository's.
 func push(_ c: Connection, binary: String) throws -> PushResult {
-    guard let bytes = FileManager.default.contents(atPath: binary), !bytes.isEmpty else { throw Failure("\(binary): cannot read the binary") }
-    return try push(c, bytes: [UInt8](bytes), binary: binary)
-}
-
-// The bytes of a binary, read already, as a build at a ref reads them under
-// its lock (mcp.swift, exportAndBuild); binary names them in a refusal. They
-// go in pieces, each a record of AGENT_RECORD_MAX bytes at most that says
-// the binary's size and where the piece lies in it (cell/agent.h, struct
-// agent_push), in order; the last one's answer is the binary's.
-func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult {
-    if bytes.isEmpty { throw Failure("\(binary): the binary is empty") }
+    guard let data = FileManager.default.contents(atPath: binary), !data.isEmpty else { throw Failure("\(binary): cannot read the binary") }
+    let bytes = [UInt8](data)
     if bytes.count > CACHE_BINARY_MAX {
         throw Failure("\(binary) has \(bytes.count) bytes, exceeding the startup RAM limit of \(CACHE_BINARY_MAX) bytes for a binary")
     }
@@ -1850,7 +1841,7 @@ func push(_ c: Connection, bytes: [UInt8], binary: String) throws -> PushResult 
 
 struct StartResult {
     let cell: UInt32
-    let linked: String?
+    let hash: String
     let incarnation: UInt64
     let label: String
     let us: UInt64
@@ -1901,13 +1892,13 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     defer { c.earlyEnds = nil }
     try sendRecord(c, AGENT_START, payload)
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
-    var reason = ""
+    var diagnostic: [UInt8] = []
     guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 270000, onRecord: { type, bytes in
         if type == AGENT_SOURCE_OUT {
             guard selection != nil, linked == nil, bytes.count == 32 else { throw Failure("invalid linked app hash", lost: true) }
             linked = hashHex(bytes[...])
         } else if type == AGENT_SOURCE_ERR {
-            reason += String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            diagnostic += bytes
         } else {
             guard c.started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
                 throw Failure("invalid STARTED target", lost: true)
@@ -1919,10 +1910,13 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
         }
     }) else { throw Failure("no DONE for the start within 270 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+    let reason = String(decoding: diagnostic, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     switch result {
     case ..<0 where !reason.isEmpty: throw Failure("\(hash): \(reason)")
     case -2: throw Failure("\(hash): the program requires a different Bedrock binary")
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
+    case _ where selection != nil && linked == nil && (result == SYS_E_INVALID || result == -8):
+        throw Failure(sourceRefusal(c, result))
     case -36: throw Failure("\(hash): compiler unavailable on this boot")
     case -37: throw Failure("\(hash): checked build failed verification")
     case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 16,777,184 bytes a build gives init")
@@ -1936,7 +1930,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     default:
         guard let started = c.started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
         guard selection == nil || linked != nil else { throw Failure("missing linked app hash", lost: true) }
-        return StartResult(cell: started.cell, linked: linked, incarnation: started.incarnation, label: label, us: us)
+        return StartResult(cell: started.cell, hash: linked ?? hash, incarnation: started.incarnation, label: label, us: us)
     }
 }
 

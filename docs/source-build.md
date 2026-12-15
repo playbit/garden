@@ -258,6 +258,15 @@ without resolving P or choosing a toolchain. [Store contract](store.md#the-binar
 
 ## Selecting a runtime
 
+`garden run` and `garden_run` send a checked START with `SOURCE_LINK`.
+Source holds one graph snapshot from name resolution through cache lookup
+and compilation. With `SOURCE_BUILD_PINNED`, it reads the verified entry
+name from the installed or on-demand closure at the supplied source hash.
+An empty runtime field selects the usual (P, T) cache binding, shared with
+explicit builds. Init returns only B on a hit. On a miss Source returns B
+after init acknowledges admission. The gateway starts B under the requested
+label before another request can collect it.
+
 [Edit and build in Garden](running.md#edit-and-build-in-garden) uses
 a runtime BUILD followed by a START with a link request. The gateway
 performs the link and the start in the same turn. Only the hashes of
@@ -270,6 +279,7 @@ sequenceDiagram
   participant S as Source
   participant I as Init
   participant W as Guest compiler
+  opt Use a different runtime
   C->>G: src runtime trial
   G->>S: Build runtime at trial
   S->>W: Checked sys.runtime functions and ABI wrappers
@@ -277,14 +287,15 @@ sequenceDiagram
   S->>I: Store by byte hash R
   S-->>G: R
   G-->>C: R
-  C->>G: START named program at edit with R
-  G->>S: Link named program with R
-  S->>I: Checked program P and runtime R
+  end
+  C->>G: START program at edit, optional R
+  G->>S: Resolve and link at one snapshot
+  S->>I: Checked program P, optional R
   alt Hit
     I-->>S: Verified app hash B
   else Miss
-    I-->>S: Three checked addresses
-    S->>W: Checked app and address and digest symbols
+    I-->>S: Cache miss or three checked addresses for R
+    S->>W: Checked app and any selected runtime symbols
     W-->>S: Linked app
     S->>I: Store B and authenticate the binding
   end

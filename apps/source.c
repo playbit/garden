@@ -937,10 +937,10 @@ static int source_build(struct graph* g, const struct source_request* q) {
         return 2;
     }
     char         found[DEF_STR_MAX];
-    const char*  name = private_build ? found : q->name;
     struct where snapshot;
     uint8_t      pinned_root[32];
     int          pinned = q && (q->flags & SOURCE_BUILD_PINNED);
+    const char*  name = private_build || pinned ? found : q->name;
     int          status =
         !graph_begin(g) ? 2
         : private_build ? find_build(g, found)
@@ -948,7 +948,6 @@ static int source_build(struct graph* g, const struct source_request* q) {
             ? (graph_unhex(q->where, pinned_root)
                        && share_pinned(g, pinned_root, SHARE_INSTALLED | SHARE_ON_DEMAND)
                        && share_walk(g, pinned_root, &closure, found) == SHARE_OK
-                       && !strcmp(found, name)
                    ? 0
                    : 2)
         : graph_where_get(g, q->where, &snapshot)
@@ -959,8 +958,11 @@ static int source_build(struct graph* g, const struct source_request* q) {
         out_put(g->err, "source: deadline expired checking the requested program\n");
         return graph_end(g, 2);
     }
-    if (status)
+    if (status) {
+        if (pinned)
+            out_put(g->err, "source: no verified program pinned at this hash\n");
         return graph_end(g, status);
+    }
     if (private_build)
         return graph_end(g, compile_program(g, name, NULL, NULL));
 
@@ -968,7 +970,7 @@ static int source_build(struct graph* g, const struct source_request* q) {
     job.meta.version = 2;
     struct build_export x = { 0 };
     struct build_link   addresses = { 0 };
-    struct build_link*  link = NULL;
+    struct build_link*  link = q->flags & SOURCE_LINK ? &addresses : NULL;
     if (q->flags & SOURCE_RUNTIME) {
         x.kind = EXPORT_RUNTIME;
         status = compile_program(g, NULL, &x, NULL);
@@ -989,13 +991,14 @@ static int source_build(struct graph* g, const struct source_request* q) {
         }
     }
     build_toolchain(frontend, sdk_digest, job.identity.toolchain);
-    if (q->flags & SOURCE_LINK) {
+    if (link && !q->other[0]) {
+        x.kind = EXPORT_HASH;
+    } else if (link) {
         if (!graph_unhex(q->other, x.runtime)) {
             out_put(g->err, "source: expected a runtime byte hash\n");
             return graph_end(g, 2);
         }
         x.kind = EXPORT_LINK;
-        link = &addresses;
         link_toolchain(job.identity.toolchain, x.runtime, job.identity.toolchain);
     }
     memcpy(x.program, job.identity.program, 32);
@@ -1005,7 +1008,7 @@ static int source_build(struct graph* g, const struct source_request* q) {
     if (status == INIT_E_NOBINARY) {
         status = graph_read_loaded(g, 1);
         if (!status)
-            status = compile_program(g, name, &x, link);
+            status = compile_program(g, name, &x, x.kind == EXPORT_LINK ? link : NULL);
         if (!status) {
             int64_t r = job_answer(channel, deadline);
             if (!r) {
@@ -1563,17 +1566,22 @@ static int request_fields(const struct source_request* q) {
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE     ? SOURCE_AFTER
         : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
-        : q->kind == SOURCE_BUILD                            ? SOURCE_BUILD_PINNED | SOURCE_IF_ROOT
+        : q->kind == SOURCE_BUILD                            ? SOURCE_IF_ROOT | SOURCE_LINK
         : q->kind == SOURCE_EXPORT                           ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
         : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW ? SOURCE_IF_ROOT
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
-    if (q->kind == SOURCE_BUILD && (q->flags & (SOURCE_RUNTIME | SOURCE_LINK))) {
-        if ((q->flags & SOURCE_RUNTIME) && (q->flags & SOURCE_LINK))
-            return 0;
-        flags = SOURCE_RUNTIME | SOURCE_LINK | SOURCE_IF_ROOT;
-        u = q->flags & SOURCE_RUNTIME ? F_WHERE : F_WHERE | F_NAME | F_OTHER;
+    if (q->kind == SOURCE_BUILD) {
+        if (q->flags & SOURCE_RUNTIME) {
+            flags = SOURCE_RUNTIME | SOURCE_IF_ROOT;
+            u = F_WHERE;
+        } else if (q->flags & SOURCE_BUILD_PINNED) {
+            flags = SOURCE_BUILD_PINNED | SOURCE_LINK;
+            u = F_WHERE;
+        } else if ((q->flags & SOURCE_LINK) && q->other[0]) {
+            u |= F_OTHER;
+        }
     }
     if (q->kind == SOURCE_SHOW && (q->flags & SOURCE_NAMESPACE)) {
         if (q->columns)

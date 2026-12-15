@@ -44,7 +44,7 @@ struct agent_header {
                       /* and size, then DONE, 0 stored, 1 held already. Or DONE with */
                       /* SYS_E_INVALID for a piece out of order, INIT_E_TOOBIG, SYS_E_FULL */
 /* A struct agent_start, optionally with zero hash and a source_request
- * (BUILD, LINK) appended. The gateway links and starts in one turn.
+ * (BUILD, LINK, optionally BUILD_PINNED) appended. The gateway links and starts in one turn.
  * SOURCE_OUT with the linked hash, STARTED on success, optional SOURCE_ERR
  * on failure, then DONE with the cell's index or the negative start error. */
 #define AGENT_START    11
@@ -102,11 +102,11 @@ struct agent_header {
                                    /* to the thread, DONE with its sequence number */
 #define AGENT_THREAD_SET 26        /* a struct agent_thread_set, then the text: the thread's name */
                                    /* or summary, the agent, a thread's activity, DONE 0 */
-/* Home's Run (docs/home.md 7): a program of the source graph built on the
- * Mac, which has the compiler, and started as the compositor's client. The
+/* Home's Run (docs/home.md 7): a program built in the instance and
+ * started as the compositor's client. The
  * home asks the gateway with RUN; the gateway passes it to the port, unasked,
  * as RUN_ASKED with an id, and answers the home at once; the Mac's agent
- * service (host/macos/cli/agent.swift) builds, pushes and starts the program
+ * service (host/macos/cli/agent.swift) requests a checked START
  * through the port as any agent does, and says what became of it with RAN,
  * which the gateway tells the home, unasked, as RUN_OUTCOME. On the Mac,
  * vzrun's bridge (host/macos/agentport.swift) gives RUN_ASKED to the client

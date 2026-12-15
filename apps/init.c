@@ -6637,9 +6637,9 @@ static int64_t link_runtime(const uint8_t id[32], struct build_link* link) {
     return 0;
 }
 
-/* Source has selected a program in a named snapshot. A hit returns a
- * read-only copy. On a miss keep this cache key held through admission and
- * acknowledge only after the authenticated row is committed. */
+/* Source has selected a program in a snapshot. A hit returns a
+ * read-only copy for export or its digest for START. On a miss keep this cache key held through
+ * admission and acknowledge only after the authenticated row is committed. */
 static int export_request(const struct sys_event* e) {
     if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs)
         return 0;
@@ -6671,7 +6671,7 @@ static int export_request(const struct sys_event* e) {
         if (r < 0)
             goto done;
         link_toolchain(active_toolchain, x.runtime, q.identity.toolchain);
-    } else if (x.kind != EXPORT_PROGRAM) {
+    } else if (x.kind != EXPORT_PROGRAM && x.kind != EXPORT_HASH) {
         r = SYS_E_INVALID;
         goto done;
     }
@@ -6686,7 +6686,7 @@ static int export_request(const struct sys_event* e) {
               : cell_msg_send(reply, &miss, sizeof miss, NULL, 0, 0);
         if (!r)
             r = store_build(reply, &q, key);
-    } else if (o >= 0 && x.kind == EXPORT_LINK) {
+    } else if (o >= 0 && x.kind != EXPORT_PROGRAM) {
         answer = built.meta.binary;
         size = sizeof built.meta.binary;
     } else if (o >= 0) {

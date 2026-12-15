@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the two-store M13 acceptance from a built checkout on an Apple silicon Mac."""
 import contextlib
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -207,6 +208,12 @@ def main():
         expected = BUILD / "pins" / old / "program.g.bin"
         if not binary or Path(binary).resolve() != expected or not build.get("bytes"):
             raise RuntimeError(f"graph-mode build by hash failed: {reply}")
+        request["params"] = {"name": "garden_run", "arguments": {"program": old, "wait": 3}}
+        output = garden("mcp", b, "graph", text=json.dumps(request) + "\n").stdout
+        reply = next(r for r in map(json.loads, output.splitlines()) if r.get("id") == 1)
+        started = reply["result"]["structuredContent"]
+        assert started["label"] == "source-" + old and "binary" not in started, reply
+        assert started["hash"] == hashlib.sha256(expected.read_bytes()).hexdigest(), reply
         run(old, 9)
         run(new, 10)
         src(b, "drop", old)

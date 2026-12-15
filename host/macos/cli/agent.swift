@@ -38,8 +38,8 @@
 //
 // And it runs programs for Home (docs/home.md 7): it tells vzrun it is the
 // runner (RUNNER), so that a RUN_ASKED, which the gateway sends unasked when
-// Home's Run is pressed, comes to it; it builds the program at the where
-// named, pushes and starts it as the compositor's client under
+// Home's Run is pressed, comes to it. It requests a checked START
+// in the instance as the compositor's client under
 // <program>@<where>, as garden run does (mcp.swift, runAt), and says what
 // became of it in a RAN: the cell, or the build's or the start's lines.
 //
@@ -639,8 +639,8 @@ final class AgentService {
 
     // ---- Runs ----
 
-    // A RUN_ASKED: struct agent_run, its id, the program and where. Built,
-    // pushed and started as garden run does, and what became of it said in
+    // A RUN_ASKED: struct agent_run, its id, the program and where. Started
+    // as garden run does, and what became of it said in
     // a RAN (cell/agent.h). A connection lost on the way is thrown: vzrun
     // then says the run failed, the service gone.
     func runAsked(_ p: [UInt8]) throws {
@@ -656,9 +656,9 @@ final class AgentService {
             switch u32(p[4..<8]) {
             case 0:
                 let r = try runAt(c, program: program, at: at, client: true)
-                cell = r.start.cell
-                incarnation = r.start.incarnation
-                text = r.start.line
+                cell = r.cell
+                incarnation = r.incarnation
+                text = r.line
                 agentSay("run \(id): cell \(cell)")
             default:
                 throw Failure("Unknown Home request.")

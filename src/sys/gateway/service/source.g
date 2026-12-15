@@ -8,6 +8,7 @@ const FILE u32 = 117
 const BASE u32 = 118
 const HEADER int = 1376
 const BUILD u32 = 30
+const PINNED u32 = 0x200
 const LINK u32 = 0x800
 
 -- Check each record from the reply object before using its header. The
@@ -65,8 +66,12 @@ fn serve state ref gateway.State, out ref Output, payload str = {
 
 -- A selected START owns the gateway turn through both operations. No
 -- COLLECT can reach init between publishing the pair and starting it.
+-- Home can only replace an exact target with a selected runtime (other).
 fn link state ref gateway.State, out ref Output, payload str, q ref Request -> int = {
-  if payload.len != HEADER || load u32 payload 0 != BUILD || load u32 payload 4 != LINK || load u32 payload 8 != 0 then return INVALID
+  if payload.len != HEADER || load u32 payload 0 != BUILD || load u32 payload 8 != 0 then return INVALID
+  let flags = load u32 payload 4
+  if flags != LINK && flags != LINK | PINNED then return INVALID
+  if out.homeGeneration != 0 && (flags != LINK || payload[784] == 0) then return INVALID
   for i in 0..32 { if q.hash[i] != 0 then return INVALID }
   let r = call state out payload
   if r.status != 0 then return if r.status < 0 then r.status else INIT_E_BUILD
