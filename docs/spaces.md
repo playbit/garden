@@ -1,17 +1,58 @@
 # Spaces and persistent names
 
-Proposal for [milestone 13](project.md#6-milestones-after-m0). The first
-test is to save a program in Home, rename it, restart offline and run
-the same revision from the saved reference. The longer test is to open
-the same Garden on a second machine without ever signing in.
+Proposal for [milestone 13](project.md#6-milestones-after-m0).
 
 **You have one Garden.** You can grow it across as many machines as you
 like. Playbit can take care of it for you.
+
+**Garden instances can communicate directly.** Two people who have
+never met can run programs together on a local network without accounts,
+a subscription, a shared Space or an internet connection.
 
 Home shows the Spaces you can use together. On one laptop you might open
 a personal editor, edit a Playbit document and play music from a family
 collection. Grant the editor the document's subtree. It can see the
 document and its children while its siblings stay private.
+
+## Direct communication
+
+Any two willing instances within reach of each other can establish a
+Channel between their programs. Discovery supplies a candidate route.
+The people verify the pairing and choose what to share. They can grant
+one conversation without saving a contact, enrolling a device or giving
+either program access to the other person's files.
+
+Prefer a verified direct path. The Garden access point (AP) can help
+with account authentication, remote rendezvous and relay when needed.
+Local discovery, pairing and delivery must all work with the AP absent.
+Programs use the same Channel either way. Preserve the
+[link cell's](concurrency.md#across-two-instances) delivery and lease
+state when changing routes to the same peer. A new boot cannot inherit
+a live conversation.
+
+### Acceptance test for two strangers
+
+1. Before first boot, isolate a LAN from the internet and run no Garden
+   AP or relay on it. Alice and Bob each start a fresh Garden on a
+   different host. They have no accounts, prior pairing or shared secret.
+   Each installation includes its own copy of the test programs.
+2. Alice starts Ping and Bob starts Pong. They opt into nearby discovery,
+   find one another and compare the symbols on their screens in person.
+   Both approve just this session.
+3. Ping sends records 1, 2 and 3. Pong echoes each on the return Channel.
+   Check both programs' receive logs for exactly 1, 2 and 3 in order.
+   Verify the traffic goes directly between the two hosts. While the
+   session is open, check that neither device has joined the other's
+   Space or gained access to its private index.
+4. End the session and repeat from fresh state with Bob declining.
+   Neither program may receive a peer endpoint or any data from the
+   other program.
+
+```mermaid
+flowchart LR
+    A["Alice · Ping"] -->|1, 2, 3 over LAN| B["Bob · Pong"]
+    B -->|1, 2, 3 echoed| A
+```
 
 ## What a FileRef names
 
@@ -158,22 +199,13 @@ history. Preserve excluded work for private recovery.
    enrollment or creation of a new personal Space. Signing up later must
    preserve the existing Space and FileRefs. Signing in locates my Garden.
    A trusted device or recovery procedure must still authorize this one.
-2. **Join nearby.** Pair over a direct link. Verify the exchange in
-   person, for example by comparing symbols on both screens. Two strangers
-   can stop after exchanging verified contacts or granting one session.
-   Joining my own Space requires a separate approval from its authority.
+2. **Join nearby.** Use the same direct pairing to introduce a new
+   machine. Joining my Space requires separate approval from its authority.
 3. **Open Home.** Transfer verified policy, keys wrapped for this device
    and the index. Fetch contents on demand from reachable replicas or
    retained storage. Other Spaces may require their own device approvals.
    Source owns [ref history and merges](source.md#5-history-sync-and-merge).
    A filesystem conflict winner cannot replace those semantics.
-4. **Connect.** Prefer a verified local route. Use the AP for remote
-   rendezvous and relay when available. Preserve the
-   [link cell's](concurrency.md#across-two-instances) delivery and lease
-   state across a route change to the same peer.
-   A new boot cannot inherit a live conversation. Start with one direct
-   transport. Ethernet, multicast discovery, Bluetooth and RDMA can wait
-   for callers with measured needs.
 
 Playbit can sell encrypted retention, account verification, assisted
 recovery and hosted instances. A subscription ending must leave local
@@ -188,6 +220,16 @@ loss of the founding machine before promising recovery.
 
 Each step has a test that can ship on its own. Start with one consumer
 in G. Extend the shared interface only when a second consumer needs it.
+
+**Direct Channels can proceed independently of the filesystem work.**
+Prove reachability between two Mac hosts first. The [QUIC provider](quic.md)
+currently initiates connections behind a NAT NIC. The existing
+[AP adapter](../ap/guest.md#channels-between-instances) derives its link
+secret from a shared account key. Give the link cell a direct transport
+with an independently reviewed offline pairing protocol. Pass the
+[two strangers test](#acceptance-test-for-two-strangers) before using
+that path for enrollment. Start with one transport. Ethernet, multicast
+discovery, Bluetooth and RDMA can wait for callers with measured needs.
 
 1. **Save and run a program.** Try this on a disposable
    [local filesystem](running.md#local-file-service) with a fresh File ID
@@ -213,11 +255,9 @@ in G. Extend the shared interface only when a second consumer needs it.
    of a retired policy. Prove signer replacement without old authority
    returning before relying on this for personal data.
 3. **Pair and sync two instances.** Extend [step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts)
-   with an independently reviewed offline pairing protocol and a second
-   writer with its own keys and disjoint File IDs. Prove direct
-   reachability between two Mac hosts first. The [QUIC provider](quic.md)
-   currently initiates connections behind a NAT NIC. With no AP, compare
-   an introduction with an enrollment. Only the latter can open the index.
+   to enroll a second writer with its own keys and disjoint File IDs. Use
+   the direct Channel without an AP. Only after enrollment can the
+   second device open the index.
    The [paired sync path](../src/sys/fs/peer.g) excludes private mounts.
    Exchange signed private edits and transfer encrypted file bodies
    directly. Edit offline on both and reconnect. Have the second device

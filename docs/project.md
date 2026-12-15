@@ -541,7 +541,9 @@ and global graph beyond today's linked instances.
     instances. The replicator pairs two instances explicitly. Selection of
     stores, published symbols and the account index remain open.
     [Spaces and persistent names](spaces.md) proposes an offline index
-    using FileRefs and a plan to try it on two instances.
+    using FileRefs. Its [direct communication principle](spaces.md#direct-communication)
+    applies even to two strangers with fresh instances, no accounts and
+    no internet connection.
     Two paired filesystems can already sync complete edit groups. Encrypted
     membership between accounts is [filesystem step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts).
     The [post-quantum migration plan](pqc_plan.md) starts with Garden-to-AP
