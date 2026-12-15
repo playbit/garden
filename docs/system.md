@@ -90,10 +90,8 @@ sequenceDiagram
   B->>F: Inline first cell, selected slot and initial grants
   F->>K: Look up the slot's executable digests
   K-->>F: Checked entries naming private Spaces
+  Note over F: Offline boots drop the initial grant reader after catalog installation
   F->>B: Publish verified G images in the program catalog
-  opt Offline catalog with no further consumers
-    F->>B: Close initial grant reader
-  end
   F->>R: Start #system with a reader
   F->>R: Startup record with grants and a reply writer
   R->>C: Spawn program with report writer

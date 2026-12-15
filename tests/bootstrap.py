@@ -117,6 +117,7 @@ def exercise(tmp):
         env["GARDEN_BUILD_PORT"] = "0"
         shutil.copyfile(pair, share / "pair.bin")
         log = boot("-- /garden/pair.bin /garden/pair.bin")
+        assert log.count("boot pair received 42 and collected sender") == 2, log
         assert log.count("endpoint: boot channel absent or already taken") == 2, log
         print("duplex boot transfer and second take refusal passed", flush=True)
         log = direct(known)

@@ -65,6 +65,8 @@ def run(secret, alternate):
         large = push("swell.bin")
         assert first != other
         a, b = "vault-fixture-a", "vault-fixture-b"
+        start(push("vault_client/reader.g.bin"), "early-grant", "clipboard",
+              marker=b"vault fixture took envelope before main")
         start(other, "raw-parent", marker=b"vault fixture raw reader kept its channel")
         start(first, a, marker=b"vault fixture has no grant")
         start(first, a, "clipboard", marker=b"vault fixture has clipboard only")

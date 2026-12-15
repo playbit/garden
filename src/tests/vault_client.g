@@ -51,7 +51,6 @@ fn quotas v ref std.vault.Link = {
 fn exercise build byte = {
   use std.vault
   if let service = vault.open () then {
-    if let _ = std.start.envelope std.gateway.Boot then panic "second envelope"
     var v = service
     if let _ = vault.open () then panic "vault grant opened twice"
     if build == 1 then {

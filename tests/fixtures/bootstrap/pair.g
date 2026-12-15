@@ -11,6 +11,7 @@ fn main = {
   assert try recv reader == 42
   assert try await sender == 0
   drop reader
+  print "boot pair received 42 and collected sender\n"
   -- A later Channel may already occupy the old record.
   let _, _ = channel int
   let _, _ = take ()
