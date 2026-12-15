@@ -214,7 +214,7 @@ fn discover i int, generation u64 = {
     return
   }
   if !update i root initial || !heard then return
-  if stores[i].synced && !stores[i].want && same root stores[i].pulled then stores[i].hinted = root else changed i
+  if stores[i].synced && same root stores[i].pulled then stores[i].hinted = root else changed i
 }
 
 -- Consume the wake before arming page zero. A publication behind the
@@ -616,8 +616,8 @@ fn serve id str = {
   drain ()
 }
 
--- On the first round we can pull before receiving a hint. Remember
--- the sender's ROOT in that case, so an exact owner merge stays quiet.
+-- A hint can predate the snapshot. Record the ROOT we actually pull,
+-- preserving a different hint that arrived after HAVE for another turn.
 -- ROOT(REFUSED) is terminal at the server. Consume it as a peer
 -- error locally so the engine cannot send ERROR into the next turn.
 -- ROOT(SNAPSHOT) is followed by LEAVES in the same answer.
@@ -657,9 +657,10 @@ fn engine kind u16, data str = {
   } else if std.kvts.feed data < 0 then {
     refuse "invalid engine frame"
     return
-  } else if !account && work == Pulling && kind == 2 && data.len == 88 && !stores[active].known then {
+  } else if !account && work == Pulling && kind == 2 && data.len == 88 then {
+    let unchanged = same target stores[active].remote
     std.blit target data[16..48]
-    stores[active].remote = target
+    if unchanged then stores[active].remote = target
   }
   drain ()
 }

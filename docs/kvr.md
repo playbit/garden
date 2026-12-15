@@ -173,8 +173,10 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
 - **Local merges.** A direct pull records the root it committed before
   consuming the wake. A pending local hint survives. For a live owner,
   wait until the pull ends to read its new root. An exact match with
-  the peer's pulled root needs no echo. A different result can include
-  local edits and needs a hint.
+  the served ROOT needs no echo, even if the peer committed again
+  after CHANGED. Keep a different hint received during the pull for
+  another turn. A different merged root can include local edits and
+  needs a hint.
 
 ### Progress without cell exits
 
@@ -466,6 +468,8 @@ reported root prefixes. Once the link is idle it loads `kvrbench` on
 each side in turn. Each commit must send `CHANGED` on that same link.
 The first reaches an unowned store. The second goes back through the
 first live owner, which must apply the entries and report the new count.
+Another run holds OPEN until the leader commits a second time. The
+follower must apply both changes without echoing the served root.
 A fresh pair exercises direct and live pulls of 1,000 and 10 entries.
 The relay counts bytes in both directions through the last turn.
 

@@ -99,7 +99,7 @@ def run(secret, alternate):
         obj = re.search(r", object (\d+),", table)[1]
         assert re.search(rf"^slot \d+: Space [^,]+, object {obj},", garden("caps", "4").stdout, re.M)
         garden("halt")
-        # On a later replicator-only boot, the two ordinary tables are watched.
+        # On a later replicator-only boot, the replicator discovers both ordinary tables.
         # The inactive vault's existing table must remain unopened.
         garden("boot", "offscreen=1", "service=0", "gateway=0", "replicator=1",
                "_build/apps/gateway.g.bin", "_build/apps/replicator.g.bin")

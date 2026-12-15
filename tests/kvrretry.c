@@ -36,13 +36,23 @@ void cell_main(const struct sys_boot_info* boot) {
             cell_assert(!memcmp(c.key, c.e.value, sizeof mine));
             count++;
         }
-        cell_assert(kv_end_read(db, r) == 0);
         if (refused) {
-            cell_assert(count == 2);
-            cell_write(
-                "kvrretry: recovered both rows\n", sizeof "kvrretry: recovered both rows\n" - 1);
+            /* An exact merge sends no hint. Report each owner's hash directly. */
+            uint8_t root[SHA256_SIZE];
+            cell_assert(count == 2 && !kvt_root_hash(&tree, r, root));
+            cell_assert(kv_end_read(db, r) == 0);
+            static const char prefix[] = "kvrretry: recovered both rows ";
+            char              line[sizeof prefix + 2 * sizeof root];
+            memcpy(line, prefix, sizeof prefix - 1);
+            for (unsigned i = 0; i < sizeof root; i++) {
+                line[sizeof prefix - 1 + 2 * i] = "0123456789abcdef"[root[i] >> 4];
+                line[sizeof prefix + 2 * i] = "0123456789abcdef"[root[i] & 15];
+            }
+            line[sizeof line - 1] = '\n';
+            cell_write(line, sizeof line);
             return;
         }
+        cell_assert(kv_end_read(db, r) == 0);
         cell_assert(count == 1);
         refused = 1;
         db->capacity = KV_BLOCKS_MAX;

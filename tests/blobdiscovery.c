@@ -31,8 +31,8 @@ void cell_main(const struct sys_boot_info* boot) {
     uint8_t   key[32];
     uint64_t* changing = cell_root();
     if (changing) {
-        /* Let the boot-time replicator take its first snapshot, then
-         * change the ordinary raw bytes to a real tree under its watch. */
+        /* Let the replicator finish its startup scan before the
+         * ordinary raw child becomes a tree. */
         uint64_t end = cell_time() + 1000000000;
         while (cell_time() < end) {}
         int64_t  handle = cell_space_open(cell_store_handle(), changing);
