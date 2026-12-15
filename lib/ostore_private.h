@@ -29,8 +29,43 @@ int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work);
 int64_t ostore_reload(
     struct ostore* s, const struct ostore_private* work, uint8_t* dst, struct ostore_block* node);
 void ostore_abandon(struct ostore* s, struct ostore_private* work);
-/* Adopt without a data reservation. A failed verification consumes neither
- * the working leaf nor a transaction position. */
+/* Adopt without a data reservation. Direct adoption verifies before
+ * taking a transaction position. A failed plan must be cancelled. */
 int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work);
+
+/* One proposed top per publish handle, regardless of the number of edits.
+ * Keep this storage, the path pairs and edits alive independently of the
+ * caller. Freeze the participants and their families. Do not rewrite
+ * a submitted edit until cancellation finishes. Other Spaces may
+ * reserve, spill, reload and abandon work. Readers can unpin throughout. */
+#define OSTORE_PLAN_ROOTS 64
+struct ostore_root {
+    uint64_t            rec;
+    struct ostore_ptr   top;
+    struct ostore_pair* path;
+    uint32_t            paths;
+    int                 changed;
+};
+
+struct ostore_plan {
+    struct ostore_root roots[OSTORE_PLAN_ROOTS];
+    uint64_t           marks;
+    uint32_t           count, bitmap, end, cleanup;
+    int                failed;
+    enum { OSTORE_BUILD, OSTORE_CANCEL, OSTORE_APPLY } state;
+};
+
+/* Use tx_object, tx_adopt and tx_discard in order. Adoption verifies
+ * once and leaves the edit intact. A flush can begin while building.
+ * Decide once after revalidating the operation. Only success with publish
+ * set is irreversible. On any error or cancellation still run plan_step
+ * until it returns 1. Defer new flushes and pins during apply. Finish the
+ * last step and the admitted births and retirements under the same lock.
+ * marks covers the combined OSTORE_OWED debt of that metadata. */
+void    ostore_plan_begin(struct ostore* s, struct ostore_plan* plan);
+int64_t ostore_decide(struct ostore* s, int publish, uint64_t marks);
+int     ostore_plan_step(struct ostore* s);
+/* After successful publication, drop the edit without rereading it. */
+void ostore_consumed(struct ostore* s, struct ostore_private* work);
 
 #endif

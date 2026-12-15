@@ -421,7 +421,7 @@ struct ostore {
     /* Free space: the counts, and by the bitmap's page what a flush has to
      * look at. */
     uint64_t free_pages; /* live zeros */
-    uint64_t next_pages; /* bits set in next, and in prior */
+    uint64_t next_pages; /* releases only, excluding the intersection with prior */
     uint64_t prior_pages;
     uint64_t promised;        /* credits left free for admitted working blocks */
     uint64_t temporary_pages; /* private work and retired pages still pinned */
@@ -431,7 +431,7 @@ struct ostore {
     uint64_t run_cursor;      /* extents: where a run, and a second copy, are looked for */
     uint64_t copy_cursor;
     uint8_t* bitmap_dirty;
-    uint8_t* released;  /* REL_*: bits set in next, in prior */
+    uint8_t* released;  /* REL_*: releases and proposed changes by bitmap page */
     uint8_t* item_home; /* the home holding each item's current version */
     uint8_t (*item_hash)[OSTORE_HASH_SIZE];
 
@@ -449,6 +449,7 @@ struct ostore {
     uint64_t reads; /* nodes read from the device, a copy each: a step's bound */
 
     /* A transaction. */
+    struct ostore_plan* plan; /* single publisher, owned by the embedder */
     uint32_t            tx_open;
     uint32_t            tx_obj;   /* a block of the object being written changed */
     uint32_t            tx_paths; /* pairs still held by the current object's path */
@@ -511,9 +512,10 @@ struct ostore {
      * records reach. Each is reserved at the largest volume's size and
      * backed for work_pages, the largest volume since. Live includes
      * pending releases (next), releases in flight (prior), and temporary
-     * allocations excluded from disk. Only the last two sets are omitted
-     * from the bitmap frozen at flush begin. efree counts live zeros per
-     * extent. */
+     * allocations excluded from disk. Bits in BOTH next and prior are
+     * proposals only, neither kind of release. Only temporary and actual
+     * releases in flight are omitted from the bitmap frozen at flush
+     * begin. efree counts live zeros per extent. */
     void*                workspace;
     uint64_t             work_bytes; /* its reservation */
     uint64_t             largest;    /* the largest volume the device holds, P at most */
@@ -642,7 +644,7 @@ int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2], int t
  * path do. */
 int64_t ostore_block_read(
     struct ostore* s, uint64_t rec, uint64_t block, uint8_t* dst, struct ostore_block* node);
-/* Pin the committed block outside a transaction, verifying it now.
+/* Pin the committed block before publication, verifying it now.
  * The caller supplies a zeroed pin and capacity words, stable until
  * unpin. OSTORE_E_FULL if too few, or the errors of ostore_block_read.
  * Failure retains nothing. A pin outlives even reclamation of its record.
@@ -667,9 +669,11 @@ int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from);
 int64_t ostore_block_pages(
     struct ostore* s, uint64_t rec, uint64_t block, uint64_t pages[OSTORE_BLOCK_PAGES / 64]);
 
-/* All fallible admission precedes begin. Supply one object's reserved
- * upper pairs at a time, held until the next object or end. Each object
- * owes OSTORE_OWED(1) credits. Feed its blocks in increasing order. */
+/* Admit before starting a direct write. Supply one object's reserved
+ * upper pairs at a time. A direct write borrows them until the next
+ * object or end. A plan (ostore_private.h) keeps them through its last
+ * step. Each object owes OSTORE_OWED(1) credits. Feed its blocks in
+ * increasing order. */
 void ostore_tx_begin(struct ostore* s);
 void ostore_tx_object(struct ostore* s, uint64_t rec, struct ostore_pair* path, uint32_t paths);
 /* Discard a complete leaf, including a known hash with no local pages.

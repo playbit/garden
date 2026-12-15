@@ -92,6 +92,7 @@ static struct ostore        vst; /* a view of its device, opened beside it */
 static struct device        dmain;
 static struct device        dview = { NULL, 1 };
 static uint32_t             oversized_reads;
+static unsigned             plan_reads, bad_read;
 static struct model         live;                    /* what the store holds now */
 static struct model         durable;                 /* as of the last flush ended */
 static struct model         flushing;                /* as of the flush in flight's begin */
@@ -190,6 +191,12 @@ void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
     }
     const struct device* d = dev;
     check(page + pages <= dev_pages, "a read past the device");
+    if (!d->view)
+        plan_reads++;
+    if (!d->view && bad_read && plan_reads >= bad_read) {
+        memset(buf, 0xa5, pages * PAGE);
+        return;
+    }
     for (uint64_t i = 0; i < pages; i++) {
         uint64_t       p = page + i;
         const uint8_t* src = d->view && over[p] != NULL ? over[p] : dmain.mem + p * PAGE;
@@ -891,7 +898,7 @@ static struct ostore_target resident(struct ostore_pair* pair) {
 
 /* The picks committed in one transaction: each block read first, against
  * the model, for its node; then written with its picked seeds. */
-static void m_commit(uint32_t np) {
+static void commit_picks(uint32_t np, int prepare) {
     struct test_path   paths[TX_MAX] = { 0 };
     struct ostore_pair leaves[TX_MAX] = { 0 };
     uint32_t           first = 0;
@@ -936,7 +943,12 @@ static void m_commit(uint32_t np) {
         stat_full++;
         return;
     }
-    ostore_tx_begin(&st);
+    struct ostore_plan    plan;
+    struct ostore_private work[TX_MAX] = { 0 };
+    if (prepare)
+        ostore_plan_begin(&st, &plan);
+    else
+        ostore_tx_begin(&st);
     for (uint32_t p = 0; p < np; p++) {
         struct mobj*   o = &live.o[picks[p].obj];
         struct mblock* b = &o->b[picks[p].slot];
@@ -965,18 +977,33 @@ static void m_commit(uint32_t np) {
                 page_fill(srcbuf + (uint64_t)i * PAGE, picks[p].seed[i]);
             }
         }
+        struct ostore_target target = { &leaves[p], prepare ? &work[p] : NULL, (int)(p & 1) };
         check(
-            ostore_stage(
-                &st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p], resident(&leaves[p]))
-                == 0,
+            ostore_stage(&st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p], target) == 0,
             "a write");
+        if (prepare)
+            check(!ostore_tx_adopt(&st, &work[p]), "adopt the staged write");
         block_set(b, picks[p].seed);
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "the node a write leaves");
     }
-    int64_t g = ostore_tx_end(&st);
+    if (prepare) {
+        check(!ostore_decide(&st, 1, 0), "publish the prepared picks");
+        for (uint32_t i = 0; !ostore_plan_step(&st); i++)
+            check(i <= st.bitmap_pages + np * OSTORE_LEVELS, "publication completes");
+        for (uint32_t i = 0; i < np; i++)
+            if (work[i].rec)
+                ostore_consumed(&st, &work[i]);
+    } else {
+        check(ostore_tx_end(&st) > 0, "direct publication");
+    }
+    int64_t g = (int64_t)st.generation;
     check(g >= (int64_t)live.gen, "a transaction's generation");
     live.gen = (uint64_t)g;
     stat_commits++;
+}
+
+static void m_commit(uint32_t np) {
+    commit_picks(np, 0);
 }
 
 /* New seeds for a block, in one of the shapes a commit has: a few pages,
@@ -1225,7 +1252,9 @@ static void op_commit(void) {
         }
     }
     if (np > 0) {
-        m_commit(np);
+        /* Odd seeds prepare roots. Seed seven spans more path pairs in
+         * one object than fit in a single reservation. */
+        commit_picks(np, (int)(seed_now & 1));
     }
 }
 
@@ -3901,6 +3930,238 @@ static void check_readers(struct reader* readers, uint32_t count, uint64_t retir
         "exact live and durable counts");
 }
 
+/* These belong to the Spaces, not the committing cell. */
+struct pending {
+    struct ostore_private work;
+    struct ostore_pair    path[3]; /* two groups and their root */
+};
+
+static int64_t prepare_relative(struct pending* edit) {
+    uint64_t rec = edit->work.rec;
+    ostore_tx_object(&st, rec, edit->path, 3);
+    int64_t e = ostore_tx_adopt(&st, &edit->work);
+    return e < 0 ? e : ostore_tx_discard(&st, rec, 620);
+}
+
+/* First verify both edits. Then make every read starting at the nth
+ * return bad bytes, including both copies of any node. Try every n on
+ * the same reservations. No decision may depend on a later read. */
+static void plan_failures(struct pending edits[2]) {
+    struct pending saved[2];
+    memcpy(saved, edits, sizeof saved);
+    uint64_t rest = room_gap() - st.promised;
+    check(ostore_reserve_work(&st, NULL, 0, rest), "other edits reach the reserve");
+    uint64_t free = st.free_pages, promised = st.promised, temporary = st.temporary_pages;
+    uint64_t gen = st.generation;
+    for (unsigned i = 0; i < 2; i++)
+        check(!ostore_check_work(&st, &edits[i].work), "preflight succeeded");
+    for (unsigned n = 1; n <= 128; n++) {
+        struct ostore_plan plan;
+        ostore_plan_begin(&st, &plan);
+        reports_allowed = 1;
+        bad_read = n;
+        plan_reads = 0;
+        if (!prepare_relative(&edits[0]))
+            (void)prepare_relative(&edits[1]);
+        /* At the reserve even 16 unlinks would breach the floor. */
+        int64_t  e = ostore_decide(&st, 1, 16 * OSTORE_OWED_DELETE);
+        unsigned reads = plan_reads;
+        bad_read = 0;
+        reports_allowed = 0;
+        check(e == (reads >= n ? OSTORE_E_IO : OSTORE_E_FULL), "late refusal");
+        for (unsigned step = 0; !ostore_plan_step(&st); step++)
+            check(step < 3, "undo bounded by bitmap pages");
+        check(plan_reads == reads && !memcmp(saved, edits, sizeof saved), "read-free undo");
+        check(
+            st.generation == gen && st.free_pages == free && st.temporary_pages == temporary
+                && st.promised == promised && !st.next_pages && !st.prior_pages && !st.changed,
+            "failed proposal preserves reservations and visibility");
+        for (uint64_t w = 0; w < st.pages / 64; w++)
+            check(!(st.next[w] | st.prior[w]), "no marks after refusal");
+        if (reads < n) {
+            ostore_return_work(&st, NULL, 0, rest);
+            return;
+        }
+    }
+    check(0, "every read failed in turn");
+}
+
+/* Compare both roots, their generations, a birth and an unlink together. */
+static void publication_view(const struct ostore* s, const struct ostore_record* roots) {
+    for (uint64_t i = 0; i < 2; i++) {
+        const struct ostore_record* r = &s->table.rec[2 + i];
+        check(
+            !memcmp(&r->top, &roots[i].top, sizeof r->top) && r->generation == roots[i].generation,
+            "both roots and generations together");
+    }
+    check(
+        s->table.rec[5].flags == roots[3].flags && s->table.rec[6].flags == roots[4].flags,
+        "birth and retirement with roots");
+}
+
+static void publication_flush(const struct ostore_record* old, uint64_t before, uint64_t after) {
+    uint64_t gen = st.flushed;
+    check(flush_begin() == st.generation, "flush publication");
+    ostore_flush_write(&st);
+    check(!j_over && j_nsync == 2, "ordinary publication journal");
+    for (uint32_t i = 0; i <= j_n; i++) {
+        for (int drops = 0; drops <= 1; drops++) {
+            int sb = view_build(i, drops);
+            check(
+                !ostore_open(&vst, &dview, dev_pages) && !ostore_verify(&vst, vreach, 1),
+                "every publication cut opens with exact reachability");
+            check(
+                vst.flushed == (sb ? st.generation : gen)
+                    && vst.free_pages == (sb ? after : before),
+                "cut generation and free count");
+            publication_view(&vst, sb ? &st.table.rec[2] : old);
+            view_clear();
+            stat_cuts++;
+            stat_drops += drops && i > synced_before(i);
+        }
+    }
+    check(ostore_flush_end(&st) == st.generation, "publication durable");
+    journal_reset();
+}
+
+static void prepare_edits(struct pending edits[2]) {
+    for (uint32_t i = 0; i < 2; i++) {
+        check(!ostore_block_read(&st, 2 + i, 17, srcbuf, &nodes[0]), "shared extent");
+        srcbuf[0] ^= (uint8_t)(1 + i);
+        srcbuf[PAGE] ^= (uint8_t)i; /* only the first relative borrows page one */
+        struct ostore_pair pair;
+        check(
+            ostore_reserve_work(&st, edits[i].path, 3, OSTORE_OWED(1))
+                && ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES),
+            "hold paths and data");
+        struct ostore_target target = { &pair, &edits[i].work, i == 0 };
+        check(!ostore_stage(&st, 2 + i, 17, srcbuf, NULL, &nodes[0], target), "stage replacement");
+    }
+}
+
+/* A flush can assign a generation during preparation. A submitted write
+ * of the same bytes still advances the store, leaving the record alone. */
+static void plan_generations(void) {
+    fresh(282);
+    phase = "publication generations";
+    check(m_create(BLOCK, 0) == 2, "unflushed creation");
+    struct ostore_plan    plan;
+    struct ostore_private work = { 0 };
+    memset(srcbuf, 0, BLOCK_BYTES);
+    check(
+        !stage(&work, 2, 0, srcbuf) && ostore_reserve_work(&st, NULL, 0, OSTORE_OWED(1)),
+        "stage identical zeros");
+    ostore_plan_begin(&st, &plan);
+    ostore_tx_object(&st, 2, NULL, 0);
+    check(!ostore_tx_adopt(&st, &work), "prepare unchanged write");
+    flush_now();
+    check(st.flushed == 2 && !ostore_decide(&st, 1, 0), "creation took generation two");
+    check(!ostore_plan_step(&st) && ostore_plan_step(&st), "one path and switch");
+    ostore_consumed(&st, &work);
+    check(st.generation == 3 && !st.table.rec[2].generation, "unchanged dirty generation");
+    ostore_plan_begin(&st, &plan);
+    check(
+        !ostore_decide(&st, 1, 0) && ostore_plan_step(&st) && st.generation == 3,
+        "empty commit does not advance");
+    flush_now();
+    check(!ostore_verify(&st, reach, 1), "unchanged publication verifies");
+}
+
+static void prepare_roots(int overlap) {
+    fresh(280 + (uint64_t)overlap);
+    check(m_create(621 * BLOCK, 0) == 2, "two groups");
+    m_write(0, 17, 1);
+    m_write(0, 620, BLOCK);
+    check(m_clone(0) == 3 && m_create(BLOCK, 0) == 4, "clone and unrelated Space");
+    check(m_make(BLOCK, 0, 0, 1) == 5 && m_create(BLOCK, 0) == 6, "birth and retirement");
+    op_flush(0);
+    phase = "prepare replacement roots";
+    uint64_t             free = st.free_pages;
+    struct ostore_record old[5];
+    memcpy(old, &st.table.rec[2], sizeof old);
+    struct reader readers[2] = { 0 };
+    pin_block(&readers[0], 2, 17);
+    uint8_t        original = readbuf[0];
+    struct pending edits[2] = { 0 };
+    prepare_edits(edits);
+    if (!overlap)
+        plan_failures(edits);
+
+    /* An unrelated writer already committed twice. Its first leaf must
+     * be freed even if the same bitmap page contains proposed releases. */
+    m_write(2, 0, BLOCK);
+    m_write(2, 0, BLOCK);
+    uint64_t           generation = st.generation;
+    struct ostore_plan plan;
+    ostore_plan_begin(&st, &plan);
+    check(!prepare_relative(&edits[0]), "prepare first relative");
+    check(!prepare_relative(&edits[1]), "prepare second relative against first proposal");
+    pin_block(&readers[1], 3, 620); /* a proposed retirement is still committed */
+    publication_view(&st, old);
+    check(flush_begin() == generation, "freeze old roots while preparing");
+    if (!overlap) {
+        leaf_cuts(17, free, free - 3, original, original);
+        check(!ostore_decide(&st, 0, 0), "caller exits before decision");
+        for (unsigned step = 0; !ostore_plan_step(&st); step++)
+            check(step < 3, "undo bounded by bitmap pages");
+        publication_view(&st, old);
+        ostore_plan_begin(&st, &plan);
+        check(!prepare_relative(&edits[1]) && !prepare_relative(&edits[0]), "retry in reverse");
+    }
+    struct ostore_private peer = { 0 };
+    memset(srcbuf, 0, BLOCK_BYTES);
+    srcbuf[PAGE] = 2;
+    check(!stage(&peer, 4, 0, srcbuf), "an independent writer spills during preparation");
+    check(!ostore_decide(&st, 1, OSTORE_OWED(1) + OSTORE_OWED_DELETE), "irreversible");
+    live.o[0].held = live.o[1].held = 0; /* the cell exits */
+    for (uint32_t step = 0;; step++) {
+        unsigned reads = plan_reads;
+        int      done = ostore_plan_step(&st);
+        check(reads == plan_reads && step < 8, "bounded, read-free completion");
+        if (done)
+            break;
+        publication_view(&st, old);
+        check(st.generation == generation, "no partial generation");
+        if (!step && overlap)
+            leaf_cuts(17, free, free - 3, original, original);
+        if (!step)
+            ostore_unpin(&st, &readers[1].pin);
+        check(
+            !ostore_pin_read(&st, &readers[0].pin, readbuf, &nodes[0]) && readbuf[0] == original,
+            "old reader still works during accounting");
+        check(!ostore_reload(&st, &peer, readbuf, &nodes[0]) && readbuf[PAGE] == 2, "peer reload");
+    }
+    check(!ostore_born(&st, 5) && !ostore_delete(&st, 6), "finish metadata under same lock");
+    uint64_t new_gen = generation + 1;
+    check(
+        st.generation == new_gen && st.table.rec[2].generation == new_gen
+            && st.table.rec[3].generation == new_gen,
+        "single generation");
+    for (uint32_t i = 0; i < 2; i++) {
+        ostore_consumed(&st, &edits[i].work);
+        check(
+            !ostore_block_read(&st, 2 + i, 17, readbuf, &nodes[0])
+                && readbuf[0] == (original ^ (1 + i)),
+            "new extent bytes");
+        check(!ostore_block_read(&st, 2 + i, 620, readbuf, &nodes[0]) && !readbuf[0], "discard");
+    }
+    ostore_abandon(&st, &peer);
+    /* Two dense leaves cost 11+12, two new paths 4+4. Both old groups,
+     * root, sparse leaf and only the first page of the shared extent die. */
+    check(
+        !st.promised && !st.temporary_pages && st.free_pages == free - 3 - 31
+            && st.next_pages == 10,
+        "exact promotions and releases");
+    publication_flush(old, free - 3, free - 3 - 21);
+    check_readers(readers, 1, 1);
+    ostore_unpin(&st, &readers[0].pin);
+    check_readers(readers, 0, 0);
+    live.o[4].held = 0;
+    walk_out(0);
+    flush_now();
+    check(!ostore_verify(&st, reach, 1) && st.free_pages == free - 24, "retirement complete");
+}
+
 static void pinned_whole(void) {
     fresh_on(265, 2 * SMALL_PAGES, SMALL_PAGES);
     check(m_create(BLOCK, 0) == 2, "one block");
@@ -4905,6 +5166,9 @@ int main(int argc, char** argv) {
     }
     private_leaves();
     stream_relatives();
+    plan_generations();
+    prepare_roots(0);
+    prepare_roots(1);
     private_full();
     pinned_whole();
     pinned_sparse();
