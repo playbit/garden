@@ -28,10 +28,12 @@ fn peer state ref std.ap.Session -> arr 16 byte = {
 
 -- One control Channel lasts for the store subscription. Every admission
 -- gets its own duplex endpoint. Dropping that endpoint also retires any
--- old messages still waiting for credit on it.
+-- old messages still waiting for credit on it. Input and output are
+-- named from KVR's side.
 type Binding = rec
   control opt wchan arr byte,
-  data opt cap Mailbox,
+  input opt wchan arr byte,
+  output opt rchan std.mailbox.Packet,
   worker opt task int,
   generation u64,
   paired bool,
@@ -54,7 +56,8 @@ fn current version int -> bool = changing == 0 && version == epoch && attempt ==
 -- Pair past an End that could not be queued.
 fn end h ref Binding = {
   if !h.paired then return
-  h.data = None
+  h.input = None
+  h.output = None
   h.paired = false
   var msg = arr 16 byte
   store msg 0 (u32 3)
@@ -128,8 +131,12 @@ fn bind h ref Binding, accountgeneration u64, local arr 16 byte, remote arr 16 b
     let status, port = std.mailbox.offer tx (pairheader h.generation accountgeneration local remote)
     if status == -8 then h.closed = true else h.control = Some tx
     if let data = port then {
-      h.data = Some data
       h.paired = true
+      let input, output = std.mailbox.packets data
+      var reader = output
+      if !std.mailbox.valid reader then return false
+      h.input = Some input
+      h.output = Some reader
       return true
     }
   }
@@ -224,16 +231,49 @@ fn transmitframe state ref std.ap.Session, s ref std.quic.Stream, version int, r
 -- The pair-local one-byte request and delayed echo are never relayed.
 const STORAGE_RETRY byte = 1
 
-fn take port ref cap Mailbox, retryat ref MonoTime -> bool, opt Frame = {
-  if copy retryat != 0 && monotime () >= copy retryat then {
+-- One Send can await a receipt. Keep one local packet with its pair
+-- until ordered input drains. Rebinding discards it along with the timer.
+type Round = rec
+  remote arr 16 byte,
+  pending u64,
+  deadline MonoTime,
+  retryat MonoTime,
+  queued opt std.mailbox.Packet
+
+-- Take ready output first so continuous input cannot starve it. Always
+-- consume the one WaitRead reply, even when bytes beat Interrupt.
+fn waitinput s ref std.quic.Stream, r ref std.ap.Reader, pair ref Round -> std.quic.Status, int = {
+  use std.quic
+  if pair.pending != 0 then return quic.readinto s true r.pending
+  if !send s.out (encode quic.Header { op = quic.WaitRead }) then return quic.Lost, 0
+  var reply = copy ""
+  select {
+    recv binding.output message => {
+      if let packet = message then pair.queued = Some packet else return quic.Lost, 0
+      if !send s.out (encode quic.Header { op = quic.Interrupt }) then return quic.Lost, 0
+      if let data = recv s.inbox then reply = data else return quic.Lost, 0
+    }
+    recv s.inbox data => if let bytes = data then reply = bytes else return quic.Lost, 0
+  }
+  quic.readreply quic.WaitRead reply r.pending
+}
+
+fn next h ref Binding, pair ref Round -> bool, opt Frame = {
+  if pair.retryat != 0 && monotime () >= pair.retryat then {
     var tick = arr 1 byte
     tick[0] = STORAGE_RETRY
-    if !std.mailbox.write port tick None then return false, None
-    retryat = 0
+    if !write h tick then return false, None
+    pair.retryat = 0
   }
-  var bytes = arr 4000 byte
-  let n, gift = std.mailbox.read port bytes
-  if n == -7 then return true, None
+  if let saved = pair.queued then return take saved pair.retryat
+  true, None
+}
+
+fn take msg std.mailbox.Packet, retryat ref MonoTime -> bool, opt Frame = {
+  var packet = msg
+  let n = packet.size
+  let bytes = packet.bytes[0..n]
+  let gift = packet.gift
   if let object = gift then {
     if n != 4 then return false, None
     let size = load u32 bytes 0
@@ -251,42 +291,28 @@ fn take port ref cap Mailbox, retryat ref MonoTime -> bool, opt Frame = {
   false, None
 }
 
-fn next h ref Binding, retryat ref MonoTime -> bool, opt Frame = {
-  if let data = h.data then {
-    var port = data
-    let ok, f = take port retryat
-    h.data = Some port
-    return ok, f
-  }
-  false, None
+-- An offered port buffers all 16 slots. A full queue refuses the send.
+fn write h ref Binding, bytes str -> bool = {
+  let input = h.input
+  var tx = try input
+  let sent = std.mailbox.submit tx bytes
+  h.input = Some tx
+  sent >= 0
 }
 
 fn deliver h ref Binding, f Frame -> bool = {
-  if let data = h.data then {
-    var port = data
-    var ok = false
-    var packet = f
-    if packet.size <= 4000 then {
-      var bytes = arr 4000 byte
-      let n = int packet.size
-      ok = memread packet.memory 0 bytes[0..n] && std.mailbox.write port bytes[0..n] None
-    } else {
-      let gift = Some (clone packet.memory)
-      ok = std.mailbox.write port (encode packet.size) gift
-    }
-    h.data = Some port
-    return ok
+  var packet = f
+  if packet.size <= 4000 then {
+    var bytes = arr 4000 byte
+    let n = int packet.size
+    return memread packet.memory 0 bytes[0..n] && write h bytes[0..n]
   }
-  false
+  let input = h.input
+  var tx = try input
+  let sent = std.mailbox.share tx (encode packet.size) packet.memory
+  h.input = Some tx
+  sent >= 0
 }
-
--- One selected connection has at most one outstanding Send. A receipt for
--- a departed peer can arrive on the surviving connection after End.
-type Round = rec
-  remote arr 16 byte,
-  pending u64,
-  deadline MonoTime,
-  retryat MonoTime
 
 -- Drain the relay's ordered membership before looking for local work.
 -- If an ambiguity lifts with the same two IDs, both old and new
@@ -302,7 +328,7 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
   while current version {
     if pair.pending != 0 && monotime () >= pair.deadline then return
     if r.begin == r.end then {
-      let status, size = std.quic.readinto s true r.pending
+      let status, size = waitinput s r pair
       if !current version then return
       if status == std.quic.Ok then {
         r.begin = 0
@@ -345,7 +371,7 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
       }
     }
     if r.begin == r.end && pair.pending == 0 && current version && !ap.equal pair.remote (arr 16 byte) then {
-      let ok, frame = next binding pair.retryat
+      let ok, frame = next binding pair
       if !ok then return
       if let value = frame then {
         var f = value
