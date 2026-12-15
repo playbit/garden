@@ -83,6 +83,8 @@ static void walk_go(struct co* co, uint32_t n) {
     co->conc = 1;
     if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO) {
         co->direct[co->gnode] = 1;
+    } else {
+        co->has_go = 1;
     }
 }
 
@@ -454,6 +456,7 @@ uint32_t co_mark(struct co* co, struct checker* ck) {
     memset(co->called, 0, sizeof(uint32_t) * ck->gnode_count);
     co->conc = ck->root && ck->defs[ck->root].kind == D_FN
             && ck->u->nodes[ck->defs[ck->root].node].a;
+    co->has_go = 0;
     co->loans = 0;
     co->select_max = 1;
     /* A handle type anywhere needs the runtime that counts its holders,

@@ -2563,7 +2563,7 @@ static void call_globals(
 static void wait_check(struct stacks* st, uint32_t list, const struct xr* xa, uint32_t na) {
     char x[TYPE_STR_MAX];
     char y[TYPE_STR_MAX];
-    if (!st->has_go) {
+    if (!st->co->has_go) {
         return;
     }
     for (uint32_t k = 0; k < na; k++) {
@@ -3447,7 +3447,7 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                     msg_check(st, arg);
                     /* Resolution may park while another coroutine overwrites
                      * the source. A fresh temporary already owns its bytes. */
-                    if (st->has_go && is_varsize(st, arg) && !copied_out(st, args))
+                    if (st->co->has_go && is_varsize(st, arg) && !copied_out(st, args))
                         item_add(st, 0, n, stack_take(st, 1), 0);
                 }
                 wait_check(st, 0, NULL, 0);

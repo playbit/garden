@@ -156,8 +156,8 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     struct eframe* fr = frame_push(em, EF_FN, 0);
     fr->gnode = g;
     fr->def = d;
-    /* main, tag 1, runs on the static stacks; a root spawn coro starts on its own */
-    fr->dyn = em->co_tag[g] != 1;
+    /* A spawned root needs its own stacks even when it is also main. */
+    fr->dyn = em->co->root[g];
     fr->rel_base = 0;
     fr->label = label_new(em);
     uint32_t s = ck->defs[d].type;
@@ -464,6 +464,7 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
         strcpy(wc, "0");
     xemit(em, head, value);
     temp_init(em, ntype(em, head), value, program);
+    const char* why = "spawn: a link in an argument lands on no value of its type";
     strcpy(argument, "0");
     if (end) {
         xemit(em, end, value);
@@ -481,7 +482,8 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
         }
         char addr[CX_MAX + 1];
         snprintf(addr, sizeof addr, "%s%s", varsize(em, arg) ? "" : "&", argument);
-        out_check(em, arg, addr, "spawn: a link in an argument lands on no value of its type");
+        if (!slice_message(em->st, arg))
+            out_check(em, arg, addr, why);
         if (has_handle(em->st, arg))
             consume(em, end);
     }
@@ -489,9 +491,11 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
     snprintf(init, sizeof init, "g_resolve_program(%s.a,(const uint8_t[32]){%s})", program, type);
     temp_init(em, TY_INT, init, resolved);
     park_glue(em, resolved, "co->task");
-    char pack[CX_MAX * 2 + 48] = "0", tn[CX_MAX];
-    if (end && slice_message(em->st, arg))
-        snprintf(pack, sizeof pack, "g_pack_%s(g_bounce, %s)", tname(em, arg, tn), argument);
+    char pack[CX_MAX] = "0";
+    if (end && slice_message(em->st, arg)) {
+        temp_new(em, TY_INT, pack);
+        pack_message(em, arg, "g_bounce", argument, pack, why);
+    }
     snprintf(
         init,
         sizeof init,
@@ -793,6 +797,7 @@ static void send_slot(
     if (slice_message(em->st, elem)) {
         temp_new(em, TY_INT, size);
         pack_message(em, elem, slot, val, size, why);
+        eline(em, "if (%s < 0) G_FAIL(\"message larger than SYS_MSG_MAX\\n\");", size);
         return;
     }
     if (actual != elem && ty(em, elem)->kind == TY_OPT) {

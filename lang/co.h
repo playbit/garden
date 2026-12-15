@@ -47,6 +47,7 @@ struct co {
     uint32_t        called[GNODES_MAX];   /* the global whose initializer calls it, the first */
     uint8_t         conc; /* the program uses a channel, a task or a coroutine: it needs
                              the scheduler, and main runs as its first coroutine */
+    uint8_t  has_go;      /* a spawn coro, including one in a global initializer */
     uint8_t  loans;       /* the program lends capabilities */
     uint32_t select_max;  /* the most cases of one select, at least 1 */
     uint32_t inst;        /* the instance whose body is walked: its parameters */

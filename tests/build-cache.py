@@ -142,9 +142,10 @@ def main(measure):
                 'fn main input arr byte = exit (try decode int input)\n'))
             garden("src", "put", "offline", "g2parent", stdin=(
                 'persist data arr byte\n'
-                'fn stamp -> MonoTime = {\n  data = encode (int 66)\n  monotime ()\n}\n'
+                'fn stamp -> MonoTime = {\n  yield ()\n  data = encode (int 66)\n  monotime ()\n}\n'
+                'global clock task MonoTime = spawn coro stamp\n'
                 'fn main = {\n  data = encode (int 59)\n  let begin = monotime ()\n'
-                '  let clock = spawn coro stamp\n  let child = try spawn prog g2child.main data\n'
+                '  let child = try spawn prog g2child.main data\n'
                 '  let end = monotime ()\n  let tick = try await clock\n'
                 '  assert tick - begin < (end - begin) / 2\n  assert try await child == 59\n'
                 '  print "installed child and concurrent sibling ran\\n"\n}\n'))

@@ -1,7 +1,8 @@
 # 2026-12-15, owned program arguments, startup time and space
 
 Compare main at `9a82402b` (through #319, with only documentation
-added by #320) with direct arguments. M5 Max Mac17,7, Darwin 27.2.0,
+added by #320) with direct arguments timed at `028abb54`.
+M5 Max Mac17,7, Darwin 27.2.0,
 16 KiB host pages. Garden Linux 7.3.3, 4 KiB pages, Apple
 Virtualization.framework, four vCPUs, 2,048 MiB, EL0, no nesting.
 Each run uses an incognito disk. Hello timed one million NOPs per
@@ -126,8 +127,8 @@ its live data. The fixed-size benchmarks above need no such stack.
 
 Using `git diff --numstat 6c854ae9`, count hand-written production
 code separately from docs, scripts and tests. The compiler (`lang/`
-excluding `test*` and `crt*`) adds 417 lines and deletes 546. The
-generated runtime sources (`lang/crt*`) add 174 and delete 101.
+excluding `test*` and `crt*`) adds 437 lines and deletes 556. The
+generated runtime sources (`lang/crt*`) add 176 and delete 103.
 Bedrock excluding tests adds 91 and deletes 58. The cell ABI and
 helpers add 46 and delete 31. Init and Source add 110 and delete 74.
 G callers and libraries outside tests add 89 and delete 150. The

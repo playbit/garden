@@ -236,7 +236,6 @@ struct stacks {
     /* Which instances suspend (co_mark), and whether the program starts a
      * coroutine, so that another may run at a suspension point. */
     const struct co* co;
-    uint8_t          has_go;
     uint8_t          tuple_part;   /* walking a tuple field which can carry stack storage */
     uint8_t          stored_tuple; /* a binding may keep result pointers past a statement */
     uint32_t         root_slot[ROOT_SLOTS]; /* the roots by their keys' hash, 0 empty */

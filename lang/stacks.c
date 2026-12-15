@@ -1186,12 +1186,8 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
     st->ck = ck;
     st->co = co;
     memset(&st->placement, 0, sizeof st->placement);
-    st->has_go = 0;
     st->stored_tuple = 0;
     st->tuple_part = 0;
-    for (uint32_t e = 1; e < ck->edge_count; e++) {
-        st->has_go |= ck->edges[e].go;
-    }
     memset(st->tinfo, 0, sizeof(struct tinfo) * ck->type_count);
     memset(st->ginfo, 0, sizeof(struct ginfo) * ck->gnode_count);
     memset(st->msg_seen, 0, sizeof(uint8_t) * ck->type_count);

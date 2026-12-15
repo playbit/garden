@@ -58,6 +58,27 @@ fn main value Bytes = { assert size == 8 && value.len == 0 }
 """)
     (tree / "optional.g").write_text(
         "fn main out opt wchan int = {\n  let tx = try out\n  try send tx 17\n}\n")
+    (tree / "again.g").write_text("""global waiting bool
+global service task int = spawn coro begin
+fn begin -> int = {
+  let worker = spawn coro main (encode (int 66))
+  try await worker
+  1
+}
+fn main value arr byte = {
+  if waiting then {
+    assert try decode int value == 66
+  } else {
+    waiting = true
+    assert try decode int value == 59
+    assert try await service == 1
+    assert try decode int value == 59
+  }
+}
+""")
+    (tree / "linked.g").write_text("""type Note = rec name str, next opt link Note
+fn main note Note = { assert note.name.len == 41 }
+""")
     (tree / "number.g").write_text("fn main value int = exit value\n")
     (tree / "sender.g").write_text(r"""global ready bool
 fn begin -> int = {
@@ -75,13 +96,18 @@ fn main = {
   let data = arr 1 byte
   let bytes = try spawn prog empty.main (copy data[0..0])
   assert try await bytes == 0
+  let second = try spawn prog again.main (encode (int 59))
+  assert try await second == 0
+  let msg = linked.Note { "an out-of-line string that must be packed", None }
+  let linkedchild = try spawn prog linked.main msg
+  assert try await linkedchild == 0
   let child = try spawn prog number.main 42
   assert try await child == 42
   print "entry: empty payload and scalar passed\n"
 }
 """)
     sender, *targets = [build(tmp / name, name + ".main", tree)
-                        for name in ("sender", "empty", "number", "optional")]
+                        for name in ("sender", "empty", "number", "optional", "linked", "again")]
     guest(sender, targets, "entry: empty payload and scalar passed")
 
     worker = build(tmp / "worker", "tests.entry.worker")
