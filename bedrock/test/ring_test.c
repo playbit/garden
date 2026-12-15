@@ -5396,7 +5396,7 @@ static const uint8_t* mapped_block(uint32_t slot, uint64_t va, int prot) {
 /* While the child is reaped another core can ring CELL_TAKE. With room
  * in the CQ, releasing the child's Space posts RETURNED before ENDED.
  * With no room, even a pending READY must not delay reuse or collection. */
-static void completion_trace(int64_t code, bool ready, bool full) {
+static void completion_trace(int64_t code, bool ready, bool full, bool move) {
     struct cell* owner = bedrock_cell(0);
     struct cell* child = bedrock_cell(1);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0);
@@ -5446,20 +5446,36 @@ static void completion_trace(int64_t code, bool ready, bool full) {
     CHECK(owner->ring->cq_head == head + (full ? 0 : 2));
     cell_wake(boot_cell(1));
     CHECK(child->incarnation != incarnation);
-    CHECK(mail_op(0, take) == code - SYS_EXIT_FAULTED);
-    CHECK(mail_op(0, take) == SYS_E_CLOSED);
+    /* Move to the successor. A posted ENDED stays on the old CQ, even
+     * when it is the only record that distinguishes two identical faults.
+     * An unposted ENDED follows the Cell. The take always follows it. */
+    uint32_t holder = move ? 1 : 0;
+    uint32_t before = child->cq_head;
+    if (move) {
+        CHECK(cell_cap_reserve(child, 1) == 0);
+        struct cap* k = cap_lookup(&owner->caps, take.a, SYS_OBJ_CELL);
+        int64_t     moved = cell_cap_move(owner, k, child);
+        CHECK(moved > 0 && mail_op(0, take) == SYS_E_INVALID);
+        take.a = (uint64_t)moved;
+    }
+    CHECK(mail_op(holder, take) == code - SYS_EXIT_FAULTED);
+    CHECK(mail_op(holder, take) == SYS_E_CLOSED);
     if (full) {
         owner->ring->cq_tail = head;
         CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
     }
-    CHECK(owner->cq_head == head + 2 && mail_event(owner, head)->kind == SYS_EVENT_RETURNED);
-    const struct sys_event* e = mail_event(owner, head + 1);
+    bool follows = full && move;
+    CHECK(owner->cq_head == head + (follows ? 1 : 2));
+    CHECK(child->cq_head == before + (follows ? 1 : 0));
+    CHECK(mail_event(owner, head)->kind == SYS_EVENT_RETURNED);
+    const struct sys_event* e = follows ? mail_event(child, before) : mail_event(owner, head + 1);
     CHECK(
-        e->kind == SYS_EVENT_ENDED && e->endpoint == take.a && e->size == sizeof(struct sys_ended));
+        e->kind == SYS_EVENT_ENDED && e->endpoint == (follows ? take.a : (uint64_t)h)
+        && e->size == sizeof(struct sys_ended));
     struct sys_ended result;
     memcpy(&result, e->payload, sizeof result);
     CHECK(result.code == code && result.flags == (ready ? SYS_ENDED_READY : 0));
-    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = take.a }) == 0);
+    CHECK(mail_op(holder, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = take.a }) == 0);
     CHECK(!child->stopping);
 }
 
@@ -6708,7 +6724,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     }
 #endif
     const int64_t codes[] = { 7, SYS_EXIT_FAULTED, SYS_EXIT_STOPPED, SYS_EXIT_FAULTED };
-    completion_trace(codes[seed % 4], seed % 4 != 3, (seed & 4) != 0);
+    completion_trace(codes[seed % 4], seed % 4 != 3, (seed & 4) != 0, (seed & 8) != 0);
     world_end();
     run_start(bytes, size, seed);
     flush_trace();
