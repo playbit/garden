@@ -238,6 +238,7 @@ global lost bool
 -- needs a G channel record, even at the 64-owner limit.
 -- A replaced reader may still hold the old bytes, even after EOF.
 -- Allocate lazily, and reuse only within this binding after ACK.
+-- An ACK with attachments must wake the waiter on rejection.
 fn helloowner dest ref Owner -> bool = {
   if let heldport = dest.port then {
     var port = heldport
@@ -245,8 +246,10 @@ fn helloowner dest ref Owner -> bool = {
     dest.port = Some port
     if let endpointcopy = duplicate then {
       let tx, rx = std.mailbox.open endpointcopy
+      var input = rx
+      if !std.mailbox.valid input then return false
       dest.tx = Some tx
-      dest.rx = Some rx
+      dest.rx = Some input
     } else return false
   }
   if dest.batch then return true

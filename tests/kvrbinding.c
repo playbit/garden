@@ -281,7 +281,19 @@ void cell_main(const struct sys_boot_info* boot) {
     closed(broken);
     turn();
     CHECK(refusals == 1 && packet[4] == 104);
-    SAY("raw owner: malformed reply retired the binding\n");
+    broken = offer(grant);
+    closed(offer(grant));
+    frame(104, NULL, 0);
+    turn();
+    drop(batch(broken));
+    int64_t               gift = cell_mem_create(SYS_PAGE_SIZE);
+    struct sys_attachment cap = { (uint64_t)gift, SYS_RIGHT_READ, SYS_CAP_MOVE };
+    struct sync_message   ack = { .kind = SYNC_ACK };
+    CHECK(gift > 0 && cell_msg_send_attached(broken, &ack, sizeof ack, &cap, 1, 0) >= 0);
+    closed(broken);
+    turn();
+    CHECK(refusals == 2 && packet[4] == 104);
+    SAY("raw owner: short and attached replies retired their bindings\n");
     int64_t old = offer(grant);
     closed(offer(grant));
     frame(104, NULL, 0);
@@ -296,7 +308,7 @@ void cell_main(const struct sys_boot_info* boot) {
     CHECK(!cell_kv_close(&other_db));
     int64_t client = replace();
     turn(); /* finish the interrupted turn */
-    CHECK(refusals == 2 && packet[4] == 104);
+    CHECK(refusals == 3 && packet[4] == 104);
     put(&remote, 1);
     frame(104, NULL, 0);
     turn();
@@ -307,7 +319,7 @@ void cell_main(const struct sys_boot_info* boot) {
     CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, link, 1, 0, 0, 0, 0));
     CHECK(cell_msg_send(client, NULL, 0, NULL, 0, 0) >= 0);
     turn();
-    CHECK(packet[4] == 104 && refusals == 3);
+    CHECK(packet[4] == 104 && refusals == 4);
     CHECK(!memcmp(saved, bytes, sizeof saved));
     h = cell_space_open(cell_store_handle(), other_id);
     CHECK(h > 0 && !cell_kv_open_snapshot(h, &other_db, NULL));
