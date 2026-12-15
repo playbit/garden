@@ -150,6 +150,18 @@ void store_space_expire(uint32_t space) {
         bedrock_die("store: invalid space incarnation");
 }
 
+/* A delivery can take a message and drop a refused Space, reentering
+ * the store. Finish the walk step or the whole admitted publication
+ * before delivering either SPACES or an unlink's REVISION. */
+static bool notify_replicator;
+
+void store_notify(void) {
+    if (notify_replicator) {
+        notify_replicator = false;
+        cell_deliver(bedrock_replicator_cell);
+    }
+}
+
 /* The first visible change after page zero consumes the arm. Membership
  * uses the flags after birth and before unlink (which clears NEW). */
 static void spaces_changed(uint64_t flags) {
@@ -158,7 +170,7 @@ static void spaces_changed(uint64_t flags) {
         && !(flags & (OSTORE_REC_PRIVATE | OSTORE_REC_NEW | OSTORE_REC_DELETING)))
     {
         c->spaces = SPACES_PENDING;
-        cell_deliver(c);
+        notify_replicator = true;
     }
 }
 
@@ -169,7 +181,7 @@ void ostore_host_unlinked(void* dev, uint64_t rec, uint64_t old_flags) {
     spaces_changed(old_flags);
     (void)dev;
     if (bedrock_replicator_cell != NULL)
-        space_watch_unlinked((uint32_t)(rec - 2));
+        notify_replicator |= space_watch_unlinked((uint32_t)(rec - 2));
 }
 
 /* Whether Bedrock holds the object of record rec, asked by ostore_step of a
@@ -499,7 +511,10 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
     if (rec < 0) {
         bedrock_die("store: space_create of an id the store has");
     }
-    spaces_changed(oflags);
+    if (!(oflags & OSTORE_REC_NEW)) {
+        spaces_changed(oflags);
+        store_notify();
+    }
     return rec - 2;
 }
 
@@ -608,6 +623,7 @@ int64_t store_step(void) {
         bedrock_die("store: a step the core refused");
     }
     st_steps += (uint64_t)r;
+    store_notify();
     return r;
 }
 
@@ -1049,6 +1065,7 @@ int64_t store_tx_end(void) {
         (void)ostore_tx_end(&st);
         if (rec && st.tx_written)
             spaces_changed(st.table.rec[rec].flags);
+        store_notify();
     }
     return (int64_t)st.generation;
 }

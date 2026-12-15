@@ -377,7 +377,7 @@ static void writer(void) {
     *word = 42;
     CHECK(cell_commit(&hidden, 1, SYS_COMMIT_SYNC) > 0);
     retire(hidden);
-    for (unsigned i = 0; i <= SAMPLES; i++) {
+    for (unsigned i = 0; i < SAMPLES + 2; i++) {
         e = wait_event();
         CHECK(e->endpoint == (uint64_t)port);
         cell_event_done();
@@ -422,6 +422,33 @@ static void concurrent(void) {
         CHECK(x && x->tree && !memcmp(x->root, r.root, 32));
     }
     CHECK(!scan(true, 0));
+
+    /* Publish while a read is pinned. The snapshot still gives the old
+     * root. Its REVISION and the collection wake are independent. */
+    int64_t h = cell_space_open(0, ids[0]);
+    CHECK(h > 0);
+    uint64_t              va = cell_space_reserve(h, 1);
+    struct sys_space_info info;
+    CHECK(va && !cell_space_snapshot_at(h, 0, 1, va, &info));
+    CHECK(!cell_msg_send(port, NULL, 0, NULL, 0, 0));
+    change();
+    const struct sys_event* e = wait_event();
+    uint64_t                revision[2];
+    CHECK(e->kind == SYS_EVENT_REVISION && e->size == sizeof revision);
+    memcpy(revision, e->payload, sizeof revision);
+    cell_event_done();
+    CHECK(revision[0] == (uint64_t)h && revision[1] > info.generation);
+    uint32_t flags;
+    uint8_t  root[32];
+    CHECK(!kv_root_hash((void*)(uintptr_t)va, 0, &flags, root));
+    CHECK(!cell_space_close(h));
+    CHECK(!memcmp(root, find(ids[0])->root, 32));
+    e = wait_event();
+    struct result latest;
+    CHECK(e->endpoint == (uint64_t)port && e->size == sizeof latest);
+    memcpy(&latest, e->payload, sizeof latest);
+    cell_event_done();
+    CHECK(scan(true, 0) == 1 && !memcmp(latest.root, find(ids[0])->root, 32));
     CHECK(wait_event()->kind == SYS_EVENT_ENDED);
     cell_event_done();
     /* Exceed the cache. A pass after retiring the original trees
