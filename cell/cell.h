@@ -532,6 +532,7 @@ int64_t cell_replica_usage(const uint8_t* prefix, size_t len, int64_t* bytes);
 /* One bit per committed root watch. A refresh replaces a successful mapping only. */
 int64_t  cell_replica_watch(int64_t slot, const uint8_t* id, size_t len, uint8_t* root, size_t cap);
 int64_t  cell_replica_selected(int64_t grant, uint8_t* root, size_t cap);
+bool     cell_replica_identify(int64_t grant, void* id);
 void     cell_replica_unwatch(int64_t slot);
 uint64_t cell_replica_revision(int64_t handle);
 
