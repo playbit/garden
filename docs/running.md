@@ -1013,19 +1013,17 @@ The white swatch erases. Each launch gets a blank sheet. Closing or
 replacing its window ends that drawing.
 
 ```sh
-_build/garden boot -n paper incognito=1 background=1 home=0 gateway=1 source=2 gpu=3 \
-  _build/apps/home.g.bin _build/apps/gateway.g.bin _build/apps/source.bin _build/apps/gpu.g.bin
-_build/garden load -n paper _build/programs/sketch.g.bin client
-_build/garden halt -n paper
+./run.sh incognito=1 display=1280x800 background=1 compositor=0 gpu=2 \
+  _build/apps/compositor.g.bin _build/programs/sketch.g.bin _build/apps/gpu.g.bin
 ```
 
 Share the source hash of `sketch.main`. Home supplies a scene connection.
 The entry runs the drawing service as a coroutine and calls the view
 with the kit window and a subscription. To test this, build the
-[offline origin](#installed-ranges-with-an-offline-origin) without `--reader` and run
-`python3 tools/sharing/test-sketch.py --out /tmp/sketch`. The test
-transfers the entry to a second store and opens the installed pin in
-Home after restarting without the publisher, origin or network.
+[offline origin](#installed-ranges-with-an-offline-origin) without
+`--reader` and run `python3 tools/sharing/test-sketch.py --out /tmp/sketch`.
+The test transfers the entry to a second store and opens the installed
+pin in Home after restarting without the publisher, origin or network.
 
 ### Sketch with two local views
 
