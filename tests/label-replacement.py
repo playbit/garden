@@ -19,7 +19,7 @@ def main():
     name = "g3" + uuid.uuid4().hex[:8]
     label = "edited-clicker"
     namespace = "tests." + name
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         profile = Path(tmp)
         env = dict(os.environ, GARDEN_PROFILE=tmp)
         tree = profile / "src"
