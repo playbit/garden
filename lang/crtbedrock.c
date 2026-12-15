@@ -172,7 +172,8 @@ void emit_runtime_enter(struct emitter* em) {
     if (em->envelope_tag)
         ebuf_printf(
             b,
-            "    if (g_boot->boot_grants) g_envelope_chan = g_boot_open(%u);\n",
+            "    if (g_boot->boot_grants) g_envelope_chan = g_chan_import(g_boot->boot_cap, 1, "
+            "%u);\n",
             em->envelope_tag);
     if (em->boot_tag != 0) {
         ebuf_printf(

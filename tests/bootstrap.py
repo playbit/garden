@@ -53,11 +53,11 @@ def build(tmp):
             print(f"fn {name} -> arr 32 byte = try decode arr 32 byte (encode (binary {name.upper()}))", file=f)
     subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
                     FIXTURE / "install.c", tmp], check=True)
-    return child, program("known"), program("first"), tmp / "app.bin"
+    return child, program("pair"), program("known"), program("first"), tmp / "app.bin"
 
 
 def exercise(tmp):
-    child, known, first, install = build(tmp)
+    child, pair, known, first, install = build(tmp)
     name = "cache" + uuid.uuid4().hex[:8]
     disk = tmp / "disk.img"
     link = BUILD / (name + ".store.img")
@@ -90,15 +90,18 @@ def exercise(tmp):
     init = share / "_build/apps/init.bin"
     init.parent.mkdir(parents=True)
 
+    def boot(line):
+        return run(BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                   "console=hvc0 share=garden driver_async_probe=virtio-pci " + line,
+                   "2048", "4", "share=" + str(share), "disk=" + str(disk))
+
     def direct(first, extra=None):
         shutil.copyfile(first, init)
         line = "first=0 -- /garden/_build/apps/init.bin"
         if extra:
             shutil.copyfile(extra, share / "first.bin")
             line = "first=1 -- /garden/first.bin /garden/_build/apps/init.bin"
-        log = run(BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                  "console=hvc0 share=garden driver_async_probe=virtio-pci " + line,
-                  "2048", "4", "share=" + str(share), "disk=" + str(disk))
+        log = boot(line)
         assert "cell 11: exit 0:" in log and "cc-service:" not in log, log
         return log
 
@@ -112,6 +115,10 @@ def exercise(tmp):
         before = garden("binaries")
         garden("halt")
         env["GARDEN_BUILD_PORT"] = "0"
+        shutil.copyfile(pair, share / "pair.bin")
+        log = boot("-- /garden/pair.bin /garden/pair.bin")
+        assert log.count("endpoint: boot channel absent or already taken") == 2, log
+        print("duplex boot transfer and second take refusal passed", flush=True)
         log = direct(known)
         assert not re.search(r"store: [1-9]\d* commits", log), log
         assert f"checked known image {child.stat().st_size}" in log, log

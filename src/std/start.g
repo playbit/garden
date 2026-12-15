@@ -1,5 +1,5 @@
--- Optional service grants queued by init for an ordinary program. Each
--- service can take its grant once, in either order.
+-- Take init's optional service-grant reader once. A later call returns
+-- None. The standard openers share one read and take grants in either order.
 fn envelope -> opt rchan T
 
 global readboot bool

@@ -87,7 +87,12 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
             return 0;
         }
         cap = (uint64_t)own;
-        if ((kind == G_K_W ? ch->writers : ch->readers) != 1) {
+        /* A duplex boot capability covers both directions, even after
+         * one side drops. Clone just the direction being sent. */
+        if ((kind == G_K_W ? ch->writers : ch->readers) != 1
+            || (cap == g_boot->boot_cap
+                && g_boot->boot_rights == (SYS_RIGHT_SEND | SYS_RIGHT_RECV)))
+        {
             int64_t c = hcall(
                 SYS_OP_CAP_CLONE,
                 (uint64_t)own,
