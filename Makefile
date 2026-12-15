@@ -849,12 +849,13 @@ $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sy
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
 # Exact bootstrap bytes, then G program identities. Init authenticates each
 # program's checked build for the active toolchain before granting authority.
-$(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/src.ok
+$(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/apps/bootstrap.g.bin $(B)/src.ok
 	@shasum -a 256 $(wordlist 1,3,$^) | cut -d' ' -f1 | xxd -r -p > $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.gateway.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.vault.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.clipboard.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
-	@test $$(wc -c < $@.tmp) -eq 192
+	@shasum -a 256 $(word 4,$^) | cut -d' ' -f1 | xxd -r -p >> $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 224
 	@mv $@.tmp $@
 
 ifeq ($(TARGET),web)
@@ -976,7 +977,7 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bed
 # The packaged loader can prepare a source root on the profile disk even
 # after all three slots have been replaced. Use the normal init path so
 # preparation and the selected root open the same executable cache.
-LOADER_APPS := $(addprefix $(B)/apps/,init.bin gateway.g.bin source.bin quicprovider.g.bin gardenap.g.bin vault.g.bin fs.g.bin)
+LOADER_APPS := $(addprefix $(B)/apps/,init.bin bootstrap.g.bin gateway.g.bin source.bin quicprovider.g.bin gardenap.g.bin vault.g.bin fs.g.bin)
 $(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher $(LOADER_APPS) _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \

@@ -96,6 +96,7 @@ static const struct builtin builtins[] = {
     { "std.atomic.fence", "", SB_NONE },
     { "std.binary_cache.assets", "ref cap Memory, int, ref opt cap Memory, int -> int", SB_NONE },
     { "std.binary_cache.read", "arr 32 byte -> int, opt cap Memory", SB_NONE },
+    { "std.space.write", "ref cap Space, int, str -> int", SB_NONE },
     { "std.space.read", "ref cap Space, int, view byte -> int", SB_NONE },
     { "std.kvts.reset", "str -> int", SB_NONE },
     { "std.kvts.insert", "str -> int", SB_NONE },

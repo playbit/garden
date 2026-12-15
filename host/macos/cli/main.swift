@@ -342,6 +342,7 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
     let bootstrap = standalone ? bundle + "/Contents/Resources/bootstrap" : "_build"
     _ = try push(c, binary: bootstrap + "/bedrock")
     _ = try push(c, binary: bootstrap + "/apps/init.bin")
+    _ = try push(c, binary: bootstrap + "/apps/bootstrap.g.bin")
     try sendRecord(c, AGENT_STAGE_SOURCE, hash)
     var trial: RootInfo?
     let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000) { type, p in

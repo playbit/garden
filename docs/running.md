@@ -386,6 +386,28 @@ two to three, stable live and idle share charges, `late result 237 once`
 and `offline system exited`. The binary inventory must remain unchanged.
 This trial neither activates nor confirms a build.
 
+### Confirm and recover offline
+
+The second half of `python3 tests/bootstrap.py` uses the same disk. It
+seeds C init's vault label and pending retirement record. Ordinary
+`garden stage` selects the manifest’s G first cell for the
+[offline root](../tests/fixtures/bootstrap/offline/system.g). A boot by
+hash leaves good empty. Activation through the offline management VM
+restarts into the pinned Bedrock. The root checks its child's 7, sends 1
+and exits immediately. Expect one confirmation and zero attempts in
+both current and good.
+
+For a rebuild of the same source, the fixture relinks the first cell
+with [two faults](../tests/fixtures/bootstrap/confirm.c) and changes
+only trial on the disposable disk. The first confirmation sees the old
+build binding. The second reaches Bedrock with an invalid COMMIT and
+both edits prepared. Each must fail. Another staged root exits zero
+before replying. Each pair of attempts must end in `booting good`.
+On visit 9 a hash selects current explicitly. Its readiness must leave
+the two spent attempts and the previous good intact. Check the continuous
+visit count, cache inventory, known executable bytes and both heap fields.
+[Image sizes and recovery results](measurements/g4-confirm.md)
+
 ### Boot a local G system
 
 From the repository root on an Apple silicon Mac:

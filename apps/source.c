@@ -1622,7 +1622,7 @@ static int request_fields(const struct source_request* q) {
 
 /* Resolve S independently of the cache lookup by P. share_walk verifies every
  * object by its source hash, even when the editable name has since moved. */
-static int local_root(const uint8_t source[32], uint8_t program[32]) {
+static int local_root(const uint8_t source[32], struct build_root* root) {
     struct graph*     g = &graph;
     char              name[DEF_STR_MAX];
     enum share_result result = graph_begin(g) ? share_walk(g, source, &closure, name) : SHARE_ERROR;
@@ -1630,9 +1630,24 @@ static int local_root(const uint8_t source[32], uint8_t program[32]) {
         return graph_end(g, result == SHARE_MISSING ? INIT_E_NOSOURCE : INIT_E_BUILD);
     struct checker*   ck = g->ck;
     const struct def* f = &ck->defs[ck->root];
-    if (!f->bedrock || f->boot != TY_INT)
+    if (!f->bedrock || f->boot == TY_ERR)
         return graph_end(g, INIT_E_BUILD);
-    memcpy(program, ck->program_hash[ck->root], 32);
+    /* Match the same structural boot hash the emitter puts in the trailer.
+     * Only the checked type selects a handshake. Init pins both images. */
+    static const uint8_t startup[32] = {
+        0x93, 0x30, 0x3a, 0x25, 0xb7, 0x2a, 0x00, 0xac, 0xc0, 0x7c, 0xef,
+        0xfe, 0xed, 0x9a, 0x80, 0xc6, 0x33, 0xa4, 0x1b, 0x9c, 0x17, 0xc6,
+        0xec, 0x69, 0x57, 0x50, 0xf3, 0x8b, 0x08, 0x7b, 0xd1, 0x78
+    };
+    root->offline = f->boot != TY_INT;
+    if (root->offline) {
+        uint8_t boot[32];
+        if (hash_boot_type((struct hasher*)(void*)g->passes, ck, type_plain(ck, f->boot), boot)
+                != HASH_OK
+            || memcmp(boot, startup, sizeof boot))
+            return graph_end(g, INIT_E_BUILD);
+    }
+    memcpy(root->code, ck->program_hash[ck->root], 32);
     int pending = share_pending_root(g, source);
     graph_end(g, 0);
     if (!pending)
@@ -2333,13 +2348,13 @@ void cell_main(const struct sys_boot_info* boot) {
                 memcpy(source, e->payload, sizeof source);
                 int64_t reply = (int64_t)e->caps[0];
                 cell_event_done();
-                uint8_t program[32];
+                struct build_root root;
                 private_build = 1;
                 diagnostic_size = 0;
-                int64_t status = local_root(source, program);
+                int64_t status = local_root(source, &root);
                 private_build = 0;
                 int64_t sent = status ? cell_msg_send(reply, &status, sizeof status, NULL, 0, 0)
-                                      : cell_msg_send(reply, program, sizeof program, NULL, 0, 0);
+                                      : cell_msg_send(reply, &root, sizeof root, NULL, 0, 0);
                 if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
                     fail("local source root reply");
                 continue;

@@ -40,6 +40,7 @@ program_paths() {
   mains=$("$1" mains "$2") || return $?
   printf '%s\n' "$mains" | awk '
     BEGIN {
+      boot["sys.bootstrap"] = "bootstrap"
       boot["sys.home"] = "home"
       boot["sys.fs"] = "fs"
       boot["sys.fs.create"] = "fscreate"

@@ -128,9 +128,9 @@ static int64_t       display_owner = NONE, gateway = NONE, replicator = NONE, pe
 static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
 static int64_t       build_port;
-static uint8_t       source_digest[32], bootstrap_digest[32], bedrock_digest[32];
-static bool          promote_source;
-static uint8_t       gateway_code[32], vault_code[32], clipboard_code[32];
+static uint8_t source_digest[32], bootstrap_digest[32], bedrock_digest[32], offline_digest[32];
+static bool    promote_source;
+static uint8_t gateway_code[32], vault_code[32], clipboard_code[32];
 /* A source slot starts #system in slot zero. Its bootstrap writer has no
  * path to the management Channel, even when it names the local gateway. */
 static struct {
@@ -1202,6 +1202,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             memcpy(gateway_code, m->path + 96, 32);
             memcpy(vault_code, m->path + 128, 32);
             memcpy(clipboard_code, m->path + 160, 32);
+            memcpy(offline_digest, m->path + 192, 32);
             return;
         case SYS_BOOT_SYSTEM_ASSETS:
             if (system_catalog || e->ncaps != 1 || m->code <= 0
@@ -5226,8 +5227,8 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     cell_msg_recv(mine, 1);
     r = cell_msg_send(build_jobs, h->root, 32, &reply, 1, SYS_MSG_NOW);
     union {
-        uint8_t program[32];
-        int64_t error;
+        struct build_root root;
+        int64_t           error;
     } answer;
     if (r < 0)
         drop(reply);
@@ -5240,11 +5241,11 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     drop(mine);
     if (r == sizeof answer.error && answer.error < 0)
         return answer.error;
-    if (r != sizeof answer.program)
+    if (r != sizeof answer.root || answer.root.offline > 1)
         return r < 0 ? r : INIT_E_BUILD;
     memcpy(h->bedrock_hash, bedrock_digest, 32);
-    memcpy(h->init_hash, bootstrap_digest, 32);
-    memcpy(h->programs[0].code, answer.program, 32);
+    memcpy(h->init_hash, answer.root.offline ? offline_digest : bootstrap_digest, 32);
+    memcpy(h->programs[0].code, answer.root.code, 32);
     h->program_count = 1;
     for (uint32_t i = 0; i < h->program_count; i++) {
         struct sys_boot_program* p = &h->programs[i];

@@ -2442,7 +2442,7 @@ bytes and line of version 2.
 | 256 | 1,024 | Counted pairs of 32-byte code hash and 32-byte executable SHA-256, root first, then its reachable programs. Unused pairs are zero. |
 
 The checksum is SHA-256 of the nine bytes `GRDNBOOT3`, source hash,
-Bedrock digest, C init digest, little-endian program count and the
+Bedrock digest, inline first-cell digest, little-endian program count and the
 counted pairs in order. Source and the local SDK establish provenance
 at staging. The boot space protects the resulting record. Bedrock
 checks the checksum and both inline binaries before executing the slot.
@@ -2532,14 +2532,18 @@ the root again as version 2, with the hash it had, since the root's
 hash does not cover the slot's version. Version 1's shape is in this
 file's history, not here.
 
-**Who writes what.** Init writes a slot whole: `STAGE` the trial from
+**Who writes what.** C init writes a slot whole: `STAGE` the trial from
 binaries in the cache, after hashing them; `ACTIVATE` a copy of trial,
 good or current into current with attempts 0; `GOOD` current into good,
 both with attempts 0 (cell/init.h). Init prepares every destination
 before changing any slot. On refusal after admission it restores the
 old bytes and commits the boot space alone to release the reservations.
-Each successful operation commits the boot space together with init's store with
-`SYNC`. Bedrock writes one field, current's attempts, and
+C init commits the boot space together with its store with `SYNC`.
+The [offline G first cell](system.md#two-handoffs-and-one-confirmation)
+only confirms. It commits current and good together with `SYNC` on the
+boot Space alone. It never edits the cache. On refusal it ends with
+the only live grant, abandoning any pending writes.
+Bedrock writes one field, current's attempts, and
 only while current is **on trial**. It compares packaged root hashes or
 source-slot build bindings to identify the build good holds.
 At a boot from a current on trial it adds one and commits with the flush
@@ -2553,8 +2557,9 @@ with its attempts spent or uncounted; a root that ran is not refused for
 want of another. A current whose root good holds was declared good: its
 boots are not counted. When the init of a current ends, Bedrock restarts
 only if good held another root to reach when the slot was chosen, and
-powers off otherwise: a life in which the root was declared good
-restarts once more at its init's end, into a boot that is not counted.
+powers off otherwise. For a source boot it checks good again at exit.
+If good holds the running build, the system can finish immediately after
+reporting readiness without a restart.
 A life that made the GPU ring (`gpu=` or a source root with a GPU
 port) first has `vzrun` give the ring back,
 since the next life's pool is on the memory `vzrun` maps (docs/m7.md
