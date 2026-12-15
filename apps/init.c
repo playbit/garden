@@ -429,10 +429,7 @@ static int64_t tell(
             rights = SYS_RIGHT_WRITE;
         struct sys_attachment grant = { (uint64_t)cap, rights, SYS_CAP_MOVE };
         r = cell_msg_send_attached(endpoint, &m, sizeof m, &grant, 1, 0);
-    } else if (
-        split && kind == SYS_BOOT_CLIENT
-        && (flags == SYS_BOOT_CLIENT_CLIPBOARD || flags == SYS_BOOT_CLIENT_COMPARTMENT))
-    {
+    } else if (split && kind == SYS_BOOT_CLIENT && flags == SYS_BOOT_CLIENT_CLIPBOARD) {
         /* A desktop session port belongs to this incarnation, so its exit
          * always retires the port. Local G channel clones still share it. */
         struct sys_attachment a[2] = {
@@ -2042,7 +2039,7 @@ static int64_t clipboard_grant(int64_t endpoint, int slot) {
     return result;
 }
 
-static int64_t offer_clipboard(int64_t boot, int home) {
+static int64_t clipboard_client(int home) {
     int slot = clipboard_slot(home);
     if (slot < 0)
         return SYS_E_FULL;
@@ -2052,13 +2049,23 @@ static int64_t offer_clipboard(int64_t boot, int home) {
     if (result < 0)
         return result;
     result = clipboard_grant(server, slot);
-    if (result >= 0) {
-        clipboard_busy[slot] = 1;
-        result = tell(boot, SYS_BOOT_CLIENT, clipboard, SYS_BOOT_CLIENT_CLIPBOARD, NULL, client, 0);
-    }
-    if (result < 0)
+    if (result < 0) {
         drop(client);
-    return result;
+        return result;
+    }
+    /* Only the service may return this slot, even if startup fails. */
+    clipboard_busy[slot] = 1;
+    return client;
+}
+
+static int64_t offer_clipboard(int64_t boot, int home) {
+    int64_t client = clipboard_client(home);
+    if (client < 0)
+        return client;
+    int64_t r = tell(boot, SYS_BOOT_CLIENT, clipboard, SYS_BOOT_CLIENT_CLIPBOARD, NULL, client, 0);
+    if (r < 0)
+        drop(client);
+    return r;
 }
 
 /* Deliver the ordinary grant through a one-shot inbox created by init. Its only
@@ -2292,6 +2299,30 @@ static int64_t wire_vault_client(int64_t cell, uint64_t incarnation) {
     return SYS_E_CLOSED;
 }
 
+/* std.start.Grants, in attachment order. Each connection occupies two
+ * optional Channel slots, writer then reader. */
+struct program_grants {
+    struct sys_cap_slot scene[2], clipboard[2], vault[2];
+};
+_Static_assert(sizeof(struct program_grants) == 6 * sizeof(struct sys_cap_slot), "six grant slots");
+
+static int64_t program_link(
+    int64_t                end,
+    uint32_t               delegate,
+    struct sys_cap_slot    slots[2],
+    struct sys_attachment* caps,
+    uint32_t*              count) {
+    for (unsigned i = 0; i < 2; i++) {
+        uint32_t rights = (i == 0 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV) | delegate;
+        int64_t  copy = cell_cap_clone(end, rights | SYS_RIGHT_TRANSFER);
+        if (copy < 0)
+            return copy;
+        slots[i].tag = 1;
+        caps[(*count)++] = (struct sys_attachment){ (uint64_t)copy, rights, SYS_CAP_MOVE };
+    }
+    return 0;
+}
+
 static int64_t program_boot(
     int64_t scene, uint32_t flags, const char* label, int* slot, int64_t* server) {
     if (flags & INIT_START_VAULT) {
@@ -2308,32 +2339,38 @@ static int64_t program_boot(
      * from an ordinary boot channel with the same rights. */
     int64_t child;
     int64_t mine = cell_channel_create(
-        SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &child);
+        1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &child);
     if (mine < 0)
         return mine;
-    int64_t r = uncounted(child);
-    /* The caller still owns scene if this start fails or must be retried. */
-    int64_t copy =
-        scene ? cell_cap_clone(scene, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) : 0;
-    if (r >= 0) {
-        /* All these records are queued before CELL_SPAWN. The reader can wait
-         * for the exact number even if its calling coroutine was canceled. */
-        uint64_t services = !!(flags & INIT_START_CLIPBOARD) + !!(flags & INIT_START_VAULT);
-        r = copy < 0 ? copy : tell(mine, SYS_BOOT_CLIENT, display_owner, 0, NULL, copy, services);
+    struct program_grants grants = { 0 };
+    struct sys_attachment caps[SYS_MSG_CAPS];
+    uint32_t              n = 0;
+    int64_t               r = uncounted(child);
+    /* The caller keeps scene for retry. Only scene may leave the child. */
+    if (r >= 0 && scene)
+        r = program_link(scene, SYS_RIGHT_DELEGATE, grants.scene, caps, &n);
+    if (r >= 0 && (flags & INIT_START_CLIPBOARD)) {
+        int64_t client = clipboard_client(0);
+        if (client < 0)
+            r = client;
+        else {
+            r = program_link(client, 0, grants.clipboard, caps, &n);
+            drop(client);
+        }
     }
-    if (r < 0 && copy > 0)
-        drop(copy);
-    if (r >= 0 && (flags & INIT_START_CLIPBOARD))
-        r = offer_clipboard(mine, 0);
     if (r >= 0 && (flags & INIT_START_VAULT)) {
         int64_t client;
         r = pair(&client, server);
         if (r >= 0) {
-            r = tell(mine, SYS_BOOT_CLIENT, vault, SYS_BOOT_CLIENT_COMPARTMENT, NULL, client, 0);
-            if (r < 0)
-                drop(client);
+            r = program_link(client, 0, grants.vault, caps, &n);
+            drop(client);
         }
     }
+    if (r >= 0)
+        r = cell_msg_send_attached(mine, &grants, sizeof grants, caps, n, 0);
+    if (r < 0)
+        for (uint32_t i = 0; i < n; i++)
+            drop((int64_t)caps[i].handle);
     drop(mine);
     if (r < 0) {
         drop(child);

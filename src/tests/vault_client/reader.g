@@ -1,6 +1,6 @@
 -- A marked boot is available even in a global initializer. An unmarked
 -- Channel stays available to the program's own protocol.
-fn marked -> bool = if let _ = std.start.envelope std.gateway.Boot then true else false
+fn marked -> bool = if let _ = std.start.envelope std.start.Grants then true else false
 
 global initialgrant bool = marked ()
 

@@ -1,17 +1,11 @@
-fn probe done wchan bool -> int = {
-  std.start.read ()
-  assert std.start.readboot
-  try send done true
-  0
-}
-
+-- Cancel the first reader and a concurrent waiter before either runs.
+-- Queue the opener too. An explicit yield could drain the boot message
+-- before the first reader runs, hiding a premature return.
 fn main = {
-  let done, wait = channel bool 2
-  let first = spawn coro probe (clone done)
-  let second = spawn coro probe done
+  let first = spawn coro std.start.read ()
+  let second = spawn coro std.start.read ()
   drop first
   drop second
-  let _ = try recv wait
-  let _ = try recv wait
-  exercise 1
+  let opening = spawn coro exercise 1
+  try await opening
 }

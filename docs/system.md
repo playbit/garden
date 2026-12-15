@@ -246,30 +246,44 @@ transition and the checks for existing programs.
 
 ### One message for an app's service grants
 
-**Next step.** An ordinary app launched with desktop services already
-gets a marked reader in place of its own protocol. Today
-[`program_boot`](../apps/init.c) queues a scene record with a count,
-then up to two more records.
-[`std.start.read`](../src/std/start.g) counts them down and decodes
-service flags. Send one typed record instead. Give each optional
-connection its own writer and reader. Scene, clipboard and vault
-together need six of the eight [attachment slots](../cell/sys.h).
+For an ordinary app with clipboard or vault access,
+[`program_boot`](../apps/init.c) queues one [`std.start.Grants`](../src/std/start.g)
+before start. Each optional connection has a writer and a reader, in
+scene, clipboard, vault order. All three use six of the eight
+[attachment slots](../cell/sys.h). Only the scene ends carry DUPLICATE
+and TRANSFER. Init marks the envelope with `SYS_CELL_GRANTS` and gives
+the app RECV alone. A scene-only start still gets its Channel directly.
 
-Queue the complete record before start. Keep the reader nondelegable,
-scene rights unchanged and each clipboard and vault end restricted to
-its one direction. Preserve refusal and retry, including the caller's
-scene end. Publish the vault connection only for the started incarnation
-and retire it before regrant.
+```mermaid
+sequenceDiagram
+  participant I as Init
+  participant Q as Marked reader
+  participant V as Vault opener
+  participant C as Clipboard opener
+  I->>Q: One record with three pairs
+  V->>Q: Take reader and wait in select
+  C->>C: Wait for the shared read
+  Q-->>V: Grants
+  V->>V: Store grants
+  V-->>C: Close waiting Channel
+  V->>V: Take vault pair
+  C->>C: Take clipboard pair and clone scene ends
+```
 
-Read once and let the existing openers take their grants in either
-order. A queued receive can still suspend. A cancelled first caller
-must leave the other callers able to use their grants. Delete the count,
-flag dispatch and receive loop. Remove the waiting Channel only if
-the read can no longer yield to a second caller.
+Either opener can go first. A single receive case can park before the
+scheduler brings the queued message into G. Both waits use `select`,
+which stays pending if the caller is cancelled. The first reader
+stores the record before waking the others. Each opener takes its pair
+once. The window can still take the scene after the clipboard opens.
 
-Keep this record local to ordinary app launch. Home's control protocol,
-the first cell's initial grants and the desktop's `Services` exchange
-have different recipients and lifetimes.
+A refused start leaves the caller's scene end intact. A retry can reuse
+the prepared envelope. On abandonment, dropping it closes the session
+ends. The [clipboard](clipboard.md) returns its slot after retiring the
+reader. Init holds the [vault](vault.md) peer until it can publish the
+started incarnation, then orders retirement before the next grant.
+
+Home's control protocol, the first cell's initial grants and the
+desktop's `Services` exchange have separate recipients and lifetimes.
 
 ## One desktop recovery
 
