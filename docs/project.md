@@ -498,15 +498,18 @@ and global graph beyond today's linked instances.
     shadows and reloadable blocks before spilling a live write. Snapshots
     pin verified leaves and reload their frames on demand. Pending edits
     belong to their Space across spills and writer exit. Storage and
-    shared metadata bound admission. A Space's
-    dirty blocks and staged discards must fit a 1,024-block commit.
+    shared metadata bound admission. A commit still admits at most
+    1,024 dirty blocks and staged discards across all named Spaces.
     An unsatisfied first access ends the cell. The last live close
     outside the replicator discards its uncommitted writes. [Pool and commit](revisions.md#3-the-commit) ·
     [Sparse block measurements](measurements/pool-small-block-zero.md)
 
     The design calls for stable persistent addresses independent of
-    residency. Private writes spill outside committed trees. Remaining
-    work includes removing the explicit persistent mapping operation.
+    residency. Private writes spill outside committed trees. In
+    [steps 7c and 7d](persistent-memory.md#streaming-one-atomic-commit)
+    a small writer must be able to save while an editor prepares a
+    single 3 GiB commit on a 2 GiB guest. Removing explicit persistent
+    mapping follows separately.
     Volatile Memory objects remain transferable.
     Bedrock reserves replacement capacity at first write. Under disk pressure, reclaim only closed
     data retained on another machine. Bound the wait locally and name
