@@ -562,7 +562,7 @@ flowchart LR
   R1 -- "next#59; prev back" --> R4
 ```
 - **The event order on a CQ** is the cell's own events first (COMMITTED,
-  FRAME, REVISION, the READY and ENDED of section 6, INPUT), then its
+  FRAME, SPACES, REVISION, the READY and ENDED of section 6, INPUT), then its
   TAKEN and CLOSED events in the order they arose, then messages, oldest
   first. A reply from a receiver therefore never comes before the TAKEN
   for the send it answers. The unread entries are the cell's: it may

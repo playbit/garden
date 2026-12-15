@@ -2302,7 +2302,7 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
 
 /* The walk also unlinks descendants outside a cell commit. A watch has a
  * snapshot window. REVISION makes its next open observe the unlink. */
-void space_watch_unlinked(uint32_t space) {
+bool space_watch_unlinked(uint32_t space) {
     struct cell* c = bedrock_replicator_cell;
     int          told = 0;
     for (uint32_t w = 0; w < c->space_window_top; w++) {
@@ -2310,8 +2310,7 @@ void space_watch_unlinked(uint32_t space) {
         if (win->space == space && win->pin)
             told |= cell_revision(c, win->cap, store_flush_target());
     }
-    if (told)
-        cell_deliver(c);
+    return told != 0;
 }
 
 /* A run's fork is anonymous and lives while held. It can publish writes
@@ -2431,6 +2430,7 @@ int64_t space_publish(void) {
         generation = (int64_t)store_flush_target();
     for (uint32_t i = 0; i < tx->count; i++)
         commit_clean(tx->spaces[i]);
+    store_notify();
     revision_notify(tx->spaces, tx->count, (uint64_t)generation);
     for (uint32_t i = 0; i < tx->count + tx->deletes; i++)
         mailbox_release_space(tx->objects[i]);

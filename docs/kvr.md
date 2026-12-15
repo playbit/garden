@@ -267,15 +267,40 @@ retry discovery when a slot frees up.
   only the revision actually read. Retry a failed read. A reused record
   index cannot identify a store.
 
-Both designs pin consistent session snapshots. Keep ordinary snapshot
-readers and account selection unchanged. First test B with a real wake
-and a G reader. The comparison simulated the wake. Coalesce changes
-while the reader is busy. Require silence on private churn alone and
-no new round for a root just merged locally. Test metadata-only births,
-unlink, full queues and a commit behind the cursor. Measure wakeups,
-scan cost and commit latency under load. Retire the raw watch table,
-mask and remapping code with the successful switch. Keep the shared
-snapshot support used by the selected store.
+**Guest prototype.** [The isolated reader](../tests/kvrdiscovery.c)
+runs in the raw replicator's slot. Run it on a fresh disk with
+`./run.sh incognito=1 replicator=0 _build/tests/kvrdiscovery.bin`.
+[Measurements](measurements/kvr-spaces.md) include real CQ delivery.
+
+The reader supplies `SYS_INSPECT_ARM_SPACES` in f on the first
+`SYS_INSPECT_SPACES` page (e = 0). Bedrock checks Instance READ and
+the raw replicator role. The page and arm share the store lock. The
+first visible birth, committed generation change or unlink consumes
+the arm. One empty `SYS_EVENT_SPACES` waits for CQ room. Further
+changes fold into the upcoming scan. Ordinary inspection leaves the
+arm alone. No Space or revision is held by the arm.
+
+```mermaid
+sequenceDiagram
+    participant R as Reader
+    participant B as Bedrock
+    participant W as Writer
+    R->>B: Inspect from zero and arm
+    B-->>R: Page one includes X at generation 7
+    W->>B: Publish X at generation 8
+    B-->>R: SPACES when the CQ has room
+    R->>B: Finish remaining pages
+    R->>R: Consume SPACES
+    R->>B: Inspect from zero and arm
+    B-->>R: X at generation 8
+    R->>B: Open X, snapshot block zero, close
+```
+
+The current G replicator still uses A. Before switching it, exercise
+G dispatch and table exhaustion, suppress hints for a root just
+merged locally and keep session snapshots consistent. Retire the raw
+watch table, mask and remapping code with the switch. Keep ordinary
+`REVISION` delivery and the selected store's snapshot support.
 
 #### Retirement order
 

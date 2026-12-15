@@ -9,6 +9,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Quantity | Measured result | Entry |
 |---|---|---|
 | G, 64 MiB in memory, M5 Max | Fragmented replication input 2.06 ms, file staging 1.15 ms, QUIC stream send and ACK 26.69 ms. Medians of six boots. | [Dec 14, byte transfers](g-blit-streams.md) |
+| K4, visible Space discovery, 64 trees | One changed root in 82.46 µs at 69 rows and 141.17 µs at 4,165 rows. Cross-cell commit to wake 50.67 µs. Six M5 Max boots. | [Dec 14, collection wake](kvr-spaces.md) |
 | K4, 1,000 rows each way, two VMs | Direct 46.02 ms in G and 46.06 ms in C, live 59.52 and 56.62 ms. Medians of five pairs. | [Dec 12, replicator in G](kvr-g.md) |
 | Paired filesystem sync, two VMs, 27 groups after convergence | G 253.0 ms and C 245.7 ms, medians of ten pairs. Transport CPU across both cells was 2.92 ms and 2.26 ms in five more pairs. | [Dec 12, G filesystem transport](fs-transport.md) |
 | Protected QUIC memory transfer, eight packets per turn | 84.28 MiB/s for both endpoints on one M5 Max core, median of six boots (57.05–89.42). | [Dec 14, byte transfers](g-blit-streams.md) · [Dec 13, GHASH](quic-ghash.md) |

@@ -524,6 +524,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->output_len = 0;
     c->frame_pending = 0;
     c->frame_pending_ns = 0;
+    c->spaces = SPACES_IDLE;
     c->revision_first = 0;
     c->revision_last = 0;
     c->input_move_pending = 0;
@@ -1561,6 +1562,9 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
         attachment_sent(c, sent[i], &caps[i]);
     }
     mailbox_discard();
+    /* Delivery can charge the parent's share. Finish the admitted
+     * spawn and its transfers first, here and in CELL_SPAWN. */
+    store_notify();
     return handle;
 }
 
@@ -2289,6 +2293,7 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
             == offsetof(struct sys_cell_spawn, index) + sizeof(uint64_t),
         "CELL_SPAWN's two out fields are adjacent, index first");
     memcpy(cell_ram_at(c, s->a + offsetof(struct sys_cell_spawn, index)), out, sizeof out);
+    store_notify();
     return handle;
 }
 
@@ -2462,9 +2467,10 @@ static int64_t inspect_log(uint64_t index, uint64_t incarnation, uint8_t* dst, u
 /* INSTANCE_INSPECT (docs/m6.md 6): the records of what d names, into the cell's
  * buffer at b, by the Instance's holder of READ. */
 static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
-    if (s->f != 0 && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG) {
+    bool arm = s->d == SYS_INSPECT_SPACES && s->f == SYS_INSPECT_ARM_SPACES && !s->e
+            && c == bedrock_replicator_cell;
+    if (s->f && !arm && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG)
         return SYS_E_INVALID;
-    }
     struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
     if (k == NULL) {
         return SYS_E_INVALID;
@@ -2477,10 +2483,15 @@ static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
     }
     uint8_t* dst = cell_ram_at(c, s->b);
     switch (s->d) {
-        case SYS_INSPECT_LOG:     return inspect_log(s->e, s->f, dst, s->c);
-        case SYS_INSPECT_CELLS:   return inspect_cells(s->e, dst, s->c);
-        case SYS_INSPECT_CAPS:    return inspect_caps(s->e, s->f, dst, s->c);
-        case SYS_INSPECT_SPACES:  return inspect_spaces(s->e, dst, s->c);
+        case SYS_INSPECT_LOG:    return inspect_log(s->e, s->f, dst, s->c);
+        case SYS_INSPECT_CELLS:  return inspect_cells(s->e, dst, s->c);
+        case SYS_INSPECT_CAPS:   return inspect_caps(s->e, s->f, dst, s->c);
+        case SYS_INSPECT_SPACES: {
+            int64_t n = inspect_spaces(s->e, dst, s->c);
+            if (n >= 0 && arm && c->spaces == SPACES_IDLE)
+                c->spaces = SPACES_ARMED;
+            return n;
+        }
         case SYS_INSPECT_DISPLAY: return inspect_display(s->e, dst, s->c);
         default:                  return SYS_E_INVALID;
     }
