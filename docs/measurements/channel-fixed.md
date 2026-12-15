@@ -17,7 +17,7 @@ sites and included a generated desktop root and fixture trees.
 | Roots | Prefer direct | Request Bedrock |
 |---|---:|---:|
 | 18 system programs | 98 | 198 |
-| 213 tests | 554 | 760 |
+| 213 tests | 555 | 762 |
 | Of these, sys.home | 10 | 3 |
 | sys.fs | 2 | 69 |
 | tests.channel_boot | 0 | 5 |
@@ -39,16 +39,16 @@ Build both host compilers with `gmake _build/lang`. Warm each once
 per root. Run `/usr/bin/time -lp COMPILER build src ROOT >/dev/null`
 eight times per version, alternating which goes first. These costs
 include loading the same full source tree, checking and emitting C.
-Values are medians with min–max for instructions. User CPU medians
-to the tool's 10 ms precision were unchanged at 30, 30, 110 and
-70 ms respectively.
+Values are medians with min–max for instructions. At the tool's 10 ms
+precision, both compilers took 40, 50, 170 and 100 ms of user CPU time
+at the median, in row order.
 
 | Root | Million instructions before | After | Peak RSS bytes before → after |
 |---|---:|---:|---:|
-| tests.ping_pong | 946.9 (945.8–947.0) | 947.2 (946.6–947.8) | 54,312,960 → 54,591,488 |
-| tests.channel_boot | 981.5 (980.5–1,048.6) | 982.3 (981.2–1,010.2) | 54,362,112 → 54,657,024 |
-| sys.home | 2,719.2 (2,718.1–2,719.5) | 2,744.1 (2,743.4–2,745.0) | 66,895,872 → 67,256,320 |
-| sys.fs | 1,781.8 (1,780.5–1,782.2) | 1,794.9 (1,794.1–1,795.4) | 61,308,928 → 61,636,608 |
+| tests.ping_pong | 947.1 (946.1–1,013.2) | 947.4 (946.8–948.4) | 54,329,344 → 54,607,872 |
+| tests.channel_boot | 981.9 (981.1–982.3) | 981.9 (981.3–983.1) | 54,378,496 → 54,673,408 |
+| sys.home | 2,720.9 (2,720.3–2,732.0) | 2,746.0 (2,743.6–2,748.5) | 66,912,256 → 67,272,704 |
+| sys.fs | 1,816.2 (1,780.8–1,851.1) | 1,796.2 (1,793.7–1,807.6) | 61,341,696 → 61,652,992 |
 
 The compiler’s [build pass reservation](../../lang/run.c) grows from
 78,004,168 to 78,332,880 bytes. Measure `sizeof(struct stacks)` with
@@ -63,10 +63,10 @@ backend builds, which can differ from the packaged binaries.
 
 | Root | Binary bytes before | After | BSS bytes before → after |
 |---|---:|---:|---:|
-| tests.ping_pong | 74,556 | 73,388 | 1,865,616 → 1,865,632 |
-| tests.channel_boot | 88,108 | 83,292 | 1,861,600 → 1,861,600 |
-| sys.home | 2,039,580 | 1,989,628 | 105,738,224 → 105,738,224 |
-| sys.fs | 1,223,204 | 1,172,636 | 23,129,344 → 23,129,344 |
+| tests.ping_pong | 74,556 | 72,700 | 1,865,616 → 1,865,632 |
+| tests.channel_boot | 88,108 | 82,620 | 1,861,600 → 1,861,600 |
+| sys.home | 2,039,580 | 1,988,908 | 105,738,224 → 105,738,224 |
+| sys.fs | 1,223,204 | 1,171,948 | 23,129,344 → 23,129,344 |
 
 ## Storage at construction
 
@@ -93,17 +93,17 @@ round trip or per NOP.
 
 | Without our other builds | Before | Fixed |
 |---|---:|---:|
-| Direct | 18.925 (18.59–19.25) | 19.135 (18.46–20.09) |
-| Forced Bedrock | 4,803.595 (4,534.42–5,220.39) | 4,795.54 (4,654.11–4,877.69) |
-| Hello sync | 1,072.5 (1,028–1,097) | 1,068.5 (1,027–1,104) |
+| Direct | 19.08 (18.8–19.51) | 19.335 (18.95–19.6) |
+| Forced Bedrock | 4,553.495 (4,516.97–4,732.1) | 4,559.71 (4,513.24–4,671.68) |
+| Hello sync | 1,034.5 (1,023–1,091) | 1,033.5 (1,025–1,088) |
 | Hello batched | 5 (5–5) | 5 (5–5) |
 
 | First series | Before | Fixed |
 |---|---:|---:|
-| Direct | 24.24 (19.93–28.3) | 24.14 (19.53–29.95) |
-| Forced Bedrock | 5,231.62 (4,810.39–6,612.52) | 5,679.105 (4,827.42–6,529.74) |
-| Hello sync | 1,286.5 (1,095–1,430) | 1,284 (1,095–1,438) |
-| Hello batched | 6.5 (5–8) | 6.5 (5–8) |
+| Direct | 25.595 (22.53–28.36) | 27.14 (22.1–30.44) |
+| Forced Bedrock | 6,072.56 (4,938.97–6,337.97) | 6,356.32 (5,225.65–6,617.99) |
+| Hello sync | 1,336 (1,283–1,375) | 1,346.5 (1,278–1,610) |
+| Hello batched | 7 (6–8) | 7 (7–8) |
 
 The C hello binaries matched byte for byte. In both series all direct
 boots took seven cell exits. All forced boots took 4,000,015.

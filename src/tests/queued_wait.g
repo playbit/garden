@@ -30,12 +30,38 @@ fn borrower rx rchan cap Memory = {
 -- after Bedrock accepted the grants but before G dispatches them.
 -- Leave less than one stash free in the 64 KiB channel arena.
 -- No grant can be stashed until the local buffer goes away.
+fn fill tx wchan cap Memory, rx rchan cap Memory = {
+  var tasks = buffer 16 task int
+  for _ in 0..16 { push tasks (spawn coro canceled (clone rx)) }
+  yield ()
+  for i in 0..16 { try send tx (try memcreate ((i + 1) * 4096)) }
+}
+
+-- No outside peer can wake this cell. Serving the pull before reporting
+-- a local deadlock must still make a CQ slot for the waiting grant.
+fn private = {
+  let tx, rx = channel cap Memory 16
+  let sendto, pending = channel cap Memory 1
+  try send sendto (try memcreate 4096)
+  let hold, held = channel arr 4080 byte 16
+  fill (clone tx) (clone rx)
+  let value = try recv pending
+  assert memsize value == 4096
+  drop hold
+  drop held
+  for i in 0..16 {
+    let got = try recv rx
+    assert memsize got == (i + 1) * 4096
+  }
+}
+
 -- A sender completion, child start and end, and loan returns pass the unread grants.
 -- Close wins before drop. Its completion needs a slot in the full CQ.
 -- The report must reach its waiting receiver behind the unread grants.
 -- The newly imported reader has no standing deliveries. It can pull
 -- and poll before the unrelated grants leave the completion queue.
 fn main = {
+  private ()
   let tx, rx = channel cap Memory 16
   let m = try memcreate 4096
   try send tx (lend m)
@@ -50,12 +76,7 @@ fn main = {
   let _ = try spawn cell release (clone out) (clone result)
   let sender = spawn coro offer out report r
   let hold, held = channel arr 4080 byte 16
-  {
-    var tasks = buffer 16 task int
-    for _ in 0..16 { push tasks (spawn coro canceled (clone rx)) }
-    yield ()
-    for i in 0..16 { try send tx (try memcreate ((i + 1) * 4096)) }
-  }
+  fill (clone tx) (clone rx)
   drop input
   drop sender
   let reply = try recv result
