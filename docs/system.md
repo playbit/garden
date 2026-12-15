@@ -41,6 +41,11 @@ The caller keeps the Cell and the reply reader. The game decides when to
 reply. The runtime's `CELL_READY` means the entry can run. It says nothing
 about a frame, a listener or any other useful result.
 
+The [hosting plan](machines_plan.md#managing-a-named-garden) calls for
+the same root to boot locally and remotely. A server can omit the agent
+gateway. The host should still be able to start the VM and report its
+state. Only the server knows when it can accept requests.
+
 ## Who chooses what runs
 
 1. **Bedrock** selects a [boot slot](store.md#the-boot-space), runs its
