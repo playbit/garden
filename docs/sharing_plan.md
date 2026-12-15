@@ -84,6 +84,54 @@ Published symbols, boot by a system root and range-readable blobs have their
 own acceptance criteria.
 [Source milestones](source_plan.md#sharing-and-boot-from-a-source-root) · [Blobs](blobs.md)
 
+## Two people drawing together
+
+The first [shared session](project.md#the-vision) should let a friend
+join a drawing already in progress. Sharing a program gives someone
+its source. An invitation also connects them to this drawing. Keep
+those actions separate even when they resolve to the same source hash.
+
+1. **Start locally.** Use an ordinary G service to own the strokes.
+   Connect two clients with [window and drawing grants](system.md#what-a-program-needs).
+   Draw before the second client joins. Deliver the existing drawing
+   and subsequent edits without a gap or duplicate at the handoff.
+   Test concurrent drawing, a slow reader, disconnect and rejoin.
+   Start with today's Channels. The entry experiment can proceed in
+   parallel.
+2. **Invite a second account.** Open a link in another Garden. Resolve
+   the session's current source hash, fetch and build it there, and
+   supply a local window and access to the same drawing. Recreate the
+   client's subtree from its entry. Keep the leader online for this
+   trial. The drawing service can retain strokes in a persistent G root.
+3. **Add a brush.** Publish the new revision once available. Both
+   Gardens prepare it and replace their clients with fresh connections.
+   The service stays alive. Verify the original line, both contributors'
+   strokes and the new brush after leaving and rejoining.
+
+```mermaid
+sequenceDiagram
+  participant A as Leader
+  participant D as Drawing service
+  participant B as Friend
+  A->>D: Draw first line
+  A->>B: Invite to this drawing at revision A
+  B->>D: Join
+  D-->>B: Snapshot and subsequent strokes
+  B->>D: Draw a second line
+  D-->>A: Second line
+  A->>B: Follow revision B with a new brush
+  B->>D: Rejoin from the replacement client
+  D-->>B: Both lines
+```
+
+Automatic reload in the first trial is limited to session resources
+and the participant's own window. Keep session state separate from
+personal app data. The inviter cannot choose a local storage label.
+Test an unavailable revision, a failed build and a request for private
+files. Keep the working client during preparation and refuse additional
+access by default. Later, offer an **Ask before reloading** switch,
+off by default. Leave session policy with the supervising G program.
+
 ## Acceptance for one account store
 
 These are proposed milestone 13 checks for the [account sync protocol](sharing.md#account-sync-for-one-selected-store).
