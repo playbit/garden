@@ -1004,6 +1004,48 @@ from node 12 at (−107,20) and from node 11 at (180,60).
   _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.g.bin
 ```
 
+### Sketch with two local views
+
+After `gmake`, start [Sketch](../src/sketch.g) in a window.
+
+```sh
+./run.sh incognito=1 display=1280x800 background=1 compositor=0 gpu=1 \
+  prog=_build/programs/sketch/client.g.bin \
+  _build/programs/sketch.g.bin _build/apps/gpu.g.bin
+```
+
+Draw on Mira's paper. The white swatch erases. Choose **Join as Leo**
+to open a second tile with its own pen. Draw from either side. **Replace**
+starts a new copy of Leo's program with fresh connections. **Leave**
+closes his tile. Draw again and join again. The paper lives until the
+drawing service stops or the instance closes.
+
+```mermaid
+flowchart LR
+  L["Sketch launcher and scene host"] -->|Window and drawing| A["Mira"]
+  L -->|New window and drawing on each join| B["Leo"]
+  L -->|Open subscriptions| D["Drawing service"]
+  A & B -->|Line segments| D
+  D -->|Ordered batches| A
+  D -->|Ordered batches| B
+```
+
+The [client](../src/sketch/client.g) takes one record from its startup
+Channel and passes it to `run`. Both clients paint only the ordered
+segments the [service](../src/sketch/drawing.g) returns. Each subscription
+starts at zero. One cursor advances on each accepted batch, through
+history and live edits alike. The first batch shorter than 256 segments
+lets the client show its first frame. This includes an empty batch for
+a blank page or an exact multiple of 256. A stalled reader holds at most
+one queued batch. At 65,536 segments the page says **Page full** and
+stays available for reading.
+
+Run `python3 tests/sketch.py --out /tmp/sketch` to keep the screenshots.
+The [stream test](../src/tests/sketch_stream.g) races two writers while
+one reader stalls, checks the order at both readers and fills the page.
+The [offscreen run](../tests/sketch.py) drives the pointer in each tile
+and compares the full paper pixel for pixel across joins and replacement.
+
 ### Bedrock conformance and proofs
 
 The ordinary build and fuzzer run without Lean. For the two optional
