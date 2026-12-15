@@ -232,8 +232,7 @@ in G. Extend the shared interface only when a second consumer needs it.
    and [traversal](../src/sys/fs/tree.g). Follow a shared root alias
    with both grants and deny access without the target grant. Give an
    editor a document subtree. Verify it sees existing and later children
-   but cannot open a sibling. A single immutable revision can instead
-   use a [payload grant](../src/std/fs.g).
+   but cannot open a sibling.
    Remove the work device, rotate keys and exercise both delivery orders
    in the [offline edit example](file_system.md#membership-and-epochs-step-7-design).
    Personal files must remain usable. Verify an old delegated grant
