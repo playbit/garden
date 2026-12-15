@@ -920,7 +920,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 TY_U32,
                 type_new(em->ck, TY_FIX, TY_BYTE, 248),
                 type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_INSTANCE, 0), 0),
-                type_new(em->ck, TY_FIX, TY_BYTE, 64),
+                type_new(em->ck, TY_FIX, TY_BYTE, 48),
+                type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_SPACE, 0), 0),
                 mailbox,
                 reader,
                 reader
@@ -948,6 +949,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             em->control_tag = msg_tag(em, control);
             eline(em, "if (!g_boot_chan) G_FAIL(\"missing KVR boot input\\n\");");
             eline(em, "%s = g_boot_chan;", out);
+        } else if (!strcmp(op, "identify")) {
+            eline(em, "%s.tag = cell_replica_identify(%s, &%s.v);", out, a, out);
         } else if (!strcmp(op, "restrict")) {
             eline(
                 em, "%s.v = cell_cap_clone(%s, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE);", out, a);

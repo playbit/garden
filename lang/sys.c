@@ -102,6 +102,7 @@ static const struct builtin builtins[] = {
     { "std.kvts.begin", "bool -> int", SB_NONE },
     { "std.instance.identity", "-> arr 16 byte", SB_NONE },
     { "std.replica.bootstrap", "-> rchan ReplicaBoot", SB_NONE },
+    { "std.replica.identify", "cap Space -> opt arr 16 byte", SB_NONE },
     { "std.replica.restrict", "cap Space -> opt cap Space", SB_NONE },
     { "std.replica.selected", "ref cap Space, view byte -> int", SB_NONE },
     { "std.replica.unwatch", "int", SB_NONE },
