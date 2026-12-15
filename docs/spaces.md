@@ -10,8 +10,8 @@ like. Playbit can take care of it for you.
 
 Home shows the Spaces you can use together. On one laptop you might open
 a personal editor, edit a Playbit document and play music from a family
-collection. The editor gets the document handle you give it. It need
-never see the other files in either Space.
+collection. Grant the editor the document's subtree. It can see the
+document and its children while its siblings stay private.
 
 ## What a FileRef names
 
@@ -69,8 +69,8 @@ submit a second job. A service needs its own receipt to support retries.
 
 ## What survives an edit
 
-The [filesystem rules](file_system.md#1-identities-sharing-and-authority)
-already give us most of the behavior.
+These rules build on the [filesystem design](file_system.md#1-identities-sharing-and-authority).
+Following an alias across mounts still needs implementation.
 
 - A rename or move within a filesystem preserves the FileRef. Deleting
   the file and creating another at the same path cannot repair a saved
@@ -189,10 +189,13 @@ loss of the founding machine before promising recovery.
 Each step has a test that can ship on its own. Start with one consumer
 in G. Extend the shared interface only when a second consumer needs it.
 
-1. **Save and run a program.** In Home, save one existing Source pin as
-   a file with a bounded, versioned body containing its function hash.
-   Keep the pinned program available offline. Save its FileRef, rename
-   it, reboot without networking and launch that hash. Reuse the old
+1. **Save and run a program.** Try this on a disposable
+   [local filesystem](running.md#local-file-service) with a fresh File ID
+   range. Extend [Home's startup grants](../apps/init.c) with a scoped
+   filesystem session. Today Home cannot double as the `fsclient` boot
+   role. Write a bounded, versioned record containing the function hash
+   of an installed Source pin. Keep the pin. Save the record's FileRef,
+   rename the file, reboot offline and launch that hash. Reuse the old
    path and verify it cannot redirect the launch. Delete the original
    and verify the saved reference fails. Reject a malformed body.
    Copying the record alone promises no retention.
@@ -201,7 +204,11 @@ in G. Extend the shared interface only when a second consumer needs it.
    on a confirmed account. Specify an account-independent founding proof,
    device delegation, recovery authority and durable bootstrap in
    `sys.fs` and `sys.vault`. Follow the [store contract](store.md) before
-   writing a format. Create and reopen while signed out, interrupt each
+   writing a format. Start with an empty archive. Founding assigns a new
+   logical ID, so leave the trial archive behind. Implement signed moves
+   on private mounts and repeat step 1 there. Today
+   [local publication](../src/sys/fs/publication.g) rejects those moves.
+   Create and reopen while signed out, interrupt each
    durable step and verify a retry yields one identity. Reject a replay
    of a retired policy. Prove signer replacement without old authority
    returning before relying on this for personal data.
@@ -211,12 +218,22 @@ in G. Extend the shared interface only when a second consumer needs it.
    reachability between two Mac hosts first. The [QUIC provider](quic.md)
    currently initiates connections behind a NAT NIC. With no AP, compare
    an introduction with an enrollment. Only the latter can open the index.
-   Edit offline on both, reconnect and resolve the same saved FileRef.
-   Lose the first device and recover on the other. Repeat with a rejected
+   The [paired sync path](../src/sys/fs/peer.g) excludes private mounts.
+   Exchange signed private edits and transfer encrypted file bodies
+   directly. Edit offline on both and reconnect. Have the second device
+   open and retain the program record from its peer. Disconnect the
+   founder, reboot the second device and check the hash read through
+   the original FileRef. Running it also requires the program bytes.
+   Recover authority without the founder. Repeat with a rejected
    pairing and verify no filesystem keys or private names escape.
 4. **Open two Spaces.** Scope mount selection, vault compartments and
-   grants to the right principal on one instance. Introduce a contact,
-   then follow a shared root alias. Grant an editor just one file.
+   grants to the right principal on one instance. Introduce a contact.
+   Implement cross-mount [alias installation](../src/sys/fs/archive.g)
+   and [traversal](../src/sys/fs/tree.g). Follow a shared root alias
+   with both grants and deny access without the target grant. Give an
+   editor a document subtree. Verify it sees existing and later children
+   but cannot open a sibling. A single immutable revision can instead
+   use a [payload grant](../src/std/fs.g).
    Remove the work device, rotate keys and exercise both delivery orders
    in the [offline edit example](file_system.md#membership-and-epochs-step-7-design).
    Personal files must remain usable. Verify an old delegated grant
