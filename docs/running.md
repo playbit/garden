@@ -818,7 +818,7 @@ pass `--capture _build/offline-gradient.png` and allow Screen Recording.
 ### Share a program between two Gardens
 
 The Home acceptance uses two named development profiles, an isolated AP and
-the repository SDK. Set `GARDEN_AP_FIXTURE` as described in the
+the guest compiler. Set `GARDEN_AP_FIXTURE` as described in the
 [AP client test recipe](../ap/guest.md#run-two-gardens). By default the tests boot offscreen. A Garden cell
 publishes eager text to the session clipboard. A second cell reads back the
 author’s full base58 hash before the friend pastes it into Home. Run and Add
@@ -910,10 +910,10 @@ After making room, repeat `add` to reuse the objects already committed.
 "$g" halt -n friend
 ```
 
-`build <source-hash>` and `run <source-hash>` export the installed closure
-from that instance into a private directory for the hash. The SDK compiles
-the function named by the verified root and writes `program.g.bin`; `run`
-pushes the bytes read under the build lock to init and starts its binary.
+`build <source-hash>` exports the verified closure and its guest-built
+`program.g.bin` into a private directory for that hash. `run <source-hash>`
+prepares the closure on demand if needed and starts the verified entry
+as `source-<hash>`. Source and executable bytes stay in the instance.
 The [wire contract](source-pack.md) includes both Pong exchanges. The
 [measurements](measurements/pong-source-link.md) give the encoded object
 bytes, wire bytes, and transfer times.

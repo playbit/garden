@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Exercise Clicker sharing in two disposable Home profiles using the Mac SDK and test AP."""
+"""Exercise Clicker sharing in two disposable Home profiles using the guest compiler and test AP."""
 import argparse
 from home_clipboard import Clipboard
-import fcntl
+from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import shutil
 import struct
 import subprocess
@@ -59,6 +60,17 @@ def run(host, native, first_action):
     def halt(instance):
         cli(instance, "halt")
         live.remove(instance)
+
+    @contextmanager
+    def paused_runner():
+        # Hold RUN_ASKED at the recipient's agent while Home stays interactive.
+        parent = (pong.BUILD / (friend + ".pid")).read_text().strip()
+        pid = int(subprocess.check_output(["pgrep", "-P", parent, "-f", f"/garden agent -n {friend}$"]))
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            yield
+        finally:
+            os.kill(pid, signal.SIGCONT)
 
     def profile(instance, actor):
         args = ["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".sock"),
@@ -219,7 +231,8 @@ def run(host, native, first_action):
         status = pong.src(friend, "status", root)
         state = "on-demand" if first_action == "Run" else "installed"
         assert re.match(state + r' [1-9]\d* objects [1-9]\d* bytes', status)
-        print(f"{root}: {status}, cold binary {binary.stat().st_size} bytes", flush=True)
+        assert not binary.exists()
+        print(f"{root}: {status}", flush=True)
         assert pong.src(friend, "log", "main") == original
         # An Add upgrades an on-demand pin or reuses an existing offline installation.
         deadline = time.monotonic() + 15
@@ -239,8 +252,7 @@ def run(host, native, first_action):
         label(friend, "Add installs this revision for offline use, then opens it.")
         cli(friend, "shot", "-f", str(private / "add-offline.png"))
         # Keep the build pending while the person dismisses it and uses Home again.
-        with (binary.parent / "src.lock").open("r") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with paused_runner():
             click(friend, "Add")
             label(friend, "Building and opening the program...")
             cli(friend, "shot", "-f", str(private / "building.png"))
@@ -274,8 +286,7 @@ def run(host, native, first_action):
         click(friend, "Add by hash...")
         label(friend, raw)
         assert cli(friend, "tree").count('"tests.clicker.main"') == 1
-        with (binary.parent / "src.lock").open("r") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with paused_runner():
             click(friend, "tests.clicker.main")
             label(friend, "Building and opening the program...")
             cli(friend, "input", "key 1 down", "key 1 up")

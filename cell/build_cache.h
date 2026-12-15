@@ -31,10 +31,10 @@ static inline void build_toolchain(
 }
 
 /* Source's explicit builds on the private channel. A runtime fits in
- * the shared transfer buffer. On a selected app miss init returns its
- * verified link addresses instead of INIT_E_NOBINARY. A hit returns just
- * the app's byte hash, since the caller will start it in the guest. */
-enum export_kind { EXPORT_PROGRAM, EXPORT_RUNTIME, EXPORT_LINK };
+ * the shared transfer buffer. EXPORT_PROGRAM returns verified bytes.
+ * EXPORT_HASH and EXPORT_LINK return just their digest for START. Only
+ * EXPORT_LINK needs verified runtime addresses on a miss. */
+enum export_kind { EXPORT_PROGRAM, EXPORT_RUNTIME, EXPORT_LINK, EXPORT_HASH };
 struct build_export {
     uint32_t kind, size;
     uint8_t  program[32], runtime[32];

@@ -231,7 +231,7 @@ let tools: [Tool] = [
              + " With where, a ref or a session of the instance's source graph (a thread's, thread-2 or thread-2-work), the "
              + "program is built from the tree there, its work not committed included, written to a directory of garden's own, "
              + "and the binary goes beside it, under \(home)/at/<where>, where the next build at that where, of any instance, "
-             + "writes it again; garden_run builds so and starts the cell in one call, from the bytes its own build wrote. "
+             + "writes it again. Use garden_run to start directly in the instance without exporting files. "
              + "For a program installed or previously fetched on demand, give its full source hash alone to build its verified entry point.",
          properties: ["app": prop("string", "The full source hash of a program installed or previously fetched on demand, or " + (standalone ? "<namespace>.main, a program of the source graph"
                                   : "apps/<name>.c or tests/<name>.c, a C source relative to the repository, or "
@@ -240,15 +240,15 @@ let tools: [Tool] = [
                                     + (graphOnly ? "; required for a named program" : standalone ? "; main by default" : "; src/ without it"))],
          required: ["app"], readOnly: false),
     Tool(name: "garden_run",
-         description: "Run a program of the instance's source graph as it is at a ref or a session: built there as garden_build "
-             + "with where builds it, pushed into the binary cache and started under the label <program>@<where>, which names "
-             + "the program and the ref and so the cell's heap and store; the result is the cell's index, and for a client of the "
+         description: "Build and start in the instance at one snapshot of a ref, session or commit. The label "
+             + "<program>@<where> names the cell's heap and store. A verified source hash uses source-<hash>. "
+             + "The result includes the executable hash, cell index, incarnation and for a client of the "
              + "compositor the first frame that drew it. Then play it with garden_input at the places garden_tree gives (input "
              + "goes to the whole display, and the desktop tiles its clients), look with garden_tree and garden_screenshot, read "
              + "its lines with garden_console, and end it with garden_stop. Run again at the same ref or session to replace the cell "
              + "at its label and keep its committed state.",
          properties: ["program": prop("string", "<namespace>.main or the full source hash of a program installed or previously fetched on demand"),
-                      "where": prop("string", "a ref or a session of the instance's source graph: a thread's ref, thread-2, or its session, thread-2-work; main by default"),
+                      "where": prop("string", "a ref, session or commit for a named program, default main. Omit for a source hash."),
                       "client": prop("boolean", "a client of the compositor, with a tile to draw in; false by default"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["program"], readOnly: false),
@@ -647,7 +647,6 @@ struct BuildResult {
     let binary: String
     let bytes: Int
     let ms: UInt64
-    var contents: [UInt8]? = nil // a build at a ref's binary, read under the lock (exportAndBuild)
     var line: String { "built \(binary), \(bytes) bytes, in \(ms) ms" }
 }
 
@@ -655,14 +654,19 @@ func build(app: String) throws -> BuildResult {
     return try runBuild(buildApp, [try repoPath(app)], app: app, in: repo, said: buildApp)
 }
 
-// Relative to a repository's _build or an SDK build root. The shell builder
-// uses the same layout. Bundled cells keep their path-derived store names.
-func programBinary(_ program: String, systemMain: (String) throws -> Bool) throws -> String {
+func programNamespace(_ program: String) throws -> ArraySlice<String> {
     let words = program.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
     let namespace = words.dropLast()
     guard words.last == "main", (1...8).contains(namespace.count), namespace.allSatisfy(lowerWord) else {
         throw Failure("\(program): expected <namespace>.main, for example rsms.pong.main")
     }
+    return namespace
+}
+
+// Relative to a repository's _build or an SDK build root. The shell builder
+// uses the same layout. Bundled cells keep their path-derived store names.
+func programBinary(_ program: String, systemMain: (String) throws -> Bool) throws -> String {
+    let namespace = try programNamespace(program)
     let path = namespace.joined(separator: "/")
     if namespace.count > 1 {
         let leaf = namespace.dropFirst().joined(separator: ".")
@@ -688,45 +692,50 @@ func buildByItself(_ c: Connection, app: String) throws -> BuildResult {
     return try exportAndBuild(c, app: app, at: "main", src: home + "/src", out: home + "/_build")
 }
 
-// Mirror the selected snapshot and export its guest-built binary beside the mirror.
-func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
+// A source hash selects its verified closure by itself. Named programs
+// select a ref, session or commit, also used as a directory by buildAt.
+func pinnedRoot(_ app: String, at: String) throws -> String? {
     if let hash = try? parseHash(app) {
         guard at == "main" else { throw Failure("a pinned program is selected by its source hash alone") }
-        let root = hashHex(hash[...])
+        return hashHex(hash[...])
+    }
+    if at.isEmpty || at.utf8.count > 64 || at.hasPrefix("-") || !at.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }) {
+        throw Failure("\(at): not a ref's, a session's or a commit's name: 1 to 64 of a-z, 0-9 and -")
+    }
+    return nil
+}
+
+// Mirror the selected snapshot and export its guest-built binary beside the mirror.
+func buildAt(_ c: Connection, app: String, at: String) throws -> BuildResult {
+    if let root = try pinnedRoot(app, at: at) {
         let base = home + "/pins/" + root
         try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
         return try exportAndBuild(c, app: root, at: root, src: base + "/src", out: base, pinned: true)
-    }
-    // a session's or a ref's name, or a commit's digits: a-z, 0-9 and "-" (docs/source.md 6), so a directory's name
-    if at.isEmpty || at.utf8.count > 64 || at.hasPrefix("-") || !at.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }) {
-        throw Failure("\(at): not a ref's, a session's or a commit's name: 1 to 64 of a-z, 0-9 and -")
     }
     let base = home + "/at/" + at
     try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
     return try exportAndBuild(c, app: app, at: at, src: base + "/src", out: base)
 }
 
-// A program of the graph run: built at where (buildAt), pushed and started
-// under the label <program>@<where>, which names the program and the ref,
-// and the cell's heap and store with them, so that a run at another ref is
-// another cell's data. What is pushed is the bytes the build wrote, read
-// under its lock: the binary's path is every instance's of the repository
-// that builds the program at a ref of that name, and another's build may
-// write it again before this push would read it.
-func runAt(_ c: Connection, program: String, at: String, client: Bool) throws -> (build: BuildResult, push: PushResult, start: StartResult) {
-    let label = (try? parseHash(program)).map { "source-" + hashHex($0[...]) } ?? (program + "@" + at)
+// Keep resolution, checked build and label replacement in one gateway turn.
+func runAt(_ c: Connection, program: String, at: String, client: Bool) throws -> StartResult {
+    let root = try pinnedRoot(program, at: at)
+    let label = root.map { "source-" + $0 } ?? (program + "@" + at)
     // The label names the program and the ref to whoever reads the cells (Home's run rows), so it
     // must be shorter than the inspector's record holds: a name that fills the field may be cut,
     // and is read as a label alone (sys.home.real.runlabel).
     guard label.utf8.count < INSPECT_NAME_MAX - 1 else {
         throw Failure("the program and ref exceed the \(INSPECT_NAME_MAX - 2)-byte run label limit, less than what the inspector shows of a cell's name. Run its installed source hash or use garden start with a shorter label.")
     }
-    let b = try buildAt(c, app: program, at: at)
-    guard let bytes = b.contents else { throw Failure("the build of \(program) at \(at) kept no bytes of \(b.binary)") }
-    let p = try push(c, bytes: bytes, binary: b.binary)
-    let s = try start(c, hash: p.hash, label: label, client: client, discard: false)
-    return (b, p, s)
+    var selection = SourceRequest(kind: SOURCE_BUILD, flags: SOURCE_LINK, at: root ?? at)
+    if root != nil {
+        selection.flags |= SOURCE_BUILD_PINNED
+    } else {
+        _ = try programNamespace(program)
+        selection.name = program
+    }
+    return try start(c, hash: program, label: label, client: client, discard: false, selection: selection)
 }
 
 // Export the mirror and binary from the same immutable graph snapshot.
@@ -762,7 +771,7 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     do { try FileManager.default.moveItem(atPath: part, toPath: src) } catch {
         throw Failure("cannot put the export of \(point) at \(src): \(error.localizedDescription)")
     }
-    let name = pinned ? String(decoding: said, as: UTF8.self) : app
+    let name = pinned ? "" : app
     let relative = pinned ? "program.g.bin" : try programBinary(app) { leaf in
         try graphSystemMain(c, at: point, root: root, leaf: leaf)
     }
@@ -784,7 +793,7 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
     let exported = String(decoding: said, as: UTF8.self).split(separator: "\n")
         .map { $0.replacingOccurrences(of: "garden: " + part + " is", with: "garden: " + src + " is") }
     return BuildResult(lines: exported, binary: path.path, bytes: contents.count,
-                       ms: (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000, contents: contents)
+                       ms: (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
 }
 
 // Whether a flat image has a blob manifest (cell/assets.h), which init
@@ -1156,13 +1165,13 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: r.lines + [r.line], structured: ["binary": r.binary, "bytes": r.bytes, "ms": Int(r.ms), "lines": r.lines])
     case "garden_run":
         guard let program = try a.string("program") else { throw RPCError(-32602, "program: <namespace>.main") }
-        let c = try connection(try a.instance)
+        let c = try connection(try a.instance, probe: false)
         let client = try a.bool("client") ?? false
         let at = try a.string("where") ?? "main"
         let r = try runAt(c, program: program, at: at, client: client)
-        return try followStart(c, cell: r.start.cell, incarnation: r.start.incarnation, client: client, wait: try a.double("wait") ?? 0,
-                               lines: r.build.lines + [r.build.line, r.push.line, r.start.line],
-                               structured: ["incarnation": r.start.incarnation, "cell": Int(r.start.cell), "label": r.start.label, "binary": r.build.binary, "hash": r.push.hash])
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, wait: try a.double("wait") ?? 0,
+                               lines: [r.line],
+                               structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "hash": r.hash])
     case "garden_load":
         let c = try connection(try a.instance)
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }

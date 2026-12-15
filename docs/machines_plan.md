@@ -146,13 +146,11 @@ request automatically on a new stream.
 
 ### Run where the source lives
 
-Today [`runAt`](../host/macos/cli/mcp.swift) builds, obtains the binary
-and pushes it back to the instance. Use the destination's graph and
-[checked start](source-build.md#selecting-a-runtime) to resolve the
-requested program at one immutable snapshot. Preserve the label, runtime
-selection, diagnostics and cache checks. A warm run needs no export of
-the source tree or round trip of the executable. Transfer missing content
-by hash when available. Keep explicit local binary upload and export.
+`garden run` and `garden_run` use the destination's graph and
+[checked start](source-build.md#selecting-a-runtime). A named run takes
+[one agent turn](measurements/run-at-source.md) on a cold or warm cache.
+The CLI can prepare a missing closure by source hash before that turn.
+Use explicit build or push to export or upload a binary.
 
 For a server, stage the system by source hash, activate it and let the
 root confirm after its first useful result. Use the same

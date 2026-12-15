@@ -4627,8 +4627,12 @@ static int64_t built_store(
     return r;
 }
 
+static bool compatible_build(const struct build_metadata* meta) {
+    return !memcmp(meta->bedrock, no_bedrock, 32) || !memcmp(meta->bedrock, bedrock_digest, 32);
+}
+
 static int64_t store_build(
-    int64_t mine, const struct build_request* q, const uint8_t key[COMPILED_KEY]) {
+    int64_t mine, const struct build_request* q, const uint8_t key[COMPILED_KEY], bool starting) {
     int64_t             r;
     struct build_result built = { 0 };
     uint8_t             digest[32];
@@ -4667,6 +4671,10 @@ static int64_t store_build(
     r = cache_write(key, COMPILED_KEY, row, BUILD_TAG_SIZE + n);
     held = asked;
     garbage |= r >= 0;
+    /* A build may be exported for another Bedrock. Never authorize a
+     * start on this one just because the cache admitted the bytes. */
+    if (r >= 0 && starting && !compatible_build(&built.meta))
+        return SYS_E_UNSUPPORTED;
     return r;
 }
 
@@ -4687,7 +4695,7 @@ static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
         drop(reply_end);
         return r == SYS_E_FULL ? SYS_E_BUSY : r == SYS_E_CLOSED ? INIT_E_COMPILER : r;
     }
-    r = store_build(mine, &q, key);
+    r = store_build(mine, &q, key, true);
     drop(mine);
     return r;
 }
@@ -4734,8 +4742,7 @@ static int64_t resolve_code(const uint8_t hash[32], struct build_result* result)
         int64_t r = build_on_miss(key);
         o = r < 0 ? r : compiled_object(key, result);
     }
-    if (o >= 0 && memcmp(result->meta.bedrock, no_bedrock, 32)
-        && memcmp(result->meta.bedrock, bedrock_digest, 32))
+    if (o >= 0 && !compatible_build(&result->meta))
         return SYS_E_UNSUPPORTED;
     return o;
 }
@@ -6637,9 +6644,9 @@ static int64_t link_runtime(const uint8_t id[32], struct build_link* link) {
     return 0;
 }
 
-/* Source has selected a program in a named snapshot. A hit returns a
- * read-only copy. On a miss keep this cache key held through admission and
- * acknowledge only after the authenticated row is committed. */
+/* Source has selected a program in a snapshot. A hit returns a
+ * read-only copy for export or its digest for START. On a miss keep this cache key held through
+ * admission and acknowledge only after the authenticated row is committed. */
 static int export_request(const struct sys_event* e) {
     if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs)
         return 0;
@@ -6671,12 +6678,13 @@ static int export_request(const struct sys_event* e) {
         if (r < 0)
             goto done;
         link_toolchain(active_toolchain, x.runtime, q.identity.toolchain);
-    } else if (x.kind != EXPORT_PROGRAM) {
+    } else if (x.kind != EXPORT_PROGRAM && x.kind != EXPORT_HASH) {
         r = SYS_E_INVALID;
         goto done;
     }
     held = q.identity.program;
     compiled_key(key, held, q.identity.toolchain);
+    bool    starting = x.kind != EXPORT_PROGRAM;
     int64_t o = compiled_object(key, &built);
     if (o == INIT_E_NOBINARY) {
         cell_msg_recv(reply, 1);
@@ -6685,8 +6693,10 @@ static int export_request(const struct sys_event* e) {
               ? cell_msg_send(reply, &link, sizeof link, NULL, 0, 0)
               : cell_msg_send(reply, &miss, sizeof miss, NULL, 0, 0);
         if (!r)
-            r = store_build(reply, &q, key);
-    } else if (o >= 0 && x.kind == EXPORT_LINK) {
+            r = store_build(reply, &q, key, starting);
+    } else if (o >= 0 && starting && !compatible_build(&built.meta)) {
+        r = SYS_E_UNSUPPORTED;
+    } else if (o >= 0 && starting) {
         answer = built.meta.binary;
         size = sizeof built.meta.binary;
     } else if (o >= 0) {

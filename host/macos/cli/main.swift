@@ -295,7 +295,7 @@ func startCommand(_ instance: Instance) throws {
     defer { close(c.fd) }
     let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard,
                       clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB, selection: selection)
-    if let linked = r.linked { say("garden: linked \(linked)") }
+    if selection != nil { say("garden: linked \(r.hash)") }
     say("garden: " + r.line)
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
@@ -605,20 +605,18 @@ do {
         for line in r.lines { say(line) }
         say("garden: " + r.line)
     case "run":
-        // garden run <program> [<where>] [client]: built at where, main by
-        // default, pushed and started under <program>@<where> (mcp.swift, runAt).
         let words = rest.filter { $0 != "client" }
         guard words.count == 1 || words.count == 2, rest.count - words.count <= 1 else { throw Failure("garden run <program> [<where>] [client]") }
         let client = rest.count != words.count
-        let c = try connect(instance)
+        let c = try connect(instance, probe: false)
         defer { close(c.fd) }
         if words.count == 1, let hash = try? parseHash(words[0]) {
             try fetchSource(c, hashHex(hash[...]), peer: nil, onDemand: true)
         }
         let r = try runAt(c, program: words[0], at: words.count == 2 ? words[1] : "main", client: client)
-        say("garden: " + r.build.line)
-        say("garden: " + r.start.line)
-        try followStart(c, cell: r.start.cell, incarnation: r.start.incarnation, client: client)
+        say("garden: linked " + r.hash)
+        say("garden: " + r.line)
+        try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client)
     case "stop": try stopCommand(instance)
     case "pause": try pauseCommand(instance, resume: false)
     case "resume": try pauseCommand(instance, resume: true)

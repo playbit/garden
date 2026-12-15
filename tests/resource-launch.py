@@ -48,6 +48,7 @@ def main():
         assert started, result
         cell, label = started.groups()
         assert f"garden: cell {cell} ({label}) exited with {expect}" in result[started.end():].splitlines(), result
+        return result
 
     def catalog_run(child, parent, *, needs_init=True):
         args = ["./run.sh", "incognito=1", "prog=" + str(child), str(parent)]
@@ -110,15 +111,15 @@ def main():
             put(b"one")
             garden("src", "import", src)
             first = (src / ".base").read_text().strip()
-            ran("run", "probe.main", first, expect=1)
-            local = next((BUILD / "at" / first).rglob("probe.g.bin"))
-            binary = hashlib.sha256(local.read_bytes()).hexdigest()
-            assert local.stat().st_size < 100_000, local
+            started = ran("run", "probe.main", first, expect=1)
+            guest = Path(garden("src", "build", "probe.main", first).strip())
+            binary = hashlib.sha256(guest.read_bytes()).hexdigest()
+            assert f"garden: linked {binary}" in started, started
+            assert guest.stat().st_size < 100_000, guest
             garden("src", "open", "main", "edit")
             garden("src", "put", "edit", "mark", stdin="const VALUE int = 2\n")
             assert garden("src", "hash", "edit", "probe.main") != garden("src", "hash", first, "probe.main")
             ran("run", "probe.main", "edit", expect=1)
-            guest = Path(garden("src", "build", "probe.main", first).strip())
             ran("load", guest, expect=1)
             garden("build", "stockkid.main", first)
             garden("build", "stockparent.main", first)
