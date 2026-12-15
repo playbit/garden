@@ -7,7 +7,7 @@
 --
 --     let down, inbox = channel std.scene.Msg 16
 --     let out, up = channel std.scene.host.Up
---     let gputx, gpurx = endpoint std.wgpu.Note
+--     let gputx, gpurx = duplex startup
 --     let shows = try memcreate (1280 * 800 * 4)
 --     let reads = clone shows
 --     let _ = try spawn cell std.scene.worker.serve gputx gpurx down up 1280 800 shows

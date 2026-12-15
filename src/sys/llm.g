@@ -90,8 +90,7 @@ type Tasks = rec engine opt task int, jobs opt rchan int
 -- The grants on the boot endpoint, and the client's records. Each client's
 -- records come on a channel of their own, so that a new client's grant
 -- drops what still waits of the one before it.
-fn main = {
-  let _, boot = endpoint Grant
+fn main boot rchan Grant = {
   let queue, jobs = channel int 1
   var tasks = Tasks { jobs = Some jobs }
   let l = ref links

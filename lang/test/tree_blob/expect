@@ -9,12 +9,12 @@ $ assets z.both
 1 BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF
 $ assets a.call
 $ assets z.parameter
-= 1
-E008 z.parameter:0 Type a program's root is a function with no parameters, no result and a body
+= 0
+0 BGgw4WRqbECb2hXL66k8wkk7bUb4DbRgQko9mEDAQRKF
 $ assets z.result
 = 1
-E008 z.result:0 Type a program's root is a function with no parameters, no result and a body
+E008 z.result:0 Type a program needs a body, no result and at most one transferable argument
 $ assets z.SECOND
 = 1
-E008 z.SECOND:0 Type a program's root is a function with no parameters, no result and a body
+E008 z.SECOND:0 Type a program needs a body, no result and at most one transferable argument
 $ cc z.both

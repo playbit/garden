@@ -160,7 +160,6 @@ enum {
     X_CONTINUE = 40,
     X_ASSERT = 41,
     X_PANIC = 42,
-    X_BOOT_ENDPOINT = 46, /* the admitted message type, including phantom prog parameters */
     X_PROGRAM_START = 45, /* a program value and its boot interface */
     X_BOUND_START = 44,   /* a spawn with explicit namespace bindings */
     X_PROG = 43,          /* prog f: a reference to f's instance */
@@ -518,7 +517,7 @@ static uint32_t paren_item(const struct hasher* h, uint32_t n) {
 }
 
 /* A list, with a named type in it written as its structure's words, so
- * that "endpoint Msg" is hashed as "endpoint arr byte" is (lang.md 2, "The
+ * that "rchan Msg" is hashed as "rchan arr byte" is (lang.md 2, "The
  * two hashes": a named type is its structure to the code). */
 static void put_list(struct hasher* h, uint32_t n) {
     uint32_t count = 0;
@@ -580,6 +579,8 @@ static void put_call(struct hasher* h, uint32_t n) {
         const char* name = sys_at(ck->defs[d].builtin)->name;
         put_u8(h, X_CALL);
         put_word(h, name);
+        if (!strcmp(name, "std.instance.start"))
+            put_ref(h, boot_node(type_plain(ck, start_arg(ck, e->b))));
         put_list(h, e->b);
         return;
     }
@@ -591,13 +592,6 @@ static void put_call(struct hasher* h, uint32_t n) {
     }
     if (head->kind == N_NAME && d == 0 && ck->u->tok_local[head->tok] == 0) {
         uint32_t s = sys_lookup(tok_text(ck, head->tok), (uint32_t)tok_len(ck, head->tok));
-        if (s && sys_at(s)->special == SB_ENDPOINT) {
-            uint32_t pair = ck->ntype[n];
-            uint32_t writer = ck->types[ck->types[pair].a].a;
-            put_u8(h, X_BOOT_ENDPOINT);
-            put_ref(h, boot_node(ck->types[writer].a));
-            return;
-        }
         if (s != 0 && sys_at(s)->special == SB_PRINT) {
             put_u8(h, X_PRINT);
             put_list(h, e->b);
@@ -1106,6 +1100,12 @@ static void body_instance(struct hasher* h, uint32_t g) {
     }
     put_type_list(h, ck->types[sig].a, gn->bindings);
     put_type_list(h, ck->types[sig].b, gn->bindings);
+    /* The trailer commits even to nested prog arguments erased by ordinary code. */
+    if (fn->a && !fn->b && !def->nvars) {
+        uint32_t arg = program_arg(ck, d);
+        if (arg != TY_ERR)
+            put_ref(h, boot_node(type_plain(ck, arg)));
+    }
     put_expr(h, fn->c);
     h->def = 0;
 }
@@ -1154,7 +1154,7 @@ static void feed_body(
     if (node->contextual && id >= DEFS_MAX && id < boot_node(0)) {
         uint32_t           d = h->ck->gnodes[id - DEFS_MAX].def;
         const struct node* fn = at(h, h->ck->defs[d].node);
-        if (!fn->a && !fn->b) {
+        if (!fn->b && (!fn->a || program_arg(h->ck, d) != TY_ERR)) {
             /* A program's namespace determines its default word and relative root keys. */
             char ns[DEF_STR_MAX];
             ns_str(h->ck->u, h->ck->defs[d].ns, ns, sizeof ns);

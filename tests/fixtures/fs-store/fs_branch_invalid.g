@@ -19,9 +19,8 @@ fn overlong m ref sys.fs.Mount = {
   trim fs.history
 }
 
-fn main = {
+fn main boot rchan sys.fs.Mount = {
   use sys.fs
-  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then { assert recordmount archive == 0 } else panic "missing archive"
   if m.first == 10204 then {

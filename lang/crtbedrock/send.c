@@ -225,7 +225,7 @@ G_COLD int g_bedrock_msg(
         return 0;
     }
     x.n = 0;
-    if (!g_msg_out(tag, src, &x)) {
+    if (G_CHANNEL_CAPS && !g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
         return 0;
     }

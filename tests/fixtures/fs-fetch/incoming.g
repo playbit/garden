@@ -43,9 +43,8 @@ fn incoming keeper ref std.vault.Link, subject sys.fs.membership.journal.Subject
   fs.epochs.Key { fs.publication.token stamp, sha256 signed[0..fs.membership.STATEMENT] }
 }
 
-fn main = {
+fn main boot rchan sys.fs.Mount = {
   use sys.fs sys.fs.membership.journal
-  let _, boot = endpoint fs.Mount
   var m = try recv boot
   let archive = m.archive
   assert m.error == 0 && recordmount (try archive) == 0

@@ -237,8 +237,8 @@ fn blocking control wchan Grants, grants rchan Grants = {
   try sendraw control "Z" None
 }
 
-fn main = {
-  let control, grants = endpoint Grants
+fn main startup cap Mailbox = {
+  let control, grants = std.mailbox.split Grants startup
   memory_poll ()
   select {
     recv grants _ => panic "unexpected early grant"

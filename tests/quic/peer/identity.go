@@ -126,7 +126,7 @@ func writeFixture(dir, test, alpn string, addr *net.UDPAddr, ca, wrongCA []byte)
 	}
 	if test == "gecho" {
 		var g bytes.Buffer
-		g.WriteString("fn main = {\n")
+		g.WriteString("fn main startup wchan std.quic.Request = {\n")
 		array := func(name string, data []byte) {
 			fmt.Fprintf(&g, "  var %s = arr %d byte\n", name, len(data))
 			for i, b := range data {
@@ -135,7 +135,7 @@ func writeFixture(dir, test, alpn string, addr *net.UDPAddr, ca, wrongCA []byte)
 		}
 		array("ip", addr.IP.To4())
 		array("ca", ca)
-		fmt.Fprintf(&g, "  tests.quic_echo.run ip %d %q %q ca\n}\n", addr.Port, name, alpn)
+		fmt.Fprintf(&g, "  tests.quic_echo.run startup ip %d %q %q ca\n}\n", addr.Port, name, alpn)
 		return os.WriteFile(filepath.Join(dir, "fixture.g"), g.Bytes(), 0600)
 	}
 	var header bytes.Buffer

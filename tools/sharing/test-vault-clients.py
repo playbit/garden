@@ -59,7 +59,7 @@ def run(secret, alternate):
 
     def refused(op, *args, code):
         result = garden(op, *args, check=False)
-        assert result.returncode and f"({code})" in result.stderr, result.stdout + result.stderr
+        assert result.returncode and (f"({code})" in result.stderr or f"refused: {code} (" in result.stderr), result.stdout + result.stderr
 
     try:
         boot(display=True)
@@ -67,15 +67,18 @@ def run(secret, alternate):
         large = push("swell.bin")
         assert first != other
         a, b = "vault-fixture-a", "vault-fixture-b"
-        start(push("vault_client/reader.g.bin"), "early-grant", "clipboard",
-              marker=b"vault fixture took envelope before main")
         start(other, "raw-parent", marker=b"vault fixture raw reader kept its channel")
         start(first, a, marker=b"vault fixture has no grant")
         start(first, a, "clipboard", marker=b"vault fixture has clipboard only")
         window = push("vault_client/window.g.bin")
-        refused("start", large, "window", "client", "vault", "clipboard", "ram=2", code=-5)
+        # Refuse extra grants on a binary with no such parameter. Test RAM separately.
+        refused("start", large, "window", "client", "vault", "clipboard", "ram=2", code=-1)
+        refused("start", large, "window", "client", "ram=2", code=-5)
         graphical = start(window, "window", "client", "vault", "clipboard",
                           marker=b"vault fixture connected to all three services")
+        # The launcher cannot synthesize a custom record. A rejected
+        # replacement must leave the running window and its grants intact.
+        refused("start", push("entry_note.g.bin"), "window", "client", code=-1)
         rights = re.findall(r"^slot \d+: Channel ([^,]+),", garden("caps", graphical).stdout, re.M)
         assert sorted(rights) == sorted(["SEND", "RECV"] * 2 + [
             "SEND|DUPLICATE|TRANSFER", "RECV|DUPLICATE|TRANSFER"]), rights
@@ -83,7 +86,7 @@ def run(secret, alternate):
         one = start(first, a, "vault", "clipboard", marker=b"vault fixture build 1 reads owner 1")
         adapter.wait_log(instance, b"vault fixture opened clipboard second")
         adapter.wait_log(instance, b"vault fixture quotas passed")
-        # The boot envelope and service ends all belong to the started cell.
+        # Only the granted service ends remain after entry.
         channel_rights = re.findall(r"^slot \d+: Channel ([^,]+),", garden("caps", one).stdout, re.M)
         assert "RECV" in channel_rights and "SEND" in channel_rights
         assert all(r in ("SEND", "RECV") for r in channel_rights), channel_rights
@@ -92,7 +95,8 @@ def run(secret, alternate):
         three = start(other, "third", "vault", marker=b"vault fixture build 2 reads owner 2")
         refused("start", other, "fourth", "vault", code=-5)  # AP occupies the fourth slot.
         # Both CHECK_IMAGE outcomes at capacity. A refusal leaves its writer live.
-        refused("start", large, a, "vault", "ram=2", code=-5)
+        refused("start", large, a, "vault", "ram=2", code=-1)
+        refused("start", large, a, "ram=2", code=-5)
         assert re.search(rf"^cell {one}: {a}, (waiting|runnable),", garden("cells").stdout, re.M)
         one = start(other, a, "vault", marker=b"vault fixture build 2 reads owner 1")
         refused("retire", a, code=-7)

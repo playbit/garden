@@ -62,9 +62,8 @@ fn reopened service ref std.fs.Root, s ref std.fs.Session, scope int = {
   print "fs: leaf replacement and scoped close receipts reopened\n"
 }
 
-fn main = {
+fn main endpointroot wchan std.fs.Attach = {
   use std.fs
-  let endpointroot, _ = endpoint fs.Attach
   var service = fs.Root { endpointroot }
   var s = fs_client.connected (ref service)
   let previous = fs.recover s (fs_client.id 25)

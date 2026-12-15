@@ -16,8 +16,8 @@ type Node = rec next Next, n Count
 fn same x T -> T = x
 fn hello out wchan Msg, n Count -> bool = send out (encode Hello { 1, i32 (int n), true })
 fn half n Count -> Maybe = if n > LIMIT then None else Some (n / 2)
-fn main = {
-  let out, inbox = endpoint Msg
+fn main incoming cap Mailbox = {
+  let out, inbox = std.mailbox.split Msg incoming
   let m = try memcreate 4096
   try sendraw out (encode Hello { 2, -1, false }) (Some m)
   try send out (encode Hello { 3, 0, true })

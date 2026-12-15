@@ -1,7 +1,6 @@
 -- Exercise the publication limit with live edits and plenty of disk space.
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected (ref root)
   let n = sys.fs.GENERATIONS

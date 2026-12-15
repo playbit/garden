@@ -40,7 +40,7 @@ def run(host):
         fixtures = pong.REPO / "tests/fixtures/vault-account"
         shutil.copytree(fixtures, tree / "tests/accounttier")
         for op in range(7):
-            (tree / f"tests/accounttier/quota{op}.g").write_text(f"fn main = tests.accounttier.quota.run {op}\n")
+            (tree / f"tests/accounttier/quota{op}.g").write_text(f"fn main startup std.start.Grants = tests.accounttier.quota.run startup {op}\n")
         artifacts = pong.BUILD / tag
         artifacts.mkdir()
 

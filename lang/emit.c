@@ -246,6 +246,7 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
         return;
     }
     switch (x->kind) {
+        case TY_UNIT:   sappend(buf, max, "unit"); return;
         case TY_REC:
         case TY_ENUM:   sappend(buf, max, "%s", def_cstr(em, x->a, tmp)); return;
         case TY_OPT:    sappend(buf, max, "opt_"); break;
@@ -568,7 +569,7 @@ static void holder_fns(struct emitter* em, uint32_t t) {
         ebuf_printf(
             &em->types,
             "static __attribute__((unused)) int64_t g_pack_%s(void* dst, const %s* src) {\n"
-            "    if (sizeof *src > SYS_MSG_MAX) G_FAIL(\"message larger than SYS_MSG_MAX\\n\");\n"
+            "    if (sizeof *src > SYS_MSG_MAX) return -1;\n"
             "    struct g_wire_tail tail = { dst, sizeof *src };\n"
             "    memcpy(dst, src, sizeof *src);\n"
             "    g_hkeep_%s(dst, src, &tail);\n"
@@ -1713,6 +1714,7 @@ static void emit_prologue(struct emitter* em) {
         "    uint32_t n;\n"
         "    uint32_t i;\n"
         "    uint32_t recs;\n"
+        "    uint32_t entry_kinds;\n"
         "};\n"
         "\n");
     ebuf_printf(
@@ -1799,8 +1801,9 @@ static void emit_prologue(struct emitter* em) {
             "const uint32_t cell_stack_count = SYS_DATA_STACKS_MAX; /* %u static, the rest the "
             "coroutines' */\n"
             "struct g_co; /* a coroutine's frame: lang/crt.c, below */\n"
-            "static void g_enter(uint64_t entry); /* a spawned cell's root: lang/crtbedrock.c */\n"
-            "static void g_boot_start(void);      /* boot and event channels before entry */\n",
+            "static int32_t g_enter(uint64_t entry); /* a spawned cell's root: lang/crtbedrock.c "
+            "*/\n"
+            "static void g_events_start(void);      /* boot and event channels before entry */\n",
             em->st->count);
     } else {
         ebuf_printf(&em->decls, "const uint32_t cell_stack_count = %u;\n", em->st->count);
@@ -1852,6 +1855,50 @@ static void emit_assets(struct emitter* em) {
     eclose(em);
 }
 
+/* The trailer and the entry check agree on which direct native peer fits. */
+static const char* native_peer(struct emitter* em, uint32_t arg) {
+    const struct type* t = ty(em, arg);
+    if (t->kind == TY_RCHAN)
+        return "SYS_RIGHT_RECV";
+    if (t->kind == TY_WCHAN)
+        return "SYS_RIGHT_SEND";
+    if (t->kind == TY_CAP && t->a == CAP_MAILBOX)
+        return "SYS_RIGHT_SEND | SYS_RIGHT_RECV";
+    return NULL;
+}
+
+/* Import into the entry frame before any initializer can poll. */
+static void emit_argument(struct emitter* em, uint32_t arg, uint32_t g) {
+    struct checker* ck = em->ck;
+    char            elem[CX_MAX], rn[CX_MAX];
+    if (!msg_bedrock_ok(em, arg, elem, 1))
+        return;
+    if (varsize(em, arg)) {
+        uint32_t param = at(em, ck->defs[ck->gnodes[g].def].node)->a;
+        uint32_t stack = item_stack(em, g, param);
+        if (stack == NO_STACK) {
+            refuse(em, E_SCHEMA, "Schema", "entry array has no data stack");
+            return;
+        }
+        char key[32], ptr[CX_MAX];
+        snprintf(key, sizeof key, "%u", em->st->ginfo[g].base + stack);
+        stack_ptr(em, arg, key, STACK_HEADER, ptr);
+        eline(em, "if (!boot->entry) {");
+        em->indent++;
+        held_init(em, arg, ptr);
+        eline(em, "g_argument(%u, %s, 0);", argument_tag(em, arg), ptr);
+        eclose(em);
+        return;
+    }
+    const char* peer = native_peer(em, arg);
+    eline(
+        em,
+        "if (!boot->entry) g_argument(%u, &g_cos[slot].u->fr_%s.p0, %s);",
+        argument_tag(em, arg),
+        root_name(em, g, rn),
+        peer ? peer : "0");
+}
+
 /* cell_main: the persistent roots read, the globals' initializers, then
  * CELL_READY, which ends the cell's start (cell/cell.h, cell_starts_itself),
  * then main. If main returns, the runtime exits the cell with 0. In a
@@ -1860,8 +1907,7 @@ static void emit_assets(struct emitter* em) {
  * spawn started runs the root its entry names instead, with its own copy of
  * the globals (lang.md 4, "Cells"), and reads every root from its own
  * table when its spawn named it (g_entry_named, lang/crtbedrock.c), none when
- * not, since it has no table; its g_enter rings CELL_READY once the first
- * message is verified (lang/crtbedrock.c). */
+ * not, since it has no table. Both imports precede globals and CELL_READY. */
 static uint32_t emit_main(struct emitter* em, uint32_t d) {
     char name[CX_MAX];
     em->temps = 0;
@@ -1909,20 +1955,27 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     /* A function spawn has no boot endpoint (boot_cap == 0), but needs
      * its event channels too. Open them before any global initializer. */
     if (em->co->conc)
-        eline(em, "g_boot_start();");
-    emit_globals(em);
+        eline(em, "g_events_start();");
+    uint32_t params = ty(em, em->ck->defs[d].type)->a;
     uint32_t g = inst_of_def(em, d);
     if (em->co->conc) {
-        uint32_t tag = root_tag(em, g); /* main is the first root: tag 1 */
-        eline(em, "if (boot->entry != 0) {");
-        em->indent++;
-        eline(em, "g_enter(boot->entry);");
-        eline(em, "return;");
-        eclose(em);
-        eline(em, "cell_ready();");
-        eline(em, "g_sched(g_co_new(%u, 0));", tag); /* main: the static stacks */
-    } else {
-        eline(em, "cell_ready();");
+        uint32_t tag = root_tag(em, g);
+        eline(em, "int32_t slot = boot->entry ? g_enter(boot->entry) : g_co_new(%u, 0);", tag);
+    }
+    if (params) {
+        em->ck->def = d;
+        em->ck->stmt = 0;
+        emit_argument(em, ty(em, params)->a, g);
+        em->ck->def = 0;
+    } else
+        eline(
+            em,
+            "if (boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0) G_FAIL(\"drop boot\\n\");");
+    emit_globals(em);
+    eline(em, "cell_ready();");
+    if (em->co->conc)
+        eline(em, "g_sched(slot);");
+    else {
         eline(em, "%s();", inst_need(em, g, name));
     }
     em->indent--;
@@ -2025,15 +2078,14 @@ uint32_t emit(
             check_unresolved(ck, true, "fn main");
             return ck->errors - errors;
         }
-        const struct node* fn = at(em, ck->defs[d].node);
-        if (ck->defs[d].kind != D_FN || fn->a != 0 || fn->b != 0 || fn->c == 0) {
+        if (ck->defs[d].kind != D_FN || program_arg(ck, d) == TY_ERR) {
             ck->def = d;
             ck->stmt = 0;
             check_error(
                 ck,
                 8,
                 "Type",
-                "a program's root is a function with no parameters, no result and a body");
+                "a program needs a body, no result and at most one transferable argument");
             return ck->errors - errors;
         }
         emit_prologue(em);
@@ -2068,15 +2120,13 @@ uint32_t emit(
             EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX);
         return UINT32_MAX;
     }
-    /* Whole-text builds can run extra initializers. A named root that has
-     * no single concrete prog type can still be run as a standalone binary. */
-    int     catalog = !runtime && !ck->whole_text && ck->defs[d].boot != TY_ERR;
+    int     catalog = !runtime && !ck->whole_text;
     uint8_t boot[32];
     if (!runtime && !ck->whole_text && !ck->executable
         && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
         return UINT32_MAX;
     if (catalog) {
-        uint32_t t = type_plain(ck, ck->defs[d].boot);
+        uint32_t t = type_plain(ck, program_arg(ck, d));
         if (hash_boot_type(hs, ck, t, boot) != HASH_OK)
             return UINT32_MAX;
     }
@@ -2088,7 +2138,9 @@ uint32_t emit(
     out_bytes(out, em->code.s, em->code.len);
     if (!catalog)
         return 0;
-    char code[161], type[161], full[DEF_STR_MAX];
+    char        code[161], type[161], full[DEF_STR_MAX];
+    uint32_t    arg = program_arg(ck, d);
+    const char* peer = native_peer(em, arg);
     hash_literal(ck->program_hash[d], code);
     hash_literal(boot, type);
     def_str(ck, d, full);
@@ -2105,10 +2157,13 @@ uint32_t emit(
         out,
         "\nstatic const struct sys_program g_program "
         "__attribute__((used, section(\".garden.program\"))) = "
-        "{SYS_PROGRAM_MAGIC, {{%s},{%s}}, %u, \"%s\"};\n",
+        "{SYS_PROGRAM_MAGIC, {{%s},{%s}}, %u, %s, \"%s\"};\n",
         code,
         type,
         em->named[inst_of_def(em, d)] || ck->storage_count > 1,
+        arg == TY_UNIT ? "0"
+        : peer         ? peer
+                       : "SYS_PROGRAM_VALUE",
         word);
     return 0;
 }

@@ -1,5 +1,5 @@
 -- A known program, independent of the boot messages. The fixture supplies
--- its identities at build time from a separately compiled endpoint int.
+-- its identities at build time from a separately compiled wchan int entry.
 fn main = {
   use sys.bootstrap
   let target = bootstrap.Program { expected.code (), expected.digest () }

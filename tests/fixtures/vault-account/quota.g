@@ -1,8 +1,9 @@
 -- A fills its last KiB locally and B fills it with a marked row. Freeing
 -- the local item increases capacity without changing the selected KVT.
-fn run op int = {
+fn run startup std.start.Grants, op int = {
   use std.vault
-  var v = try vault.open ()
+  var grants = startup
+  var v = try vault.open (ref grants)
   var bytes = arr 1024 byte
   bytes[0] = 93
   if op == 0 then {

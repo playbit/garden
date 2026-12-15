@@ -1217,6 +1217,13 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
             walk_global(st, d);
         }
     }
+    /* The entry argument arrives from another cell. Handles sent over it
+     * need Bedrock placement too, just as for an argument of spawn cell. */
+    if (ck->root && ck->defs[ck->root].kind == D_FN) {
+        uint32_t param = ck->u->nodes[ck->defs[ck->root].node].a;
+        if (param)
+            place_export(st, param);
+    }
     place_finish(st);
     graph_bases(st);
     if (ck->errors == errors && out != NULL) {

@@ -80,8 +80,7 @@ fn pending d cap Display, tx wchan cap Display, back wchan cap Display = {
   try send back d
 }
 
-fn main = {
-  let _, boot = endpoint std.scene.host.Boot
+fn main boot rchan std.scene.host.Boot = {
   var grant = try recv boot
   assert grant.kind == u32 sys.BootDisplay
   let device = grant.display

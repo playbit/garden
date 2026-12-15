@@ -160,24 +160,7 @@ void emit_runtime_enter(struct emitter* em) {
     struct checker* ck = em->ck;
     struct ebuf*    b = &em->decls;
     char            rn[CX_MAX];
-    /* Before main: the boot channel's record, when the program has an
-     * endpoint T and Bedrock gave the cell a boot Channel (lang/cmsg.c xendpoint
-     * keeps the one message type of it). */
-    ebuf_put(b, "static void g_boot_start(void) {\n");
-    if (em->envelope_tag)
-        ebuf_printf(
-            b,
-            "    if (g_boot->boot_grants) g_envelope_chan = g_chan_import(g_boot->boot_cap, 1, "
-            "%u);\n",
-            em->envelope_tag);
-    if (em->boot_tag != 0) {
-        ebuf_printf(
-            b,
-            "    if (!g_envelope_chan && g_boot->boot_cap != 0) {\n"
-            "        g_boot_chan = g_boot_open(%u);\n"
-            "    }\n",
-            em->boot_tag);
-    }
+    ebuf_put(b, "static void g_events_start(void) {\n");
     if (em->changes_tag)
         ebuf_put(b, "    g_changes_chan = g_events_open(G_REPLICA_CHANGES, 0);\n");
     if (em->frames_tag != 0) {
@@ -221,7 +204,7 @@ void emit_runtime_enter(struct emitter* em) {
     ebuf_put(
         b,
         "/* The entry of a spawned cell (lang.md 4, docs/mailbox.md 6). */\n"
-        "static void g_enter(uint64_t entry) {\n"
+        "static int32_t g_enter(uint64_t entry) {\n"
         "    const struct sys_event* e = cell_event_next();\n"
         "    struct g_xfer           x;\n"
         "    int32_t                 slot = 0;\n"
@@ -279,7 +262,7 @@ void emit_runtime_enter(struct emitter* em) {
         i = 0;
         for (uint32_t l = ty(em, sig)->a; l != 0 && i < count; l = ty(em, l)->b, i++) {
             uint32_t tag = msg_tag(em, type_subst(ck, ty(em, l)->a, gn->bindings));
-            ebuf_printf(b, "            g_msg_in(%u, &a.p%u, &x, 0);\n", tag, i);
+            ebuf_printf(b, "            g_msg_in(%u, &a.p%u, &x, 0, 0);\n", tag, i);
         }
         ebuf_put(
             b,
@@ -294,7 +277,7 @@ void emit_runtime_enter(struct emitter* em) {
             uint32_t tag = msg_tag(em, type_subst(ck, ty(em, l)->a, gn->bindings));
             ebuf_printf(
                 b,
-                "        g_msg_in(%u, &a.p%u, &x, 1);\n"
+                "        g_msg_in(%u, &a.p%u, &x, 1, 0);\n"
                 "        g_cos[slot].u->fr_%s.p%u = a.p%u;\n",
                 tag,
                 i,
@@ -309,7 +292,6 @@ void emit_runtime_enter(struct emitter* em) {
         "    default: G_FAIL(\"spawn: an entry the binary does not have\\n\");\n"
         "    }\n"
         "    cell_event_done();\n"
-        "    cell_ready(); /* the start is done: the root runs next */\n"
-        "    g_sched(slot);\n"
+        "    return slot;\n"
         "}\n");
 }

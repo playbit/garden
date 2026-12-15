@@ -23,7 +23,8 @@ type Trailer = rec
   magic arr 8 byte,
   code arr 32 byte,
   boot arr 32 byte,
-  named u32,
+  named u16,
+  direction u16,
   word arr 64 byte
 
 fn equal a arr 32 byte, b arr 32 byte -> bool = {
@@ -33,16 +34,18 @@ fn equal a arr 32 byte, b arr 32 byte -> bool = {
 
 -- The starter knows the root's boot type. For a child the catalog
 -- records the checked trailer's type and spawn prog supplies its own.
+-- A value, no argument or a subset of the two Channel directions.
 fn read program Program, expected opt arr 32 byte -> opt Image = {
   let size, result = std.binary_cache.read program.digest
   var bytes = arr 140 byte
   if let memory = result then {
     if size < bytes.len || !memread memory (size - bytes.len) bytes then return None
     let trailer = try decode Trailer bytes
-    for i in 0..8 { if trailer.magic[i] != "GRNPRG1\0"[i] then return None }
+    for i in 0..8 { if trailer.magic[i] != "GRNPRG4\0"[i] then return None }
     if !equal trailer.code program.code then return None
     if let boot = expected then { if !equal trailer.boot boot then return None }
     if trailer.named > 1 || trailer.word[63] != 0 then return None
+    if trailer.direction != 1 && trailer.direction & 0xfff3 != 0 then return None
     return Some Image { memory, size, trailer.boot }
   }
   return None
@@ -80,15 +83,15 @@ fn install authority ref cap Instance, closure ref Closure, boot arr 32 byte, su
   None
 }
 
-type Grants T = rec heap opt cap Space, data opt cap Space, boot opt rchan T
+type Grants T = rec heap opt cap Space, data opt cap Space, argument opt T
 
--- On refusal the unmoved Spaces and reader die here. The caller keeps
+-- On refusal the unmoved Spaces and argument die here. The caller keeps
 -- the frozen root image for retry and owns the Cell on success.
-fn start authority ref cap Instance, root ref Root, budget int, reader rchan T -> int, opt cell = {
+fn start authority ref cap Instance, root ref Root, budget int, argument T -> int, opt cell = {
   let opened, heap, data = std.instance.spaces authority "#system"
   if opened < 0 then return opened, None
-  var grants = Grants { heap, data, Some reader }
-  let index, _, owner = std.instance.start authority "#system" root.image.memory root.image.size root.assets budget grants.heap grants.data grants.boot
+  var grants = Grants { heap, data, Some argument }
+  let index, _, owner = std.instance.start authority "#system" root.image.memory root.image.size root.assets budget grants.heap grants.data grants.argument
   index, owner
 }
 
@@ -155,9 +158,7 @@ fn supervise slots ref cap Space, promote bool, running arr 32 byte, replies rch
   if status != 0 then exit 1
 }
 
-fn main = {
-  let output, events = endpoint std.instance.Boot
-  drop output
+fn main events rchan std.instance.Boot = {
   var catalog = Catalog { }
   var grants = std.instance.Boot { }
   var words = std.instance.Boot { }
@@ -174,11 +175,8 @@ fn main = {
   var closure = try selected slots words.index
   var root = try install authority closure (startup ()) catalog
   drop events
-  let tx, rx = channel Startup 1
   let ready, replies = channel int 1
-  try send tx Startup { ready }
-  drop tx
-  let _, owner = start authority root (64 * 1024 * 1024) rx
+  let _, owner = start authority root (64 * 1024 * 1024) Startup { ready }
   drop root
   supervise slots (words.index == 0 && words.flags & 4 != 0) closure.selection replies (try owner)
 }

@@ -22,7 +22,6 @@ static const struct builtin builtins[] = {
     { "nop", "-> int", SB_NONE }, /* Decision: the slot's result, 0, so that a program can read
                                      it, which makes the call synchronous (lang/ccall.c) */
     { "cpuTicks", "-> int", SB_NONE },
-    { "std.start.envelope", "-> opt rchan T", SB_ENVELOPE },
     { "cpuHz", "-> int", SB_NONE },
     /* Decision: opt, None for any refusal of Bedrock's: another cell's use of Bedrock's
      * pool, or the size of an object another cell sent, must not end this
@@ -46,6 +45,7 @@ static const struct builtin builtins[] = {
     { "std.mailbox.post", "wchan T, T -> bool", SB_NONE },
     { "std.mailbox.packets", "cap Mailbox -> wchan arr byte, rchan Packet", SB_NONE },
     { "std.mailbox.duplicate", "ref cap Mailbox -> opt cap Mailbox", SB_NONE },
+    { "std.mailbox.split", "cap Mailbox -> wchan T, rchan T", SB_SPLIT },
     { "std.mailbox.open", "cap Mailbox -> wchan arr byte, rchan arr byte", SB_NONE },
     { "std.mailbox.padded", "ref rchan T, int, u32 -> bool", SB_NONE },
     { "std.mailbox.valid", "ref rchan T -> bool", SB_NONE },
@@ -69,10 +69,14 @@ static const struct builtin builtins[] = {
       "ref cap Instance, ref cap Memory, int, arr 32 byte, arr 32 byte, arr 32 byte, "
       "ref opt cap Memory -> int",
       SB_NONE },
+    { "std.instance.start0",
+      "ref cap Instance, str, ref cap Memory, int, ref opt cap Memory, int, ref opt cap Space, ref "
+      "opt cap Space -> int, u64, opt cell",
+      SB_NONE },
     { "std.instance.start",
       "ref cap Instance, str, ref cap Memory, int, ref opt cap Memory, int, ref opt cap Space, ref "
       "opt cap Space, "
-      "ref opt rchan T -> int, u64, opt cell",
+      "ref opt T -> int, u64, opt cell",
       SB_NONE },
     { "std.instance.stop", "ref cap Instance, int, u64 -> int", SB_NONE },
     { "std.instance.inspect", "ref cap Instance, u32, u64, u64, view byte -> int", SB_NONE },
@@ -102,7 +106,7 @@ static const struct builtin builtins[] = {
     { "std.kvts.insert", "str -> int", SB_NONE },
     { "std.kvts.begin", "bool -> int", SB_NONE },
     { "std.instance.identity", "-> arr 16 byte", SB_NONE },
-    { "std.replica.bootstrap", "-> rchan ReplicaBoot", SB_NONE },
+    { "std.replica.adapt", "rchan ReplicaBoot -> rchan ReplicaBoot", SB_NONE },
     { "std.replica.identify", "cap Space -> opt arr 16 byte", SB_NONE },
     { "std.replica.restrict", "cap Space -> opt cap Space", SB_NONE },
     { "std.replica.selected", "ref cap Space, view byte -> int", SB_NONE },
@@ -157,11 +161,10 @@ static const struct builtin builtins[] = {
     { "send", "wchan T, T -> bool", SB_NONE },
     { "recv", "rchan T -> opt T", SB_NONE },
     { "lend", "", SB_LEND },
-    { "clone", "", SB_CLONE },       /* clone h -> the same type: a second holder of a
-                                        wchan or rchan; of a Memory capability, one that
-                                        reads */
-    { "channel", "", SB_CHANNEL },   /* channel T, channel T n -> wchan T, rchan T */
-    { "endpoint", "", SB_ENDPOINT }, /* endpoint T -> wchan T, rchan T: the boot channel, typed */
+    { "clone", "", SB_CLONE },     /* clone h -> the same type: a second holder of a
+                                      wchan or rchan; of a Memory capability, one that
+                                      reads */
+    { "channel", "", SB_CHANNEL }, /* channel T, channel T n -> wchan T, rchan T */
     /* values (lang.md 2 and 3) */
     { "print", "", SB_PRINT }, /* the one variadic builtin, a statement */
     { "push", "", SB_PUSH },   /* push xs v -> ref T, xs a buffer T or buffer n T */
@@ -178,7 +181,7 @@ static const struct builtin builtins[] = {
     /* programs (docs/source.md 8, 11) */
     { "bedrock", "", SB_BEDROCK },
     { "binary", "", SB_BINARY },
-    { "prog", "", SB_PROG }, /* prog f -> prog T: f's code hash, T its boot endpoint's type */
+    { "prog", "", SB_PROG }, /* prog f -> prog T or prog0, according to f's parameter */
 };
 
 #define BUILTIN_COUNT (sizeof builtins / sizeof builtins[0])

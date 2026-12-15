@@ -85,9 +85,9 @@ bool table_live(const uint64_t table[2]);
  * binary, assets one plus the object its blobs are in or 0, heap and store
  * the caller's capabilities, which move, and boot and sync the endpoints
  * that enter its table, or NULL. A child, under the caller, root NULL: a
- * catalog program at main, entry.program, with boot as its boot endpoint,
- * or the caller's binary at the function entry.index with the payload and
- * caps as its first message; without word (NULL), named by the parent's
+ * catalog program at main, entry.program, or the caller's binary at the
+ * function entry.index. Either may have payload and caps as its first
+ * message. Without word (NULL), named by the parent's
  * name and the entry and on the binary's heap and store; with one, a word
  * the op checked, named by the parent's name, "." and the word, on the
  * binary's heap and its table, a store whose id is chained from the

@@ -1,12 +1,11 @@
 -- Same grants and main loop as sys.ap, with an ordinary C fixture as KVR
 -- and a local selection for the disposable Alice account.
-fn main = {
-  let _, input = endpoint sys.ap.Boot
+fn main input rchan sys.ap.Boot = {
   var boot = try recv input
   var compartment = try recv input
   let writer, inbox = channel arr byte 4
   var tx = writer
-  let fixture = try decode prog arr byte (sha256 "garden.fixture.apstorekvr.v1")
+  let fixture = try decode prog rchan arr byte (sha256 "garden.fixture.apstorekvr.v1")
   let _ = try spawn prog fixture inbox
   pollclosed tx
   closedcontrol ()

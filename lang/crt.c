@@ -90,6 +90,7 @@ static void rt_tables(struct emitter* em) {
         "#define G_INPUT_STASH_BYTES %s\n"
         "#define G_CHANNEL_VBYTES %u\n"
         "#define G_LOANS %u\n"
+        "#define G_CHANNEL_CAPS %u\n"
         "#define G_MAILBOX_GRANTS %u\n"
         "#define G_PREFETCH_BYTES %s\n"
         "#define G_PADDED %u\n"
@@ -106,6 +107,7 @@ static void rt_tables(struct emitter* em) {
                        : "0",
         CO_CHANNEL_VBYTES,
         (unsigned)em->co->loans,
+        (unsigned)em->channel_caps,
         (unsigned)em->mailbox_grants,
         em->prefetch ? "(SYS_CQ_ENTRIES * SYS_PAGE_SIZE)" : "0",
         (unsigned)em->padded,
@@ -215,6 +217,9 @@ static void rt_tables(struct emitter* em) {
         "    uint8_t  duplex; /* both directions own one local-only capability */\n"
         "    uint8_t  check_send; /* check local offers for size or authority */\n"
         "    uint8_t  strict, malformed; /* checked input wakes on malformed messages */\n"
+        "#if G_CONTROL_TAG\n"
+        "    uint8_t replica; /* reader using the native KVR handoff */\n"
+        "#endif\n"
         "#if G_PADDED\n"
         "    uint32_t full_kind; /* first little-endian word of the full-length record */\n"
         "    uint16_t prefix; /* short wire length; UINT16_MAX once ordinary delivery began */\n"
@@ -256,8 +261,6 @@ static void rt_tables(struct emitter* em) {
         "static uint32_t      g_sleepers;      /* coroutines parked in a select with an until case "
         "*/\n"
         "G_RT int64_t g_changes_chan;\n"
-        "G_RT int64_t g_boot_chan;     /* the program's own boot protocol */\n"
-        "G_RT int64_t g_envelope_chan; /* init's marked service grants */\n"
         "static int64_t       g_frames_chan;   /* the frame events' record, when the program has "
         "std.display.frames T */\n"
         "static int64_t       g_inputs_chan;   /* the input events', when it has std.input.events "

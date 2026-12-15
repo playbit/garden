@@ -71,11 +71,11 @@ static int g_bedrock_deliver(
 #if G_CONTROL_TAG
     /* KVR predates tagged grants. Populate the optional slots locally
      * before ordinary channel validation and ownership transfer. */
-    if (e->endpoint == g_boot->boot_cap && !n && x.n == 2) {
+    if (ch->replica && ch->tag != G_CONTROL_TAG && !n && x.n == 2) {
         static const struct sys_boot_message boot = { .gpu_recv.tag = 1, .clipboard_grant.tag = 1 };
         payload = (const uint8_t*)&boot;
         n = sizeof boot;
-    } else if (ch->tag == G_CONTROL_TAG) {
+    } else if (ch->replica && ch->tag == G_CONTROL_TAG) {
         static struct {
             uint32_t            kind, reserved;
             uint8_t             body[48];
@@ -121,7 +121,8 @@ static int g_bedrock_deliver(
     }
 #endif
     if (ok && g_msg_ok(ch->tag, payload, n)) {
-        g_msg_in(ch->tag, (void*)(uintptr_t)payload, &x, 0);
+        if (G_CHANNEL_CAPS)
+            g_msg_in(ch->tag, (void*)(uintptr_t)payload, &x, 0, ch);
         ok = x.i == x.n;
     } else {
         ok = 0;
@@ -178,7 +179,8 @@ static int g_bedrock_deliver(
             memcpy(dst, payload, (size_t)n); /* relocatable bytes in the stash */
     }
     x.i = 0;
-    g_msg_in(ch->tag, dst, &x, 1);
+    if (G_CHANNEL_CAPS)
+        g_msg_in(ch->tag, dst, &x, 1, ch);
     if (direct)
         return 2; /* read directly into the current receiver */
     if (node != 0) {

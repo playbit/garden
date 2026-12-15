@@ -22,20 +22,6 @@ static const struct type* ty(const struct emitter* em, uint32_t t) {
     return &em->ck->types[t];
 }
 
-static bool record_layout(
-    struct emitter* em, const char* name, const uint32_t* types, unsigned count) {
-    uint32_t d = names_full(em->ck, name);
-    if (!d || ty(em, type_of_def(em->ck, d))->kind != TY_REC)
-        return false;
-    uint32_t f = at(em, at(em, em->ck->defs[d].node)->a)->a;
-    for (unsigned i = 0; i < count; i++) {
-        if (!f || field_type(em->ck, f) != types[i])
-            return false;
-        f = at(em, f)->next;
-    }
-    return !f;
-}
-
 static uint32_t ntype(const struct emitter* em, uint32_t n) {
     return em->ck->ntype[n];
 }
@@ -699,7 +685,55 @@ static void xprog(struct emitter* em, uint32_t n, char* out) {
     temp_new(em, ntype(em, n), out);
     char bytes[32 * 5 + 1];
     hash_literal(em->ck->program_hash[d], bytes);
-    eline(em, "%s = (struct g_prog){{%s}};", out, bytes);
+    eline(em, "memcpy(&%s, (const uint8_t[32]){%s}, 32);", out, bytes);
+}
+
+static bool record_layout(
+    struct emitter* em, const char* name, const uint32_t* types, unsigned count) {
+    uint32_t d = names_full(em->ck, name);
+    if (!d || ty(em, type_of_def(em->ck, d))->kind != TY_REC)
+        return false;
+    uint32_t f = at(em, at(em, em->ck->defs[d].node)->a)->a;
+    for (unsigned i = 0; i < count; i++) {
+        if (!f || field_type(em->ck, f) != types[i])
+            return false;
+        f = at(em, f)->next;
+    }
+    return !f;
+}
+
+/* The legacy KVR peer sends untagged attachments. Keep its layout checks
+ * and event decoder, with the reader supplied like any other parameter. */
+static void replica_messages(struct emitter* em) {
+    uint32_t def = names_full(em->ck, "std.replica.Control");
+    uint32_t control = def ? type_of_def(em->ck, def) : TY_ERR;
+    uint32_t mailbox = type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_MAILBOX, 0), 0);
+    uint32_t reader = type_new(em->ck, TY_OPT, type_new(em->ck, TY_RCHAN, control, 0), 0);
+    uint32_t header[] = {
+        TY_U32,
+        TY_U32,
+        type_new(em->ck, TY_FIX, TY_BYTE, 248),
+        type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_INSTANCE, 0), 0),
+        type_new(em->ck, TY_FIX, TY_BYTE, 48),
+        type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_SPACE, 0), 0),
+        mailbox,
+        reader,
+        reader
+    };
+    uint32_t message[] = {
+        TY_U32,
+        TY_U32,
+        type_new(em->ck, TY_FIX, TY_BYTE, 48),
+        type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_SPACE, 0), 0),
+        mailbox
+    };
+    if (!record_layout(em, "std.replica.Boot", header, sizeof header / sizeof header[0])
+        || !record_layout(em, "std.replica.Control", message, sizeof message / sizeof message[0]))
+    {
+        refuse(em, E_SCHEMA, "Schema", "expected the std.replica.Boot and Control layouts");
+        return;
+    }
+    em->control_tag = msg_tag(em, control);
 }
 
 static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
@@ -717,7 +751,21 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_MOVEOBJ:
         case SB_OBJREF:     xchild(em, n, bi->special, out); return;
         case SB_COMMIT:     xcommit(em, n); return;
-        case SB_CHANNEL:    xchannel(em, n, out); return;
+        case SB_SPLIT:      {
+            uint32_t t = ntype(em, n);
+            uint32_t elem = ty(em, ty(em, ty(em, t)->a)->a)->a;
+            if (!msg_bedrock_ok(em, elem, v, 1))
+                return;
+            uint32_t port = args;
+            while (at(em, port)->next)
+                port = at(em, port)->next;
+            xemit(em, port, v);
+            temp_new(em, t, out);
+            eline(em, "%s.r0 = %s.r1 = g_split(%s, %u);", out, out, v, msg_tag(em, elem));
+            consume(em, port);
+            return;
+        }
+        case SB_CHANNEL: xchannel(em, n, out); return;
         case SB_LEND:
             em->lending = true;
             xemit(em, args, v);
@@ -733,8 +781,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 xdrop(em, n);
             }
             return;
-        case SB_ENDPOINT:
-        case SB_ENVELOPE:    xendpoint(em, n, out); return;
         case SB_FRAMES:
         case SB_INPUTS:      xevents(em, n, out); return;
         case SB_DECODE:      xdecode(em, n, out, NULL); return;
@@ -908,49 +954,10 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         const char* op = bi->name + 12;
         const char* a = values[0];
         const char* b = values[1];
-        if (!strcmp(op, "bootstrap")) {
-            uint32_t boot = ty(em, ntype(em, n))->a;
-            uint32_t def = names_full(em->ck, "std.replica.Control");
-            uint32_t control = def ? type_of_def(em->ck, def) : TY_ERR;
-            uint32_t mailbox = type_new(
-                em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_MAILBOX, 0), 0);
-            uint32_t reader = type_new(em->ck, TY_OPT, type_new(em->ck, TY_RCHAN, control, 0), 0);
-            uint32_t header[] = {
-                TY_U32,
-                TY_U32,
-                type_new(em->ck, TY_FIX, TY_BYTE, 248),
-                type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_INSTANCE, 0), 0),
-                type_new(em->ck, TY_FIX, TY_BYTE, 48),
-                type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_SPACE, 0), 0),
-                mailbox,
-                reader,
-                reader
-            };
-            uint32_t message[] = {
-                TY_U32,
-                TY_U32,
-                type_new(em->ck, TY_FIX, TY_BYTE, 48),
-                type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_SPACE, 0), 0),
-                mailbox
-            };
-            char elem[CX_MAX];
-            if (!msg_bedrock_ok(em, boot, elem, 1))
-                return;
-            if (!record_layout(em, "std.replica.Boot", header, sizeof header / sizeof header[0])
-                || !record_layout(
-                    em, "std.replica.Control", message, sizeof message / sizeof message[0])
-                || (em->boot_tag && em->boot_type != boot))
-            {
-                refuse(em, E_SCHEMA, "Schema", "expected the std.replica.Boot and Control layouts");
-                return;
-            }
-            em->boot_type = boot;
-            em->boot_tag = msg_tag(em, boot);
-            em->control_tag = msg_tag(em, control);
-            eline(em, "if (!g_boot_chan) G_FAIL(\"missing KVR boot input\\n\");");
-            eline(em, "%s = g_boot_chan;", out);
-            eline(em, "g_boot_chan = 0;");
-            eline(em, "g_wchan_drop(%s);", out);
+        if (!strcmp(op, "adapt")) {
+            replica_messages(em);
+            eline(em, "%s = %s;", out, a);
+            eline(em, "g_chan_at(%s)->replica = 1;", out);
         } else if (!strcmp(op, "identify")) {
             eline(em, "%s.tag = cell_replica_identify(%s, &%s.v);", out, a, out);
         } else if (!strcmp(op, "restrict")) {
@@ -1308,20 +1315,14 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             a[3]);
         return;
     }
-    if (!strcmp(bi->name, "std.instance.start") || !strcmp(bi->name, "std.instance.spaces")
-        || !strcmp(bi->name, "std.instance.stop"))
+    if (!strcmp(bi->name, "std.instance.start") || !strcmp(bi->name, "std.instance.start0")
+        || !strcmp(bi->name, "std.instance.spaces") || !strcmp(bi->name, "std.instance.stop"))
     {
         char     a[FN_PARAMS_MAX][CX_MAX];
         uint32_t bindings[FN_VARS_MAX] = { 0 };
+        bool     empty = !strcmp(bi->name, "std.instance.start0");
         if (!strcmp(bi->name, "std.instance.start")) {
-            /* Instantiate ref opt rchan T with the actual boot message type. */
-            uint32_t boot = args;
-            while (at(em, boot)->next)
-                boot = at(em, boot)->next;
-            uint32_t t = ntype(em, boot);
-            if (ty(em, t)->kind == TY_REF)
-                t = ty(em, t)->a;
-            bindings[0] = ty(em, ty(em, t)->a)->a;
+            bindings[0] = start_arg(em->ck, args);
             char elem[CX_MAX];
             if (!msg_bedrock_ok(em, bindings[0], elem, 1))
                 return;
@@ -1352,15 +1353,33 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "%s.r1.tag = %s.r2.tag = %s.r0 == 0;", out, out, out);
         } else {
             eline(em, "memset(&%s, 0, sizeof %s);", out, out);
+            uint32_t arg = empty ? TY_UNIT : bindings[0];
+            uint8_t  digest[32];
+            if (hash_boot_type(em->hs, em->ck, type_plain(em->ck, arg), digest) != HASH_OK) {
+                refuse(em, E_SCHEMA, "Schema", "the argument exceeds the hash graph limits");
+                return;
+            }
+            char type[161], present[CX_MAX + 16] = "", ptr[CX_MAX + 8] = "0";
+            char pack[CX_MAX * 2 + 48] = "0", tn[CX_MAX];
+            hash_literal(digest, type);
+            if (!empty) {
+                snprintf(present, sizeof present, " && %s->tag", a[8]);
+                snprintf(ptr, sizeof ptr, "&%s->v", a[8]);
+                if (slice_message(em->st, arg))
+                    snprintf(pack, sizeof pack, "g_pack_%s(g_bounce, %s)", tname(em, arg, tn), ptr);
+            }
             eline(
                 em,
-                "%s.r0 = %s->tag && %s->tag && %s->tag ? "
-                "g_instance_start(*%s, g_slice_data(&%s), g_slice_len(&%s), *%s, %s, "
-                "%s->tag ? %s->v : 0, %s, %s->v, %s->v, %s->v, &%s.r1, &%s.r2.v) : SYS_E_INVALID;",
+                "%s.r0 = %s->tag && %s->tag%s ? "
+                "g_instance_start((const uint8_t[32]){%s}, *%s, g_slice_data(&%s), "
+                "g_slice_len(&%s), *%s, %s, "
+                "%s->tag ? %s->v : 0, %s, %s->v, %s->v, %s, %u, %s, &%s.r1, &%s.r2.v) : "
+                "SYS_E_INVALID;",
                 out,
                 a[6],
                 a[7],
-                a[8],
+                present,
+                type,
                 a[0],
                 a[1],
                 a[1],
@@ -1371,13 +1390,15 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 a[5],
                 a[6],
                 a[7],
-                a[8],
+                ptr,
+                empty ? 0 : argument_tag(em, arg),
+                pack,
                 out,
                 out);
             eline(em, "if (%s.r0 >= 0) {", out);
             em->indent++;
             eline(em, "%s.r2.tag = 1;", out);
-            for (int i = 6; i <= 8; i++)
+            for (int i = 6; i < (empty ? 8 : 9); i++)
                 eline(em, "memset(%s, 0, sizeof *%s);", a[i], a[i]);
             eclose(em);
         }

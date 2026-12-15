@@ -32,7 +32,7 @@ flowchart LR
 - **A Channel is a pair of endpoints.** `SYS_OBJ_CHANNEL` is one
   endpoint of a pair; a capability names an endpoint with SEND, RECV or
   both. The boot Channel, the gateway's port and the peer port are one
-  capability each, and `endpoint T` in the language is two handles over
+  capability each, and `std.mailbox.split T port` gives two handles over
   one capability. The compositor and the GPU's cell hold their end of
   each client's Channel as two, a clone with SEND and one with RECV,
   which init makes from the one end (cell/sys.h, `SYS_BOOT_CLIENT`): a
@@ -719,24 +719,36 @@ sequenceDiagram
   capabilities, so a Channel it held closes after its name is free,
   which is how a spawner learns that it may spawn the name again.
 - **`CELL_SPAWN`** 35 selects main in a separately built G binary.
-  Slot word `a` points to a `struct sys_cell_spawn`, 448 bytes, word `b`
+  Slot word `a` points to a `struct sys_cell_spawn`, 480 bytes, word `b`
   gives its size, and words `c` to `f` are zero. Its `instance` 0 makes a
   child, under the caller; the same op with the Instance handle with
   WRITE there makes a root, under the instance, from a binary (docs/m6.md
   5), and a root's fields are zero for a child.
-  The child's `key` holds the two 32-byte digests for code and boot message type.
+  The child's `key` holds the two 32-byte digests for code and argument type.
   `names` and `names_count` give the address and count of fixed-width namespace names.
-  `boot` moves a Channel endpoint, as an attachment of `MSG_SEND`, and grants the child exactly one
-  of SEND and RECV and optionally DUPLICATE and TRANSFER. The caller must
-  hold TRANSFER and every right it grants. `name` holds the child's word
+  Both kinds of start can supply one Channel value. A nonzero `payload`
+  IPA distinguishes a present empty value from no argument. `bytes` is
+  at most 4,000. `caps` addresses `ncaps` attachments, at most eight,
+  checked as for `MSG_SEND` with moves only. Independent roots have a
+  separate share and cannot take Space attachments. The native root's
+  `boot` and `sync` are mutually exclusive with a payload.
+  `name` holds the child's word
   under its caller's name, or is empty for the program's own word or
   none. Flags are zero. Under the lock Bedrock resolves the
   code hash to a trusted binary, checks the
-  expected boot message type against its trailer, matches the
+  expected argument type against its trailer, matches the
   supplied names against main's reads and writes, and checks the spawner's
   snapshot and transfer rights. An accepted child runs at entry zero,
-  with the transferred capability in `boot_cap` and its directions in
-  `boot_rights`. Its heap key covers the parent chain, word and program
+  with its argument in the first completion event, endpoint zero. The
+  low four bits of `entry_kinds` describe the first attachment, then
+  four bits per following attachment. A Channel reports writer, reader
+  or duplex. Other attachments report their object kind. Bedrock derives
+  these from the transferred rights and objects. It checks the direction
+  of a single-end program before admission. The receiver checks the
+  record and the kinds of its active fields before importing any handle.
+  A refusal leaves the caller's handles intact. A receiver failure
+  releases the admitted handles with the cell.
+  Its heap key covers the parent chain, word and program
   hash. A named table uses the existing parent-chain and word rule.
   Its Cell object, startup notification and resource share follow the
   function-spawn path, and Bedrock writes the child's slot and incarnation
@@ -1202,7 +1214,7 @@ docs/measurements/lang-b2-mailbox.md:
 Each is a `Decision:` comment at the place in the code.
 
 1. **A Channel is a pair of endpoints; each direction is a mailbox.**
-   `endpoint T` is two handles over one capability (section 1).
+   `std.mailbox.split` gives two handles over one capability (section 1).
 2. **Close by count, drain then CLOSED, no close op.** Bedrock makes every
    capability, so the counts are exact, and a close op would be a second
    way to say what a drop says (section 2).

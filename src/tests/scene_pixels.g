@@ -234,9 +234,9 @@ fn canvases g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.pain
   }
 }
 
-fn main = {
+fn main startup cap Mailbox = {
   use std.wgpu
-  wgpu.run { g =>
+  wgpu.run startup { g =>
     use std.scene.store std.paint
     let adapter = try wgpu.requestadapter g
     let device = try wgpu.adapter.requestdevice g adapter

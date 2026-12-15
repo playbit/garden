@@ -230,8 +230,7 @@ static int def_text(const struct mdef* d, int short_form, char* out, size_t max)
              + snprintf(
                    out + n,
                    max - (size_t)n,
-                   "type %s = rec name buffer 64 byte, about buffer 256 byte, main prog arr "
-                   "byte\n",
+                   "type %s = rec name buffer 64 byte, about buffer 256 byte, main prog0\n",
                    d->name);
     }
     if (d->kind == K_APP) {
@@ -3090,7 +3089,7 @@ static void blob_case(void) {
         text,
         sizeof text,
         "const LOGO str = blob \"%s\"\n\nconst THEIRS str = blob \"%s\"\n\n"
-        "fn reader = { let w, _ = endpoint int\n  try send w THEIRS.len }\n\n"
+        "fn reader w wchan int = {\n  try send w THEIRS.len }\n\n"
         "fn main = { let w, _ = channel int\n  let _ = try spawn prog reader w\n"
         "  assert LOGO.len >= 0 }",
         word,

@@ -7,9 +7,8 @@
 --   python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"
 -- run: spoil: the identity does not read
 
-fn main = {
-  use std.vault sys.ap
-  let _, input = endpoint ap.Boot
+fn main input rchan sys.ap.Boot = {
+  use std.vault
   let _ = try recv input
   var compartment = try recv input
   let tovault = compartment.tovault
@@ -18,6 +17,6 @@ fn main = {
   for slot in 1..std.account.KEYSLOTS + 1 {
     assert vault.keep v (std.account.keyname (byte slot)) "an abandoned key" vault.Derives == vault.Ok
   }
-  assert vault.put v ap.account.IDENTITY "not an identity" == vault.Ok
+  assert vault.put v sys.ap.account.IDENTITY "not an identity" == vault.Ok
   print "spoil: the identity does not read\n"
 }

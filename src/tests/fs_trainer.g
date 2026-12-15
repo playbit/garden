@@ -2,10 +2,9 @@
 -- which session may publish. Both have exactly the same client type.
 type Directories = rec input std.fs.Session, output std.fs.Session
 
-fn main = {
+fn main supplied Directories = {
   use std.fs
-  let _, inbox = endpoint Directories
-  var dirs = try recv inbox
+  var dirs = supplied
   let input = ref dirs.input
   let output = ref dirs.output
   let set = fs_moves.reader input "set"

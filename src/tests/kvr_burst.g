@@ -2,9 +2,9 @@
 -- Drive the production hint and turn logic without reading
 -- between revisions. At 56 bytes per CHANGED the burst exceeds both
 -- the peer port and the link buffers. tests/kvr.py checks the last hints.
-fn main = {
+fn main startup cap Mailbox = {
   use sys.replicator
-  let tx, rx = endpoint arr byte
+  let tx, rx = std.mailbox.split arr byte startup
   replicator.handles.peer = Some tx
   replicator.identity = std.instance.identity ()
   replicator.sayhello 1

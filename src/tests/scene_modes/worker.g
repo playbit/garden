@@ -7,12 +7,12 @@
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_modes/worker.g.bin
 -- run: scene_modes: worker: frame sha256 <hex>
 -- run: scene_modes: shown
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene std.scene.host
   let shows = try memcreate (W * H * 4)
   let reads = clone shows
   let px = try map reads
-  let gputx, gpurx = endpoint std.wgpu.Note
+  let gputx, gpurx = std.mailbox.split std.wgpu.Note startup
   let down, inbox = channel scene.Msg 16
   let out, up = channel host.Up
   let _ = try spawn cell scene.worker.serve gputx gpurx down up (u32 W) (u32 H) shows

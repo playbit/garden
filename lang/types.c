@@ -349,8 +349,8 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
 }
 
 int type_word_at(const struct checker* ck, uint32_t tok) {
-    return scalar_of_word(ck, tok) != 0 || con_of_word(ck, tok) != TY_NONE
-        || tok_is(ck, tok, "str");
+    return scalar_of_word(ck, tok) != 0 || con_of_word(ck, tok) != TY_NONE || tok_is(ck, tok, "str")
+        || tok_is(ck, tok, "prog0");
 }
 
 uint8_t type_counted(uint8_t kind) {
@@ -559,6 +559,8 @@ uint32_t resolve_type_name(struct checker* ck, uint32_t tok) {
     if (ck->u->toks[tok].kind == T_UPPER) {
         return resolve_type_app(ck, tok, NULL, 0);
     }
+    if (tok_is(ck, tok, "prog0"))
+        return type_new(ck, TY_PROG, TY_UNIT, 0);
     if (tok_is(ck, tok, "str")) {
         return type_new(ck, TY_SLICE, TY_BYTE, 0); /* str is slice byte (lang.md 3, "Slices") */
     }
@@ -576,6 +578,8 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
     const struct node* t = &ck->u->nodes[n];
     switch (t->kind) {
         case N_TPRIM: {
+            if (tok_is(ck, t->tok, "prog0"))
+                return type_new(ck, TY_PROG, TY_UNIT, 0);
             if (tok_is(ck, t->tok, "str")) {
                 return type_new(ck, TY_SLICE, TY_BYTE, 0);
             }
@@ -1220,6 +1224,10 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         case TY_OPEN:
         case TY_OBJ:
         case TY_PROG:
+            if (ty->kind == TY_PROG && ty->a == TY_UNIT) {
+                tw_puts(w, "prog0");
+                break;
+            }
             tw_puts(w, con_names[ty->kind]);
             tw_type(ck, w, ty->a, depth + 1);
             break;

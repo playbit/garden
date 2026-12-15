@@ -3,8 +3,7 @@
 -- A program spawn of a main that keeps a root names its cell (lang.md 4,
 -- "Cells"), and the refusal says the spawn as written, spawn prog.
 persist n int
-fn reader = {
-  let w, _ = endpoint int
+fn reader w wchan int = {
   try send w n
 }
 fn main = {

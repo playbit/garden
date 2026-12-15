@@ -44,8 +44,8 @@ type Message = rec
   author str,
   text str
 
-fn main = {
-  if let opened = std.gateway.open () then {
+fn main startup rchan std.gateway.Boot = {
+  if let opened = std.gateway.open startup then {
     var h = opened
     if let held = h.gateway then {
       var g = held

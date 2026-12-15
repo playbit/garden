@@ -180,9 +180,8 @@ fn run root ref std.fs.Root, s ref std.fs.Session = {
   print "fs: discarded ancestors, scoped path and ID, pinned sorted listing and path bounds verified\n"
 }
 
-fn main = {
+fn main channelroot wchan std.fs.Attach = {
   use std.fs
-  let channelroot, _ = endpoint fs.Attach
   var root = fs.Root { channelroot }
   var s = fs_client.connected (ref root)
   let folder = fs.recover (ref s) (fs_client.id 2)

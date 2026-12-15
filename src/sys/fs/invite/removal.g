@@ -213,8 +213,8 @@ fn handle s ref Service, keeper ref std.vault.Link -> bool = {
   read (ref s.port) notice && apply keeper s.id previous notice head && reply (ref s.port) 0 head
 }
 
-fn main = {
-  var s = try bootservice ()
+fn main startup rchan Boot = {
+  var s = try bootservice startup
   var ok = false
   if let opened = custody s then {
     var keeper = opened

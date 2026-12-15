@@ -48,13 +48,13 @@ fn quotas v ref std.vault.Link = {
   print "vault fixture quotas passed\n"
 }
 
-fn exercise build byte = {
+fn exercise grants ref std.start.Grants, build byte = {
   use std.vault
-  if let service = vault.open () then {
+  if let service = vault.open grants then {
     var v = service
-    if let _ = vault.open () then panic "vault grant opened twice"
+    if let _ = vault.open grants then panic "vault grant opened twice"
     if build == 1 then {
-      if let _ = std.clipboard.open () then print "vault fixture opened clipboard second\n"
+      if let _ = std.clipboard.open grants then print "vault fixture opened clipboard second\n"
     }
     if owner == 0 then {
       let data, _ = vault.get v "data"
@@ -72,7 +72,7 @@ fn exercise build byte = {
     contents v
     print "vault fixture build " (int build) " reads owner " (int owner) "\n"
     let _ = recv v.inbox
-  } else if let _ = std.clipboard.open () then {
+  } else if let _ = std.clipboard.open grants then {
     print "vault fixture has clipboard only\n"
   } else print "vault fixture has no grant\n"
 }

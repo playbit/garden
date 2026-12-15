@@ -61,7 +61,7 @@ lists what is open.
   function; the binary cache; boot, restart and the way back (sections 8
   and 9).
 - **Building:** the G front end in Source and a private Linux worker for Clang and LLD (section 10).
-- **Apps:** a program typed by what it speaks on its boot endpoint, an
+- **Apps:** a program typed by its argument, an
   app as a constant that names one, and the index a person's or an
   agent's list of apps is read from (section 11).
 - [Home](home.md) covers the editor and launcher. The [sharing plan](sharing_plan.md)
@@ -915,14 +915,16 @@ sequenceDiagram
 - **Starting a cell.** Init selects the data for a role or app by opening
   its heap and default store by label. It derives the key for descendant
   tables from that label. A root's `SYS_OP_CELL_SPAWN` takes the
-  Instance, the binary, both Space grants, the key, a printed name, boot
-  and sync endpoints, flags, slot parameters and the optional blob Memory
-  handle in its 448-byte struct. The ring carries the struct size in
-  word `b`. The Space and endpoint grants move on success, and init
+  Instance, the binary, both Space grants, the key, a printed name,
+  flags, slot parameters and the optional blob Memory handle in its
+  480-byte struct. The ring carries the struct size in word `b`.
+  A caller can pass a Channel-format value with attachments. A native
+  peer can use boot and sync endpoints. On admission the Spaces and
+  the supplied grants move. Init
   keeps the Cell handle it returns until it has handled the cell's
   `EXITED` (docs/m6.md 5). A change of binary can therefore
-  keep the same data. Init then sends the child
-  its capabilities as boot messages. The compositor and the replicator
+  keep the same data. For live services init can then send further
+  capabilities as boot messages. The compositor and the replicator
   read the messages they read before init. The gateway reads one more,
   a Channel to init, and asks init to start a cell, stop one or halt,
   in place of calling Bedrock itself with the Instance's WRITE: only init
@@ -958,13 +960,13 @@ sequenceDiagram
   (section 9). The Linux kernel keeps `init=` and `root=` for itself and
   hands neither to its init, so the words here are `first=` and, in
   section 9, `system=`.
-- **The local G root.** A parameterless function declares its Bedrock requirement
+- **The local G root.** An entry function declares its Bedrock requirement
   with `bedrock p` as its first statement. The operand is the SHA-256
   of the Bedrock executable, written as a lowercase hex string literal
   or a G string constant. It is part of the checked function and its source
   closure. The [offline first cell](system.md#two-handoffs-and-one-confirmation)
-  gives the root a reader for a startup record containing a readiness
-  writer. With C init the function takes `endpoint int`. Its SEND end
+  gives the root a record containing a readiness writer. With C init
+  the function takes a `wchan int`. Its SEND end
   authorizes one readiness message, the integer 1. Before declaring
   readiness the root may request a desktop once.
 - **Desktop services.** [The desktop root](../src/sys/desktop/root.g)
@@ -1352,51 +1354,17 @@ flowchart LR
   L -.-> I
 ```
 
-- **Which functions can be a cell is a fact of their types**, and no
-  keyword says it. `spawn cell f` takes a function with no result whose
-  parameters cross cells (docs/lang.md 4). A program, what `start`
-  takes, is narrower: a function with no parameters, since whoever
-  starts it has a boot endpoint to give and nothing else. What a
-  starter can wire is narrower again, and depends on what the program
-  speaks on that endpoint.
-- **A `prog` is typed by the boot endpoint.** `prog f` has the type
-  `prog T`, `T` the type of the `endpoint T` that `f`'s program names,
-  of which a program has at most one (docs/lang.md 2). An entry of the kind `binary`
-  is a `prog arr byte`, which is what a C peer's payload is to the
-  language, and so is a program that names no `endpoint`: the checker
-  cannot tell a C binary that never reads its boot Channel from one that
-  reads bytes on it, so `prog arr byte` says "bytes, or nothing", and a
-  program ported from C keeps its type. Its starter gives it a Channel
-  that it never opens, as Bedrock does today. The value is the program's
-  hash and nothing more: the type
-  is the checker's, which works on names, and the code hash erases
-  them (section 3), so nothing in the 32 bytes tells a compositor's
-  client from any other program that sends bytes. A hash that arrived
-  as data is a `prog T` on its sender's word: 32 flat bytes, decoded
-  like any value, by `decode prog T b`, which is `None` unless `b` is
-  32 bytes, as a field of a message whose type the receiver names, or
-  inside a record decoded, an `App` from an index entry; there is no
-  conversion word. That costs no safety
-  where the peer trusts no message, as the compositor trusts no client
-  (docs/m4.md 3); it is what keeps a root, and a list of apps, from
-  wiring a program to a peer it does not speak to.
-- **The compositor's clients get a type of their own.** A client
-  encodes the records of `cell/scene.h` by hand, and a client that
-  named `endpoint arr byte` would be a `prog arr byte`, as every C
-  binary is. `std.scene.Msg`, in `src/std/scene.g`, the namespace of the
-  compositor's protocol in the language, is `arr byte` under a name of
-  its own: a named type (docs/lang.md 2, "Definitions"), whose values
-  fit across the name at the top and only there, Go's rule for a
-  defined type. A client puts `encode`'s bytes on a `wchan std.scene.Msg`
-  and reads a `std.scene.Msg` with `load` and `decode` as it read bytes,
-  and a `prog std.scene.Msg` is no `prog arr byte`: a compositor's client
-  to the checker. To the code a named type is its structure, so
-  `tests.clicker`, which names `endpoint std.scene.Msg`, is the binary it was
-  with `endpoint arr byte`, byte for byte. It keeps its own copy of the
-  protocol's constants and records, which move into `scene` with a
-  second client in the language; with the compositor in the
-  language, as it is, `std.scene.Msg` can become an enum of the messages,
-  which changes `cell/scene.h` and every C client.
+- **Program identity and interface.** `prog f` contains the 32-byte code
+  identity of a separately built function. Its parameter determines the
+  `T` of `prog T`. The zero-argument form is `prog0`. A program that takes
+  a reader for a byte protocol has type `prog rchan arr byte`. A pinned
+  native binary's digest is an `arr 32 byte`.
+  [Program calls](lang.md#cells)
+- **The desktop contract.** An indexed app accepts `std.start.Grants`.
+  The launcher selects which connections to offer. A desktop entry
+  can take the pair it needs and call any ordinary function with it.
+  The declared parameter identifies a possible caller. The structural
+  hash checks transfer compatibility. Only the actual handles provide rights.
 - **An app is a constant** of the type `App`, a record in the root
   namespace, that names a program:
 
@@ -1404,7 +1372,7 @@ flowchart LR
   type App = rec
     name buffer 64 byte,
     about buffer 256 byte,
-    main prog std.scene.Msg
+    main prog std.start.Grants
 
   const APP App = App {
     name = "Clicker",
@@ -1432,7 +1400,7 @@ flowchart LR
     draws one.
   - A function that could be started and has no record is not offered,
     and two records may name one function.
-  - `main` is a `prog std.scene.Msg`, so an app is a compositor's client. A
+  - `main` is a `prog std.start.Grants`, so an app is a compositor's client. A
     C program has no `App` and is in no list of apps; it is started by
     its hash or its full name, below.
 - **The app index** is what a list reads. For each ref of this Garden
@@ -1507,11 +1475,10 @@ flowchart LR
   content hash, so a C program is started by name the same way.
   Whoever starts by hash or by name says whether the cell is a client,
   as `garden start` has it today: no record says it for them.
-- **In the language a program is spawned.** `spawn prog` takes a
-  program's main or a `prog T` where `spawn cell` takes a function: its
-  argument is one end of a channel of `T`, the program's boot endpoint,
-  and it takes the name and the namespace bindings a `spawn cell` takes
-  (docs/lang.md 4).
+- **In the language a program is spawned.** A caller can use a named
+  function, a `prog T` with one transferable argument of type `T`,
+  or a `prog0` with no argument. The optional name and namespace
+  bindings follow the [cell rules](lang.md#cells).
   `start` is the name of init's operation and of `garden`'s command,
   and no word of the language.
 - **A program named in source is pinned.** `prog f` folds the
@@ -1530,20 +1497,20 @@ flowchart LR
   `f`. Home shares the source graph hash that identifies retrievable
   source. Init’s PUSH and binary cache verify SHA-256 over the flat
   binary bytes. A binary built from `f` carries its code hash, a
-  structural digest of the boot message type, and its implicit naming
+  structural digest of the entry argument, and its implicit naming
   information in its program trailer. The code hash covers the namespace
   when it can affect the child name or relative persistent keys. A named
-  entry publishes this trailer when it has a checked `prog T` interface.
+  entry publishes this trailer when it has a checked `prog T` or `prog0` interface.
   Its namespace declaration lists
   access by main and the same-binary spawn entries.
   A caller identifies the program by code hash. After resolving it to a
-  trusted binary, Bedrock checks its boot type and namespace
-  declaration before transferring the endpoint. A8g resolves the hash in
+  trusted binary, Bedrock checks its argument type and namespace
+  declaration before transferring the value. A8g resolves the hash in
   a private catalog. The boot operator can pre-enroll a binary with
   `run.sh prog=<binary>`. For a runtime miss Bedrock asks init.
   Init verifies the (code hash, toolchain ID) binding or builds it, then
   publishes frozen executable and blob Memory. Bedrock checks
-  the program identity, expected boot type and binary hash before publication.
+  the program identity, expected argument type and binary hash before publication.
 
   ```mermaid
   flowchart LR
@@ -1554,8 +1521,8 @@ flowchart LR
     I -->|Verified publication| C
     P --> S["CELL_SPAWN resolves the code hash"]
     C --> S
-    S --> V["Check the selected binary's boot type, endpoint rights and namespace names"]
-    V --> K["Child main with endpoint and committed snapshot"]
+    S --> V["Check the selected binary's argument type, attachment rights and namespace names"]
+    V --> K["Child main with owned argument and committed snapshot"]
   ```
 
 - **A launcher in Garden** is not in this plan. It will be a
@@ -1619,12 +1586,12 @@ step:
     its description changes the entry and not the program's hash. A
     function with no record is not listed and starts by its full name,
     and so does a C program. An `App` that names a program of another
-    endpoint type is refused by the checker. Met on the Mac in L5.
+    argument type is refused by the checker. Met on the Mac in L5.
     `lang/roundtrip.sh` compares the committed index of `src/` with its
     directory scan and checks Clicker's program
     hash and metadata. In `lang/test.sh` a two-app fixture checks the
     effects of program and description edits and a branch on both entries.
-    An `App` with a program of the wrong endpoint type is `E008`
+    An `App` with a program of the wrong argument type is `E008`
     (lang/test/err_const_app.g).
     The [G3 VM test](../tests/label-replacement.py) exercises the instance
     index through MCP, replacement by its listed hash, full-name starts
@@ -1786,9 +1753,9 @@ Each of these is open to being overruled:
     function.** That a function can be a cell is in its type already,
     and what a list shows of it is data, which must not be in the
     program's hash.
-29. **A `prog` is typed by its boot endpoint**, in the checker and not
-    in the hash, whose structure has no place for a nominal type. The
-    compositor's clients get a nominal type for it.
+29. **The checker uses the program's declared parameter type.**
+    The transfer hash covers its structure. Bedrock checks rights
+    on the actual handles. Desktop clients accept `std.start.Grants`.
 30. **The list of apps is read from an index, derived and never
     synced**, keyed by the constant's full name, over a scan of every
     constant at each listing. Each Garden derives its own from the
@@ -1852,11 +1819,9 @@ Each of these is open to being overruled:
     ref's head for a merge into it, the session's own new commit for a
     commit that found its ref moved, so that the work in hand is the
     tree being resolved and the other side's text is the one listed.
-43. **A program that names no `endpoint` is a `prog arr byte`**, as a C
-    binary is, over a type of its own for a program that speaks nothing:
-    the checker cannot tell a C binary that never reads its boot Channel
-    from one that reads bytes, a program ported from C keeps its type,
-    and no type word is needed that no value has.
+43. **The signature determines a program's argument.** A launcher can
+    check the interface before moving any handles. The parameter may be
+    an ordinary Channel endpoint, including a writer, or a record.
 44. **`std.scene.Msg` is `arr byte` under a name, a named type with Go's
     rule**, a value fitting across the name at the top only, over a
     record of one field, which would not cross cells today and would

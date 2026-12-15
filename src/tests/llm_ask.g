@@ -30,12 +30,11 @@ const QUESTION str = "Add a function lines that counts the lines of the notes ab
 
 -- Fill every slot and cancel before the engine is loaded. More than a
 -- channel of old Go records must leave all four slots available.
-fn main = {
+fn main boot rchan std.gateway.Boot = {
   use std.llm
   rebind ()
   blockedreply ()
   readywithbacklog ()
-  let _, boot = endpoint std.gateway.Boot
   var first = try recv boot
   var second = try recv boot
   let out, inbox = channel std.scene.Msg

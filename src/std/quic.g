@@ -32,12 +32,6 @@ type Service = rec out wchan Request
 type Connection = rec out wchan arr byte, inbox rchan StreamOffer
 type Stream = rec out wchan arr byte, inbox rchan arr byte
 
--- Obtain the service selected by init's quic_client= role.
-fn service -> Service = {
-  let out, _ = endpoint Request
-  Service { out }
-}
-
 -- The sole boot client can reserve its retry clock before sharing the
 -- connection service. Timer arms then use a private single-flight Channel.
 type RetryClock = rec out wchan arr byte, inbox rchan StreamOffer

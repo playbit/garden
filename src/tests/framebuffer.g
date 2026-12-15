@@ -16,9 +16,8 @@
 -- run: framebuffer: frame 1 shown, the paint took <us> us, the present <us> us
 -- run: ... the input records of tests/framebuffer.input, then the summary
 
-fn main = {
+fn main boot rchan Boot = {
   use std.display
-  let _, boot = endpoint Boot
   let shown = display.frames Shown
   let records = std.input.events sys.InputRecord
   let dm = try recv boot

@@ -1,7 +1,7 @@
 -- Transmit a maximum-size frame through a stream that reports backpressure
 -- at four 64 KiB boundaries. Use the actual QUIC provider timer to park,
 -- so every stall fits the limit while the complete transfer exceeds it.
-fn main = {
+fn main startup wchan std.quic.Request = {
   use sys.ap.store std.quic std.ap
   var local = arr 16 byte
   var remote = arr 16 byte
@@ -13,7 +13,7 @@ fn main = {
   let tx, requests = channel arr byte
   let responses, rx = channel arr byte
   var stream = quic.Stream { tx, rx }
-  var q = quic.service ()
+  var q = quic.Service { startup }
   let timer = try quic.retryclock q
   if let _ = quic.retryclock q then panic "clock already reserved"
   drop q

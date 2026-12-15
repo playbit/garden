@@ -1,1 +1,1 @@
-fn main = fs_replace.exercise true false
+fn main tx wchan std.fs.Attach = fs_replace.exercise tx true false

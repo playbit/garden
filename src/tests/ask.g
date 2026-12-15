@@ -14,8 +14,7 @@
 
 type Req = rec n int, reply wchan int
 
-fn main = {
-  let out, _ = endpoint Req
+fn main out wchan Req = {
   for i in 1..4 {
     let reply, answer = channel int 1
     try send out Req { i, reply }

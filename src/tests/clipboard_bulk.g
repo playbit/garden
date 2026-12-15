@@ -4,9 +4,10 @@ const SIZE int = 100001
 
 fn value i int, format u16 -> byte = byte ((i + int format * 17) % 251)
 
-fn main = {
+fn main startup std.start.Grants = {
   use std.clipboard
-  var client = try clipboard.open ()
+  var grants = startup
+  var client = try clipboard.open (ref grants)
   let four = u32 4
   var q = clipboard.Head { request = four, offer = 66 }
   assert clipboard.begin (ref client.clipboard) q.request q.offer 1

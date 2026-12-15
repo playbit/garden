@@ -120,9 +120,8 @@ fn isolated service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = 
   assert (fs.open sub "cycle/out" fs.READ (fs.any ())).status == fs.AliasLoop
 }
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var s = fs_client.connected (ref service)
   let root = fs.lookup s 1

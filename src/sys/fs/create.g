@@ -143,9 +143,8 @@ fn provision m ref Mount -> std.fs.Status = {
 
 -- This boot's fsids grants the writer's whole interval. It issues no
 -- births. Subsequent regular boots receive slices from the host ledger.
-fn main = {
+fn main boot rchan Mount = {
   use std.fs
-  let _, boot = endpoint Mount
   var m = try recv boot
   let result = provision m
   match result {

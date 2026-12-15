@@ -29,7 +29,8 @@ static int64_t g_spawn_result(int64_t r, uint64_t entry, const char* word, struc
         return r;
     }
     g_out_refused(x);
-    if (r == SYS_E_BUSY || (!entry && (r == SYS_E_INVALID || r == SYS_E_RIGHTS))) {
+    if (r == SYS_E_BUSY || (!entry && (r == SYS_E_INVALID || r == SYS_E_RIGHTS || r == SYS_E_FULL)))
+    {
         return 0;
     }
     if (r == SYS_E_INVALID) {
@@ -64,6 +65,72 @@ G_RT int64_t g_resolve_program(const uint8_t* code, const uint8_t* type) {
     return 2; /* park_glue resumes with co->task */
 }
 
+/* The peer adapter at the native boundary supplies one eight-byte slot.
+ * Ordinary program starts use the same first event as a fork. */
+G_RT void g_argument(uint32_t tag, void* dst, uint32_t peer) {
+    struct g_xfer  x = { 0 };
+    uint64_t       zero = 0;
+    const uint8_t* data;
+    int64_t        n;
+    if (g_boot->boot_cap) {
+        if (!peer || (g_boot->boot_rights & peer) != peer)
+            G_FAIL("entry: wrong native peer\n");
+        data = (const uint8_t*)&zero;
+        n = sizeof zero;
+        x.caps[x.n++].handle = g_boot->boot_cap;
+    } else {
+        const struct sys_event* e = cell_event_next();
+        if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint)
+            G_FAIL("entry: missing argument\n");
+        g_xfer_event(&x, e);
+        data = e->payload;
+        n = e->size;
+    }
+    if (!g_msg_ok(tag, data, n))
+        G_FAIL("entry: invalid argument\n");
+    g_msg_in(tag, (void*)(uintptr_t)data, &x, 0, 0);
+    if (x.i != x.n)
+        G_FAIL("entry: wrong attachment count\n");
+    if (g_msgs[tag].elem) {
+        *(int64_t*)dst = n / g_msgs[tag].elem;
+        memcpy((uint8_t*)dst + 8, data, (size_t)n);
+    } else
+        g_msg_take(tag, dst, data, n);
+    x.i = 0;
+    g_msg_in(tag, dst, &x, 1, 0);
+    if (!g_boot->boot_cap)
+        cell_event_done();
+}
+
+/* No suspension between preparing this value and ringing. The caller keeps
+ * the originals on refusal. Only temporary clones have to be unwound. */
+static int g_prepare(
+    struct sys_cell_spawn* a, struct g_xfer* x, void* p, uint32_t tag, int64_t packed) {
+    if (!tag)
+        return 1;
+    int64_t n = packed ? packed : g_msgs[tag].size;
+    if (g_msgs[tag].elem) {
+        int64_t count = *(const int64_t*)p;
+        if (count < 0 || count > SYS_MSG_MAX / g_msgs[tag].elem)
+            return 0;
+        n = count * g_msgs[tag].elem;
+        p = (uint8_t*)p + 8;
+    }
+    if (n < 0 || n > (int64_t)SYS_MSG_MAX || !g_msg_ok(tag, packed ? g_bounce : p, n))
+        return 0;
+    if (!g_msg_out(tag, p, x))
+        return 0;
+    if (!packed)
+        memcpy(g_bounce, p, (size_t)n);
+    for (uint32_t i = 0; i < x->n; i++)
+        memset(g_bounce + ((uint8_t*)x->field[i] - (uint8_t*)p), 0, 8);
+    a->payload = (uintptr_t)g_bounce;
+    a->bytes = (uint64_t)n;
+    a->caps = x->n ? (uintptr_t)x->caps : 0;
+    a->ncaps = x->n;
+    return 1;
+}
+
 G_RT int64_t g_spawn_program(
     int64_t        resolved,
     const uint8_t* code,
@@ -71,36 +138,26 @@ G_RT int64_t g_spawn_program(
     const char*    word,
     const void*    names,
     uint32_t       count,
-    int64_t        end,
-    uint8_t        direction) {
-    struct sys_program_key key;
-    struct g_xfer          x = { 0 };
-    if (!g_out_one(&x, &end, direction)) {
-        g_require_xfer_room();
-        G_FAIL("spawn: the boot channel end is closed here\n");
-    }
-    memcpy(key.code, code, sizeof key.code);
-    memcpy(key.boot, type, sizeof key.boot);
-    uint32_t rights = direction == G_K_W ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;
-    if (resolved == SYS_E_FULL)
-        G_FAIL(
-            "spawn: program resolution exhausted catalog, object or cache capacity (SYS_E_FULL)\n");
+    void*          p,
+    uint32_t       tag,
+    int64_t        packed) {
+    static struct sys_cell_spawn a;
+    static struct g_xfer         x;
+    memset(&a, 0, sizeof a);
+    x.n = 0;
+    memcpy(a.key.code, code, 32);
+    memcpy(a.key.boot, type, 32);
+    a.slot = SYS_CELL_ANY;
+    if (word)
+        memcpy(a.name, word, SYS_SPAWN_WORD_MAX);
+    a.names = (uintptr_t)names;
+    a.names_count = count;
     int64_t r = SYS_E_INVALID;
-    int64_t boot = (int64_t)x.caps[0].handle;
-    if (!resolved || resolved == SYS_E_UNSUPPORTED)
-        r = cell_spawn(&key, word, names, count, boot, rights | SYS_RIGHT_DELEGATE);
-    /* A moved end may have arrived with TRANSFER alone. Refusal moved nothing. */
-    if (r == SYS_E_RIGHTS && !x.made[0])
-        r = cell_spawn(&key, word, names, count, boot, rights | SYS_RIGHT_TRANSFER);
-    int64_t child = g_spawn_result(r, 0, word, &x);
-    if (!child) {
-        if (direction == G_K_W)
-            g_wchan_drop(end);
-        else
-            g_rchan_drop(end);
-    }
-    return child;
+    if ((!resolved || resolved == SYS_E_UNSUPPORTED) && g_prepare(&a, &x, p, tag, packed))
+        r = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
+    return g_spawn_result(r, 0, word, &x);
 }
+
 G_RT int64_t
 g_spawn(uint64_t entry, uint32_t bindings, const char* word, void* p, int64_t n, struct g_xfer* x) {
     if (n > (int64_t)SYS_MSG_MAX) {
@@ -179,27 +236,44 @@ G_RT int64_t g_instance_publish(
 }
 
 /* An independent admission returns immediately. In particular a refusal
- * must leave the caller's reader usable, including any queued messages. */
+ * must leave the whole argument usable, including any queued messages. */
 G_RT int64_t g_instance_start(
-    int64_t     instance,
-    const void* label,
-    uint64_t    len,
-    int64_t     binary,
-    int64_t     size,
-    int64_t     assets,
-    int64_t     budget,
-    int64_t     heap,
-    int64_t     store,
-    int64_t     boot,
-    uint64_t*   incarnation,
-    int64_t*    handle) {
+    const uint8_t* expected,
+    int64_t        instance,
+    const void*    label,
+    uint64_t       len,
+    int64_t        binary,
+    int64_t        size,
+    int64_t        assets,
+    int64_t        budget,
+    int64_t        heap,
+    int64_t        store,
+    void*          argument,
+    uint32_t       tag,
+    int64_t        packed,
+    uint64_t*      incarnation,
+    int64_t*       handle) {
     static struct sys_cell_spawn a; /* Bedrock writes the result in cell RAM. */
     memset(&a, 0, sizeof a);
+    struct sys_program trailer;
+    if (size < (int64_t)sizeof trailer
+        || !cell_mem_copy(
+            binary,
+            size - (int64_t)sizeof trailer,
+            (uint8_t*)&trailer,
+            sizeof trailer,
+            SYS_RIGHT_READ)
+        || memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || !!trailer.direction != !!tag
+        || memcmp(trailer.key.boot, expected, 32))
+        return SYS_E_INVALID;
     if (budget <= 0 || cell_start_label(&a, label, len) < 0)
         return SYS_E_INVALID;
-    struct g_xfer x = { 0 };
-    if (!g_out_one(&x, &boot, G_K_R))
-        return g_refused == G_NO_ROOM ? SYS_E_FULL : SYS_E_INVALID;
+    static struct g_xfer x;
+    x.n = 0;
+    if (!g_prepare(&a, &x, argument, tag, packed)) {
+        g_out_refused(&x);
+        return SYS_E_INVALID;
+    }
     a.instance = (uint64_t)instance;
     a.binary = (uint64_t)binary;
     a.assets = (uint64_t)assets;
@@ -208,8 +282,6 @@ G_RT int64_t g_instance_start(
     a.slot = SYS_CELL_ANY;
     a.heap = (uint64_t)heap;
     a.store = (uint64_t)store;
-    a.boot = x.caps[0];
-    a.boot.rights = SYS_RIGHT_RECV;
     int64_t r = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
     if (r < 0) {
         g_out_refused(&x);

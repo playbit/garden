@@ -151,7 +151,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
     child = (g4 / "child.g").read_text().replace("  try send report", "  assert IMAGE.len > 0\n  try send report")
     (tree / "child.g").write_text(f'const IMAGE str = blob "{ident(recovery)}"\n\n' + child)
     (tree / "receipt.g").write_text(
-        'fn main = {\n  use std.fs\n  let tx, _ = endpoint fs.Attach\n  var root = fs.Root { tx }\n'
+        'fn main tx wchan std.fs.Attach = {\n  use std.fs\n  var root = fs.Root { tx }\n'
         f'  let id = sys.home.look.unhex "{locator(recovery)}"\n'
         '  let status, _ = fs.pin root id\n  assert status == fs.Ok\n  print "recovered blob receipt\\n"\n}\n')
     large = hashlib.shake_256(b"Garden offline install").digest(1048536)
@@ -167,8 +167,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                   for i, b in enumerate(hashlib.sha256(body).digest()))
         + '  print "verified large, empty and shader assets\\n"\n}\n')
     (tree / "held.g").write_text(
-        'fn main = {\n'
-        '  let _, boot = endpoint tests.framebuffer.Boot\n'
+        'fn main boot rchan tests.framebuffer.Boot = {\n'
         '  let records = std.input.events sys.InputRecord\n'
         '  let display = try recv boot\n  assert display.display\n'
         '  let input = try recv boot\n  assert input.input\n'

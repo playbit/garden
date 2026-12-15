@@ -1005,7 +1005,7 @@ private func graphBinarySize(_ path: String, code: String) -> Int? {
     guard let size = try? file.seekToEnd(), size >= trailerSize,
           (try? file.seek(toOffset: size - trailerSize)) != nil,
           let trailer = try? file.read(upToCount: Int(trailerSize)), trailer.count == trailerSize,
-          trailer.prefix(8).elementsEqual("GRNPRG1\0".utf8),
+          trailer.prefix(8).elementsEqual("GRNPRG4\0".utf8),
           let digest = try? parseHash(code), trailer[8..<40].elementsEqual(digest)
     else { return nil }
     return Int(exactly: size)

@@ -10,9 +10,9 @@ global frame std.scene.store.Frame
 
 global shown arr 4096000 byte
 
-fn main = {
+fn main startup cap Mailbox = {
   use std.wgpu
-  wgpu.run { g =>
+  wgpu.run startup { g =>
     use std.scene.store std.paint std.paint.sdr
     let adapter = try wgpu.requestadapter g
     let device = try wgpu.adapter.requestdevice g adapter

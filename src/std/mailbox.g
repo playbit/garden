@@ -1,3 +1,6 @@
+-- Consume a duplex C peer, using one typed protocol in both directions.
+fn split port cap Mailbox -> wchan T, rchan T
+
 -- A counted duplex byte Channel for interoperation with a C peer.
 -- The remote end gets SEND and RECV. Zero means success. A negative
 -- result is the Bedrock error.

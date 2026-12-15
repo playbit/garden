@@ -897,13 +897,16 @@ differ "prog: named mains in distinct namespaces" \
   "$(code_of hash_program_interface alpha.main)" "$(code_of hash_program_interface beta.main)"
 differ "prog: named through a spawn in a block argument" \
   "$(code_of hash_program_interface alpha.launch)" "$(code_of hash_program_interface beta.launch)"
-# deep.main executes its endpoint. deep.quiet declares the same type in an unused block.
+differ "prog: independent start checks nested program arguments" \
+  "$(code_of hash_program_interface alpha.admit)" "$(code_of hash_program_interface beta.admit)"
+differ "prog: nested program arguments" \
+  "$(code_of hash_program_interface alpha.nested)" "$(code_of hash_program_interface beta.nested)"
+# Direction belongs to the structural interface, parameter spelling does not.
 boot_digest() { sed -n 's/.*SYS_PROGRAM_MAGIC, {{[^}]*},{\([^}]*\)}}.*/\1/p' "$1"; }
-same "prog: the checked endpoint type survives an unused block" \
+same "prog: equal reader interfaces" \
   "$(boot_digest "$OUT/hash_program_interface.2.c")" "$(boot_digest "$OUT/hash_program_interface.3.c")"
-if grep -q 'struct sys_program g_program' "$OUT/hash_program_interface.4.c"; then
-  fail prog "a standalone entry with a generic endpoint has no checked prog interface"
-fi
+differ "prog: opposite directions" \
+  "$(boot_digest "$OUT/hash_program_interface.2.c")" "$(boot_digest "$OUT/hash_program_interface.4.c")"
 # A shared index must be loaded once. Both its check and the subscript
 # must use the captured value, even if another cell changes the index.
 index_body=$(sed -n '/^static uint32_t f_index.*{$/,/^}/p' "$OUT/build_typed_map.c")
@@ -983,10 +986,11 @@ rm -rf "$APPS"
 mkdir -p "$APPS/src/std"
 cp src/prelude.g "$APPS/src/prelude.g"
 echo 'type Msg = arr byte' > "$APPS/src/std/scene.g"
+echo 'type Grants = rec out opt wchan scene.Msg, inbox opt rchan scene.Msg' > "$APPS/src/std/start.g"
 cat > "$APPS/src/demo.g" <<'G'
-fn main = { let _, _ = endpoint std.scene.Msg; exit 0 }
+fn main launch std.start.Grants = { drop launch; exit 0 }
 const APP App = App { name = "Demo", about = "Original", main = prog main }
-fn other = { let _, _ = endpoint std.scene.Msg; exit 2 }
+fn other launch std.start.Grants = { drop launch; exit 2 }
 const OTHER App = App { name = "Other", about = "Stable", main = prog other }
 G
 app_graph() {
@@ -1007,7 +1011,7 @@ app_graph open main w > /dev/null
 app_graph import w "$APPS/src" > /dev/null
 app_graph commit w initial > /dev/null
 app_lines main "$original" Original
-echo 'fn main = { let _, _ = endpoint std.scene.Msg; exit 1 }' | app_graph put w demo > /dev/null
+echo 'fn main launch std.start.Grants = { drop launch; exit 1 }' | app_graph put w demo > /dev/null
 app_graph commit w "program edited" > /dev/null
 edited=$(app_graph hash main demo.main | cut -d ' ' -f 2)
 differ "apps: the edited program's hash" "$original" "$edited"

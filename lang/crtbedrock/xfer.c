@@ -22,7 +22,7 @@ enum { G_NO_ROOM = 1, G_NO_WAY };
 static uint8_t g_refused;
 
 /* A spawn cannot return a send refusal to its caller. */
-static void g_require_xfer_room(void) {
+G_RT void g_require_xfer_room(void) {
     if (g_refused == G_NO_ROOM)
         G_FAIL("channel: Bedrock has no room to transfer the channel value\n");
 }
@@ -426,22 +426,13 @@ static int64_t g_chan_import(uint64_t cap, int recv, uint32_t tag) {
     return i;
 }
 
-/* The boot channel with the directions granted by the starter, made
- * before main runs (g_boot_start) when the program has an endpoint T
- * (lang.md 4), so that what the peer sent before the first use of it is
- * kept for its first recv, whatever else the cell received on first. */
-G_RT int64_t g_boot_open(uint32_t tag) {
-    int            recv = (g_boot->boot_rights & SYS_RIGHT_RECV) != 0;
-    int            send = (g_boot->boot_rights & SYS_RIGHT_SEND) != 0;
-    int64_t        index = g_chan_import(g_boot->boot_cap, recv, tag);
+/* Both views share a single capability until the last drop. */
+G_RT int64_t g_split(int64_t cap, uint32_t tag) {
+    int64_t        index = g_chan_import((uint64_t)cap, 1, tag);
     struct g_chan* ch = &g_chans[index];
-    if (send)
-        ch->bedrock_w = (int64_t)g_boot->boot_cap;
-    ch->closed_r |= !recv;
-    ch->closed_w = !send;
-    /* One pair for endpoint T to take, including any closed direction. */
+    ch->bedrock_w = cap;
+    ch->duplex = 1;
     ch->writers = 1;
-    ch->readers = 1;
     return index;
 }
 

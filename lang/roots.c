@@ -2827,10 +2827,9 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             }
             return;
         case SB_CHANNEL:
-        case SB_ENDPOINT:
-        case SB_ENVELOPE:
         case SB_FRAMES:
         case SB_INPUTS:
+        case SB_SPLIT:
         case SB_DECODE:
         case SB_DISPLAYINFO:
             if (out->type != TY_ERR && bi->special != SB_DECODE && bi->special != SB_DISPLAYINFO) {
@@ -2838,7 +2837,9 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             } else if (out->type != TY_ERR) {
                 msg_check(st, ty(st, out->type)->a);
             }
-            if (bi->special == SB_DECODE || bi->special == SB_DISPLAYINFO) {
+            if (bi->special == SB_DECODE || bi->special == SB_DISPLAYINFO
+                || bi->special == SB_SPLIT)
+            {
                 /* the type's words, then the bytes, or the Display: a use */
                 uint32_t a = args;
                 while (a != 0 && at(st, a)->next != 0) {
@@ -3439,7 +3440,10 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             }
             if (spawn && st->ck->ninst[n] == 0) {
                 xwalk(st, head, P_VALUE, &v);
-                xwalk(st, args, P_VALUE | P_MOVE, &v);
+                if (args) {
+                    xwalk(st, args, P_VALUE | P_MOVE, &v);
+                    msg_check(st, v.type);
+                }
                 wait_check(st, 0, NULL, 0);
                 xr_none(out, ntype(st, n));
                 return;

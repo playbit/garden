@@ -3,7 +3,11 @@
 
 __asm__(".globl cell_binary_flags\n.set cell_binary_flags, 1\n");
 static const struct sys_program target __attribute__((used, section(".garden.program"))) = {
-    .magic = SYS_PROGRAM_MAGIC, .key = { { 1 }, { 2 } }, .named = 1, .word = "fred"
+    .magic = SYS_PROGRAM_MAGIC,
+    .direction = SYS_RIGHT_SEND,
+    .key = { { 1 }, { 2 } },
+    .named = 1,
+    .word = "fred"
 };
 
 static void ended(int64_t child) {
@@ -82,7 +86,7 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_assert(!cell_msg_send(sender, NULL, 0, &store, 1, 0));
         return;
     }
-    if (boot->entry || boot->boot_rights == SYS_RIGHT_SEND)
+    if (boot->entry || (cell_event_next() && !cell_event_next()->endpoint))
         return;
     if (!boot->boot_cap) {
         queued_store((int64_t)boot->store);

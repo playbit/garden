@@ -78,8 +78,7 @@ fn cold link std.vault.Link -> int = {
   0
 }
 
-fn main = {
-  let _, input = endpoint fs_mount_member.Setup
+fn main input rchan fs_mount_member.Setup = {
   var boot = try recv input
   if boot.phase == 0 then {
     fs_mount_member.mounted 0 (std.vault.share (ref boot.keeper))

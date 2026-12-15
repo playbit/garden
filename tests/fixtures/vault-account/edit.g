@@ -1,6 +1,7 @@
-fn main = {
+fn main startup std.start.Grants = {
   use std.vault
-  var v = try vault.open ()
+  var grants = startup
+  var v = try vault.open (ref grants)
   let status, _ = vault.get v "local name"
   assert status == vault.Ok || status == vault.Absent
   let edit = if status == vault.Ok then "offline A" else "offline B"

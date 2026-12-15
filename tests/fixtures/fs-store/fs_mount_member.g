@@ -299,9 +299,8 @@ fn fileclient phase int, tx wchan std.fs.Request, rx rchan std.fs.Reply, ready w
   0
 }
 
-fn main = {
+fn main incoming rchan Setup = {
   use sys.fs.membership.journal sys.fs
-  let _, incoming = endpoint Setup
   var setup = try recv incoming
   mounted setup.phase (std.vault.share (ref setup.keeper))
   if setup.phase == 1 then retainedgroup (ref setup.keeper) journal.current.history[0].head

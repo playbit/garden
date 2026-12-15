@@ -1,16 +1,17 @@
 /* An ordinary KVR fixture, started with RECV on the AP control Channel.
  * The catalog key is SHA256("garden.fixture.apstorekvr.v1") and G's
- * structural boot hash for arr byte. No selection grant reaches AP here. */
+ * structural boot hash for rchan arr byte. No selection grant reaches AP here. */
 #include "cell/cell.h"
 #include "cell/kvr.h"
 static const struct sys_program target __attribute__((used, section(".garden.program"))) = {
     .magic = SYS_PROGRAM_MAGIC,
+    .direction = SYS_RIGHT_RECV,
     .key = { { 0x5b, 0x5d, 0x76, 0x96, 0x54, 0x27, 0x6d, 0xed, 0x0d, 0x0e, 0xd7,
                0x5c, 0x2e, 0x99, 0xe0, 0x09, 0x06, 0x5b, 0x12, 0xee, 0x4f, 0x9a,
                0x45, 0xf7, 0x27, 0xd5, 0x8f, 0x29, 0xec, 0x29, 0x61, 0x28 },
-             { 0xc5, 0xb3, 0x10, 0x85, 0x07, 0x63, 0x3d, 0x0d, 0xbc, 0xad, 0xa4,
-               0x1e, 0x66, 0xb3, 0x72, 0xda, 0x8b, 0x3c, 0x4a, 0x4d, 0x60, 0x41,
-               0x68, 0x81, 0x30, 0xdf, 0xe3, 0x11, 0xa6, 0x5f, 0x5d, 0x70 } },
+             { 0x01, 0x05, 0xc4, 0xec, 0xb4, 0x5b, 0x97, 0x3d, 0xcd, 0x07, 0x4f,
+               0xef, 0x62, 0x0e, 0x7a, 0x4b, 0x5e, 0x9d, 0x6e, 0xd5, 0xd4, 0x7f,
+               0xcb, 0x44, 0x2b, 0x31, 0xd8, 0xc3, 0x6e, 0xf2, 0x96, 0x81 } },
 };
 
 static uint8_t       leaf[8193], received[sizeof leaf];
@@ -134,10 +135,16 @@ static void control(const struct sys_event* e) {
 
 void cell_main(const struct sys_boot_info* boot) {
     int hello = 0;
-    cell_assert(boot->boot_cap && boot->boot_rights == SYS_RIGHT_RECV);
+    cell_assert(!boot->boot_cap);
+    const struct sys_event* first = cell_event_wait();
+    cell_assert(
+        first->kind == SYS_EVENT_MESSAGE && !first->endpoint && first->size == 8
+        && first->ncaps == 1 && first->entry_kinds == SYS_ENTRY_READER);
+    uint64_t inbox = first->caps[0];
+    cell_event_done();
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == boot->boot_cap) {
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == inbox) {
             control(e);
             hello = 0;
         } else if (e->kind == SYS_EVENT_MESSAGE && data && e->endpoint == (uint64_t)data) {
@@ -180,7 +187,7 @@ void cell_main(const struct sys_boot_info* boot) {
                         sizeof("fixture queued OPEN and OVER\n") - 1);
                 }
             }
-        } else if (e->kind == SYS_EVENT_CLOSED && e->endpoint == boot->boot_cap) {
+        } else if (e->kind == SYS_EVENT_CLOSED && e->endpoint == inbox) {
             return;
         }
         cell_event_done();

@@ -90,8 +90,7 @@ enum type_kind {
     TY_LIST,        /* a = head, b = tail: a cons cell of a type list; 0 is the empty list */
     TY_RANGE,       /* 0..n */
     TY_VAR,         /* a = the variable's index in its function or builtin */
-    TY_PROG,        /* a = element: a program's code hash, typed by what it speaks on its boot
-                       endpoint (docs/source.md 11); 32 bytes, whatever the element */
+    TY_PROG,        /* a = startup argument type. The value is a 32-byte hash. */
     TY_OBJ,         /* a = payload, a persistent field owning a space by id */
     TY_OPEN,        /* a = payload, a live handle lending a reference to it */
     TY_INT_OPERAND, /* a = conversion target for integer literals and unbound results */
@@ -182,9 +181,6 @@ struct def {
                                whose field made it otherwise (TYPE_INST_DEPTH_MAX) */
         } inst;
     };
-    uint32_t boot;      /* D_FN a prog names: its program's boot type, what prog_boot found, names
-                           intact; 0 until asked, TY_ERR when that failed */
-    uint32_t boot_seen; /* the function whose program prog_boot last found this in */
 };
 
 enum bind_kind {
@@ -285,7 +281,6 @@ struct checker {
     int                  whole_text; /* all text definitions are roots, including initializers */
     int                  executable; /* prog references have already been checked and hashed */
     uint32_t             root;       /* the program's root function, for build; 0 for none */
-    uint32_t boot_queue[DEFS_MAX];   /* prog_boot's walk: the definitions a program reaches */
     /* types */
     struct type types[TYPES_MAX];
     uint8_t     object_types; /* an object or open handle occurs in this program */
@@ -343,10 +338,9 @@ struct checker {
  * (names_build). Returns the error count so far: a name defined twice, a
  * namespace and a definition of one name. The checks after it count on. */
 uint32_t check_begin(struct checker* ck, struct unit* u);
-/* The boot interface of f, computed before named types are erased. */
-uint32_t prog_boot(struct checker* ck, uint32_t f, int required);
-/* Check the closure and keep the boot type for a named program entry. */
-uint32_t check_program_types(struct checker* ck, int named_entry);
+uint32_t program_arg(struct checker* ck, uint32_t f);
+uint32_t start_arg(const struct checker* ck, uint32_t args);
+uint32_t check_program_types(struct checker* ck);
 /* Recheck one executable closure using the full graph's resolved names. */
 uint32_t check_executable(struct checker* ck, uint32_t root, int whole_text);
 /* Checks the program: every definition of checker.prog, in order. Returns
@@ -702,8 +696,7 @@ enum sys_special {
     SB_TRIM,
     SB_ERASEBYTES, /* erasebytes dst: explicit erasure of borrowed storage */
     SB_CHANNEL,
-    SB_ENDPOINT,
-    SB_ENVELOPE, /* std.start.envelope T: init's optional service-grant channel */
+    SB_SPLIT,
     SB_DECODE,
     SB_EMPTY,
     SB_LEND,  /* lend m: a loan attachment of send */

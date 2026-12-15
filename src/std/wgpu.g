@@ -145,20 +145,14 @@ type Gpu = rec
 -- batch still holds: a body that ends the cell with exit sends none of
 -- it. The program's own boot endpoint is this one: a program that runs
 -- this has no other.
-fn run body (fn ref Gpu) = {
-  let tx, rx = endpoint Note
+fn run port cap Mailbox, body (fn ref Gpu) = {
+  let tx, rx = mailbox.split Note port
   connect tx rx false { g => body g }
 }
 
--- run, with the window's surface: the stream is opened asking for it, and
--- body is given it beside the connection, or None when there is no
--- window or another stream has the surface, which one stream has at a
--- time (docs/m7.md 6). g.window says what it is.
-fn runsurface body (fn ref Gpu, opt Surface) = {
-  let tx, rx = endpoint Note
-  connect tx rx true { g =>
-    body g (if g.window.width == 0 then None else Some Surface { SURFACE })
-  }
+fn runsurface port cap Mailbox, body (fn ref Gpu, opt Surface) = {
+  let tx, rx = mailbox.split Note port
+  runsurfaceon tx rx { g s => body g s }
 }
 
 -- run, for a program whose Channel to the gpu cell is not its boot

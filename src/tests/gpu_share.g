@@ -148,12 +148,12 @@ fn pictured c ref Client, b ref Brush -> u64 = {
 -- a canvas shows nothing and is taken, since only the host knows. One
 -- of them is deleted then, which gives its place to the canvas that
 -- shows the texture.
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  let out, inbox = std.mailbox.split scene.Msg startup
   var c = Client { out, inbox }
   try sendraw c.out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
   try send c.out (encode scene.Up { kind = scene.MsgInfo })

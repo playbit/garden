@@ -4,15 +4,10 @@ type Resources = rec window Window, drawing drawing.Drawing, controls Controls
 
 const REPLACE int = 1
 
-fn main = {
-  let _, input = endpoint Resources
-  run (try recv input)
-}
-
 -- No lookup or boot protocol below here. A private drawing and a
 -- subscription to a shared one give the pen exactly the same ends.
 -- This small fixed toolbar and one image fit in a single ring.
-fn run resources Resources = {
+fn main resources Resources = {
   use std.scene std.ui std.scene.host
   var r = resources
   let ring = try memcreate scene.RING_SIZE

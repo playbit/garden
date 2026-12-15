@@ -721,8 +721,8 @@ fn disconnect ports ref arr PEERS Port, slot int = {
   ports[slot].gen = gen + 1
 }
 
-fn main = {
-  let admin, boot = endpoint Grant
+fn main startup cap Mailbox = {
+  let admin, boot = std.mailbox.split Grant startup
   let tx, events = channel Event 8
   let ports = ref liveports
   var host = Host { }

@@ -137,7 +137,7 @@ def main(measure):
             # child is in a ref, commit or live edit session after abort.
             garden("src", "open", "main", "offline")
             garden("src", "put", "offline", "g2child", stdin=(
-                'fn main = {\n  let out, _ = endpoint int\n  try send out 59\n}\n'))
+                'fn main out wchan int = {\n  try send out 59\n}\n'))
             garden("src", "put", "offline", "g2parent", stdin=(
                 'fn stamp -> MonoTime = monotime ()\n'
                 'fn main = {\n  let w, r = channel int\n  let begin = monotime ()\n'

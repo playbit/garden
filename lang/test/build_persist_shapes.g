@@ -37,7 +37,7 @@ type All = rec
   head opt link Node,
   outer arr 3 Outer,
   user User,
-  hash prog arr byte
+  hash prog0
 type Doc = rec id int, users buffer User
 persist all All
 persist doc Doc

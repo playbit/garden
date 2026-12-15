@@ -3,17 +3,12 @@
 -- carries Msg both ways. The protocol tags are u32 enums, and its
 -- messages are recs whose layout is the C
 -- structs', built by naming the fields that matter (the rest are zero, as
--- the C memsets them), sent as their bytes on the boot channel (endpoint
--- Msg, encode, send, and sendraw where a capability goes with the
+-- the C memsets them), sent as their bytes on the boot channel (encode, send, and sendraw where a capability goes with the
 -- message) and received as bytes that decode verifies per kind after the
 -- leading word is read. The ring of node records is a Memory object
 -- written with store at the ring's head, by put, one ring to a program.
 
--- What a compositor's client puts on its boot endpoint and gets back: the
--- bytes of one of cell/scene.h's messages, its leading word the kind, under
--- a name of its own, so that a program that names endpoint Msg is a
--- prog Msg, a compositor's client to the checker, and no other program
--- that sends bytes (docs/source.md 11). To the code it is arr byte.
+-- A client sends and receives encoded scene messages on this channel.
 type Msg = arr byte
 
 -- The messages of cell/scene.h, as they cross the boot channel: the

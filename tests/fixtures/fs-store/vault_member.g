@@ -299,7 +299,7 @@ fn lifecycle root ref std.fs.Root, ap ref std.vault.Link = {
 -- serves its channels. Production runs those two endpoints in separate cells.
 -- Retain every supported epoch with the device and owner slots already
 -- present. Cold unlock recalculates ordinary sync quotas before our grant.
-fn exercise initial prog fs_mount_member.Setup -> int = {
+fn exercise initial prog rchan fs_mount_member.Setup -> int = {
   legacy ()
   let existing = sys.vault.kept.version
   sys.vault.unlock (vault.devicesecret 29)

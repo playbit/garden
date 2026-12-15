@@ -7,9 +7,8 @@ fn initial info std.fs.FileInfo = {
 
 -- Three boots hold the root's untouched revision across a remount, edit it
 -- through an alias, and recover both the earlier and later receipts.
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var s = fs_client.connected (ref service)
   let root = fs.lookup s 1

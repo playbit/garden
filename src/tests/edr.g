@@ -7,12 +7,12 @@
 -- pixels after admission must leave the submitted texel in the shot.
 -- Two adjacent cells submit identical bytes under different descriptors.
 -- The odd cell shows opaque green and the even cell shows black at 60/255 alpha.
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene std.text
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  let out, inbox = std.mailbox.split scene.Msg startup
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
   colorbox bytes 1 0 0x7C003801B4004000
   colorbox bytes 2 1 0x3C00000000000000

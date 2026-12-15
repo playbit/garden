@@ -110,7 +110,7 @@ $ hash monotime
 6e24b28312e47cc82cf63bc97a73d64594f7aa8bd6718d56e23027f56b2837a9 - monotime
 $ build monotime
 = 1
-E008 monotime:0 Type a program's root is a function with no parameters, no result and a body
+E008 monotime:0 Type a program needs a body, no result and at most one transferable argument
 $ assets monotime
 = 1
-E008 monotime:0 Type a program's root is a function with no parameters, no result and a body
+E008 monotime:0 Type a program needs a body, no result and at most one transferable argument

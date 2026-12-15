@@ -4,6 +4,7 @@
 
 static const struct sys_program target __attribute__((used, section(".garden.program"))) = {
     .magic = SYS_PROGRAM_MAGIC,
+    .direction = SYS_RIGHT_SEND,
     .key = { { 1 }, { 2 } },
 };
 static const char word[SYS_SPAWN_WORD_MAX] = "branch";
@@ -50,7 +51,8 @@ static int64_t program(int64_t h) {
 void cell_main(const struct sys_boot_info* boot) {
     int64_t               store = (int64_t)boot->store;
     struct sys_space_info s = info(store);
-    if (boot->boot_cap) { /* the separately enrolled program */
+    if (!boot->entry && cell_event_next()
+        && !cell_event_next()->endpoint) { /* the separately enrolled program */
         struct sys_space_info heap = info((int64_t)boot->heap);
         cell_assert(!memcmp(heap.id, program_id, sizeof heap.id));
         return;

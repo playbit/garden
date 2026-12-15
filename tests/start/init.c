@@ -117,8 +117,6 @@ static void kinds(struct sys_cell_spawn* a) {
     b.sync = b.boot; /* one endpoint twice */
     cell_assert(start(&b) == SYS_E_INVALID);
     b = *a;
-    b.flags = SYS_CELL_GRANTS; /* a service envelope's endpoint is RECV alone */
-    cell_assert(start(&b) == SYS_E_INVALID);
     int64_t reader = cell_cap_clone(instance_, SYS_RIGHT_READ);
     cell_assert(reader > 0);
     b = *a;

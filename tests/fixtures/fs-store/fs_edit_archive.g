@@ -2,8 +2,7 @@
 -- Case 0 moves scope/item to b. Cases 1–5 respectively delete the grant
 -- root, move under self, reuse a receipt, misnumber the generation, and
 -- move beyond the granted parent. Each copy has the same valid prefix.
-fn main = {
-  let _, boot = endpoint sys.fs.Mount
+fn main boot rchan sys.fs.Mount = {
   var m = try recv boot
   if let archive = m.archive then {
     assert recordmount archive == 0

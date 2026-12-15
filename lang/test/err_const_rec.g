@@ -8,7 +8,7 @@
 -- expect: E010 CALL:1 Literal a constant is literals, constants and operators
 -- expect: E010 GLOB:1 Literal count is not a constant
 -- expect: E010 OVER:1 Literal overflow in i8
--- expect: E008 NOPROG:1 Type expected prog arr byte, got int
+-- expect: E008 NOPROG:1 Type expected prog0, got int
 -- expect: E015 BARE:1 Escape worker is a function, not a value
 -- expect: E010 HELD:1 Literal field main is a prog f
 -- expect: E010 COPY:1 Literal a constant of a rec is a construction of it
@@ -22,14 +22,14 @@
 -- prog field given what is no prog, a function by its bare name, or a
 -- prog that is no prog f; a value that is no construction, or one of
 -- another rec.
-type Card = rec name buffer 8 byte, n i8, main prog arr byte
+type Card = rec name buffer 8 byte, n i8, main prog0
 type Pad = rec b byte
 type Fixed = rec n int, xs arr 2 int
 type Nest = rec inner Card
 type Wide = rec words buffer 4 int
 fn worker = exit 0
 global count i8 = 3
-global given prog arr byte
+global given prog0
 fn mk -> str = "x"
 const TOOLONG str = "far too long"
 const GOOD Card = Card { name = "good", n = 1, main = prog worker }

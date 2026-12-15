@@ -4,12 +4,12 @@
 --   ./run.sh incognito=1 compositor=0 gpu=2 frames=8 _build/apps/compositor.g.bin
 --     _build/tests/scene_modes/central.g.bin _build/apps/gpu.g.bin
 -- run: scene_modes: shown
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  let out, inbox = std.mailbox.split scene.Msg startup
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
   records { n said => scene.put bytes n said }
   try send out (encode scene.Up { kind = scene.MsgPresent })

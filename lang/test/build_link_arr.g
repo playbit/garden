@@ -8,8 +8,8 @@
 type Item = rec key int, next opt link Item
 type Slot = enum Empty | Full item Item
 type Cell = rec item Item, s Slot, to link Item
-fn main = {
-  let out, inbox = endpoint arr Cell
+fn main incoming cap Mailbox = {
+  let out, inbox = std.mailbox.split arr Cell incoming
   for msg in inbox { if msg.len > 0 then print msg[0].to.key "\n"; try send out msg }
   exit 0
 }

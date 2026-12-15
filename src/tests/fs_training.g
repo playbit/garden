@@ -1,7 +1,6 @@
 -- Give a separately compiled trainer only the two approved sessions.
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected (ref root)
   let seeded = fs.recover s (fs_client.id 501)
@@ -16,10 +15,7 @@ fn main = {
   var reader = try grant
   if seeded.status == fs.Missing then {
     let results = fs_namespace.delegated (ref root) output.info.file
-    let senddirs, inbox = channel fs_trainer.Directories 1
-    try send senddirs fs_trainer.Directories { reader, results }
-    drop senddirs
-    let child = try spawn prog fs_trainer.main inbox
+    let child = try spawn prog fs_trainer.main fs_trainer.Directories { reader, results }
     assert try await child == 0
     var writer = fs_namespace.delegated (ref root) input.info.file
     fs_client.save (ref writer) "next" "ok" 10

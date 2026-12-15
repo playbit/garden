@@ -958,7 +958,7 @@ static void event_header(
     e->kind = kind;
     e->seq = seq;
     e->ncaps = 0;
-    e->reserved = 0;
+    e->entry_kinds = 0;
     memset(e->caps, 0, sizeof e->caps);
 }
 
@@ -1986,8 +1986,20 @@ void cell_first_message(
         }
         struct cap* k = &c->caps.slots[SYS_HANDLE_INDEX((uint64_t)h)];
         k->claim = caps[i].claim;
-        /* Paid for already, on the spawner's share, which is c's (op_cell_fork). */
-        k->charged = object_at(caps[i].object)->kind == SYS_OBJ_SPACE;
+        /* A child's Space is prepaid on the common share. Independent
+         * roots cannot receive Spaces through their first message. */
+        uint32_t kind = object_at(caps[i].object)->kind;
+        k->charged = kind == SYS_OBJ_SPACE;
+        if (kind == SYS_OBJ_CHANNEL) {
+            uint32_t ends = caps[i].rights & (SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+            if (ends == SYS_RIGHT_SEND)
+                kind = SYS_ENTRY_WRITER;
+            else if (ends == SYS_RIGHT_RECV)
+                kind = SYS_ENTRY_READER;
+            else if (ends == (SYS_RIGHT_SEND | SYS_RIGHT_RECV))
+                kind = SYS_ENTRY_DUPLEX;
+        }
+        e->entry_kinds |= kind << (4 * i);
         e->caps[i] = (uint64_t)h;
     }
     if (size != 0) {

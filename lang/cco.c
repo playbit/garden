@@ -396,9 +396,12 @@ static void spawn_result(
         em->indent++;
         for (uint32_t i = 0; i < k; i++) {
             char lv[CX_MAX + 16];
-            snprintf(lv, sizeof lv, "%s.p%u", rec, i);
+            if (tag)
+                snprintf(lv, sizeof lv, "%s.p%u", rec, i);
+            else
+                strcpy(lv, rec);
             if (has_handle(em->st, pts[i])) {
-                handle_drop(em, pts[i], lv, 0);
+                handle_drop(em, pts[i], lv, varsize(em, pts[i]));
             }
         }
         em->indent--;
@@ -416,14 +419,14 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
     uint32_t        call = at(em, n)->a, head = at(em, call)->a;
     uint32_t        word = spawn_name_node(ck, n);
     uint32_t        end = word ? at(em, word)->next : at(em, call)->b;
-    uint32_t        ch = ntype(em, end), elem = ty(em, ch)->a;
-    char            type[161], value[CX_MAX], program[CX_MAX], endpoint[CX_MAX], r[CX_MAX];
-    char            init[CX_MAX * 3 + 512], names[48], wc[SPAWN_WORD_MAX + 40];
+    uint32_t        arg = ty(em, ntype(em, head))->a;
+    char            type[161], value[CX_MAX], program[CX_MAX], argument[CX_MAX], r[CX_MAX];
+    char            init[CX_MAX * 5 + 512], names[48], wc[SPAWN_WORD_MAX + 40];
     uint8_t         bytes[32];
-    if (!msg_bedrock_ok(em, elem, value, 1))
+    if (end && !msg_bedrock_ok(em, arg, value, 1))
         return;
-    if (hash_boot_type(em->hs, ck, elem, bytes) != HASH_OK) {
-        refuse(em, E_SCHEMA, "Schema", "the boot channel type exceeds the hash graph limits");
+    if (hash_boot_type(em->hs, ck, arg, bytes) != HASH_OK) {
+        refuse(em, E_SCHEMA, "Schema", "the program argument type exceeds the hash graph limits");
         return;
     }
     em->spawns = 1;
@@ -460,27 +463,36 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
         strcpy(wc, "0");
     xemit(em, head, value);
     temp_init(em, ntype(em, head), value, program);
-    xemit(em, end, value);
-    temp_init(em, ch, value, endpoint);
-    consume(em, end);
+    strcpy(argument, "0");
+    if (end) {
+        xemit(em, end, value);
+        temp_init(em, arg, value, argument);
+        if (has_handle(em->st, arg))
+            consume(em, end);
+    }
     char resolved[CX_MAX];
     snprintf(init, sizeof init, "g_resolve_program(%s.a,(const uint8_t[32]){%s})", program, type);
     temp_init(em, TY_INT, init, resolved);
     park_glue(em, resolved, "co->task");
+    char pack[CX_MAX * 2 + 48] = "0", tn[CX_MAX];
+    if (end && slice_message(em->st, arg))
+        snprintf(pack, sizeof pack, "g_pack_%s(g_bounce, %s)", tname(em, arg, tn), argument);
     snprintf(
         init,
         sizeof init,
-        "g_spawn_program(%s,%s.a,(const uint8_t[32]){%s},%s,%s,%u,%s,%s)",
+        "g_spawn_program(%s,%s.a,(const uint8_t[32]){%s},%s,%s,%u,%s%s,%u,%s)",
         resolved,
         program,
         type,
         wc,
         names,
         count,
-        endpoint,
-        ty(em, ch)->kind == TY_WCHAN ? "G_K_W" : "G_K_R");
+        end && !varsize(em, arg) ? "&" : "",
+        argument,
+        end ? argument_tag(em, arg) : 0,
+        pack);
     temp_init(em, TY_CELL, init, r);
-    spawn_result(em, n, r, 0, NULL, NULL, 0, out);
+    spawn_result(em, n, r, 0, argument, &arg, !!end, out);
 }
 
 /* spawn cell f a b -> opt cell: the arguments into the record that is the new

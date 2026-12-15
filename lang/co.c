@@ -452,7 +452,8 @@ uint32_t co_mark(struct co* co, struct checker* ck) {
     memset(co->root, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->rneed, 0, sizeof(uint32_t) * ck->gnode_count);
     memset(co->called, 0, sizeof(uint32_t) * ck->gnode_count);
-    co->conc = 0;
+    co->conc = ck->root && ck->defs[ck->root].kind == D_FN
+            && ck->u->nodes[ck->defs[ck->root].node].a;
     co->loans = 0;
     co->select_max = 1;
     /* A handle type anywhere needs the runtime that counts its holders,

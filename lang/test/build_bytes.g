@@ -1,7 +1,7 @@
 -- expect: ok
 -- suspends: fn main
 -- The boot channel typed and the forms over bytes (lang.md 2, "The ABI,
--- generated"; docs/lang_plan.md A6c). endpoint arr byte is a channel of a
+-- generated"; docs/lang_plan.md A6c). BootPort (arr byte) is a channel of a
 -- C peer's messages: each is sent as the bytes of a rec (encode, send; or
 -- sendraw with the capability that goes beside it, a Memory's clone or
 -- the sending handle of the channel its answer comes on) and received as bytes
@@ -13,8 +13,8 @@
 type Hello = rec kind u32, n i32, ok bool
 type Reply = enum Ack n int | Nack
 type Hdr = rec head u64, tail u64
-fn main = {
-  let out, inbox = endpoint arr byte
+fn main incoming cap Mailbox = {
+  let out, inbox = std.mailbox.split arr byte incoming
   let m = try memcreate 4096
   let bytes = try map m
   store bytes 0 (Hdr { 1, 2 })

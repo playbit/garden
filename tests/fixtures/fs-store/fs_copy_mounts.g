@@ -25,8 +25,7 @@ fn peer rx rchan std.fs.Attach, domain std.fs.Digest, filesystem arr 16 byte, ep
   fs.run m std.fs.Ok
 }
 
-fn main = {
-  let _, rx = endpoint sys.fs.Mount
+fn main rx rchan sys.fs.Mount = {
   var m = try recv rx
   let left, a = channel std.fs.Attach 1
   let right, b = channel std.fs.Attach 1

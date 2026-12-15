@@ -11,13 +11,13 @@
 -- compiles: Pad's padding after a byte, Mixed's after a buffer and none
 -- before a prog, Every's of every kind.
 type Msg = arr byte
-type Card = rec name buffer 8 byte, about buffer 32 byte, n int, main prog Msg
+type Card = rec name buffer 8 byte, about buffer 32 byte, n int, main prog rchan Msg
 type Pad = rec b byte, n int
-type Mixed = rec s buffer 3 byte, n u32, p prog arr byte
-type Every = rec i int, b byte, f float, t bool, a i8, c i16, d i32, e u16, g u32, h u64, k f32, s buffer 5 byte, p prog arr byte
+type Mixed = rec s buffer 3 byte, n u32, p prog0
+type Every = rec i int, b byte, f float, t bool, a i8, c i16, d i32, e u16, g u32, h u64, k f32, s buffer 5 byte, p prog0
 const LIMIT int = 4
 const NAME str = "card"
-fn client = { let _, _ = endpoint Msg; exit 0 }
+fn client input rchan Msg = { drop input; exit 0 }
 const CARD Card = Card { name = "abc", about = "what it is", n = LIMIT * 2, main = prog client }
 const PLACED Card = Card { NAME, "", 3, prog client }
 const EMPTY Card = Card { }

@@ -319,7 +319,13 @@ int64_t cell_spawn(
     static struct sys_cell_spawn a;
     memset(&a, 0, sizeof a);
     memcpy(&a.key, key, sizeof a.key);
-    a.boot = (struct sys_attachment){ .handle = (uint64_t)endpoint, .rights = rights };
+    static const uint64_t        slot = 0;
+    static struct sys_attachment cap;
+    cap = (struct sys_attachment){ .handle = (uint64_t)endpoint, .rights = rights };
+    a.payload = (uintptr_t)&slot;
+    a.bytes = sizeof slot;
+    a.caps = (uintptr_t)&cap;
+    a.ncaps = 1;
     a.names = (uint64_t)(uintptr_t)names;
     a.names_count = count;
     a.slot = SYS_CELL_ANY;
@@ -527,8 +533,6 @@ void cell_init(const struct sys_boot_info* boot) {
     cell_assert(boot->ring_ipa == SYS_RING_IPA);
     cell_assert(boot->ring_size == SYS_RING_SIZE);
     cell_assert((boot->flags & ~(uint64_t)SYS_CELL_DISCARD) == 0); /* Bedrock's write_boot_state */
-    cell_assert(
-        boot->boot_grants == 0 || (boot->boot_grants == 1 && boot->boot_rights == SYS_RIGHT_RECV));
     cell_assert(ring->magic == SYS_RING_MAGIC);
     cell_assert(ring->slot_count == SYS_RING_SLOT_COUNT);
     cell_assert(ring->head == 0);

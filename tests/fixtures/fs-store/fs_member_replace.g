@@ -117,9 +117,8 @@ fn warm keeper ref std.vault.Link, identity sys.fs.membership.journal.Subject = 
   assert try await proxy == 0
 }
 
-fn main = {
+fn main incoming rchan fs_mount_member.Setup = {
   use sys.fs.membership.journal
-  let _, incoming = endpoint fs_mount_member.Setup
   var setup = try recv incoming
   assert setup.phase == 2
   fs_mount_member.restore ()

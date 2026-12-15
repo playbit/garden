@@ -1138,14 +1138,9 @@ uint32_t check_begin(struct checker* ck, struct unit* u) {
     return begin(ck, u, 0);
 }
 
-uint32_t check_program_types(struct checker* ck, int named_entry) {
+uint32_t check_program_types(struct checker* ck) {
     if (check(ck))
         return ck->errors;
-    if (named_entry && ck->root && ck->defs[ck->root].kind == D_FN) {
-        const struct node* f = &ck->u->nodes[ck->defs[ck->root].node];
-        if (!f->a && !f->b && f->c)
-            prog_boot(ck, ck->root, 0);
-    }
     if (!ck->errors)
         check_structural(ck);
     return ck->errors;
@@ -1164,7 +1159,7 @@ uint32_t check_executable(struct checker* ck, uint32_t root, int whole_text) {
     }
     if (program_reach(ck))
         return ck->errors;
-    return check_program_types(ck, !whole_text);
+    return check_program_types(ck);
 }
 
 uint32_t check(struct checker* ck) {
