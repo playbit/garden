@@ -29,6 +29,7 @@
  * format of check_error. Decisions where lang.md leaves a rule open are
  * marked "Decision:". */
 #include <string.h>
+#include "lang/co.h"
 #include "lang/stacks.h"
 #include "lib/schema.h"
 
@@ -1015,8 +1016,8 @@ static void graph_order(struct stacks* st) {
 }
 
 /* Each callee's base is above everything its callers use at once; the
- * program's count is the highest base plus need. An instance that only spawn coro
- * starts runs on stacks of its own (lang.md 3, "Stacks are a coroutine's"),
+ * program's count is the highest base plus need. An instance started only
+ * by spawn runs on stacks of its own (lang.md 3, "Stacks are a coroutine's"),
  * so it holds nothing at its static base: its callees begin where it does,
  * above the starter's holdings, and the count leaves its need out
  * (Decision: an instance called directly as well keeps its static position,
@@ -1031,13 +1032,14 @@ static void graph_bases(struct stacks* st) {
         entry = arg != TY_ERR && is_varsize(st, arg);
     }
     for (uint32_t i = 1; i < ck->gnode_count; i++) {
-        st->ginfo[i].base = st->globals + (ck->gnodes[i].init ? entry : 0);
-        st->ginfo[i].go_only = 0;
+        /* Initializers have no call edges. The coroutine pass distinguishes
+         * an ordinary call from starting another root there. */
+        st->ginfo[i].go_only = st->co->root[i] && !st->co->called[i];
+        if (st->co->root[i] && ck->gnodes[i].def == ck->root)
+            entry = 0; /* even the first invocation has its own stacks */
     }
-    for (uint32_t e = 1; e < ck->edge_count; e++) {
-        if (ck->edges[e].go) {
-            st->ginfo[ck->edges[e].to].go_only = 1;
-        }
+    for (uint32_t i = 1; i < ck->gnode_count; i++) {
+        st->ginfo[i].base = st->globals + (ck->gnodes[i].init ? entry : 0);
     }
     for (uint32_t e = 1; e < ck->edge_count; e++) {
         if (!ck->edges[e].go && !ck->edges[e].spawn) { /* a spawn's record is no call */

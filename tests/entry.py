@@ -79,7 +79,15 @@ fn main value arr byte = {
     (tree / "linked.g").write_text("""type Note = rec name str, next opt link Note
 fn main note Note = { assert note.name.len == 41 }
 """)
-    (tree / "number.g").write_text("fn main value int = exit value\n")
+    # Reusing main in a new cell must not reserve the same 33 of 64 stacks twice.
+    (tree / "number.g").write_text(
+        "fn main value int = {\n"
+        "  if value > 0 then {\n"
+        "    let worker = try spawn cell main 0\n"
+        "    assert try await worker == 0\n  }\n"
+        + "".join(f"  let a{i} = encode value\n" for i in range(33))
+        + "".join(f"  assert a{i}.len == 8\n" for i in range(33))
+        + "  exit value\n}\n")
     (tree / "sender.g").write_text(r"""global ready bool
 fn begin -> int = {
   ready = true
