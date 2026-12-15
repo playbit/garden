@@ -369,13 +369,16 @@ fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary
 
 ### Read a staged binary from G
 
-After `gmake`, run `python3 tests/bootstrap.py`. On its own disposable
-disk the test reads a known digest and exercises refusals. It then stages
-the [headless system](../tests/fixtures/g4/system.g). A fixture replaces
-only trial’s inline first cell and updates its build binding. Each offline
-boot selects that slot and checks the cached root through its trailer.
-The first cell exits there. The test compares binary listings before and
-after the reads.
+After `gmake`, run `python3 tests/bootstrap.py`. On a disposable disk
+the test reads a known digest and exercises refusals. It stages a
+[headless root](../tests/fixtures/bootstrap/staged/system.g), a G child
+and a C content leaf. A fixture replaces only trial’s inline first cell
+and updates its build binding. Each offline boot installs the catalog,
+checks for leaks across eight refused starts and launches `#system`.
+The root reads a public font and checks that its child replies with 7.
+Expect three Memory uploads, one root object with its holds rising from
+two to three, and `offline system exited`. The binary inventory must
+remain unchanged. This trial neither activates nor confirms a build.
 
 ### Boot a local G system
 

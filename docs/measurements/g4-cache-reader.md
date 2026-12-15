@@ -8,7 +8,7 @@ Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB host pages.
 Virtualization.framework with four vCPUs, 2 GiB RAM and no nesting.
 Linux 7.3.3, 4 KiB guest pages, EL0 cells.
 
-Run `python3 tests/bootstrap.py` after `gmake`. The test stages the
+At 4b (48d97f3d), run `python3 tests/bootstrap.py` after `gmake`. The test stages the
 headless system on a disposable 512 MiB disk, installs the G reader in
 the inline trial region and starts five fresh VMs on the same disk
 with the network and build port off. Host file caches may be warm.

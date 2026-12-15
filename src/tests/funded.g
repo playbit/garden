@@ -1,4 +1,8 @@
-type Grants = rec heap opt cap Space, data opt cap Space, reader opt rchan wchan int
+type Grants = rec
+  assets opt cap Memory,
+  heap opt cap Space,
+  data opt cap Space,
+  reader opt rchan wchan int
 
 type Running = rec
   index int,
@@ -16,11 +20,11 @@ fn launch authority ref cap Instance, label str, binary ref cap Memory, size int
   let tx, rx = channel wchan int 1
   let reply, result = channel int
   try send tx reply
-  var grants = Grants { heap, data, Some rx }
-  let bad, zero, absent = instance.start authority label binary size 1 grants.heap grants.data grants.reader
+  var grants = Grants { None, heap, data, Some rx }
+  let bad, zero, absent = instance.start authority label binary size grants.assets 1 grants.heap grants.data grants.reader
   assert bad == -1 && zero == 0
   if absent then panic "refused start returned a Cell"
-  let index, incarnation, owner = instance.start authority label binary size BUDGET grants.heap grants.data grants.reader
+  let index, incarnation, owner = instance.start authority label binary size grants.assets BUDGET grants.heap grants.data grants.reader
   assert index >= 0 && incarnation != 0
   if grants.heap then panic "heap retained"
   if grants.data then panic "store retained"
@@ -42,8 +46,8 @@ fn conflict authority ref cap Instance, binary ref cap Memory, size int = {
   let tx, rx = channel wchan int 1
   let reply, result = channel int 1
   try send tx reply
-  var grants = Grants { heap, data, Some rx }
-  let busy, _, _ = std.instance.start authority "#system.home" binary size BUDGET grants.heap grants.data grants.reader
+  var grants = Grants { None, heap, data, Some rx }
+  let busy, _, _ = std.instance.start authority "#system.home" binary size grants.assets BUDGET grants.heap grants.data grants.reader
   assert busy == -7
   if let reader = grants.reader then {
     let recovered = try recv reader

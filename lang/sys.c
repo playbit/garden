@@ -65,8 +65,13 @@ static const struct builtin builtins[] = {
     { "std.instance.spaces",
       "ref cap Instance, str -> int, opt cap Space, opt cap Space",
       SB_NONE },
+    { "std.instance.publish",
+      "ref cap Instance, ref cap Memory, int, arr 32 byte, arr 32 byte, arr 32 byte, "
+      "ref opt cap Memory -> int",
+      SB_NONE },
     { "std.instance.start",
-      "ref cap Instance, str, ref cap Memory, int, int, ref opt cap Space, ref opt cap Space, "
+      "ref cap Instance, str, ref cap Memory, int, ref opt cap Memory, int, ref opt cap Space, ref "
+      "opt cap Space, "
       "ref opt rchan T -> int, u64, opt cell",
       SB_NONE },
     { "std.instance.stop", "ref cap Instance, int, u64 -> int", SB_NONE },
@@ -89,6 +94,7 @@ static const struct builtin builtins[] = {
     { "std.atomic.swap", "view byte, int, T -> T", SB_NONE }, /* the old value */
     { "std.atomic.cas", "view byte, int, T, T -> bool", SB_NONE },
     { "std.atomic.fence", "", SB_NONE },
+    { "std.binary_cache.assets", "ref cap Memory, int, ref opt cap Memory, int -> int", SB_NONE },
     { "std.binary_cache.read", "arr 32 byte -> int, opt cap Memory", SB_NONE },
     { "std.space.read", "ref cap Space, int, view byte -> int", SB_NONE },
     { "std.kvts.reset", "str -> int", SB_NONE },

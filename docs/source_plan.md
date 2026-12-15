@@ -121,11 +121,12 @@ or run headless by editing G alone. Keep each step runnable.
      snapshot of the executable’s Space. The [test](running.md#read-a-staged-binary-from-g)
      checks length, digest and program interface, including refusals
      without building or changing the cache. [Measurements](measurements/g4-cache-reader.md)
-   - **4c. Install the staged programs.** Publish the G closure and
-     start `#system` with step 3. Exercise assets and C content leaves.
-     Test sharing one frozen root image between catalog and launch.
-     Measure copies and retained Memory before removing duplicate storage.
-     Verify a refused start releases temporary resources.
+   - **4c. Install the staged programs (implemented).** The
+     [G first cell](../src/sys/bootstrap.g) checks C content leaves and
+     public assets, publishes G programs and starts `#system` with the
+     same frozen image. The [test](running.md#read-a-staged-binary-from-g)
+     checks refused starts, image copies and retained Memory.
+     [Measurements](measurements/g4-install.md)
    - **4d. Confirm and recover.** Fit the trusted G image in the
      [1 MiB region](store.md#the-boot-space). Stage and activate a real
      source slot with that image and its pinned Bedrock. Disconnect the

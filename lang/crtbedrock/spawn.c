@@ -161,6 +161,23 @@ G_RT void g_spawn_resume(struct g_co* co, uint32_t entry) {
     __builtin_unreachable();
 }
 
+/* PROGRAM_PUBLISH reads the identity in cell RAM. The caller can keep
+ * its digests on a G stack or in a mapping. */
+G_RT int64_t g_instance_publish(
+    int64_t        instance,
+    int64_t        binary,
+    int64_t        size,
+    const uint8_t* code,
+    const uint8_t* boot,
+    const uint8_t* digest,
+    int64_t        assets) {
+    static struct sys_program_identity identity;
+    memcpy(identity.key.code, code, 32);
+    memcpy(identity.key.boot, boot, 32);
+    memcpy(identity.binary, digest, 32);
+    return hcall(SYS_OP_PROGRAM_PUBLISH, instance, binary, size, (uintptr_t)&identity, assets, 0);
+}
+
 /* An independent admission returns immediately. In particular a refusal
  * must leave the caller's reader usable, including any queued messages. */
 G_RT int64_t g_instance_start(
@@ -169,6 +186,7 @@ G_RT int64_t g_instance_start(
     uint64_t    len,
     int64_t     binary,
     int64_t     size,
+    int64_t     assets,
     int64_t     budget,
     int64_t     heap,
     int64_t     store,
@@ -186,6 +204,7 @@ G_RT int64_t g_instance_start(
         return g_refused == G_NO_ROOM ? SYS_E_FULL : SYS_E_INVALID;
     a.instance = (uint64_t)instance;
     a.binary = (uint64_t)binary;
+    a.assets = (uint64_t)assets;
     a.size = (uint64_t)size;
     a.ram_share = (uint64_t)budget;
     a.slot = SYS_CELL_ANY;

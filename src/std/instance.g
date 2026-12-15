@@ -18,13 +18,19 @@ fn identity -> arr 16 byte
 -- heap and default store. Returns zero and both Spaces, or an error and neither.
 fn spaces instance ref cap Instance, label str -> int, opt cap Space, opt cap Space
 
+-- Publish a sole frozen image with Instance WRITE. The catalog verifies
+-- the program key and byte digest and retains the image and any assets.
+-- Return the catalog index or a negative error. All handles are borrowed.
+fn publish instance ref cap Instance, binary ref cap Memory, size int, code arr 32 byte, boot arr 32 byte, digest arr 32 byte, assets ref opt cap Memory -> int
+
 -- Admit an independent program with Instance WRITE. The caller verifies
--- the binary and its boot type. Budget is a positive byte count in whole
--- blocks. Success moves both Spaces and the reader (RECV only), returning
+-- the binary and its boot type. Borrow the image and any asset Memory.
+-- Budget is a positive byte count in whole blocks.
+-- Success moves both Spaces and the reader (RECV only), returning
 -- the index, incarnation and owning Cell before the program reports ready.
 -- A negative index leaves all three grants with the caller. The label
 -- seeds the child table chain. It never names a child of another program.
-fn start instance ref cap Instance, label str, binary ref cap Memory, size int, budget int, heap ref opt cap Space, data ref opt cap Space, boot ref opt rchan T -> int, u64, opt cell
+fn start instance ref cap Instance, label str, binary ref cap Memory, size int, assets ref opt cap Memory, budget int, heap ref opt cap Space, data ref opt cap Space, boot ref opt rchan T -> int, u64, opt cell
 
 -- Request a stop with Instance WRITE. A zero or stale incarnation fails.
 -- Keep the Cell and wait for exit before reopening the writer's data.

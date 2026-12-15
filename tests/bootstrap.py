@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G4 4b. Run after gmake on a Mac. Only the management VM has a compiler."""
+"""G4 4b and 4c. Run after gmake on a Mac. Only the management VM has a compiler."""
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -26,14 +26,16 @@ def build(tmp):
             subprocess.run([BUILD / "lang", "build", tree, name + ".main"], stdout=out, check=True)
         dest = tmp / name
         dest.mkdir()
-        if name == "known":
+        if name in ("known", "first"):
             subprocess.run(["sh", "-ec", """
                 . ./_build/app.env
-                $APP_CC -c tests/fixtures/bootstrap/refuse.c -o "$1/refuse.o"
-                $APP_CC -c "$2" -o "$1/known.o"
-                $APP_LD -Wl,--wrap=cell_kv_get_inline_snapshot $APP_OBJS "$1/refuse.o" "$1/known.o" -o "$1/app.elf"
+                $APP_CC -c "$3" -o "$1/probe.o"
+                $APP_CC -c "$2" -o "$1/main.o"
+                $APP_LD -Wl,--wrap="$4" $APP_OBJS "$1/probe.o" "$1/main.o" -o "$1/app.elf"
                 $APP_OBJCOPY -O binary "$1/app.elf" "$1/app.bin"
-            """, "known", dest, source], check=True)
+            """, name, dest, source,
+                FIXTURE / ("refuse.c" if name == "known" else "copies.c"),
+                "cell_kv_get_inline_snapshot" if name == "known" else "cell_mem_copy"], check=True)
         else:
             subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, dest], check=True)
         image = dest / "app.bin"
@@ -119,9 +121,14 @@ def exercise(tmp):
         assert garden("binaries") == before
 
         tree = tmp / "system"
-        shutil.copytree("tests/fixtures/g4", tree)
+        shutil.copytree(FIXTURE / "staged", tree)
+        shutil.copy("tests/fixtures/g4/child.g", tree)
+        (tree / "std/text").mkdir(parents=True)
+        shutil.copy("src/std/text/inter.g", tree / "std/text")
+        source = sha256((BUILD / "apps/source.bin").read_bytes()).hexdigest()
         bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
-        (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
+        (tree / "platform.g").write_text(
+            f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
         garden("src", "import", tree)
         root, code = re.findall(r"[0-9a-f]{64}", garden("src", "hash", "main", "system.main"))
         stage = garden("stage", root)
@@ -132,18 +139,31 @@ def exercise(tmp):
         # Without a toolchain, binaries are listed by byte digest.
         before = inventory()
         size = re.search(rf"binary {digest}: (\d+) bytes", before)[1]
+        assert f"binary {source}:" in before
         log = direct(install, first)
         assert "installed trial" in log, log
         print("inline", first.stat().st_size, "bytes, staged", code, digest, flush=True)
-        for _ in range(5):
+        for _ in range(3):
             log = garden("boot", "console=1", "network=0", "buildport=0", "system=" + root)
             assert f"the root {root} in slot trial" in log and f"G root code {code}, binary {digest}" in log, log
             assert f"init.bin, {first.stat().st_size} bytes" in log and "from slot trial" in log, log
             assert "cc-service:" not in log and "cell 11: exit 0:" in log, log
             assert not re.search(r"store: [1-9]\d* commits", log), log
-            checked = re.search(rf"checked slot 2 image {size} bytes in (\d+) ns", log)
-            assert checked, log
-            print(checked[0], flush=True)
+            assert f"installed 3 entries, root {size} bytes" in log, log
+            assert f"#system, {size} bytes" in log and "source: the source graph" not in log, log
+            assert "asset and child 7 passed" in log and "offline system exited" in log, log
+            assert "shared root object" in log and "holds 2 -> 3" in log, log
+            copies = []
+            for op, count in re.findall(r"copy ([+=])(\d+)", log):
+                if op == "=":
+                    copies.append(0)
+                copies[-1] += int(count)
+            assert len(copies) == 3 and copies[-1] == int(size), log
+            assert (BUILD / "apps/source.bin").stat().st_size in copies[:2], log
+            print("Memory uploads in bytes", copies, flush=True)
+            for line in log.splitlines():
+                if line.startswith(("installed 3 entries", "shared root object", "offline system")):
+                    print(line, flush=True)
         assert inventory() == before
     finally:
         if (BUILD / (name + ".pid")).exists():

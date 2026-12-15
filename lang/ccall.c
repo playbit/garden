@@ -795,6 +795,39 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         consume(em, args);
         return;
     }
+    if (!strcmp(bi->name, "std.binary_cache.assets")) {
+        char a[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);
+        temp_new(em, TY_INT, out);
+        eline(
+            em,
+            "%s = cell_cached_assets(*%s, %s, %s->tag ? %s->v : 0, %s);",
+            out,
+            a[0],
+            a[1],
+            a[2],
+            a[2],
+            a[3]);
+        return;
+    }
+    if (!strcmp(bi->name, "std.instance.publish")) {
+        char a[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);
+        temp_new(em, TY_INT, out);
+        eline(
+            em,
+            "%s = g_instance_publish(*%s, *%s, %s, %s.a, %s.a, %s.a, %s->tag ? %s->v : 0);",
+            out,
+            a[0],
+            a[1],
+            a[2],
+            a[3],
+            a[4],
+            a[5],
+            a[6],
+            a[6]);
+        return;
+    }
     if (!strcmp(bi->name, "std.binary_cache.read")) {
         xemit(em, args, v);
         temp_new(em, ntype(em, n), out);
@@ -1317,27 +1350,29 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(
                 em,
                 "%s.r0 = %s->tag && %s->tag && %s->tag ? "
-                "g_instance_start(*%s, g_slice_data(&%s), g_slice_len(&%s), *%s, %s, %s, "
-                "%s->v, %s->v, %s->v, &%s.r1, &%s.r2.v) : SYS_E_INVALID;",
+                "g_instance_start(*%s, g_slice_data(&%s), g_slice_len(&%s), *%s, %s, "
+                "%s->tag ? %s->v : 0, %s, %s->v, %s->v, %s->v, &%s.r1, &%s.r2.v) : SYS_E_INVALID;",
                 out,
-                a[5],
                 a[6],
                 a[7],
+                a[8],
                 a[0],
                 a[1],
                 a[1],
                 a[2],
                 a[3],
                 a[4],
+                a[4],
                 a[5],
                 a[6],
                 a[7],
+                a[8],
                 out,
                 out);
             eline(em, "if (%s.r0 >= 0) {", out);
             em->indent++;
             eline(em, "%s.r2.tag = 1;", out);
-            for (int i = 5; i <= 7; i++)
+            for (int i = 6; i <= 8; i++)
                 eline(em, "memset(%s, 0, sizeof *%s);", a[i], a[i]);
             eclose(em);
         }

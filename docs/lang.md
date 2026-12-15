@@ -952,6 +952,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.blit dst src` | none | Copy a `str` into a `view byte` of the same length. Different lengths end the cell before copying. Overlap within one array or mapping works in either direction. Keep distinct mappings of the same bytes disjoint. This bulk copy has no publication barrier. |
 | `std.space.read space block dst` | `int` | Borrow an unmapped Space grant. Copy a prefix of the specified committed block into `dst` (1 byte through 2 MiB). Return the block count at that revision, or a negative error with `dst` unchanged. |
 | `std.binary_cache.read digest` | `int, opt cap Memory` | Read a [cached executable](store.md#the-binary-cache) up to 2 MiB from the caller’s default store by its 32-byte SHA-256. Return the exact length and a frozen READ and DUPLICATE handle, or a negative error and `None`. The caller checks the expected program interface. |
+| `std.binary_cache.assets binary size catalog length` | `int` | Check a frozen executable's asset manifest. Return zero for no assets. Otherwise check the supplied public catalog of exactly `length` bytes and all required blob IDs, returning the slot count or a negative error. |
 | `recordmount space` | `int` | Consume a `cap Space` with READ, WRITE and DUPLICATE, and select its plain KV as the private record index before first use. Return zero on success or a negative error. A refused grant leaves the selected archive unchanged. |
 | `recordstage size` | `int` | Create one unpublished, zero-filled child of the selected archive. Positive sizes up to 512 MiB. The default archive is the cell's named single-writer store. Persistent roots use a separate program. |
 | `recordedit slot off bytes` | `int` | Write to one of 34 independent private edits (slots 0–33). Large offsets leave zero-filled gaps. A checkpoint failure marks the edit failed. |
@@ -981,7 +982,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
 | `std.instance.spaces instance label` | `int, opt cap Space, opt cap Space` | Only the first cell with Instance WRITE can open a labelled heap and default store. Returns zero and both grants or an error and neither. |
-| `std.instance.start instance label binary size budget heap data boot` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
+| `std.instance.publish instance binary size code boot digest assets` | `int` | With first-cell Instance WRITE, [publish a frozen G program](#independent-starts). Return the catalog index or a negative error. |
+| `std.instance.start instance label binary size assets budget heap data boot` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
 | `std.instance.stop instance index incarnation` | `int` | With Instance WRITE, request termination of that exact incarnation. Returns zero or a negative error. A zero or stale incarnation is refused. |
 | `std.instance.inspect instance what which offset page` | `int` | With READ, fill a mutable byte view in cell RAM according to the selector in `cell/sys.h`. CELLS, CAPS and SPACES return record counts, DISPLAY returns rows, and LOG returns bytes. Refusal returns a Bedrock error. |
 | `std.input.write input records` | `int` | With WRITE, submit up to 64 consecutive 240-byte input records in cell RAM. Return the accepted count or a Bedrock error. |
@@ -2053,9 +2055,20 @@ fn main = {
 Use `spawn prog` when the child can share the caller’s budget and name
 chain. With Instance WRITE, `std.instance.start` can instead fund a new
 share for the program and its descendants. Supply a checked binary as
-readable Memory, its byte length and a positive budget in whole 2 MiB
-blocks. The starter verifies the binary and its boot type. This path
-does no catalog lookup. The caller retains the Memory and Instance.
+readable Memory, its byte length, an optional asset Memory and a positive
+budget in whole 2 MiB blocks. The starter verifies the binary, its boot
+type and any required assets. This path does no catalog lookup. The
+caller retains both Memory handles and the Instance.
+
+The first cell can also use `std.instance.publish` to make a G program
+available to `spawn prog`. Bedrock checks the 32-byte code, structural
+boot type and binary digests against the image. Publish before starting
+while the caller is the sole holder of the frozen image with READ and
+DUPLICATE. The catalog retains a reference for this boot. Independent
+start only needs READ on that image. Pass a mutable optional containing
+the asset Memory to both calls, empty for an image with no assets. A
+public system catalog can serve both calls with READ. A private asset
+table must be frozen and solely held at admission.
 
 Pass mutable optionals holding distinct heap and store Spaces with READ,
 WRITE and DELEGATE, and a typed reader for `endpoint T`. Admission moves the

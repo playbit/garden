@@ -136,15 +136,21 @@ Preserve both identities derived from `/garden/_build/apps/init.bin` by
 Keep those records intact across an upgrade and a return to an older
 system. The headless boot needs no new persistent state.
 
-Aim for one immutable Memory object per staged executable. Today
-[`publish_object`](../apps/init.c) copies the image so catalog references
-do not pin init's eviction pool. For a fixed closure, publish the frozen
-image while the first cell is its sole holder. Retain the root image for
-the independent start. Drop the first cell's temporary handles as the
-catalog and running cells take their references. Verify the existing
-rights, asset and lifetime checks before relying on this order. This
-would remove the copy, eviction pool and capability-table scans from
-offline boot. Dynamic launches and collection have separate lifetimes.
+The [G bootstrap](../src/sys/bootstrap.g) uses one immutable Memory
+object per executable. It verifies each C content leaf by digest and
+drops it without publishing a program or granting service access.
+For each G image it checks the trailer and the required public blobs
+against the boot catalog. It publishes while still the sole holder with
+READ and DUPLICATE. The catalog retains a reference and each new child
+checks its expected boot type on spawn. For the root, independent start
+borrows the same Memory with READ. The public asset catalog can serve both
+calls. A private asset table requires a sole holder and cannot be shared
+this way. [Copy and retention measurements](measurements/g4-install.md)
+
+The fixed closure needs no eviction pool or inspection of capabilities.
+Managed C init still makes the separate copy in
+[`publish_object`](../apps/init.c) so catalog references cannot pin
+objects that dynamic collection needs to evict.
 
 ### Two handoffs and one confirmation
 
