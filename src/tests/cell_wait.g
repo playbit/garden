@@ -23,8 +23,8 @@ fn choose child cell, gate rchan int -> cell = {
   child
 }
 
--- EXIT ends the child before releasing its writer. By EOF the notice
--- belongs to this CQ. Move the Cell into another cell before taking it.
+-- EOF tells us the child released its writer. Move the Cell before
+-- taking its result, even if the notice has reached this queue.
 fn moved = {
   let held, closed = channel int
   let early = try spawn cell finish held

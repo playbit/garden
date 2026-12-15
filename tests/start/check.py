@@ -68,6 +68,7 @@ def run(directory, args):
     fresh(admission)
     starter("/garden/admission.bin", "cell 4 holds its store with WRITE",
             "both named spawns retried after writer exit, inherited heap alias refused",
+            "queued writer excluded replacement until discard",
             "queued NEW store admitted until last close", options="prog0=/garden/admission.bin", drive=admission)
     boot(directory, admission, "first=1 -- /tests/spawn_count.g.bin /garden/init.bin",
          "bedrock: cell 11: exit 0:", '"fred": Bedrock refused the spawn arguments or data spaces (SYS_E_INVALID)',

@@ -964,7 +964,6 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     bedrock_cell_state_set(c, CELL_DONE);
     c->exit_code = code;
     lend_finish(c);
-    cell_notify_ended(c, code);
     /* Nothing from this task may access a grant once it is released. */
     vm_destroy(&c->vm);
     c->vm_made = 0;
@@ -974,6 +973,9 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
         space_snapshot(c);
     }
     cell_caps_end(c);
+    /* Publish only after release. CELL_TAKE tests the same Cell object
+     * that posts ENDED to a CQ readable on another core under this lock. */
+    cell_notify_ended(c, code);
     bedrock_cell_exited(c, code, fault);
 }
 
