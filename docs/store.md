@@ -2403,7 +2403,7 @@ and its NUL: a heap's derivation with an empty path. Bedrock creates it with
 three blocks when the store has none, at a boot from it and at a test
 run with an init, gives init a capability to it with READ and WRITE
 (the capability of `SYS_BOOT_WORDS`, cell/sys.h), and refuses `SPACE_OPEN` of its id to
-every cell but the replicator, which watches the boot space and gets READ
+every cell but the replicator, which inspects the boot space and gets READ
 alone, since whoever writes it chooses the Bedrock binary that runs as PID 1.
 Block *k* is slot *k*: 0 **current**, the root a boot with no binary
 boots; 1 **good**, the one it falls back to; 2 **trial**, the one a

@@ -166,6 +166,8 @@ def link(instances, cut, reload, pressure=(), stalled=False):
                     raise RuntimeError(f"incomplete frames or missing OVER, turns {turns}")
                 if writer is not None and not changed[writer]:
                     raise RuntimeError(f"missing CHANGED from peer {writer}")
+                if writer is not None and changed[1 - writer]:
+                    raise RuntimeError("peer echoed the root it just pulled")
                 settled = True
             if quiet >= 1.4:
                 if cut:

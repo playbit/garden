@@ -12,9 +12,9 @@ verified batches between turns. Private spaces are excluded.
 ```mermaid
 flowchart LR
   subgraph A["Garden a"]
-    O["owner cell: a program<br/>its store live, WRITE"] -- "APPLY batches in a Memory object#59; ACK<br/>(the sync Channel)" --- R["replicator cell<br/>a snapshot of each eligible space's block 0<br/>kvts puller and server"]
+    O["owner cell: a program<br/>its store live, WRITE"] -- "APPLY batches in a Memory object#59; ACK<br/>(the sync Channel)" --- R["replicator cell<br/>Space IDs, generations and roots<br/>kvts puller and server"]
     O -. "COMMIT" .-> BEDROCK["Bedrock: the store"]
-    BEDROCK -. "REVISION to snapshot holders" .-> R
+    BEDROCK -. "SPACES on visible changes" .-> R
     R -- "peer Channel, rounds" --> P["console port 2"]
   end
   P <-- "garden link a b" --> PB["console port 2"]
@@ -24,14 +24,11 @@ flowchart LR
   end
 ```
 
-- **Snapshots.** The replicator holds, for each committed, non-private space that is still live, a
-  snapshot mapping of block 0, so that it gets `REVISION` when the space
-  commits. For a store whose root 0 is a tree that block holds the
-  committed meta page, whose root entry holds the tree's root hash
-  (docs/snapshots.md 3), so that it knows the committed root. For a
-  session it maps the whole store as a snapshot in
-  one call, which is one consistent revision, opens it read-only with
-  `kv_open` and attaches a `kvt`; the engine reads from that. Readers of
+- **Snapshots.** Raw discovery reads the hash of tree root zero from a
+  short-lived snapshot of block zero. It closes the handle before
+  reading another Space. A session that needs a snapshot opens the
+  whole store at a consistent revision with `cell_kv_open_snapshot`
+  and attaches a `kvt` for the engine to read. Readers of
   the same revision can share a [reloadable frame](snapshots.md).
   Nothing the replicator reads is ever a page a program is writing.
 - **Serving** is from a snapshot, always. **Pulling** lands in one of two
@@ -45,8 +42,7 @@ flowchart LR
   trees it wants, one session each, and says OVER; the other pulls what
   it wants and says OVER. The first round pulls everything; after it, a
   round starts when the leader has a change of its own or a hint from the
-  other side. A `REVISION` event is a change; a change is told to the
-  other side as CHANGED with the space id and the new root hash; a side
+  other side. CHANGED carries the Space ID and new root hash. A side
   pulls a tree in its turn when the root the other side named is not the
   root it has.
 - **Identity.** Stores pair by space id. Init opens the same default-store id
@@ -113,24 +109,16 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   (`SYS_BOOT_PEER`, 9: its end of the Channel to the peer port, SEND and
   RECV), INSTANCE (7, READ), then OWNER (10) with the launch store's
   snapshot grant and APPLY endpoint (section 5). EXITED (5) still
-  prompts discovery and another turn. It cannot retire a binding.
+  prompts another turn. It cannot retire a binding.
   The replicator runs until HALT or the end of its peer link.
-- **Finding the trees.** `INSTANCE_INSPECT` with `SYS_INSPECT_SPACES` lists every
-  space with its id, size and generation, a page at a time (docs/m6.md
-  6). For each that is neither private nor new nor being deleted (docs/store_plan.md 13)
-  the replicator opens the space by id, which `SPACE_OPEN` with no
-  owner lets it alone do, maps block 0 as a snapshot and reads
-  the meta page's root entry (`kv_root_hash`): a store with the magic of
-  docs/store.md whose root 0 carries the tree flag is a tree store, and
-  the entry's hash is its root. Up to 64 slots join a space id and watch to the committed
-  root hash, the root hash last pulled from the other side and the root
-  hash used to detect a pending hint. Block 0 stays mapped for the `REVISION`
-  events; a `REVISION` remaps it and reads the new root from the page,
-  with no store opened. When the revision marks the store as retiring,
-  the replicator closes its watch. An active session ends at the next
-  request or reply boundary. A snapshot reply includes its first LEAVES
+- **Finding the trees.** [Discovery](#discover-committed-stores) tracks up
+  to 64 visible Spaces, including those without a tree. Only the raw
+  replicator can open by ID without an owner. It reads the tree flag
+  and hash with `kv_root_hash` and keeps the last hinted and pulled
+  hashes for comparison. A retired ID stops taking new requests.
+  Its slot stays reserved until an active exchange ends at a request
+  or reply boundary. A snapshot reply includes its first LEAVES
   frame. A refused ROOT already ends the peer's session.
-  OWNER and EXITED prompt another listing.
 - **Choosing a writer.** At HAVE, look up the store's ID in the binding
   table (section 5). Collect from a committed snapshot for its owner.
   Without a binding try the direct pull. Only a successful writable
@@ -151,7 +139,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   maps the store's snapshot, answers HAVE and serves, or NONE; the leader
   runs the puller through the session to BYE, lands it (section 1), and
   goes on; then OVER. The follower does the same for its wants and says
-  OVER. Then both wait. A `REVISION` on the leader starts a round; on the
+  OVER. Then both wait. A new local root on the leader starts a round. On the
   follower it sends CHANGED, which the leader answers with a round. A
   CHANGED from the leader tells the follower what to pull in its turn.
   Hints that arrive during a round are kept for the next one. A round
@@ -175,16 +163,18 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   [maximum frame](../lib/kvts.h) and a turn of hints, rounded up to
   1,032 KiB. [Crossed writes](measurements/port-output.md#what-the-peer-needs-to-hold)
   can stall both writers with smaller buffers.
-  The leader sends at most one CHANGED per watched tree at the start
+  The leader sends at most one CHANGED per tree at the start
   of its turn (64 × 56 bytes).
   The initial round already compares every tree. Later revisions during
-  a round update the watched roots for the next turn. This leaves the
+  a round update the cached roots for the next turn. This leaves the
   leader able to read while the follower sends. The follower hints
   immediately even when idle, since an unknown store can get no reply
   and a later hint for another store must still get through.
-- **The replicator's own commits** raise `REVISION` events of their own;
-  it recognizes them by the root it just wrote and does not hint them
-  back.
+- **Local merges.** A direct pull records the root it committed before
+  consuming the wake. A pending local hint survives. For a live owner,
+  wait until the pull ends to read its new root. An exact match with
+  the peer's pulled root needs no echo. A different result can include
+  local edits and needs a hint.
 
 ### Progress without cell exits
 
@@ -245,32 +235,10 @@ the [bounds on crossed writes](measurements/port-output.md#what-the-peer-needs-t
 
 #### Discover committed stores
 
-**Prefer B for the raw link.** In the [guest comparison](measurements/kvr-discovery.md)
-an idle watch by itself prevented `SYS_COMMIT_UNHELD` retirement.
-Short-lived snapshots let retirement proceed between reads. They cost
-an extra scan on sparse changes, particularly with many private Spaces.
-
-Enumerate committed, visible Spaces at startup. Discover publication
-while the creator stays alive. Observe retirement, including removal
-through an ancestor. Keep private, new and deleting Spaces out of the
-raw set. Consume the pending wake before scanning, with further changes
-latched, or compare a generation when sleeping. A concurrent change
-behind the cursor must cause another pass. If the bounded table fills,
-retry discovery when a slot frees up.
-
-- **A. Watch individual Spaces.** Invalidate enumeration on membership
-  changes. Keep block zero mapped for each eligible Space, including
-  those that might become trees. Use `REVISION` for committed changes.
-- **B. Watch the collection.** Coalesce visible publication, change and
-  retirement. Compare IDs and committed generations on enumeration.
-  Read changed roots through short-lived block-zero snapshots. Remember
-  only the revision actually read. Retry a failed read. A reused record
-  index cannot identify a store.
-
-**Guest prototype.** [The isolated reader](../tests/kvrdiscovery.c)
-runs in the raw replicator's slot. Run it on a fresh disk with
-`./run.sh incognito=1 replicator=0 _build/tests/kvrdiscovery.bin`.
-[Measurements](measurements/kvr-spaces.md) include real CQ delivery.
+The [raw G replicator](../src/sys/replicator.g) tracks the collection.
+An [idle watch](measurements/kvr-discovery.md) alone prevented
+`SYS_COMMIT_UNHELD` retirement. [Production measurements](measurements/kvr-raw-discovery.md)
+include the cost of rescanning after a single edit.
 
 The reader supplies `SYS_INSPECT_ARM_SPACES` in f on the first
 `SYS_INSPECT_SPACES` page (e = 0). Bedrock checks Instance READ and
@@ -296,11 +264,20 @@ sequenceDiagram
     R->>B: Open X, snapshot block zero, close
 ```
 
-The current G replicator still uses A. Before switching it, exercise
-G dispatch and table exhaustion, suppress hints for a root just
-merged locally and keep session snapshots consistent. Retire the raw
-watch table, mask and remapping code with the switch. Keep ordinary
-`REVISION` delivery and the selected store's snapshot support.
+Consume the wake before arming page zero. Inspect up to 512 records
+per page, skipping private, new and deleting Spaces. Match by ID.
+Indices are cursors and can be reused. For a new ID or changed
+generation, open a block-zero snapshot, read the root and close.
+Cache the generation from the snapshot, which can be newer than the
+page. Zero is valid for a metadata-only birth. A failed read leaves
+the generation pending for the next change, OWNER or EXITED, or for
+the end of a session that may be using the last window.
+
+At the end of the scan, retire unseen IDs, including children unlinked
+by the store walk. If the table overflowed and space just became
+available, scan once more. If the retiring slot is active, retry
+when the exchange ends. These retries leave the arm alone. A change
+behind the cursor still earns a fresh pass from zero.
 
 #### Retirement order
 
@@ -439,6 +416,8 @@ sequenceDiagram
   word and the OWNER Channels (section 5); EXITED to the replicator from
   init for every other cell's end, as to the gateway. `SYS_INSPECT_REPLICATOR` (16) marks the cell in
   `cells`.
+- `SYS_INSPECT_ARM_SPACES` on the first Space page and `SYS_EVENT_SPACES`
+  for the [raw collection](#discover-committed-stores).
 - `SPACE_MAP` with `SYS_SPACE_MAP_SNAPSHOT`, `SYS_EVENT_REVISION`,
   `SYS_E_BUSY` and the exclusion rule (section 2).
 - `SYS_BOOT_PEER` (9) and `SYS_BOOT_OWNER` (10): two boot message kinds,
@@ -491,7 +470,7 @@ A fresh pair exercises direct and live pulls of 1,000 and 10 entries.
 The relay counts bytes in both directions through the last turn.
 
 The [burst test](../src/tests/kvr_burst.g) drives 150,000 changes at the
-watch boundary on each side before reading again. Each tree is unknown
+hint boundary on each side before reading again. Each tree is unknown
 to the other side. The relay must see both final hints and complete turns.
 With two production replicators and `kvrretry`, the harness splits HELLO
 and sends a burst of hints before reading a snapshot reply. It then
@@ -508,9 +487,15 @@ before their next ten local writes after reboot.
 The filesystem peer and `sys.replicator` use the same `std.kvts.feed`
 and `next` loop. The filesystem starts with a scratch inventory.
 `std.kvts.snapshot` serves a committed view or collects leaves to hand
-to an owner. Only `std.kvts.pull` requests a writable store. The watches
-of `std.replica` stay pinned independently of those sessions.
+to an owner. Only `std.kvts.pull` requests a writable store. The selected
+account keeps its own block-zero watch independent of those sessions.
 
+Run the [local peer](../tests/kvrcatalog.c) with
+`./run.sh incognito=1 first=1 _build/apps/replicator.g.bin _build/tests/kvrcatalog.bin`
+for idle holds, private churn, sparse hints, metadata-only birth,
+ancestor removal and overflow recovery during OPEN. Run
+`./run.sh incognito=1 replicator=0 _build/tests/kvrdiscovery.bin`
+for [full queues, record reuse and publication behind a page](measurements/kvr-spaces.md).
 
 1. `./run.sh _build/tests/revision.bin _build/tests/revreader.bin`: ten
    committed records read through snapshots, ten `REVISION` events, no

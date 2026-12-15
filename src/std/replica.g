@@ -16,11 +16,10 @@ fn write key str, value str -> int
 -- Count and sum of encoded bytes for live leaves under the prefix.
 fn usage prefix str -> int, int
 
--- Watch committed block zero by Space ID in the raw replicator. A slot
--- in 0..64 pins one snapshot. Replace it after a revision. Returns 1
--- with a tree hash, 0 for a non-tree, or a negative error. An invalid
--- Space retires the watch. Temporary failures keep the previous snapshot.
-fn watch slot int, id str, root view byte -> int
+-- Read committed block zero by ID, then close the snapshot. Return 1
+-- for a tree, 0 for a non-tree or a negative error, and the generation
+-- actually read (including generation zero for a metadata-only birth).
+fn root id str, hash view byte -> int, u64
 
 -- Both Select and Pair carry a generation in the first eight body bytes.
 type Control = rec
@@ -52,11 +51,11 @@ fn identify grant cap Space -> opt arr 16 byte
 -- Keep only SNAPSHOT and DUPLICATE on a selected child.
 fn restrict grant cap Space -> opt cap Space
 
--- Watch committed block zero of a selected private child in slot zero.
+-- Watch committed block zero of a selected private child.
 fn selected grant ref cap Space, root view byte -> int
 
-fn unwatch slot int
+fn unwatch
 
--- Each set bit asks the reader to refresh that watch slot. Repeated
--- revisions coalesce until read. Session snapshots never set a bit.
-fn revisions -> rchan u64
+-- Coalesce raw SPACES or the selected child's REVISION into one wake.
+-- Session snapshots never signal this reader.
+fn changes -> rchan bool

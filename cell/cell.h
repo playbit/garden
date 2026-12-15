@@ -529,12 +529,13 @@ int64_t cell_replica_read(const uint8_t* key, size_t kn, uint8_t* dst, size_t ca
 int64_t cell_replica_write(const uint8_t* key, size_t kn, const uint8_t* value, size_t vn);
 int64_t cell_replica_usage(const uint8_t* prefix, size_t len, int64_t* bytes);
 
-/* One bit per committed root watch. A refresh replaces a successful mapping only. */
-int64_t  cell_replica_watch(int64_t slot, const uint8_t* id, size_t len, uint8_t* root, size_t cap);
-int64_t  cell_replica_selected(int64_t grant, uint8_t* root, size_t cap);
-bool     cell_replica_identify(int64_t grant, void* id);
-void     cell_replica_unwatch(int64_t slot);
-uint64_t cell_replica_revision(int64_t handle);
+/* Raw reads close immediately. Only a selected private child stays mapped. */
+int64_t cell_replica_root(
+    const uint8_t* id, size_t len, uint8_t* root, size_t cap, uint64_t* generation);
+int64_t cell_replica_selected(int64_t grant, uint8_t* root, size_t cap);
+bool    cell_replica_identify(int64_t grant, void* id);
+void    cell_replica_unwatch(void);
+bool    cell_replica_revision(int64_t handle);
 
 /* One KVTS session per cell on a key set, a snapshot or an exclusive writer. */
 int64_t cell_kvts_selected(int64_t grant, const uint8_t* id, size_t len, bool collect);

@@ -855,9 +855,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         return;
     }
     if (!strcmp(bi->name, "std.replica.unwatch")) {
-        char slot[CX_MAX];
-        xemit(em, args, slot);
-        eline(em, "cell_replica_unwatch(%s);", slot);
+        eline(em, "cell_replica_unwatch();");
         return;
     }
     if (!strcmp(bi->name, "std.instance.identity")) {
@@ -865,9 +863,9 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         eline(em, "memcpy(&%s, g_boot->identity, 16);", out);
         return;
     }
-    if (!strcmp(bi->name, "std.replica.revisions")) {
-        em->revisions_tag = msg_tag(em, TY_U64);
-        temp_init(em, ntype(em, n), "g_revisions_chan", out);
+    if (!strcmp(bi->name, "std.replica.changes")) {
+        em->changes_tag = msg_tag(em, TY_BOOL);
+        temp_init(em, ntype(em, n), "g_changes_chan", out);
         return;
     }
     if (strncmp(bi->name, "std.kvts.", 9) == 0) {
@@ -961,17 +959,17 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "if (!%s.tag) %s.v = 0;", out, out);
         } else if (!strcmp(op, "selected"))
             eline(em, "%s = cell_replica_selected(*%s, %s.data, %s.len);", out, a, b, b);
-        else if (!strcmp(op, "watch"))
+        else if (!strcmp(op, "root"))
             eline(
                 em,
-                "%s = cell_replica_watch(%s, g_slice_data(&%s), g_slice_len(&%s), %s.data, "
-                "%s.len);",
+                "%s.r0 = cell_replica_root(g_slice_data(&%s), g_slice_len(&%s), %s.data, %s.len, "
+                "&%s.r1);",
                 out,
+                a,
                 a,
                 b,
                 b,
-                values[2],
-                values[2]);
+                out);
         else if (!strcmp(op, "publish"))
             eline(
                 em,
