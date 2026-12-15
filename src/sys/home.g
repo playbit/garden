@@ -207,11 +207,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
           llm.gone ()
         }
         recv services.poked event => if event then { } else services.poked = None
-        recv services.account reply => if let packet = reply then {
-          if packet.len >= 9 && packet[0] == std.account.MEMBERS then {
-            if let rows = decode std.instances.View packet[9..packet.len] then members rows
-          } else sign_in.reply packet
-        } else {
+        recv services.account reply => if let packet = reply then accountreply packet else {
           members { count = (if visible.count == 0 then 0 else 1) }
           services.account = None
           services.commands = None
@@ -824,6 +820,18 @@ fn restoremachine key int = {
     }
   }
   choose PageInstances
+}
+
+-- Sign-out can precede the next membership delivery. Withdraw the
+-- previous account's rows and selection before Home draws again.
+fn accountreply packet str = {
+  if packet.len < 9 then return
+  if packet[0] == std.account.MEMBERS then {
+    if let rows = decode std.instances.View packet[9..packet.len] then members rows
+  } else {
+    sign_in.reply packet
+    if packet[0] == std.account.STATUS && sign_in.name.len == 0 then members { }
+  }
 }
 
 fn members rows std.instances.View = {

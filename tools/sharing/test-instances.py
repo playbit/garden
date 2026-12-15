@@ -1,7 +1,5 @@
 """M13 instance discovery with two Homes and three headless instances on one Mac."""
 import argparse
-import hashlib
-import hmac
 import importlib
 import os
 from pathlib import Path
@@ -51,9 +49,7 @@ def run(host, private):
     # The selected-store fixture uses the canonical Alice ID in the AP vectors.
     actor = bytes(range(16, 32))
     (private / "alice.id").write_text(actor.hex())
-    seed = bytes.fromhex((private / "alice.seed").read_text())
-    secret = hmac.digest(seed, b"garden.instances.v1\0" + actor, "sha256")
-    room = hashlib.sha256(b"garden.link.topic.v1\0" + secret).hexdigest().encode()
+    room = ap.instance_topic(private, "alice").hex().encode()
     (private / "objects").mkdir()
     subprocess.run([os.environ.get("OPENSSL", "/opt/homebrew/opt/openssl@3/bin/openssl"),
                     "req", "-x509", "-newkey", "ed25519", "-nodes", "-days", "1",

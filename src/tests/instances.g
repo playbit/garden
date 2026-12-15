@@ -1,7 +1,7 @@
 -- A retiring membership and its successor can overlap. Reuse the same
 -- slot and even the same visible label for an unrelated replacement.
 fn main = {
-  use sys.home sys.ap.instances
+  use sys.home sys.ap.instances std.account
   var local = arr 16 byte
   local[0] = 1
   var names = instances.Names { }
@@ -30,5 +30,15 @@ fn main = {
   home.members (instances.project names local 2)
   home.visit prior
   assert home.selected == home.PageInstances
-  print "instances: overlap, movement, replacement and account change passed\n"
+  home.accountreply (account.packet account.STATUS 0 "alice")
+  home.selectmachine 1
+  let remote = home.here ()
+  home.sign_in.generation = 2
+  home.accountreply (account.packet account.STATUS 1 "")
+  assert home.same remote (home.here ())
+  home.accountreply (account.packet account.STATUS 2 "")
+  assert home.data.nmachines == 1 && home.selected == home.PageInstances
+  home.visit remote
+  assert home.selected == home.PageInstances
+  print "instances: overlap, movement, replacement, account change and sign-out passed\n"
 }

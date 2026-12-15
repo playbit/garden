@@ -257,11 +257,12 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                     raw = bytes.fromhex(digest)
                     hidden.extend((raw, digest.encode(), blob.blob_key(raw).encode()))
                 frames = [bytes.fromhex(line) for line in (private / "capture").read_text().splitlines()]
-                assert b"\x10" + topic in frames
-                # This disposable relay starts empty. Include imports, hashing and
-                # failed publish attempts in the check for unsolicited owner joins.
-                actors = {line.split()[0] for line in (private / "routes").read_text().splitlines()}
-                assert actors == {"bob"}, f"unexpected participants before export: {actors}"
+                # Both accounts join discovery. The only other Join must
+                # be the recipient asking for this root. Include all of
+                # the owner's imports, hashing and failed publish attempts.
+                discovery = {adapter.instance_topic(private, actor) for actor in ("alice", "bob")}
+                joins = [f[1:] for f in frames if f[0] == 0x10 and f[1:] not in discovery]
+                assert joins == [topic], f"unexpected joins before export: {joins}"
                 assert all(item not in frame for item in hidden for frame in frames)
                 assert not any(public.iterdir())
                 assert not any((private / "objects").iterdir())
@@ -317,7 +318,7 @@ def run_pair(host, private, evidence, offscreen, author, friend):
                 miss = "fs: public blob cache miss " + locator(catalog)
                 assert miss in log and verified in log.split(miss, 1)[1]
                 pong.src(friend, "drop", bundled)
-                adapter.check_capture(private / "capture")
+                adapter.check_capture(private / "capture", discovery)
                 system = pong.src(author, "hash", "main", "system.main").split()[0]
                 pong.src(author, "publish", system)
                 (public / blob.blob_key(hashlib.sha256(recovery).digest())).unlink()

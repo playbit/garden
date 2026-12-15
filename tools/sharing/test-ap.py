@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+import hmac
 import importlib.util
 import os
 from pathlib import Path
@@ -17,6 +18,13 @@ spec = importlib.util.spec_from_file_location("pong", Path(__file__).with_name("
 pong = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pong)
 BUILD = pong.BUILD
+
+
+def instance_topic(private, actor):
+    account = bytes.fromhex((private / (actor + ".id")).read_text())
+    seed = bytes.fromhex((private / (actor + ".seed")).read_text())
+    key = hmac.digest(seed, b"garden.instances.v1\0" + account, "sha256")
+    return hashlib.sha256(b"garden.link.topic.v1\0" + key).digest()
 
 
 def count_log(instance, text):
@@ -53,13 +61,16 @@ def start_relay(private, host, port, cut_size=0, blob_dir=None):
     return proc, line.rsplit(":", 1)[1]
 
 
-def check_capture(path):
+def check_capture(path, discovery=()):
     frames = [bytes.fromhex(line) for line in path.read_text().splitlines()]
-    if not any(f[0] == 32 and any(f[33:49]) for f in frames):
+    if not any(f[0] == 32 and f[1:33] not in discovery and any(f[33:49]) for f in frames):
         raise RuntimeError("no directed send captured")
     for f in frames:
         if any(bytes.fromhex(root) in f for root in pong.ROOTS) or b"app.pong" in f:
             raise RuntimeError("relay captured source plaintext")
+        if f[0] == 32 and f[1:33] in discovery:
+            assert len(f) == 73 + 16
+            continue
         if f[0] == 32 and len(f) != 75 and not any(f[33:49]):
             raise RuntimeError("source record was broadcast")
     print("Verified directed source records and opaque capture", flush=True)
