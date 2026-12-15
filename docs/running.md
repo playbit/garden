@@ -1021,6 +1021,9 @@ starts a new copy of Leo's program with fresh connections. **Leave**
 closes his tile. Draw again and join again. The paper lives until the
 drawing service stops or the instance closes.
 
+To end this run, choose **Quit Garden** or press Control-C in the terminal.
+Closing the window alone can leave the VM running.
+
 ```mermaid
 flowchart LR
   L["Sketch launcher and scene host"] -->|Window and drawing| A["Mira"]
