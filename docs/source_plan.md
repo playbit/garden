@@ -171,8 +171,22 @@ The first cell and ordinary programs [take the boot endpoint once](cells_plan.md
 Ordinary apps receive [one typed message](system.md#one-message-for-an-apps-service-grants).
 The [grant tests](../tools/sharing/test-vault-clients.py) exercise each
 service alone, both opening orders, concurrent and cancelled openers,
-a direct scene start, refusal and replacement. Reuse the record when
+a direct scene start, refusal and replacement. Keep these checks when
 moving the sender to G in step 6.
+
+Compare [owned entry arguments](lang_plan.md#program-entry-parameters)
+in parallel with G4. The existing record is a useful test of both
+paths. In B, queue it and move the reader. In C, pass the value itself.
+Keep the [resource bindings](system.md#what-a-program-needs) in the
+launcher. Reuse the destination's [checked start](source-build.md)
+and cache for a shared hash. Preserve independent funding, writer
+retirement and the trusted first cell's grant ceiling. Check the
+selected root's interface at stage time and again at boot.
+
+Choose a single convention for new builds after comparing the two.
+Remove superseded compiler, runtime, C adapter and library paths with
+their last callers. Exercise offline fallback to older pinned systems
+as units under the [stored data contract](store.md#the-boot-space).
 
 ## Not in this plan
 

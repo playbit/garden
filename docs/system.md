@@ -204,6 +204,66 @@ program requests or global lifecycle reports. Keep building, staging,
 collection and label management separately callable by authorized code.
 The offline boot path needs none of those services running.
 
+## What a program needs
+
+**Design target.** A separately built program takes no argument or one
+owned value that can cross the cell boundary. A worker might take just
+a writer. A drawing program needs a window and access to a drawing.
+Here is the proposed direct form, [option C](lang_plan.md#program-entry-parameters).
+
+```g
+type Resources = rec
+  window Window,
+  drawing Drawing,
+  audio opt AudioOutput
+
+fn main resources Resources = {
+  run resources
+}
+```
+
+These are types defined by programs. A window could be a pair of
+Channel ends. A drawing could give its holder a writer for edits and
+a reader for strokes. The drawing service can live longer than either
+window. The same entry works for one person drawing alone and for
+[two people drawing together](sharing_plan.md#two-people-drawing-together).
+
+```mermaid
+flowchart LR
+  H["Sketch source hash"] --> T["Entry and its resource types"]
+  T --> L["Local launcher"]
+  W["Window provider"] -->|New connection| L
+  D["Drawing service"] -->|Subscription to the same drawing| L
+  L -->|Owned argument, audio absent| A["Sketch"]
+  A <-->|Strokes| D
+```
+
+The launcher does three things.
+
+1. **Resolve the entry.** Follow the exact source hash to its parameter
+   and reachable types. An [app index entry](source.md#11-apps-what-a-person-or-an-agent-can-pick)
+   points to the function. A recipient of the function alone may never
+   see that entry. Keep display metadata in the index and avoid a second
+   list of requirements there.
+2. **Choose where and what to supply.** A G caller constructs the value.
+   Home can offer choices for protocols it understands and require an
+   explicit provider for others. A type or field name grants no access.
+   Two directories with identical layouts may need different bindings
+   and rights. Keep [placement](machines_plan.md#22-choosing-a-machine-is-a-service)
+   constraints such as GPU memory with the run. Construct the grants
+   where the program runs. Local transferability implies nothing about
+   transfer between machines.
+3. **Start or replace.** Check the actual executable interface and the
+   rights on each attachment. On replacement, prepare fresh arguments
+   from authorized providers. The outgoing program owns what it received.
+   A structural match cannot authorize reuse of a private grant. Ask
+   locally for any additional access before replacing the running cell.
+
+Keep ordinary configuration in the same value. Use `opt` for an
+optional resource. Reject a launch with an unsatisfied required binding.
+Keep the choice of protocols, providers and defaults in G. Bedrock
+needs no inventory of application services.
+
 ## Two ways to start a program
 
 Use [ordinary spawn](lang.md#cells) whenever the child can share the
@@ -253,7 +313,7 @@ sequenceDiagram
   W-->>P: Cell completion
 ```
 
-Prefer a reader for a startup record containing the grants and a reply
+Today a reader can deliver a startup record containing grants and a reply
 writer. A child that only reports a result can start with just the
 writer. Keep genuine duplex protocols working. A program that wants
 multiple users takes its endpoint once and passes or clones the handles.

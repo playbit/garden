@@ -72,11 +72,14 @@ identical input. The [host driver](../lang/main.c) and the
 
 ### Program entry parameters
 
-**Experiment.** Can the function signature say everything needed to
-start a program? Try the same worker in three places. This is a sketch
-of three alternative calls, each with its own reader.
+**Experiment.** Prefer a direct [owned argument](system.md#what-a-program-needs)
+if it simplifies the whole launch path. Today [`prog T`](lang.md#definitions)
+describes a message. The checker [walks reachable definitions](../lang/call.c)
+to recover the boot type from `endpoint T`. An initial prototype replaced
+that search with signature inspection. It ran one worker in three ways,
+each with its own reader.
 
-```text
+```g
 fn worker input rchan Request = { ... }
 
 spawn coro worker input
@@ -84,25 +87,59 @@ spawn cell worker input
 spawn prog worker input
 ```
 
-Try a writer-only entry and a parameterless program too. Keep
-[one-time ownership](cells_plan.md#24-take-the-boot-endpoint-once)
-throughout. Compare the resulting checker and startup code with
-[`prog_boot`](../lang/call.c), which searches reachable definitions for
-`endpoint T`. Count what disappears, including the pending runtime
-slot if possible, and what each caller must now supply.
+The prototype still recognized particular external port and service
+record layouts in the emitter. Compare two ways to remove that special
+case and implicit acquisition. Keep G4 moving independently.
 
-Today [`prog T`](lang.md#definitions) specifies the message type alone.
-The [same entry](../src/tests/prog_reader.g) can receive
-[either end](../src/tests/prog_spawn.g).
-Show how a decoded program value checks direction, how a duplex C peer
-works and how a library can open a window on either a direct start or a
-marked service start. Account for globals, early messages and the
-default `arr byte` interface. Preserve structural checks at the catalog,
-independent start and staged boot, including [pinned builds](store.md#the-boot-space).
+| Entry | B · explicit endpoint | C · direct value, preferred |
+|---|---|---|
+| No argument | Supply nothing | Supply nothing |
+| Producer taking `wchan int` | Move the writer | Move the writer |
+| Sketch taking several grants | Queue one `Resources` and move its reader | Move `Resources` directly |
 
-Recommend a change only if it can retire implicit acquisition and its
-type search without a second permanent entry convention. Keep G4
-independent of this experiment.
+In both, make a program value describe its actual argument type,
+including the direction of nested endpoints. Distinguish a callable
+parameterless program from an opaque binary and a byte protocol. Check
+decoded program values at resolution. Preserve ordinary streams, early
+delivery and genuine duplex C peers.
+
+For C, try the existing [Channel value rules](lang.md#channels-across-cells)
+and bounded attachment transfer. Deliver the argument into the entry
+frame once. A record needs no queue, initial receive or waiting sender.
+Measure the storage needed during admission and after entry. Avoid
+reserving a maximum message in every cell. Keep the ABI open until
+the experiment establishes the smallest representation. Check whether
+this removes the pending endpoint slots, `SYS_CELL_GRANTS`, the service
+envelope and the library's global grant cache. Count any new adapters
+against those savings.
+
+```mermaid
+flowchart LR
+  L["Launcher builds window and drawing grants"] --> B["B · queue one record"]
+  L --> C["C · transfer one record"]
+  B -->|Move reader| R["Receive once"]
+  R --> A["Sketch owns the resources"]
+  C -->|Enter directly| A
+```
+
+Compare against current main on the same machine.
+
+- Measure empty, reader, writer, mixed optional grants and maximum
+  transfer starts. Include repeated replacement, latency, bytes copied,
+  peak and retained memory, Channel slots, binary size and code removed
+  across the compiler, runtime, Bedrock and callers.
+- Preserve [one-time ownership](cells_plan.md#24-take-the-boot-endpoint-once).
+  Register endpoints before globals can poll. Drop the last reader
+  while the worker is still alive. Check absent and excessive grants,
+  wrong direction, type mismatch, nontransferable values, cancellation
+  and failure after partial preparation. Dispose of each move exactly
+  once. Ordinary spawn may consume a refused argument. Independent
+  start must leave the caller's grants available for retry.
+- Exercise the [two launch paths](system.md#two-ways-to-start-a-program),
+  desktop service grants, catalog resolution and staged offline boot.
+  Verify old pinned systems still boot and incompatible combinations
+  fail before transfer. List remaining adapters and ABI costs. Choose
+  one convention before updating the language specification.
 
 ### A9 The raw subset and the runtime in the language
 
