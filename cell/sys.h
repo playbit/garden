@@ -1236,7 +1236,7 @@
 #define SYS_BOOT_DISPLAY 1
 #define SYS_BOOT_CLIENT  2
 #define SYS_BOOT_GONE    3
-/* The binary path in a CLIENT, EXITED, OWNER or BINARY message, a test
+/* The binary path in a CLIENT, EXITED or BINARY message, a test
  * run's words in WORDS, a root's name and a child's (CELL_SPAWN), with
  * its NUL: Bedrock refuses a longer one. */
 #define SYS_BOOT_PATH_MAX 232
@@ -1760,7 +1760,7 @@ struct sys_boot_message {
     uint32_t flags;       /* SYS_BOOT_*_* of the kind, or 0 */
     uint32_t incarnation; /* EXITED: the low 32 bits of the ended cell's incarnation, */
                           /* which tells it from a later cell in the same slot */
-    char path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED, OWNER, BINARY: its binary; WORDS: */
+    char path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED, BINARY: its binary; WORDS: */
                                   /* a test run's role words; NUL-terminated */
     /* The capability, in the slot of its kind (sys_boot_slots): the
      * Display's, the Input's, a Memory object's, and for CLIENT two, the
@@ -1780,8 +1780,8 @@ struct sys_boot_message {
     struct sys_cap_slot input;           /* INPUT */
     struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */
     struct sys_cap_slot send;            /* CLIENT */
-    struct sys_cap_slot recv;            /* CLIENT */
-    struct sys_cap_slot gpu_send;        /* GPU_CELL writer, or GPU duplex port from init */
+    struct sys_cap_slot recv;            /* CLIENT reader or OWNER store snapshot */
+    struct sys_cap_slot gpu_send;        /* GPU_CELL writer, GPU, PEER or OWNER duplex port */
     struct sys_cap_slot gpu_recv;        /* GPU_CELL */
     struct sys_cap_slot clipboard_grant; /* CLIENT clipboard to display: init-created grant inbox */
 };

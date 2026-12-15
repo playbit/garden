@@ -353,7 +353,8 @@ sequenceDiagram
   ACK. Replacing or closing an endpoint drops its reader and Memory,
   discards further winners of the old pull and drains that exchange
   to its normal frame boundary. The root stays wanted. A late ACK
-  cannot travel on the fresh Channel.
+  cannot travel on the fresh Channel. A malformed reply retires the
+  raw binding because it leaves ownership of the batch unresolved.
 - **Batch lifetime.** At first use each binding gets its own 2 MiB Memory
   object. SYNC_HELLO gives the runtime READ. The replicator reuses the
   bytes only after ACK on that binding. An old reader retaining a grant
@@ -424,8 +425,9 @@ sequenceDiagram
 ## 7) Programs
 
 - **`tests/kvrbinding`** runs the raw G replicator with a local peer,
-  fills the owner table, checks idle closure, replaces a binding with
-  APPLY outstanding and checks a second held tree stays unchanged.
+  fills the owner table, checks idle closure and a malformed reply,
+  replaces a binding with APPLY outstanding and checks that a second
+  held tree stays unchanged.
   Run after `gmake` and look for `unrelated tree passed` and exit 0.
 
   ```sh

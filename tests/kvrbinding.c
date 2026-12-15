@@ -229,6 +229,17 @@ static int64_t replace(void) {
     return tx;
 }
 
+static int64_t batch(int64_t port) {
+    const struct sys_event* e = next_on(port, SYS_EVENT_MESSAGE);
+    CHECK(e->ncaps == 1 && e->payload[0] == SYNC_HELLO);
+    int64_t memory = e->caps[0];
+    cell_event_done();
+    e = next_on(port, SYS_EVENT_MESSAGE);
+    CHECK(!e->ncaps && e->payload[0] == SYNC_APPLY);
+    cell_event_done();
+    return memory;
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     if (boot->sync) {
         live_owner(boot);
@@ -256,7 +267,7 @@ void cell_main(const struct sys_boot_info* boot) {
     start_replicator();
     CHECK(receive() == 26 && packet[4] == 100);
     closed(offer(remote_db.host)); /* private grants cannot designate a raw owner */
-    int64_t old = offer(grant);
+    int64_t broken = offer(grant);
     closed(offer(grant));
     fill();
     uint8_t hello[18];
@@ -265,13 +276,17 @@ void cell_main(const struct sys_boot_info* boot) {
     hello[17] = 0;
     frame(100, hello, 18);
     turn();
-    const struct sys_event* e = next_on(old, SYS_EVENT_MESSAGE);
-    CHECK(e->ncaps == 1 && e->payload[0] == SYNC_HELLO);
-    int64_t memory = e->caps[0];
-    cell_event_done();
-    e = next_on(old, SYS_EVENT_MESSAGE);
-    CHECK(!e->ncaps && e->payload[0] == SYNC_APPLY);
-    cell_event_done();
+    drop(batch(broken));
+    CHECK(cell_msg_send(broken, "?", 1, NULL, 0, 0) >= 0);
+    closed(broken);
+    turn();
+    CHECK(refusals == 1 && packet[4] == 104);
+    SAY("raw owner: malformed reply retired the binding\n");
+    int64_t old = offer(grant);
+    closed(offer(grant));
+    frame(104, NULL, 0);
+    turn();
+    int64_t        memory = batch(old);
     uint8_t        saved[256];
     const uint8_t* bytes = cell_mem_map(memory, NULL);
     CHECK(bytes);
@@ -281,7 +296,7 @@ void cell_main(const struct sys_boot_info* boot) {
     CHECK(!cell_kv_close(&other_db));
     int64_t client = replace();
     turn(); /* finish the interrupted turn */
-    CHECK(refusals && packet[4] == 104);
+    CHECK(refusals == 2 && packet[4] == 104);
     put(&remote, 1);
     frame(104, NULL, 0);
     turn();
@@ -292,7 +307,7 @@ void cell_main(const struct sys_boot_info* boot) {
     CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, link, 1, 0, 0, 0, 0));
     CHECK(cell_msg_send(client, NULL, 0, NULL, 0, 0) >= 0);
     turn();
-    CHECK(packet[4] == 104 && refusals == 2);
+    CHECK(packet[4] == 104 && refusals == 3);
     CHECK(!memcmp(saved, bytes, sizeof saved));
     h = cell_space_open(cell_store_handle(), other_id);
     CHECK(h > 0 && !cell_kv_open_snapshot(h, &other_db, NULL));

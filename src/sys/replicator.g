@@ -367,14 +367,18 @@ fn drain = {
   }
 }
 
+-- Only a valid ACK releases the bytes. A late ACK on a broken
+-- binding must never be mistaken for the reply to another batch.
 fn ack data str = {
-  if data.len != 32 || load u32 data 0 != 3 then lost = true else {
-    let n = load int data 16
-    if n < 0 then {
-      applied = n
-      print "replicator: cell " ownercell " refused a batch, error " n "\n"
-    } else if applied >= 0 && n <= count then applied = applied + n else if n > count then lost = true
+  if !account && (data.len != 32 || load u32 data 0 != 3 || load u32 data 4 > 1 || load u64 data 8 != 0 || load int data 16 > count) then {
+    ownerended owner
+    return
   }
+  let n = load int data 16
+  if n < 0 then {
+    applied = n
+    print "replicator: cell " ownercell " refused a batch, error " n "\n"
+  } else if applied >= 0 && n <= count then applied = applied + n else if n > count then lost = true
   waiting = false
   used = 0
   count = 0
