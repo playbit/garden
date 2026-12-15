@@ -92,12 +92,13 @@ its source. An invitation also connects them to this drawing. Keep
 those actions separate even when they resolve to the same source hash.
 
 Let [Sketch supply its own drawing protocol](system.md#supply-an-unfamiliar-resource).
-For **Share program**, give a friend the hash of the standalone entry
-and check that they can start a new drawing without access to mine.
-For **Invite**, use the session's current client revision and authorized
-connection to my drawing. Keep the service and supervisor outside the
-replaceable client. Home and the invitation mechanism need no knowledge
-of strokes or subscriptions.
+For **Share program**, send the standalone entry hash. Check that an
+older launcher can open a new drawing without access to mine. For
+**Invite**, resolve the joining entry and supply an authorized session
+connection. These functions can have different hashes and use the same
+client. The session selects the exact client revision to follow.
+Keep the service and supervisor outside the replaceable client. Home
+and the invitation mechanism need no knowledge of strokes or subscriptions.
 
 1. **Start locally.** [Sketch](running.md#sketch-with-two-local-views)
    runs two separately started clients with their own window and drawing

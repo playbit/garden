@@ -87,9 +87,9 @@ spawn cell worker input
 spawn prog worker input
 ```
 
-The prototype still recognized particular external port and service
-record layouts in the emitter. Compare two ways to remove that special
-case and implicit acquisition. Keep G4 moving independently.
+Both follow-up prototypes removed implicit acquisition, pending endpoint
+indices, compiler recognition of desktop record layouts, the grants flag
+and the library's global cache. Keep G4 moving independently.
 
 | Entry | B · explicit endpoint | C · direct value, preferred |
 |---|---|---|
@@ -103,24 +103,20 @@ parameterless program from an opaque binary and a byte protocol. Check
 decoded program values at resolution. Preserve ordinary streams, early
 delivery and genuine duplex C peers.
 
-For C, try the existing [Channel value rules](lang.md#channels-across-cells)
-and bounded attachment transfer. Deliver the argument into the entry
-frame once. A record needs no queue, initial receive or waiting sender.
-Measure the storage needed during admission and after entry. Avoid
-reserving a maximum message in every cell. Keep the ABI open until
-the experiment establishes the smallest representation. Check whether
-this removes the pending endpoint slots, `SYS_CELL_GRANTS`, the service
-envelope and the library's global grant cache. Count any new adapters
-against those savings.
+Prefer C for its simpler delivery of a record. Reuse the existing
+[Channel value rules](lang.md#channels-across-cells) and bounded
+attachment transfer. The prototype imports the first event from the
+existing completion queue into the entry frame before globals can
+poll. It avoids the extra Channel, send and receive. Account for the
+additional admission and rollback code and the cost to single-end
+programs. Keep the ABI open through production qualification.
 
-Keep [resource selection](system.md#bind-a-shared-program) with the
-caller. For each experiment, expose enough of the checked entry to
-explain how a launcher built earlier could supply a new program's
-argument. Distinguish declared types from their erased wire layouts.
-In B, a reader alone cannot tell the launcher whether to queue one
-record or leave the stream open for future requests. Include the cost
-of any convention needed to make that choice. The [Source trial](source_plan.md#launching-an-unfamiliar-program)
-can use small fixtures independently of the delivery ABI.
+[Selecting a program](source_plan.md#launching-an-unfamiliar-program)
+at run time is independent of delivering its argument. A typed caller
+can construct a whole known value in either design. In B, the agreed
+protocol must also say whether to supply a live reader or prefill a
+Channel and close its writer. Neither approach needs an API for packing
+arbitrary records at run time.
 
 ```mermaid
 flowchart LR
@@ -131,7 +127,8 @@ flowchart LR
   C -->|Enter directly| A
 ```
 
-Compare against current main on the same machine.
+Before adopting a calling convention, compare against current main on
+the same machine.
 
 - Measure empty, reader, writer, mixed optional grants and maximum
   transfer starts. Include repeated replacement, latency, bytes copied,
@@ -144,8 +141,12 @@ Compare against current main on the same machine.
   and failure after partial preparation. Dispose of each move exactly
   once. Ordinary spawn may consume a refused argument. Independent
   start must leave the caller's grants available for retry.
-- Exercise the [two launch paths](system.md#two-ways-to-start-a-program),
-  desktop service grants, catalog resolution and staged offline boot.
+- Exercise zero arguments, nested records and variable lengths on both
+  [launch paths](system.md#two-ways-to-start-a-program). Distinguish
+  rejection before transfer from a receiver fault after admission.
+  Check actual transfers as well as type hashes. Include restricted
+  endpoints delivered directly to their recipients.
+- Exercise desktop grants, catalog resolution and staged offline boot.
   Verify old pinned systems still boot and incompatible combinations
   fail before transfer. List remaining adapters and ABI costs. Choose
   one convention before updating the language specification.

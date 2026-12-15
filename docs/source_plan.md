@@ -42,42 +42,57 @@ Packaged desktop conversion remains.
 
 ## Launching an unfamiliar program
 
-**Experiment for G4 and milestone 13.** Give a launcher just a function
-source hash. Open a photo in an editor, first from Home with a picker
-and then with the photo already selected. The editor is the same in
-both cases. Exercise the [binding rules](system.md#bind-a-shared-program)
-without requiring the author's app index or running downloaded code
-inside the launcher.
+**G4 and milestone 13.** Compile a launcher first. Give it the source
+hash of a function written later. It can [construct a whole argument](system.md#what-a-program-needs)
+of a type it already knows. Keep that path independent of the spelling
+and delivery of [entry parameters](lang_plan.md#program-entry-parameters).
 
-1. **Describe the checked entry.** Start from its verified closure.
-   Recover the fields, declared type identities and optionality the
-   caller needs. Try a single resource and a record of resources.
-   Establish how the launcher knows which fields to offer without
-   recursively exposing the internals of a protocol. Keep the result
-   tied to the exact revision. [Code hashes](source.md#3-identity-text-code-and-source-hashes)
-   erase names. A cache hit for the same code can still require a
-   different choice of arguments. Move a ref during selection and
-   verify that the approved revision runs or the launch stops.
-2. **Try exact type identity.** Use known declarations from the
-   provider's graph. Vary a comment, a field name, field order, a
-   dependency and a same-shaped type from another namespace. Measure
-   when exact source identity rejects a usable provider. Try a small
-   explicit adapter before introducing another identity scheme.
-3. **Construct the argument.** Compare constructing a checked value
-   using the existing transfer layout with generating a typed G caller.
-   First check how far [independent start](system.md#two-ways-to-start-a-program)
-   already goes. Count required compiler and launcher code, extra
-   builds, bytes and cold and warm turns against [checked START](source-build.md#selecting-a-runtime).
-   Keep provider choices with the caller. No extra turn for a launch
-   that already has all its arguments.
+### Establish what the caller can supply
 
-Cover no argument, a window, optional audio, a selected file, two
-directories with different rights and an unknown required protocol.
-Exercise refusal, cancelled selection, revoked access and replacement.
-Check the file operations the recipient can perform. Verify that a
-[standalone entry](system.md#supply-an-unfamiliar-resource) can supply
-its own unfamiliar protocol. Decide what the compiler must expose
-before adding general reflection, a new wire format or a manifest.
+- Resolve the selected immutable closure. Recover the entry's arity
+  and declared protocol there, even on an executable cache hit.
+  [Code hashes](source.md#3-identity-text-code-and-source-hashes) erase
+  names. Two declarations can share a layout and speak different
+  protocols. Keep the exact revision from selection through launch.
+- Start with exact source identity of the agreed declaration, including
+  the actual arguments of a generic type. Keep public declarations
+  small. A change to an attached comment can change source identity.
+  A change to an opcode defined outside the declaration can leave it
+  unchanged. Exercise real message exchanges as well as type matching.
+  Support a reviewed equivalent revision explicitly or write an adapter
+  in G. Refuse an unsupported contract.
+- Construct a known value with an ordinary typed call at the destination.
+  Bind only authorized resources. Check the selected executable's
+  structural interface and the rights and direction of each attachment.
+  A decoded program hash alone establishes none of these properties.
+
+### Acceptance
+
+1. Open a photo from Home and from Files with the same editor. Test a
+   cancelled selection, a revoked grant and a renamed file. Move the
+   publisher's ref during selection. Run the approved revision or stop.
+2. Give the unchanged launcher a second editor with private resource
+   types and the same public entry protocol. Run both without the
+   author's app index. Keep a prepared [checked START](source-build.md#selecting-a-runtime)
+   to one turn and a warm hit to zero builds.
+3. Try an unrelated same-shaped declaration and an incompatible
+   executable. Check recognition and admission separately. A changed
+   binding must never inherit a grant just because two fields fit.
+4. Give the launcher an unfamiliar `Drawing`. Explain the missing
+   protocol. Then launch the [standalone entry](system.md#supply-an-unfamiliar-resource)
+   by its own hash. Verify the private service and client work without
+   adding a provider to Home.
+5. Exercise an empty entry, a live byte stream and a known request
+   containing optional endpoints. Distinguish absence from a required
+   empty message. Refuse unsupported transfer shapes explicitly.
+
+**Scope.** Keep application-specific assembly in authored G. A generated
+intermediate program can add a build, change the data identity of the
+child and require delegation the original caller lacks. Keep it out
+of the normal launch path. Defer field enumeration, an opt-in argument
+wrapper and dynamic packing until a concrete use cannot be served by
+a conventional entry or an ordinary G adapter. No parallel manifest,
+provider registry or protocol identifier scheme is needed for this trial.
 
 ## Where they meet
 
@@ -213,11 +228,11 @@ service alone, both opening orders, concurrent and cancelled openers,
 a direct scene start, refusal and replacement. Keep these checks when
 moving the sender to G in step 6.
 
-Compare [owned entry arguments](lang_plan.md#program-entry-parameters)
-in parallel with G4. The existing record is a useful test of both
+Qualify [direct entry arguments](lang_plan.md#program-entry-parameters)
+in parallel with G4. Use the existing record to test both delivery
 paths. In B, queue it and move the reader. In C, pass the value itself.
-Keep the [resource bindings](system.md#what-a-program-needs) in the
-launcher. Reuse the destination's [checked start](source-build.md)
+Keep the [typed constructor](system.md#what-a-program-needs) in the
+caller. Reuse the destination's [checked start](source-build.md#selecting-a-runtime)
 and cache for a shared hash. Preserve independent funding, writer
 retirement and the trusted first cell's grant ceiling. Check the
 selected root's interface at stage time and again at boot.
