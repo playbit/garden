@@ -24,6 +24,20 @@ Closure with the sweep depends on the phase of the deadline. This
 measures an idle peer at one phase. A stalled main loop can delay
 consumption of a result.
 
+## Continuous Space changes
+
+A separate local peer trial opened one idle owner, retained a RECV
+clone and armed it for CLOSED. Create and commit 512 public Spaces
+individually, dropping their handles. Drop the owner's SEND after
+commit 128. Check events after each commit without waiting. These
+metadata-only births keep scans pending even after the store table fills.
+
+In three alternating pairs the initial typed reader loop failed to
+observe closure by commit 512 each time. With a yield after each
+change scan and priority for pending replies, the peer observed
+closure at commits 162, 191 and 172. The final loop repeated
+the 64-owner idle trial once with zero exits and 71 µs to CLOSED.
+
 ## Fitting 64 readers
 
 Before changing the shared limit, vary `G_CHANNELS_MAX` in the generated

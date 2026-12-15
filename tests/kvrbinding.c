@@ -124,6 +124,7 @@ static void frame(uint16_t kind, const void* body, uint32_t size) {
     CHECK(cell_msg_send(link, bytes, n, NULL, 0, 0) >= 0);
 }
 
+static int      hinted;
 static uint32_t receive(void) {
     for (;;) {
         const struct sys_event* e = next_on(link, SYS_EVENT_MESSAGE);
@@ -133,7 +134,15 @@ static uint32_t receive(void) {
         cell_event_done();
         if (packet[4] != 105)
             return n;
+        if (n == 56 && !memcmp(packet + 8, home_id, 16))
+            hinted = 1;
     }
+}
+
+static void expect_hint(void) {
+    const struct sys_event* e = next_on(link, SYS_EVENT_MESSAGE);
+    CHECK(e->size == 56 && e->payload[4] == 105 && !memcmp(e->payload + 8, home_id, 16));
+    cell_event_done();
 }
 
 static void serve(void) {
@@ -274,10 +283,11 @@ void cell_main(const struct sys_boot_info* boot) {
     closed(offer(grant));
     int64_t idle = fill();
     uint8_t hello[18];
-    memset(hello, 255, 16);
+    memset(hello, 0, 16); /* The local replicator follows. */
     hello[16] = 1;
     hello[17] = 0;
     frame(100, hello, 18);
+    frame(104, NULL, 0);
     turn();
     drop(batch(broken));
     CHECK(cell_msg_send(broken, "?", 1, NULL, 0, 0) >= 0);
@@ -308,7 +318,6 @@ void cell_main(const struct sys_boot_info* boot) {
     CHECK(cell_msg_send(full, &ack, sizeof ack, NULL, 0, 0) >= 0);
     turn();
     CHECK(refusals == 3 && packet[4] == 104);
-    frame(104, NULL, 0);
     struct sync_message retry = { .kind = SYNC_RETRY };
     CHECK(cell_msg_send(idle, &retry, sizeof retry, NULL, 0, 0) >= 0);
     uint64_t until = build_now() + UINT64_C(2200000000);
@@ -322,18 +331,23 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, link, 1, 0, 0, 0, 0));
     CHECK(cell_msg_send(full, &retry, sizeof retry, NULL, 0, 0) >= 0);
+    expect_hint();
+    frame(104, NULL, 0);
     turn();
     CHECK(next_on(full, SYS_EVENT_MESSAGE)->payload[0] == SYNC_APPLY);
     cell_event_done();
     /* Close SEND during APPLY. No ACK or cell exit will arrive. */
     int64_t reader_only = cell_cap_clone(full, SYS_RIGHT_RECV);
     CHECK(reader_only > 0);
+    hinted = 0;
     drop(full);
     closed(reader_only);
     turn();
+    CHECK(hinted);
     CHECK(refusals == 4 && packet[4] == 104);
     SAY("raw owner: binding-specific Retry and close during APPLY\n");
     int64_t old = offer(grant);
+    expect_hint();
     closed(offer(grant));
     frame(104, NULL, 0);
     turn();
@@ -345,8 +359,10 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t ro = cell_cap_clone(grant, SYS_RIGHT_SNAPSHOT);
     CHECK(ro > 0 && !cell_kv_close(&home));
     CHECK(!cell_kv_close(&other_db));
+    hinted = 0;
     int64_t client = replace();
     turn(); /* finish the interrupted turn */
+    CHECK(hinted);
     CHECK(refusals == 5 && packet[4] == 104);
     put(&remote, 1);
     frame(104, NULL, 0);

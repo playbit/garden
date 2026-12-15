@@ -425,19 +425,29 @@ fn ack n int = {
   drain ()
 }
 
+-- A new writer, closure or more room can unblock a pull without
+-- changing the local root. Only the leader can start a round.
+fn ownerchanged id Id = {
+  if !heard then return
+  let i = find id
+  if i < 0 || !stores[i].want then return
+  if lead then wanted = true else hint i true
+}
+
 -- Detach before reusing the slot. Drain the old exchange to its
 -- normal boundary, discarding winners and leaving the root wanted.
 fn ownerended k int = {
-  let i = find owners[k].id
-  if i >= 0 && stores[i].want then wanted = true
+  let id = owners[k].id
   owners[k] = Owner { }
-  if owner != k || work != Pulling then return
-  owner = -1
-  lost = true
-  if waiting then {
-    waiting = false
-    drain ()
+  if owner == k && work == Pulling then {
+    owner = -1
+    lost = true
+    if waiting then {
+      waiting = false
+      drain ()
+    }
   }
+  ownerchanged id
 }
 
 -- One packet or closure per reader until the main loop accepts it.
@@ -461,9 +471,7 @@ fn response r Reply = {
     }
     if !owners[k].refused then return
     owners[k].refused = false
-    let i = find owners[k].id
-    if i < 0 || !stores[i].want || !heard then return
-    if lead then wanted = true else hint i true
+    ownerchanged owners[k].id
   } else if waiting && owner == k && msg.kind == SYNC_ACK && msg.count <= 1 && msg.bytes == 0 && msg.applied <= count then {
     let n = if msg.count == 1 then KV_E_FULL else msg.applied
     if n == KV_E_FULL then owners[k].refused = true
@@ -475,7 +483,8 @@ fn response r Reply = {
 -- header. Even a replacement at full occupancy fits the same budget.
 fn register id Id, cell u32, flags u32, port cap Mailbox, events wchan Reply = {
   var k = ownerof id
-  if k >= 0 then {
+  let replacing = k >= 0
+  if replacing then {
     if flags != REPLACE then {
       print "replicator: duplicate owner refused\n"
       return
@@ -500,6 +509,7 @@ fn register id Id, cell u32, flags u32, port cap Mailbox, events wchan Reply = {
   serial = serial + 1
   let worker = spawn coro readowner k serial input events
   owners[k] = Owner { live = true, id = id, cell = cell, tx = Some tx, serial = serial, worker = Some worker }
+  if !replacing then ownerchanged id
 }
 
 fn bootmessage msg std.replica.Boot, events wchan Reply = {
@@ -517,7 +527,6 @@ fn bootmessage msg std.replica.Boot, events wchan Reply = {
     wanted = true
   } else return
   if retryread then spaces (ref handles) false
-  for i in 0..LIMIT { if stores[i].live && stores[i].want then wanted = true }
 }
 
 -- Start a round only on a change. A refused pull stays wanted without
@@ -1069,6 +1078,8 @@ fn paired selection rchan std.replica.Control, control rchan std.replica.Control
   }
 }
 
+-- A commit during every scan can keep changes ready. Give readers
+-- a turn after each pass and take their handoffs before scanning again.
 fn main input rchan std.replica.Boot = {
   let boots = std.replica.adapt input
   var first = try recv boots
@@ -1094,8 +1105,11 @@ fn main input rchan std.replica.Boot = {
   while !failed {
     select {
       recv boots msg => bootmessage (try msg) (clone events)
-      recv changes wake => if try wake then spaces (ref handles) true
       recv replies data => response (try data)
+      recv changes wake => if try wake then {
+        spaces (ref handles) true
+        yield ()
+      }
       recv rx chunk => if let bytes = chunk then feed bytes else return
     }
     advance ()

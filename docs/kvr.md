@@ -356,12 +356,16 @@ sequenceDiagram
   with slot and binding serial, to the main loop on an unbuffered
   Channel before reading again. Boot, peer, Space changes and that
   handoff bring the [total to 68](measurements/kvr-owner-replies.md).
+  Yield after a Space change and take waiting replies before another
+  scan so a stream of commits cannot starve a reader.
 - **Closure.** EOF or a malformed reply retires the binding. Drop
   its task, writer and Memory. Discard remaining winners and drain
   the interrupted exchange to its normal boundary. The root stays
   wanted. Before admitting a replacement, yield so the cancelled
   reader can release its header even at full occupancy. Discard any
-  reply whose serial no longer matches the slot.
+  reply whose serial no longer matches the slot. For a wanted store,
+  closure, replacement and admission request a turn just like Retry.
+  A replacement issues one request for the change of owner.
 - **Retry.** After an ACK reports `KV_E_FULL` or a quota refusal, the
   raw owner can signal increased capacity with `SYNC_RETRY` on the
   same endpoint, all other fields zero. Consume the refusal once.
@@ -443,9 +447,10 @@ sequenceDiagram
 
 - **`tests/kvrbinding`** runs the raw G replicator with a local peer,
   fills the owner table, checks idle closure and a malformed reply,
-  holds a refusal through an unrelated Retry, then closes and replaces
-  bindings during APPLY. It also checks stale replies, retained bytes
-  and an unrelated held tree.
+  holds a refusal through an unrelated Retry, then checks the
+  follower requests another turn on closure and replacement during
+  APPLY. It also checks stale replies, retained bytes and an unrelated
+  held tree.
   Run after `gmake` and look for `unrelated tree passed` and exit 0.
 
   ```sh
