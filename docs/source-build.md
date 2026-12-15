@@ -109,10 +109,16 @@ stage/status combinations and truncation flags are protocol errors.
 
 Both ends validate the header, direction, ID and length before allocating
 or invoking a tool. They read exact lengths across splits and coalesced
-records. The source sends slices of at most `SYS_MSG_MAX`, retaining its
-offset on `SYS_E_FULL` while the worker drains the stream. A translation
-unit can span many fills of the 4 KiB output ring. The first header
-byte starts a single 120-second
+records. Source sends slices of at most `SYS_MSG_MAX` with `NOW | ROOM`.
+On `SYS_E_AGAIN` it keeps the unsent bytes in place and waits for ROOM
+on the compiler handle or for the cell-wide retry when a pending slot
+frees. Either notice lets it try the same slice again. Only acceptance
+advances the offset. The [compiler wait](measurements/build-room.md)
+still answers competing requests with BUSY and leaves unrelated events
+queued. A premature reply cannot overwrite the unit during upload.
+
+A translation unit can span many fills of the 4 KiB output ring.
+The first header byte starts a single 120-second
 monotonic deadline for input, compilation and linking. Garden's Linux
 kernel omits `setitimer`, so the service polls the pipes and each child's
 pidfd with the remaining time. It kills and reaps an overdue child and
