@@ -1,4 +1,4 @@
-# K4 · What lets a quiet raw link progress
+# 2026-12-14, K4 raw link progress, cost of rescanning unrelated drops
 
 [Design and acceptance](../kvr.md#progress-without-cell-exits) ·
 [Discovery measurements](kvr-discovery.md)
@@ -73,7 +73,8 @@ plus the empty final request. Time just this C join with `cell_ticks`.
 The five fresh boots averaged 5,249, 5,231, 5,252, 5,344 and 5,430 ns
 per spaced scan. Median **5.252 µs**. This excludes owner tables,
 handshakes, G dispatch and peer traffic. M5 Max, macOS 27.2, 16 KiB
-host pages, Linux 7.3.3, 2 GiB guest, four vCPUs, EL0 without nesting.
+host pages, Linux 7.3.3, 4 KiB guest pages, 2 GiB guest, four vCPUs,
+EL0 without nesting.
 
 Every spaced scan found the same conflict. Coalescing alone still
 leaves the cost proportional to unrelated traffic. The retained probe

@@ -24,6 +24,12 @@ static const struct sys_event* next(void) {
 static void expect(uint32_t kind, int64_t handle) {
     const struct sys_event* e = next();
     CHECK(e->kind == kind && e->endpoint == (uint64_t)handle);
+    if (kind == SYS_EVENT_ENDED) {
+        struct sys_ended end;
+        CHECK(e->size == sizeof end);
+        memcpy(&end, e->payload, sizeof end);
+        CHECK(end.code == 0);
+    }
     cell_event_done();
 }
 

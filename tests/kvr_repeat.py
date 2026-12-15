@@ -25,10 +25,10 @@ def receive(peer, kind):
 def probe():
     with ExitStack() as cleanup:
         name = pair(cleanup)[0]
+        cleanup.callback(garden, name, "halt")
         garden(name, "boot", "offscreen=1", "service=0", "gateway=0", "replicator=1",
                "_build/apps/gateway.g.bin", "_build/apps/replicator.g.bin",
                "_build/tests/kvrbench.bin")
-        cleanup.callback(garden, name, "halt")
         await_log(name, "bedrock: cell 2: exit 0")
         await_log(name, "is a tree")
         peer = cleanup.enter_context(socket.socket(socket.AF_UNIX))
