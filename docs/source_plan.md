@@ -40,6 +40,45 @@ Packaged desktop conversion remains.
    naming Home without supplying individual role arguments. Change Home,
    advance the symbol and show that the earlier root still boots by hash.
 
+## Launching an unfamiliar program
+
+**Experiment for G4 and milestone 13.** Give a launcher just a function
+source hash. Open a photo in an editor, first from Home with a picker
+and then with the photo already selected. The editor is the same in
+both cases. Exercise the [binding rules](system.md#bind-a-shared-program)
+without requiring the author's app index or running downloaded code
+inside the launcher.
+
+1. **Describe the checked entry.** Start from its verified closure.
+   Recover the fields, declared type identities and optionality the
+   caller needs. Try a single resource and a record of resources.
+   Establish how the launcher knows which fields to offer without
+   recursively exposing the internals of a protocol. Keep the result
+   tied to the exact revision. [Code hashes](source.md#3-identity-text-code-and-source-hashes)
+   erase names. A cache hit for the same code can still require a
+   different choice of arguments. Move a ref during selection and
+   verify that the approved revision runs or the launch stops.
+2. **Try exact type identity.** Use known declarations from the
+   provider's graph. Vary a comment, a field name, field order, a
+   dependency and a same-shaped type from another namespace. Measure
+   when exact source identity rejects a usable provider. Try a small
+   explicit adapter before introducing another identity scheme.
+3. **Construct the argument.** Compare constructing a checked value
+   using the existing transfer layout with generating a typed G caller.
+   First check how far [independent start](system.md#two-ways-to-start-a-program)
+   already goes. Count required compiler and launcher code, extra
+   builds, bytes and cold and warm turns against [checked START](source-build.md#selecting-a-runtime).
+   Keep provider choices with the caller. No extra turn for a launch
+   that already has all its arguments.
+
+Cover no argument, a window, optional audio, a selected file, two
+directories with different rights and an unknown required protocol.
+Exercise refusal, cancelled selection, revoked access and replacement.
+Check the file operations the recipient can perform. Verify that a
+[standalone entry](system.md#supply-an-unfamiliar-resource) can supply
+its own unfamiliar protocol. Decide what the compiler must expose
+before adding general reflection, a new wire format or a manifest.
+
 ## Where they meet
 
 ### G2 Building inside Garden

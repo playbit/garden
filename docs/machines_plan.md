@@ -187,6 +187,12 @@ constraints.
   Obtain facts such as memory and GPU from eligible candidates and
   check placement authority separately.
 - The choice is a small G function that a person can replace.
+- Check where the [resource arguments](system.md#bind-a-shared-program)
+  can be supplied. For example, a training job needs access to its
+  dataset and output directory as well as a GPU. Prefer an eligible
+  instance that already has the data. Open fresh scoped connections
+  there. An account file reference identifies the selection but only
+  an authorized provider can supply access.
 - For Playbit's cloud the placer starts an instance of a named size. It
   does not pick from a pool, and a price needs a name.
 - `ram_share` carries "8 GiB for me", and `SYS_CELL_CHECK` asks a
@@ -436,9 +442,10 @@ Steps 0 through 3 are built. Hosted management can ship before step 5.
    the link is cut for longer than the grace period, in both directions
    or in one, it ends before its spawner hears CLOSED.
 6. **Choosing a machine.** Use account membership with the placer
-   and its policy function (2.2). Acceptance: a start
-   that asks for "a GPU and 8 GiB" runs on the machine that has them,
-   and is `None` when none does.
+   and its policy function (2.2). Ask for a GPU and 8 GiB. Verify the
+   selected machine has both. Then require a dataset only one of two
+   qualifying machines can open. Verify that machine runs the job.
+   When neither can supply all requirements, the start returns `None`.
 7. **A direct path.** The QUIC cell listens, and two instances on one
    network or cable connect without the relay. Acceptance: the round
    trip over Thunderbolt Bridge, measured beside the relay's.
@@ -464,8 +471,8 @@ have nothing in flight.
   the cell must not run after a wake before the term is checked.
 - Whether a cell started elsewhere reads its spawner's committed table
   (`in shared`), which is a pinned revision and could be fetched by hash.
-- What a far instance grants a cell started on it, a GPU or the network
-  among them. That is its init's policy.
+- Which resources a remote system offers to a caller, including GPU
+  and network access. Its local policy bounds what can be supplied.
 
 ## 5) Out of scope
 

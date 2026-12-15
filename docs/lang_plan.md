@@ -113,6 +113,15 @@ this removes the pending endpoint slots, `SYS_CELL_GRANTS`, the service
 envelope and the library's global grant cache. Count any new adapters
 against those savings.
 
+Keep [resource selection](system.md#bind-a-shared-program) with the
+caller. For each experiment, expose enough of the checked entry to
+explain how a launcher built earlier could supply a new program's
+argument. Distinguish declared types from their erased wire layouts.
+In B, a reader alone cannot tell the launcher whether to queue one
+record or leave the stream open for future requests. Include the cost
+of any convention needed to make that choice. The [Source trial](source_plan.md#launching-an-unfamiliar-program)
+can use small fixtures independently of the delivery ABI.
+
 ```mermaid
 flowchart LR
   L["Launcher builds window and drawing grants"] --> B["B · queue one record"]
