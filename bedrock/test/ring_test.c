@@ -5651,8 +5651,11 @@ static struct sys_slot dirty_block(uint32_t slot) {
 /* Force the two sides of the decision separately. The image holds the
  * lock across both. Here even the writer's slot can be gone at the switch. */
 static void publication_exit(bool after) {
-    struct cell*    a = bedrock_cell(0);
-    struct cell*    b = bedrock_cell(1);
+    struct cell* a = bedrock_cell(0);
+    struct cell* b = bedrock_cell(1);
+    CHECK(!mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }));
+    int64_t child = mail_op(0, (struct sys_slot){ .op = SYS_OP_CELL_FORK, .a = 1 });
+    CHECK(child > 0 && b->state == CELL_RUNNABLE);
     struct sys_slot write = dirty_block(1);
     uint64_t        h;
     memcpy(&h, cell_ram_at(b, write.a), sizeof h);
@@ -5697,6 +5700,8 @@ static void publication_exit(bool after) {
     CHECK(!cell_step(b) && b->state == CELL_FREE && b->exit_code == SYS_EXIT_STOPPED);
     m.thread = NO_THREAD;
     CHECK(!m.ngrants[1] && !store_space_state(space)->pins && object_at(object)->writers == 1);
+    const struct sys_event* ended = mail_event(a, a->cq_head - 1);
+    CHECK(ended->kind == SYS_EVENT_ENDED && ended->endpoint == (uint64_t)child);
     CHECK(free_slot(true, BEDROCK_CELL_RAM, SHARE_BLOCKS * SYS_BLOCK_SIZE) == 1);
     CHECK(boot_cell(1) == b && b->incarnation != incarnation);
     cell_wake(b);
@@ -5712,7 +5717,9 @@ static void publication_exit(bool after) {
         write.a = put(a, &alias, sizeof alias);
         CHECK(mail_op(0, write) > 0);
     }
-    audit();
+    struct sys_slot take = { .op = SYS_OP_CELL_TAKE, .a = (uint64_t)child };
+    CHECK(mail_op(0, take) == SYS_EXIT_STOPPED - SYS_EXIT_FAULTED);
+    CHECK(mail_op(0, take) == SYS_E_CLOSED);
     CHECK(!store_space_state(space)->dirty);
     struct sys_slot map = {
         .op = SYS_OP_SPACE_MAP,
