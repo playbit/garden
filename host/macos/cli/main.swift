@@ -16,7 +16,7 @@
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
 //   garden retire [-n <name>] <data-label>
-//   garden stop [-n <name>] [-w <seconds>] <cell>
+//   garden stop [-n <name>] [-w <seconds>] <cell> [<incarnation>]
 //   garden pause|resume [-n <name>] <cell>
 //   garden build [-n <name>] <app> [<where>]
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
@@ -300,14 +300,22 @@ func startCommand(_ instance: Instance) throws {
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
-// garden stop <cell>: the cell ends as if it had exited; its EXITED is
-// waited for, so the command says how it went.
 func stopCommand(_ instance: Instance) throws {
-    guard let first = rest.first, let cell = UInt32(first) else { throw Failure("garden stop <cell>") }
-    let c = try connect(instance)
-    defer { close(c.fd) }
-    try stop(c, cell: cell)
-    if let x = try watchExited(c, seconds: max(watchSeconds, 2), cell: cell) { say("garden: " + x.line) }
+    guard (1...2).contains(rest.count), let cell = UInt32(rest[0]), watchSeconds.isFinite else {
+        throw Failure("garden stop <cell> [<incarnation>]")
+    }
+    var incarnation: UInt64?
+    if rest.count == 2 {
+        guard let id = UInt64(rest[1]), id != 0 else { throw Failure("expected a positive incarnation") }
+        incarnation = id
+    }
+    // Unsolicited exits during the probe, STOP or inspection can describe
+    // any cell, including the next occupant of this slot.
+    exitedHandler = { _, _ in }
+    try withConnection(instance) { c in
+        let result = try stop(c, cell: cell, incarnation: incarnation, seconds: max(watchSeconds, 2))
+        say("garden: " + result.line)
+    }
 }
 
 // garden pause <cell>, garden resume <cell>: the cell paused, running no
