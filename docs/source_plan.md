@@ -173,6 +173,14 @@ a known digest, then use 4a for the real slot. Step 4c joins 3 and 4b.
 Step 4d adds 1 and exercises the complete path. Display lending and
 desktop recovery can proceed independently of the headless boot.
 
+Use [one take](cells_plan.md#24-take-the-boot-endpoint-once) for the
+first cell and ordinary programs alike. Alongside step 5, reduce the
+[app service grants](system.md#one-message-for-an-apps-service-grants)
+to one typed message. Check each service alone, both opening orders,
+concurrent and cancelled openers, a direct scene start, refusal and
+replacement. Reuse that record when moving the sender to G in step 6.
+Neither change requires new entry syntax.
+
 ## Not in this plan
 
 Later work includes replacing a
