@@ -206,118 +206,113 @@ The offline boot path needs none of those services running.
 
 ## What a program needs
 
-**Design target.** The caller supplies the arguments. A resource is an
-ordinary value. A provider is a function that constructs one. The
-capabilities the caller supplies determine what the recipient can do
-with the resource.
+**Design target.** Select a program dynamically. Construct its argument
+with ordinary, statically typed G. The launcher knows how to make the
+complete value. It can learn which program to run and which resources
+to supply at run time.
 
-Imagine opening a photo in an editor. From Home, I pick a photo.
-From Files, I select the photo first and choose **Open with**. Another
-program can open the editor with an image it already holds. All three
-callers supply the same kind of argument.
+Imagine opening a photo in an editor written after Home shipped. From
+Home, I choose a photo. From Files, I select the photo first and choose
+**Open with**. Both callers know how to supply a window and access to
+one file. Neither needs to know how the editor makes brushes or keeps
+an undo history.
 
-| Argument | How a caller might supply it |
-|---|---|
-| Window | Open a connection to the local compositor. |
-| Image | Give access to the selected image with the approved rights. |
-| Optional clipboard | Open a connection if allowed, otherwise supply `None`. |
-
-Only ask for choices still missing. The CLI can accept those choices
-explicitly. An unattended launch reports an unsatisfied requirement.
-If the editor needs to ask for another file later, its caller could
-give it a connection to a file chooser. That lets the person select
-another file without giving the editor the whole directory.
-
-There are examples of both sides today.
-[`std.fs.subtree`](../src/std/fs.g) opens a scoped session that a
-caller can move to a client. [`std.ui.windowon`](../src/std/ui.g)
-turns two supplied scene endpoints into a window inside the client.
-The caller can pass a connection and leave local setup to the receiver.
-
-### Supply an unfamiliar resource
-
-A separately built program takes no argument or one owned value that
-can cross the cell boundary. A worker might take just a writer. Here
-is a drawing client in the proposed [direct form](lang_plan.md#program-entry-parameters).
+Here is a sketch using the proposed [direct argument](lang_plan.md#program-entry-parameters).
+The desktop and editor agree on `OpenFile`. The editor owns `Editor`.
 
 ```g
-type Resources = rec
-  window Window,
-  drawing Drawing,
-  audio opt AudioOutput
+type OpenFile = rec window Window, file File
 
-fn main resources Resources = {
-  run resources
+fn open request OpenFile = {
+  edit Editor { request, default_brushes (), new_history () }
 }
 ```
 
-Sketch defines `Drawing`. It can be a writer for edits and a reader
-for strokes. Home has never seen it. How can a friend run Sketch from
-a hash?
+```mermaid
+flowchart LR
+  H["Home · choose photo"] -->|OpenFile| E["Editor entry"]
+  F["Files · selected photo"] -->|OpenFile| E
+  E -->|Ordinary G call| A["Edit with private brushes and history"]
+```
 
-Share a G entry that needs only a window. It starts a drawing service,
-opens a subscription and supplies the client with both connections.
-The [source graph](source.md#sharing-source-by-hash) brings the provider
-along because the entry calls it. The supervisor keeps the ability to
-open new subscriptions. The client receives just its own subscription.
-For [two people drawing together](sharing_plan.md#two-people-drawing-together),
-the joining program connects to the existing drawing instead.
+Share the source hash of `open`. It is an ordinary G function. It runs
+in the editor's cell with the grants the caller supplied. Calling
+`edit` needs no second build, supervisor cell or transfer of those
+grants. Preserve the [independent start](#two-ways-to-start-a-program)
+and data identity of the application.
+
+A program can expose another function for starting with a blank canvas.
+Each entry has its own hash and can call the same implementation.
+Another G program that can construct an `Editor` can call `edit`
+directly. Which functions a person can open depends on what their
+launcher knows how to call.
+
+Start with a few conventions as real callers need them. A program can
+take nothing, a window connection, an open-file request or an authorized
+session connection. These are examples of library protocols. Each
+desktop chooses which ones to support. Avoid a universal service port
+and a record of every optional capability a desktop might offer.
+
+### Supply an unfamiliar resource
+
+A resource is an ordinary value. A provider is a function that constructs
+one. [`std.fs.subtree`](../src/std/fs.g) opens a scoped session that a
+caller can move to a client. [`std.ui.windowon`](../src/std/ui.g) turns
+supplied scene endpoints into a window inside the client.
+
+Sketch defines `Drawing`, a writer for edits and a reader for strokes.
+Home has never seen it. Share a standalone entry that takes a window
+connection. The [source graph](source.md#sharing-source-by-hash) brings
+the drawing provider along because the entry calls it.
 
 ```mermaid
 flowchart LR
   H["Home"] -->|Window connection| S["Sketch supervisor"]
   S -->|Subscribe client| D["Drawing service"]
-  S -->|Window, drawing and no audio| C["Sketch client"]
+  S -->|Window and drawing| C["Sketch client"]
   C <-->|Strokes| D
 ```
 
-Keep the service alive while replacing a client. A new client needs
-fresh endpoints. A provider can create a resource, reopen it or connect
-to a running service. It needs only the authority supplied by its caller.
-Code fetched with the program runs under those grants. It cannot install
-itself as a provider inside Home.
+Here the supervisor has work to do. It keeps the drawing service alive
+while replacing a client and can open new subscriptions. The client
+receives only its own subscription. For [two people drawing together](sharing_plan.md#two-people-drawing-together),
+a joining entry connects to the existing drawing. The supervisor must
+be entitled to pass on each grant. Deliver a restricted connection
+directly to its final owner when it cannot be delegated.
 
 ### Bind a shared program
 
-An ordinary G caller constructs a typed value directly. For an entry
-unknown when the launcher was built, try the following rules in the
-[Source experiment](source_plan.md#launching-an-unfamiliar-program).
-
-1. **Resolve the entry.** Follow the exact source hash to its parameter
-   and reachable types. An [app index entry](source.md#11-apps-what-a-person-or-an-agent-can-pick)
+1. **Resolve the entry.** Use the exact function source hash and its
+   reachable types. An [app index entry](source.md#11-apps-what-a-person-or-an-agent-can-pick)
    points to the function. A recipient of the function alone may never
-   see that entry. Keep display metadata in the index and avoid a second
-   list of requirements there.
-2. **Offer choices.** Start with a few provider functions in the
-   desktop. Try recognizing known protocols by the exact source hash
-   of their declared type. Field names help explain the choice. A
-   match identifies a possible provider and grants no access. Treat a
-   connection as a whole. If the launcher cannot supply a `Drawing`,
-   ask for an explicit binding or explain what is missing. Assembling
-   two unrelated Channels of the right types would be a mistake.
+   see that entry. Keep display metadata in the index.
+2. **Recognize a whole protocol.** Start with a small set of declared
+   argument types the caller supports. Check [declared identity](source_plan.md#launching-an-unfamiliar-program)
+   before offering a binding. An unfamiliar record stays opaque even
+   if every field looks familiar. Explain which argument is missing
+   and let the person [write a launch function](home.md#when-home-cannot-run-a-function).
 3. **Choose where to run.** Keep [placement](machines_plan.md#22-choosing-a-machine-is-a-service)
    constraints such as GPU memory with the run. Construct the grants
    where the program runs. Local transferability implies nothing about
    transfer between machines.
-4. **Start or replace.** Run the exact revision selected. Check
-   the executable interface and actual attachment rights. Two directory
-   fields might have identical layouts while one should receive read
-   access to training data and the other write access to results.
-   Each provider must enforce the selected scope and rights.
+4. **Start or replace.** Run the exact revision selected. Check the
+   executable interface and actual attachment rights. A provider
+   enforces the approved scope and rights. A familiar protocol grants
+   no authority by itself.
+
+An entry can use `opt` within its agreed contract. Ask only for missing
+choices. An unattended launch reports an unsatisfied requirement. For
+a later interactive choice, give the program a narrow file chooser
+connection if authorized. Downloaded code has no right to install
+itself as a provider inside Home.
 
 Remember choices such as a [file reference](file_system.md) and access
 mode. Reopen the file through an authorized provider on the next run.
 The old program owns the handles it received. Reuse a private choice
 only within the person's approved update policy. If access has expired
-or the binding is ambiguous, resolve the choice again.
-Never silently substitute another file, reuse a private grant by field
-position or expand access on reload.
-
-Keep ordinary configuration in the same value. Use `opt` for an
-optional resource. Reject a launch with an unsatisfied required binding.
-Keep the choice of protocols, providers and defaults in G. A custom
-desktop can choose its own. Bedrock needs no inventory of services
-and programs need no global provider registry.
+or the binding is ambiguous, resolve the choice again. Never silently
+substitute another file, reuse a private grant by field position or
+expand access on reload.
 
 ## Two ways to start a program
 

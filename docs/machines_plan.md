@@ -193,6 +193,12 @@ constraints.
   instance that already has the data. Open fresh scoped connections
   there. An account file reference identifies the selection but only
   an authorized provider can supply access.
+- Put job-specific configuration in a [G launch function](system.md#what-a-program-needs).
+  For example, select a training entry by hash and ask for 80 GiB of
+  GPU memory. The placer chooses a suitable destination. The authored
+  function can choose the model and epoch count and call the trainer
+  with the supplied grants. The CLI need not inspect the trainer's
+  private record or turn arbitrary fields into flags.
 - For Playbit's cloud the placer starts an instance of a named size. It
   does not pick from a pool, and a price needs a name.
 - `ram_share` carries "8 GiB for me", and `SYS_CELL_CHECK` asks a

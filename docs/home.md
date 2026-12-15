@@ -1315,6 +1315,21 @@ Ctrl-Alt-Space to switch display holders. Representing a thread and
 its ref as one graph object also remains open. Home currently derives
 the ref name from the thread number (section 3).
 
+### When Home cannot run a function
+
+**Proposed experience.** I open a synthesizer effect by hash. Home
+knows how to supply a window, but the effect takes a synthesizer.
+Show the required type and offer **View source** and **Create launcher**.
+Do not guess how to build the instrument from the fields of its type.
+
+Create launcher starts a [normal editing thread](#3-threads) in my
+Garden. I can write a G function or ask for one that opens a window,
+starts a software synthesizer and connects it to the effect. I review
+and run the new function, then share its own hash if I like. The
+original definition stays intact. The [launch function](system.md#what-a-program-needs)
+runs with the resources I approve for it. Home never loads the effect
+or its provider into its own cell.
+
 ### Editing a namespace
 
 Choose a namespace or one of its definitions in **Source**, then
