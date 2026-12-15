@@ -1562,6 +1562,9 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
         attachment_sent(c, sent[i], &caps[i]);
     }
     mailbox_discard();
+    /* Delivery can charge the parent's share. Finish the admitted
+     * spawn and its transfers first, here and in CELL_SPAWN. */
+    store_notify();
     return handle;
 }
 
@@ -2290,6 +2293,7 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
             == offsetof(struct sys_cell_spawn, index) + sizeof(uint64_t),
         "CELL_SPAWN's two out fields are adjacent, index first");
     memcpy(cell_ram_at(c, s->a + offsetof(struct sys_cell_spawn, index)), out, sizeof out);
+    store_notify();
     return handle;
 }
 

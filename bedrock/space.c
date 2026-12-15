@@ -2661,7 +2661,6 @@ void space_start_move(struct cell* parent, struct cell* c, struct cap* heap, str
         s->labelled_store && !memcmp(s->table_root, c->spawn_root, sizeof c->spawn_root);
     cell_set_heap(c, cell_cap_move(parent, heap, c));
     cell_set_store(c, cell_cap_move(parent, store, c));
-    store_notify();
 }
 
 /* The store's index of that space, or -1 when the store has none yet. */
@@ -2924,7 +2923,6 @@ void space_spawn(
         table_root(program, c->spawn_root);
     else
         memcpy(c->spawn_root, parent->spawn_root, sizeof c->spawn_root);
-    store_notify();
 }
 
 void space_report(void) {

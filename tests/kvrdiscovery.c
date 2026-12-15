@@ -477,6 +477,8 @@ static void concurrent(void) {
 }
 
 void cell_main(const struct sys_boot_info* boot) {
+    if (boot->entry == 2)
+        return;
     if (boot->entry) {
         writer();
         return;
@@ -496,5 +498,10 @@ void cell_main(const struct sys_boot_info* boot) {
      * mapping before the child asks for it. Neither uses the heap. */
     CHECK(!hcall(SYS_OP_SPACE_UNMAP, boot->heap, 0, 0, 0, 0, 0));
     concurrent();
+    /* A named fork publishes a store without a writer COMMIT. */
+    static const char word[SYS_SPAWN_WORD_MAX] = "named";
+    CHECK(cell_fork_attached(2, NULL, 0, NULL, 0, word) > 0);
+    change();
+    CHECK(scan(true, 0) == 1);
     SAY("discovery passed\n");
 }
