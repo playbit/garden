@@ -16,7 +16,7 @@ as an instrumented [installation test](g4-install.md).
 | Executable | Before, bytes | With confirmation, bytes |
 |---|---:|---:|
 | bedrock | 400,152 | 400,168 |
-| apps/init.bin | 157,064 | 157,128 |
+| apps/init.bin | 157,064 | 157,208 |
 | apps/source.bin | 948,064 | 948,480 |
 | apps/bootstrap.g.bin | — | 99,116 |
 

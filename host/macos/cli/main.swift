@@ -341,7 +341,6 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
     let hash = try parseHash(digest)
     let bootstrap = standalone ? bundle + "/Contents/Resources/bootstrap" : "_build"
     _ = try push(c, binary: bootstrap + "/bedrock")
-    _ = try push(c, binary: bootstrap + "/apps/init.bin")
     var trial: RootInfo?
     func stage() throws -> Int64? {
         try sendRecord(c, AGENT_STAGE_SOURCE, hash)
@@ -349,11 +348,11 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
             if type == AGENT_ROOT { trial = try parseRoot(p) }
         }
     }
-    // The checked root selects the first cell. Keep the G image out of
-    // managed caches and retry once when the selected binary is missing.
+    // The checked root selects exactly one first cell before building.
     var result = try stage()
-    if result == INIT_E_NOBINARY {
-        _ = try push(c, binary: bootstrap + "/apps/bootstrap.g.bin")
+    if result == INIT_E_NOBINARY || result == INIT_E_NOGBOOT {
+        let image = result == INIT_E_NOGBOOT ? "bootstrap.g.bin" : "init.bin"
+        _ = try push(c, binary: bootstrap + "/apps/" + image)
         // The push can collect Bedrock between staging requests.
         _ = try push(c, binary: bootstrap + "/bedrock")
         result = try stage()
