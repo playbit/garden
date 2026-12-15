@@ -2,7 +2,7 @@
 
 The replicator uses the peer Channel and committed snapshot mappings to
 keep eligible tree stores on two linked instances in sync. It writes
-unheld stores directly. When an owner is running, its runtime applies
+unheld stores directly. With an explicit binding, the owner runtime applies
 verified batches between turns. Private spaces are excluded.
 [Peer protocol](kvts.md) · [Snapshot and writer exclusion](#2-the-reader-in-another-cell) ·
 [Guest acceptance](#8-acceptance)
@@ -20,7 +20,7 @@ flowchart LR
   P <-- "garden link a b" --> PB["console port 2"]
   subgraph B["Garden b"]
     PB --> RB["replicator cell"]
-    RB -- "no holder: the replicator writes the store itself" --> SB["a store whose owner is not running"]
+    RB -- "unbound and Bedrock admits WRITE" --> SB["a store whose owner is not running"]
   end
 ```
 
@@ -35,12 +35,11 @@ flowchart LR
   the same revision can share a [reloadable frame](snapshots.md).
   Nothing the replicator reads is ever a page a program is writing.
 - **Serving** is from a snapshot, always. **Pulling** lands in one of two
-  places. A store no live cell holds a capability to: the replicator
-  opens it with WRITE, runs the puller as K3 does, one transaction, and
-  commits with the heap untouched. A store a cell holds: the replicator
-  runs the puller in collect mode over the snapshot and sends the leaves
-  that win to the owner's runtime, which applies them in its own
-  transactions between the program's turns (section 5).
+  places. For a bound store the replicator collects winning leaves
+  from a snapshot and sends them to the owner's runtime (section 5).
+  Otherwise it requests a writable mapping. On success it pulls in one
+  transaction and commits with the heap untouched. If another grant
+  prevents the mapping, the store stays wanted.
 - **Rounds.** The two replicators say HELLO with their Gardens'
   identities (the store's, docs/store.md). The lower leads: it pulls the
   trees it wants, one session each, and says OVER; the other pulls what
@@ -112,11 +111,10 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   On the raw link init starts it with `SYS_CELL_REPLICATOR`. Its boot
   endpoint carries PEER
   (`SYS_BOOT_PEER`, 9: its end of the Channel to the peer port, SEND and
-  RECV), INSTANCE (7, READ), and OWNER (`SYS_BOOT_OWNER`, 10) per other
-  cell with the cell's index, its binary path and its end of a Channel to
-  that cell (section 5), at boot and at every later root's `CELL_SPAWN`; EXITED
-  (5) when such a cell ends. The replicator never exits on its own; the
-  run ends by HALT or when Bedrock has nothing else, as with the gateway.
+  RECV), INSTANCE (7, READ), then OWNER (10) with the launch store's
+  snapshot grant and APPLY endpoint (section 5). EXITED (5) still
+  prompts discovery and another turn. It cannot retire a binding.
+  The replicator runs until HALT or the end of its peer link.
 - **Finding the trees.** `INSTANCE_INSPECT` with `SYS_INSPECT_SPACES` lists every
   space with its id, size and generation, a page at a time (docs/m6.md
   6). For each that is neither private nor new nor being deleted (docs/store_plan.md 13)
@@ -132,38 +130,12 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   the replicator closes its watch. An active session ends at the next
   request or reply boundary. A snapshot reply includes its first LEAVES
   frame. A refused ROOT already ends the peer's session.
-  The list is read again at every OWNER, since a
-  new cell may have a new store; an OWNER and a tree found after HELLO
-  start a round when a store is wanted, since a holder is how a kept
-  store pulls.
-- **Who holds a store.** Before it opens a store in its turn the
-  replicator asks whether a live cell other than itself holds it, and
-  which: an owner (section 5), through whose runtime the pull then
-  goes, or a holder without a sync Channel, for which the pull waits.
-  Bedrock does not say which cells hold a space, since that is a walk of
-  every cell's table; it says how many capabilities name the space's
-  object (`holds`), and of a cell's table what each capability names
-  (docs/m6.md 6). So the replicator joins: the spaces' records, a page
-  at a time, give each store's object and its holds; its own table,
-  a page of `SYS_INSPECT_CAPS` at a time, gives the capabilities of its
-  own to take off, the watches and its own heap's and store's; what is
-  left is held by another, in a table or on its way inside a message,
-  and only then are the owners' tables asked for, a page at a time each:
-  the owner of the lowest index with a capability to the object is the
-  one, and when none has one the holder has no sync Channel. The look
-  is once for a step of the turn, that is before each OPEN, and not
-  kept across a pull, since cells start and end meanwhile: a page of
-  spaces and a page of the replicator's table and the empty one that
-  ends each a step while no other cell holds a store wanted, and the
-  pages of every owner's table when one does. The exclusion rule (section 2)
-  is Bedrock's own and is what makes the answer safe to act on: a holder
-  that came after the look meets `SYS_E_BUSY`, or the replicator does.
-  The join's two looks are of two moments too, so the count can come
-  out wrong, and then it picks the wrong way for that step and no more:
-  too low, the store is opened directly and the rule refuses the map;
-  too high, the pull waits for a holder that is not there. Either way
-  the pull is put off to the next change, as it is after a look that a
-  holder came or went behind.
+  OWNER and EXITED prompt another listing.
+- **Choosing a writer.** At HAVE, look up the store's ID in the binding
+  table (section 5). Collect from a committed snapshot for its owner.
+  Without a binding try the direct pull. Only a successful writable
+  mapping admits it. A conflicting grant in a cell or queued in a Channel
+  gives BUSY. Send ERROR to end that exchange and keep the store wanted.
 - **Frames.** The peer Channel carries frames of docs/kvts.md 2's shape,
   `[size u32][type u16][flags u16]` and the payload, the engine's types 1
   to 8 inside a session and the replicator's own outside: HELLO (100: the
@@ -224,30 +196,10 @@ No step requires a cell to exit.
 
 #### Bind an owner to one store
 
-The [boot binding](../cell/kv.c) applies to the default store. Holding
-a grant to a second Space says nothing about where APPLY will write.
-Have the trusted starter associate the actual default store it grants at
-launch with a fresh APPLY Channel. Alternatively, derive the identity
-from a grant delivered with an authorized binding, as in the
-[selected replica](#one-selected-replica). A caller-supplied ID alone
-cannot designate a writer. Test an owner that also holds a different
-tree and verify the other tree's sentinel.
-
-Keep at most one active binding per store. Refuse a second offer unless
-the starter explicitly replaces the first. With a binding, collect from
-a committed snapshot and wait for the owner's ACK. Observe closure even
-while idle. On closure or replacement, retire the old Channel, abandon
-any outstanding ACK and keep unfinished work pending. Finish the old
-peer exchange at a safe frame boundary. A late reply cannot complete a
-new session, even in the same cell slot. If an old reader can still
-use an unacknowledged batch, isolate its Memory before sending another
-batch. Exercise the full owner table alongside boot and peer traffic
-without requiring a select arm per owner.
-
-Without a binding, try the direct pull. [Bedrock](../bedrock/space.c)
-checks exclusion at the writable mapping. On refusal after HAVE, end
-the peer exchange, release temporary handles and wait locally. A new
-binding can make a pull possible even if the grant count never changes.
+The starter binds the actual store grant to the fresh Channel at
+[launch](../apps/init.c). See [Owners](#5-owners) for delivery,
+replacement and closure. A new binding can make a pull possible even
+if the grant count never changes.
 With no binding, moving a conflicting grant between a queue and a cell
 still excludes a direct writer. Neither transfer needs a holder scan.
 The selected private store always requires its owner.
@@ -327,16 +279,14 @@ snapshot support used by the selected store.
 
 #### Retirement order
 
-1. Prove bindings and direct admission. Delete the joins over Space
-   objects and capability tables, holder subtraction and lowest-cell
-   selection. Keep inspection for discovery while it has a caller.
-2. In parallel, prove follower retry, discovery and the two kinds of
-   capacity recovery. On [the production link](../tests/kvr.py), release
+1. Keep inspection for discovery while it has a caller. With explicit
+   bindings and direct admission in place, prove follower retry, discovery
+   and the two kinds of capacity recovery. On [the production link](../tests/kvr.py), release
    reservations while the pressure cell lives and raise an owner's
    limit without starting `hello`. Exercise both peer roles, a saturated
    link, unchanged roots and prolonged refusal. Require quiet after
    convergence and during a persistent block.
-3. With all paths working together, delete raw `EXITED` handling,
+2. With all paths working together, delete raw `EXITED` handling,
    [init's forwarding and name test](../apps/init.c) and tests waiting
    for exit log lines. Keep other [exit consumers](cells_plan.md#23-retire-global-exit-reporting)
    independent. Consider removing the AP's physical retry timer only
@@ -363,14 +313,52 @@ frame give `KVTS_E_STATE`.
 
 ## 5) Owners
 
-- **The sync Channel.** Every cell init starts but the replicator gets,
-  with `replicator=`, its end of a Channel to the replicator in a new
-  boot info word, `sync` (0 without a replicator), moved by `CELL_SPAWN`;
-  the replicator gets the other end in the OWNER message init sends.
-  The first message on it, from the replicator, is SYNC_HELLO with a
-  Memory object of 2 MiB, READ, which carries the batches from then on;
-  the runtime keeps its read handle. On APPLY it copies the declared bytes
-  into private batch Memory before processing or deferring the batch.
+The raw replicator trusts the writer of its boot Channel. The starter
+clones SNAPSHOT from the exact default Space it passes to `CELL_SPAWN`
+and creates a fresh duplex Channel. The new cell gets one endpoint
+as `sync`, with SEND and RECV. After a successful start, the starter
+moves the snapshot and the other endpoint in one OWNER. Only that
+endpoint has DUPLICATE. A check or refusal publishes neither grant.
+The local Clipboard and vault stay outside this path.
+
+```mermaid
+sequenceDiagram
+    participant S as Starter
+    participant A as App
+    participant R as Raw replicator
+    participant B as Bedrock
+    S->>A: Default store A and sync endpoint
+    S->>R: OWNER with A snapshot and paired endpoint
+    R->>B: Map committed block zero
+    B-->>R: Space ID for A
+    R->>R: Release snapshot grant
+    R->>A: HELLO with read-only batch Memory, then APPLY for A
+    A-->>R: ACK
+    Note over A: Also holds unrelated tree B
+    R->>B: Request WRITE for unbound B
+    B-->>R: BUSY while held
+```
+
+- **One binding per store.** `std.replica.identify` consumes the grant,
+  checks the Space is public, born and not deleting, and takes the ID
+  from the snapshot report. A cell index is for diagnostics only.
+  Reject a duplicate unless the starter sets `SYS_BOOT_OWNER_REPLACE`
+  for a labelled replacement or recovery. A full table refuses another
+  store by dropping the offered endpoint.
+- **Closure.** Keep up to 64 Mailbox grants and open a temporary reader
+  for the active pull. While bindings exist, check idle endpoints once
+  a second with nonblocking reads, also checking on boot notices.
+  The deadline is checked between turns through the event loop even
+  under continuous input. Only the active reader takes an outstanding
+  ACK. Replacing or closing an endpoint drops its reader and Memory,
+  discards further winners of the old pull and drains that exchange
+  to its normal frame boundary. The root stays wanted. A late ACK
+  cannot travel on the fresh Channel.
+- **Batch lifetime.** At first use each binding gets its own 2 MiB Memory
+  object. SYNC_HELLO gives the runtime READ. The replicator reuses the
+  bytes only after ACK on that binding. An old reader retaining a grant
+  can finish reading the old bytes. On APPLY the runtime copies the
+  declared bytes into private batch Memory before processing or deferring.
 - **APPLY.** A batch is in the object: `count` entries, each `u32
   key_len, u32 entry_len`, the key and the leaf's entry bytes as they are
   in a tree (docs/kvt.md 2), 8-aligned. The message, cell/sync.h's
@@ -434,6 +422,16 @@ frame give `KVTS_E_STATE`.
   with `INSTANCE_INSPECT`, the batches ride a Memory object through a Channel.
 
 ## 7) Programs
+
+- **`tests/kvrbinding`** runs the raw G replicator with a local peer,
+  fills the owner table, checks idle closure, replaces a binding with
+  APPLY outstanding and checks a second held tree stays unchanged.
+  Run after `gmake` and look for `unrelated tree passed` and exit 0.
+
+  ```sh
+  ./run.sh incognito=1 first=2 _build/apps/replicator.g.bin \
+    _build/tests/kvrbinding.bin _build/tests/kvrbinding.bin
+  ```
 
 - **`tests/revision`** and **`tests/revreader`**, two cells: the writer
   sends a READ clone of a store of its own over the boot Channel, then
@@ -777,11 +775,11 @@ What else was considered is in parentheses.
    the loop.)
 3. **Rounds led by the lower identity, hints as triggers.** One session
    at a time on the Channel stays true with no role tags, and a pull runs
-   when a root changed, which answers docs/kvts.md 9's open question. (A
-   timer: the runtime has no clock to wait on, and a pull of nothing
-   would still walk two roots. Two interleaved sessions with a role in
+   when a root changed, which answers docs/kvts.md 9's open question.
+   (Polling peers on a timer would still walk two unchanged roots.
+   Two interleaved sessions with a role in
    every frame.)
-4. **A pull into a held store goes through the owner's runtime as
+4. **A pull into a bound store goes through the owner's runtime as
    batches in a Memory object.** The owner stays the one writer of its
    store, as kvdb's sync feeds its one writer, and a leaf of any size
    crosses without copies through messages. (A fork of the store flipped

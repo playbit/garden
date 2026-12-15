@@ -16,6 +16,19 @@ static enum { INVENTORY, SNAPSHOT, DIRECT } source;
 /* The bit in the revision stream names a slot, never a capability. */
 static int64_t watches[64];
 
+/* OWNER is a one-shot proof of identity. Leave no handle or mapping
+ * behind to interfere with a subsequent direct pull or retirement. */
+bool cell_replica_identify(int64_t grant, void* id) {
+    struct sys_space_info info;
+    uint64_t              va = cell_space_reserve(grant, 1);
+    bool ok = va && !cell_space_snapshot_at(grant, 0, 1, va, &info)
+           && !(info.flags & (SYS_SPACE_NEW | SYS_SPACE_DELETING | SYS_SPACE_PRIVATE));
+    if (ok)
+        memcpy(id, info.id, sizeof info.id);
+    cell_assert(!cell_space_close(grant));
+    return ok;
+}
+
 uint64_t cell_replica_revision(int64_t handle) {
     for (uint32_t i = 0; handle > 0 && i < 64; i++)
         if (watches[i] == handle)

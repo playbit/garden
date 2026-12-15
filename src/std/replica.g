@@ -38,12 +38,16 @@ type Boot = rec
   cell u32,
   body arr 248 byte,
   instance opt cap Instance,
-  pad arr 64 byte,
+  pad arr 48 byte,
+  grant opt cap Space,
   port opt cap Mailbox,
   selection opt rchan Control,
   pairs opt rchan Control
 
 fn bootstrap -> rchan replica.Boot
+
+-- Consume a launch snapshot and read the public store ID from Bedrock.
+fn identify grant cap Space -> opt arr 16 byte
 
 -- Keep only SNAPSHOT and DUPLICATE on a selected child.
 fn restrict grant cap Space -> opt cap Space

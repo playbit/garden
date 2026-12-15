@@ -1281,11 +1281,12 @@
  * INSTANCE message carries the Instance with READ. EXITED follows for every
  * other cell's end, as to the gateway. */
 #define SYS_BOOT_PEER 9
-/* OWNER, to the replicator (docs/kvr.md 5): the replicator's end of a
- * Channel to the cell the message names, with its binary path, SEND and
- * RECV; the cell holds the other end as its boot info's sync word. One
- * per other cell, at boot and at every start. */
-#define SYS_BOOT_OWNER 10
+/* OWNER, from the starter to the raw replicator (docs/kvr.md 5).
+ * recv holds a SNAPSHOT of the actual default store, gpu_send the
+ * SEND + RECV + DUPLICATE peer of the new cell's sync endpoint.
+ * cell is diagnostic only. Only REPLACE supersedes a live binding. */
+#define SYS_BOOT_OWNER         10
+#define SYS_BOOT_OWNER_REPLACE 1
 /* WORDS, to init: in a test run path holds the role words of Bedrock's line
  * (compositor=, gateway=, peer=, replicator=, gpu=), each followed by one
  * space, NUL-terminated, and code is how many BINARY messages follow; in a

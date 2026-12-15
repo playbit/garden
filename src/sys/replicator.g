@@ -15,15 +15,13 @@ type Store = rec
   known bool,
   synced bool,
   want bool,
-  absent bool,
-  object u32,
-  holds int,
-  owner int
+  absent bool
 
 type Owner = rec
   live bool,
   cell u32,
-  hello bool,
+  id Id,
+  batch opt cap Memory,
   port opt cap Mailbox,
   tx opt wchan arr byte,
   rx opt rchan arr byte
@@ -34,7 +32,7 @@ const EXITED u32 = 5
 const INSTANCE u32 = 7
 const PEER u32 = 9
 const OWNER u32 = 10
-const SPACE u32 = 3
+const REPLACE u32 = 1
 
 -- NEW, DELETING or PRIVATE
 const EXCLUDED u32 = 0x16
@@ -44,10 +42,9 @@ const LIMIT int = 64
 global stores arr LIMIT Store
 global owners arr LIMIT Owner
 
-type Handles = rec instance opt cap Instance, peer opt wchan arr byte, batch opt cap Memory
+type Handles = rec instance opt cap Instance, peer opt wchan arr byte
 
 global handles Handles
-global myself u32
 global page arr 16384 byte
 global identity Id
 global incoming arr std.kvts.FRAME_MAX byte
@@ -135,8 +132,8 @@ fn find id str -> int = {
   -1
 }
 
-fn ownerof cell u32 -> int = {
-  for i in 0..LIMIT { if owners[i].live && owners[i].cell == cell then return i }
+fn ownerof id str -> int = {
+  for i in 0..LIMIT { if owners[i].live && same owners[i].id id then return i }
   -1
 }
 
@@ -197,68 +194,29 @@ fn add id Id = {
   print "replicator: the table of stores is full\n"
 }
 
-fn inspect h ref Handles, what u32, which u64, offset u64 -> int = {
+-- Inspection discovers stores. Bedrock decides whether a direct open
+-- can map one writable, including grants still queued in a Channel.
+fn spaces h ref Handles = {
   let capslot = h.instance
   var grant = try capslot
-  let n = std.instance.inspect grant what which offset page
-  h.instance = Some grant
-  assert n >= 0
-  n
-}
-
--- Join Space objects to capability tables. Subtract only our own
--- holdings. An in-flight grant still prevents a direct pull.
-fn spaces discover bool = {
   var start = u64 0
   while start <= 0xffffffff {
-    let n = inspect (ref handles) std.instance.SPACES start 0
+    let n = std.instance.inspect grant std.instance.SPACES start 0 page
+    assert n >= 0
     if n == 0 then break
     for row in 0..n {
       let p = row * 64
       start = u64 (load u32 page (p + 36)) + 1
       if load u32 page (p + 32) & EXCLUDED != 0 then continue
       let i = find page[p..p + 16]
-      if discover && i < 0 then {
+      if i < 0 then {
         var id = arr 16 byte
         std.blit id page[p..p + 16]
         add id
-      } else if i >= 0 then {
-        stores[i].object = load u32 page (p + 40)
-        stores[i].holds = int (load u32 page (p + 44))
       }
     }
   }
-}
-
-fn capabilities cell u32, owner int = {
-  var offset = u64 0
-  while offset <= 65535 {
-    let n = inspect (ref handles) std.instance.CAPS (u64 cell) offset
-    if n == 0 then break
-    for row in 0..n {
-      let p = row * 48
-      offset = u64 (load u32 page p) + 1
-      if load u32 page (p + 4) != SPACE then continue
-      let obj = load u32 page (p + 12)
-      for i in 0..LIMIT {
-        if !stores[i].live || stores[i].holds == 0 || stores[i].object != obj then continue
-        if owner < 0 then stores[i].holds = stores[i].holds - 1 else {
-          let old = stores[i].owner
-          if old < 0 || cell < owners[old].cell then stores[i].owner = owner
-        }
-        break
-      }
-    }
-  }
-}
-
-fn holders = {
-  for i in 0..LIMIT {
-    stores[i].holds = 0
-    stores[i].owner = -1
-  }
-  spaces false
-  capabilities myself (-1)
+  h.instance = Some grant
 }
 
 -- One batch is owned by the receiver until ACK. A leaf which did not
@@ -278,7 +236,9 @@ global lost bool
 
 -- Keep idle owners as Mailbox grants. Only the active session
 -- needs a G channel record, even at the 64-owner limit.
-fn helloowner h ref Handles, dest ref Owner -> bool = {
+-- A replaced reader may still hold the old bytes, even after EOF.
+-- Allocate lazily, and reuse only within this binding after ACK.
+fn helloowner dest ref Owner -> bool = {
   if let heldport = dest.port then {
     var port = heldport
     let duplicate = std.mailbox.duplicate port
@@ -289,10 +249,8 @@ fn helloowner h ref Handles, dest ref Owner -> bool = {
       dest.rx = Some rx
     } else return false
   }
-  if dest.hello then return true
-  var held = h.batch
-  if held then { } else held = memcreate BATCH
-  if let gift = held then {
+  if dest.batch then return true
+  if let gift = memcreate BATCH then {
     var mem = gift
     var msg = arr 32 byte
     store msg 0 (u32 1)
@@ -300,8 +258,7 @@ fn helloowner h ref Handles, dest ref Owner -> bool = {
     var tx = try sender
     let ok = std.mailbox.share tx msg mem >= 0
     dest.tx = Some tx
-    dest.hello = ok
-    h.batch = Some mem
+    if ok then dest.batch = Some mem
     return ok
   }
   false
@@ -319,7 +276,7 @@ fn apply dest ref Owner = {
   if !waiting then { if account then failed = true else lost = true }
 }
 
-fn append h ref Handles, n int = {
+fn append h ref Owner, n int = {
   let held = h.batch
   let mem = try held
   if let dst = map mem then {
@@ -333,7 +290,7 @@ fn append h ref Handles, n int = {
 -- A direct commit needs no hint of its own. Keep any local
 -- change waiting for the leader's next turn.
 fn complete result int = {
-  if !account && work == Pulling && owner >= 0 && owners[owner].cell == ownercell then {
+  if !account && work == Pulling && owner >= 0 then {
     owners[owner].tx = None
     owners[owner].rx = None
   }
@@ -371,7 +328,7 @@ fn drain = {
       return
     }
     if pending > 0 then {
-      if !lost then append (ref handles) pending
+      if !lost then append (ref owners[owner]) pending
       pending = 0
     }
     let tag, n = kvts.next outgoing
@@ -394,7 +351,7 @@ fn drain = {
         if used + n > BATCH then {
           pending = n
           apply (ref owners[owner])
-        } else append (ref handles) n
+        } else append (ref owners[owner]) n
       }
       kvts.DONE => {
         finished = true
@@ -424,9 +381,14 @@ fn ack data str = {
   drain ()
 }
 
+-- Detach before reusing the slot. Drain the old exchange to its
+-- normal boundary, discarding winners and leaving the root wanted.
 fn ownerended k int = {
+  let i = find owners[k].id
+  if i >= 0 && stores[i].want then wanted = true
   owners[k] = Owner { }
-  if owner != k || work != Opening && work != Pulling then return
+  if owner != k || work != Pulling then return
+  owner = -1
   lost = true
   if waiting then {
     waiting = false
@@ -434,30 +396,76 @@ fn ownerended k int = {
   }
 }
 
+-- Only the current pull opens an ordinary G reader. Poll the other
+-- counted mailboxes once per sweep with no standing receive credit.
+-- No owner message is valid before APPLY or after its one ACK.
+fn idle dest ref Owner -> bool = {
+  let held = dest.port
+  var port = try held
+  var buf = arr 32 byte
+  let n, _ = std.mailbox.read port buf
+  dest.port = Some port
+  n == -7
+}
+
+global sweep opt MonoTime
+
+fn reap = {
+  var live = false
+  for i in 0..LIMIT {
+    if !owners[i].live then continue
+    if waiting && owner == i || idle (ref owners[i]) then live = true else ownerended i
+  }
+  sweep = if live then Some (monotime () + 1sec) else None
+}
+
+fn register id Id, cell u32, flags u32, port cap Mailbox = {
+  var k = ownerof id
+  if k >= 0 then {
+    if flags != REPLACE then {
+      print "replicator: duplicate owner refused\n"
+      return
+    }
+    ownerended k
+  } else {
+    for i in 0..LIMIT {
+      if !owners[i].live then {
+        k = i
+        break
+      }
+    }
+    if k < 0 then {
+      print "replicator: the table of owners is full\n"
+      return
+    }
+  }
+  owners[k] = Owner { live = true, id = id, cell = cell, port = Some port }
+  if sweep then { } else sweep = Some (monotime () + 1sec)
+}
+
 fn bootmessage msg std.replica.Boot = {
   var b = msg
-  let k = ownerof b.cell
-  if k >= 0 then ownerended k
   if b.kind == OWNER then {
-    var found = false
-    for i in 0..LIMIT {
-      if owners[i].live then continue
-      owners[i] = Owner { live = true, cell = b.cell, port = b.port }
-      found = true
-      break
+    let flags = load u32 b.body 8
+    if flags > REPLACE then return
+    if let grant = b.grant then if let port = b.port then {
+      if let id = std.replica.identify grant then {
+        reap ()
+        register id b.cell flags port
+      } else print "replicator: invalid owner store\n"
     }
-    if !found then print "replicator: the table of owners is full\n"
   } else if b.kind == EXITED then {
+    reap ()
     print "replicator: cell " b.cell " ended; its stores may be pulled now\n"
     wanted = true
   } else return
-  spaces true
+  spaces (ref handles)
   if deferred != 0 then revision 0
   for i in 0..LIMIT { if stores[i].live && stores[i].want then wanted = true }
 }
 
 -- Start a round only on a change. A refused pull stays wanted without
--- spinning. Recheck holders after each session before choosing the next.
+-- spinning. Choose the binding only when the peer answers HAVE.
 -- KVTS already bounds replies to one request. Bound unsolicited
 -- output in this direction too, so both writers can't fill up.
 fn advance = {
@@ -474,30 +482,11 @@ fn advance = {
     }
   }
   if turn != Mine then return
-  var looked = false
-  var checked = false
   while cursor < LIMIT {
     let i = cursor
     cursor = cursor + 1
     if !stores[i].live || !stores[i].want || stores[i].absent || !stores[i].tree && !stores[i].known then continue
-    if !account && !looked then {
-      holders ()
-      looked = true
-    }
-    owner = -1
-    if account then {
-      if !stores[i].tree then continue
-      owner = 0
-      ownercell = 0
-    } else if stores[i].holds > 0 then {
-      if !checked then {
-        for k in 0..LIMIT { if owners[k].live then capabilities owners[k].cell k }
-        checked = true
-      }
-      owner = stores[i].owner
-      if owner < 0 || !stores[i].tree then continue
-      ownercell = owners[owner].cell
-    }
+    if account && !stores[i].tree then continue
     lost = false
     active = i
     work = Opening
@@ -530,9 +519,11 @@ fn temporary r int -> bool = r == -7 || r == -5 || r == -68 || r == -67
 
 fn pull = {
   target = stores[active].remote
+  owner = if account then 0 else ownerof stores[active].id
+  if owner >= 0 then ownercell = owners[owner].cell
   var r = -7
   if !lost && stores[active].live then {
-    if owner < 0 then r = std.kvts.pull stores[active].id else r = snapshot (ref binding) stores[active].id true
+    if owner < 0 then r = std.kvts.pull stores[active].id else if stores[active].tree then r = snapshot (ref binding) stores[active].id true
   }
   if r < 0 then {
     sendframe 7 "\0\0"
@@ -545,7 +536,7 @@ fn pull = {
     return
   }
   session Pulling
-  if owner >= 0 && !helloowner (ref handles) (ref owners[owner]) then {
+  if owner >= 0 && !helloowner (ref owners[owner]) then {
     if account then failed = true else lost = true
   }
   drain ()
@@ -851,7 +842,6 @@ fn endselection = {
   binding.grant = None
   binding.ownerreader = None
   owners[0] = Owner { }
-  handles.batch = None
   admission.stale = false
 }
 
@@ -1038,7 +1028,6 @@ fn main = {
     return
   }
   if first.kind != PEER then return
-  myself = first.cell
   let port = first.port
   let tx, rx = std.mailbox.open (try port)
   handles.peer = Some tx
@@ -1047,12 +1036,14 @@ fn main = {
   handles.instance = second.instance
   print "replicator: the peer port and the Instance are held\n"
   let revisions = std.replica.revisions ()
-  spaces true
+  spaces (ref handles)
   identity = std.instance.identity ()
   sayhello 1
   while !failed {
+    if let due = sweep then { if monotime () >= due then reap () }
     let reply = if waiting then reader (ref owners[owner]) else None
     select {
+      until sweep => reap ()
       recv boots msg => bootmessage (try msg)
       recv revisions mask => revision (try mask)
       recv reply data => if let bytes = data then ack bytes else ownerended owner
