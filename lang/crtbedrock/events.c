@@ -283,7 +283,7 @@ G_RT int g_sel_cell(int64_t h, int64_t* dst, uint8_t* tag) {
 static void g_cell_wake(uint64_t handle, int ended) {
     for (uint32_t i = 1; i <= g_co_count; i++) {
         struct g_co* co = &g_cos[i];
-        if (co->status != G_WAIT_CHAN && !g_select_pending(co) && co->status != G_RUNNING)
+        if (co->status != G_WAIT_CHAN && co->status != G_WAIT_SELECT && co->status != G_RUNNING)
             continue;
         for (uint32_t k = 0; k < co->nwait; k++) {
             struct g_wait* w = &co->w[k];
@@ -475,12 +475,12 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
             cell_event_done();
             /* A receive probe may dispatch ROOM for an earlier send in the
              * same choice, registered but not on the queue yet. Make park
-             * retry it just as for a channel promoted during selection. */
+             * retry the offer in source order. */
             struct g_co* me = &g_cos[g_current];
             for (uint32_t k = 0; k < me->nwait; k++) {
                 struct g_wait* w = &me->w[k];
                 if (w->seq == G_SEQ_ROOM && (!endpoint || ch == &g_chans[w->ch]))
-                    w->seq = G_SEQ_LOCAL;
+                    w->seq = 0;
             }
             if (ch != (struct g_chan*)0) {
                 g_bedrock_resend(ch);
@@ -561,7 +561,7 @@ static void g_bedrock_choices(void) {
     if ((!g_saved_message || !g_saved_message->kind) && !cell_event_peek(0))
         return;
     for (uint32_t i = 1; i <= g_co_count; i++) {
-        if (g_select_pending(&g_cos[i])) {
+        if (g_cos[i].status == G_WAIT_SELECT) {
             (void)g_bedrock_dispatch(0, NULL, NULL);
             return;
         }
@@ -612,10 +612,9 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
     return g_bedrock_stashed(ch, dst);
 }
 
-/* Whether a coroutine waits on something only Bedrock can bring: a receive on
- * a record that crosses and is not closed, a send Bedrock holds pending or one
- * that waits for room (G_SEQ_ROOM), a Memory return, or a cell's start or end. */
-G_COLD int g_bedrock_waiting(int blocked) {
+/* Can anyone outside the cell make progress on a wait? An unshared
+ * pair can only complete through work this cell has already submitted. */
+G_COLD int g_external_wait(int blocked) {
     if (g_spawns || g_cell_waiters || g_loan_waiters) {
         return 1;
     }
@@ -630,7 +629,7 @@ G_COLD int g_bedrock_waiting(int blocked) {
              * pass a blocked head. Device events and ROOM wait behind it. */
             if (blocked && (co->w[k].is_send ? co->w[k].seq <= 0 : !ch->bedrock_r))
                 continue;
-            if (ch->live && ch->bedrock
+            if (ch->live && ch->bedrock && !ch->unshared
                 && (co->w[k].is_send ? co->w[k].seq != 0 : !g_recv_dead(ch)))
             {
                 return 1;

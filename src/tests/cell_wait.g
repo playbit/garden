@@ -107,7 +107,17 @@ fn registering = {
   }
 }
 
+-- A private wait cannot be satisfied from outside, even if this pair
+-- needs Bedrock to carry Memory. Only the child should exit.
+fn stranded = {
+  let tx, rx = channel cap Memory
+  let _ = recv rx
+  drop tx
+}
+
 fn main = {
+  let stuck = try spawn cell stranded
+  observe stuck 2
   registering ()
   borrowers ()
   moved ()

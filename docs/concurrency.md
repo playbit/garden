@@ -46,9 +46,11 @@ transferable Channel starts in Bedrock. The rules for acceptance, order,
 ownership, selection and close travel with the Channel. A link between
 machines joins two Channels (section 6.1).
 
-This is the target for [B2 and A7](cells_plan.md#3-channel-placement).
-[Today's G runtime](lang.md#channels-across-cells) still promotes live
-queues. Pooling storage for I/O is an independent decision.
+The [compiler](cells_plan.md#3-channel-placement) follows uses of both
+ends in each program. [Message layout and declared depth](lang.md#channels-across-cells)
+determine whether a Channel can cross cells, even when the compiler
+cannot prove confinement. Pooling storage for I/O is independent of
+placement.
 
 ### Cell completion and observation
 

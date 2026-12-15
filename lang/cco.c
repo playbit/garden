@@ -791,44 +791,29 @@ static void send_slot(
 void xchannel(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
     uint32_t elem = TY_ERR;
-    uint32_t last = 0;
-    uint64_t count = 0;
+    uint32_t count = channel_depth(em->ck, n);
+    int      bedrock = !place_private(em->st, n);
     char     cb[CX_MAX];
     char     init[CX_MAX + 64];
     char     h[CX_MAX];
     if (ty(em, t)->kind == TY_TUPLE) {
         elem = ty(em, ty(em, ty(em, t)->a)->a)->a; /* the wchan's element */
     }
-    for (uint32_t a = at(em, n)->b; a != 0; a = at(em, a)->next) {
-        last = a;
-    }
-    int counted = last != 0 && at(em, last)->kind == N_INT;
-    if (last != 0 && at(em, last)->kind == N_NAME && tok_kind(em, at(em, last)->tok) == T_UPPER) {
-        uint32_t d = names_lookup(em->ck, at(em, last)->tok);
-        counted = d != 0 && em->ck->defs[d].kind == D_CONST; /* a type's name is no count */
-    }
-    if (counted) {
-        count = const_count(em->ck, last, UINT16_MAX); /* a literal or a constant (lang/const.c) */
-    }
     if (elem == TY_ERR) {
         strcpy(out, "0"); /* reported by the checker */
         return;
     }
     if (varsize(em, elem)) {
-        snprintf(
-            init,
-            sizeof init,
-            "g_chan_new(0, %llu, %u)",
-            (unsigned long long)count,
-            msg_tag(em, elem));
+        snprintf(init, sizeof init, "g_chan_new(0, %u, %u, %d)", count, msg_tag(em, elem), bedrock);
     } else {
         snprintf(
             init,
             sizeof init,
-            "g_chan_new((int64_t)sizeof(%s), %llu, %u)",
+            "g_chan_new((int64_t)sizeof(%s), %u, %u, %d)",
             ctype(em, elem, cb),
-            (unsigned long long)count,
-            msg_tag(em, elem));
+            count,
+            msg_tag(em, elem),
+            bedrock);
     }
     temp_init(em, TY_INT, init, h);
     temp_new(em, t, out);
@@ -1020,7 +1005,7 @@ void xsend(struct emitter* em, uint32_t n, char* out, int post) {
     xemit(em, v, val);
     bool loans = em->lending;
     em->lending = outer;
-    /* A loan promotes even a local channel. Its entire message must cross. */
+    /* A loan uses Bedrock even within a cell. Its entire message must cross. */
     if (loans && !msg_bedrock_ok(em, elem, sz, 1))
         return;
     const char* why = "send: a link in the value lands on no value of its type";
@@ -1266,10 +1251,6 @@ void try_fail(struct emitter* em, uint32_t v) {
         eline(em, "if (co->refused == G_NO_ROOM) {");
         em->indent++;
         emit_fail(em, "send across cells: no room for the message or another pending send");
-        eclose(em);
-        eline(em, "if (co->refused == G_BUFFERED) {");
-        em->indent++;
-        emit_fail(em, "send: a buffered value cannot be transferred");
         eclose(em);
         eline(em, "if (co->refused == G_NO_WAY) {");
         em->indent++;

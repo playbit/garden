@@ -111,6 +111,7 @@ enum wbind_kind {
 };
 
 struct wbind {
+    uint32_t    node; /* declaration or source of this binding */
     uint8_t     kind;
     uint8_t     pinned;   /* a copy of a value that holds links: its links are stale */
     uint8_t     depth;    /* the scope that ends it: its rank as a root */
@@ -181,9 +182,35 @@ struct msg {
     uint32_t type;
     uint32_t ncaps;
     uint32_t caps[CAPS_MAX];
+    bool     rights; /* a capability other than a typed Channel end */
+};
+
+/* Sparse indices into the syntax tree, shared by all instances in one
+ * program. These are optimization budgets. On overflow transferable
+ * Channels use Bedrock. Both hash tables stay at most half full. */
+#define PLACE_VALUES (1u << 14)
+#define PLACE_FIELDS (1u << 13)
+struct place_value {
+    uint32_t node;
+    uint16_t parent;
+    uint8_t  rank;
+    uint8_t  flags;
+};
+struct place_field {
+    uint32_t field;
+    uint16_t base, part;
+};
+struct placement {
+    struct place_value values[PLACE_VALUES];
+    uint16_t           index[2 * PLACE_VALUES];
+    struct place_field fields[PLACE_FIELDS];
+    uint16_t           by_field[2 * PLACE_FIELDS];
+    uint16_t           count, nfields;
+    bool               uncertain;
 };
 
 struct stacks {
+    struct placement  placement;
     struct checker*   ck;
     struct tinfo      tinfo[TYPES_MAX];
     struct ginfo      ginfo[GNODES_MAX];
@@ -317,6 +344,14 @@ int      is_taken(const struct stacks* st, uint32_t n); /* a part a move takes *
 int      is_lent(const struct stacks* st, uint32_t n);  /* a branch's value a choice lends */
 void     msg_check(struct stacks* st, uint32_t t);      /* a message type: flat, described */
 void     handle_check(struct stacks* st, uint32_t t);   /* a wchan T or rchan T met anywhere */
+void     place_join(struct stacks* st, uint32_t a, uint32_t b, uint32_t t);
+void     place_field(struct stacks* st, uint32_t base, uint32_t field, uint32_t part, uint32_t t);
+void     place_call(struct stacks* st, uint32_t n, uint32_t fn, uint32_t args);
+void     place_export(struct stacks* st, uint32_t n);
+void     place_expr(struct stacks* st, uint32_t n);
+void     place_finish(struct stacks* st);
+int      place_private(struct stacks* st, uint32_t n);
+uint32_t channel_depth(struct checker* ck, uint32_t n);
 void     walk_instance(struct stacks* st, uint32_t g);
 void     walk_global(struct stacks* st, uint32_t d); /* a global's initializer, as a store */
 /* The report's name of a graph node: "fn f T=int {main:4}", "block main:4.2". */

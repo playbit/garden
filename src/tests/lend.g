@@ -351,8 +351,8 @@ fn clone_denied = {
 fn send_second tx wchan int = { try send tx 2 }
 fn release_reader_sender tx wchan rchan int = { drop tx }
 
--- The outer FIFO holds the only reader. Replay must copy the inner FIFO
--- even after that reader has left the local Channel record.
+-- The outer FIFO holds the only reader. The inner FIFO must keep
+-- its buffered value ahead of the parked send while that reader moves.
 fn nested_reader = {
   let tx, rx = channel int 1
   try send tx 1

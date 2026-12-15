@@ -636,6 +636,7 @@ static void desc_walk(
                 check_error(st->ck, 4, "Limit", "more than %u capabilities in a message", CAPS_MAX);
                 return;
             }
+            m->rights |= x->kind == TY_CAP || x->kind == TY_CELL;
             m->caps[m->ncaps++] = base;
             return;
         case TY_OPT:
@@ -1177,6 +1178,7 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
     uint32_t errors = ck->errors;
     st->ck = ck;
     st->co = co;
+    memset(&st->placement, 0, sizeof st->placement);
     st->has_go = 0;
     st->stored_tuple = 0;
     st->tuple_part = 0;
@@ -1215,6 +1217,7 @@ uint32_t stacks(struct stacks* st, struct checker* ck, const struct co* co, stru
             walk_global(st, d);
         }
     }
+    place_finish(st);
     graph_bases(st);
     if (ck->errors == errors && out != NULL) {
         report(st, out);

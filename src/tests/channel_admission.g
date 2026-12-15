@@ -156,8 +156,8 @@ fn choose rx rchan Job, other wchan int = {
   }
 }
 
--- The rights check can move both pairs into Bedrock in one operation.
--- Retrying the side offer must not withdraw the waiting gate receiver.
+-- Both pairs need Bedrock because the job carries a grant and the side
+-- writer. A competing offer must leave the gate receiver available.
 fn competing = {
   let out, gate = channel Job
   let side, take = channel int
@@ -172,8 +172,8 @@ fn competing = {
   try await t
 }
 
--- Promotion schedules a retry, but the deadline must still win at
--- yield, even when the next runnable task polls before the retry runs.
+-- The deadline must win at yield, even when the next runnable task
+-- polls before the waiting task resumes.
 fn due gate rchan int, side wchan int, deadline MonoTime, done wchan int, id int = {
   select {
     until deadline => try send done id

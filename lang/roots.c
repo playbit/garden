@@ -911,6 +911,7 @@ static uint32_t bind_new(
     uint32_t      b = st->bind_count++;
     struct wbind* wb = &st->binds[b];
     memset(wb, 0, sizeof *wb);
+    wb->node = node;
     wb->kind = kind;
     wb->tok = tok;
     wb->word = word;
@@ -1982,6 +1983,8 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
     uint32_t b = find_bind(st, tok);
     if (b != 0) {
         const struct wbind* wb = &st->binds[b];
+        /* A block parameter may still name T. Its use has the instance's type. */
+        place_join(st, wb->node, n, out->type);
         if (wb->offered || bit_get(st->reserved, b)) {
             char name[TYPE_STR_MAX];
             check_error(st->ck, E_MOVED, "Moved", "%s is lent", bind_name(st, b, name));
@@ -2027,6 +2030,7 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
     }
     uint32_t d = names_lookup(st->ck, tok);
     if (d != 0 && (st->ck->defs[d].kind == D_GLOBAL || st->ck->defs[d].kind == D_PERSIST)) {
+        place_join(st, st->ck->defs[d].node, n, st->ck->defs[d].type);
         out->decl = st->ck->defs[d].type;
         out->is_place = 1;
         out->place = root_of(R_DEF, d);
@@ -2036,19 +2040,24 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
     }
 }
 
-/* The declared type of the field tok of the rec t. */
-static uint32_t field_decl(struct stacks* st, uint32_t t, uint32_t tok) {
+/* The declaration of the field tok of the rec t. */
+static uint32_t record_field(struct stacks* st, uint32_t t, uint32_t tok) {
     uint32_t through = type_through(st->ck, t);
     if (ty(st, through)->kind != TY_REC) {
-        return TY_INT; /* .len */
+        return 0; /* .len */
     }
     uint32_t fields = at(st, at(st, st->ck->defs[ty(st, through)->a].node)->a)->a;
     for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
         if (tok_eq(st->ck, at(st, p)->tok, tok)) {
-            return field_type(st->ck, p);
+            return p;
         }
     }
-    return TY_ERR;
+    return 0;
+}
+
+static uint32_t field_decl(struct stacks* st, uint32_t t, uint32_t tok) {
+    uint32_t p = record_field(st, t, tok);
+    return p ? field_type(st->ck, p) : TY_INT;
 }
 
 /* 1 + the index of field tok of the record t, or of the record a ref t
@@ -2078,7 +2087,10 @@ static void walk_field(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          base;
     xwalk(st, e->a, P_VALUE, &base);
-    part_read(st, &base, field_decl(st, base.type, e->tok), n, out);
+    uint32_t field = record_field(st, base.type, e->tok);
+    uint32_t t = field ? field_type(st->ck, field) : TY_INT;
+    place_field(st, e->a, field, n, t);
+    part_read(st, &base, t, n, out);
     if (base.top && base.place.kind == R_BIND) {
         out->place.field = (uint8_t)field_index(st, base.type, e->tok);
     }
@@ -2637,6 +2649,7 @@ static int result_refs(struct stacks* st, uint32_t t) {
 /* A call of a function of the program, through the instance check left on
  * the node. */
 static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t args, struct xr* out) {
+    place_call(st, n, st->ck->defs[d].node, args);
     uint32_t  sig = fn_sig(st->ck, d);
     uint32_t  g = st->ck->ninst[n];
     struct xr xa[FN_PARAMS_MAX];
@@ -2699,6 +2712,7 @@ static void walk_call_block(
         k += st->binds[p].kind == WB_BLOCK;
     }
     uint32_t block = k < FN_BLOCKS_MAX ? st->ck->gnodes[st->inst].blocks[k] : 0;
+    place_call(st, n, st->ck->gnodes[block].def, args);
     if (block != 0 && st->co->suspends[block]) {
         wait_check(st, list, xa, na);
     }
@@ -2965,6 +2979,8 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         uint32_t send = !strcmp(bi->name, "send") ? P_SEND : 0;
         xwalk(st, at(st, args)->next, P_VALUE | P_MOVE | send, &xa[1]);
         st->offers = outer;
+        if (attaching.count)
+            place_export(st, args);
         for (uint32_t i = 0; i < attaching.count; i++) {
             uint32_t b = attaching.binding[i];
             st->binds[b].offered = 0;
@@ -3184,9 +3200,16 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                 uint32_t b = captured[i];
                 bit_set(st->borrowed, b, bit_get(hs.borrowed, b));
             }
-            uint32_t  value = at(st, a)->kind == N_NAMED ? at(st, a)->a : a;
-            uint32_t  p = cons_field(st, fields, a, &next);
-            uint32_t  ft = p != 0 ? field_type(st->ck, p) : TY_ERR;
+            uint32_t value = at(st, a)->kind == N_NAMED ? at(st, a)->a : a;
+            uint32_t p = cons_field(st, fields, a, &next);
+            uint32_t ft = p != 0 ? field_type(st->ck, p) : TY_ERR;
+            if (!pass)
+                place_field(
+                    st,
+                    n,
+                    ty(st, out->type)->kind == TY_REC ? p : 0,
+                    value,
+                    p ? ft : ntype(st, value));
             int       handle = p != 0 && is_in_handle(st, fields, p);
             struct xr v;
             /* An in field delays the move, not the read of its owner.
@@ -3410,6 +3433,10 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
                 args =
                     at(st, word)->next; /* a spawn's name is no argument; a coro's literal is one */
             }
+            if (spawn) {
+                for (uint32_t a = args; a; a = at(st, a)->next)
+                    place_export(st, a);
+            }
             if (spawn && st->ck->ninst[n] == 0) {
                 xwalk(st, head, P_VALUE, &v);
                 xwalk(st, args, P_VALUE | P_MOVE, &v);
@@ -3422,8 +3449,9 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             struct xr xa[FN_PARAMS_MAX];
             uint32_t  held[FN_PARAMS_MAX];
             uint32_t  list = sig != TY_ERR ? ty(st, sig)->a : 0;
-            int       go = !spawn;
-            uint32_t  g = st->ck->ninst[n];
+            place_call(st, n, st->ck->defs[d].node, args);
+            int      go = !spawn;
+            uint32_t g = st->ck->ninst[n];
             if (go && g) {
                 tuple_operands(st, args, list, st->ck->gnodes[g].bindings, 0);
             }
@@ -3612,6 +3640,7 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
         uint32_t inner = ty(st, v.type)->kind == TY_OPT ? ty(st, v.type)->a : TY_ERR;
         char     buf[TYPE_STR_MAX];
         uint32_t x = bind_new(st, WB_LOCAL, e->tok, NULL, n, inner, &v);
+        st->binds[x].node = e->a;
         if (x != 0) {
             bind_name(st, x, buf);
             escape_check(st, root_of(R_BIND, x), &v, buf);
@@ -4040,6 +4069,7 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
         if (ty(st, v.type)->kind == TY_TUPLE) {
             vi.pinned = i < 32 ? (v.pins >> i) & 1 : v.pinned; /* its own result's */
         }
+        place_join(st, e->b, p, t);
         uint32_t b = bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, t, &vi);
         st->bind_stack = NO_STACK;
         if (b == 0) {
@@ -4248,6 +4278,8 @@ static void walk_return(struct stacks* st, uint32_t n, struct xr* out) {
         st->want = want;
         xwalk(st, e->a, P_VALUE | P_MOVE | P_KEPT, &v);
         st->want = saved_want;
+        uint32_t target = block ? st->ck->gnodes[st->gnode].def : st->ck->defs[st->ck->def].node;
+        place_join(st, e->a, target, v.type);
         as_borrow(st, want, &v);
         if (v.type != TY_UNIT && v.type != TY_NEVER) {
             return_check(
@@ -4523,6 +4555,7 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
         st->pre_stack = stack_take(st, 1);
     }
     xwalk_form(st, n, pos, out);
+    place_expr(st, n);
     st->pre_node = saved_node;
     st->pre_stack = saved_stack;
     st->want = want;
@@ -4610,6 +4643,7 @@ static void walk_stmts(struct stacks* st, uint32_t n, uint32_t pos, int top, str
         st->temps = 0;
         xwalk(st, s, at(st, s)->next == 0 ? pos : P_STMT, out);
         if (at(st, s)->next == 0) {
+            place_join(st, s, n, out->type);
             st->temps |= saved; /* the value's temporary lives on with the block's */
         } else {
             st->used &= ~st->temps;
@@ -4688,6 +4722,7 @@ void walk_instance(struct stacks* st, uint32_t g) {
     } else {
         xwalk(st, fn->c, pos, &v);
     }
+    place_join(st, fn->c, ck->defs[d].node, result);
     if (result != TY_UNIT) {
         as_borrow(st, result, &v);
         return_check(st, &v, 0, fn->c, "the result");
@@ -4712,6 +4747,8 @@ void walk_global(struct stacks* st, uint32_t d) {
     const struct def* def = &ck->defs[d];
     uint32_t          init = at(st, def->node)->b;
     char              name[TYPE_STR_MAX];
+    if (init)
+        place_join(st, init, def->node, def->type);
     if (init == 0 || def->type == TY_ERR) {
         return;
     }

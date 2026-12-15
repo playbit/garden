@@ -1497,9 +1497,7 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
     int how = call && sys_at(call)->special == SB_CLONE;
     if (ty(em, ntype(em, gift))->kind == TY_WCHAN) {
         how = 2;
-        /* The handle leaves the cell, so its channel's values cross as a
-         * typed message's handle's do (lang.md 5): refused here, where the
-         * runtime would end the cell at the send (g_promote). */
+        /* An exported writer needs the same wire layout as a typed gift. */
         if (!msg_bedrock_ok(em, ntype(em, gift), v, 1)) {
             return;
         }

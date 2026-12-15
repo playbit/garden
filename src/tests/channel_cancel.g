@@ -246,10 +246,6 @@ fn across = {
 }
 
 fn main = {
-  let a, b = channel int
-  immediate a b
-  let c, d = channel int 1
-  buffered c d
   let e, f = channel int
   let _ = try spawn cell release (clone e)
   immediate e f

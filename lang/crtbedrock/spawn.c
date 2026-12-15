@@ -195,9 +195,7 @@ G_RT int64_t g_instance_start(
     int64_t*    handle) {
     static struct sys_cell_spawn a; /* Bedrock writes the result in cell RAM. */
     memset(&a, 0, sizeof a);
-    /* Ordinary promotion traps on a local buffer too large to export. */
-    if (budget <= 0 || g_chan_at(boot)->cap > SYS_CHANNEL_DEPTH
-        || cell_start_label(&a, label, len) < 0)
+    if (budget <= 0 || cell_start_label(&a, label, len) < 0)
         return SYS_E_INVALID;
     struct g_xfer x = { 0 };
     if (!g_out_one(&x, &boot, G_K_R))

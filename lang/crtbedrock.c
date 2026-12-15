@@ -6,15 +6,10 @@
  * lang/crtbedrock/, the same in every program, and g_enter, generated here from
  * the program's roots.
  *
- *  - A record crosses. A channel is a record of the cell's table (lang/crt.c)
- *    until one of its handles leaves the cell, as a field of a message on a
- *    channel that crosses already or as an argument of spawn. A loan or a
- *    send needing Bedrock to check transfer rights also crosses. Then the
- *    record is promoted: CHANNEL_CREATE with its depth, SEND on one
- *    endpoint and RECV on the other, what it buffered and what its parked
- *    senders hold sent into the Channel in order, and from then on its
- *    sends are MSG_SEND and its receives are events. A handle stays the
- *    record's index, so every holder in the cell follows. A capability that
+ *  - A Channel starts in Bedrock when required by the compiler or
+ *    by its declared storage. CHANNEL_CREATE gives the cell SEND on one
+ *    endpoint and RECV on the other. Count the reader immediately.
+ *    A handle is the record's index for its lifetime. A capability that
  *    arrives, in a message or as the first message of a spawned cell, gets
  *    a record of its own. Decision: the cell is one holder to Bedrock of each
  *    side, whatever the count of its handles: clone and drop count in the
