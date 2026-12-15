@@ -817,6 +817,14 @@ sequenceDiagram
   finds them there. Init hears the same of every cell in its `EXITED`,
   whose `SYS_BOOT_EXITED_START` says the cell never rang `CELL_READY`
   (docs/m6.md 5).
+- **Publication.** [Cell completion](concurrency.md#cell-completion-and-observation)
+  becomes observable after Bedrock reaps the task, releases its Space
+  windows and closes its capabilities. Until then `CELL_TAKE` returns
+  `SYS_E_AGAIN`, including while the lock is released to reap the task.
+  Bedrock records the code on the Cell before it can publish `ENDED` to
+  a queue readable on another core. The owner can immediately retry a
+  named spawn. A WRITE grant in another table or a queued message can
+  still exclude a new writer.
 - **Taking the result.** `CELL_TAKE` on the Cell with WRITE takes its
   code once, encoded as `code - SYS_EXIT_FAULTED` to keep errors distinct.
   It returns `SYS_E_CLOSED` after that. While the child runs it returns
@@ -833,6 +841,9 @@ sequenceDiagram
     participant P as Parent
     participant S as Supervisor
     C->>B: exit 7
+    P->>B: CELL_TAKE during reap
+    B-->>P: SYS_E_AGAIN
+    B->>B: Release windows and grants, then retain 7
     B-->>P: ENDED on old handle
     P->>S: Move Cell
     S->>B: CELL_TAKE on new handle

@@ -205,7 +205,7 @@ static void events(void) {
         "no credit");
     EXPECT(cell_msg_send(q0, NULL, 0, &cell, 1, 0) == 0, "the Cell handle into the buffer");
     EXPECT(cell_msg_send(go, "\x09", 1, NULL, 0, 0) == 0, "the code 9");
-    e = cell_event_wait(); /* the cell is gone while its handle is in the buffer */
+    e = cell_event_wait(); /* teardown closes the writer while the Cell is in transit */
     EXPECT(e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)watch, "its Channel closes");
     cell_event_done();
     EXPECT(cell_cap_drop(watch) == 0, "that Channel goes");
@@ -214,7 +214,13 @@ static void events(void) {
     EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)q1 && e->ncaps == 1, "it");
     int64_t taken = (int64_t)e->caps[0];
     cell_event_done();
+    EXPECT(
+        hcall(SYS_OP_CELL_TAKE, (uint64_t)taken, 0, 0, 0, 0, 0) == 9 - SYS_EXIT_FAULTED,
+        "the handle carries the result before reading ENDED");
     expect_ended(taken, 9);
+    EXPECT(
+        hcall(SYS_OP_CELL_TAKE, (uint64_t)taken, 0, 0, 0, 0, 0) == SYS_E_CLOSED,
+        "reading ENDED does not renew the result");
     EXPECT(cell_cap_drop(taken) == 0 && cell_cap_drop(go) == 0, "its handle goes");
     EXPECT(cell_cap_drop(q0) == 0 && cell_cap_drop(q1) == 0, "the Channel goes");
     SAY("spawn: a handle taken from a message hears the ENDED it missed, code 9\n");
