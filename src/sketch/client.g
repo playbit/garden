@@ -90,6 +90,8 @@ global y int = 0
 global ink int = 1
 global size int = 1
 
+-- A grab keeps delivering moves outside the paper. Lift the pen there
+-- and start a fresh segment on reentry, without drawing along the edge.
 fn point d ref drawing.Drawing, p std.scene.Pointer = {
   use std.scene
   let down = p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT
@@ -98,10 +100,14 @@ fn point d ref drawing.Drawing, p std.scene.Pointer = {
     return
   }
   if lines >= drawing.LIMIT then return
+  if down then pen = true
+  if p.x < 0 || p.y < 0 || p.x >= f32 side || p.y >= f32 side then {
+    x = -1
+    return
+  }
   let a = coordinate p.x
   let b = coordinate p.y
-  if down then {
-    pen = true
+  if down || x < 0 then {
     x = a
     y = b
   } else if a == x && b == y then return

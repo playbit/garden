@@ -143,6 +143,15 @@ def exercise(out):
     before = frame()
     stroke((824, 86))
     assert capture("rejoined", before, out, True) == later
+
+    # Drag outside the left edge, move down, then return to the paper.
+    before = frame()
+    stroke((130, 280), (25, 280), (25, 570), (130, 570), (160, 570))
+    returned = capture("reentry", before, out, True)
+    edge = 3 * ((425 - 133) * 512)
+    assert returned[edge:edge + 6] == later[edge:edge + 6], "motion outside painted the edge"
+    inside = 3 * ((570 - 133) * 512 + 150 - 64)
+    assert returned[inside:inside + 3] != later[inside:inside + 3], "pen did not resume on reentry"
     text = console()
     assert text.count("spawned by cell 0") == 5  # one service and four client lifetimes
     assert not re.search("fault:|FAILED|did not go|refused", text), text[-1800:]
