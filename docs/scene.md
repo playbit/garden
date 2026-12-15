@@ -694,6 +694,51 @@ is a language change of its own and nothing here waits for it.
 It is each feature's first caller, the place to tune details, and a
 test whose frames are hashed (`tests/ui-gallery.py`).
 
+### A supplied window
+
+The transferable part of a window is a connection to the compositor.
+The client [opens its window](../src/std/ui.g) on that connection,
+maps a new ring, asks for its size and describes frames. The ring,
+the borrowed view of its bytes and the kit's input and layout state
+stay in the client. A program can do all this without holding the
+Display or the Input device.
+
+The [scene host](../src/std/scene/host.g) accepts one ring per client.
+It associates frames, resources and input with that lifetime. Closing
+a Channel alone cannot establish that a client ended. On replacement
+retire the old client, preserve the generation checks for work in
+flight and give the new client a fresh connection. The desktop can
+keep showing the same logical window. [Replacing a view](system.md#replace-a-view)
+needs no operation to reset a ring.
+
+**G composition experiment.** Today the kit sends encoded
+[`scene.Up`](../src/std/scene.g) bytes and attaches capabilities with
+`sendraw`. The host receives `host.Up` with typed optional attachments.
+The [two-view Sketch demo](running.md#sketch-with-two-local-views)
+constructs the latter Channel directly and repeats the kit's setup
+and presentation code. Try one public G connection with a typed
+request writer and a scene message reader. Keep the declaration in
+the protocol library so clients need no host implementation.
+
+- Put the operation tags in the agreed message declaration. Use
+  ordinary Channel transfers for the ring, images and GPU reply writer.
+  Check attachment rights and lifetime, refusal and progress under
+  backpressure. A typed send can wait where `sendraw` fails immediately.
+- Exercise the same kit calls for a desktop assembled in G and a
+  client launched by init. Keep [native peers](../cell/scene.h)
+  working. Test resize, pointer order, frame acknowledgement, resource
+  release, clipboard input, GPU replies and replacement with a frame
+  outstanding. Delete duplicate records and manual slot encoding as
+  their last callers move.
+
+**Independent kit work.** Opening a remote kit window currently builds
+and sends the [icon atlas](../src/std/ui/icons.g) even when the window
+never displays an icon. Arrange for the first use of an icon to bring
+in the atlas before its first referencing frame. Check an icon-free
+program's reachable code and resource traffic, a first icon added
+after several frames, repeated use and Home's local display path.
+Keep this choice out of program entry arguments.
+
 ## 4) What it costs
 
 Each part has a measurement entry against

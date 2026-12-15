@@ -260,25 +260,48 @@ one. [`std.fs.subtree`](../src/std/fs.g) opens a scoped session that a
 caller can move to a client. [`std.ui.windowon`](../src/std/ui.g) turns
 supplied scene endpoints into a window inside the client.
 
-Sketch defines `Drawing`, a writer for edits and a reader for strokes.
-Home has never seen it. Share a standalone entry that takes a window
-connection. The [source graph](source.md#sharing-source-by-hash) brings
+**A Sketch window is one view of a drawing.** Share a standalone entry
+that takes a window connection. Home need never have seen Sketch's
+`Drawing`, a writer for edits and a reader for ordered batches of
+strokes. The [source graph](source.md#sharing-source-by-hash) brings
 the drawing provider along because the entry calls it.
+
+Choose the owner by how long the drawing must live. For a blank sheet
+that can go away with the window, run the drawing loop as a coroutine
+in the app's cell. The entry opens one subscription and calls the view
+directly. Two launches give me two independent sheets.
 
 ```mermaid
 flowchart LR
-  H["Home"] -->|Window connection| S["Sketch supervisor"]
-  S -->|Subscribe client| D["Drawing service"]
-  S -->|Window and drawing| C["Sketch client"]
-  C <-->|Strokes| D
+  H["Desktop"] -->|Scene connection| V
+  subgraph P["Private Sketch cell"]
+    V["View and pen"] -->|Edits| D["Drawing coroutine"]
+    D -->|Ordered strokes| V
+  end
 ```
 
-Here the supervisor has work to do. It keeps the drawing service alive
-while replacing a client and can open new subscriptions. The client
-receives only its own subscription. For [two people drawing together](sharing_plan.md#two-people-drawing-together),
-a joining entry connects to the existing drawing. The supervisor must
-be entitled to pass on each grant. Deliver a restricted connection
-directly to its final owner when it cannot be delegated.
+For [two people drawing together](sharing_plan.md#two-people-drawing-together),
+the session keeps the drawing alive outside both replaceable views.
+The joining entry obtains its subscription through the authorized
+session connection. The same view function takes the window and
+subscription in either case. Only the owner needs the ability to issue
+more subscriptions.
+
+### Replace a view
+
+The caller that supplies the window supervises its replacement. Pass
+the [scene connection](scene.md#a-supplied-window) to the intended
+client. It constructs its own ring and window. A mapped window belongs
+to one running client. Cloning its endpoints would share the old queues
+and leave the compositor expecting the old ring.
+
+Prepare the selected revision and check its requirements while the old
+client works. Use the [ordinary replacement rules](#two-ways-to-start-a-program)
+for its incarnation and data. Retire its scene and supply a fresh
+connection. The session supplies a fresh subscription to the same
+drawing. The new view replays the strokes and starts with its own pen.
+The desktop and session policy can be functions in one G program. Keep
+restricted grants with their authorized recipients.
 
 ### Bind a shared program
 

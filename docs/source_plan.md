@@ -79,9 +79,11 @@ and delivery of [entry parameters](lang_plan.md#program-entry-parameters).
    executable. Check recognition and admission separately. A changed
    binding must never inherit a grant just because two fields fit.
 4. Give the launcher an unfamiliar `Drawing`. Explain the missing
-   protocol. Then launch the [standalone entry](system.md#supply-an-unfamiliar-resource)
-   by its own hash. Verify the private service and client work without
-   adding a provider to Home.
+   protocol. Then launch [standalone Sketch](sharing_plan.md#two-people-drawing-together)
+   by its own hash. Supply only a scene connection. Its verified
+   closure brings the drawing code along. Check independent launches
+   and offline replay without adding a second Sketch program to the
+   catalog, a provider to Home or a special display role.
 5. Exercise an empty entry, a live byte stream and a known request
    containing optional endpoints. Distinguish absence from a required
    empty message. Refuse unsupported transfer shapes explicitly.
@@ -157,19 +159,20 @@ or run headless by editing G alone. Keep each step runnable.
    under the same Channel and cancellation rules. The [isolated supervisor](../src/tests/display_lend.g)
    waits for both returns and the child’s end in either order, then starts
    a replacement with the same resources.
-3. **Start an independently funded program from G.** Exercise one real
-   start with explicit data, budget, binary and boot grants. Refusal must
-   leave the starter's grants intact. Check replacement by incarnation,
-   reopening a label and isolation of distinct labels. Also restart
-   `home` beneath `#system` and verify the original child table reopens.
+3. **Start an independently funded program from G (implemented).**
+   The [funded start test](../src/tests/funded.g) exercises explicit
+   data, budget, binary and grants. It recovers a queued gift on refusal,
+   replaces by incarnation and reopens distinct tables for the independent
+   label `#system.home` and the child `home` beneath `#system`.
    [Start contracts](system.md#two-ways-to-start-a-program)
 4. **[Boot a staged headless system offline](system.md#booting-a-staged-system-offline).**
    Keep the packaged path working. Prove each part on a disposable store.
 
-   - **4a. Receive typed initial grants.** Tag attachments in the real
-     sender. Test the Instance alone and with its second grant, ports
-     and the boot Space. Receive through ordinary G Channels. Delete
-     test-only retagging. Preserve counts, rights and restricted boots.
+   - **4a. Receive typed initial grants (implemented).** [Bedrock](../bedrock/main.c)
+     tags attachments at the sender. [Run both configurations](../tests/funded/run.sh)
+     to check the Instance alone and with its second grant, ports and
+     the boot Space through ordinary G Channels. Preserve counts,
+     rights and restricted boots.
    - **4b. Read one cached executable (implemented).** The [G reader](../src/sys/bootstrap.g)
      uses the selected source slot, the populated plain KV index and a
      snapshot of the executable’s Space. The [test](running.md#read-a-staged-binary-from-g)
@@ -195,7 +198,10 @@ or run headless by editing G alone. Keep each step runnable.
    replacement. The G root holds Home's Cell and supervises it directly.
    Wait for both loans and the exit in any order. Retire old client and
    GPU connections before reusing their identities. Boot a game directly
-   with the same primitives.
+   with the same primitives. Replace [one view](system.md#replace-a-view)
+   under a live desktop with a fresh scene connection. Then replace
+   the display owner itself, recover the loans and reconnect affected
+   clients. Keep the headless counter running through both.
 6. **Move the remaining starter work to G.** Reuse the authenticated
    [cache](store.md#the-binary-cache) and existing data identities.
    Exercise a miss, a hit, replacement and retirement. Deliver restricted
@@ -215,11 +221,10 @@ or run headless by editing G alone. Keep each step runnable.
    fixtures. Keep the [stored data contract](store.md#the-boot-space).
    Move remaining facts into permanent docs and retire this plan.
 
-Steps 1 and 2 share runtime machinery. Sequence those edits. Develop
-4a alongside step 3. Start the cache reader in 4b independently with
-a known digest, then use 4a for the real slot. Step 4c joins 3 and 4b.
-Step 4d adds 1 and exercises the complete path. Display lending and
-desktop recovery can proceed independently of the headless boot.
+Steps 1–4 establish the primitives and offline headless path. Step 5
+must exercise a real display owner. The [local drawing example](sharing_plan.md#two-people-drawing-together)
+and the isolated lending test cover parts of that path. Keep the
+packaged boot until the G starter can also perform step 6.
 
 The first cell and ordinary programs [take the boot endpoint once](cells_plan.md#24-take-the-boot-endpoint-once).
 Ordinary apps receive [one typed message](system.md#one-message-for-an-apps-service-grants).

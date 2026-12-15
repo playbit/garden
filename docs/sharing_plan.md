@@ -91,29 +91,35 @@ join a drawing already in progress. Sharing a program gives someone
 its source. An invitation also connects them to this drawing. Keep
 those actions separate even when they resolve to the same source hash.
 
-Let [Sketch supply its own drawing protocol](system.md#supply-an-unfamiliar-resource).
-For **Share program**, send the standalone entry hash. Check that an
-older launcher can open a new drawing without access to mine. For
-**Invite**, resolve the joining entry and supply an authorized session
-connection. These functions can have different hashes and use the same
-client. The session selects the exact client revision to follow.
-Keep the service and supervisor outside the replaceable client. Home
-and the invitation mechanism need no knowledge of strokes or subscriptions.
+**Implemented locally.** [Sketch](running.md#sketch-with-two-local-views)
+hosts a desktop for two separately started clients. A G service owns
+one ordered history. Keep [the graphical test](../tests/sketch.py) and
+[the stream test](../src/tests/sketch_stream.g) as coverage for late
+join, simultaneous edits, a slow reader, replacement, leave and rejoin.
+The two names, second tile, join and replacement controls belong in
+the demonstration.
 
-1. **Start locally.** [Sketch](running.md#sketch-with-two-local-views)
-   runs two separately started clients with their own window and drawing
-   grants. An ordinary G service owns one ordered history. The local
-   test covers drawing before a join, concurrent edits, a slow reader,
-   replacement, disconnect and rejoin using today's Channels.
-2. **Invite a second account.** Open a link in another Garden. Resolve
-   the session's current source hash, fetch and build it there, and
-   supply a local window and access to the same drawing. Recreate the
-   client's subtree from its entry. Keep the leader online for this
-   trial. The drawing service can retain strokes in a persistent G root.
-3. **Add a brush.** Publish the new revision once available. Both
-   Gardens prepare it and replace their clients with fresh connections.
-   The service stays alive. Verify the original line, both contributors'
-   strokes and the new brush after leaving and rejoining.
+1. **Share program.** Give an older Home just the [entry hash](source_plan.md#launching-an-unfamiliar-program).
+   Home supplies a [window connection](scene.md#a-supplied-window). Sketch starts a
+   private drawing and calls the view in the same cell. Check two
+   independent sheets, input after resize and replacing one view while
+   the other keeps its drawing. Reopen the installed pin offline.
+2. **Keep a drawing across replacements.** Start a shareable drawing
+   under a session owner before the first stroke. Exercise the same
+   view with a subscription to this drawing. Replace either client
+   through its ordinary launcher. Verify a fresh scene and pen, the
+   complete drawing and an uninterrupted second client. Keep replay
+   and live delivery on one ordered stream per subscriber.
+3. **Invite a second account.** Draw first, then issue an invitation.
+   Open it in another Garden. Resolve the session's exact joining
+   revision, fetch and build it there and supply a local window and an
+   authorized session connection. [Sketch obtains the subscription](system.md#supply-an-unfamiliar-resource).
+   Home and the invitation mechanism need no knowledge of strokes.
+   Keep the leader online for this trial.
+4. **Add a brush.** Publish a new revision. Both Gardens prepare it
+   and [replace their views](system.md#replace-a-view). Verify the
+   original line, both contributors' strokes and the new brush after
+   leaving and rejoining.
 
 ```mermaid
 sequenceDiagram
@@ -123,7 +129,7 @@ sequenceDiagram
   A->>D: Draw first line
   A->>B: Invite to this drawing at revision A
   B->>D: Join
-  D-->>B: Snapshot and subsequent strokes
+  D-->>B: Recorded strokes and live edits in order
   B->>D: Draw a second line
   D-->>A: Second line
   A->>B: Follow revision B with a new brush
@@ -138,6 +144,12 @@ Test an unavailable revision, a failed build and a request for private
 files. Keep the working client during preparation and refuse additional
 access by default. Later, offer an **Ask before reloading** switch,
 off by default. Leave session policy with the supervising G program.
+
+**Open question.** How can a person invite someone after starting a
+private drawing with only a window? The window grants no right to
+publish the drawing. The first trial can start with a session owner
+and defer the invitation. It need not transfer a running coroutine,
+its memory or its Channels to another cell.
 
 ## Acceptance for one account store
 
