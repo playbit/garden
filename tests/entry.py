@@ -85,6 +85,8 @@ fn main note Note = { assert note.name.len == 41 }
         "  if value > 0 then {\n"
         "    let worker = try spawn cell main 0\n"
         "    assert try await worker == 0\n  }\n"
+        "  body value\n}\n"
+        "fn body value int = {\n  yield ()\n"
         + "".join(f"  let a{i} = encode value\n" for i in range(33))
         + "".join(f"  assert a{i}.len == 8\n" for i in range(33))
         + "  exit value\n}\n")

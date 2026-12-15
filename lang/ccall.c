@@ -197,7 +197,7 @@ static void xcall_fn(struct emitter* em, uint32_t n, uint32_t d, char* out) {
     if (g == 0) {
         return; /* reported by the checker */
     }
-    if (ck->gnodes[g].nblocks != 0 || em->co->suspends[g]) {
+    if (co_inlined(em->co, g)) {
         xinline(em, n, g, out);
         return;
     }

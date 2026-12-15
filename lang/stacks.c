@@ -1016,12 +1016,9 @@ static void graph_order(struct stacks* st) {
 }
 
 /* Each callee's base is above everything its callers use at once; the
- * program's count is the highest base plus need. An instance started only
- * by spawn runs on stacks of its own (lang.md 3, "Stacks are a coroutine's"),
- * so it holds nothing at its static base: its callees begin where it does,
- * above the starter's holdings, and the count leaves its need out
- * (Decision: an instance called directly as well keeps its static position,
- * which the count includes). */
+ * program's count is the highest static base plus need. A spawned root
+ * and its inlined calls run on their own stacks (co.c root_needs).
+ * Count those statically only if a static call also reaches them. */
 static void graph_bases(struct stacks* st) {
     struct checker* ck = st->ck;
     /* The entry parameter is already live when initializers call into
@@ -1034,26 +1031,30 @@ static void graph_bases(struct stacks* st) {
     for (uint32_t i = 1; i < ck->gnode_count; i++) {
         /* Initializers have no call edges. The coroutine pass distinguishes
          * an ordinary call from starting another root there. */
-        st->ginfo[i].go_only = st->co->root[i] && !st->co->called[i];
-        if (st->co->root[i] && ck->gnodes[i].def == ck->root)
+        int main = ck->gnodes[i].kind == G_FN && ck->gnodes[i].def == ck->root;
+        st->ginfo[i].dynamic = st->co->root[i];
+        st->ginfo[i].fixed = st->co->called[i] || (main && !st->co->root[i]);
+        if (main && st->co->root[i])
             entry = 0; /* even the first invocation has its own stacks */
     }
     for (uint32_t i = 1; i < ck->gnode_count; i++) {
         st->ginfo[i].base = st->globals + (ck->gnodes[i].init ? entry : 0);
-    }
-    for (uint32_t e = 1; e < ck->edge_count; e++) {
-        if (!ck->edges[e].go && !ck->edges[e].spawn) { /* a spawn's record is no call */
-            st->ginfo[ck->edges[e].to].go_only = 0;
-        }
     }
     st->count = st->globals;
     st->count_at = 0;
     for (uint32_t i = st->order_count; i > 0; i--) {
         uint32_t            g = st->order[i - 1];
         const struct ginfo* gi = &st->ginfo[g];
-        uint32_t            held = gi->go_only ? 0 : gi->need;
+        int                 dynamic = gi->dynamic && !gi->fixed;
+        uint32_t            held = dynamic ? 0 : gi->need;
         for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
             uint32_t to = ck->edges[e].to;
+            if (!ck->edges[e].go) {
+                if (dynamic && co_inlined(st->co, to))
+                    st->ginfo[to].dynamic = 1;
+                else
+                    st->ginfo[to].fixed = 1;
+            }
             if (gi->base + held > st->ginfo[to].base) {
                 st->ginfo[to].base = gi->base + held;
             }

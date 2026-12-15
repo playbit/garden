@@ -167,7 +167,8 @@ struct ginfo {
     uint32_t res_def;  /* the global or persistent root one may be rooted in */
     uint32_t base;     /* the first stack of the instance */
     uint32_t need;     /* how many it uses at once */
-    uint8_t  go_only;  /* only started as a coroutine root, here or in another cell */
+    uint8_t  dynamic;  /* reached on a coroutine's own stacks */
+    uint8_t  fixed;    /* also or only reached on the static stacks */
     uint32_t items;    /* head and tail of its item list */
     uint32_t items_tail;
     uint32_t bdef; /* G_BLOCK: the definition and statement the block is written in */

@@ -373,7 +373,7 @@ static void propagate(struct co* co) {
 
 /* Whether a call of g from inlined code is inlined too (lang/ccall.c): a
  * block, an instance with block parameters, or one that suspends. */
-static int is_inlined(const struct co* co, uint32_t g) {
+int co_inlined(const struct co* co, uint32_t g) {
     const struct gnode* gn = &co->ck->gnodes[g];
     return gn->kind == G_BLOCK || gn->nblocks != 0 || co->suspends[g];
 }
@@ -410,7 +410,7 @@ static void root_needs(struct co* co) {
             }
             for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
                 uint32_t to = ck->edges[e].to;
-                if (ck->edges[e].go || !is_inlined(co, to)) {
+                if (ck->edges[e].go || !co_inlined(co, to)) {
                     continue;
                 }
                 if (co->rel[to] == UINT32_MAX || top > co->rel[to]) {

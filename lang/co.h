@@ -59,6 +59,9 @@ struct co {
  * initializer that suspends. Returns the error count. */
 uint32_t co_mark(struct co* co, struct checker* ck);
 
+/* An ordinary call that uses the caller's frame and stack base. */
+int co_inlined(const struct co* co, uint32_t g);
+
 /* The rest of the pass, once co_mark and the stacks pass ran: computes
  * each root's stack need and, when out is not NULL, prints one line per
  * suspending instance or block on out in the stack report's style,
