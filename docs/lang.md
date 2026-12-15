@@ -2064,11 +2064,16 @@ The first cell can also use `std.instance.publish` to make a G program
 available to `spawn prog`. Bedrock checks the 32-byte code, structural
 boot type and binary digests against the image. Publish before starting
 while the caller is the sole holder of the frozen image with READ and
-DUPLICATE. The catalog retains a reference for this boot. Independent
-start only needs READ on that image. Pass a mutable optional containing
-the asset Memory to both calls, empty for an image with no assets. A
-public system catalog can serve both calls with READ. A private asset
-table must be frozen and solely held at admission.
+DUPLICATE. A new entry retains the image and any assets for this boot.
+Publishing an identical image with the same interface returns the original
+index and keeps the original image and asset binding. A conflicting image
+or interface for the same code hash is refused.
+
+Independent start only needs READ on the image. Pass a mutable optional
+containing the asset Memory to both calls, empty for an image with no
+assets. A public system catalog can serve both calls with READ. A private
+asset table must be frozen and solely held at admission. Once publication
+retains that table, independent start needs a separate one.
 
 Pass mutable optionals holding distinct heap and store Spaces with READ,
 WRITE and DELEGATE, and a typed reader for `endpoint T`. Admission moves the

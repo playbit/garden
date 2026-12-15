@@ -18,8 +18,9 @@ fn identity -> arr 16 byte
 -- heap and default store. Returns zero and both Spaces, or an error and neither.
 fn spaces instance ref cap Instance, label str -> int, opt cap Space, opt cap Space
 
--- Publish a sole frozen image with Instance WRITE. The catalog verifies
--- the program key and byte digest and retains the image and any assets.
+-- Publish a solely held frozen image with Instance WRITE. Bedrock verifies
+-- the program key and byte digest. A new entry retains the image and assets.
+-- An identical publication returns the original index and keeps its binding.
 -- Return the catalog index or a negative error. All handles are borrowed.
 fn publish instance ref cap Instance, binary ref cap Memory, size int, code arr 32 byte, boot arr 32 byte, digest arr 32 byte, assets ref opt cap Memory -> int
 
