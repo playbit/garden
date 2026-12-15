@@ -314,7 +314,7 @@ clones able to read. C3 by itself does not give that proof.
 
 ## 5) Step C3: lend memory for the length of a call
 
-**C3 is built.** [Lending Memory](lang.md#lending-memory) describes
+**C3 is built.** [Lending Memory and Display](lang.md#lending-memory-and-display) describes
 `send tx Job { pixels: lend m, lo, hi }`, `await m` and failure.
 [Measurements](measurements/memory-lending.md) compare lending, moving
 the handle back and copying through long-lived mappings. The worker

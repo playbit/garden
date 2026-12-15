@@ -1260,7 +1260,7 @@ flowchart LR
 ```
 
 The compiler describes each handle’s offset and kind. Sending puts present
-handles into MOVE or [LEND](#lending-memory) attachments in descriptor order and zeros their payload slots.
+handles into MOVE or [LEND](#lending-memory-and-display) attachments in descriptor order and zeros their payload slots.
 Receiving matches the attachment count to the descriptor and reconstructs
 the fields. A C peer uses `sys_cap_slot` for optional capabilities, with the
 presence tag set. A type descriptor can contain up to 16 capability fields.
@@ -1601,10 +1601,10 @@ coroutine whose loop only sleeps does not learn of it and runs on.
 The coroutine runs until it returns. Children started by it are born
 canceled. Dropping its remaining tasks propagates cancellation.
 
-### Lending Memory
+### Lending Memory and Display
 
 In an ordinary `send`, write `lend m` for a local or value parameter
-that owns a `cap Memory`. It can be the message itself, as in
+that owns a `cap Memory` or `cap Display`. It can be the message itself, as in
 `send tx (lend m)`, or a field of the message being constructed,
 including inside `Some`. It cannot be saved, passed to a function,
 sent by `select` or given to a spawn. Other handles in the same message
@@ -1644,6 +1644,7 @@ only its own bindings.
 
 Bedrock revokes the lender's mappings on acceptance. The receiver gets
 the same access to the whole object, without DUPLICATE or TRANSFER.
+Only Memory supports cloning.
 A READ clone stays read-only. An attempted clone ends the borrowing cell
 and a send on any transferable Channel that tries to move or lend the
 grant fails. A refused move drops the grant. A refused loan leaves the
@@ -1679,6 +1680,14 @@ sequenceDiagram
     S->>A: RETURNED with original handle
     A->>A: Map m again
 ```
+
+[The Display supervisor](../src/tests/display_lend.g) lends a Display and
+scene Memory in one message. A child reports its first frame after
+`std.display.frames` delivers the matching presentation. The first child
+releases both grants and keeps running. The second faults after reporting
+its frame, with both grants still live. The supervisor awaits that Cell
+first. Before restarting, wait for the Cell and `await` each loan
+separately. Remap the buffers in the new owner.
 
 [Loan protocol](mailbox.md#5-handle-rights-moves-and-loans) ·
 [Worker and failure cases](../src/tests/lend.g) ·
@@ -1767,7 +1776,7 @@ Channel refuses a message carrying a local-only endpoint.
 and count only present attachments, at most eight, including endpoints.
 A byte array of length 4,000 fits. Its local count is outside the
 payload. A record includes its padding and live slice tail. Refuse
-a borrowed Memory grant, the Channel’s own reader (even a clone), or
+a borrowed grant, the Channel’s own reader (even a clone), or
 a capability that cannot transfer. A distinct clone of the writer
 can go when its rights allow. These refusals are terminal even on a
 full queue or a rendezvous with no waiting receiver. Earlier accepted
@@ -1783,7 +1792,7 @@ flowchart TD
 ```
 
 The current runtime promotes a queue when an endpoint crosses, a send
-lends Memory or a message requires a Bedrock rights check. The actual
+lends a capability or a message requires a Bedrock rights check. The actual
 send checks opaque capabilities and imported ends. A direct send can
 validate local endpoints itself. During promotion the runtime still
 walks the buffered queues to prepare nested endpoints and checks

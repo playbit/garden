@@ -1264,10 +1264,10 @@ static uint32_t call_builtin(
             if (t == TY_ERR)
                 return TY_ERR;
             if (at(ck, args)->kind != N_NAME || !pl.bind || ck->scope[pl.bind].type != t
-                || ck->scope[pl.bind].kind == B_NARROW || ck->types[t].kind != TY_CAP
-                || ck->types[t].a != CAP_MEMORY)
+                || ck->scope[pl.bind].kind == B_NARROW || !type_lendable(&ck->types[t]))
             {
-                check_error(ck, 19, "Place", "lend takes a binding that owns cap Memory");
+                check_error(
+                    ck, 19, "Place", "lend takes a binding that owns cap Memory or cap Display");
                 return TY_ERR;
             }
             return t;

@@ -35,7 +35,7 @@ static void g_loan_end(uint64_t h) {
     /* A drop may race a notice already in the CQ. */
 }
 
-G_RT void g_memory_drop(int64_t h) {
+G_RT void g_loan_drop(int64_t h) {
     if (h > 0) {
         g_loan_end((uint64_t)h);
         g_bedrock_drop((uint64_t)h);
@@ -59,7 +59,7 @@ G_RT int g_loan_wait(int64_t h) {
 
 /* One handle of a message prepared: the capability that goes, which is
  * the side's own when this is its last handle in the cell, else a clone
- * of it; a Memory or Cell capability goes as it is. Nothing changes in
+ * of it; other capabilities go as they are. Nothing changes in
  * the record until Bedrock has the message. 1, or 0 when the handle cannot go:
  * its record holds no capability any more. Decision: a capability that
  * arrived and that Bedrock will not clone with the right its field's type

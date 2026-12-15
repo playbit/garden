@@ -3078,7 +3078,7 @@ static void walk_call(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             }
             shrunk_check(st, &m, e->b, 0);
             if (st->offers->count == CAPS_MAX) {
-                check_error(st->ck, 4, "Limit", "too many Memory loans in a message");
+                check_error(st->ck, 4, "Limit", "too many loans in a message");
                 return;
             }
             st->offers->binding[st->offers->count++] = owner;
@@ -4448,7 +4448,7 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
             if (ntype(st, n) == TY_UNIT) {
                 uint32_t b = find_bind(st, at(st, e->a)->tok);
                 if (!b || !bit_get(st->reserved, b) || st->binds[b].depth < st->block_floor) {
-                    check_error(st->ck, E_MOVED, "Moved", "await needs a lent Memory binding");
+                    check_error(st->ck, E_MOVED, "Moved", "await needs a lent binding");
                     return;
                 }
                 bit_set(st->reserved, b, 0);

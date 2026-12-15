@@ -684,6 +684,7 @@ uint32_t type_span(const struct checker* ck, uint32_t t);
  * NULL for no kind: every kind of enum cap_kind has its word. */
 const char* type_word(uint8_t kind);
 const char* cap_word(uint32_t kind);
+int         type_lendable(const struct type* t);
 /* The kind of arr n T or buffer n T, a count before the element type,
  * from TY_ARR or TY_VEC, the kind of the word without one. */
 uint8_t type_counted(uint8_t kind);
@@ -705,7 +706,7 @@ enum sys_special {
     SB_ENVELOPE, /* std.start.envelope T: init's optional service-grant channel */
     SB_DECODE,
     SB_EMPTY,
-    SB_LEND,  /* lend m: a Memory attachment of send */
+    SB_LEND,  /* lend m: a loan attachment of send */
     SB_CLONE, /* clone h: a second handle with the same right (lang.md 4) */
     SB_DROP,  /* drop h: the handle's early drop, which ends its binding */
     SB_LOAD,  /* load T bytes off -> T: a number read from bytes (lang.md 2) */

@@ -1800,7 +1800,7 @@ static void emit_prologue(struct emitter* em) {
             "coroutines' */\n"
             "struct g_co; /* a coroutine's frame: lang/crt.c, below */\n"
             "static void g_enter(uint64_t entry); /* a spawned cell's root: lang/crtbedrock.c */\n"
-            "static void g_boot_start(void);      /* the boot channel's record, before main */\n",
+            "static void g_boot_start(void);      /* boot and event channels before entry */\n",
             em->st->count);
     } else {
         ebuf_printf(&em->decls, "const uint32_t cell_stack_count = %u;\n", em->st->count);
@@ -1906,10 +1906,10 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     } else if (roots != 0) {
         eline(em, "g_roots_load();");
     }
-    /* A global initializer may take its startup endpoint. A function spawn
-     * takes its first argument message in g_enter and has no boot channel. */
+    /* A function spawn has no boot endpoint (boot_cap == 0), but needs
+     * its event channels too. Open them before any global initializer. */
     if (em->co->conc)
-        eline(em, "if (boot->entry == 0) g_boot_start();");
+        eline(em, "g_boot_start();");
     emit_globals(em);
     uint32_t g = inst_of_def(em, d);
     if (em->co->conc) {
@@ -2243,8 +2243,8 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
         case TY_WCHAN: strcpy(buf, "g_wchan_drop"); return buf;
         case TY_CELL:  strcpy(buf, em->co->conc ? "g_cell_drop" : "g_cap_drop"); return buf;
         case TY_CAP:
-            if (x->kind == TY_CAP && x->a == CAP_MEMORY && em->co->loans) {
-                strcpy(buf, "g_memory_drop");
+            if (em->co->loans && type_lendable(x)) {
+                strcpy(buf, "g_loan_drop");
                 return buf;
             }
             strcpy(
@@ -2363,7 +2363,7 @@ void need_drop_protos(struct emitter* em) {
     }
     em->rt_protos = 1;
     if (em->co->loans)
-        ebuf_put(&em->decls, "static void g_memory_drop(int64_t h);\n");
+        ebuf_put(&em->decls, "static void g_loan_drop(int64_t h);\n");
     if (em->co->conc) {
         ebuf_put(
             &em->decls,

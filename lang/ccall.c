@@ -417,7 +417,7 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
  * capability in Bedrock, so its drop cannot be pushed as a bare syscall. */
 static int direct_cap_drop(struct emitter* em, uint32_t arg) {
     const struct type* t = ty(em, ntype(em, arg));
-    if (em->co->loans && t->kind == TY_CAP && t->a == CAP_MEMORY)
+    if (em->co->loans && type_lendable(t))
         return 0; /* the drop can abandon a loan */
     return t->kind == TY_CAP && (!em->co->conc || (t->a != CAP_MAILBOX && t->a != CAP_ANY));
 }

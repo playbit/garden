@@ -1062,6 +1062,10 @@ const char* type_word(uint8_t kind) {
     return kind < TY_KIND_COUNT ? words[kind] : NULL;
 }
 
+int type_lendable(const struct type* t) {
+    return t->kind == TY_CAP && (t->a == CAP_MEMORY || t->a == CAP_DISPLAY);
+}
+
 const char* cap_word(uint32_t kind) {
     switch (kind) {
         case CAP_MEMORY:    return "Memory";
