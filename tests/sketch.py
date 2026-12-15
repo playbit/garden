@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""After gmake, run python3 tests/sketch.py [--out DIR] on an Apple silicon Mac."""
+
+import argparse
+import math
+import re
+import shutil
+import subprocess
+import time
+import uuid
+from pathlib import Path
+
+from edr import png
+
+BUILD = Path(__file__).resolve().parents[1] / "_build"
+NAME = "sketch" + uuid.uuid4().hex[:6]
+LOG = BUILD / f"{NAME}.console"
+
+
+def garden(command, *args):
+    subprocess.run([BUILD / "garden", command, "-n", NAME, *args], cwd=BUILD.parent,
+                   check=True, stdout=subprocess.DEVNULL, timeout=30)
+
+
+def console():
+    return LOG.read_text(errors="replace")
+
+
+def frame():
+    frames = re.findall(r"bedrock: frame (\d+):", console())
+    return int(frames[-1]) if frames else 0
+
+
+def settle(before):
+    deadline = time.monotonic() + 15
+    last, since = before, time.monotonic()
+    while time.monotonic() < deadline:
+        current = frame()
+        if current != last:
+            last, since = current, time.monotonic()
+        if current > before and time.monotonic() - since > 0.25:
+            return BUILD / "frames" / f"{current}.png"
+        time.sleep(0.03)
+    raise AssertionError(console()[-1600:])
+
+
+def stroke(*points):
+    # Each short gesture fits the window's input queue.
+    moves = [f"move {x} {y}" for x, y in points]
+    garden("input", moves[0], "down left", *moves[1:], "up left")
+    time.sleep(0.04)
+
+
+def capture(label, before, out, pair=False):
+    garden("input", "move 5 5")
+    path = settle(before)
+    if out:
+        shutil.copyfile(path, out / f"{label}.png")
+    pixel = png(path)
+
+    def sheet(left):
+        return bytes(c for y in range(133, 645) for x in range(left, left + 512) for c in pixel(x, y))
+
+    paper = sheet(64 if pair else 384)
+    if pair:
+        assert paper == sheet(704), f"{label}: clients disagree"
+    print(f"{label} in {path.name}")
+    return paper
+
+
+def exercise(out):
+    settle(1)
+    before = frame()
+    # Mira draws the ridgeline, snow and a setting sun before Leo joins.
+    stroke((449, 435), (532, 295), (566, 334), (646, 229), (718, 337), (750, 302), (833, 435))
+    stroke((502, 346), (526, 337), (541, 351), (561, 330))
+    stroke((597, 294), (621, 286), (637, 304), (655, 286), (677, 304), (687, 291))
+    stroke((730, 326), (751, 342), (766, 330))
+    stroke((551, 702))
+    stroke((858, 702))
+    for radius in (36, 21, 7):
+        stroke(*[(round(770 + radius * math.cos(i * math.pi / 5)), round(240 + radius * math.sin(i * math.pi / 5)))
+                 for i in range(11)])
+    stroke((815, 702))
+    # Change ink and start the next line in one burst, before a new frame.
+    garden("input", "move 465 702", "down left", "up left", "move 426 435",
+           "down left", "move 855 435", "up left")
+    for x, y, width in [(450, 461, 46), (772, 468, 60), (476, 499, 65), (730, 518, 53),
+                        (554, 550, 23), (632, 566, 48), (510, 574, 33)]:
+        stroke((x, y), (x + width, y))
+    solo = capture("solo", before, out)
+    horizon = 3 * ((435 - 133) * 512 + 640 - 384)
+    red, green, blue = solo[horizon:horizon + 3]
+    assert blue > green > red, "first line after switching to blue used the previous ink"
+
+    before = frame()
+    stroke((824, 86))
+    assert capture("joined", before, out, True) == solo
+    before = frame()
+    # Leo adds the near shore. Mira draws the boat from the left tile.
+    for x, y in [(768, 340), (805, 370), (1125, 348)]:
+        stroke((x, y), (x, 435))
+        for dy in (18, 41, 63):
+            w = dy // 3 + 7
+            stroke((x - w, y + dy), (x, y + dy - 20), (x + w, y + dy))
+    shore = capture("shore", before, out, True)
+    assert shore != solo
+
+    before = frame()
+    stroke((274, 702))
+    stroke((538, 702))
+    stroke((262, 481), (377, 481), (360, 501), (278, 501), (263, 483), (370, 490))
+    stroke((495, 702))
+    stroke((318, 479), (318, 360), (260, 466), (318, 466))
+    stroke((328, 383), (371, 466), (329, 466), (329, 385))
+    stroke((102, 702))
+    stroke((153, 243), (165, 245), (175, 255), (186, 245), (198, 243))
+    stroke((202, 216), (213, 219), (219, 225), (226, 218), (235, 216))
+    # Leo changes pen. A replacement keeps the mark and starts with
+    # the original green pen, independent of Mira's tool selection.
+    stroke((1000, 702))
+    stroke((914, 529), (943, 529))
+    together = capture("together", before, out, True)
+    assert together != shore
+
+    before = frame()
+    stroke((1085, 86))
+    assert capture("replaced", before, out, True) == together
+    assert len(re.findall(r"compositor: client cell [0-9]+,", console())) == 3
+    before = frame()
+    stroke((989, 541), (1018, 541))
+    together = capture("resumed", before, out, True)
+    mark = 3 * ((541 - 133) * 512 + 1000 - 704)
+    red, green, blue = together[mark:mark + 3]
+    assert green > blue > red, "replacement did not start with its own green pen"
+    before = frame()
+    stroke((1177, 86))
+    assert capture("alone", before, out) == together
+    before = frame()
+    stroke((600, 518), (622, 518))
+    later = capture("later", before, out)
+    assert later != together
+    before = frame()
+    stroke((824, 86))
+    assert capture("rejoined", before, out, True) == later
+    text = console()
+    assert text.count("spawned by cell 0") == 5  # one service and four client lifetimes
+    assert not re.search("fault:|FAILED|did not go|refused", text), text[-1800:]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path)
+    out = parser.parse_args().out
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(["./run.sh", "incognito=1", "_build/tests/sketch_stream.g.bin"],
+                            cwd=BUILD.parent, stdout=subprocess.PIPE, text=True, check=True, timeout=45)
+    assert "sketch: concurrent writers, stalled reader, replay and reconnect passed" in result.stdout, result.stdout
+    assert "cell 0: exit 0" in result.stdout and "fault:" not in result.stdout, result.stdout
+    print("Concurrent stream and page limit passed")
+    garden("boot", "network=0", "offscreen=1", "incognito=1", "frames=4000", "service=0",
+           "compositor=0", "gateway=1", "gpu=2", "prog0=/garden/_build/programs/sketch/client.g.bin",
+           "_build/programs/sketch.g.bin", "_build/apps/gateway.g.bin", "_build/apps/gpu.g.bin")
+    try:
+        exercise(out)
+    finally:
+        garden("halt")
+
+
+if __name__ == "__main__":
+    main()

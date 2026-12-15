@@ -99,13 +99,11 @@ connection to my drawing. Keep the service and supervisor outside the
 replaceable client. Home and the invitation mechanism need no knowledge
 of strokes or subscriptions.
 
-1. **Start locally.** Use an ordinary G service to own the strokes.
-   Connect two clients with [window and drawing grants](system.md#what-a-program-needs).
-   Draw before the second client joins. Deliver the existing drawing
-   and subsequent edits without a gap or duplicate at the handoff.
-   Test concurrent drawing, a slow reader, disconnect and rejoin.
-   Start with today's Channels. The entry experiment can proceed in
-   parallel.
+1. **Start locally.** [Sketch](running.md#sketch-with-two-local-views)
+   runs two separately started clients with their own window and drawing
+   grants. An ordinary G service owns one ordered history. The local
+   test covers drawing before a join, concurrent edits, a slow reader,
+   replacement, disconnect and rejoin using today's Channels.
 2. **Invite a second account.** Open a link in another Garden. Resolve
    the session's current source hash, fetch and build it there, and
    supply a local window and access to the same drawing. Recreate the
