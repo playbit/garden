@@ -1,8 +1,22 @@
 # Running Garden on other machines
 
-Imagine running a test on the Mac in the studio from a laptop. The
-studio Mac has a Garden called `dev` with the source and a managed
-system installed. This is **proposed CLI syntax**.
+## One Garden across many instances
+
+Sign in to Home in two VMs on the same Mac. Both show the same Source
+refs and files. Both list two instances. Start three hosted instances
+and sign them in to the same account. Every Home now lists five,
+including any that run without a desktop. Each display can show a
+different page. Each instance runs its own tree of cells.
+
+This is the [account model](project.md#the-vision) we want to support.
+One person's Garden spans all those instances. The source graph is
+global. The account owns its index, refs, file systems and other data.
+An instance can keep a local replica and work offline. Updates must
+converge after reconnection. Seeing a peer does not imply its latest
+changes have arrived.
+
+Now run a test on the Mac in the studio from a laptop. The studio Mac
+has a boot configuration called `dev`. This is **proposed CLI syntax**.
 
 ```sh
 garden boot -n studio/dev
@@ -15,7 +29,7 @@ Use `dev` locally or `playbit/dev` on a hosted machine. The same CLI
 and MCP operations should work wherever the system offers them.
 
 **Decided 2026-12-15.** Start with remote management. Running an
-ordinary Garden on a host requires no change to G programs. Later a
+instance on a host requires no change to G programs. Later a
 program can choose where to start a worker and communicate with it over
 a Channel. The two operations have different owners and lifetimes.
 Neither moves a running cell ([migration](hypercell.md)).
@@ -54,18 +68,47 @@ the results into the permanent documents.
 
 ## 2) The design
 
-### Managing a named Garden
+### Finding the running instances
 
-A name selects a host and a Garden on that host. Resolve the host before
-interpreting the local name. Keep the short local spelling. A missing
-remote must fail explicitly, even if a local Garden has the same name.
-Authenticate the caller and check access to the selected Garden before
-acting. A name grants no authority.
+Give [Home](home.md) and, later, the placer one view of the account's
+live instances. Sign-in and connectivity drive membership. It must work
+without Home or a gateway on the joining instance. A disconnected Home
+can still show its own instance and must distinguish stale information.
+
+```mermaid
+flowchart LR
+  M["Two VMs on one Mac"] -->|Sign in| A["One account"]
+  H["Three hosted VMs"] -->|Sign in| A
+  A -->|Current membership and changes| L["Instances in each Home<br/>five rows"]
+  A -->|Source refs and file systems| R["Local replicas on each instance"]
+```
+
+Start with the AP's [Joined and Presence](../ap/protocol.md) for a
+snapshot followed by ordered changes. A peer ID lasts one topic
+membership. A rejoin can change it within a boot. Keep one row per
+running instance, including the local one. A reboot starts a new
+instance even if the name and disk are reused. Never apply an old
+selection or cell action to a new boot. Listing an instance grants no
+right to inspect it, run code or read its data.
+
+Keep discovery independent of replication. Today the
+[store binding](../src/sys/ap/store.g) requires a unique other peer in
+its topic. A third member of the account there prevents pairing.
+Measure convergence with three instances before choosing how to
+connect replicas. Membership changes alone must never delete data.
+
+### Managing an instance
+
+`studio/dev` selects a host and a boot configuration there, even before
+guest sign-in. Keep the short local spelling. A missing remote must
+fail explicitly even if a local configuration has the same name.
+Authenticate the caller and check access to the target before acting.
+The name grants no authority and creates no account namespace.
 
 | Who answers | Operations | Lifetime |
 |---|---|---|
 | Host | List, boot, halt, read console, connect and explicitly destroy | The name, boot configuration and store can survive many runs. |
-| Running Garden | Start and stop apps, inspect cells, build, stage and activate | Each boot has its own agent stream and Cell identities. |
+| Running instance | Start and stop apps, inspect cells, build, stage and activate | Each boot has its own agent stream and Cell identities. |
 | G program placing a worker | `spawn prog` with a place, then Channel operations | The owning handle and the link lease bound the worker's lifetime (2.4). |
 
 Keep host operations usable when a root omits the gateway or fails
@@ -83,7 +126,7 @@ roles inside Garden. Report unavailable services explicitly.
 sequenceDiagram
   participant C as Laptop CLI
   participant H as Host studio
-  participant G as Garden dev
+  participant G as Instance dev
   C->>H: Boot dev with its saved store
   H->>G: Start selected system
   C->>H: Connect to dev
@@ -95,7 +138,7 @@ sequenceDiagram
   H-->>C: Stopped, store retained
 ```
 
-The studio Garden owns the application. Disconnecting the laptop ends
+The studio instance owns the application. Disconnecting the laptop ends
 observation and leaves the application running. If the client loses the
 reply to a start, replacement or activation, the outcome is unknown.
 Reconnect to inspect before deciding what to do. Never replay the
@@ -142,9 +185,9 @@ A program that wants "a GPU and 8 GiB" asks a placer, which is a cell and
 answers with an Instance capability. Bedrock learns no language of
 constraints.
 
-- For the account's own machines the placer reads a directory of the
-  account's instances and their facts, memory and GPU among them. The
-  directory's home is the AP, which already knows them.
+- Start from the [same live instances as Home](#finding-the-running-instances).
+  Obtain facts such as memory and GPU from eligible candidates and
+  check placement authority separately.
 - The choice is a small G function that a person can replace.
 - For Playbit's cloud the placer starts an instance of a named size. It
   does not pick from a pool, and a price needs a name.
@@ -243,10 +286,12 @@ cable is Thunderbolt Bridge, with no kernel extension.
 
 ### 2.6 Playbit's cloud
 
-An account can keep several named Gardens, even if its allowance lets it
-run only one at a time. Each has its own store and boot selection. An
-[instance](project.md#the-vision) is one running Garden. A stopped entry
-in `garden instances` names what can be booted again.
+A host can keep several named boot configurations even if the account
+can run only one at a time. Each has its own store and boot selection.
+A stopped entry in the host's `garden instances` inventory can be
+booted again. It has no row in Home's live list. Destroying a hosted
+configuration removes its local state and can lose unsynced changes.
+It must never issue deletes against the account's refs or files.
 
 For example, a person could resize a server between runs.
 
@@ -271,7 +316,7 @@ share a supervisor grants one app.
 flowchart LR
   M["Agent operations over a remote connection"] --> T["Two Macs"]
   T --> H["Headless aarch64 host"]
-  H --> P["Hosted Gardens"]
+  H --> P["Hosted instances"]
   S0["0 · Channel rules"] --> S1["1 · A sender waits for room"]
   S1 --> S2["2 · A link on one instance"]
   S2 --> S3["3 · A link through the AP"]
@@ -279,7 +324,7 @@ flowchart LR
   S3 --> S5["5 · A start on another instance"]
   S3 --> S7["7 · A direct path"]
   S5 --> S6["6 · Choosing a machine"]
-  S6 --> S8["8 · Place a worker on a hosted Garden"]
+  S6 --> S8["8 · Place a worker on a hosted instance"]
   P --> S8
 ```
 
@@ -305,11 +350,26 @@ building and `tests/hello` running.
    recovery without a gateway and distinguish a failed boot from a
    running headless service. A Mac running offscreen alone cannot
    establish that another host can run the image.
-4. **Offer named hosted Gardens.** Repeat the two-Mac checks with a
+4. **Offer hosted instances.** Repeat the two-Mac checks with a
    hosted destination. Verify independent names, admission limits,
    exclusive boot, resize across halt, persistence, disposal and host
    accounting. Check the previous good system still boots offline
    after a failed update.
+
+### One account across instances
+
+Test these independently of remote boot. Local VMs can stand in for
+hosted instances until the host is available.
+
+1. **Membership.** Repeat the opening example. Every connected Home
+   goes from two to five rows, then four when one signs out. Rejoin,
+   reboot under the same name and switch accounts. Check that rows
+   never duplicate, cross accounts or retarget an old cell action.
+2. **Data.** Change a ref on one instance and a file on another. Verify
+   the same ref and contents on all five after sync, including a late
+   joiner. Disconnect one, make independent edits, reconnect and check
+   convergence under the respective merge rules. Halt one and verify
+   the other four retain the data.
 
 ### Placing workers from G
 
@@ -377,18 +437,18 @@ Steps 0 through 3 are built. Hosted management can ship before step 5.
    which did not hold the program. It ends when its handle drops. When
    the link is cut for longer than the grace period, in both directions
    or in one, it ends before its spawner hears CLOSED.
-6. **Choosing a machine.** The directory of an account's instances at the
-   AP, the placer and its policy function (2.2). Acceptance: a start
+6. **Choosing a machine.** Use account membership with the placer
+   and its policy function (2.2). Acceptance: a start
    that asks for "a GPU and 8 GiB" runs on the machine that has them,
    and is `None` when none does.
 7. **A direct path.** The QUIC cell listens, and two instances on one
    network or cable connect without the relay. Acceptance: the round
    trip over Thunderbolt Bridge, measured beside the relay's.
-8. **Place a worker on a hosted Garden.** Let the placer request a
+8. **Place a worker on a hosted instance.** Let the placer request a
    named size through the host service (2.6). Check the worker obeys
    the same lease and Channel rules as in step 5 and the host records
    its use. Ending the lease ends the worker. It does not authorize
-   deletion of a Garden's store.
+   deletion of the host's stored replica.
 
 By need, after these: frozen Memory in a message, a third machine reached
 without the first, and credit from end to end for a program that must
