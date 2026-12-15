@@ -195,7 +195,7 @@ fn checkpaired = {
   drop output
 }
 
-fn mounted phase int, link std.vault.Link -> int = {
+fn mounted phase int, link std.vault.Link = {
   use sys.fs.membership.journal sys.fs.membership sys.fs std.vault
   var owner = link
   assert phase == 0 || phase == 1
@@ -259,7 +259,6 @@ fn mounted phase int, link std.vault.Link -> int = {
     assert journal.permits custody 1 false true == std.fs.Denied
     assert journal.permits custody 2 false false != std.fs.Ok
   }
-  0
 }
 
 fn recovery session ref std.fs.Session = {
@@ -304,8 +303,7 @@ fn main = {
   use sys.fs.membership.journal sys.fs
   let _, incoming = endpoint Setup
   var setup = try recv incoming
-  let mount = spawn coro mounted setup.phase (std.vault.share (ref setup.keeper))
-  assert try await mount == 0
+  mounted setup.phase (std.vault.share (ref setup.keeper))
   if setup.phase == 1 then retainedgroup (ref setup.keeper) journal.current.history[0].head
   let tx, requests = channel std.fs.Request 1
   let answers, rx = channel std.fs.Reply 1

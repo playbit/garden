@@ -11,7 +11,7 @@ fn main = {
   let refused = fs.copybetween (ref source) file (ref dest) root "copy" 0 (fs_client.id 2)
   assert refused.status == fs.Full && (fs.recover dest (fs_client.id 2)).status == fs.Missing
   fs_moves.missing (ref dest) "copy"
-  let available, _ = fs.connect (ref service) true saved.blob (-1)
+  let available, _ = fs.connect (ref service) fs.Payload saved.blob (-1)
   assert available == fs.Unavailable
   print "fs: full publication table refused before retaining the imported blob\n"
 }

@@ -263,7 +263,7 @@ fn lifecycle root ref std.fs.Root, ap ref std.vault.Link = {
   use std.fs
   var sessions = arr sys.fs.SESSIONS opt fs.Session
   for i in 0..sys.fs.SESSIONS {
-    let status, fresh = fs.session root
+    let status, fresh = fs.readonly root 1
     assert status == fs.Ok
     var session = try fresh
     let file = fs.lookup session 1
@@ -281,11 +281,14 @@ fn lifecycle root ref std.fs.Root, ap ref std.vault.Link = {
       } else panic "missing reply channel"
     } else panic "missing old session"
   }
+  let denied, _ = fs.readonly root 1
+  assert denied == fs.Denied
   putaccount ap
   confirmaccount ap
   let status, fresh = fs.session root
   assert status == fs.Ok
   var session = try fresh
+  assert (fs.open session "new" fs.WRITE (fs.any ())).status == fs.Denied
   for _ in 0..sys.fs.HANDLES {
     let file = fs.lookup session 1
     assert file.status == fs.Ok && (fs.info session file.file).info.file == 1

@@ -97,6 +97,10 @@ type PageReply = rec status Status, space opt cap Space
 
 type Page = rec offset int, reply wchan PageReply
 
+-- Keep the tag in the checked byte of Attach. A peer expecting a bool
+-- rejects ReadOnly instead of treating a new grant as an ordinary one.
+type Access = enum#byte Ordinary#0 | Payload#1 | ReadOnly#2
+
 -- On the public root an acknowledged payload at scope zero queries one
 -- blob. Supplying pages binds a pager for its authenticated v2 descriptor.
 -- Init may install a page inbox without acknowledgment on the source root,
@@ -104,7 +108,7 @@ type Page = rec offset int, reply wchan PageReply
 type Attach = rec
   rx rchan Request,
   tx wchan Reply,
-  payload bool,
+  access Access,
   blob Digest,
   acknowledge bool,
   scope int,
@@ -112,22 +116,25 @@ type Attach = rec
 
 type Root = rec tx wchan Attach
 
-fn connect root ref Root, payload bool, blob Digest, scope int -> Status, opt Session = {
+fn connect root ref Root, access Access, blob Digest, scope int -> Status, opt Session = {
   let sendreq, requests = channel Request 1
   let answer, replies = channel Reply 1
-  if send root.tx Attach { requests, answer, payload, blob, true, scope, None } then if let ready = recv replies then {
+  if send root.tx Attach { requests, answer, access, blob, true, scope, None } then if let ready = recv replies then {
     if ready.status != Ok then return ready.status, None
     return Ok, Some Session { Some sendreq, Some replies, false }
   }
   return Offline, None
 }
 
-fn session root ref Root -> Status, opt Session = connect root false (arr 32 byte) 1
+fn session root ref Root -> Status, opt Session = subtree root 1
 
 -- Move the resulting private session to a client to grant just this subtree.
-fn subtree root ref Root, file int -> Status, opt Session = connect root false (arr 32 byte) file
+fn subtree root ref Root, file int -> Status, opt Session = connect root Ordinary (arr 32 byte) file
 
-fn pin root ref Root, blob Digest -> Status, opt Session = connect root true blob 0
+-- The service also refuses mutations when the mount grants write access.
+fn readonly root ref Root, file int -> Status, opt Session = connect root ReadOnly (arr 32 byte) file
+
+fn pin root ref Root, blob Digest -> Status, opt Session = connect root Payload blob 0
 
 -- Only one caller takes the endpoints. An ambiguous send or receive drops
 -- them and retires all handles, including any open whose reply was lost.

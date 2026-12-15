@@ -17,7 +17,7 @@ fn rejected s ref std.fs.Session, body str = {
 fn exercise tx wchan std.fs.Attach -> int = {
   use std.fs
   var root = fs.Root { tx }
-  let status, opened = fs.connect root false (arr 32 byte) 0
+  let status, opened = fs.connect root fs.Ordinary (arr 32 byte) 0
   assert status == fs.Ok
   var s = try opened
   var data = arr 4099 byte

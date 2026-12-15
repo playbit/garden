@@ -1246,6 +1246,13 @@ a synchronous close, boots stored roots with and without the service, boots a pa
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
 
+The [training caller](../src/tests/fs_training.g) gives a separately built
+[trainer](../src/tests/fs_trainer.g) a read-only input subtree and a
+writable output subtree. The trainer averages four samples, stores its
+model and copies the samples to output. It also attempts mutations
+through the input session. A second boot reopens the input read-only
+and checks both files and the absence of receipts for refused writes.
+
 The copy guests use pinned source handles, fresh and occupied destination
 bindings, deep and shallow modes, scoped aliases and verified backlinks.
 Two filesystem cells with colliding numeric File IDs also exchange a subtree
@@ -1907,9 +1914,11 @@ wraps for the earlier epochs. The fourth applies a removal notice as a
 continuing reader, replays it and opens a new encrypted file. On the fifth
 boot the reader recovers all four rosters and reopens that file offline.
 A separate cell fills all
-eight private session slots and leaves one root handle open in each. Sign-out
-closes every idle reply channel. After sign-in to the same account, a fresh
-session opens and reads all sixteen available file handles. Last, the vault
+eight private session slots with read-only grants and leaves one root
+handle open in each. Sign-out closes every idle reply channel and
+prevents reattachment. After sign-in to the same account, an ordinary
+session still refuses writes under the reader role and opens all
+sixteen available file handles. Last, the vault
 fills every ordinary row within each program's quota, and the filesystem
 still uses every row reserved for it.
 

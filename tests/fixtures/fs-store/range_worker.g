@@ -77,7 +77,7 @@ fn main = {
   mount.epoch[0] = 1
   let owner = spawn coro rangeserver mount
   var root = fs.Root { source }
-  let ready, session = fs.connect root false (arr 32 byte) 0
+  let ready, session = fs.connect root fs.Ordinary (arr 32 byte) 0
   assert ready == fs.Ok
   var client = try session
   loop {
