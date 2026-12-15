@@ -26,7 +26,7 @@ class Clipboard:
             self.work = Path(self.workspace.name)
             self.source = self.work / "src"
             (self.source / "tests").mkdir(parents=True)
-            for name in ("std", "sys.g", "prelude.g"):
+            for name in ("std", "std.g", "sys.g", "prelude.g"):
                 (self.source / name).symlink_to(build.parent / "src" / name)
 
     def close(self):
