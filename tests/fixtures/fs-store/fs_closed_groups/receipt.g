@@ -56,7 +56,7 @@ fn recover keeper ref std.vault.Link = {
   assert journal.grant keeper who 1 false == std.fs.Denied
 }
 
-fn stage link std.vault.Link -> int = {
+fn stage link std.vault.Link = {
   use sys.fs.membership.journal sys.fs.membership std.fs
   var keeper = link
   var who = journal.Subject { }
@@ -67,9 +67,10 @@ fn stage link std.vault.Link -> int = {
   var signed = buffer byte
   assert membership.signedpolicy policy keeper "owner" signed == std.vault.Ok
   assert journal.putpolicy signed close false == fs.Ok
-  0
 }
 
+-- Keep recovery on its own stacks. Combining both paths in main exceeds
+-- the compiler’s 16 MiB output limit.
 fn cold link std.vault.Link -> int = {
   var keeper = link
   fs_mount_member.restore ()
@@ -81,10 +82,8 @@ fn main = {
   let _, input = endpoint fs_mount_member.Setup
   var boot = try recv input
   if boot.phase == 0 then {
-    let initial = spawn coro fs_mount_member.mounted 0 (std.vault.share (ref boot.keeper))
-    assert try await initial == 0
-    let staged = spawn coro stage (std.vault.share (ref boot.keeper))
-    assert try await staged == 0
+    fs_mount_member.mounted 0 (std.vault.share (ref boot.keeper))
+    stage (std.vault.share (ref boot.keeper))
     print "fs_closed_groups: retained dependent groups and the signed close\n"
   } else {
     assert boot.phase == 1
