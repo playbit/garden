@@ -469,6 +469,11 @@
 #define SYS_SPACE_OPEN_HEAP          1
 #define SYS_SPACE_OPEN_DEFAULT_STORE 2
 
+/* SPACES, f on page zero only, raw replicator only. Arm one SPACES
+ * event for a change to visible IDs or committed generations. Consume
+ * it before starting another armed scan. Other pages leave it alone. */
+#define SYS_INSPECT_ARM_SPACES 1
+
 /* A space is an array of blocks with an id Bedrock assigns (docs/m2.md 1). The
  * SYNCED flag at SPACE_CREATE is reserved for sync. PRIVATE excludes a
  * space from general replication by id. The two flags are exclusive. An inspection says two more of
@@ -627,7 +632,7 @@
  * the flush that made the cell's transactions durable is done, a later
  * flush before it is read replacing its generation; a FRAME event
  * (docs/m4.md 2) after it, when a present of the cell's is on screen, a
- * later frame before it is read replacing it; REVISION events; the
+ * later frame before it is read replacing it; SPACES and REVISION events; the
  * READY and ENDED events of the cells whose Cell capabilities it holds
  * (docs/mailbox.md 6); INPUT events; then the cell's TAKEN and CLOSED
  * events in the order they arose; then messages, oldest first. WAIT
@@ -889,7 +894,8 @@
                                    /* start from, for CAPS the cell's index, for */
                                    /* DISPLAY a rectangle, for LOG a cell. For   */
                                    /* CAPS, f is the first slot. For LOG, f is   */
-                                   /* the exact incarnation. Else zero. As many  */
+                                   /* the exact incarnation. For SPACES, f may   */
+                                   /* be SYS_INSPECT_ARM_SPACES. Else 0. As many */
                                    /* whole records as fit, in the order of their*/
                                    /* indices (docs/m6.md 6). result = their     */
                                    /* count, for CELLS, CAPS and SPACES 0 when   */
@@ -2141,6 +2147,7 @@ struct sys_event {
                                   /* cell's TAKEN and CLOSED, in the order they arose,   */
                                   /* and says to send again, no more: another sender may */
                                   /* have the room by then, and that refusal asks anew   */
+    #define SYS_EVENT_SPACES 12   /* rescan visible Spaces, endpoint 0, size 0        */
 
 /* SYS_EVENT_ENDED's payload. */
 struct sys_ended {

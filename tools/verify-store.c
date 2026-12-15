@@ -63,7 +63,8 @@ int ostore_host_held(void* dev, uint64_t rec) {
     (void)rec;
     return 0;
 }
-void ostore_host_unlinked(void* dev, uint64_t rec) {
+void ostore_host_unlinked(void* dev, uint64_t rec, uint64_t old_flags) {
+    (void)old_flags;
     (void)rec;
     ostore_host_fail(dev, "verify attempted an unlink");
 }

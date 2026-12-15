@@ -272,6 +272,8 @@ struct cell {
     uint32_t       owner_slots;
     bool           has_owner_exit;
     struct vm_exit owner_exit;
+    /* One raw discovery scan. PENDING survives a full completion queue. */
+    enum { SPACES_IDLE, SPACES_ARMED, SPACES_PENDING } spaces;
     /* The queue of a delivery (bedrock/mailbox.c, mailbox_deliver), under the lock: whether
      * the cell is in it, and the cell asked for after it. Clear in every
      * cell whenever no delivery runs. */

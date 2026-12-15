@@ -1040,7 +1040,7 @@ static void cell_tell_event(struct cell* c, struct sys_event* e) {
 }
 
 /* The cell's own events, in their order: COMMITTED (the flush is done),
- * FRAME, REVISION, the READY and ENDED of the cells whose Cell
+ * FRAME, SPACES, REVISION, the READY and ENDED of the cells whose Cell
  * capabilities it holds, then the hand's records. 1 when one was written. */
 static int deliver_own(struct cell* c, struct sys_event* e) {
     if (c->returned_count != 0) {
@@ -1073,6 +1073,11 @@ static int deliver_own(struct cell* c, struct sys_event* e) {
         event_header(e, 0, SYS_EVENT_FRAME, 0, sizeof v);
         memcpy(e->payload, v, sizeof v);
         c->frame_pending = 0;
+        return 1;
+    }
+    if (c->spaces == SPACES_PENDING) {
+        event_header(e, 0, SYS_EVENT_SPACES, 0, 0);
+        c->spaces = SPACES_IDLE;
         return 1;
     }
     if (c->revision_first != 0) {

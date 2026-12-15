@@ -216,7 +216,7 @@ _Noreturn void        ostore_host_fail(void* dev, const char* what);
  * nothing until a create returns it again. */
 int ostore_host_held(void* dev, uint64_t rec);
 /* Wake a watcher when removal from the id index makes reopening impossible. */
-void ostore_host_unlinked(void* dev, uint64_t rec);
+void ostore_host_unlinked(void* dev, uint64_t rec, uint64_t old_flags);
 
 struct ostore_ptr {
     uint8_t  hash[OSTORE_HASH_SIZE];

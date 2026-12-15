@@ -1484,12 +1484,13 @@ static void record_doom(struct ostore* s, uint64_t rec) {
     r->owner = 0;
     r->next = 0;
     r->prev = 0;
-    r->flags = (r->flags & ~(uint64_t)OSTORE_REC_NEW) | OSTORE_REC_DELETING;
+    uint64_t old_flags = r->flags;
+    r->flags = (old_flags & ~(uint64_t)OSTORE_REC_NEW) | OSTORE_REC_DELETING;
     if ((r->flags & OSTORE_REC_LISTED) == 0) {
         dying_push(s, rec);
     }
     rec_dirty(s, rec);
-    ostore_host_unlinked(s->dev, rec);
+    ostore_host_unlinked(s->dev, rec, old_flags);
 }
 
 int64_t ostore_create(

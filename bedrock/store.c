@@ -150,10 +150,23 @@ void store_space_expire(uint32_t space) {
         bedrock_die("store: invalid space incarnation");
 }
 
-void ostore_host_unlinked(void* dev, uint64_t rec) {
+/* The first visible change after page zero consumes the arm. Membership
+ * uses the flags after birth and before unlink (which clears NEW). */
+static void spaces_changed(uint64_t flags) {
+    struct cell* c = bedrock_replicator_cell;
+    if (c && c->spaces == SPACES_ARMED
+        && !(flags & (OSTORE_REC_PRIVATE | OSTORE_REC_NEW | OSTORE_REC_DELETING)))
+    {
+        c->spaces = SPACES_PENDING;
+        cell_deliver(c);
+    }
+}
+
+void ostore_host_unlinked(void* dev, uint64_t rec, uint64_t old_flags) {
     if (rec < 2 || rec >= st.table.head->count)
         bedrock_die("store: invalid unlinked record");
     store_space_expire((uint32_t)(rec - 2));
+    spaces_changed(old_flags);
     (void)dev;
     if (bedrock_replicator_cell != NULL)
         space_watch_unlinked((uint32_t)(rec - 2));
@@ -486,6 +499,7 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
     if (rec < 0) {
         bedrock_die("store: space_create of an id the store has");
     }
+    spaces_changed(oflags);
     return rec - 2;
 }
 
@@ -536,6 +550,7 @@ int64_t store_space_born(uint32_t space) {
     if (e < 0) {
         bedrock_die("store: space_born of a space that is not new");
     }
+    spaces_changed(st.table.rec[rec_of(space)].flags);
     st_births++;
     return 0;
 }
@@ -1018,10 +1033,24 @@ int64_t store_tx_end(void) {
                 bedrock_die("store: publication exceeded its bound");
         if (plan.state == OSTORE_CANCEL)
             return (int64_t)st.generation;
+        /* Only changed roots got a new generation. A commit may name
+         * clean visible Spaces alongside private writes. */
+        const struct cell* c = bedrock_replicator_cell;
+        for (uint32_t i = 0; c && c->spaces == SPACES_ARMED && i < plan.count; i++) {
+            if (plan.roots[i].changed)
+                spaces_changed(st.table.rec[plan.roots[i].rec].flags);
+        }
     }
     if (st.tx_written > st_peak_blocks)
         st_peak_blocks = st.tx_written;
-    return st.tx_open ? ostore_tx_end(&st) : (int64_t)st.generation;
+    if (st.tx_open) {
+        /* Direct writes (boot attempts and RAM snapshots) name one Space. */
+        uint64_t rec = st.tx_rec;
+        (void)ostore_tx_end(&st);
+        if (rec && st.tx_written)
+            spaces_changed(st.table.rec[rec].flags);
+    }
+    return (int64_t)st.generation;
 }
 
 void store_report(void) {

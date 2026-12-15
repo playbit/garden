@@ -253,7 +253,8 @@ void ostore_host_report(void* dev, uint32_t kind, uint64_t place, const char* wh
     reports_n++;
 }
 
-void ostore_host_unlinked(void* dev, uint64_t rec) {
+void ostore_host_unlinked(void* dev, uint64_t rec, uint64_t old_flags) {
+    (void)old_flags;
     (void)dev;
     (void)rec;
 }
