@@ -191,6 +191,7 @@ def exercise(tmp):
         assert "seeded heap" in direct(install)
         bootstrap = BUILD / "apps/bootstrap.g.bin"
         first_hash = sha256(bootstrap.read_bytes()).hexdigest()
+        assert first_hash not in before, before  # managed stage needs only C init
         length = bootstrap.stat().st_size
         assert length <= 1 << 20 and bootstrap.read_bytes()[4:8] == bytes(4)
         print("G bootstrap", length, "bytes", first_hash, flush=True)

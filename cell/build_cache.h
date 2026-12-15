@@ -90,6 +90,7 @@ struct build_result {
     struct build_metadata meta;
     struct build_edge     edges[BUILD_EDGES_MAX];
 };
+_Static_assert(sizeof(struct build_root) == 36, "checked source root reply");
 _Static_assert(sizeof(struct build_export) == 72, "private cache lookup");
 _Static_assert(sizeof(struct build_link) == 24, "link addresses distinct from a hash or status");
 _Static_assert(sizeof(struct build_metadata) == 76, "cache metadata layout");

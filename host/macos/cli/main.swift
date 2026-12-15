@@ -342,11 +342,19 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
     let bootstrap = standalone ? bundle + "/Contents/Resources/bootstrap" : "_build"
     _ = try push(c, binary: bootstrap + "/bedrock")
     _ = try push(c, binary: bootstrap + "/apps/init.bin")
-    _ = try push(c, binary: bootstrap + "/apps/bootstrap.g.bin")
-    try sendRecord(c, AGENT_STAGE_SOURCE, hash)
     var trial: RootInfo?
-    let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000) { type, p in
-        if type == AGENT_ROOT { trial = try parseRoot(p) }
+    func stage() throws -> Int64? {
+        try sendRecord(c, AGENT_STAGE_SOURCE, hash)
+        return try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000) { type, p in
+            if type == AGENT_ROOT { trial = try parseRoot(p) }
+        }
+    }
+    // The checked root selects the first cell. Keep the G image out of
+    // managed caches and retry once when the selected binary is missing.
+    var result = try stage()
+    if result == INIT_E_NOBINARY {
+        _ = try push(c, binary: bootstrap + "/apps/bootstrap.g.bin")
+        result = try stage()
     }
     if result == -39 { return false } // INIT_E_NOSOURCE
     if result == -40 { throw Failure("source stage failed: could not retain the local source closure and its blob receipts") }
