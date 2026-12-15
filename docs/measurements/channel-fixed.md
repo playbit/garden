@@ -40,15 +40,15 @@ per root. Run `/usr/bin/time -lp COMPILER build src ROOT >/dev/null`
 eight times per version, alternating which goes first. These costs
 include loading the same full source tree, checking and emitting C.
 Values are medians with min–max for instructions. At the tool's 10 ms
-precision, both compilers took 40, 50, 170 and 100 ms of user CPU time
+precision, both compilers took 50, 50, 160 and 100 ms of user CPU time
 at the median, in row order.
 
 | Root | Million instructions before | After | Peak RSS bytes before → after |
 |---|---:|---:|---:|
-| tests.ping_pong | 947.1 (946.1–1,013.2) | 947.4 (946.8–948.4) | 54,329,344 → 54,607,872 |
-| tests.channel_boot | 981.9 (981.1–982.3) | 981.9 (981.3–983.1) | 54,378,496 → 54,673,408 |
-| sys.home | 2,720.9 (2,720.3–2,732.0) | 2,746.0 (2,743.6–2,748.5) | 66,912,256 → 67,272,704 |
-| sys.fs | 1,816.2 (1,780.8–1,851.1) | 1,796.2 (1,793.7–1,807.6) | 61,341,696 → 61,652,992 |
+| tests.ping_pong | 947.1 (946.1–947.5) | 947.5 (947.1–948.3) | 54,329,344 → 54,607,872 |
+| tests.channel_boot | 981.7 (980.7–982.2) | 982.2 (981.6–984.4) | 54,378,496 → 54,673,408 |
+| sys.home | 2,719.8 (2,718.4–2,786.6) | 2,744.9 (2,743.8–2,746.1) | 66,912,256 → 67,272,704 |
+| sys.fs | 1,781.9 (1,780.8–1,782.1) | 1,794.8 (1,794.2–1,795.7) | 61,325,312 → 61,652,992 |
 
 The compiler’s [build pass reservation](../../lang/run.c) grows from
 78,004,168 to 78,332,880 bytes. Measure `sizeof(struct stacks)` with
@@ -63,9 +63,9 @@ backend builds, which can differ from the packaged binaries.
 
 | Root | Binary bytes before | After | BSS bytes before → after |
 |---|---:|---:|---:|
-| tests.ping_pong | 74,556 | 72,700 | 1,865,616 → 1,865,632 |
+| tests.ping_pong | 74,556 | 72,716 | 1,865,616 → 1,865,632 |
 | tests.channel_boot | 88,108 | 82,620 | 1,861,600 → 1,861,600 |
-| sys.home | 2,039,580 | 1,988,908 | 105,738,224 → 105,738,224 |
+| sys.home | 2,039,580 | 1,988,924 | 105,738,224 → 105,738,224 |
 | sys.fs | 1,223,204 | 1,171,948 | 23,129,344 → 23,129,344 |
 
 ## Storage at construction
@@ -93,17 +93,17 @@ round trip or per NOP.
 
 | Without our other builds | Before | Fixed |
 |---|---:|---:|
-| Direct | 19.08 (18.8–19.51) | 19.335 (18.95–19.6) |
-| Forced Bedrock | 4,553.495 (4,516.97–4,732.1) | 4,559.71 (4,513.24–4,671.68) |
-| Hello sync | 1,034.5 (1,023–1,091) | 1,033.5 (1,025–1,088) |
+| Direct | 19.59 (19.12–22.85) | 19.53 (19.34–20.63) |
+| Forced Bedrock | 4,585.91 (4,570.14–4,847.82) | 4,605.015 (4,542.41–4,768.55) |
+| Hello sync | 1,051 (1,026–1,148) | 1,050 (1,027–1,107) |
 | Hello batched | 5 (5–5) | 5 (5–5) |
 
 | First series | Before | Fixed |
 |---|---:|---:|
-| Direct | 25.595 (22.53–28.36) | 27.14 (22.1–30.44) |
-| Forced Bedrock | 6,072.56 (4,938.97–6,337.97) | 6,356.32 (5,225.65–6,617.99) |
-| Hello sync | 1,336 (1,283–1,375) | 1,346.5 (1,278–1,610) |
-| Hello batched | 7 (6–8) | 7 (7–8) |
+| Direct | 26.74 (23.85–27.45) | 24.945 (23.28–25.88) |
+| Forced Bedrock | 6,009.925 (5,066.92–6,239.95) | 6,098.605 (5,551.24–6,310.45) |
+| Hello sync | 1,344 (1,238–1,422) | 1,365.5 (1,248–1,411) |
+| Hello batched | 7.5 (7–8) | 7 (7–8) |
 
 The C hello binaries matched byte for byte. In both series all direct
 boots took seven cell exits. All forced boots took 4,000,015.
