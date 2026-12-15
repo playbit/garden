@@ -2166,10 +2166,12 @@ scheduler dispatches completion-queue events to their channels, waiting
 spawns or loan owners and issues `WAIT` if needed, no later than the soonest deadline a
 `select` waits until. Spawn and loan completion are also checked between
 runnable coroutine turns. A cell with only unsatisfiable local waits exits
-with status 2 and a report of each sleeping coroutine and its wait. Inter-cell
-deadlock is reported by Bedrock. A `print` formats and writes after
-all its arguments have evaluated, without interleaving other coroutines’
-output in the same cell.
+with status 2 and a report of each sleeping coroutine and its wait.
+This includes a wait on a Bedrock pair made in the cell before either
+end has been passed on. The scheduler first submits any queued pulls
+and checks for completions. Bedrock reports inter-cell deadlock. A `print`
+formats and writes after all its arguments have evaluated, without
+interleaving other coroutines’ output in the same cell.
 
 ## 5) What the compiler proves and says
 

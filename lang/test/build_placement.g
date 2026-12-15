@@ -11,6 +11,7 @@ fn relay tx wchan int -> wchan int = clone tx
 fn publish tx wchan int, remote bool = {
   if remote then { let _ = try spawn cell release tx }
 }
+fn pass arg T, usearg (fn T) = usearg arg
 fn worker tx wchan int = try send tx 42
 
 fn main = {
@@ -31,4 +32,9 @@ fn main = {
   let g, _ = channel int 4
   publish e false
   publish g true
+  -- A generic block's declaration still names T when these uses export it.
+  let i, _ = channel int 5
+  pass i { x => let _ = try spawn cell release x }
+  let j, _ = channel int 6
+  pass j { let _ = try spawn cell release it }
 }

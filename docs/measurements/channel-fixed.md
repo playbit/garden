@@ -17,7 +17,7 @@ sites and included a generated desktop root and fixture trees.
 | Roots | Prefer direct | Request Bedrock |
 |---|---:|---:|
 | 18 system programs | 98 | 198 |
-| 213 tests | 554 | 759 |
+| 213 tests | 554 | 760 |
 | Of these, sys.home | 10 | 3 |
 | sys.fs | 2 | 69 |
 | tests.channel_boot | 0 | 5 |
@@ -40,15 +40,15 @@ per root. Run `/usr/bin/time -lp COMPILER build src ROOT >/dev/null`
 eight times per version, alternating which goes first. These costs
 include loading the same full source tree, checking and emitting C.
 Values are medians with min–max for instructions. User CPU medians
-to the tool's 10 ms precision were unchanged at 50, 50, 170 and
-110 ms respectively.
+to the tool's 10 ms precision were unchanged at 30, 30, 110 and
+70 ms respectively.
 
 | Root | Million instructions before | After | Peak RSS bytes before → after |
 |---|---:|---:|---:|
-| tests.ping_pong | 951 (946–1,018) | 948 (947–952) | 54,329,344 → 54,591,488 |
-| tests.channel_boot | 984 (981–1,030) | 983 (982–1,001) | 54,378,496 → 54,673,408 |
-| sys.home | 2,722 (2,719–2,787) | 2,785 (2,746–2,814) | 66,912,256 → 67,272,704 |
-| sys.fs | 1,782 (1,781–1,803) | 1,796 (1,794–1,862) | 61,325,312 → 61,644,800 |
+| tests.ping_pong | 946.9 (945.8–947.0) | 947.2 (946.6–947.8) | 54,312,960 → 54,591,488 |
+| tests.channel_boot | 981.5 (980.5–1,048.6) | 982.3 (981.2–1,010.2) | 54,362,112 → 54,657,024 |
+| sys.home | 2,719.2 (2,718.1–2,719.5) | 2,744.1 (2,743.4–2,745.0) | 66,895,872 → 67,256,320 |
+| sys.fs | 1,781.8 (1,780.5–1,782.2) | 1,794.9 (1,794.1–1,795.4) | 61,308,928 → 61,636,608 |
 
 The compiler’s [build pass reservation](../../lang/run.c) grows from
 78,004,168 to 78,332,880 bytes. Measure `sizeof(struct stacks)` with
@@ -63,10 +63,10 @@ backend builds, which can differ from the packaged binaries.
 
 | Root | Binary bytes before | After | BSS bytes before → after |
 |---|---:|---:|---:|
-| tests.ping_pong | 74,556 | 74,076 | 1,865,616 → 1,865,616 |
-| tests.channel_boot | 88,108 | 84,028 | 1,861,600 → 1,861,584 |
-| sys.home | 2,039,580 | 1,990,428 | 105,738,224 → 105,738,224 |
-| sys.fs | 1,223,204 | 1,173,404 | 23,129,344 → 23,129,344 |
+| tests.ping_pong | 74,556 | 73,388 | 1,865,616 → 1,865,632 |
+| tests.channel_boot | 88,108 | 83,292 | 1,861,600 → 1,861,600 |
+| sys.home | 2,039,580 | 1,989,628 | 105,738,224 → 105,738,224 |
+| sys.fs | 1,223,204 | 1,172,636 | 23,129,344 → 23,129,344 |
 
 ## Storage at construction
 
@@ -86,24 +86,24 @@ depth-16 pair in Bedrock. Both kept the depth-17 pair local.
 Four rounds each ran the same C hello, direct ping-pong and forced
 Bedrock ping-pong, with the earlier version first on odd rounds and
 the fixed version first on even rounds for each workload. The first
-series overlapped a diagnostic compiler build. Repeat with our other
+series overlapped the full image build. Repeat with our other
 builds stopped. Both series completed all 24 boots. The host was
 shared throughout. Each row gives the median and range in ns per
 round trip or per NOP.
 
 | Without our other builds | Before | Fixed |
 |---|---:|---:|
-| Direct | 19.71 (18.91–20.41) | 18.86 (18.45–20.02) |
-| Forced Bedrock | 4,798.815 (4,743.29–4,831.56) | 4,800.44 (4,747.91–4,838.51) |
-| Hello sync | 1,089 (1,073–1,096) | 1,090.5 (1,080–1,096) |
+| Direct | 18.925 (18.59–19.25) | 19.135 (18.46–20.09) |
+| Forced Bedrock | 4,803.595 (4,534.42–5,220.39) | 4,795.54 (4,654.11–4,877.69) |
+| Hello sync | 1,072.5 (1,028–1,097) | 1,068.5 (1,027–1,104) |
 | Hello batched | 5 (5–5) | 5 (5–5) |
 
 | First series | Before | Fixed |
 |---|---:|---:|
-| Direct | 20.27 (19.11–34.83) | 20.95 (19.27–29.82) |
-| Forced Bedrock | 5,528.15 (4,817.82–6,994.07) | 5,825.07 (4,849.62–7,193.5) |
-| Hello sync | 1,232 (1,123–1,747) | 1,202 (1,104–1,389) |
-| Hello batched | 6 (5–7) | 5.5 (5–7) |
+| Direct | 24.24 (19.93–28.3) | 24.14 (19.53–29.95) |
+| Forced Bedrock | 5,231.62 (4,810.39–6,612.52) | 5,679.105 (4,827.42–6,529.74) |
+| Hello sync | 1,286.5 (1,095–1,430) | 1,284 (1,095–1,438) |
+| Hello batched | 6.5 (5–8) | 6.5 (5–8) |
 
 The C hello binaries matched byte for byte. In both series all direct
 boots took seven cell exits. All forced boots took 4,000,015.

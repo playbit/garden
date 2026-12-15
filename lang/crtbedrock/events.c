@@ -612,10 +612,9 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
     return g_bedrock_stashed(ch, dst);
 }
 
-/* Whether a coroutine waits on something only Bedrock can bring: a receive on
- * a record that crosses and is not closed, a send Bedrock holds pending or one
- * that waits for room (G_SEQ_ROOM), a Memory return, or a cell's start or end. */
-G_COLD int g_bedrock_waiting(int blocked) {
+/* Can anyone outside the cell make progress on a wait? An unshared
+ * pair can only complete through work this cell has already submitted. */
+G_COLD int g_external_wait(int blocked) {
     if (g_spawns || g_cell_waiters || g_loan_waiters) {
         return 1;
     }
@@ -630,7 +629,7 @@ G_COLD int g_bedrock_waiting(int blocked) {
              * pass a blocked head. Device events and ROOM wait behind it. */
             if (blocked && (co->w[k].is_send ? co->w[k].seq <= 0 : !ch->bedrock_r))
                 continue;
-            if (ch->live && ch->bedrock
+            if (ch->live && ch->bedrock && !ch->unshared
                 && (co->w[k].is_send ? co->w[k].seq != 0 : !g_recv_dead(ch)))
             {
                 return 1;

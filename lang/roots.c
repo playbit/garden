@@ -1983,7 +1983,8 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
     uint32_t b = find_bind(st, tok);
     if (b != 0) {
         const struct wbind* wb = &st->binds[b];
-        place_join(st, wb->node, n, wb->type);
+        /* A block parameter may still name T. Its use has the instance's type. */
+        place_join(st, wb->node, n, out->type);
         if (wb->offered || bit_get(st->reserved, b)) {
             char name[TYPE_STR_MAX];
             check_error(st->ck, E_MOVED, "Moved", "%s is lent", bind_name(st, b, name));

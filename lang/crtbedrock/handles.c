@@ -169,6 +169,7 @@ static void g_out_sent(struct g_xfer* x) {
 #endif
         if (x->kind[i] == G_K_W || x->kind[i] == G_K_R) {
             struct g_chan* ch = g_chan_at(*field);
+            ch->unshared = 0;
             if (!x->made[i]) {
                 int64_t moved = (int64_t)x->caps[i].handle;
                 /* Both directions of a duplex boot endpoint can share this handle. */

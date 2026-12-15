@@ -16,6 +16,9 @@
  * WAIT of the recv after it, as without a ride, so that those drops and
  * wakes come before the cell sleeps. */
 static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
+    /* Do not sleep in the send for a private reply. The request itself
+     * can give the peer the first writer, a common request/reply. */
+    int shared = !rc->unshared;
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
         if (x->kind[i] == G_K_MAILBOX)
             return 0; /* retiring its standing traffic may drop attachments */
@@ -28,7 +31,8 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
             continue;
         }
         const struct g_chan* ch = g_chan_at(*x->field[i]);
-        int32_t              held = x->kind[i] == G_K_W ? ch->writers : ch->readers;
+        shared |= ch == rc && x->kind[i] == G_K_W;
+        int32_t held = x->kind[i] == G_K_W ? ch->writers : ch->readers;
         if (x->made[i]) {
             int32_t carried = 0;
             for (uint32_t j = 0; j < x->n; j++) { /* Bound: SYS_MSG_CAPS */
@@ -50,7 +54,7 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
             return 0;
         }
     }
-    return 1;
+    return shared;
 }
 
 static const struct sys_event* g_bedrock_next(void);
@@ -233,7 +237,8 @@ G_COLD int g_bedrock_msg(
         }
         p = g_bounce;
     }
-    struct g_chan* then = g_bedrock_then(next, &x);
+    /* An unshared send can itself be the only blocked operation. */
+    struct g_chan* then = g_bedrock_then(ch->unshared ? 0 : next, &x);
     int64_t        r = 0;
     if (then != (struct g_chan*)0) {
         r = g_bedrock_ride(ch, p, n, &x, flags, then);
@@ -344,6 +349,7 @@ G_COLD void g_bedrock_pair(struct g_chan* ch) {
     if (!g_count_reader(ch))
         G_FAIL("channel: Bedrock refused to count a new reader\n");
     ch->bedrock = 1;
+    ch->unshared = 1;
     ch->cap = 0;
     ch->slot = 0;
     ch->check_send = 0;
