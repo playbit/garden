@@ -160,12 +160,12 @@ the current path until each consumer has a replacement.
    follow grant release. The [ring test](../bedrock/test/ring_test.c)
    checks teardown, full queues and reuse. The [named writer test](../tests/start/admission.c)
    checks the independent grant that can still block a replacement.
-2. **Exercise a system with no listener.** In [G4](source_plan.md#g4-the-root-function-in-the-language)
-   close the initial reader after installing the offline catalog.
-   Run thousands of workers with a bounded live set. Retain an early
-   result past slot reuse. Check exact results, fault isolation, dropped
-   handles, bounded memory and progress without the first cell reading
-   exits. Keep serving program requests on managed boots.
+2. **Exercise a system with no listener (implemented).** The
+   [offline G4 test](running.md#read-a-staged-binary-from-g) closes the
+   initial reader after catalog installation. It checks exact results,
+   faults, dropped handles and late collection across slot reuse.
+   [Worker throughput, slots and memory](measurements/g4-worker-churn.md).
+   Managed boots still serve program requests.
 3. **Move the consumers independently.** Let supervisors account for
    the children they start. Preserve client teardown before reusing a
    connection, vault grant retirement before regrant and first-frame

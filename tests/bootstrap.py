@@ -131,6 +131,7 @@ def exercise(tmp):
         shutil.copytree(FIXTURE / "staged", tree)
         shutil.copy("tests/fixtures/g4/child.g", tree)
         (tree / "std/text").mkdir(parents=True)
+        shutil.copy("src/std/cell.g", tree / "std")
         shutil.copy("src/std/text/inter.g", tree / "std/text")
         source = sha256((BUILD / "apps/source.bin").read_bytes()).hexdigest()
         bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
@@ -151,7 +152,7 @@ def exercise(tmp):
         assert "installed trial" in log, log
         print("inline", first.stat().st_size, "bytes, staged", code, digest, flush=True)
         for _ in range(3):
-            log = garden("boot", "console=1", "network=0", "buildport=0", "system=" + root)
+            log = garden("boot", "console=1", "cells=12", "network=0", "buildport=0", "system=" + root)
             assert f"the root {root} in slot trial" in log and f"G root code {code}, binary {digest}" in log, log
             assert f"init.bin, {first.stat().st_size} bytes" in log and "from slot trial" in log, log
             assert "cc-service:" not in log and "cell 11: exit 0:" in log, log
@@ -160,6 +161,9 @@ def exercise(tmp):
             assert f"#system, {size} bytes" in log and "source: the source graph" not in log, log
             assert "asset and child 7 passed" in log and "offline system exited" in log, log
             assert "shared root object" in log and "holds 2 -> 3" in log, log
+            assert "exits owed to init" not in log, log
+            assert "worker incarnation 2058 " in log, log
+            assert "late result 237 once" in log, log
             copies = []
             for op, count in re.findall(r"copy ([+=])(\d+)", log):
                 if op == "=":
@@ -169,7 +173,8 @@ def exercise(tmp):
             assert (BUILD / "apps/source.bin").stat().st_size in copies[:2], log
             print("Memory uploads in bytes", copies, flush=True)
             for line in log.splitlines():
-                if line.startswith(("installed 3 entries", "shared root object", "offline system")):
+                if line.startswith(("installed 3 entries", "shared root object", "worker incarnation",
+                                    "2048 workers", "late result", "offline system")):
                     print(line, flush=True)
         assert inventory() == before
     finally:
