@@ -141,6 +141,7 @@ _Static_assert(
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
 /* Results of init's own, outside Bedrock's (-1 to -8) and the store's (-65 to -71). */
+#define INIT_E_NOGBOOT   (-41) /* STAGE_SOURCE: supply the pinned G first cell */
 #define INIT_E_SOURCEPIN (-40) /* STAGE_SOURCE: could not retain a pending verified closure */
 #define INIT_E_NOSOURCE  (-39) /* STAGE_SOURCE: a source closure object or receipt is missing */
 #define INIT_E_RETIRING  (-38) /* retirement recorded; this label waits for completion */

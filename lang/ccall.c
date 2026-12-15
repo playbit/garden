@@ -836,13 +836,15 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         eline(em, "if (!%s.r1.tag) { %s.r0 = %s.r1.v; %s.r1.v = 0; }", out, out, out, out);
         return;
     }
-    if (!strcmp(bi->name, "std.space.read")) {
+    if (!strcmp(bi->name, "std.space.read") || !strcmp(bi->name, "std.space.write")) {
         char values[FN_PARAMS_MAX][CX_MAX];
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
         temp_new(em, TY_INT, out);
         eline(
             em,
-            "%s = cell_space_read(*%s, %s, %s.data, %s.len);",
+            !strcmp(bi->name, "std.space.read")
+                ? "%s = cell_space_read(*%s, %s, %s.data, %s.len);"
+                : "%s = cell_space_write(*%s, %s, g_slice_data(&%s), g_slice_len(&%s));",
             out,
             values[0],
             values[1],

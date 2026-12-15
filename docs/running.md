@@ -121,8 +121,12 @@ Run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
+Run `python3 tests/stop.py` to check the CLI and MCP against scripted
+STOP replies, slot reuse and incomplete inspection.
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
+Run `python3 tests/start/early.py` to feed the MCP client both fault
+phases before STARTED on a reused slot over a local socket.
 
 To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
@@ -385,6 +389,28 @@ Expect three Memory uploads, one root object with its holds rising from
 two to three, stable live and idle share charges, `late result 237 once`
 and `offline system exited`. The binary inventory must remain unchanged.
 This trial neither activates nor confirms a build.
+
+### Confirm and recover offline
+
+The second half of `python3 tests/bootstrap.py` uses the same disk. It
+seeds C init's vault label and pending retirement record. Ordinary
+`garden stage` selects the manifest’s G first cell for the
+[offline root](../tests/fixtures/bootstrap/offline/system.g). A boot by
+hash leaves good empty. Activation through the offline management VM
+restarts into the pinned Bedrock. The root checks its child's 7, sends 1
+and exits immediately. Expect one confirmation and zero attempts in
+both current and good.
+
+For a rebuild of the same source, the fixture relinks the first cell
+with [two faults](../tests/fixtures/bootstrap/confirm.c) and changes
+only trial on the disposable disk. The first confirmation sees the old
+build binding. The second reaches Bedrock with an invalid COMMIT and
+both edits prepared. Each must fail. Another staged root exits zero
+before replying. Each pair of attempts must end in `booting good`.
+On visit 9 a hash selects current explicitly. Its readiness must leave
+the two spent attempts and the previous good intact. Check the continuous
+visit count, cache inventory, known executable bytes and both heap fields.
+[Image sizes and recovery results](measurements/g4-confirm.md)
 
 ### Boot a local G system
 
@@ -940,7 +966,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Mailbox grants and select readiness | Run `./run.sh incognito=1 _build/tests/mail_grants.g.bin _build/tests/mail_grants.bin`. A Memory grant wakes another coroutine before the polled value. Six raw Mailboxes arrive with standing messages that are read, dropped or forwarded. One prefetch takes 16 queued 4,000-byte messages in order. The peer fills the queue again before the next receive, and the original handle reads the second batch. Empty raw and typed polls and refused prefetches through duplicate handles preserve the parked reader's byte 73. A separate reader can still prefetch 16 and receive byte 74. After a reader drops, an unopened duplicate receives byte 75 and its Memory. Sixteen parked clones and a duplicate then receive 17 distinct bytes. [G recipient](../src/tests/mail_grants.g) · [C peer](../tests/mail_grants.c) |
 | Batched mailbox sends | Run `./run.sh _build/tests/mail_batch.g.bin`. The peer checks ordering. The sender checks each buffered, pending, full and closed result. [Test](../src/tests/mail_batch.g) |
 | Ordinary Channel cancellation | Run `./run.sh incognito=1 _build/tests/channel_private.g.bin` and `./run.sh incognito=1 _build/tests/channel_cancel.g.bin`. The [private root](../src/tests/channel_private.g) exercises direct withdrawal, acceptance and a self-referential message. The [cross-cell test](../src/tests/channel_cancel.g) polls immediately after drop, races buffer admission against withdrawal, checks shared readers and transferred handles and polls a waiting sender from another cell. Look for `channel_private: ok`, `channel_cancel: ok` and exit 0 in each run. |
-| Prefilled Channel at program spawn | Run `./run.sh incognito=1 prog=_build/tests/channel_home.g.bin _build/tests/channel_boot.g.bin`. The [launcher](../src/tests/channel_boot.g) fills both boot slots before spawning the [reader](../src/tests/channel_home.g). They check FIFO order, both pairs of transferred endpoints and closure. Look for `channel_boot: ok` and both cells exiting 0. |
+| Prefilled Channel at program spawn | Run `./run.sh incognito=1 prog=_build/tests/channel_home.g.bin _build/tests/channel_boot.g.bin`. The [launcher](../src/tests/channel_boot.g) fills both boot slots before spawning the [reader](../src/tests/channel_home.g). They check FIFO order, both pairs of transferred endpoints and writer closure. A second worker reads through a clone and drops the last reader. The launcher checks that a send fails before giving the worker its exit code on a separate Channel. Expect child exits 0 and 23, `channel_boot: ok` and launcher exit 0. |
 | Transfer-only Channel writer | Run `./run.sh incognito=1 _build/tests/channel_promotion.g.bin _build/tests/channel_promotion.bin`. The accepted message keeps a transfer-only writer when a parked send also offers it through a nested queue. The C peer receives 42. Both cells exit 0. [G test](../src/tests/channel_promotion.g) · [C peer](../tests/channel_promotion.c) |
 | Coroutine stack reuse and quota | `co_cache` measures repeated workers, `co_share` checks a sibling's quota, and `co_tail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. Pass `--help` for the historical-disk checks. |

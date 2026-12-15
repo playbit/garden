@@ -127,19 +127,13 @@ or run headless by editing G alone. Keep each step runnable.
      same frozen image. The [test](running.md#read-a-staged-binary-from-g)
      checks refused starts, image copies and retained Memory.
      [Measurements](measurements/g4-install.md)
-   - **4d. Confirm and recover.** Fit the trusted G image in the
-     [1 MiB region](store.md#the-boot-space). Stage and activate a real
-     source slot with that image and its pinned Bedrock. Disconnect the
-     compiler and network. Boot without Source, gateway or desktop.
-     Have the root check the child's 7, report readiness and exit
-     immediately. Observe completion with step 1. Run the
-     [worker churn test](cells_plan.md#23-retire-global-exit-reporting)
-     with the initial reader closed after installation. Preserve managed
-     program requests on boots that still use the reader.
-     Check failure before readiness, failed confirmation, explicit
-     selection without promotion and a rebuild of the same source hash.
-     Exhaust the attempt budget and boot the previous good system
-     offline. Verify the earlier cache, heap records and child data.
+   - **4d. Confirm and recover (implemented).** Stage the
+     [headless root](../tests/fixtures/bootstrap/offline/system.g) with
+     the trusted G first cell and pinned Bedrock. The
+     [acceptance test](running.md#confirm-and-recover-offline) checks
+     an immediate exit after readiness, explicit selection, changed
+     build bindings, refused commits and fallback with child data intact.
+     [Image sizes](measurements/g4-confirm.md)
 
 5. **Recover a custom desktop.** Run the [counter example](system.md#one-desktop-recovery).
    Check continuity of the counter and clipboard, fresh connections,
@@ -173,13 +167,12 @@ a known digest, then use 4a for the real slot. Step 4c joins 3 and 4b.
 Step 4d adds 1 and exercises the complete path. Display lending and
 desktop recovery can proceed independently of the headless boot.
 
-Use [one take](cells_plan.md#24-take-the-boot-endpoint-once) for the
-first cell and ordinary programs alike. Alongside step 5, reduce the
-[app service grants](system.md#one-message-for-an-apps-service-grants)
-to one typed message. Check each service alone, both opening orders,
-concurrent and cancelled openers, a direct scene start, refusal and
-replacement. Reuse that record when moving the sender to G in step 6.
-Neither change requires new entry syntax.
+The first cell and ordinary programs [take the boot endpoint once](cells_plan.md#24-take-the-boot-endpoint-once).
+Ordinary apps receive [one typed message](system.md#one-message-for-an-apps-service-grants).
+The [grant tests](../tools/sharing/test-vault-clients.py) exercise each
+service alone, both opening orders, concurrent and cancelled openers,
+a direct scene start, refusal and replacement. Reuse the record when
+moving the sender to G in step 6.
 
 ## Not in this plan
 

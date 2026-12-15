@@ -167,8 +167,8 @@ fn link out wchan arr byte, inbox rchan arr byte -> Link = {
 -- std.start also holds the scene ends for std.ui.windowon.
 fn open -> opt Link = {
   start.read ()
-  let grants = ref start.grants
-  if let port = grants.compartment then return Some (link (clone port.out) (clone port.inbox))
+  let grants = ref start.state.grants
+  if let tx = grants.vaultout then if let rx = grants.vaultin then return Some (link tx rx)
   None
 }
 

@@ -687,6 +687,8 @@ fn rounds remote str = {
   }
 }
 
+-- A follower can regain capacity without changing its root. Grant
+-- it a turn even when we have nothing to pull. Repeats coalesce.
 fn frame data str = {
   let kind = load u16 data 4
   let body = data[8..data.len]
@@ -713,7 +715,7 @@ fn frame data str = {
     stores[i].known = true
     stores[i].absent = false
     stores[i].want = !stores[i].synced || !same stores[i].remote stores[i].pulled
-    wanted = wanted || stores[i].want || account
+    wanted = true
   } else if (kind == HAVE || kind == NONE) && body.len == 0 && work == Opening then {
     if kind == HAVE then pull () else {
       stores[active].absent = true

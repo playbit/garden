@@ -1345,7 +1345,7 @@
  * both. */
 #define SYS_BOOT_BUILD                                                                     \
     19 /* build Channel; path to init contains Source, init, Bedrock byte hashes, gateway, \
-          vault and clipboard code hashes */
+          vault and clipboard code hashes, then the G first cell byte hash */
 /* Optional grants for init's filesystem mount, in path. */
 #define SYS_BOOT_FS_MOUNT                                                   \
     20 /* path: fresh 16-byte boot nonce, then optional first-last ID grant \
@@ -1373,9 +1373,6 @@
 /* A device event carrying the peer tuple after a minimum-size send fails. */
 #define SYS_UDP_PATH_TOO_SMALL 4
 
-/* In an ordinary service envelope the first CLIENT carries the scene ends
- * when present, flags zero and the count of following service CLIENTs in code.
- * Init queues the complete envelope before starting the cell. */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
@@ -1389,8 +1386,7 @@
 #define SYS_BOOT_EXITED_START      2 /* EXITED: the cell ended in its start: it never rang  */
                                      /* CELL_READY                                          */
 #define SYS_BOOT_CLIENT_CLIPBOARD \
-    (1u << 31) /* CLIENT to Home: its private clipboard service channel */
-#define SYS_BOOT_CLIENT_COMPARTMENT (1u << 29) /* CLIENT to a program: its private vault port */
+    (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
 #define SYS_BOOT_CLIENT_LLM   (1u << 28) /* CLIENT to Home: its Channel to the llm cell */
 #define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
@@ -1814,10 +1810,8 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
         if (n != 2) {
             return -1;
         }
-        /* Byte-stream services use GPU_CELL's two byte-channel slots. */
-        if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD
-            && m->flags != SYS_BOOT_CLIENT_COMPARTMENT)
-        {
+        /* Home and the display use the byte-channel slots for clipboard. */
+        if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD) {
             m->send.tag = 1;
             m->recv.tag = 1;
         } else {

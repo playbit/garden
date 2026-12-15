@@ -26,7 +26,6 @@ def wait(probe, what):
 
 
 def cell_records(name):
-    # garden cells renders the labels but leaves the incarnation out of the text.
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(10)
         sock.connect(str(BUILD / (name + ".sock")))

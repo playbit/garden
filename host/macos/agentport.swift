@@ -59,6 +59,7 @@ import Virtualization
 
 fileprivate let AGENT_RECORD_MAX = 0x100000
 fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17
+fileprivate let AGENT_STOP: UInt32 = 4, AGENT_CELLS: UInt32 = 5
 fileprivate let AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
 fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_STAGE_SOURCE: UInt32 = 35
 fileprivate let AGENT_PONG: UInt32 = 101, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
@@ -98,7 +99,7 @@ private func blobReadRelease(_ owner: UInt64) -> [UInt8] {
 
 struct QueuedRequest {
     let bytes: [UInt8]
-    var buildRefusal: Int64
+    var refusal: Int64
 }
 
 // A connection: its records waiting for their turn, and what goes back to
@@ -108,6 +109,7 @@ final class AgentClient {
     let fd: Int32
     let number: Int
     var inbox: [QueuedRequest] = [] // whole records, under the port's lock
+    var targetsExpired = false // a guest restart since this socket learned its cell targets
     weak var blobReadStream: AgentStream? // the guest whose read format was probed
     var blobReadWithOwner = false // disconnect must release even if the guest port reopened
     var gone = false // its end, or cut off: nothing more is sent to it (under the port's lock)
@@ -363,10 +365,12 @@ final class AgentPort {
             }
             let bytes = header + payload
             var refusal: Int64 = 0
-            if isSourceBuild(bytes) {
+            if type == AGENT_STOP && c.targetsExpired {
+                refusal = SYS_E_CLOSED
+            } else if isSourceBuild(bytes) {
                 if !guestOpen { refusal = SYS_E_CLOSED }
                 else if turn?.building == true || clients.contains(where: { client in
-                    client.inbox.contains { $0.buildRefusal == 0 && isSourceBuild($0.bytes) }
+                    client.inbox.contains { $0.refusal == 0 && isSourceBuild($0.bytes) }
                 }) { refusal = SYS_E_BUSY }
             }
             if receipt {
@@ -378,9 +382,9 @@ final class AgentPort {
                     cutOff(c)
                 }
             } else if refusal != 0 && c.inbox.isEmpty && turn?.client !== c {
-                finishSource(c, refusal, type: type)
+                finishRequest(c, refusal, type: type)
             } else {
-                c.inbox.append(QueuedRequest(bytes: bytes, buildRefusal: refusal))
+                c.inbox.append(QueuedRequest(bytes: bytes, refusal: refusal))
             }
             lock.broadcast()
             lock.unlock()
@@ -410,8 +414,14 @@ final class AgentPort {
             shutdown(old.host.fileDescriptor, SHUT_RDWR)
             Thread { [self, stream] in guestReader(stream) }.start()
             for c in clients {
-                for i in c.inbox.indices where isSourceBuild(c.inbox[i].bytes) {
-                    c.inbox[i].buildRefusal = SYS_E_CLOSED
+                // Incarnation counters restart with Bedrock. Cover both a
+                // queued STOP and a client still reading its CELLS reply.
+                c.targetsExpired = true
+                for i in c.inbox.indices {
+                    let bytes = c.inbox[i].bytes
+                    if word(bytes, 0) == AGENT_STOP || isSourceBuild(bytes) {
+                        c.inbox[i].refusal = SYS_E_CLOSED
+                    }
                 }
             }
             // A reply on the discarded stream can never finish its turn.
@@ -420,7 +430,7 @@ final class AgentPort {
             if !closing {
                 if let t = turn, let c = t.client, !c.gone {
                     if t.type == AGENT_SOURCE {
-                        finishSource(c, SYS_E_CLOSED)
+                        finishRequest(c, SYS_E_CLOSED)
                     } else {
                         let error = le32(t.type) + le32(0) + le32(AGENT_E_CLOSED) + le32(0)
                         if !c.give(record(AGENT_ERROR, error)) { cutOff(c) }
@@ -436,7 +446,7 @@ final class AgentPort {
         lock.unlock()
     }
 
-    private func finishSource(_ c: AgentClient, _ status: Int64, type: UInt32 = AGENT_SOURCE) {
+    private func finishRequest(_ c: AgentClient, _ status: Int64, type: UInt32 = AGENT_SOURCE) {
         if !c.give(record(AGENT_DONE, le32(type) + le32(0) + le64(UInt64(bitPattern: status)))) {
             cutOff(c)
         }
@@ -544,7 +554,7 @@ final class AgentPort {
                 // here so a client can only release its own guest-side grant.
                 let offsetAt = 8 + 1376 // agent_header and source_request
                 guard bytes.count == offsetAt + 8, word(bytes, 16) == 8 else {
-                    finishSource(c, -1)
+                    finishRequest(c, -1)
                     lock.broadcast()
                     lock.unlock()
                     continue
@@ -561,15 +571,15 @@ final class AgentPort {
                     bytes += le64(UInt64(c.number))
                 } else if offset == UInt64.max {
                     // The offset-only Source holds no reader to release.
-                    finishSource(c, 0)
+                    finishRequest(c, 0)
                     lock.broadcast()
                     lock.unlock()
                     continue
                 }
             }
-            let refusal = isSourceBuild(bytes) && !guestOpen ? SYS_E_CLOSED : next!.request.buildRefusal
+            let refusal = isSourceBuild(bytes) && !guestOpen ? SYS_E_CLOSED : next!.request.refusal
             if refusal != 0, let c = next!.client {
-                finishSource(c, refusal, type: word(bytes, 0))
+                finishRequest(c, refusal, type: word(bytes, 0))
                 lock.broadcast()
                 lock.unlock()
                 continue
@@ -600,7 +610,7 @@ final class AgentPort {
 
     // The next request, taken from its queue, or nil; under the lock.
     func pick() -> (client: AgentClient?, request: QueuedRequest)? {
-        if !own.isEmpty { return (nil, QueuedRequest(bytes: own.removeFirst(), buildRefusal: 0)) }
+        if !own.isEmpty { return (nil, QueuedRequest(bytes: own.removeFirst(), refusal: 0)) }
         if clients.isEmpty { return nil }
         for k in 0..<clients.count {
             let c = clients[(nextClient + k) % clients.count]
@@ -776,10 +786,13 @@ final class AgentPort {
             return
         }
         turn = nil
+        let result = type == AGENT_DONE && bytes.count == 24 && word(bytes, 8) == t.type
+            ? Int64(bitPattern: UInt64(word(bytes, 16)) | UInt64(word(bytes, 20)) << 32) : -1
+        if result >= 0 && (t.type == AGENT_CELLS || t.type == AGENT_START) {
+            c.targetsExpired = false
+        }
         if t.type == AGENT_ACTIVATE && type == AGENT_DONE {
-            let result = bytes.count == 24
-                ? Int64(bitPattern: UInt64(word(bytes, 16)) | UInt64(word(bytes, 20)) << 32) : -1
-            if t.acknowledgeActivation && !c.gone && result == 0 && word(bytes, 8) == AGENT_ACTIVATE {
+            if t.acknowledgeActivation && !c.gone && result == 0 {
                 t.awaitingReceipt = true
                 t.deadline = now() + AgentPort.otherSeconds * 1_000_000_000
                 turn = t

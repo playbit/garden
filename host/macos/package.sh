@@ -55,6 +55,7 @@ mkdir -p "$res/bootstrap/apps"
 # Stage the trusted roles from the same sealed loader the bundle will boot.
 tar -xOf "$res/initramfs.cpio" init > "$res/bootstrap/bedrock"
 tar -xOf "$res/initramfs.cpio" garden/_build/apps/init.bin > "$res/bootstrap/apps/init.bin"
+tar -xOf "$res/initramfs.cpio" garden/_build/apps/bootstrap.g.bin > "$res/bootstrap/apps/bootstrap.g.bin"
 tar -xOf "$res/initramfs.cpio" garden/_build/apps/source.bin > "$part/source.bin"
 shasum -a 256 "$res/Image" "$res/initramfs.cpio" | cut -d' ' -f1 | xxd -r -p > "$res/build-images"
 # Ship the notices for the fonts and Unicode data in the disk's source graph.

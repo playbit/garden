@@ -930,7 +930,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `map T m` | `opt view T` | Borrow the whole object as writable [plain elements](#typed-mappings). Requires READ and WRITE. Failure gives `None`. |
 | `map slice T m` | `slice T` | Borrow the same elements read-only. Requires READ. Failure gives an empty slice. |
 | `endpoint T` | `wchan T, rchan T` | Take the cell’s boot pair once. All uses in a program must agree on the message type. Calling without a boot endpoint or taking it twice ends the cell. A direction the starter did not grant is closed. |
-| `std.start.envelope T` | `opt rchan T` | Take init’s marked service-grant reader once. Returns `None` if absent or already taken. Standard service openers share one read as `std.gateway.Boot`. Checking for the envelope leaves an ordinary `endpoint T` available. |
+| `std.start.envelope T` | `opt rchan T` | Take init’s marked service-grant reader once. Returns `None` if absent or already taken. Standard service openers share one read of [`std.start.Grants`](system.md#one-message-for-an-apps-service-grants). Checking for the envelope leaves an ordinary `endpoint T` available. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from Bedrock. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle Bedrock will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
@@ -950,6 +950,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `load T bytes off` | `T` | Read a number of type `T` from a `str` at byte offset `off`. |
 | `store bytes off v` | none | Write a fixed-size flat handle-free value to a `view byte`. Check bounds and links, then issue `dmb ish` before copying bytes. `load` also checks bounds. |
 | `std.blit dst src` | none | Copy a `str` into a `view byte` of the same length. Different lengths end the cell before copying. Overlap within one array or mapping works in either direction. Keep distinct mappings of the same bytes disjoint. This bulk copy has no publication barrier. |
+| `std.space.write space block bytes` | `int` | Borrow the sole live unmapped Space grant with READ and WRITE. Replace consecutive whole 2 MiB blocks starting at `block` and synchronously commit the Space. Return the generation or a negative error. On failure drop the last grant to abandon any pending edits. |
 | `std.space.read space block dst` | `int` | Borrow an unmapped Space grant. Copy a prefix of the specified committed block into `dst` (1 byte through 2 MiB). Return the block count at that revision, or a negative error with `dst` unchanged. |
 | `std.binary_cache.read digest` | `int, opt cap Memory` | Read a [cached executable](store.md#the-binary-cache) up to 2 MiB from the caller’s default store by its 32-byte SHA-256. Return the exact length and a frozen READ and DUPLICATE handle, or a negative error and `None`. The caller checks the expected program interface. |
 | `std.binary_cache.assets binary size catalog length` | `int` | Check a frozen executable's asset manifest. Return zero for no assets. Otherwise check the supplied public catalog of exactly `length` bytes and all required blob IDs, returning the slot count or a negative error. |
@@ -1961,8 +1962,11 @@ declaration requires a parameterless function and a string literal or
 string constant containing the 64 lowercase hexadecimal digits of the
 Bedrock binary's SHA-256. The all-zero digest is reserved for a program with
 no declaration. The checked build records the requirement. A staged
-root receives the sending end of `endpoint int` and sends 1 to declare
-startup complete. Before that it may [request desktop services](source.md#8-init-and-the-root-function)
+[offline root](system.md#two-handoffs-and-one-confirmation) receives the
+reader of `endpoint Startup`, where `type Startup = rec ready wchan int`.
+It receives one record and sends 1 on its writer to report readiness.
+A root using C init receives the sending end of `endpoint int` and sends 1
+directly. Before that it may [request desktop services](source.md#8-init-and-the-root-function)
 on the same endpoint. Its G children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
 
 `binary DIGEST` takes a named string constant containing a nonzero

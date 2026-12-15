@@ -24,12 +24,14 @@ def run(secret, alternate):
     def garden(op, *args, check=True):
         return pong.garden(op, instance, *args, check=check)
 
-    def boot(unlock=True, vault="_build/apps/vault.g.bin"):
+    def boot(unlock=True, vault="_build/apps/vault.g.bin", display=False):
+        roles = ("compositor=6", "gpu=7") if display else ()
+        apps = ("_build/apps/compositor.g.bin", "_build/apps/gpu.g.bin") if display else ()
         garden("boot", "offscreen=1", "service=0", "gateway=0", "source=1", "quic=2",
-               "gardenap=3", "vault=4", "clipboard=5",
+               "gardenap=3", "vault=4", "clipboard=5", *roles,
                "prog0=/garden/_build/tests/vault_client/reader.g.bin", "_build/apps/gateway.g.bin",
                "_build/apps/source.bin", "_build/apps/quicprovider.g.bin", "_build/apps/gardenap.g.bin",
-               vault, "_build/apps/clipboard.g.bin")
+               vault, "_build/apps/clipboard.g.bin", *apps)
         if not unlock:
             return
         subprocess.run(["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".vault"),
@@ -60,7 +62,7 @@ def run(secret, alternate):
         assert result.returncode and f"({code})" in result.stderr, result.stdout + result.stderr
 
     try:
-        boot()
+        boot(display=True)
         first, other = push("vault_client/first.g.bin"), push("vault_client/other.g.bin")
         large = push("swell.bin")
         assert first != other
@@ -70,7 +72,14 @@ def run(secret, alternate):
         start(other, "raw-parent", marker=b"vault fixture raw reader kept its channel")
         start(first, a, marker=b"vault fixture has no grant")
         start(first, a, "clipboard", marker=b"vault fixture has clipboard only")
-        refused("start", large, "too-large", "vault", "ram=2", code=-5)
+        window = push("vault_client/window.g.bin")
+        refused("start", large, "window", "client", "vault", "clipboard", "ram=2", code=-5)
+        graphical = start(window, "window", "client", "vault", "clipboard",
+                          marker=b"vault fixture connected to all three services")
+        rights = re.findall(r"^slot \d+: Channel ([^,]+),", garden("caps", graphical).stdout, re.M)
+        assert sorted(rights) == sorted(["SEND", "RECV"] * 2 + [
+            "SEND|DUPLICATE|TRANSFER", "RECV|DUPLICATE|TRANSFER"]), rights
+        start(window, "window", "client", marker=b"vault fixture opened direct scene")
         one = start(first, a, "vault", "clipboard", marker=b"vault fixture build 1 reads owner 1")
         adapter.wait_log(instance, b"vault fixture opened clipboard second")
         adapter.wait_log(instance, b"vault fixture quotas passed")
@@ -79,7 +88,7 @@ def run(secret, alternate):
         assert "RECV" in channel_rights and "SEND" in channel_rights
         assert all(r in ("SEND", "RECV") for r in channel_rights), channel_rights
         two = start(other, b, "clipboard", "vault", marker=b"vault fixture build 2 reads owner 2")
-        adapter.wait_log(instance, b"vault fixture also has clipboard")
+        adapter.wait_log(instance, b"vault fixture opened clipboard first")
         three = start(other, "third", "vault", marker=b"vault fixture build 2 reads owner 2")
         refused("start", other, "fourth", "vault", code=-5)  # AP occupies the fourth slot.
         # Both CHECK_IMAGE outcomes at capacity. A refusal leaves its writer live.

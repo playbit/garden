@@ -19,7 +19,7 @@ def main():
     name = "g3" + uuid.uuid4().hex[:8]
     label = "edited-clicker"
     namespace = "tests." + name
-    with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         profile = Path(tmp)
         env = dict(os.environ, GARDEN_PROFILE=tmp)
         tree = profile / "src"
@@ -223,7 +223,9 @@ def main():
             assert winner in targets, (winner, targets)
             for cell, incarnation in targets - {winner}:
                 call("stop", {"cell": cell, "incarnation": incarnation}, error=True)
-            call("stop", {"cell": winner[0], "incarnation": winner[1]})
+            stopped = call("stop", {"cell": winner[0]})
+            assert stopped == {"cell": winner[0], "incarnation": winner[1],
+                               "accepted": True, "observedGone": True}, stopped
             print("three concurrent starts returned distinct guarded targets", flush=True)
 
             tile = next(c for c in call("cells")["cells"] if c["name"] == "tile-0")
@@ -245,6 +247,24 @@ def main():
             quiet = start("plain.main", "quiet", client=True, wait=5)
             assert quiet["code"] == 0 and "first_frame" not in quiet, quiet
             print("wait reported both the replaced silent client and the immediate exit", flush=True)
+
+            # Only the waiting launcher can report how the child ended.
+            with ThreadPoolExecutor(1) as pool:
+                owner = pool.submit(start_from_client, dict(same, wait=5))
+                deadline = time.monotonic() + 5
+                while True:
+                    child = next((c for c in call("cells")["cells"] if c["name"] == "same"
+                                  and c["state"] in ("runnable", "waiting")), None)
+                    if child:
+                        break
+                    assert time.monotonic() < deadline
+                message = cli("stop", str(child["index"]))
+                end = owner.result()
+            assert (end["cell"], end["incarnation"]) == (child["index"], child["incarnation"]), end
+            assert end["how"] == "stopped" and end["code"] == -1, end
+            assert f'stop accepted for cell {end["cell"]}, incarnation {end["incarnation"]}' in message, message
+            assert "is gone" in message and "stopped" not in message, message
+            print("CLI saw disappearance and the waiting MCP client received its result", flush=True)
         finally:
             mcp.stdin.close()
             mcp.wait(timeout=15)

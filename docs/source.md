@@ -962,7 +962,9 @@ sequenceDiagram
   with `bedrock p` as its first statement. The operand is the SHA-256
   of the Bedrock executable, written as a lowercase hex string literal
   or a G string constant. It is part of the checked function and its source
-  closure. At startup the function takes `endpoint int`. Its SEND end
+  closure. The [offline first cell](system.md#two-handoffs-and-one-confirmation)
+  gives the root a reader for a startup record containing a readiness
+  writer. With C init the function takes `endpoint int`. Its SEND end
   authorizes one readiness message, the integer 1. Before declaring
   readiness the root may request a desktop once.
 - **Desktop services.** [The desktop root](../src/sys/desktop/root.g)
@@ -1019,8 +1021,9 @@ Home can inspect the instance and use Source. Its link cannot submit init
 requests for the operator and it receives no vault control. The G root
 can start other children before requesting desktop services. Bedrock chooses
 free slots for the services, and init targets controls at the recorded
-incarnation of each application. A minimal root that declares readiness
-without asking for services leaves the agent port with init for PING and HALT.
+incarnation of each application. When a root declares readiness without
+asking for services, C init retains the agent port for PING and HALT.
+The offline G first cell drops that port.
 
 After Home's first shown presentation, init acknowledges the frame on
 the supplied writer. Only then can the G root confirm readiness. A cursor
@@ -1118,7 +1121,10 @@ sequenceDiagram
 For a local G system, `garden stage <source-hash>` asks the trusted source
 cell to walk that immutable closure and check its root. The result names
 the executable code hash for the existing toolchain-specific build cache.
-Its authenticated metadata supplies the Bedrock requirement. This slice
+The root’s checked startup type selects the first cell. Both candidate
+images are pinned by digest in the build manifest. The compiler endpoint
+remains exclusive to the verified C bootstrap.
+The program’s authenticated metadata supplies the Bedrock requirement. This slice
 accepts the Bedrock in the local build manifest. Init follows the checked
 build edges and verifies each G binary and its program trailer. A content
 edge must match the manifest digest of the Source binary serving this build.
@@ -1138,6 +1144,7 @@ sequenceDiagram
   participant I as C init
   participant S as Source and local SDK
   participant B as Boot space
+  participant F as Selected first cell
   participant G as G root
   D->>I: Stage source hash
   I->>S: Verify source closure and Bedrock declaration
@@ -1146,11 +1153,11 @@ sequenceDiagram
   S-->>I: Checked builds with Bedrock requirement and program edges
   I->>B: Commit checked identities and bootstrap binaries to trial
   D->>B: Select by hash or activate current
-  B->>I: Bedrock boots the selected slot
-  I->>G: Start root with readiness endpoint
+  B->>F: Bedrock boots the selected slot
+  F->>G: Start root with readiness endpoint
   G->>G: Spawn chosen child with channel grant and check reply
-  G-->>I: Ready
-  I->>B: Confirm an automatic boot from current
+  G-->>F: Ready
+  F->>B: Confirm an eligible automatic boot from current
 ```
 
 - **The cache is init's default store**, a plain map, not a tree, so
@@ -1748,8 +1755,8 @@ Each of these is open to being overruled:
 16. **The source cell is the compiler.** A put must parse and check, so
     the graph's holder needs the front end; one cell then holds the
     build port.
-17. **C init bootstraps a local G root** with its readiness channel,
-    or wires the roles of a packaged system. The G root starts its children.
+17. **The selected first cell starts a local G root** with its readiness
+    channel. The G root starts its children. C init wires packaged systems.
     [G4](source_plan.md#g4-the-root-function-in-the-language) tracks the desktop conversion.
 18. **A function's own name is in its code hash** while the emitted code
     prints it.

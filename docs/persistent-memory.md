@@ -496,8 +496,9 @@ holder keeps running. Preserve the cause of refusal across the runtime
 and ACK. Test relief between refusal and sleep, release after a flush
 and a fragmented request. A free-page count alone cannot establish
 admission. Returning the failed attempt's own temporary credits must
-not sustain a retry loop. Check prolonged refusal with no peer traffic.
-Keep the choice of wakeup mechanism separate from 7c publication.
+not sustain a retry loop. The [admission experiment](measurements/storage-admission.md)
+tests a quiet link, including a failed direct pull that returns its own
+grants. Keep the choice of wakeup mechanism separate from 7c publication.
 
 Try local growth, an owed flush and bounded reclamation. Reuse the
 existing limit of 16 batches of up to 64 walk steps, stop on no

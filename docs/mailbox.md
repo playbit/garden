@@ -807,8 +807,8 @@ sequenceDiagram
   sys_ended`: the code, and `SYS_ENDED_READY` when it had rung
   `CELL_READY`. Without that flag the cell ended in its start, which is how a
   spawner learns that a cell it was given never ran its program. One
-  event waits per Cell object at most: an `ENDED` folds a `READY` its
-  holder has not taken yet. The object keeps the event and its holder's
+  event waits per Cell object at most. An `ENDED` folds a `READY` that
+  has yet to reach the holder's CQ. The object keeps the event and its holder's
   slot: a capability in transit takes a waiting event to the table it
   enters, and a dropped one hears nothing, its drop having ended the cell
   or found it ended. The events are delivered as the cell's own are,
@@ -833,6 +833,14 @@ sequenceDiagram
   queue when the handle moves. The result stays on the object. This lets
   [G](lang.md#cells) discard a notice when nobody waits, including a
   folded startup notice, without another queue.
+
+  A supervisor that needs the startup phase must keep the handle until
+  it reads `ENDED` or arrange to hand off the phase too. A fault before
+  and a fault after `CELL_READY` both yield code −2. If the CQ was full
+  and `ENDED` is still pending at transfer, the new holder gets the flag.
+  If it was posted, only the old queue has that notice, even when the
+  handle moves before anyone reads it. The [ring test](../bedrock/test/ring_test.c)
+  exercises both orders after a new occupant takes the worker's slot.
 
   ```mermaid
   sequenceDiagram

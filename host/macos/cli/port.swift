@@ -52,6 +52,7 @@ let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): the lar
 let CACHE_BINARY_MAX = 511 * 2_097_152 - 524_288 // INIT_BINARY_MAX (cell/init.h), startup RAM less SYS_POOL_MIN
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
+let INIT_E_NOGBOOT: Int64 = -41
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
 let INIT_E_ASSETS: Int64 = -35
 let SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
@@ -300,12 +301,15 @@ func writeAll(_ fd: Int32, _ bytes: [UInt8], _ count: Int) -> Bool {
 // The record, whole; a write that has no room for five seconds and the
 // turns of the others is a connection vzrun does not read, whose queue of
 // requests is full.
-func sendRecord(_ c: Connection, _ type: UInt32, _ payload: [UInt8]) throws {
+func sendRecord(_ c: Connection, _ type: UInt32, _ payload: [UInt8], until: UInt64 = .max) throws {
     let bytes = le32(type) + le32(UInt32(payload.count)) + payload
     var done = 0
     while done < bytes.count {
         var p = pollfd(fd: c.fd, events: Int16(POLLOUT), revents: 0)
-        if poll(&p, 1, Int32(5000 + othersMs)) <= 0 {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard now < until else { throw Failure("inspection timed out", lost: true) }
+        let wait = min(UInt64(5000 + othersMs), (until - now) / 1_000_000 + 1)
+        if poll(&p, 1, Int32(wait)) <= 0 {
             throw Failure("\(c.instance.name) takes no bytes: vzrun does not read this connection", lost: true)
         }
         let n = bytes.withUnsafeBytes { write(c.fd, $0.baseAddress! + done, bytes.count - done) }
@@ -317,10 +321,10 @@ func sendRecord(_ c: Connection, _ type: UInt32, _ payload: [UInt8]) throws {
 
 // Exactly n bytes, or nil when the wait for them passes the timeout or the
 // connection closes.
-func readExactly(_ fd: Int32, _ n: Int, timeoutMs: Int) -> [UInt8]? {
+func readExactly(_ fd: Int32, _ n: Int, timeoutMs: Int, until: UInt64) -> [UInt8]? {
     var out = [UInt8](repeating: 0, count: n)
     var done = 0
-    let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+    let deadline = min(until, DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000)
     while done < n {
         let now = DispatchTime.now().uptimeNanoseconds
         if now >= deadline { return nil }
@@ -339,14 +343,14 @@ func readExactly(_ fd: Int32, _ n: Int, timeoutMs: Int) -> [UInt8]? {
 // vzrun sends only to the connection that said RUNNER (garden agent), is
 // kept in runsAsked for its loop, whatever the caller waits for; a WAITING
 // moves the port's clock back and the wait goes on.
-func recvRecord(_ c: Connection, timeoutMs: Int) throws -> (type: UInt32, payload: [UInt8])? {
+func recvRecord(_ c: Connection, timeoutMs: Int, until: UInt64 = .max) throws -> (type: UInt32, payload: [UInt8])? {
     while true { // Bound: the gateway's records, each read in the time
-        guard let h = readExactly(c.fd, 8, timeoutMs: timeoutMs) else { return nil }
+        guard let h = readExactly(c.fd, 8, timeoutMs: timeoutMs, until: until) else { return nil }
         let type = u32(h[0..<4]), size = Int(u32(h[4..<8]))
         if size > AGENT_RECORD_MAX { throw Failure("a record of \(size) bytes from the gateway of \(c.instance.name)") }
         var p: [UInt8] = []
         if size > 0 {
-            guard let got = readExactly(c.fd, size, timeoutMs: timeoutMs) else { return nil }
+            guard let got = readExactly(c.fd, size, timeoutMs: timeoutMs, until: until) else { return nil }
             p = got
         }
         if type == AGENT_RUN_ASKED {
@@ -412,12 +416,12 @@ func refused(_ c: Connection, _ payload: [UInt8]) -> Failure {
 
 // The reply to a request: its DONE, with any EXITED on the way handled; nil
 // when none comes in time.
-func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRecord: ((UInt32, [UInt8]) throws -> Void)? = nil) throws -> Int64? {
+func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, until: UInt64 = .max, onRecord: ((UInt32, [UInt8]) throws -> Void)? = nil) throws -> Int64? {
     let deadline = portNow() + UInt64(timeoutMs + othersMs) * 1_000_000
     while true {
         let now = portNow()
         if now >= deadline { return nil }
-        guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
+        guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1, until: until) else { return nil }
         switch r.type {
         case AGENT_EXITED: exitedHandler(c.instance, try c.receivedExit(r.payload))
         case AGENT_DONE:
@@ -427,7 +431,8 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, onRec
             }
             return Int64(bitPattern: u64(r.payload[8..<16]))
         case AGENT_SHOT_TAKEN where request == AGENT_SHOT, AGENT_PIXELS where request == AGENT_SHOT,
-             AGENT_ROOT where request == AGENT_STAGE_SOURCE, AGENT_SOURCE_ERR where request == AGENT_START,
+             AGENT_CELL where request == AGENT_CELLS, AGENT_ROOT where request == AGENT_STAGE_SOURCE,
+             AGENT_SOURCE_ERR where request == AGENT_START,
              AGENT_SOURCE_OUT where request == AGENT_START, AGENT_STARTED where request == AGENT_START:
             guard let onRecord else { throw Failure("unexpected reply record", lost: true) }
             try onRecord(r.type, r.payload)
@@ -464,11 +469,9 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? 
     }
 }
 
-// EXITED records for seconds: the one for the cell asked about is returned
-// when it comes, every other one goes to the handler; nil at the deadline.
-// With no cell, every EXITED goes to the handler until the deadline (-w).
-func watchExited(_ c: Connection, seconds: Double, cell: UInt32?, incarnation: UInt64? = nil) throws -> Exited? {
-    if let incarnation, let end = c.startEnd, end.cell == cell && end.incarnation == incarnation { return end }
+// Only the exit of this exact launch answers its wait.
+func watchExited(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UInt64) throws -> Exited? {
+    if let end = c.startEnd, end.cell == cell && end.incarnation == incarnation { return end }
     let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1_000_000_000)
     // One sample of the clock for the comparison and the subtraction: with
     // two, the deadline can pass between them and the unsigned difference
@@ -478,7 +481,7 @@ func watchExited(_ c: Connection, seconds: Double, cell: UInt32?, incarnation: U
         guard let r = try recvRecord(c, timeoutMs: left) else { return nil }
         if r.type != AGENT_EXITED { throw Failure("a record of type \(r.type) while watching for a cell's end", lost: true) }
         let x = try c.receivedExit(r.payload)
-        if let want = cell, x.cell == want && (incarnation == nil || x.incarnation == incarnation) { return x }
+        if x.cell == cell && x.incarnation == incarnation { return x }
         exitedHandler(c.instance, x)
     }
     return nil
@@ -1154,20 +1157,26 @@ struct CellInfo { // struct sys_inspect_cell
     var line: String {
         if state == 0 { return "cell \(index): free, the last exit \(code); \(memory)" }
         return "cell \(index): \(name), \(stateName), \(exits) exits" + (holds.isEmpty ? "" : "; " + holds.joined(separator: ", "))
-            + (state == 3 ? ", exit \(code)" : "") + "; " + memory
+            + (state == 3 ? ", exit \(code)" : "") + ", incarnation \(incarnation); " + memory
     }
 }
 
-func cells(_ c: Connection) throws -> [CellInfo] {
-    let (records, result) = try request(c, AGENT_CELLS, [])
-    if result < 0 { throw Failure("Bedrock refused: \(result)") }
+func cells(_ c: Connection, until: UInt64 = .max) throws -> [CellInfo] {
+    // STOP relies on a complete listing to establish disappearance.
+    try sendRecord(c, AGENT_CELLS, [], until: until)
     var out: [CellInfo] = []
-    for r in records where r.type == AGENT_CELL && r.payload.count == 256 {
-        let p = r.payload
+    let count = try recvDone(c, for: AGENT_CELLS, timeoutMs: 10000, until: until) { _, p in
+        guard p.count == 256, u64(p[32..<40]) != 0, u32(p[4..<8]) < cellStates.count,
+              out.last.map({ $0.index < u32(p[0..<4]) }) ?? true else {
+            throw Failure("invalid CELL in inspection", lost: true)
+        }
         out.append(CellInfo(index: u32(p[0..<4]), state: u32(p[4..<8]), code: Int64(bitPattern: u64(p[8..<16])),
                             exits: u64(p[16..<24]), flags: u64(p[24..<32]), incarnation: u64(p[32..<40]), name: cstring(p[40..<232]),
                             share: u32(p[232..<236]), held: u64(p[240..<248]), limit: u64(p[248..<256])))
     }
+    guard let count else { throw Failure("cell inspection timed out or disconnected", lost: true) }
+    if count < 0 { throw Failure("Bedrock refused: \(count)") }
+    guard count == out.count else { throw Failure("incomplete cell inspection", lost: true) }
     return out
 }
 
@@ -2064,27 +2073,72 @@ func firstFrame(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UIn
     return hidden
 }
 
-// A STOP's, a PAUSE's or a RESUME's payload (cell/agent.h): the slot alone,
-// whichever cell runs there, which is what a person at a shell names; or
-// with an incarnation, struct agent_target, the cell a record showed, which
-// Bedrock refuses when another has started in the slot since. An agent's tools
-// send the second: its turn is seconds to minutes after what it read.
+// Only PAUSE and RESUME can still address whichever cell is in the slot.
 func target(_ cell: UInt32, _ incarnation: UInt64) -> [UInt8] {
     incarnation == 0 ? le32(cell) : le32(cell) + le32(0) + le64(incarnation)
 }
 
-// The cell ends as if it had exited; its EXITED follows, which the caller
-// may wait for with watchExited.
-func stop(_ c: Connection, cell: UInt32, incarnation: UInt64 = 0) throws {
-    try sendRecord(c, AGENT_STOP, target(cell, incarnation))
-    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the stop within 5 s", lost: true) }
+struct StopResult {
+    let cell: UInt32
+    let incarnation: UInt64
+    var observedGone = false
+    var inspectionError: Failure?
+
+    var line: String {
+        let accepted = "stop accepted for cell \(cell), incarnation \(incarnation)"
+        if observedGone { return accepted + ". That incarnation is gone." }
+        if let inspectionError { return accepted + ". Inspection failed. " + inspectionError.message }
+        return accepted + ". Disappearance was not confirmed within the wait."
+    }
+}
+
+// Freeze the target once. A racing replacement can cause a refusal, never
+// a retry against its successor. STOP gives no right to take a Cell result.
+func stop(_ c: Connection, cell: UInt32, incarnation: UInt64?, seconds: Double) throws -> StopResult {
+    let id: UInt64
+    if let incarnation {
+        guard incarnation != 0 else { throw Failure("stop requires a nonzero incarnation") }
+        id = incarnation
+    } else {
+        guard let current = try cells(c).first(where: { $0.index == cell }),
+              current.state != 0 && current.state != 3 else {
+            throw Failure("cell \(cell) is not running")
+        }
+        id = current.incarnation
+    }
+    try sendRecord(c, AGENT_STOP, target(cell, id))
+    guard let result = try recvDone(c, for: AGENT_STOP, timeoutMs: 5000) else {
+        throw Failure("no DONE for the stop within 5 s", lost: true)
+    }
     if result == INIT_E_ROLE {
         throw Failure("init refuses to stop cell \(cell): it holds a role of the root and ends with the instance")
     }
-    if result < 0 {
-        throw Failure("the stop was refused: \(result) (not a running cell, or init"
-            + (incarnation == 0 ? ")" : ", or the cell of incarnation \(incarnation) is not the one in slot \(cell) now)"))
+    if result == -8 { throw Failure("the guest restarted. Inspect its cells again before stopping one.") }
+    guard result == 0 else {
+        throw Failure("stop refused for cell \(cell), incarnation \(id) (\(result))")
     }
+
+    // DONE acknowledges the request. A slot in state DONE can still be
+    // tearing down. EXITED can be early, unrelated or missing altogether.
+    var answer = StopResult(cell: cell, incarnation: id)
+    // Include the whole inspection in the budget, even if the runner is
+    // sending WAITING or only part of a record. Discard a partial turn.
+    let deadline = (DispatchTime.now() + seconds).uptimeNanoseconds
+    do {
+        while DispatchTime.now().uptimeNanoseconds < deadline {
+            let current = try cells(c, until: deadline).first { $0.index == cell }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now >= deadline { break }
+            guard let current, current.state != 0, current.incarnation == id else {
+                answer.observedGone = true
+                break
+            }
+            usleep(UInt32(min(20_000, (deadline - now) / 1000)))
+        }
+    } catch let error as Failure {
+        answer.inspectionError = error
+    }
+    return answer
 }
 
 // A cell paused or resumed (cell/sys.h, "Pausing a cell"): what became of

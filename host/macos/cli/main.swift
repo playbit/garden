@@ -16,7 +16,7 @@
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
 //   garden retire [-n <name>] <data-label>
-//   garden stop [-n <name>] [-w <seconds>] <cell>
+//   garden stop [-n <name>] [-w <seconds>] <cell> [<incarnation>]
 //   garden pause|resume [-n <name>] <cell>
 //   garden build [-n <name>] <app> [<where>]
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
@@ -300,14 +300,22 @@ func startCommand(_ instance: Instance) throws {
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client)
 }
 
-// garden stop <cell>: the cell ends as if it had exited; its EXITED is
-// waited for, so the command says how it went.
 func stopCommand(_ instance: Instance) throws {
-    guard let first = rest.first, let cell = UInt32(first) else { throw Failure("garden stop <cell>") }
-    let c = try connect(instance)
-    defer { close(c.fd) }
-    try stop(c, cell: cell)
-    if let x = try watchExited(c, seconds: max(watchSeconds, 2), cell: cell) { say("garden: " + x.line) }
+    guard (1...2).contains(rest.count), let cell = UInt32(rest[0]), watchSeconds.isFinite else {
+        throw Failure("garden stop <cell> [<incarnation>]")
+    }
+    var incarnation: UInt64?
+    if rest.count == 2 {
+        guard let id = UInt64(rest[1]), id != 0 else { throw Failure("expected a positive incarnation") }
+        incarnation = id
+    }
+    // Unsolicited exits during the probe, STOP or inspection can describe
+    // any cell, including the next occupant of this slot.
+    exitedHandler = { _, _ in }
+    try withConnection(instance) { c in
+        let result = try stop(c, cell: cell, incarnation: incarnation, seconds: max(watchSeconds, 2))
+        say("garden: " + result.line)
+    }
 }
 
 // garden pause <cell>, garden resume <cell>: the cell paused, running no
@@ -341,11 +349,21 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
     let hash = try parseHash(digest)
     let bootstrap = standalone ? bundle + "/Contents/Resources/bootstrap" : "_build"
     _ = try push(c, binary: bootstrap + "/bedrock")
-    _ = try push(c, binary: bootstrap + "/apps/init.bin")
-    try sendRecord(c, AGENT_STAGE_SOURCE, hash)
     var trial: RootInfo?
-    let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000) { type, p in
-        if type == AGENT_ROOT { trial = try parseRoot(p) }
+    func stage() throws -> Int64? {
+        try sendRecord(c, AGENT_STAGE_SOURCE, hash)
+        return try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000) { type, p in
+            if type == AGENT_ROOT { trial = try parseRoot(p) }
+        }
+    }
+    // The checked root selects exactly one first cell before building.
+    var result = try stage()
+    if result == INIT_E_NOBINARY || result == INIT_E_NOGBOOT {
+        let image = result == INIT_E_NOGBOOT ? "bootstrap.g.bin" : "init.bin"
+        _ = try push(c, binary: bootstrap + "/apps/" + image)
+        // The push can collect Bedrock between staging requests.
+        _ = try push(c, binary: bootstrap + "/bedrock")
+        result = try stage()
     }
     if result == -39 { return false } // INIT_E_NOSOURCE
     if result == -40 { throw Failure("source stage failed: could not retain the local source closure and its blob receipts") }
