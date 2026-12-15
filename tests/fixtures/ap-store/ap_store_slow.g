@@ -9,6 +9,7 @@ fn main = {
   remote[0] = 2
   var state = ap.Session { id = local, envelope = ap.StoreEnvelope }
   state.peers[0] = ap.Member { peer = remote }
+  assert parked state
   let tx, requests = channel arr byte
   let responses, rx = channel arr byte
   var stream = quic.Stream { tx, rx }
@@ -57,6 +58,30 @@ fn consume input rchan arr byte, output wchan arr byte, timer std.quic.RetryCloc
 fn holdcontrol reader rchan arr byte, stop rchan bool = {
   let _ = recv stop
   drop reader
+}
+
+-- Buffer WaitRead so the worker parks in select before we fence it.
+-- A canceled select still owns its registrations until a case fires.
+fn parked state std.ap.Session -> bool = {
+  use sys.ap.store std.quic
+  let control, reader = channel arr byte 2
+  let done, stop = channel bool
+  let _ = try spawn cell holdcontrol reader stop
+  store.binding.control = Some control
+  let get, reads = channel arr byte 1
+  let put, inbox = channel arr byte
+  store.binding.worker = Some (spawn coro membership state (quic.Stream { get, inbox }))
+  let request = try decode quic.Header (try recv reads)
+  assert request.op == quic.WaitRead && store.binding.paired
+  store.fence ()
+  assert !store.binding.paired
+  assert send put (encode quic.Header { quic.WaitRead, quic.Again })
+  if let _ = recv reads then return false
+  assert send done true
+  store.settled ()
+  store.attempt = store.revision
+  print "selected store canceled an idle read before the QUIC reply\n"
+  true
 }
 
 -- Fragment the first Message prefix and its encrypted body on an admitted

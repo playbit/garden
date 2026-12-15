@@ -42,7 +42,6 @@ fn main = {
 fn wake -> bool = {
   use sys.ap.store std.quic std.mailbox
   let local, reader = channel mailbox.Packet 1
-  store.binding.output = Some reader
   var packet = mailbox.Packet { size = 8 }
   packet.bytes[0] = 8
   assert send local packet
@@ -50,7 +49,7 @@ fn wake -> bool = {
   let replies, rx = channel arr byte 2
   var s = quic.Stream { tx, rx }
   var r = std.ap.Reader { }
-  var pair = store.Round { pending = 1 }
+  var pair = store.Round { pending = 1, output = Some reader }
   assert send replies (encode quic.Header { quic.WaitRead, quic.Again })
   var data = arr 9 byte
   store data 0 quic.Header { quic.WaitRead, quic.Ok }
@@ -70,7 +69,6 @@ fn wake -> bool = {
     let h = try decode quic.Header (try recv requests)
     assert h.op == (if i == 2 then quic.Interrupt else quic.WaitRead)
   }
-  store.binding.output = None
   true
 }
 

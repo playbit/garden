@@ -233,12 +233,21 @@ const STORAGE_RETRY byte = 1
 
 -- One Send can await a receipt. Keep one local packet with its pair
 -- until ordered input drains. Rebinding discards it along with the timer.
+-- A canceled select stays registered until a case fires. The worker
+-- must own the reader even after End drops the global writer.
 type Round = rec
   remote arr 16 byte,
   pending u64,
   deadline MonoTime,
   retryat MonoTime,
+  output opt rchan std.mailbox.Packet,
   queued opt std.mailbox.Packet
+
+fn startpair h ref Binding, remote arr 16 byte -> Round = {
+  let output = h.output
+  h.output = None
+  Round { remote = remote, output = output }
+}
 
 -- Take ready output first so continuous input cannot starve it. Always
 -- consume the one WaitRead reply, even when bytes beat Interrupt.
@@ -248,7 +257,7 @@ fn waitinput s ref std.quic.Stream, r ref std.ap.Reader, pair ref Round -> std.q
   if !send s.out (encode quic.Header { op = quic.WaitRead }) then return quic.Lost, 0
   var reply = copy ""
   select {
-    recv binding.output message => {
+    recv pair.output message => {
       if let packet = message then pair.queued = Some packet else return quic.Lost, 0
       if !send s.out (encode quic.Header { op = quic.Interrupt }) then return quic.Lost, 0
       if let data = recv s.inbox then reply = data else return quic.Lost, 0
@@ -323,8 +332,9 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
   let zero = arr 16 byte
   r.idle = 10sec
   var retired = zero
-  var pair = Round { remote = peer state }
-  if !ap.equal pair.remote (arr 16 byte) && !bind binding generation state.id pair.remote then return
+  let initial = peer state
+  if !ap.equal initial zero && !bind binding generation state.id initial then return
+  var pair = startpair binding initial
   while current version {
     if pair.pending != 0 && monotime () >= pair.deadline then return
     if r.begin == r.end then {
@@ -351,7 +361,7 @@ fn events state ref std.ap.Session, s ref std.quic.Stream, r ref std.ap.Reader, 
             if !ap.equal remote zero && ap.equal remote retired then return
             if !ap.equal pair.remote zero then retired = pair.remote
             if !bind binding generation state.id remote then return
-            pair = Round { remote = remote }
+            pair = startpair binding remote
           }
         } else if op == ap.ACCEPTED || op == ap.UNAVAILABLE then {
           let seq = std.quic.crypto.paddedword frame 1
