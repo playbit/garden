@@ -178,8 +178,8 @@ void emit_runtime_enter(struct emitter* em) {
             "    }\n",
             em->boot_tag);
     }
-    if (em->revisions_tag)
-        ebuf_put(b, "    g_revisions_chan = g_events_open(G_REVISIONS, 0);\n");
+    if (em->changes_tag)
+        ebuf_put(b, "    g_changes_chan = g_events_open(G_REPLICA_CHANGES, 0);\n");
     if (em->frames_tag != 0) {
         ebuf_printf(b, "    g_frames_chan = g_events_open(%u, 0);\n", em->frames_tag);
     }

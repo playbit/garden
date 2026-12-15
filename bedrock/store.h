@@ -116,7 +116,7 @@ int store_space_listed(uint32_t space);
  * next flush is owed and the record's pages (ostore_born). A space that
  * is not new ends Bedrock: the caller asks. */
 int64_t store_space_born(uint32_t space);
-/* Deliver any discovery or unlink notice after all births and deletes. */
+/* Deliver the discovery notice after all births and deletes. */
 void store_notify(void);
 /* Room for every metadata change in one COMMIT, including a blockless one. */
 int                store_commit_room(uint32_t births, uint32_t deletes);

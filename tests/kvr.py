@@ -118,8 +118,10 @@ def stall(instances, peers):
     return leader
 
 
-def link(instances, cut, reload, pressure=(), stalled=False):
-    def exchange(writer=None):
+def link(instances, cut, reload, pressure=(), stalled=False, race=False):
+    identities = [None, None]
+
+    def exchange(writer=None, write_again=False):
         start = last = time.monotonic()
         if writer is not None:
             garden(instances[writer], "load", "_build/tests/kvrbench.bin")
@@ -151,7 +153,15 @@ def link(instances, cut, reload, pressure=(), stalled=False):
                         raise RuntimeError("invalid frame length")
                     if len(frames) < size:
                         break
-                    if kind == 104:
+                    if kind == 100:
+                        identities[i] = bytes(frames[8:24])
+                    elif kind == 101 and write_again and i != writer:
+                        # The hint is already on the wire. Hold OPEN until
+                        # the leader has a newer snapshot to serve.
+                        garden(instances[writer], "load", "_build/tests/kvrbench.bin")
+                        await_log(instances[writer], "kvrbench: staying")
+                        write_again = False
+                    elif kind == 104:
                         turns[i] += 1
                     elif kind == 105:  # CHANGED
                         changed[i] = bytes(frames[24:size])
@@ -166,6 +176,8 @@ def link(instances, cut, reload, pressure=(), stalled=False):
                     raise RuntimeError(f"incomplete frames or missing OVER, turns {turns}")
                 if writer is not None and not changed[writer]:
                     raise RuntimeError(f"missing CHANGED from peer {writer}")
+                if writer is not None and changed[1 - writer]:
+                    raise RuntimeError("peer echoed the root it just pulled")
                 settled = True
             if quiet >= 1.4:
                 if cut:
@@ -191,10 +203,16 @@ def link(instances, cut, reload, pressure=(), stalled=False):
                 await_log(name, "kvrretry: refused first batch")
             garden(instances[leader], "load", "-w", "10", "_build/tests/hello.bin")
             roots = exchange()
+            # Only an owner with a different result needs to send CHANGED.
+            # Verify both actual hashes, including the quiet owner's.
+            merged = []
             for name in instances:
                 await_log(name, "kvrretry: recovered both rows")
-            assert roots[0] and roots[0] == roots[1] and len(roots[0]) == 32, roots
-            print("resumed both streams, matched root", roots[0].hex())
+                digest = re.search(r"kvrretry: recovered both rows ([0-9a-f]{64})", console(name))
+                merged.append(bytes.fromhex(digest[1]))
+            assert merged[0] == merged[1], merged
+            assert {root for root in roots if root} == {merged[0]}, roots
+            print("resumed both streams, matched root", merged[0].hex())
         if pressure:
             direct, live = instances
             for name, refusal in ((direct, "pull failed, error -5"),
@@ -217,6 +235,13 @@ def link(instances, cut, reload, pressure=(), stalled=False):
             if "cell 2 ended" in log.split("kvrbench: staying")[-1]:
                 raise RuntimeError(log[-3000:])
             print("direct and live-owner pulls resumed on the same link")
+        if race:
+            leader = int(identities[0] > identities[1])
+            follower = 1 - leader
+            exchange(writer=follower)  # boot 2 exits
+            exchange(writer=follower)  # boot 3 stays to apply the merge
+            exchange(writer=leader, write_again=True)
+            check_owner(console(instances[follower]), 1010, 4020)
         if reload:
             # Keep the same idle link. The first commit reaches an unowned
             # store. The second must go back through the first live owner.
@@ -266,7 +291,7 @@ def backpressure():
             link(names, False, False, stalled=True)
 
 
-def run(interrupt, tight=False):
+def run(interrupt, tight=False, race=False):
     with ExitStack() as disks:
         names = pair(disks, tight)
         for boot in range(1, 3 if interrupt or tight else 5):
@@ -296,7 +321,9 @@ def run(interrupt, tight=False):
                         pressure.append(re.search(r"cell (\d+): .*/recordroom.bin,",
                                                   garden(name, "cells"))[1])
                 cut = interrupt and boot == 1
-                link(names, cut, reload=interrupt and not cut, pressure=pressure)
+                link(names, cut, reload=interrupt and not cut, pressure=pressure, race=race)
+                if race:
+                    return
                 if tight or cut:
                     continue
                 rows = 1010 if interrupt else 1000 if boot % 2 else 10
@@ -323,5 +350,6 @@ def run(interrupt, tight=False):
 if __name__ == "__main__":
     backpressure()
     run(True)
+    run(False, race=True)
     run(False)
     run(False, tight=True)

@@ -313,7 +313,7 @@ def main():
         changing = re.search(r"mutable child ([0-9a-f]{32})", log).group(1)
         run_boot(duplicate, f"store {changing[:16]} is a tree now", True, "blobdiscovery",
                  Path(temp) / "retype.peer")
-        print("ordinary raw child became a tree under its original watch")
+        print("replicator detected an ordinary raw child becoming a tree")
         pressure = Path(temp) / "pressure.img"
         with pressure.open("wb") as file:
             file.truncate(256 << 20)

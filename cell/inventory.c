@@ -13,8 +13,8 @@ static enum { IDLE, BUILDING, WALKING, WAITING } phase;
 static bool pulling;
 static enum { INVENTORY, SNAPSHOT, DIRECT } source;
 
-/* The bit in the revision stream names a slot, never a capability. */
-static int64_t watches[64];
+/* Only the selected account watches a handle between reads. */
+static int64_t selected;
 
 /* OWNER is a one-shot proof of identity. Leave no handle or mapping
  * behind to interfere with a subsequent direct pull or retirement. */
@@ -29,61 +29,65 @@ bool cell_replica_identify(int64_t grant, void* id) {
     return ok;
 }
 
-uint64_t cell_replica_revision(int64_t handle) {
-    for (uint32_t i = 0; handle > 0 && i < 64; i++)
-        if (watches[i] == handle)
-            return UINT64_C(1) << i;
-    return 0;
+bool cell_replica_revision(int64_t handle) {
+    return selected && handle == selected;
 }
 
-void cell_replica_unwatch(int64_t slot) {
-    if (slot >= 0 && slot < 64 && watches[slot]) {
-        cell_assert(cell_space_close(watches[slot]) == 0);
-        watches[slot] = 0;
+void cell_replica_unwatch(void) {
+    if (selected) {
+        cell_assert(!cell_space_close(selected));
+        selected = 0;
     }
 }
 
-/* A new map precedes release of the previous one. A commit during
- * replacement either appears in it or has a revision on the new handle. */
-static int64_t watch(int64_t slot, int64_t h, bool selected, uint8_t* root) {
-    int64_t  r = h;
-    uint64_t va = 0;
-    if (h > 0) {
-        struct sys_space_info info;
-        va = cell_space_reserve(h, 1);
-        r = va ? cell_space_snapshot_at(h, 0, 1, va, &info) : SYS_E_FULL;
-        if (r == 0 && (info.flags & SYS_SPACE_DELETING))
-            r = SYS_E_INVALID;
+/* Consume h. Only a successful selected read keeps it, replacing the
+ * previous watch after the new snapshot is pinned. */
+static int64_t read_root(int64_t h, uint8_t* root, uint64_t* generation) {
+    if (h < 0)
+        return h;
+    struct sys_space_info info;
+    uint64_t              va = cell_space_reserve(h, 1);
+    int64_t               r = va ? cell_space_snapshot_at(h, 0, 1, va, &info) : SYS_E_FULL;
+    if (!r) {
         const uint64_t child = SYS_SPACE_PRIVATE | SYS_SPACE_DELETABLE;
-        if (!r && selected && ((info.flags & (SYS_SPACE_NEW | child)) != child || !info.generation))
+        if ((info.flags & (SYS_SPACE_NEW | SYS_SPACE_DELETING))
+            || (generation ? (info.flags & SYS_SPACE_PRIVATE) != 0
+                           : (info.flags & child) != child || !info.generation))
             r = SYS_E_INVALID;
-        if (r < 0)
-            cell_assert(cell_space_close(h) == 0);
     }
-    if (r < 0 && r != SYS_E_INVALID)
-        return r;
-    cell_replica_unwatch(slot);
-    watches[slot] = r < 0 ? 0 : h;
-    if (r < 0)
-        return r;
-    uint32_t flags = 0;
-    return kv_root_hash((const uint8_t*)(uintptr_t)va, 0, &flags, root) == 0
-        && (flags & KV_ROOT_TREE);
+    if (!r) {
+        uint32_t flags;
+        r = !kv_root_hash((const void*)(uintptr_t)va, 0, &flags, root) && (flags & KV_ROOT_TREE);
+        if (generation)
+            *generation = info.generation;
+        else {
+            cell_replica_unwatch();
+            selected = h;
+            return r;
+        }
+    }
+    cell_assert(!cell_space_close(h));
+    return r;
 }
 
-int64_t cell_replica_watch(int64_t slot, const uint8_t* id, size_t len, uint8_t* root, size_t cap) {
-    if (slot < 0 || slot >= 64 || len != 16 || cap != SHA256_SIZE)
+int64_t cell_replica_root(
+    const uint8_t* id, size_t len, uint8_t* root, size_t cap, uint64_t* generation) {
+    *generation = 0;
+    if (len != 16 || cap != SHA256_SIZE)
         return SYS_E_INVALID;
     uint64_t words[2];
     memcpy(words, id, sizeof words);
-    return watch(slot, cell_space_open(0, words), false, root);
+    return read_root(cell_space_open(0, words), root, generation);
 }
 
 int64_t cell_replica_selected(int64_t grant, uint8_t* root, size_t cap) {
     if (grant <= 0 || cap != SHA256_SIZE)
         return SYS_E_INVALID;
     int64_t h = cell_cap_clone(grant, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE);
-    return watch(0, h, true, root);
+    int64_t r = read_root(h, root, NULL);
+    if (r == SYS_E_INVALID)
+        cell_replica_unwatch();
+    return r;
 }
 
 static int64_t start(bool pull, uint64_t now, uint64_t replica) {

@@ -2,7 +2,7 @@
 
 A snapshot window selects a committed revision at map time. Its
 read-only grant can come and go. The replicator reads a tree's root
-hash through a watch on the meta page.
+hash from the committed meta page.
 [Pool rules](#2-the-pools-rules) · [Meta page format](store.md#the-meta-page-page-0)
 
 ## 1) The model
@@ -85,11 +85,14 @@ tree root whose entry's hash is not its top hash.
 
 `kv_root_hash(page0, root, flags, hash)`: from the bytes of a meta page,
 without opening the store, the flag and the hash of a root: for a reader
-that has the page and nothing else, which the replicator's watch is.
+that has the page and nothing else.
 
 ## 4) The replicator
 
-The watch pins block zero. On `REVISION`, map through a fresh handle
+[Raw discovery](kvr.md#discover-committed-stores) snapshots block zero
+only while reading a changed Space. Close the handle to release its
+window and revision pin. The selected account keeps a block-zero
+watch. On `REVISION`, map through a fresh handle
 before closing the old watch. Keep the old watch if the map fails.
 A concurrent commit can notify the new handle and cause another remap.
 `kv_root_hash` reads the committed root from this page alone. A session

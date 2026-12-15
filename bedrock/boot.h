@@ -28,7 +28,7 @@ void boot_programs_load(void);
 uint32_t boot_space_index(void);
 /* Whether id is the boot space's: SPACE_OPEN refuses it, since whoever
  * writes the boot space chooses the Bedrock binary that runs as PID 1; init has it
- * from Bedrock's WORDS message, the replicator, which watches every space,
+ * from Bedrock's WORDS message, the replicator, which inspects visible Spaces,
  * opens it with READ alone, and no other cell has it. */
 int boot_space_is(const uint64_t id[2]);
 /* Then: a word that means nothing on the line Bedrock got ends Bedrock with a
