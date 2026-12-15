@@ -169,8 +169,10 @@ the current path until each consumer has a replacement.
 3. **Move the consumers independently.** Let supervisors account for
    the children they start. Preserve client teardown before reusing a
    connection, vault grant retirement before regrant and first-frame
-   acknowledgement before boot confirmation. Replace exit-triggered
-   [replication scans](kvr.md#progress-without-cell-exits) and
+   acknowledgement before boot confirmation. For [raw replication](kvr.md#progress-without-cell-exits),
+   retire bindings on Channel closure and prove discovery, grant
+   release and capacity recovery on an idle link. Remove init's
+   replicator forwarding and name test as soon as those pass. Move
    [agent broadcasts](m6.md#targeted-completion-and-live-inspection)
    separately. Keep the incarnation check on external controls.
 4. **Remove the ordered stream.** Once all callers and fixtures have
@@ -322,7 +324,8 @@ proceed alongside Channel placement. Each consumer has its own test.
 flowchart LR
   C["Cell completion after release"] --> G["G4 supervision and worker churn"]
   C --> A["Targeted launch results"]
-  S["Store discovery and retry"] --> D["Delete global exit reporting"]
+  S["Store discovery, bindings and retry"] --> R["Remove replication forwarding"]
+  R --> D["Delete global exit reporting"]
   G --> D
   A --> D
 ```

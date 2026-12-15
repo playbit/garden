@@ -216,33 +216,131 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
 
 ### Progress without cell exits
 
-**Planned for the raw link.** Today [`bootmessage`](../src/sys/replicator.g)
-uses `EXITED` to forget owners, discover stores and retry pending pulls.
-Init even examines the printed name of a spawned cell to decide whether
-to wake the replicator. [Retiring global reporting](cells_plan.md#23-retire-global-exit-reporting)
-requires separate answers to those questions.
+**Raw link design, 2026-12-14.** The preceding sections describe the
+implementation. The target is to synchronize a store while its app is
+running, after it quits and when it starts again. A user can free space
+in an unrelated app and have a stalled pull resume on the same idle link.
+No step requires a cell to exit.
 
-- Keep `REVISION` for committed content and retirement of a watched
-  Space. Discover a newly visible store even if its creator keeps running.
-- A live app can drop its last conflicting grant. A dying app can leave
-  the grant in a message. Retry when access may have changed, including
-  after a queued grant is discarded. Reinspect holders and let Bedrock
-  enforce exclusion on every writable map.
-- Retire the owner connection on closure or explicit replacement.
-  Cover idle owners as well as an outstanding APPLY. A late reply from
-  an old session must never affect a replacement in the same slot.
+#### Bind an owner to one store
 
-First test a coalesced indication that the visible Spaces or relevant
-holdings may have changed. Arm before inspecting, or compare a generation
-when sleeping, so a change during a paged scan cannot be missed. An idle
-watch must sleep. The replicator's own scans and temporary grants must
-not cause a retry loop. Measure wakeups and scans under unrelated churn.
-If rescans dominate, compare a targeted retry on a blocked Space while
-retaining discovery of new stores. The notification interface is open.
+The [boot binding](../cell/kv.c) applies to the default store. Holding
+a grant to a second Space says nothing about where APPLY will write.
+Have the trusted starter associate the actual default store it grants at
+launch with a fresh APPLY Channel. Alternatively, derive the identity
+from a grant delivered with an authorized binding, as in the
+[selected replica](#one-selected-replica). A caller-supplied ID alone
+cannot designate a writer. Test an owner that also holds a different
+tree and verify the other tree's sentinel.
 
-Prove progress with no unrelated traffic and no timer. Repeat with a
-transfer to another holder, pressure, unlink and a saturated peer.
-Keep private Spaces excluded and the selected account path independent.
+Keep at most one active binding per store. Refuse a second offer unless
+the starter explicitly replaces the first. With a binding, collect from
+a committed snapshot and wait for the owner's ACK. Observe closure even
+while idle. On closure or replacement, retire the old Channel, abandon
+any outstanding ACK and keep unfinished work pending. Finish the old
+peer exchange at a safe frame boundary. A late reply cannot complete a
+new session, even in the same cell slot. If an old reader can still
+use an unacknowledged batch, isolate its Memory before sending another
+batch. Exercise the full owner table alongside boot and peer traffic
+without requiring a select arm per owner.
+
+Without a binding, try the direct pull. [Bedrock](../bedrock/space.c)
+checks exclusion at the writable mapping. On refusal after HAVE, end
+the peer exchange, release temporary handles and wait locally. A new
+binding can make a pull possible even if the grant count never changes.
+With no binding, moving a conflicting grant between a queue and a cell
+still excludes a direct writer. Neither transfer needs a holder scan.
+The selected private store always requires its owner.
+
+```mermaid
+sequenceDiagram
+    participant A as App
+    participant Q as Channel
+    participant B as Bedrock
+    participant R as Replicator
+    A->>Q: Move Space grant
+    A->>B: Exit
+    R->>B: Request writable mapping
+    B-->>R: BUSY
+    Q->>B: Release queued grant
+    B-->>R: Retry may succeed
+    R->>B: Request writable mapping again
+    B-->>R: Granted if still available
+```
+
+#### Retry on a change that can help
+
+| Why work stopped | What can make it progress |
+|---|---|
+| A conflicting grant exists | The last conflict clears, including discard of a queued grant, or an owner offers a binding. |
+| Physical admission failed | The [storage allocator](persistent-memory.md#pressure-and-addresses) can admit more work, even if the released reservation belonged to another Space. |
+| The owner refused a batch at its local limit | The owner signals Retry on the current binding when its budget increases. |
+
+Keep the wanted root until success or retirement. Arm interest with the
+refusal or compare a generation before sleeping. A change between the
+failed attempt and sleep must be observable, even after its temporary
+handle closes. Coalesce wakes, recheck on retry and cancel interest
+when work ends. A wake grants no rights and reserves no capacity. The
+notification interface remains open.
+
+The leader can start another round. A follower can request one by
+repeating CHANGED for a known store, even with the same root. The leader
+grants a turn independently of whether it needs to pull. A fresh hint
+clears cached NONE. After a transient serving failure, repeat the hint
+once service can resume. A refusal alone never triggers a round. Keep
+unknown hints harmless, suppress echoes of local merges and preserve
+the [bounds on crossed writes](measurements/port-output.md#what-the-peer-needs-to-hold).
+
+#### Discover committed stores
+
+**Prefer B for the raw link.** In the [guest comparison](measurements/kvr-discovery.md)
+an idle watch by itself prevented `SYS_COMMIT_UNHELD` retirement.
+Short-lived snapshots let retirement proceed between reads. They cost
+an extra scan on sparse changes, particularly with many private Spaces.
+
+Enumerate committed, visible Spaces at startup. Discover publication
+while the creator stays alive. Observe retirement, including removal
+through an ancestor. Keep private, new and deleting Spaces out of the
+raw set. Consume the pending wake before scanning, with further changes
+latched, or compare a generation when sleeping. A concurrent change
+behind the cursor must cause another pass. If the bounded table fills,
+retry discovery when a slot frees up.
+
+- **A. Watch individual Spaces.** Invalidate enumeration on membership
+  changes. Keep block zero mapped for each eligible Space, including
+  those that might become trees. Use `REVISION` for committed changes.
+- **B. Watch the collection.** Coalesce visible publication, change and
+  retirement. Compare IDs and committed generations on enumeration.
+  Read changed roots through short-lived block-zero snapshots. Remember
+  only the revision actually read. Retry a failed read. A reused record
+  index cannot identify a store.
+
+Both designs pin consistent session snapshots. Keep ordinary snapshot
+readers and account selection unchanged. First test B with a real wake
+and a G reader. The comparison simulated the wake. Coalesce changes
+while the reader is busy. Require silence on private churn alone and
+no new round for a root just merged locally. Test metadata-only births,
+unlink, full queues and a commit behind the cursor. Measure wakeups,
+scan cost and commit latency under load. Retire the raw watch table,
+mask and remapping code with the successful switch. Keep the shared
+snapshot support used by the selected store.
+
+#### Retirement order
+
+1. Prove bindings and direct admission. Delete the joins over Space
+   objects and capability tables, holder subtraction and lowest-cell
+   selection. Keep inspection for discovery while it has a caller.
+2. In parallel, prove follower retry, discovery and the two kinds of
+   capacity recovery. On [the production link](../tests/kvr.py), release
+   reservations while the pressure cell lives and raise an owner's
+   limit without starting `hello`. Exercise both peer roles, a saturated
+   link, unchanged roots and prolonged refusal. Require quiet after
+   convergence and during a persistent block.
+3. With all paths working together, delete raw `EXITED` handling,
+   [init's forwarding and name test](../apps/init.c) and tests waiting
+   for exit log lines. Keep other [exit consumers](cells_plan.md#23-retire-global-exit-reporting)
+   independent. Consider removing the AP's physical retry timer only
+   after proving equivalent progress for the selected store.
 
 ## 4) The engine's collect mode
 

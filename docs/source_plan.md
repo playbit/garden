@@ -151,8 +151,12 @@ or run headless by editing G alone. Keep each step runnable.
    [cache](store.md#the-binary-cache) and existing data identities.
    Exercise a miss, a hit, replacement and retirement. Deliver restricted
    grants only to verified recipients. Preserve the replicator's writer
-   exclusion until equivalent enforcement exists. Move session wiring
-   into the desktop. Remove each superseded exchange with its last caller.
+   exclusion until equivalent enforcement exists. When composing a
+   [raw link](kvr.md#bind-an-owner-to-one-store), associate the actual
+   store granted at launch with the owner's APPLY Channel. Exercise a
+   replacement with an old reply outstanding. Keep cell enumeration
+   and exit forwarding out of the G starter. Move session wiring into
+   the desktop. Remove each superseded exchange with its last caller.
 7. **Switch the package.** Pass the desktop, build, launch and recovery
    transcripts. Change a child, stage and activate the new root, then boot
    the previous desktop offline. Exercise existing version 2 and 3 slots
