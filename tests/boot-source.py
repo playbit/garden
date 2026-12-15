@@ -243,7 +243,10 @@ def exercise(tmp, name, packaged):
         garden("src", "import", tree)
         wrong_bedrock, wrong_code = re.findall(HEX, garden("src", "hash", "main", "system.main"))
         for label in ("cold", "warm"):
+            assert "different Bedrock" in garden("run", "system.main", ok=False)
             assert "different Bedrock" in garden("start", wrong_code, label, ok=False)
+        assert "pin app/system.main@main:" not in garden("binaries")
+        garden("src", "build", "system.main")  # Export for another Bedrock is still valid.
         assert "Bedrock" in garden("stage", wrong_bedrock, ok=False)
         assert garden("roots") == slots
         (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')

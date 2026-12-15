@@ -924,7 +924,9 @@ static int export_cached(
         }
         if (memory > 0)
             cell_cap_drop(memory);
-        if (r < 0)
+        if (link && r == SYS_E_UNSUPPORTED)
+            out_put(g->err, "source: the program requires a different Bedrock binary\n");
+        else if (r < 0)
             out_printf(g->err, "source: cache lookup failed (%lld)\n", (long long)r);
         return r < 0 ? 2 : 0;
     }
@@ -1015,7 +1017,10 @@ static int source_build(struct graph* g, const struct source_request* q) {
                 cell_msg_recv(channel, 1);
                 r = cache_reply(channel, deadline, NULL, NULL);
             }
-            if (r < 0) {
+            if (link && r == SYS_E_UNSUPPORTED) {
+                out_put(g->err, "source: the program requires a different Bedrock binary\n");
+                status = 2;
+            } else if (r < 0) {
                 out_printf(g->err, "source: cache commit failed (%lld)\n", (long long)r);
                 status = 2;
             } else if (link)
