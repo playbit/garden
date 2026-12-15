@@ -91,9 +91,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
     var g = held
     data.live = true
     data.begin ()
-    data.machines[0] = data.Machine { here = true }
-    data.add (ref data.machines[0].name) "This instance"
-    data.nmachines = 1
+    members { }
     serve w (ref g) (ref h) services
   }
   print "home: no gateway on the line: the sample's data (sys.home.sample)\n"
@@ -209,7 +207,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
           llm.gone ()
         }
         recv services.poked event => if event then { } else services.poked = None
-        recv services.account reply => if let packet = reply then sign_in.reply packet else {
+        recv services.account reply => if let packet = reply then accountreply packet else {
+          members { count = (if visible.count == 0 then 0 else 1) }
           services.account = None
           services.commands = None
           sign_in.disconnected ()
@@ -488,7 +487,7 @@ fn here -> Place = {
     p.id = selcell
     p.incarnation = selinc
   }
-  if selected == PageMachine then p.id = selmachine
+  if selected == PageMachine then p.id = machinekey selmachine
   p
 }
 
@@ -536,7 +535,7 @@ fn visit p Place = {
   if t != current then pickthread t
   match p.kind {
     PageCell => opencell p.id p.incarnation
-    PageMachine => { if p.id < data.nmachines then selectmachine p.id else choose PageInstances }
+    PageMachine => restoremachine p.id
     PageNode => {
       choose PageSource
       gonode p.node
@@ -801,6 +800,66 @@ fn choose kind Page = {
   selected = kind
   depth = 0
   nochip = false
+  std.ui.again ()
+}
+
+-- History and presses keep a key for one continuously present boot.
+-- Indices can move and a replacement can immediately occupy the same slot.
+-- Above the cell keys (100000 + slot).
+global nextmachine int = 1000000
+
+global visible std.instances.View
+
+fn machinekey m int -> int = if data.live && m > 0 then data.machines[m].key else 10 + m
+
+fn restoremachine key int = {
+  for i in 0..data.nmachines {
+    if machinekey i == key then {
+      selectmachine i
+      return
+    }
+  }
+  choose PageInstances
+}
+
+-- Sign-out can precede the next membership delivery. Withdraw the
+-- previous account's rows and selection before Home draws again.
+fn accountreply packet str = {
+  if packet.len < 9 then return
+  if packet[0] == std.account.MEMBERS then {
+    if let rows = decode std.instances.View packet[9..packet.len] then members rows
+  } else {
+    sign_in.reply packet
+    if packet[0] == std.account.STATUS && sign_in.name.len == 0 then members { }
+  }
+}
+
+fn members rows std.instances.View = {
+  if rows.count > 32 || rows.online > 1 || rows.online == 0 && rows.count > 1 then return
+  let key = if selected == PageMachine then machinekey selmachine else 0
+  var machines = arr 32 data.Machine
+  machines[0].here = true
+  data.add (ref machines[0].name) (if rows.count > 0 && rows.online == 0 then "Local (offline)" else "This instance")
+  for i in 1..int rows.count {
+    let id = rows.ids[i]
+    let old = std.instances.find visible id
+    if visible.generation == rows.generation && old > 0 then {
+      machines[i] = data.machines[old]
+    } else {
+      machines[i].key = nextmachine
+      nextmachine = nextmachine + 1
+      data.add (ref machines[i].name) "Instance "
+      let hex = "0123456789abcdef"
+      for b in id[0..4] {
+        push machines[i].name hex[int b / 16]
+        push machines[i].name hex[int b % 16]
+      }
+    }
+  }
+  visible = rows
+  data.machines = machines
+  data.nmachines = if rows.count == 0 then 1 else int rows.count
+  if key != 0 then restoremachine key
   std.ui.again ()
 }
 

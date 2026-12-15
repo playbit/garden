@@ -29,8 +29,11 @@ Home shows three things, each a root of its sidebar:
 In [one Garden across many instances](machines_plan.md#one-garden-across-many-instances),
 Source refs and file systems belong to the account. Two VMs on one Mac
 and three hosted instances give every connected Home the same five
-rows under Instances. Each window keeps its own selection. Home today
-shows only the local instance.
+rows under Instances. Each window keeps its own selection. A silent peer
+can remain listed until its connection times out. Once Home loses its own
+connection it shows **Local (offline)**, withdraws remote rows and clears
+any remote selection. A fresh account snapshot repopulates the list.
+Remote rows have no cell tree or controls.
 
 ```mermaid
 flowchart TB
@@ -1299,7 +1302,7 @@ shows what the system answers and leaves the rest out:
 | the cells that run a definition | for a program and its `main` only: the cells a run started under its name |
 | a namespace's hash and edges | its comment and its definitions: `show` and `find` take a definition |
 | the cells as they are now | the cells init started and the gateway's starts, asked again whenever the gateway tells the home that one started or ended; a cell another cell spawned shows when the next of those is told, or when Instances is pressed |
-| the running instances of the Garden, and its name | "This instance" in the sidebar. The live top bar offers optional Playbit sign-in and shows the admitted account’s display name or confirmed email. |
+| running instances | [Account membership](../ap/guest.md#instance-discovery) supplies connected peers. Only “This instance” expands into cells. The top bar shows the admitted account’s display name or confirmed email. |
 | when a thread was last written to | "Just now" within a run, nothing after a restart: Home does not persist the thread timestamp |
 | whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |
 | the cells that run a thread | none: a cell follows no ref |

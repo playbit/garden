@@ -41,7 +41,7 @@ type Connection = rec
   pending opt wchan std.quic.ConnOffer,
   port Port,
   reply opt wchan std.quic.StreamOffer,
-  streams arr 8 Stream
+  streams arr std.quic.streams.SLOTS Stream
 
 type Retry = rec due MonoTime, port Port, reply opt wchan std.quic.StreamOffer
 

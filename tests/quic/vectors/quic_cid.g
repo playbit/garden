@@ -132,7 +132,9 @@ fn routing = {
         conns[i].live = true
         conns[i].peer = std.quic.device.Address { d.port, d.ip }
         let s = ref sys.quic.states[i]
-        s = std.quic.transport.State { result = std.quic.Ok, senttopeer = true }
+        -- These two provider slots start zeroed. Avoid a full State temporary.
+        s.result = std.quic.Ok
+        s.senttopeer = true
         s.local[0] = byte (i + 1)
         s.hs.params.hastoken = true
         s.cids[0].valid = true

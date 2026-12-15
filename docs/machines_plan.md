@@ -70,10 +70,10 @@ the results into the permanent documents.
 
 ### Finding the running instances
 
-Give [Home](home.md) and, later, the placer one view of the account's
-live instances. Sign-in and connectivity drive membership. It must work
-without Home or a gateway on the joining instance. A disconnected Home
-can still show its own instance and must distinguish stale information.
+[Home](home.md) uses the [account view](../ap/guest.md#instance-discovery)
+that the placer can later consume. Sign-in and connectivity drive
+membership in the AP cell. A headless instance needs neither Home nor a
+gateway for discovery. A disconnected Home shows just its offline local row.
 
 ```mermaid
 flowchart LR
@@ -83,8 +83,8 @@ flowchart LR
   A -->|Source refs and file systems| R["Local replicas on each instance"]
 ```
 
-Start with the AP's [Joined and Presence](../ap/protocol.md) for a
-snapshot followed by ordered changes. A peer ID lasts one topic
+The AP's [Joined and Presence](../ap/protocol.md) supply a snapshot
+followed by ordered changes. A peer ID lasts one topic
 membership. A rejoin can change it within a boot. Keep one row per
 running instance, including the local one. A reboot starts a new
 instance even if the name and disk are reused. Never apply an old

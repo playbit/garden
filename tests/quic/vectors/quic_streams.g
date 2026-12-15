@@ -194,25 +194,27 @@ fn concurrency = {
   for i in 0..4 { assert std.quic.streams.open st == i }
   assert std.quic.streams.open st == -1
   assert !payload 16 0 "" true
+  assert control 18 6 0 0
+  assert std.quic.streams.open st == 4 && std.quic.streams.open st == -1
   assert !payload 17 0 "" true
   assert !payload 3 0 "" true
   assert payload 13 0 "last" false
   for i in 0..4 {
-    assert std.quic.streams.accept st == 4 + i
-    assert st.slots[4 + i].id == 4 * i + 1
+    assert std.quic.streams.accept st == 5 + i
+    assert st.slots[5 + i].id == 4 * i + 1
   }
   assert std.quic.streams.accept st == -1
   assert control 5 1 21 0
   let reset = std.quic.streams.next st
-  assert reset[0] == 4 && st.slots[4].error == 21
+  assert reset[0] == 4 && st.slots[5].error == 21
   std.quic.streams.acknowledge st reset
   assert payload 1 0 "a" true
-  assert same (std.quic.streams.read st 4).bytes "a"
-  std.quic.streams.release st 4
+  assert same (std.quic.streams.read st 5).bytes "a"
+  std.quic.streams.release st 5
   let max = std.quic.streams.next st
   assert max[0] == 18 && st.remotemax == 5
-  assert payload 17 0 "next" false && std.quic.streams.accept st == 4
-  assert std.quic.streams.reset st 4 == std.quic.Ok
+  assert payload 17 0 "next" false && std.quic.streams.accept st == 5
+  assert std.quic.streams.reset st 5 == std.quic.Ok
   let r = std.quic.streams.next st
   let stop = std.quic.streams.next st
   assert r[0] == 4 && stop[0] == 5
@@ -243,12 +245,12 @@ fn unidirectional = {
   assert quic.streams.write st 0 "ctrl" == quic.Ok
   assert same (quic.streams.next st)[4..8] "ctrl"
   assert payload 7 0 "hi" true
-  assert quic.streams.acceptfrom st 3 == 4
   assert quic.streams.acceptfrom st 3 == 5
+  assert quic.streams.acceptfrom st 3 == 6
   assert !control 5 7 0 0 && !control 17 7 100 0
-  assert quic.streams.write st 5 "x" == quic.Invalid
-  assert same (quic.streams.read st 5).bytes "hi"
-  quic.streams.release st 5
+  assert quic.streams.write st 6 "x" == quic.Invalid
+  assert same (quic.streams.read st 6).bytes "hi"
+  quic.streams.release st 6
   assert (quic.streams.next st)[0] == 19
   assert quic.streams.sendstatus st 0 == quic.Ok
   assert control 5 2 0 0

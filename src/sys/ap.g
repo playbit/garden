@@ -51,6 +51,7 @@ fn accountchanged live bool = {
   active.generation = active.generation + 1
   if live then {
     epoch = epoch + 1
+    instances.reset ()
     link.keep active.slot active.account
   }
   store.identitychanged ()
@@ -537,13 +538,6 @@ fn sameendpoint b Profile -> bool = {
   ap.equal a.ca[0..a.casize + a.readcasize] b.ca[0..b.casize + b.readcasize]
 }
 
--- Queue admission for an identity restored from the vault. The owner handles
--- the handshake after accepting the request, independently of Home.
-fn connectrestored slot byte, version int -> int = {
-  link.ensure slot version
-  0
-}
-
 -- A locked vault closes the writer when a later device secret opens it.
 fn retryunlock opened rchan arr byte, records wchan arr byte -> int = {
   let _ = recv opened
@@ -572,7 +566,6 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
     if let input = opened then retry.worker = Some (spawn coro retryunlock input tx)
     rx
   }
-  var restore = HomeWork { }
   var ready = false
   var unlocked = false
   for record in records {
@@ -605,10 +598,8 @@ fn unlock setup opt rchan arr byte, opened opt rchan arr byte, keeper std.vault.
       serving = ready
       if ready then { link.notifyhome link.queue }
     }
-    if ready && active.enrolled && (first || done.changed) then restore.worker = Some (spawn coro connectrestored active.slot epoch)
     if builtin && open then break
   }
-  if let pending = restore.worker then { let _ = await pending }
   if !ready then { let _ = send out None }
 }
 
@@ -761,6 +752,7 @@ fn main = {
 -- until QUIC's 30-second idle timeout; give it one full idle interval
 -- before treating repeated unanswered 10-second JOINs as terminal.
 fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
+  use std.vault std.quic
   let service = boot.service
   let tx = boot.out
   let rx = boot.inbox
@@ -768,18 +760,19 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     active = publicprofile ()
     None
   }
-  var q = std.quic.Service { try service }
+  var q = quic.Service { try service }
   let tovault = compartment.tovault
   let fromvault = compartment.vault
-  var v = std.vault.link (try tovault) (try fromvault)
+  var v = vault.link (try tovault) (try fromvault)
   let clock = if let control = compartment.out then {
     compartment.out = Some control
-    std.quic.retryclock q
+    quic.retryclock q
   } else None
+  assert randombytes instances.nonce
   let _ = link.start q v
   var blobwork = HomeWork { }
   if let requests = boot.blobs then {
-    blobwork.worker = Some (spawn coro blobstreams std.quic.Service { clone q.out } requests)
+    blobwork.worker = Some (spawn coro blobstreams quic.Service { clone q.out } requests)
   }
   let queue, inbox = channel arr byte
   var source = Source { out = try tx, inbox = try rx, wake = Some inbox, epoch = epoch }
@@ -790,9 +783,9 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
     recover = true
     let notifyhome, records = channel bool 1
     link.queue.home = Some notifyhome
-    h.worker = Some (spawn coro homes channelin records (std.vault.share v) commands out (clone queue))
+    h.worker = Some (spawn coro homes channelin records (vault.share v) commands out (clone queue))
   }
-  let _ = spawn coro unlock setup compartment.profile (std.vault.share v) offer queue recover
+  let _ = spawn coro unlock setup compartment.profile (vault.share v) offer queue recover
   var t = Transfer { }
   var ready = false
   while !ready {
@@ -804,9 +797,10 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
       } else return
     }
   }
+  let _ = spawn coro instances.serve (vault.share v)
   var storework = HomeWork { }
   if let control = compartment.out then if let selections = compartment.inbox then {
-    if let timer = clock then storework.worker = Some (spawn coro store.serve timer (std.vault.share v) selections control) else print "Garden AP store retry clock unavailable.\n"
+    if let timer = clock then storework.worker = Some (spawn coro store.serve timer (vault.share v) selections control) else print "Garden AP store retry clock unavailable.\n"
   }
   var failures = 0
   var missedjoins = 0
@@ -840,7 +834,7 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
       if missedjoins >= 4 && connection == link.generation then failures = 3
     } else {
       missedjoins = 0
-      if connection == link.generation then failures = failures + 1
+      if connection == link.generation || link.refused == version then failures = failures + 1
     }
     if failures == 3 then {
       if !link.incompatible then print "Garden AP sign-in unavailable. Publish or Add to retry.\n"

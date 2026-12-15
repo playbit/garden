@@ -1,7 +1,7 @@
 -- The connection owner serializes OPEN and account admission. Its only
 -- externally issued capabilities are streams. The control reader has its
 -- own stream and never borrows the connection endpoint.
-type Op = enum#u32 Open#0 | Ensure#1 | Prove#2 | Keep#3 | Discard#4 | Closed#5
+type Op = enum#u32 Open#0 | Prove#1 | Keep#2 | Discard#3 | Closed#4
 
 type Grant = rec
   admission std.ap.Admission,
@@ -21,6 +21,7 @@ type Request = rec
   reply opt wchan Reply,
   op Op,
   version int,
+  refused int,
   slot byte,
   account arr 16 byte,
   email buffer 254 byte
@@ -39,6 +40,10 @@ type Route = rec
 
 global queue Route
 global generation int
+
+-- A definite denial stops unattended retries for this account. An
+-- explicit operation can try again and wake discovery on success.
+global refused int
 
 -- A required feature cannot change on retry with this client. Keep the
 -- saved identity for offline use and retry on account change or reboot.
@@ -76,7 +81,7 @@ fn ask request Request -> Reply = {
 }
 
 fn request op Op, slot byte, email str -> Reply = {
-  var req = Request { op = op, slot = slot, version = epoch }
+  var req = Request { op = op, slot = slot, version = epoch, refused = refused }
   for b in email { push req.email b }
   ask req
 }
@@ -109,14 +114,6 @@ fn openstream -> opt std.quic.Stream = {
 fn closed serial int = {
   if serial == generation then if let out = sender queue then {
     let _ = send out Request { op = Closed, version = serial }
-  }
-}
-
--- Home can show the restored identity while the owner connects to the AP.
--- A queued request belongs to the same account generation as that restore.
-fn ensure slot byte, version int = {
-  if let out = sender queue then {
-    let _ = send out Request { op = Ensure, slot = slot, version = version }
   }
 }
 
@@ -261,6 +258,8 @@ fn dial state ref State, q ref std.quic.Service, v ref std.vault.Link, p ref Pro
   Grant { }
 }
 
+-- An Open queued behind the first denial shares that result. A fresh
+-- explicit request after the denial can make another attempt.
 fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref Request -> Reply = {
   use std.ap
   if req.op == Keep || req.op == Discard || req.op == Closed then {
@@ -280,6 +279,7 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
   }
   if !serving || !p.enrolled || p.slot != req.slot || incompatible then return Reply { }
   if state.slot != 0 && (state.slot != p.slot || !ap.equal state.account p.account) then return Reply { }
+  if refused == epoch && req.refused != refused then return Reply { }
   if state.slot == 0 then {
     var answer = dial state q v p req.version false
     if epoch != req.version then return Reply { }
@@ -294,11 +294,16 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
       print "Garden AP requires an updated Garden.\n"
       notifyhome queue
     }
+    if answer.admission == ap.Refused then refused = epoch
     if answer.admission != ap.Admitted then return Reply { }
+    if refused == epoch then {
+      refused = 0
+      instances.wake instances.changed
+    }
     active.token = answer.token
     active.scope = answer.scope
   }
-  if req.op == Open then if let conn = state.connection then {
+  if let conn = state.connection then {
     use std.quic
     var c = conn
     let status, opened = quic.open c

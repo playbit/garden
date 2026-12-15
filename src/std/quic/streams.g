@@ -1,4 +1,9 @@
--- RFC 9000 sections 2-4 and 19. Four slots per initiator. HTTP/3 reserves peer slots for unidirectional streams.
+-- RFC 9000 sections 2-4 and 19. The AP needs control, three topics and an upload.
+-- HTTP/3 reserves the four peer slots for unidirectional streams.
+const LOCAL int = 5
+
+const SLOTS int = LOCAL + 4
+
 -- Receive bytes stay in the reorder ring until the caller reads them.
 -- Unsent bytes stay in tx until next copies them into a recovery frame.
 -- Each sent frame keeps one end offset until the contiguous ACK passes it.
@@ -41,7 +46,7 @@ type Stream = rec
   error int
 
 type State = rec
-  slots arr 8 Stream,
+  slots arr SLOTS Stream,
   uniopened int,
   unireceived int,
   unipeerlimit int,
@@ -63,7 +68,17 @@ type State = rec
   cursor int
 
 fn init s ref State = {
-  s = State { remotemax = 4, remotecredit = 4, recvlimit = 65536, recvcredit = 65536 }
+  s = State { }
+  limits s
+}
+
+-- A new transport already cleared the slots. Initializing them again
+-- would put another full stream table on the native stack during dial.
+fn limits s ref State = {
+  s.remotemax = 4
+  s.remotecredit = 4
+  s.recvlimit = 65536
+  s.recvcredit = 65536
 }
 
 fn configure s ref State, maxdata int, bidilocal int, bidiremote int, maxstreams int = {
@@ -78,8 +93,9 @@ fn minimum a int, b int -> int = if a < b then a else b
 fn maximum a int, b int -> int = if a > b then a else b
 
 fn allocate s ref State, id int -> int = {
-  let first = id % 2 * 4
-  for i in first..first + 4 {
+  let first = if id % 2 == 0 then 0 else LOCAL
+  let end = if first == 0 then LOCAL else s.slots.len
+  for i in first..end {
     if !s.slots[i].used then {
       s.slots[i] = Stream { used = true, attached = id % 2 == 0, id = id, final = (if id % 4 == 2 then 0 else -1), finacked = id % 4 == 3, finsent = id % 4 == 3, fin = id % 4 == 3, rxlimit = RXWINDOW, txlimit = (if id % 4 == 2 then s.unidata else if first == 0 then s.bidiremote else s.bidilocal) }
       return i
@@ -106,7 +122,7 @@ fn accept s ref State -> int = acceptfrom s 1
 
 fn pendingfrom s ref State, kind int -> int = {
   var index = -1
-  for i in 4..8 {
+  for i in LOCAL..s.slots.len {
     let p = ref s.slots[i]
     if p.used && p.id % 4 == kind && !p.attached && !p.detached then {
       if index < 0 || p.id < s.slots[index].id then index = i

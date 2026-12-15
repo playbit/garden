@@ -282,7 +282,7 @@ frame as the prefix. Join and PUT open their own streams after admission.
 On a cold connection or declined early data the provider sends the prefix in 1-RTT.
 TLS HelloRetryRequest remains unsupported. [QUIC and TLS](https://www.rfc-editor.org/rfc/rfc9001.html#section-4.6)
 
-The native provider holds four connection slots, four locally initiated and
+The native provider holds four connection slots, [five locally initiated](../ap/protocol.md#ap-session-garden-ap3) and
 four peer-initiated stream slots per connection, and twelve
 simultaneously issued stream endpoints across its dispatcher. The stream
 service normally reports AGAIN at the admission limit. The [caller contract](#caller-contract)

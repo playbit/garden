@@ -384,7 +384,9 @@ def run(host, native, network, public_account, dual):
         source_join = "10" + hashlib.sha256(b"garden.ap.source.topic.v1\0" + bytes.fromhex(root)).hexdigest()
         assert source_join not in capture.read_text().splitlines()
         if not dual:
-            assert capture.stat().st_size == 0
+            # No selected store. Before Publish only discovery should join.
+            adapter.wait_log(name, b"Garden instances online=1 count=1")
+            assert capture.read_text().splitlines() == ["10" + adapter.instance_topic(private, "alice").hex()]
         cli("shot", "-f", str(private / "signed-in.png"))
         print("Wrong key refused. Corrected key admitted with no source topic join, a profile record during its verification notwithstanding", flush=True)
         halt()

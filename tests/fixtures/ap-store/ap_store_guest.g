@@ -15,15 +15,7 @@ fn main = {
   let _ = try spawn cell owner selectstore idle
   compartment.out = Some tx
   compartment.inbox = Some selections
-  let incoming = boot.profile
-  let profiles, records = channel arr byte
-  let steps, commands = channel bool
-  let uploader, requests = channel sys.fs.transfer.Open
-  let _ = spawn coro fixtureprofile (try incoming) profiles steps
-  let _ = spawn coro stalledput uploader commands
-  boot.profile = Some records
-  boot.blobs = Some requests
-  sys.ap.run boot compartment input
+  withupload boot compartment input
   let _ = send hold true
 }
 
@@ -117,4 +109,16 @@ fn stalledput dest wchan sys.fs.transfer.Open, commands rchan bool = {
   assert quic.reset s == quic.Ok
   try send release true
   print "fixture PUT reset\n"
+}
+
+fn withupload boot ref sys.ap.Boot, compartment ref sys.ap.Boot, input rchan sys.ap.Boot = {
+  let incoming = boot.profile
+  let profiles, records = channel arr byte
+  let steps, commands = channel bool
+  let uploader, requests = channel sys.fs.transfer.Open
+  let _ = spawn coro fixtureprofile (try incoming) profiles steps
+  let _ = spawn coro stalledput uploader commands
+  boot.profile = Some records
+  boot.blobs = Some requests
+  sys.ap.run boot compartment input
 }

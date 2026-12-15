@@ -13,6 +13,13 @@ admission the client opens a bidirectional stream per topic or upload. Its
 first frame is Join or PUT. A topic or upload can finish independently.
 Closing stream 0 ends the authenticated session and all its streams.
 
+Allow five concurrent client-initiated bidirectional streams per connection.
+The relay grants five in QUIC and the native guest reserves five local slots.
+Only stream 0 has a fixed assignment. A guest can keep discovery, its selected
+store and Source joined while a retained upload waits for bytes. Each side
+keeps its existing connection receive window. Deploy the relay increase first.
+A relay granting four can stall the fifth operation until another stream ends.
+
 ### Frames
 
 A four-byte unsigned big-endian length counts the opcode byte and its body.

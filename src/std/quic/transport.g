@@ -139,7 +139,7 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
   s.initialread = crypto.initial s.original true
   s.initialwrite = crypto.initial s.original false
   recovery.init s.loss 1200
-  streams.init s.stream
+  streams.limits s.stream
   if same alpn "h3" then {
     s.stream.remotemax = 0
     s.stream.remotecredit = 0

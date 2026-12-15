@@ -484,7 +484,8 @@ fn connectionend data str, ending std.quic.Status, acceptstate std.quic.Status, 
     for i in 1..data.len { packet[7 + i] = data[i] }
     assert send answers (copy packet[0..7 + data.len])
     assert send answers (encode quic.Header { quic.WaitRead, ending })
-    assert send replies quic.StreamOffer { head = quic.Header { op = quic.AcceptUni }, out = Some reads, inbox = Some input }
+    -- Keep the preloaded reader alive through the control worker's last read.
+    assert send replies quic.StreamOffer { head = quic.Header { op = quic.AcceptUni }, out = Some reads, inbox = Some (clone input) }
     assert send replies quic.StreamOffer { head = quic.Header { quic.AcceptUni, acceptstate } }
     assert send replies quic.StreamOffer { head = quic.Header { op = quic.Close } }
     let commands, _ = channel arr byte 2

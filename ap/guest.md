@@ -181,6 +181,77 @@ over its dedicated port. Both paths use the filesystem's descriptor, length
 and SHA-256 checks before publishing the local record.
 [Read origin and object format](protocol.md#retained-blobs)
 
+## Instance discovery
+
+The [AP cell](../src/sys/ap/instances.g) joins one topic per signed-in
+instance, even without Home, a gateway or a selected store. Discovery's
+first Open also handles a restored account. The [five client streams](protocol.md#ap-session-garden-ap3)
+let this membership survive a concurrent Source fetch, store exchange and PUT.
+The relay must grant that credit before the guest can use it.
+
+```mermaid
+sequenceDiagram
+    participant A as Home A's AP cell
+    participant R as Relay
+    participant B as Headless B's AP cell
+    participant H as Home A
+    B->>R: Join account topic
+    R-->>B: Joined with peer A and own peer B
+    R-->>A: Presence adds peer B
+    B->>R: Broadcast sealed boot ID b
+    R-->>A: Message from peer B
+    A-->>H: View with local a and remote b
+    A->>R: Send sealed boot ID a to peer B
+    R-->>B: Message from peer A
+    R-->>A: Presence removes B on departure
+    A-->>H: View with local a
+```
+
+Ask the vault to derive a secret over ASCII `garden.instances.v1`, a
+zero byte and the canonical account ID. Reuse the link topic hash and
+envelope with that separate secret. Announce a 16-byte ID, the first
+half of HMAC-SHA256 keyed by 32 random bytes over the account ID. Keep
+the random bytes in the AP cell for this run. A restart of that cell
+would change the ID. If roots need to replace it within one boot, let
+the first cell supply the random bytes once. The store identity in
+`std.instance.identity` survives reboots. The vault's instance key also
+survives. Neither identifies a boot. A host name, configuration and
+physical machine can each describe many boots.
+
+Apply Joined and Presence to the existing peer table. Bind a peer only
+on a verified announcement from the confirmed account. Rebuild the view
+from current bindings, deduplicating IDs while old and new streams overlap.
+Discard all remote bindings on a gap. A fresh snapshot and announcements
+recover them. There is no directory, heartbeat, replica selection, agent
+request or new relay operation.
+
+The [View](../src/std/instances.g) is a complete replacement
+with the local account generation, connection state and up to 32 IDs,
+local first when enrolled. Updates can coalesce. Online means joined.
+An ID can still be in flight. A disconnected Home keeps just its local
+row, marked offline. Other Homes can still list a silent peer until the
+relay detects loss. Each coalesced MEMBERS update on Home's private
+account Channel carries the whole view.
+A future consumer should get a read-only Channel of the same values,
+without sign-in commands. Home tracks continuous presence by full ID and
+generation. An eight-digit display prefix never selects an instance.
+Losing a selected row returns to Instances. A placer must separately
+obtain authority and have the destination verify the intended boot on
+the authenticated operation. Same-account software can claim another
+ID. A listing by itself proves neither authority nor readiness.
+
+Run with the [fixture](#run-two-gardens) exported. The harness provisions
+disposable accounts on the local relay, checks both Home scene trees,
+checks three headless views, holds an upload while Source and replication
+run, and saves connected and offline screenshots in `_build/`.
+
+```sh
+./run.sh incognito=1 _build/tests/instances.g.bin
+python3 tools/sharing/test-instances.py --host "$(ipconfig getifaddr en0)"
+```
+
+[Costs, contention and failure detection](../docs/measurements/instance-presence.md)
+
 ## One selected store
 
 The owner sends the AP cell a 24-byte local selection, a little-endian
@@ -247,7 +318,7 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
 a shared 32-byte rendezvous name and one local link port. Use a
 buffered Channel of depth one for the near port's ready writer. It uses
 `sys.ap.link.borrow` for a stream and its connection generation on the
-confirmed account. The link occupies one of the four local streams.
+confirmed account. The link occupies one of the five local streams.
 Stream 0 remains with the control reader. There is no new relay
 operation. The first caller is the two-instance test. Home does not
 open a link on sign-in.

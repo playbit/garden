@@ -122,15 +122,15 @@ fn chevron shut int = {
 -- A machine's row, the power icon at its right end on this one's, and
 -- its cells under it while it is open.
 fn machine m int = {
-  row (10 + m) 1 (selected == PageMachine && selmachine == m) { p =>
+  row (machinekey m) 1 (selected == PageMachine && selmachine == m) { p =>
     use std.ui
     if p.clicked then selectmachine m
-    chevron (machinerow m)
+    if data.live && m != 0 then look.blank () else chevron (machinerow m)
     ui.icon ui.icons.Volume true
     ui.cut data.machines[m].name look.ONCHROME ui.Start
     if data.machines[m].here then ui.icon ui.icons.PowerOff true
   }
-  if !isclosed (machinerow m) then cells m
+  if (!data.live || m == 0) && !isclosed (machinerow m) then cells m
 }
 
 -- Machine m's cells as a tree, each under the cell that started it, in
