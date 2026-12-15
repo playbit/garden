@@ -4704,9 +4704,9 @@ static void flush_admission(void) {
     for (int i = 0; walk_left() && i < 64; i++)
         check(step() != OSTORE_E_FULL, "reclaim victim");
     check(!walk_left() && flush_begin() && st.prior_pages >= BLOCK, "await physical release");
-    uint64_t before = st.free_pages, retired = st.prior_pages;
-    uint64_t request = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES;
-    uint64_t credit = before - st.reserve - request + 1;
+    uint64_t           before = st.free_pages, retired = st.prior_pages;
+    uint64_t           request = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES;
+    uint64_t           credit = before - st.reserve - request + 1;
     struct ostore_pair pair;
     check(ostore_reserve_work(&st, NULL, 0, credit), "one page short through sync");
     check(!ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES), "walk alone cannot admit");
