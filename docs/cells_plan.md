@@ -189,6 +189,34 @@ Retain fault records, deadlock and last-cell rules, the first cell's
 restart policy and replicator writer exclusion. None requires a global
 exit history.
 
+### 2.4 Take the boot endpoint once
+
+**Decided for G4.** [Boot ownership](system.md#who-owns-the-boot-endpoint)
+needs one move from the runtime to G. Keep registration before globals.
+Replace the artificial lifetime counts on the boot Channel with ordinary
+[handle ownership](lang.md#handles). Leave frame, input and revision
+subscriptions alone.
+
+- `endpoint T` takes the pair. A missing direction is closed. Taking
+  an absent pair or taking twice faults the cell. Helpers on different
+  paths can contain the expression if only one executes it.
+- `std.start.envelope T` takes the marked service reader. A missing
+  or already taken reader gives `None`. Probing leaves an ordinary
+  boot pair untouched. These are two interpretations of one startup
+  grant. A cell never gets a second endpoint from the probe.
+- Move, clone and drop normally. Bind and drop an unused end to release
+  it early. An unnamed `_` still holds it until scope exit. No startup
+  close operation is needed.
+
+Check a prefilled reader, delivery during initialization, a retained
+clone and last drop while the child is still running. For a duplex
+capability, dropping one side must leave the other usable. Export just
+the requested direction when cloning is allowed. Moving a transfer-only
+capability still closes every local direction it backs. Exercise both
+the [offline worker run](#23-retire-global-exit-reporting) and managed
+program requests. Neither depends on the
+[entry parameter experiment](lang_plan.md#program-entry-parameters).
+
 ## 3) Channel placement
 
 **Decided 2026-12-14, implementation pending.** Keep `channel T`,

@@ -204,6 +204,68 @@ reopens that child table. Starting an independent app labelled
 `#system.home` selects different data. Preserve the chain across updates,
 recovery and rollback. Never use the printed name to reconstruct it.
 
+## Who owns the boot endpoint
+
+**G4 decision.** A program owns the arguments its caller gave it. A
+Channel end passed at startup follows the same rules as one received
+later. The runtime registers it before global initializers run so early
+messages have a destination. Once the program takes it, the runtime
+keeps no extra owner.
+
+For example, a worker passes its only request reader to a helper.
+The helper takes a batch and drops the reader. The parent can observe
+closure while the worker computes. It keeps the Cell to learn how the
+worker finished.
+
+```mermaid
+sequenceDiagram
+  participant P as Parent
+  participant Q as Request Channel
+  participant W as Worker
+  participant H as Helper in worker
+  P->>W: Start with the only request reader
+  W->>H: Move the reader
+  H->>Q: Drop the last reader
+  P->>Q: Send another request
+  Q-->>P: false
+  W->>W: Finish computing
+  W-->>P: Cell completion
+```
+
+Prefer a reader for a startup record containing the grants and a reply
+writer. A child that only reports a result can start with just the
+writer. Keep genuine duplex protocols working. A program that wants
+multiple users takes its endpoint once and passes or clones the handles.
+The [Cell plan](cells_plan.md#24-take-the-boot-endpoint-once) gives the
+transition and the checks for existing programs.
+
+### One message for an app's service grants
+
+**Next step.** An ordinary app launched with desktop services already
+gets a marked reader in place of its own protocol. Today
+[`program_boot`](../apps/init.c) queues a scene record with a count,
+then up to two more records.
+[`std.start.read`](../src/std/start.g) counts them down and decodes
+service flags. Send one typed record instead. Give each optional
+connection its own writer and reader. Scene, clipboard and vault
+together need six of the eight [attachment slots](../cell/sys.h).
+
+Queue the complete record before start. Keep the reader nondelegable,
+scene rights unchanged and each clipboard and vault end restricted to
+its one direction. Preserve refusal and retry, including the caller's
+scene end. Publish the vault connection only for the started incarnation
+and retire it before regrant.
+
+Read once and let the existing openers take their grants in either
+order. A queued receive can still suspend. A cancelled first caller
+must leave the other callers able to use their grants. Delete the count,
+flag dispatch and receive loop. Remove the waiting Channel only if
+the read can no longer yield to a second caller.
+
+Keep this record local to ordinary app launch. Home's control protocol,
+the first cell's initial grants and the desktop's `Services` exchange
+have different recipients and lifetimes.
+
 ## One desktop recovery
 
 Run a headless counter alongside the desktop so that recovery is observable.

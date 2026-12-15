@@ -70,6 +70,40 @@ identical input. The [host driver](../lang/main.c) and the
 
 ## 3) Remaining work
 
+### Program entry parameters
+
+**Experiment.** Can the function signature say everything needed to
+start a program? Try the same worker in three places. This is a sketch
+of three alternative calls, each with its own reader.
+
+```text
+fn worker input rchan Request = { ... }
+
+spawn coro worker input
+spawn cell worker input
+spawn prog worker input
+```
+
+Try a writer-only entry and a parameterless program too. Keep
+[one-time ownership](cells_plan.md#24-take-the-boot-endpoint-once)
+throughout. Compare the resulting checker and startup code with
+[`prog_boot`](../lang/call.c), which searches reachable definitions for
+`endpoint T`. Count what disappears, including the pending runtime
+slot if possible, and what each caller must now supply.
+
+Today [`prog T`](lang.md#definitions) specifies the message type alone.
+The [same entry](../src/tests/prog_reader.g) can receive
+[either end](../src/tests/prog_spawn.g).
+Show how a decoded program value checks direction, how a duplex C peer
+works and how a library can open a window on either a direct start or a
+marked service start. Account for globals, early messages and the
+default `arr byte` interface. Preserve structural checks at the catalog,
+independent start and staged boot, including [pinned builds](store.md#the-boot-space).
+
+Recommend a change only if it can retire implicit acquisition and its
+type search without a second permanent entry convention. Keep G4
+independent of this experiment.
+
 ### A9 The raw subset and the runtime in the language
 
 - **Builds:** `raw fn`, `asm` with named operands as the C compiler's
