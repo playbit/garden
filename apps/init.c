@@ -43,6 +43,7 @@
 
 #include "cell/cell.h"
 #include "cell/boot.h"
+#include "cell/binary_cache.h"
 #include "cell/namespace.h"
 #include "cell/system_assets.h"
 #include "cell/clipboard.h"
@@ -2879,15 +2880,6 @@ static void wire_session(void) {
  * and a name to a pinned hash. An entry and its Space are committed
  * together where a binary is stored (draft_commit), and what else changed
  * at a COLLECT and a HALT (cache_commit). */
-struct binary_entry {
-    uint32_t version;  /* ENTRY_VERSION */
-    uint32_t flags;    /* 0 */
-    uint64_t size;     /* the binary's bytes, 1 to INIT_BINARY_MAX */
-    uint64_t space[2]; /* the id of the Space they are in, from its byte 0 */
-};
-#define ENTRY_VERSION 3
-#define BINARY_KEY    (1 + SHA256_SIZE)
-_Static_assert(sizeof(struct binary_entry) == 32, "an entry is 32 bytes");
 
 /* The cache's two caps, which bound the writes that add, a binary stored
  * and a pin (room). The binaries' bytes together, BINARY_CACHE_BYTES: each
@@ -2950,12 +2942,7 @@ static uint32_t   unpins;
 static const uint8_t* transfer;                /* the gateway's object, READ, from the first PUSH */
 static uint8_t*       listing;                 /* init's object for BINARIES, mapped with WRITE */
 static int64_t        listing_clone;           /* its READ clone, until a reply carries it */
-static uint8_t        chunk[SYS_MEM_COPY_MAX]; /* a binary's bytes on their way out of its Space */
-
-static void binary_key(uint8_t key[BINARY_KEY], const uint8_t hash[SHA256_SIZE]) {
-    key[0] = 'i';
-    memcpy(key + 1, hash, SHA256_SIZE);
-}
+static uint8_t        chunk[SYS_MEM_COPY_MAX]; /* copy between binary objects */
 
 /* Durability. A binary stored is committed there and then, its entry and
  * its Space in one COMMIT without SYNC, since a Space exists from the
@@ -3018,21 +3005,6 @@ static _Noreturn void leave(int64_t code) {
 /* The store's errors as the gateway's: KV_E_FULL is the cache full. */
 static int64_t store_error(int64_t r) {
     return r == KV_E_FULL ? SYS_E_FULL : r;
-}
-
-/* An entry's value into *e: its binary's size, or KV_E_CORRUPT when the
- * value is not an entry of this version. */
-static int64_t entry_read(const uint8_t* value, int64_t len, struct binary_entry* e) {
-    if (len != (int64_t)sizeof *e) {
-        return KV_E_CORRUPT;
-    }
-    memcpy(e, value, sizeof *e);
-    if (e->version != ENTRY_VERSION || e->flags != 0 || e->size == 0 || e->size > INIT_BINARY_MAX
-        || (e->space[0] | e->space[1]) == 0)
-    {
-        return KV_E_CORRUPT;
-    }
-    return (int64_t)e->size;
 }
 
 /* Whether *e, zero before the read that filled or refused it, names a
@@ -4149,59 +4121,9 @@ static int64_t binary_memory(uint64_t size, int64_t keep) {
     return SYS_E_FULL;
 }
 
-/* The binary that entry e names read from its Space and hashed: a block
- * at a time through a snapshot, which answers SYS_E_IO for a block that
- * cannot be read where a live map would end init, and 64 KiB at a time
- * through chunk, into the Memory object mem by MEM_COPY when mem is not
- * 0, so that init spends no window on it, and to dst when dst is not
- * NULL. 0 when the bytes are hash's: what runs is named by its hash,
- * whoever wrote the store. KV_E_CORRUPT when they are not, or the Space
- * is gone, is not the entry's size or cannot be read, an entry for the
- * caller to drop. Or the error. */
-static int64_t binary_read(
-    const struct binary_entry* e, const uint8_t hash[SHA256_SIZE], int64_t mem, uint8_t* dst) {
-    int64_t h = cell_space_open(cell_store_handle(), e->space);
-    if (h < 0) {
-        return h == SYS_E_INVALID ? KV_E_CORRUPT : h;
-    }
-    uint64_t      blocks = (e->size - 1) / SYS_BLOCK_SIZE + 1;
-    struct sha256 sum;
-    int64_t       r = 0;
-    sha256_init(&sum);
-    for (uint64_t b = 0; b < blocks && r == 0; b++) { /* Bound: INIT_BINARY_MAX */
-        struct sys_space_info info;
-        uint64_t              va = cell_space_reserve(h, 1);
-        uint64_t              from = b * SYS_BLOCK_SIZE;
-        uint64_t end = e->size - from < SYS_BLOCK_SIZE ? e->size : from + SYS_BLOCK_SIZE;
-        r = va == 0 ? SYS_E_FULL : cell_space_snapshot_at(h, b, 1, va, &info);
-        if (r == 0 && info.blocks != blocks) {
-            r = KV_E_CORRUPT;
-        }
-        for (uint64_t at = from; r == 0 && at < end; at += sizeof chunk) {
-            uint64_t n = end - at < sizeof chunk ? end - at : sizeof chunk;
-            memcpy(chunk, (const uint8_t*)(uintptr_t)va + (at - from), n);
-            sha256_update(&sum, chunk, n);
-            if (mem != 0 && !cell_mem_copy(mem, (int64_t)at, chunk, (int64_t)n, SYS_RIGHT_WRITE)) {
-                fail("bug: MEM_COPY into a binary object init made refused");
-            }
-            if (dst != NULL) {
-                memcpy(dst + at, chunk, n);
-            }
-        }
-        cell_space_unmap(h);
-    }
-    cell_assert(cell_space_close(h) == 0);
-    uint8_t got[SHA256_SIZE];
-    sha256_final(&sum, got);
-    if (r == SYS_E_IO || (r == 0 && memcmp(got, hash, SHA256_SIZE) != 0)) {
-        r = KV_E_CORRUPT;
-    }
-    return r;
-}
-
 /* A frozen copy of the binary hash that entry e names: a new Memory
  * object of its size filled from the entry's Space, its bytes hashed on
- * the way (binary_read), and a READ capability kept while the one that
+ * the way (cell_binary_read), and a READ capability kept while the one that
  * writes is dropped. The capability, or the error. */
 static int64_t frozen_copy(
     const uint8_t hash[SHA256_SIZE], const struct binary_entry* e, int64_t keep) {
@@ -4209,7 +4131,7 @@ static int64_t frozen_copy(
     if (writer < 0) {
         return writer;
     }
-    int64_t r = binary_read(e, hash, writer, NULL);
+    int64_t r = cell_binary_read(e, hash, writer, NULL);
     int64_t frozen = r < 0 ? r : cell_cap_clone(writer, SYS_RIGHT_READ);
     drop(writer);
     return frozen;
@@ -4453,7 +4375,7 @@ static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
         r = e.size != d->size ? KV_E_CORRUPT
           : object_holding(hash) >= 0
               ? 0
-              : binary_read(&e, hash, 0, NULL);
+              : cell_binary_read(&e, hash, 0, NULL);
         if (r == 0) {
             draft_drop(d);
             return 1;
@@ -5197,7 +5119,7 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
 }
 
 /* The cached binary hash read into dst, a slot's region for it of max
- * bytes, and checked against hash (binary_read): its size, or
+ * bytes, and checked against hash (cell_binary_read): its size, or
  * INIT_E_NOBINARY, INIT_E_TOOBIG, KV_E_CORRUPT (with *corrupt the hash, an
  * entry to drop), or the error. */
 static int64_t stage_binary(
@@ -5205,7 +5127,7 @@ static int64_t stage_binary(
     struct binary_entry e;
     int64_t             r = entry_get(hash, &e);
     if (r == 0) {
-        r = e.size > max ? INIT_E_TOOBIG : binary_read(&e, hash, 0, dst);
+        r = e.size > max ? INIT_E_TOOBIG : cell_binary_read(&e, hash, 0, dst);
     }
     if (r == KV_E_CORRUPT) {
         *corrupt = hash;

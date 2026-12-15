@@ -1,6 +1,7 @@
 /* Immutable private records. A positive index length names a flat child.
  * A negative length names the manifest of a checkpointed extent tree. */
 #include "cell/record_internal.h"
+#include "cell/kv_internal.h"
 #include <stdbool.h>
 
 static struct {
@@ -52,36 +53,6 @@ int64_t cell_record_mount(int64_t handle) {
     return 0;
 }
 
-struct index_reader {
-    int64_t  handle;
-    uint64_t va, generation, blocks;
-    uint32_t block;
-    int      mapped;
-};
-
-static int64_t index_block(void* ctx, uint32_t block, uint8_t** bytes) {
-    struct index_reader* r = ctx;
-    if (!r->mapped || block != r->block) {
-        if (r->mapped)
-            cell_space_unmap(r->handle);
-        r->va = cell_space_reserve(r->handle, 1);
-        if (!r->va)
-            return SYS_E_FULL;
-        struct sys_space_info info;
-        int64_t               result = cell_space_snapshot_at(r->handle, block, 1, r->va, &info);
-        if (result < 0)
-            return result;
-        if (r->mapped && r->generation != info.generation)
-            return KV_E_BUSY;
-        r->mapped = 1;
-        r->block = block;
-        r->generation = info.generation;
-        r->blocks = info.blocks;
-    }
-    *bytes = (uint8_t*)(uintptr_t)r->va;
-    return (int64_t)r->blocks;
-}
-
 #define RECORD_MAX ((int64_t)KV_BLOCKS_MAX * (int64_t)SYS_BLOCK_SIZE)
 
 /* Keep the full 32-byte keyspace available. One ordinary record row may
@@ -96,13 +67,7 @@ _Static_assert(sizeof(struct directory_entry) == 40, "extended index entry");
 static int64_t lookup(const uint8_t key[32], void* value, uint32_t size) {
     uint8_t index[33] = { 0 };
     memcpy(index + 1, key, 32);
-    int64_t h = cell_cap_clone(record_owner(), SYS_RIGHT_READ);
-    if (h < 0)
-        return h;
-    struct index_reader reader = { .handle = h };
-    int64_t r = kv_get_inline_snapshot(index_block, &reader, index, sizeof index, value, size);
-    cell_assert(cell_space_close(h) == 0);
-    return r;
+    return cell_kv_get_inline_snapshot(record_owner(), index, sizeof index, value, size);
 }
 
 /* Old archives can hold an ordinary 24-byte record at this exact key. */

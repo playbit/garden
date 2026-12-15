@@ -356,6 +356,10 @@ bool cell_space_extent_shed(void);
 int64_t cell_space_snapshot_at(
     int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info);
 
+/* A prefix of a committed block on an unmapped handle. The block count
+ * at that revision, or an error with dst unchanged. */
+int64_t cell_space_read(int64_t handle, int64_t block, uint8_t* dst, int64_t size);
+
 /* A run that grows (docs/lang.md 3, "Persistent roots"; lang/croot.c, a
  * persistent root that is an object): cell_space_run reserves slots and,
  * after them, guard slots for the handle's space, maps its block 0 at the
@@ -384,6 +388,10 @@ int64_t cell_space_run(
 /* Release a registered run and return its current block count. The handle
  * and any uncommitted data remain available to a later map or commit. */
 uint64_t cell_space_run_unmap(int64_t handle);
+
+/* A cached program's exact bytes, checked against hash. Returns frozen
+ * READ | DUPLICATE Memory and sets size, or returns a negative error. */
+int64_t cell_cached_program(const uint8_t hash[32], int64_t* size);
 
 /* The key-value store (docs/kv.md; lib/kv.h; cell/kv.c). cell_kv_open
  * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens

@@ -795,6 +795,28 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         consume(em, args);
         return;
     }
+    if (!strcmp(bi->name, "std.binary_cache.read")) {
+        xemit(em, args, v);
+        temp_new(em, ntype(em, n), out);
+        eline(em, "%s.r1.v = cell_cached_program(%s.a, &%s.r0);", out, v, out);
+        eline(em, "%s.r1.tag = %s.r1.v > 0;", out, out);
+        eline(em, "if (!%s.r1.tag) { %s.r0 = %s.r1.v; %s.r1.v = 0; }", out, out, out, out);
+        return;
+    }
+    if (!strcmp(bi->name, "std.space.read")) {
+        char values[FN_PARAMS_MAX][CX_MAX];
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
+        temp_new(em, TY_INT, out);
+        eline(
+            em,
+            "%s = cell_space_read(*%s, %s, %s.data, %s.len);",
+            out,
+            values[0],
+            values[1],
+            values[2],
+            values[2]);
+        return;
+    }
     if (!strcmp(bi->name, "std.kvts.cancel")) {
         eline(em, "cell_kvts_cancel();");
         return;

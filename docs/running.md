@@ -367,6 +367,16 @@ A boot with binaries is a test run. On a store with a staged root,
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
 fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary-cache-boot-and-the-way-back).
 
+### Read a staged binary from G
+
+After `gmake`, run `python3 tests/bootstrap.py`. On its own disposable
+disk the test reads a known digest and exercises refusals. It then stages
+the [headless system](../tests/fixtures/g4/system.g). A fixture replaces
+only trial’s inline first cell and updates its build binding. Each offline
+boot selects that slot and checks the cached root through its trailer.
+The first cell exits there. The test compares binary listings before and
+after the reads.
+
 ### Boot a local G system
 
 From the repository root on an Apple silicon Mac:

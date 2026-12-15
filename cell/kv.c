@@ -562,6 +562,47 @@ static int64_t open_view(
     return r;
 }
 
+struct index_reader {
+    int64_t  handle;
+    uint64_t va, generation, blocks;
+    uint32_t block;
+    int      mapped;
+};
+
+static int64_t index_block(void* ctx, uint32_t block, uint8_t** bytes) {
+    struct index_reader* r = ctx;
+    if (!r->mapped || block != r->block) {
+        if (r->mapped)
+            cell_space_unmap(r->handle);
+        r->va = cell_space_reserve(r->handle, 1);
+        if (!r->va)
+            return SYS_E_FULL;
+        struct sys_space_info info;
+        int64_t               result = cell_space_snapshot_at(r->handle, block, 1, r->va, &info);
+        if (result < 0)
+            return result;
+        if (r->mapped && r->generation != info.generation)
+            return KV_E_BUSY;
+        r->mapped = 1;
+        r->block = block;
+        r->generation = info.generation;
+        r->blocks = info.blocks;
+    }
+    *bytes = (uint8_t*)(uintptr_t)r->va;
+    return (int64_t)r->blocks;
+}
+
+int64_t cell_kv_get_inline_snapshot(
+    int64_t owner, const uint8_t* key, uint32_t key_size, void* value, uint32_t size) {
+    int64_t h = cell_cap_clone(owner, SYS_RIGHT_READ);
+    if (h < 0)
+        return h;
+    struct index_reader reader = { .handle = h };
+    int64_t r = kv_get_inline_snapshot(index_block, &reader, key, key_size, value, size);
+    cell_assert(cell_space_close(h) == 0);
+    return r;
+}
+
 int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s, struct sys_space_info* info) {
     return open_view(handle, s, 1, 0, info);
 }
