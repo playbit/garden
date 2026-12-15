@@ -159,6 +159,9 @@ def run(host):
             profile(c, "bob")
             adapter.wait_log(c, b"Bob refused Alice's captured row")
             client(c, "absent", b"tier fixture cannot read the earlier account")
+            # The quota check counts every Join. Bob has finished and
+            # could otherwise rejoin during Alice's recovery.
+            halt(c)
             quota(a, 0)
             quota(b, 5)
             relay.terminate()

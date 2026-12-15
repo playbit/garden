@@ -29,11 +29,47 @@ fn main = {
   routes secret room account sender dest
   confirmaccount account
   retryselection ()
+  assert wake ()
   recovered ()
   unresolved false
   unresolved true
   for cut in 0..3 { deferred cut }
   print "selected store derivations, membership, tag and frame bounds passed\n"
+}
+
+-- Both sides are ready. A pending receipt must exclude KVR. On the
+-- next read, Interrupt races a reply that already contains bytes.
+fn wake -> bool = {
+  use sys.ap.store std.quic std.mailbox
+  let local, reader = channel mailbox.Packet 1
+  var packet = mailbox.Packet { size = 8 }
+  packet.bytes[0] = 8
+  assert send local packet
+  let tx, requests = channel arr byte 3
+  let replies, rx = channel arr byte 2
+  var s = quic.Stream { tx, rx }
+  var r = std.ap.Reader { }
+  var pair = store.Round { pending = 1, output = Some reader }
+  assert send replies (encode quic.Header { quic.WaitRead, quic.Again })
+  var data = arr 9 byte
+  store data 0 quic.Header { quic.WaitRead, quic.Ok }
+  data[8] = 42
+  assert send replies (copy data[0..9])
+  let waiting, empty = store.waitinput s r pair
+  assert waiting == quic.Again && empty == 0
+  if pair.queued then panic "read ahead of receipt"
+  pair.pending = 0
+  let status, n = store.waitinput s r pair
+  assert status == quic.Ok && n == 1 && r.pending[0] == 42
+  drop s
+  let ok, frame = store.next store.binding pair
+  assert ok && (try frame).size == 8
+  if pair.queued then panic "duplicate local frame"
+  for i in 0..3 {
+    let h = try decode quic.Header (try recv requests)
+    assert h.op == (if i == 2 then quic.Interrupt else quic.WaitRead)
+  }
+  true
 }
 
 -- The anchor fits CONNECT but leaves no room for CONNECT_OPEN. Change
