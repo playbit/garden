@@ -30,26 +30,28 @@ last observed Send. It excludes the quiet interval.
 
 ## Results
 
-Milliseconds, median (range). The second guest led both pairs.
+Milliseconds, median (range). The first guest led both pairs. The
+changed binary was built at `42f7ba8a`, including the cancellation fix.
 
 | Writes | AP | Remote APPLY | Last activity | Total Sends | Total bytes |
 |---|---|---:|---:|---:|---:|
-| Six singles | Stock | 1,421.1 (1,014.8–1,444.0) | 2,835.6 (2,614.2–3,059.8) | 107 | 14,725 |
-| Six singles | Channel wake | 39.0 (34.1–45.4) | 53.8 (48.8–60.7) | 107 | 14,725 |
-| Three concurrent pairs | Stock | 3,635.7 (3,626.2–4,053.1) | 5,236.6 (5,235.4–5,654.8) | 101 | 17,809 |
-| Three concurrent pairs | Channel wake | 67.2 (59.1–95.8) | 79.2 (70.9–111.3) | 95 | 19,105 |
+| Six singles | Stock | 1,415.2 (1,009.3–1,419.9) | 2,921.7 (2,424.1–3,032.2) | 107 | 14,725 |
+| Six singles | Channel wake | 44.0 (38.6–83.6) | 60.7 (54.0–147.7) | 107 | 14,725 |
+| Three concurrent pairs | Stock | 2,827.2 (2,632.7–2,831.9) | 4,431.6 (4,246.5–4,447.1) | 87 | 18,129 |
+| Three concurrent pairs | Channel wake | 80.5 (71.4–108.6) | 94.1 (87.1–120.0) | 97 | 19,275 |
 
-The concurrent trials used six fewer Sends and 1,296 more bytes. Their
-pulls moved larger batches in fewer frames. The wire format is unchanged.
+The concurrent trials used ten more Sends and 1,146 more bytes (6.3%).
+The first two concurrent pairs each sent five extra records. The third
+sent the same 29 records and 6,659 bytes on both builds.
 
 Sample `garden cells` on each side eight seconds apart after settling.
 Both runs had two store Joins, zero idle Sends and zero idle exits from
-KVR and the vault. AP exits rose from 200 to 240 per guest (25 to 30/s)
-with the additional Channel in the wait. QUIC had 1,358–1,360 exits
-before and 1,360 after. The provider still wakes an idle read every 200 ms.
-Held memory in MiB at the end was unchanged at display precision on both
-guests. QUIC held 5.7, AP 3.5, vault 5.3 and KVR 9.0. The AP binary grew
-from 767,676 to 772,460 bytes.
+KVR and the vault. AP exits rose from 206 to 240–242 per guest (25.75 to
+30–30.25/s) with the additional Channel in the wait. QUIC had 1,377–1,379
+exits before and 1,359–1,376 after. The provider still wakes an idle read
+every 200 ms. Held memory in MiB at the end was unchanged at display
+precision on both guests. QUIC held 5.7, AP 3.5, vault 5.3 and KVR 9.0.
+The AP binary grew from 767,676 to 772,348 bytes.
 
 ## Reproduce
 
