@@ -155,18 +155,11 @@ Bedrock also sends every exit in order to init. Init forwards them to
 the gateway and uses selected exits to trigger replication scans. Keep
 the current path until each consumer has a replacement.
 
-1. **Make release observable through the Cell.** Check the ordering in
-   [`cell_finish`](../bedrock/cell.c). It calls `cell_notify_ended`
-   before releasing Spaces and capabilities. An owner on another core
-   can read its completion queue while Bedrock holds the lock. Check
-   both publication of `ENDED` and collection through `CELL_TAKE`,
-   including across any unlock during teardown. Preserve the result if
-   the handle moves between the two.
-   Interleave stop, fault and exit with commit preparation, a full
-   completion queue and a handle in transit. Reopen the child's named
-   table immediately after await. Repeat with a queued conflicting grant
-   and require refusal until it is released. Preserve startup failure
-   information and one result even when an earlier holder got the notice.
+1. **Make release observable through the Cell (implemented).**
+   [Publication and collection](mailbox.md#6-cell_fork-and-the-cell-object)
+   follow grant release. The [ring test](../bedrock/test/ring_test.c)
+   checks teardown, full queues and reuse. The [named writer test](../tests/start/admission.c)
+   checks the independent grant that can still block a replacement.
 2. **Exercise a system with no listener.** In [G4](source_plan.md#g4-the-root-function-in-the-language)
    close the initial reader after installing the offline catalog.
    Run thousands of workers with a bounded live set. Retain an early

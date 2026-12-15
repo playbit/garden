@@ -209,7 +209,7 @@ static struct {
     uint32_t       unmap_at;           /* run peer_op during this large revoke */
     bool           corrupt_reads;      /* damage both node copies in the read buffer */
     bool           expect_deferred;    /* the peer changes a grant on the stopped VM */
-    uint64_t       try_handle;         /* lender probes its reserved handle during reap */
+    int64_t        reap_result;        /* expected refusal of peer_op during reap */
     uint64_t       incarnation[CELLS]; /* the task made in each slot */
 
     uint32_t        nextents;
@@ -992,13 +992,10 @@ int64_t vm_view(uint8_t* at, uint64_t size, const uint8_t* source) {
 static void grant_peer(struct cell* c, struct sys_slot op, int64_t expected);
 
 void vm_reap(struct vm* vm) {
-    if (m.try_handle) {
-        uint64_t h = m.try_handle;
-        m.try_handle = 0;
-        grant_peer(
-            cell_of(vm),
-            (struct sys_slot){ .op = SYS_OP_MEM_MAP, .a = h, .b = SCRATCH_IPA },
-            SYS_E_INVALID);
+    if (m.reap_result) {
+        int64_t result = m.reap_result;
+        m.reap_result = 0;
+        grant_peer(cell_of(vm), m.peer_op, result);
     }
     if (vm->pid > 0 && !vm->reaped) {
         vm->reaped = 1;
@@ -3016,7 +3013,7 @@ static int64_t mail_op(uint32_t slot, struct sys_slot op) {
             CHECK(k->cq_head - k->ring->cq_tail <= SYS_CQ_ENTRIES);
         }
     }
-    if (op.op == SYS_OP_EXIT) {
+    if (op.op == SYS_OP_EXIT || op.op == SYS_OP_PANIC) {
         CHECK(c->state == CELL_FREE);
         return 0;
     }
@@ -4743,12 +4740,9 @@ static void room_waiters(void) {
     CHECK(bedrock_cell(0)->pending - had[0] == SYS_CHANNEL_DEPTH - 1);
     CHECK(q->room_cell == 2 && q->room_last_cell == 2);
 
-    /* The one left ends while it waits, and its end is what makes the
-     * room: the taker, with a credit and a full CQ, reads two entries, and
-     * the ENDED it is owed as the holder of the cell's capability brings
-     * a message with it, before the cell's slots are released. The cell,
-     * done, is told nothing. First the taker's CQ filled: it takes all 16,
-     * and the first take is the waiter's ROOM. */
+    /* The last waiter ends. The taker frees two CQ entries for one
+     * credited message and ENDED. Closing another endpoint during teardown
+     * can deliver the message before ENDED. The dead waiter gets no ROOM. */
     before[2] = bedrock_cell(2)->cq_head;
     t->ring->cq_tail = t->cq_head;
     CHECK(
@@ -4778,9 +4772,11 @@ static void room_waiters(void) {
     CHECK(
         bedrock_cell(2)->cq_head == before[2]
         && bedrock_cell(2)->note_count == 0); /* told nothing */
-    CHECK(t->cq_head == head + 2 && mail_event(t, head)->kind == SYS_EVENT_ENDED);
-    CHECK(mail_event(t, head)->endpoint == (uint64_t)ended);
-    CHECK(mail_event(t, head + 1)->kind == SYS_EVENT_MESSAGE);
+    CHECK(t->cq_head == head + 2);
+    uint32_t notice = mail_event(t, head)->kind == SYS_EVENT_MESSAGE;
+    CHECK(mail_event(t, head + notice)->kind == SYS_EVENT_ENDED);
+    CHECK(mail_event(t, head + notice)->endpoint == (uint64_t)ended);
+    CHECK(mail_event(t, head + 1 - notice)->kind == SYS_EVENT_MESSAGE);
     CHECK(q->count == SYS_CHANNEL_DEPTH - 1 && q->room_slot == 0 && q->room_last_slot == 0);
     /* Leave ENDED unread. Only the new holder can take the code, once. */
     struct cell* holder = bedrock_cell(1);
@@ -5331,8 +5327,9 @@ static void grant_trace(void) {
     /* The lender still cannot map while the borrower's task is being
      * reaped. Return enables the handle, never its previous address. */
     uint64_t incarnation = b->incarnation;
-    m.try_handle = (uint64_t)h;
-    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0 && !m.try_handle);
+    m.peer_op = (struct sys_slot){ .op = SYS_OP_MEM_MAP, .a = (uint64_t)h, .b = SCRATCH_IPA };
+    m.reap_result = SYS_E_INVALID;
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0 && !m.reap_result);
     e = mail_event(a, a->cq_head - 1);
     CHECK(e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)h);
     CHECK(map_memory(0, (uint64_t)h, rw) > reader);
@@ -5384,6 +5381,76 @@ static const uint8_t* mapped_block(uint32_t slot, uint64_t va, int prot) {
     const struct grant* g = grant_at(slot, va);
     CHECK(g && g->prot == prot && g->size == SYS_BLOCK_SIZE);
     return g->host;
+}
+
+/* While the child is reaped another core can ring CELL_TAKE. With room
+ * in the CQ, releasing the child's Space posts RETURNED before ENDED.
+ * With no room, even a pending READY must not delay reuse or collection. */
+static void completion_trace(int64_t code, bool ready, bool full) {
+    struct cell* owner = bedrock_cell(0);
+    struct cell* child = bedrock_cell(1);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT }) == 0);
+    owner->ring->cq_tail = owner->cq_head;
+    if (full) {
+        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++)
+            cell_committed(owner, 1 + i);
+        CHECK(owner->cq_head - owner->ring->cq_tail == SYS_CQ_ENTRIES);
+    }
+    int64_t space = space_paid(owner, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER);
+    struct sys_attachment loan = { (uint64_t)space, SYS_RIGHT_SAME, SYS_CAP_LEND };
+    int64_t               h = mail_op(
+        0,
+        (struct sys_slot){
+            .op = SYS_OP_CELL_FORK, .a = 1, .d = put(owner, &loan, sizeof loan), .e = 1 });
+    CHECK(h > 0 && child->state == CELL_RUNNABLE);
+    uint64_t incarnation = child->incarnation;
+    if (ready)
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CELL_READY }) == 0);
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = mail_event(child, 0)->caps[0],
+        .c = 1,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_SPACE_VA
+    };
+    CHECK(mail_op(1, map) == (int64_t)map.f);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = map.f }) == 0);
+    ((uint8_t*)mapped_block(1, map.f, 3))[0] = 17;
+
+    uint32_t        head = owner->cq_head;
+    struct sys_slot take = { .op = SYS_OP_CELL_TAKE, .a = (uint64_t)h };
+    m.peer_op = take;
+    m.reap_result = SYS_E_AGAIN;
+    if (code == SYS_EXIT_STOPPED) {
+        CHECK(bedrock_cell_stop(1) == 0 && !mail_step(1));
+    } else if (code == SYS_EXIT_FAULTED) {
+        struct sys_fault fault = { 0 };
+        CHECK(
+            mail_op(
+                1, (struct sys_slot){ .op = SYS_OP_PANIC, .a = put(child, &fault, sizeof fault) })
+            == 0);
+    } else {
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_EXIT, .a = (uint64_t)code }) == 0);
+    }
+    CHECK(!m.reap_result && child->state == CELL_FREE && !grant_at(1, map.f));
+    CHECK(owner->ring->cq_head == head + (full ? 0 : 2));
+    cell_wake(boot_cell(1));
+    CHECK(child->incarnation != incarnation);
+    CHECK(mail_op(0, take) == code - SYS_EXIT_FAULTED);
+    CHECK(mail_op(0, take) == SYS_E_CLOSED);
+    if (full) {
+        owner->ring->cq_tail = head;
+        CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0);
+    }
+    CHECK(owner->cq_head == head + 2 && mail_event(owner, head)->kind == SYS_EVENT_RETURNED);
+    const struct sys_event* e = mail_event(owner, head + 1);
+    CHECK(
+        e->kind == SYS_EVENT_ENDED && e->endpoint == take.a && e->size == sizeof(struct sys_ended));
+    struct sys_ended result;
+    memcpy(&result, e->payload, sizeof result);
+    CHECK(result.code == code && result.flags == (ready ? SYS_ENDED_READY : 0));
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = take.a }) == 0);
+    CHECK(!child->stopping);
 }
 
 /* Give B two views of the same Space. Its live READ handle sees writes,
@@ -6471,6 +6538,10 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         run_start(bytes, size, seed);
     }
 #endif
+    const int64_t codes[] = { 7, SYS_EXIT_FAULTED, SYS_EXIT_STOPPED, SYS_EXIT_FAULTED };
+    completion_trace(codes[seed % 4], seed % 4 != 3, (seed & 4) != 0);
+    world_end();
+    run_start(bytes, size, seed);
     flush_trace();
     world_end();
     run_start(bytes, size, seed);
