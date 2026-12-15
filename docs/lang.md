@@ -929,8 +929,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `map m` | `opt view byte` | Borrow the object's bytes with the handle's permissions. A write through a READ clone faults. |
 | `map T m` | `opt view T` | Borrow the whole object as writable [plain elements](#typed-mappings). Requires READ and WRITE. Failure gives `None`. |
 | `map slice T m` | `slice T` | Borrow the same elements read-only. Requires READ. Failure gives an empty slice. |
-| `endpoint T` | `wchan T, rchan T` | Cell’s boot endpoint. One cross-cell message type per program. The runtime creates its channel record before entry and retains it for the cell’s lifetime. Calling without a boot endpoint ends the cell. A direction the starter did not grant is closed. |
-| `std.start.envelope T` | `opt rchan T` | Init’s marked service-grant channel when one was supplied. The standard service openers read it as `std.gateway.Boot`. A program can also declare its own `endpoint T` for starts that use its protocol. |
+| `endpoint T` | `wchan T, rchan T` | Take the cell’s boot pair once. All uses in a program must agree on the message type. Calling without a boot endpoint or taking it twice ends the cell. A direction the starter did not grant is closed. |
+| `std.start.envelope T` | `opt rchan T` | Take init’s marked service-grant reader once. Returns `None` if absent or already taken. Standard service openers share one read as `std.gateway.Boot`. Checking for the envelope leaves an ordinary `endpoint T` available. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from Bedrock. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle Bedrock will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
@@ -1810,9 +1810,15 @@ transfers the original. Every local direction backed by that capability
 then closes, including both directions of a duplex boot endpoint.
 Dropping the last local handle drops that side’s capability. A Bedrock
 channel costs the program group two Bedrock entries and one
-[mailbox reservation](mailbox.md#pooled-records-and-progress), about 69 KiB. The boot
-endpoint keeps one local channel record for the cell’s lifetime. A pending
-send still receives its completion after the capability moves.
+[mailbox reservation](mailbox.md#pooled-records-and-progress), about 69 KiB.
+A pending send still receives its completion after the capability moves.
+
+The runtime registers the boot Channel before entry so early messages
+have a destination. The first `endpoint T` takes its pair. Multiple
+branches or helpers can use that expression, but only one can execute
+it per cell. Pass handles to helpers and `clone` for additional users.
+A duplex boot pair shares one capability until both sides drop or move.
+An unnamed `_` binding still holds its side to the end of its scope.
 
 - **Delivery.** A cross-cell send completes when buffered or when the
   receiving **cell** takes the value. Completion says the value was

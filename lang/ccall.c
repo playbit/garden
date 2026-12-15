@@ -949,6 +949,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             em->control_tag = msg_tag(em, control);
             eline(em, "if (!g_boot_chan) G_FAIL(\"missing KVR boot input\\n\");");
             eline(em, "%s = g_boot_chan;", out);
+            eline(em, "g_boot_chan = 0;");
+            eline(em, "g_wchan_drop(%s);", out);
         } else if (!strcmp(op, "identify")) {
             eline(em, "%s.tag = cell_replica_identify(%s, &%s.v);", out, a, out);
         } else if (!strcmp(op, "restrict")) {

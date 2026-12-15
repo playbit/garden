@@ -1105,8 +1105,6 @@ static void view_arg(struct emitter* em, uint32_t a, char* out) {
 void xendpoint(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
     char     elem[CX_MAX];
-    char     h[CX_MAX];
-    char     init[64];
     strcpy(out, "0");
     if (t == TY_ERR)
         return;
@@ -1127,6 +1125,7 @@ void xendpoint(struct emitter* em, uint32_t n, char* out) {
         temp_new(em, t, out);
         eline(em, "%s.tag = g_envelope_chan != 0;", out);
         eline(em, "%s.v = g_envelope_chan;", out);
+        eline(em, "g_envelope_chan = 0;");
         return;
     }
     if (em->boot_tag == 0) {
@@ -1146,13 +1145,11 @@ void xendpoint(struct emitter* em, uint32_t n, char* out) {
     }
     eline(em, "if (g_boot_chan == 0) {");
     em->indent++;
-    emit_fail(em, "endpoint: the cell has no boot channel");
+    emit_fail(em, "endpoint: boot channel absent or already taken");
     eclose(em);
-    snprintf(init, sizeof init, "g_boot_chan");
-    temp_c(em, "int64_t", init, h);
     temp_new(em, t, out);
-    eline(em, "%s.r0 = %s;", out, h);
-    eline(em, "%s.r1 = %s;", out, h);
+    eline(em, "%s.r0 = %s.r1 = g_boot_chan;", out, out);
+    eline(em, "g_boot_chan = 0;");
 }
 
 /* decode T bytes -> opt T: Some of the value when the bytes are one.

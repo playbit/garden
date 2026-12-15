@@ -90,6 +90,7 @@ sequenceDiagram
   B->>F: Inline first cell, selected slot and initial grants
   F->>K: Look up the slot's executable digests
   K-->>F: Checked entries naming private Spaces
+  Note over F: Offline boots drop the initial grant reader after catalog installation
   F->>B: Publish verified G images in the program catalog
   F->>R: Start #system with a reader
   F->>R: Startup record with grants and a reply writer
@@ -176,8 +177,12 @@ Commit good and the reset attempt counters together. A failed commit
 leaves the previous good available for [fallback](source.md#9-the-binary-cache-boot-and-the-way-back).
 
 Supervise the root with its Cell. With the complete catalog installed
-and no further consumers, close the initial grant reader. Bedrock can
-then release queued exit reports and stop sending instance-wide exits.
+and no further consumers, the [offline first cell](../tests/fixtures/bootstrap/first.g)
+drops its initial grant reader. It takes the pair once with `endpoint`
+and drops the unused writer at entry. The last drop lets Bedrock
+release queued exit reports and stop sending
+instance-wide exits. [Worker churn measurements](measurements/g4-worker-churn.md)
+
 A managed system must keep servicing that endpoint while it needs
 program requests or global lifecycle reports. Keep building, staging,
 collection and label management separately callable by authorized code.

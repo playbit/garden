@@ -71,7 +71,7 @@ static int g_bedrock_deliver(
 #if G_CONTROL_TAG
     /* KVR predates tagged grants. Populate the optional slots locally
      * before ordinary channel validation and ownership transfer. */
-    if (ch == &g_chans[g_boot_chan] && !n && x.n == 2) {
+    if (e->endpoint == g_boot->boot_cap && !n && x.n == 2) {
         static const struct sys_boot_message boot = { .gpu_recv.tag = 1, .clipboard_grant.tag = 1 };
         payload = (const uint8_t*)&boot;
         n = sizeof boot;

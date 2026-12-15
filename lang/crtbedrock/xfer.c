@@ -5,9 +5,7 @@
  * file with #embed and writes it into each program's C, behind the tables
  * and channel operations of lang/crt.c and before lang/crtbedrock/handles.c. */
 
-/* The counts of the boot channel's record: its endpoint is the cell's for
- * its life (lang.md 2), so its handles' drops never reach zero and a
- * handle of it that leaves is always a clone. */
+/* Frame, input and revision channels live for the cell's lifetime. */
 #define G_HELD_FOR_LIFE ((int32_t)1 << 30)
 
 /* What the channel operations of lang/crt.c call stays out of line, as the
@@ -441,16 +439,17 @@ G_RT int64_t g_boot_open(uint32_t tag) {
         ch->bedrock_w = (int64_t)g_boot->boot_cap;
     ch->closed_r |= !recv;
     ch->closed_w = !send;
-    ch->writers = G_HELD_FOR_LIFE;
-    ch->readers = G_HELD_FOR_LIFE;
+    /* One pair for endpoint T to take, including any closed direction. */
+    ch->writers = 1;
+    ch->readers = 1;
     return index;
 }
 
 /* The record of the cell's frame or input events (std.display.frames T, std.input.events T,
  * lang.md 2), made before main runs when the program has one: a record
  * of Bedrock's with no capability, fed by the FRAME or INPUT events of the
- * queue as an endpoint's is by its messages, and the cell's for its life,
- * as the boot channel's. With stash, its stash of that many values is
+ * queue as an endpoint's is by its messages, and the cell's for its life.
+ * With stash, its stash of that many values is
  * taken here, before main makes a buffer, else at its first value as
  * another record's is (g_stash_alloc). */
 G_RT int64_t g_events_open(uint32_t tag, int64_t stash) {
