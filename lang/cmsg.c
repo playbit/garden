@@ -947,7 +947,7 @@ static uint32_t caps_walk(
                     case CAP_DISPLAY:   object = "SYS_OBJ_DISPLAY"; break;
                     case CAP_INSTANCE:  object = "SYS_OBJ_INSTANCE"; break;
                     case CAP_CLIPBOARD: object = "SYS_OBJ_CLIPBOARD"; break;
-                    case CAP_MAILBOX:   object = "SYS_ENTRY_DUPLEX"; break;
+                    case CAP_MAILBOX:   object = "SYS_OBJ_CHANNEL"; break;
                     default: refuse(em, E_SCHEMA, "Schema", "invalid attachment"); return 0;
                 }
             }

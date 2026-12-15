@@ -1297,6 +1297,10 @@ int stack_expr(struct emitter* em, uint32_t node, char* out) {
     }
     if (fr->dyn) {
         snprintf(out, CX_MAX, "co->sbase + %u", fr->rel_base + s);
+    } else if (em->co_root && fr->gnode == em->co_root && em->co_tag[em->co_root] == 1) {
+        /* The entry runs directly above the globals. Ordinary calls to
+         * the same function from an initializer use the graph's base. */
+        snprintf(out, CX_MAX, "%u", em->st->globals + s);
     } else {
         snprintf(out, CX_MAX, "%u", em->st->ginfo[fr->gnode].base + s);
     }
@@ -1881,7 +1885,7 @@ static void emit_argument(struct emitter* em, uint32_t arg, uint32_t g) {
             return;
         }
         char key[32], ptr[CX_MAX];
-        snprintf(key, sizeof key, "%u", em->st->ginfo[g].base + stack);
+        snprintf(key, sizeof key, "%u", em->st->globals + stack);
         stack_ptr(em, arg, key, STACK_HEADER, ptr);
         eline(em, "if (!boot->entry) {");
         em->indent++;

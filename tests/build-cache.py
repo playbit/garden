@@ -88,7 +88,7 @@ def main(measure):
             # one-megabyte transfer window within the emitted-C limit.
             (tree / "g2big.g").write_text(
                 'fn main = {\n  let begin = monotime ()\n  if monotime () < begin then {\n'
-                '    tests.fs_cross.main ()\n  }\n'
+                '    let tx, _ = channel std.fs.Attach\n    tests.fs_cross.main tx\n  }\n'
                 '  print "G2 over a megabyte\\n"\n}\n')
             boot()
             garden("src", "import", tree)
@@ -136,14 +136,17 @@ def main(measure):
             # Keep only the installed source root. Neither the parent nor the
             # child is in a ref, commit or live edit session after abort.
             garden("src", "open", "main", "offline")
+            # While the child is being compiled, the sibling overwrites the
+            # variable-sized source. The child must get the evaluated value.
             garden("src", "put", "offline", "g2child", stdin=(
-                'fn main out wchan int = {\n  try send out 59\n}\n'))
+                'fn main input arr byte = exit (try decode int input)\n'))
             garden("src", "put", "offline", "g2parent", stdin=(
-                'fn stamp -> MonoTime = monotime ()\n'
-                'fn main = {\n  let w, r = channel int\n  let begin = monotime ()\n'
-                '  let clock = spawn coro stamp\n  let _ = try spawn prog g2child.main w\n'
+                'persist data arr byte\n'
+                'fn stamp -> MonoTime = {\n  data = encode (int 66)\n  monotime ()\n}\n'
+                'fn main = {\n  data = encode (int 59)\n  let begin = monotime ()\n'
+                '  let clock = spawn coro stamp\n  let child = try spawn prog g2child.main data\n'
                 '  let end = monotime ()\n  let tick = try await clock\n'
-                '  assert tick - begin < (end - begin) / 2\n  assert try recv r == 59\n'
+                '  assert tick - begin < (end - begin) / 2\n  assert try await child == 59\n'
                 '  print "installed child and concurrent sibling ran\\n"\n}\n'))
             root, offline = re.findall(HEX, garden("src", "hash", "offline", "g2parent.main"))
             assert "installed locally" in garden("src", "add", root)

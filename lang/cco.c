@@ -338,6 +338,7 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
             consume(em, a); /* the coroutine holds it now */
         }
     }
+    eline(em, "g_runq_push(%s);", slot);
     snprintf(init, sizeof init, "g_task_of(%s)", slot);
     temp_init(em, ntype(em, n), init, out);
 }
@@ -466,7 +467,21 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
     strcpy(argument, "0");
     if (end) {
         xemit(em, end, value);
-        temp_init(em, arg, value, argument);
+        char stack[CX_MAX];
+        if (varsize(em, arg) && stack_expr(em, n, stack)) {
+            stack_ptr(em, arg, stack, STACK_HEADER, init);
+            temp_init(em, arg, init, argument);
+            held_init(em, arg, argument);
+            copy_line(em, arg, argument, value);
+        } else {
+            /* A named array has the same pointer representation as its structure. */
+            if (!varsize(em, arg))
+                coerce(em, value, ntype(em, end), arg, value);
+            temp_init(em, arg, value, argument);
+        }
+        char addr[CX_MAX + 1];
+        snprintf(addr, sizeof addr, "%s%s", varsize(em, arg) ? "" : "&", argument);
+        out_check(em, arg, addr, "spawn: a link in an argument lands on no value of its type");
         if (has_handle(em->st, arg))
             consume(em, end);
     }

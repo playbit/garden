@@ -68,8 +68,8 @@ fn fetch q ref std.quic.Service, ip arr 4 byte, origin ref std.http3.Origin, ca 
   offset == size && std.ap.equal (sha256 bytes[0..offset]) key
 }
 
-fn run ip arr 4 byte, url str, ca str, id arr 32 byte = {
-  var q = std.quic.service ()
+fn run startup wchan std.quic.Request, ip arr 4 byte, url str, ca str, id arr 32 byte = {
+  var q = std.quic.Service { startup }
   var origin = try std.http3.base url
   assert fetch q ip origin ca id 64 StopWrite
   print "h3_client: verified response after STOP during HEADERS write\n"

@@ -121,6 +121,8 @@ def run(secret, alternate):
             adapter.wait_log(instance, ("replicator: store " + table + " is a tree").encode())
         rows = [line for line in garden("spaces").stdout.splitlines() if ": " + vault_id + "," in line]
         assert len(rows) == 1 and ", object " not in rows[0], rows
+        # A fresh argument and the root's replication channel travel together.
+        start(first, "synced", marker=b"vault fixture has no grant")
         garden("halt")
         boot()
         one = start(first, a, "vault", marker=b"vault fixture build 1 reads owner 1")

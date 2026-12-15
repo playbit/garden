@@ -1023,8 +1023,15 @@ static void graph_order(struct stacks* st) {
  * which the count includes). */
 static void graph_bases(struct stacks* st) {
     struct checker* ck = st->ck;
+    /* The entry parameter is already live when initializers call into
+     * the graph. Their calls have no edge from main to protect its stack. */
+    uint32_t entry = 0;
+    if (ck->root && ck->defs[ck->root].kind == D_FN) {
+        uint32_t arg = program_arg(ck, ck->root);
+        entry = arg != TY_ERR && is_varsize(st, arg);
+    }
     for (uint32_t i = 1; i < ck->gnode_count; i++) {
-        st->ginfo[i].base = st->globals;
+        st->ginfo[i].base = st->globals + (ck->gnodes[i].init ? entry : 0);
         st->ginfo[i].go_only = 0;
     }
     for (uint32_t e = 1; e < ck->edge_count; e++) {

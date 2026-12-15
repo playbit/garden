@@ -2207,8 +2207,7 @@ static int64_t spawn_argument(
     struct cell_spawn*           d,
     struct cap**                 sent,
     struct msg_cap*              caps) {
-    if (d->boot || d->sync || a->bytes > SYS_MSG_MAX
-        || !cell_in_ram(c, a->payload, a->bytes ? a->bytes : 1))
+    if (a->bytes > SYS_MSG_MAX || !cell_in_ram(c, a->payload, a->bytes ? a->bytes : 1))
         return SYS_E_INVALID;
     int64_t n = read_handles(c, a->caps, a->ncaps, NULL, sent, caps);
     if (n < 0)
@@ -2216,18 +2215,22 @@ static int64_t spawn_argument(
     for (int64_t i = 0; i < n; i++) {
         /* A root has its own share. Never transfer a Space charge across shares
          * or consume a handle also used by the admission itself. */
-        if (caps[i].claim.handle
+        if (caps[i].claim.handle || (d->sync && caps[i].object == d->sync->object)
             || (a->instance
                 && (object_at(caps[i].object)->kind == SYS_OBJ_SPACE || caps[i].object == d->binary
-                    || (a->assets && caps[i].object == d->assets)
+                    || (d->assets && caps[i].object == d->assets - 1)
                     || sent[i] == cap_lookup(&c->caps, a->instance, SYS_OBJ_INSTANCE))))
             return SYS_E_INVALID;
     }
     uint32_t dir = d->entry.program ? d->entry.program->interface.direction : SYS_PROGRAM_VALUE;
-    if (dir != SYS_PROGRAM_VALUE
-        && (a->bytes != 8 || n != 1 || object_at(caps[0].object)->kind != SYS_OBJ_CHANNEL
-            || (caps[0].rights & ~(uint32_t)SYS_RIGHT_DELEGATE) != dir))
-        return SYS_E_INVALID;
+    if (dir != SYS_PROGRAM_VALUE) {
+        if (a->bytes != 8 || n != 1 || object_at(caps[0].object)->kind != SYS_OBJ_CHANNEL)
+            return SYS_E_INVALID;
+        /* A raw Mailbox names a port. A typed end names exactly one direction. */
+        uint32_t ends = caps[0].rights & (SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+        if (!ends || (ends & dir) != ends)
+            return SYS_E_INVALID;
+    }
     d->payload = cell_ram_at(c, a->payload);
     d->size = a->bytes;
     d->caps = caps;
@@ -2259,8 +2262,8 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID; /* an out field set, or a name with no NUL within the limit */
     }
     char              word[SYS_SPAWN_WORD_MAX];
-    struct cap*       sent[SYS_MSG_CAPS];
-    struct msg_cap    caps[SYS_MSG_CAPS];
+    struct cap*       sent[SYS_MSG_CAPS + 1]; /* the argument plus a root's sync endpoint */
+    struct msg_cap    caps[SYS_MSG_CAPS + 1];
     struct cell_spawn d;
     memset(&d, 0, sizeof d);
     int64_t n = a.instance == 0 ? child_read(c, &a, word, &d) : root_read(c, &a, sent, caps, &d);
@@ -2268,9 +2271,12 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
         return n;
     }
     if (a.payload) {
-        n = spawn_argument(c, &a, &d, sent, caps);
-        if (n < 0)
-            return n;
+        if (d.boot)
+            return SYS_E_INVALID;
+        int64_t count = spawn_argument(c, &a, &d, sent + n, caps + n);
+        if (count < 0)
+            return count;
+        n += count;
     } else if (a.bytes || a.caps || a.ncaps)
         return SYS_E_INVALID;
     struct vm_runtime runtime = { 0 };
@@ -2289,7 +2295,7 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
-    uint32_t cost = attachments_cost(sent, caps, d.ncaps);
+    uint32_t cost = d.root ? 0 : attachments_cost(sent, caps, d.ncaps);
     share_pay(cell_share(c), cost);
     int64_t object = bedrock_cell_spawn(c, &d);
     if (object < 0) {
@@ -2301,7 +2307,7 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
         object_at((uint32_t)object)->cell, object_at((uint32_t)object)->incarnation
     };
     int64_t handle = spawn_handle(c, (uint32_t)object);
-    for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS. They entered the new cell's table */
+    for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS + 1 */
         attachment_sent(c, sent[i], &caps[i]);
     }
     mailbox_discard();
