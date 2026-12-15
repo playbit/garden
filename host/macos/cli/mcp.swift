@@ -576,7 +576,7 @@ struct Arguments {
         guard let value = values[key] else { return nil }
         if let text = value as? String, let id = UInt64(text) { return id }
         if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-           let id = UInt64(n.stringValue) { return id }
+           !CFNumberIsFloatType(n), let id = n as? UInt64 { return id }
         throw RPCError(-32602, "\(key) must be an unsigned integer")
     }
     func double(_ key: String) throws -> Double? {

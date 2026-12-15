@@ -4,6 +4,7 @@ from pathlib import Path
 import socket
 import struct
 import subprocess
+import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,7 +61,14 @@ def check(listener, name, tool, explicit, outcome):
                     conn.sendall(record(EXITED, struct.pack("<IIq232sQ", 4, 0, 7, b"same", OLD))
                                  + done(STOP, 0))
                     receive(stream, CELLS)
-                    if outcome == "incomplete":
+                    if outcome == "stall":
+                        # Neither WAITING nor a partial body restarts the
+                        # wall clock. A partial reply poisons the socket.
+                        start = time.monotonic()
+                        conn.sendall(record(200, struct.pack("<I", 1000)) + listing(0, OLD)[:12])
+                        assert stream.read(1) == b""
+                        assert time.monotonic() - start < 4
+                    elif outcome == "incomplete":
                         conn.sendall(done(CELLS, 1))  # Missing CELL cannot prove absence.
                     else:
                         conn.sendall(listing(3, OLD))  # DONE still occupies the slot.
@@ -75,7 +83,7 @@ def check(listener, name, tool, explicit, outcome):
                 data = r["structuredContent"]
                 assert data["cell"] == 4 and data["incarnation"] == OLD and data["accepted"], r
                 assert data["observedGone"] == (outcome == "gone"), r
-                assert ("inspectionError" in data) == (outcome == "incomplete"), r
+                assert ("inspectionError" in data) == (outcome in ("incomplete", "stall")), r
                 assert not {"code", "how", "start", "fault"}.intersection(data), r
             elif outcome == "stale":
                 assert p.returncode and "refused" in error and str(OLD) in error, error
@@ -89,6 +97,15 @@ def check(listener, name, tool, explicit, outcome):
 
 if __name__ == "__main__":
     name = "stop" + uuid.uuid4().hex[:8]
+    # Preserve the original numeric tokens. JSON parsed through a floating
+    # point value can round these fractions to a valid slot or incarnation.
+    requests = []
+    for args in ('"cell":0.99999999999999999', '"cell":4,"incarnation":4.0000000000000001',
+                 '"cell":4,"incarnation":18446744073709551616', '"cell":4,"incarnation":null'):
+        requests.append('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"garden_stop",'
+                        '"arguments":{"instance":"' + name + '",' + args + '}}}\n')
+    output = subprocess.check_output([BUILD / "garden", "mcp"], input="".join(requests), text=True, timeout=5)
+    assert [json.loads(line)["error"]["code"] for line in output.splitlines()] == [-32602] * len(requests)
     path = BUILD / (name + ".sock")
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(path))
@@ -100,6 +117,7 @@ if __name__ == "__main__":
                     check(listener, name, tool, explicit, "gone")
             check(listener, name, False, False, "stale")
             check(listener, name, True, True, "incomplete")
+            check(listener, name, True, True, "stall")
             print("exact STOP, stale target, early exit, reuse and incomplete inspection passed")
         finally:
             path.unlink()
