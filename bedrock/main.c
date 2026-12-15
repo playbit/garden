@@ -514,6 +514,7 @@ static void give_port(uint32_t which, uint32_t kind) {
         memcpy(m.path + 96, build_grants[3], 32);
         memcpy(m.path + 128, build_grants[4], 32);
         memcpy(m.path + 160, build_grants[5], 32);
+        memcpy(m.path + 192, build_grants[6], 32); /* offline G first cell */
     }
     bedrock_send(init_endpoint, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     port_bind(which, p1, p0);

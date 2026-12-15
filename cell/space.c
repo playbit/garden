@@ -144,14 +144,20 @@ int64_t cell_space_snapshot_at(
     return map_at(handle, first, count, va, info, SYS_SPACE_MAP_SNAPSHOT);
 }
 
+static bool reserved(int64_t handle) {
+    for (uint32_t i = 0; i < SYS_SPACE_SLOTS; i++)
+        if (slot_handle[i] == handle)
+            return true;
+    return false;
+}
+
 int64_t cell_space_read(int64_t handle, int64_t block, uint8_t* dst, int64_t size) {
     if (handle <= 0 || block < 0 || block >= SYS_SPACE_BLOCKS_MAX || size <= 0
         || (uint64_t)size > SYS_BLOCK_SIZE)
         return SYS_E_INVALID;
     /* Unmap releases every slot on this handle. Preserve existing views. */
-    for (uint32_t i = 0; i < SYS_SPACE_SLOTS; i++)
-        if (slot_handle[i] == handle)
-            return SYS_E_BUSY;
+    if (reserved(handle))
+        return SYS_E_BUSY;
     uint64_t va = cell_space_reserve(handle, 1);
     if (!va)
         return SYS_E_FULL;
@@ -160,6 +166,30 @@ int64_t cell_space_read(int64_t handle, int64_t block, uint8_t* dst, int64_t siz
     if (!r) {
         memcpy(dst, (const void*)(uintptr_t)va, (size_t)size);
         r = (int64_t)info.blocks;
+    }
+    cell_space_unmap(handle);
+    return r;
+}
+
+int64_t cell_space_write(int64_t handle, int64_t block, const uint8_t* src, int64_t size) {
+    if (handle <= 0 || block < 0 || block >= SYS_SPACE_BLOCKS_MAX || size <= 0
+        || (uint64_t)size % SYS_BLOCK_SIZE)
+        return SYS_E_INVALID;
+    uint64_t count = (uint64_t)size / SYS_BLOCK_SIZE;
+    if (count > SYS_SPACE_BLOCKS_MAX - (uint64_t)block)
+        return SYS_E_BOUNDS;
+    if (reserved(handle))
+        return SYS_E_BUSY;
+    uint64_t va = cell_space_reserve(handle, count);
+    if (!va)
+        return SYS_E_FULL;
+    uint8_t* dst = (uint8_t*)(uintptr_t)va;
+    int64_t  r = cell_space_map_at(handle, (uint64_t)block, count, va, NULL);
+    for (uint64_t i = 0; i < count && !r; i++)
+        r = cell_space_prepare(dst + i * SYS_BLOCK_SIZE);
+    if (!r) {
+        memcpy(dst, src, (size_t)size);
+        r = cell_commit(&handle, 1, SYS_COMMIT_SYNC);
     }
     cell_space_unmap(handle);
     return r;

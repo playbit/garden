@@ -56,8 +56,12 @@ static inline void link_toolchain(
 struct build_identity {
     uint8_t program[32], toolchain[32];
 };
-/* On the same private endpoint a source hash asks for the root code hash
- * of that exact local closure. Both hashes are 32 bytes, an error is int64_t. */
+/* On the same private endpoint a 32-byte source hash asks for the checked
+ * root of that exact closure. The reply is a build_root or an int64_t error. */
+struct build_root {
+    uint8_t  code[32];
+    uint32_t offline; /* 1 for the G startup record, 0 for the C writer */
+};
 #define BUILD_RECEIPT_SECONDS 90u /* local filesystem verification during an install */
 #define BUILD_REQUEST_NS      ((BUILD_SECONDS + 30) * UINT64_C(1000000000))
 struct build_request {
@@ -86,6 +90,7 @@ struct build_result {
     struct build_metadata meta;
     struct build_edge     edges[BUILD_EDGES_MAX];
 };
+_Static_assert(sizeof(struct build_root) == 36, "checked source root reply");
 _Static_assert(sizeof(struct build_export) == 72, "private cache lookup");
 _Static_assert(sizeof(struct build_link) == 24, "link addresses distinct from a hash or status");
 _Static_assert(sizeof(struct build_metadata) == 76, "cache metadata layout");

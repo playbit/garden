@@ -360,6 +360,10 @@ int64_t cell_space_snapshot_at(
  * at that revision, or an error with dst unchanged. */
 int64_t cell_space_read(int64_t handle, int64_t block, uint8_t* dst, int64_t size);
 
+/* Synchronously replace whole consecutive blocks. The caller owns the
+ * only live grant and must drop it on failure to abandon pending edits. */
+int64_t cell_space_write(int64_t handle, int64_t block, const uint8_t* src, int64_t size);
+
 /* A run that grows (docs/lang.md 3, "Persistent roots"; lang/croot.c, a
  * persistent root that is an object): cell_space_run reserves slots and,
  * after them, guard slots for the handle's space, maps its block 0 at the

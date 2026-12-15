@@ -75,10 +75,10 @@ cache operations reusable separately from desktop wiring.
 ## Booting a staged system offline
 
 **A successful stage leaves everything needed for offline startup on the
-instance.** Stage the [headless example](../tests/fixtures/g4/system.g),
+instance.** Stage the [headless example](../tests/fixtures/bootstrap/offline/system.g),
 disconnect the build port and network, then cold boot. The selected root
-starts a [child](../tests/fixtures/g4/child.g) and checks that it replies
-with 7. Only the root knows what 7 means. Here is the G4 target.
+starts a [child](../tests/fixtures/bootstrap/offline/child.g) and checks that it replies
+with 7. The root sends readiness and exits immediately.
 
 ```mermaid
 sequenceDiagram
@@ -90,17 +90,19 @@ sequenceDiagram
   B->>F: Inline first cell, selected slot and initial grants
   F->>K: Look up the slot's executable digests
   K-->>F: Checked entries naming private Spaces
-  Note over F: Offline boots drop the initial grant reader after catalog installation
   F->>B: Publish verified G images in the program catalog
-  F->>R: Start #system with a reader
-  F->>R: Startup record with grants and a reply writer
+  F->>B: Drop the initial grant reader
+  F->>R: Start #system with a reader holding the readiness writer
   R->>C: Spawn program with report writer
   C-->>R: 7
-  R-->>F: Ready
-  opt Activated current awaiting confirmation
-    F->>F: Commit this build as good and reset attempts
+  par Observe both
+    R-->>F: Ready
+  and
+    B-->>F: Cell completion
   end
-  R-->>F: Cell completion
+  opt Ready on eligible current with unchanged header
+    F->>B: Commit current and good together with zero attempts
+  end
 ```
 
 ### Resolve at stage time
@@ -162,22 +164,31 @@ The selected-slot message ends this initial sequence on a source boot.
 The first cell can use `recv` without interpreting untagged handles or
 waiting for a quiet interval.
 
-Start `#system` with its own data and budget. Pass a reader for one
-typed startup record containing the authorized grants and a readiness
-writer. The first cell keeps the reply reader and owning Cell. The root
-reports success after its first useful result. Stage the new first cell
-and root together. Earlier builds still use their writer-only handshake.
+Staging selects the manifest’s G first cell for the structural boot
+type `type Startup = rec ready wchan int`. The first cell checks the
+same type in the root trailer. It starts `#system` with its own data,
+a 64 MiB budget and a reader prefilled with this record. It keeps the
+reply reader and owning Cell. The root sends 1 after its first useful
+result. The earlier `endpoint int` handshake still selects C init.
 
-An accepted readiness reply still counts if the root exits immediately.
-Observe it before deciding that an exit means startup failed. Neither
-`CELL_READY` nor exit alone confirms a boot. Confirm once, only for an
-eligible activated current, and only if its build binding still matches
-the running selection. Explicit selection by hash never promotes a slot.
-Commit good and the reset attempt counters together. A failed commit
-leaves the previous good available for [fallback](source.md#9-the-binary-cache-boot-and-the-way-back).
+Readiness and completion can arrive in either order. If completion wins,
+poll the buffered reply once more to take an accepted message even after
+immediate exit. Never wait for a writer that could have moved to another
+cell. Only a readiness reply allows confirmation.
+
+Bedrock sets `SYS_BOOT_WORDS_PROMOTE` on automatic selection of an
+unconfirmed current. Selection by hash never promotes. The first cell
+keeps the sole boot writer and compares the SHA-256 of the complete
+1,280-byte current header with the one read before launch. This covers
+the build binding, including both inline digests and the program list.
+It clears attempts and writes two identical blocks in one synchronous
+commit. On failure it exits and releases the writer. Bedrock can
+[retry and recover](source.md#9-the-binary-cache-boot-and-the-way-back)
+the previous good build even if both have the same source hash.
+[Recovery measurements](measurements/g4-confirm.md)
 
 Supervise the root with its Cell. With the complete catalog installed
-and no further consumers, the [offline first cell](../tests/fixtures/bootstrap/first.g)
+and no further consumers, the [offline first cell](../src/sys/bootstrap.g)
 drops its initial grant reader. It takes the pair once with `endpoint`
 and drops the unused writer at entry. The last drop lets Bedrock
 release queued exit reports and stop sending

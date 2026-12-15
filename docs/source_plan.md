@@ -127,19 +127,13 @@ or run headless by editing G alone. Keep each step runnable.
      same frozen image. The [test](running.md#read-a-staged-binary-from-g)
      checks refused starts, image copies and retained Memory.
      [Measurements](measurements/g4-install.md)
-   - **4d. Confirm and recover.** Fit the trusted G image in the
-     [1 MiB region](store.md#the-boot-space). Stage and activate a real
-     source slot with that image and its pinned Bedrock. Disconnect the
-     compiler and network. Boot without Source, gateway or desktop.
-     Have the root check the child's 7, report readiness and exit
-     immediately. Observe completion with step 1. Run the
-     [worker churn test](cells_plan.md#23-retire-global-exit-reporting)
-     with the initial reader closed after installation. Preserve managed
-     program requests on boots that still use the reader.
-     Check failure before readiness, failed confirmation, explicit
-     selection without promotion and a rebuild of the same source hash.
-     Exhaust the attempt budget and boot the previous good system
-     offline. Verify the earlier cache, heap records and child data.
+   - **4d. Confirm and recover (implemented).** Stage the
+     [headless root](../tests/fixtures/bootstrap/offline/system.g) with
+     the trusted G first cell and pinned Bedrock. The
+     [acceptance test](running.md#confirm-and-recover-offline) checks
+     an immediate exit after readiness, explicit selection, changed
+     build bindings, refused commits and fallback with child data intact.
+     [Image sizes](measurements/g4-confirm.md)
 
 5. **Recover a custom desktop.** Run the [counter example](system.md#one-desktop-recovery).
    Check continuity of the counter and clipboard, fresh connections,

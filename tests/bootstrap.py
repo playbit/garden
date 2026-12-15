@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G4 4b and 4c. Run after gmake on a Mac. Only the management VM has a compiler."""
+"""G4 offline boot and recovery. Run after gmake on a Mac. Only the management VM has a compiler."""
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 
 BUILD = Path("_build")
@@ -78,12 +79,18 @@ def exercise(tmp):
         garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
                "_build/apps/gateway.g.bin", "_build/apps/source.bin")
 
-    def inventory():
+    def offline():
         garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",
                "gateway=0", "_build/apps/gateway.g.bin")
+
+    def inventory():
+        offline()
         listing = garden("binaries")
         garden("halt")
         return listing
+
+    def entries(listing):
+        return set(re.findall(r"binary ([0-9a-f]{64}): (\d+) bytes", listing))
 
     # Preserve the two path-derived identities even for the direct fixture.
     share = tmp / "share"
@@ -178,6 +185,143 @@ def exercise(tmp):
                                     "2048 workers", "late result", "offline system")):
                     print(line, flush=True)
         assert inventory() == before
+
+        # Production staging chooses the pinned G first cell for the new
+        # handshake. Carry the populated cache and C heap through every boot.
+        assert "seeded heap" in direct(install)
+        bootstrap = BUILD / "apps/bootstrap.g.bin"
+        first_hash = sha256(bootstrap.read_bytes()).hexdigest()
+        assert first_hash not in before, before  # managed stage needs only C init
+        length = bootstrap.stat().st_size
+        assert length <= 1 << 20 and bootstrap.read_bytes()[4:8] == bytes(4)
+        print("G bootstrap", length, "bytes", first_hash, flush=True)
+        for path in (FIXTURE / "offline").glob("*.g"):
+            shutil.copy(path, tree)
+
+        def stage():
+            del env["GARDEN_BUILD_PORT"]
+            manage()
+            garden("src", "import", tree)
+            digest, code = re.findall(r"[0-9a-f]{64}", garden("src", "hash", "main", "system.main"))
+            trial = garden("stage", digest)
+            assert f"trial: root {digest}, attempts 0" in trial and code in trial, trial
+            assert f"bedrock {bedrock}," in trial and f"init {first_hash}, {length} bytes" in trial, trial
+            print(trial, end="", flush=True)
+            garden("halt")
+            env["GARDEN_BUILD_PORT"] = "0"
+            return digest
+
+        def activate(digest):
+            offline()
+            ack = garden("activate", digest)
+            assert f"committed {digest} to current for restart" in ack, ack
+            pid = BUILD / (name + ".pid")
+            console = BUILD / (name + ".console")
+            until = time.monotonic() + 45
+            while pid.exists():
+                try:
+                    os.kill(int(pid.read_text()), 0)
+                except (FileNotFoundError, ProcessLookupError):
+                    break
+                assert time.monotonic() < until, console.read_text()[-3000:]
+                time.sleep(.05)
+            log = console.read_text(errors="replace")
+            return log[log.rindex("this is Bedrock", 0, log.index(f"the root {digest} in slot current")):]
+
+        def check(log, *visits):
+            assert f"this is Bedrock {bedrock}" in log, log
+            assert not any(x in log for x in ("cc-service:", "source: the source graph",
+                                              "gateway:", "home: on screen", "compositor:")), log
+            assert re.findall(r"offline: visit (\d+)", log) == list(map(str, visits)), log
+            assert log.count("offline: child 7") == len(visits), log
+            assert log.count("bootstrap: G root ready") == 1 and "cell 11: exit 0:" in log, log
+            print("\n".join(line for line in log.splitlines() if any(x in line for x in
+                  ("the root ", "offline:", "bootstrap:", "stale binding", "refused commit"))), flush=True)
+
+        def verify(current, attempts, current_init=first_hash):
+            offline()
+            roots = garden("roots")
+            assert f"current: root {current}, attempts {attempts}" in roots, roots
+            assert f"good: root {good}, attempts 0" in roots, roots
+            assert f"init {current_init}," in roots.split("good:")[0], roots
+            assert f"init {first_hash}," in roots.split("good:")[1].split("trial:")[0], roots
+            assert garden("binaries") == cached
+            garden("halt")
+            assert "checked heap" in direct(install)
+            assert f"checked known image {child.stat().st_size}" in direct(known)
+
+        good = stage()
+        cached = inventory()
+        # A new stage can change pins. Compare byte identities across
+        # stages and require the exact full listing across offline boots.
+        assert entries(before) <= entries(cached), (before, cached)
+        assert (first_hash, str(length)) in entries(cached), cached
+        log = garden("boot", "console=1", "network=0", "buildport=0", "system=" + good)
+        check(log, 1)
+        assert "chosen by system=" in log and "copied to good" not in log, log
+        offline()
+        assert "good: empty" in garden("roots")
+        garden("halt")
+        log = activate(good)
+        check(log, 2)
+        assert log.count("current copied to good") == 1, log
+        verify(good, 0)
+
+        # Same source and programs, a different inline first cell. Only
+        # the disposable trial gets this relink. The real commit is refused.
+        subprocess.run(["sh", "-ec", """
+            . ./_build/app.env
+            $APP_CC -c "$2/confirm.c" -o "$1/confirm.o"
+            $APP_LD -Wl,--wrap=hcall_flags,--wrap=cell_space_read $APP_OBJS "$1/confirm.o" \
+                _build/obj/apps/bootstrap.g.o -o "$1/refused.elf"
+            $APP_OBJCOPY -O binary "$1/refused.elf" "$1/refused.bin"
+        """, "refused", tmp, FIXTURE], check=True)
+        refused = tmp / "refused.bin"
+        rebuilt = sha256(refused.read_bytes()).hexdigest()
+        assert rebuilt != first_hash
+        print("refusal fixture", refused.stat().st_size, rebuilt, flush=True)
+        assert "installed trial" in direct(install, refused)
+        log = activate(good)
+        check(log, 3, 4, 5)
+        assert log.count("stale binding") == log.count("refused commit") == 1, log
+        assert log.count("bootstrap: confirmation failed") == 2, log
+        assert "booted 2 times and not declared good: booting good" in log, log
+        assert f"the root {good} in slot good" in log and "copied to good" not in log, log
+        verify(good, 2, rebuilt)
+
+        # Exit zero before replying. Completion alone cannot confirm.
+        program = tree / "system.g"
+        program.write_text("persist failures int\n\n" + program.read_text().replace(
+            "  try send boot.ready 1", """  failures = failures + 1
+  commit failures
+  if failures <= 2 then exit 0
+  try send boot.ready 1"""))
+        failed = stage()
+        assert failed != good
+        previous, cached = cached, inventory()
+        assert entries(previous) <= entries(cached), (previous, cached)
+        log = activate(failed)
+        check(log, 6, 7, 8)
+        assert log.count("bootstrap: no readiness") == 2 and "copied to good" not in log, log
+        for marker in (f"{failed} in slot current, attempt 1", f"{failed} in slot current, attempt 2",
+                       "booted 2 times and not declared good: booting good", f"{good} in slot good"):
+            assert marker in log, log
+            log = log.split(marker, 1)[1]
+        verify(failed, 2)
+
+        # Displace trial so only current still has the failed source.
+        # On its third run it sends readiness. Even this cannot promote it.
+        del env["GARDEN_BUILD_PORT"]
+        manage()
+        assert f"trial: root {good}" in garden("stage", good)
+        garden("halt")
+        env["GARDEN_BUILD_PORT"] = "0"
+        cached = inventory()
+        log = garden("boot", "console=1", "network=0", "buildport=0", "system=" + failed)
+        check(log, 9)
+        assert f"{failed} in slot current, chosen by system=" in log, log
+        assert "copied to good" not in log, log
+        verify(failed, 2)
     finally:
         if (BUILD / (name + ".pid")).exists():
             subprocess.run([BUILD / "garden", "halt", "-n", name], env=env, timeout=30)
