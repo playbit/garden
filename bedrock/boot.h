@@ -14,7 +14,8 @@
  * from (AT_EXECFN), kept for the restart. Whether this life is one an
  * earlier life executed (restart=1): the mounts are made already. */
 /* Verified initramfs manifest, enabled by the runner's boot word.
- * Bedrock, init and Source bytes, then gateway, vault and clipboard code. */
+ * Bedrock, C init and Source bytes, then gateway, vault and clipboard
+ * code, then the G first cell bytes. */
 extern uint8_t build_grants[7][32];
 int            boot_build_worker(void);
 void           boot_build_check(void);

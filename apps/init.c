@@ -5138,7 +5138,7 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
     sha256_final(&h, out);
 }
 
-/* The cached binary hash read into dst, a slot's region for it of max
+/* The cached binary hash read into optional dst, a slot's region of max
  * bytes, and checked against hash (cell_binary_read): its size, or
  * INIT_E_NOBINARY, INIT_E_TOOBIG, KV_E_CORRUPT (with *corrupt the hash, an
  * entry to drop), or the error. */
@@ -5245,11 +5245,12 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
         return r < 0 ? r : INIT_E_BUILD;
     memcpy(h->bedrock_hash, bedrock_digest, 32);
     memcpy(h->init_hash, answer.root.offline ? offline_digest : bootstrap_digest, 32);
-    /* Ask for just the selected image before building. The two candidate
-     * first cells need never fit in the cache together. */
-    struct binary_entry first;
-    r = entry_get(h->init_hash, &first);
-    if (r == INIT_E_NOBINARY || r == KV_E_CORRUPT)
+    /* Ask for just the selected image before building. A listed image
+     * may have lost its Space during a full-disk sweep. A normal push
+     * repairs it. Stage still checks the final copy. */
+    const uint8_t* corrupt = NULL;
+    r = stage_binary(h->init_hash, SYS_BOOT_SLOT_INIT_MAX, NULL, &corrupt);
+    if (r == INIT_E_NOBINARY || r == KV_E_CORRUPT || r == INIT_E_TOOBIG)
         return answer.root.offline ? INIT_E_NOGBOOT : INIT_E_NOBINARY;
     if (r < 0)
         return r;

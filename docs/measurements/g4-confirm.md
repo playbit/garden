@@ -9,21 +9,21 @@ pages and no nesting.
 ## Image sizes
 
 Measure the exact executable files with `wc -c` under `_build`.
-The comparison starts at `850d5158` and includes the boot reader
-changes through `b47562f3`. Previously the G first cell existed only
+The comparison starts at `8c75246a`, including the merged boot reader
+and worker test from #297. Previously the G first cell existed only
 as an instrumented [installation test](g4-install.md).
 
 | Executable | Before, bytes | With confirmation, bytes |
 |---|---:|---:|
-| bedrock | 400,152 | 400,168 |
-| apps/init.bin | 157,064 | 157,208 |
-| apps/source.bin | 948,064 | 948,480 |
-| apps/bootstrap.g.bin | — | 99,116 |
+| bedrock | 400,992 | 401,008 |
+| apps/init.bin | 156,968 | 157,240 |
+| apps/source.bin | 948,976 | 949,128 |
+| apps/bootstrap.g.bin | — | 91,564 |
 
-The staged headless slot holds 499,284 executable bytes including
-Bedrock. The first cell leaves 949,460 bytes free in its 1 MiB region.
+The staged headless slot holds 492,572 executable bytes including
+Bedrock. The first cell leaves 957,012 bytes free in its 1 MiB region.
 The separate worker test first cell with inspection and copy probes
-is 105,852 bytes. Neither test instrumentation nor the compiler is
+is 100,524 bytes. Neither test instrumentation nor the compiler is
 required to confirm a boot.
 
 Confirmation uses a 4 MiB zero-initialized array in cell RAM outside

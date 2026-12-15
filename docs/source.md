@@ -1021,8 +1021,9 @@ Home can inspect the instance and use Source. Its link cannot submit init
 requests for the operator and it receives no vault control. The G root
 can start other children before requesting desktop services. Bedrock chooses
 free slots for the services, and init targets controls at the recorded
-incarnation of each application. A minimal root that declares readiness
-without asking for services leaves the agent port with init for PING and HALT.
+incarnation of each application. When a root declares readiness without
+asking for services, C init retains the agent port for PING and HALT.
+The offline G first cell drops that port.
 
 After Home's first shown presentation, init acknowledges the frame on
 the supplied writer. Only then can the G root confirm readiness. A cursor
