@@ -1466,7 +1466,7 @@ static int held_by_other(const struct cell* c, uint32_t space) {
     return object_at((uint32_t)obj)->holds > caps_to(c, (uint32_t)obj, 0, 0);
 }
 
-/* SPACE_OPEN by the id alone, the replicator's, which watches eligible spaces
+/* SPACE_OPEN by the id alone, the replicator's, which reads eligible spaces
  * and writes those no live cell holds (docs/kvr.md 2): READ and WRITE, the
  * boot space READ, since whoever writes it chooses PID 1's Bedrock
  * (bedrock/boot.h). */
@@ -2300,19 +2300,6 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
     }
 }
 
-/* The walk also unlinks descendants outside a cell commit. A watch has a
- * snapshot window. REVISION makes its next open observe the unlink. */
-bool space_watch_unlinked(uint32_t space) {
-    struct cell* c = bedrock_replicator_cell;
-    int          told = 0;
-    for (uint32_t w = 0; w < c->space_window_top; w++) {
-        struct window* win = &c->windows[w];
-        if (win->space == space && win->pin)
-            told |= cell_revision(c, win->cap, store_flush_target());
-    }
-    return told != 0;
-}
-
 /* A run's fork is anonymous and lives while held. It can publish writes
  * and own spaces during that run, but its record is never born. */
 static int needs_birth(uint32_t space) {
@@ -2699,7 +2686,7 @@ static bool cell_writes(const struct cell* c, uint32_t obj, const struct cap* in
     return caps_to(c, obj, SYS_RIGHT_WRITE, 0) > (uint32_t)(incoming != NULL);
 }
 
-/* Count queued grants as well as grants in tables. A replicator watch
+/* Count queued grants as well as grants in tables. A replicator grant
  * is allowed. Only a refusal needs to find a holder for the console. */
 bool space_has_writer(
     uint32_t obj, const struct cell* starter, const struct cap* incoming, int64_t* holder) {

@@ -374,6 +374,30 @@ static int g_bedrock_notice(const struct sys_event* e) {
         g_bedrock_cell(e);
         return 1;
     }
+#if G_REPLICA_CHANGES
+    /* A collection change can pass a blocked message. Only the
+     * selected account's own watch converts REVISION into this wake. */
+    if (e->kind == SYS_EVENT_SPACES || e->kind == SYS_EVENT_REVISION) {
+        if (e->kind == SYS_EVENT_REVISION) {
+            int64_t handle;
+            memcpy(&handle, e->payload, sizeof handle);
+            if (!cell_replica_revision(handle))
+                return 1;
+        }
+        struct g_chan* ch = &g_chans[g_changes_chan];
+        if (ch->recvq) {
+            int32_t node = g_q_pop(&ch->recvq, &ch->recvq_tail);
+            *(uint8_t*)g_node(node)->data = 1;
+            g_fire(node, node % (int32_t)G_WAIT_MAX);
+        } else if (!ch->count) {
+            uint8_t* value = g_stash_alloc(ch, 1);
+            if (!value)
+                G_FAIL("replica: no room for a change\n");
+            *value = 1;
+        }
+        return 1;
+    }
+#endif
     /* Send completions can pass a blocked message. Receive-side CLOSED
      * has no sequence and stays behind the messages it closes. */
     if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {
@@ -507,32 +531,6 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
             taken = g_bedrock_message(e, target, dst, 0);
         } else if (e->kind == SYS_EVENT_CLOSED) {
             g_bedrock_closed(e);
-#if G_REVISIONS
-        } else if (e->kind == SYS_EVENT_REVISION) {
-            /* A watch is level triggered. Keep at most one mask while the
-             * reader is busy, even for a burst of commits to many stores. */
-            int64_t handle, size;
-            memcpy(&handle, e->payload, sizeof handle);
-            uint64_t       mask = cell_replica_revision(handle);
-            struct g_chan* ch = &g_chans[g_revisions_chan];
-            if (mask && ch->recvq) {
-                int32_t node = g_q_pop(&ch->recvq, &ch->recvq_tail);
-                memcpy(g_node(node)->data, &mask, sizeof mask);
-                g_fire(node, node % (int32_t)G_WAIT_MAX);
-            } else if (mask) {
-                uint8_t* dst = g_buf_first(ch, &size);
-                if (dst) {
-                    uint64_t pending;
-                    memcpy(&pending, dst, sizeof pending);
-                    mask |= pending;
-                } else {
-                    dst = g_stash_alloc(ch, sizeof mask);
-                    if (!dst)
-                        G_FAIL("revision: no room for the pending mask\n");
-                }
-                memcpy(dst, &mask, sizeof mask);
-            }
-#endif
         } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {
             taken = g_bedrock_deliver(&g_chans[g_frames_chan], e, NULL, 0);
         } else if (e->kind == SYS_EVENT_INPUT && g_inputs_chan != 0) {

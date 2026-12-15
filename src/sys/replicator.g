@@ -7,6 +7,8 @@ type Hash = arr 32 byte
 type Store = rec
   live bool,
   id Id,
+  seen bool,
+  generation opt u64,
   tree bool,
   root Hash,
   hinted Hash,
@@ -37,6 +39,7 @@ const REPLACE u32 = 1
 -- NEW, DELETING or PRIVATE
 const EXCLUDED u32 = 0x16
 
+const ARM_SPACES u64 = 1
 const LIMIT int = 64
 
 global stores arr LIMIT Store
@@ -45,7 +48,7 @@ global owners arr LIMIT Owner
 type Handles = rec instance opt cap Instance, peer opt wchan arr byte
 
 global handles Handles
-global page arr 16384 byte
+global page arr 32768 byte
 global identity Id
 global incoming arr std.kvts.FRAME_MAX byte
 global outgoing arr std.kvts.FRAME_MAX byte
@@ -138,7 +141,7 @@ fn ownerof id str -> int = {
 }
 
 -- Each paired hint makes the leader run a round. Until the peer's
--- next OVER, keep later revisions in the watch instead of filling AP's
+-- next OVER, keep later roots in the table instead of filling AP's
 -- Channel. A Retry can require another hint even for the same root.
 fn hint i int, repeat bool = {
   if !repeat && same stores[i].root stores[i].hinted then return
@@ -163,12 +166,8 @@ fn changed i int = {
   if account || !lead then hint i false
 }
 
-fn refresh i int, initial bool -> int = {
-  var root = arr 32 byte
-  let result = if account then selectedwatch (ref binding) root else std.replica.watch i stores[i].id root
-  if result == -1 then stores[i].live = false
-  if result <= 0 then return result
-  if stores[i].tree && same stores[i].root root then return 0
+fn update i int, root Hash, initial bool -> bool = {
+  if stores[i].tree && same stores[i].root root then return false
   if !stores[i].tree then {
     stores[i].tree = true
     stores[i].want = true
@@ -177,43 +176,88 @@ fn refresh i int, initial bool -> int = {
     if initial then print "replicator: store " label[0..16] " is a tree, root " digest[0..16] "\n" else print "replicator: store " label[0..16] " is a tree now\n"
   }
   stores[i].root = root
-  1
+  true
 }
 
-fn add id Id = {
-  for i in 0..LIMIT {
-    if stores[i].live || work != Free && i == active then continue
-    stores[i] = Store { live = true, id = id }
-    let rc = refresh i true
-    if rc < 0 then {
-      stores[i].live = false
-      print "replicator: cannot watch store, error " rc "\n"
-    } else if rc > 0 && heard && !account then changed i
+-- An unfinished exchange still names its slot after retirement.
+fn slot -> int = {
+  for i in 0..LIMIT { if !stores[i].live && (work == Free || i != active) then return i }
+  -1
+}
+
+global aftersession bool
+global retryread bool
+
+-- Cache only the generation we read. Zero is a valid first generation.
+-- Wait for the final owner ACK before comparing the merged result.
+-- Echo no hint for an exact match. Include any concurrent local edits.
+fn discover i int, generation u64 = {
+  stores[i].seen = true
+  var initial = true
+  if let last = stores[i].generation then {
+    if last == generation then return
+    initial = false
+  }
+  if work == Pulling && active == i && owner >= 0 then {
+    aftersession = true
     return
   }
-  print "replicator: the table of stores is full\n"
+  var root = arr 32 byte
+  let r, actual = std.replica.root stores[i].id root
+  if r < 0 then {
+    retryread = true
+    return
+  }
+  stores[i].generation = Some actual
+  if r == 0 then {
+    stores[i].tree = false
+    return
+  }
+  if !update i root initial || !heard then return
+  if stores[i].synced && same root stores[i].pulled then stores[i].hinted = root else changed i
 }
 
--- Inspection discovers stores. Bedrock decides whether a direct open
--- can map one writable, including grants still queued in a Channel.
-fn spaces h ref Handles = {
+-- Consume the wake before arming page zero. A publication behind the
+-- cursor now queues another pass. Match by ID, never by row.
+-- A slot may have been freed only at the end of the pass.
+fn spaces h ref Handles, arm bool = {
   let capslot = h.instance
   var grant = try capslot
-  var start = u64 0
-  while start <= 0xffffffff {
-    let n = std.instance.inspect grant std.instance.SPACES start 0 page
-    assert n >= 0
-    if n == 0 then break
-    for row in 0..n {
-      let p = row * 64
-      start = u64 (load u32 page (p + 36)) + 1
-      if load u32 page (p + 32) & EXCLUDED != 0 then continue
-      let i = find page[p..p + 16]
-      if i < 0 then {
-        var id = arr 16 byte
-        std.blit id page[p..p + 16]
-        add id
+  for pass in 0..2 {
+    var full = false
+    retryread = false
+    var start = u64 0
+    var flags = if arm && pass == 0 then ARM_SPACES else u64 0
+    while start <= 0xffffffff {
+      let n = std.instance.inspect grant std.instance.SPACES start flags page
+      flags = 0
+      assert n >= 0
+      if n == 0 then break
+      for row in 0..n {
+        let p = row * 64
+        start = u64 (load u32 page (p + 36)) + 1
+        if load u32 page (p + 32) & EXCLUDED != 0 then continue
+        var i = find page[p..p + 16]
+        if i < 0 then {
+          i = slot ()
+          if i < 0 then {
+            full = true
+            continue
+          }
+          stores[i] = Store { live = true }
+          std.blit stores[i].id page[p..p + 16]
+        }
+        discover i (load u64 page (p + 24))
       }
+    }
+    for i in 0..LIMIT {
+      if !stores[i].seen then stores[i].live = false
+      stores[i].seen = false
+    }
+    if !full || slot () < 0 then {
+      if full then print "replicator: the table of stores is full\n"
+      if work != Free && (retryread || full && !stores[active].live) then aftersession = true
+      break
     }
   }
   h.instance = Some grant
@@ -313,7 +357,8 @@ fn complete result int = {
     if owner >= 0 then {
       print "replicator: pulled " result " entries of " id[0..16] " through cell " ownercell ", " applied " applied there, in " frames " frames, " bytes " bytes, " elapsed " us from OPEN to the last ACK\n"
     } else {
-      let quiet = same stores[active].root stores[active].hinted
+      let quiet = !stores[active].tree || same stores[active].root stores[active].hinted
+      stores[active].tree = true
       std.blit stores[active].root outgoing[0..32]
       if quiet then stores[active].hinted = stores[active].root
       let digest = short stores[active].root
@@ -466,8 +511,7 @@ fn bootmessage msg std.replica.Boot = {
     print "replicator: cell " b.cell " ended; its stores may be pulled now\n"
     wanted = true
   } else return
-  spaces (ref handles)
-  if deferred != 0 then revision 0
+  if retryread then spaces (ref handles) false
   for i in 0..LIMIT { if stores[i].live && stores[i].want then wanted = true }
 }
 
@@ -476,6 +520,10 @@ fn bootmessage msg std.replica.Boot = {
 -- KVTS already bounds replies to one request. Bound unsolicited
 -- output in this direction too, so both writers can't fill up.
 fn advance = {
+  if aftersession && work == Free then {
+    aftersession = false
+    spaces (ref handles) false
+  }
   if failed || !heard || work != Free || account && !admission.said then return
   if lead && turn == Idle && wanted then {
     wanted = false
@@ -568,6 +616,8 @@ fn serve id str = {
   drain ()
 }
 
+-- A hint can predate the snapshot. Record the ROOT we actually pull,
+-- preserving a different hint that arrived after HAVE for another turn.
 -- ROOT(REFUSED) is terminal at the server. Consume it as a peer
 -- error locally so the engine cannot send ERROR into the next turn.
 -- ROOT(SNAPSHOT) is followed by LEAVES in the same answer.
@@ -607,6 +657,10 @@ fn engine kind u16, data str = {
   } else if std.kvts.feed data < 0 then {
     refuse "invalid engine frame"
     return
+  } else if !account && work == Pulling && kind == 2 && data.len == 88 then {
+    let unchanged = same target stores[active].remote
+    std.blit target data[16..48]
+    if unchanged then stores[active].remote = target
   }
   drain ()
 }
@@ -702,22 +756,19 @@ fn feed chunk str = {
   }
 }
 
-global deferred u64
+fn refresh initial bool -> int = {
+  var root = arr 32 byte
+  let r = selectedwatch (ref binding) root
+  if r == -1 then stores[0].live = false
+  if r <= 0 then return r
+  if update 0 root initial then 1 else 0
+}
 
-fn revision mask u64 = {
-  let dirty = mask | deferred
-  deferred = 0
-  for i in 0..LIMIT {
-    let bit = u64 1 << u64 i
-    if dirty & bit == 0 || !stores[i].live then continue
-    let r = refresh i false
-    if r < 0 && stores[i].live then {
-      print "replicator: watch refresh failed, error " r ", retry on next change\n"
-      deferred = deferred | bit
-    }
-    if temporary r then retrylater HINT_AGAIN
-    if r > 0 && heard && (!account || admission.said) then changed i
-  }
+fn revision = {
+  if !stores[0].live then return
+  let r = refresh false
+  if temporary r then retrylater HINT_AGAIN
+  if r > 0 && heard && admission.said then changed 0
 }
 
 fn reader src ref Owner -> opt rchan arr byte = {
@@ -811,7 +862,7 @@ fn retrylater what int = {
 
 fn retryround what int = {
   if !stores[0].live then return
-  let r = refresh 0 false
+  let r = refresh false
   if temporary r then retrylater what
   if r < 0 || !stores[0].tree || !heard || !admission.said then return
   if what == PULL_AGAIN then {
@@ -824,7 +875,7 @@ fn retryround what int = {
 
 fn endpair = {
   std.kvts.cancel ()
-  std.replica.unwatch 0
+  std.replica.unwatch ()
   handles.peer = None
   binding.peerreader = None
   stores[0] = Store { }
@@ -837,7 +888,6 @@ fn endpair = {
   waiting = false
   pending = 0
   work = Free
-  deferred = 0
   declined = false
   failed = false
   heard = false
@@ -861,8 +911,8 @@ fn ready = {
     return
   }
   if admission.generation != admission.selected then return
-  add admission.logical
-  if !stores[0].tree then {
+  stores[0] = Store { live = true, id = admission.logical }
+  if refresh true <= 0 then {
     endpair ()
     return
   }
@@ -1002,7 +1052,7 @@ fn paired selection rchan std.replica.Control, control rchan std.replica.Control
   account = true
   binding.selection = Some selection
   binding.control = Some control
-  let revisions = std.replica.revisions ()
+  let changes = std.replica.changes ()
   while !admission.controlclosed || !admission.selectionclosed {
     select {
       recv binding.selection msg => if let update = msg then controlmessage update true else {
@@ -1020,7 +1070,7 @@ fn paired selection rchan std.replica.Control, control rchan std.replica.Control
       recv binding.peerreader msg => if let data = msg then {
         if !receivepacket data then refuse "invalid paired frame"
       } else endpair ()
-      recv revisions mask => revision (try mask)
+      recv changes wake => if try wake then revision ()
     }
     advance ()
     if failed then endpair ()
@@ -1044,8 +1094,8 @@ fn main = {
   if second.kind != INSTANCE then return
   handles.instance = second.instance
   print "replicator: the peer port and the Instance are held\n"
-  let revisions = std.replica.revisions ()
-  spaces (ref handles)
+  let changes = std.replica.changes ()
+  spaces (ref handles) true
   identity = std.instance.identity ()
   sayhello 1
   while !failed {
@@ -1054,7 +1104,7 @@ fn main = {
     select {
       until sweep => reap ()
       recv boots msg => bootmessage (try msg)
-      recv revisions mask => revision (try mask)
+      recv changes wake => if try wake then spaces (ref handles) true
       recv reply data => if let bytes = data then ack bytes else ownerended owner
       recv rx chunk => if let bytes = chunk then feed bytes else return
     }

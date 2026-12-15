@@ -152,7 +152,7 @@ void store_space_expire(uint32_t space) {
 
 /* A delivery can take a message and drop a refused Space, reentering
  * the store. Finish the walk step or the whole admitted publication
- * before delivering either SPACES or an unlink's REVISION. */
+ * before delivering SPACES. */
 static bool notify_replicator;
 
 void store_notify(void) {
@@ -180,8 +180,6 @@ void ostore_host_unlinked(void* dev, uint64_t rec, uint64_t old_flags) {
     store_space_expire((uint32_t)(rec - 2));
     spaces_changed(old_flags);
     (void)dev;
-    if (bedrock_replicator_cell != NULL)
-        notify_replicator |= space_watch_unlinked((uint32_t)(rec - 2));
 }
 
 /* Whether Bedrock holds the object of record rec, asked by ostore_step of a

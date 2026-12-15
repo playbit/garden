@@ -165,8 +165,8 @@ tests.clicker.main` gave the same P and retrievable source root
 `f51700870f0b5a5b26f64f69c78e942ad2099bc73dd894be691adafc63a7a72b`.
 The ref-qualified SDK build produced 75,288 bytes with plain SHA-256
 `85ee31d782aa5252fc8a3d39f45fee3a2db6a335ff1be5359ceb2132ff473ce9`
-(B). On today's path, PUSH copies and hashes those bytes and
-`object_for(B)` rehashes the private executable on fill. Starting B as
+(B). In that explicit upload, PUSH copied and hashed those bytes and
+`object_for(B)` rehashed the private executable on fill. Starting B as
 a compositor client drew Clicker's first frame and exited 0.
 [App index](source.md#11-apps-what-a-person-or-an-agent-can-pick) · [Init cache](../apps/init.c)
 
@@ -264,7 +264,9 @@ and compilation. With `SOURCE_BUILD_PINNED`, it reads the verified entry
 name from the installed or on-demand closure at the supplied source hash.
 An empty runtime field selects the usual (P, T) cache binding, shared with
 explicit builds. Init returns only B on a hit. On a miss Source returns B
-after init acknowledges admission. The gateway starts B under the requested
+after init acknowledges admission. Both paths require the declared Bedrock
+digest to match before returning B for launch. Explicit export can still
+target another Bedrock. The gateway starts B under the requested
 label before another request can collect it.
 
 [Edit and build in Garden](running.md#edit-and-build-in-garden) uses

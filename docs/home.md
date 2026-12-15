@@ -22,9 +22,15 @@ Home shows three things, each a root of its sidebar:
 - **Source**: the source graph, at one thread (section 3).
 - **Data**: what programs keep. It is the same whatever the source's
   version, which is why it is a root of its own. Not built in this plan.
-- **Instances**: each machine of this Garden and the tree of cells that
-  runs on it. The tree is ownership: a cell is under the cell that
-  started it, and ending one ends those under it.
+- **Instances** lists the running instances signed in to this account.
+  Each has its own tree of cells where inspection is allowed. A cell
+  is under the cell that started it, and ending one ends those under it.
+
+In [one Garden across many instances](machines_plan.md#one-garden-across-many-instances),
+Source refs and file systems belong to the account. Two VMs on one Mac
+and three hosted instances give every connected Home the same five
+rows under Instances. Each window keeps its own selection. Home today
+shows only the local instance.
 
 ```mermaid
 flowchart TB
@@ -32,7 +38,7 @@ flowchart TB
     T["top bar<br/>toggles · back, forward · where the main area is · the current thread, its menu"]
     subgraph row[" "]
       direction LR
-      S["sidebar<br/>Source: main, stable, threads<br/>Data<br/>Instances: machines, cells"]
+      S["sidebar<br/>Source: main, stable, threads<br/>Data<br/>Instances: running instances, cells"]
       M["main area<br/>the browser and a page, or a cell's page"]
       P["thread panel<br/>conversation<br/>composer"]
     end
@@ -64,15 +70,15 @@ the compositor draws no other face.
   the sidebar's width or after the toggle while it is collapsed; the
   breadcrumb, from the main area's left edge, of where the main area
   is: the current thread's name and the namespaces and the node, or a
-  cell's machine and label and its id dim, or Data, Instances or a
-  machine; the thread slot, from the panel's left edge, the current
+  cell's instance and label and its id dim, or Data, Instances or an
+  instance; the thread slot, from the panel's left edge, the current
   thread's icon and name, which opens the menu of threads under it
   and is drawn as its head while it is open; and the panel's toggle. While
   the panel is collapsed the slot sits before the toggle and brings
   the panel back with the menu open.
 - **History.** Home remembers the places the main area showed, 64 of
   them: the thread and, in Source, the node by its full name, a cell,
-  Data, Instances, a machine. A press, a link or the thread menu adds
+  Data, Instances, an instance. A press, a link or the thread menu adds
   one, the arrow keys moving in a row replace the one they added, and a
   new place after going back drops what was forward. Back and forward
   walk the list. A missing node opens the thread's page. A cell page
@@ -85,7 +91,7 @@ the compositor draws no other face.
   shown. While the main area shows Source or a node, the selected row
   is the current thread's in that list, or Source's while the list is
   closed. Data is
-  a row. Instances opens into the machines, each into its cells; a cell
+  a row. Instances opens into running instances, each into its cells. A cell
   that holds the display has the filled display icon, a paused one the
   filled circle, and a cell carries at its right the name of what it
   follows when that is not `main`.
@@ -1293,7 +1299,7 @@ shows what the system answers and leaves the rest out:
 | the cells that run a definition | for a program and its `main` only: the cells a run started under its name |
 | a namespace's hash and edges | its comment and its definitions: `show` and `find` take a definition |
 | the cells as they are now | the cells init started and the gateway's starts, asked again whenever the gateway tells the home that one started or ended; a cell another cell spawned shows when the next of those is told, or when Instances is pressed |
-| the machines of the Garden, and its name | "This instance" in the sidebar. The live top bar offers optional Playbit sign-in and shows the admitted account’s display name or confirmed email. |
+| the running instances of the Garden, and its name | "This instance" in the sidebar. The live top bar offers optional Playbit sign-in and shows the admitted account’s display name or confirmed email. |
 | when a thread was last written to | "Just now" within a run, nothing after a restart: Home does not persist the thread timestamp |
 | whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |
 | the cells that run a thread | none: a cell follows no ref |

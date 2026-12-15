@@ -1,5 +1,5 @@
 -- The size that exhausted the old shared archive on its second seal.
--- More retained children than the general replicator has watch slots.
+-- More retained children than the raw replicator has store slots.
 fn main = {
   use sys.fs.blobs
   var zeros = arr 4096 byte

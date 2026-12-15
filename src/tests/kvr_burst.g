@@ -1,5 +1,5 @@
 -- Both writers see a burst of revisions of a tree unknown at the other end.
--- Drive the production watch notification and turn logic without reading
+-- Drive the production hint and turn logic without reading
 -- between revisions. At 56 bytes per CHANGED the burst exceeds both
 -- the peer port and the link buffers. tests/kvr.py checks the last hints.
 fn main = {

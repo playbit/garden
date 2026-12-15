@@ -37,19 +37,11 @@ static struct entry* find(const uint64_t id[2]) {
 }
 
 static bool read_root(struct entry* e) {
-    int64_t h = cell_space_open(0, e->id);
-    if (h < 0)
+    int64_t r = cell_replica_root(
+        (const uint8_t*)e->id, sizeof e->id, e->root, sizeof e->root, &e->generation);
+    if (r < 0)
         return false;
-    uint64_t              va = cell_space_reserve(h, 1);
-    struct sys_space_info info;
-    if (!va || cell_space_snapshot_at(h, 0, 1, va, &info) < 0 || (info.flags & HIDDEN)) {
-        CHECK(!cell_space_close(h));
-        return false;
-    }
-    uint32_t flags;
-    e->tree = !kv_root_hash((void*)(uintptr_t)va, 0, &flags, e->root) && (flags & KV_ROOT_TREE);
-    CHECK(!cell_space_close(h));
-    e->generation = info.generation;
+    e->tree = r > 0;
     e->refresh = false;
     return true;
 }

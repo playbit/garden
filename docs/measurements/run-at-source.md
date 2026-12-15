@@ -36,7 +36,9 @@ Timing varied enough that differences between delay settings include noise.
 
 Apple M5 Max, macOS 27.2, 16 KiB host pages, Linux 7.3.3 with 4 KiB
 pages, 2 GiB guest, EL0 cells, nesting disabled. Alternate the CLI from
-481c8510 and the revised CLI against the same revised image and graph.
+481c8510 and the CLI from defde457 against the same image and graph
+from defde457. These measurements preceded the Bedrock compatibility
+check for graph starts and the merge of #308 and #309.
 Each client gets a new offscreen incognito boot with networking and the
 agent service disabled, gateway at 0 and Source at 1. Import a copy of
 `src` without `.base`. Wait for Hello to exit before the next launch.
