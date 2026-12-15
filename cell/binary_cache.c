@@ -1,5 +1,6 @@
 #include "cell/binary_cache.h"
 #include "cell/kv_internal.h"
+#include "cell/system_assets.h"
 
 /* Check a committed block at a time, so an unreadable block returns
  * an error. Hash the very bytes copied to mem or dst. Only the managed
@@ -68,4 +69,22 @@ int64_t cell_cached_program(const uint8_t hash[SHA256_SIZE], int64_t* size) {
     if (frozen > 0)
         *size = (int64_t)e.size;
     return frozen;
+}
+
+/* Staging allows only the image's public blobs and installed ranges.
+ * Check again against the catalog actually supplied on this boot. */
+int64_t cell_cached_assets(int64_t binary, int64_t size, int64_t assets, int64_t length) {
+    struct sys_mem_info        info;
+    const uint8_t*             image = cell_mem_frozen(binary, &info);
+    struct cell_asset_manifest m;
+    if (!image || size <= 0 || (uint64_t)size > info.size
+        || !cell_assets(image, (uint64_t)size, &m))
+        return SYS_E_INVALID;
+    if (!m.count)
+        return 0;
+    struct cell_asset_catalog catalog;
+    if (!assets || length <= 0 || !system_assets_open(&catalog, assets, (uint64_t)length)
+        || !cell_public_assets(&catalog, &m, 1))
+        return SYS_E_INVALID;
+    return m.count;
 }

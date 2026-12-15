@@ -656,19 +656,6 @@ static struct installed_range {
 } installed[CELL_ASSET_RANGES_MAX];
 static uint32_t installed_count;
 
-/* Whether the image's catalog holds every slot: such a program starts
- * before the filesystem. */
-static bool public_assets(const struct cell_asset_manifest* m, bool ranges) {
-    for (uint32_t i = 0; i < m->count; i++) { /* Bound: SYS_ASSETS_MAX */
-        uint64_t       length;
-        const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
-        if (!cell_asset(&catalog, id, &length)
-            && (!ranges || !cell_asset_find(&catalog, id, &length, 1)))
-            return false;
-    }
-    return true;
-}
-
 static int64_t fs_session_open(
     int64_t                       root,
     const uint8_t*                blob,
@@ -835,7 +822,8 @@ static int64_t binary_assets(
         return SYS_E_INVALID;
     if (!m.count)
         return 0;
-    if (public_assets(&m, false) || (public_assets(&m, true) && (fs == NONE || !installed_ok)))
+    if (cell_public_assets(&catalog, &m, false)
+        || (cell_public_assets(&catalog, &m, true) && (fs == NONE || !installed_ok)))
         return cell_cap_clone(system_catalog, SYS_RIGHT_READ);
     private_program_assets |= catalog_entry;
     return blob_table(&m, remote, installed_ok);
@@ -5190,7 +5178,7 @@ static int64_t stage_program_image(int64_t o, const uint8_t code[32], bool root)
     if (root && (access.reads & ~1u))
         return SYS_E_RIGHTS; /* a direct start supplies no external namespace bindings */
     struct cell_asset_manifest manifest;
-    return cell_assets(image, size, &manifest) && public_assets(&manifest, true)
+    return cell_assets(image, size, &manifest) && cell_public_assets(&catalog, &manifest, true)
              ? 0
              : INIT_E_ASSETS;
 }

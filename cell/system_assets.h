@@ -47,6 +47,20 @@ static inline int cell_asset_catalog_true(const struct cell_asset_catalog* catal
     }
     return 1;
 }
+/* Whether the image's catalog holds every slot: such a program starts
+ * before the filesystem. */
+static inline int cell_public_assets(
+    const struct cell_asset_catalog* catalog, const struct cell_asset_manifest* m, int ranges) {
+    for (uint32_t i = 0; i < m->count; i++) { /* Bound: SYS_ASSETS_MAX */
+        uint64_t       length;
+        const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
+        if (!cell_asset(catalog, id, &length)
+            && (!ranges || !cell_asset_find(catalog, id, &length, 1)))
+            return 0;
+    }
+    return 1;
+}
+
 /* The image's catalog, /system-assets, in the frozen Memory cap: length
  * bytes exactly, every entry the blob its id names. */
 static inline int system_assets_open(struct cell_asset_catalog* out, int64_t cap, uint64_t length) {

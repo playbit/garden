@@ -392,6 +392,8 @@ uint64_t cell_space_run_unmap(int64_t handle);
 /* A cached program's exact bytes, checked against hash. Returns frozen
  * READ | DUPLICATE Memory and sets size, or returns a negative error. */
 int64_t cell_cached_program(const uint8_t hash[32], int64_t* size);
+/* Number of slots satisfied by the frozen public catalog, or an error. */
+int64_t cell_cached_assets(int64_t binary, int64_t size, int64_t assets, int64_t length);
 
 /* The key-value store (docs/kv.md; lib/kv.h; cell/kv.c). cell_kv_open
  * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens

@@ -14,14 +14,14 @@ fn main = {
   let length, payload = std.binary_cache.read short.digest
   assert length == 5
   if payload then {} else panic "missing short fixture"
-  if let _ = bootstrap.read short boot then panic "truncated image"
-  let image = try bootstrap.read target boot
+  if let _ = bootstrap.read short (Some boot) then panic "truncated image"
+  let image = try bootstrap.read target (Some boot)
   assert image.size == expected.SIZE
   if let _ = map byte image.memory then panic "writable image"
   let bytes = map slice byte image.memory
   let digest = sha256 bytes[0..image.size]
   for i in 0..32 { assert digest[i] == target.digest[i] }
-  if let _ = bootstrap.read target (arr 32 byte) then panic "wrong startup type"
-  if let _ = bootstrap.read (bootstrap.Program { arr 32 byte, target.digest }) boot then panic "wrong code"
+  if let _ = bootstrap.read target (Some (arr 32 byte)) then panic "wrong startup type"
+  if let _ = bootstrap.read (bootstrap.Program { arr 32 byte, target.digest }) (Some boot) then panic "wrong code"
   print "checked known image " image.size "\n"
 }
