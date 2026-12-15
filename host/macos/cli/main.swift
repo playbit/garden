@@ -354,6 +354,8 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
     var result = try stage()
     if result == INIT_E_NOBINARY {
         _ = try push(c, binary: bootstrap + "/apps/bootstrap.g.bin")
+        // The push can collect Bedrock between staging requests.
+        _ = try push(c, binary: bootstrap + "/bedrock")
         result = try stage()
     }
     if result == -39 { return false } // INIT_E_NOSOURCE
