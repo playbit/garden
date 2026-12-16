@@ -90,6 +90,8 @@ The first [shared session](project.md#the-vision) should let a friend
 join a drawing already in progress. Sharing a program gives someone
 its source. An invitation also connects them to this drawing. Keep
 those actions separate even when they resolve to the same source hash.
+The [sessions as files plan](sessions_plan.md) follows one drawing
+through closing, reopening, copying and changing Sketch together.
 
 **Implemented locally.** The [Sketch fixture](running.md#sketch-with-two-local-views)
 hosts a desktop for two separately started clients. A G service owns
