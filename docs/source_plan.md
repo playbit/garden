@@ -133,7 +133,8 @@ a program in an app record (L5). The local G4 slice stages a G root,
 selects its Bedrock and starts children with `spawn prog`. The
 [desktop](../src/sys/desktop/root.g) selects Source, the gateway, vault,
 clipboard, GPU relay and Home by program identity. Both boots share
-session startup, grants and recovery. Home receives a fresh private port
+session startup and grants. The G root supervises its named Home child
+through its Cell. Home receives a fresh private port
 on replacement and can paste from the surviving [clipboard](clipboard.md).
 Home inspects live cells and reads the same source graph
 as the CLI through the [gateway](source.md#8-init-and-the-root-function).
@@ -173,6 +174,17 @@ or run headless by editing G alone. Keep each step runnable.
      to check the Instance alone and with its second grant, ports and
      the boot Space through ordinary G Channels. Preserve counts,
      rights and restricted boots.
+
+     **B2 follow-up.** Init must [request the grants](cells_plan.md#explicit-receive-demand).
+     Today a test-line boot uses init's completion queue before init
+     runs to free FIFO space for up to 11
+     binaries. Compare a finite Channel carrying the binary grants
+     (pass its reader with `WORDS`, then drain to close) with feeding
+     unsent grants into the existing FIFO as init pulls. Measure
+     temporary storage and compare cleanup on early exit. Keep the
+     simpler bounded producer. Check the fullest grant set with all
+     11 binaries and the ordinary source boot with none. Keep the
+     existing queue bounds and avoid extra state on a source boot.
    - **4b. Read one cached executable (implemented).** The [G reader](../src/sys/bootstrap.g)
      uses the selected source slot, the populated plain KV index and a
      snapshot of the executable’s Space. The [test](running.md#read-a-staged-binary-from-g)
@@ -192,16 +204,45 @@ or run headless by editing G alone. Keep each step runnable.
      build bindings, refused commits and fallback with child data intact.
      [Image sizes](measurements/g4-confirm.md)
 
-5. **Recover a custom desktop.** Run the [counter example](system.md#one-desktop-recovery).
-   Check continuity of the counter and clipboard, fresh connections,
-   stable client data, first presentation, intentional exit and failed
-   replacement. The G root holds Home's Cell and supervises it directly.
+5. **Recover a custom desktop.** The [source desktop](../src/sys/desktop/root.g)
+   decides when to replace Home. [The test](../tests/desktop-start.py)
+   covers a client replacement and Home faults with a live counter and
+   clipboard. C init still holds the loans, retires attached clients and
+   issues fresh grants. Move that wiring into G for the
+   [counter example](system.md#one-desktop-recovery). Preserve clipboard
+   contents, client data and the checks for first presentation,
+   intentional exit and failed replacement.
    Wait for both loans and the exit in any order. Retire old client and
    GPU connections before reusing their identities. Boot a game directly
-   with the same primitives. Replace [one view](system.md#replace-a-view)
-   under a live desktop with a fresh scene connection. Then replace
-   the display owner itself, recover the loans and reconnect affected
-   clients. Keep the headless counter running through both.
+   with the same primitives.
+
+   - **5a. Manage [display resources](system.md#one-display-attempt) in G.**
+     Move from the isolated loan test to real Home, input, inspection
+     and GPU presentation. Preserve direct delivery of restricted grants.
+     Test early exit, fault with both loans, stale replies, cancellation
+     and a failed replacement. Keep existing funded clients working
+     during the transition. Remove C loan tracking and the special Home
+     handoff as each loses its last caller.
+   - **5b. Keep a [shared drawing](sharing_plan.md#two-people-drawing-together)
+     alive.** In parallel, replace one view under a live compositor.
+     Hold it offline while the other draws. Reopen it with a fresh ring,
+     subscription and pen. Require the same drawing service and second
+     client throughout. Repeat with an explicit close and leave it closed.
+   - **5c. Reopen wanted views after a display fault.** Combine 5a and
+     5b. Keep the second view on an independent display. Check both
+     the live drawing and an app reopening its committed data. Keep
+     the counter running and clipboard contents intact throughout. Reuse
+     each caller's [typed launch function](system.md#replace-a-view).
+     Preserve independent budgets, data identities and writer exclusion.
+     Delete the desktop snapshot, stop-all loop, Home-last ordering and
+     per-client replay in [init](../apps/init.c). Keep shared filesystem
+     restart paths until their callers move. Retire only this consumer
+     of [global exits](cells_plan.md#23-retire-global-exit-reporting).
+   - **5d. Try a [replaceable window manager](scene.md#who-manages-windows).**
+     Compare Home inside the display owner with Home as a client of
+     the standalone compositor. In the latter, replace only the shell.
+     Preserve two clients and their rings. Measure before choosing a
+     default. This experiment can run independently of 5a–5c.
 6. **Move the remaining starter work to G.** Reuse the authenticated
    [cache](store.md#the-binary-cache) and existing data identities.
    Exercise a miss, a hit, replacement and retirement. Deliver restricted

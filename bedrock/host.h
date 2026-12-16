@@ -40,7 +40,7 @@ int64_t host_random(void* buf, uint64_t n);
  * errno with nothing made. */
 int64_t host_thread_start(struct cell* c);
 /* Wait if word still equals value. Recheck after a wake or interruption.
- * Wake one sleeper on word. Unexpected host errors end Bedrock. */
+ * Wake all sleepers on word. Unexpected host errors end Bedrock. */
 void host_wait(volatile uint32_t* word, uint32_t value);
 void host_wake(volatile uint32_t* word);
 

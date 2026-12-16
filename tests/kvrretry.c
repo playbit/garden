@@ -1,7 +1,8 @@
 /* Two linked live owners each have one large row in a one-block store.
- * After both refuse a pull, start hello to trigger another round. The
+ * Each raises its local limit after refusing the first batch. The
  * peer root is unchanged when the owner makes room for the missing row. */
 #include "cell/cell.h"
+#include "cell/sync.h"
 
 static struct kvt tree;
 static uint8_t    value[KVT_VALUE_MAX];
@@ -50,12 +51,21 @@ void cell_main(const struct sys_boot_info* boot) {
             }
             line[sizeof line - 1] = '\n';
             cell_write(line, sizeof line);
-            return;
+            /* Keep the binding live. An exit would trigger another round. */
+            for (;;) {
+                const struct sys_event* next = cell_event_wait();
+                cell_assert(
+                    next->kind != SYS_EVENT_MESSAGE
+                    || (int64_t)next->endpoint != cell_sync_endpoint());
+                cell_event_done();
+            }
         }
         cell_assert(kv_end_read(db, r) == 0);
         cell_assert(count == 1);
         refused = 1;
-        db->capacity = KV_BLOCKS_MAX;
         cell_write("kvrretry: refused first batch\n", sizeof "kvrretry: refused first batch\n" - 1);
+        db->capacity = KV_BLOCKS_MAX;
+        struct sync_message retry = { .kind = SYNC_RETRY };
+        cell_assert(cell_msg_send(cell_sync_endpoint(), &retry, sizeof retry, NULL, 0, 0) >= 0);
     }
 }

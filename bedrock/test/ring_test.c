@@ -208,6 +208,7 @@ static struct {
     struct shared  shared[SHARED];
     uint32_t       unmap_at;      /* run peer_op during this large revoke */
     bool           stop_on_write; /* stop slot 1 inside preparation */
+    uint64_t       device_reads;
     bool           damage_after_write;
     bool           corrupt_reads;      /* damage both node copies in the read buffer */
     bool           expect_deferred;    /* the peer changes a grant on the stopped VM */
@@ -712,7 +713,7 @@ static void check_spaces(struct cell* c, uint32_t grants) {
         CHECK(w->index < blocks);
         uint64_t h = SYS_HANDLE(k->generation, w->cap);
         bool     snapshot = w->pin != NULL;
-        bool     open = w->flags & WINDOW_OPEN;
+        bool     open = (w->flags & WINDOW_OPEN) && !o->freeze;
         CHECK((k->rights & SYS_RIGHT_SNAPSHOT) ? snapshot : (k->rights & SYS_RIGHT_READ));
         CHECK(!!(w->flags & WINDOW_WRITABLE) == (!snapshot && !!(k->rights & SYS_RIGHT_WRITE)));
         CHECK(!open || (w->flags & WINDOW_WRITABLE));
@@ -1203,7 +1204,16 @@ int64_t host_thread_start(struct cell* c) {
     return (int64_t)1 + c->index;
 }
 
+#ifndef RING_FUZZ
+static void               resume_commit(void);
+static volatile uint32_t* sleeping;
+#endif
+
 void host_wake(volatile uint32_t* word) {
+#ifndef RING_FUZZ
+    if (sleeping == word)
+        sleeping = NULL;
+#endif
     (void)word; /* the word moved: a step of its thread sees it */
 }
 
@@ -1495,13 +1505,13 @@ static int64_t charged(struct cell* c, int64_t h) {
     return h;
 }
 
-/* As in lib/test/ostore_test.c, a buffer is the smallest device. Each
- * world starts with blank media. ostore reuses its table reservations. */
+/* A smallest volume with room for exactly one doubling. */
+#define MODEL_PAGES (2 * OSTORE_DEVICE_MIN)
 void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size) {
     (void)path;
     (void)hwcap;
     static uint8_t* media;
-    *size = (uint64_t)OSTORE_DEVICE_MIN * OSTORE_PAGE_SIZE;
+    *size = (uint64_t)MODEL_PAGES * OSTORE_PAGE_SIZE;
     if (!media) {
         int64_t p = host_reserve(*size);
         CHECK(p > 0);
@@ -1513,14 +1523,15 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size) {
 }
 
 void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
-    CHECK(page <= OSTORE_DEVICE_MIN && pages <= OSTORE_DEVICE_MIN - page);
+    CHECK(page <= MODEL_PAGES && pages <= MODEL_PAGES - page);
+    m.device_reads++;
     memcpy(buf, (uint8_t*)dev + page * OSTORE_PAGE_SIZE, pages * OSTORE_PAGE_SIZE);
     if (m.corrupt_reads && pages)
         ((uint8_t*)buf)[0] ^= 1;
 }
 
 void ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages) {
-    CHECK(page <= OSTORE_DEVICE_MIN && pages <= OSTORE_DEVICE_MIN - page);
+    CHECK(page <= MODEL_PAGES && pages <= MODEL_PAGES - page);
     memcpy((uint8_t*)dev + page * OSTORE_PAGE_SIZE, buf, pages * OSTORE_PAGE_SIZE);
     if (m.stop_on_write) {
         m.stop_on_write = false;
@@ -1605,6 +1616,15 @@ void bedrock_flush_sleep(uint32_t seen) {
 /* A caller of store_flush under the lock can wait for the worker's
  * write and take over its end (bedrock/store.c). */
 void host_wait(volatile uint32_t* word, uint32_t value) {
+#ifndef RING_FUZZ
+    if (!bedrock_locked()) {
+        CHECK(!sleeping && *word == value);
+        sleeping = word;
+        resume_commit();
+        CHECK(!sleeping && !*word);
+        return;
+    }
+#endif
     CHECK(bedrock_locked() && m.flushing && *word == value);
     store_flush_write();
     CHECK(*word != value);
@@ -2959,8 +2979,20 @@ static void on_unlock(void) {
     struct cell* c = bedrock_cell(m.thread);
     /* Ordinary task execution already spans steps. A borrowed task
      * has a scheduling point just inside vm_run instead. */
-    if (!(c->lent ? c->lent : c)->in_task)
-        schedule_peer();
+    const struct cell* serving = c->lent ? c->lent : c;
+    if (serving->in_task)
+        return;
+    /* The sequential scheduler cannot block its nested peer on the
+     * outer call. The directed freeze traces use two stacks for this. */
+    for (uint32_t i = 1; i < serving->caps.top; i++) {
+        const struct cap* k = &serving->caps.slots[i];
+        if (!k->generation)
+            continue;
+        const struct object* o = object_at(k->object);
+        if (o->kind == SYS_OBJ_SPACE && o->freeze)
+            return;
+    }
+    schedule_peer();
 }
 
 /* ---- Mailbox traces (A3, docs/mailbox.md 2–4) --------------------------- */
@@ -5541,13 +5573,181 @@ static void while_reader_busy(struct sys_slot op, bool deferred) {
 }
 
 #ifndef RING_FUZZ
+/* Break every seven-page run in the old area. The first real pair
+ * needs growth despite more than half the volume being free. */
+static void fragmented(void) {
+    struct ostore* s = store_test();
+    uint64_t       id[2];
+    store_random_id(id);
+    uint32_t space = made(store_space_create(id, 1536, 0, STORE_NO_OWNER));
+    (void)bedrock_flush();
+    CHECK(s->pages == OSTORE_DEVICE_MIN);
+    for (uint64_t i = OSTORE_NODE_PAGES; i < s->area_end; i += OSTORE_NODE_PAGES) {
+        uint64_t bit = UINT64_C(1) << (i % 64);
+        if (s->live[i / 64] & bit)
+            continue;
+        s->live[i / 64] |= bit;
+        s->efree[i / OSTORE_BLOCK_PAGES]--;
+        s->free_pages--;
+    }
+    CHECK(s->free_pages > s->pages / 2 && !store_admit(space, 0, 1));
+    CHECK(s->pages == MODEL_PAGES && !store_admit(space, 1, 1));
+    CHECK(!store_admit(space, 512, 2));
+    (void)bedrock_flush();
+
+    /* At maximum size the fourth leaf fits, but its path doesn't.
+     * Direct writers have no dirty bits to guide the edit lookup. */
+    uint64_t hold = store_available() - 531;
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    uint64_t                  free = s->free_pages;
+    struct store_space_state* state = store_space_state(space);
+    CHECK(!state->dirty && store_admit(space, 1024, 3) == SYS_E_DISK_FULL);
+    CHECK(!store_edit(space, 1024) && state->paths == 3 && state->groups == 2);
+    CHECK(s->free_pages == free && s->promised == hold + 1561 && s->temporary_pages == 84);
+    ostore_return_work(s, NULL, 0, hold);
+    for (uint32_t i = 0; i < 3; i++)
+        store_forget(space, state->edits);
+    CHECK(
+        store_paths(space, 0) && !s->promised && !s->temporary_pages && s->free_pages == free + 84);
+}
+
+/* First cover the shortfall by finishing a flush. Keep that checked
+ * grant through growth on the next block and publish both together. */
+static void checked_growth(void) {
+    struct ostore*  s = store_test();
+    struct cell*    c = bedrock_cell(0);
+    uint64_t        h = (uint64_t)space_paid(c, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = h,
+        .c = 2,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_SPACE_VA
+    };
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    (void)bedrock_flush();
+    uint64_t id[2];
+    store_random_id(id);
+    CHECK(store_space_create(id, 1, 0, STORE_NO_OWNER) >= 0 && s->owed);
+    uint64_t hold = store_available() - 554; /* one short of leaf + path + record */
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    struct sys_slot prepare = {
+        .op = SYS_OP_SPACE_PREPARE, .flags = SYS_REPORT_DISK_FULL, .a = map.f
+    };
+    CHECK(!mail_op(0, prepare) && !s->owed && s->pages == OSTORE_DEVICE_MIN);
+    ((uint8_t*)mapped_block(0, map.f, 3))[0] = 37;
+    prepare.a += SYS_BLOCK_SIZE;
+    CHECK(!mail_op(0, prepare) && s->pages == MODEL_PAGES);
+    CHECK(s->promised == hold + 1044 && s->temporary_pages == 42);
+    ((uint8_t*)mapped_block(0, prepare.a, 3))[0] = 42;
+    CHECK(mapped_block(0, map.f, 3)[0] == 37);
+    ostore_return_work(s, NULL, 0, hold);
+    struct sys_slot commit = {
+        .op = SYS_OP_COMMIT, .flags = SYS_COMMIT_SYNC, .a = put(c, &h, sizeof h), .b = 1
+    };
+    CHECK(mail_op(0, commit) > 0 && !s->promised && !s->temporary_pages);
+    CHECK(mapped_block(0, map.f, 1)[0] == 37 && mapped_block(0, prepare.a, 1)[0] == 42);
+}
+
+/* A non-disk refusal wins even when there are no ordinary pages left. */
+static void family_full(void) {
+    struct ostore* s = store_test();
+    uint64_t       h = (uint64_t)space_paid(bedrock_cell(0), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    uint32_t space = object_at(cap_lookup(&bedrock_cell(0)->caps, h, SYS_OBJ_SPACE)->object)->space;
+    uint64_t id[2];
+    for (uint32_t i = 1; i < OSTORE_FAMILY_MAX; i++) {
+        store_random_id(id);
+        CHECK(store_space_fork(space, id) >= 0);
+    }
+    uint64_t hold = store_available();
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    store_random_id(id);
+    CHECK(store_space_fork(space, id) == SYS_E_FULL && s->pages == OSTORE_DEVICE_MIN);
+    ostore_return_work(s, NULL, 0, hold);
+}
+
+/* A flush delivers COMMITTED and can in turn release a Space and
+ * advance the walk. At last close, defer the unlink to that walk
+ * before delivery can invalidate the unheld record number. */
+static void deferred_unlink(void) {
+    struct ostore* s = store_test();
+    struct cell*   c = bedrock_cell(0);
+    uint64_t       owner = (uint64_t)space_paid(c, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    (void)bedrock_flush();
+    struct sys_slot create = { .op = SYS_OP_SPACE_CREATE, .a = 1, .c = out(16), .d = owner };
+    int64_t         h = mail_op(0, create);
+    CHECK(h > 0 && s->owed);
+    uint32_t space = object_at(cap_lookup(&c->caps, (uint64_t)h, SYS_OBJ_SPACE)->object)->space;
+    uint64_t before = store_flushed();
+    uint64_t incarnation = store_space_incarnation(space);
+    uint64_t id[2];
+    memcpy(id, cell_ram_at(c, create.c), sizeof id);
+    struct sys_slot open = { .op = SYS_OP_SPACE_OPEN, .a = owner, .b = id[0], .c = id[1] };
+    int64_t         second = mail_op(0, open);
+    CHECK(second > 0);
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)second }));
+    /* Model outstanding promises after other unlinks spent the reserve,
+     * one page short of another unlink until the flush returns pages. */
+    CHECK(!s->promised);
+    s->promised = s->free_pages - s->owed - OSTORE_FLOOR - OSTORE_OWED_DELETE + 1;
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h }));
+    CHECK(store_flushed() == before && store_space_incarnation(space) != incarnation);
+    CHECK(ostore_record(s, space + 2)->flags & OSTORE_REC_NEW);
+    CHECK(mail_op(0, open) == SYS_E_INVALID);
+    CHECK(store_space_lookup(id) == space);
+    CHECK(bedrock_flush() > before && store_step() == 1);
+    CHECK(ostore_record(s, space + 2)->flags & OSTORE_REC_DELETING);
+    CHECK(s->pages == OSTORE_DEVICE_MIN);
+    ostore_return_work(s, NULL, 0, s->promised);
+}
+
+/* Three births and eleven unlinks fit separately. Together they
+ * need 514 pages when only 511 remain above the floor. */
+static void metadata_growth(void) {
+    struct ostore*  s = store_test();
+    struct cell*    c = bedrock_cell(0);
+    uint32_t        rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+    uint64_t        owner = (uint64_t)space_paid(c, rights);
+    uint64_t        handles[14];
+    struct sys_slot create = { .op = SYS_OP_SPACE_CREATE, .a = 1, .c = out(16), .d = owner };
+    for (uint32_t i = 0; i < 14; i++) {
+        int64_t h = mail_op(0, create);
+        CHECK(h > 0);
+        handles[i] = (uint64_t)h;
+    }
+    struct sys_slot commit = {
+        .op = SYS_OP_COMMIT, .flags = SYS_COMMIT_SYNC, .a = put(c, handles, sizeof handles), .b = 11
+    };
+    CHECK(mail_op(0, commit) > 0);
+    uint64_t hold = store_available();
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    CHECK(store_commit_room(0, 11) && store_commit_room(51, 0));
+    CHECK(!store_commit_room(0, 16) && !store_commit_room(3, 11));
+    store_plan_begin();
+    CHECK(!store_recover(&(struct store_pressure){ 0 }));
+    CHECK(ostore_decide(s, 1, 3 * OSTORE_OWED(1) + 11 * OSTORE_OWED_DELETE) == OSTORE_E_FULL);
+    CHECK(store_tx_end() > 0 && s->pages == OSTORE_DEVICE_MIN && s->promised == hold);
+    commit.c = commit.a;
+    commit.d = 11;
+    commit.a += 11 * sizeof(uint64_t);
+    commit.b = 3;
+    CHECK(mail_op(0, commit) > 0 && s->pages == MODEL_PAGES && s->promised == hold);
+    ostore_return_work(s, NULL, 0, hold);
+    for (uint32_t i = 0; i < 14; i++) {
+        struct cap* cap = cap_lookup(&c->caps, handles[i], SYS_OBJ_SPACE);
+        CHECK((i < 11) == !cap);
+        if (cap)
+            CHECK(!(ostore_record(s, object_at(cap->object)->space + 2)->flags & OSTORE_REC_NEW));
+    }
+}
+
 /* No descriptor for the last block. Rewriting an existing block still
  * works, and discarding it makes its descriptor available immediately. */
 static void edit_room(void) {
     struct cell* a = bedrock_cell(0);
     uint64_t     h = (uint64_t)space_paid(a, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
     uint64_t     n = room_page() / sizeof(struct store_edit);
-    CHECK(n > 1 && n < OSTORE_TX_BLOCKS_MAX);
+    CHECK(n > 1 && n < SYS_SPACE_BLOCKS_MAX);
     CHECK(
         mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = h, .b = n - 1 })
         == (int64_t)n + 1);
@@ -5569,6 +5769,7 @@ static void edit_room(void) {
     }
     uint64_t available = store_available();
     CHECK(mail_op(0, prepare) == SYS_E_FULL && !grant_at(0, prepare.a));
+    CHECK(store_test()->pages == OSTORE_DEVICE_MIN);
     CHECK(store_available() == available && mapped_block(0, map.f, 3)[0] == 57);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = map.f }) == 0);
     struct sys_block_range first = { 0, 1 };
@@ -5666,6 +5867,412 @@ static struct sys_slot dirty_block(uint32_t slot) {
 }
 
 #ifndef RING_FUZZ
+/* The model has one running thread at a time. Lend it to the peer
+ * exactly after the first edit and take it back on request or when
+ * the peer actually sleeps on the conflicting object. */
+static struct {
+    pthread_mutex_t mutex;
+    pthread_cond_t  changed;
+    pthread_t       thread;
+    bool            paused;
+    struct sys_slot op;
+    int64_t         result;
+    uint32_t        other;
+} prep = { .mutex = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER };
+
+static void after_edit(void) {
+    host_unlocked = NULL;
+    CHECK(!bedrock_locked());
+    CHECK(!pthread_mutex_lock(&prep.mutex));
+    prep.paused = true;
+    CHECK(!pthread_cond_signal(&prep.changed));
+    while (prep.paused)
+        CHECK(!pthread_cond_wait(&prep.changed, &prep.mutex));
+    CHECK(!pthread_mutex_unlock(&prep.mutex));
+}
+
+static void* prepare_thread(void* arg) {
+    (void)arg;
+    bedrock_lock();
+    host_unlocked = after_edit;
+    prep.result = space_op_commit(bedrock_cell(1), &prep.op);
+    CHECK(!host_unlocked);
+    bedrock_unlock();
+    return NULL;
+}
+
+static void pause_commit(struct sys_slot op) {
+    prep.op = op;
+    prep.other = UINT32_MAX;
+    prep.result = 0;
+    bedrock_unlock();
+    CHECK(!pthread_mutex_lock(&prep.mutex));
+    CHECK(!pthread_create(&prep.thread, NULL, prepare_thread, NULL));
+    while (!prep.paused)
+        CHECK(!pthread_cond_wait(&prep.changed, &prep.mutex));
+    CHECK(!pthread_mutex_unlock(&prep.mutex));
+    bedrock_lock();
+    host_check_grants();
+}
+
+static void resume_commit(void) {
+    CHECK(!bedrock_locked() && prep.paused);
+    if (prep.other != UINT32_MAX)
+        CHECK(!object_at(prep.other)->freeze); /* no partial claim */
+    CHECK(!pthread_mutex_lock(&prep.mutex));
+    prep.paused = false;
+    CHECK(!pthread_cond_signal(&prep.changed));
+    CHECK(!pthread_mutex_unlock(&prep.mutex));
+    CHECK(!pthread_join(prep.thread, NULL));
+}
+
+static int64_t finish_commit(void) {
+    bedrock_unlock();
+    resume_commit();
+    bedrock_lock();
+    host_check_grants();
+    return prep.result;
+}
+
+static uint64_t commit_handle(uint32_t slot, struct sys_slot op) {
+    uint64_t h;
+    memcpy(&h, cell_ram_at(bedrock_cell(slot), op.a), sizeof h);
+    return h;
+}
+
+static uint64_t map_alias(uint32_t slot, uint32_t object, uint64_t va, bool snapshot) {
+    struct cell* c = bedrock_cell(slot);
+    uint32_t     rights =
+        snapshot ? SYS_RIGHT_SNAPSHOT : SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE;
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = (uint64_t)charged(c, give(c, object, rights)),
+        .c = 2,
+        .d = out(sizeof(struct sys_space_info)),
+        .e = snapshot ? SYS_SPACE_MAP_SNAPSHOT : 0,
+        .f = va
+    };
+    CHECK(mail_op(slot, map) == (int64_t)va);
+    return map.a;
+}
+
+/* Twelve unlinks fit at freeze. A peer takes the ordinary headroom
+ * during staging, leaving only 511 pages for the 528 due. Recovery
+ * must retry the copied handles even if delivery overwrote both lists. */
+static void growth_after_freeze(void) {
+    struct ostore*  s = store_test();
+    struct cell*    c = bedrock_cell(1);
+    struct sys_slot op = dirty_block(1);
+    uint64_t        h = commit_handle(1, op);
+    uint32_t        object = cap_lookup(&c->caps, h, SYS_OBJ_SPACE)->object;
+    uint32_t        space = object_at(object)->space;
+    (void)map_alias(0, object, SYS_EXTENT_VA, false);
+    uint64_t va = SYS_EXTENT_VA + SYS_BLOCK_SIZE;
+    trace_fault(0, va, true, false);
+    ((uint8_t*)mapped_block(0, va, 3))[0] = 42;
+    uint64_t drop[12];
+    for (uint32_t i = 0; i < 12; i++) {
+        uint64_t id[2];
+        store_random_id(id);
+        uint32_t old = made(store_space_create(id, 1, SYS_SPACE_DELETABLE, space));
+        drop[i] = (uint64_t)charged(c, give(c, made(object_create_space(old)), SYS_RIGHT_WRITE));
+    }
+    op.c = put(c, drop, sizeof drop);
+    op.d = 12;
+    (void)bedrock_flush();
+    pause_commit(op);
+    CHECK(object_at(object)->freeze && store_edit(space, 0)->work.rec);
+    uint64_t hold = store_available();
+    CHECK(ostore_reserve_work(s, NULL, 0, hold) && !store_commit_room(0, 12));
+    memset(cell_ram_at(c, op.a), 0, sizeof h);
+    memset(cell_ram_at(c, op.c), 0, sizeof drop);
+    CHECK(finish_commit() > 0 && s->pages == MODEL_PAGES && s->promised == hold);
+    CHECK(!object_at(object)->freeze && !store_space_state(space)->edits);
+    CHECK(mapped_block(1, SYS_SPACE_VA, 1)[0] == 11 && mapped_block(0, va, 1)[0] == 42);
+    for (uint32_t i = 0; i < 12; i++)
+        CHECK(!cap_lookup(&c->caps, drop[i], SYS_OBJ_SPACE));
+    ostore_return_work(s, NULL, 0, hold);
+}
+
+/* Slot 1 has two edits in X. Slot 0 has a second open writer and
+ * publishes or cancels Y with X half staged. Map a fresh snapshot
+ * during the pause, then refuse X or switch it and check the event. */
+static void independent_commit(bool cancel_peer, bool refuse) {
+    struct cell*    a = bedrock_cell(1);
+    struct cell*    b = bedrock_cell(0);
+    struct sys_slot first = dirty_block(1), second = dirty_block(0);
+    uint64_t        h = commit_handle(1, first);
+    uint32_t        object = cap_lookup(&a->caps, h, SYS_OBJ_SPACE)->object;
+    uint32_t        space = object_at(object)->space;
+    CHECK(mail_op(1, first) > 0);
+    uint64_t va = SYS_EXTENT_VA, snap = va + 2 * SYS_BLOCK_SIZE;
+    (void)map_alias(0, object, va, false);
+    trace_fault(0, va, true, false);
+    trace_fault(0, va + SYS_BLOCK_SIZE, true, false);
+    CHECK(!mail_op(1, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = SYS_SPACE_VA }));
+    uint8_t* live = (uint8_t*)mapped_block(1, SYS_SPACE_VA, 3);
+    live[0] = 33;
+    ((uint8_t*)mapped_block(0, va + SYS_BLOCK_SIZE, 3))[0] = 44;
+    struct ostore_pair pair = store_edit(space, 0)->pair;
+    uint64_t           gen = store_flush_target();
+    uint32_t           resident = store_space_state(space)->units;
+    CHECK(resident == 4); /* two writers' frames and their committed shadows */
+    if (cancel_peer)
+        space_vm_busy(b, true);
+    pause_commit(first);
+    if (cancel_peer) {
+        CHECK(b->windows_unsettled && mapped_block(0, va, 3) == live);
+        space_vm_busy(b, false); /* settling now must grant only READ */
+    }
+    CHECK(store_edit(space, 0)->work.rec && !store_edit(space, 1)->work.rec);
+    CHECK(mapped_block(0, va, 1) == live && mapped_block(1, SYS_SPACE_VA, 1) == live);
+    m.damage_after_write = cancel_peer;
+    second.flags = SYS_COMMIT_SYNC;
+    int64_t r = mail_op(0, second);
+    CHECK(cancel_peer ? r == SYS_E_IO : r > (int64_t)gen && store_flushed() == (uint64_t)r);
+    m.corrupt_reads = false;
+    CHECK(mapped_block(0, SYS_SPACE_VA, cancel_peer ? 3 : 1)[0] == 11);
+    CHECK(mapped_block(0, va, 1) == live && mapped_block(1, SYS_SPACE_VA, 1) == live);
+    uint64_t watch = map_alias(0, object, snap, true);
+    uint32_t head = b->cq_head;
+    uint64_t free = store_available();
+    gen = store_flush_target();
+    /* Fail either the next base read or adoption after the final encode. */
+    m.corrupt_reads = refuse && cancel_peer;
+    m.damage_after_write = refuse && !cancel_peer;
+    if (cancel_peer)
+        space_vm_busy(b, true);
+    r = finish_commit();
+    if (cancel_peer)
+        space_vm_busy(b, false);
+    m.corrupt_reads = false;
+    if (refuse) {
+        CHECK(!m.damage_after_write);
+        CHECK(r == SYS_E_IO && gen == store_flush_target() && free == store_available());
+        CHECK(!memcmp(&pair, &store_edit(space, 0)->pair, sizeof pair));
+        CHECK(!store_edit(space, 0)->work.rec && b->cq_head == head);
+        CHECK(store_space_state(space)->units == resident);
+        CHECK(mapped_block(0, va, 3) == live && mapped_block(1, SYS_SPACE_VA, 3) == live);
+        /* A byte already changed before refusal must survive a retry
+         * that only changes another page. The original shadow is 11. */
+        ((uint8_t*)mapped_block(0, va, 3))[SYS_PAGE_SIZE] = 55;
+        r = mail_op(1, first);
+    }
+    CHECK(r > (int64_t)gen && !object_at(object)->freeze && b->cq_head == head + 1);
+    const struct sys_event* event = mail_event(b, head);
+    uint64_t                revision[] = { watch, (uint64_t)r };
+    CHECK(event->kind == SYS_EVENT_REVISION && !memcmp(event->payload, revision, sizeof revision));
+    trace_fault(0, snap, false, false);
+    CHECK(mapped_block(0, snap, 1)[0] == 11);
+    CHECK(mapped_block(0, va, 1) == live && mapped_block(1, SYS_SPACE_VA, 1) == live);
+    uint64_t latest = snap + 2 * SYS_BLOCK_SIZE;
+    (void)map_alias(0, object, latest, true);
+    trace_fault(0, latest, false, false);
+    CHECK(mapped_block(0, latest, 1)[0] == 33);
+    CHECK(mapped_block(0, latest, 1)[SYS_PAGE_SIZE] == (refuse ? 55 : 0));
+}
+
+/* A owns X and Z. A second commit asks for Y first, then Z. Every
+ * conflicting operation resumes through its normal validation path. */
+enum conflict_op { OVERLAP, FAULT, PREPARE, GROW, DISCARD };
+static void conflicting_commit(enum conflict_op op) {
+    struct cell*    a = bedrock_cell(1);
+    struct cell*    b = bedrock_cell(0);
+    struct sys_slot first = dirty_block(1), second = dirty_block(0);
+    uint64_t        h = commit_handle(1, first), y = commit_handle(0, second);
+    uint32_t        z = fixture_space();
+    uint64_t        va = SYS_EXTENT_VA;
+    uint64_t        az = map_alias(1, z, va, false);
+    trace_fault(1, va, true, false);
+    ((uint8_t*)mapped_block(1, va, 3))[0] = 62;
+    uint64_t handles[] = { h, az, h };
+    first.a = put(a, handles, sizeof handles);
+    first.b = 3;
+    pause_commit(first);
+    CHECK(object_at(z)->freeze);
+    uint64_t bz = map_alias(0, z, va, false);
+    trace_fault(0, va, false, false);
+    CHECK(mapped_block(0, va, 1)[0] == 62);
+    prep.other = cap_lookup(&b->caps, y, SYS_OBJ_SPACE)->object;
+    switch (op) {
+        case OVERLAP: {
+            uint64_t both[] = { y, bz };
+            second.a = put(b, both, sizeof both);
+            second.b = 2;
+            int64_t r = mail_op(0, second);
+            CHECK(r > prep.result && !store_space_state(object_at(prep.other)->space)->dirty);
+            break;
+        }
+        case FAULT:
+            trace_fault(0, va, true, false);
+            CHECK(mapped_block(0, va, 3)[0] == 62);
+            break;
+        case PREPARE:
+            CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = va }));
+            CHECK(store_edit(object_at(z)->space, 0)->prepared);
+            break;
+        case GROW:
+            CHECK(
+                mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = bz, .b = 511 }) == 513);
+            break;
+        case DISCARD: {
+            struct sys_block_range range = { 0, 1 };
+            CHECK(!mail_op(
+                0,
+                (struct sys_slot){
+                    .op = SYS_OP_SPACE_DISCARD,
+                    .a = bz,
+                    .b = put(b, &range, sizeof range),
+                    .c = 1 }));
+            trace_fault(0, va, false, false);
+            CHECK(!mapped_block(0, va, 1)[0]);
+            break;
+        }
+    }
+    CHECK(!prep.paused && prep.result > 0 && !object_at(z)->freeze);
+}
+
+/* One frame per kind. Pressure takes both the prepared prefix and the
+ * untouched suffix. A new holder defeats UNHELD at final admission. */
+static void evicted_commit(void) {
+    space_test_limit = 1; /* no disposable shadow frame */
+    struct cell*    a = bedrock_cell(1);
+    struct cell*    b = bedrock_cell(0);
+    struct sys_slot op = dirty_block(1);
+    uint64_t        h = commit_handle(1, op);
+    uint32_t        x = cap_lookup(&a->caps, h, SYS_OBJ_SPACE)->object;
+    uint32_t        space = object_at(x)->space;
+    uint64_t        va = SYS_EXTENT_VA;
+    (void)map_alias(0, x, va, false);
+    uint64_t id[2];
+    store_random_id(id);
+    uint32_t old = made(store_space_create(id, 2, SYS_SPACE_DELETABLE, space));
+    uint32_t retire = made(object_create_space(old));
+    uint64_t drop = (uint64_t)charged(a, give(a, retire, SYS_RIGHT_WRITE | SYS_RIGHT_READ));
+    op.c = put(a, &drop, sizeof drop);
+    op.d = 1;
+    op.flags = SYS_COMMIT_UNHELD;
+    uint32_t pressure = fixture_space();
+    (void)map_alias(0, pressure, SYS_SPACE_VA, false);
+    struct ostore_pair pair[2];
+    for (uint32_t i = 0; i < 2; i++) {
+        uint64_t at = va + i * SYS_BLOCK_SIZE;
+        if (i)
+            CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = at }));
+        else
+            trace_fault(0, at, true, false); /* ordinary write also retains its pair */
+        CHECK(store_edit(space, i)->prepared == (i != 0));
+        ((uint8_t*)mapped_block(0, at, 3))[0] = (uint8_t)(60 + i);
+        pair[i] = store_edit(space, i)->pair;
+    }
+    uint64_t free = store_available();
+    pause_commit(op);
+    CHECK(
+        object_at(retire)->freeze && store_edit(space, 0)->work.rec
+        && !store_edit(space, 1)->work.rec);
+    for (uint32_t i = 0; i < 2; i++) {
+        trace_fault(0, SYS_SPACE_VA + i * SYS_BLOCK_SIZE, false, false);
+        CHECK(!grant_at(0, va + i * SYS_BLOCK_SIZE));
+        CHECK(store_edit(space, i)->work.rec && store_available() == free);
+    }
+    CHECK(!grant_at(1, SYS_SPACE_VA) && !store_space_state(space)->units);
+    space_test_limit = 0;
+    trace_fault(0, va, false, false);
+    CHECK(mapped_block(0, va, 1)[0] == 60);
+    uint64_t extra = (uint64_t)charged(b, give(b, retire, SYS_RIGHT_READ));
+    uint64_t reads = m.device_reads;
+    /* The caller's input buffers may overlap incoming events. */
+    memset(cell_ram_at(a, op.c), 0, sizeof drop);
+    CHECK(finish_commit() == SYS_E_BUSY && reads == m.device_reads && free == store_available());
+    memcpy(cell_ram_at(a, op.c), &drop, sizeof drop);
+    CHECK(cap_lookup(&a->caps, drop, SYS_OBJ_SPACE) && !object_at(retire)->freeze);
+    CHECK(mapped_block(0, va, 1)[0] == 60 && !grant_at(1, SYS_SPACE_VA));
+    for (uint32_t i = 0; i < 2; i++) {
+        uint64_t at = va + i * SYS_BLOCK_SIZE;
+        trace_fault(0, at, true, false);
+        CHECK(mapped_block(0, at, 3)[0] == 60 + i && store_available() == free);
+        CHECK(!memcmp(&pair[i], &store_edit(space, i)->pair, sizeof pair[i]));
+    }
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = extra }));
+    /* Unlink with a surviving writer. Its edits were never submitted. */
+    uint64_t old_va = va + 2 * SYS_BLOCK_SIZE;
+    (void)map_alias(0, retire, old_va, false);
+    trace_fault(0, old_va, true, false);
+    ((uint8_t*)mapped_block(0, old_va, 3))[0] = 73;
+    op.flags = 0;
+    pause_commit(op);
+    CHECK(mapped_block(0, old_va, 1)[0] == 73);
+    CHECK(finish_commit() > 0 && store_space_find(id) < 0);
+    CHECK(mapped_block(0, old_va, 3)[0] == 73 && store_space_state(old)->dirty == 1);
+}
+
+/* A peer moves its writer during preparation. The old slot loses the
+ * grant immediately. The queued writer leaves with the stopped receiver.
+ * Last live close discards the edits even with a snapshot still open. */
+static void moved_commit(void) {
+    struct cell*                a = bedrock_cell(1);
+    struct cell*                b = bedrock_cell(0);
+    const struct sys_boot_info* sender = (const void*)cell_ram_at(b, SYS_BOOT_INFO_IPA);
+    const struct sys_boot_info* receiver = (const void*)cell_ram_at(a, SYS_BOOT_INFO_IPA);
+    int64_t                     tx = (int64_t)sender->boot_cap, rx = (int64_t)receiver->boot_cap;
+    CHECK(!mail_op(
+        1,
+        (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL }));
+    struct sys_slot op = dirty_block(1);
+    uint64_t        h = commit_handle(1, op);
+    uint32_t        x = cap_lookup(&a->caps, h, SYS_OBJ_SPACE)->object;
+    uint32_t        space = object_at(x)->space;
+    uint64_t        alias = map_alias(0, x, SYS_SPACE_VA, false);
+    (void)map_alias(0, x, SYS_EXTENT_VA, true);
+    trace_fault(0, SYS_SPACE_VA, true, false);
+    trace_fault(0, SYS_SPACE_VA + SYS_BLOCK_SIZE, true, false);
+    uint64_t other = SYS_EXTENT_VA + 2 * SYS_BLOCK_SIZE;
+    uint64_t kept = map_alias(0, x, other, false);
+    trace_fault(0, other, true, false);
+    struct ostore_pair pair = store_edit(space, 0)->pair;
+    pause_commit(op);
+    CHECK(mapped_block(0, other, 1)[0] == 11);
+    CHECK(send_space(tx, (int64_t)alias, SYS_CAP_MOVE) == 0);
+    CHECK(!grant_at(0, SYS_SPACE_VA) && !grant_at(0, SYS_SPACE_VA + SYS_BLOCK_SIZE));
+    (void)map_alias(0, fixture_space(), SYS_SPACE_VA, false);
+    trace_fault(0, SYS_SPACE_VA, false, false);
+    CHECK(!bedrock_cell_stop(1));
+    uint64_t reads = m.device_reads, free = store_available();
+    CHECK(finish_commit() == SYS_E_INVALID && reads == m.device_reads);
+    CHECK(free == store_available() && !memcmp(&pair, &store_edit(space, 0)->pair, sizeof pair));
+    CHECK(mapped_block(0, other, 3)[0] == 11);
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = kept }));
+    CHECK(!mapped_block(0, SYS_SPACE_VA, 1)[0]);
+    CHECK(mapped_block(1, SYS_SPACE_VA, 3)[0] == 11);
+    CHECK(!mail_step(1) && a->state == CELL_FREE);
+    CHECK(!store_space_state(space)->dirty && store_space_state(space)->pins);
+    trace_fault(0, SYS_EXTENT_VA, false, false);
+    CHECK(!mapped_block(0, SYS_EXTENT_VA, 1)[0]);
+}
+
+/* The last ordinary writer closes while the replicator is preparing
+ * unmapped edits. Closing must not invalidate the edit cursor. A refusal
+ * still has to abandon those edits once the freeze is gone. */
+static void watch_close(void) {
+    struct cell* r = bedrock_cell(1);
+    uint32_t     x = fixture_space(), space = object_at(x)->space;
+    uint64_t     writer = map_alias(0, x, SYS_SPACE_VA, false);
+    trace_fault(0, SYS_SPACE_VA, true, false);
+    trace_fault(0, SYS_SPACE_VA + SYS_BLOCK_SIZE, true, false);
+    uint64_t watch = (uint64_t)charged(r, give(r, x, SYS_RIGHT_READ | SYS_RIGHT_WRITE));
+    bedrock_replicator_cell = r;
+    pause_commit(
+        (struct sys_slot){ .op = SYS_OP_COMMIT, .a = put(r, &watch, sizeof watch), .b = 1 });
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = writer }));
+    CHECK(store_space_state(space)->dirty == 2 && store_edit(space, 0)->work.rec);
+    CHECK(!bedrock_cell_stop(1));
+    CHECK(finish_commit() == SYS_E_INVALID);
+    CHECK(
+        !object_at(x)->freeze && !store_space_state(space)->edits
+        && !store_space_state(space)->units);
+    bedrock_replicator_cell = NULL;
+}
+
 /* Force the two sides of the decision separately. The image holds the
  * lock across both. Here even the writer's slot can be gone at the switch. */
 static void publication_exit(bool after) {
@@ -6705,10 +7312,47 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         io_pressure();
         world_end();
         run_start(bytes, size, seed);
+        fragmented();
+        world_end();
+        run_start(bytes, size, seed);
+        checked_growth();
+        world_end();
+        run_start(bytes, size, seed);
+        family_full();
+        world_end();
+        run_start(bytes, size, seed);
+        deferred_unlink();
+        world_end();
+        run_start(bytes, size, seed);
+        metadata_growth();
+        world_end();
+        run_start(bytes, size, seed);
+        growth_after_freeze();
+        world_end();
+        run_start(bytes, size, seed);
         edit_room();
         world_end();
         run_start(bytes, size, seed);
         busy_huge_pool();
+        world_end();
+        run_start(bytes, size, seed);
+        for (unsigned i = 0; i < 4; i++) {
+            independent_commit(i & 1, i & 2);
+            world_end();
+            run_start(bytes, size, seed);
+        }
+        for (unsigned i = OVERLAP; i <= DISCARD; i++) {
+            conflicting_commit((enum conflict_op)i);
+            world_end();
+            run_start(bytes, size, seed);
+        }
+        evicted_commit();
+        world_end();
+        run_start(bytes, size, seed);
+        watch_close();
+        world_end();
+        run_start(bytes, size, seed);
+        moved_commit();
         world_end();
         run_start(bytes, size, seed);
         publication_exit(false);

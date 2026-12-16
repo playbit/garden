@@ -26,7 +26,7 @@
  * slots. Only a local-only variable-size queue shares a byte allowance
  * across its slots (lang.md 4). */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
-#define CO_CHANNELS_MAX      64u    /* channels live at once */
+#define CO_CHANNELS_MAX      68u    /* 64 live owners plus boot, peer, changes and replies */
 #define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */
 #define CO_CHANNEL_VBYTES    1024u  /* bytes per local-only variable-size value */
 

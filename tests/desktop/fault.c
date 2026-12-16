@@ -1,12 +1,14 @@
-/* Link only the acceptance compositor with --wrap=cell_event_next. Its
+/* Link only the acceptance compositor with the event wrappers. Its
  * production program and driver queues run until the test presses F12. */
 #include "cell/cell.h"
 
 const struct sys_event* __real_cell_event_next(void);
+const struct sys_event* __real_cell_event_peek(uint32_t k);
 
-const struct sys_event* __wrap_cell_event_next(void) {
-    const struct sys_event* e = __real_cell_event_next();
-    static int              probed;
+/* Mailbox import can collect a standing DISPLAY with peek before the
+ * first receive. Send the two bad replies once on either delivery path. */
+static void probe(const struct sys_event* e) {
+    static int probed;
     if (!probed && e && e->kind == SYS_EVENT_MESSAGE && e->size == sizeof(struct sys_boot_message))
     {
         struct sys_boot_message m;
@@ -26,6 +28,17 @@ const struct sys_event* __wrap_cell_event_next(void) {
             cell_write(sent, sizeof sent - 1);
         }
     }
+}
+
+const struct sys_event* __wrap_cell_event_peek(uint32_t k) {
+    const struct sys_event* e = __real_cell_event_peek(k);
+    probe(e);
+    return e;
+}
+
+const struct sys_event* __wrap_cell_event_next(void) {
+    const struct sys_event* e = __real_cell_event_next();
+    probe(e);
     if (e && e->kind == SYS_EVENT_INPUT && e->size == sizeof(struct sys_input)) {
         struct sys_input input;
         memcpy(&input, e->payload, sizeof input);

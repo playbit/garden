@@ -11,8 +11,9 @@ design that serves it and the plan, and says of each part whether it is
 built.
 
 **I have one Garden.** I can open it on any device that runs Garden.
-If I sign in on two VMs on my Mac and three hosted machines, I see
-the same source refs, files and five running instances in each Home.
+I can start on one machine offline and add devices later. When I sign
+in and approve two VMs on my Mac and three hosted machines, I see the
+same source refs, files and five running instances in each Home.
 I can close my laptop and leave a training job running elsewhere.
 
 **A program is identified by its source.** It declares what it needs
@@ -33,16 +34,15 @@ can replace a running program.
 - **An instance** runs Garden on virtual or physical hardware and has
   its own tree of cells. I can ask to run a program on an instance with
   enough GPU memory for a job, or choose a particular instance myself.
-- **The source graph and the data are an account's, not a computer's.**
-  Neither is specific to one computer: both are associated with a user
-  account. So the source of a cell can be changed on one instance and
-  its running cell reloaded on another machine.
+- **My work belongs to my Garden.** I can edit a program on one instance
+  and reload it on another. Home brings my personal and shared
+  [Spaces](spaces.md) together. I can use Garden without a Playbit
+  account or ask Playbit to help me find my devices and keep my data.
 - **The source graph is global**, and accessible to all users. The data
   of a leaf of the graph is an immutable blob, identified by its content
   hash.
 - **All source is public but not indexed: its hash reveals it.** Nothing
-  lists what the graph holds. What a person has of it is their index,
-  which is their account's.
+  lists what the graph holds. I choose what to keep in my index.
 - **Share a program.** I can send a friend a link to an exact source
   hash or a published name that resolves to a hash. They can run it or
   keep it in their index with its dependencies. Each Garden decides
@@ -51,12 +51,14 @@ can replace a running program.
 - **Invite someone to a session.** We can each run the program in our
   own Garden and work together on the same data. The session identifies
   the current source revision and the resources we share. An update
-  cannot grant itself additional access.
+  cannot grant itself additional access. Two strangers on the same
+  local network can draw together without accounts, internet access
+  or joining each other's Spaces.
 
 ```mermaid
 flowchart TB
   G["the source graph: global<br/>immutable blobs named by content hash<br/>public, not indexed"]
-  subgraph mine["my account"]
+  subgraph mine["my Garden"]
     X1["index"]
     D1["data"]
     I1["instance: a Mac<br/>a tree of cells"]
@@ -66,7 +68,7 @@ flowchart TB
     D1 --- I1
     D1 --- I2
   end
-  subgraph theirs["a friend's account"]
+  subgraph theirs["a friend's Garden"]
     X2["index"]
     I3["instance<br/>a tree of cells"]
     X2 --- I3
@@ -98,9 +100,9 @@ leaves, opens the invitation again and sees what we drew.
   are others, each a tree of cells.
 - Developers and users are the same people. Everyone is expected to make or
   modify software for it, mostly by asking an AI.
-- Not one computer's. The source graph and a person's data are
-  associated with their account, not with a machine; the source graph is
-  global, public and not indexed, and software is passed on by its hash.
+- One Garden across devices. The public source graph is global and
+  unindexed. People share software by hash and decide which devices
+  and programs have access to their private data.
 - Built for AI tools: the entire desktop environment is inspectable as a graph
   or tree of typed information, not just pixels.
 - Apps are native aarch64 code. Each cell runs as a single Linux task at EL0.
@@ -112,8 +114,7 @@ leaves, opens the invitation again and sees what we drew.
 - Target Apple silicon VMs and Raspberry Pi 5 hardware. The Mac VM and
   browser host run today. Pi boot and scanout remain open.
 - GPU API: WebGPU, remoted across the privilege boundary (decision 6).
-- Apps interoperate through capabilities. Replacing a running app under
-  its data label is a [source milestone](source_plan.md#g3-the-loop-end-to-end).
+- Apps interoperate through capabilities.
 
 ## 2) Architecture
 
@@ -154,10 +155,11 @@ flowchart TB
 - **Instance**: one running Garden, virtualized or on hardware: one Bedrock process,
   the store it opened and the tree of cells it runs. The diagram above is
   one instance.
-- **Account**: what a person's index of the source graph and their data
-  are associated with in the design. Home and the AP client support Playbit
-  sign-in. Source pins are local to an instance. Account-wide indexes and
-  private filesystem membership are planned. [Sharing](sharing.md)
+- **Account**: a sign-in for Playbit services. Home and the AP client
+  use it for [sharing](sharing.md) and presence. Source pins are local
+  to an instance. In the [Spaces proposal](spaces.md), a filesystem
+  identity and signed policy govern access to a personal or shared index.
+  Bedrock's existing Space handles retain their storage meaning.
 
 - **Cell**: an app and its runtime running in one Linux address space.
   A cell starts cells, and one
@@ -204,6 +206,10 @@ flowchart TB
    memory. Two ioctls on that file install a grant in a confined direct child
    or revoke one. Linux completes the target's TLB invalidation before a
    revoke returns. Capability checks and storage policy live in Bedrock.
+   Add a small kernel mechanism only when measurements show that crossing
+   the boundary is costly. Moving the shell into Linux would tie it to
+   changing internal interfaces and turn shell faults into kernel faults.
+   The [mapping code](../linux/task-map.inc) is GPL-2.0-only.
 3. **Batch operations on the ring.** One doorbell serves a batch of
    operations. Applications submit scene records and GPU commands in batches.
 4. **Confine the task before loading the program.** A fixed launcher keeps
@@ -236,9 +242,9 @@ flowchart TB
    cannot be avoided; they stay behind the wire, outside Bedrock and outside
    every cell, and do not shape the system. The plan is
    [docs/m7.md](m7.md).
-7. **Hot reload = state/code split.** Init can start a new binary with the same
-   heap and default store. Replacing a running cell by label is a
-   [remaining source milestone](source_plan.md#g3-the-loop-end-to-end). A stored type can gain fields and variants
+7. **Hot reload = state/code split.** Init can [replace a running app by
+   label](source_plan.md#g3-the-loop-end-to-end) and give the new binary
+   the same heap and default store. A stored type can gain fields and variants
    at an end. A fixed-size entry retains fields an earlier reader does
    not know. A stored `int` can also upgrade to a fieldless `enum#u32`
    when every live value names a declared tag. That upgrade is one-way.
@@ -249,9 +255,8 @@ flowchart TB
    and docs/m2.md.
 9. **Current language for the core.** `bedrock/` and `cell/` build with strict
    C11, assembly, clang and lld. The ABI is expressed as C structs.
-   Seeded Mac tests exercise capabilities, ring parsing, mailbox delivery,
-   volatile and persistent grants, and cell operations interleaved at
-   lock releases under ASan and UBSan. [Bedrock plan](bedrock_plan.md#track-a-the-core-under-test)
+   The [Bedrock core](#the-bedrock-core) builds a second time on the Mac
+   so tests exercise the same decisions as the guest.
 10. **Third-party code policy.** Garden owns the foundation.
     The interfaces Garden implements include Linux UAPI
     headers for ioctl numbers and structs, the Arm ARM, the Linux kernel API
@@ -371,6 +376,27 @@ submissions. [Hello](../tests/hello.c) prints a greeting, times one million
 NOPs individually and in batches of 1,000, checks elapsed time against
 Bedrock's monotonic clock and exits zero. [Measurement procedure](measurements/README.md)
 
+### The Bedrock core
+
+The [Makefile](../Makefile) names the files that make decisions without
+calling Linux directly (`BEDROCK_CORE`). Calls resolve at link time to the
+guest shell or the Mac test host, keeping host calls direct on the ring path.
+
+The build rejects core dependencies on `bedrock/linux.h`, whose inline
+calls could leave no symbol. After linking the core objects together it
+checks every unresolved name in `_build/bedrock-core.names` against
+`BEDROCK_SEAM`. That list includes [host.h](../bedrock/host.h) and whole
+shell headers, so it admits more names than the core uses. Linking the
+[ring test](../bedrock/test/ring_test.c) also requires a host implementation
+for the calls it makes.
+
+The [seeded tests](running.md#tests-by-subsystem) run under ASan and UBSan
+before Bedrock links. The ring model can step one peer at selected lock
+releases. It can miss a lost kick because the thread gets another turn.
+Linux is trusted. The model substitutes for it, devices, boot and parts
+of start admission. [Model limits](../bedrock/test/ring_test.c)
+Check shell races separately with the real [threads and lock](m3.md#1-threads-and-the-lock).
+
 ### Build
 
 The [Makefile](../Makefile) builds Bedrock, the launcher,
@@ -467,6 +493,10 @@ source graph have open acceptance criteria. Item 10 tracks the remaining
 work on persistent memory bounded by storage. Item 13 covers the account
 and global graph beyond today's linked instances.
 
+The [Bedrock checks](bedrock_plan.md#track-a-the-core-under-test) span
+these milestones. [Modeling state transitions](bedrock_plan.md#a6-model-the-operation-stream)
+beyond the clone rights decision remains open.
+
 1. **M1.** Garden boots on the Mac. Cells exchange messages and Memory
    capabilities and sleep until an event arrives. [Boot and IPC](m1.md)
 2. **M2.** An atomic commit on persistent spaces survives reboot.
@@ -498,15 +528,21 @@ and global graph beyond today's linked instances.
     shadows and reloadable blocks before spilling a live write. Snapshots
     pin verified leaves and reload their frames on demand. Pending edits
     belong to their Space across spills and writer exit. Storage and
-    shared metadata bound admission. A Space's
-    dirty blocks and staged discards must fit a 1,024-block commit.
+    shared metadata bound admission. A commit still admits at most
+    1,024 dirty blocks and staged discards across all named Spaces.
     An unsatisfied first access ends the cell. The last live close
     outside the replicator discards its uncommitted writes. [Pool and commit](revisions.md#3-the-commit) ·
     [Sparse block measurements](measurements/pool-small-block-zero.md)
 
     The design calls for stable persistent addresses independent of
-    residency. Private writes spill outside committed trees. Remaining
-    work includes removing the explicit persistent mapping operation.
+    residency. Private writes spill outside committed trees. In
+    [steps 7c and 7d](persistent-memory.md#streaming-one-atomic-commit)
+    a small writer must publish repeatedly and an earlier flush must
+    finish while an editor prepares one 3 GiB save on a 2 GiB guest
+    with room on the device. The image, project update, thumbnail
+    creation and previous thumbnail retirement publish together.
+    A reader keeps the previous image. Removing explicit persistent
+    mapping follows separately.
     Volatile Memory objects remain transferable.
     Bedrock reserves replacement capacity at first write. Under disk pressure, reclaim only closed
     data retained on another machine. Bound the wait locally and name
@@ -539,7 +575,11 @@ and global graph beyond today's linked instances.
     [plan](vault_plan.md) covers a password on hardware and sync.
     [Account membership](../ap/guest.md#instance-discovery) lists connected
     instances. The replicator pairs two instances explicitly. Selection of
-    stores, published symbols and the account index remain open.
+    stores, published symbols and a shared index remain open.
+    [Spaces and persistent names](spaces.md) proposes an offline index
+    using FileRefs. Its [direct communication principle](spaces.md#direct-communication)
+    applies even to two strangers with fresh instances, no accounts and
+    no internet connection.
     Two paired filesystems can already sync complete edit groups. Encrypted
     membership between accounts is [filesystem step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts).
     The [post-quantum migration plan](pqc_plan.md) starts with Garden-to-AP
@@ -552,8 +592,8 @@ and global graph beyond today's linked instances.
 
 - **What the vision leaves to design** (section 6, item 13).
   - **Account and instance.** Home signs in with a Playbit account
-    through the Garden AP. Filesystem device enrollment and the choice of which
-    stores an account shares remain open. A space is to say whether it is
+    through the Garden AP. Offline founding, device enrollment and the
+    choice of which stores to share remain open. A space is to say whether it is
     local or synced (section 5). Today's replicator syncs a store when its
     root 0 is a tree (docs/kvr.md 3). Init selects default stores by label.
     Whoever joins two instances' sockets pairs their stores by id.
@@ -566,13 +606,13 @@ and global graph beyond today's linked instances.
     for published names remain to be designed.
   - **What an index holds.** Today an instance has refs, each the head
     of one tree of namespaces, and the list of that tree's apps. What
-    an account's index is beside those, and how a cell that was added
-    by its hash sits beside the account's own definitions of the same
+    a personal index is beside those, and how a cell that was added
+    by its hash sits beside a person's own definitions of the same
     names, is open.
   - **What is source.** Public is for good: an immutable blob that
     someone holds cannot be taken back. Work not yet committed stays in
-    its instance today (docs/source.md 4, sessions), and data is the
-    account's; where each line is drawn is open.
+    its instance today (docs/source.md 4, sessions). Which edits stay
+    private and which become public remains open.
 - **App language.** The OS fixes only the contract: a flat aarch64 binary,
   the cell runtime's C API, and `cell/sys.h`. Any language that can emit
   freestanding aarch64 code against a C ABI qualifies, and apps are
@@ -602,7 +642,7 @@ and global graph beyond today's linked instances.
   node types few and boring.
 - Source that its hash reveals is public to whoever has the hash, for
   good. A key or a person's data written into a definition goes where
-  the definition goes. They belong in an account's data, and the tools
+  the definition goes. They belong in private storage, and the tools
   that write source have to keep them out of it.
 - Agent-written C silently corrupting persistent data. Debug-build commit
   checks, sanitizers in process mode, fuzzing of everything Bedrock parses.

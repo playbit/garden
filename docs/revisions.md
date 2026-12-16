@@ -35,8 +35,8 @@ flowchart LR
   page i, and no node is stored for it.
 - **Staging** uses a shadow when available to find changed pages.
   The new leaf can reuse hashes and places from the committed base.
-  Commit installs the leaf immediately for a resident write or adopts
-  a previously staged private leaf.
+  Commit stages resident writes privately, then verifies and adopts all
+  private leaves.
 - **The fold** keeps a block's pages within eight runs: when a commit's
   run would be the ninth, the pages of the shortest run are written
   again with the new ones, copied from the block in memory, and that run
@@ -146,7 +146,7 @@ delta extents are in this file's history.
   that position. Reuse waits for the releasing flush and the
   [last reader](snapshots.md). A spill or successful publication frees any remaining shadow.
   [Cancellation](persistent-memory.md#bedrock-publication-and-cell-completion)
-  restores the write grants and keeps the shadow for retry.
+  restores surviving write grants and keeps any resident shadow for retry.
 - **Atomicity**: the pages and nodes are written before the records
   reach them, the records before the superblock, so a crash leaves the
   older superblock reaching nothing that was overwritten.
@@ -159,9 +159,11 @@ sequenceDiagram
   C->>S: first store to a window
   S->>S: the shadow: the unit copied to a free unit#59; the window opens
   C->>S: COMMIT
-  S->>S: close grants#59; diff resident writes and adopt private leaves
+  S->>S: freeze the set and diff resident writes
   S->>S: hash the changed pages#59; the node from the old one#59; the fold#59; hash the node
-  S->>D: one write: the node's first copy and the pages#59; its second copy#59; the nodes above
+  S->>D: write private leaves
+  S->>S: verify and adopt private leaves
+  S->>D: write the nodes above
   alt preparation fails
     S->>S: erase marks and restore reservations and grants
   else decide to publish
@@ -204,7 +206,8 @@ includes 2 MiB for heap block zero if no existing unit holds it.
   console output. Read errors still report the affected places.
 - `bedrock/space.c` saves a shadow at the first write when possible.
   It passes the cached node, bytes and any shadow to `store_stage` for
-  both eviction and commit. Successful staging makes the frame reloadable.
+  both eviction and commit. The frame stays dirty until
+  eviction or successful publication.
 - `tools/corrupt.sh page <n>` and `node <n> [<m>]`: a page or a node's
   copy broken, for the test.
 - `cell/sys.h`: nothing. The commit's result, `COMMITTED`, `REVISION`

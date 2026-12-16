@@ -925,7 +925,7 @@ static int64_t spawn_root(
         };
         struct sys_attachment caps[] = {
             { (uint64_t)proof, SYS_RIGHT_SNAPSHOT, SYS_CAP_MOVE },
-            { (uint64_t)peer, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DUPLICATE, SYS_CAP_MOVE }
+            { (uint64_t)peer, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE }
         };
         int64_t sent = cell_msg_send_attached(to_replicator, &msg, sizeof msg, caps, 2, 0);
         if (sent >= 0)
@@ -1768,15 +1768,6 @@ static void grant_display(void) {
 
 static int64_t make_home_boot(int64_t end, int direct);
 
-/* Home is a named child of the G root. Request its start, keeping
- * the prepared grants here until its private reader is in place. */
-static void spawn_home(int64_t boot) {
-    int64_t start = 2;
-    if (cell_msg_send(system_root.replies, &start, sizeof start, NULL, 0, SYS_MSG_NOW) < 0)
-        fail("cannot request Home start");
-    system_root.home_boot = boot;
-}
-
 static void start_display(void) {
     display_name = binaries[display_owner].path;
     int64_t child = display_inbox();
@@ -1784,7 +1775,7 @@ static void start_display(void) {
     if (direct)
         child = make_home_boot(child, 1);
     if (system_root.replies) {
-        spawn_home(child);
+        system_root.home_boot = child;
         return;
     }
     display_owner = start_binary(display_owner, 0, child);
@@ -5766,7 +5757,6 @@ static void retire_desktop(struct cell* comp) {
     to_display = 0;
     display_owner = NONE;
     home_cell = NONE;
-    SAY("init: recovering the desktop after compositor failure\n");
 }
 
 /* Prefer the original slot. If another cell or one of its shares still
@@ -5953,6 +5943,7 @@ static void rebind_account(void) {
 
 static void prepare_restart(struct restart* r) {
     if (desktop_next == 0) {
+        SAY("init: recovering the desktop after compositor failure\n");
         if (tree) {
             uint8_t* bytes = cell_mem_map(tree, NULL);
             if (!bytes)
@@ -5974,11 +5965,14 @@ static void prepare_restart(struct restart* r) {
     }
 }
 
+static void wire_home(void);
+
 static void restore_desktop(void) {
     if (!desktop_count || system_root.home_boot)
         return;
     if (desktop_next == 0) {
-        if (display_away || tree_away)
+        /* The G parent alone decides whether to offer another Home. */
+        if (display_away || tree_away || (system_root.replies && !system_root.home_incarnation))
             return;
         for (uint32_t i = 1; i < desktop_count; i++) {
             if (desktop[i].waiting)
@@ -6010,9 +6004,12 @@ static void restore_desktop(void) {
                 prepare_restart(r);
             }
             if (system_root.replies && r->home) {
-                spawn_home(restarting.boot);
+                system_root.home_boot = restarting.boot;
                 restarting.boot = 0;
-                return;
+                wire_home();
+                if (system_root.home_boot)
+                    return;
+                continue;
             }
             k = restart_cell(r);
         }
@@ -6062,7 +6059,7 @@ static void exited(const struct sys_boot_message* m) {
             fail("desktop: gateway ended");
         if (k == gpu_cell)
             fail("desktop: GPU stream ended");
-        if (k == display_owner && (!system_root.confirmed || !m->code))
+        if (k == display_owner && !system_root.confirmed)
             fail("desktop: display owner ended");
     }
     if (to_gateway != 0 && !(ours && k == gateway) && (!system_root.ready || system_root.managed)) {
@@ -6087,7 +6084,9 @@ static void exited(const struct sys_boot_message* m) {
         display_clipboard_reply = 0;
     }
     int recovering = 0;
-    if (k == display_owner && m->code != 0 && m->code != SYS_EXIT_STOPPED) {
+    if (k == display_owner
+        && (system_root.replies || (m->code != 0 && m->code != SYS_EXIT_STOPPED)))
+    {
         retire_desktop(c);
         recovering = 1;
     } else if (k == display_owner && (awaiting_frame || desktop_count)) {
@@ -6820,7 +6819,7 @@ static void lifecycle(const struct sys_event* e) {
         if (awaiting_frame && e->endpoint == (uint64_t)to_display && !e->ncaps
             && e->size == sizeof ready && memcmp(e->payload, &ready, sizeof ready) == 0)
         {
-            if (system_root.replies && !system_root.confirmed) {
+            if (system_root.replies) {
                 int64_t shown = 1;
                 if (cell_msg_send(system_root.replies, &shown, sizeof shown, NULL, 0, SYS_MSG_NOW)
                     < 0)
@@ -7072,7 +7071,7 @@ static void home_started(void) {
 /* A previous occupant's EXITED can still be queued. Its record must
  * retire before we wire the new owner or send GPU traffic for its slot. */
 static void wire_home(void) {
-    if (!system_root.home_incarnation || cell_of(system_root.home_index))
+    if (!system_root.home_boot || !system_root.home_incarnation || cell_of(system_root.home_index))
         return;
     home_cell = display_owner = system_root.home_index;
     struct started made = { .incarnation = system_root.home_incarnation };
@@ -7127,7 +7126,9 @@ static bool source_event(const struct sys_event* e) {
     int64_t signal = 0;
     if (e->size == sizeof signal)
         memcpy(&signal, e->payload, sizeof signal);
-    if (signal == 2 && e->ncaps == 1 && system_root.home_boot && !system_root.home_writer) {
+    /* The offer may precede session startup or the previous owner's EXITED.
+     * Only the empty private reader crosses until wire_home has both halves. */
+    if (signal == 2 && e->ncaps == 1 && system_root.replies && !system_root.home_writer) {
         system_root.handoff = (int64_t)e->caps[0];
         int64_t reader;
         system_root.home_writer = cell_channel_create(

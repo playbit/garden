@@ -33,19 +33,13 @@ From inside a Garden everything can be changed except Bedrock, and under it
 the Linux kernel and `vzrun`. A root names the Bedrock binary it needs, and Bedrock
 executes that binary if its digest differs.
 
-This is the first part of what the vision asks of the source
-([docs/project.md](project.md), "The vision"): there the graph is one
-for all users, its leaves immutable blobs that their content hash
-reveals, an account has an index of it, whichever machine it is used
-from, and a program is passed on by its hash, "Add by hash...". What is
-specified here is the graph one instance holds, its meeting with a
-second instance's, and the loop from a changed definition to a running
-cell on the instance where it was changed. "A Garden" in this document
-is an instance. The design keeps what the rest needs, objects that are
-immutable and named by their content, a program named by a hash that
-covers all it reaches, and refs as the only entries that change, each
-written by one instance, and decides none of it: project.md section 7
-lists what is open.
+In [the vision](project.md#the-vision) the graph is global. People keep
+their own indexes across devices and share programs by hash. This
+document describes the part one instance holds, how two instances
+exchange revisions and how an edit reaches a running cell. "A Garden"
+here means an instance. An object's content determines its identity.
+A program's hash covers everything it reaches. Only refs change, each
+written by one instance. [Open questions](project.md#7-open-questions)
 
 ## Scope
 
@@ -885,7 +879,7 @@ sequenceDiagram
   rights. Input comes as separate read and write grants. The display owner
   receives a nontransferable read clone. The gateway receives the input
   injection grant. See [handle rights and loans](mailbox.md#5-handle-rights-moves-and-loans).
-- **Recovering the desktop.** Init lends the compositor the Display and the
+- **Recovering the packaged desktop.** Init lends the compositor the Display and the
   writable scene inspection Memory. The gateway keeps its read clone for the
   lifetime of the instance. On an unexpected compositor exit, init stops each
   attached graphical client by incarnation, including Home. It waits for their
@@ -914,13 +908,8 @@ sequenceDiagram
   ```
 - **Starting a cell.** Init selects the data for a role or app by opening
   its heap and default store by label. It derives the key for descendant
-  tables from that label. A root's `SYS_OP_CELL_SPAWN` takes the
-  Instance, the binary, both Space grants, the key, a printed name,
-  flags, slot parameters and the optional blob Memory handle in its
-  480-byte struct. The ring carries the struct size in word `b`.
-  A caller can pass a Channel-format value with attachments. A native
-  peer can use boot and sync endpoints. On admission the Spaces and
-  the supplied grants move. Init
+  tables from that label. The [root start](m6.md#5-cells-at-run-time)
+  moves both Spaces and any argument attachments on admission. Init
   keeps the Cell handle it returns until it has handled the cell's
   `EXITED` (docs/m6.md 5). A change of binary can therefore
   keep the same data. For live services init can then send further
@@ -978,11 +967,11 @@ sequenceDiagram
   Both boot paths then use the same session startup and private grants.
   A missing GPU port or loss of Source, the gateway or the GPU relay
   ends the source desktop.
-- **Home's store.** Init asks for Home with 2. The root uses
-  `spawn prog home.session` and keeps the Cell.
+- **Home's store.** The G root uses `spawn prog home.session` and keeps
+  the Cell. Home can start while init prepares the session.
   Every incarnation opens the child table `home` under `#system`.
   A direct start labelled `#system.home` would open a different store.
-  After each spawn the root replies with 2 and the writer of the
+  After each spawn the root sends 2 and the writer of the
   child's unbuffered channel. Init sends an empty channel reader with
   RECV alone. After delivery, init checks that the live named child in
   the root's share holds that exact reader and records its incarnation.
@@ -1027,12 +1016,21 @@ incarnation of each application. When a root declares readiness without
 asking for services, C init retains the agent port for PING and HALT.
 The offline G first cell drops that port.
 
-After Home's first shown presentation, init acknowledges the frame on
-the supplied writer. Only then can the G root confirm readiness. A cursor
-frame cannot confirm a boot. A sleeping display leaves the gateway available
-while confirmation waits. Init retains the display control writer for
-graphical starts and recovery. Both boots handle exits, build requests,
-cache exports and label replacement in the same event loop.
+Init acknowledges each Home's first shown frame on the supplied writer.
+The G root sends readiness once. If init processes the first Home's exit
+before it accepts readiness, it fails the boot even if it already
+acknowledged the frame. A cursor frame cannot confirm a boot. A sleeping
+display leaves the gateway available while confirmation waits.
+
+After confirmation the G root awaits Home's Cell and replaces a faulted
+owner only after receiving that owner's acknowledgement. A clean exit
+then ends the root.
+Init retains the display control writer and retires the old GPU stream
+and attached clients by incarnation.
+The replacement can wait on its private channel while init waits for both
+loan returns and client exits. Only then does init grant the devices again
+and reconnect the clients. Both boots handle build requests, cache exports
+and label replacement in the same event loop.
 
 ```mermaid
 sequenceDiagram
@@ -1047,7 +1045,6 @@ sequenceDiagram
         Init->>Vault: Start exact vault and grant unlock source
     end
     Init->>Clipboard: Home port
-    Init->>Root: Request Home start
     Root->>Home: Spawn named child with reader
     Root->>Init: 2 and writer after startup
     Init->>Home: Nontransferable reader
@@ -1069,6 +1066,15 @@ sequenceDiagram
     end
     Init->>Home: CLIENT with scene channel and incarnation
     Init-->>Gateway: Started cell and incarnation
+    opt Home faults after presenting
+        Home-->>Root: Cell completion
+        Root->>Home: Spawn same named child
+        Root->>Init: Fresh offer
+        Init->>Init: Retire clients and GPU stream, await loan returns
+        Init->>Home: Checked grants and fresh connections
+        Home->>Init: First frame shown
+        Init->>Root: Presentation acknowledged
+    end
 ```
 
 - **C programs are leaves.** `make` writes an entry of kind
@@ -1532,7 +1538,7 @@ flowchart LR
   this instance's cache or graph holds. The vision's "Add by hash..."
   (docs/project.md, "The vision") asks more of it: a hash the instance
   never held, whose source arrives from the global graph and stays in
-  the account's index (section 12).
+  the person's index (section 12).
 
 ## 12) Acceptance and open questions
 
@@ -1631,23 +1637,22 @@ Open:
   bytes with no exception. The binary cache is right either way, since
   either binary is the program; the step that keys the cache by the
   code hash (docs/source_plan.md G2) is where it would matter first.
-- What an account is to the graph, and with it who may advance a ref.
-  The vision has an index of the graph be an account's, on whichever
-  instances are that account's (docs/project.md, "The vision"); here
-  the instances whose refs meet are whichever two are linked. Bootstrap
+- Who may advance a ref. A [saved program record](spaces.md#what-a-fileref-names)
+  can select a hash. Editing the record cannot advance a Source ref.
+  Today the instances whose refs meet are whichever two are linked. Bootstrap
   supplies init’s cache store. Init selects the source cell’s store by
   label. Write access follows the Space grants. The replicator can open
   eligible spaces by id (docs/store_plan.md 13).
 - Who serves a first fetch when all publishers are offline, and who may
   advance published symbols. [Source availability](sharing.md#follow-one-hash)
-- What an account's index is. A ref is one tree of namespaces, and the
-  app index lists that tree's apps (section 11). A cell added by its
-  hash brings definitions under full names the account's tree may
+- How a personal index relates to Source. A ref is one tree of namespaces,
+  and the app index lists that tree's apps (section 11). A cell added by its
+  hash brings definitions under full names the person's tree may
   already give to others, a `scene` of another version, and a merge
   over names (section 5) would make conflicts of them.
-- Restarting only the cells a new root changes needs a cell replaced in
-  place with its capabilities kept, which is also what a reload of the
-  compositor waits for (docs/m6.md 5).
+- Which cells can keep running when a root changes. A [display owner](system.md#one-desktop-recovery)
+  can be replaced with returned loans and fresh view connections while
+  application sessions continue running.
 - A cell made by `CELL_FORK` under a replicator gets no owner Channel since
   init, which never hears of a spawn. An unnamed one's store is its
   binary's, filled through its parent's while the parent lives; a named

@@ -4,6 +4,7 @@
 #include "bedrock/boot.h"
 #include "bedrock/cap.h"
 #include "bedrock/cell.h"
+#include "bedrock/host.h"
 #include "bedrock/mem.h"
 #include "bedrock/print.h"
 #include "bedrock/room.h"
@@ -703,7 +704,9 @@ static int64_t unit_evict(uint32_t u) {
         struct store_edit* e = store_edit(space, units[u].index);
         if (!e)
             bedrock_die("bug: no reservation for eviction");
-        if (unit_stage(u, e) < 0)
+        /* A frozen writer may already have staged this frame. Its
+         * private leaf and retained promise survive loss of all grants. */
+        if (!e->work.rec && unit_stage(u, e) < 0)
             return SYS_E_IO; /* still authoritative, now with no grants */
         unit_reloadable(u);
     }
@@ -1012,8 +1015,10 @@ static void window_update(struct cell* c, uint32_t w) {
         bedrock_die("bug: a space window mapped in a cell whose VM has ended");
     }
     /* linux/task-map.h, GARDEN_TASK_MAP: Linux UAPI asm-generic/mman-common.h,
-     * PROT_READ = 1, PROT_WRITE = 2. */
-    int writable = (win->flags & WINDOW_OPEN) != 0;
+     * PROT_READ = 1, PROT_WRITE = 2.
+     * Keep the logical open bit until publication or detach. This also
+     * covers a stopped task settling its grant during preparation. */
+    int writable = (win->flags & WINDOW_OPEN) && !object_at(c->caps.slots[win->cap].object)->freeze;
     if (task_map(c->vm.pidfd, win->va, SYS_BLOCK_SIZE, unit_pages(win->unit), writable ? 3 : 1) < 0)
     {
         cell_dead(c, "could not grant a space window");
@@ -1057,7 +1062,8 @@ void space_vm_busy(struct cell* c, bool busy) {
  * window_release lowers: the windows a cell maps, two for most (its heap
  * and its store), where every slot's SYS_SPACE_WINDOWS were 41 KiB to read,
  * 20 MiB a commit with 500 slots. What is left grows with the slots, a
- * slot's entry and its first windows read at each, twice a commit: a
+ * slot's entry and its first windows read at each, twice for a successful
+ * commit without retirements: a
  * slot's entry is about 15 ns with nothing of it cached, on the Mac
  * (docs/measurements/cells-table.md), so some 30 us of a commit beside
  * 500 cells and 0.3 ms beside 5,000, where a commit of one page is
@@ -1401,10 +1407,8 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     }
     uint64_t id[2];
     store_random_id(id);
-    int64_t space = store_space_create(
+    int64_t space = store_try_create(
         id, s->a, s->b | SYS_SPACE_DELETABLE, under); /* new: born at a commit */
-    if (space == SYS_E_FULL && (s->flags & SYS_REPORT_DISK_FULL) && !store_owned_create_room())
-        return SYS_E_DISK_FULL;
     if (space < 0) {
         return space;
     }
@@ -1649,19 +1653,48 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     return (int64_t)va;
 }
 
+/* The stopped caller holds the Space capability throughout its op. Its
+ * object, in the fixed address reservation in cap.c, cannot be recycled.
+ * Sleep on that object without the lock, then resolve the request again. */
+enum { FROZEN = 1, WAITERS = 2, CHECK_CLOSE = 4 };
+
+static void freeze_wait(struct object* o) {
+    o->freeze |= WAITERS;
+    uint32_t seen = o->freeze;
+    cell_handoff_off();
+    bedrock_unlock();
+    host_wait(&o->freeze, seen);
+    bedrock_lock();
+}
+
+static struct cap* mutable_space(struct cell* c, uint64_t handle) {
+    uint64_t incarnation = c->incarnation;
+    /* One sleep per conflicting freeze. */
+    while (c->incarnation == incarnation && !c->stopping) {
+        struct cap* cap = cap_lookup(&c->caps, handle, SYS_OBJ_SPACE);
+        if (!cap || !(cap->rights & SYS_RIGHT_WRITE))
+            return cap;
+        struct object* o = object_at(cap->object);
+        if (!o->freeze)
+            return cap;
+        freeze_wait(o);
+    }
+    return NULL;
+}
+
 int64_t space_op_grow(struct cell* c, const struct sys_slot* s) {
     locked();
     if ((s->flags & ~SYS_REPORT_DISK_FULL) || (s->c | s->d | s->e | s->f) != 0 || s->b == 0) {
         return SYS_E_INVALID;
     }
-    struct cap* cap = cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE);
+    struct cap* cap = mutable_space(c, s->a);
     if (cap == NULL) {
         return SYS_E_INVALID;
     }
     if ((cap->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
-    return store_space_grow(object_at(cap->object)->space, s->b, s->flags);
+    return store_space_grow(object_at(cap->object)->space, s->b);
 }
 
 /* Check every range and committed leaf before changing a grant or reservation.
@@ -1670,7 +1703,7 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
     locked();
     if ((s->d | s->e | s->f) || !s->c || s->c > SYS_DISCARD_RANGES_MAX)
         return SYS_E_INVALID;
-    struct cap* cap = cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE);
+    struct cap* cap = mutable_space(c, s->a);
     if (!cap)
         return SYS_E_INVALID;
     if (!(cap->rights & SYS_RIGHT_WRITE) || c == bedrock_replicator_cell)
@@ -1720,7 +1753,7 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
     for (uint32_t i = 0; i < BLOCK_WORDS; i++)
         after[i] = (pending[cap->object][i] & ~selected[i]) | needed[i];
     if (!store_paths(space, groups_of(after)))
-        return SYS_E_FULL;
+        return SYS_E_DISK_FULL;
     discard_windows(space, selected);
     discard_units(space, selected);
     store_space_state(space)->object = cap->object;
@@ -1736,8 +1769,8 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
  * transit holds its live capability just as a cell does. */
 void space_cap_gone(uint32_t object) {
     locked();
-    const struct object* o = object_at(object);
-    const struct cell*   r = bedrock_replicator_cell;
+    struct object*     o = object_at(object);
+    const struct cell* r = bedrock_replicator_cell;
     if (o->space >= store_space_end()) {
         bedrock_die("bug: a Space object of no space of the store");
     }
@@ -1753,7 +1786,12 @@ void space_cap_gone(uint32_t object) {
     if (theirs != o->holds - o->snapshot_holds) {
         return; /* a cell holds it, or a message does */
     }
-    abandon(o->space, true);
+    /* Even the replicator can be the preparing caller. Defer the
+     * watch-only abandonment test until its edit walk has finished. */
+    if (o->freeze)
+        o->freeze |= CHECK_CLOSE;
+    else
+        abandon(o->space, true);
 }
 
 /* Each named Space and its object, once. Only the admission pass needs
@@ -1769,18 +1807,14 @@ struct commit {
 };
 
 static int64_t commit_handles(
-    struct cell*   c,
-    struct commit* tx,
-    uint64_t       ipa,
-    uint32_t       count,
-    struct cap**   consume,
-    bool           unheld) {
-    if (count && !cell_in_ram(c, ipa, count * sizeof(int64_t)))
-        return SYS_E_BOUNDS;
+    struct cell*    c,
+    struct commit*  tx,
+    const uint64_t* handles,
+    uint32_t        count,
+    struct cap**    consume,
+    bool            unheld) {
     for (uint32_t i = 0; i < count; i++) {
-        uint64_t h;
-        memcpy(&h, cell_ram_at(c, ipa + i * sizeof h), sizeof h);
-        struct cap* cap = cap_lookup(&c->caps, h, SYS_OBJ_SPACE);
+        struct cap* cap = cap_lookup(&c->caps, handles[i], SYS_OBJ_SPACE);
         if (!cap)
             return SYS_E_INVALID;
         if (!(cap->rights & SYS_RIGHT_WRITE))
@@ -1832,7 +1866,8 @@ static int64_t make_room(uint32_t keep) {
         for (uint32_t n = dirty_list[k].length; n; n--, v = units[v].newer) {
             if (v == keep || !unit_evictable(v))
                 continue;
-            if (!store_edit(units[v].space, units[v].index)->prepared)
+            if (!object_at(store_space_state(units[v].space)->object)->freeze
+                && !store_edit(units[v].space, units[v].index)->prepared)
                 return unit_evict(v);
         }
     }
@@ -1853,7 +1888,7 @@ static enum space_access unit_dirty(struct cell* c, const struct window* win, ui
     uint64_t after[BLOCK_WORDS];
     memcpy(after, pending[object], sizeof after);
     after[index / 64] |= SYS_U64(1) << (index % 64);
-    int64_t r = store_admit(space, index, groups_of(after));
+    int64_t r = store_try_admit(space, index, groups_of(after));
     if (r == SYS_E_IO)
         return SPACE_ACCESS_UNREADABLE;
     if (r == SYS_E_FULL)
@@ -1960,11 +1995,18 @@ static uint32_t window_of(const struct cell* c, uint64_t va) {
  * at, and no length is. */
 static enum space_access try_store(struct cell* c, uint64_t ipa) {
     locked();
-    uint32_t w = window_of(c, ipa);
-    if (w == SYS_SPACE_WINDOWS || c->windows[w].space == NONE
-        || (c->windows[w].flags & WINDOW_WRITABLE) == 0)
-    {
-        return SPACE_ACCESS_DEAD;
+    uint64_t incarnation = c->incarnation;
+    uint32_t w;
+    for (;;) { /* A conflicting commit wakes all writers on release. */
+        w = window_of(c, ipa);
+        if (w == SYS_SPACE_WINDOWS || !(c->windows[w].flags & WINDOW_WRITABLE))
+            return SPACE_ACCESS_DEAD;
+        struct object* o = object_at(c->caps.slots[c->windows[w].cap].object);
+        if (!o->freeze)
+            break;
+        freeze_wait(o);
+        if (c->incarnation != incarnation || c->stopping)
+            return SPACE_ACCESS_DEAD;
     }
     const struct window*            win = &c->windows[w];
     const struct store_space_state* state = store_space_state(win->space);
@@ -1983,8 +2025,9 @@ static enum space_access try_store(struct cell* c, uint64_t ipa) {
  * most two spill attempts on disk pressure, then use disk_admission's
  * bound. A batch may drop the lock. Resolve the window afresh each time. */
 enum space_access space_store(struct cell* c, uint64_t ipa) {
-    uint64_t incarnation = c->incarnation, idle = 0;
-    uint32_t spills = 0, batches = 0;
+    struct store_pressure pressure = { 0 };
+    uint64_t              incarnation = c->incarnation;
+    uint32_t              spills = 0;
     for (;;) {
         enum space_access result = try_store(c, ipa);
         if (result != SPACE_ACCESS_DISK)
@@ -1998,7 +2041,7 @@ enum space_access space_store(struct cell* c, uint64_t ipa) {
                 return SPACE_ACCESS_UNREADABLE;
             spills = 2;
         }
-        if (batches++ == 16 || !bedrock_reclaim_batch(&idle))
+        if (!store_recover(&pressure))
             return result;
         if (c->incarnation != incarnation || c->stopping)
             return SPACE_ACCESS_DEAD;
@@ -2142,24 +2185,33 @@ const char* space_access_say(const struct cell* c, uint64_t ipa, enum space_acce
     bedrock_die("bug: unknown space access refusal");
 }
 
-/* Every open window onto these spaces closes, in every cell, before the
- * blocks are hashed: a cell storing to one on another core then faults
- * into the lock and waits for the commit (docs/m3.md 4), so a revision's
- * bytes are the block's at the close, and the next store is an exit
- * again. A load in the gap between the window's old grant and its new
- * one is what space_load answers. */
-static void commit_close(const uint32_t* spaces, uint32_t n) {
-    for (uint32_t k = 0; k < bedrock_cell_count; k++) { /* Bound: the slots, "The walks" above */
+/* ---- COMMIT ------------------------------------------------------------- */
+
+/* The serving thread owns the caller until this op returns (cell_step,
+ * including the borrower check). Stop requests do not drop its handles.
+ * Check the whole set before claiming any member. A waiter owns none. */
+static struct object* commit_conflict(const struct commit* tx) {
+    for (uint32_t i = 0; i < tx->count + tx->deletes; i++) {
+        struct object* o = object_at(tx->objects[i]);
+        if (o->freeze)
+            return o;
+    }
+    return NULL;
+}
+
+/* Linux task-map.inc garden_unmap retires a running task's old grant
+ * before return. A busy VM must settle before it can run again. Only
+ * surviving open windows need remapping on cancellation. Detach (even
+ * eviction followed by a read) and a new mapping both clear OPEN. */
+static void commit_grants(const struct commit* tx, uint32_t first) {
+    for (uint32_t k = 0; k < bedrock_cell_count; k++) {
         struct cell* c = bedrock_cell(k);
         for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
-            if (win->unit == NONE || (win->flags & WINDOW_OPEN) == 0) {
+            if (!(win->flags & WINDOW_OPEN))
                 continue;
-            }
-            for (uint32_t i = 0; i < n; i++) {
-                if (spaces[i] == win->space) {
-                    win->flags &= (uint16_t)~WINDOW_OPEN;
-                    win->flags |= WINDOW_FROZEN;
+            for (uint32_t i = first; i < tx->count + tx->deletes; i++) {
+                if (tx->spaces[i] == win->space) {
                     window_update(c, w);
                     break;
                 }
@@ -2168,10 +2220,54 @@ static void commit_close(const uint32_t* spaces, uint32_t n) {
     }
 }
 
-/* ---- COMMIT ------------------------------------------------------------- */
+static void commit_release(const struct commit* tx, bool published) {
+    for (uint32_t i = 0; i < tx->count + tx->deletes; i++) {
+        struct object* o = object_at(tx->objects[i]);
+        uint32_t       flags = o->freeze;
+        if (!(flags & FROZEN) || o->space != tx->spaces[i])
+            bedrock_die("bug: lost Space freeze");
+        o->freeze = 0;
+        if (flags & WAITERS)
+            host_wake(&o->freeze);
+        if (flags & CHECK_CLOSE)
+            space_cap_gone(tx->objects[i]);
+    }
+    /* Retirement unlinks the id but preserves other holders' grants. */
+    if (!published || tx->deletes)
+        commit_grants(tx, published ? tx->count : 0);
+}
 
-/* A frozen resident stays dirty, with its shadow, until the decision.
- * Its edit now also holds the encoded leaf and its full rewrite credit. */
+/* The arena has fixed addresses. Only insertion, removal or rewriting
+ * can invalidate this cursor, all excluded by the Space freeze. Eviction
+ * may stage ahead of us. Never carry a unit or a cap across the pause.
+ * One edit per turn, including a skip. Verification stays at adoption. */
+static int64_t commit_prepare(struct cell* c, const struct commit* tx) {
+    uint64_t incarnation = c->incarnation;
+    uint32_t visited = 0;
+    for (uint32_t i = 0; i < tx->count; i++) {
+        uint32_t space = tx->spaces[i];
+        for (struct store_edit* e = store_space_state(space)->edits; e; e = e->next) {
+            if (visited == tx->dirty)
+                bedrock_die("bug: too many edits");
+            if (visited++) {
+                cell_handoff_off();
+                bedrock_unlock();
+                bedrock_lock();
+                if (c->incarnation != incarnation || c->stopping)
+                    return SYS_E_INVALID;
+            }
+            if (!e->work.rec) {
+                uint32_t u = unit_find(space, e->index);
+                if (u == NONE)
+                    bedrock_die("bug: lost resident edit");
+                if (unit_stage(u, e) < 0)
+                    return SYS_E_IO;
+            }
+        }
+    }
+    return 0;
+}
+
 static int64_t commit_write(const struct commit* tx) {
     uint32_t left = tx->dirty;
     for (uint32_t i = 0; i < tx->count; i++) {
@@ -2192,10 +2288,9 @@ static int64_t commit_write(const struct commit* tx) {
                         return SYS_E_IO;
                     continue;
                 }
-                uint32_t u = unit_find(space, index);
-                if ((u != NONE && units[u].list == LIST_DIRTY) == !!e->work.rec)
-                    bedrock_die("bug: pending block needs one source");
-                if ((e->work.rec ? store_adopt(e) : unit_stage(u, e)) < 0)
+                if (!e->work.rec)
+                    bedrock_die("bug: unstaged replacement");
+                if (store_adopt(e) < 0)
                     return SYS_E_IO;
                 e = e->next;
             }
@@ -2208,8 +2303,9 @@ static int64_t commit_write(const struct commit* tx) {
     return 0;
 }
 
-/* The plan has erased all its marks. Only a resident proposal has
- * both a dirty frame and a private leaf. Spills stay exactly as they were. */
+/* Before the plan, or after cancellation erased every mark. Only a
+ * still-dirty frame has cached places for read-free resumption. An
+ * evicted edit keeps its leaf and promise even if reloaded for reading. */
 static void commit_restore(const struct commit* tx) {
     for (uint32_t i = 0; i < tx->count; i++) {
         uint32_t                  space = tx->spaces[i];
@@ -2223,17 +2319,7 @@ static void commit_restore(const struct commit* tx) {
                 store_restore(e, &nodes[u]);
         }
     }
-    for (uint32_t k = 0; k < bedrock_cell_count; k++) {
-        struct cell* c = bedrock_cell(k);
-        for (uint32_t w = 0; w < c->space_window_top; w++) {
-            struct window* win = &c->windows[w];
-            if (win->flags & WINDOW_FROZEN) {
-                win->flags &= (uint16_t)~WINDOW_FROZEN;
-                win->flags |= WINDOW_OPEN;
-                window_update(c, w);
-            }
-        }
-    }
+    commit_release(tx, false);
 }
 
 /* The switch transferred the pages and returned the path tails. Drop
@@ -2282,14 +2368,15 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
         int          told = 0;
         for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
-            if (win->flags & WINDOW_FROZEN)
-                win->flags &= (uint16_t)~WINDOW_FROZEN;
-            if (!win->pin) {
+            if (!win->pin && !(win->flags & WINDOW_OPEN)) {
                 continue;
             }
             for (uint32_t i = 0; i < n; i++) {
                 if (spaces[i] == win->space) {
-                    told |= cell_revision(c, win->cap, generation);
+                    if (win->pin)
+                        told |= cell_revision(c, win->cap, generation);
+                    else
+                        win->flags &= (uint16_t)~WINDOW_OPEN;
                     break;
                 }
             }
@@ -2307,16 +2394,19 @@ static int needs_birth(uint32_t space) {
 }
 
 static int64_t commit_check(
-    struct cell* c, const struct sys_slot* s, struct commit* tx, struct cap** consume) {
+    struct cell*           c,
+    const struct sys_slot* s,
+    const uint64_t*        handles,
+    struct commit*         tx,
+    struct cap**           consume) {
     memset(tx, 0, sizeof *tx);
-    int64_t r = commit_handles(c, tx, s->a, (uint32_t)s->b, NULL, false);
+    int64_t r = commit_handles(c, tx, handles, (uint32_t)s->b, NULL, false);
     if (r < 0)
         return r;
-    r = commit_handles(c, tx, s->c, (uint32_t)s->d, consume, (s->flags & SYS_COMMIT_UNHELD) != 0);
+    r = commit_handles(
+        c, tx, handles + s->b, (uint32_t)s->d, consume, (s->flags & SYS_COMMIT_UNHELD) != 0);
     if (r < 0)
         return r;
-    if (tx->dirty > OSTORE_TX_BLOCKS_MAX)
-        return SYS_E_FULL;
     for (uint32_t i = 0; i < tx->count; i++) {
         if (!needs_birth(tx->spaces[i]))
             continue;
@@ -2366,32 +2456,59 @@ static void commit_metadata(const struct commit* tx) {
  * into the caller's table, execution slot or stack survives in it. */
 static struct commit publisher;
 
-int64_t space_commit_decide(struct cell* c, const struct sys_slot* s) {
-    locked();
-    if ((s->e | s->f)
-        || (s->flags & ~(uint32_t)(SYS_COMMIT_SYNC | SYS_COMMIT_UNHELD | SYS_REPORT_DISK_FULL))
-        || ((s->flags & SYS_COMMIT_UNHELD) && !s->d) || s->b > SYS_TX_SPACES_MAX
-        || s->d > SYS_TX_DELETES_MAX || !(s->b | s->d))
-        return SYS_E_INVALID;
-    struct cap*    consume[SYS_TX_DELETES_MAX];
-    struct commit* tx = &publisher;
-    for (unsigned attempt = 0; attempt < 2; attempt++) {
-        if (c->stopping)
+/* Recheck conflicts on each wake. After freeze the same lists must
+ * still pass admission. Leave pressure recovery to the thawed caller. */
+static int64_t commit_admit(
+    struct cell*           c,
+    const struct sys_slot* s,
+    const uint64_t*        handles,
+    struct commit*         tx,
+    struct cap**           consume,
+    const struct commit*   frozen) {
+    uint64_t incarnation = c->incarnation;
+    for (;;) {
+        if (c->incarnation != incarnation || c->stopping)
             return SYS_E_INVALID;
-        int64_t r = commit_check(c, s, tx, consume);
+        int64_t r = commit_check(c, s, handles, tx, consume);
         if (r < 0)
             return r;
-        if (store_commit_room(tx->births, tx->deletes))
-            break;
-        if (attempt)
-            return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
-        (void)bedrock_flush_wait(); /* recheck both lists after any unlock */
+        if (frozen) {
+            if (memcmp(tx, frozen, sizeof *tx))
+                return SYS_E_INVALID;
+        } else {
+            struct object* busy = commit_conflict(tx);
+            if (busy) {
+                freeze_wait(busy);
+                continue;
+            }
+        }
+        if (tx->dirty > OSTORE_TX_BLOCKS_MAX)
+            return SYS_E_FULL;
+        return store_commit_room(tx->births, tx->deletes) ? 0 : SYS_E_DISK_FULL;
+    }
+}
+
+static int64_t commit_attempt(struct cell* c, const struct sys_slot* s, const uint64_t* handles) {
+    struct cap*   consume[SYS_TX_DELETES_MAX];
+    struct commit attempt;
+    int64_t       r = commit_admit(c, s, handles, &attempt, consume, NULL);
+    if (r < 0)
+        return r;
+    for (uint32_t i = 0; i < attempt.count + attempt.deletes; i++)
+        object_at(attempt.objects[i])->freeze = FROZEN;
+    commit_grants(&attempt, 0);
+    r = commit_prepare(c, &attempt);
+    struct commit* tx = &publisher;
+    if (!r)
+        r = commit_admit(c, s, handles, tx, consume, &attempt);
+    if (r < 0) {
+        commit_restore(&attempt);
+        return r;
     }
     tx->start = bedrock_now_ns();
-    commit_close(tx->spaces, tx->count);
     store_plan_begin();
-    int64_t r = commit_write(tx);
-    bool    publish = !r && !c->stopping;
+    r = commit_write(tx);
+    bool publish = !r && !c->stopping;
     if (store_decide(publish, tx->births, tx->deletes) < 0 || !publish) {
         (void)store_tx_end();
         commit_restore(tx);
@@ -2408,6 +2525,39 @@ int64_t space_commit_decide(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
+int64_t space_commit_decide(struct cell* c, const struct sys_slot* s) {
+    locked();
+    if ((s->e | s->f)
+        || (s->flags & ~(uint32_t)(SYS_COMMIT_SYNC | SYS_COMMIT_UNHELD | SYS_REPORT_DISK_FULL))
+        || ((s->flags & SYS_COMMIT_UNHELD) && !s->d) || s->b > SYS_TX_SPACES_MAX
+        || s->d > SYS_TX_DELETES_MAX || !(s->b | s->d))
+        return SYS_E_INVALID;
+    /* Even while the task is stopped, delivery can change ring bytes.
+     * Copy both bounded inputs once. Look the handles up again on wake. */
+    uint64_t handles[SYS_TX_SPACES_MAX + SYS_TX_DELETES_MAX];
+    uint64_t writes = s->b * sizeof handles[0], deletes = s->d * sizeof handles[0];
+    if ((writes && !cell_in_ram(c, s->a, writes)) || (deletes && !cell_in_ram(c, s->c, deletes)))
+        return SYS_E_BOUNDS;
+    if (writes)
+        memcpy(handles, cell_ram_at(c, s->a), writes);
+    if (deletes)
+        memcpy(handles + s->b, cell_ram_at(c, s->c), deletes);
+
+    /* Recover only after releasing every freeze. Keep the copied
+     * lists and recheck their handles on each new attempt. */
+    struct store_pressure pressure = { 0 };
+    uint64_t              incarnation = c->incarnation;
+    for (;;) {
+        int64_t r = commit_attempt(c, s, handles);
+        if (r != SYS_E_DISK_FULL)
+            return r;
+        if (!store_recover(&pressure))
+            return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
+        if (c->incarnation != incarnation || c->stopping)
+            return SYS_E_INVALID;
+    }
+}
+
 int64_t space_publish(void) {
     locked();
     const struct commit* tx = &publisher;
@@ -2419,6 +2569,7 @@ int64_t space_publish(void) {
         commit_clean(tx->spaces[i]);
     store_notify();
     revision_notify(tx->spaces, tx->count, (uint64_t)generation);
+    commit_release(tx, true);
     for (uint32_t i = 0; i < tx->count + tx->deletes; i++)
         mailbox_release_space(tx->objects[i]);
     return generation;
@@ -2621,10 +2772,12 @@ int64_t space_start_check(uint32_t heap, uint32_t store, const char* name) {
     const struct object* s = object_at(store);
     if (space_deleting(h->space) || space_deleting(s->space))
         return SYS_E_INVALID;
+    if ((h->start_root && h->freeze) || (s->start_root && s->freeze))
+        return SYS_E_BUSY;
     if (replicator_writes(h->space) || replicator_writes(s->space))
         return replicator_busy(name);
     uint32_t births = (uint32_t)h->start_root + (uint32_t)s->start_root;
-    return store_commit_room(births, 0) ? 0 : SYS_E_FULL;
+    return store_start_room(births) ? 0 : SYS_E_FULL;
 }
 
 static void start_birth(struct object* o) {
@@ -3068,7 +3221,9 @@ void space_snapshot_check(struct cell* c) {
 
 static int space_held(uint32_t space) {
     const struct store_space_state* state = store_space_state(space);
-    return state->dirty || state->discarded || state->units || state->pins;
+    int64_t                         object = object_find_space(space);
+    return state->dirty || state->discarded || state->units || state->pins
+        || (object >= 0 && object_at((uint32_t)object)->freeze);
 }
 
 /* The pages of block i of c's RAM that the snapshot writes, a bit each,

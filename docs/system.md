@@ -2,9 +2,9 @@
 
 Imagine editing the function your Garden boots.
 
-- **A desktop.** Start a clipboard, a display owner and two apps. Replace
-  Home with your own shell by changing one program argument. If the display
-  owner faults, keep the clipboard and reconnect the graphical programs.
+- **A desktop.** Start a clipboard and a shared drawing. Open a view.
+  Replace Home with your own shell. If the display owner faults, your
+  friend can keep drawing while you get a new window.
 - **A game.** Give the game the display and input directly. There is no
   shell to start. Confirm this boot when the game presents its first frame.
 - **A server.** Start a worker with a store and a listening endpoint.
@@ -19,8 +19,9 @@ the program that uses it. The examples sketch the [G4 target](source_plan.md#g4-
 ```text
 desktop
   let clipboard = start_clipboard grants.clipboard
-  let apps = [prog my.shell.main, prog my.editor.main]
-  supervise_display grants.devices clipboard (prog my.display.main) apps
+  let drawing = start_drawing grants.session
+  let display = supervise_display grants.devices (prog my.display.main)
+  run_desktop display (prog my.shell.main) clipboard drawing
 
 game
   let game = start_game grants.devices (prog my.game.main)
@@ -288,7 +289,7 @@ more subscriptions.
 
 ### Replace a view
 
-The caller that supplies the window supervises its replacement. Pass
+The program that wants a view decides when to open or replace it. Pass
 the [scene connection](scene.md#a-supplied-window) to the intended
 client. It constructs its own ring and window. A mapped window belongs
 to one running client. Cloning its endpoints would share the old queues
@@ -439,32 +440,66 @@ desktop's `Services` exchange have separate recipients and lifetimes.
 
 ## One desktop recovery
 
-Run a headless counter alongside the desktop so that recovery is observable.
-Here the trusted first cell can give the root ownership of the Display.
-Only an owner can lend it. If a grant must stay with the first cell, it
-lends directly to the final holder. A borrower cannot lend it again.
+**The lifetime of a program's work should be independent of the
+lifetime of its presentation.** A display is one output device.
+Changing speakers needn't restart a music library. Changing the display
+needn't end a drawing session.
+
+Here is the [G4 target](source_plan.md#g4-the-root-function-in-the-language).
+Alice and Bob are drawing together. Alice's display owner faults. Bob
+adds a line while her screen is blank. Alice's next window shows both
+their lines exactly once. Her pen is lifted. The drawing service, its
+connection to Bob, the clipboard and a headless counter kept running.
+
+| Lifetime | Who decides | What it owns |
+|---|---|---|
+| Drawing session | The program hosting the drawing | The history and remote conversation. |
+| Display | The G program supervising the device | One display owner, its device grants and presentation stream. |
+| View | The G program that opened it | A scene connection, ring, local pen and subscription. |
+
+Start the drawing outside the display recovery loop. Its launcher
+remembers whether Alice still wants a window and how to open one.
+When a display becomes available, call the same G function used on first
+open. Source replacement can use it too. A close during an outage wins
+over a pending reopen. A failed app stays failed unless its own caller
+chooses to restart it. Keep these decisions in ordinary functions until
+independent callers need a protocol.
 
 ```mermaid
 sequenceDiagram
-  participant B as Trusted first cell
-  participant R as Desktop root
-  participant W as Counter
+  participant R as Display supervisor
   participant D as Display owner
-  participant A as Graphical apps
-  B->>R: Selected program and allowed grants
-  R->>W: Start once with its own data
-  R->>D: Lend Display and scene Memory, give Input reader and GPU stream
-  R->>A: Fresh connections to display and clipboard
-  D-->>R: First frame presented
-  R-->>B: Confirm this boot
-  D-->>R: Cell ended unexpectedly
-  R->>A: Stop attached clients
-  Note over R,A: Wait for exits and both returned loans in any order
-  R->>D: Restart with returned resources and a fresh GPU stream
-  R->>A: Same data, fresh connections to display and retained clipboard
-  D-->>R: First replacement frame presented
-  W-->>R: Counter continued in the same cell
+  participant L as Alice's launcher
+  participant A as Alice's view
+  participant S as Drawing
+  participant B as Bob's view
+  D-->>R: Fault after first presentation
+  R-->>L: Display lost
+  L->>A: Retire this view
+  B->>S: Add a line
+  Note over R,D: Collect Cell result and both loans in any order
+  R->>D: Start again with returned loans and fresh connections
+  R-->>L: New scene available
+  L->>A: Open a fresh window if still wanted
+  A->>S: Subscribe
+  S-->>A: History including Bob's line, then live edits
+  D-->>R: Replacement frame shown
 ```
+
+On the [source desktop](../src/sys/desktop/root.g) the G root starts
+and awaits its named Home child. Startup lasts until the root receives
+init's first-frame acknowledgement. A completion that wins that race
+fails the session, even if Home sent a frame report on its way out.
+Initial boot has one further check. If init handles Home's exit before
+accepting the root's readiness, it fails the boot even after acknowledging
+the frame. Once boot and owner startup are complete, a normal exit ends
+the root and a fault permits replacement.
+The offer can precede the old owner's exit notice at init.
+The [C starter](../apps/init.c)
+still owns the Display and scene Memory, the GPU and clipboard
+administration channels and the launch records of operator-started apps.
+It joins loan returns with client exits before delivering the new grants.
+[The acceptance run](running.md#boot-a-local-g-system) exercises this split.
 
 [The isolated G supervisor](../src/tests/display_lend.g) exercises the
 two loans and first presentation on the in-memory Display. It starts
@@ -472,13 +507,36 @@ three owners in turn. The first drops the grants before exiting. The
 second faults with both grants. The replacement resumes from the scene
 page and presents the next frame. [Run it](running.md#tests-by-subsystem).
 
-Observe termination through the unique [Cell](mailbox.md#6-cell_fork-and-the-cell-object).
-Dropping it requests a stop and gives up the end notification. To wait
-for shutdown, keep the handle while asking the child to quit or having
-an authorized starter stop that incarnation. An endpoint can close early
-or survive its creator. Neither event tells the supervisor how the child
-ended. Keep the nontransferable Input read
-clone separate from injection. Retire the old stream and target only the
-attached incarnations. A normal exit stays final. Failure before the first
-frame or during replacement takes the root failure path. Keep the existing
-[way back](source.md#9-the-binary-cache-boot-and-the-way-back).
+### One display attempt
+
+1. Start the display owner with a typed reader. In an ordinary
+   [send](lang.md#lending-memory-and-display), lend the Display and
+   writable scene inspection Memory. Only the owner can lend. If the
+   first cell must retain ownership, it lends directly to the verified
+   recipient. A borrower cannot lend again. Keep the gateway's view
+   read-only. Supply a fresh, nontransferable Input reader, separate from
+   injection, and a fresh presentation stream from the GPU service.
+   Keep trusted delivery where G cannot yet narrow a grant that far.
+2. Attach the views needed for the first frame. Service client requests
+   while the display runs. Wait for the [shown frame](../src/sys/desktop.g)
+   containing the intended presentation. A started cell or submitted
+   frame is insufficient. Confirm the boot once, with the owner still
+   live. An exit that wins the startup race fails that attempt even if
+   a late frame arrives.
+3. Observe the [Cell](mailbox.md#6-cell_fork-and-the-cell-object) once.
+   Keep it while requesting a graceful quit or an authorized stop of
+   that incarnation. Dropping it gives up the result. A scene Channel
+   can close early or outlive its creator. Collect both loans even on
+   failed delivery or cancellation. Retire any undelivered offer so
+   the queue cannot hold a loan indefinitely. Retire the GPU stream and
+   invalidate stale inspection data before reuse. Late input, frames
+   and replies must never reach a new occupant of the same slot.
+4. Only a fault after successful startup permits a replacement. A normal
+   exit is final. A stop or failed startup, including a replacement that
+   exits before first presentation, takes the [root failure path](source.md#9-the-binary-cache-boot-and-the-way-back).
+
+An application that puts everything in its window can still reopen from
+committed data. Its unsaved state ends with the cell. A private Sketch
+coroutine deliberately has that lifetime. A shared drawing needs only a
+new subscriber. Neither case requires copying a consumed grant, migrating
+a running cell or teaching the display supervisor how each app starts.

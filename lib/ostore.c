@@ -1299,12 +1299,12 @@ int64_t ostore_find(const struct ostore* s, const uint64_t id[2]) {
 int ostore_room(struct ostore* s, const uint64_t* ids, uint32_t n, uint32_t owned) {
     need(s, owned <= n, "store: more creates under an owner than creates");
     if (n == 0) {
-        return 1; /* nothing made, no record changed: what is free is no matter */
+        return 0; /* nothing made, no record changed: what is free is no matter */
     }
     uint64_t marks =
         (uint64_t)(n - owned) * OSTORE_OWED_CREATE + (uint64_t)owned * OSTORE_OWED_OWNED;
-    if (!room_for(s, 0, marks) || !record_capacity(s, (s->table.head->used + 2 + n + 15) / 16)) {
-        return 0;
+    if (!record_capacity(s, (s->table.head->used + 2 + n + 15) / 16)) {
+        return OSTORE_E_FULL;
     }
     uint64_t buckets = s->table.rec[1].size;
     for (uint32_t i = 0; i < n; i++) { /* Bound: n squared, n two in Bedrock */
@@ -1314,10 +1314,10 @@ int ostore_room(struct ostore* s, const uint64_t* ids, uint32_t n, uint32_t owne
             k += bucket_of(id_hash(s, ids + 2 * j), buckets) == b;
         }
         if (k > OSTORE_BUCKET_SLOTS) {
-            return 0;
+            return OSTORE_E_FULL;
         }
     }
-    return 1;
+    return room_for(s, 0, marks) ? 0 : OSTORE_E_DISK_FULL;
 }
 
 /* One bucket more when the index is past a quarter full: the one at the
@@ -1394,11 +1394,12 @@ static int64_t record_new(struct ostore* s, const uint64_t id[2], uint64_t marks
     }
     struct ostore_bucket* b = bucket_for(s, id);
     struct ostore_head*   h = s->table.head;
-    if (b->count == OSTORE_BUCKET_SLOTS || !room_for(s, 0, marks)
-        || (h->free == 0 && !record_capacity(s, h->count / 16 + 1)))
+    if (b->count == OSTORE_BUCKET_SLOTS || (h->free == 0 && !record_capacity(s, h->count / 16 + 1)))
     {
-        return OSTORE_E_FULL; /* the last: the flush that writes the record needs its pages */
+        return OSTORE_E_FULL;
     }
+    if (!room_for(s, 0, marks))
+        return OSTORE_E_DISK_FULL;
     uint64_t rec = h->free;
     if (rec != 0) {
         need(
@@ -2779,6 +2780,44 @@ static void spill_finish(
     *target.work = *next;
 }
 
+/* The edit owns its private pages until the decision. Install from
+ * verified places before the family walk reuses rel_page. A failed
+ * relative read refuses the plan at the decision. */
+static void tx_propose(
+    struct ostore*               s,
+    const struct ostore_ptr*     old,
+    const struct ostore_private* work,
+    const uint64_t*              before,
+    const uint64_t*              after) {
+    private_places(s, work, after, NULL, PROPOSE);
+    tx_install(s, old, &work->leaf, before, after);
+}
+
+int64_t ostore_tx_adopt(struct ostore* s, const struct ostore_private* work) {
+    need(s, s->plan && s->plan->state == OSTORE_BUILD, "store: adoption outside preparation");
+    const struct ostore_record* r = object_at(s, work->rec);
+    if (!r || work->block >= blocks_of(r))
+        return OSTORE_E_INVALID;
+    struct ostore_ptr old[OSTORE_LEVELS + 1];
+    if (!tx_position(s, work->rec, work->block, old))
+        return OSTORE_E_IO;
+    if (memcmp(&old[1], &work->base, sizeof work->base)) {
+        preparation_failed(s);
+        return OSTORE_E_INVALID;
+    }
+
+    /* Verify even an unchanged spill. In that case the verified node
+     * already is the base and there are no places to retire. */
+    int changed = memcmp(&work->leaf, &work->base, sizeof work->base) != 0;
+    if (ostore_reload(s, work, NULL, &s->scratch) < 0 || (changed && !rel_pages(s, &work->base))) {
+        preparation_failed(s);
+        return OSTORE_E_IO;
+    }
+    if (changed)
+        tx_propose(s, old, work, s->rel_page, s->scratch.place);
+    return 0;
+}
+
 int64_t ostore_stage(
     struct ostore*       s,
     uint64_t             rec,
@@ -2797,10 +2836,7 @@ int64_t ostore_stage(
 
     struct ostore_ptr          old[OSTORE_LEVELS + 1];
     const struct ostore_block* base = node;
-    int                        preparing = target.mode == OSTORE_PROPOSE;
-    if (preparing)
-        need(s, s->plan && target.work && !target.work->rec, "store: invalid resident proposal");
-    if (target.work && !preparing) {
+    if (target.work) {
         const struct ostore_private* work = target.work;
         if (work->rec && (work->rec != rec || work->block != block))
             return OSTORE_E_INVALID;
@@ -2817,7 +2853,7 @@ int64_t ostore_stage(
     if (!src_hash(s, r, block, src, changed, base))
         return OSTORE_E_INVALID;
 
-    if (!target.work || preparing) {
+    if (!target.work) {
         if (!tx_position(s, rec, block, old))
             return OSTORE_E_IO;
         /* leaf_read already checked this for a spill. A cached node
@@ -2839,10 +2875,7 @@ int64_t ostore_stage(
         if (replaced)
             private_places(s, &next, s->page_new, base->place, STAGE);
         spill_finish(s, target, &next, free);
-    }
-    if (replaced && (!target.work || preparing)) {
-        if (preparing)
-            private_places(s, target.work, s->page_new, NULL, PROPOSE);
+    } else if (replaced) {
         tx_install(s, old, &leaf, node->place, s->page_new);
     }
     node_end(s);
@@ -2852,57 +2885,6 @@ int64_t ostore_stage(
     } else if (base != node) {
         *node = *base;
     }
-    return 0;
-}
-
-/* The working leaf supplies the places to promote and its base supplies
- * the places to retire. Keep both only until this replacement is marked. */
-static int64_t check_leaf(
-    struct ostore* s, const struct ostore_private* work, const struct ostore_ptr* base) {
-    if (memcmp(base, &work->base, sizeof *base))
-        return OSTORE_E_INVALID;
-    if (ostore_reload(s, work, NULL, &s->scratch) < 0 || !rel_pages(s, base))
-        return OSTORE_E_IO;
-    return 0;
-}
-
-int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work) {
-    const struct ostore_record* r = object_at(s, work->rec);
-    if (!r || work->block >= blocks_of(r))
-        return OSTORE_E_INVALID;
-    struct ostore_ptr base;
-    if (path_to(s, r, work->block, &base) < 0)
-        return OSTORE_E_IO;
-    return check_leaf(s, work, &base);
-}
-
-int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work) {
-    need(s, s->tx_open, "store: adoption outside a transaction");
-    struct ostore_ptr old[OSTORE_LEVELS + 1];
-    if (s->plan) {
-        /* This path is reversible. Use it for verification too. */
-        const struct ostore_record* r = object_at(s, work->rec);
-        if (!r || work->block >= blocks_of(r))
-            return OSTORE_E_INVALID;
-        if (!tx_position(s, work->rec, work->block, old))
-            return OSTORE_E_IO;
-        int64_t e = check_leaf(s, work, &old[1]);
-        if (e < 0) {
-            preparation_failed(s);
-            return e;
-        }
-    } else {
-        int64_t e = ostore_check_work(s, work);
-        if (e < 0)
-            return e;
-        (void)tx_position(s, work->rec, work->block, old);
-    }
-    if (memcmp(&work->leaf, &work->base, sizeof work->base)) {
-        private_places(s, work, s->scratch.place, NULL, s->plan ? PROPOSE : PROMOTE);
-        tx_install(s, old, &work->leaf, s->rel_page, s->scratch.place);
-    }
-    if (!s->plan)
-        ostore_consumed(s, work);
     return 0;
 }
 

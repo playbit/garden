@@ -24,9 +24,28 @@ type Owner = rec
   cell u32,
   id Id,
   batch opt cap Memory,
-  port opt cap Mailbox,
-  tx opt wchan arr byte,
-  rx opt rchan arr byte
+  tx opt wchan Sync,
+  worker opt task int,
+  serial int,
+  refused bool
+
+-- cell/sync.h. A typed receiver rejects wrong sizes and attachments.
+type Sync = rec
+  kind u32,
+  count u32,
+  bytes u64,
+  applied int,
+  generation u64
+
+const SYNC_HELLO u32 = 1
+const SYNC_APPLY u32 = 2
+const SYNC_ACK u32 = 3
+const SYNC_RETRY u32 = 4
+const KV_E_FULL int = -67
+
+type Reply = rec slot int, serial int, data Sync
+
+global serial int
 
 -- Boot messages and Space records of cell/sys.h.
 const EXITED u32 = 5
@@ -278,32 +297,16 @@ global owner int
 global ownercell u32
 global lost bool
 
--- Keep idle owners as Mailbox grants. Only the active session
--- needs a G channel record, even at the 64-owner limit.
 -- A replaced reader may still hold the old bytes, even after EOF.
 -- Allocate lazily, and reuse only within this binding after ACK.
--- An ACK with attachments must wake the waiter on rejection.
 fn helloowner dest ref Owner -> bool = {
-  if let heldport = dest.port then {
-    var port = heldport
-    let duplicate = std.mailbox.duplicate port
-    dest.port = Some port
-    if let endpointcopy = duplicate then {
-      let tx, rx = std.mailbox.open endpointcopy
-      var input = rx
-      if !std.mailbox.valid input then return false
-      dest.tx = Some tx
-      dest.rx = Some input
-    } else return false
-  }
   if dest.batch then return true
   if let gift = memcreate BATCH then {
     var mem = gift
-    var msg = arr 32 byte
-    store msg 0 (u32 1)
+    let msg = Sync { kind = SYNC_HELLO }
     let sender = dest.tx
     var tx = try sender
-    let ok = std.mailbox.share tx msg mem >= 0
+    let ok = std.mailbox.share tx (encode msg) mem >= 0
     dest.tx = Some tx
     if ok then dest.batch = Some mem
     return ok
@@ -312,13 +315,10 @@ fn helloowner dest ref Owner -> bool = {
 }
 
 fn apply dest ref Owner = {
-  var msg = arr 32 byte
-  store msg 0 (u32 2)
-  store msg 4 (u32 count)
-  store msg 8 used
+  let msg = Sync { kind = SYNC_APPLY, count = u32 count, bytes = u64 used }
   let sender = dest.tx
   let tx = try sender
-  waiting = sendraw tx msg None
+  waiting = std.mailbox.post tx msg
   dest.tx = Some tx
   if !waiting then { if account then failed = true else lost = true }
 }
@@ -337,10 +337,6 @@ fn append h ref Owner, n int = {
 -- A direct commit needs no hint of its own. Keep any local
 -- change waiting for the leader's next turn.
 fn complete result int = {
-  if !account && work == Pulling && owner >= 0 then {
-    owners[owner].tx = None
-    owners[owner].rx = None
-  }
   let id = short stores[active].id
   let elapsed = (cpuTicks () - started) * 1000000 / cpuHz ()
   if work == Serving then {
@@ -351,6 +347,7 @@ fn complete result int = {
       print "replicator: pull failed, error " result ", kept for the next change\n"
     } else print "replicator: pull failed, kept for the next change\n"
   } else {
+    if !account && owner >= 0 then owners[owner].refused = false
     stores[active].synced = true
     stores[active].pulled = target
     stores[active].want = !same target stores[active].remote
@@ -417,12 +414,7 @@ fn drain = {
 
 -- Only a valid ACK releases the bytes. A late ACK on a broken
 -- binding must never be mistaken for the reply to another batch.
-fn ack data str = {
-  if !account && (data.len != 32 || load u32 data 0 != 3 || load u32 data 4 > 1 || load u64 data 8 != 0 || load int data 16 > count) then {
-    ownerended owner
-    return
-  }
-  let n = load int data 16
+fn ack n int = {
   if n < 0 then {
     applied = n
     print "replicator: cell " ownercell " refused a batch, error " n "\n"
@@ -433,47 +425,66 @@ fn ack data str = {
   drain ()
 }
 
+-- A new writer, closure or more room can unblock a pull without
+-- changing the local root. Only the leader can start a round.
+fn ownerchanged id Id = {
+  if !heard then return
+  let i = find id
+  if i < 0 || !stores[i].want then return
+  if lead then wanted = true else hint i true
+}
+
 -- Detach before reusing the slot. Drain the old exchange to its
 -- normal boundary, discarding winners and leaving the root wanted.
 fn ownerended k int = {
-  let i = find owners[k].id
-  if i >= 0 && stores[i].want then wanted = true
+  let id = owners[k].id
   owners[k] = Owner { }
-  if owner != k || work != Pulling then return
-  owner = -1
-  lost = true
-  if waiting then {
-    waiting = false
-    drain ()
+  if owner == k && work == Pulling then {
+    owner = -1
+    lost = true
+    if waiting then {
+      waiting = false
+      drain ()
+    }
   }
+  ownerchanged id
 }
 
--- Only the current pull opens an ordinary G reader. Poll the other
--- counted mailboxes once per sweep with no standing receive credit.
--- No owner message is valid before APPLY or after its one ACK.
-fn idle dest ref Owner -> bool = {
-  let held = dest.port
-  var port = try held
-  var buf = arr 32 byte
-  let n, _ = std.mailbox.read port buf
-  dest.port = Some port
-  n == -7
+-- One packet or closure per reader until the main loop accepts it.
+-- A zero tag retires the binding, including on malformed input.
+fn readowner k int, gen int, rx rchan Sync, events wchan Reply -> int = {
+  for msg in rx { if !send events Reply { slot = k, serial = gen, data = msg } then return 0 }
+  let _ = send events Reply { slot = k, serial = gen }
+  0
 }
 
-global sweep opt MonoTime
-
-fn reap = {
-  var live = false
-  for i in 0..LIMIT {
-    if !owners[i].live then continue
-    if waiting && owner == i || idle (ref owners[i]) then live = true else ownerended i
-  }
-  sweep = if live then Some (monotime () + 1sec) else None
+-- Only the owner can signal relief for its own limit. Physical
+-- admission failures (SYS_E_FULL) have a different wake source.
+fn response r Reply = {
+  let k = r.slot
+  if !owners[k].live || owners[k].serial != r.serial then return
+  let msg = r.data
+  if msg.kind == SYNC_RETRY then {
+    if msg.count != 0 || msg.bytes != 0 || msg.applied != 0 || msg.generation != 0 then {
+      ownerended k
+      return
+    }
+    if !owners[k].refused then return
+    owners[k].refused = false
+    ownerchanged owners[k].id
+  } else if waiting && owner == k && msg.kind == SYNC_ACK && msg.count <= 1 && msg.bytes == 0 && msg.applied <= count then {
+    let n = if msg.count == 1 then KV_E_FULL else msg.applied
+    if n == KV_E_FULL then owners[k].refused = true
+    ack n
+  } else ownerended k
 }
 
-fn register id Id, cell u32, flags u32, port cap Mailbox = {
+-- A cancelled reader runs to completion before we reuse its Channel
+-- header. Even a replacement at full occupancy fits the same budget.
+fn register id Id, cell u32, flags u32, port cap Mailbox, events wchan Reply = {
   var k = ownerof id
-  if k >= 0 then {
+  let replacing = k >= 0
+  if replacing then {
     if flags != REPLACE then {
       print "replicator: duplicate owner refused\n"
       return
@@ -491,28 +502,31 @@ fn register id Id, cell u32, flags u32, port cap Mailbox = {
       return
     }
   }
-  owners[k] = Owner { live = true, id = id, cell = cell, port = Some port }
-  if sweep then { } else sweep = Some (monotime () + 1sec)
+  yield ()
+  let tx, rx = std.mailbox.split Sync port
+  var input = rx
+  if !std.mailbox.valid input then return
+  serial = serial + 1
+  let worker = spawn coro readowner k serial input events
+  owners[k] = Owner { live = true, id = id, cell = cell, tx = Some tx, serial = serial, worker = Some worker }
+  if !replacing then ownerchanged id
 }
 
-fn bootmessage msg std.replica.Boot = {
+fn bootmessage msg std.replica.Boot, events wchan Reply = {
   var b = msg
   if b.kind == OWNER then {
     let flags = load u32 b.body 8
     if flags > REPLACE then return
     if let grant = b.grant then if let port = b.port then {
       if let id = std.replica.identify grant then {
-        reap ()
-        register id b.cell flags port
+        register id b.cell flags port events
       } else print "replicator: invalid owner store\n"
     }
   } else if b.kind == EXITED then {
-    reap ()
     print "replicator: cell " b.cell " ended; its stores may be pulled now\n"
     wanted = true
   } else return
   if retryread then spaces (ref handles) false
-  for i in 0..LIMIT { if stores[i].live && stores[i].want then wanted = true }
 }
 
 -- Start a round only on a change. A refused pull stays wanted without
@@ -570,7 +584,7 @@ fn session kind Work = {
 }
 
 -- SYS_E_BUSY, SYS_E_FULL and their KV counterparts.
-fn temporary r int -> bool = r == -7 || r == -5 || r == -68 || r == -67
+fn temporary r int -> bool = r == -7 || r == -5 || r == -68 || r == KV_E_FULL
 
 fn pull = {
   target = stores[active].remote
@@ -771,15 +785,6 @@ fn revision = {
   if r > 0 && heard && admission.said then changed 0
 }
 
-fn reader src ref Owner -> opt rchan arr byte = {
-  if let rx = src.rx then {
-    let r = clone rx
-    src.rx = Some rx
-    return Some r
-  }
-  None
-}
-
 type Notice = enum#u32 Clear#0 | Sent#1 | Again#2
 
 -- A Pair and a Select travel on independent mailboxes. A future Pair
@@ -804,7 +809,7 @@ type Binding = rec
   selection opt rchan std.replica.Control,
   control opt rchan std.replica.Control,
   peerreader opt rchan std.mailbox.Packet,
-  ownerreader opt rchan std.mailbox.Packet
+  ownerreader opt rchan Sync
 
 global account bool
 global admission Admission
@@ -939,7 +944,7 @@ fn selectowner control std.replica.Control, generation u64 = {
   let port = msg.port
   if let space = std.replica.restrict (try grant) then {
     binding.grant = Some space
-    let tx, rx = std.mailbox.packets (try port)
+    let tx, rx = std.mailbox.split Sync (try port)
     owners[0] = Owner { live = true, tx = Some tx }
     var reader = rx
     if std.mailbox.valid reader then binding.ownerreader = Some reader else {
@@ -986,12 +991,8 @@ fn controlmessage msg std.replica.Control, selection bool = {
 }
 
 -- This ACK releases the bytes even if its error ends the Pair.
-fn ownerpacket msg std.mailbox.Packet = {
-  if msg.size != 32 || load u32 msg.bytes 0 != 3 || !waiting && !admission.stale then {
-    endselection ()
-    return
-  }
-  if msg.gift then {
+fn ownerpacket msg Sync = {
+  if msg.kind != SYNC_ACK || !waiting && !admission.stale then {
     endselection ()
     return
   }
@@ -1001,20 +1002,20 @@ fn ownerpacket msg std.mailbox.Packet = {
     return
   }
   waiting = false
-  if load u32 msg.bytes 4 != 0 then {
+  if msg.count != 0 then {
     admission.full = true
     applied = -5
   }
-  let n = load int msg.bytes 16
+  let n = msg.applied
   if n < 0 then {
-    if n != -5 && n != -67 then {
+    if n != -5 && n != KV_E_FULL then {
       endpair ()
       return
     }
     admission.full = true
     retrylater PULL_AGAIN
   }
-  ack msg.bytes[0..32]
+  ack n
 }
 
 fn receivepacket packet std.mailbox.Packet -> bool = {
@@ -1077,6 +1078,8 @@ fn paired selection rchan std.replica.Control, control rchan std.replica.Control
   }
 }
 
+-- A commit during every scan can keep changes ready. Give readers
+-- a turn after each pass and take their handoffs before scanning again.
 fn main input rchan std.replica.Boot = {
   let boots = std.replica.adapt input
   var first = try recv boots
@@ -1097,15 +1100,16 @@ fn main input rchan std.replica.Boot = {
   let changes = std.replica.changes ()
   spaces (ref handles) true
   identity = std.instance.identity ()
+  let events, replies = channel Reply
   sayhello 1
   while !failed {
-    if let due = sweep then { if monotime () >= due then reap () }
-    let reply = if waiting then reader (ref owners[owner]) else None
     select {
-      until sweep => reap ()
-      recv boots msg => bootmessage (try msg)
-      recv changes wake => if try wake then spaces (ref handles) true
-      recv reply data => if let bytes = data then ack bytes else ownerended owner
+      recv boots msg => bootmessage (try msg) (clone events)
+      recv replies data => response (try data)
+      recv changes wake => if try wake then {
+        spaces (ref handles) true
+        yield ()
+      }
       recv rx chunk => if let bytes = chunk then feed bytes else return
     }
     advance ()

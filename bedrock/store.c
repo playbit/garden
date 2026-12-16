@@ -68,18 +68,15 @@ static uint64_t step_ns, step_max_ns;
 static uint64_t unlink_start_ns, reclaimed_ns;
 
 /* The volume a new store is formatted with, 8 GiB, or the largest the
- * device holds when that is smaller; it doubles as it fills (grown), to
- * the largest the device holds. Half of it is more than the reserve and
- * the largest transaction's pages (OSTORE_TX_BLOCKS_MAX
- * blocks), so a refusal for want of pages finds it at least half used.
- * Its tables are 1 MiB of Bedrock's memory. */
-#define STORE_FIRST_PAGES (UINT64_C(1) << 21)
-_Static_assert(
-    STORE_FIRST_PAGES / 2
-        > STORE_FIRST_PAGES / 64 + OSTORE_FLOOR + OSTORE_OWED(OSTORE_TX_BLOCKS_MAX)
-              + (uint64_t)OSTORE_TX_BLOCKS_MAX
-                    * (OSTORE_BLOCK_PAGES + 5 + 2 * OSTORE_NODE_PAGES * OSTORE_LEVELS),
-    "half the first volume holds the reserve and the largest transaction");
+ * device holds when that is smaller. Its initial tables take up to 1 MiB. */
+#ifdef BEDROCK_RING_TEST
+    #define STORE_FIRST_PAGES OSTORE_DEVICE_MIN
+struct ostore* store_test(void) {
+    return &st;
+}
+#else
+    #define STORE_FIRST_PAGES (UINT64_C(1) << 21)
+#endif
 
 static void require_store(void) {
     if (!device) {
@@ -401,23 +398,14 @@ void store_identity(uint64_t id[2]) {
 
 /* ---- The volume's growth --------------------------------------------- */
 
-/* What an operation the core refused for room asks for: the volume
- * doubled, where the device holds a larger one and at least half of the
- * volume is in use (docs/store.md, "The device"). A refusal for want of
- * pages leaves less than half of a volume of STORE_FIRST_PAGES or more
- * free, more than the reserve and the largest transaction's pages, once the flush a refusal is
- * retried after has paid what the last one owed; a refusal with half free is for something else,
- * the records' memory, and grows nothing. A volume grows between flushes: everything so far flushed
- * first, the flush in flight's end told the cells (bedrock_flush). Whether it grew, for the caller
- * to ask again; a refusal of the tables' memory said and the volume left. */
-static bool grown(void) {
+/* A pair can fail on a mostly free volume. Only a refused page or
+ * placement request can ask to grow, between flushes. */
+static bool grow(void) {
     locked();
-    if (st.tx_open || st.free_pages - st.promised >= st.pages / 2 || 2 * st.pages > st.largest) {
+    if (st.tx_open || store_flush_target() != flushed || 2 * st.pages > st.largest)
         return false;
-    }
     uint64_t start_ns = bedrock_now_ns();
-    (void)bedrock_flush();
-    int64_t e = ostore_expand(&st, 2 * st.pages);
+    int64_t  e = ostore_expand(&st, 2 * st.pages);
     if (e == OSTORE_E_FULL) {
         print_str(BEDROCK_STDERR, "bedrock: store: no memory for the tables of a volume of ");
         print_u64(BEDROCK_STDERR, 2 * st.pages);
@@ -435,6 +423,45 @@ static bool grown(void) {
     print_u64(BEDROCK_STDERR, (bedrock_now_ns() - start_ns) / 1000u);
     print_str(BEDROCK_STDERR, " us\n");
     return true;
+}
+
+/* Drain both the in-flight flush and newer debt, retry the actual
+ * request, then double at most once. Direct writers retain the lock. */
+static bool retry_locked(struct store_pressure* p) {
+    locked();
+    if (st.tx_open || p->grew)
+        return false;
+    if (store_flush_target() != flushed) {
+        if (p->flushed)
+            return false;
+        (void)bedrock_flush();
+        p->flushed = true;
+        return true;
+    }
+    p->grew = grow();
+    return p->grew;
+}
+
+/* Only whole cell operations may drop the lock. Retry after each
+ * productive batch, at most 16 batches of 64 walk steps. The last
+ * flush and growth run locked so no new debt can intervene. */
+bool store_recover(struct store_pressure* p) {
+    locked();
+    if (st.tx_open || p->grew)
+        return false;
+    if (!p->waited && store_flush_target() != flushed) {
+        p->waited = true;
+        (void)bedrock_flush_wait();
+        return true;
+    }
+    if (p->batches < 16 && store_dying()) {
+        p->batches++;
+        if (!bedrock_reclaim_batch(&p->idle))
+            p->batches = 16;
+        /* Even an idle scan may have unlocked. Recheck before growing. */
+        return true;
+    }
+    return retry_locked(p);
 }
 
 /* ---- Spaces ----------------------------------------------------------- */
@@ -463,15 +490,14 @@ int64_t store_space_find(const uint64_t id[2]) {
     if (space < 0)
         return -1;
     const struct ostore_record* r = space_record((uint32_t)space, "store: bad indexed space");
-    /* A run's anonymous fork is reachable only by a capability. */
-    return (r->flags & OSTORE_REC_NEW) && r->owner == 0 ? -1 : space;
+    /* An anonymous fork needs a capability. An owned NEW Space ends
+     * at last close even when its unlink must wait for a flush. */
+    if ((r->flags & OSTORE_REC_NEW) && (!r->owner || object_find_space((uint32_t)space) < 0))
+        return -1;
+    return space;
 }
 
-bool store_owned_create_room(void) {
-    return store_available() >= OSTORE_OWED_OWNED;
-}
-
-int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
+int64_t store_try_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
     locked();
     require_store();
     if ((id[0] == 0 && id[1] == 0) || blocks == 0 || blocks > SYS_SPACE_BLOCKS_MAX
@@ -497,9 +523,8 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
         orec = rec_of((uint32_t)owner);
     }
     int64_t rec = ostore_create(&st, id, blocks * STORE_PAGES, oflags, orec);
-    if (rec == OSTORE_E_FULL && grown()) {
-        rec = ostore_create(&st, id, blocks * STORE_PAGES, oflags, orec);
-    }
+    if (rec == OSTORE_E_DISK_FULL)
+        return SYS_E_DISK_FULL;
     if (rec == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -514,6 +539,15 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
         store_notify();
     }
     return rec - 2;
+}
+
+int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
+    struct store_pressure p = { 0 };
+    int64_t               r;
+    do {
+        r = store_try_create(id, blocks, flags, owner);
+    } while (r == SYS_E_DISK_FULL && retry_locked(&p));
+    return r == SYS_E_DISK_FULL ? SYS_E_FULL : r;
 }
 
 int64_t store_space_owner(uint32_t space) {
@@ -553,10 +587,11 @@ int64_t store_space_born(uint32_t space) {
     if (st.tx_open) {
         bedrock_die("store: a birth inside a transaction");
     }
-    int64_t e = ostore_born(&st, rec_of(space));
-    if (e == OSTORE_E_FULL && grown()) {
+    struct store_pressure p = { 0 };
+    int64_t               e;
+    do {
         e = ostore_born(&st, rec_of(space));
-    }
+    } while (e == OSTORE_E_FULL && retry_locked(&p));
     if (e == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -571,9 +606,16 @@ int64_t store_space_born(uint32_t space) {
 int store_commit_room(uint32_t births, uint32_t deletes) {
     locked();
     uint64_t marks = births * OSTORE_OWED(1) + deletes * OSTORE_OWED_DELETE;
-    if (!marks || st.free_pages >= OSTORE_FLOOR + st.owed + st.promised + marks)
-        return 1;
-    return grown() && st.free_pages >= OSTORE_FLOOR + st.owed + st.promised + marks;
+    return st.free_pages >= OSTORE_FLOOR + st.owed + st.promised + marks;
+}
+
+bool store_start_room(uint32_t births) {
+    struct store_pressure p = { 0 };
+    while (!store_commit_room(births, 0)) {
+        if (!retry_locked(&p))
+            return false;
+    }
+    return true;
 }
 
 int64_t store_space_delete(uint32_t space) {
@@ -581,11 +623,14 @@ int64_t store_space_delete(uint32_t space) {
     require_store();
     if (st.tx_open)
         bedrock_die("store: a delete inside a transaction");
+    /* Never flush here or in store_step. COMMITTED delivery can drop
+     * another Space and advance the walk past this unheld record.
+     * On a pending flush, label_space rechecks the id and last close
+     * leaves the record for the walk after the flush. */
     uint64_t start = bedrock_now_ns();
     int64_t  e = ostore_delete(&st, rec_of(space));
-    if (e == OSTORE_E_FULL && grown()) {
+    if (e == OSTORE_E_FULL && grow())
         e = ostore_delete(&st, rec_of(space));
-    }
     if (e == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -604,7 +649,7 @@ int64_t store_step(void) {
     }
     uint64_t start = bedrock_now_ns();
     int      r = ostore_step(&st);
-    if (r == OSTORE_E_FULL && grown()) {
+    if (r == OSTORE_E_FULL && grow()) {
         start = bedrock_now_ns();
         r = ostore_step(&st);
     }
@@ -643,7 +688,12 @@ int store_space_room(const uint64_t* ids, uint32_t n, uint32_t owned) {
     if (owned > n) {
         bedrock_die("store: space_room arguments not checked by the caller");
     }
-    return ostore_room(&st, ids, n, owned) || (grown() && ostore_room(&st, ids, n, owned));
+    struct store_pressure p = { 0 };
+    int                   r;
+    do {
+        r = ostore_room(&st, ids, n, owned);
+    } while (r == OSTORE_E_DISK_FULL && retry_locked(&p));
+    return r == 0;
 }
 
 int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
@@ -653,11 +703,12 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
     if (id[0] == 0 && id[1] == 0) {
         bedrock_die("store: space_fork arguments not checked by the caller");
     }
-    int64_t rec = ostore_clone(&st, rec_of(parent), id, 1);
-    if (rec == OSTORE_E_FULL && grown()) {
+    struct store_pressure p = { 0 };
+    int64_t               rec;
+    do {
         rec = ostore_clone(&st, rec_of(parent), id, 1);
-    }
-    if (rec == OSTORE_E_FULL) {
+    } while (rec == OSTORE_E_DISK_FULL && retry_locked(&p));
+    if (rec == OSTORE_E_FULL || rec == OSTORE_E_DISK_FULL) {
         return SYS_E_FULL;
     }
     if (rec < 0) {
@@ -690,7 +741,7 @@ bool store_paths(uint32_t space, uint32_t groups) {
     locked();
     struct store_space_state* state = store_space_state(space);
     uint32_t height = (uint32_t)space_record(space, "store: no Space for work")->height;
-    return path_room(state, groups, height) || (grown() && path_room(state, groups, height));
+    return path_room(state, groups, height);
 }
 
 uint64_t store_available(void) {
@@ -718,11 +769,11 @@ static struct store_edit* edit_take(void) {
     return &edits[edit_count++];
 }
 
-/* At most OSTORE_TX_BLOCKS_MAX entries in one Space. */
+/* At most one edit at each lower position, even for direct writes. */
 static struct store_edit** edit_at(struct store_space_state* state, uint32_t index) {
     struct store_edit** at = &state->edits;
     for (uint32_t i = 0; *at && (*at)->index < index; i++) {
-        if (i == OSTORE_TX_BLOCKS_MAX)
+        if (i >= index || i >= SYS_SPACE_BLOCKS_MAX)
             bedrock_die("store: invalid working list");
         at = &(*at)->next;
     }
@@ -734,7 +785,7 @@ struct store_edit* store_edit(uint32_t space, uint32_t index) {
     return e && e->index == index ? e : NULL;
 }
 
-int64_t store_admit(uint32_t space, uint32_t index, uint32_t groups) {
+int64_t store_try_admit(uint32_t space, uint32_t index, uint32_t groups) {
     locked();
     struct store_space_state* state = store_space_state(space);
     struct store_edit**       at = edit_at(state, index);
@@ -744,13 +795,14 @@ int64_t store_admit(uint32_t space, uint32_t index, uint32_t groups) {
         return SYS_E_FULL;
     if (fresh)
         *e = (struct store_edit){ .index = index, .next = *at };
-    if (e->prepared) {
+    /* Frozen eviction can leave an ordinary write with a complete
+     * promise too. Recover it once, without upgrading future spills. */
+    if (e->work.retained[0].pages) {
         if (!ostore_resume(&st, &e->work, &e->pair, NULL))
             return SYS_E_IO;
         return 0;
     }
-    if (!ostore_reserve_work(&st, &e->pair, 1, OSTORE_RUN_PAGES)
-        && !(grown() && ostore_reserve_work(&st, &e->pair, 1, OSTORE_RUN_PAGES)))
+    if (!ostore_reserve_work(&st, &e->pair, 1, OSTORE_RUN_PAGES))
         goto fail;
     if (!store_paths(space, groups)) {
         ostore_return_work(&st, &e->pair, 1, OSTORE_RUN_PAGES);
@@ -767,6 +819,15 @@ fail:
         returned = e;
     }
     return SYS_E_DISK_FULL;
+}
+
+int64_t store_admit(uint32_t space, uint32_t index, uint32_t groups) {
+    struct store_pressure p = { 0 };
+    int64_t               r;
+    do {
+        r = store_try_admit(space, index, groups);
+    } while (r == SYS_E_DISK_FULL && retry_locked(&p));
+    return r;
 }
 
 void store_forget(uint32_t space, struct store_edit* e) {
@@ -787,7 +848,7 @@ int64_t store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* no
     return ostore_reload(&st, &e->work, dst, node);
 }
 
-int64_t store_space_grow(uint32_t space, uint64_t blocks, uint32_t flags) {
+int64_t store_space_grow(uint32_t space, uint64_t blocks) {
     locked();
     require_store();
     const struct ostore_record* r = space_record(
@@ -803,16 +864,12 @@ int64_t store_space_grow(uint32_t space, uint64_t blocks, uint32_t flags) {
     struct store_space_state* state = store_space_state(space);
     uint32_t                  height = (uint32_t)r->height;
     uint32_t                  to = blocks + r->size / STORE_PAGES > STORE_PAGES ? 3 : 2;
-    if (state->groups && height < to && !path_room(state, state->groups, to)
-        && !(grown() && path_room(state, state->groups, to)))
-        return flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
+    if (state->groups && height < to && !path_room(state, state->groups, to))
+        return SYS_E_DISK_FULL;
     int64_t size = ostore_grow(&st, rec_of(space), blocks * STORE_PAGES);
-    if (size == OSTORE_E_FULL && grown()) {
-        size = ostore_grow(&st, rec_of(space), blocks * STORE_PAGES);
-    }
     if (size == OSTORE_E_FULL) {
         (void)path_room(state, state->groups, height);
-        return flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
+        return SYS_E_DISK_FULL;
     }
     if (size < 0) {
         bedrock_die("store: a grow the core refused");
@@ -1016,12 +1073,16 @@ int64_t store_stage(
         changed_pages(src, shadow, held, changed);
         says = changed;
     }
+    /* The direct boot and RAM writers run in a transaction. A live
+     * frame stages privately before the publisher borrows its paths. */
+    if (st.plan)
+        bedrock_die("store: encoding inside publication");
+    bool retain =
+        edit->prepared || (!st.tx_open && object_at(store_space_state(space)->object)->freeze);
     struct ostore_target target = {
         .pair = &edit->pair,
-        .work = st.tx_open && !st.plan ? NULL : &edit->work,
-        .mode = st.plan        ? OSTORE_PROPOSE
-              : edit->prepared ? OSTORE_RETAIN
-                               : OSTORE_SPILL
+        .work = st.tx_open ? NULL : &edit->work,
+        .mode = retain ? OSTORE_RETAIN : OSTORE_SPILL
     };
     int64_t e = ostore_stage(&st, rec_of(space), index, src, says, node, target);
     if (e == OSTORE_E_IO)

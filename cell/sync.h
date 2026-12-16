@@ -12,10 +12,13 @@
  * a batch of count entries in the object's first bytes bytes; the
  * runtime applies it by last writer wins, commits the store, and answers
  * ACK with the entries applied and the generation, or applied negative
- * for a batch it could not take, dropped. One APPLY is outstanding. */
+ * for a batch it could not take, dropped. One APPLY is outstanding.
+ * After refusing, a raw owner can send RETRY on this same Channel
+ * when it makes room. All other fields are zero. RETRY never ACKs. */
 #define SYNC_HELLO 1
 #define SYNC_APPLY 2
 #define SYNC_ACK   3
+#define SYNC_RETRY 4
 
 #define SYNC_BATCH_SIZE 0x200000 /* 2 MiB: a leaf of KVT_VALUE_MAX with room, or many smaller */
 

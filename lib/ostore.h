@@ -172,10 +172,11 @@
  * (OSTORE_FLOOR); the records, a bucket, a family. */
 #define OSTORE_E_FULL (-2)
 #define OSTORE_E_IO   (-3) /* a block that cannot be read here: a page failed, a node's copies */
-#define OSTORE_E_NOTFOUND (-4) /* no object with that id; no block after the one asked */
-#define OSTORE_E_EXISTS   (-5) /* an object with that id exists */
-#define OSTORE_E_EMPTY    (-6) /* open: every superblock page is zero; format the device */
-#define OSTORE_E_CORRUPT  (-7) /* open: no superblock or none of the store's records verify */
+#define OSTORE_E_NOTFOUND  (-4) /* no object with that id; no block after the one asked */
+#define OSTORE_E_EXISTS    (-5) /* an object with that id exists */
+#define OSTORE_E_EMPTY     (-6) /* open: every superblock page is zero; format the device */
+#define OSTORE_E_CORRUPT   (-7) /* open: no superblock or none of the store's records verify */
+#define OSTORE_E_DISK_FULL (-8) /* create, clone and their preflight: device pages */
 /* An older format's superblock is no superblock: version 7 reads none of
  * versions 2 to 6 (docs/store.md), and open says OSTORE_E_CORRUPT. */
 
@@ -566,8 +567,8 @@ int64_t ostore_find(const struct ostore* s, const uint64_t id[2]);
 const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec);
 /* A new object of pages pages of zeros, owned by the object of record
  * owner, or by none when that is 0: its record, or OSTORE_E_EXISTS,
- * OSTORE_E_FULL (every record in use, the id's bucket full, or fewer
- * pages free than the reserve, what the next flush is owed already and
+ * OSTORE_E_FULL (records, RAM or index bucket), OSTORE_E_DISK_FULL (fewer
+ * pages free than promises, the reserve, outstanding flush debt and
  * OSTORE_OWED_CREATE for this record, OSTORE_OWED_OWNED under an owner) or
  * OSTORE_E_INVALID (an owner that is no record in use, or being deleted).
  * flags: optional NEW and CELL, and at most one of SYNCED and PRIVATE. With NEW the object
@@ -604,24 +605,21 @@ int64_t ostore_delete(struct ostore* s, uint64_t rec);
  * record it looked at: each is held, or the list is empty. OSTORE_E_FULL
  * when it came to a record it would do something to and the free pages do
  * not cover OSTORE_FLOOR, what the next flush is owed and
- * OSTORE_OWED_STEP: a flush's end cures that, and the step stands at the
- * record still. A 0 does not say that nothing is left, since a step looks
+ * OSTORE_OWED_STEP. The step stays at that record for a retry after
+ * a flush or growth. A 0 does not say that nothing is left, since a step looks
  * at a part of the list: the walk has run out when as many steps in a row
  * as look through the whole list, ostore_stats' dying at
  * OSTORE_STEP_RECORDS a step and one more, returned 0. */
 int ostore_step(struct ostore* s);
-/* Whether ostore_create of n objects under ids, two words an id, none of
- * them the store's, owned of them under an owner, has room for each in
- * turn: the free pages a create asks for, what each may owe the flush,
- * OSTORE_OWED_CREATE or under an owner OSTORE_OWED_OWNED, the table, and
- * each id's bucket of the index with the others that fall in it. A
- * birth's room after such a create is there: the create leaves the
- * reserve free, which is more than the floor by more than OSTORE_OWED(1).
- * A split moves a
- * bucket's ids out of it and none in, so a yes holds through the creates'
- * splits, and through a flush's begin and end, while no other operation
- * comes between; a no may be one a create would have taken. Of no
- * objects, yes, whatever is free. */
+/* Preflight n creates with distinct unused ids (two words each),
+ * owned of them under an owner. Zero for success, including n == 0,
+ * OSTORE_E_FULL for RAM, record or bucket limits, OSTORE_E_DISK_FULL
+ * for device pages. Charge OSTORE_OWED_CREATE or OSTORE_OWED_OWNED
+ * per record above the reserve, promises and flush debt. A subsequent
+ * birth fits between the reserve and the floor.
+ * Count all new ids in each current bucket. A split can only move ids
+ * out of it, so a refusal may be conservative. Success holds through
+ * splits and flushes if no other operations intervene. */
 int ostore_room(struct ostore* s, const uint64_t* ids, uint32_t n, uint32_t owned);
 /* pages more pages of zeros at the object's end: its new size, or
  * OSTORE_E_FULL (past OSTORE_SIZE_MAX, or fewer pages free than the
@@ -630,8 +628,8 @@ int ostore_room(struct ostore* s, const uint64_t* ids, uint32_t n, uint32_t owne
 int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages);
 /* A clone of an object under a new id: the same pages, sharing every node,
  * a relative of it, with no owner and not new. Its record, or
- * OSTORE_E_FULL (the family has OSTORE_FAMILY_MAX, or what refuses a
- * create), OSTORE_E_EXISTS. A relative being deleted is one of the family,
+ * OSTORE_E_FULL (family, records, RAM or bucket), OSTORE_E_DISK_FULL
+ * (device pages) or OSTORE_E_EXISTS. A relative being deleted is one of the family,
  * held or not, until the walk frees its record, which is two steps after
  * its delete at the least: so at the limit a clone is refused until then,
  * and the caller waits for the walk or answers full (docs/store_plan.md
@@ -683,17 +681,13 @@ int64_t ostore_tx_discard(struct ostore* s, uint64_t rec, uint64_t block);
 struct ostore_target {
     struct ostore_pair*    pair; /* reserved with OSTORE_RUN_PAGES */
     struct ostore_private* work; /* NULL to install directly in the transaction */
-    /* A checked spill and a resident proposal keep the full rewrite promise. */
-    enum { OSTORE_SPILL, OSTORE_RETAIN, OSTORE_PROPOSE } mode;
+    /* A checked or frozen write keeps the full rewrite promise. */
+    enum { OSTORE_SPILL, OSTORE_RETAIN } mode;
 };
 /* Write one block from src. With work NULL, install the new leaf in the
  * open transaction and release replaced places after checking relatives.
  * Supply the node from ostore_block_read. Write each object's blocks
  * together in increasing order.
- *
- * With OSTORE_PROPOSE, use the same cached base but install into the plan.
- * Supply empty work. Until the decision keep node and work together for
- * read-free cancellation (ostore_resume) or success (ostore_consumed).
  *
  * For a spill with private work, verify the committed base from storage
  * instead and keep the new leaf private. An unreadable base returns

@@ -565,8 +565,11 @@ and halt without application management.
 
 Run `python3 tests/desktop-start.py` after `gmake` for a cold client start,
 explicit cache hit, edit and replacement, failed build, reboot, vault-backed
-retirement and a modified gateway. The test also copies text in Home,
-faults the display owner and pastes into the replacement Home. Add
+retirement and a modified gateway. The test replaces a client under
+the same Home, then faults Home with the client attached. It checks
+both returned loans, the reconnected client's scene and committed data,
+a ticking headless child and a paste across Home replacement. It also
+checks intentional exit and failure before a replacement frame. Add
 `--native` to [verify the clipboard device](clipboard.md) with an isolated
 pasteboard. `python3 tests/boot-source.py` exercises
 compiler-free restart and fallback to good.
@@ -961,10 +964,11 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
+| Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
 | Pooled mailbox storage | `./run.sh incognito=1 _build/tests/io_pool.bin` fills two depth-eight Channels before reading either, then times 16-byte and 4,000-byte messages with one active queue and all 256 buffers plus 128 pending slots occupied. Finally fills every position at depth 16. [Method](measurements/pooled-io.md) |
 | Short and full mailbox records | Build with `tools/build-app.sh tests.mail_prefix.main` and run `./run.sh incognito=1 _build/tests/mail_prefix.g.bin`. The test spawns its own peer, receives a queued short record with its channel grant, checks the full record and rejects invalid lengths and missing grants. [Test](../src/tests/mail_prefix.g) |
 | Prefetched mailbox bytes | Run `./run.sh _build/tests/mail_prefetch.g.bin`. A full 16-message reservation and a queued 4 KiB reply carrying Memory coexist in either acquisition order. The final reader releases its window even if a writer survives. [Test](../src/tests/mail_prefetch.g) |
-| Mailbox grants and select readiness | Run `./run.sh incognito=1 _build/tests/mail_grants.g.bin _build/tests/mail_grants.bin`. A Memory grant wakes another coroutine before the polled value. Six raw Mailboxes arrive with standing messages that are read, dropped or forwarded. A reader inside a waiting message receives both early values in order. Dropping another unopened Mailbox closes the nested attachment. One prefetch takes 16 queued 4,000-byte messages in order. The peer fills the queue again before the next receive, and the original handle reads the second batch. Empty raw and typed polls and refused prefetches through duplicate handles preserve the parked reader's byte 73. A separate reader can still prefetch 16 and receive byte 74. After a reader drops, an unopened duplicate receives byte 75 and its Memory. Sixteen parked clones and a duplicate then receive 17 distinct bytes. [G recipient](../src/tests/mail_grants.g) · [C peer](../tests/mail_grants.c) |
+| Mailbox grants and select readiness | Run `./run.sh incognito=1 _build/tests/mail_grants.g.bin _build/tests/mail_grants.bin`. A Memory grant wakes another coroutine before the polled value. Six raw Mailboxes arrive with standing messages that are read, dropped or forwarded. A reader inside a waiting message receives both early values in order. A duplex grant used only as a writer releases its early reverse attachment. Dropping another unopened Mailbox closes the nested attachment. One prefetch takes 16 queued 4,000-byte messages in order. The peer fills the queue again before the next receive, and the original handle reads the second batch. Empty raw and typed polls and refused prefetches through duplicate handles preserve the parked reader's byte 73. A separate reader can still prefetch 16 and receive byte 74. After a reader drops, an unopened duplicate receives byte 75 and its Memory. Sixteen parked clones and a duplicate then receive 17 distinct bytes. [G recipient](../src/tests/mail_grants.g) · [C peer](../tests/mail_grants.c) |
 | Batched mailbox sends | Run `./run.sh _build/tests/mail_batch.g.bin`. The peer checks ordering. The sender checks each buffered, pending, full and closed result. [Test](../src/tests/mail_batch.g) |
 | Ordinary Channel cancellation | Run `./run.sh incognito=1 _build/tests/channel_private.g.bin` and `./run.sh incognito=1 _build/tests/channel_cancel.g.bin`. The [private root](../src/tests/channel_private.g) exercises direct withdrawal, acceptance and a self-referential message. The [cross-cell test](../src/tests/channel_cancel.g) polls immediately after drop, races buffer admission against withdrawal, checks shared readers and transferred handles and polls a waiting sender from another cell. Look for `channel_private: ok`, `channel_cancel: ok` and exit 0 in each run. |
 | Prefilled Channel at program spawn | Run `./run.sh incognito=1 prog=_build/tests/channel_home.g.bin _build/tests/channel_boot.g.bin`. The [launcher](../src/tests/channel_boot.g) fills both boot slots before spawning the [reader](../src/tests/channel_home.g). They check FIFO order, both pairs of transferred endpoints and writer closure. A second worker reads through a clone and drops the last reader. The launcher checks that a send fails before giving the worker its exit code on a separate Channel. Expect child exits 0 and 23, `channel_boot: ok` and launcher exit 0. |
@@ -1290,6 +1294,15 @@ stops the running filesystem cell through the gateway, cuts VM power after
 a synchronous close, boots stored roots with and without the service, boots a payload-only client, forks a stopped disk and
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
+
+Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
+Three boots use one disposable disk and no NIC. Install two Source pins,
+save one as `Programs/Game`, rename it and reuse its path for the other.
+Remove the original function from the current tree. On the last boot,
+launch by the saved FileRef, inspect the app's grants and check that
+deleting the file leaves the Source pin installed. The test also checks
+a colliding File ID on another mount, scope, aliases, a concurrent edit,
+invalid records and an absent pin.
 
 The [training caller](../src/tests/fs_training.g) gives a separately built
 [trainer](../src/tests/fs_trainer.g) a read-only input subtree and a

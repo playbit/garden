@@ -27,13 +27,18 @@ Home shows three things, each a root of its sidebar:
   is under the cell that started it, and ending one ends those under it.
 
 In [one Garden across many instances](machines_plan.md#one-garden-across-many-instances),
-Source refs and file systems belong to the account. Two VMs on one Mac
-and three hosted instances give every connected Home the same five
-rows under Instances. Each window keeps its own selection. A silent peer
+two VMs on one Mac and three hosted instances give every connected Home
+the same five rows under Instances. Each window keeps its own selection.
+Today's list shows live account presence. A silent peer
 can remain listed until its connection times out. Once Home loses its own
 connection it shows **Local (offline)**, withdraws remote rows and clears
 any remote selection. A fresh account snapshot repopulates the list.
 Remote rows have no cell tree or controls.
+
+In the [Spaces proposal](spaces.md), I can keep a named machine in
+my index while it is offline. Its record, a live boot and my permission
+to inspect that boot are separate. I can also invite someone nearby
+to a drawing without adding them to my index or sharing my files.
 
 ```mermaid
 flowchart TB
@@ -52,6 +57,13 @@ flowchart TB
 ```
 
 ## 2) The window
+
+**An alternative to try.** Home can be an ordinary application in a
+window. I could put a Source browser beside Sketch on a desktop with
+overlapping windows. If the desktop also asks Home to [manage windows](scene.md#who-manages-windows),
+Home draws the frames and decides which window comes forward. Someone
+else can supply that policy without changing Sketch or the compositor.
+Compare both with the integrated desktop described below.
 
 White on a black ground, which parts the window's regions with no rule
 between them: a top bar across the window, 40 high, and under it the

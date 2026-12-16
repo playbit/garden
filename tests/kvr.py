@@ -106,16 +106,30 @@ def stall(instances, peers):
         for _ in range(8):
             assert read_all(s, len(answer)) == answer
 
-    # Finish the initial round, then announce the roots from the two
-    # reference answers. From here on, just relay the original streams.
+    # Finish the initial round and clear both cached NONEs.
     b.sendall(over)
     assert read_all(b, 24) == opening
     b.sendall(frame(103))
     assert read_all(b, 8) == over
-    for i, s in enumerate(peers):
-        changed = frame(105, store + answers[1 - i][24:56])
-        s.sendall((over if i == leader else b"") + changed)
-    return leader
+    hints = [frame(105, store + answer[24:56]) for answer in answers]
+    a.sendall(over + hints[1 - leader])
+    b.sendall(hints[leader])
+
+    # Replay the captured snapshots for the first refusal each way.
+    # Withhold the repeated hint until we see the leader's own retry.
+    for reader, server, answer in ((a, b, answers[1 - leader]), (b, a, answers[leader])):
+        assert read_all(reader, 24) == opening
+        reader.sendall(answer[:8])
+        assert read_all(reader, len(pull))[:8] == pull[:8]
+        reader.sendall(answer[8:])
+        assert read_all(reader, 8) == frame(6)
+        assert read_all(reader, 8) == over
+        server.sendall(over)
+    assert read_all(b, 56) == hints[1 - leader]
+    assert read_all(a, 24) == opening
+    b.sendall(opening)
+    a.sendall(hints[1 - leader])
+    print("owner retries independently produced leader OPEN and follower CHANGED")
 
 
 def link(instances, cut, reload, pressure=(), stalled=False, race=False):
@@ -196,19 +210,17 @@ def link(instances, cut, reload, pressure=(), stalled=False, race=False):
             peer.connect(str(BUILD / f"{name}.peer.sock"))
             peers.append(peer)
         if stalled:
-            leader = stall(instances, peers)
+            stall(instances, peers)
         roots = exchange()
         if stalled:
-            for name in instances:
-                await_log(name, "kvrretry: refused first batch")
-            garden(instances[leader], "load", "-w", "10", "_build/tests/hello.bin")
-            roots = exchange()
             # Only an owner with a different result needs to send CHANGED.
             # Verify both actual hashes, including the quiet owner's.
             merged = []
             for name in instances:
                 await_log(name, "kvrretry: recovered both rows")
-                digest = re.search(r"kvrretry: recovered both rows ([0-9a-f]{64})", console(name))
+                log = console(name)
+                assert log.count("refused a batch") == 1 and "bedrock: cell 2: exit" not in log, log[-2000:]
+                digest = re.search(r"kvrretry: recovered both rows ([0-9a-f]{64})", log)
                 merged.append(bytes.fromhex(digest[1]))
             assert merged[0] == merged[1], merged
             assert {root for root in roots if root} == {merged[0]}, roots
