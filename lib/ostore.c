@@ -2779,6 +2779,44 @@ static void spill_finish(
     *target.work = *next;
 }
 
+/* Both sources still own their private pages until the decision. Use the
+ * places from this encode or verified read before the family walk reuses
+ * rel_page. A failed relative read refuses the plan at the decision. */
+static void tx_propose(
+    struct ostore*               s,
+    const struct ostore_ptr*     old,
+    const struct ostore_private* work,
+    const uint64_t*              before,
+    const uint64_t*              after) {
+    private_places(s, work, after, NULL, PROPOSE);
+    tx_install(s, old, &work->leaf, before, after);
+}
+
+int64_t ostore_tx_adopt(struct ostore* s, const struct ostore_private* work) {
+    need(s, s->plan && s->plan->state == OSTORE_BUILD, "store: adoption outside preparation");
+    const struct ostore_record* r = object_at(s, work->rec);
+    if (!r || work->block >= blocks_of(r))
+        return OSTORE_E_INVALID;
+    struct ostore_ptr old[OSTORE_LEVELS + 1];
+    if (!tx_position(s, work->rec, work->block, old))
+        return OSTORE_E_IO;
+    if (memcmp(&old[1], &work->base, sizeof work->base)) {
+        preparation_failed(s);
+        return OSTORE_E_INVALID;
+    }
+
+    /* Verify even an unchanged spill. In that case the verified node
+     * already is the base and there are no places to retire. */
+    int changed = memcmp(&work->leaf, &work->base, sizeof work->base) != 0;
+    if (ostore_reload(s, work, NULL, &s->scratch) < 0 || (changed && !rel_pages(s, &work->base))) {
+        preparation_failed(s);
+        return OSTORE_E_IO;
+    }
+    if (changed)
+        tx_propose(s, old, work, s->rel_page, s->scratch.place);
+    return 0;
+}
+
 int64_t ostore_stage(
     struct ostore*       s,
     uint64_t             rec,
@@ -2839,10 +2877,9 @@ int64_t ostore_stage(
         if (replaced)
             private_places(s, &next, s->page_new, base->place, STAGE);
         spill_finish(s, target, &next, free);
-    }
-    if (replaced && (!target.work || preparing)) {
-        if (preparing)
-            private_places(s, target.work, s->page_new, NULL, PROPOSE);
+        if (preparing && replaced)
+            tx_propose(s, old, target.work, node->place, s->page_new);
+    } else if (replaced) {
         tx_install(s, old, &leaf, node->place, s->page_new);
     }
     node_end(s);
@@ -2852,57 +2889,6 @@ int64_t ostore_stage(
     } else if (base != node) {
         *node = *base;
     }
-    return 0;
-}
-
-/* The working leaf supplies the places to promote and its base supplies
- * the places to retire. Keep both only until this replacement is marked. */
-static int64_t check_leaf(
-    struct ostore* s, const struct ostore_private* work, const struct ostore_ptr* base) {
-    if (memcmp(base, &work->base, sizeof *base))
-        return OSTORE_E_INVALID;
-    if (ostore_reload(s, work, NULL, &s->scratch) < 0 || !rel_pages(s, base))
-        return OSTORE_E_IO;
-    return 0;
-}
-
-int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work) {
-    const struct ostore_record* r = object_at(s, work->rec);
-    if (!r || work->block >= blocks_of(r))
-        return OSTORE_E_INVALID;
-    struct ostore_ptr base;
-    if (path_to(s, r, work->block, &base) < 0)
-        return OSTORE_E_IO;
-    return check_leaf(s, work, &base);
-}
-
-int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work) {
-    need(s, s->tx_open, "store: adoption outside a transaction");
-    struct ostore_ptr old[OSTORE_LEVELS + 1];
-    if (s->plan) {
-        /* This path is reversible. Use it for verification too. */
-        const struct ostore_record* r = object_at(s, work->rec);
-        if (!r || work->block >= blocks_of(r))
-            return OSTORE_E_INVALID;
-        if (!tx_position(s, work->rec, work->block, old))
-            return OSTORE_E_IO;
-        int64_t e = check_leaf(s, work, &old[1]);
-        if (e < 0) {
-            preparation_failed(s);
-            return e;
-        }
-    } else {
-        int64_t e = ostore_check_work(s, work);
-        if (e < 0)
-            return e;
-        (void)tx_position(s, work->rec, work->block, old);
-    }
-    if (memcmp(&work->leaf, &work->base, sizeof work->base)) {
-        private_places(s, work, s->scratch.place, NULL, s->plan ? PROPOSE : PROMOTE);
-        tx_install(s, old, &work->leaf, s->rel_page, s->scratch.place);
-    }
-    if (!s->plan)
-        ostore_consumed(s, work);
     return 0;
 }
 

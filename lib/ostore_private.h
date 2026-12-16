@@ -31,13 +31,9 @@ int ostore_resume(
     struct ostore_private*     work,
     struct ostore_pair*        pair,
     const struct ostore_block* cached);
-int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work);
 int64_t ostore_reload(
     struct ostore* s, const struct ostore_private* work, uint8_t* dst, struct ostore_block* node);
 void ostore_abandon(struct ostore* s, struct ostore_private* work);
-/* Adopt without a data reservation. Direct adoption verifies before
- * taking a transaction position. A failed plan must be cancelled. */
-int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work);
 
 /* One proposed top per publish handle, regardless of the number of edits.
  * Keep this storage, the path pairs and edits alive independently of the
@@ -69,6 +65,7 @@ struct ostore_plan {
  * last step and the admitted births and retirements under the same lock.
  * marks covers the combined OSTORE_OWED debt of that metadata. */
 void    ostore_plan_begin(struct ostore* s, struct ostore_plan* plan);
+int64_t ostore_tx_adopt(struct ostore* s, const struct ostore_private* work);
 int64_t ostore_decide(struct ostore* s, int publish, uint64_t marks);
 int     ostore_plan_step(struct ostore* s);
 /* After successful publication, drop the edit without rereading it. */

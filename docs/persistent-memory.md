@@ -280,12 +280,19 @@ base, so a private leaf never borrows from another private leaf.
 pointers. The embedder holds the object and serializes changes to that
 position. A failed replacement leaves its previous pointer intact.
 
-Reload and adoption verify through `leaf_read`. Adoption checks the base,
-clears only this leaf's temporary bits and marks their bitmap pages dirty
-even if an intervening flush cleared the flags. Abandonment reads the
-node to find its places and frees only temporary ones. If both node copies
-fail, the store reports the loss and keeps those pages temporary until
-reopen. A single 20 KiB scratch node serves all working leaves.
+Reload and adoption verify through `leaf_read`. Adoption uses the current
+path to check the base, then verifies the spill even if its bytes did
+not change. An identical leaf needs no installation. For a replacement,
+the decoded node supplies the new places and the base supplies the old
+ones. A resident proposal supplies both from the encoder and cached node.
+[Both paths](measurements/leaf-installation.md) mark temporary pages for
+promotion and check relatives before marking releases. Applying the marks
+dirties the bitmap pages even if an intervening flush cleared their flags.
+
+Abandonment reads the node to find its places and frees only temporary
+ones. If both node copies fail, the store reports the loss and keeps
+those pages temporary until reopen. A single 20 KiB scratch node serves
+all working leaves.
 
 Freeze records, bitmap and count at the same begin. Promotion during
 an older flush belongs wholly to the next flush. Only the end of a
@@ -519,15 +526,7 @@ Keep the 1,024-block ceiling throughout 7c. The
 An independent commit needs access to the publisher. Both that writer
 and a queued flush need a chance to acquire the Bedrock lock.
 
-1. **7c.1. Separate verification from installation under today's lock.**
-   Split the data read in [adoption](../lib/ostore.c) from binding the
-   leaf to the current path. Share installation and refusal handling with
-   resident proposals. Keep the check at adoption and preserve the direct
-   writer for boot and RAM snapshots. Count data checks, sparse node reads
-   and scratch. Exercise damaged copies, unchanged leaves, forks, late
-   refusal and retry. Keep any operation relying on prior verification
-   private to the store.
-2. **7c.2. Establish who owns preparation across a pause.** Start with
+1. **7c.2. Establish who owns preparation across a pause.** Start with
    one Space. Prove the freeze protects the same edits across conflicting
    faults, new aliases, eviction, growth, last close, stop and slot reuse.
    Bound retained frames by the working set. Pause A, commit or cancel B
@@ -538,7 +537,7 @@ and a queued flush need a chance to acquire the Bedrock lock.
    Test the [Cell completion contract](concurrency.md#cell-completion-and-observation)
    with observers on both sides of the decision. Resolve verification
    timing here. Use one ownership rule for both encoding and verification.
-3. **7c.3. Let unrelated work finish during preparation.** Move encoding
+2. **7c.3. Let unrelated work finish during preparation.** Move encoding
    and the agreed verification work ahead of the publisher. Budget by pages
    processed and positions visited. Avoid restarting the walk at its head.
    Under contention give a waiter a chance to acquire the lock. Bound
@@ -696,8 +695,9 @@ history and the stored-data contract.
      serve Space commits, boot attempts and RAM snapshots. The pending
      bitmap and the 1,024-block limit remain.
    - **[7c. Separate preparation from publication](#remaining-work-in-7c).**
-     Split verification from installation, protect the participating
-     Spaces across pauses and let unrelated commits and flushes finish.
+     **7c.1** separates [verification from installation](measurements/leaf-installation.md)
+     under the existing lock. Next protect the participating Spaces across
+     pauses and let unrelated commits and flushes finish.
    - **[7d. Remove the transaction block ceiling](#7d-remove-the-transaction-block-ceiling).**
      Replace the fixed refusal with resource bounds and run the 3 GiB
      editor save on a 2 GiB guest.
