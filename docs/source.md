@@ -1047,6 +1047,58 @@ can prevent the old program from reopening it. Check compatibility
 before trying such a change on live data or use an isolated copy.
 Restoring data is a separate, explicit choice.
 
+### When the language changes
+
+**Design for milestone 12.** Source is a person's work. Replacing the
+compiler must leave a way to read and repair it.
+
+Suppose I added Notes to a Garden that
+declared `std.mailbox.open`. A release removes that builtin and updates
+its callers. If Notes never used it, my update should merge cleanly.
+If Notes did use it, I should be able to open the call and change it to
+`std.mailbox.split arr byte` in the ordinary merge session.
+
+Source asks three questions at different times. They require no stored
+state flags.
+
+| Question | What establishes it |
+|---|---|
+| Are the objects intact? | Verify their encoding, hashes and references. Retain the originals even if the current compiler cannot interpret them. |
+| Can I edit this revision? | Parse the stored definitions, reconstruct their names and verify their canonical forms and bindings. An unresolved reference can remain in a draft. |
+| Can this compiler build the program? | Check the program and the definitions it reaches, including required builtin implementations. Executable admission and grants still apply separately. |
+
+Today [name construction](../lang/names.c) rejects an unknown bodyless
+function with `E032`. That can prevent even `show` of an unrelated name.
+An untouched ref can fast-forward to a checked release while a personal
+edit requires [reading all three trees](../lang/merge.c) and fails
+before the merge. The [proposed change](lang_plan.md#retired-builtin-declarations)
+keeps the declaration readable and diagnoses the missing implementation
+during semantic checking.
+
+```mermaid
+flowchart TD
+    A["Common base, my head and reviewed release"] --> B["Read and verify each tree"]
+    B -->|"Cannot verify"| C["Stop and preserve the inputs"]
+    B -->|"Bindings verified"| D["Merge definitions"]
+    D -->|"Conflict or failed semantic check"| E["Repair in a session"]
+    D -->|"Clean"| F["Checked commit and app index"]
+    E -->|"Resolve, check and commit"| F
+```
+
+Keep the [whole-tree check for commits](#6-the-operations) while we
+[study its scope](lang_plan.md#scope-of-checking). A failed semantic
+check can leave a repair session with **zero name conflicts**. Show
+its diagnostics too. Refuse malformed trees and inconsistent bindings.
+If the reader cannot verify the old syntax, keep the original objects
+and use a [compatible reader](lang_plan.md#stored-syntax) for recovery.
+
+**Drafts have their own bases.** Updating `main` leaves my unfinished
+session on its old tree. Today [commit](../lang/graph.c) checks that tree
+before merging with a newer head. A perfectly good edit can therefore
+fail against definitions already replaced on `main`. The
+[draft experiment](source_plan.md#bringing-a-draft-forward) combines
+the edits with the newer head before requiring a successful check.
+
 ## 10) Building
 
 | Request | Resolution |

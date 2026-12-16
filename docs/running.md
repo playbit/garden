@@ -409,10 +409,17 @@ review=update-$(date +%s)
 devsrc merge main "${release:?Review a release first}" "$review"
 ```
 
-Status 3 leaves `main` unchanged. Use `devsrc conflicts "$review"`, edit
-the conflicting definitions with `devsrc put` and run
+Status 3 leaves `main` unchanged and opens a repair session. Run both
+`devsrc conflicts "$review"` and `devsrc check "$review"`. The conflict
+list can be empty when a personal definition still calls a removed
+function. Repair the session with `devsrc put`, check it again and run
 `devsrc commit "$review" "Resolve update"`. This session stays open.
 Use a fresh name next time. No source operation here activates a boot root.
+
+If even `show` fails with `E032` on a retired declaration, a merge can
+fail before creating a session. Preserve the profile and check
+`devsrc sessions`. Use a [compatible build](source.md#when-the-language-changes)
+on a separate copy of the halted profile to inspect the old work.
 
 After an interruption, inspect `devsrc sessions`, `devsrc log upstream` and
 `devsrc diff upstream incoming` before resuming a staged import or closing

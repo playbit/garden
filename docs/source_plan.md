@@ -31,42 +31,62 @@ and [shared boot](running.md#boot-a-shared-g-system).
 ## Keeping personal work across updates
 
 **Milestone 12.** [Walk through an update](source.md#updating-garden).
-Start locally without an account. The first two steps can ship before
-the G4 package switch.
+The [development profile](running.md#keep-a-development-garden-on-this-mac)
+and [checkout import](running.md#update-development-source) work locally
+without an account. Keep the mirror and its `.base` separate. The
+[guest test](../tests/source-update.py) exercises interruption and
+recovery with compatible source.
 
-1. **Keep a development profile.** Keep the disk outside the checkout
-   and build directory. Seed it once, preserving the original release
-   commit. Interrupt setup and restart. Rebuild in a second checkout,
-   reopen the same profile with compatible binaries and check a personal
-   program, its committed data and an unfinished draft. Refuse a second
-   simultaneous boot of the disk.
-2. **[Import a checkout update](running.md#update-development-source).**
-   Base the incoming tree on the previous
-   upstream commit. Keep the person's [mirror](source.md#7-the-mirror),
-   its session and `.base` untouched. Importing over personal `main`
-   can silently delete names missing from the checkout. For an existing
-   profile, verify the original baseline or ask the person to identify
-   it before merging. Never infer it from the current personal tree.
+1. **Recover across a compiler change.** Pair the
+   [declaration fix](lang_plan.md#retired-builtin-declarations) with a
+   guest trial. Seed a disposable profile at `92533812`, branch a clean
+   control, commit a personal counter and leave a draft open. Reopen
+   with the newer compiler and obtain a release after `2e09880c` and
+   `75f19807`. Fast-forward the control and merge the same reviewed commit
+   into personal `main`. Check the personal definition's source hash,
+   rebuild at the same label and verify the count across restart. Check
+   the original draft's base and contents. A fast-forward alone misses
+   the failure in [three-way merge](source.md#when-the-language-changes).
 
-   Skip a release, repeat an unchanged import and interrupt after the
-   upstream commit but before merge. On retry, offer the same commit.
-   Check a personal addition, an upstream deletion, independent edits
-   in one namespace and a conflicting edit. Resume the pending merge
-   after restart. Resolve it, commit the earlier draft and update again
-   with the previous session still open. [Guest test](../tests/source-update.py)
-3. **Try the customized desktop.** Use the [G4 package checks](#remaining-work)
-   below. Exercise a host upgrade separately from a ref change. A store
-   can open even when the new compiler rejects old source. Test a graph
-   using the retired `std.mailbox.open` with a compiler that rejects it.
-   Preserve the graph and draft, report the failed check and demonstrate
-   reopening with the compatible build. Do not assume the older build
-   can read data after an incompatible write.
-4. **Obtain published history.** Replace checkout import with an owned
+   Repeat with a personal call to `std.mailbox.open`. Name a fresh
+   repair session. Require status 3, unchanged `main`, an empty conflict
+   list and `E007` at the unresolved call.
+   Reopen the session after restart, fix the call and commit. Compare
+   automatic merge identities from identical parents where both
+   compilers can check the result.
+2. **Try the customized desktop.** Use the [G4 package checks](#remaining-work)
+   below. Test a host upgrade separately from a ref change. A store can
+   open even when the new compiler rejects old source. Do not assume a
+   previous build can read data after an incompatible write.
+3. **Obtain published history.** Replace checkout import with an owned
    [published name](#sharing-and-boot-from-a-source-root). Fetch the
    reviewed commit and the history needed to find the common base.
    Check identical commit identities on two machines, a moving name,
    missing ancestry and [independent activation](machines_plan.md#one-account-across-instances).
    Stop on missing history before merging unrelated trees.
+
+### Bringing a draft forward
+
+**Experiment.** A draft adds `fn title -> str = sheet.COLOR`. On its
+base, `COLOR` is an integer. On the new head it is a string. The draft
+should be able to use the new definition without retyping the function.
+
+Use the existing three-way merge on the original base, working tree
+and newer head. Preserve full names and detect rebinding. Compare two
+ways to request the same operation against today's commit-first path.
+
+- **Refresh explicitly.** Put the result in a fresh session based on
+  the newer head. Keep the original draft. The result can need repair.
+- **Combine at commit.** When the head moved, merge before checking
+  and try one commit on that head. This loses the separate commit on
+  the draft's old base. Measure what that costs in history and review.
+
+Neither option rewrites idle sessions when a ref moves. Keep both
+parents of an existing pending merge and the deterministic merge of
+published commits. Test a stale head during the operation, conflicting
+edits, unresolved names, a nearer name that would capture a reference,
+no free session and restart. Keep the original work recoverable on
+refusal. Count tree reads, checks and writes before choosing a default.
 
 ## Launching an unfamiliar program
 
