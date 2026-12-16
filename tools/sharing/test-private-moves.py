@@ -69,10 +69,9 @@ def exercise(tmp, private, host):
 
     def mount(service, *options, client=None):
         extra = ["fsclient=4"] if client else []
-        pong.garden("boot", vm.name, "offscreen=1", "network=0", "service=0", "gateway=0",
-                    "source=1", "fs=2", "vault=3", *extra, *options, "_build/apps/gateway.g.bin",
-                    "_build/apps/source.bin", service, vm.vault, *([client] if client else []))
-        vm.live = True
+        vm.boot_with("offscreen=1", "network=0", "service=0", "gateway=0", "source=1",
+                     "fs=2", "vault=3", *extra, *options, "_build/apps/gateway.g.bin",
+                     "_build/apps/source.bin", service, vm.vault, *([client] if client else []))
         subprocess.run(["node", "host/macos/profile.mjs", BUILD / (vm.name + ".vault"), secret],
                        cwd=ROOT, check=True, timeout=25)
 
