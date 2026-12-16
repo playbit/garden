@@ -670,14 +670,14 @@ reply object, waiting for each `PART` to be taken before reuse. See
   words, on the instance's graph: a text on the standard input, the
   output on the standard output, the diagnostics on the standard error
   as they come, and the status as the exit status. Every operation but
-  `build` is served (G2), and `import` and `export` are the mirror's
-  (section 7).
+  `build` is served (G2). See section 7 for the two forms of `import`
+  and for `export`.
 - **Two requests are not the graph's.** `SOURCE_BLOB_PUT` and
   `SOURCE_BLOB_READ`, `garden blob put` and `garden blob read`, keep and
   read a public blob of the instance's file system and touch no session
   ([Blob constants in G](file_system.md#blob-constants-in-g)).
 
-For a streamed edit, `SOURCE_IF_SESSION` on SHOW, LIST, PUT, CHECK or COMMIT requires
+On SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF or COMMIT, `SOURCE_IF_SESSION` requires
 the named session to remain an ordinary draft on the ref in `where`.
 The field `base` holds SHA-256 of the base commit followed by the working
 tree hash, each 32 bytes with zero for an unborn base. SESSIONS with a
@@ -688,6 +688,15 @@ A successful PUT returns the tree hash for the next request.
 
 ## 7) The mirror
 
+- **`garden src import <session> <directory>`** reads a complete tree
+  into an existing clean session with a committed base. Use this for a
+  [checkout update](running.md#update-development-source). It ignores
+  `.base`, writes no files and moves no ref. Names absent from the
+  directory disappear from the draft. It refuses an empty directory,
+  the reserved session `mirror`, edits and pending merges. Each request
+  uses `SOURCE_IF_SESSION` with the tree of the base commit, so an edit
+  during transfer stops the import. It prints the new tree hash, or
+  `unchanged <base commit>` when the trees match.
 - **`garden src export [<where>] <directory>`** writes a commit,
   `main`'s head unless `<where>` names another or a session, as the
   tree of section 2 and records the commit's hash in

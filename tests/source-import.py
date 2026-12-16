@@ -31,7 +31,7 @@ def send_piece(port, reply, offset, total, digest, data):
             return struct.unpack_from("<q", body, 8)[0]
 
 
-def import_while(name, directory, pause_op, other_import, *, mcp=False):
+def import_while(name, directory, pause_op, other_import, *, mcp=False, session=None):
     # Forward a real CLI connection, running the other import just before
     # forwarding the selected graph operation to the instance.
     alias = name + "hold"
@@ -42,6 +42,8 @@ def import_while(name, directory, pause_op, other_import, *, mcp=False):
             listener.listen(1)
             listener.settimeout(60)
             args = [BUILD / "garden", "src", "-n", alias, "import", directory]
+            if session:
+                args.insert(-1, session)
             request = None
             if mcp:
                 args = [BUILD / "garden", "mcp"]
@@ -61,15 +63,18 @@ def import_while(name, directory, pause_op, other_import, *, mcp=False):
 
                 relay = jobs.submit(replies)
                 paused = False
+                skip_first = session is not None  # intervene on the second chunk
                 with client.makefile("rb") as requests:
                     while header := requests.read(8):
                         kind, size = struct.unpack("<II", header)
                         body = requests.read(size)
                         assert len(body) == size
-                        if kind == 22 and struct.unpack_from("<I", body)[0] == pause_op:
-                            assert not paused
-                            other_import()
-                            paused = True
+                        if not paused and kind == 22 and struct.unpack_from("<I", body)[0] == pause_op:
+                            if skip_first:
+                                skip_first = False
+                            else:
+                                other_import()
+                                paused = True
                         server.sendall(header + body)
                 server.shutdown(socket.SHUT_WR)
                 relay.result(timeout=10)
@@ -213,6 +218,17 @@ def main():
                     assert piece(total - 128, total, digest, bytes(128)) < 0  # retired transfer
             assert garden("src", "diff", "main", "mirror") == before
             assert "nothing changed" in garden("src", "import", source)
+            garden("src", "open", "main", "incoming")
+            assert "unchanged " in garden("src", "import", "incoming", source)
+
+            def edit():
+                garden("src", "delete", "incoming", "local.demo.main")
+
+            # Change the draft during a multi-record SOURCE_IMPORT.
+            refused = import_while(name, source, 9, edit, session="incoming")
+            assert refused.returncode == 2 and "no longer matches" in refused.stdout, refused
+            assert garden("src", "hash", "incoming") != garden("src", "hash", "main")
+            garden("src", "abort", "incoming")
             overlapping_imports(name, garden, source, exported)
             print("The personal app round-tripped. Interrupted and corrupt transfers left the mirror intact.")
         finally:

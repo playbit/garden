@@ -24,7 +24,7 @@
 //   garden stage [-n <name>] bedrock=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
-//   garden src [-n <name>] import <directory> | export [<where>] <directory>
+//   garden src [-n <name>] import [<session>] <directory> | export [<where>] <directory>
 //   garden try [-n <name>] [offscreen=1|background=1] <root>
 //   garden activate [-n <name>] <root>
 //   garden cells|spaces [-n <name>]

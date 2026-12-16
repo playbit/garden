@@ -351,7 +351,9 @@ let tools: [Tool] = [
              + ". A where is a session, a ref or a commit's 64 digits. text supplies definitions for put and replace-all. "
              + sourceWrites + " "
              + (graphOnly ? "import and export, which read and write a directory of the Mac, are refused here; "
-                 : "import and export are the mirror (docs/source.md 7): import commits a directory's .g files to main through the "
+                 : "import with a session replaces its whole tree with the directory's .g files, ignoring .base and leaving refs alone. "
+                 + "Use a clean session on a commit, excluding mirror. "
+                 + "With only a directory, import commits its .g files to main through the "
                  + "session mirror and exports main back into it; export writes the tree at where, main by default, into a "
                  + "directory, with its commit in .base; ")
              + "apps lists the apps at a ref's head from its app index, a line an App "

@@ -370,6 +370,59 @@ link. Use `./run.sh dev background=1` for tests. Plain `./run.sh` still
 uses `_build/store.img`. The [packaged app](vzrun.md#9-gardenapp-by-itself)
 keeps its own profile and disk version.
 
+### Update development source
+
+After pulling, rebuild and reopen with `gmake && ./run.sh dev`. To bring
+the checkout into [Source](source.md#updating-garden), use a fresh session
+on `upstream`. Keep the checkout still during import. Stop on any error.
+
+```sh
+devsrc() { _build/garden src -n dev "$@"; }
+devsrc open upstream incoming && devsrc import incoming src
+```
+
+If import prints a tree hash, `devsrc diff upstream incoming` shows what
+changed since the last release you obtained. Commit the new release and
+compare it with your personal tree.
+
+```sh
+if release=$(devsrc commit incoming "$(git rev-parse HEAD)"); then
+  devsrc abort incoming && devsrc diff main "$release"
+else
+  printf '%s\n' "$release" >&2
+  unset release
+fi
+```
+
+If another writer advanced `upstream`, commit can leave conflicts in
+`incoming` (status 3). Inspect `devsrc conflicts incoming`, resolve them
+and retry the commit before proceeding.
+
+If import printed `unchanged <commit>`, skip the commit block. Set
+`release` to that hash and run `devsrc abort incoming && devsrc diff main "$release"`.
+This also covers a stop between obtaining and merging a release.
+
+When ready, merge the **reviewed commit** even if `upstream` has since moved.
+
+```sh
+review=update-$(date +%s)
+devsrc merge main "${release:?Review a release first}" "$review"
+```
+
+Status 3 leaves `main` unchanged. Use `devsrc conflicts "$review"`, edit
+the conflicting definitions with `devsrc put` and run
+`devsrc commit "$review" "Resolve update"`. This session stays open.
+Use a fresh name next time. No source operation here activates a boot root.
+
+After an interruption, inspect `devsrc sessions`, `devsrc log upstream` and
+`devsrc diff upstream incoming` before resuming a staged import or closing
+your own scratch session. For a profile without `upstream`, first identify
+the original release commit in its history and run
+`devsrc merge upstream "$original"`. Stop if you cannot verify it.
+Never substitute today's personal `main` or use the one-argument mirror
+import to update it. Run `python3 tests/source-update.py` to exercise the
+sequence on a disposable instance.
+
 ## Source graph and boot roots
 
 The instance's graph is canonical. Git and the Mac build see its export in

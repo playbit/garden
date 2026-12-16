@@ -18,7 +18,7 @@ let sourceForms: [(op: String, words: String)] = [
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
     ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
     ("hash", "<where> [<name>]"), ("log", "<where>"), ("diff", "<where> <where>"),
-    ("build", "<program> [<where>]"), ("runtime", "[<where>]"), ("import", "<directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
+    ("build", "<program> [<where>]"), ("runtime", "[<where>]"), ("import", "[<session>] <directory>"), ("export", "[<where>] <directory>"), ("apps", "<ref>"),
     ("publish", "<source-hash> [--export-public]"), ("add", "<source-hash>"), ("status", "<source-hash>"),
     ("drop", "<source-hash>"), ("collect", ""),
 ]
@@ -71,6 +71,7 @@ func lockMirror(_ dir: String, _ lock: Int32) throws -> Int32 {
 
 enum SourcePlan {
     case request(SourceRequest)
+    case sessionImport(session: String, files: [UInt8])
     case mirrorImport(dir: String, snapshot: MirrorSnapshot)
     case mirrorExport(at: String, dir: String)
 
@@ -126,6 +127,13 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
     case "hash" where w.count == 1 || w.count == 2: return .request(SourceRequest(kind: SOURCE_HASH, at: w[0], name: w.count == 2 ? w[1] : ""))
     case "log" where w.count == 1: return .request(SourceRequest(kind: SOURCE_LOG, at: w[0]))
     case "diff" where w.count == 2: return .request(SourceRequest(kind: SOURCE_DIFF, at: w[0], other: w[1]))
+    case "import" where w.count == 2:
+        guard !w[0].isEmpty && w[0] != "mirror" else { throw Failure("choose a session other than mirror") }
+        let fd = try lockMirror(w[1], O_SHLOCK)
+        defer { close(fd) }
+        let files = try mirrorFiles(fd, w[1])
+        guard files.count > 0 else { throw Failure("no .g files in " + w[1]) }
+        return .sessionImport(session: w[0], files: files.text)
     case "import" where w.count == 1:
         let fd = try lockMirror(w[0], O_SHLOCK)
         defer { close(fd) }
@@ -177,6 +185,8 @@ func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err:
         out(Array((file.path + "\n").utf8))
         return 0
     case .request(let q): return try sourceRequest(c, q, out: out, err: err)
+    case .sessionImport(let session, let files):
+        return try sessionImport(c, session: session, files: files, out: out, err: err)
     case .mirrorImport(let dir, let snapshot):
         return try mirrorImport(c, dir: dir, snapshot: snapshot, out: out, err: err)
     case .mirrorExport(let at, let dir): return try mirrorExport(c, at: at, dir: dir, out: out, err: err)
@@ -340,6 +350,35 @@ func blobStatus(_ c: Connection, _ op: String, _ status: Int64, _ err: [UInt8]) 
 // What lang/graph.c's commit says when it refuses a session whose root is
 // its base's: there was nothing to commit.
 let nothingToCommit = "nothing to commit: the session's root is its base's"
+
+// Read a whole tree on the draft's own base. Guard the write with the
+// committed tree, so even an edit during a transfer stops the import.
+func sessionImport(_ c: Connection, session: String, files: [UInt8],
+                   out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
+    var snapshot: [UInt8] = []
+    let query = SourceRequest(kind: SOURCE_SESSIONS, session: session)
+    var status = try sourceRequest(c, query, out: { snapshot += $0 }, err: err)
+    if status != 0 { return status == SOURCE_CHANGED ? 2 : status }
+    let fields = String(decoding: snapshot, as: UTF8.self).split(whereSeparator: { $0.isWhitespace })
+    guard fields.count == 4 else { throw Failure("invalid source session snapshot") }
+    let ref = String(fields[0]), base = String(fields[1])
+    let commit = try parseHash(base)
+    guard commit.contains(where: { $0 != 0 }) else { throw Failure("\(session) needs a committed base before import") }
+    var tree: [UInt8] = []
+    status = try sourceRequest(c, SourceRequest(kind: SOURCE_HASH, at: base), out: { tree += $0 }, err: err)
+    if status != 0 { return status }
+    let root = String(decoding: tree, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard fields[2] == root && fields[3].allSatisfy({ $0 == "0" }) else {
+        throw Failure("\(session) has edits or a pending merge. Open a clean session for import.")
+    }
+    let revision = Array(SHA256.hash(data: Data(commit + (try parseHash(root)))))
+    let request = SourceRequest(kind: SOURCE_IMPORT, flags: SOURCE_IF_SESSION, base: revision, session: session, at: ref)
+    var imported: [UInt8] = []
+    status = try sourceRequestText(c, request, files, out: { imported += $0 }, err: err)
+    if status == 0 && imported == tree { out(Array("unchanged \(base)\n".utf8)) }
+    else { out(imported) }
+    return status == SOURCE_CHANGED ? 2 : status
+}
 
 // garden src import <directory>: the session mirror opened on main unless
 // one is open, the directory's files imported into it, on .base's commit

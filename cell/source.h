@@ -111,7 +111,7 @@ enum source_ap_op {
  * Empty name selects the root. Child namespaces have their own text. */
 #define SOURCE_NAMESPACE 0x80
 #define SOURCE_RESUME    0x1000 /* OPEN: resume a draft, following its ref only if clean */
-/* SHOW, LIST, PUT, REPLACE_ALL, CHECK, DIFF, COMMIT: session must still be an ordinary draft on ref
+/* SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF, COMMIT: require an ordinary draft on ref
  * where with base = SHA-256(base commit || working tree), each 32 bytes, zero for an unborn base.
  * Reads use that session. A mismatch returns SOURCE_CHANGED. */
 #define SOURCE_IF_SESSION 0x40

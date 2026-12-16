@@ -40,7 +40,8 @@ the G4 package switch.
    reopen the same profile with compatible binaries and check a personal
    program, its committed data and an unfinished draft. Refuse a second
    simultaneous boot of the disk.
-2. **Import a checkout update.** Base the incoming tree on the previous
+2. **[Import a checkout update](running.md#update-development-source).**
+   Base the incoming tree on the previous
    upstream commit. Keep the person's [mirror](source.md#7-the-mirror),
    its session and `.base` untouched. Importing over personal `main`
    can silently delete names missing from the checkout. For an existing
@@ -52,7 +53,7 @@ the G4 package switch.
    Check a personal addition, an upstream deletion, independent edits
    in one namespace and a conflicting edit. Resume the pending merge
    after restart. Resolve it, commit the earlier draft and update again
-   with the previous session still open.
+   with the previous session still open. [Guest test](../tests/source-update.py)
 3. **Try the customized desktop.** Use the [G4 package checks](#remaining-work)
    below. Exercise a host upgrade separately from a ref change. A store
    can open even when the new compiler rejects old source. Test a graph
