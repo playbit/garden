@@ -8,21 +8,27 @@ fn view w int = {
   for t in 0..data.threads.len { if data.threads[t].state == data.Open then data.wantchanges t }
   ui.box { w = w, h = ui.FILL, padx = 4 } {
     ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
-      if files.requests then row 9 0 false { p =>
-        ui.icon ui.icons.PencilLine true
-        ui.text "Drawings" look.ONCHROME
-        if p.clicked then {
-          files.visible = true
-          keywish = HOMEKEYS
-          ui.letgo ()
-          ui.again ()
-        }
-      }
+      drawings ()
       sourcerow ()
       if !isclosed SOURCEROW then threads ()
       branch 2 0 DATAROW ui.icons.Folder "Data" PageData
       branch 3 0 INSTANCESROW ui.icons.Folder "Instances" PageInstances
       if !isclosed INSTANCESROW then for m in 0..data.nmachines { machine m }
+    }
+  }
+}
+
+-- Also reachable under the top bar when the sidebar is hidden.
+fn drawings = {
+  if files.requests then row 9 0 false { p =>
+    use std.ui
+    ui.icon ui.icons.PencilLine true
+    ui.text "Drawings" look.ONCHROME
+    if p.clicked then {
+      files.visible = true
+      keywish = HOMEKEYS
+      ui.letgo ()
+      ui.again ()
     }
   }
 }

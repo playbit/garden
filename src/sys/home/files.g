@@ -87,12 +87,18 @@ fn ask action Action = {
   } else dispatch action
 }
 
+-- Show the failure first, but let the person return to the live
+-- drawing to finish a stroke before retrying.
 fn done result opt std.fs.Status = {
   busy = false
   if let r = result then status = r else {
     status = std.fs.Offline
     answers = None
     requests = None
+  }
+  if status != std.fs.Ok || selected.id == 0 then {
+    browsing = true
+    listrolled = false
   }
   if status == std.fs.Ok || committed || unsaved then {
     editing = Browse
@@ -246,12 +252,13 @@ fn view = {
   let height = ui.min 789 (ui.winh - 2 * pad)
   let width = ui.min 456 (ui.winw - 2 * pad)
   let sheet = ui.min 760 (ui.winw - 2 * pad - (if compact then 0 else width + 24))
-  let filesonly = !paper || editing != Browse || unsaved
-  let canroll = editing == Browse && !busy && status == std.fs.Ok && !unsaved
+  let filesonly = !paper || editing != Browse
+  let canroll = editing == Browse && !busy
   let listup = canroll && (if compact && paper then !browsing && !rolled else listrolled)
   let sheetup = rolled || compact && !listup
   ui.box { w = ui.FILL, h = ui.FILL, row = !compact, pad = pad, gap = (if compact then 6 else 24), across = (if compact then ui.Center else ui.Start), along = (if compact then ui.Start else ui.Center), color = 0x3C00387536AE32D0 } {
-    let a = frame.window 21 "My Garden" width (ui.min 552 (height - (if compact && paper then 28 else 0))) (filesonly || browsing || sheetup) listup {
+    let title = if unsaved && listup then "My Garden (Save pending)" else "My Garden"
+    let a = frame.window 21 title width (ui.min 552 (height - (if compact && paper then 28 else 0))) (filesonly || browsing || sheetup) listup {
       browser ()
     }
     if a == frame.Close then leave ()

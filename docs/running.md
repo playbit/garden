@@ -1182,7 +1182,8 @@ restore it with the same pen. On a narrow display, click the other
 title to switch between the list and the drawing. The left square on
 a drawing saves and closes its view. On My Garden the left square,
 like **Home**, returns to the regular browser. Choose **Drawings** in
-the sidebar to come back. Use `drawings halt` to shut down.
+the sidebar to come back. When the sidebar is hidden, **Drawings**
+appears under the top bar. Use `drawings halt` to shut down.
 
 ### Sketch with two local views
 

@@ -293,6 +293,7 @@ fn screen = {
   }
   ui.box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
     topbar sw mw pw
+    if sw == 0 then sidebar.drawings ()
     ui.box { row = true, w = ui.FILL, h = ui.FILL } {
       if sw > 0 then sidebar.view sw
       ui.box { w = mw, h = ui.FILL, clip = true } {
