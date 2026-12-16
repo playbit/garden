@@ -14,6 +14,12 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_msg_recv((int64_t)boot->boot_cap, 1);
     SAY("wait: waiting for an event that cannot come\n");
     int64_t n = cell_wait();
+    /* A pull also reports the silent peer's exit. Only a knock wakes this test. */
+    const struct sys_event* e = cell_event_next();
+    if (e && e->kind == SYS_EVENT_CLOSED && e->endpoint == boot->boot_cap) {
+        cell_event_done();
+        n = cell_wait();
+    }
     SAY("wait: woke up\n");
     cell_exit(n > 0 ? 0 : 1);
 }
