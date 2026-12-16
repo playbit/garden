@@ -1250,7 +1250,7 @@ static char         want[WANT_MAX][80]; /* the conflicts, as "both a.f3" */
 static uint32_t     want_n;
 static char         got_lines[SERIAL];
 static uint32_t     got_len;
-static uint32_t merges[3]; /* clean, resolved, moved ref */
+static uint32_t     merges[3]; /* clean, resolved, moved ref */
 
 static int under(int i, int n) {
     for (int k = i; k >= 0; k = ns_parent[k]) {
@@ -2060,7 +2060,8 @@ static void directed(void) {
     expect(read_lines(READ_SHOW, "x", "x.mine.e", 0, serial_a), 0, "read the caller");
     need(strstr(serial_a, "@x.a") != NULL, "keep the missing name absolute");
     expect(read_lines(READ_HASH, "x", "x.mine.e", 0, serial_a), 1, "check the caller");
-    need(strstr(serial_a, "E007 x.mine.e:1 Unresolved @x.a") != NULL, "diagnose the missing target");
+    need(
+        strstr(serial_a, "E007 x.mine.e:1 Unresolved @x.a") != NULL, "diagnose the missing target");
     /* a bare name the merge reads otherwise: rebound */
     branch("fn a -> int = 1\n");
     expect(
