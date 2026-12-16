@@ -14,15 +14,6 @@ if [ -e "$profile/disk.version" ] || [ -L "$disk" ] || { [ -e "$disk" ] && [ ! -
   echo "Expected a development profile with an ordinary disk file in $profile" >&2
   exit 1
 fi
-if [ -e "$link" ] || [ -L "$link" ]; then
-  if [ "$(readlink "$link")" != "$disk" ]; then
-    echo "$link already belongs to another instance" >&2
-    exit 1
-  fi
-else
-  ln -s "$disk" "$link"
-fi
-
 # Publish only a complete store. An interruption leaves disk.img absent
 # and the next launch can start over. Import writes .base to its copy.
 if [ ! -e "$disk" ]; then
@@ -33,16 +24,24 @@ if [ ! -e "$disk" ]; then
     ln -s "$work/disk.img" "_build/$name.store.img"
     running=
     cleanup() {
-      if [ "$running" ]; then _build/garden halt -l 1 -n "$name" || return 1; fi
+      if [ "$running" ] && ! _build/garden halt -l 1 -n "$name"; then
+        echo "Could not confirm $name stopped. Keeping $work and its instance link." >&2
+        return 1
+      fi
       rm -f "_build/$name.store.img"
       rm -rf "$work"
     }
     trap cleanup EXIT
     cp -R src "$work/src"
     rm -f "$work/src/.base"
-    _build/garden boot -l 1 -n "$name" offscreen=1 service=0 network=0 gateway=0 source=1 \
-      _build/apps/gateway.g.bin _build/apps/source.bin
+    # Boot status 1 can leave an instance running after open (docs/m6.md).
     running=1
+    _build/garden boot -l 1 -n "$name" offscreen=1 service=0 network=0 gateway=0 source=1 \
+      _build/apps/gateway.g.bin _build/apps/source.bin || {
+        result=$?
+        if [ "$result" = 2 ]; then running=; fi
+        exit "$result"
+      }
     _build/garden src -n "$name" import "$work/src"
     _build/garden src -n "$name" merge upstream main
     _build/garden src -n "$name" abort mirror
@@ -51,4 +50,13 @@ if [ ! -e "$disk" ]; then
     ln "$work/disk.img" "$disk"
   )
 fi
+if [ -e "$link" ] || [ -L "$link" ]; then
+  if [ "$(readlink "$link")" != "$disk" ]; then
+    echo "$link already belongs to another instance" >&2
+    exit 1
+  fi
+else
+  ln -s "$disk" "$link"
+fi
+
 echo "Garden development disk: $disk"

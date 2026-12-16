@@ -250,12 +250,10 @@ for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPa
 // Different checkouts can point at the same profile. Resolve the named
 // instance link once, then hold the same disk lock as a packaged launch.
 let developmentProfile: Bool = {
-    guard standalone == nil, !incognito, let path = diskPath,
-          let profile = ProcessInfo.processInfo.environment["GARDEN_PROFILE"], !profile.isEmpty else { return false }
-    let home = URL(fileURLWithPath: profile).resolvingSymlinksInPath()
+    guard standalone == nil, !incognito, let path = diskPath, path.hasSuffix(".store.img") else { return false }
     let disk = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-    guard disk == home.appendingPathComponent("disk.img") else { return false }
-    lockProfileDisk(home.path)
+    guard disk.lastPathComponent == "disk.img" else { return false }
+    lockProfileDisk(disk.deletingLastPathComponent().path)
     diskPath = disk.path
     return true
 }()
