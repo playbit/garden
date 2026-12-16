@@ -1,115 +1,52 @@
 # The source graph, and a Garden that runs its own source
 
-The source cell stores and merges G definitions and maintains the app
-index. Linked instances exchange graph changes. On native Garden,
-Source sends its checked G output to Clang and LLD inside the guest.
-Explicit builds and starts share init’s authenticated binary cache.
-Boot slots and fallback are in use. A start replaces the cell at its label.
-A local G root boots by its source hash and chooses its children and their grants.
-On a local miss, Garden can fetch the published revision. The packaged desktop
-still uses its role line. [Composing a Garden in G](system.md) ·
-[Build protocol](source-build.md) · [Implementation plan](source_plan.md)
-
 ## Goal
 
-A person starts a Garden, changes its source, has it rebuilt and tries
-the change, in that Garden, with a way back when the change breaks it.
+Edit a program in a running Garden, try the change against the same data
+and keep a way back. For an app, [replace one cell](#replacing-an-app).
+For a system, [stage a root](#staging-and-boot) and restart the instance.
 
-Three statements carry the design:
-
-- **What a Garden runs is Garden code, named by a hash.** A compiled
-  binary is a cache entry, made when a hash is first started and thrown
-  away when nothing names it.
-- **An instance boots from one hash**, the hash of a function in the app
-  language. That **root function** is the configuration: which cells
-  start, from which programs, with which capabilities. There is no
-  configuration file and no list of options.
-- **The source is a graph in a store of the Garden**, with its history,
-  synced between Gardens like every other persistent thing, and mirrored
-  as a directory of text on the Mac so that a broken Garden never takes
-  the source with it.
-
-From inside a Garden everything can be changed except Bedrock, and under it
-the Linux kernel and `vzrun`. A root names the Bedrock binary it needs, and Bedrock
-executes that binary if its digest differs.
-
-In [the vision](project.md#the-vision) the graph is global. People keep
-their own indexes across devices and share programs by hash. This
-document describes the part one instance holds, how two instances
-exchange revisions and how an edit reaches a running cell. "A Garden"
-here means an instance. An object's content determines its identity.
-A program's hash covers everything it reaches. Only refs change, each
-written by one instance. [Open questions](project.md#7-open-questions)
+[Which first cell runs?](#8-init-and-the-root-function) ·
+[Who replaces Home?](#desktop-recovery) ·
+[What remains in G4?](source_plan.md#remaining-work)
 
 ## Scope
 
-- **In the language:** namespaces, one file per namespace, the
-  resolution rule, text and code hashes, and source hashes that pin dependencies
-  (sections 2 and 3).
-- **The graph:** definitions, namespaces and commits as content-addressed
-  objects in a tree store, refs, sessions, merge, the operations
-  (sections 4 to 6).
-- **The mirror:** export to and import from a directory, tested to
-  round-trip on every build (section 7).
-- **Init:** a cell that holds every root capability and runs the root
-  function; the binary cache; boot, restart and the way back (sections 8
-  and 9).
-- **Building:** the G front end in Source and a private Linux worker for Clang and LLD (section 10).
-- **Apps:** a program typed by its argument, an
-  app as a constant that names one, and the index a person's or an
-  agent's list of apps is read from (section 11).
-- [Home](home.md) covers the editor and launcher. The [sharing plan](sharing_plan.md)
-  covers accounts, discovery and Add by hash. The [language](lang_plan.md)
-  and [Bedrock](bedrock_plan.md) plans cover porting the runtime and Bedrock to G.
-- Other work outside this design includes native code generation, binary
-  sync, debug information, source
-  object collection, per-cell replacement on root change, line-level
-  merge within a definition and the Pi.
+This describes one instance's part of the [global graph](project.md#the-vision).
+For text and history see [names](#2-the-language-namespaces-and-files),
+[identity](#3-identity-text-code-and-source-hashes), [storage](#4-the-graph),
+[merge](#5-history-sync-and-merge), [operations](#6-the-operations) and the
+[Mac mirror](#7-the-mirror). For the remaining desktop conversion and
+launch by published name see the [plan](source_plan.md).
 
 ## 1) The model
 
-```mermaid
-flowchart TB
-  subgraph mac["the Mac"]
-    T["src/: one file per namespace, in git"] <-- "garden src import, export" --> G["garden"]
-    VZ["vzrun"]
-  end
-  subgraph garden["Garden"]
-    CC["guest Clang and LLD"]
-    BEDROCK["Bedrock: reads the boot space,<br/>starts init, gives it every root capability"]
-    I["init: the root function<br/>the binary cache, start by hash"]
-    S["source cell: the graph,<br/>the compiler's front end, C emission"]
-    C["compositor"]
-    W["gateway"]
-    R["replicator"]
-    A["programs"]
-    BEDROCK --> I
-    I --> S
-    I --> C
-    I --> W
-    I --> R
-    I --> A
-    S -- "a binary for a hash" --> I
-    W -- "the source operations" --> S
-    R -- "the graph's store, like every tree store" --> S
-  end
-  G -- "agent port" --> W
-  S -- "private build endpoint" --> CC
-```
+Source checks and stores G definitions. A mutable ref such as `main`
+selects an immutable tree. A function's source hash identifies it
+and its dependencies even after the ref moves. The
+[app index](#11-apps-what-a-person-or-an-agent-can-pick) offers programs
+at a ref's head. Its entries give checked **code** hashes.
 
-- **Bedrock** keeps mechanism and loses policy. It reads one small space,
-  starts one cell from the binary in it, and gives that cell every root
-  capability. It decides nothing about roles.
-- **Init** is the first cell Bedrock starts. Its program is the root
-  function. It owns the
-  binary cache, starts every other cell by hash, and tells Bedrock which
-  root to boot next time.
-- **The source cell** holds the graph and is the compiler: it parses
-  and checks what is put, computes the hashes, and turns a program's
-  hash into C. It alone holds the build port.
-- **Everything else** is a program started by hash, the compositor, the
-  gateway and the replicator among them. Until they are written in the
-  language they are binaries named by their content hash (section 8).
+For example, after editing Clicker, run the new revision at its old
+label. On a managed native boot `garden run tests.clicker.main main client`
+[holds the revision](source-build.md#selecting-a-runtime) through the build.
+The label selects data independently of code and executable bytes.
+
+```mermaid
+sequenceDiagram
+    CLI->>Gateway: Run tests.clicker.main at main as a client
+    Gateway->>Source: Link from one graph snapshot
+    Source->>Init: Look up code P and toolchain T
+    opt Cache miss
+        Source->>Worker: Checked C
+        Worker-->>Source: Executable bytes
+        Source->>Init: Admit verified build
+    end
+    Init-->>Source: Executable digest B
+    Source-->>Gateway: B
+    Gateway->>Init: START B at tests.clicker.main@main
+    Init-->>Gateway: New incarnation with committed data
+```
 
 ## 2) The language: namespaces and files
 
@@ -286,7 +223,7 @@ and its dependencies, described below. `lang/hash.c` defines text and code hashe
   and gives two members that hash alike no order that is not a name's.
 - **A program's hash** is the code hash of its root function. It covers
   every definition the program reaches and every program it starts
-  (section 8). It does not say what the program speaks on its boot
+  (section 11). It does not say what the program speaks on its boot
   endpoint when that type differs from another only by its name, which
   a code hash erases; the type of a `prog` says it (section 11).
 - **The schema hash** docs/lang.md 3 asks for is SHA-256 of a
@@ -342,7 +279,6 @@ texts to identify the definitions a person edited.
 
 A source hash can be fetched over a direct link or through the Garden AP
 from an online publisher. Published symbols such as `rsms/pong` are planned.
-A symbol would advance only after its reachable objects are available.
 A person could pin the resolved hash or follow the name for updates.
 [Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
 [Published symbols](source_plan.md#sharing-and-boot-from-a-source-root)
@@ -464,11 +400,8 @@ flowchart LR
   namespaces and definitions become the files of a tree in memory, a
   stored definition as its full form, and the compiler reads them as it
   reads `src/`: one unit. Nothing in the compiler is incremental to
-  keep in step. That was 2 ms for `src/` when the graph was made
-  (docs/measurements/l3c-source-graph.md). `src/` is now some 4,300
-  definitions, and reading it for a listing takes 114 ms in the source
-  cell on the Mac and about 2 s in a browser tab
-  (docs/measurements/source-kept-tree.md). So `show`, `find`, `list`
+  keep in step. As the tree grew, [repeated reads](measurements/source-kept-tree.md)
+  came to dominate listings. So `show`, `find`, `list`
   and `hash` keep the tree they read in the source cell's memory, and
   a later one of them takes it when its where names the same root,
   which names the same contents, and no operation began with
@@ -655,22 +588,17 @@ flowchart LR
 
 ## 6) The operations
 
-The source cell serves these over a Channel from the gateway, which
-forwards them from the agent port; `garden src <operation>` speaks them
-from a shell and `garden mcp` offers them as one tool, `garden_src`. The
-[Home namespace editor](home.md#editing-a-namespace) uses the same operations. A request is one `struct
-source_request` of 1,376 bytes (`cell/source.h`), the same bytes in the
-agent port's `AGENT_SOURCE` record and on the Channel: the gateway
-checks its size, its text's length and that its kind is an
-operation's and forwards it, and the source cell checks every field. A text, a put's or a replace-all's, a commit's
-message, an import's files or a piece of a blob put, travels in the gateway's transfer object,
-which carries a push's binary to init too: at most `SOURCE_TEXT_MAX`,
-1,047,200 bytes per request. A larger mirror sends consecutive pieces,
-each with the offset, total length and SHA-256 of the complete byte stream.
-The source cell holds one partial transfer in a private Memory object. Each
-nonfinal piece returns `SOURCE_CONTINUE` and leaves the graph
-untouched. The final piece must match the digest before the ordinary
-import runs.
+The [Home editor](home.md#editing-a-namespace), `garden src` and the
+`garden_src` MCP tool reach Source through the [gateway](m6.md#3-the-gateway).
+It passes the same [request struct](../cell/source.h) over the Channel
+after checking kind and lengths. Source validates every field. Put,
+replace-all, commit, import and blob text travel in the same transfer
+object as a binary push, up to `SOURCE_TEXT_MAX` bytes per request.
+
+A larger mirror import sends consecutive pieces with offset, total length and
+SHA-256 of the complete stream. Source holds one partial transfer in
+private Memory. Each nonfinal piece returns `SOURCE_CONTINUE` and leaves
+the graph untouched. Verify the final digest before import.
 A new transfer can replace an abandoned one. A writer whose offset or
 digest no longer matches must restart its transfer. The 16 MiB framed limit
 covers the compiler’s full source and all namespace paths. A blob put is
@@ -679,13 +607,10 @@ sender picked for the put, and the source
 cell holds none of them: it hands each to the file system and answers
 `SOURCE_CONTINUE`, and the piece that reaches the length seals the blob
 ([Storing and reading](file_system.md#blob-constants-in-g)).
-The answer is agent records, `AGENT_SOURCE_OUT` and
-`_ERR`, what the operation says and what is wrong, through lang's sinks
-(`lang/out.h`), and `_FILE` and `_BASE`, an export's, written into the
-cell's reply object and handed to the gateway a `PART` at a time, each
-taken before the object is written again, and a `DONE` with the status;
-the gateway checks every record's header before it copies the record
-to the port.
+
+Source writes [compiler output](../lang/out.h) and export records into its
+reply object, waiting for each `PART` to be taken before reuse. See
+[the port protocol](m6.md#3-the-gateway) for validation and replies.
 
 | operation | what it does |
 |---|---|
@@ -710,7 +635,7 @@ to the port.
 
 - **A namespace checks** when every definition in it resolves and
   types, its apps fit the app index (section 4's limits), and every
-  function named `main` or named by a `prog` (section 8) passes the
+  function named `main` or named by a `prog` (section 11) passes the
   whole-program checks as a program. Section 12
   asks what to demand of what no program reaches.
 - **A put may leave a session that does not check.** An edit of several
@@ -843,765 +768,302 @@ A successful PUT returns the tree hash for the next request.
 
 ## 8) Init and the root function
 
-```mermaid
-sequenceDiagram
-  participant V as Guest worker
-  participant S as Bedrock
-  participant B as the boot space
-  participant I as init
-  participant K as the binary cache
-  V->>S: the Linux kernel's line, system=<hash> or nothing
-  S->>B: the slot to boot: the root's hash, Bedrock's hash and binary, init's binary
-  S->>S: not that Bedrock: exec it#59; the binary's SHA-256 checked
-  S->>I: init from the binary#59; every root capability on its boot endpoint
-  I->>K: the binary for each program the root starts
-  I->>S: SPACE_OPEN for the role's heap and default store
-  I->>S: CELL_SPAWN with the Instance, binary, grants, descendant key, printed name and boot endpoint
-  I->>S: the child's capabilities as messages on that endpoint
-  Note over I: runs for the life of the instance: starts on request, hears every exit
-```
+Bedrock runs the [slot's pinned Bedrock and first cell](store.md#the-boot-space).
+The installed first cell holds Instance management rights and the
+writable boot Space, which can replace Bedrock itself. Selecting a G root cannot increase its grants.
 
-- **The root capabilities.** The first cell reads
-  [`std.instance.Boot`](../src/std/instance.g) with ordinary `recv`.
-  Bedrock tags the optional fields of each `struct sys_boot_message`
-  in attachment order. Display comes first, then Input for reading and
-  Input for writing, the public asset catalog when present and Instance
-  with READ and WRITE. A network boot includes the duplex UDP endpoint
-  **after** Instance in the same message. Each other port gets one
-  message and one duplex capability. The boot may also supply a Clipboard
-  device, GPU ring and filesystem options.
-  `WORDS` ends the initial grants with the boot Space, READ and WRITE
-  (section 9), the authority over what the next boot runs, Bedrock
-  included. On a test line its count tells how many `BINARY` messages
-  follow. The tags describe the grants supplied by the installed system.
-  They give no additional rights.
-  Init can keep a handle, move it, lend it, or duplicate a subset of its
-  rights. Input comes as separate read and write grants. The display owner
-  receives a nontransferable read clone. The gateway receives the input
-  injection grant. See [handle rights and loans](mailbox.md#5-handle-rights-moves-and-loans).
-- **Recovering the packaged desktop.** Init lends the compositor the Display and the
-  writable scene inspection Memory. The gateway keeps its read clone for the
-  lifetime of the instance. On an unexpected compositor exit, init stops each
-  attached graphical client by incarnation, including Home. It waits for their
-  exits and the return of both loans. The replacement receives fresh channels
-  to the GPU and clients. Home reconnects to the running gateway and to the AP
-  session when present. Init starts each client from the same binary, under
-  the same label and with the same RAM share. The compositor acknowledges its
-  first presentation on its boot channel. An intentional exit stays final.
-  If the replacement exits during startup, init takes the root-failure path.
+| Boot | First cell | What chooses the programs |
+|---|---|---|
+| Packaged (v2) | [C init](../apps/init.c) | The role line. Home owns the display unless an explicit compositor does. |
+| Source (v3), `wchan int` | C init | The G root may request desktop services once before sending `1` for readiness. Without services init answers PING and HALT. |
+| Source (v3), [startup record](system.md#two-handoffs-and-one-confirmation) | [G bootstrap](../src/sys/bootstrap.g) | The [offline root](system.md#booting-a-staged-system-offline) starts children from the staged catalog. No agent service. |
 
-  ```mermaid
-  sequenceDiagram
-    participant I as Init
-    participant S as Bedrock
-    participant C as Compositor
-    participant G as GPU cell
-    I->>S: Lend Display and scene Memory to compositor
-    S->>C: Deliver device grants
-    C--xS: Fault
-    S-->>I: Loan returns and compositor exit
-    I->>S: Stop attached clients by incarnation
-    S-->>I: Client exits
-    I->>G: End old stream and attach replacement
-    I->>S: Start replacement, lend devices, restart clients
-    C-->>I: First frame presented
-  ```
-- **Starting a cell.** Init selects the data for a role or app by opening
-  its heap and default store by label. It derives the key for descendant
-  tables from that label. The [root start](m6.md#5-cells-at-run-time)
-  moves both Spaces and any argument attachments on admission. Init
-  keeps the Cell handle it returns until it has handled the cell's
-  `EXITED` (docs/m6.md 5). A change of binary can therefore
-  keep the same data. For live services init can then send further
-  capabilities as boot messages. The compositor and the replicator
-  read the messages they read before init. The gateway reads one more,
-  a Channel to init, and asks init to start a cell, stop one or halt,
-  in place of calling Bedrock itself with the Instance's WRITE: only init
-  can wire what it starts. `fork=`, `snapshot=` and `discard=` stay
-  Bedrock's, for the bare form, and are refused beside an init until a run
-  needs both; a load's development start is the gateway's `discard`.
-- **Events follow the capability.** A frame goes to the cell that
-  holds the Display, an input record to the one that holds the Input to
-  read, and a port's bytes wake whoever holds RECV on its Channel.
-  `bedrock_display_holder` and `bedrock_input_holder` are what Bedrock last saw a
-  capability move to; no option sets them. One role stays a fact Bedrock
-  is told: the replicator's exclusion (docs/kvr.md decision 6,
-  `bedrock/space.c`) is about one cell writing other cells' stores, which no
-  capability expresses yet, so init names that cell with the flag.
-- **Exits** reach init, which holds the Instance, and init tells whoever
-  it wired to hear them: the compositor that a client is gone, the
-  gateway and the replicator that a cell exited. An `EXITED` that init's
-  boot queue has no room for is owed, and the cell's slot kept, until
-  the queue has (docs/m6.md 5): init hears every end, in order.
-- **Not Bedrock's:** the roles that `compositor=`, `gateway=`,
-  `replicator=` and `peer=` name, and the wiring behind them; those are
-  init's words. The ports stay `vzrun`'s to offer and Bedrock's to find.
-- **The bare form stays:** `bedrock <binary>...` with no init runs each binary
-  as a cell with no role, which is what the tests of M0 to M3 and most
-  of the store's need. A run that names a role or the peer names an
-  init with `first=<cell>`: Bedrock loads the other binaries into Memory
-  objects and gives them to init with the words of its line that name
-  cells, and init starts them. Init is the line's last binary and runs
-  in the last slot, so the other binaries run in the slots of their
-  places and a load at run time takes the slot it took before: an index
-  typed or printed today is the same index with init. A
-  line that names binaries is a test run and never reads the boot space
-  (section 9). The Linux kernel keeps `init=` and `root=` for itself and
-  hands neither to its init, so the words here are `first=` and, in
-  section 9, `system=`.
-- **The local G root.** An entry function declares its Bedrock requirement
-  with `bedrock p` as its first statement. The operand is the SHA-256
-  of the Bedrock executable, written as a lowercase hex string literal
-  or a G string constant. It is part of the checked function and its source
-  closure. The [offline first cell](system.md#two-handoffs-and-one-confirmation)
-  gives the root a record containing a readiness writer. With C init
-  the function takes a `wchan int`. Its SEND end
-  authorizes one readiness message, the integer 1. Before declaring
-  readiness the root may request a desktop once.
-- **Desktop services.** [The desktop root](../src/sys/desktop/root.g)
-  sends the checked identities in `Services` and a buffered reply writer.
-  Source is a content hash. The gateway, vault, clipboard and GPU relay
-  are G program hashes. Init resolves each program it starts in the
-  selected slot. The request supplies no executable bytes, labels or
-  flags. Init starts `source` and waits for its graph and retained runs.
-  Both boot paths then use the same session startup and private grants.
-  A missing GPU port or loss of Source, the gateway or the GPU relay
-  ends the source desktop.
-- **Home's store.** The G root uses `spawn prog home.session` and keeps
-  the Cell. Home can start while init prepares the session.
-  Every incarnation opens the child table `home` under `#system`.
-  A direct start labelled `#system.home` would open a different store.
-  After each spawn the root sends 2 and the writer of the
-  child's unbuffered channel. Init sends an empty channel reader with
-  RECV alone. After delivery, init checks that the live named child in
-  the root's share holds that exact reader and records its incarnation.
-  Only then does init send Home's prepared grants on the private channel
-  and lend the Display. Init refuses starts as busy until DISPLAY precedes any CLIENT.
-  The root cannot register clipboard clients or unlock the vault.
-- **Session clipboard.** Init starts [the clipboard](clipboard.md) under
-  `#clipboard`. An authenticated build of the image's clipboard is required
-  for a managed desktop and for access to the native device. Without the
-  compiler grant a desktop can still copy and paste locally. Init keeps the
-  administration channel and gives each Home incarnation a fresh private
-  port. The service and headless providers survive display recovery.
-- **Management authority.** Init starts the gateway directly with a
-  private boot endpoint. The gateway gets Instance READ and the Source
-  channel. With an agent port it also gets the port and Input WRITE.
-  Only a managed boot with the [verified compiler grant](source-build.md#the-private-compiler-endpoint)
-  and an authenticated build of the image's gateway program gets the
-  application management channel. Otherwise the only init request available over the agent port
-  is HALT. The root cannot choose a reader for these grants.
-  When the vault port is present on a verified desktop, init checks the
-  selected vault's build the same way before granting the port. It reuses
-  the vault's recorded label and [retirement protocol](vault.md#retiring-a-programs-stored-data).
-  Boot-slot management stays with the staging boot.
-- **The C bootstrap.** In a source slot, init admits the staged
-  G executables to the ordinary program catalog and directly starts the G
-  root under the reserved label `#system`. Ordinary app starts and retirement
-  exclude `#`, so the heap, default store and descendant table of an app
-  labelled `system` remain its own. Init gives the root the readiness endpoint
-  and keeps Instance WRITE and the boot space. Init copies
-  current to good on readiness only when Bedrock selected current
-  automatically for confirmation. The G root's exit ends init, so the
-  existing attempt and fallback policy applies. Packaged systems select
-  the same services using their role line.
+### Initial grants and tests
 
-Both desktops use [the same gateway entry](../src/sys/gateway.g).
-Init creates the scene Memory and connects Home to the gateway. Source-selected
-Home can inspect the instance and use Source. Its link cannot submit init
-requests for the operator and it receives no vault control. The G root
-can start other children before requesting desktop services. Bedrock chooses
-free slots for the services, and init targets controls at the recorded
-incarnation of each application. When a root declares readiness without
-asking for services, C init retains the agent port for PING and HALT.
-The offline G first cell drops that port.
+The first cell reads [`std.instance.Boot`](../src/std/instance.g) by
+ordinary `recv`. Bedrock tags optional attachments in order. Display,
+Input read and write, public assets and Instance READ and WRITE precede
+the optional duplex UDP endpoint. Other ports each have a message and
+duplex grant. The boot can also supply a Clipboard device, GPU ring
+and filesystem options. `WORDS` carries the boot Space and the count of
+`BINARY` messages to follow. Tags confer no additional rights.
+[Moves and loans](mailbox.md#5-handle-rights-moves-and-loans)
 
-Init acknowledges each Home's first shown frame on the supplied writer.
-The G root sends readiness once. If init processes the first Home's exit
-before it accepts readiness, it fails the boot even if it already
-acknowledged the frame. A cursor frame cannot confirm a boot. A sleeping
-display leaves the gateway available while confirmation waits.
+A binary on the command line bypasses slot selection. Bare tests run
+roleless cells directly. With roles or a peer, `first=<cell>` selects
+init in the last slot. It receives the other binaries as Memory and
+starts them in line order to preserve test indices. Keep `fork=`,
+`snapshot=` and `discard=` on bare runs. Development loads use gateway
+discard. Init wires the roles and peer ports. Frames, input and port
+wakes follow the actual holders. The replicator still needs an explicit
+flag for [writer exclusion](kvr.md).
 
-After confirmation the G root awaits Home's Cell and replaces a faulted
-owner only after receiving that owner's acknowledgement. A clean exit
-then ends the root.
-Init retains the display control writer and retires the old GPU stream
-and attached clients by incarnation.
-The replacement can wait on its private channel while init waits for both
-loan returns and client exits. Only then does init grant the devices again
-and reconnect the clients. Both boots handle build requests, cache exports
-and label replacement in the same event loop.
+When selected for a source boot, C init installs the staged G programs in the
+[catalog](source-build.md#where-a8g-and-g2-meet) and starts the root
+under `#system` with a readiness writer. A [`prog f`](lang.md#cells) in
+the root names the checked code hash of `f`. On both source paths the
+first cell ends when the root exits. [Restart and fallback](#staging-and-boot)
 
-```mermaid
-sequenceDiagram
-    Init->>Root: Start #system with bootstrap writer
-    Root->>Init: Services and reply writer
-    Init->>Source: Start exact front end and grant verified compiler if available
-    Source->>Init: CELL_READY after graph open
-    Init->>Clipboard: Private administration channel and optional device
-    Init->>GPU: Ring and port
-    Init->>Gateway: Inspector, scene reader, Source and operator grants
-    opt Verified management and vault port
-        Init->>Vault: Start exact vault and grant unlock source
-    end
-    Init->>Clipboard: Home port
-    Root->>Home: Spawn named child with reader
-    Root->>Init: 2 and writer after startup
-    Init->>Home: Nontransferable reader
-    Init->>Init: Verify holder and incarnation
-    Init->>Home: Boot reader with control, inspection link and clipboard port
-    Init->>Home: Display grants and GPU stream
-    Init->>Gateway: Home link
-    Home->>Init: First frame shown
-    Init->>Root: Presentation acknowledged
-    Root->>Init: 1
-    opt Automatic current
-        Init->>Init: Copy current to good
-    end
-    CLI->>Gateway: Start editor at notes
-    Gateway->>Init: Program hash and label
-    opt Cache miss
-        Init->>Source: Checked build
-        Source-->>Init: Verified result and binary pieces
-    end
-    Init->>Home: CLIENT with scene channel and incarnation
-    Init-->>Gateway: Started cell and incarnation
-    opt Home faults after presenting
-        Home-->>Root: Cell completion
-        Root->>Home: Spawn same named child
-        Root->>Init: Fresh offer
-        Init->>Init: Retire clients and GPU stream, await loan returns
-        Init->>Home: Checked grants and fresh connections
-        Home->>Init: First frame shown
-        Init->>Root: Presentation acknowledged
-    end
-```
+### Desktop services and authority
 
-- **C programs are leaves.** `make` writes an entry of kind
-  `binary` per C program into `src/c/`, which git ignores, since the
-  bytes depend on the machine that built them:
-  `src/c/compositor.binary.g` holds the binary's content hash. A one-app
-  C build refreshes its own leaf. A C basename must be a G namespace
-  component and be unique across `apps/` and `tests/`. On a
-  case-insensitive volume the publisher can restore the spelling of a
-  miscapitalized suffix when its bytes already match the expected digest.
-  Other contents at a conflicting suffix are refused before publication.
-  The desktop recipe copies the digest of `c.source` into a G string
-  constant. [`binary platform.SOURCE`](lang.md#cells) names that
-  content in the root's immutable closure. A later edit to the C leaf
-  cannot silently change the selected program.
+The [source desktop](../src/sys/desktop/root.g) can spawn children
+before requesting services. Its frozen `Services` record names Source by
+content digest and the gateway, vault, clipboard and GPU relay by code
+hash. The root supplies a buffered reply writer. C init resolves
+those identities in the selected slot and controls labels,
+flags and delivery. It waits for Source to open the graph and retained
+runs. Missing GPU port or loss of Source, gateway or GPU relay ends this
+desktop.
+
+Both desktops use [one gateway](../src/sys/gateway.g) and session setup.
+Init delivers restricted grants directly to the recipient.
+
+- The gateway gets Instance READ, a read clone of scene inspection Memory
+  and a channel to Source when present. An agent port adds Input WRITE.
+  Home can inspect and edit through its link without operator controls.
+- On the source desktop, application management requires the
+  [verified compiler grant](source-build.md#the-private-compiler-endpoint)
+  and an authenticated build of the image's gateway. Otherwise HALT is
+  the only init request over the agent port. Boot-slot management stays
+  with the staging boot.
+- Init verifies the vault before granting its port and preserves its
+  [label and retirement protocol](vault.md#retiring-a-programs-stored-data).
+  The managed desktop and native device require the image's verified
+  [clipboard](clipboard.md). Local copy and paste still work without
+  the compiler grant. Init keeps clipboard administration and gives
+  each Home a fresh private port. The root cannot register clients or
+  unlock the vault.
+
+### Desktop recovery
+
+On the packaged path C init supervises the display owner. On the
+source path the **G root decides whether to replace Home**. In both
+cases **C init collects the loans and reconnects clients**.
+
+1. The source root spawns `prog home.session` as child `home` and keeps
+   its Cell. This [child table](system.md#two-ways-to-start-a-program)
+   must survive replacement. For each attempt the root sends `2` and
+   the writer of the child's unbuffered channel. Init sends a reader
+   with RECV alone and checks that the live named child in the root's
+   share holds that exact reader. It records the incarnation before
+   delivering private grants. Client starts stay busy until DISPLAY.
+2. Init acknowledges the first shown frame. A cursor frame cannot count.
+   A sleeping display leaves the gateway available. Cell completion
+   before acknowledgement fails startup even with a frame in flight.
+   The root sends readiness once. If init handles the first Home's exit
+   before accepting readiness, boot still fails.
+3. After startup the root awaits Home. Only a fault permits replacement.
+   A clean exit ends the root. A failed replacement takes the
+   [root failure path](#staging-and-boot). A fresh offer can reach init
+   before the previous exit notice.
+4. Init retires the GPU stream, stops attached clients by incarnation
+   and waits for client exits and both loans, Display and writable
+   scene inspection Memory. Only then can it lend again. It supplies
+   fresh Input read authority, GPU and client connections, reconnects
+   Home to the gateway and any AP session, and restarts clients with the
+   same binary, label and RAM share. Clipboard and headless providers
+   survive.
+
+See [packaged Home rules](store.md#the-boot-space), the
+[desktop test](../tests/desktop-start.py) and the
+[proposed G supervisor](system.md#one-desktop-recovery).
+
+### C content leaves
+
+The build generates ignored `src/c/` entries of kind `binary`, including
+`src/c/source.binary.g`. A single C build refreshes its own leaf. Basenames
+must be valid G namespace components unique across `apps/` and `tests/`.
+On case-insensitive volumes the publisher may repair the suffix spelling
+only when the bytes match the expected digest. Conflicting contents
+refuse publication. The desktop recipe copies the digest of `c.source`
+into a G constant. [`binary platform.SOURCE`](lang.md#cells) pins those
+bytes in the closure even when the leaf changes.
 
 ## 9) The binary cache, boot and the way back
 
-On a stopped instance, `garden boot HASH` first boots with `system=HASH`.
-When the bootstrap reports a slot miss, the CLI starts a trusted management
-boot on the same disk and asks G4 to stage the local closure. Only a missing
-source object triggers Add by hash over a configured direct link or the AP.
-Source verifies the received objects and reconstructed bindings in its
-replica-local store. If the link ends after the last complete object and
-before END, a retry can verify the closure and install its pin offline.
-An Add keeps ownership of its installation across AP reconnects. On
-offline recovery, the management filesystem retains any missing public
-catalog payload before Source commits the installed pin.
-The builder checks the requested revision and the
-programs it names there, independently of the authored ref. After staging,
-the CLI halts management and boots the explicit selection. Current and good
-keep their existing selection and attempt counts. [Two-Garden recipe](running.md#boot-a-shared-g-system)
+### Replacing an app
 
-```mermaid
-sequenceDiagram
-    CLI->>Bootstrap: Boot system=HASH
-    alt Slot miss
-        CLI->>Init: Stage HASH on the same disk
-        alt Source closure missing
-            CLI->>Source: Add HASH
-            Source->>Publisher: Request missing source objects
-            Source->>Source: Reconstruct and verify closure
-            CLI->>Init: Stage HASH
-        end
-        Init->>Source: Build missing reachable code with local SDK
-        Init->>Init: Verify builds and commit trial
-        CLI->>Bootstrap: Boot system=HASH
-    end
-    Bootstrap->>Root: Start with readiness grant
-```
+[Gateway requests](m6.md#3-the-gateway) reach C init over a private
+channel. Init chooses the heap, default store and descendant key by label.
+It refuses system labels and labels containing `#`. An app named `system`
+cannot open or retire `#system`. See [independent starts](system.md#two-ways-to-start-a-program)
+for grant ownership and [M6](m6.md#5-cells-at-run-time) for admission
+and exit processing.
 
-For a local G system, `garden stage <source-hash>` asks the trusted source
-cell to walk that immutable closure and check its root. The result names
-the executable code hash for the existing toolchain-specific build cache.
-The root’s checked startup type selects the first cell. Both candidate
-images are pinned by digest in the build manifest. The compiler endpoint
-remains exclusive to the verified C bootstrap.
-The program’s authenticated metadata supplies the Bedrock requirement. This slice
-accepts the Bedrock in the local build manifest. Init follows the checked
-build edges and verifies each G binary and its program trailer. A content
-edge must match the manifest digest of the Source binary serving this build.
-Init copies those verified bytes to the cache and checks their digest again.
-It commits the [pairs of identities](store.md#the-boot-space) to trial. Each published program must fit one 2 MiB block. The slot holds
-only its code and binary hashes. The separate 1 MiB region for init in
-the [boot space](store.md#the-boot-space) is unchanged. The root entry must run
-without external namespace bindings. Ordinary code-hash starts and catalog
-lookups also check a declared Bedrock digest against the running binary’s digest. Staging
-checks that the image's public asset catalog covers each program's blob manifest. Each later boot uses that catalog, the
-slot and the local byte cache.
-[Local boot recipe](running.md#boot-a-local-g-system)
+1. Resolve the requested hash and prepare the executable, runtime, blobs
+   and pin capacity. At a live label have Bedrock check CPU compatibility,
+   direct entry and RAM share **before** retiring the writer.
+2. Stop that slot and incarnation. Drop temporary heap and store grants
+   before waiting for exit. Reopen committed data after the writer closes.
+   Even the same hash gets a new incarnation and the requested wiring.
+3. Only after successful wiring, pin the requested hash as `app/<label>`.
+   If final allocation or wiring fails after retirement, the label stays
+   idle and the previous pin stands. Exit and orderly reboot preserve the
+   pin. Explicit unpin releases it.
 
-```mermaid
-sequenceDiagram
-  participant D as Developer
-  participant I as C init
-  participant S as Source and local SDK
-  participant B as Boot space
-  participant F as Selected first cell
-  participant G as G root
-  D->>I: Stage source hash
-  I->>S: Verify source closure and Bedrock declaration
-  S-->>I: Root code hash
-  I->>S: Build uncached programs from this closure
-  S-->>I: Checked builds with Bedrock requirement and program edges
-  I->>B: Commit checked identities and bootstrap binaries to trial
-  D->>B: Select by hash or activate current
-  B->>F: Bedrock boots the selected slot
-  F->>G: Start root with readiness endpoint
-  G->>G: Spawn chosen child with channel grant and check reply
-  G-->>F: Ready
-  F->>B: Confirm an eligible automatic boot from current
-```
+[G3 exercises 100 edits](../tests/label-replacement.py). For retention
+across collection, including running cells, pins, staged programs, build
+edges and runtimes, see [the binary cache](store.md#the-binary-cache).
+Init collects on request or at the write cap. If it cannot authenticate
+compiled edges or read a slot, it must refuse before deleting anything.
 
-- **The cache is init's default store**, a plain map, not a tree, so
-  the replicator leaves it alone, and a private Space of that store for
-  each binary's bytes. It is derived data: a binary stored is committed
-  with its Space, without `SYNC`, a pin with the next commit, a
-  collection's or a halt's, and a root's binaries with `SYNC` where the
-  root is staged.
+### Staging and boot
 
-  | key | value |
-  |---|---|
-  | `i`, a binary's content hash | the binary's size and the id of the Space that holds its bytes |
-  | `i`, a program's code hash, a toolchain id | the content hash of the binary built for it, the count and list of program hashes it starts, the Bedrock hash it requires or zero |
-  | `p`, a name | a hash retained by a named pin, including `app/<label>`. What the boot space's three slots name needs no pin: a collection reads the slots |
+A G root must declare `bedrock p` as its first statement. Give the
+required executable’s SHA-256 as a lowercase hex string literal or G
+string constant. The declaration belongs to the checked closure.
+Staging accepts the local manifest's Bedrock.
+Program starts and catalog lookup check declared requirements against
+the running Bedrock.
 
-  The toolchain id is section 10's.
-- **What init serves**, to the gateway for the agent and to the source
-  cell, as records the step's note settles:
+1. **Stage.** `garden stage HASH` asks trusted Source to check the exact
+   source closure, independent of the author's current ref. The root must
+   run without external namespace bindings. Its checked startup type
+   selects one of the first cells pinned by the image manifest.
+   [C init](../apps/init.c) follows checked build edges, verifies G
+   executables and trailers and checks public asset coverage for each
+   [blob manifest](source-build.md#executables-with-blob-constants).
+   A content edge must name the manifest's serving Source binary.
+   Init copies and rehashes it. Commit trial only with durable dependencies.
+   [Slot limits and build identity](store.md#the-boot-space)
+2. **Select.** `system=HASH` runs a staged slot without counting an
+   attempt or promoting it. A miss refuses. On a stopped instance
+   `garden boot HASH` can recover that miss by staging on the same disk
+   in a trusted management boot. Only missing source triggers Add over
+   a configured direct link or AP. Halt management before retrying the
+   explicit boot. [Two-Garden recipe](running.md#boot-a-shared-g-system)
+3. **Activate.** Copy the selected slot into current and restart the
+   instance. Bedrock ends cells, flushes the store and executes itself
+   without test binaries or a preloaded catalog. It verifies the pinned
+   Bedrock and executes it from the writable initramfs if different.
+   A second mismatch powers off. The new cells reopen committed data.
+4. **Confirm or fall back.** Packaged activation checks the gateway's
+   pong and running slot before GOOD. A source root signals readiness
+   to its first cell. Only an eligible automatic boot confirms current.
+   The same source can have different build bindings. An unconfirmed
+   current gets two attempts when a valid alternative exists. The
+   [boot Space contract](store.md#the-boot-space) governs exact selection,
+   attempt write failure, confirmation, GPU ring return and restart on
+   first-cell exit. There is no hang timer. A hung root needs another
+   boot. Restage a root that has left all three slots.
 
-  | operation | what it does |
-  |---|---|
-  | `push` | a binary into the cache, named by its content hash |
-  | `start hash label` | a cell from the cache, a compositor's client when asked |
-  | `stop`, `halt` | a cell ended; the instance halted |
-  | `pin`, `unpin`, `binaries`, `collect` | the pins, the entries, a collection |
-  | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
-
-- **A binary is stored in a Space its entry names**, the store's own
-  rule for what is larger than a value (docs/kv.md 2). The maximum binary size follows
-  the loader's [initial RAM limit](../cell/init.h). A push
-  comes in pieces, a megabyte of the agent port's record each
-  (docs/m6.md 5). A collection retires a deleted entry's Space.
-  [Entries, Spaces and caps](store.md#the-binary-cache)
-- **What runs is what was named.** Init hashes a binary's bytes when it
-  fills a binary object from its Space and refuses an entry whose bytes
-  are not its key's, whoever wrote the store; a push of the true bytes
-  replaces it. And a label that a system cell runs under (init, the
-  compositor, the gateway, the replicator, the source cell) is not an
-  app's: a label names a heap and a default store, and init's is the
-  cache.
-- **Starting a hash:** a hit starts the binary. A miss asks the source
-  cell to build it and starts what comes back. A miss with no source
-  cell, no build port, or a build that fails is an error that names the
-  hash and the reason; nothing starts in its place.
-- **Collection** is mark and sweep over the cache alone. The roots are
-  the pins and the running cells. Init follows the programs a build
-  starts and the [runtime each binary names](store.md#the-binary-cache).
-  It deletes unreachable entries and compacts the store (`kv_compact`).
-  Init collects when asked and when a write finds the store at its cap.
-  Slots retain their binaries and the authenticated build records needed
-  to verify the local gateway, vault and clipboard on restart. On a boot without
-  a trusted compiler grant, collection refuses before deleting anything
-  if it encounters compiled rows whose edges it cannot authenticate.
-  The cap, 64 MiB, well
-  under the store's 512 MiB since a store is mapped whole, bounds every
-  write init makes, a pin as much as a push: a store that fills to its
-  last block cannot be compacted again.
-- **The boot space** is a raw space of three blocks whose id Bedrock
-  derives as it derives a heap's. Each block is a slot: the root's
-  hash, the required Bedrock hash and binary, init's binary and its
-  SHA-256, and a count of attempts. A packaged slot carries its role
-  line. A source slot carries its checked program list and build binding.
-  The slots are **current**, **good** and
-  **trial**. Bedrock reads the space with the store code it has, checks
-  every length in it as it checks anything a cell wrote, and parses no
-  key-value page. Init writes it, through a capability Bedrock gives init
-  alone: a cell that could write a slot would choose the Bedrock binary that runs
-  as PID 1, so no cell may open the boot space by its id. The slot's
-  bytes are docs/store.md's, "The boot space".
-- **Boot.** With no binary on its line Bedrock boots the boot space. While
-  good has yet to confirm the build in current, it adds one to current's
-  attempts and commits; if the count was already 2 it boots good
-  instead and says so, or current still when good holds no root, since
-  the count only chooses between the two. A current that was declared
-  good is not counted. It checks the binary's hash,
-  replaces itself when the slot names another Bedrock binary (the slot's binary
-  written to the root file system, which is the initramfs's and
-  writable, and executed from there; a life that was executed for a
-  slot and is still not running the required binary powers off), and starts init. With `system=<hash>` on
-  its line it boots the slot holding that hash, whichever of the three,
-  and refuses, naming the hash, when none does.
-- **When init ends**, by a fault or by exiting, a boot from a current
-  not yet declared good restarts as below while good holds another
-  root, which is what makes the second attempt and the fall to good
-  happen without anyone's hand. When there was nothing to fall back to
-  as the slot was chosen, the root declared good or good holding no
-  root, or the slot was chosen by `system=`, Bedrock says which root ended
-  and powers off. In a test run init's end ends the
-  run, as the last cell's does today.
-- **For a G system**, the root reports readiness on its granted endpoint.
-  For a packaged system, `garden activate` waits for the
-  gateway's pong after the restart, sees that the instance came up from
-  current, and tells init, which copies current to good and zeroes the
-  attempts. Init keeps no timer, so "no fault for a time" is not
-  something it can observe; a root that boots and then hangs is not
-  counted as failed until someone boots again. When the instance came
-  up from good instead, the activation failed and `garden` says so.
-- **Activating a root** is init writing it to current and asking Bedrock
-  to restart: `SYS_OP_INSTANCE_HALT` gains a restart, on which Bedrock ends every
-  cell, flushes the store and executes itself, which boots as above.
-  Cells come back from their committed heaps and stores. One mechanism
-  serves a new root, a new Bedrock binary and the way back. A restart gives the
-  new Bedrock no binaries and drops the test line's program catalog, so an
-  instance booted from a line installs its first root this way. A run
-  that made a GPU ring (`gpu=` or a source root with a GPU port) has
-  `vzrun` give the ring back first,
-  and powers off instead, saying so, when it does not (docs/m7.md 4). A
-  root older than good is staged again from its
-  parts; keeping the last few activated waits for a use.
-- **Replacing an app.** A label names its heap and default store.
-  Init prepares the executable and its blobs. At a live label it asks
-  Bedrock to check the image for this CPU, its direct entry and its
-  RAM share before stopping the previous cell by slot and incarnation.
-  Init drops its temporary heap and store grants before waiting for exit.
-  The successor opens the label’s committed state after the outgoing writer
-  closes. An explicit start of the same hash also starts a new incarnation
-  with the requested wiring. After wiring succeeds, init
-  pins the requested hash as `app/<label>`. The pin survives exit and an
-  orderly reboot. If final slot allocation or wiring fails after retirement,
-  the label becomes idle and the previous pin stays in place. An explicit
-  unpin releases it. Collection removes builds no root reaches.
-
-  ```mermaid
-  sequenceDiagram
-      participant Caller
-      participant Init
-      participant Old as Previous cell
-      Caller->>Init: START hash, label, wiring
-      Init->>Init: Verify build, blobs and pin capacity
-      opt Label is live
-          Init->>Old: STOP slot and incarnation
-          Old-->>Init: EXITED
-      end
-      Init->>Init: Start and wire cell
-      Init->>Init: Pin app/label to requested hash
-      Init-->>Caller: Cell index and incarnation
-  ```
-- **Trying a change** uses what exists. The root is staged, which
-  writes the trial slot; an instance booted `incognito=1` with
-  `system=<hash>` then runs it on a clone of the store image and throws
-  the clone away (docs/vzrun.md 2); `garden try <hash>` is the two
-  together. The real instance activates a root that was tried.
+Add keeps the installation across AP reconnects. If the link ends after
+the last object but before END, Source can verify the closure on retry
+offline. The management filesystem retains missing public catalog payloads
+before Source commits the installed pin. [Source transfer](#sharing-source-by-hash)
 
 ## 10) Building
 
-On a trusted Mac boot, `garden src build <program> [<where>]` builds from
-the instance's graph and prints a local binary path named by SHA-256.
-The default revision is `main`. A hash-only start looks in init's authenticated
-cache, then asks Source to find and build the checked program. [Explicit build and wire format](source-build.md)
+| Request | Resolution |
+|---|---|
+| `garden src build <program> [<where>]` | Export verified bytes to a local path named by digest. Defaults to `main`. |
+| Start code hash P | Use the authenticated binding for P and toolchain T or ask Source to build. |
+| Start byte digest B | Use locally verified executable bytes. No compiler required. |
+| [Checked START](source-build.md#selecting-a-runtime) | Link and start in one gateway turn so collection cannot intervene. |
+| [`spawn prog`](source-build.md#where-a8g-and-g2-meet) | Bedrock resolves the code hash in its private catalog. On a runtime miss it asks init for verified publication. |
 
-```mermaid
-sequenceDiagram
-  participant I as init
-  participant S as source cell
-  participant V as guest worker
-  participant C as fresh Clang and LLD processes
-  I->>S: build this hash
-  S->>S: the program's definitions from the graph#59; check#59; emit C
-  S->>V: BUILD, the C (build port)
-  V->>C: the cell flags, the runtime's headers and objects
-  C-->>V: a binary, or diagnostics
-  V-->>S: BINARY or ERROR
-  S-->>I: the binary and what it starts, into the cache
-```
-
-- **The compiler runs in the source cell.** `lang/` is C with a small
-  need of a C library, which a freestanding shim gives it
-  (`lang/cell/libc.c`, formatting and strings, no streams); its input is
-  the graph in place of a file. It is the whole front end: parse,
-  resolve, check, the memory model, the coroutines, C emission. The
-  language's diagnostics all come from here.
-- **The Linux worker compiles the C.** Only Source receives the compiler
-  endpoint. The worker starts Clang and LLD separately, using the headers,
-  flags and runtime objects shipped in the image.
-- **The toolchain identity** covers the Source binary and the guest SDK.
-  Init admits a build under that identity and the checked program hash.
-  A subsequent export or start can reuse the same verified binary.
-- **A code generator of our own** replaces "emit C, send it out" with
-  "emit aarch64" in the same cell, and the port goes. Nothing else in
-  this document changes when it does.
+Source checks the graph and emits C using the [shared front end](../lang/)
+and its [freestanding shim](../lang/cell/libc.c). Only verified Source gets the
+[private endpoint](source-build.md#the-private-compiler-endpoint)
+for guest Clang and LLD. The [build protocol](source-build.md#from-clicker-in-the-app-index-to-an-executable)
+defines T, authentication and failure handling. A missing build with no
+compiler or a failed build returns the requested hash and reason.
+An unauthenticated binding is a miss. A corrupt fill fails this start.
+Keep the pin so a later attempt can rebuild. Bare tests can pre-enroll
+a program with `run.sh prog=<binary>`.
 
 ## 11) Apps: what a person or an agent can pick
 
-```mermaid
-flowchart LR
-  K["const APP App<br/>name, about, main = prog main"] -- "a ref advances:<br/>checked and folded" --> X["the app index, root 1<br/>a header a ref, an entry an app<br/>key: a, ref, SHA-256 of the full name<br/>value: schema, record, full name"]
-  X -- "apps ref" --> S["source cell"]
-  S --> W["gateway"]
-  W -- "agent port" --> M["garden src apps<br/>garden_apps"]
-  S -.-> L["a launcher, later"]
-  M -- "start hash label, as a client" --> I["init"]
-  L -.-> I
+[Clicker](../src/tests/clicker.g) advertises a program by naming it in
+a constant of the root namespace's [`App` type](../src/prelude.g).
+
+```g
+const APP App = App {
+  name = "Clicker",
+  about = "Twelve rects that turn on and off at a click",
+  main = prog main }
 ```
 
-- **Program identity and interface.** `prog f` contains the 32-byte code
-  identity of a separately built function. Its parameter determines the
-  `T` of `prog T`. The zero-argument form is `prog0`. A program that takes
-  a reader for a byte protocol has type `prog rchan arr byte`. A pinned
-  native binary's digest is an `arr 32 byte`.
-  [Program calls](lang.md#cells)
-- **The desktop contract.** An indexed app accepts `std.start.Grants`.
-  The launcher selects which connections to offer. A desktop entry
-  can take the pair it needs and call any ordinary function with it.
-  The declared parameter identifies a possible caller. The structural
-  hash checks transfer compatibility. Only the actual handles provide rights.
-- **An app is a constant** of the type `App`, a record in the root
-  namespace, that names a program:
+The checker requires `prog std.start.Grants`. The launcher chooses the
+label and actual [connections](system.md#desktop-grants). Several records
+can name one program. Editing the description leaves the program hash
+unchanged. Editing reachable code changes the folded program hash even
+when the constant's text stays the same. An unlisted G function or
+C binary can still start by hash or full name.
 
-  ```
-  type App = rec
-    name buffer 64 byte,
-    about buffer 256 byte,
-    main prog std.start.Grants
+### Index invariant
 
-  const APP App = App {
-    name = "Clicker",
-    about = "Twelve rects that turn on and off at a click",
-    main = prog main }
-  ```
+Each ref's index equals a scan of its head's `App` constants. A tree
+without a root `App` record has none. Fold during the whole-tree check
+and publish with the advancing ref, including fast-forwards, merges
+and replicated changes. Rewrite changed entries only. The [tree limits](#4-the-graph)
+apply at check time (`E004`). A merge exceeding them stays in a session.
 
-  `App` is in `src/prelude.g`, on one line, and `tests.clicker.APP` is
-  the first app. A tree whose root `App` is no `rec`, or that has none,
-  has no apps. `App`'s fields are fixed-size, so that `decode App` reads
-  an entry in place: `name` and `about` are counted `buffer`s, 64 bytes for a
-  line of a list and 256 for a sentence or two, and the record is 368
-  bytes, C's layout, `name` at 0, `about` at 72 and `main` at 336. It
-  has no label, which the starter chooses as `garden start` has it; no
-  icon, which arrives with what draws one; and no version, which the
-  entry's schema says. An app is a constant of a record (docs/lang.md
-  2, "Definitions"), which the checker folds; the emitter refuses one in
-  a program (`E036`) until a program reads one, and the index is its
-  reader. A function is an app because such a constant names it:
-  - What the list shows is not in the program's hash. A new name or
-    description changes the constant's code hash and leaves the
-    program's, so its cached binary and every root that names it stand.
-  - The record grows by a field without a change to the grammar, and a
-    field arrives with what reads it: an icon with the launcher that
-    draws one.
-  - A function that could be started and has no record is not offered,
-    and two records may name one function.
-  - `main` is a `prog std.start.Grants`, so an app is a compositor's client. A
-    C program has no `App` and is in no list of apps; it is started by
-    its hash or its full name, below.
-- **The app index** is what a list reads. For each ref of this Garden
-  it holds a header, at key `a`, the ref's name and a zero byte, with
-  the commit its entries were folded from and their count; and one
-  entry per constant of the root namespace's `App` at the ref's head,
-  at that key and SHA-256 of the constant's full name, which can be
-  longer than a key holds. An entry is its version and lengths, the
-  schema, the constant's folded value in the bytes `encode` gives a
-  record, and the full name
-  (docs/store.md, "The source graph"), so that a program in the
-  language lists the apps with one scan of a range and `decode`s the
-  record of each entry whose schema is its `App`. The entry holds the
-  program's hash, since `prog` folded it into the record.
-  - It is in root 1 of the source cell's store, beside the sessions,
-    and is never synced. It is derived data (decision 8), and two
-    Gardens' heads differ: a synced entry would be one key with two
-    writers, which section 4 keeps out of the synced root.
-  - The source cell writes it in the store commit that advances the
-    ref, whether by a commit, a merge or the replicator's notice, so
-    the index is never ahead of or behind the head. On the Mac every
-    advance of a ref, a commit, a fast-forward and an automatic merge
-    commit, folds the apps after step 1 of the tree's check that it
-    runs anyway, when every definition is checked in one checker, so
-    that the fold costs the hashing of each app's program and no second
-    check; and writes the ref's range in a transaction of root 1 right
-    after the one of root 0 that moved the ref, the file holding both
-    or neither. The limits of section 4 are the tree's check's, each an
-    `E004` at the constant, so a tree past one does not check: no ref
-    advances to it, and a merge that makes one is a merge session, in
-    which apps can be deleted. The fold fails only for a fault.
-  - An entry is written again when its bytes change: when the record
-    was edited, or when anything its program reaches was, which changes
-    the program's hash in it and which the constant's own text does not
-    show. The constant's own code hash is not in it: it is a function of
-    the schema and the record.
-  - **The schema** is the code hash of the `App` the entry was folded
-    with, as a persistent root's entry carries its type's
-    (docs/store.md), since the language keeps no version numbers for
-    its data. A code hash is structural, so a reader decodes an entry
-    exactly when its schema is the code hash of the `App` it was built
-    with, where a check of the size alone would decode a record whose
-    fields were reordered, or retyped at one size, into garbage. `lang`'s
-    reader holds the code hash of `src/prelude.g`'s `App`, and `make`
-    fails when the two part, so that a field arrives with what reads
-    it; an entry of another `App` is listed by its full name and its
-    schema. At a ref's head the index holds the head's `App`, so a
-    reader of another is a program built from another commit.
-  - **The invariant:** a ref's entries are what a scan of its head's
-    constants of the type `App` gives. An index whose header is
-    missing, as a store's from before the index is, is of another
-    version, names another commit than the head or counts other than
-    the entries in its range is written again from that scan when
-    `apps` reads it. The graph's model test compares the index with the scan after
-    every commit, fast-forward and merge, 442 times a run, and has
-    `apps` give back the index of a header it dropped.
-- **The list.** `apps ref` (section 6) answers from the index. On the
-  Mac `lang graph <store> apps <ref>` prints a line per app in the
-  order of the full names, `tests.clicker.APP <the program's hash>
-  Clicker -- Twelve rects that turn on and off at a click`, and `lang
-  apps <directory>` the same of a directory, by the scan. In an
-  instance `garden src apps <ref>` prints the index for that ref.
-  Standalone and graph-only MCP sessions answer `garden_apps` from the
-  instance's index at `main`. The repository server reads the same index
-  when the call names an instance. With the argument omitted it lists local apps. [MCP implementation](../host/macos/cli/mcp.swift)
-- **Starting.** What the list gives is started by its hash as a
-  compositor's client, `start hash label` of section 9, since the list
-  holds clients alone. A program with no record is started by its hash,
-  or by its full name: `hash name` (section 6) and then the same
-  start, which `garden start` and `garden_start` do when given a name
-  where they take a hash. A `binary` entry's `hash` is the binary's
-  content hash, so a C program is started by name the same way.
-  Whoever starts by hash or by name says whether the cell is a client,
-  as `garden start` has it today: no record says it for them.
-- **In the language a program is spawned.** A caller can use a named
-  function, a `prog T` with one transferable argument of type `T`,
-  or a `prog0` with no argument. The optional name and namespace
-  bindings follow the [cell rules](lang.md#cells).
-  `start` is the name of init's operation and of `garden`'s command,
-  and no word of the language.
-- **A program named in source is pinned.** `prog f` folds the
-  program's hash where its starter is compiled, so a starter that names
-  a program starts that version until it is compiled again, which a
-  change to the program brings about: the code hash of whatever holds
-  the `prog` covers what the program reaches. The compiler checks there
-  what it can, among it the namespaces the program's persistent roots
-  need (docs/lang.md 3). A start by a hash or a name that arrived as
-  data, a launcher's, is checked when it runs, and that check is the
-  guard in both cases: the binary lists the namespaces it needs, and a
-  start that binds too few is refused with a message that names the
-  program and the namespace, `chess needs shared`.
-- **Lookup for program spawn (A8g).** Three SHA-256 identities have
-  different inputs. `prog f` hashes the checked code graph rooted at
-  `f`. Home shares the source graph hash that identifies retrievable
-  source. Init’s PUSH and binary cache verify SHA-256 over the flat
-  binary bytes. A binary built from `f` carries its code hash, a
-  structural digest of the entry argument, and its implicit naming
-  information in its program trailer. The code hash covers the namespace
-  when it can affect the child name or relative persistent keys. A named
-  entry publishes this trailer when it has a checked `prog T` or `prog0` interface.
-  Its namespace declaration lists
-  access by main and the same-binary spawn entries.
-  A caller identifies the program by code hash. After resolving it to a
-  trusted binary, Bedrock checks its argument type and namespace
-  declaration before transferring the value. A8g resolves the hash in
-  a private catalog. The boot operator can pre-enroll a binary with
-  `run.sh prog=<binary>`. For a runtime miss Bedrock asks init.
-  Init verifies the (code hash, toolchain ID) binding or builds it, then
-  publishes frozen executable and blob Memory. Bedrock checks
-  the program identity, expected argument type and binary hash before publication.
+The index is derived in local root 1. Syncing it would give replicas
+with different heads competing writers. On read, rebuild a missing,
+obsolete or inconsistent header (wrong commit or count) from the scan.
+Decode only the expected schema. For another schema report full name
+and schema. The build checks the reader against the prelude.
+[Stored keys and layout](store.md#the-source-graph) ·
+[Index implementation](../lang/index.c) · [Model test](../lang/test/graph_test.c)
 
-  ```mermaid
-  flowchart LR
-    F["G target"] --> B["Separately built binary and interface"]
-    F --> P["Caller embeds code hash"]
-    B --> C["Bedrock program catalog"]
-    P --> I["Init resolves P at the active toolchain"]
-    I -->|Verified publication| C
-    P --> S["CELL_SPAWN resolves the code hash"]
-    C --> S
-    S --> V["Check the selected binary's argument type, attachment rights and namespace names"]
-    V --> K["Child main with owned argument and committed snapshot"]
-  ```
+### Listing and launching
 
-- **A launcher in Garden** is not in this plan. It will be a
-  compositor's client that reads the index through `apps` and asks
-  init to start what was picked, with two fields beside the list, one
-  for a hash and one for a full name. The field for a hash starts what
-  this instance's cache or graph holds. The vision's "Add by hash..."
-  (docs/project.md, "The vision") asks more of it: a hash the instance
-  never held, whose source arrives from the global graph and stays in
-  the person's index (section 12).
+- `lang apps <directory>` scans files. `lang graph <store> apps <ref>`
+  and `garden src apps <ref>` read the index in full-name order.
+  For instance versus local listings see [`garden_apps`](m6.md#7-garden-on-the-mac).
+- `garden start` and `garden_start` resolve full names to a code or
+  content hash. The caller requests client wiring explicitly. See
+  [Home's Run](m6.md#3-the-gateway) for a checked launch from the editor.
+- In G, [`prog f`](lang.md#cells) pins the version when compiling its
+  caller. A program received as data still needs runtime checks. Bedrock
+  checks the entry argument, actual attachments and required namespace
+  bindings before transfer. A missing binding names the program and
+  namespace. Recognizing an [unfamiliar protocol](source_plan.md#launching-an-unfamiliar-program)
+  is separate from admitting a structurally compatible value.
 
 ## 12) Acceptance and open questions
 
-The end state, each item to be met on the Mac and written up with its
-step:
+Keep these Mac acceptance checks when changing the system. The numbers
+are cited by the build and tests. [Remaining work](source_plan.md)
 
-1. `make` imports `src/`, exports it byte for byte and imports
-   again for the same root hash. Met in L3c: `lang/roundtrip.sh src`
-   in every build (docs/measurements/l3c-source-graph.md).
-2. A type renamed across the tree changes text hashes and no code hash;
-   two functions that differ only in the names of their locals have one
-   code hash; a changed function changes the code hash of every program
-   that reaches it and of no other.
-3. Two sessions that edit different definitions merge without a
-   conflict; two that edit one definition differently conflict by name;
-   a clean merge that does not check is not committed. Two that each
-   add three definitions at the end of one namespace merge with each
-   side's three together, in the same order on both Gardens, and one
-   that moves a definition the other edits merges to the edit in the
-   new place. Met in L4: the model test's second phase and its directed
-   cases (`_build/graphtest`, lang/test/graph_test.c;
-   docs/measurements/l4-merge.md has the costs).
-4. Two Gardens linked by `garden link` that each commit to `main`
-   end on one commit, the same on both. Met in G1: two instances with a
-   gateway, a replicator and a source cell, a commit on each at once,
-   and each source cell's meet made the same automatic merge commit,
-   both heads on it 32 ms after the commits returned
-   (docs/measurements/g1-source-cell.md); `_build/graphtest` has the
-   same without a Garden.
-5. Every test recipe of AGENTS.md 4 that names a role runs through init
-   as it is typed today: each cell prints the lines it prints today and
-   `frames=` gives the same hashes. Bedrock's own lines change only where
-   they say who started a cell, and the step lists each.
-6. A root whose init faults is tried twice and the instance comes up on
-   the good root, saying so, with nobody booting it again by hand.
-7. A definition of an app put through `garden src`, committed and
-   built, runs in the instance without a reboot of the VM. A root that
-   names a rebuilt compositor is tried, activated, and the root before
-   it staged and activated again by its hash.
-8. The cache after 100 edits and a collection holds the binaries the pins
-   reach and no other.
-9. A root that names a different Bedrock binary boots under that binary.
-10. The numbers of AGENTS.md 2.5, in docs/measurements/: `tests/hello`
-    before and after init; a start by hash on a hit against
-    a root's `CELL_SPAWN` from bytes today; a build through the port; a restart; the import
-    of the tree; a collection; a commit with the app index against one
-    without, measured in L5 (docs/measurements/l5-app-index.md).
-11. An agent lists an instance's apps through `garden mcp` and starts
-    one by the hash listed. An edit of that app's function, committed,
-    changes the hash its entry gives and nothing else in it; an edit of
-    its description changes the entry and not the program's hash. A
-    function with no record is not listed and starts by its full name,
-    and so does a C program. An `App` that names a program of another
-    argument type is refused by the checker. Met on the Mac in L5.
-    `lang/roundtrip.sh` compares the committed index of `src/` with its
-    directory scan and checks Clicker's program
-    hash and metadata. In `lang/test.sh` a two-app fixture checks the
-    effects of program and description edits and a branch on both entries.
-    An `App` with a program of the wrong argument type is `E008`
-    (lang/test/err_const_app.g).
-    The [G3 VM test](../tests/label-replacement.py) exercises the instance
-    index through MCP, replacement by its listed hash, full-name starts
-    for unlisted G and C programs, persisted state and collection.
+1. [Round-trip](../lang/roundtrip.sh) `src/` on every build. Import,
+   export byte for byte and reimport for the same root.
+   [L3c](measurements/l3c-source-graph.md)
+2. Rename a type across the tree. Text hashes change and code hashes
+   stay fixed. Two functions differing only in local names share a code hash.
+   Changing a function's behavior changes exactly the programs that reach it.
+3. [Merge tests](../lang/test/graph_test.c) cover disjoint definitions,
+   same-name conflicts and refusal to commit a clean but ill-typed
+   merge. Two concurrent three-definition appends stay grouped in the
+   same order on both peers. Moving a definition preserves the other
+   side's edit at the new location. [L4](measurements/l4-merge.md)
+4. Concurrent `main` commits on two linked Gardens converge on the
+   same merge commit. [G1](measurements/g1-source-cell.md)
+5. Preserve role recipes through init, including cell output, exit
+   status and `frames=` hashes. Only Bedrock lines identifying the
+   starter may change. List each one.
+   [S1](measurements/s1-init-roles.md)
+6. With a distinct good build, fault the unconfirmed first cell twice.
+   Report fallback and boot good automatically. [Recovery test](../tests/bootstrap.py)
+7. Edit, commit, build and run an app through `garden src` without
+   rebooting the VM. Try and activate a rebuilt compositor, then restage
+   and activate the previous root by hash. [G3](measurements/g3-label-replacement.md)
+8. After 100 edits and collection on the test fixture, retain exactly
+   the binaries reachable from pins. [VM test](../tests/label-replacement.py)
+9. Boot a root requiring a different Bedrock under its pinned binary.
+10. Follow [measurement policy](../AGENTS.md#25-measurement-is-part-of-the-work).
+    Compare hello before and after init (S1), [cache hits against spawn
+    from bytes](measurements/s2-image-cache.md) and [commits with and
+    without the index](measurements/l5-app-index.md). Measure import
+    (L3c), [guest builds](measurements/g2-build-workspace.md),
+    [collection](measurements/g2-init-cache.md) and [restart](measurements/s3-boot-space.md).
+11. List apps via MCP and start by the listed hash. A program edit
+    changes only that field. A description edit leaves it alone.
+    Start unlisted G and C programs by full name. Reject a wrong
+    argument type with `E008`. Compare the committed index with a
+    directory scan, including Clicker's hash and metadata. Check both
+    entries across edits and a branch in the [two-app fixture](../lang/test.sh).
 
 Open:
 
@@ -1632,11 +1094,9 @@ Open:
 - Whether a failed check should print the function's code hash in place
   of its name, with `garden console` resolving it through the graph, so
   that renaming a function rebuilds nothing either.
-- Whether the emitter should emit by code hash, one copy for two
-  definitions of one code hash, so that equal code hashes mean equal
-  bytes with no exception. The binary cache is right either way, since
-  either binary is the program; the step that keys the cache by the
-  code hash (docs/source_plan.md G2) is where it would matter first.
+- Should the emitter deduplicate definitions by code hash so equal
+  hashes always give equal bytes? The [cache](#10-building) can reuse
+  either verified build.
 - Who may advance a ref. A [saved program record](spaces.md#what-a-fileref-names)
   can select a hash. Editing the record cannot advance a Source ref.
   Today the instances whose refs meet are whichever two are linked. Bootstrap
@@ -1663,7 +1123,8 @@ Open:
   the language cannot yet write.
 - Whether a run with a window restarts cleanly after Bedrock executes
   itself. The console ports and the Display, which is in memory, reopen
-  (docs/measurements/s3-boot-space.md); `display=1` is not tried.
+  in the [S3 trials](measurements/s3-boot-space.md). Those trials did
+  not exercise `display=1`.
 
 ## 13) Decisions
 
@@ -1702,14 +1163,14 @@ Open:
    a start fills on a miss, and that can be collected.
 7. **A binary is stored in a Space its entry names**, whatever its
    size, so that there is one way to store one and one way to read it.
-8. **All persistent data syncs; caches do not.** Binaries may sync between
-   compatible Gardens later.
+8. **Replicate graph history and refs.** Keep sessions, derived
+   indexes and the binary cache local. [Graph roots](#4-the-graph)
 9. **Source is the only compiler caller.** The Linux worker runs inside
    Garden and accepts the checked emitter output on its private endpoint.
-10. **Only Bedrock is fixed from inside**, and it replaces itself with the
-    one a root requires.
+10. **Pin Bedrock with the root.** Only the boot Space writer can
+    select a replacement. [Boot contract](store.md#the-boot-space)
 
-Each of these is open to being overruled:
+Decisions 11–53 can be revisited.
 
 11. **History is commit objects, not key-value forks or snapshots.** A
     store has 16 roots, a revision is the store's durability and not a
@@ -1723,35 +1184,31 @@ Each of these is open to being overruled:
 14. **Refs are per replica, and an automatic merge commit is a function
     of its parents**, so that last-writer-wins never drops a commit and
     two Gardens converge without a coordinator.
-15. **Init owns the binary cache.** It reads the cache on every start.
+15. **C init owns the binary cache.** [Offline G boot](system.md#use-the-existing-storage) only reads it.
 16. **The source cell is the compiler.** A put must parse and check, so
     the graph's holder needs the front end; one cell then holds the
     build port.
-17. **The selected first cell starts a local G root** with its readiness
-    channel. The G root starts its children. C init wires packaged systems.
-    [G4](source_plan.md#g4-the-root-function-in-the-language) tracks the desktop conversion.
+17. **Separate the installed first cell from the selected root.**
+    [Boot interfaces](#8-init-and-the-root-function)
 18. **A function's own name is in its code hash** while the emitted code
     prints it.
-19. **C programs are `binary` entries**, so that a root's hash covers the
-    compositor it starts and the way back brings the old one with it.
+19. **Pin C dependencies by content** so rollback restores the
+    original bytes. [Generated leaves](#c-content-leaves)
 20. **A new root restarts the instance; a changed app restarts the
     app.** Replacing only the changed cells waits for replacement in
     place.
 21. **Trying a root is an incognito instance**, which exists, over forks
     inside one instance, which would be new.
-22. **An allow-list for `asm`**, over a deny-list (section 10).
+22. **A9 requires an explicit [`asm` allow-list](source-build.md#the-private-compiler-endpoint).**
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
-24. **The binary cache stores a binary in one commit** with its entry.
-    A build's result is bounded sooner, at 16 MiB
-    less its digest, by the buffer the source cell takes it in.
-25. **Events follow the capability; the replicator alone is named by a
-    flag.** Bedrock stops knowing who the compositor and the gateway are.
-    Its exclusion rule for the replicator has no capability to hang on
-    yet.
-26. **Three boot slots, and Bedrock restarts when init ends**, so that a
-    root can be tried before it is current and the way back needs no
-    hand.
+24. **Commit each binary with its entry.** The [build reply](source-build.md#the-private-compiler-endpoint)
+    and [cache](store.md#the-binary-cache) have separate size limits.
+25. **Route events by capability.** Keep the replicator exception until
+    [writer exclusion](source_plan.md#g4-the-root-function-in-the-language)
+    can be enforced another way.
+26. **Three slots** keep a trial separate from the active system and
+    its [automatic fallback](#staging-and-boot).
 27. **The words are `first=` and `system=`.** The Linux kernel consumes
     `init=` and `root=` and never shows them to its init.
 28. **An app is a constant that names a program, not a keyword on a
@@ -1798,10 +1255,8 @@ Each of these is open to being overruled:
     way, a mark for "the builtin", would be a second thing a file can
     say that no one writes. A reference to a definition keeps its
     meaning whatever is added: that is the `@`.
-38. **The Mac's graph is a tool and a test, and `src/` stays
-    canonical there** until the source cell (section 7). A store in a
-    file under `_build/` is made again by one import; what a session
-    commits there reaches git as an export.
+38. **Rebuild the Mac test graph by import.** Export changes to
+    `src/` to reach git. [Canonical copies](#7-the-mirror)
 39. **A commit holds its generation**, and a merge's walk to the base
     goes by it, over a walk of the two heads' whole histories. Both are
     exact; the whole histories would make the bound of 65,536 commits a
@@ -1847,12 +1302,9 @@ Each of these is open to being overruled:
     is 32 flat bytes like any value, and the word would be a second way
     to say what `decode` says, told from `prog f` by its arguments
     alone.
-48. **The source cell runs under the label `source` in every run**, a
-    test run's as a root's. Init opens the data pair using that label.
-    This keeps one graph from boot
-    to boot and is the same tree in every Garden, which is what the
-    replicator pairs. The other roles' stores hold nothing that must
-    outlive a change of path.
+48. **Keep the `source` label** across test and installed boots so
+    both reopen the same graph and the replicator can pair stores.
+    [Data identity](#replacing-an-app)
 49. **What an operation says goes through lang's sinks onto the
     Channel**, over the streams of a C library in the cell, which would
     carry stdio's model into a cell. A cell has one log (Rasmus):
