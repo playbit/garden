@@ -210,6 +210,7 @@ static struct {
     bool           stop_on_write; /* stop slot 1 inside preparation */
     uint64_t       device_reads;
     bool           damage_after_write;
+    uint64_t       corrupt_node[2];
     bool           corrupt_reads;      /* damage both node copies in the read buffer */
     bool           expect_deferred;    /* the peer changes a grant on the stopped VM */
     int64_t        reap_result;        /* expected refusal of peer_op during reap */
@@ -1526,7 +1527,8 @@ void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
     CHECK(page <= MODEL_PAGES && pages <= MODEL_PAGES - page);
     m.device_reads++;
     memcpy(buf, (uint8_t*)dev + page * OSTORE_PAGE_SIZE, pages * OSTORE_PAGE_SIZE);
-    if (m.corrupt_reads && pages)
+    if (pages
+        && (m.corrupt_reads || (page && (page == m.corrupt_node[0] || page == m.corrupt_node[1]))))
         ((uint8_t*)buf)[0] ^= 1;
 }
 
@@ -6084,8 +6086,15 @@ static void independent_commit(bool cancel_peer, bool refuse) {
     live[0] = 33;
     ((uint8_t*)mapped_block(0, va + SYS_BLOCK_SIZE, 3))[0] = 44;
     struct ostore_pair pair = store_edit(space, 0)->pair;
-    uint64_t           gen = store_flush_target();
-    uint32_t           resident = store_space_state(space)->units;
+    /* A fresh resident over zero needs no device read. Replace a
+     * nonempty leaf so adoption must check the old place inventory. */
+    if (cancel_peer) {
+        CHECK(mail_op(0, second) > 0);
+        trace_fault(0, SYS_SPACE_VA, true, false);
+        ((uint8_t*)mapped_block(0, SYS_SPACE_VA, 3))[SYS_PAGE_SIZE] = 12;
+    }
+    uint64_t gen = store_flush_target();
+    uint32_t resident = store_space_state(space)->units;
     CHECK(resident == 4); /* two writers' frames and their committed shadows */
     if (cancel_peer)
         space_vm_busy(b, true);
@@ -6202,6 +6211,67 @@ static void conflicting_commit(enum conflict_op op) {
     CHECK(!prep.paused && prep.result > 0 && !object_at(z)->freeze);
 }
 
+/* A prepared rewrite still borrows page zero. Fail pressure before
+ * losing our only resident copy, including after cancellation. */
+static void damaged_prefix(void) {
+    space_test_limit = 1; /* no disposable shadow frame */
+    struct cell* a = bedrock_cell(1);
+
+    struct sys_slot op = dirty_block(1);
+    CHECK(mail_op(1, op) > 0);
+    uint64_t h = commit_handle(1, op);
+    uint32_t x = cap_lookup(&a->caps, h, SYS_OBJ_SPACE)->object;
+    uint32_t space = object_at(x)->space;
+    uint64_t va = SYS_EXTENT_VA;
+    (void)map_alias(0, x, va, false);
+    uint32_t load = fixture_space();
+    (void)map_alias(0, load, SYS_SPACE_VA, false);
+    (void)map_alias(1, load, SYS_EXTENT_VA, false);
+    for (uint32_t i = 0; i < 2; i++) {
+        uint64_t at = va + i * SYS_BLOCK_SIZE;
+        CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = at }));
+        ((uint8_t*)mapped_block(0, at, 3))[SYS_PAGE_SIZE] = (uint8_t)(60 + i);
+    }
+    uint64_t           free = store_available();
+    struct ostore_pair pair = store_edit(space, 0)->pair;
+    pause_commit(op);
+    CHECK(store_edit(space, 0)->work.rec && !store_edit(space, 1)->work.rec);
+    /* Damage only the private node. The old base is still readable. */
+    for (uint32_t i = 0; i < 2; i++) {
+        m.corrupt_node[i] = store_edit(space, 0)->work.leaf.place[i] & OSTORE_PLACE_PAGE;
+        CHECK(m.corrupt_node[i]);
+    }
+    struct sys_slot pressure = {
+        .op = SYS_OP_SPACE_PREPARE, .a = SYS_SPACE_VA, .b = SYS_RIGHT_READ
+    };
+    CHECK(mail_op(0, pressure) == SYS_E_IO);
+    m.corrupt_node[0] = m.corrupt_node[1] = 0;
+    m.corrupt_reads = true;
+    CHECK(!grant_at(0, va) && store_space_state(space)->units == 2);
+    trace_fault(0, va, false, false);
+    CHECK(mapped_block(0, va, 1)[0] == 11 && mapped_block(0, va, 1)[SYS_PAGE_SIZE] == 60);
+    CHECK(finish_commit() == SYS_E_IO);
+    CHECK(store_available() == free && !memcmp(&pair, &store_edit(space, 0)->pair, sizeof pair));
+    CHECK(store_edit(space, 0)->refresh && !store_edit(space, 0)->work.rec);
+    /* Eviction detached the writer. The fault above installed a read grant. */
+    CHECK(mapped_block(0, va, 1)[SYS_PAGE_SIZE] == 60);
+    /* Cell 0 just filled that window and must keep it. Use a different cell for pressure. */
+    pressure.a = SYS_EXTENT_VA;
+    uint64_t reads = m.device_reads;
+    CHECK(mail_op(1, pressure) == SYS_E_IO && m.device_reads == reads + 2);
+    CHECK(store_edit(space, 0)->refresh && store_available() == free);
+    CHECK(!memcmp(&pair, &store_edit(space, 0)->pair, sizeof pair));
+    m.corrupt_reads = false;
+    reads = m.device_reads;
+    /* A single refresh reads the node and the separate data run. */
+    CHECK(!mail_op(1, pressure) && m.device_reads == reads + 2);
+    CHECK(!store_edit(space, 0)->refresh && store_edit(space, 0)->work.rec);
+    space_test_limit = 0;
+    trace_fault(0, va, false, false);
+    CHECK(mail_op(1, op) > 0);
+    CHECK(mapped_block(0, va, 1)[0] == 11 && mapped_block(0, va, 1)[SYS_PAGE_SIZE] == 60);
+}
+
 /* One frame per kind. Pressure takes both the prepared prefix and the
  * untouched suffix. A new holder defeats UNHELD at final admission. */
 static void evicted_commit(void) {
@@ -6253,7 +6323,10 @@ static void evicted_commit(void) {
     uint64_t reads = m.device_reads;
     /* The caller's input buffers may overlap incoming events. */
     memset(cell_ram_at(a, op.c), 0, sizeof drop);
-    CHECK(finish_commit() == SYS_E_BUSY && reads == m.device_reads && free == store_available());
+    /* Only the suffix spilled ahead of the cursor. Its node and one
+     * data page fit in the prefetch. Cancellation does no further I/O. */
+    CHECK(
+        finish_commit() == SYS_E_BUSY && reads + 1 == m.device_reads && free == store_available());
     memcpy(cell_ram_at(a, op.c), &drop, sizeof drop);
     CHECK(cap_lookup(&a->caps, drop, SYS_OBJ_SPACE) && !object_at(retire)->freeze);
     CHECK(mapped_block(0, va, 1)[0] == 60 && !grant_at(1, SYS_SPACE_VA));
@@ -7405,6 +7478,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
             world_end();
             run_start(bytes, size, seed);
         }
+        damaged_prefix();
+        world_end();
+        run_start(bytes, size, seed);
         evicted_commit();
         world_end();
         run_start(bytes, size, seed);

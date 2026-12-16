@@ -35,8 +35,8 @@ flowchart LR
   page i, and no node is stored for it.
 - **Staging** uses a shadow when available to find changed pages.
   The new leaf can reuse hashes and places from the committed base.
-  Commit stages resident writes privately, then verifies and adopts all
-  private leaves.
+  Commit stages resident writes and verifies earlier spills before
+  taking the publisher to adopt their private leaves.
 - **The fold** keeps a block's pages within eight runs: when a commit's
   run would be the ninth, the pages of the shortest run are written
   again with the new ones, copied from the block in memory, and that run
@@ -121,10 +121,10 @@ delta extents are in this file's history.
   [`ostore_stage`](../lib/ostore.h) reuses hashes outside the mask and
   the known zero hash for pages of zeros. Missing zero pages outside
   the mask stay untouched. [Measurements](measurements/block-staging.md)
-- **The block's level 1 node** holds its committed page hashes and places,
-  20 KiB per unit. A live unit loaded as working zeros for a pending discard
-  needs no node. Its first write loads the previous node for the diff, or
-  committing the discard sets its node to the zero node.
+- **The block's level 1 node** holds its page hashes and places
+  (20 KiB) and the two node locations and check (24 bytes). A live unit
+  loaded as working zeros for a pending discard needs no node. Its first
+  write loads the previous node for the diff, or committing the discard sets its node to the zero node.
 - **The write.** The changed pages are hashed, the node is built from the
   old one with the changed pages' new hashes and places, the fold is
   applied, and the pages go in one run after the new node's first copy,
@@ -162,7 +162,8 @@ sequenceDiagram
   S->>S: freeze the set and diff resident writes
   S->>S: hash the changed pages#59; the node from the old one#59; the fold#59; hash the node
   S->>D: write private leaves
-  S->>S: verify and adopt private leaves
+  S->>D: verify earlier spills
+  S->>S: take publisher and adopt private leaves
   S->>D: write the nodes above
   alt preparation fails
     S->>S: erase marks and restore reservations and grants
@@ -314,10 +315,10 @@ What else was considered is in parentheses.
    into a free extent, which also resets the fold. (Always by the page: a
    block changed everywhere would still fold its way to a whole one, in
    more steps.)
-8. **The level 1 node in memory per unit**, 20 KiB, 20 MiB over the
-   least pool's 1,024 units and 1% of the units' memory on any pool,
-   the host backing each as its unit is first used, when the room is
-   asked for it with the unit (bedrock/space.c, `unit_room`).
+8. **The level 1 node in memory per unit**, 20 KiB + 24 bytes,
+   20 MiB + 24 KiB over the least pool's 1,024 units and about 1%
+   of the units' memory on any pool. The host backs each on first
+   use when Bedrock checks room for the unit (bedrock/space.c, `unit_room`).
    The commit needs the block's page hashes and places, and the load has
    them in hand. (Reading the node from the drive at commit: 20 KiB a
    dirty block on the commit path.)

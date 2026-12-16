@@ -704,10 +704,17 @@ static int64_t unit_evict(uint32_t u) {
         struct store_edit* e = store_edit(space, units[u].index);
         if (!e)
             bedrock_die("bug: no reservation for eviction");
-        /* A frozen writer may already have staged this frame. Its
-         * private leaf and retained promise survive loss of all grants. */
-        if (!e->work.rec && unit_stage(u, e) < 0)
-            return SYS_E_IO; /* still authoritative, now with no grants */
+        /* Before losing the frame, check the bytes we will depend on.
+         * A frozen writer may already have staged the replacement. It
+         * can borrow pages from the base and have pages of its own. */
+        if (e->work.rec) {
+            if (store_verify_edit(e) < 0)
+                return SYS_E_IO;
+        } else {
+            e->refresh = true;
+            if (unit_stage(u, e) < 0)
+                return SYS_E_IO; /* still authoritative, now with no grants */
+        }
         unit_reloadable(u);
     }
     unit_release(u);
@@ -854,7 +861,7 @@ static int64_t unit_stage(uint32_t u, struct store_edit* edit) {
     if (unit->list != LIST_DIRTY || unit->pin)
         bedrock_die("bug: staging a unit without a live write");
     if (edit->refresh) {
-        if (store_block_read(unit->space, unit->index, staged, &nodes[u]) < 0)
+        if (store_block_read(unit->space, unit->index, NULL, &nodes[u]) < 0)
             return SYS_E_IO;
         edit->refresh = false;
     }
@@ -2240,7 +2247,7 @@ static void commit_release(const struct commit* tx, bool published) {
 /* The arena has fixed addresses. Only insertion, removal or rewriting
  * can invalidate this cursor, all excluded by the Space freeze. Eviction
  * may stage ahead of us. Never carry a unit or a cap across the pause.
- * One edit per turn, including a skip. Verification stays at adoption. */
+ * Each turn encodes a resident or verifies an earlier spill anew. */
 static int64_t commit_prepare(struct cell* c, const struct commit* tx) {
     uint64_t incarnation = c->incarnation;
     uint32_t visited = 0;
@@ -2262,6 +2269,8 @@ static int64_t commit_prepare(struct cell* c, const struct commit* tx) {
                     bedrock_die("bug: lost resident edit");
                 if (unit_stage(u, e) < 0)
                     return SYS_E_IO;
+            } else if (store_verify_edit(e) < 0) {
+                return SYS_E_IO;
             }
         }
     }
@@ -2290,7 +2299,8 @@ static int64_t commit_write(const struct commit* tx) {
                 }
                 if (!e->work.rec)
                     bedrock_die("bug: unstaged replacement");
-                if (store_adopt(e) < 0)
+                uint32_t u = unit_find(space, index);
+                if (store_adopt(index, e, u == NONE ? NULL : &nodes[u]) < 0)
                     return SYS_E_IO;
                 e = e->next;
             }
