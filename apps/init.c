@@ -235,8 +235,7 @@ static struct cell cells[INIT_CELLS_MAX];
 struct restart {
     struct launch launch;
     uint32_t      index;
-    uint64_t      incarnation;
-    int           waiting, home;
+    int           home;
 };
 static struct restart desktop[INIT_CELLS_MAX];
 static struct {
@@ -5717,8 +5716,9 @@ static int spawned_named(const struct sys_boot_message* m) {
     return 1;
 }
 
-/* Save the live desktop before stopping a single client. Start/stop requests
- * name incarnations: the old slot may already belong to a different cell. */
+/* Only init's attached clients need a new launch. Their owning Cell
+ * handles stop exactly those incarnations. connect_home holds back the
+ * first list request until all launches have finished, in any order. */
 static void retire_desktop(struct cell* comp) {
     if (awaiting_frame || desktop_count != 0) {
         SAY("init: the replacement compositor failed during startup\n");
@@ -5728,30 +5728,15 @@ static void retire_desktop(struct cell* comp) {
         .launch = comp->launch, .index = comp->index, .home = comp->index == home_cell
     };
     desktop_count = 1;
-    uint32_t home = 0;
     for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
         struct cell* c = &cells[i];
         if (!c->used || !c->live || !c->client)
             continue;
-        if (c->index == home_cell)
-            home = desktop_count;
         desktop[desktop_count++] = (struct restart){
-            .launch = c->launch,
-            .index = c->index,
-            .incarnation = c->incarnation,
-            .waiting = 1,
-            .home = c->index == home_cell
+            .launch = c->launch, .index = c->index, .home = c->index == home_cell
         };
-        int64_t r = hcall(SYS_OP_CELL_STOP, (uint64_t)instance_, c->index, c->incarnation, 0, 0, 0);
-        if (r != 0 && r != SYS_E_INVALID)
-            fail("stop old compositor client");
-    }
-    /* Home takes its initial list once. Start it after every affected client
-     * so even a delayed writer release appears in the new desktop's list. */
-    if (home && home != desktop_count - 1) {
-        struct restart last = desktop[desktop_count - 1];
-        desktop[desktop_count - 1] = desktop[home];
-        desktop[home] = last;
+        drop(c->handle);
+        c->handle = 0;
     }
     drop(to_display);
     to_display = 0;
@@ -5982,8 +5967,9 @@ static void restore_desktop(void) {
         /* The G parent alone decides whether to offer another Home. */
         if (system_root.replies ? !home_available() : display_away || tree_away)
             return;
-        for (uint32_t i = 1; i < desktop_count; i++) {
-            if (desktop[i].waiting)
+        /* No new client can attach until we wire the next display. */
+        for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+            if (cells[i].client)
                 return;
         }
     }
@@ -6097,13 +6083,8 @@ static void exited(const struct sys_boot_message* m) {
     } else if (k == display_owner && (awaiting_frame || desktop_count)) {
         leave(1);
     }
-    for (uint32_t i = 1; i < desktop_count; i++) {
-        if (desktop[i].waiting && desktop[i].index == k && desktop[i].incarnation == c->incarnation)
-        {
-            desktop[i].waiting = 0;
-            recovering = 1;
-        }
-    }
+    if (desktop_count && !to_display && c->client)
+        recovering = 1;
     c->live = 0;
     garbage |= c->from != 0; /* its binary may be no root now */
     c->from = 0;

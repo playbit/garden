@@ -36,6 +36,12 @@
 -- client cell 0: a worker is not told its program's number.
 
 fn serve gpu cap Mailbox, down wchan Msg, up rchan host.Up, w u32, h u32, shows cap Memory = {
+  let tx, rx = mailbox.split wgpu.Note gpu
+  serveon tx rx down up w h shows
+}
+
+-- A stream minted by a G peer arrives as two typed directions.
+fn serveon tx wchan wgpu.Note, rx rchan wgpu.Note, down wchan Msg, up rchan host.Up, w u32, h u32, shows cap Memory = {
   if w == 0 || h == 0 || w % 64 != 0 || w > SIDE || h > SIDE then fail "a frame that has no size, whose width is not a multiple of 64, or that is past 4096 a side"
   let px = try map shows
   if px.len < int w * int h * 4 then fail "a Memory smaller than its frame"
@@ -45,7 +51,7 @@ fn serve gpu cap Mailbox, down wchan Msg, up rchan host.Up, w u32, h u32, shows 
   var peers = host.PeerCaps { fwdtx = fwdtx }
   var client = host.Boot { kind = u32 sys.BootClient, send = Some down, recv = Some up }
   host.attach peers client
-  wgpu.run gpu { g =>
+  wgpu.runon tx rx { g =>
     let adapter = try wgpu.requestadapter g
     let device = try wgpu.adapter.requestdevice g adapter
     paint.start g device (wgpu.device.getqueue g device) wgpu.FORMAT_RGBA16FLOAT
