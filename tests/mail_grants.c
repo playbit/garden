@@ -113,7 +113,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(mem > 0 && cell_msg_send(ports[1], bytes + 2, 1, &mem, 1, 0) == 0);
     /* The queued message holds a reader with two values of its own. A second chain is dropped
      * unopened. */
-    int64_t inner[2], probe, unused;
+    int64_t inner[3], probe, unused;
     int64_t leaf = mailbox(&probe);
     probes[0] = mailbox(&inner[0]);
     /* The second duplex grant will be imported as only a writer. Its
@@ -124,8 +124,12 @@ void cell_main(const struct sys_boot_info* boot) {
     static const int64_t values[] = { 17, 23 };
     for (uint32_t i = 0; i < 2; i++)
         cell_assert(cell_msg_send(probes[0], &values[i], sizeof values[i], NULL, 0, 0) == 0);
-    static const int64_t slots[2] = { 0 };
-    cell_assert(cell_msg_send(ports[2], slots, sizeof slots, inner, 2, 0) == 0);
+    /* The last reader field has no RECV right. Forwarding a clone must keep it closed. */
+    int64_t refused = cell_channel_create(
+        1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &inner[2]);
+    cell_assert(refused > 0);
+    static const int64_t slots[3] = { 0 };
+    cell_assert(cell_msg_send(ports[2], slots, sizeof slots, inner, 3, 0) == 0);
     for (uint32_t i = 1; i < 3; i++) {
         int64_t attached;
         probes[i] = mailbox(&attached);
@@ -168,6 +172,7 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_assert(cell_msg_send(probes[i], bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
     cell_assert(cell_msg_send(leaf, bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
     cell_assert(cell_msg_send(reverse, bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
+    cell_assert(cell_cap_drop(refused) == 0);
     duplicate(control, signal);
     int64_t              inherited = blocked_alias(control, 'R');
     static const uint8_t late = 75;

@@ -91,7 +91,9 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
             || (cap == g_boot->boot_cap
                 && g_boot->boot_rights == (SYS_RIGHT_SEND | SYS_RIGHT_RECV)))
         {
-            if (kind == G_K_R && !ch->receiver && !g_identify_reader(ch))
+            /* Imported readers were checked on arrival. A foreign handle
+             * without RECV stays closed and follows the clone refusal below. */
+            if (kind == G_K_R && !ch->foreign && !ch->receiver && !g_identify_reader(ch))
                 G_FAIL("channel: Bedrock refused to identify a reader\n");
             int64_t c = hcall(
                 SYS_OP_CAP_CLONE,

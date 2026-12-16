@@ -62,6 +62,8 @@ for a later holder. An idle reader costs seven child exits on both.
 
 The grants rows use `tests.mail_grants.main` and its C peer, including
 the reader inside a queued message. Elapsed time includes VM startup.
+The later SEND-only reader regression starts an extra cell. Its
+expanded fixture took 190 parent exits in a separate smoke run.
 The link rows time `prefilled` and `roundtrips 17` inside `tests.link`.
 C fills Channel 0 before spawning the near cell. Central requested eight
 captured frames. The three modes reported the same first frame hash prefix

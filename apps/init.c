@@ -1592,8 +1592,8 @@ static int system_label(const char* name) {
     return 0;
 }
 
-/* Every message Bedrock queued before init ran: the root capabilities, the boot
- * space, the words, and as many binaries as the words say. */
+/* Pull the initial grants through WORDS and the binaries it announces.
+ * Bedrock can still be filling the queue as init makes room. */
 static void read_boot(void) {
     while (binaries_wanted < 0 || binary_count < (uint64_t)binaries_wanted || instance_ == 0
            || boot_space == 0)

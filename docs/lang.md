@@ -1828,8 +1828,9 @@ forwarded. Forwarding the writer requires a clone with SEND and DELEGATE
 fails, the transfer is refused and the shared capability stays in place.
 To give another cell the reader or both directions, move the intact
 `cap Mailbox` and open it there. If a waiting message carries a reader,
-messages already delivered for that reader stay in order until it is
-imported. Discarding the outer message releases their attachments too.
+its values stay queued until a holder requests them. Discarding the
+outer message drops the reader. If it was the last one, Bedrock
+discards the queued values and releases their attachments too.
 
 - **Delivery.** A cross-cell send completes when buffered or when the
   receiving **cell** takes the value. Completion says the value was

@@ -356,9 +356,9 @@ flowchart LR
 #### The link on one instance
 
 [sys.link.run](../src/sys/link.g) runs twice. Each cell owns local
-Channel ends. Only bytes pass between them. Today the near link creates
-Channel 0 and sends its writer to the spawner on `ready`. In this
-example the spawner is Ping. Its first offer brings the reader for
+Channel ends. Only bytes pass between them. In this example Ping
+creates Channel 0, keeps its writer and starts the near link with
+its reader. Ping's first offer brings the reader for
 requests and the writer for replies. The message number gives the two
 directions fresh ids, even when the link reuses a slot.
 
@@ -368,7 +368,7 @@ sequenceDiagram
   participant N as Near link
   participant F as Far link
   participant Q as Pong
-  N->>P: Channel 0 writer via ready
+  P->>N: Spawn with Channel 0 reader
   P->>N: value, reply writer, request reader
   N->>F: Data 0/1, value, both ends present
   F->>Q: value and two new local ends
@@ -390,8 +390,8 @@ four records in flight. A send succeeds when the local end accepts it.
 With a blocked destination and no delivery credit returned, the link
 can take four values in addition to the source Channel's own queue.
 A prefilled reader uses the same four slots as later traffic.
-The near link receives Channel 0's reader at spawn and pulls one
-opening offer at a time. [Link](machines_plan.md#23-the-network-is-a-cell)
+The [near link](machines_plan.md#23-the-network-is-a-cell) pulls one
+opening offer at a time.
 Only a reply from the program proves that the program has read a value.
 
 The source retains each record until Taken. The sink admits a contiguous

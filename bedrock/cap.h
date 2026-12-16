@@ -311,8 +311,8 @@ struct message {
  * list, object naming the next free slot. In use, two words are the kind's
  * own: a Memory capability's mapping, a Space capability's REVISION
  * waiting for the cell (bedrock/mailbox.c, "REVISION events"), and a Channel
- * capability's place in its record's list of slots with RECV, with a separate
- * return claim for a loan. A Channel capability with SEND that waits for
+ * capability's receiver index for RECV, with a separate return claim
+ * for a loan. A Channel capability with SEND that waits for
  * room has its place among the waiters in the word after those two. */
 struct cap {
     uint64_t generation; /* 0: the slot is free; else the generation in the handle */

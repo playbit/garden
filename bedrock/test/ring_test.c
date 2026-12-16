@@ -3526,12 +3526,7 @@ static void pull_after_parked_wait(void) {
     b->ring->cq_tail = b->cq_head;
     uint32_t left, right;
     CHECK(object_create_channel(0, CHANNEL_BOTH, 0, &a->share, &left, &right));
-    int64_t         ah = give(a, left, both), bh = give(b, right, both);
-    struct sys_slot cancel = { .op = SYS_OP_MSG_RECV, .flags = SYS_RECV_CANCEL };
-    cancel.a = (uint64_t)ah;
-    CHECK(mail_op(0, cancel) == 0);
-    cancel.a = (uint64_t)bh;
-    CHECK(mail_op(1, cancel) == 0);
+    int64_t ah = give(a, left, both), bh = give(b, right, both);
     int64_t answer = mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)bh });
     CHECK(answer > 0);
     uint32_t before = a->cq_head;
@@ -4112,6 +4107,37 @@ static void counted_alias(void) {
     CHECK(a->cq_head == before + 3 && mail_event(a, before + 2)->endpoint == (uint64_t)alias);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)alias }) == 0);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)sender }) == 0);
+}
+
+/* Closing with a full CQ leaves a credit cancelable. Once CLOSED
+ * reaches the CQ it belongs to the cell, just like an accepted value. */
+static void cancel_at_close(void) {
+    struct cell* a = bedrock_cell(0);
+    struct cell* b = bedrock_cell(1);
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+    uint32_t left, right;
+    CHECK(object_create_channel(1, CHANNEL_TO_FIRST, 0, &a->share, &left, &right));
+    uint64_t        rx = give(a, left, SYS_RIGHT_RECV);
+    uint64_t        tx = give(b, right, SYS_RIGHT_SEND);
+    struct sys_slot pull = { .op = SYS_OP_MSG_RECV, .a = rx, .b = SYS_CQ_ENTRIES };
+    struct sys_slot cancel = { .op = SYS_OP_MSG_RECV, .a = rx, .b = 1, .flags = SYS_RECV_CANCEL };
+    CHECK(mail_op(0, pull) == SYS_CQ_ENTRIES);
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++)
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = tx }) == 0);
+    uint32_t full = a->cq_head;
+    CHECK(full - a->ring->cq_tail == SYS_CQ_ENTRIES);
+    pull.b = 1;
+    CHECK(mail_op(0, pull) == 1);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = tx }) == 0);
+    CHECK(mail_op(0, cancel) == 1);
+    a->ring->cq_tail = full;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0 && a->cq_head == full);
+    CHECK(mail_op(0, pull) == SYS_E_CLOSED);
+    CHECK(mail_op(0, cancel) == 0 && a->cq_head == full + 1);
+    const struct sys_event* e = mail_event(a, full);
+    CHECK(e->kind == SYS_EVENT_CLOSED && e->endpoint == rx);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = rx }) == 0);
 }
 
 /* A pending send reserves the reply handle before issuing the credit.
@@ -6257,16 +6283,12 @@ static void moved_commit(void) {
     struct cell*                a = bedrock_cell(1);
     struct cell*                b = bedrock_cell(0);
     const struct sys_boot_info* sender = (const void*)cell_ram_at(b, SYS_BOOT_INFO_IPA);
-    const struct sys_boot_info* receiver = (const void*)cell_ram_at(a, SYS_BOOT_INFO_IPA);
-    int64_t                     tx = (int64_t)sender->boot_cap, rx = (int64_t)receiver->boot_cap;
-    CHECK(!mail_op(
-        1,
-        (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL }));
-    struct sys_slot op = dirty_block(1);
-    uint64_t        h = commit_handle(1, op);
-    uint32_t        x = cap_lookup(&a->caps, h, SYS_OBJ_SPACE)->object;
-    uint32_t        space = object_at(x)->space;
-    uint64_t        alias = map_alias(0, x, SYS_SPACE_VA, false);
+    int64_t                     tx = (int64_t)sender->boot_cap;
+    struct sys_slot             op = dirty_block(1);
+    uint64_t                    h = commit_handle(1, op);
+    uint32_t                    x = cap_lookup(&a->caps, h, SYS_OBJ_SPACE)->object;
+    uint32_t                    space = object_at(x)->space;
+    uint64_t                    alias = map_alias(0, x, SYS_SPACE_VA, false);
     (void)map_alias(0, x, SYS_EXTENT_VA, true);
     trace_fault(0, SYS_SPACE_VA, true, false);
     trace_fault(0, SYS_SPACE_VA + SYS_BLOCK_SIZE, true, false);
@@ -6725,11 +6747,6 @@ static void spill_move(void) {
     const struct sys_boot_info* sender = (const void*)cell_ram_at(a, SYS_BOOT_INFO_IPA);
     const struct sys_boot_info* receiver = (const void*)cell_ram_at(b, SYS_BOOT_INFO_IPA);
     int64_t                     tx = (int64_t)sender->boot_cap, rx = (int64_t)receiver->boot_cap;
-    CHECK(
-        mail_op(
-            1,
-            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL })
-        == 0);
     int64_t         h = space_paid(a, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE);
     struct sys_slot map = {
         .op = SYS_OP_SPACE_MAP,
@@ -7439,6 +7456,7 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     blob_table_bound();
     pull_if_sent();
     counted_alias();
+    cancel_at_close();
     deferred_alias();
     counted_port();
     poll_alias();
