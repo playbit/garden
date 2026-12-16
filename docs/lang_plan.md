@@ -70,6 +70,35 @@ identical input. The [host driver](../lang/main.c) and the
 
 ## 3) Remaining work
 
+### Channel boundaries
+
+For [B2](cells_plan.md#independent-readers) and G4, pass typed ends
+in ordinary G arguments. Keep [native adapters](../src/std/mailbox.g)
+where a device or a foreign peer dictates the wire format. As each
+caller moves, delete obsolete builtins, lowering, tests and docs together.
+
+- Compare `std.mailbox.open port` with `std.mailbox.split arr byte port`.
+  Check receive-only ports, forwarding and last drop. Audit `read`,
+  `write` and `duplicate` across fixtures and generated programs. Move
+  checks of raw ABI behavior to native tests where appropriate.
+- Try decoding the gateway's short and full boot records at the protocol
+  boundary. Preserve length and attachment checks. Retire `padded` if
+  the [gateway](../src/sys/gateway.g) no longer needs runtime support.
+- For each remaining operation record its caller and what ordinary
+  Channels cannot express. A pending submission can outlive the call.
+  A nonblocking `select` that declines leaves no pending value. Preserve
+  ownership, error reporting, batching and backpressure when comparing.
+
+### Completion dispatch
+
+Finding a Channel by the handle in a CQ event is separate from finding
+aliases. Measure [dispatch](../lang/crtbedrock/events.c) with the target
+early and late in the table. Compare the bounded scan with a small local
+index that checks the full handle. Only if the cost warrants it, try an
+opaque request context echoed on the completion. Check stale events
+after slot reuse, batching, cancellation, close and moves. Count lookup
+work, bytes per cell and doorbells. Keep the scan if it wins overall.
+
 ### A9 The raw subset and the runtime in the language
 
 - **Builds:** `raw fn`, `asm` with named operands as the C compiler's

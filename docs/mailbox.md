@@ -11,6 +11,14 @@ returns a Cell handle.
 
 ## 1) The model
 
+An ordinary G `channel T` exposes one FIFO through a writer and a
+reader. When placed in Bedrock it uses one direction of the pair
+below. A `cap Mailbox` names a native endpoint before G chooses a
+message type. It can carry both rights. Opening it gives local views
+of that same capability with [different forwarding rules](lang.md#channels-across-cells).
+Both use the same transport. The [one-way object study](cells_plan.md#one-object-per-fifo)
+asks whether native callers still need the pair.
+
 ```mermaid
 flowchart LR
   subgraph F["endpoint F (object)"]
@@ -1131,6 +1139,12 @@ preserves queued messages. Its replacement inherits neither authority
 to withdraw them nor their completions.
 
 ## 9) The runtime and the language
+
+This section describes the runtime today. The next step after
+[explicit demand](#explicit-demand) is to [bind each delivery to its
+requesting reader](concurrency.md#reader-ownership). The shared credit
+limit and one CLOSED per receiving cell are the baseline for the
+[independent reader study](cells_plan.md#independent-readers).
 
 - **`cell/cell.h`, `cell/hcall.c`:** `cell_channel_create(depth,
   rights0, rights1, &h1)`; `cell_msg_send(endpoint, payload, size,
