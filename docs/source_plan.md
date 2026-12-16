@@ -198,10 +198,35 @@ or run headless by editing G alone. Keep each step runnable.
    replacement. The G root holds Home's Cell and supervises it directly.
    Wait for both loans and the exit in any order. Retire old client and
    GPU connections before reusing their identities. Boot a game directly
-   with the same primitives. Replace [one view](system.md#replace-a-view)
-   under a live desktop with a fresh scene connection. Then replace
-   the display owner itself, recover the loans and reconnect affected
-   clients. Keep the headless counter running through both.
+   with the same primitives.
+
+   - **5a. Manage [display resources](system.md#one-display-attempt) in G.**
+     Move from the isolated loan test to real Home, input, inspection
+     and GPU presentation. Preserve direct delivery of restricted grants.
+     Test early exit, fault with both loans, stale replies, cancellation
+     and a failed replacement. Keep existing funded clients working
+     during the transition. Remove C loan tracking and the special Home
+     handoff as each loses its last caller.
+   - **5b. Keep a [shared drawing](sharing_plan.md#two-people-drawing-together)
+     alive.** In parallel, replace one view under a live compositor.
+     Hold it offline while the other draws. Reopen it with a fresh ring,
+     subscription and pen. Require the same drawing service and second
+     client throughout. Repeat with an explicit close and leave it closed.
+   - **5c. Reopen wanted views after a display fault.** Combine 5a and
+     5b. Keep the second view on an independent display. Check both
+     the live drawing and an app reopening its committed data. Keep
+     the counter running and clipboard contents intact throughout. Reuse
+     each caller's [typed launch function](system.md#replace-a-view).
+     Preserve independent budgets, data identities and writer exclusion.
+     Delete the desktop snapshot, stop-all loop, Home-last ordering and
+     per-client replay in [init](../apps/init.c). Keep shared filesystem
+     restart paths until their callers move. Retire only this consumer
+     of [global exits](cells_plan.md#23-retire-global-exit-reporting).
+   - **5d. Try a [replaceable window manager](scene.md#who-manages-windows).**
+     Compare Home inside the display owner with Home as a client of
+     the standalone compositor. In the latter, replace only the shell.
+     Preserve two clients and their rings. Measure before choosing a
+     default. This experiment can run independently of 5a–5c.
 6. **Move the remaining starter work to G.** Reuse the authenticated
    [cache](store.md#the-binary-cache) and existing data identities.
    Exercise a miss, a hit, replacement and retirement. Deliver restricted

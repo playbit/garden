@@ -33,19 +33,13 @@ From inside a Garden everything can be changed except Bedrock, and under it
 the Linux kernel and `vzrun`. A root names the Bedrock binary it needs, and Bedrock
 executes that binary if its digest differs.
 
-This is the first part of what the vision asks of the source
-([docs/project.md](project.md), "The vision"): there the graph is one
-for all users, its leaves immutable blobs that their content hash
-reveals, an account has an index of it, whichever machine it is used
-from, and a program is passed on by its hash, "Add by hash...". What is
-specified here is the graph one instance holds, its meeting with a
-second instance's, and the loop from a changed definition to a running
-cell on the instance where it was changed. "A Garden" in this document
-is an instance. The design keeps what the rest needs, objects that are
-immutable and named by their content, a program named by a hash that
-covers all it reaches, and refs as the only entries that change, each
-written by one instance, and decides none of it: project.md section 7
-lists what is open.
+In [the vision](project.md#the-vision) the graph is global. People keep
+their own indexes across devices and share programs by hash. This
+document describes the part one instance holds, how two instances
+exchange revisions and how an edit reaches a running cell. "A Garden"
+here means an instance. An object's content determines its identity.
+A program's hash covers everything it reaches. Only refs change, each
+written by one instance. [Open questions](project.md#7-open-questions)
 
 ## Scope
 
@@ -1532,7 +1526,7 @@ flowchart LR
   this instance's cache or graph holds. The vision's "Add by hash..."
   (docs/project.md, "The vision") asks more of it: a hash the instance
   never held, whose source arrives from the global graph and stays in
-  the account's index (section 12).
+  the person's index (section 12).
 
 ## 12) Acceptance and open questions
 
@@ -1631,23 +1625,22 @@ Open:
   bytes with no exception. The binary cache is right either way, since
   either binary is the program; the step that keys the cache by the
   code hash (docs/source_plan.md G2) is where it would matter first.
-- What an account is to the graph, and with it who may advance a ref.
-  The vision has an index of the graph be an account's, on whichever
-  instances are that account's (docs/project.md, "The vision"); here
-  the instances whose refs meet are whichever two are linked. Bootstrap
+- Who may advance a ref. A [saved program record](spaces.md#what-a-fileref-names)
+  can select a hash. Editing the record cannot advance a Source ref.
+  Today the instances whose refs meet are whichever two are linked. Bootstrap
   supplies init’s cache store. Init selects the source cell’s store by
   label. Write access follows the Space grants. The replicator can open
   eligible spaces by id (docs/store_plan.md 13).
 - Who serves a first fetch when all publishers are offline, and who may
   advance published symbols. [Source availability](sharing.md#follow-one-hash)
-- What an account's index is. A ref is one tree of namespaces, and the
-  app index lists that tree's apps (section 11). A cell added by its
-  hash brings definitions under full names the account's tree may
+- How a personal index relates to Source. A ref is one tree of namespaces,
+  and the app index lists that tree's apps (section 11). A cell added by its
+  hash brings definitions under full names the person's tree may
   already give to others, a `scene` of another version, and a merge
   over names (section 5) would make conflicts of them.
-- Restarting only the cells a new root changes needs a cell replaced in
-  place with its capabilities kept, which is also what a reload of the
-  compositor waits for (docs/m6.md 5).
+- Which cells can keep running when a root changes. A [display owner](system.md#one-desktop-recovery)
+  can be replaced with returned loans and fresh view connections while
+  application sessions continue running.
 - A cell made by `CELL_FORK` under a replicator gets no owner Channel since
   init, which never hears of a spawn. An unnamed one's store is its
   binary's, filled through its parent's while the parent lives; a named

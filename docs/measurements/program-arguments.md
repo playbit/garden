@@ -125,7 +125,7 @@ its live data. The fixed-size benchmarks above need no such stack.
 
 ## Implementation size
 
-Using `git diff --numstat 6c854ae9`, count hand-written production
+Using `git diff --numstat 00cb6d5e`, count hand-written production
 code separately from docs, scripts and tests. The compiler (`lang/`
 excluding `test*` and `crt*`) adds 468 lines and deletes 586. The
 generated runtime sources (`lang/crt*`) add 263 and delete 136.

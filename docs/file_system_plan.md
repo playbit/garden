@@ -52,8 +52,16 @@ replace an enrolled device after a fresh acceptance. The replacement keeps
 the same role and subtree and receives its own wraps for retained history. Person-facing create, join and removal are still open.
 [Invitation exchange](running.md#verify-an-invited-device)
 
-Use the existing account admission work to establish principals. Specify
-the membership and epoch protocol, reader and writer grants, device
+Keep the account flow above as one way to attest to a recipient.
+For [Spaces](spaces.md#implementation-plan), first exercise a saved
+FileRef on a disposable local mount. Then found a private filesystem
+offline, enroll another writer and sync signed edits over a direct
+Channel. Pairing grants only the conversation. Require separate
+admission to the roster before delivering any private index or keys.
+Use the same membership history and epoch rules on either route.
+Test cross-mount aliases with independent grants after both mounts work.
+
+Specify the membership and epoch protocol, reader and writer grants, device
 enrollment/recovery and authenticated encryption before enabling encrypted
 sharing on personal data. Define which authorized edits from an earlier
 epoch can be admitted after revocation and how a person recovers refused

@@ -13,12 +13,15 @@ admission the client opens a bidirectional stream per topic or upload. Its
 first frame is Join or PUT. A topic or upload can finish independently.
 Closing stream 0 ends the authenticated session and all its streams.
 
-Allow five concurrent client-initiated bidirectional streams per connection.
-The relay grants five in QUIC and the native guest reserves five local slots.
-Only stream 0 has a fixed assignment. A guest can keep discovery, its selected
-store and Source joined while a retained upload waits for bytes. Each side
-keeps its existing connection receive window. Deploy the relay increase first.
-A relay granting four can stall the fifth operation until another stream ends.
+The [relay](https://github.com/playbit/garden-ap/pull/18) grants up to 128
+concurrent client-initiated bidirectional streams per connection, including
+stream 0. Only stream 0 has a fixed assignment. A client must respect the
+stream credit advertised by its peer. An older relay may grant fewer streams.
+
+The native guest reserves five local slots. With at least five streams of
+credit it can keep discovery, its selected store and Source joined while a
+retained upload waits for bytes. Extra stream credit does not increase the
+connection receive window.
 
 ### Frames
 
