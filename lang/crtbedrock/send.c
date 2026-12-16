@@ -49,7 +49,7 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
             return 0;
         int same = ch == rc && (x->kind[i] == G_K_R || rc->bedrock_w == rc->bedrock_r);
         if (same || held != 1 || ch->recvq != 0 || ch->sendq != 0
-            || (x->kind[i] == G_K_R && ch->count != 0))
+            || (x->kind[i] == G_K_R && (ch->count != 0 || g_mail_waiting(ch->bedrock_r))))
         {
             return 0;
         }
@@ -85,8 +85,8 @@ static struct g_chan* g_bedrock_then(int64_t next, const struct g_xfer* x) {
     }
     struct g_chan* rc = g_chan_at(next);
     if (!rc->bedrock || rc->bedrock_r == 0 || rc->aliased || g_recv_dead(rc) || rc->count != 0
-        || rc->recvq != 0 || (rc->duplex && g_mail_waiting(rc->bedrock_r))
-        || !g_moves_quietly(x, rc) || g_bedrock_next() != (const struct sys_event*)0)
+        || rc->recvq != 0 || g_mail_waiting(rc->bedrock_r) || !g_moves_quietly(x, rc)
+        || g_bedrock_next() != (const struct sys_event*)0)
     {
         return (struct g_chan*)0;
     }
@@ -225,7 +225,7 @@ G_COLD int g_bedrock_msg(
         return 0;
     }
     x.n = 0;
-    if (!g_msg_out(tag, src, &x)) {
+    if (G_CHANNEL_CAPS && !g_msg_out(tag, src, &x)) {
         g_out_refused(&x);
         return 0;
     }
@@ -546,7 +546,7 @@ static int64_t mail_read_queued(int64_t port, void* out, int64_t capacity, int64
             || (e->ncaps && hcall(SYS_OP_MEM_MAP, e->caps[0], 0, 0, 0, 0, 0) < 0))
         {
             for (uint32_t i = 0; i < e->ncaps; i++)
-                g_bedrock_drop(e->caps[i]);
+                g_mailbox_drop((int64_t)e->caps[i]);
             result = SYS_E_INVALID;
         } else {
             memcpy(out, e->payload, e->size);

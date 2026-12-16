@@ -1,7 +1,15 @@
--- Only the clone owns the prefilled reader when we take the first request.
--- In the two-record run, closing the writer follows the FIFO.
-fn main = {
-  let _, original = endpoint std.gateway.Boot
+-- The only startup argument is the prefilled reader. Use both ends
+-- from each record and check that closing the writer follows the FIFO.
+-- Keep ready until exit. EOF then tells the launcher it can drop the Cell.
+fn initialize -> int = {
+  let _, _ = channel int 1
+  42
+}
+
+global initialized int = initialize ()
+
+fn main original rchan std.gateway.Boot = {
+  assert initialized == 42
   let boot = clone original
   drop original
   var first = select {

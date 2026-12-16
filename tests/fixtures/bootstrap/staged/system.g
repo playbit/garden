@@ -4,14 +4,14 @@ fn fail = { panic "deliberate worker fault" }
 fn worker code int = exit code
 
 -- The first cell inspects the worker slot between sends.
-fn checkpoint boot rchan int = {
-  assert try recv boot == 1
-  assert try recv boot == 2
+fn checkpoint boot wchan int = {
+  try send boot 1
+  try send boot 2
 }
 
 -- Hold the worker until the first cell samples this share. Dropping
 -- the only Cell must stop it even with the gate's writer still alive.
-fn abandon boot rchan int = {
+fn abandon boot wchan int = {
   let keep, gate = channel int
   let held, closed = channel int
   let child = try spawn cell wait gate held
@@ -21,7 +21,7 @@ fn abandon boot rchan int = {
   drop keep
 }
 
-fn churn boot rchan int = {
+fn churn boot wchan int = {
   let held, closed = channel int
   let saved = try spawn cell early held
   -- EOF witnesses release of the writer. Only await takes the result.
@@ -46,11 +46,12 @@ fn churn boot rchan int = {
 }
 
 -- Ask for a C content leaf without starting it or granting it any data.
-fn main = {
+type Startup = rec ready wchan int
+
+fn main startup Startup = {
   bedrock platform.BEDROCK
-  let _, boot = endpoint int
-  -- Drain the startup burst before using the boot Channel for checkpoints.
-  for i in 0..17 { assert try recv boot == i }
+  let boot = clone startup.ready
+  for i in 0..17 { try send boot i }
   let source = encode (binary platform.SOURCE)
   assert source.len == 32
   assert std.text.inter.FONT.len == 78776

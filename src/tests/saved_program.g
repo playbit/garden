@@ -139,25 +139,23 @@ fn launch state ref sys.gateway.State, hash arr 32 byte -> int = {
   (service.ask state out request "").result
 }
 
-fn main = {
-  use sys.gateway std.mailbox
-  let _, initial = endpoint gateway.Boot
+fn main initial rchan sys.gateway.Boot = {
   var boots = initial
-  assert mailbox.padded boots 384 (u32 sys.BootExited)
-  var state = gateway.State { sourceCell = -1, boots = clone boots }
+  assert std.mailbox.padded boots 384 (u32 sys.BootExited)
+  var state = sys.gateway.State { sourceCell = -1, boots = clone boots }
   for message in boots {
     var b = message
     let portgrant = b.port
     if b.kind == 7 then {
       state.inspect.instance = b.instance
     } else if b.kind == u32 sys.BootInit then {
-      let tx, rx = mailbox.packets (try portgrant)
+      let tx, rx = std.mailbox.packets (try portgrant)
       var checked = rx
-      assert mailbox.valid checked
+      assert std.mailbox.valid checked
       state.service.initTx = Some tx
       state.service.initRx = Some checked
     } else if b.kind == u32 sys.BootSource then {
-      gateway.sourceport (ref state) (try portgrant)
+      sys.gateway.sourceport (ref state) (try portgrant)
       state.sourceCell = int b.cell
     } else if b.kind == u32 sys.BootAgent then {
       let start, requests = channel sys.saved_program.Start
@@ -169,9 +167,9 @@ fn main = {
       }
       for request in requests { try send request.reply (launch (ref state) request.hash) }
       assert try await child == 0
-      let tx, rx = mailbox.open (try portgrant)
-      var port = gateway.Output { channel = Some tx }
-      gateway.run state port (Some rx)
+      let tx, rx = std.mailbox.open (try portgrant)
+      var port = sys.gateway.Output { channel = Some tx }
+      sys.gateway.run state port (Some rx)
       return
     }
   }

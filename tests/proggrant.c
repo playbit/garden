@@ -4,7 +4,11 @@
 #include <stdbool.h>
 
 static const struct sys_program target __attribute__((used, section(".garden.program"))) = {
-    .magic = SYS_PROGRAM_MAGIC, .key = { { 1 }, { 2 } }, .named = 1, .word = "worker"
+    .magic = SYS_PROGRAM_MAGIC,
+    .direction = SYS_RIGHT_SEND,
+    .key = { { 1 }, { 2 } },
+    .named = 1,
+    .word = "worker"
 };
 
 struct spaces {
@@ -23,10 +27,14 @@ static int64_t spawn(int64_t endpoint, uint64_t rights) {
 }
 
 void cell_main(const struct sys_boot_info* boot) {
-    int64_t peer;
-    if (boot->boot_cap) {
-        int64_t out = (int64_t)boot->boot_cap;
-        cell_assert(boot->boot_rights == SYS_RIGHT_SEND);
+    (void)boot;
+    int64_t                 peer;
+    const struct sys_event* first = cell_event_next();
+    if (first && first->kind == SYS_EVENT_MESSAGE && !first->endpoint) {
+        cell_assert(first->ncaps == 1 && first->size == 8);
+        cell_assert(first->entry_kinds == SYS_ENTRY_WRITER);
+        int64_t out = (int64_t)first->caps[0];
+        cell_event_done();
         cell_assert(cell_cap_clone(out, SYS_RIGHT_SEND) == SYS_E_RIGHTS);
         int64_t other = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &peer);
         cell_assert(other > 0 && cell_msg_send(other, NULL, 0, &out, 1, 0) == SYS_E_RIGHTS);
@@ -48,6 +56,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(
         movable > 0 && spawn(movable, SYS_RIGHT_SEND | SYS_RIGHT_DUPLICATE) == SYS_E_RIGHTS);
     cell_assert(spawn(end, SYS_RIGHT_SEND | SYS_RIGHT_RECV) == SYS_E_INVALID);
+    cell_assert(spawn(end, SYS_RIGHT_RECV) == SYS_E_INVALID);
     int64_t child = spawn(end, SYS_RIGHT_SEND);
     cell_assert(child > 0);
     bool replied = false, finished = false;

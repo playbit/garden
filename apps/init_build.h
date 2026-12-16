@@ -59,7 +59,9 @@ static int authenticated(
 /* A binary's trailer is the compiler's (cell/sys.h, struct sys_program) and
  * names program, or is no trailer: C that needs none. */
 static int trailer_matches(const struct sys_program* trailer, const uint8_t program[32]) {
-    return memcmp(trailer->magic, SYS_PROGRAM_MAGIC, 8) || !memcmp(trailer->key.code, program, 32);
+    if (memcmp(trailer->magic, SYS_PROGRAM_MAGIC, 6))
+        return 1; /* no G program trailer */
+    return !memcmp(trailer->magic, SYS_PROGRAM_MAGIC, 8) && !memcmp(trailer->key.code, program, 32);
 }
 
 static int program_matches(const uint8_t* image, uint32_t size, const uint8_t program[32]) {

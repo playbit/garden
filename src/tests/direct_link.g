@@ -112,9 +112,9 @@ fn pong grants sys.link.Reader (sys.link.Delivery int Message) = {
 }
 
 -- Start Far's lease first. Only the fixture supplies local start signals.
-fn main = {
+fn main startup cap Mailbox = {
   use sys.link
-  let tx, rx = endpoint arr byte
+  let tx, rx = std.mailbox.split arr byte startup
   try send tx (copy "R")
   var input = Input { rx = rx }
   var tag = arr 1 byte

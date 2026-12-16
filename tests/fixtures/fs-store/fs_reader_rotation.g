@@ -84,9 +84,8 @@ fn reopen keeper ref std.vault.Link = {
   assert fs.blobs.read (ref file.pin) 0 read[0..text.len] == fs.blobs.Ok && fs.blobs.same read[0..text.len] text
 }
 
-fn main = {
+fn main inbox rchan fs_mount_member.Setup = {
   use sys.fs sys.fs.membership sys.fs.membership.journal
-  let _, inbox = endpoint fs_mount_member.Setup
   var setup = try recv inbox
   fs_mount_member.restore ()
   assert journal.current.count == 3

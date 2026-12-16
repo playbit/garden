@@ -1,0 +1,1 @@
+fn start instance ref cap Instance, label str, binary ref cap Memory, size int, assets ref opt cap Memory, budget int, heap ref opt cap Space, data ref opt cap Space, argument ref opt T -> int, u64, opt cell

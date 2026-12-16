@@ -4,15 +4,6 @@
  * program and bytes it shares with another party: the payload of a message
  * on a Channel of Bedrock, or a Memory object mapped by capability.
  *
- *  - endpoint T: the cell's boot channel typed, as a wchan T and an rchan T
- *    of one record of the generated runtime (lang/crtbedrock.c g_boot_open). T is
- *    a message type that crosses cells: a flat value, including a record
- *    with a slice tail, its handles at the descriptor's offsets, or an arr
- *    of fixed-size elements with no
- *    handle. Decision: an arr crosses as its elements alone, its length the
- *    message's size, since Bedrock carries the size and a C peer's payload has
- *    no length word: a C peer's message is an arr byte, and a glang peer's
- *    a rec or enum (lang.md 2, "Two programs").
  *  - The message table: per message type its size, or its element's size
  *    for an arr, and its descriptor, the handles in it (lang.md 3,
  *    "Messages are flat"): where each lies, what it is and, for a channel's
@@ -86,7 +77,16 @@ static uint32_t ntype(const struct emitter* em, uint32_t n) {
 
 /* ---- message types ---------------------------------------------------------- */
 
+/* Calls share the transfer descriptors. A handle passed to a program
+ * need not make plain Channel traffic retain the attachment machinery.
+ * caps_walk uses msg_tag for the messages of imported endpoints too. */
 uint32_t msg_tag(struct emitter* em, uint32_t t) {
+    if (t != TY_ERR && has_handle(em->st, t))
+        em->channel_caps = true;
+    return argument_tag(em, t);
+}
+
+uint32_t argument_tag(struct emitter* em, uint32_t t) {
     struct stacks* st = em->st;
     if (t == TY_ERR) {
         return 0;
@@ -932,7 +932,26 @@ static uint32_t caps_walk(
             } else {
                 ebuf_printf(b, "(uint32_t)__builtin_offsetof(%s, %s) + 1, ", ct, opt);
             }
-            ebuf_printf(b, "%u, %s },\n", elem, kind);
+            const char* object;
+            if (x->kind == TY_WCHAN)
+                object = "SYS_ENTRY_WRITER";
+            else if (x->kind == TY_RCHAN)
+                object = "SYS_ENTRY_READER";
+            else if (x->kind == TY_CELL)
+                object = "SYS_OBJ_CELL";
+            else {
+                switch (x->a) {
+                    case CAP_MEMORY:    object = "SYS_OBJ_MEMORY"; break;
+                    case CAP_SPACE:     object = "SYS_OBJ_SPACE"; break;
+                    case CAP_INPUT:     object = "SYS_OBJ_INPUT"; break;
+                    case CAP_DISPLAY:   object = "SYS_OBJ_DISPLAY"; break;
+                    case CAP_INSTANCE:  object = "SYS_OBJ_INSTANCE"; break;
+                    case CAP_CLIPBOARD: object = "SYS_OBJ_CLIPBOARD"; break;
+                    case CAP_MAILBOX:   object = "SYS_OBJ_CHANNEL"; break;
+                    default: refuse(em, E_SCHEMA, "Schema", "invalid attachment"); return 0;
+                }
+            }
+            ebuf_printf(b, "%u, %s, %s },\n", elem, kind, object);
             return 1;
         }
         case TY_OPT:
@@ -1012,11 +1031,11 @@ void emit_msg_table(struct emitter* em) {
         "    uint32_t off;\n"
         "    uint32_t opt;\n"
         "    uint32_t tag;\n"
-        "    uint8_t  kind;\n"
+        "    uint8_t  kind, object;\n"
         "};\n"
         "\n"
         "static const struct g_capd g_caps[] __attribute__((unused)) = {\n"
-        "    { 0, 0, 0, 0 },\n");
+        "    { 0, 0, 0, 0, 0 },\n");
     total = 1;
     for (uint32_t i = 0; i < st->msg_count; i++) {
         uint32_t t = st->msgs[i].type;
@@ -1097,59 +1116,6 @@ void emit_msg_table(struct emitter* em) {
 static void view_arg(struct emitter* em, uint32_t a, char* out) {
     uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
     xas(em, a, view, out);
-}
-
-/* endpoint T: the boot channel's record as both handles (lang.md 4: a wchan
- * T to the peer, an rchan T from it). A cell with no boot channel ends with
- * a message. */
-void xendpoint(struct emitter* em, uint32_t n, char* out) {
-    uint32_t t = ntype(em, n);
-    char     elem[CX_MAX];
-    strcpy(out, "0");
-    if (t == TY_ERR)
-        return;
-    int      envelope = ty(em, t)->kind == TY_OPT;
-    uint32_t msg = envelope ? ty(em, ty(em, t)->a)->a : ty(em, ty(em, ty(em, t)->a)->a)->a;
-    if (!msg_bedrock_ok(em, msg, elem, 1))
-        return;
-    /* Each protocol is registered before main, so a message received before its
-     * first use is retained with the right type. Bedrock selects which
-     * protocol this start actually carries. */
-    uint32_t tag = msg_tag(em, msg);
-    if (envelope) {
-        if (em->envelope_tag && em->envelope_tag != tag) {
-            refuse(em, 8, "Type", "the grant envelope has two message types in this program");
-            return;
-        }
-        em->envelope_tag = tag;
-        temp_new(em, t, out);
-        eline(em, "%s.tag = g_envelope_chan != 0;", out);
-        eline(em, "%s.v = g_envelope_chan;", out);
-        eline(em, "g_envelope_chan = 0;");
-        return;
-    }
-    if (em->boot_tag == 0) {
-        em->boot_tag = tag;
-        em->boot_type = msg;
-    } else if (em->boot_type != msg) {
-        char want[TYPE_STR_MAX];
-        char got[TYPE_STR_MAX];
-        refuse(
-            em,
-            8,
-            "Type",
-            "endpoint %s: the boot channel's messages are %s in this program",
-            type_str(em->ck, msg, got),
-            type_str(em->ck, em->boot_type, want));
-        return;
-    }
-    eline(em, "if (g_boot_chan == 0) {");
-    em->indent++;
-    emit_fail(em, "endpoint: boot channel absent or already taken");
-    eclose(em);
-    temp_new(em, t, out);
-    eline(em, "%s.r0 = %s.r1 = g_boot_chan;", out, out);
-    eline(em, "g_boot_chan = 0;");
 }
 
 /* decode T bytes -> opt T: Some of the value when the bytes are one.
@@ -1267,8 +1233,8 @@ static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
  * when it was shown and the period, three uint64_t; an INPUT's a struct
  * sys_input), each verified as a T as a message is, which the C compiler
  * holds to the payload's size. Decision: one type a program for each kind,
- * as the boot channel's, so that the record is made before main runs
- * (lang/crtbedrock.c g_boot_start) and no event before the first use of the
+ * so that the record is made before main runs
+ * (lang/crtbedrock.c g_events_start) and no event before the first use of the
  * word is lost; the record is the cell's for its life, so a second use
  * does not make another and the drops of its handles reach nothing. */
 void xevents(struct emitter* em, uint32_t n, char* out) {
@@ -1383,7 +1349,7 @@ void pack_message(
     if (has_link(em->st, t) && msg_bedrock_ok(em, t, elem, 0)) {
         eline(
             em,
-            "if (%s <= SYS_MSG_MAX && !%s((const uint8_t*)(%s), %s)) {",
+            "if ((uint64_t)%s <= SYS_MSG_MAX && !%s((const uint8_t*)(%s), %s)) {",
             size,
             check_fn(em, t, fn),
             dst,
@@ -1414,7 +1380,7 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
         snprintf(sz, sizeof sz, "%s->len", dst);
         pack_message(
             em, t, src, v, sz, "encode: a link in the value lands on no value of its type");
-        eline(em, "if (%s > SYS_MSG_MAX) {", sz);
+        eline(em, "if ((uint64_t)%s > SYS_MSG_MAX) {", sz);
         em->indent++;
         emit_fail(em, "message larger than SYS_MSG_MAX");
         eclose(em);

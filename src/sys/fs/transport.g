@@ -281,8 +281,7 @@ fn transfer p ref Port, owner ref Link, pulling bool -> bool = {
   false
 }
 
-fn main = {
-  let _, boots = endpoint Boot
+fn main boots rchan Boot = {
   var b = try recv boots
   if b.first != 0 && b.first != 1 || b.second != -1 && b.second != 1 - b.first then refuse ()
   let device = b.port

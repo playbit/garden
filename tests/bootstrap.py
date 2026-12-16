@@ -43,12 +43,15 @@ def build(tmp):
         assert image.stat().st_size <= 1 << 20 and image.read_bytes()[4:8] == bytes(4)
         return image
 
+    (tree / "reader.g").write_text("fn main input rchan int = drop input\n")
+    reader = program("reader").read_bytes()[-100:-68]
     child = program("child")
     image = child.read_bytes()
-    assert image[-140:-132] == b"GRNPRG1\0"
+    assert image[-140:-132] == b"GRNPRG4\0"
+    assert reader != image[-100:-68]
     with (tree / "expected.g").open("w") as f:
         print("const SIZE int =", len(image), file=f)
-        for name, data in [("code", image[-132:-100]), ("boot", image[-100:-68]),
+        for name, data in [("reader", reader), ("code", image[-132:-100]), ("boot", image[-100:-68]),
                            ("digest", sha256(image).digest())]:
             print(f'const {name.upper()} str = "{data.hex()}"', file=f)
             print(f"fn {name} -> arr 32 byte = try decode arr 32 byte (encode (binary {name.upper()}))", file=f)
@@ -125,8 +128,8 @@ def exercise(tmp):
         shutil.copyfile(pair, share / "pair.bin")
         log = boot("-- /garden/pair.bin /garden/pair.bin")
         assert log.count("boot pair received 42 and collected sender") == 2, log
-        assert log.count("endpoint: boot channel absent or already taken") == 2, log
-        print("duplex boot transfer and second take refusal passed", flush=True)
+        assert log.count(": exit 0:") >= 2, log
+        print("duplex boot transfer passed", flush=True)
         log = direct(known)
         assert not re.search(r"store: [1-9]\d* commits", log), log
         assert f"checked known image {child.stat().st_size}" in log, log
@@ -191,7 +194,7 @@ def exercise(tmp):
         assert "seeded heap" in direct(install)
         bootstrap = BUILD / "apps/bootstrap.g.bin"
         first_hash = sha256(bootstrap.read_bytes()).hexdigest()
-        assert first_hash not in before, before  # managed stage needs only C init
+        assert first_hash in before, before  # both roots use the offline protocol
         length = bootstrap.stat().st_size
         assert length <= 1 << 20 and bootstrap.read_bytes()[4:8] == bytes(4)
         print("G bootstrap", length, "bytes", first_hash, flush=True)

@@ -103,9 +103,8 @@ fn create s ref std.fs.Session, name str, length int, request u64 = {
   assert sys.fs.blobs.same again.info.blob info.blob
 }
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected root
   let initial = fs.recover s (fs_client.id 1)

@@ -522,8 +522,10 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     memcpy(c->spawn_root, a->spawn_root, sizeof c->spawn_root);
     cell_set_heap(c, cell_cap_move(parent, d->heap, c));
     cell_set_store(c, cell_cap_move(parent, d->store, c));
+    if (d->payload)
+        cell_first_message(c, d->payload, d->size, d->caps, d->ncaps);
     if (d->boot != NULL)
-        cell_set_boot_cap(c, cell_endpoint_enter(c, d->boot), (a->flags & SYS_CELL_GRANTS) != 0);
+        cell_set_boot_cap(c, cell_endpoint_enter(c, d->boot));
     if (d->sync != NULL)
         cell_set_sync(c, cell_endpoint_enter(c, d->sync));
     c->client = (a->flags & SYS_CELL_CLIENT) != 0;
@@ -2598,8 +2600,8 @@ static void boot(bool reboot) {
     m.booting = false;
     uint32_t e0, e1, instance = made(object_create_instance());
     CHECK(object_create_channel(4, CHANNEL_BOTH, 0, &root->share, &e0, &e1));
-    cell_set_boot_cap(root, give(root, e0, both), false);
-    cell_set_boot_cap(peer, give(peer, e1, both), false);
+    cell_set_boot_cap(root, give(root, e0, both));
+    cell_set_boot_cap(peer, give(peer, e1, both));
     give(root, instance, all);
     give(peer, instance, all);
     if ((how & 4) != 0)

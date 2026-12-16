@@ -165,9 +165,7 @@ fn link out wchan arr byte, inbox rchan arr byte -> Link = {
 
 -- The compartment init granted this program. For a graphical start,
 -- std.start also holds the scene ends for std.ui.windowon.
-fn open -> opt Link = {
-  start.read ()
-  let grants = ref start.state.grants
+fn open grants ref start.Grants -> opt Link = {
   if let tx = grants.vaultout then if let rx = grants.vaultin then return Some (link tx rx)
   None
 }

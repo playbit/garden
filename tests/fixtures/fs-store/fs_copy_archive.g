@@ -1,8 +1,7 @@
 -- An incoming copied birth can carry an alias and physical children. This
 -- raw v6 record is also the independent offset fixture for the stored layout.
-fn main = {
+fn main boot rchan sys.fs.Mount = {
   use sys.fs sys.fs.blobs
-  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then {
     assert recordmount archive == 0

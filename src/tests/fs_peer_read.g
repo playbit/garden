@@ -1,6 +1,5 @@
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var t = fs_namespace.delegated (ref root) 100
   let common = fs.lookup t 100

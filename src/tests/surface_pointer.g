@@ -83,13 +83,13 @@ fn script = {
   want UP 6 1
 }
 
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene
   script ()
   let mem = try memcreate scene.RING_SIZE
   let bytes = try map mem
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  let out, inbox = std.mailbox.split scene.Msg startup
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some mem)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   let info = try decode scene.Info (try recv inbox)

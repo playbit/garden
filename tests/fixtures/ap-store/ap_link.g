@@ -125,9 +125,8 @@ fn outsider name arr 32 byte = {
   }
 }
 
-fn main = {
+fn main channelin rchan sys.ap.Boot = {
   use sys.ap std.vault
-  let _, channelin = endpoint ap.Boot
   var boot = try recv channelin
   var compartment = try recv channelin
   let service = boot.service

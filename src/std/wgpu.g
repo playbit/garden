@@ -7,8 +7,8 @@
 -- passEncoder.dispatchWorkgroups is std.wgpu.compute_pass.dispatchworkgroups;
 -- navigator.gpu.requestAdapter is requestadapter here.
 --
--- A program runs inside run, which connects to the gpu cell over the boot
--- channel and gives the program's block the connection, a ref Gpu, which
+-- A program passes the GPU Mailbox to run, which connects to the gpu
+-- cell and gives the program's block the connection, a ref Gpu, which
 -- every call takes first. A call that makes an object appends its wire
 -- command to a batch and returns at once: the object is named by an id
 -- this side chooses (Dawn's ObjectHandle). The batch goes to the gpu cell
@@ -53,7 +53,7 @@
 -- own client has it. A future's id, which the answer brings back, starts
 -- at 1 and grows by one, and none is used twice.
 
--- The connection to the gpu cell, which run makes: the boot channel's
+-- The connection to the gpu cell, which run makes: the supplied Channel's
 -- two handles, the two queues and where each stands (cell/gpu.h, "A
 -- client and the gpu cell"), the device's events, and the state of the
 -- wire. Counts of a queue's bytes are ints that never wrap, cut to 32
@@ -140,37 +140,24 @@ type Gpu = rec
   devicegen u32,
   fresh bool
 
--- Connects to the gpu cell, whose Channel is this cell's boot capability,
--- opens the stream and runs body with the connection, then sends what the
--- batch still holds: a body that ends the cell with exit sends none of
--- it. The program's own boot endpoint is this one: a program that runs
--- this has no other.
-fn run body (fn ref Gpu) = {
-  let tx, rx = endpoint Note
+-- Open a stream on the supplied Mailbox. When body returns, send the
+-- remaining batch. A body that ends the cell with exit skips that flush.
+fn run port cap Mailbox, body (fn ref Gpu) = {
+  let tx, rx = mailbox.split Note port
   connect tx rx false { g => body g }
 }
 
--- run, with the window's surface: the stream is opened asking for it, and
--- body is given it beside the connection, or None when there is no
--- window or another stream has the surface, which one stream has at a
--- time (docs/m7.md 6). g.window says what it is.
-fn runsurface body (fn ref Gpu, opt Surface) = {
-  let tx, rx = endpoint Note
-  connect tx rx true { g =>
-    body g (if g.window.width == 0 then None else Some Surface { SURFACE })
-  }
+fn runsurface port cap Mailbox, body (fn ref Gpu, opt Surface) = {
+  let tx, rx = mailbox.split Note port
+  runsurfaceon tx rx { g s => body g s }
 }
 
--- run, for a program whose Channel to the gpu cell is not its boot
--- channel: one it was given in a message, as the llm cell is by init
--- (cell/llm.h, LLM_GRANT_GPU), its two handles tx and rx. The stream
--- does not ask for the window's surface, which stays the display
--- owner's.
+-- Open a stream without a surface on a pair of handles, as the llm cell
+-- does with its grant from init (cell/llm.h, LLM_GRANT_GPU).
 fn runon tx wchan Note, rx rchan Note, body (fn ref Gpu) = connect tx rx false { g => body g }
 
--- runsurface, for a program whose Channel to the gpu cell is not its
--- boot channel: one it was given in a message, as the compositor is by
--- init (cell/sys.h, SYS_BOOT_GPU_CELL), its two handles tx and rx.
+-- Request a surface on a pair of handles, as the compositor does with
+-- its grant from init (cell/sys.h, SYS_BOOT_GPU_CELL).
 fn runsurfaceon tx wchan Note, rx rchan Note, body (fn ref Gpu, opt Surface) = connect tx rx true { g =>
   body g (if g.window.width == 0 then None else Some Surface { SURFACE })
 }

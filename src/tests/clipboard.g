@@ -182,9 +182,9 @@ fn getlocal p ref std.clipboard.Link = {
 
 -- Two gestures can refer to the same generation. The older
 -- snapshot still answers, and releasing it leaves the newer one.
-fn main = {
+fn main startup rchan std.gateway.Boot = {
   use std.ui
-  var home = try std.gateway.open ()
+  var home = try std.gateway.open startup
   var win = ui.windowon (clone home.out) (clone home.inbox)
   let granted = home.clipboard
   var port = try granted

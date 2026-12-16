@@ -1,8 +1,9 @@
 -- The provider is paused before this client starts. Publishing a new
 -- value must retire the queued reads without waiting for it to run.
-fn main = {
+fn main startup std.start.Grants = {
   use std.clipboard
-  var client = try clipboard.open ()
+  var grants = startup
+  var client = try clipboard.open (ref grants)
   assert clipboard.paste (ref client.clipboard) 1 0
   var id = u64 0
   loop {

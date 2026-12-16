@@ -1,7 +1,6 @@
 -- The two-mount fixture has charged one of the destination's fixed tables.
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var source = fs_client.connected (ref service)
   var dest = fs_namespace.delegated (ref service) (-1)

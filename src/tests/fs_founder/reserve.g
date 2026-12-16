@@ -1,8 +1,7 @@
 -- Leave the archive at a durable intermediate point between reservation
 -- and owner-pin publication. The host cuts power after the vault replies.
-fn main = {
+fn main boot rchan sys.fs.Mount = {
   use sys.fs.membership.journal sys.fs std.vault
-  let _, boot = endpoint fs.Mount
   var m = try recv boot
   assert m.error == 0
   let storage = m.archive

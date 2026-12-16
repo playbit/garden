@@ -1,6 +1,6 @@
 -- expect: E008 notcap:1 Type expected cap Display, got int
 -- expect: E005 notype:1 UnknownType "d" is not a type
--- expect: E009 notype:1 Arity std.display.info takes a type and the Display
+-- expect: E009 notype:1 Arity std.display.info takes a type and a capability
 -- expect: E008 memory:1 Type expected cap Display, got cap Memory
 -- expect: E008 input:1 Type expected cap Display, got cap Input
 -- expect: E008 started:1 Type spawn coro starts a function of the program

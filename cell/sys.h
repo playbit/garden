@@ -1052,14 +1052,18 @@
  * 0, a child, under the caller: main of the catalog's program key.code,
  * whose trailer has the boot type key.boot, named by the caller's name,
  * "." and a word, on a heap of its own, a table or the default store, the
- * caller's share of memory and the lowest free slot, with boot as its
- * boot_cap. Heap and store admission follows CELL_FORK, including the
- * named writer check.
+ * caller's share of memory and the lowest free slot. Heap and store
+ * admission follows CELL_FORK, including the named writer check.
  * The Instance with WRITE, a root, under the instance: the binary in a
  * Memory handle, named whole, in its slot or the lowest free one whose
- * share is free for it (SYS_CELL_ANY), on a share of its own, with the heap, store, boot
- * and sync handles moved into its table and its boot info (docs/m6.md 5).
- * No first message. result = a Cell handle with WRITE and TRANSFER, as
+ * share is free for it (SYS_CELL_ANY), on a share of its own, with the heap and store
+ * moved into its table and its boot info (docs/m6.md 5).
+ * For either start, a nonzero payload supplies the first message with
+ * endpoint zero, including for a zero-length value. The payload and up
+ * to SYS_MSG_CAPS moved attachments use the Channel representation.
+ * A root may supply a native boot endpoint instead of a payload. Its
+ * sync endpoint is independent and must be distinct. No loans on entry.
+ * The result is a Cell handle with WRITE and TRANSFER, as
  * CELL_FORK's: its drop ends the cell, and its holder gets
  * SYS_EVENT_READY and SYS_EVENT_ENDED. The Cell object is charged to the
  * share the cell is: the caller's for a child, its own slot's for a root.
@@ -1079,7 +1083,7 @@
  * a RAM share outside its block or size limits, or REPLICATOR while a
  * replicator lives. SYS_E_BOUNDS for a struct or names outside RAM. */
 #define SYS_OP_CELL_SPAWN 35
-#define SYS_PROGRAM_MAGIC "GRNPRG1" /* version of the G binary interface trailer */
+#define SYS_PROGRAM_MAGIC "GRNPRG4" /* version of the G binary interface trailer */
 /* Cryptographic entropy for any cell. a = output IPA, b = 1..SYS_RANDOM_MAX
  * bytes, c..f = 0. Returns 0 after filling every byte. */
 #define SYS_OP_RANDOM  33
@@ -1536,7 +1540,7 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
 }
 
     /* CELL_SPAWN identifies the target by code and checks boot against the
-     * trusted binary's trailer before moving the endpoint. */
+     * trusted binary's trailer before moving the argument. */
     /* Optional flat-image section immediately before the program trailer (or
      * EOF in a standalone image): the blobs a G program reaches, a slot
      * each, in bytewise order of their ids. Read entries with memcpy: the
@@ -1580,11 +1584,13 @@ struct sys_program_identity {
     struct sys_program_key key;
     uint8_t                binary[32];
 };
-struct sys_program { /* compiler-built binary trailer */
+    #define SYS_PROGRAM_VALUE 1 /* a value with no raw peer adapter */
+struct sys_program {            /* compiler-built binary trailer */
     char                   magic[8];
     struct sys_program_key key;
-    uint32_t               named;  /* needs a place in the parent's table chain */
-    char word[SYS_SPAWN_WORD_MAX]; /* implicit name, empty if an explicit one is needed */
+    uint16_t               named;     /* needs a place in the parent's table chain */
+    uint16_t               direction; /* 0, VALUE or allowed directions (both for a raw port) */
+    char word[SYS_SPAWN_WORD_MAX];    /* implicit name, empty if an explicit one is needed */
 };
 _Static_assert(sizeof(struct sys_program) == 140, "flat binary program trailer");
 
@@ -1624,7 +1630,6 @@ struct sys_boot_info {
     uint64_t assets;      /* read-only Memory of the program's blobs, or zero: the */
                           /* image's catalog, which holds every slot, or a blob    */
                           /* table that places each (cell/assets.h)                */
-    uint64_t boot_grants; /* 1 for init's service envelope, 0 for other boot channels */
 };
 
 /* Messages of the UDP Channel. The event size supplies the payload length.
@@ -1880,8 +1885,7 @@ struct sys_boot_slot {
      * stored value is of another form as its zero value and says so in the
      * log; damage still ends the cell (docs/lang.md 3, "A type that
      * changed"); Bedrock's discard=<cell> for a cell of the line; a child has
-     * its spawner's. GRANTS: boot is a service envelope, which only booted
-     * init marks, given with RECV alone. 8 and 16 are init's own
+     * its spawner's. 8 and 16 are init's own
      * (cell/init.h). CHECK: a dry run that checks the root's arguments, the
      * direct-entry image on this CPU, its blobs and its RAM share and
      * returns 0. It moves no handle, claims no slot, reserves no machine
@@ -1891,9 +1895,10 @@ struct sys_boot_slot {
     #define SYS_CELL_CLIENT     1
     #define SYS_CELL_REPLICATOR 2
     #define SYS_CELL_DISCARD    4
-    #define SYS_CELL_GRANTS     32
     #define SYS_CELL_CHECK      64
-struct sys_cell_spawn {           /* 448 bytes */
+struct sys_cell_spawn {           /* 480 bytes */
+    uint64_t payload, bytes;      /* IPA in cell RAM, or zero for no argument */
+    uint64_t caps, ncaps;         /* sys_attachment array IPA and count */
     uint64_t instance;            /* 0 for a child, under the caller; the Instance handle */
                                   /* with WRITE for a root, under the instance            */
     uint64_t               flags; /* R: SYS_CELL_* */
@@ -1908,9 +1913,7 @@ struct sys_cell_spawn {           /* 448 bytes */
                                   /* for each object bound to it (ASSETS_BIND), are      */
                                   /* charged to the new slot after admission; the cell   */
                                   /* gets READ and the caller keeps the handle           */
-    struct sys_attachment boot;   /* the endpoint that becomes the cell's boot_cap. C: */
-                                  /* required, with exactly one of SEND and RECV. R: or */
-                                  /* handle 0                                           */
+    struct sys_attachment boot;   /* R: native peer, mutually exclusive with payload */
     struct sys_attachment sync;   /* R: one that becomes its sync word, or handle 0 */
     uint64_t              heap, store; /* R: distinct Space handles with READ, WRITE and */
                                        /* DELEGATE, moved                                */
@@ -2076,11 +2079,19 @@ struct sys_inspect_space { /* 64 bytes */
     uint64_t owner[2]; /* the owner's id; zero for none: what Bedrock made, and one being deleted */
 };
 
-/* One CQ entry: a message that arrived for the cell, or an event of the
- * cell's own, written by Bedrock at SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) *
- * SYS_PAGE_SIZE for event number i. The cell reads it in place, and writes
- * it only to move an unread entry one place toward the newest ("Protocol").
- * The header is 96 bytes (docs/mailbox.md 7). */
+    /* One CQ entry: a message that arrived for the cell, or an event of the
+     * cell's own, written by Bedrock at SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) *
+     * SYS_PAGE_SIZE for event number i. The cell reads it in place, and writes
+     * it only to move an unread entry one place toward the newest ("Protocol").
+     * The header is 96 bytes (docs/mailbox.md 7). */
+    /* A first message (endpoint zero) reports the actual transferred kinds in
+     * attachment order, four bits each, low first. Non-Channels use SYS_OBJ_*.
+     * A Channel's kind includes direction. Delegation stays on the handle. */
+    #define SYS_ENTRY_WRITER 9
+    #define SYS_ENTRY_READER 10
+    #define SYS_ENTRY_DUPLEX 11
+_Static_assert(SYS_MSG_CAPS == 8 && SYS_OBJ_CLIPBOARD < SYS_ENTRY_WRITER, "entry kind packing");
+
 struct sys_event {
     uint64_t endpoint;            /* the handle named by the SYS_EVENT_* kind, or 0 */
     uint32_t size;                /* payload bytes, 0..SYS_MSG_MAX */
@@ -2088,7 +2099,7 @@ struct sys_event {
     uint64_t seq;                 /* send order across every endpoint of every cell; 0 */
                                   /* for an event that is not a message */
     uint32_t ncaps;               /* the handles the receiver now holds, in the sender's */
-    uint32_t reserved;            /* order; 0 for an event that is not a message        */
+    uint32_t entry_kinds;         /* order. Kinds are zero except on first messages.    */
     uint64_t caps[SYS_MSG_CAPS];  /* SYS_E_FULL in the place of a Space capability */
                                   /* the cell's share had no room for, released    */
                                   /* (SYS_MEMORY_SIZE_MAX): no handle, nothing to  */
@@ -2153,7 +2164,7 @@ struct sys_ended {
 
 _Static_assert(
     SYS_CAP_SLOTS <= SYS_U64(1) << SYS_HANDLE_INDEX_BITS, "a slot's index fits a handle's");
-_Static_assert(sizeof(struct sys_boot_info) == 136, "boot info is 136 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 128, "boot info is 128 bytes");
 _Static_assert(
     SYS_BOOT_INFO_IPA + sizeof(struct sys_boot_info) <= SYS_FAULT_SLOT_IPA
         && SYS_FAULT_SLOT_IPA % SYS_SLOT_SIZE == 0,
@@ -2187,7 +2198,7 @@ _Static_assert(
     SYS_BOOT_SLOT_BEDROCK + SYS_BOOT_SLOT_BEDROCK_MAX == SYS_BOOT_SLOT_INIT
         && SYS_BOOT_SLOT_INIT + SYS_BOOT_SLOT_INIT_MAX == SYS_BLOCK_SIZE,
     "a slot's regions fill its block");
-_Static_assert(sizeof(struct sys_cell_spawn) == 448, "a CELL_SPAWN's arguments are 448 bytes");
+_Static_assert(sizeof(struct sys_cell_spawn) == 480, "a CELL_SPAWN's arguments are 480 bytes");
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
 _Static_assert(
     offsetof(struct sys_inspect_cell, incarnation) == 32

@@ -115,9 +115,9 @@ def client(work, host, port, ca):
         return f"  var {name} = arr {len(data)} byte\n" + "".join(
             f"  {name}[{i}] = {b}\n" for i, b in enumerate(data))
     (tree / "fixture.g").write_text(
-        "fn main = {\n" + array("ip", host.packed) + array("ca", ca.public_bytes(serialization.Encoding.DER)) +
+        "fn main startup wchan std.quic.Request = {\n" + array("ip", host.packed) + array("ca", ca.public_bytes(serialization.Encoding.DER)) +
         array("id", hashlib.sha256(DESCRIPTOR).digest()) +
-        f'  h3_client.run ip "https://garden.test:{port}" ca id\n}}\n')
+        f'  h3_client.run startup ip "https://garden.test:{port}" ca id\n}}\n')
     subprocess.run(["gmake", "--no-print-directory", "quic-h3-client", f"QUIC_TEST_DIR={work}"], check=True)
 
 

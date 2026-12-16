@@ -1,6 +1,5 @@
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   let status, grant = fs.session root
   if status == fs.Denied then {

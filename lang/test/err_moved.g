@@ -26,6 +26,7 @@
 -- expect: E027 conditional:2 Moved tx moved at conditional:1
 -- expect: E027 selected:1 Moved r moved at selected:1
 -- expect: E027 skippedrestore:5 Moved tx dropped at skippedrestore:3
+-- expect: E027 split:2 Moved port moved at split:1
 -- Handles are single-owner (lang.md 4): a handle bound to another name,
 -- passed to a function, sent, stored in a construction or given to spawn coro
 -- moves, and the name it came from is dead; so is a dropped one. A handle
@@ -128,4 +129,8 @@ fn skippedrestore out opt wchan int = {
     default => {}
   }
   try send tx 1
+}
+fn split port cap Mailbox = {
+  let _, _ = std.mailbox.split int port
+  drop port
 }

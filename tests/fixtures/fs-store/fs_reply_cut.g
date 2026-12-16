@@ -1,8 +1,7 @@
 -- Dispatch through the mounted filesystem with a cut between its durable
 -- close and the send of that request's reply. The client remains blocked.
-fn main = {
+fn main boot rchan sys.fs.Mount = {
   use sys.fs
-  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let storage = m.archive then { assert recordmount storage == 0 } else panic "missing archive"
   fs.initialize m

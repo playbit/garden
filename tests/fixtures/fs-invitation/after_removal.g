@@ -1,7 +1,6 @@
 -- The continuing writer can read retained content and write under the new epoch.
-fn save name str, body str, serial u64, first int = {
+fn save tx wchan std.fs.Attach, name str, body str, serial u64, first int = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   let ready, grant = fs.session root
   assert ready == fs.Ok
@@ -18,15 +17,14 @@ fn save name str, body str, serial u64, first int = {
   print "founder: new epoch note ready\n"
 }
 
-fn main = save "after reader removal" "Only the remaining member has this epoch key." 2 3000
+fn main tx wchan std.fs.Attach = save tx "after reader removal" "Only the remaining member has this epoch key." 2 3000
 
-fn shared = save "before replacement" "Saved while the original reader was enrolled." 3 2000
+fn shared tx wchan std.fs.Attach = save tx "before replacement" "Saved while the original reader was enrolled." 3 2000
 
-fn replaced = save "after device replacement" "Only the remaining member has this epoch key." 4 4000
+fn replaced tx wchan std.fs.Attach = save tx "after device replacement" "Only the remaining member has this epoch key." 4 4000
 
-fn history = {
+fn history tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected root
   assert (fs_client.save s "history a" "First saved entry" 11).file == 1016

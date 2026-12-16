@@ -1077,8 +1077,8 @@ fn paired selection rchan std.replica.Control, control rchan std.replica.Control
   }
 }
 
-fn main = {
-  let boots = std.replica.bootstrap ()
+fn main input rchan std.replica.Boot = {
+  let boots = std.replica.adapt input
   var first = try recv boots
   if first.kind == 0 then {
     let selection = first.selection

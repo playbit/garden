@@ -1,8 +1,8 @@
 -- The host fixture provides a fresh address, ALPN and public trust anchor.
 -- A second cell owns this caller and holds only the QUIC service endpoint.
-fn run ip arr 4 byte, port u16, name str, alpn str, ca str = {
+fn run startup wchan std.quic.Request, ip arr 4 byte, port u16, name str, alpn str, ca str = {
   use std.quic
-  var q = quic.service ()
+  var q = quic.Service { startup }
   var scope = arr 32 byte
   scope[0] = 1
   for i in 0..2 {

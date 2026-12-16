@@ -117,14 +117,72 @@ static void kinds(struct sys_cell_spawn* a) {
     b.sync = b.boot; /* one endpoint twice */
     cell_assert(start(&b) == SYS_E_INVALID);
     b = *a;
-    b.flags = SYS_CELL_GRANTS; /* a service envelope's endpoint is RECV alone */
-    cell_assert(start(&b) == SYS_E_INVALID);
+    b.payload = (uintptr_t)&b;
+    cell_assert(start(&b) == SYS_E_INVALID); /* boot and payload */
+    b.boot = (struct sys_attachment){ 0 };
+    b.caps = (uintptr_t)&b.sync;
+    b.ncaps = 1;
+    cell_assert(start(&b) == SYS_E_INVALID); /* sync in the argument too */
     int64_t reader = cell_cap_clone(instance_, SYS_RIGHT_READ);
     cell_assert(reader > 0);
     b = *a;
     b.instance = (uint64_t)reader;
     cell_assert(start(&b) == SYS_E_RIGHTS);
     drop(reader);
+}
+
+/* The replication endpoint occupies no place in the argument. Check
+ * the full width before moving and require all nine moves on success. */
+static void argument_and_sync(void) {
+    struct sys_cell_spawn a = args(
+        0, root("heap C", SYS_SPACE_OPEN_HEAP), root("store C", SYS_SPACE_OPEN_DEFAULT_STORE));
+    struct sys_attachment caps[SYS_MSG_CAPS];
+    int64_t               peers[SYS_MSG_CAPS + 1], end;
+    for (uint32_t i = 0; i < SYS_MSG_CAPS; i++) {
+        pair_or_fail(&peers[i], &end);
+        caps[i] = moved(end);
+        caps[i].rights = SYS_RIGHT_SEND;
+    }
+    pair_or_fail(&peers[SYS_MSG_CAPS], &end);
+    a.sync = moved(end);
+    a.payload = (uintptr_t)&a;
+    a.caps = (uintptr_t)caps;
+    a.ncaps = SYS_MSG_CAPS;
+    a.flags = SYS_CELL_CHECK;
+    cell_assert(spawn(&a) == 0 && !a.index && !a.incarnation);
+    a.flags = 0;
+    cell_assert(start(&a) == 0);
+    for (uint32_t i = 0; i < SYS_MSG_CAPS; i++)
+        cell_assert(cell_cap_drop((int64_t)caps[i].handle) == SYS_E_INVALID);
+    cell_assert(cell_cap_drop(end) == SYS_E_INVALID);
+    wait_exit(0, (uint32_t)a.incarnation);
+    for (uint32_t i = 0; i <= SYS_MSG_CAPS; i++)
+        drop(peers[i]);
+    SAY("start: full argument alongside sync\n");
+}
+
+/* A binary with blobs. CHECK needs a frozen table of sufficient size.
+ * Its Memory cannot also move in the argument. Another Memory can. */
+static void asset_argument(void) {
+    struct sys_cell_spawn a = args(
+        0, root("assets", SYS_SPACE_OPEN_HEAP), root("assets", SYS_SPACE_OPEN_DEFAULT_STORE));
+    int64_t writable = cell_mem_create(SYS_PAGE_SIZE);
+    int64_t other = cell_mem_create(SYS_PAGE_SIZE);
+    int64_t table = cell_cap_clone(writable, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    cell_assert(writable > 0 && other > 0 && table > 0);
+    drop(writable);
+    struct sys_attachment gift = moved(table);
+    a.assets = (uint64_t)table;
+    a.payload = (uintptr_t)&a;
+    a.caps = (uintptr_t)&gift;
+    a.ncaps = 1;
+    a.flags = SYS_CELL_CHECK;
+    cell_assert(spawn(&a) == SYS_E_INVALID);
+    gift = moved(other);
+    cell_assert(spawn(&a) == 0 && !a.index && !a.incarnation);
+    drop(other);
+    drop(table);
+    SAY("start: asset table excluded from argument\n");
 }
 
 /* A root ends at the drop of its Cell handle, as a child does. */
@@ -471,6 +529,8 @@ void cell_main(const struct sys_boot_info* boot) {
         int64_t heap = (int64_t)boot->heap;
         cell_assert(cell_commit(&heap, 1, SYS_COMMIT_SYNC) > 0);
         SAY("start: recovered unused grants\n");
+    } else if (!memcmp(name, "text.g.bin", sizeof "text.g.bin")) {
+        asset_argument();
     } else if (!memcmp(name, "counter.g.bin", sizeof "counter.g.bin")) {
         writers();
     } else if (!memcmp(name, "spawn_count.g.bin", sizeof "spawn_count.g.bin")) {
@@ -506,6 +566,7 @@ void cell_main(const struct sys_boot_info* boot) {
     } else {
         open_arguments();
         move_and_retry();
+        argument_and_sync();
         dropped();
     }
 }

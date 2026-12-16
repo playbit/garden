@@ -1241,7 +1241,8 @@ and [the source protocol](../cell/source.h).
 
 In Source, select a committed function and press **Share**. Home keeps the
 source hash of the displayed row. Home asks the source owner to
-publish that hash. On success Home copies its full base58 spelling as an
+publish that hash. Source checks that the selected function can serve as a
+program entry, whatever its name. On success Home copies its full base58 spelling as an
 eager text item to the session clipboard. A copy failure leaves the published
 revision available and is reported separately.
 The source owner notifies Home when admission or transfer status changes.

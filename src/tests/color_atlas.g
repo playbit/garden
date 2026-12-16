@@ -12,9 +12,10 @@ const WHITE u64 = 0x3C003C003C003C00
 
 global preview bool = false
 
-fn main = {
+fn main startup std.start.Grants = {
   use std.ui
-  var w = ui.window ()
+  var grants = startup
+  var w = ui.window (ref grants)
   loop { if ui.due () then ui.frame (ref w) { page () } else ui.handle (try recv w.inbox) }
 }
 

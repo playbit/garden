@@ -310,7 +310,6 @@ static void write_boot_state(struct cell* c) {
     boot->ring_ipa = SYS_RING_IPA;
     boot->ring_size = SYS_RING_SIZE;
     boot->boot_rights = 0;
-    boot->boot_grants = 0;
     boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
     boot->heap = 0;     /* cell_set_heap, before the cell runs */
     boot->assets = 0;
@@ -679,6 +678,8 @@ static bool program_read(struct program_binary* p) {
     memcpy(&p->interface, image + p->size - sizeof p->interface, sizeof p->interface);
     struct cell_asset_manifest manifest;
     if (memcmp(p->interface.magic, SYS_PROGRAM_MAGIC, 8) || p->interface.named > 1
+        || (p->interface.direction != SYS_PROGRAM_VALUE
+            && (p->interface.direction & ~(SYS_RIGHT_SEND | SYS_RIGHT_RECV)))
         || p->interface.word[SYS_SPAWN_WORD_MAX - 1] || !cell_assets(image, p->size, &manifest))
         return false;
     p->asset_table = manifest.count ? cell_asset_least_size(manifest.count) : 0;
@@ -826,7 +827,7 @@ void cell_set_sync(struct cell* c, int64_t handle) {
     boot->sync = (uint64_t)handle;
 }
 
-void cell_set_boot_cap(struct cell* c, int64_t handle, bool grants) {
+void cell_set_boot_cap(struct cell* c, int64_t handle) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
     if (boot->boot_cap != 0) {
         bedrock_die("bug: a cell given a second boot capability");
@@ -835,13 +836,6 @@ void cell_set_boot_cap(struct cell* c, int64_t handle, bool grants) {
     if (!k)
         bedrock_die("bug: boot capability is not a channel");
     boot->boot_rights = k->rights & (SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    if (grants) {
-        /* The cell must not be able to hand on the envelope with its grants
-         * still queued: init gave it RECV alone (op_cell_spawn). */
-        if (k->rights != SYS_RIGHT_RECV)
-            bedrock_die("bug: a service envelope requires a receive-only boot channel");
-        boot->boot_grants = 1;
-    }
     boot->boot_cap = (uint64_t)handle;
 }
 
@@ -2045,19 +2039,10 @@ static int64_t spawn_endpoints(
     return (int64_t)n;
 }
 
-/* A child's arguments (cell/sys.h, struct sys_cell_spawn, the fields
- * marked C) into d, word the buffer its word is copied to: the catalog's
- * program, its boot type, its blobs, its word and the names it reads, then
- * its boot endpoint, with exactly one of SEND and RECV. How many
- * endpoints leave the caller's table, 1, or the error. A root's field set
- * is SYS_E_RIGHTS: only the Instance's holder may say them. */
+/* Validate the catalog key, bindings, name and presence of an argument.
+ * op_cell_spawn checks the actual value for children and roots alike. */
 static int64_t child_read(
-    struct cell*                 c,
-    const struct sys_cell_spawn* a,
-    char*                        word,
-    struct cap**                 sent,
-    struct msg_cap*              caps,
-    struct cell_spawn*           d) {
+    struct cell* c, const struct sys_cell_spawn* a, char* word, struct cell_spawn* d) {
     if (a->flags || a->binary || a->size || a->assets || a->sync.handle || a->heap || a->store
         || a->spawn_root[0] || a->spawn_root[1] || a->slot != SYS_CELL_ANY || a->ram_share)
     {
@@ -2088,17 +2073,13 @@ static int64_t child_read(
     d->binding = CELL_NO_OBJECT;
     if (a->names_count && (r = spawn_binding(c, named, &d->binding)) < 0)
         return r;
-    r = spawn_endpoints(c, a, sent, caps);
-    if (r < 0)
-        return r;
-    uint32_t direction = r == 1 ? caps[0].rights & ~(uint32_t)SYS_RIGHT_DELEGATE : 0;
-    if (direction != SYS_RIGHT_SEND && direction != SYS_RIGHT_RECV)
-        return SYS_E_INVALID; /* no boot endpoint, or one with both directions or neither */
+    if (a->boot.handle || a->boot.rights || a->boot.disposition || a->sync.rights
+        || a->sync.disposition || !!a->payload != !!p->interface.direction)
+        return SYS_E_INVALID;
     d->entry = (struct cell_entry){
         .bindings = access.reads & ~1u, .one_writer = !!(access.writes & 1u), .program = p
     };
-    d->boot = &caps[0];
-    return r;
+    return 0;
 }
 
 /* A root's arguments (the fields marked R) into d: the Instance with
@@ -2117,8 +2098,7 @@ static int64_t root_read(
     if ((instance->rights & SYS_RIGHT_WRITE) == 0)
         return SYS_E_RIGHTS;
     static const struct sys_program_key no_key;
-    uint64_t                            flags =
-        SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD | SYS_CELL_GRANTS | SYS_CELL_CHECK;
+    uint64_t flags = SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD | SYS_CELL_CHECK;
     if (memcmp(&a->key, &no_key, sizeof no_key) || a->names || a->names_count || a->name[0] == 0
         || (a->flags & ~flags) != 0 || (a->slot != SYS_CELL_ANY && a->slot >= SYS_CELL_INDEX_LIMIT)
         || a->ram_share % SYS_BLOCK_SIZE != 0 || a->ram_share > SYS_CELL_RAM_SIZE)
@@ -2137,13 +2117,6 @@ static int64_t root_read(
         return n;
     d->boot = a->boot.handle != 0 ? &caps[0] : NULL;
     d->sync = a->sync.handle != 0 ? &caps[n - 1] : NULL;
-    /* A service envelope is init's to mark, and its reader only reads it:
-     * RECV alone, so that it cannot hand the envelope on with its grants
-     * still queued. */
-    if ((a->flags & SYS_CELL_GRANTS)
-        && (c != bedrock_init_cell || (a->flags & SYS_CELL_CHECK) || !d->boot
-            || d->boot->rights != SYS_RIGHT_RECV))
-        return SYS_E_INVALID;
     d->heap = cap_lookup(&c->caps, a->heap, SYS_OBJ_SPACE);
     d->store = cap_lookup(&c->caps, a->store, SYS_OBJ_SPACE);
     if (!d->heap || !d->store || d->heap->object == d->store->object)
@@ -2226,6 +2199,45 @@ static int64_t root_check(struct cell* c, const struct cell_spawn* d) {
     return cell_ram_start_room(blocks, NULL, NULL, limit, bedrock_root_charge(d), &bytes);
 }
 
+/* One Channel value. Validate all moves before any of them takes effect.
+ * A composite's internal layout belongs to its receiving program. */
+static int64_t spawn_argument(
+    struct cell*                 c,
+    const struct sys_cell_spawn* a,
+    struct cell_spawn*           d,
+    struct cap**                 sent,
+    struct msg_cap*              caps) {
+    if (a->bytes > SYS_MSG_MAX || !cell_in_ram(c, a->payload, a->bytes ? a->bytes : 1))
+        return SYS_E_INVALID;
+    int64_t n = read_handles(c, a->caps, a->ncaps, NULL, sent, caps);
+    if (n < 0)
+        return n;
+    for (int64_t i = 0; i < n; i++) {
+        /* A root has its own share. Never transfer a Space charge across shares
+         * or consume a handle also used by the admission itself. */
+        if (caps[i].claim.handle || (d->sync && caps[i].object == d->sync->object)
+            || (a->instance
+                && (object_at(caps[i].object)->kind == SYS_OBJ_SPACE || caps[i].object == d->binary
+                    || (d->assets && caps[i].object == d->assets - 1)
+                    || sent[i] == cap_lookup(&c->caps, a->instance, SYS_OBJ_INSTANCE))))
+            return SYS_E_INVALID;
+    }
+    uint32_t dir = d->entry.program ? d->entry.program->interface.direction : SYS_PROGRAM_VALUE;
+    if (dir != SYS_PROGRAM_VALUE) {
+        if (a->bytes != 8 || n != 1 || object_at(caps[0].object)->kind != SYS_OBJ_CHANNEL)
+            return SYS_E_INVALID;
+        /* A raw Mailbox names a port. A typed end names exactly one direction. */
+        uint32_t ends = caps[0].rights & (SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+        if (!ends || (ends & dir) != ends)
+            return SYS_E_INVALID;
+    }
+    d->payload = cell_ram_at(c, a->payload);
+    d->size = a->bytes;
+    d->caps = caps;
+    d->ncaps = (uint32_t)n;
+    return n;
+}
+
 /* CELL_SPAWN (cell/sys.h; docs/m6.md 5, docs/mailbox.md 6): a cell of
  * another program, a child under the caller or, with the Instance and
  * WRITE, a root under the instance. Check the size before reading the
@@ -2250,15 +2262,23 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID; /* an out field set, or a name with no NUL within the limit */
     }
     char              word[SYS_SPAWN_WORD_MAX];
-    struct cap*       sent[2];
-    struct msg_cap    caps[2];
+    struct cap*       sent[SYS_MSG_CAPS + 1]; /* the argument plus a root's sync endpoint */
+    struct msg_cap    caps[SYS_MSG_CAPS + 1];
     struct cell_spawn d;
     memset(&d, 0, sizeof d);
-    int64_t n = a.instance == 0 ? child_read(c, &a, word, sent, caps, &d)
-                                : root_read(c, &a, sent, caps, &d);
+    int64_t n = a.instance == 0 ? child_read(c, &a, word, &d) : root_read(c, &a, sent, caps, &d);
     if (n < 0) {
         return n;
     }
+    if (a.payload) {
+        if (d.boot)
+            return SYS_E_INVALID;
+        int64_t count = spawn_argument(c, &a, &d, sent + n, caps + n);
+        if (count < 0)
+            return count;
+        n += count;
+    } else if (a.bytes || a.caps || a.ncaps)
+        return SYS_E_INVALID;
     struct vm_runtime runtime = { 0 };
     if (s->c) {
         if (c != bedrock_init_cell || !a.instance)
@@ -2275,8 +2295,11 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
+    uint32_t cost = d.root ? 0 : attachments_cost(sent, caps, d.ncaps);
+    share_pay(cell_share(c), cost);
     int64_t object = bedrock_cell_spawn(c, &d);
     if (object < 0) {
+        share_repay(cell_share(c), cost);
         return object;
     }
     /* index, then incarnation: the new cell's, from its Cell object. */
@@ -2284,7 +2307,7 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
         object_at((uint32_t)object)->cell, object_at((uint32_t)object)->incarnation
     };
     int64_t handle = spawn_handle(c, (uint32_t)object);
-    for (int64_t i = 0; i < n; i++) { /* Bound: 2. They entered the new cell's table */
+    for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS + 1 */
         attachment_sent(c, sent[i], &caps[i]);
     }
     mailbox_discard();

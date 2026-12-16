@@ -1,8 +1,7 @@
 -- Two real sessions. The observer publishes while a sparse close is hashing.
 -- In the second round it claims the same receipt before the slow writer.
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var observer = fs_client.connected root
   for round in 0..2 {

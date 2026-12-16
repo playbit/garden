@@ -226,11 +226,11 @@ def main():
         (tree / ".base").write_text(base + "\n")
         (tree / "absent.g").write_text(
             f'const GONE str = blob "{ident(b"no instance was given these bytes")}"\n'
-            'fn main = {\n  let out, _ = endpoint int\n  assert GONE.len == 33\n  try send out 1\n}\n')
+            'fn main out wchan int = {\n  assert GONE.len == 33\n  try send out 1\n}\n')
         garden("src", "import", tree)
         target = at_ref("absent.main", (tree / ".base").read_text().strip())
         interface = target.read_bytes()[-140:]
-        assert interface[:8] == b"GRNPRG1\0"
+        assert interface[:8] == b"GRNPRG4\0"
         # G exposes an optional cell. Use the raw ABI to assert the exact
         # refusal and that the endpoint still belongs to the caller.
         (temp / "target.h").write_text(
@@ -276,7 +276,7 @@ def main():
                 f'const LOST str = blob "{ident(lost.read_bytes())}"\nfn main = {{\n'
                 f'  assert LOST.len == {len(lost.read_bytes())}\n  print "lost: found\\n"\n}}\n')
             (tree / "kid.g").write_text(
-                'persist calls int\nfn main = {\n  let out, _ = endpoint int\n'
+                'persist calls int\nfn main out wchan int = {\n'
                 '  calls = calls + 1\n  try send out (int gradient.GRADIENT[1])\n}\n')
             (tree / "parent.g").write_text(
                 'fn main = {\n  let out, inbox = channel int\n'

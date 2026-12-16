@@ -24,7 +24,7 @@ def main():
         env = dict(os.environ, GARDEN_PROFILE=tmp)
         tree = profile / "src"
         # One real app, its protocol library, an unlisted function and a C leaf.
-        for path in ("prelude.g", "std/scene.g", "tests/clicker.g", "c/counter.binary.g"):
+        for path in ("prelude.g", "std/scene.g", "std/start.g", "tests/clicker.g", "c/counter.binary.g"):
             (tree / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "src" / path, tree / path)
         clicker = tree / "tests/clicker.g"

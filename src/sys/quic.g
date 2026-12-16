@@ -722,16 +722,14 @@ fn incoming lookup ref Lookup, connections ref arr 4 Connection, bytes str = {
 -- Only calls[0] is enabled. After a request give packets first turn.
 -- Immediate remote completions need not park. Give local stream
 -- readers a turn, then take their waiting rendezvous first.
-fn main = {
-  use std.quic
-  let _, boot = endpoint quic.device.Grants
+fn main boot rchan std.quic.device.Grants = {
   var g = try recv boot
   let events, inbox = channel Event
-  var calls = arr 2 opt rchan quic.Request
+  var calls = arr 2 opt rchan std.quic.Request
   calls[0] = Some (clone g.calls)
   var first = 0
   var burst = 0
-  try quic.device.route g
+  try std.quic.device.route g
   var routed = false
   var connections = arr 4 Connection
   var lookup = Lookup { }
@@ -769,7 +767,7 @@ fn main = {
     }
     if let request = call then {
       var req = request
-      if req.head.op == quic.WaitRetry then reserveclock req (clone events) else dial lookup connections req
+      if req.head.op == std.quic.WaitRetry then reserveclock req (clone events) else dial lookup connections req
       first = 1
       burst = burst + 1
     } else calls[0] = None

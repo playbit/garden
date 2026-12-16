@@ -94,9 +94,8 @@ fn measure root ref std.fs.Root, blob std.fs.Digest = {
   try send release true
 }
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected root
   let saved = fs.recover s (fs_client.id 1)

@@ -1,7 +1,7 @@
 -- The same two submissions to an offscreen texture and a window drawable.
 -- ./run.sh display=800x600 incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin
 
-fn main = std.wgpu.runsurface { g surface =>
+fn main startup cap Mailbox = std.wgpu.runsurface startup { g surface =>
   use std.wgpu std.paint
   let adapter = try wgpu.requestadapter g
   let device = try wgpu.adapter.requestdevice g adapter

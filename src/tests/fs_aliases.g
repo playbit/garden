@@ -152,9 +152,8 @@ fn errors service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result, tea
   print "fs: scoped, dangling and looping aliases verified\n"
 }
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var s = fs_client.connected (ref service)
   let root = fs.lookup s 1

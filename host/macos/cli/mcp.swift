@@ -1005,7 +1005,7 @@ private func graphBinarySize(_ path: String, code: String) -> Int? {
     guard let size = try? file.seekToEnd(), size >= trailerSize,
           (try? file.seek(toOffset: size - trailerSize)) != nil,
           let trailer = try? file.read(upToCount: Int(trailerSize)), trailer.count == trailerSize,
-          trailer.prefix(8).elementsEqual("GRNPRG1\0".utf8),
+          trailer.prefix(8).elementsEqual("GRNPRG4\0".utf8),
           let digest = try? parseHash(code), trailer[8..<40].elementsEqual(digest)
     else { return nil }
     return Int(exactly: size)
@@ -1581,9 +1581,10 @@ let standaloneInstructions = "Garden is an operating system in which each app ru
     + "since the one asked for may exist. garden_src reads the source by name: list a namespace (list main sys), show a "
     + "definition and what it refers to (show main tests.clicker.main), find a name. It changes it in a session: open main "
     + "<session>, put a namespace's definitions as its file holds them, or replace them, check <session>, commit <session> "
-    + "<message>, which moves main. A new app has its own namespace, for example rsms.pong, with a fn main. One that draws is a client of the "
-    + "compositor, as tests.clicker is, the one to start from (list main tests.clicker): its main speaks std.scene.Msg on its "
-    + "boot endpoint, and a const APP App that names it, prog main, puts it in garden_apps' list, which holds clients alone. "
+    + "<message>, which moves main. Give a new app its own namespace, for example rsms.pong. For a compositor client, "
+    + "start from tests.clicker (list main tests.clicker). Declare fn main startup std.start.Grants and take the "
+    + "sceneout writer and scenein reader from startup to exchange std.scene.Msg. To list the client in garden_apps, "
+    + "declare const APP App with main = prog main, as in tests.clicker. "
     + graphStartInstructions + "garden_run builds a program at a ref or a session, "
     + "work not committed included, and starts it in one call. \(home)/src is the build's copy of the graph, replaced whole at every build, with "
     + "whatever else was put in it: change the source through garden_src, not there. garden_binaries lists the binary cache, which outlives a boot and names a binary "

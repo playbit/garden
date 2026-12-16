@@ -1,5 +1,4 @@
-fn main = {
-  let tx, _ = endpoint std.fs.Attach
+fn main tx wchan std.fs.Attach = {
   var root = std.fs.Root { tx }
   var t = fs_namespace.delegated (ref root) 100
   let report = fs_client.save (ref t) "Drafts/report" "right report" 21

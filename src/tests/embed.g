@@ -34,8 +34,8 @@
 -- run: clicker: 5 pointer messages, 2 key messages; on: 10
 -- run: clicker: 5 pointer messages, 2 key messages; on: 11
 
-fn main = {
-  if let h = std.gateway.open () then {
+fn main startup rchan std.gateway.Boot = {
+  if let h = std.gateway.open startup then {
     use std.ui
     var w = ui.windowon (clone h.out) (clone h.inbox)
     step (ref w)

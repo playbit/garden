@@ -701,10 +701,9 @@ static int types_follow(uint32_t s) {
     }
     switch (sys_at(s)->special) {
         case SB_CHANNEL:
-        case SB_ENDPOINT:
+        case SB_SPLIT:
         case SB_DECODE:
         case SB_DISPLAYINFO:
-        case SB_ENVELOPE:
         case SB_FRAMES:
         case SB_INPUTS:
         case SB_LOAD:        return 1;

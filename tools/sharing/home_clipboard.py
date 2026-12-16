@@ -64,8 +64,9 @@ class Clipboard:
             data = text.encode()
             assert len(data) <= 256
             adds = "\n".join(f"push value {b}" for b in data)
-            self.run_client(instance, """fn main = {
-                var client = try std.clipboard.open ()
+            self.run_client(instance, """fn main startup std.start.Grants = {
+                var grants = startup
+                var client = try std.clipboard.open (ref grants)
                 var value = buffer 256 byte
             """ + adds + """
                 assert std.clipboard.publishtext (ref client.clipboard) 1 value
@@ -78,8 +79,9 @@ class Clipboard:
         if self.native:
             return subprocess.check_output([self.helper, "read-text", self.board], text=True)
         marker = "clipboard-hash-" + secrets.token_hex(4) + " "
-        self.run_client(instance, """fn main = {
-            var client = try std.clipboard.open ()
+        self.run_client(instance, """fn main startup std.start.Grants = {
+            var grants = startup
+            var client = try std.clipboard.open (ref grants)
             assert std.clipboard.paste (ref client.clipboard) 1 0
             var id = u64 0
             loop {

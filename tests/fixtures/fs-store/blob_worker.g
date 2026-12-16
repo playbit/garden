@@ -196,9 +196,8 @@ fn run request ref Request -> sys.fs.blobs.Status = {
   fs.blobs.Unavailable
 }
 
-fn main = {
+fn main inbox rchan Request = {
   bufferederror ()
-  let _, inbox = endpoint Request
   for job in inbox {
     var request = job
     let status = run request

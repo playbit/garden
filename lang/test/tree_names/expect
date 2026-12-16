@@ -53,4 +53,4 @@ $ check helper
 E007 helper:1 Unresolved nothere (pending)
 $ build lib.FACTOR
 = 1
-E008 lib.FACTOR:0 Type a program's root is a function with no parameters, no result and a body
+E008 lib.FACTOR:0 Type a program needs a body, no result and at most one transferable argument

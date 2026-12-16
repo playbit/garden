@@ -1,7 +1,6 @@
 -- Open the mixed legacy prefix, then publish the first new-format edit.
-fn main = {
+fn main attach wchan std.fs.Attach = {
   use std.fs
-  let attach, _ = endpoint fs.Attach
   var root = fs.Root { attach }
   var s = fs_client.connected (ref root)
   var grant = fs_namespace.delegated (ref root) 314

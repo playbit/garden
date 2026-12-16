@@ -199,9 +199,8 @@ fn races s ref std.fs.Session = {
 -- store's own blocks, which no service holds for it, and a range of it, a
 -- Memory the old service made. That Memory keeps the old service's slot
 -- taken, so the replacement waits for another.
-fn main = {
+fn main channelroot wchan std.fs.Attach = {
   use std.fs sys.fs.blobs
-  let channelroot, _ = endpoint fs.Attach
   var root = fs.Root { channelroot }
   let mounted, initial = fs.session (ref root)
   if mounted == fs.Damaged then {

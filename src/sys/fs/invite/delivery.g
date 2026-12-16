@@ -91,8 +91,8 @@ fn handle m ref Mount, p ref Port, keeper ref std.vault.Link, command str, id ar
   false
 }
 
-fn main = {
-  var s = try bootservice ()
+fn main startup rchan Boot = {
+  var s = try bootservice startup
   var ok = false
   if let opened = custody s then {
     var keeper = opened

@@ -2,7 +2,7 @@
 -- drawable. With no window, or a second client while the first owns it,
 -- the surface, modes and headroom are absent.
 -- ./run.sh display=800x600 gpu=0 _build/apps/gpu.g.bin _build/tests/presentation.g.bin
-fn main = std.wgpu.runsurface { g surface =>
+fn main startup cap Mailbox = std.wgpu.runsurface startup { g surface =>
   if let s = surface then {
     use std.wgpu
     assert g.window.headroom >= 1.0

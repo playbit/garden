@@ -66,9 +66,8 @@ fn rangejob request ref Request, rangeclient ref std.fs.Session = {
 }
 
 
-fn main = {
+fn main requests rchan Request = {
   use std.fs
-  let _, requests = endpoint Request
   var request = try recv requests
   let _, normal = channel fs.Attach 1
   let source, attaches = channel fs.Attach 1

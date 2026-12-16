@@ -39,8 +39,7 @@ global outlines arr STEPS arr std.text.inter.GLYPHS std.outline.Prepared
 global quads arr CAPACITY Mesh
 global count int
 
-fn main = {
-  let _, boot = endpoint std.scene.host.Boot
+fn main boot rchan std.scene.host.Boot = {
   var dm = try recv boot
   assert dm.kind == u32 sys.BootDisplay
   if let d = dm.display then {

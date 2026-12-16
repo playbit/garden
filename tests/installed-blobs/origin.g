@@ -1,7 +1,6 @@
 -- A disposable sys.fs with a local public object origin. Only this fixture's
 -- binary carries the origin objects. Init, readers and their catalog stay stock.
-fn main = {
-  let _, boot = endpoint sys.fs.Mount
+fn main boot rchan sys.fs.Mount = {
   var m = try recv boot
   let mounted = sys.fs.mount (ref m)
   let port, requests = channel sys.fs.transfer.Open 1

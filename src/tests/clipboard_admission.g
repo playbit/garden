@@ -1,9 +1,10 @@
 -- Clients started on an empty clipboard occupy normal admission slots.
 -- Once the fixture provider is paused, the last client leaves eight
 -- promise reads outstanding and waits for the harness to resume it.
-fn main = {
+fn main startup std.start.Grants = {
   use std.clipboard
-  var client = try clipboard.open ()
+  var grants = startup
+  var client = try clipboard.open (ref grants)
   assert clipboard.paste (ref client.clipboard) 1 0
   let reply = try recv client.clipboard.inbox
   let initial = clipboard.header reply

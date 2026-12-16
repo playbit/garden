@@ -22,8 +22,8 @@ fn choose tx wchan arr byte -> bool = {
 -- exhaust console descriptors before they can hide a short ring.
 -- The host acknowledges the reply only after verifying every byte.
 -- Its acknowledgement can arrive with the last bytes of the burst.
-fn main = {
-  let writer, reader = endpoint arr byte
+fn main startup cap Mailbox = {
+  let writer, reader = std.mailbox.split arr byte startup
   var tx = writer
   for i in 0..payload.len { payload[i] = byte (i % 251) }
   var sent = 0

@@ -8,9 +8,8 @@ fn mounted input sys.fs.Mount = {
 -- A type-only edit must inherit the complete old descriptor and ID.
 -- The parent really is bodyless, but the child grant cannot edit it.
 -- The alias entry is in scope; its proposed immediate target is outside.
-fn main = {
+fn main boot rchan sys.fs.Mount = {
   use sys.fs
-  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then {
     assert recordmount archive == 0

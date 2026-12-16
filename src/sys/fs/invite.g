@@ -172,8 +172,7 @@ fn refuse client rchan std.fs.Attach, source opt rchan std.fs.Attach -> int = {
   0
 }
 
-fn bootservice -> opt Service = {
-  let _, boot = endpoint Boot
+fn bootservice boot rchan Boot -> opt Service = {
   var b = try recv boot
   let sessions = spawn coro refuse (clone b.mount.root) b.mount.source
   let tx = b.tx
@@ -213,8 +212,8 @@ fn enroll m ref Mount, p ref Port, keeper ref std.vault.Link, command str, id ar
   false
 }
 
-fn main = {
-  var s = try bootservice ()
+fn main startup rchan Boot = {
+  var s = try bootservice startup
   var ok = false
   if let opened = custody s then {
     var keeper = opened

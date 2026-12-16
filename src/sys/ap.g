@@ -736,8 +736,7 @@ fn blobstreams q std.quic.Service, requests rchan fs.transfer.Open -> int = {
   0
 }
 
-fn main = {
-  let _, input = endpoint Boot
+fn main input rchan Boot = {
   var boot = try recv input
   var compartment = try recv input
   run boot compartment input

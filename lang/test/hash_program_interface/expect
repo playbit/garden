@@ -1,6 +1,6 @@
 $ check
 = 0
-22 definitions, 3 programs
+25 definitions, 3 programs
 $ cc deep.main
 = 0
 $ cc deep.quiet

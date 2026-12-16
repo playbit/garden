@@ -204,11 +204,9 @@ struct emitter {
     uint8_t
         spawned[GNODES_MAX]; /* a root spawn starts: an entry of the binary (lang/crtbedrock.c) */
     uint8_t  argsdone[GNODES_MAX]; /* its arguments' record was declared */
-    uint32_t boot_tag;             /* the message type of the program's endpoint T, 0 for none */
-    uint32_t boot_type;
-    uint32_t envelope_tag; /* assigned separately from a spawned program's endpoint T */
-    uint32_t frames_tag;   /* the message type of the program's std.display.frames T, 0 for none */
+    uint32_t frames_tag; /* the message type of the program's std.display.frames T, 0 for none */
     uint32_t frames_type;
+    bool     channel_caps;                /* a Channel message can carry attachments */
     bool     mailbox_grants;              /* a message may carry a raw Mailbox */
     bool     lending;                     /* the current send contains lend */
     bool     prefetch;                    /* the program calls std.mailbox.prefetch */
@@ -566,6 +564,7 @@ void try_fail(struct emitter* em, uint32_t v);
 /* The tag of a message type in the generated table (lang.md 3: the T of a
  * wchan T, an rchan T, decode T, encode or store), from 1; 0 for none. */
 uint32_t msg_tag(struct emitter* em, uint32_t t);
+uint32_t argument_tag(struct emitter* em, uint32_t t);
 /* Whether a value of t crosses a Channel of Bedrock: fixed-size and flat, its
  * handles a wchan, an rchan, a Memory capability or a cell, or an arr of
  * fixed-size elements with no handle, whose length is the message's size.
@@ -580,8 +579,7 @@ void        out_check(struct emitter* em, uint32_t t, const char* p, const char*
 /* The message table, the descriptors and g_msg_ok into the declarations
  * (lang/crt.c, lang/crtbedrock.c). */
 void emit_msg_table(struct emitter* em);
-/* The forms over bytes and the boot channel (lang.md 2, "The ABI, generated"). */
-void xendpoint(struct emitter* em, uint32_t n, char* out);
+/* Byte conversion and message transfer (lang.md 2, "The ABI, generated"). */
 void xdecode(struct emitter* em, uint32_t n, char* out, const char* dst);
 void pack_message(
     struct emitter* em,

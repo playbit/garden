@@ -70,11 +70,12 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
     uint64_t cap = (uint64_t)*field;
     uint8_t  made = 0;
     if (x->n == SYS_MSG_CAPS) {
-        G_FAIL("send: more than SYS_MSG_CAPS handles in a message\n");
+        g_refused = G_NO_ROOM;
+        return 0;
     }
     if (kind == G_K_W || kind == G_K_R) {
         struct g_chan* ch = g_chan_at(*field);
-        if (!ch->bedrock || ch->duplex) {
+        if (!ch->bedrock || (ch->duplex && kind == G_K_R)) {
             g_refused = G_NO_WAY;
             return 0;
         }
@@ -86,7 +87,7 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
         cap = (uint64_t)own;
         /* A duplex boot capability covers both directions, even after
          * one side drops. Clone just the direction being sent. */
-        if ((kind == G_K_W ? ch->writers : ch->readers) != 1
+        if ((kind == G_K_W ? ch->writers : ch->readers) != 1 || ch->duplex
             || (cap == g_boot->boot_cap
                 && g_boot->boot_rights == (SYS_RIGHT_SEND | SYS_RIGHT_RECV)))
         {
@@ -103,6 +104,9 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
                 made = 1;
             } else if (c == SYS_E_FULL) {
                 g_refused = G_NO_ROOM;
+                return 0;
+            } else if (ch->duplex) {
+                g_refused = G_NO_WAY;
                 return 0;
             } else if (!ch->foreign || (c != SYS_E_RIGHTS && c != SYS_E_INVALID)) {
                 G_FAIL("send: Bedrock refused the clone of a channel's capability\n");
@@ -184,6 +188,7 @@ static void g_out_sent(struct g_xfer* x) {
                     g_bedrock_room_gone(ch);
                 }
                 if (ch->bedrock_r == moved) {
+                    g_mail_forget(moved);
                     g_reader_left(ch, x);
                     g_settled(ch);
                     ch->bedrock_r = 0;
@@ -221,6 +226,7 @@ static void g_xfer_event(struct g_xfer* x, const struct sys_event* e) {
     x->n = e->ncaps <= SYS_MSG_CAPS ? e->ncaps : SYS_MSG_CAPS;
     x->i = 0;
     x->recs = 0;
+    x->entry_kinds = e->entry_kinds;
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
         x->caps[i].handle = e->caps[i];
     }
@@ -230,7 +236,8 @@ static void g_xfer_event(struct g_xfer* x, const struct sys_event* e) {
  * capabilities in x, in order: counted when take is 0 (x->i says how many
  * the value needs, x->recs how many of them are channels, which take a
  * record each), each made the field's handle when it is 1. */
-G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take) {
+G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take, const struct g_chan* from) {
+    (void)from;
     const struct g_msgt* m = &g_msgs[tag];
     for (uint32_t k = 0; k < m->ncaps; k++) { /* Bound: the descriptor */
         const struct g_capd* d = &g_caps[m->caps + k];
@@ -238,12 +245,27 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take) {
             continue;
         }
         if (!take) {
+            if (x->entry_kinds) {
+                uint32_t kind = x->i < x->n ? (x->entry_kinds >> (4 * x->i)) & 15 : 0;
+#if G_MAILBOX_GRANTS
+                if (d->kind == G_K_MAILBOX
+                    && (kind == SYS_ENTRY_READER || kind == SYS_ENTRY_WRITER
+                        || kind == SYS_ENTRY_DUPLEX))
+                    kind = SYS_OBJ_CHANNEL;
+#endif
+                if (kind != d->object)
+                    G_FAIL("entry: attachment kind or direction mismatch\n");
+            }
             x->i++;
             x->recs += d->kind == G_K_W || d->kind == G_K_R;
             continue;
         }
         int64_t* field = (int64_t*)(void*)((uint8_t*)p + d->off);
         uint64_t cap = x->caps[x->i++].handle;
+        /* A native peer can give a duplex handle for a writer field.
+         * Only a reader or Mailbox can take its saved reverse traffic. */
+        if (d->kind != G_K_R && d->kind != G_K_MAILBOX)
+            g_mail_forget((int64_t)cap);
         if (d->kind == G_K_MAILBOX) {
             g_mail_grant((int64_t)cap);
             *field = (int64_t)cap;
@@ -251,6 +273,12 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take) {
             *field = (int64_t)cap;
         } else {
             *field = g_chan_import(cap, d->kind == G_K_R, d->tag);
+#if G_CONTROL_TAG
+            /* Only readers from the adapted native handoff use KVR framing.
+             * An ordinary Channel of the same type carries ordinary G values. */
+            if (from && from->replica && d->tag == G_CONTROL_TAG)
+                g_chan_at(*field)->replica = 1;
+#endif
         }
     }
 }
@@ -258,6 +286,7 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take) {
 /* The capabilities of a message nobody here takes, retired. */
 static void g_xfer_retire(const struct g_xfer* x) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        g_mail_forget((int64_t)x->caps[i].handle);
         g_bedrock_drop(x->caps[i].handle);
     }
 }
@@ -290,7 +319,8 @@ static void g_msg_drop(uint32_t tag, void* p) {
 static void g_stash_drop(struct g_chan* ch) {
     int64_t size = 0;
     for (uint8_t* p = g_buf_first(ch, &size); p != (uint8_t*)0; p = g_buf_first(ch, &size)) {
-        g_msg_drop(ch->tag, p); /* Bound: the stash's values */
+        if (G_CHANNEL_CAPS)
+            g_msg_drop(ch->tag, p); /* Bound: the stash's values */
         g_buf_pop(ch);
         g_untaken++;
     }
@@ -312,8 +342,7 @@ G_COLD void g_bedrock_last_w(struct g_chan* ch) {
 }
 
 G_COLD void g_bedrock_last_r(struct g_chan* ch) {
-    if (ch->duplex)
-        g_mail_forget(ch->bedrock_r);
+    g_mail_forget(ch->bedrock_r);
     /* With the writer alive the slot stays in Bedrock, so dropping it cannot
      * retire a pull. Only a reader that asked may cancel the shared credit. */
     if (ch->bedrock_r && ch->bedrock_r == ch->bedrock_w && ch->credits

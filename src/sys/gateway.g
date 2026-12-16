@@ -310,8 +310,7 @@ fn sourceport state ref State, device cap Mailbox = {
 }
 
 -- Init grants the services before the operator port starts the event loop.
-fn main = {
-  let _, initial = endpoint Boot
+fn main initial rchan Boot = {
   var boots = initial
   assert std.mailbox.padded boots 384 (u32 BootExited)
   var state = State { sourceCell = -1, boots = clone boots }

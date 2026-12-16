@@ -13,8 +13,7 @@ fn release tx wchan Offer = { drop tx }
 -- wait until the later, already accepted outer message moves it.
 -- Fill every Bedrock slot so the first offer waits for room without
 -- transferring the writer. The outer send can still move it whole.
-fn main = {
-  let _, inbox = endpoint Grant
+fn main inbox rchan Grant = {
   var grant = try recv inbox
   let writer = if let w = grant.writer then w else panic "missing writer"
   let inner, buffered = channel opt wchan int 16

@@ -2,8 +2,7 @@
 -- The prog after spawn is the kind word (lang.md 4), whatever else has the
 -- name prog where it stands: a local, a parameter, a global or a function.
 global prog int = 3
-fn reader = {
-  let w, _ = endpoint int
+fn reader w wchan int = {
   try send w 1
 }
 fn local = {

@@ -1,7 +1,6 @@
 persist visits int
 
-fn main = {
-  let report, _ = endpoint int
+fn main report wchan int = {
   visits = visits + 1
   commit visits
   var line = copy "offline: visit 0\n"

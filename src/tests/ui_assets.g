@@ -16,9 +16,10 @@
 const APP App = App { name = "UI assets", about = "The kit's text and icons on screen", main = prog main }
 
 -- Exercise an outline's complete lifetime through the kit and compositor.
-fn main = {
+fn main startup std.start.Grants = {
   use std.ui
-  var w = ui.window ()
+  var grants = startup
+  var w = ui.window (ref grants)
   assets (clone w.out)
   for stage in 0..4 {
     ui.frame (ref w) {

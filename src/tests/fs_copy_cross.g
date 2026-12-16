@@ -55,9 +55,8 @@ fn reparented left ref std.fs.Session, source std.fs.Result, right ref std.fs.Se
   }
 }
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs sys.fs.blobs
-  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var left = fs_client.connected (ref service)
   var right = fs_namespace.delegated (ref service) (-1)

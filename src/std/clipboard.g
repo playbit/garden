@@ -93,9 +93,7 @@ fn paste port ref Link, id u32, gesture u32 -> bool = emit port { op = IMPORT, r
 -- Graphical clients can use sceneout and scenein with std.ui.windowon.
 type Client = rec clipboard Link, sceneout opt wchan scene.Msg, scenein opt rchan scene.Msg
 
-fn open -> opt Client = {
-  start.read ()
-  let grants = ref start.state.grants
+fn open grants ref start.Grants -> opt Client = {
   if let out = grants.clipout then if let inbox = grants.clipin then {
     var client = Client { clipboard = Link { out, inbox } }
     if let tx = grants.sceneout then {

@@ -1,7 +1,8 @@
 -- Run by tests/ui-gallery.py --text-selection after its drag and Cmd-C.
-fn main = {
+fn main startup std.start.Grants = {
   use std.clipboard
-  var client = try clipboard.open ()
+  var grants = startup
+  var client = try clipboard.open (ref grants)
   let expected = "Follow the well-marked path—east of the gate."
   assert clipboard.paste (ref client.clipboard) 1 0
   var offer = u64 0

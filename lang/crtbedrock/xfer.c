@@ -22,7 +22,7 @@ enum { G_NO_ROOM = 1, G_NO_WAY };
 static uint8_t g_refused;
 
 /* A spawn cannot return a send refusal to its caller. */
-static void g_require_xfer_room(void) {
+G_RT void g_require_xfer_room(void) {
     if (g_refused == G_NO_ROOM)
         G_FAIL("channel: Bedrock has no room to transfer the channel value\n");
 }
@@ -52,7 +52,9 @@ struct g_standing {
 };
 _Static_assert(sizeof(struct g_standing) <= SYS_PAGE_SIZE, "one standing message per pool page");
 
-static struct g_standing *g_standing, *g_standing_free;
+static struct g_standing*  g_standing;
+static struct g_standing*  g_standing_free;
+static struct g_standing** g_mail_tail = &g_standing;
 
 static int g_mail_waiting(int64_t port) {
     for (const struct g_standing* s = g_standing; s; s = s->next) {
@@ -62,30 +64,63 @@ static int g_mail_waiting(int64_t port) {
     return 0;
 }
 
+static void g_mail_save(const struct sys_event* e) {
+    struct g_standing* s = g_standing_free;
+    if (s)
+        g_standing_free = s->next;
+    else if (!(s = cell_pool_run(1)))
+        G_FAIL("mailbox: no RAM for a standing message\n");
+    s->port = e->endpoint;
+    s->size = e->size;
+    s->ncaps = e->ncaps;
+    memcpy(s->caps, e->caps, e->ncaps * sizeof(uint64_t));
+    memcpy(s->bytes, e->payload, e->size);
+    s->next = NULL;
+    *g_mail_tail = s;
+    g_mail_tail = &s->next;
+}
+
 static void g_mail_grant(int64_t port) {
     if (port <= 0 || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, port, 0, 0, 0, 0, 0) < 0)
         return; /* A capability without RECV cannot have standing messages. */
-    /* The grant may have left a full CQ, so its first message can be at
-     * offset zero. Remove newest first and prepend to preserve order. */
-    for (uint32_t i = SYS_CQ_ENTRIES; i > 0; i--) {
-        uint32_t                k = i - 1;
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
         const struct sys_event* e = cell_event_peek(k);
-        if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port)
+        if (!e)
+            break;
+        if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port) {
+            k++;
             continue;
-        struct g_standing* s = g_standing_free;
-        if (s)
-            g_standing_free = s->next;
-        else if (!(s = cell_pool_run(1)))
-            G_FAIL("mailbox: no RAM for a standing message\n");
-        s->port = e->endpoint;
-        s->size = e->size;
-        s->ncaps = e->ncaps;
-        memcpy(s->caps, e->caps, e->ncaps * sizeof(uint64_t));
-        memcpy(s->bytes, e->payload, e->size);
-        s->next = g_standing;
-        g_standing = s;
+        }
+        g_mail_save(e);
         cell_event_remove(k);
     }
+}
+
+/* A saved message can itself carry a reader. Its traffic can arrive
+ * before the application opens the outer Mailbox and imports that reader.
+ * Stop further standing delivery at the first such event. */
+static int g_mail_nested(const struct sys_event* e) {
+    for (struct g_standing* s = g_standing; s; s = s->next) {
+        for (uint32_t i = 0; i < s->ncaps; i++) {
+            if (s->caps[i] != e->endpoint)
+                continue;
+            if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, e->endpoint, 0, 0, 0, 0, 0) < 0)
+                G_FAIL("mailbox: cannot count an attached reader\n");
+            g_mail_save(e);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void g_mail_release(struct g_standing** at) {
+    struct g_standing* s = *at;
+    *at = s->next;
+    if (!*at)
+        g_mail_tail = at;
+    s->next = g_standing_free;
+    g_standing_free = s;
 }
 
 /* Only a grant with standing traffic takes pages. Each page is reused when
@@ -102,23 +137,35 @@ static const struct sys_event* g_mail_take(int64_t port) {
         e.ncaps = s->ncaps;
         memcpy(e.caps, s->caps, s->ncaps * sizeof(uint64_t));
         memcpy(e.payload, s->bytes, s->size);
-        *at = s->next;
-        s->next = g_standing_free;
-        g_standing_free = s;
+        g_mail_release(at);
         return &e;
     }
     return NULL;
 }
 
+/* A saved grant precedes every message saved for its attachments. Mark
+ * those messages for the same pass, so dropping a chain needs no recursion. */
 static void g_mail_forget(int64_t port) {
-    const struct sys_event* e;
-    while ((e = g_mail_take(port))) {
-        for (uint32_t i = 0; i < e->ncaps; i++)
-            g_bedrock_drop(e->caps[i]);
+    struct g_standing** at = &g_standing;
+    while (*at) {
+        struct g_standing* s = *at;
+        if (s->port && s->port != (uint64_t)port) {
+            at = &s->next;
+            continue;
+        }
+        for (uint32_t i = 0; i < s->ncaps; i++) {
+            for (struct g_standing* child = s->next; child; child = child->next) {
+                if (child->port == s->caps[i])
+                    child->port = 0;
+            }
+            g_bedrock_drop(s->caps[i]);
+        }
+        g_mail_release(at);
         g_untaken++;
     }
 }
 #else
+    #define g_mail_nested(e)     0
     #define g_mail_waiting(port) 0
     #define g_mail_grant(port)   ((void)0)
     #define g_mail_take(port)    ((const struct sys_event*)0)
@@ -295,7 +342,7 @@ G_RT int g_bedrock_prefetch(struct g_chan* ch, int64_t count) {
     if (!ch->bedrock || !ch->bedrock_r || ch->events || g_recv_dead(ch) || count < 1 || ch->settling
         || count > SYS_CQ_ENTRIES)
         return 0;
-    if (ch->credits || ch->count || (ch->duplex && g_mail_waiting(ch->bedrock_r)))
+    if (ch->credits || ch->count || g_mail_waiting(ch->bedrock_r))
         return 1;
     uint32_t room = (uint32_t)count * (uint32_t)g_entry(8 + SYS_MSG_MAX);
     uint32_t off = ch->off;
@@ -373,7 +420,7 @@ static int g_bedrock_deliver(
 
 /* The first stashed value into dst: 1, or 0 when there is none. */
 static int g_bedrock_stashed(struct g_chan* ch, void* dst) {
-    if (ch->duplex) {
+    if (G_MAILBOX_GRANTS) {
         const struct sys_event* e;
         while ((e = g_mail_take(ch->bedrock_r))) {
             if (g_bedrock_deliver(ch, e, dst, 1) == 2)
@@ -426,22 +473,13 @@ static int64_t g_chan_import(uint64_t cap, int recv, uint32_t tag) {
     return i;
 }
 
-/* The boot channel with the directions granted by the starter, made
- * before main runs (g_boot_start) when the program has an endpoint T
- * (lang.md 4), so that what the peer sent before the first use of it is
- * kept for its first recv, whatever else the cell received on first. */
-G_RT int64_t g_boot_open(uint32_t tag) {
-    int            recv = (g_boot->boot_rights & SYS_RIGHT_RECV) != 0;
-    int            send = (g_boot->boot_rights & SYS_RIGHT_SEND) != 0;
-    int64_t        index = g_chan_import(g_boot->boot_cap, recv, tag);
+/* Both views share a single capability until the last drop. */
+G_RT int64_t g_split(int64_t cap, uint32_t tag) {
+    int64_t        index = g_chan_import((uint64_t)cap, 1, tag);
     struct g_chan* ch = &g_chans[index];
-    if (send)
-        ch->bedrock_w = (int64_t)g_boot->boot_cap;
-    ch->closed_r |= !recv;
-    ch->closed_w = !send;
-    /* One pair for endpoint T to take, including any closed direction. */
+    ch->bedrock_w = cap;
+    ch->duplex = 1;
     ch->writers = 1;
-    ch->readers = 1;
     return index;
 }
 

@@ -328,8 +328,7 @@ fn cachejob request ref blob_worker.Request -> sys.fs.blobs.Status = {
   fs.blobs.Ok
 }
 
-fn main = {
-  let _, requests = endpoint blob_worker.Request
+fn main requests rchan blob_worker.Request = {
   for job in requests {
     var request = job
     let result = cachejob request

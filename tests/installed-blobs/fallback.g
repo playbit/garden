@@ -30,7 +30,7 @@ fn localrecord = {
   assert bytes[0] == 97 && bytes[blobs.EXTENT] == 122
 }
 
-fn main = {
+fn main gpu cap Mailbox = {
   use std.text std.wgpu std.paint
   var fonts = text.Fonts { }
   let weight = text.variation.coord 400
@@ -41,7 +41,7 @@ fn main = {
   assert b.glyphs.len == 1 && b.glyphs[0].font == text.Inter && b.glyphs[0].id == 0
   assert !text.cjk.ready () && text.noto.FONT.len == 0
   localrecord ()
-  wgpu.run { g =>
+  wgpu.run gpu { g =>
     let adapter = try wgpu.requestadapter g
     let d = try wgpu.adapter.requestdevice g adapter
     paint.start g d (wgpu.device.getqueue g d) wgpu.FORMAT_RGBA16FLOAT

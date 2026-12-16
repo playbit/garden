@@ -132,6 +132,11 @@ int64_t cell_wait_clock(uint64_t deadline) {
     fail("unexpected timed wait", __LINE__);
 }
 
+int64_t cell_cap_drop(int64_t handle) {
+    (void)handle;
+    fail("unexpected capability drop", __LINE__);
+}
+
 void cell_msg_recv(int64_t endpoint, uint64_t credits) {
     (void)endpoint;
     (void)credits;
