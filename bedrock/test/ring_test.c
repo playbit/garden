@@ -5646,6 +5646,12 @@ static void deferred_unlink(void) {
     uint32_t space = object_at(cap_lookup(&c->caps, (uint64_t)h, SYS_OBJ_SPACE)->object)->space;
     uint64_t before = store_flushed();
     uint64_t incarnation = store_space_incarnation(space);
+    uint64_t id[2];
+    memcpy(id, cell_ram_at(c, create.c), sizeof id);
+    struct sys_slot open = { .op = SYS_OP_SPACE_OPEN, .a = owner, .b = id[0], .c = id[1] };
+    int64_t         second = mail_op(0, open);
+    CHECK(second > 0);
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)second }));
     /* Model outstanding promises after other unlinks spent the reserve,
      * one page short of another unlink until the flush returns pages. */
     CHECK(!s->promised);
@@ -5653,6 +5659,8 @@ static void deferred_unlink(void) {
     CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h }));
     CHECK(store_flushed() == before && store_space_incarnation(space) != incarnation);
     CHECK(ostore_record(s, space + 2)->flags & OSTORE_REC_NEW);
+    CHECK(mail_op(0, open) == SYS_E_INVALID);
+    CHECK(store_space_lookup(id) == space);
     CHECK(bedrock_flush() > before && store_step() == 1);
     CHECK(ostore_record(s, space + 2)->flags & OSTORE_REC_DELETING);
     CHECK(s->pages == OSTORE_DEVICE_MIN);

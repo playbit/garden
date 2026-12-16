@@ -38,7 +38,7 @@ void store_random_id(uint64_t id[2]);
 
 /* The space with this id: its index, or -1. */
 int64_t store_space_find(const uint64_t id[2]);
-/* Includes hidden ownerless NEW records for collision and pending-birth checks. */
+/* Includes hidden ownerless or unheld NEW records for collision and pending-birth checks. */
 int64_t store_space_lookup(const uint64_t id[2]);
 /* One pending data block in index order. A resident writer holds a
  * reserved pair. A spill exchanges it for a verified working leaf. */

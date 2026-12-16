@@ -490,8 +490,11 @@ int64_t store_space_find(const uint64_t id[2]) {
     if (space < 0)
         return -1;
     const struct ostore_record* r = space_record((uint32_t)space, "store: bad indexed space");
-    /* A run's anonymous fork is reachable only by a capability. */
-    return (r->flags & OSTORE_REC_NEW) && r->owner == 0 ? -1 : space;
+    /* An anonymous fork needs a capability. An owned NEW Space ends
+     * at last close even when its unlink must wait for a flush. */
+    if ((r->flags & OSTORE_REC_NEW) && (!r->owner || object_find_space((uint32_t)space) < 0))
+        return -1;
+    return space;
 }
 
 int64_t store_try_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {

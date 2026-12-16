@@ -368,8 +368,8 @@ a zeroed root. A live object, including a grant in a queue, still holds
 the old record. An ordinary owned NEW space supplied to a start keeps its birth
 state. Its holder commits it before spawning a new durable table or
 program heap beneath it. A queued grant keeps it live. Once its last
-capability closes, descendants can no longer inherit the uncommitted
-space, even if its record awaits metadata room for unlink.
+capability closes, its owner can no longer reopen it and descendants
+can no longer inherit it, even if its record awaits metadata room for unlink.
 
 A temporary heap or store made by `fork=` is a new, ownerless clone. The
 run can use its handle and commit its contents. Its id cannot be opened.
