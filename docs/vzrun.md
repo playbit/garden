@@ -898,5 +898,8 @@ device. The Dawn package they link was built for the Mac that made it,
 nothing here says the app runs on 27.0 or 27.1.
 
 Garden.app builds pinned programs through Source and the guest LLVM worker.
-Updating a person's existing disk to a newer packaged root still requires
-the backup-and-replace flow. [Compiler qualification](measurements/bundled-compiler.md)
+Today a version mismatch offers backup and replacement. The old disk
+stays in the backup and the new disk starts without the person's edits.
+The [update plan](source_plan.md#keeping-personal-work-across-updates)
+separates installing a runner, merging source and choosing a boot root.
+[Compiler qualification](measurements/bundled-compiler.md)

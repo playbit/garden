@@ -5,6 +5,8 @@
 Edit a program in a running Garden, try the change against the same data
 and keep a way back. For an app, [replace one cell](#replacing-an-app).
 For a system, [stage a root](#staging-and-boot) and restart the instance.
+The [update design](#updating-garden) uses the same operations for a
+desktop I have customized.
 
 [Which first cell runs?](#8-init-and-the-root-function) ·
 [Who replaces Home?](#desktop-recovery) ·
@@ -978,6 +980,63 @@ Add keeps the installation across AP reconnects. If the link ends after
 the last object but before END, Source can verify the closure on retry
 offline. The management filesystem retains missing public catalog payloads
 before Source commits the installed pin. [Source transfer](#sharing-source-by-hash)
+
+### Updating Garden
+
+**Design for milestone 12.** I change Sketch's palette and Home's font,
+write Notes and leave a draft open. A release fixes Sketch's eraser
+and changes the same font definition. I can review that one conflict,
+keep my font and take the fix. I try the new desktop on my laptop.
+The studio machine keeps running yesterday's desktop. Both can see
+the merged source after sync.
+
+```mermaid
+flowchart LR
+    A["Shared first commit"] --> B["Release 2 · upstream"]
+    A --> C["My changes · main"]
+    B --> D["Review and merge"]
+    C --> D
+    D --> E["Checked commit · main"]
+    E -->|"Resolve my root function"| F["Stage its source hash on the laptop"]
+    F --> G["Try, activate and confirm there"]
+```
+
+**Obtain a revision.** On first use, start the personal ref and the
+release ref at the *same commit*. Here we call them `main` and
+`upstream`. Each release descends from the preceding release. A copy
+of the same files in an unrelated history loses the common ancestor
+that [merge](#5-history-sync-and-merge) needs. A published release
+should supply the same commit and ancestry to every recipient.
+[Add by function hash](#sharing-source-by-hash) supplies a runnable
+closure and makes no such promise about editable history.
+
+**Incorporate changes.** Review the changes against the shared base.
+On request, merge the exact commit I reviewed, even if `upstream`
+has moved since. For example, `garden src merge main "$commit" update`
+can create an ordinary session named `update` for conflicts. Pick a
+free name each time. Committing a resolution leaves the session open.
+
+Edits to different definitions in one namespace can combine. A conflict
+leaves `main` in place while I resolve it in the session. A refused
+merge also leaves the head alone. Leave open drafts on their bases and
+`stable` at the revision I chose. A later commit of a draft uses the
+usual merge rules.
+
+**Run a revision.** A merge changes what a future build sees. It
+neither replaces a live program nor selects a boot root. I can
+[replace Sketch at its label](#replacing-an-app) to reopen the same
+data, or [stage my desktop](#staging-and-boot) from the merged commit
+on one machine. Keep the existing grant checks. In Home, distinguish
+the source used for the running build, my editable revision and an
+available release. If the running revision is unknown, say so.
+
+**Go back.** Restore definitions with another commit. To change what
+runs, select an earlier compatible build, restaging it if necessary.
+Neither action restores an older disk. Even an explicit trial boot can
+write personal data. A [one-way schema change](store.md#a-persistent-roots-schema)
+can prevent the old program from reopening it. Check compatibility
+before trying such a change on live data or use an isolated copy.
+Restoring data is a separate, explicit choice.
 
 ## 10) Building
 

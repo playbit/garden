@@ -403,6 +403,12 @@ hosted instances until the host is available.
    joiner. Disconnect one, make independent edits, reconnect and check
    convergence under the respective merge rules. Halt one and verify
    the other four retain the data.
+3. **Update one desktop.** [Merge a release](source.md#updating-garden)
+   on the laptop and sync. Verify both machines see the same personal
+   commit. Try and activate its desktop on the laptop. Check the studio
+   machine keeps its running work and boots its own selection offline.
+   Returning the laptop to a compatible earlier root must leave the
+   shared ref and subsequent edits intact.
 
 ### Placing workers from G
 

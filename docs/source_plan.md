@@ -4,6 +4,9 @@
 (step 5c). Keep the packaged desktop runnable until the switch in step 7.
 [Source and boot contracts](source.md) · [Composition in G](system.md)
 
+In parallel, [keep personal work across updates](#keeping-personal-work-across-updates)
+on the current desktop.
+
 ## Where it stands
 
 | Shipped | Contract and evidence |
@@ -24,6 +27,45 @@ and [shared boot](running.md#boot-a-shared-g-system).
 - **Boot by symbol.** Resolve the selected name once and use its hash.
   Boot a root naming Home without individual role arguments. Change Home,
   advance the symbol and show that the earlier root still boots by hash.
+
+## Keeping personal work across updates
+
+**Milestone 12.** [Walk through an update](source.md#updating-garden).
+Start locally without an account. The first two steps can ship before
+the G4 package switch.
+
+1. **Keep a development profile.** Keep the disk outside the checkout
+   and build directory. Seed it once, preserving the original release
+   commit. Interrupt setup and restart. Rebuild in a second checkout,
+   reopen the same profile with compatible binaries and check a personal
+   program, its committed data and an unfinished draft. Refuse a second
+   simultaneous boot of the disk.
+2. **Import a checkout update.** Base the incoming tree on the previous
+   upstream commit. Keep the person's [mirror](source.md#7-the-mirror),
+   its session and `.base` untouched. Importing over personal `main`
+   can silently delete names missing from the checkout. For an existing
+   profile, verify the original baseline or ask the person to identify
+   it before merging. Never infer it from the current personal tree.
+
+   Skip a release, repeat an unchanged import and interrupt after the
+   upstream commit but before merge. On retry, offer the same commit.
+   Check a personal addition, an upstream deletion, independent edits
+   in one namespace and a conflicting edit. Resume the pending merge
+   after restart. Resolve it, commit the earlier draft and update again
+   with the previous session still open.
+3. **Try the customized desktop.** Use the [G4 package checks](#remaining-work)
+   below. Exercise a host upgrade separately from a ref change. A store
+   can open even when the new compiler rejects old source. Test a graph
+   using the retired `std.mailbox.open` with a compiler that rejects it.
+   Preserve the graph and draft, report the failed check and demonstrate
+   reopening with the compatible build. Do not assume the older build
+   can read data after an incompatible write.
+4. **Obtain published history.** Replace checkout import with an owned
+   [published name](#sharing-and-boot-from-a-source-root). Fetch the
+   reviewed commit and the history needed to find the common base.
+   Check identical commit identities on two machines, a moving name,
+   missing ancestry and [independent activation](machines_plan.md#one-account-across-instances).
+   Stop on missing history before merging unrelated trees.
 
 ## Launching an unfamiliar program
 
@@ -134,9 +176,15 @@ Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
    and exit forwarding out of the G starter. Move session wiring into
    the desktop. Remove each superseded exchange with its last caller.
 7. **Switch the package.** Pass the desktop, build, launch and recovery
-   transcripts. Change a child, stage and activate the new root, then boot
-   the previous desktop offline. Exercise existing version 2 and 3 slots
-   with their pinned binaries. Check Mac and web launches and bare tests.
+   transcripts. Use the starter disk only for first installation. Retire
+   the Mac [backup-and-replace prompt](vzrun.md#9-gardenapp-by-itself)
+   for updates once the runner, loader, Bedrock, Source and stored data
+   compatibility checks cover the existing profile. Refuse an unsupported
+   combination without replacing the disk. Preserve a custom boot choice.
+   Change a child, stage and try the merged root, activate it, then boot
+   the previous compatible desktop offline. Verify a note saved under
+   the new desktop remains. Exercise existing version 2 and 3 slots with
+   their pinned binaries. Check Mac and web launches and bare tests.
 8. **Delete C init.** Remove `apps/init.c`, role-line production and
    parsing for new boots, special desktop boot exchanges and obsolete
    fixtures. Keep the [stored data contract](store.md#the-boot-space).
