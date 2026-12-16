@@ -510,8 +510,11 @@ and global graph beyond today's linked instances.
     The design calls for stable persistent addresses independent of
     residency. Private writes spill outside committed trees. In
     [steps 7c and 7d](persistent-memory.md#streaming-one-atomic-commit)
-    a small writer must be able to save while an editor prepares a
-    single 3 GiB commit on a 2 GiB guest. Removing explicit persistent
+    a small writer must publish repeatedly and an earlier flush must
+    finish while an editor prepares one 3 GiB save on a 2 GiB guest
+    with room on the device. The image, project update, thumbnail
+    creation and previous thumbnail retirement publish together.
+    A reader keeps the previous image. Removing explicit persistent
     mapping follows separately.
     Volatile Memory objects remain transferable.
     Bedrock reserves replacement capacity at first write. Under disk pressure, reclaim only closed
