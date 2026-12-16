@@ -204,25 +204,18 @@ or run headless by editing G alone. Keep each step runnable.
      build bindings, refused commits and fallback with child data intact.
      [Image sizes](measurements/g4-confirm.md)
 
-5. **Recover a custom desktop.** The [source desktop](../src/sys/desktop/root.g)
-   decides when to replace Home. [The test](../tests/desktop-start.py)
-   covers a client replacement and Home faults with a live counter and
-   clipboard. C init still holds the loans, retires attached clients and
-   issues fresh grants. Move that wiring into G for the
-   [counter example](system.md#one-desktop-recovery). Preserve clipboard
-   contents, client data and the checks for first presentation,
-   intentional exit and failed replacement.
-   Wait for both loans and the exit in any order. Retire old client and
-   GPU connections before reusing their identities. Boot a game directly
-   with the same primitives.
+5. **Recover a custom desktop.** The [counter example](system.md#one-desktop-recovery)
+   keeps a headless child and clipboard live through a client replacement
+   and a Home fault. Boot a game directly with the same primitives.
 
    - **5a. Manage [display resources](system.md#one-display-attempt) in G.**
-     Move from the isolated loan test to real Home, input, inspection
-     and GPU presentation. Preserve direct delivery of restricted grants.
-     Test early exit, fault with both loans, stale replies, cancellation
-     and a failed replacement. Keep existing funded clients working
-     during the transition. Remove C loan tracking and the special Home
-     handoff as each loses its last caller.
+     The [G root](../src/sys/desktop/root.g) supervises Home and collects
+     the Cell result and both loans. Init delivers restricted grants and
+     still restores funded clients. Packaged boots still use C loans.
+     [Desktop acceptance](../tests/desktop-start.py) checks presentation,
+     fresh connections, stable data, early and normal exit, stale replies
+     and failed replacement. The [loan test](../src/tests/display_lend.g)
+     also covers refused delivery and cancellation.
    - **5b. Keep a [shared drawing](sharing_plan.md#two-people-drawing-together)
      alive.** In parallel, replace one view under a live compositor.
      Hold it offline while the other draws. Reopen it with a fresh ring,

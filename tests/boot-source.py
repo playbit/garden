@@ -578,8 +578,10 @@ fn finish = {
         # Fail between the first presentation and confirmation. Both
         # attempts and the return to good use the same VM without the compiler.
         program = tree / "sys/desktop/root.g"
-        program.write_text(program.read_text().replace("  try send ready 1",
-            '  if cpuTicks () > 0 then panic "G4 failed after present"\n  try send ready 1'))
+        confirm = "    if !send ready 1 then return cell.STOPPED"
+        assert program.read_text().count(confirm) == 1
+        program.write_text(program.read_text().replace(confirm,
+            '    if cpuTicks () > 0 then panic "G4 failed after present"\n' + confirm))
         manage()
         broken = stage()
         assert broken != changed

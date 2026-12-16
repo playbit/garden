@@ -53,9 +53,10 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
 }
 
 -- Init queues the optional account, vault, llm and clipboard grants
--- before starting either Home. The vault's is its control Channel, whose
--- packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT). The llm
--- cell's carries cell/llm.h's records, one a packet (SYS_BOOT_CLIENT_LLM).
+-- before launching a packaged Home or sending Input to a source Home.
+-- Both can then poll without waiting. The vault's is its control Channel,
+-- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
+-- The llm cell's carries cell/llm.h's records, one a packet (SYS_BOOT_CLIENT_LLM).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
   for _ in 0..4 {
     select {

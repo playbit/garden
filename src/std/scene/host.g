@@ -310,7 +310,7 @@ global mode Mode = Mode { }
 global home int = -1
 
 -- The slot whose channel is one of this cell's and no other cell's: the
--- window of a Home that owns the display (sys.desktop.drive). -1 when
+-- window of a Home that owns the display (sys.desktop.own). -1 when
 -- every client is a cell.
 global own int = -1
 
