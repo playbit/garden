@@ -25,7 +25,7 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
   rules read one. Any other word directly after a decimal number is its
   unit (`12ms`).
 - **Type words** follow `lang/parse.c`: the primitives (`prim_types`: `int
-  byte float bool i8 ... f32 cell str`) and the type constructors
+  byte float bool i8 ... f32 cell str prog0`) and the type constructors
   (`con_types`, with `arr` and `buffer`). In an expression a constructor is
   one only before a count, a type's name or a type word, as in `decode prog
   int bytes`, and a name anywhere else. `point` is one only directly after
