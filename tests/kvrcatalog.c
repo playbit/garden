@@ -95,6 +95,52 @@ static void wait_change(uint64_t exits) {
         CHECK(build_now() < until);
 }
 
+/* A failed direct map must survive both object recycling and a grant
+ * left in an unread Channel. Neither release publishes a generation. */
+static int64_t grant_relief(int64_t h, const uint64_t id[2], int64_t unrelated) {
+    offer_turn(id);
+    receive(101, 24, id, NULL);
+    uint8_t have[8] = { 8, 0, 0, 0, 102 };
+    CHECK(cell_msg_send(link, have, sizeof have, NULL, 0, 0) >= 0);
+    receive(7, 10, NULL, NULL);
+    receive(104, 8, NULL, NULL);
+
+    uint64_t                exits = idle();
+    struct sys_inspect_cell c;
+    CHECK(
+        hcall(SYS_OP_INSTANCE_INSPECT, instance_, (uintptr_t)&c, sizeof c, SYS_INSPECT_CELLS, 0, 0)
+            == 1
+        && !c.index);
+    CHECK(!hcall(SYS_OP_CELL_PAUSE, instance_, 0, SYS_PAUSE, c.incarnation, 0, 0));
+    drop(h);
+    h = cell_space_open(cell_store_handle(), id);
+    CHECK(h > 0);
+    int64_t tx, rx;
+    pair_or_fail(&tx, &rx);
+    int64_t grant = cell_cap_clone(h, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_TRANSFER);
+    CHECK(grant > 0);
+    drop(h);
+    struct sys_attachment snapshot = { (uint64_t)grant, SYS_RIGHT_SNAPSHOT, SYS_CAP_MOVE };
+    CHECK(!cell_msg_send_attached(tx, "q", 1, &snapshot, 1, 0));
+    CHECK(!hcall(SYS_OP_CELL_PAUSE, instance_, 0, SYS_RESUME, c.incarnation, 0, 0));
+    wait_change(exits);
+    exits = idle();
+    drop(unrelated);
+    CHECK(idle() == exits);
+    CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, link, 1, 0, 0, 0, 0));
+
+    drop(rx);
+    receive(105, 56, id, root);
+    uint8_t over[8] = { 8, 0, 0, 0, 104 };
+    CHECK(cell_msg_send(link, over, sizeof over, NULL, 0, 0) >= 0);
+    receive(101, 24, id, NULL);
+    decline();
+    receive(104, 8, NULL, NULL);
+    drop(tx);
+    SAY("catalog: queued grant relief after reacquisition passed\n");
+    return cell_space_open(cell_store_handle(), id);
+}
+
 static int spaces_held(void) {
     struct sys_inspect_cap caps[128];
     int64_t                n = hcall(
@@ -199,7 +245,8 @@ void cell_main(const struct sys_boot_info* boot) {
     uint8_t hello[26] = { 26, 0, 0, 0, 100 };
     hello[24] = 1;
     CHECK(cell_msg_send(link, hello, sizeof hello, NULL, 0, 0) >= 0);
-    turn(id, true);
+    h = grant_relief(h, id, held[39]);
+    CHECK(h > 0);
     idle();
     SAY("catalog: visible Spaces ");
     put_u64(visible());

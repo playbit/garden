@@ -143,6 +143,7 @@ uint64_t store_space_incarnation(uint32_t space) {
 }
 
 void store_space_expire(uint32_t space) {
+    store_space_state(space)->write_wait = 0;
     if (++store_space_state(space)->incarnation == 0)
         bedrock_die("store: invalid space incarnation");
 }
@@ -169,6 +170,24 @@ static void spaces_changed(uint64_t flags) {
         c->spaces = SPACES_PENDING;
         notify_replicator = true;
     }
+}
+
+/* A role can be reassigned to a different cell slot. Cancel all its
+ * outstanding waits without walking the collection on every exit. */
+static uint32_t replicator_generation = 1;
+
+void store_replicator_end(void) {
+    notify_replicator = false;
+    if (++replicator_generation == 0) {
+        uint32_t end = store_space_end();
+        for (uint32_t i = 0; i < end; i++)
+            store_space_state(i)->write_wait = 0;
+        replicator_generation = 1;
+    }
+}
+
+void store_wait_write(uint32_t space, bool busy) {
+    store_space_state(space)->write_wait = busy ? replicator_generation : 0;
 }
 
 void ostore_host_unlinked(void* dev, uint64_t rec, uint64_t old_flags) {
@@ -471,6 +490,13 @@ static uint64_t rec_of(uint32_t space) {
     return (uint64_t)space + 2;
 }
 
+/* The object may be gone and another opened before the scan. Only
+ * observing zero holds consumes the wait, not posting the notice. */
+void store_space_unheld(uint32_t space) {
+    if (store_space_state(space)->write_wait == replicator_generation)
+        spaces_changed(st.table.rec[rec_of(space)].flags);
+}
+
 static const struct ostore_record* space_record(uint32_t space, const char* what) {
     const struct ostore_record* r = ostore_record(&st, rec_of(space));
     if (r == NULL) {
@@ -723,7 +749,7 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
 static int path_room(struct store_space_state* state, uint32_t groups, uint32_t height) {
     uint32_t nodes = groups && height > 1 ? groups + height - 2 : 0;
     uint32_t had = state->paths;
-    if (nodes > sizeof state->path / sizeof state->path[0])
+    if (groups > 4 || nodes > sizeof state->path / sizeof state->path[0])
         bedrock_die("store: a working path past the Space limit");
     if (nodes > had || (groups && !state->groups)) {
         uint64_t credit = state->groups ? 0 : OSTORE_OWED(1);
@@ -732,8 +758,8 @@ static int path_room(struct store_space_state* state, uint32_t groups, uint32_t 
     } else if (nodes < had || (!groups && state->groups)) {
         ostore_return_work(&st, state->path + nodes, had - nodes, groups ? 0 : OSTORE_OWED(1));
     }
-    state->paths = nodes;
-    state->groups = groups;
+    state->paths = (uint16_t)nodes;
+    state->groups = (uint16_t)groups;
     return 1;
 }
 

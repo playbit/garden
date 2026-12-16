@@ -14,7 +14,7 @@ fn main startup cap Mailbox = {
   replicator.stores[0].id = replicator.identity
   for i in 1..150001 {
     store replicator.stores[0].root 0 i
-    replicator.changed 0
+    replicator.changed 0 false
     replicator.advance ()
     assert !replicator.failed
   }

@@ -1401,7 +1401,8 @@ int64_t inspect_caps(uint64_t index, uint64_t start, uint8_t* dst, uint64_t size
     return inspect_fill(dst, size);
 }
 
-int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size) {
+int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size, bool raw) {
+    (void)raw;
     (void)start;
     return inspect_fill(dst, size);
 }
@@ -6316,6 +6317,46 @@ static void moved_commit(void) {
     CHECK(!mapped_block(0, SYS_EXTENT_VA, 1)[0]);
 }
 
+/* No dirty root to notify. A clean publication keeps its own WRITE
+ * after both cells close their grants. Only thaw can wake this pull. */
+static void publisher_relief(void) {
+    struct cell*    r = bedrock_cell(0);
+    struct cell*    w = bedrock_cell(1);
+    uint32_t        x = fixture_space(), space = object_at(x)->space;
+    uint32_t        rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+    uint64_t        writer = (uint64_t)charged(w, give(w, x, rights));
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = (uint64_t)charged(r, give(r, x, rights)),
+        .c = 1,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_SPACE_VA
+    };
+    bedrock_replicator_cell = r;
+    r->spaces = SPACES_ARMED;
+    CHECK(mail_op(0, map) == SYS_E_BUSY);
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = map.a }));
+    struct sys_slot op = { .op = SYS_OP_COMMIT, .a = put(w, &writer, sizeof writer), .b = 1 };
+    CHECK(!space_commit_decide(w, &op));
+    cell_cap_close(w, cap_lookup(&w->caps, writer, SYS_OBJ_SPACE));
+    mailbox_discard();
+    CHECK(object_at(x)->freeze && object_at(x)->holds == 1 && r->spaces == SPACES_ARMED);
+    uint32_t head = r->cq_head;
+    CHECK(space_publish() >= 0 && object_find_space(space) < 0);
+    CHECK(r->cq_head == head + 1 && mail_event(r, head)->kind == SYS_EVENT_SPACES);
+
+    /* Leave before inspecting zero. The next raw cell must not inherit
+     * the old interest, even when the same Space is opened again. */
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_EXIT }));
+    bedrock_replicator_cell = w;
+    w->spaces = SPACES_ARMED;
+    uint32_t reopened = made(object_create_space(space));
+    uint64_t h = (uint64_t)charged(w, give(w, reopened, rights));
+    CHECK(!mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = h }));
+    CHECK(w->spaces == SPACES_ARMED);
+    bedrock_replicator_cell = NULL;
+}
+
 /* The last ordinary writer closes while the replicator is preparing
  * unmapped edits. Closing must not invalidate the edit cursor. A refusal
  * still has to abandon those edits once the freeze is gone. */
@@ -7406,6 +7447,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
             run_start(bytes, size, seed);
         }
         evicted_commit();
+        world_end();
+        run_start(bytes, size, seed);
+        publisher_relief();
         world_end();
         run_start(bytes, size, seed);
         watch_close();

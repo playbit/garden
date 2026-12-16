@@ -56,8 +56,9 @@ struct store_space_state {
     uint32_t           units, dirty, discarded;
     uint32_t           object; /* pending bitmap row while dirty or discarded is nonzero */
     struct store_edit* edits;
-    uint32_t           groups, paths;
-    struct ostore_pair path[6]; /* four groups of 512 blocks, two higher levels */
+    uint16_t           groups, paths; /* at most four groups and six nodes */
+    uint32_t           write_wait;    /* raw replicator generation, zero when idle */
+    struct ostore_pair path[6];       /* four groups of 512 blocks, two higher levels */
 };
 struct store_space_state* store_space_state(uint32_t space);
 /* Unlink expires admitted grants before the record can be reused. */
@@ -130,7 +131,12 @@ int store_space_listed(uint32_t space);
  * next flush is owed and the record's pages (ostore_born). A space that
  * is not new ends Bedrock: the caller asks. */
 int64_t store_space_born(uint32_t space);
-/* Deliver the discovery notice after all births and deletes. */
+/* A refused direct map waits through reacquisition until the raw reader
+ * observes zero holds, maps successfully or loses its role. */
+void store_wait_write(uint32_t space, bool busy);
+void store_space_unheld(uint32_t space);
+void store_replicator_end(void);
+/* Finish publication or capability cleanup before delivering SPACES. */
 void store_notify(void);
 /* Room for every metadata change in one COMMIT, including a blockless one. */
 int                store_commit_room(uint32_t births, uint32_t deletes);
