@@ -14,12 +14,13 @@ A separate full-device run must identify the failing root, leave the old
 revision readable and allow cleanup. A small writer must make progress
 beside a large one while space remains available.
 
-**Today, after 7c.2.** Each Space has an ordered pending
+**Today.** Each Space has an ordered pending
 set. Bedrock admits writes before granting them, spills live frames
 to private v7 leaves, reloads them on demand and adopts them at commit.
 Snapshot windows retain verified leaves across eviction. Eviction and
 resident commit share one block encoder. Commit freezes the participating
-Spaces together and stages resident writes before taking the publisher.
+Spaces together, stages resident writes and verifies earlier spills
+before taking the publisher.
 Bedrock uses the [reversible plan](#account-for-pages-and-publish) for
 cell commits and keeps the lock from adoption through publication.
 The transaction limit, explicit windows
@@ -146,10 +147,11 @@ nonzero pages once and constructs or reuses a [v7](store.md) leaf. Success refil
 node. A spill or successful publication drops the shadow and makes the
 frame reloadable. The caller can keep a read-only frame or release it.
 
-Both eviction and commit verify the committed base before spending the
-edit's pair and data credits. Failure leaves the bytes, cached node and
-reservation available for retry. The new places stay private until
-adoption verifies them and proposes the replacement. A frozen writer
+A resident encode uses the cached committed node. Eviction refreshes
+that node from storage before spending the edit's pair and data credits.
+If a frozen writer already staged the frame, eviction checks the private
+leaf instead. It contains both borrowed and newly written pages. Failure
+keeps the authoritative frame and reservation for retry. A frozen writer
 retains its rewrite promise even if eviction stages it first.
 
 ### Live frame lifetime
@@ -162,7 +164,7 @@ flowchart LR
   C -->|retain frame| R["Shared read-only frame"]
   P -->|verified reload| R
   R -->|admit rewrite| U
-  P -->|verify and adopt at commit| C["New revision"]
+  P -->|prepare then adopt at commit| C["New revision"]
   P -->|last live close| F["Return pages and descriptor"]
   S["Snapshot"] -->|pinned| O["Old revision"]
 ```
@@ -194,7 +196,7 @@ unspent data credits when spilled. After verified reload, the allocator
 can restore exactly those ranges and credits under the lock. Ordinary
 writes return excess capacity at spill outside a freeze. [Measurements](measurements/live-writes.md)
 
-Commit verifies each private leaf at adoption, including fresh encodes. A failed
+Commit encodes each resident edit or verifies its spill under the freeze. A failed
 check, even on a later relative, returns `SYS_E_IO` after rollback.
 Bedrock walks pending bits in order alongside the Space's sorted edits.
 A matching edit supplies a private leaf. A bit alone
@@ -275,11 +277,12 @@ base, so a private leaf never borrows from another private leaf.
 pointers. The embedder holds the object and serializes changes to that
 position. A failed replacement leaves its previous pointer intact.
 
-Today reload and adoption verify through `leaf_read`. Adoption uses the current
-path to check the base, then verifies the spill even if its bytes did
-not change. An identical leaf needs no installation. For a replacement,
-the decoded node supplies the new places and the base supplies the old
-ones. The [installation step](measurements/leaf-installation.md) marks temporary pages for
+Reload and frozen preparation verify spills through `leaf_read`, even
+on retry and for unchanged data. Adoption checks the position and exact
+base on the current path. An identical leaf needs no installation.
+For replacements use cached places while resident. Otherwise derive
+whole extents by arithmetic or read a checked sparse node. Neither path
+reads payload again. The [installation step](measurements/leaf-installation.md) marks temporary pages for
 promotion and checks relatives before marking releases. Applying the marks
 dirties the bitmap pages even if an intervening flush cleared their flags.
 
@@ -337,8 +340,8 @@ Keep the cell API and [v7 format](store.md#writing).
 This is the target for [7c](#remaining-work-in-7c) and
 [7d](#7d-remove-the-transaction-block-ceiling).
 [Today](#bedrock-publication-and-cell-completion) the editor would hit
-the block limit. Even a smaller save can occupy the only publisher
-while it verifies private leaves.
+the block limit. The publisher remains occupied during path construction
+and settlement.
 
 ```mermaid
 flowchart TD
@@ -417,8 +420,11 @@ This moves today's check earlier. It lets a second writer publish even
 when the whole image has spilled. It also [widens the interval](measurements/commit-preparation.md#verification)
 in which media damage can escape this commit and can change which error
 appears first. A freeze excludes logical rewrites only. Refuse the save
-if the data cannot be verified. Damage introduced after the check can
-first surface on a later verified read. Test both timings.
+if the data cannot be verified. A peer can detect damage behind the
+cursor when dropping a staged dirty frame or reloading working bytes.
+Record that failure on the Space freeze and refuse final admission
+even if a later read succeeds. Thaw clears the failure. Undetected
+damage introduced after the check can first surface on a later read.
 
 ### Let another writer finish
 
@@ -542,7 +548,7 @@ each Space's sorted edits with the publisher free, releasing the mutex
 between edits. The next link survives eviction because the Space owns
 the edit. A discard has no edit and needs no preparation. Recheck both
 lists and available room before publication and after an admission flush.
-The lock still covers verification at adoption through cleanup. A plain
+The lock still covers adoption through cleanup. A plain
 unlock and relock gives no guarantee that a waiting peer runs.
 
 ```mermaid
@@ -597,8 +603,11 @@ thread cannot yet enter that interval.
 
 ### Remaining work in 7c
 
-**7c.2 is in place.** [Space ownership](measurements/space-freeze.md)
-builds on [shared installation](measurements/leaf-installation.md).
+[Space ownership](measurements/space-freeze.md) and
+[frozen verification](measurements/frozen-verification.md) build on
+[shared installation](measurements/leaf-installation.md). Each edit now
+gets one turn with the publisher free. Each attempt checks earlier
+spills again, even when the leaf is unchanged.
 The [three studies](measurements/atomic-commit-studies.md) tested separate
 images. Keep the 1,024-block ceiling throughout 7c.
 
@@ -608,12 +617,8 @@ images. Keep the 1,024-block ceiling throughout 7c.
    concurrent volunteers, flush start and finish and two continuous
    writers. Account for the measured two-cell Hello cost before adoption.
    Land the mechanism with a measured caller.
-2. **Integrate both in the cell commit path.** Move spill verification
-   alongside encoding ahead of the publisher. Preserve checks on
-   reload and retry. Count source hashes, data checks and sparse node
-   reads against 7c.1, including unchanged leaves, bad copies, eviction
-   after encoding and late refusal. Budget pages processed and positions
-   visited, including skips and discards. Resume at the cursor. Bound
+2. **Bound the work around the decision.** Budget pages processed and
+   positions visited, including skips and discards. Resume at the cursor. Bound
    revocation, path and family work, settlement, retirement, cancellation,
    cleanup and notification too. Retain the indivisible decision with
    hold transfer and the indivisible root switch with metadata.

@@ -869,9 +869,9 @@ void store_forget(uint32_t space, struct store_edit* e) {
     returned = e;
 }
 
-int64_t store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* node) {
+int64_t store_reload(const struct store_edit* e, uint8_t* dst, struct ostore_block* node) {
     locked();
-    return ostore_reload(&st, &e->work, dst, node);
+    return ostore_reload(&st, &e->work, dst, node ? node : &st.scratch);
 }
 
 int64_t store_space_grow(uint32_t space, uint64_t blocks) {
@@ -962,6 +962,7 @@ int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct os
 }
 
 void store_zero_node(struct ostore_block* node) {
+    node->home[0] = node->home[1] = node->check = 0;
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
         memcpy(node->hash[i], zero_hash, SHA256_SIZE);
         node->place[i] = 0;
@@ -1024,9 +1025,9 @@ void store_tx_space(uint32_t space) {
         state->paths = state->groups = 0;
 }
 
-int64_t store_adopt(struct store_edit* e) {
+int64_t store_adopt(uint32_t index, struct store_edit* e, const struct ostore_block* cached) {
     locked();
-    return ostore_tx_adopt(&st, &e->work) < 0 ? SYS_E_IO : 0;
+    return ostore_tx_adopt(&st, index, &e->work, cached) < 0 ? SYS_E_IO : 0;
 }
 
 /* Keep the frame writable. Its node describes the abandoned proposal,

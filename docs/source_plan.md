@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-**Next in G4** — [replace one view of a live shared drawing](#remaining-work)
-(step 5b). Keep the packaged desktop runnable until the switch in step 7.
+**Next in G4** — [move the remaining desktop launches to their callers](#remaining-work)
+(step 5c). Keep the packaged desktop runnable until the switch in step 7.
 [Source and boot contracts](source.md) · [Composition in G](system.md)
 
 ## Where it stands
@@ -84,7 +84,7 @@ Shipped. [Label replacement](source.md#replacing-an-app) ·
 
 ### G4 The root function in the language
 
-Steps 1–4 and 5a ship today. Keep the desktop `Services` record frozen.
+Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
 
 | Step | Check before extending it |
 |---|---|
@@ -94,6 +94,8 @@ Steps 1–4 and 5a ship today. Keep the desktop `Services` record frozen.
 | 4a. Receive typed grants | [Order and rights](source.md#initial-grants-and-tests), [both configurations](../tests/funded/run.sh) |
 | 4b–4d. [Offline G boot](system.md#booting-a-staged-system-offline) | [Reader and installation](running.md#read-a-staged-binary-from-g), [offline recovery](running.md#confirm-and-recover-offline), [reader costs](measurements/g4-cache-reader.md) |
 | 5a. [Supervise Home and lend Display and scene Memory](source.md#desktop-recovery) | [Presentation, stale replies, replacement, data and exits](../tests/desktop-start.py), [refusal and cancellation](../src/tests/display_lend.g) |
+| 5b. [Keep a shared drawing alive](sharing_plan.md#two-people-drawing-together) | [Two local views](running.md#sketch-with-two-local-views), [join, pause, replace, close and resume](../tests/sketch.py) |
+| 5c. [Reopen wanted views](running.md#sketch-on-independent-displays) | [Independent displays, drawing, committed data, counter and clipboard](../tests/reopen.py) |
 
 #### Remaining work
 
@@ -106,21 +108,16 @@ Steps 1–4 and 5a ship today. Keep the desktop `Services` record frozen.
    Boot a game directly with the same primitives. Keep restricted grants
    direct and remove C handoffs only with their last caller.
 
-   - **5b. Keep a [shared drawing](sharing_plan.md#two-people-drawing-together)
-     alive.** Replace one view under a live compositor.
-     Hold it offline while the other draws. Reopen it with a fresh ring,
-     subscription and pen. Require the same drawing service and second
-     client throughout. Repeat with an explicit close and leave it closed.
-   - **5c. Reopen wanted views after a display fault.** Combine 5a and
-     5b. Keep the second view on an independent display. Check both
-     the live drawing and an app reopening its committed data. Keep
-     the counter running and clipboard contents intact throughout. Reuse
-     each caller's [typed launch function](system.md#replace-a-view).
-     Preserve independent budgets, data identities and writer exclusion.
-     Delete the desktop snapshot, stop-all loop, Home-last ordering and
-     per-client replay in [init](../apps/init.c). Keep shared filesystem
-     restart paths until their callers move. Retire only this consumer
-     of [global exits](cells_plan.md#23-retire-global-exit-reporting).
+   - **5c. Finish moving desktop launches to their callers.** The
+     [two-display test](running.md#sketch-on-independent-displays) uses
+     ordinary G launches. Packaged clients and `garden start … client`
+     still depend on init for recovery. As those launches move, reuse
+     each caller's [typed function](system.md#replace-a-view). Preserve
+     independent budgets, data identities and writer exclusion.
+     Delete the desktop snapshot, stop-all loop and per-client replay in
+     [init](../apps/init.c) with their last callers. Keep shared filesystem
+     recovery. Retire only this consumer of
+     [global exits](cells_plan.md#23-retire-global-exit-reporting).
    - **5d. Try a [replaceable window manager](scene.md#who-manages-windows).**
      Compare Home inside the display owner with Home as a client of
      the standalone compositor. In the latter, replace only the shell.

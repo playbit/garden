@@ -151,7 +151,7 @@ void cell_main(const struct sys_boot_info* boot) {
     static const int64_t ready = 42;
     cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
     /* The grant has arrived and its first Memory message has been read.
-     * Queue fresh data for the raw poll before waking its receiver. */
+     * Queue fresh data for the packet poll before waking its receiver. */
     e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'D');
     cell_event_done();

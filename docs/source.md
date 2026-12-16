@@ -879,7 +879,7 @@ sequenceDiagram
         Root->>Home: Spawn same named child, lend Display and scene Memory
         Root->>Init: Fresh offer
     and Client connections
-        Init->>Init: Retire GPU stream and stop clients by incarnation
+        Init->>Init: Retire GPU stream and drop attached clients’ Cell handles
         Init->>Init: Wait for client exits
     end
     Init->>Home: Verify holder, send restricted grants and new stream
@@ -890,7 +890,9 @@ sequenceDiagram
 
 On both desktops init reconnects Home to the gateway and any AP
 session. It restarts attached clients with the same binary, label and
-RAM share. Clipboard and headless providers survive.
+RAM share. Init connects Home's waiting gateway peer after those starts,
+so its first list sees the recovered clients regardless of launch order.
+Clipboard and headless providers survive.
 [Desktop test](../tests/desktop-start.py) · [Recovery design](system.md#one-desktop-recovery)
 
 ### C content leaves

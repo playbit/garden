@@ -57,15 +57,22 @@ struct ostore_plan {
     enum { OSTORE_BUILD, OSTORE_CANCEL, OSTORE_APPLY } state;
 };
 
-/* Use tx_object, tx_adopt and tx_discard in order. Adoption verifies
- * once and leaves the edit intact. A flush can begin while building.
+/* Use tx_object, tx_adopt and tx_discard in order. For one uninterrupted freeze,
+ * encode each replacement or verify the existing spill with ostore_reload
+ * before entering the plan. Repeat after refusal. Pass only the current
+ * cache for this edit, if available. Adoption checks the position, base
+ * and place inventory. It never reads payload. A flush can begin while building.
  * Decide once after revalidating the operation. Only success with publish
  * set is irreversible. On any error or cancellation still run plan_step
  * until it returns 1. Defer new flushes and pins during apply. Finish the
  * last step and the admitted births and retirements under the same lock.
  * marks covers the combined OSTORE_OWED debt of that metadata. */
 void    ostore_plan_begin(struct ostore* s, struct ostore_plan* plan);
-int64_t ostore_tx_adopt(struct ostore* s, const struct ostore_private* work);
+int64_t ostore_tx_adopt(
+    struct ostore*               s,
+    uint64_t                     block,
+    const struct ostore_private* work,
+    const struct ostore_block*   cached);
 int64_t ostore_decide(struct ostore* s, int publish, uint64_t marks);
 int     ostore_plan_step(struct ostore* s);
 /* After successful publication, drop the edit without rereading it. */
