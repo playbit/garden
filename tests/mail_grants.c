@@ -113,9 +113,20 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(cell_msg_send(ports[0], bytes + 1, 1, NULL, 0, 0) == 0);
     int64_t mem = cell_mem_create(SYS_PAGE_SIZE);
     cell_assert(mem > 0 && cell_msg_send(ports[1], bytes + 2, 1, &mem, 1, 0) == 0);
-    for (uint32_t i = 0; i < 3; i++) {
+    /* The saved message holds a reader. Its first two messages reach the
+     * G cell before it opens that Mailbox. A second chain is dropped unopened. */
+    int64_t inner, probe, leaf = mailbox(&probe);
+    probes[0] = mailbox(&inner);
+    static const int64_t values[] = { 17, 23 };
+    for (uint32_t i = 0; i < 2; i++)
+        cell_assert(cell_msg_send(probes[0], &values[i], sizeof values[i], NULL, 0, 0) == 0);
+    static const int64_t slot = 0;
+    cell_assert(cell_msg_send(ports[2], &slot, sizeof slot, &inner, 1, 0) == 0);
+    for (uint32_t i = 1; i < 3; i++) {
         int64_t attached;
         probes[i] = mailbox(&attached);
+        if (i == 1)
+            cell_assert(cell_msg_send(probes[i], bytes, 1, &probe, 1, 0) == 0);
         cell_assert(cell_msg_send(ports[2 + i], bytes + 3 + i, 1, &attached, 1, 0) == 0);
     }
     cell_assert(cell_msg_send(ports[5], bytes + 7, 1, NULL, 0, 0) == 0);
@@ -148,6 +159,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_event_done();
     for (uint32_t i = 0; i < 3; i++)
         cell_assert(cell_msg_send(probes[i], bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
+    cell_assert(cell_msg_send(leaf, bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
     duplicate(control, signal);
     int64_t              inherited = blocked_alias(control, 'R');
     static const uint8_t late = 75;

@@ -1826,7 +1826,9 @@ forwarded. Forwarding the writer requires a clone with SEND and DELEGATE
 (DUPLICATE and TRANSFER), even if the reader has been dropped. If cloning
 fails, the transfer is refused and the shared capability stays in place.
 To give another cell the reader or both directions, move the intact
-`cap Mailbox` and open it there.
+`cap Mailbox` and open it there. If a waiting message carries a reader,
+messages already delivered for that reader stay in order until it is
+imported. Discarding the outer message releases their attachments too.
 
 - **Delivery.** A cross-cell send completes when buffered or when the
   receiving **cell** takes the value. Completion says the value was

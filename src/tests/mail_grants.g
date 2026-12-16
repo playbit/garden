@@ -8,6 +8,8 @@ type Grants = rec
   onward opt cap Mailbox,
   stream opt cap Mailbox
 
+type Nested = rec input rchan int
+
 fn release handle cap Any = { drop handle }
 
 -- No suspension since open. This newly imported reader is still settling.
@@ -34,7 +36,12 @@ fn take grant Grants, control wchan Grants, ready rchan int = {
     assert n == 1 && buf[0] == 22
     if empty then panic "unexpected raw attachment"
   } else panic "missing raw grant"
-  if let abandoned = g.discard then drop abandoned else panic "missing discard grant"
+  if let port = g.discard then {
+    let _, outer = mailbox.split Nested port
+    let gift = try recv outer
+    assert try recv gift.input == 17
+    assert try recv gift.input == 23
+  } else panic "missing nested reader"
   if let abandoned = g.erased then release abandoned else panic "missing erased grant"
   if let port = g.stream then {
     let _, stream = mailbox.open port

@@ -44,6 +44,8 @@ static int g_bedrock_deliver(
     struct g_xfer x;
     g_xfer_event(&x, e);
     if (ch == (struct g_chan*)0) {
+        if (g_mail_nested(e))
+            return 1;
         g_xfer_retire(&x);
         g_events_dropped++;
         return 1;
