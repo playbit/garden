@@ -381,25 +381,32 @@ devsrc() { _build/garden src -n dev "$@"; }
 devsrc open upstream incoming && devsrc import incoming src
 ```
 
-If import prints a tree hash, `devsrc diff upstream incoming` shows the
-changes since the last release you obtained. Commit the new release below.
-If import prints
-`unchanged <commit>`, set `release` to that commit instead and skip the
-commit command. This also works after a missed release or a stop between
-commit and merge.
+If import prints a tree hash, `devsrc diff upstream incoming` shows what
+changed since the last release you obtained. Commit the new release and
+compare it with your personal tree.
 
 ```sh
-release=$(devsrc commit incoming "$(git rev-parse HEAD)")
-devsrc abort incoming
-devsrc diff main "$release"
+if release=$(devsrc commit incoming "$(git rev-parse HEAD)"); then
+  devsrc abort incoming && devsrc diff main "$release"
+else
+  printf '%s\n' "$release" >&2
+  unset release
+fi
 ```
 
-The diff compares the two trees, including your own changes. When ready,
-merge the **reviewed commit** even if `upstream` has since moved.
+If another writer advanced `upstream`, commit can leave conflicts in
+`incoming` (status 3). Inspect `devsrc conflicts incoming`, resolve them
+and retry the commit before proceeding.
+
+If import printed `unchanged <commit>`, skip the commit block. Set
+`release` to that hash and run `devsrc abort incoming && devsrc diff main "$release"`.
+This also covers a stop between obtaining and merging a release.
+
+When ready, merge the **reviewed commit** even if `upstream` has since moved.
 
 ```sh
 review=update-$(date +%s)
-devsrc merge main "$release" "$review"
+devsrc merge main "${release:?Review a release first}" "$review"
 ```
 
 Status 3 leaves `main` unchanged. Use `devsrc conflicts "$review"`, edit
