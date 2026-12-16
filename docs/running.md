@@ -1039,9 +1039,28 @@ from node 12 at (−107,20) and from node 11 at (180,60).
 
 ### Sketch
 
-After `gmake`, run [Sketch](../src/sketch.g) on a disposable desktop.
-The white swatch erases. Each launch gets a blank sheet. Closing or
-replacing its window ends that drawing.
+In Home, open **Source**, choose **sketch** on **main** and press
+**Run**. Draw, lift the pen and quit Garden. Run [Sketch](../src/sketch.g)
+again on the same instance to continue. The white swatch erases.
+The drawing returns with a fresh pen.
+
+Home uses the [application label](source.md#replacing-an-app)
+`sketch.main@main`. Editing Sketch on that ref keeps the drawing.
+A different ref, an installed hash or another CLI label has its own
+data. Sharing the program does not send the drawing.
+
+The [drawing service](../src/sketch/drawing.g) commits the history on
+pen lift and when the page fills. A stop before a save can lose the
+current gesture. At 65,536 segments the sheet is read-only, even after
+reopening. Erasing adds white segments.
+
+After `gmake`, run `python3 tests/sketch-home.py --out /tmp/sheet` to
+exercise Home, restart, a drag interrupted by shutdown and replacement
+with an edited program. `python3 tests/sketch-history.py` reopens a
+private disk at increasing history sizes, checks recovery after a power
+cut and [times drawing, saving and replay](measurements/sketch.md).
+
+For a disposable run, use a temporary copy of the store.
 
 ```sh
 ./run.sh incognito=1 display=1280x800 background=1 compositor=0 gpu=2 \
@@ -1059,7 +1078,8 @@ pin in Home after restarting without the publisher, origin or network.
 ### Sketch with two local views
 
 Start the [collaboration fixture](../src/tests/sketch_demo.g) to draw
-on the same paper from two cells.
+on the same paper from two cells. This session keeps its history in
+memory until the session ends.
 
 ```sh
 ./run.sh incognito=1 display=1280x800 background=1 compositor=0 gpu=1 \

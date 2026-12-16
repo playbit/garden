@@ -142,10 +142,11 @@ def standalone(out):
     red, green, blue = pair(960, 384)
     assert green > blue > red, "the resized paper missed the green dot"
 
+    right = sheet(pair, 704)
     before = frame()
     garden("start", digest, "right", "client")
-    pair = snapshot("fresh", before, out)
-    assert sheet(pair, 64) == left and sheet(pair, 704) == blank
+    pair = snapshot("reopened", before, out)
+    assert sheet(pair, 64) == left and sheet(pair, 704) == right
     assert not re.search("fault:|FAILED|did not go|refused", console()), console()[-1800:]
     return left
 

@@ -14,12 +14,15 @@ type Stroke = rec
   radius byte,
   ink byte
 
-type Drawing = rec edit wchan Stroke, updates rchan arr Stroke
+-- Lift follows the last segment on the same ordered stream.
+type Edit = enum Line stroke Stroke | Lift
+
+type Drawing = rec edit wchan Edit, updates rchan arr Stroke
 
 -- Only the launcher can replace a subscription.
 type Join = rec second bool, out wchan arr Stroke
 
-type Book = rec edit wchan Stroke, join wchan Join
+type Book = rec edit wchan Edit, join wchan Join
 
 fn open book ref Book, second bool -> Drawing = {
   let out, updates = channel arr Stroke 1
@@ -30,17 +33,13 @@ fn open book ref Book, second bool -> Drawing = {
 -- A reader has one position for both replay and live delivery. With
 -- room for just one batch ahead, even a reader that stops altogether
 -- costs no growing queue and cannot hold up the other view or edits.
-global paper arr LIMIT Stroke = arr LIMIT Stroke
-
-global count int = 0
-
 const BATCH int = 256
 
 -- A new reader waits for a short batch before its first presentation.
 -- At an exact multiple of BATCH, including zero, send an empty one.
 type Reader = rec out opt wchan arr Stroke, next int, opening bool
 
-fn ready r ref Reader -> opt wchan arr Stroke = {
+fn ready r ref Reader, count int -> opt wchan arr Stroke = {
   if r.opening || r.next < count then if let out = r.out then {
     r.out = Some (clone out)
     return Some out
@@ -48,49 +47,67 @@ fn ready r ref Reader -> opt wchan arr Stroke = {
   None
 }
 
-fn end r ref Reader -> int = if r.next + BATCH < count then r.next + BATCH else count
-fn batch r ref Reader -> arr Stroke = copy paper[r.next..end r]
+fn end r ref Reader, count int -> int = if r.next + BATCH < count then r.next + BATCH else count
 
-fn sent r ref Reader, ok bool = {
+fn sent r ref Reader, count int, ok bool = {
   if !ok then {
     r.out = None
     return
   }
-  let n = end r
+  let n = end r count
   if n - r.next < BATCH then r.opening = false
   r.next = n
 }
 
-fn serve edits rchan Stroke, joins rchan Join = {
+-- Save on lift. Filling the page closes input, so save that segment immediately.
+fn serve edits rchan Edit, joins rchan Join, initial int, read (fn int, int -> arr Stroke), append (fn Stroke), save (fn) = {
+  var count = initial
+  var saved = count
   var input = Some edits
+  if count >= LIMIT then input = None
   var a = Reader { }
   var b = Reader { }
   loop {
-    let left = ready (ref a)
-    let right = ready (ref b)
+    let left = ready (ref a) count
+    let right = ready (ref b) count
     select {
       recv joins request => if let j = request then {
         let reader = Reader { out = Some (clone j.out), opening = true }
         if j.second then b = reader else a = reader
       } else return
-      send left (batch (ref a)) ok => sent (ref a) ok
-      send right (batch (ref b)) ok => sent (ref b) ok
-      recv input line => if let s = line then {
-        if int s.x >= SIDE || int s.y >= SIDE || int s.x1 >= SIDE || int s.y1 >= SIDE || int s.radius > THICK || int s.ink > ERASER then {
-          print "sketch: ignored invalid stroke\n"
-          continue
+      send left (read a.next (end (ref a) count)) ok => sent (ref a) count ok
+      send right (read b.next (end (ref b) count)) ok => sent (ref b) count ok
+      recv input request => if let edit = request then match edit {
+        Lift => if saved != count then {
+          save ()
+          saved = count
         }
-        paper[count] = s
-        count = count + 1
-        if count == LIMIT then input = None
+        Line s => {
+          if int s.x >= SIDE || int s.y >= SIDE || int s.x1 >= SIDE || int s.y1 >= SIDE || int s.radius > THICK || int s.ink > ERASER then {
+            print "sketch: ignored invalid stroke\n"
+            continue
+          }
+          append s
+          count = count + 1
+          if count == LIMIT then {
+            input = None
+            save ()
+          }
+        }
       } else input = None
     }
   }
 }
 
+-- The collaboration and display recovery fixtures own disposable sessions.
+fn disposable edits rchan Edit, joins rchan Join = {
+  var paper = buffer Stroke
+  serve edits joins 0 { lo hi => copy paper[lo..hi] } { s => push paper s } { }
+}
+
 fn start -> Book, cell = {
-  let edit, edits = channel Stroke
+  let edit, edits = channel Edit
   let join, joins = channel Join
-  let service = try spawn cell serve edits joins
+  let service = try spawn cell disposable edits joins
   Book { edit, join }, service
 }
