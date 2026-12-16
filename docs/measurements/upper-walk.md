@@ -1,9 +1,10 @@
 # 2026-12-16, repeated parent reads in 7c publication
 
-On merged main (`14c0fea3`), a forked discard checked 1,167 upper
-nodes in the publisher. Keeping the last verified pointer per level
-cut that to five. Median publisher time fell from 23.72 to 11.86 ms.
-The earlier DISCARD call fell from 35.30 to 11.31 ms. Each still
+On merged main (`14c0fea3`), a discard beside a live fork checked
+1,541 upper nodes in the publisher. Keeping the last verified
+pointer per level cut that to five. Median publisher time fell from
+22.19 to 8.50 ms.
+The earlier DISCARD call fell from 29.38 to 9.14 ms. Each still
 checks its own leaves. The decision, hold transfer, root switch and
 v7 format stay the same.
 
@@ -23,9 +24,18 @@ Use two cells and a 2 GiB guest. Fill blocks 1 through 1,023 with
 one word per block (sparse) or per page (whole). Commit, pin block
 17, discard the range and save with one coordination edit in block
 zero. Check all tags and the old pin through SYNC. For the fork
-variant a probe clones the committed tree and the writer changes
+variants a probe clones the committed tree and the writer changes
 block zero in a separate commit before the discard. The peer keeps
 a snapshot and publishes changes to its own Space until REVISION.
+
+The first probe left the temporary clone unheld. The deletion
+walk had already passed part of it. These rows are labelled
+reclaiming. The missing 374 upper reads and one leaf read match
+a deletion cursor past 187 blocks, including block zero. In a
+separate series on the quieter host, keep a READ capability to
+the clone and read its block 17 after SYNC. These rows are labelled
+held. They check 1,025 leaf copies with and without reuse, including
+the relative's old block zero. Compare within each series.
 
 Admission measures the locked range check through recording the
 discards. It precedes the timed COMMIT. Upper counts checked upper
@@ -44,19 +54,23 @@ the physical check and the hash in the current walk only.
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Main sparse | 4 | 38.95 (35.9–47.05) | 3 | 13.77 (12.48–15.36) | 15.45 | 20.92 | 29.75 (25.07–31.3) |
 | Main sparse + reuse | 4 | 11.39 (10.4–13.87) | 3 | 10.76 (8.99–15.26) | 15.32 | 21.1 | 26.16 (23.88–66) |
-| Main fork | 4 | 35.3 (33.72–38.93) | 1167 | 23.72 (22.95–26.78) | 26.89 | 26.94 | 51.46 (42.72–54.21) |
-| Main fork + reuse | 4 | 11.31 (9.95–12.11) | 5 | 11.86 (11.07–12.24) | 12.31 | 12.53 | 39.25 (36.61–42.28) |
+| Main reclaiming | 4 | 35.3 (33.72–38.93) | 1167 | 23.72 (22.95–26.78) | 26.89 | 26.94 | 51.46 (42.72–54.21) |
+| Main reclaiming + reuse | 4 | 11.31 (9.95–12.11) | 5 | 11.86 (11.07–12.24) | 12.31 | 12.53 | 39.25 (36.61–42.28) |
 | Offer sparse | 4 | 36.33 (32.06–46.9) | 3 | 10.71 (10.13–12.45) | 12.53 | 12.57 | 28.56 (20.2–31.53) |
 | Offer sparse + reuse | 4 | 10.47 (9.99–13.21) | 3 | 10.73 (9.97–12.31) | 12.39 | 14.78 | 23.9 (19.9–38.74) |
-| Offer fork | 3 | 47.36 (40.81–49.9) | 1167 | 25.04 (22.46–30.19) | 30.27 | 32.2 | 55.35 (46.18–70.53) |
-| Offer fork + reuse | 3 | 15.19 (13.3–15.76) | 5 | 13.19 (13.13–15.11) | 15.2 | 20.54 | 48.36 (36.08–94.37) |
+| Offer reclaiming | 3 | 47.36 (40.81–49.9) | 1167 | 25.04 (22.46–30.19) | 30.27 | 32.2 | 55.35 (46.18–70.53) |
+| Offer reclaiming + reuse | 3 | 15.19 (13.3–15.76) | 5 | 13.19 (13.13–15.11) | 15.2 | 20.54 | 48.36 (36.08–94.37) |
 | Pilot sparse | 4 | 58.34 (36.36–86.06) | 3 | 11.96 (9.33–16.13) | 16.24 | 16.29 | 24.68 (22.04–53.32) |
 | Pilot sparse + reuse | 4 | 15.48 (11.34–16.2) | 3 | 20.24 (16.42–21.14) | 21.27 | 25.03 | 34.99 (28.67–45.53) |
-| Pilot fork | 4 | 39.6 (31–40.74) | 1167 | 48.18 (27.69–58.88) | 58.96 | 59.2 | 73.23 (59.28–107.89) |
-| Pilot fork + reuse | 4 | 13.23 (11.59–18.76) | 5 | 18.32 (15.46–22.11) | 22.19 | 29.62 | 51.31 (33.25–62.31) |
+| Pilot reclaiming | 4 | 39.6 (31–40.74) | 1167 | 48.18 (27.69–58.88) | 58.96 | 59.2 | 73.23 (59.28–107.89) |
+| Pilot reclaiming + reuse | 4 | 13.23 (11.59–18.76) | 5 | 18.32 (15.46–22.11) | 22.19 | 29.62 | 51.31 (33.25–62.31) |
 | Pilot whole | 3 | 30.23 (29.64–39.04) | 3 | 2.17 (1.82–3.07) | 3.2 | 9.72 | 21.19 (13.74–27.46) |
 | Pilot whole + reuse | 3 | 0.84 (0.74–0.9) | 3 | 1.98 (1.93–2.6) | 2.69 | 39.21 | 20.04 (16.39–40.67) |
 | Pilot whole + words | 3 | 0.95 (0.88–1.04) | 3 | 0.17 (0.15–0.17) | 0.29 | 36.59 | 14.17 (11.63–15.34) |
+| Main held | 4 | 29.38 (28.78–30.11) | 1541 | 22.19 (21.45–23.59) | 23.65 | 23.71 | 32.2 (29.9–34.08) |
+| Main held + reuse | 4 | 9.14 (8.93–9.57) | 5 | 8.5 (8.2–9.03) | 9.09 | 9.15 | 18.34 (17.86–18.72) |
+| Offer held | 4 | 29.56 (29.39–29.89) | 1541 | 22.28 (21.92–23.39) | 23.44 | 23.5 | 32.27 (31–33) |
+| Offer held + reuse | 4 | 9.23 (8.74–9.83) | 5 | 7.92 (7.75–8.08) | 8.12 | 9.14 | 18.44 (17.21–18.75) |
 
 With no fork, COMMIT already streams its upper path once. All
 1,024 sparse leaf checks remain for the one-word case. The slower pilot publisher did
