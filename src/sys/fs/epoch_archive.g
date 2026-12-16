@@ -104,7 +104,8 @@ fn extend h epoch_wire.Header, tail str -> std.fs.Status = {
 }
 
 fn storeevent bytes str, local Receipt, slot int, sync bool, op int -> std.fs.Status = {
-  let prefix = if op == std.fs.DELETE then "GRDNDEL1" else if op == std.fs.COPY then "GRDNCPR1" else ""
+  use std.fs
+  let prefix = if op == fs.DELETE then "GRDNDEL1" else if op == fs.COPY then "GRDNCPR1" else if op == fs.MOVE then "GRDNMOV1" else ""
   let suffix = encode local
   let stage = cache.stage (prefix.len + bytes.len + suffix.len)
   if stage < 0 then return status (blobs.failure stage)
@@ -117,7 +118,7 @@ fn storeevent bytes str, local Receipt, slot int, sync bool, op int -> std.fs.St
   }
   let committed = if sync then cache.finish (key slot) else cache.publish (key slot)
   if committed < 0 then return status (blobs.failure committed)
-  std.fs.Ok
+  fs.Ok
 }
 
 fn mix digest std.fs.Digest, value str -> std.fs.Digest = {
@@ -247,6 +248,7 @@ fn prepare bytes str -> std.fs.Status = {
   fs.Ok
 }
 
+-- Require the exact placements and observed replacement at this slot.
 fn checkreceipt saved ref Saved -> std.fs.Status = {
   use std.fs
   if candidate.bytes.len == 0 then return fs.Invalid
@@ -270,6 +272,17 @@ fn checkreceipt saved ref Saved -> std.fs.Status = {
       }
       if count == 0 || count != s.count then return fs.Damaged
       saved.info = tree.infoat node history.len
+    } else if saved.op == fs.MOVE then {
+      if s.count == 0 || !publication.covered stagedrows saved.grant file then return fs.Damaged
+      let move = publication.facts[s.start]
+      let node = tree.byid file
+      let parent = tree.byid move.parent
+      if move.op != resolver.Move || move.id != file || node <= 0 || parent < 0 then return fs.Damaged
+      let occupied = tree.child parent move.name
+      if tree.bindingcheck (tree.byid saved.grant) node parent occupied 0 != fs.Ok then return fs.Damaged
+      var command = publication.bindingcmd k.publication node parent move.name occupied 0
+      var bytes = buffer byte
+      if proposal command saved k.digest bytes != fs.Ok || !blobs.same candidate.bytes bytes then return fs.Damaged
     } else if saved.op == fs.COPY then {
       let facts = publication.facts[s.start..s.start + s.count]
       if !membership.importfacts publication.rows facts saved.grant || facts[0].id != file || !publication.covered stagedrows saved.grant file then return fs.Damaged
@@ -354,9 +367,10 @@ fn replay k std.fs.Digest, size int, op int -> std.fs.Status = {
   let end = extent - RECEIPT
   let local = try decode Receipt bytes[end..extent]
   if local.grant == 0 && !blobs.same bytes[end..extent] (arr RECEIPT byte) then return fs.Damaged
-  if op != 0 && (local.grant <= 0 || load u64 bytes 24 != 2) then return fs.Damaged
+  let kind = load u64 bytes 24
+  if op != 0 && (local.grant <= 0 || kind != 2 && !(op == fs.MOVE && kind == 3)) then return fs.Damaged
   var saved = Saved { grant = local.grant, request = local.request, info = fs.FileInfo { file = local.file }, op = op }
-  if load u64 bytes 24 == 3 then {
+  if kind == 3 then {
     if end != 120 || !blobs.same bytes[0..96] (epoch_wire.prefix 3 selected.head (arr 32 byte)) then return fs.Damaged
     saved.info.revision = try decode fs.Token bytes[96..120]
     return acknowledge saved false
@@ -364,7 +378,7 @@ fn replay k std.fs.Digest, size int, op int -> std.fs.Status = {
   receive bytes[0..end] saved false
 }
 
--- An unchanged metadata close has a local retry receipt. It consumes no
+-- An unchanged close or move has a local retry receipt. It consumes no
 -- writer statement, birth, or membership slot. Replay selects the same row
 -- at this position, before any subsequent withdrawal or replacement.
 fn acknowledge saved ref Saved, writing bool -> std.fs.Status = {
@@ -372,6 +386,11 @@ fn acknowledge saved ref Saved, writing bool -> std.fs.Status = {
   if !membership.journal.current.pinned || !active () || fence != fs.Ok || saved.grant < 1 || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
   let node = tree.byid saved.info.file
   if node < 0 || !publication.covered publication.rows saved.grant saved.info.file then return fs.Damaged
+  if saved.op == fs.MOVE then {
+    if node == 0 then return fs.Damaged
+    let parent = tree.bindings[tree.nodes[node].binding].parent
+    if tree.bindingcheck (tree.byid saved.grant) node parent node 0 != fs.Ok then return fs.Damaged
+  }
   let prior = tree.infoat node history.len
   if !fs.same saved.info.revision prior.revision then return fs.Damaged
   if receipts >= GENERATIONS - RECORDS || history.len == GENERATIONS then return fs.Full
@@ -379,7 +398,7 @@ fn acknowledge saved ref Saved, writing bool -> std.fs.Status = {
     var bytes = epoch_wire.prefix 3 selected.head (arr 32 byte)
     for b in encode prior.revision { push bytes b }
     let local = Receipt { saved.grant, prior.file, saved.request }
-    let result = storeevent bytes local (records.len + receipts + 1) saved.sync 0
+    let result = storeevent bytes local (records.len + receipts + 1) saved.sync saved.op
     if result != fs.Ok then return result
   }
   saved.info = prior
