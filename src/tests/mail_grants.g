@@ -44,7 +44,8 @@ fn take grant Grants, control wchan Grants, ready rchan int = {
   } else panic "missing nested reader"
   if let abandoned = g.erased then release abandoned else panic "missing erased grant"
   if let port = g.stream then {
-    let _, stream = mailbox.open port
+    let unused, stream = mailbox.split arr byte port
+    drop unused
     var reader = stream
     assert !mailbox.prefetch reader 4
     let packet = try recv reader
@@ -101,7 +102,7 @@ fn read_byte reader rchan arr byte, result wchan int -> int = {
 -- Both batches fill the peer's queue. One prefetch must take the first batch
 -- in full, and leave the next batch for the other handle.
 fn eager_alias port cap Mailbox, reader rchan arr byte, control wchan Grants, ready rchan int = {
-  let _, bytes = std.mailbox.open port
+  let _, bytes = std.mailbox.split arr byte port
   var eager = bytes
   yield ()
   try sendraw control "E" None
@@ -128,7 +129,7 @@ fn duplicate control wchan Grants, grants rchan Grants, ready rchan int = {
   var first = try recv grants
   if let port = first.stream then {
     use std.mailbox
-    let _, reader = mailbox.open port
+    let _, reader = mailbox.split arr byte port
     let eager_port = first.direct
     eager_alias (try eager_port) (clone reader) (clone control) ready
     select {
@@ -147,9 +148,9 @@ fn duplicate control wchan Grants, grants rchan Grants, ready rchan int = {
     let n, gift = mailbox.read rawport buf
     assert n == -7
     if gift then panic "attachment on empty raw poll"
-    let _, duplicate_bytes = mailbox.open rawport
+    let _, duplicate_bytes = mailbox.split arr byte rawport
     let other = second.stream
-    let _, independent_bytes = mailbox.open (try other)
+    let _, independent_bytes = mailbox.split arr byte (try other)
     var competing = duplicate_bytes
     var independent = independent_bytes
     yield ()
@@ -189,7 +190,7 @@ fn request_alias control wchan Grants = { try sendraw control "B" None }
 -- the losing case’s credit. Keep the duplicate unopened as that handle
 -- goes away and an unrelated signal wakes this cell.
 fn inherited control wchan Grants, grants rchan Grants, ready rchan int = {
-  let output, reader = std.mailbox.open (granted (clone grants))
+  let output, reader = std.mailbox.split arr byte (granted (clone grants))
   yield ()
   let task = spawn coro request_alias (clone control)
   var pending = Grants { }
@@ -215,7 +216,7 @@ fn inherited control wchan Grants, grants rchan Grants, ready rchan int = {
 -- Sixteen clones park before a second handle for the same queue arrives.
 -- All seventeen readers must make progress within the shared credit limit.
 fn blocking control wchan Grants, grants rchan Grants = {
-  let _, reader = std.mailbox.open (granted (clone grants))
+  let _, reader = std.mailbox.split arr byte (granted (clone grants))
   let report, result = channel int 17
   var tasks = buffer task int
   for _ in 0..16 {
@@ -224,7 +225,7 @@ fn blocking control wchan Grants, grants rchan Grants = {
   }
   yield ()
   try sendraw control "B" None
-  let _, alias = std.mailbox.open (granted grants)
+  let _, alias = std.mailbox.split arr byte (granted grants)
   yield ()
   let last = spawn coro read_byte alias report
   yield ()

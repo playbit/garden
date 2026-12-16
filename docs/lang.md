@@ -930,13 +930,12 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `map m` | `opt view byte` | Borrow the object's bytes with the handle's permissions. A write through a READ clone faults. |
 | `map T m` | `opt view T` | Borrow the whole object as writable [plain elements](#typed-mappings). Requires READ and WRITE. Failure gives `None`. |
 | `map slice T m` | `slice T` | Borrow the same elements read-only. Requires READ. Failure gives an empty slice. |
-| `std.mailbox.split T port` | `wchan T, rchan T` | Consume a native duplex Mailbox carrying protocol `T` in both directions. Both views share one capability. See [forwarding](#channels-across-cells). |
+| `std.mailbox.split T port` | `wchan T, rchan T` | Consume a native Mailbox carrying protocol `T`. Use `arr byte` for byte messages. For a receive-only grant, discard the writer. Both views share one capability until the last drop. See [forwarding](#channels-across-cells). |
 | `std.mailbox.share writer bytes memory` | `int` | Submit raw bytes and a READ-only Memory clone through a native Mailbox writer of any protocol type. The caller retains the Memory. Returns a send sequence, zero for delivery or a negative Bedrock error. As with `sendraw`, the receiver checks the wire format. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from Bedrock. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle Bedrock will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
 | `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative Bedrock status identifies a refusal. |
-| `std.mailbox.open port` | `wchan arr byte, rchan arr byte` | Consume a Mailbox and open a local writer and reader of byte messages. For a receive-only grant, discard the writer. Dropping both releases the endpoint. See [forwarding](#channels-across-cells). |
 | `std.mailbox.packets port` | `wchan arr byte, rchan std.mailbox.Packet` | Open a duplex Mailbox for byte writes and counted reads of raw messages with an optional Memory attachment. Each packet has a byte count, the checked gift, and storage for up to 4000 bytes. Both directions share the original capability. |
 | `std.mailbox.padded input prefix fullKind` | `bool` | Configure a cross-cell reader before its first message is processed. A fixed record whose first little-endian u32 equals `fullKind` must arrive at full size. Other kinds must have exactly `prefix` bytes (4 through the record size minus one). The shorter form is zero-extended before the ordinary type and attachment checks. Returns false on other channel shapes, invalid lengths, or a late change of format. |
 | `std.mailbox.valid input` | `bool` | Watch a typed receiver for malformed input. A malformed message interrupts a receive with `None` after buffered values. While the fault is pending, further input is discarded. Returns false and clears a pending fault. |
@@ -1821,9 +1820,9 @@ poll. A prefilled reader keeps its FIFO. Pass the owned handles to helpers
 and `clone` for additional users. The runtime retains no extra owner.
 An unnamed `_` binding still holds its side to the end of its scope.
 
-The two views returned by `std.mailbox.open`, `std.mailbox.split` or
-`std.mailbox.packets` share **one** capability. The reader cannot be
-forwarded. Forwarding the writer requires a clone with SEND and DELEGATE
+The two views returned by `std.mailbox.split` or `std.mailbox.packets`
+share **one** capability. The reader cannot be forwarded. Forwarding the
+writer requires a clone with SEND and DELEGATE
 (DUPLICATE and TRANSFER), even if the reader has been dropped. If cloning
 fails, the transfer is refused and the shared capability stays in place.
 To give another cell the reader or both directions, move the intact
@@ -1849,7 +1848,7 @@ imported. Discarding the outer message releases their attachments too.
   Under [standing delivery](mailbox.md#current-abi), messages can
   arrive before the first request. On receiving a raw `cap Mailbox`,
   G stops automatic delivery and saves each early message on one
-  reusable page. Read them in order directly, with `std.mailbox.open`
+  reusable page. Read them in order directly, with `std.mailbox.split arr byte`
   or with `std.mailbox.packets`. Ending the cell or dropping or moving
   its last reader discards unread deliveries. The
   [planned rule](concurrency.md#receiving-on-a-channel) prevents these

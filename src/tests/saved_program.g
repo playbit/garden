@@ -167,7 +167,7 @@ fn main initial rchan sys.gateway.Boot = {
       }
       for request in requests { try send request.reply (launch (ref state) request.hash) }
       assert try await child == 0
-      let tx, rx = std.mailbox.open (try portgrant)
+      let tx, rx = std.mailbox.split arr byte (try portgrant)
       var port = sys.gateway.Output { channel = Some tx }
       sys.gateway.run state port (Some rx)
       return
