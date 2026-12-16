@@ -286,6 +286,15 @@ A person could pin the resolved hash or follow the name for updates.
 [Two-instance recipe](running.md#share-a-program-between-two-gardens) ·
 [Published symbols](source_plan.md#sharing-and-boot-from-a-source-root)
 
+Home lists installed pins by source hash. Source verifies the object at
+that hash in the authored store or the local cache. A singleton group
+gives the entry name directly. A selector names a recursive group and
+the member's position in it. Source verifies the entire group's encoding
+before showing the name. If either object is missing or malformed, the
+row keeps the pin's hash and shows `<unavailable>`. A readable name says
+nothing about the availability of the program's dependencies. Installation,
+publication and execution still require their program checks.
+
 A local G system is selected by the source hash of its root function.
 Changing a child named by `prog` changes that hash. The packaged desktop
 still uses the identity of its Bedrock, init and role line. Published

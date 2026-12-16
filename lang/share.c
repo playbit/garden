@@ -85,6 +85,18 @@ static int visit(struct graph* g, struct share_inventory* inv, const uint8_t has
     return (int)i;
 }
 
+/* Decode the complete group even when only one member's name is wanted. */
+static uint32_t read_group(struct graph* g, const uint8_t* b, uint32_t len) {
+    if (len < 5 || *b != KIND_GROUP)
+        return 0;
+    uint32_t count = get32(b + 1);
+    if (count > SHARE_OBJECTS) {
+        out_printf(g->err, "source: group has %u members, limit %u\n", count, SHARE_OBJECTS);
+        return 0;
+    }
+    return graph_group_read(b + 5, len - 5, count, g->walk->members) ? count : 0;
+}
+
 /* An in-group edge has no physical selector. Recreate each member's
  * identity for the compiler's binding check, without inventing an object
  * to request. Every external edge, including a selector, is visited. */
@@ -95,18 +107,9 @@ static int group(
     int                     root_group,
     uint32_t                index,
     char                    name[DEF_STR_MAX]) {
-    struct walk*   w = g->walk;
-    const uint8_t* b = w->objects[i];
-    uint32_t       len = inv->entries[i].size;
-    if (len < 5)
-        return 0;
-    uint32_t count = get32(b + 1);
-    if (count > SHARE_OBJECTS) {
-        out_printf(g->err, "source: group has %u members, limit %u\n", count, SHARE_OBJECTS);
-        return 0;
-    }
-    if (!count || (root_group && index >= count)
-        || !graph_group_read(b + 5, len - 5, count, w->members))
+    struct walk* w = g->walk;
+    uint32_t     count = read_group(g, w->objects[i], inv->entries[i].size);
+    if (!count || (root_group && index >= count))
         return 0;
     if (count > inv->max_group)
         inv->max_group = count;
@@ -342,7 +345,30 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
     return finish(g, ok) ? 0 : 2;
 }
 
-int share_list_installed(struct graph* g, struct share_inventory* inv) {
+/* A pin names a singleton group or selects a member of a recursive
+ * group. Its display name needs neither the text nor the dependencies. */
+static const char* installed_name(struct graph* g, const uint8_t root[32]) {
+    const uint8_t* b;
+    int            len = share_lookup(g, root, &b);
+    if (len <= 0)
+        return NULL;
+    uint32_t index = 0;
+    int      selector = *b == KIND_MEMBER;
+    if (selector) {
+        if (len != 37)
+            return NULL;
+        index = get32(b + 33);
+        len = share_lookup(g, b + 1, &b);
+        if (len <= 0)
+            return NULL;
+    }
+    uint32_t count = read_group(g, b, (uint32_t)len);
+    if (index >= count || selector != (count > 1))
+        return NULL;
+    return g->walk->members[index].name;
+}
+
+int share_list_installed(struct graph* g) {
     if (!graph_begin(g))
         return graph_end(g, 2);
     struct kv_cursor c;
@@ -352,11 +378,10 @@ int share_list_installed(struct graph* g, struct share_inventory* inv) {
         if (c.key_len != 33 || !valid_pin_flags(c.value, c.value_len))
             return graph_end(g, 2);
         if (c.value[0] & SHARE_INSTALLED) {
-            char hash[65], name[DEF_STR_MAX];
+            char hash[65];
             graph_hex(c.key + 1, hash);
-            if (share_walk(g, c.key + 1, inv, name) != SHARE_OK)
-                return graph_end(g, 2);
-            out_printf(g->out, "%s %s\n", hash, name);
+            const char* name = installed_name(g, c.key + 1);
+            out_printf(g->out, "%s %s\n", hash, name ? name : "<unavailable>");
         }
         r = kv_next(g->s, &c);
     }
@@ -575,15 +600,10 @@ int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, u
             if (size != 37 || get32(bytes + 33) >= SHARE_OBJECTS)
                 return 0;
             break;
-        case KIND_GROUP: {
-            if (size < 5)
-                return 0;
-            uint32_t count = get32(bytes + 1);
-            if (!count || count > SHARE_OBJECTS
-                || !graph_group_read(bytes + 5, size - 5, count, g->walk->members))
+        case KIND_GROUP:
+            if (!read_group(g, bytes, size))
                 return 0;
             break;
-        }
         default: return 0;
     }
     sha256(bytes, size, actual);

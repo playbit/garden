@@ -2162,7 +2162,7 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_STATUS:
         case SOURCE_DROP:
         case SOURCE_PIN_TREE:  return shared_source(q);
-        case SOURCE_INSTALLED: return share_list_installed(g, &closure);
+        case SOURCE_INSTALLED: return share_list_installed(g);
         case SOURCE_COLLECT:   {
             uint32_t removed;
             if (!share_collect(g, &closure, &removed))
