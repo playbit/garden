@@ -114,8 +114,7 @@ leaves, opens the invitation again and sees what we drew.
 - Target Apple silicon VMs and Raspberry Pi 5 hardware. The Mac VM and
   browser host run today. Pi boot and scanout remain open.
 - GPU API: WebGPU, remoted across the privilege boundary (decision 6).
-- Apps interoperate through capabilities. Replacing a running app under
-  its data label is a [source milestone](source_plan.md#g3-the-loop-end-to-end).
+- Apps interoperate through capabilities.
 
 ## 2) Architecture
 
@@ -207,6 +206,10 @@ flowchart TB
    memory. Two ioctls on that file install a grant in a confined direct child
    or revoke one. Linux completes the target's TLB invalidation before a
    revoke returns. Capability checks and storage policy live in Bedrock.
+   Add a small kernel mechanism only when measurements show that crossing
+   the boundary is costly. Moving the shell into Linux would tie it to
+   changing internal interfaces and turn shell faults into kernel faults.
+   The [mapping code](../linux/task-map.inc) is GPL-2.0-only.
 3. **Batch operations on the ring.** One doorbell serves a batch of
    operations. Applications submit scene records and GPU commands in batches.
 4. **Confine the task before loading the program.** A fixed launcher keeps
@@ -239,9 +242,9 @@ flowchart TB
    cannot be avoided; they stay behind the wire, outside Bedrock and outside
    every cell, and do not shape the system. The plan is
    [docs/m7.md](m7.md).
-7. **Hot reload = state/code split.** Init can start a new binary with the same
-   heap and default store. Replacing a running cell by label is a
-   [remaining source milestone](source_plan.md#g3-the-loop-end-to-end). A stored type can gain fields and variants
+7. **Hot reload = state/code split.** Init can [replace a running app by
+   label](source_plan.md#g3-the-loop-end-to-end) and give the new binary
+   the same heap and default store. A stored type can gain fields and variants
    at an end. A fixed-size entry retains fields an earlier reader does
    not know. A stored `int` can also upgrade to a fieldless `enum#u32`
    when every live value names a declared tag. That upgrade is one-way.
@@ -252,9 +255,8 @@ flowchart TB
    and docs/m2.md.
 9. **Current language for the core.** `bedrock/` and `cell/` build with strict
    C11, assembly, clang and lld. The ABI is expressed as C structs.
-   Seeded Mac tests exercise capabilities, ring parsing, mailbox delivery,
-   volatile and persistent grants, and cell operations interleaved at
-   lock releases under ASan and UBSan. [Bedrock plan](bedrock_plan.md#track-a-the-core-under-test)
+   The [Bedrock core](#the-bedrock-core) builds a second time on the Mac
+   so tests exercise the same decisions as the guest.
 10. **Third-party code policy.** Garden owns the foundation.
     The interfaces Garden implements include Linux UAPI
     headers for ioctl numbers and structs, the Arm ARM, the Linux kernel API
@@ -374,6 +376,27 @@ submissions. [Hello](../tests/hello.c) prints a greeting, times one million
 NOPs individually and in batches of 1,000, checks elapsed time against
 Bedrock's monotonic clock and exits zero. [Measurement procedure](measurements/README.md)
 
+### The Bedrock core
+
+The [Makefile](../Makefile) names the files that make decisions without
+calling Linux directly (`BEDROCK_CORE`). Calls resolve at link time to the
+guest shell or the Mac test host, keeping host calls direct on the ring path.
+
+The build rejects core dependencies on `bedrock/linux.h`, whose inline
+calls could leave no symbol. After linking the core objects together it
+checks every unresolved name in `_build/bedrock-core.names` against
+`BEDROCK_SEAM`. That list includes [host.h](../bedrock/host.h) and whole
+shell headers, so it admits more names than the core uses. Linking the
+[ring test](../bedrock/test/ring_test.c) also requires a host implementation
+for the calls it makes.
+
+The [seeded tests](running.md#tests-by-subsystem) run under ASan and UBSan
+before Bedrock links. The ring model can step one peer at selected lock
+releases. It can miss a lost kick because the thread gets another turn.
+Linux is trusted. The model substitutes for it, devices, boot and parts
+of start admission. [Model limits](../bedrock/test/ring_test.c)
+Check shell races separately with the real [threads and lock](m3.md#1-threads-and-the-lock).
+
 ### Build
 
 The [Makefile](../Makefile) builds Bedrock, the launcher,
@@ -469,6 +492,10 @@ M1 to M6, K1 to K6, B2 and EL0 process cells are built. M7 and the
 source graph have open acceptance criteria. Item 10 tracks the remaining
 work on persistent memory bounded by storage. Item 13 covers the account
 and global graph beyond today's linked instances.
+
+The [Bedrock checks](bedrock_plan.md#track-a-the-core-under-test) span
+these milestones. [Modeling state transitions](bedrock_plan.md#a6-model-the-operation-stream)
+beyond the clone rights decision remains open.
 
 1. **M1.** Garden boots on the Mac. Cells exchange messages and Memory
    capabilities and sleep until an event arrives. [Boot and IPC](m1.md)
