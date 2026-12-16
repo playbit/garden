@@ -1806,11 +1806,17 @@ static int64_t block_whole(
     return 0;
 }
 
+static void node_home(struct ostore_block* node, const struct ostore_ptr* leaf) {
+    memcpy(node->home, leaf->place, sizeof node->home);
+    node->check = leaf->check;
+}
+
 /* Verify a leaf from its pointer alone, including a whole extent's
  * hash and the distinction between zero and missing content. With no
  * destination, verify the bytes and return just the decoded node. */
 static int64_t leaf_read(
     struct ostore* s, const struct ostore_ptr* x, uint8_t* dst, struct ostore_block* out) {
+    node_home(out, x);
     if (zero_at(s, x, 1)) {
         if (dst)
             memset(dst, 0, (uint64_t)BLOCK * PAGE);
@@ -2001,16 +2007,16 @@ static uint32_t rel_walk(
     return HOLDS_NONE;
 }
 
-/* The places of a relative's block's pages into s->rel_page: 1, or 0 when
+/* Return the places of a leaf's pages in out. Return 0 when
  * its node cannot be read. */
-static int rel_pages(struct ostore* s, const struct ostore_ptr* x) {
+static int leaf_places(struct ostore* s, const struct ostore_ptr* x, uint64_t* out) {
     if (zero_at(s, x, 1) || x->place[0] == 0) {
-        memset(s->rel_page, 0, sizeof s->rel_page);
+        memset(out, 0, BLOCK * sizeof *out);
         return 1;
     }
     if (form_of(x->place[0]) == OSTORE_FORM_WHOLE) {
         for (uint32_t i = 0; i < BLOCK; i++) {
-            s->rel_page[i] = pg(x->place[0]) + i;
+            out[i] = pg(x->place[0]) + i;
         }
         return 1;
     }
@@ -2018,9 +2024,13 @@ static int rel_pages(struct ostore* s, const struct ostore_ptr* x) {
         return 0;
     }
     for (uint32_t i = 0; i < BLOCK; i++) {
-        s->rel_page[i] = s->rel[1].child[i].place[0];
+        out[i] = s->rel[1].child[i].place[0];
     }
     return 1;
+}
+
+static int rel_pages(struct ostore* s, const struct ostore_ptr* x) {
+    return leaf_places(s, x, s->rel_page);
 }
 
 /* What a block's write replaced, released unless a relative holds it at
@@ -2780,42 +2790,50 @@ static void spill_finish(
     *target.work = *next;
 }
 
-/* The edit owns its private pages until the decision. Install from
- * verified places before the family walk reuses rel_page. A failed
- * relative read refuses the plan at the decision. */
-static void tx_propose(
+/* Only the frozen Space walk supplies edits. A cache hit supplies
+ * immutable places regardless of when the frame was loaded. */
+int64_t ostore_tx_adopt(
     struct ostore*               s,
-    const struct ostore_ptr*     old,
+    uint64_t                     block,
     const struct ostore_private* work,
-    const uint64_t*              before,
-    const uint64_t*              after) {
-    private_places(s, work, after, NULL, PROPOSE);
-    tx_install(s, old, &work->leaf, before, after);
-}
-
-int64_t ostore_tx_adopt(struct ostore* s, const struct ostore_private* work) {
+    const struct ostore_block*   cached) {
     need(s, s->plan && s->plan->state == OSTORE_BUILD, "store: adoption outside preparation");
-    const struct ostore_record* r = object_at(s, work->rec);
-    if (!r || work->block >= blocks_of(r))
-        return OSTORE_E_INVALID;
+    const struct ostore_record* r = object_at(s, s->tx_rec);
+    const struct ostore_ptr*    leaf = &work->leaf;
+    if (!r || work->rec != s->tx_rec || work->block != block || block >= blocks_of(r)
+        || !ptr_ok(s, leaf, 1, CTX_L1) || (!leaf->place[0] && !zero_at(s, leaf, 1)))
+        goto invalid;
     struct ostore_ptr old[OSTORE_LEVELS + 1];
-    if (!tx_position(s, work->rec, work->block, old))
+    if (!tx_position(s, work->rec, block, old))
         return OSTORE_E_IO;
-    if (memcmp(&old[1], &work->base, sizeof work->base)) {
-        preparation_failed(s);
-        return OSTORE_E_INVALID;
-    }
+    if (memcmp(&old[1], &work->base, sizeof work->base))
+        goto invalid;
+    if (cached
+        && (memcmp(cached->home, leaf->place, sizeof cached->home) || cached->check != leaf->check))
+        goto invalid;
 
-    /* Verify even an unchanged spill. In that case the verified node
-     * already is the base and there are no places to retire. */
-    int changed = memcmp(&work->leaf, &work->base, sizeof work->base) != 0;
-    if (ostore_reload(s, work, NULL, &s->scratch) < 0 || (changed && !rel_pages(s, &work->base))) {
+    /* Even an unchanged leaf must pass the path checks above. There
+     * are then no places to promote or retire. */
+    if (!memcmp(leaf, &work->base, sizeof *leaf))
+        return 0;
+    if ((!cached && !leaf_places(s, leaf, s->scratch.place)) || !rel_pages(s, &work->base)) {
         preparation_failed(s);
         return OSTORE_E_IO;
     }
-    if (changed)
-        tx_propose(s, old, work, s->rel_page, s->scratch.place);
+    const uint64_t* after = cached ? cached->place : s->scratch.place;
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        uint64_t p = after[i];
+        if (p
+            && (p < s->area_first || p >= s->area_end
+                || (p != s->rel_page[i] && !bit(s->temporary, p))))
+            goto invalid;
+    }
+    private_places(s, work, after, NULL, PROPOSE);
+    tx_install(s, old, leaf, s->rel_page, after);
     return 0;
+invalid:
+    preparation_failed(s);
+    return OSTORE_E_INVALID;
 }
 
 int64_t ostore_stage(
@@ -2836,28 +2854,27 @@ int64_t ostore_stage(
 
     struct ostore_ptr          old[OSTORE_LEVELS + 1];
     const struct ostore_block* base = node;
-    if (target.work) {
+    if (target.work && target.work->rec) {
         const struct ostore_private* work = target.work;
-        if (work->rec && (work->rec != rec || work->block != block))
+        if (work->rec != rec || work->block != block)
             return OSTORE_E_INVALID;
         if (path_to(s, r, block, &old[1]) < 0)
             return OSTORE_E_IO;
-        if (work->rec && memcmp(&old[1], &work->base, sizeof old[1]))
+        if (memcmp(&old[1], &work->base, sizeof old[1]))
             return OSTORE_E_INVALID;
-        /* A spill can still fail. Leave both the frame and its cached
-         * node intact until even the pages being replaced verify. */
         if (leaf_read(s, &old[1], NULL, &s->scratch) < 0)
             return OSTORE_E_IO;
         base = &s->scratch;
     }
     if (!src_hash(s, r, block, src, changed, base))
         return OSTORE_E_INVALID;
-
-    if (!target.work) {
+    if (target.work && base == node) {
+        memcpy(old[1].place, node->home, sizeof node->home);
+        old[1].check = node->check;
+        sha256(node->hash, sizeof node->hash, old[1].hash);
+    } else if (!target.work) {
         if (!tx_position(s, rec, block, old))
             return OSTORE_E_IO;
-        /* leaf_read already checked this for a spill. A cached node
-         * must still match the path we are about to update. */
         uint8_t h[HASH];
         sha256(node->hash, sizeof node->hash, h);
         need(s, hash_eq(h, old[1].hash), "store: a block written against a node it does not have");
@@ -2880,6 +2897,7 @@ int64_t ostore_stage(
     }
     node_end(s);
     if (replaced) {
+        node_home(node, &leaf);
         memcpy(node->hash, s->page_hash, sizeof node->hash);
         memcpy(node->place, s->page_new, sizeof node->place);
     } else if (base != node) {

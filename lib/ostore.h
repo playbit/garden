@@ -247,8 +247,12 @@ struct ostore_node {
 
 /* A loaded block's level-1 node as the embedder keeps it beside the
  * block's bytes, what version 2 kept as a manifest: ostore_block_read fills it,
- * ostore_stage reads and refills it. 20 KiB. */
+ * ostore_stage reads and refills it. 20 KiB + 24. */
 struct ostore_block {
+    /* Physical half of the pointer for this node. Its logical hash is
+     * computed from hash[] when staging. This says nothing about payload
+     * verification in any particular attempt. */
+    uint64_t home[2], check;
     uint8_t  hash[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE];
     uint64_t place[OSTORE_BLOCK_PAGES]; /* 0 for a page of zeros */
 };
@@ -681,7 +685,6 @@ int64_t ostore_tx_discard(struct ostore* s, uint64_t rec, uint64_t block);
 struct ostore_target {
     struct ostore_pair*    pair; /* reserved with OSTORE_RUN_PAGES */
     struct ostore_private* work; /* NULL to install directly in the transaction */
-    /* A checked or frozen write keeps the full rewrite promise. */
     enum { OSTORE_SPILL, OSTORE_RETAIN } mode;
 };
 /* Write one block from src. With work NULL, install the new leaf in the
@@ -689,9 +692,9 @@ struct ostore_target {
  * Supply the node from ostore_block_read. Write each object's blocks
  * together in increasing order.
  *
- * For a spill with private work, verify the committed base from storage
- * instead and keep the new leaf private. An unreadable base returns
- * OSTORE_E_IO before consuming any reservation.
+ * Supply the cached committed node for new work too. Keep the leaf
+ * private, retaining the rewrite promise for OSTORE_RETAIN. Replacing
+ * an existing spill reloads its base before consuming any reservation.
  *
  * In both cases, refill node on success. When changed is supplied, bit
  * i % 64 of word i / 64 says page i may differ from the committed base.

@@ -978,7 +978,7 @@ static void commit_picks(uint32_t np, int prepare) {
                 page_fill(srcbuf + (uint64_t)i * PAGE, picks[p].seed[i]);
             }
         }
-        /* Mix retained and ordinary spills in the same power-cut runs. */
+        /* Exercise fresh encodes and both types of spill in one plan. */
         struct ostore_target target = { .pair = &leaves[p] };
         if (prepare) {
             target.work = &work[p];
@@ -987,8 +987,11 @@ static void commit_picks(uint32_t np, int prepare) {
         check(
             ostore_stage(&st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p], target) == 0,
             "a write");
-        if (prepare)
-            check(!ostore_tx_adopt(&st, &work[p]), "adopt the staged write");
+        if (prepare) {
+            if (p % 3)
+                check(!ostore_reload(&st, &work[p], NULL, &st.scratch), "verify spill");
+            check(!ostore_tx_adopt(&st, b->block, &work[p], p % 3 ? NULL : &nodes[p]), "install");
+        }
         block_set(b, picks[p].seed);
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "the node a write leaves");
     }
@@ -3620,6 +3623,8 @@ static int64_t stage(
     struct ostore_pair pair;
     if (!ostore_reserve_work(&st, &pair, 1, OSTORE_RUN_PAGES))
         return OSTORE_E_FULL;
+    if (!work->rec)
+        check(!ostore_block_read(&st, rec, block, readbuf, &nodes[0]), "read committed base");
     struct ostore_target spill = { &pair, work, OSTORE_SPILL };
     int64_t              e = ostore_stage(&st, rec, block, src, NULL, &nodes[0], spill);
     if (e < 0)
@@ -3681,19 +3686,35 @@ static void private_leaves(void) {
         check((st.live[p / 64] >> (p % 64)) & 1, "every place live");
         check(((st.temporary[p / 64] >> (p % 64)) & 1) == (i == 0), "borrowed pages stay public");
     }
-    /* Damage after a successful reload must still be detected at adoption. */
+    struct ostore_plan plan;
+    check(ostore_reserve_work(&st, NULL, 0, OSTORE_OWED(1)), "reserve record");
+    for (uint32_t i = 0; i < 2; i++) {
+        check(!ostore_reload(&st, &a, NULL, &nodes[1]), "check every borrowed page");
+        if (!i) {
+            nodes[1].place[1] = nodes[1].place[2];
+            ostore_plan_begin(&st, &plan);
+            ostore_tx_object(&st, 2, NULL, 0);
+            check(
+                ostore_tx_adopt(&st, 0, &a, &nodes[1]) == OSTORE_E_INVALID
+                    && ostore_decide(&st, 1, 0) == OSTORE_E_IO && ostore_plan_step(&st),
+                "reject borrowing from another position before marking");
+            dmain.mem[nodes[0].place[1] * PAGE] ^= 1;
+            reports_allowed = 1;
+            check(ostore_reload(&st, &a, NULL, &nodes[1]) == OSTORE_E_IO, "damaged borrowed page");
+            reports_allowed = 0;
+            dmain.mem[nodes[0].place[1] * PAGE] ^= 1;
+        }
+    }
+    ostore_return_work(&st, NULL, 0, OSTORE_OWED(1));
+    check(st.free_pages == free - 11 && !st.next_pages && st.generation == gen, "exact refusal");
+    /* Damage after reload must still be detected in preparation. */
     dmain.mem[page * PAGE] ^= 1;
     reports_allowed = 1;
     check(ostore_reload(&st, &a, readbuf, &nodes[0]) == OSTORE_E_IO, "no fallback on corruption");
-    struct ostore_plan plan;
-    check(ostore_reserve_work(&st, NULL, 0, OSTORE_OWED(1)), "reserve the record");
-    ostore_plan_begin(&st, &plan);
-    ostore_tx_object(&st, 2, NULL, 0);
     check(
-        ostore_tx_adopt(&st, &a) == OSTORE_E_IO && ostore_decide(&st, 1, 0) == OSTORE_E_IO
-            && ostore_plan_step(&st) && st.generation == gen && a.rec == 2,
-        "corruption refuses adoption");
-    ostore_return_work(&st, NULL, 0, OSTORE_OWED(1));
+        ostore_reload(&st, &a, NULL, &st.scratch) == OSTORE_E_IO && st.generation == gen
+            && a.rec == 2,
+        "corrupt owned page refuses preparation");
     reports_allowed = 0;
     dmain.mem[page * PAGE] ^= 1;
     ostore_abandon(&st, &a);
@@ -3731,7 +3752,7 @@ static void private_leaves(void) {
     check(ostore_reserve_work(&st, &path, 1, OSTORE_OWED(1)), "reserve the taller path");
     ostore_plan_begin(&st, &plan);
     ostore_tx_object(&st, 2, &path, 1);
-    check(!ostore_tx_adopt(&st, &a), "promote inside the older flush");
+    check(!ostore_tx_adopt(&st, 0, &a, NULL), "promote inside the older flush");
     publish_plan();
     ostore_consumed(&st, &a);
     check(st.bitmap_dirty[bitmap], "promotion dirties the bitmap again");
@@ -3755,6 +3776,7 @@ static void private_leaves(void) {
     memset(srcbuf, 0, BLOCK_BYTES);
     srcbuf[0] = 9;
     struct ostore_target spill = { &pair, &b, OSTORE_RETAIN };
+    check(!ostore_block_read(&st, 3, 0, readbuf, &nodes[0]), "prepared base");
     check(!ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], spill), "spill prepared write");
     uint64_t held = OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES;
     check(st.temporary_pages + st.promised == held, "prepared capacity conserved");
@@ -3765,6 +3787,7 @@ static void private_leaves(void) {
         ostore_resume(&st, &b, &pair, NULL) && !memcmp(&pair, &saved, sizeof pair)
             && st.promised == OSTORE_RUN_PAGES,
         "recover the reserved pair and credits");
+    check(!ostore_block_read(&st, 3, 0, readbuf, &nodes[0]), "resume base");
     memset(srcbuf, 8, BLOCK_BYTES);
     check(
         !ostore_stage(&st, 3, 0, srcbuf, NULL, &nodes[0], spill)
@@ -3781,7 +3804,7 @@ static void private_leaves(void) {
  * the same reservation, using the second node copy when the first fails. */
 static void adopt_spills(void) {
     fresh(283);
-    phase = "spill verification at adoption";
+    phase = "frozen spill verification";
     check(m_create(BLOCK, 0) == 2, "one block");
     flush_now();
     uint64_t free = st.free_pages;
@@ -3807,12 +3830,9 @@ static void adopt_spills(void) {
         if (i == SPARSE)
             dmain.mem[first] ^= 1;
         dmain.mem[bad] ^= 1;
-        ostore_plan_begin(&st, &plan);
-        ostore_tx_object(&st, 2, NULL, 0);
         check(
-            ostore_tx_adopt(&st, &work) == OSTORE_E_IO && ostore_decide(&st, 1, 0) == OSTORE_E_IO
-                && ostore_plan_step(&st),
-            "refuse damaged copies or data");
+            ostore_reload(&st, &work, NULL, &st.scratch) == OSTORE_E_IO,
+            "refuse damaged copies or data before entering the publisher");
         check(
             !memcmp(&work, &saved, sizeof work) && st.generation == gen
                 && st.free_pages == available && st.temporary_pages == temporary
@@ -3820,16 +3840,79 @@ static void adopt_spills(void) {
             "keep exact ownership");
         dmain.mem[bad] ^= 1;
         reports_n = 0;
+        check(!ostore_reload(&st, &work, NULL, &st.scratch), "verify on retry");
+        if (i == SPARSE) {
+            check(
+                reports_n == 1 && report_place[0] == first / PAGE, "fallback during verification");
+            dmain.mem[bad] ^= 1;
+            ostore_plan_begin(&st, &plan);
+            ostore_tx_object(&st, 2, NULL, 0);
+            check(
+                ostore_tx_adopt(&st, 0, &work, NULL) == OSTORE_E_IO
+                    && ostore_decide(&st, 1, 0) == OSTORE_E_IO && ostore_plan_step(&st)
+                    && st.free_pages == available && st.promised == promised,
+                "refuse two bad node copies after successful verification");
+            dmain.mem[bad] ^= 1;
+            check(!ostore_reload(&st, &work, NULL, &st.scratch), "check again after late refusal");
+        }
+        uint64_t data = nodes[0].place[0] * PAGE;
+        dmain.mem[data] ^= 1;
         ostore_plan_begin(&st, &plan);
         ostore_tx_object(&st, 2, NULL, 0);
-        check(!ostore_tx_adopt(&st, &work), "retry the same spill");
+        plan_reads = 0;
+        check(!ostore_tx_adopt(&st, 0, &work, NULL), "damage after check escapes installation");
+        if (i == UNCHANGED)
+            check(!plan_reads, "no inventories for an unchanged spill");
+        if (i == WHOLE)
+            check(plan_reads == 1, "only the old sparse inventory");
+        check(!ostore_decide(&st, 0, 0), "cancel");
+        for (unsigned step = 0; !ostore_plan_step(&st); step++)
+            check(step < 8, "bounded cancellation");
+        check(
+            ostore_reload(&st, &work, NULL, &st.scratch) == OSTORE_E_IO && st.generation == gen
+                && st.free_pages == available && st.promised == promised
+                && st.temporary_pages == temporary && !memcmp(&work, &saved, sizeof work),
+            "retry detects damage and preserves exact accounting");
+        dmain.mem[data] ^= 1;
+        for (unsigned j = 0; j < 5; j++) {
+            struct ostore_private wrong = work;
+            if (!j)
+                wrong.base.check ^= 1;
+            if (j == 1)
+                wrong.rec++;
+            if (j == 2)
+                wrong.block++;
+            check(!ostore_reload(&st, &work, NULL, &st.scratch), "fresh data check");
+            ostore_plan_begin(&st, &plan);
+            ostore_tx_object(&st, 2, NULL, 0);
+            if (j == 3)
+                st.scratch.check ^= 1;
+            if (j == 4)
+                wrong.leaf.place[1] = 1;
+            check(
+                ostore_tx_adopt(&st, 0, &wrong, &st.scratch) == OSTORE_E_INVALID
+                    && ostore_decide(&st, 1, 0) == OSTORE_E_IO && ostore_plan_step(&st)
+                    && !st.next_pages && st.generation == gen,
+                "wrong base, record or position");
+        }
+        check(!ostore_reload(&st, &work, NULL, &st.scratch), "repair and retry");
+        reports_n = 0;
+        ostore_plan_begin(&st, &plan);
+        ostore_tx_object(&st, 2, NULL, 0);
+        check(!ostore_tx_adopt(&st, 0, &work, NULL), "retry the same spill");
         if (i == SPARSE) {
-            check(reports_n == 1 && report_place[0] == first / PAGE, "report failed first copy");
+            check(
+                reports_n == 1 && report_place[0] == first / PAGE, "fallback during installation");
             dmain.mem[first] ^= 1;
         }
-        reports_allowed = 0;
+        dmain.mem[data] ^= 1;
         publish_plan();
         ostore_consumed(&st, &work);
+        check(
+            ostore_block_read(&st, 2, 0, readbuf, &nodes[1]) == OSTORE_E_IO,
+            "first verified committed read detects damage after the check");
+        dmain.mem[data] ^= 1;
+        reports_allowed = 0;
         check(
             st.generation == gen + 1 && st.table.rec[2].generation == gen + (i != UNCHANGED),
             "unchanged advances only the store");
@@ -3872,11 +3955,12 @@ static void stream_relatives(void) {
     struct ostore_plan    plan;
     struct ostore_private first = { 0 };
     struct ostore_target  target = { &leaf, &first, OSTORE_RETAIN };
-    check(!ostore_stage(&st, 2, 17, srcbuf, NULL, &nodes[0], target), "stage first group");
+    check(!ostore_stage(&st, 2, 17, srcbuf, NULL, &nodes[0], target), "first group");
+    check(!ostore_reload(&st, &work, NULL, &st.scratch), "check second group");
     ostore_plan_begin(&st, &plan);
     ostore_tx_object(&st, 2, path, 4);
-    check(!ostore_tx_adopt(&st, &first), "first group");
-    check(!ostore_tx_adopt(&st, &work), "second group");
+    check(!ostore_tx_adopt(&st, 17, &first, &nodes[0]), "first group cached");
+    check(!ostore_tx_adopt(&st, 620, &work, NULL), "second group");
     check(!ostore_tx_discard(&st, 2, 1400), "last group");
     ostore_tx_object(&st, 3, other, 2);
     check(!ostore_tx_discard(&st, 3, 1400), "last owner discards");
@@ -4032,7 +4116,7 @@ struct pending {
 static int64_t prepare_relative(struct pending* edit) {
     uint64_t rec = edit->work.rec;
     ostore_tx_object(&st, rec, edit->path, 3);
-    int64_t e = ostore_tx_adopt(&st, &edit->work);
+    int64_t e = ostore_tx_adopt(&st, 17, &edit->work, NULL);
     return e < 0 ? e : ostore_tx_discard(&st, rec, 620);
 }
 
@@ -4048,6 +4132,8 @@ static void plan_failures(struct pending edits[2]) {
     uint64_t gen = st.generation;
     for (unsigned n = 1; n <= 128; n++) {
         struct ostore_plan plan;
+        for (unsigned i = 0; i < 2; i++)
+            check(!ostore_reload(&st, &edits[i].work, NULL, &st.scratch), "verify each retry");
         ostore_plan_begin(&st, &plan);
         reports_allowed = 1;
         bad_read = n;
@@ -4146,7 +4232,7 @@ static void plan_generations(void) {
         "stage identical zeros");
     ostore_plan_begin(&st, &plan);
     ostore_tx_object(&st, 2, NULL, 0);
-    check(!ostore_tx_adopt(&st, &work), "prepare unchanged write");
+    check(!ostore_tx_adopt(&st, 0, &work, NULL), "prepare unchanged write");
     flush_now();
     check(st.flushed == 2 && !ostore_decide(&st, 1, 0), "creation took generation two");
     check(!ostore_plan_step(&st) && ostore_plan_step(&st), "one path and switch");
@@ -4186,6 +4272,8 @@ static void prepare_roots(int overlap) {
     m_write(2, 0, BLOCK);
     uint64_t           generation = st.generation;
     struct ostore_plan plan;
+    for (unsigned i = 0; i < 2; i++)
+        check(!ostore_reload(&st, &edits[i].work, NULL, &st.scratch), "check both relatives");
     ostore_plan_begin(&st, &plan);
     check(!prepare_relative(&edits[0]), "prepare first relative");
     check(!prepare_relative(&edits[1]), "prepare second relative against first proposal");
@@ -4198,6 +4286,8 @@ static void prepare_roots(int overlap) {
         for (unsigned step = 0; !ostore_plan_step(&st); step++)
             check(step < 3, "undo bounded by bitmap pages");
         publication_view(&st, old);
+        for (unsigned i = 0; i < 2; i++)
+            check(!ostore_reload(&st, &edits[i].work, NULL, &st.scratch), "retry after stop");
         ostore_plan_begin(&st, &plan);
         check(!prepare_relative(&edits[1]) && !prepare_relative(&edits[0]), "retry in reverse");
     }

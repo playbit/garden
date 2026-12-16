@@ -46,7 +46,7 @@ struct store_edit {
     struct store_edit*    next;
     uint32_t              index;
     bool                  prepared;
-    bool                  refresh; /* cancelled resident proposal, reload base on next encode */
+    bool                  refresh; /* reload base after cancellation or on eviction */
     struct ostore_pair    pair;
     struct ostore_private work;
 };
@@ -139,12 +139,13 @@ uint64_t           store_available(void);
 struct store_edit* store_edit(uint32_t space, uint32_t index);
 int64_t            store_admit(uint32_t space, uint32_t index, uint32_t groups);
 void               store_forget(uint32_t space, struct store_edit* e);
-int64_t            store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* node);
+/* Pass NULL for both outputs to verify without retaining a frame. */
+int64_t store_reload(const struct store_edit* e, uint8_t* dst, struct ostore_block* node);
 /* The single plan borrows the Spaces' reservations. Decide once, then
  * store_tx_end finishes cancellation or publication without reading. */
 void    store_plan_begin(void);
 int64_t store_decide(bool publish, uint32_t births, uint32_t deletes);
-int64_t store_adopt(struct store_edit* e);
+int64_t store_adopt(uint32_t index, struct store_edit* e, const struct ostore_block* cached);
 void    store_restore(struct store_edit* e, const struct ostore_block* node);
 void    store_consumed(struct store_edit* e);
 /* Unlink under the lock. The walk waits for the remaining capabilities. */
