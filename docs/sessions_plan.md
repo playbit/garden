@@ -1,6 +1,6 @@
 # Sessions as files
 
-Proposal for [milestone 13](project.md#6-milestones-after-m0), following
+Design for [milestone 13](project.md#6-milestones-after-m0), starting with
 [two people drawing together](sharing_plan.md#two-people-drawing-together).
 
 I open **Drawings / Cypress Cove**, draw a sail and invite June. I close
@@ -8,10 +8,10 @@ my window. June draws another boat. I reopen Cypress Cove and see both.
 With June still drawing, I change Sketch, try it privately and offer the
 new pen to June. We keep the boats. My test strokes stay private.
 
-A **session** here is work I can name and open again. Sketch is the program.
-Cypress Cove is a session file. At rest it needs no cell. While active
-it may use a drawing service, workers and several views. A display is
-an output device. Closing the last local view releases its presentation.
+A **session** here is work I can name and open again. Sketch is the
+program. Cypress Cove is a session file. At rest it needs no cell.
+While active it can have an owner and several views. A [Source editing
+session](source.md#4-the-graph) holds a draft of code independently.
 
 ## Start with what works
 
@@ -22,10 +22,13 @@ with the same entry and ref need a way to select different data. The
 [two-view fixture](../src/tests/sketch_demo.g) already lets a client
 leave and rejoin a shared history, held there in disposable memory.
 
-Combine these properties in G. Start with one local owner and one
-file per drawing. Keep ordinary app starts, temporary sheets, workers
-and services available without a session file. No account, special
-directory, new kernel object or desktop policy in init is required.
+**First deliver two local drawings.** I create Cypress Cove and Summer
+House with the same Sketch revision, quit Garden and reopen each offline.
+I make a desktop alias to Cypress Cove and duplicate it for a private
+experiment. The alias follows my edits. The copy keeps its own strokes.
+Use ordinary G and [file operations](file_system.md#1-identities-sharing-and-authority).
+Keep standalone starts and existing drawings at their current labels.
+No account or invitation service is needed.
 
 ## Identity and state
 
@@ -37,18 +40,20 @@ directory, new kernel object or desktop policy in init is required.
 | What is live? | The owner tracks participants, permissions in use, connections, in-progress gestures and current execution. Inspect these through an authorized connection. Expire stale presence. |
 | What belongs to me? | My pen, zoom, selection and window placement belong to my view. My Garden decides what private resources I supply. |
 
-Use the file identity to find the owner's local persistent memory. For
-the first drawing, rebuild it from the file checkpoint if necessary.
-The checkpoint is authoritative. Bind any cached buffer to its FileRef
-and published revision. A stale or failed write cannot make that buffer
-the recovered drawing. Never take a storage label, raw pointer, live
-handle or grant from the file. Larger programs may later need separately
-retained immutable data. Prove retention, release and copy before adding
-such a reference. A session can resume without moving the running
-cell or its heap.
+**The file is authoritative.** Load its checkpoint into ordinary memory
+and reuse [Sketch's ordered stream](../src/sketch/drawing.g). Reopen from the
+file alone. Start without a second persistent buffer or a label per
+drawing. Measure bytes written and save latency on short and nearly
+full sheets before adding storage machinery. Any later cache must
+match both the resolved FileRef and the published revision. Never
+take a storage label, raw pointer, live handle or grant from the file.
+The G launcher supplies scoped file access to the owner. A view needs
+only its window and drawing connection. Keep the format in Sketch.
 
-For Sketch, publish on lift or when full, under the owner's current
-file revision. Acknowledge a save only after durable publication.
+For Sketch, publish the entry hash and segments together on lift or
+when full. Use the revision the owner opened as the expected revision,
+then the one returned by each successful save. Acknowledge a save only
+after durable publication. Keep a conflicting edit for resolution.
 A preview can include ongoing strokes. Duplicate and Try use the last
 saved revision and say which one. On a failed save, keep the unsaved
 work available to retry while the owner lives. A crash can lose it.
@@ -56,7 +61,7 @@ work available to retry while the owner lives. A crash can lose it.
 ```mermaid
 flowchart LR
     F["Cypress Cove · FileRef A"] -->|"entry hash + committed segments"| O["G owner"]
-    O -->|"conditional publication on lift"| F
+    O -->|"conditional save on lift or full"| F
     O <-->|"subscription and edits"| M["My Sketch view"]
     O <-->|"authorized drawing stream"| J["June's Sketch view"]
     F -->|"duplicate committed revision"| C["Private copy · FileRef B"]
@@ -105,10 +110,12 @@ scenes and route input. Neither has to interpret a session file.
 
 ## Change Sketch while June draws
 
-1. **Show Source** resolves the session's pinned revision A, even if
-   main moved. Start a private branch there. The agent conversation
-   belongs to that branch. Give the agent the source it needs. Access
-   to the live drawing is a separate decision.
+1. **Show Source** opens the [exact closure](source.md#sharing-source-by-hash)
+   pinned at A even if `main` moved. **Customize** starts private work
+   from those definitions. A hash alone supplies no project history.
+   **Edit original project** requires access to the corresponding
+   history. Keep agent conversations with the edits. Access to the
+   live drawing is a separate choice.
 2. **Try Privately** runs immutable candidate B against a private fork
    of one committed drawing revision. The trial receives no connection
    that can edit the original. Discarding it drops its temporary state.
@@ -132,9 +139,10 @@ scenes and route input. Neither has to interpret a session file.
 
 ## Smallest useful steps and checks
 
-1. **Reopen locally.** Save two named drawings at the same hash. Reboot
-   offline, reopen both and compare their distinct histories. Interrupt
-   publication and recover one complete revision. Report a failed save.
+1. **Reopen locally.** Exercise the two drawings above after moving the
+   source ref. Interrupt publication and recover one complete pair of
+   code and drawing. Try a stale write and a failed save, then retry.
+   Report missing source without changing the file.
 2. **Copy and inspect.** Rename, alias and duplicate a drawing. Edit
    through the alias, then the copy. Verify independent state after
    restart and one Sessions entry per target.
