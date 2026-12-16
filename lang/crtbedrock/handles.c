@@ -244,9 +244,17 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take, const stru
             continue;
         }
         if (!take) {
-            if (x->entry_kinds
-                && (x->i >= x->n || ((x->entry_kinds >> (4 * x->i)) & 15) != d->object))
-                G_FAIL("entry: attachment kind or direction mismatch\n");
+            if (x->entry_kinds) {
+                uint32_t kind = x->i < x->n ? (x->entry_kinds >> (4 * x->i)) & 15 : 0;
+#if G_MAILBOX_GRANTS
+                if (d->kind == G_K_MAILBOX
+                    && (kind == SYS_ENTRY_READER || kind == SYS_ENTRY_WRITER
+                        || kind == SYS_ENTRY_DUPLEX))
+                    kind = SYS_OBJ_CHANNEL;
+#endif
+                if (kind != d->object)
+                    G_FAIL("entry: attachment kind or direction mismatch\n");
+            }
             x->i++;
             x->recs += d->kind == G_K_W || d->kind == G_K_R;
             continue;

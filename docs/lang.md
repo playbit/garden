@@ -1983,6 +1983,8 @@ with one argument. An optional name precedes the argument and bindings
 follow it, as in `spawn prog p "reader" inbox in shared`.
 
 The caller constructs the actual value and gives it up on the spawn.
+If lookup waits for a build, the child receives the value evaluated
+before the wait, even if another coroutine changes the source.
 The same reader-taking worker can run with `spawn coro worker input`,
 `spawn cell worker input` or `spawn prog worker input`.
 A record needs no dedicated Channel. Its attachments move in field order

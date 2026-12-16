@@ -236,7 +236,7 @@ void emit_runtime_enter(struct emitter* em) {
                 "            G_FAIL(\"spawn: the first message is not the entry's "
                 "arguments\\n\");\n"
                 "        }\n");
-            ebuf_printf(b, "        slot = g_co_new(%u, %u);\n", k, k == 1 ? 0 : em->co->rneed[g]);
+            ebuf_printf(b, "        slot = g_co_new(%u, %u);\n", k, em->co->rneed[g]);
             ebuf_put(b, "        break;\n    }\n");
             continue;
         }
@@ -271,7 +271,7 @@ void emit_runtime_enter(struct emitter* em) {
             "            G_FAIL(\"spawn: the first message is not the entry's arguments\\n\");\n"
             "        }\n"
             "        x.i = 0;\n");
-        ebuf_printf(b, "        slot = g_co_new(%u, %u);\n", k, k == 1 ? 0 : em->co->rneed[g]);
+        ebuf_printf(b, "        slot = g_co_new(%u, %u);\n", k, em->co->rneed[g]);
         i = 0;
         for (uint32_t l = ty(em, sig)->a; l != 0 && i < count; l = ty(em, l)->b, i++) {
             uint32_t tag = msg_tag(em, type_subst(ck, ty(em, l)->a, gn->bindings));

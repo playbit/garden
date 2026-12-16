@@ -890,16 +890,12 @@ void edge_add(struct checker* ck, uint32_t from, uint32_t to, int go) {
     ed->to = to;
     ed->stmt = ck->stmt;
     ed->go = (uint8_t)go;
-    ed->spawn = 0;
     ed->next = ck->gnodes[from].edges;
     ck->gnodes[from].edges = e;
 }
 
-/* A spawn in from's body of to: a record in the edges' array, marked, on a
- * list of its own, which no walk of the calls follows, since the function
- * runs in another cell (lang/stacks.c, graph_bases, which walks the whole
- * array, skips it by its mark); lang/croot.c reads it to know which spawns
- * name a cell. */
+/* A spawn runs in another cell. Keep its edge on a separate list for
+ * lang/croot.c to determine which spawns name a cell. */
 void spawn_add(struct checker* ck, uint32_t from, uint32_t to) {
     if (from == 0 || to == 0) {
         return; /* a failed node, or a spawn outside a function: reported */
@@ -913,7 +909,6 @@ void spawn_add(struct checker* ck, uint32_t from, uint32_t to) {
     ed->to = to;
     ed->stmt = ck->stmt;
     ed->go = 0;
-    ed->spawn = 1;
     ed->next = ck->gnodes[from].spawns;
     ck->gnodes[from].spawns = e;
 }

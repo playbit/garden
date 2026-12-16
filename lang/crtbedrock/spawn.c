@@ -73,7 +73,7 @@ G_RT void g_argument(uint32_t tag, void* dst, uint32_t peer) {
     const uint8_t* data;
     int64_t        n;
     if (g_boot->boot_cap) {
-        if (!peer || (g_boot->boot_rights & peer) != peer)
+        if (!(g_boot->boot_rights & peer))
             G_FAIL("entry: wrong native peer\n");
         data = (const uint8_t*)&zero;
         n = sizeof zero;

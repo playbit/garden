@@ -947,7 +947,7 @@ static uint32_t caps_walk(
                     case CAP_DISPLAY:   object = "SYS_OBJ_DISPLAY"; break;
                     case CAP_INSTANCE:  object = "SYS_OBJ_INSTANCE"; break;
                     case CAP_CLIPBOARD: object = "SYS_OBJ_CLIPBOARD"; break;
-                    case CAP_MAILBOX:   object = "SYS_ENTRY_DUPLEX"; break;
+                    case CAP_MAILBOX:   object = "SYS_OBJ_CHANNEL"; break;
                     default: refuse(em, E_SCHEMA, "Schema", "invalid attachment"); return 0;
                 }
             }
@@ -1346,11 +1346,10 @@ void pack_message(
     const char*     what) {
     char fn[CX_MAX], elem[CX_MAX];
     eline(em, "%s = g_pack_%s(%s, %s);", size, tname(em, t, fn), dst, src);
-    eline(em, "if (%s < 0) G_FAIL(\"message larger than SYS_MSG_MAX\\n\");", size);
     if (has_link(em->st, t) && msg_bedrock_ok(em, t, elem, 0)) {
         eline(
             em,
-            "if (%s <= SYS_MSG_MAX && !%s((const uint8_t*)(%s), %s)) {",
+            "if ((uint64_t)%s <= SYS_MSG_MAX && !%s((const uint8_t*)(%s), %s)) {",
             size,
             check_fn(em, t, fn),
             dst,
@@ -1381,7 +1380,7 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
         snprintf(sz, sizeof sz, "%s->len", dst);
         pack_message(
             em, t, src, v, sz, "encode: a link in the value lands on no value of its type");
-        eline(em, "if (%s > SYS_MSG_MAX) {", sz);
+        eline(em, "if ((uint64_t)%s > SYS_MSG_MAX) {", sz);
         em->indent++;
         emit_fail(em, "message larger than SYS_MSG_MAX");
         eclose(em);
