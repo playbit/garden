@@ -13,7 +13,7 @@
 -- expect: E010 HELD:1 Literal field main is a prog f
 -- expect: E010 COPY:1 Literal a constant of a rec is a construction of it
 -- expect: E008 OTHER:1 Type expected Card, got Pad
--- What a constant of a rec may not be (docs/source.md 11; lang.md 5): a
+-- What a constant of a rec may not be (docs/lang.md 2 and 5): a
 -- string longer than its count, as a literal or a string constant; an
 -- escape that is none; a string that is no literal; a field that is no
 -- scalar, buffer n byte or prog T, here an arr 2 int, a rec and a buffer

@@ -1,6 +1,6 @@
 -- expect: ok
 -- run: 16 56 104
--- Constants of a rec (docs/source.md 11, an app): each field a scalar, a
+-- Constants of a rec (docs/lang.md 2): each field a scalar, a
 -- buffer n byte or a prog T, the value a construction, named or positional,
 -- its scalars folded from literals, constants and operators, its bounds
 -- strings of at most n bytes, a literal or a string constant, its progs

@@ -1,5 +1,5 @@
--- A constant of a rec is its type and its folded fields (docs/source.md
--- 11): APP and FOLD are one value, TWO and NAME another field's value and
+-- A constant of a rec is its type and its folded fields (docs/lang.md 2).
+-- APP and FOLD are one value, TWO and NAME another field's value and
 -- ZERO the zero prog, each a code hash of its own. hash_const_rec_b is
 -- this tree with worker's body changed, which changes APP's code hash and
 -- leaves its text.

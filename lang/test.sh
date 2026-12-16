@@ -953,7 +953,7 @@ else
   passed=$((passed + 1))
 fi
 
-# A constant of a rec is its type and its folded fields (docs/source.md 11):
+# A constant of a rec is its type and its folded fields (docs/lang.md 2):
 # its code hash changes with a field's value and with what the program a
 # prog field names is, and not with how a value is written, where the
 # constant is or what its rec and fields are called.
