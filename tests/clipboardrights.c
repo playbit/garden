@@ -73,6 +73,7 @@ void cell_main(const struct sys_boot_info* boot) {
     REQUIRE(boot->boot_cap != 0);
     int64_t device = 0;
     while (device == 0) {
+        cell_msg_recv((int64_t)boot->boot_cap, 1);
         const struct sys_event* e = cell_event_wait();
         REQUIRE(e->kind == SYS_EVENT_MESSAGE && e->size == sizeof(struct sys_boot_message));
         struct sys_boot_message m;

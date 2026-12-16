@@ -115,6 +115,7 @@ void cell_main(const struct sys_boot_info* boot) {
         if (clone <= 0) {
             fail("a SEND clone for a leaf");
         }
+        cell_msg_recv(r, 1);
         int64_t cell = cell_fork(1, NULL, 0, &clone, 1);
         if (cell < 0) {
             refusal = cell;

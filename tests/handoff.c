@@ -128,6 +128,7 @@ static char first_message(int64_t* caps, uint32_t ncaps) {
 static void echo(void) {
     int64_t ep;
     (void)first_message(&ep, 1);
+    cell_msg_recv(ep, 1);
     tell_and_wait(ep, 'r');
     const struct sys_event* e = cell_event_next();
     for (;;) { /* Bound: the parent's rounds, then its empty message */
@@ -140,6 +141,7 @@ static void echo(void) {
         if (size == 0) {
             cell_exit(0);
         }
+        cell_msg_recv(ep, 1);
         if (how == 'b') {
             send_wait(ep, "p", 1);
             e = cell_event_next();
@@ -181,6 +183,8 @@ static void lender(const struct sys_boot_info* boot) {
         commit_later((int64_t)boot->heap);
     }
     uint64_t t0 = cell_ticks();
+    cell_msg_recv(lk, 1);
+    cell_msg_recv(caps[2], 1);
     if (mode == 'd') {
         uint64_t until = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0) + DEADLINE_MS * 1000000u;
         hcall_push(SYS_OP_MSG_SEND, (uint64_t)lk, (uint64_t)(uintptr_t)"x", 1, 0, 0, 0);
@@ -198,6 +202,10 @@ static void lender(const struct sys_boot_info* boot) {
         if (e == NULL) {
             e = cell_event_wait();
         }
+        if (e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)lk) {
+            cell_event_done(); /* borrowed cell stopped or faulted before answering */
+            continue;
+        }
         if (e->kind == SYS_EVENT_COMMITTED) {
             cell_event_done();
             tell(out, 'C', since_ns(t0));
@@ -212,6 +220,7 @@ static void lender(const struct sys_boot_info* boot) {
         if (from == (uint64_t)lk) {
             tell(out, 'A', since_ns(t0));
         } else if (code == 'e') {
+            cell_msg_recv(caps[2], 1);
             tell(out, 'E', 0);
         } else if (code == 'q') {
             cell_exit(0);
@@ -233,6 +242,9 @@ static void borrowed(void) {
     char    mode = first_message(caps, 3);
     int64_t out = caps[0];
     int64_t lk = caps[1];
+    cell_msg_recv(lk, 1);
+    if (mode == 'x')
+        cell_msg_recv(caps[2], 1);
     tell_and_wait(out, 'R');
     const struct sys_event* e = cell_event_next();
     int64_t                 self = 0;
@@ -259,6 +271,7 @@ static void borrowed(void) {
         fail("borrowed: ran on after its own stop");
     }
     if (mode == 'p') {
+        cell_msg_recv(caps[2], 1);
         tell_and_wait(out, 'G');
         e = cell_event_next();
         if (e == NULL || e->kind != SYS_EVENT_MESSAGE || e->size == 0 || e->payload[0] != 'a') {
@@ -285,6 +298,7 @@ static void borrowed(void) {
     if (r != 0 && r != SYS_E_CLOSED) {
         fail("borrowed: the answer");
     }
+    cell_msg_recv(caps[2], 1);
     tell(out, 'D', r == SYS_E_CLOSED);
     e = cell_event_wait();
     if (e->kind != SYS_EVENT_MESSAGE || e->size == 0 || e->payload[0] != 'q') {
@@ -304,6 +318,9 @@ static uint64_t got[128]; /* the value of the last note of each letter */
  * until it is there: this cell stays runnable, so a cell that says its
  * note and waits in one doorbell wakes nobody (tell_and_wait). */
 static char next(int polled) {
+    cell_msg_recv(in, 1);
+    if (polled)
+        hcall_flush();
     for (;;) { /* Bound: a note comes, or Bedrock reports the deadlock */
         const struct sys_event* e = polled ? cell_event_next() : cell_event_wait();
         if (e == NULL) {
@@ -564,6 +581,7 @@ static uint64_t round_trips(int64_t ep, int batched, uint64_t rounds) {
     char     b = batched ? 'b' : 's';
     uint64_t t0 = cell_ticks();
     for (uint64_t i = 0; i < rounds; i++) {
+        cell_msg_recv(ep, 1);
         if (batched) {
             send_wait(ep, &b, 1);
         } else {
@@ -581,7 +599,10 @@ static int64_t echo_start(void) {
     int64_t far;
     int64_t ep = cell_channel_create(
         SYS_CHANNEL_DEPTH, BOTH | SYS_RIGHT_DELEGATE, BOTH | SYS_RIGHT_DELEGATE, &far);
-    if (ep <= 0 || cell_fork(1, "-", 1, &far, 1) <= 0) {
+    if (ep <= 0)
+        fail("creating the reply Channel");
+    cell_msg_recv(ep, 1);
+    if (cell_fork(1, "-", 1, &far, 1) <= 0) {
         fail("CELL_FORK of the echo");
     }
     /* Bound: the echo's 'r', said in the doorbell of its WAIT, after its
@@ -640,6 +661,8 @@ static uint32_t boot_word(int64_t boot_ep, int64_t* cap) {
 static void fan_out(void) {
     int64_t a = echo_start();
     int64_t b = echo_start();
+    cell_msg_recv(a, 1);
+    cell_msg_recv(b, 1);
     hcall_push(SYS_OP_MSG_SEND, (uint64_t)a, (uint64_t)(uintptr_t)"s", 1, 0, 0, 0);
     hcall_push(SYS_OP_MSG_SEND, (uint64_t)b, (uint64_t)(uintptr_t)"s", 1, 0, 0, 0);
     (void)cell_wait();
@@ -657,6 +680,7 @@ static void fan_out(void) {
 static void as_holder(int64_t boot_ep) {
     int64_t display;
     int64_t input;
+    cell_msg_recv(boot_ep, 2);
     if (boot_word(boot_ep, &display) != SYS_BOOT_DISPLAY
         || boot_word(boot_ep, &input) != SYS_BOOT_INPUT)
     {

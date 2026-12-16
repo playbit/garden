@@ -22,7 +22,8 @@ void cell_main(const struct sys_boot_info* boot) {
     private_handle(control, SYS_RIGHT_RECV, loopback);
 
     int64_t inbox = 0;
-    bool    wait_for_client = false;
+    cell_msg_recv(control, 1);
+    bool wait_for_client = false;
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind != SYS_EVENT_MESSAGE) {
@@ -64,6 +65,7 @@ void cell_main(const struct sys_boot_info* boot) {
             }
         }
         cell_event_done();
+        cell_msg_recv(inbox ? inbox : control, 1);
     }
     static const char passed[] =
         "displayclip: boot, grant inbox and both clipboard directions belong to this incarnation\n";

@@ -130,6 +130,7 @@ static void spawned(uint64_t entry, uint64_t rounds) {
         if (gift <= 0) {
             fail("CAP_CLONE refused", i);
         }
+        cell_msg_recv(recv, 1);
         int64_t child = SYS_E_FULL;
         /* A slot is free a moment after its cell's end. Bound: 10,000 tries. */
         for (uint32_t tries = 0; child == SYS_E_FULL && tries < 10000; tries++) {

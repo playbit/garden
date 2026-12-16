@@ -114,6 +114,7 @@ static uint32_t spawn_one(int64_t r, int64_t s, const char* which, int* limited)
     uint32_t refused = 0;
     int64_t  clone = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(clone > 0, "a SEND clone");
+    cell_msg_recv(r, 1);
     int64_t cell = cell_fork(1, NULL, 0, &clone, 1);
     if (cell == SYS_E_FULL) {
         cell = cell_fork(1, NULL, 0, &clone, 1); /* the handle did not move */

@@ -204,6 +204,7 @@ static void membership(void) {
     int64_t rx;
     int64_t tx = cell_channel_create(SYS_CQ_ENTRIES, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &rx);
     CHECK(tx > 0);
+    cell_msg_recv(rx, SYS_CQ_ENTRIES);
     for (unsigned i = 0; i < SYS_CQ_ENTRIES; i++)
         CHECK(!cell_msg_send(tx, NULL, 0, NULL, 0, 0));
     CHECK(cell_event_peek(SYS_CQ_ENTRIES - 1));
@@ -370,6 +371,7 @@ static void writer(void) {
     CHECK(cell_commit(&hidden, 1, SYS_COMMIT_SYNC) > 0);
     retire(hidden);
     for (unsigned i = 0; i < SAMPLES + 2; i++) {
+        cell_msg_recv(port, 1);
         e = wait_event();
         CHECK(e->endpoint == (uint64_t)port);
         cell_event_done();
@@ -397,6 +399,7 @@ static void concurrent(void) {
     CHECK(now() >= until);
     uint64_t delivery[SAMPLES + 1];
     for (unsigned i = 0; i <= SAMPLES; i++) {
+        cell_msg_recv(port, 1);
         if (i == SAMPLES)
             CHECK(!scan(true, port));
         else
@@ -422,6 +425,7 @@ static void concurrent(void) {
     uint64_t              va = cell_space_reserve(h, 1);
     struct sys_space_info info;
     CHECK(va && !cell_space_snapshot_at(h, 0, 1, va, &info));
+    cell_msg_recv(port, 1);
     CHECK(!cell_msg_send(port, NULL, 0, NULL, 0, 0));
     change();
     const struct sys_event* e = wait_event();
@@ -475,6 +479,7 @@ void cell_main(const struct sys_boot_info* boot) {
         writer();
         return;
     }
+    cell_msg_recv((int64_t)boot->boot_cap, 2);
     while (!instance) {
         const struct sys_event* e = wait_event();
         struct sys_boot_message m;

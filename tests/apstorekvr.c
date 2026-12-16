@@ -111,6 +111,7 @@ static void control(const struct sys_event* e) {
     cell_assert(account_generation == 1);
     generation = serial;
     data = (int64_t)e->caps[0];
+    cell_msg_recv(data, 1);
     memcpy(local, e->payload + 24, 16);
     memcpy(remote, e->payload + 40, 16);
     cell_assert(cell_cap_clone(data, SYS_RIGHT_RECV) == SYS_E_RIGHTS);
@@ -141,11 +142,13 @@ void cell_main(const struct sys_boot_info* boot) {
         first->kind == SYS_EVENT_MESSAGE && !first->endpoint && first->size == 8
         && first->ncaps == 1 && first->entry_kinds == SYS_ENTRY_READER);
     uint64_t inbox = first->caps[0];
+    cell_msg_recv((int64_t)inbox, 1);
     cell_event_done();
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == inbox) {
             control(e);
+            cell_msg_recv((int64_t)inbox, 1);
             hello = 0;
         } else if (e->kind == SYS_EVENT_MESSAGE && data && e->endpoint == (uint64_t)data) {
             if (e->size == 1 && !e->ncaps && e->payload[0] == KVR_STORAGE_RETRY) {
@@ -187,6 +190,7 @@ void cell_main(const struct sys_boot_info* boot) {
                         sizeof("fixture queued OPEN and OVER\n") - 1);
                 }
             }
+            cell_msg_recv(data, 1);
         } else if (e->kind == SYS_EVENT_CLOSED && e->endpoint == inbox) {
             return;
         }

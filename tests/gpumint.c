@@ -108,7 +108,8 @@ static int64_t vouch(int64_t to, enum reply_mode mode) {
 /* One ask of this cell's own: 1 and the granted ends, or 0 for a refusal,
  * which has the reason there is no server and carries nothing. */
 static int grant(int64_t answer, struct end* got) {
-    struct gpu_grant        g;
+    struct gpu_grant g;
+    cell_msg_recv(answer, 1);
     const struct sys_event* e = next(answer);
     if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof g) {
         fail("the answer to a GPU_NOTE_MINT is no grant");
@@ -135,6 +136,7 @@ static int ask(struct end* got) {
 /* The stream a minted client is told with its queues. */
 static uint32_t queues(const struct end* c) {
     struct gpu_note n = { .kind = GPU_NOTE_QUEUE };
+    cell_msg_recv(c->recv, 1);
     if (cell_msg_send(c->send, &n, sizeof n, NULL, 0, 0) < 0) {
         fail("asking for a minted client's queues");
     }
@@ -156,7 +158,8 @@ static uint32_t queues(const struct end* c) {
 /* A minted client vouches: the gpu cell ends its stream for the protocol,
  * in a note since it has no queues, and keeps nothing of what came. */
 static void vouch_refused(const struct end* c) {
-    struct gpu_note         n;
+    struct gpu_note n;
+    cell_msg_recv(c->recv, 1);
     int64_t                 answer = vouch(c->send, READY);
     const struct sys_event* e = next(c->recv);
     if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof n) {
@@ -232,7 +235,6 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t delayed = vouch(gpu, DELAYED);
     if (!ask(&made[1]))
         fail("another ask while a grant is pending");
-    cell_msg_recv(delayed, 1);
     if (!grant(delayed, &made[0]))
         fail("taking the delayed grant");
     n = 2;
@@ -247,6 +249,7 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("the first stream made is not the highest place");
     }
     vouch_refused(&made[1]);
+    cell_msg_recv(made[2].recv, 1);
     if (cell_msg_send(made[2].send, "?", 1, NULL, 0, 0) < 0)
         fail("posting a short note");
     const struct sys_event* e = next(made[2].recv);

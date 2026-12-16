@@ -103,6 +103,7 @@ static void report(const char* phase) {
 }
 
 void cell_main(const struct sys_boot_info* boot) {
+    cell_msg_recv((int64_t)boot->boot_cap, 1);
     const struct sys_event* e = cell_event_wait();
     CHECK(
         e->kind == SYS_EVENT_MESSAGE && e->endpoint == boot->boot_cap && !e->size && e->ncaps == 2);

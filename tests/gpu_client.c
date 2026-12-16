@@ -141,6 +141,7 @@ static void take_event(void) {
         } else {
             fail("a note of the GPU cell's that is not one");
         }
+        cell_msg_recv(gpu, 1);
     }
     cell_event_done();
 }
@@ -287,7 +288,8 @@ static void end_with(uint16_t kind, uint32_t reason, const char* what) {
 
 static void connect(void) {
     struct gpu_note n = { .kind = GPU_NOTE_QUEUE };
-    int64_t         r = cell_msg_send(gpu, &n, sizeof n, NULL, 0, 0);
+    cell_msg_recv(gpu, 1);
+    int64_t r = cell_msg_send(gpu, &n, sizeof n, NULL, 0, 0);
     if (r == SYS_E_CLOSED) {
         fail("the GPU's cell closed this cell's Channel: it refused the client, or has ended");
     }

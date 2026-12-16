@@ -218,6 +218,7 @@ static uint64_t beside(uint64_t entry, uint64_t size, int64_t heap) {
         fail("entry 0's Channel");
     }
     record()[entry] = 0; /* a second cell of the entry stores its own words */
+    cell_msg_recv(recv, entry == 2 ? 3 : 2);
     int64_t cell = cell_fork(entry, &size, sizeof size, &s, 1);
     if (cell <= 0) {
         fail("a CELL_FORK");

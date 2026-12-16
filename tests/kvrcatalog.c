@@ -179,6 +179,7 @@ static void retire(int64_t h) {
 
 void cell_main(const struct sys_boot_info* boot) {
     boot_cap = boot->boot_cap;
+    cell_msg_recv(boot_cap, 1);
     read_boot();
     self_look();
     int64_t  store = cell_store_handle(), held[64];
