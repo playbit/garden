@@ -7,8 +7,8 @@
  * with checked arithmetic, so that an overflow or a division by zero in it
  * is a compile error naming the constant rather than a fault at run time.
  * T may also be a rec whose fields are scalars, buffer n byte and prog T,
- * and e a construction of it, each field folded (docs/source.md 11: an
- * App). A constant has no storage and no address: the emitter writes the
+ * and e a construction of it, each field folded.
+ * A constant has no storage and no address: the emitter writes the
  * folded value as a C literal where the name stands (lang/cexpr.c), and
  * refuses a constant of a rec, which no program reads yet. The checker
  * types e as it types any expression (lang/expr.c), so a literal in it
@@ -674,8 +674,8 @@ static int fold_field(struct checker* ck, uint32_t f, uint32_t ft, uint32_t v, u
  * (X_CONST, lang/call.c check_cons); then each field folded, a scalar as a
  * scalar constant's value, a string of at most n bytes, a prog f.
  * Decision: the folded fields are kept in the checker's table, in field
- * order from def.value, so that the hasher and the layout (lang/hash.c,
- * lang/layout.c) read the value with nothing folded again and nothing
+ * order from def.value, so that the hasher and other readers
+ * can use the value with nothing folded again and nothing
  * allocated: a scalar's bits as def.value keeps a scalar constant's, a
  * buffer's string literal (N_STR, its own or a string constant's) and 0 for
  * the empty buffer, a prog's instance of the program's root function and 0

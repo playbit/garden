@@ -336,8 +336,7 @@ static void xscalar(struct emitter* em, uint32_t t, uint64_t bits, char* out) {
 /* A constant where its name stands: the folded value as a C literal of its
  * type, since a constant has no storage (lang.md 2; lang/const.c); a
  * string constant is its literal, emitted as the literal would be. A
- * constant of a rec is refused: the app index reads one (docs/source.md
- * 11), and a program that reads one comes with the step that needs it. */
+ * constant of a rec cannot yet be emitted in a program. */
 static void xconst(struct emitter* em, uint32_t d, char* out) {
     const struct def* def = &em->ck->defs[d];
     uint32_t          t = def->type;

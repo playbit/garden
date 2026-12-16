@@ -19,7 +19,7 @@ The server's instructions, given at `initialize`, are the fuller text: read them
 
 ## What you do with it
 
-- `garden_boot` opens Garden when it is not running; `garden_apps` lists the apps there are, what each is, and whether it is built. Read it before you write one: what was asked for may exist.
+- `garden_boot` opens Garden when it is not running; `garden_apps` lists App declarations in that instance. Pass `record` to check one and obtain its program hash and SDK build status. Read it before you write one: what was asked for may exist.
 - Read source by name, not by file: `garden_src` with `list main <namespace>`, `show main <definition>`, `find main <name>`.
 - Write in a session, never on main: on a thread's ref, branch it (`merge thread-<n> main`), `open thread-<n> thread-<n>-work`, `put` a definition or a few at a time, `check`, then `commit`. Without a thread, `open main <session>`.
 - Give a program a file's bytes, a font or a shader, with a blob constant: `garden_blob` `put` with the file's `path` keeps the bytes in Garden and gives their id, which you write as `const NAME str = blob "<id>"`; `read` writes a blob's bytes back to a file.

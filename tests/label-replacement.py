@@ -75,7 +75,7 @@ def main():
             return call("src", dict(operation=operation, args=list(args), **kw))
 
         def entry():
-            apps = call("apps")["apps"]
+            apps = call("apps", {"record": namespace + ".APP"})["apps"]
             assert len(apps) == 1 and apps[0]["record"] == namespace + ".APP", apps
             return apps[0]
 
@@ -109,6 +109,9 @@ def main():
             sdk_binary.parent.mkdir(parents=True, exist_ok=True)
             os.link(local, sdk_binary)
             linked = True
+            declarations = call("apps")["apps"]
+            assert len(declarations) == 1 and declarations[0]["record"] == namespace + ".APP"
+            assert "hash" not in declarations[0] and "built" not in declarations[0]
             first = entry()
             assert first["built"] and first["binary"] == str(sdk_binary), first
             src("open", "main", "edit")
@@ -265,6 +268,27 @@ def main():
             assert f'stop accepted for cell {end["cell"]}, incarnation {end["incarnation"]}' in message, message
             assert "is gone" in message and "stopped" not in message, message
             print("CLI saw disappearance and the waiting MCP client received its result", flush=True)
+
+            # A moved ref can redirect the very same record to a different function.
+            src("put", "edit", namespace, text="""
+fn alternate launch std.start.Grants = { drop launch; exit 0 }
+const APP App = App { main = prog alternate }
+const ALSO App = App { main = prog alternate }
+const EMPTY App = App { name = "Unfinished" }
+""")
+            src("commit", "edit", "Choose another program")
+            assert len(call("apps")["apps"]) == 3
+            assert namespace + ".EMPTY" in cli("src", "apps", "main")
+            other = entry()
+            assert other["source"] == namespace + ".alternate" and other["hash"] != digest
+            assert cli("src", "apps", "main", namespace + ".ALSO").split()[1] == other["hash"]
+            bad = call("apps", {"record": namespace + ".EMPTY"}, error=True)
+            assert namespace + ".EMPTY" in bad["content"][0]["text"]
+            assert start(other["hash"], "alternate", client=True, wait=5)["code"] == 0
+            src("put", "edit", namespace, text="fn alternate launch std.start.Grants = { drop launch; exit true }")
+            broken = src("apps", "edit", namespace + ".APP")
+            assert broken["status"] == 1 and "output" not in broken and "E008" in broken["diagnostics"], broken
+            print("selected and started a shared non-main target and diagnosed broken records", flush=True)
         finally:
             mcp.stdin.close()
             mcp.wait(timeout=15)

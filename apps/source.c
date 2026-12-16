@@ -1528,7 +1528,7 @@ static const uint16_t uses[SOURCE_KINDS + 1] = {
     [SOURCE_LOG] = F_WHERE,
     [SOURCE_DIFF] = F_WHERE | F_OTHER,
     [SOURCE_EXPORT] = F_WHERE,
-    [SOURCE_APPS] = F_WHERE,
+    [SOURCE_APPS] = F_WHERE | F_NAME0,
     [SOURCE_PUBLISH] = F_WHERE,
     [SOURCE_ADD] = F_WHERE,
     [SOURCE_ON_DEMAND] = F_WHERE,
@@ -2170,7 +2170,7 @@ static int64_t run(const struct source_request* q) {
             out_printf(g->out, "%u cached objects collected\n", removed);
             return 0;
         }
-        case SOURCE_APPS:         return graph_apps(g, q->where);
+        case SOURCE_APPS:         return graph_apps(g, q->where, q->name);
         case SOURCE_EXPORT_RANGE: return export_range(q->where);
         case SOURCE_BLOB_PUT:     return blob_put((const uint8_t*)transfer, q->text);
         case SOURCE_BLOB_READ:    return blob_read(q->where, (const uint8_t*)transfer, q->text);

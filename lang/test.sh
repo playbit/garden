@@ -978,9 +978,8 @@ else
   fail mains "expected only rsms.pong.main"
 fi
 
-# App-index updates (docs/source.md 11). The other app keeps its entry
-# through each edit and the branch. roundtrip.sh checks the real src/ index.
-say "the app index fixture"
+# Browse declarations without checking them. Select one checked program by record.
+say "app discovery"
 APPS="$OUT/apps"
 rm -rf "$APPS"
 mkdir -p "$APPS/src/std"
@@ -996,20 +995,17 @@ G
 app_graph() {
   "$lang" graph "$APPS/store" "$@"
 }
-app_lines() { # <ref> <program hash> <about>
-  printf '%s\n' "demo.APP $2 Demo -- $3" "demo.OTHER $other_hash Other -- Stable" > "$APPS/want"
-  app_graph apps "$1" > "$APPS/out"
-  if diff -u "$APPS/want" "$APPS/out"; then
-    passed=$((passed + 1))
-  else
-    fail apps "unexpected index of $1"
-  fi
+app_lines() {
+  same "apps: browse $1" "$(app_graph apps "$1")" "const demo.APP App = App { name = \"Demo\", about = \"$3\", main = prog main }
+const demo.OTHER App = App { name = \"Other\", about = \"Stable\", main = prog other }"
+  same "apps: select $1" "$(app_graph apps "$1" demo.APP | cut -d ' ' -f1-2)" "demo.main $2"
+  same "apps: other $1" "$(app_graph apps "$1" demo.OTHER | cut -d ' ' -f1-2)" "demo.other $other_hash"
 }
 original=$("$lang" hash "$APPS/src" demo.main | cut -d ' ' -f 2)
 other_hash=$("$lang" hash "$APPS/src" demo.other | cut -d ' ' -f 2)
 app_graph open main w > /dev/null
 app_graph import w "$APPS/src" > /dev/null
-app_graph commit w initial > /dev/null
+first_app_commit=$(app_graph commit w initial)
 app_lines main "$original" Original
 echo 'fn main launch std.start.Grants = { drop launch; exit 1 }' | app_graph put w demo > /dev/null
 app_graph commit w "program edited" > /dev/null
@@ -1022,70 +1018,33 @@ app_graph commit w "about edited" > /dev/null
 app_lines main "$edited" Edited
 app_graph merge other main > /dev/null
 app_lines other "$edited" Edited
+# An old commit and a draft can name different targets beside a broken sibling.
+echo 'const ALSO App = App { main = prog other }
+fn main launch std.start.Grants = { drop launch; exit true }' | app_graph put w demo > /dev/null
+same "apps: two records" "$(app_graph apps w demo.ALSO | cut -d ' ' -f1-2)" "demo.other $other_hash"
+same "apps: independent sibling" "$(app_graph apps w demo.OTHER | cut -d ' ' -f1-2)" "demo.other $other_hash"
+app_graph apps w | grep -q '^const demo.APP ' || fail apps "missing broken declaration"
 status=0
-app_graph apps nothing > /dev/null 2> "$APPS/err" || status=$?
-if [ "$status" = 2 ] && [ "$(cat "$APPS/err")" = "lang: no ref is named nothing" ]; then
+app_graph apps w demo.APP > "$APPS/out" 2> "$APPS/err" || status=$?
+if [ "$status" = 1 ] && [ ! -s "$APPS/out" ] && grep -q 'E008 demo.main' "$APPS/err"; then
   passed=$((passed + 1))
 else
-  fail apps "apps of a missing ref: status $status, $(cat "$APPS/err")"
+  fail apps "selected broken app: status $status, $(cat "$APPS/err")"
 fi
-same "apps: APP_SCHEMA, the code hash of src's App" \
-  "$(tr -d '\n' < lang/apps.c | sed -n 's/.*APP_SCHEMA\[\] = *"\([0-9a-f]*\)".*/\1/p')" \
-  "$("$lang" hash src App 2> /dev/null | cut -d ' ' -f 2)"
-
-# The app index's limits are the tree's check's (lang/apps.c, apps_check;
-# an entry past the store's value is lang/test/tree_apps_entry): a tree of
-# 4,097 apps is refused once, at the last; and two refs whose apps' entries
-# each fit the index's 4 MiB, 2 and 3 entries of a megabyte, merge into a
-# tree whose 5 do not, which is a merge session, status 3, as any merged
-# tree that does not check is. One app deleted in it, it commits.
-LIMITS="$OUT/apps-limits"
-rm -rf "$LIMITS"
-mkdir -p "$LIMITS/count" "$LIMITS/base"
-printf 'type App = rec n int\n' > "$LIMITS/count/prelude.g"
-awk 'BEGIN { for (i = 1; i <= 2048; i++) printf "const A%d App = App { n = %d }\n", i, i }' \
-  > "$LIMITS/count/a.g"
-awk 'BEGIN { for (i = 1; i <= 2049; i++) printf "const B%d App = App { n = %d }\n", i, i }' \
-  > "$LIMITS/count/b.g"
+app_lines "$first_app_commit" "$original" Original
+# A missing name can exceed the formatted diagnostic buffer on the host.
 status=0
-"$lang" check "$LIMITS/count" > "$LIMITS/out" 2>&1 || status=$?
-if [ "$status" = 1 ] && [ "$(cat "$LIMITS/out")" = "E004 b.B2049:0 Limit more than 4096 apps" ]; then
-  passed=$((passed + 1))
-else
-  fail apps "4,097 apps: status $status, $(cat "$LIMITS/out")"
-fi
-limit_graph() { # <status> <operation> [arguments]: lang graph on the store ends with the status
-  want="$1"
-  shift
-  status=0
-  "$lang" graph "$LIMITS/store" "$@" > "$LIMITS/out" 2> "$LIMITS/err" || status=$?
-  [ "$status" = "$want" ] || {
-    cat "$LIMITS/err" >&2
-    fail apps "lang graph $*: status $status, expected $want"
-    return 1
-  }
-}
-printf 'type App = rec about buffer 1000000 byte\n' > "$LIMITS/base/prelude.g"
-printf 'const A%d App = App { about = "a" }\n' 1 2 > "$LIMITS/a.g"
-printf 'const B%d App = App { about = "b" }\n' 1 2 3 > "$LIMITS/b.g"
-if limit_graph 0 open main w && limit_graph 0 import w "$LIMITS/base" &&
-  limit_graph 0 commit w base && limit_graph 0 merge other main &&
-  limit_graph 0 put w a < "$LIMITS/a.g" && limit_graph 0 commit w "two apps" &&
-  limit_graph 0 open other v && limit_graph 0 put v b < "$LIMITS/b.g" &&
-  limit_graph 0 commit v "three apps" && limit_graph 3 merge main other s; then
-  if [ "$(cat "$LIMITS/err")" = "E004 b.B3:0 Limit more than 4194304 bytes of app entries" ]; then
-    passed=$((passed + 1))
-  else
-    fail apps "a merge past 4 MiB of entries said '$(cat "$LIMITS/err")'"
-  fi
-  if limit_graph 0 delete s b.B3 && limit_graph 0 commit s merged && limit_graph 0 apps main; then
-    if [ "$(wc -l < "$LIMITS/out")" -eq 4 ]; then
-      passed=$((passed + 1))
-    else
-      fail apps "the merge committed lists $(wc -l < "$LIMITS/out") apps, expected 4"
-    fi
-  fi
-fi
+app_graph apps main "$(printf '%08192d' 0)" > "$APPS/out" 2> "$APPS/err" || status=$?
+[ "$status" = 2 ] && [ ! -s "$APPS/out" ] && grep -q 'no constant named' "$APPS/err" ||
+  fail apps "missing record: status $status"
+mkdir -p "$APPS/other"
+echo 'type App = rec n int
+const ITEM App = App { n = 1 }' > "$APPS/other/prelude.g"
+same "apps: another schema" "$("$lang" apps "$APPS/other")" 'const ITEM App = App { n = 1 }'
+status=0
+"$lang" apps "$APPS/other" ITEM > "$APPS/out" 2> "$APPS/err" || status=$?
+[ "$status" = 1 ] && [ ! -s "$APPS/out" ] && grep -q 'ITEM requires' "$APPS/err" ||
+  fail apps "another schema supplied a target"
 
 # The cursor (docs/lang.md 6): no cut of a definition of src/, at a token's
 # end or middle or a line's end, is final, and each definition whole is

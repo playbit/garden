@@ -14,11 +14,10 @@
 
 #include "lang/graph.h"
 
-/* The first byte of a user key: an object and a ref in root 0, a session,
- * a conflict and an app index in root 1. */
+/* The first byte of a user key: an object and a ref in root 0, a session
+ * and a conflict in root 1. */
 #define KEY_OBJECT   0x6Fu /* o */
 #define KEY_REF      0x72u /* r */
-#define KEY_APPS     0x61u /* a, in root 1: a ref's app index, its header and its entries */
 #define KEY_CONFLICT 0x63u /* c, in root 1: a merge session's conflict */
 #define KEY_SESSION  0x73u /* s */
 /* The tags of a namespace object's entries and children. */
@@ -103,6 +102,7 @@ int    graph_read_loaded(struct graph* g, int resolve);
 int    graph_source_member(struct graph* g, const uint8_t hash[32], struct source_member* member);
 size_t graph_source_bytes(void);
 size_t graph_source_cache_bytes(void);
+size_t graph_walk_bytes(void);
 void   graph_source_begin(struct graph* g);
 int    graph_source_resolve(struct graph* g);
 enum source_format { SOURCE_TEXT_ONLY, SOURCE_BOUND };
@@ -291,16 +291,6 @@ int graph_edit_read(struct graph* g, int resolve);
 int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32]);
 int graph_session_store(struct graph* g, struct session* s, int base_changed);
 int graph_merge_edit(struct graph* g, const uint8_t roots[3][32]);
-/* ---- the app index: lang/index.c ----------------------------------------------------- */
-
-/* The app index of the ref made the apps a, which the tree's check of
- * commit folded, commit being the ref's head now: in one transaction of
- * root 1, the ref's range read, the entries a does not hold deleted, those
- * new or changed put, and the header put with the count and the commit;
- * nothing else in root 1 touched. Called right after the transaction of
- * root 0 that moved the ref, so that a ref advances with its index. Sorts
- * a by key. 1, or 0 said. */
-int graph_index_put(struct graph* g, const char* ref, const uint8_t commit[32], struct apps* a);
 
 /* ---- the merge: lang/merge.c ------------------------------------------------------- */
 

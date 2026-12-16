@@ -363,7 +363,7 @@ a fresh backing page with a read-only Bedrock view. Up to 64 additional
 versions can be live together. A fork keeps its parent's version. The last
 task using an additional version releases its page when reaped. Validation
 establishes identity and layout. The code runs with the cell's authority.
-[Build identity](source-build.md#from-clicker-in-the-app-index-to-an-executable)
+[Build identity](source-build.md#from-clicker-to-an-executable)
 
 Linux delivers synchronous faults on a separate signal stack. The launcher
 passes the fault address, syndrome and registers to the flat binary's fault

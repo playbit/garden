@@ -71,7 +71,7 @@ enum source_ap_op {
 #define SOURCE_LOG         18 /* where */
 #define SOURCE_DIFF        19 /* where; other: the second where; IF_SESSION: session vs its base */
 #define SOURCE_EXPORT      20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
-#define SOURCE_APPS        21 /* where: the ref, whose head's app index is listed */
+#define SOURCE_APPS        21 /* where: list declarations, name: optional record to check */
 #define SOURCE_PUBLISH     22 /* where: source hash, enable serving its verified closure */
 #define SOURCE_ADD         23 /* where: source hash, install locally or start a peer fetch */
 #define SOURCE_STATUS      24 /* where: source hash, installed/published/fetch state */

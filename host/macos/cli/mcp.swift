@@ -189,9 +189,10 @@ let tools: [Tool] = [
          description: "End an instance: HALT to its gateway, the VM powers off, vzrun exits. The result has the console's tail.",
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_apps",
-         description: (standalone || graphOnly ? "" : "Without instance, list the checkout's programs and binary paths. With instance, read its source graph. ")
-             + "The graph lists the App records at main with their program hashes. Use garden_start with the listed hash, a label and client true.",
-         properties: [:], required: [], readOnly: true),
+         description: (standalone || graphOnly ? "" : "With neither instance nor record, list checkout programs and binary paths. Otherwise read the instance graph. ")
+             + "Browse App declarations at main. Pass record to check that entry at the current head. Use its hash with garden_start, a label and client true.",
+         properties: ["record": prop("string", "Full name of one App constant to select in the instance, e.g. tests.clicker.APP")],
+         required: [], readOnly: true),
     Tool(name: "garden_instances",
          description: servedInstance != nil
              ? "The instance this server serves: whether its vzrun runs and whether its gateway answers a ping."
@@ -275,7 +276,7 @@ let tools: [Tool] = [
              + "already. A binary goes in pieces and may be as large as \(CACHE_BINARY_MAX) bytes, the startup RAM limit less the minimum page pool.",
          properties: ["binary": prop("string", "the binary, " + pathsAre)], required: ["binary"], readOnly: false),
     Tool(name: "garden_start",
-         description: "Start a program by the hash garden_apps lists, its full name at main, or a binary's byte hash. "
+         description: "Start a program by the hash garden_apps returns for a selected record, its full name at main, or a binary's byte hash. "
              + "Init verifies the cached build or builds it on a miss. A C binary must already be in the cache. "
              + "The start replaces the cell at the label, retains its heap and default store, and pins the requested hash as app/<label>. "
              + "Use client true for a compositor client. System labels and labels containing # are reserved.",
@@ -356,8 +357,7 @@ let tools: [Tool] = [
                  + "With only a directory, import commits its .g files to main through the "
                  + "session mirror and exports main back into it; export writes the tree at where, main by default, into a "
                  + "directory, with its commit in .base; ")
-             + "apps lists the apps at a ref's head from its app index, a line an App "
-             + "constant: its full name, its program's hash, its name and what it is (docs/source.md 11). "
+             + "apps lists App declarations. With a record name it returns the selected function, checked code hash and declaration at that revision. "
              + "The result is the output, then the diagnostics, then the status: 0, 1 "
              + "when the language reports what is wrong, 2 for a refusal, which is an error result, and 3 for a merge "
              + "session made, whose conflicts wait to be resolved.",
@@ -934,7 +934,7 @@ struct AppInfo {
     let bytes: Int? // nil when the binary is not built
     let description: String
     var record: String? = nil // by itself: the constant of App that lists it
-    var hash: String? = nil // by itself: its program's hash, as the record holds it
+    var hash: String? = nil // checked target of a selected graph record
 }
 
 // The namespace's comment of a file of the source tree, as the compiler
@@ -1025,49 +1025,38 @@ func graphSystemMain(_ c: Connection, at: String, root: [UInt8] = [], leaf: Stri
     return lines.first(where: { !$0.hasPrefix("--") })?.split(separator: " ").first == "fn"
 }
 
-// By itself (docs/vzrun.md 9) the apps are the instance's graph's: the app
-// index of main's head, which the source cell answers (docs/source.md 11),
-// a line a constant of App: its full name, its program's hash, its name and
-// its about. The program is the namespace's main when that main's code hash
-// is the record's, which the source cell's hash says, and its binary is
-// where garden_build puts that program. Other entries retain their record and hash.
-func graphApps(_ c: Connection) throws -> [AppInfo] {
-    func ask(_ q: SourceRequest) throws -> (status: Int64, lines: [String], err: String) {
-        var out: [UInt8] = []
-        var err: [UInt8] = []
-        let status = try sourceRequest(c, q, out: { out += $0 }, err: { err += $0 })
-        return (status, String(decoding: out, as: UTF8.self).split(separator: "\n").map(String.init), String(decoding: err, as: UTF8.self))
+// Browse in one request. A selection also returns its checked function and
+// code hash from that same snapshot, even if main has since moved.
+func graphApps(_ c: Connection, record: String?) throws -> [AppInfo] {
+    var out: [UInt8] = [], err: [UInt8] = []
+    let status = try sourceRequest(c, SourceRequest(kind: SOURCE_APPS, at: "main", name: record ?? ""),
+                                   out: { out += $0 }, err: { err += $0 })
+    guard status == 0 else {
+        throw Failure("\(record ?? "apps") at main: " + String(decoding: err, as: UTF8.self))
     }
-    let index = try ask(SourceRequest(kind: SOURCE_APPS, at: "main"))
-    if index.status != 0 { throw Failure("the app index of main's head: status \(index.status)\n" + index.err) }
-    var list: [AppInfo] = []
-    for line in index.lines {
-        let w = line.split(separator: " ", maxSplits: 2).map(String.init)
-        guard w.count == 3 else { continue }
-        let words = w[0].split(separator: ".").map(String.init)
-        if w[1] == "-" {
-            list.append(AppInfo(source: w[0], binary: "", bytes: nil, description: "an entry of another App than the prelude's, \(w[2])", record: w[0]))
-            continue
+    let lines = String(decoding: out, as: UTF8.self).split(separator: "\n")
+    guard let record else {
+        return try lines.map { line in
+            let words = line.split(separator: " ", maxSplits: 2)
+            guard words.count == 3, words[0] == "const" else { throw Failure("invalid App declaration") }
+            let name = String(words[1])
+            return AppInfo(source: name, binary: "", bytes: nil, description: String(line), record: name)
         }
-        let program = words.dropLast().joined(separator: ".") + ".main"
-        let named = try ask(SourceRequest(kind: SOURCE_HASH, at: "main", name: program))
-        let code = named.status == 0 ? named.lines.first?.split(separator: " ").dropFirst().first.map(String.init) : nil
-        let about = w[2].range(of: " -- ").map { w[2].replacingCharacters(in: $0, with: ": ") } ?? w[2]
-        guard code == w[1] else {
-            list.append(AppInfo(source: w[0], binary: "", bytes: nil,
-                                description: "\(about). Its program, \(w[1]), is not its namespace’s main",
-                                record: w[0], hash: w[1]))
-            continue
-        }
-        let relative = try programBinary(program) { name in
-            try graphSystemMain(c, at: "main", leaf: name)
-        }
+    }
+    let words = lines.first?.split(separator: " ", maxSplits: 2).map(String.init) ?? []
+    guard lines.count == 1, words.count == 3, (try? parseHash(words[1])) != nil,
+          words[2].hasPrefix("const " + record + " ") else { throw Failure("invalid App selection") }
+    let program = words[0], hash = words[1]
+    var app = AppInfo(source: program, binary: "", bytes: nil, description: words[2], record: record, hash: hash)
+    // Only namespace mains have SDK output paths. Always verify the trailer.
+    if (try? programNamespace(program)) != nil {
+        let relative = try programBinary(program) { try graphSystemMain(c, at: "main", leaf: $0) }
         let binary = home + (standalone && !graphOnly ? "/_build/" : "/at/main/") + relative
-        let bytes = graphBinarySize(binary, code: w[1])
-        list.append(AppInfo(source: program, binary: bytes == nil ? "" : binary, bytes: bytes,
-                            description: "\(about), the record \(w[0]), its program's hash \(w[1]).", record: w[0], hash: w[1]))
+        if let bytes = graphBinarySize(binary, code: hash) {
+            app = AppInfo(source: program, binary: binary, bytes: bytes, description: words[2], record: record, hash: hash)
+        }
     }
-    return list
+    return [app]
 }
 
 // A started cell's first frame, for a client, and its end within wait
@@ -1135,12 +1124,19 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: ["\(name) halted", "console:"] + consoleTail(c.instance, 20).map { "  " + $0 })
     case "garden_apps":
         let explicit = try a.string("instance") != nil
-        let graph = standalone || graphOnly || explicit
-        let list = graph ? try graphApps(try connection(try a.instance)) : try apps()
+        let record = try a.string("record")
+        if record == "" { throw RPCError(-32602, "expected an App constant name") }
+        let graph = standalone || graphOnly || explicit || record != nil
+        let list = graph ? try graphApps(try connection(try a.instance), record: record) : try apps()
         if list.isEmpty && graph { return ToolResult(lines: ["no apps at main's head: no constant of App in its tree"], structured: ["apps": []]) }
-        return ToolResult(lines: list.map { "\($0.source): \($0.description)" + ($0.binary.isEmpty ? "" : " Binary \($0.binary), " + ($0.bytes.map { "\($0) bytes." } ?? "not built.")) },
+        return ToolResult(lines: list.map { ($0.hash.map { $0 + " " } ?? "") + "\($0.source): \($0.description)" + ($0.binary.isEmpty ? "" : " Binary \($0.binary), " + ($0.bytes.map { "\($0) bytes." } ?? "not built.")) },
                           structured: ["apps": list.map { a -> [String: Any] in
-                              var o: [String: Any] = ["source": a.source, "binary": a.binary, "built": a.bytes != nil, "bytes": a.bytes ?? 0, "description": a.description]
+                              var o: [String: Any] = ["source": a.source, "description": a.description]
+                              if !graph || record != nil {
+                                  o["binary"] = a.binary
+                                  o["built"] = a.bytes != nil
+                                  o["bytes"] = a.bytes ?? 0
+                              }
                               if let r = a.record { o["record"] = r }
                               if let h = a.hash { o["hash"] = h }
                               return o
@@ -1522,9 +1518,9 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
 
 // ---- The server --------------------------------------------------------------
 
-let graphStartInstructions = "Read garden_apps for the instance to get main's app index. Use garden_start with its listed hash, a stable label, "
+let graphStartInstructions = "Browse garden_apps, then call it with record to check one target at main. Use garden_start with that hash, a stable label, "
     + "and client true for a compositor client. Use a full program name for an unlisted program or C binary. "
-    + "Edit with garden_src, commit to main, list again and start the new hash under the same label. "
+    + "Edit with garden_src, commit to main, select again and start the new hash under the same label. "
     + "Init replaces the previous cell, keeps its state and pins the new hash as app/<label>. "
 
 let instructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. An instance is a Garden "
@@ -1579,7 +1575,7 @@ let standaloneInstructions = "Garden is an operating system in which each app ru
     + "garden_pixels, a small rectangle as text, for 8-bit sRGB preview values. garden_cells lists what runs, "
     + "garden_console has the cells' printed lines, garden_input sends keys and the pointer. The instance holds the source of its "
     + "programs, in Garden's app language, in its source graph, and a program is written, built and run from there. "
-    + "garden_apps lists the apps at the head of main and whether each one's binary is built; read it before writing an app, "
+    + "garden_apps lists App declarations at main and checks the record you select; read it before writing an app, "
     + "since the one asked for may exist. garden_src reads the source by name: list a namespace (list main sys), show a "
     + "definition and what it refers to (show main tests.clicker.main), find a name. It changes it in a session: open main "
     + "<session>, put a namespace's definitions as its file holds them, or replace them, check <session>, commit <session> "

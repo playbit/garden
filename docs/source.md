@@ -25,9 +25,8 @@ launch by published name see the [plan](source_plan.md).
 
 Source stores G definitions. A mutable ref such as `main`
 selects an immutable tree. A function's source hash identifies it
-and its dependencies even after the ref moves. The
-[app index](#11-apps-what-a-person-or-an-agent-can-pick) offers programs
-at a ref's head. Its entries give checked **code** hashes. Sections 4–7
+and its dependencies even after the ref moves. [App discovery](#11-apps-what-a-person-or-an-agent-can-pick)
+shows declarations. Selecting one checks its program. Sections 4–7
 and 11 describe today's checked commits. [Structural commits](#structural-commits)
 are the next design for personal history.
 
@@ -352,9 +351,6 @@ store from boot to boot and the same tree in every Garden.
   ref's, which is where private art, a person's settings and an
   experiment live: an export takes a session as it takes a commit
   (section 7), so a build can be made from one.
-- **The app index** is in root 1 too: derived from the graph, a header
-  and one entry per app for each of this Garden's refs, written with
-  every advance of the ref, and never synced (section 11).
 - **Nothing is reclaimed.** A deletion in a tree is a tombstone that
   wins over the other Garden's copy, so sweeping an object here could
   take it from a Garden that still names it. The objects of abandoned
@@ -379,15 +375,11 @@ store from boot to boot and the same tree in every Garden.
   | a message | 65,536 bytes | |
   | a history walk | 65,536 commits | the bound of `log`, and of the commits a merge walks from the two heads to their base |
   | conflicts a merge | 65,536 | a session's are read whole by `conflicts` |
-  | apps a tree | 4,096 | `APPS_MAX`: the fold holds every entry until the index is written; the tree's check refuses a tree past it, at the 4,097th constant (`E004`) |
-  | their entries | 4 MiB | `APPS_BYTES_MAX`, the same buffer: 4,096 entries of section 11's `App` fit it whatever their full names, so a larger `App` meets it first; the check refuses past it, at the entry that passes it |
-  | an app's entry | 1 MiB | `KV_VALUE_MAX`: an entry is one value of root 1; the check refuses a constant whose entry passes it |
 
 ### The bytes
 
-The keys, the objects, the session and conflict entries, the app
-index's header and entries and the order a store is made in are
-docs/store.md's, "The source graph": the format's contract.
+[The store contract](store.md#the-source-graph) defines the keys, objects,
+sessions, conflicts and order of store creation.
 
 ### A write is an import
 
@@ -634,12 +626,11 @@ reply object, waiting for each `PART` to be taken before reuse. See
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
 | `hash [name]` | the source tree root, or the stored source hash, code hash (or `-`) and name of the requested definition |
-| `apps ref` | the apps at the ref's head, from the index: each constant's full name, its program's hash and what the record says, in the order of the full names (section 11) |
+| `apps where [record]` | Browse declarations or select one program at a ref, commit or session (section 11). |
 | `build name` | the program's binary made and cached (section 10), or the diagnostics |
 
 - **A namespace checks** when every definition in it resolves and
-  types, its apps fit the app index (section 4's limits), and every
-  function named `main` or named by a `prog` (section 11) passes the
+  types, and every function named `main` or named by a `prog` (section 11) passes the
   whole-program checks as a program. Section 12
   asks what to demand of what no program reaches.
 - **A put may leave a session that does not check.** An edit of several
@@ -661,9 +652,7 @@ reply object, waiting for each `PART` to be taken before reuse. See
   command, so that several agents' commands take turns. A text comes
   on the standard input. Every operation but `build` is built, with
   `import` and `export`, and with `abort` and the writes taking the
-  session's name first ([The source graph](lang.md#the-source-graph)); `apps` is
-  built with the index it reads, and `lang apps <directory>` is its scan
-  of a directory, the same lines with nothing written.
+  session's name first ([The source graph](lang.md#the-source-graph)).
   Offline `lang graph` export accepts a trailing `--source`, which also
   writes a tree too large for one import.
   A merge that made a merge session ends with status 3, done and
@@ -1141,7 +1130,7 @@ local head and the received history available for recovery.
 Source checks the graph and emits C using the [shared front end](../lang/)
 and its [freestanding shim](../lang/cell/libc.c). Only verified Source gets the
 [private endpoint](source-build.md#the-private-compiler-endpoint)
-for guest Clang and LLD. The [build protocol](source-build.md#from-clicker-in-the-app-index-to-an-executable)
+for guest Clang and LLD. The [build protocol](source-build.md#from-clicker-to-an-executable)
 defines T, authentication and failure handling. A missing build with no
 compiler or a failed build returns the requested hash and reason.
 An unauthenticated binding is a miss. A corrupt fill fails this start.
@@ -1167,27 +1156,34 @@ unchanged. Editing reachable code changes the folded program hash even
 when the constant's text stays the same. An unlisted G function or
 C binary can still start by hash or full name.
 
-### Index invariant
-
-Each ref's index equals a scan of its head's `App` constants. A tree
-without a root `App` record has none. Fold during the whole-tree check
-and publish with the advancing ref, including fast-forwards, merges
-and replicated changes. Rewrite changed entries only. The [tree limits](#4-the-graph)
-apply at check time (`E004`). A merge exceeding them stays in a session.
-
-The index is derived in local root 1. Syncing it would give replicas
-with different heads competing writers. On read, rebuild a missing,
-obsolete or inconsistent header (wrong commit or count) from the scan.
-Decode only the expected schema. For another schema report full name
-and schema. The build checks the reader against the prelude.
-[Stored keys and layout](store.md#the-source-graph) ·
-[Index implementation](../lang/index.c) · [Model test](../lang/test/graph_test.c)
-
 ### Listing and launching
 
-- `lang apps <directory>` scans files. `lang graph <store> apps <ref>`
-  and `garden src apps <ref>` read the index in full-name order.
-  For instance versus local listings see [`garden_apps`](m6.md#7-garden-on-the-mac).
+```mermaid
+flowchart LR
+  B["apps main"] -->|resolve names| D["const tests.clicker.APP …"]
+  D -->|choose record| S["apps main tests.clicker.APP"]
+  S -->|check selected closure| P["tests.clicker.main + code hash"]
+  S -->|broken| E["diagnostic"]
+  P -->|start by hash| I["Init"]
+```
+
+- `garden src apps main` returns one declaration per line in full-name
+  order. It reads the resolved tree, including the usual verification of
+  stored bindings. It lists constants declared with the root record type
+  `App`, even with a type error in their values. It never evaluates them.
+  A presenter can show the source, including unfamiliar fields.
+- `garden src apps main tests.clicker.APP` checks that constant and
+  its dependencies at the head read for **this request**. It prefixes the
+  declaration with the actual function name and code hash, or reports
+  a diagnostic without a hash. The [query](../lang/apps.c) reads the
+  folded `main` field of type `prog std.start.Grants`. It needs no
+  display schema. As with `hash`, build checks still apply at launch.
+- To keep the choice fixed, use the same commit ID for both requests.
+  A ref can move between them. Pass the selected hash to start that
+  code, or select again for the new head. Sessions work too.
+  `lang graph <store> apps <where> [record]` and
+  `lang apps <directory> [record]` use the same output.
+  See [MCP](m6.md#7-garden-on-the-mac) and [measurements](measurements/source-discovery.md).
 - `garden start` and `garden_start` resolve full names to a code or
   content hash. The caller requests client wiring explicitly. See
   [Home's Run](m6.md#3-the-gateway) for a checked launch from the editor.
@@ -1234,12 +1230,11 @@ are cited by the build and tests. [Remaining work](source_plan.md)
     without the index](measurements/l5-app-index.md). Measure import
     (L3c), [guest builds](measurements/g2-build-workspace.md),
     [collection](measurements/g2-init-cache.md) and [restart](measurements/s3-boot-space.md).
-11. List apps via MCP and start by the listed hash. A program edit
-    changes only that field. A description edit leaves it alone.
-    Start unlisted G and C programs by full name. Reject a wrong
-    argument type with `E008`. Compare the committed index with a
-    directory scan, including Clicker's hash and metadata. Check both
-    entries across edits and a branch in the [two-app fixture](../lang/test.sh).
+11. Browse via MCP and start by the selected hash. A program edit
+    changes the hash. A description edit leaves it alone. Start unlisted
+    G and C programs by full name. Compare directory and graph listings
+    and Clicker's selected hash. Check a broken sibling, an older
+    revision and shared targets in the [fixture](../lang/test.sh).
 
 Open:
 
@@ -1282,7 +1277,7 @@ Open:
 - Who serves a first fetch when all publishers are offline, and who may
   advance published symbols. [Source availability](sharing.md#follow-one-hash)
 - How a personal index relates to Source. A ref is one tree of namespaces,
-  and the app index lists that tree's apps (section 11). A cell added by its
+  and discovery lists that tree's declarations (section 11). A cell added by its
   hash brings definitions under full names the person's tree may
   already give to others, a `scene` of another version, and a merge
   over names (section 5) would make conflicts of them.
@@ -1294,8 +1289,8 @@ Open:
   binary's, filled through its parent's while the parent lives; a named
   one's is its table, which its parent never holds, so the replicator
   pulls into it once the cell has ended, which init tells it (A8g).
-- What an app's icon is: pixels in the record, which every scan of the
-  index then reads, or the hash of a constant that holds them, which
+- What an app's icon is: pixels in the record, which every listing
+  then reads, or the hash of a constant that holds them, which
   the language cannot yet write.
 - Whether a run with a window restarts cleanly after Bedrock executes
   itself. The console ports and the Display, which is in memory, reopen
@@ -1339,8 +1334,8 @@ Open:
    a start fills on a miss, and that can be collected.
 7. **A binary is stored in a Space its entry names**, whatever its
    size, so that there is one way to store one and one way to read it.
-8. **Replicate graph history and refs.** Keep sessions, derived
-   indexes and the binary cache local. [Graph roots](#4-the-graph)
+8. **Replicate graph history and refs.** Keep sessions and
+   the binary cache local. [Graph roots](#4-the-graph)
 9. **Source is the only compiler caller.** The Linux worker runs inside
    Garden and accepts the checked emitter output on its private endpoint.
 10. **Pin Bedrock with the root.** Only the boot Space writer can
@@ -1394,10 +1389,8 @@ Decisions 11–53 can be revisited.
 29. **The checker uses the program's declared parameter type.**
     The transfer hash covers its structure. Bedrock checks rights
     on the actual handles. Desktop clients accept `std.start.Grants`.
-30. **The list of apps is read from an index, derived and never
-    synced**, keyed by the constant's full name, over a scan of every
-    constant at each listing. Each Garden derives its own from the
-    graph it has.
+30. **Browse declarations and check on selection.** Reuse the ordinary
+    resolved tree by root. No ref carries a derived list or checked hashes.
 31. **C programs are in no list of apps.** They are started by hash or
     by full name, and become apps when they are ported.
 32. **The full form marks a reference to a definition with `@`**, over
@@ -1463,16 +1456,10 @@ Decisions 11–53 can be revisited.
     record of one field, which would not cross cells today and would
     have every client wrap and unwrap its bytes and change its
     program's hash.
-45. **A constant of a record is folded for the index and refused in a
-    program until a program reads one**, over emitting it now as a C
-    compound literal that nothing calls for.
-46. **The index has a header for each ref and hashes the full name in
-    its key, and an entry carries `App`'s code hash as its schema**,
-    over entries alone keyed by the full name: a header tells a missing
-    index from an empty one and from one a moved ref left behind, a full
-    name can be longer than a key, and a schema has a reader decode
-    exactly the entries of the `App` it knows, where a size alone lets
-    reordered fields through.
+45. **Record constants fold in the checker.** Emission awaits a program
+    that reads one.
+46. **Select by constant name.** Multiple records can name the same
+    program and a program can have any function name.
 47. **A hash that arrived as data is decoded, `decode prog T b`, with no
     conversion word**, over `prog T h` from an `arr 32 byte`: a `prog T`
     is 32 flat bytes like any value, and the word would be a second way

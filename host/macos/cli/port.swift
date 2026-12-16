@@ -2207,7 +2207,7 @@ struct SourceRequest {
 // What each name of a request is to its kind, for a refusal that says which.
 func sourceFieldNames(_ kind: UInt32) -> (at: String, name: String, other: String) {
     switch kind {
-    case SOURCE_OPEN, SOURCE_APPS: return ("the ref", "", "")
+    case SOURCE_OPEN: return ("the ref", "", "")
     case SOURCE_BLOB_READ: return ("the blob's id", "", "")
     case SOURCE_MERGE: return ("the ref", "", "the where merged in")
     case SOURCE_PUT, SOURCE_REPLACE_ALL, SOURCE_LIST: return ("where", "the namespace", "the name after")

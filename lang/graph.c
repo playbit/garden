@@ -2,9 +2,8 @@
  * docs/store.md, "The source graph"), over the tree of lib/kvt.c.
  *
  * Root 0 of the store is a tree of objects, each named by the SHA-256 of
- * its value, and of refs; root 1 is a plain map of sessions, and of the
- * app index of each ref (lang/index.c), which a ref's advance writes right
- * after the transaction of root 0 that moved it. An object is
+ * its value, and of refs. Root 1 holds sessions, conflicts and local
+ * sharing state. An object is
  * hashed when it is read and refused when it is not its key's or not
  * exactly one of the layouts.
  *
@@ -1623,8 +1622,8 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed) {
 /* ---- the operations -------------------------------------------------------------- */
 
 /* The work memory, aligned as malloc aligns: the checker and
- * after it the passes, the model, the two object buffers and the app
- * index (struct apps), which a pass may run beside, then the unit, each part
+ * after it the passes, model, object buffers, closure walk, recursive
+ * member cache and unit. Each part is
  * rounded to 16 bytes. The passes are the compiler's, for the tree's
  * check (a commit, a merge, check) and a hash, and they hold too the
  * merge's tables (graph_merge_bytes) and the text a put or a replace-all
@@ -1633,7 +1632,7 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed) {
  * merge, and then only with no conflict to keep, so that nothing reads
  * its tables after it. */
 struct work_layout {
-    size_t source, m, def, obj, apps, cache, unit;
+    size_t source, m, def, obj, walk, cache, unit;
 };
 
 static struct work_layout work_layout(void) {
@@ -1655,8 +1654,8 @@ static struct work_layout work_layout(void) {
     size_t object = (GRAPH_OBJECT_MAX + 1 + 15) & ~(size_t)15;
     l.def = l.m + ((sizeof(struct graph_model) + 15) & ~(size_t)15);
     l.obj = l.def + object;
-    l.apps = l.obj + object;
-    l.cache = l.apps + ((sizeof(struct apps) + 15) & ~(size_t)15);
+    l.walk = l.obj + object;
+    l.cache = l.walk + ((graph_walk_bytes() + 15) & ~(size_t)15);
     l.unit = (l.cache + graph_source_cache_bytes() + 15) & ~(size_t)15;
     return l;
 }
@@ -1671,7 +1670,7 @@ size_t graph_work_bytes(void) {
 
 uint8_t* graph_emit_buffer(struct graph* g, size_t bytes) {
     struct work_layout l = work_layout();
-    return bytes <= l.apps - l.m ? (uint8_t*)g->m : NULL;
+    return bytes <= l.walk - l.m ? (uint8_t*)g->m : NULL;
 }
 
 void graph_attach(
@@ -1694,7 +1693,7 @@ void graph_attach(
     g->source_cache = (struct source_cache*)(void*)(work + l.cache);
     g->def = (uint8_t*)work + l.def;
     g->obj = (uint8_t*)work + l.obj;
-    g->apps = (struct apps*)(void*)(work + l.apps); /* after the rest, outside the passes */
+    g->walk = (struct walk*)(void*)(work + l.walk);
 }
 
 int graph_make(struct graph* g, const uint8_t hash_key[32], uint64_t replica_id) {
@@ -2590,15 +2589,11 @@ static int commit(
     }
     memcpy(parents, s.base, 32);
     memcpy(parents + 32 * has_base, s.other, 32);
-    /* the ref moved on from the session's base: the commit is written
-     * beside it and merged into it, the session its merge session if the
-     * merge is not clean, and the merge folds the apps of what it moves
-     * the ref to; otherwise the check folds them, for the ref's index */
     int status = graph_tree_for_commit(g, s.root);
     if (status != 0) {
         return status;
     }
-    if ((status = run_tree(g->ck, g->passes, NULL, moved ? NULL : g->apps)) != 0) {
+    if ((status = run_tree(g->ck, g->passes, NULL)) != 0) {
         return status;
     }
     int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
@@ -2622,9 +2617,6 @@ static int commit(
             return 2;
         }
         return graph_merge_into(g, s.ref, head, hash, 1, &s, 0);
-    }
-    if (!graph_index_put(g, s.ref, hash, g->apps)) {
-        return 2;
     }
     memcpy(s.base, hash, 32);
     memset(s.other, 0, 32);
@@ -2711,10 +2703,9 @@ static int where_tree(struct graph* g, const char* where, int resolve, struct wh
     return graph_tree_read(g, w->root, resolve);
 }
 
-/* The readers of show, find, list and hash, and the tree at where read:
- * resolved for show, find and list, and unresolved for hash, whose check
- * starts with its own reachable definitions. The tree the operation before
- * read is kept when it read the same root: show, find and list take the
+/* Browse (show, find, list, apps) needs a resolved tree. A hash or
+ * app selection starts with its own reachable definitions. For the
+ * same root as the previous operation, browsing takes the
  * unit and the checker it left resolved; else the unit and the checker are
  * made again from the model it left, and resolved as graph_read_loaded
  * resolves them, without the source references its checks record. The
@@ -2756,6 +2747,13 @@ static int write_out(struct graph* g) {
     }
     out_bytes(g->out, g->u.out, g->u.out_len);
     return 0;
+}
+
+int graph_apps(struct graph* g, const char* where, const char* record) {
+    int status = read_begin(g, where, !record[0]);
+    if (!status)
+        status = run_apps(g->ck, g->passes, record, g->out);
+    return graph_end(g, status);
 }
 
 int graph_show(struct graph* g, const char* where, const char* name, uint32_t columns) {
@@ -2827,7 +2825,7 @@ int graph_check(struct graph* g, const char* where) {
     struct where w;
     int          status = graph_begin(g) ? where_tree(g, where, 0, &w) : 2;
     if (status == 0) {
-        status = run_tree(g->ck, g->passes, g->out, NULL);
+        status = run_tree(g->ck, g->passes, g->out);
     }
     return graph_end(g, status);
 }
