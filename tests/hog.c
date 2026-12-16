@@ -22,7 +22,7 @@
  *   ./run.sh incognito=1 _build/tests/hog.bin _build/tests/neighbour.bin
  *
  * 4 MiB a piece first, so that the hog's table of handles, of which a
- * step is 14 KiB of its share, is not much of what it took. */
+ * step is 13 KiB of its share, is not much of what it took. */
 #include "cell/cell.h"
 
 #define PIECE (4 * 1024 * 1024)

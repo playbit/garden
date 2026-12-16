@@ -112,8 +112,8 @@ On source boots the selected-slot message ends the
 cell can use `recv` without waiting for a quiet interval.
 
 The [receive contract](mailbox.md#explicit-demand) is part of the runtime
-identity. Bedrock checks the v2 digest before starting a loose binary and
-the v2 tag on a separately supplied runtime. A pinned slot continues to
+identity. Bedrock checks the v3 digest before starting a loose binary and
+the v3 tag on a separately supplied runtime. A pinned slot continues to
 use its own checks and binaries.
 
 Staging selects the manifest’s G first cell for the structural boot

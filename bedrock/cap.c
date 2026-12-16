@@ -124,8 +124,8 @@ static int receiver_used(const struct receiver* r) {
 /* A cell slot's span of the region: room for its slots, then for its
  * records, the slots' 4 MiB being whole host pages on every host, so that
  * the records start on one, and the span whole units of
- * SYS_MAP_ALIGN, so that the next span does. 7 MiB, and the spans
- * of every index there is 896 GiB of address space, which the host would
+ * SYS_MAP_ALIGN, so that the next span does. 6.5 MiB, and the spans
+ * of every index there is 832 GiB of address space, which the host would
  * refuse as one mapping larger than the machine's memory
  * (mm/util.c, __vm_enough_memory, OVERCOMMIT_GUESS) were it counted: it
  * backs the pages that tables have grown into and no others, and the
@@ -1717,7 +1717,6 @@ void endpoint_leave(struct cap_table* t, struct cap* k) {
     k->receiver = 0;
     if (r->pull_handle == SYS_HANDLE(k->generation, (uint64_t)index)) {
         r->credit = 0;
-        r->deferred = 0;
         r->pull_handle = 0;
     }
     if (--r->recv_held == 0)
@@ -1915,7 +1914,6 @@ struct message* queue_push(
     m->sender = sender;
     m->sender_incarnation = sender_incarnation;
     m->sender_handle = sender_handle;
-    m->then_pull = 0;
     if (size != 0) {
         memcpy(m->payload, payload, size);
     }

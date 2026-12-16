@@ -35,7 +35,6 @@ struct receiver {
     struct receiver* prev; /* the one before, of a cell below; NULL: the first */
     /* Only the requesting slot can keep its outstanding credit. */
     uint64_t pull_handle;
-    uint64_t deferred;  /* pending IF_SENT sequence reserving one credit, or zero */
     uint32_t object;    /* the endpoint */
     uint32_t cell;      /* the cell's index */
     uint16_t recv_held; /* the cell's slots with RECV on the endpoint */
@@ -44,7 +43,7 @@ struct receiver {
     uint16_t cell_prev; /* the table's records, and of the one before; 0 for none */
 };
 _Static_assert(SYS_CAP_SLOTS - 1 <= UINT16_MAX, "a record counts every slot of its table");
-_Static_assert(sizeof(struct receiver) == 48, "a record is 48 bytes");
+_Static_assert(sizeof(struct receiver) == 40, "a record is 40 bytes");
 
 /* A 4 KiB stack alias may be alone in its VMA and in three new page
  * tables beneath the task's existing root (arm64, 48-bit VA, 4 KiB
@@ -300,11 +299,8 @@ struct message {
     uint32_t       sender; /* the sender's slot; UINT32_MAX for a message of Bedrock's */
     uint64_t       sender_incarnation;
     uint64_t       sender_handle; /* what the sender's TAKEN or CLOSED names */
-    uint64_t       then_pull;     /* a handle of the sender's with RECV that one credit is */
-                                  /* pulled on when the send completes, 0 for none: a */
-                                  /* MSG_RECV with SYS_RECV_IF_SENT behind it (op_msg_recv) */
-    uint8_t* payload;
-    uint8_t  small[16]; /* keep short messages off the full payload pages */
+    uint8_t*       payload;
+    uint8_t        small[16]; /* keep short messages off the full payload pages */
 };
 
 /* A slot of a cell's table. Free, generation 0, it is on the table's free
@@ -342,9 +338,9 @@ struct cap {
 _Static_assert(sizeof(struct cap) == 64, "a slot and its return claim fit a cache line");
 
 /* What a table grows by: slots, and records with them. 128 slots are
- * 8 KiB and their records 6 KiB: a cell of a few capabilities,
+ * 8 KiB and their records 5 KiB: a cell of a few capabilities,
  * which most are, keeps its first step for life, and a cell of thousands
- * takes 14 KiB of its slot's share for 128 more. The share counts a step's
+ * takes 13 KiB of its slot's share for 128 more. The share counts a step's
  * bytes: on a host of 16 KiB pages a step shares its pages with the steps
  * beside it, and the host backs up to a page more of slots and of records
  * than the share counts. */

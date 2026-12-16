@@ -2308,8 +2308,7 @@ static void task_runs(struct cell* c, struct vm_exit* e) {
     for (uint32_t i = 0; i < n; i++) {
         if (!moved)
             make_slot(c, &batch[i]);
-        /* Now and then a send's pull rides behind it, which a pending send
-         * leaves on its message to be made as it completes (op_msg_recv). */
+        /* Sometimes batch a conditional reply with the send. */
         if (!moved && i > 0 && batch[i - 1].op == SYS_OP_MSG_SEND && (next() & 1) == 0)
             batch[i] = (struct sys_slot){
                 .op = SYS_OP_MSG_RECV,
@@ -3510,9 +3509,8 @@ static void mail_ops(uint32_t slot, const struct sys_slot* ops, uint32_t n, int6
         results[i] = c->ring->slots[(pos + i) % SYS_RING_SLOT_COUNT].result;
 }
 
-/* A WAIT that parks between a pending send and its SYS_RECV_IF_SENT
- * pull: the drain that resumes after the TAKEN is the same doorbell's, so
- * the pull is made then, and lets in the answer B queued first. */
+/* The send returned a sequence. Even TAKEN across a parked WAIT must
+ * leave the queued answer untouched until the ordinary receive. */
 static void pull_after_parked_wait(void) {
     struct cell* a = bedrock_cell(0);
     struct cell* b = bedrock_cell(1);
@@ -3545,12 +3543,8 @@ static void pull_after_parked_wait(void) {
     audit();
     int64_t sent = a->ring->slots[pos].result;
     CHECK(sent > 0 && a->state == CELL_WAITING && a->parked);
-    struct message* waiting = a->send_waits;
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)bh, .b = 1 }) == 0);
     CHECK(a->state == CELL_RUNNABLE && a->cq_head == before + 1);
-    /* B reuses the released record in the opposite FIFO before A resumes. */
-    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)bh }) > 0);
-    CHECK(waiting && b->send_waits == waiting && !a->send_waits);
     m.thread = 0;
     m.mailbox = true;
     (void)cell_step(a);
@@ -3559,6 +3553,8 @@ static void pull_after_parked_wait(void) {
     audit();
     CHECK(a->state == CELL_RUNNABLE && a->ring_tail == a->ring->head);
     CHECK(a->ring->slots[(pos + 2) % SYS_RING_SLOT_COUNT].result == 0);
+    CHECK(a->cq_head == before + 1);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = 1 }) == 0);
     CHECK(a->cq_head == before + 2);
     CHECK(mail_event(a, before)->kind == SYS_EVENT_TAKEN);
     const struct sys_event* e = mail_event(a, before + 1);
@@ -3894,20 +3890,6 @@ static void wait_deadline_handoff(void) {
     b->ring->cq_tail = b->cq_head;
 }
 
-/* A MSG_RECV with SYS_RECV_IF_SENT behind a MSG_SEND of its doorbell
- * (docs/mailbox.md 4). A starts with no credit on each channel, so
- * that only a pull lets in the answer B queued first. Taken at once: the
- * pull is made in the doorbell, and a second such MSG_RECV behind the
- * same send is no op. Pending (unbuffered Channel):
- * nothing in the doorbell; B's take makes it, so that A's CQ has the
- * TAKEN and then the answer. Pending, B's end then dropped: the CLOSED
- * the send is owed makes it, and the answer, which outlives its sender,
- * still comes. Refused: no op, the answer left in B's queue. Pending, the
- * pull's handle dropped before B's take: the TAKEN alone. The same, and
- * the handle's value taken since by a capability to another endpoint, as
- * after the table has gone round its generations: the TAKEN alone, no
- * credit on that endpoint, whose queued message stays. The op is refused
- * with CANCEL, and with b other than 1. */
 /* What a SYS_RECV_IF_SENT pull made now answers, as any MSG_RECV: the
  * credits out when nothing waits on the endpoint, and SYS_E_CLOSED with
  * the CLOSED event when no SEND on the peer exists and the queue is
@@ -3955,11 +3937,9 @@ static void pull_if_sent(void) {
     struct sys_slot ops[3];
     int64_t         r[3];
     int64_t         last = 0;
-    /* at once, pending, pending and closed, refused, pending with the
-     * pull's handle dropped before the take, and the same with its value
-     * a later capability's */
-    for (uint32_t how = 0; how < 6; how++) {
-        int pending = how == 1 || how == 2 || how >= 4;
+    /* Immediate, pending then taken, pending then closed, refused. */
+    for (uint32_t how = 0; how < 4; how++) {
+        int pending = how == 1 || how == 2;
         for (uint32_t k = 0; k < 2; k++) { /* earlier runs' events read, and what they let in */
             a->ring->cq_tail = a->cq_head;
             b->ring->cq_tail = b->cq_head;
@@ -3988,39 +3968,20 @@ static void pull_if_sent(void) {
         }
         if (!pending)
             continue;
-        if (how >= 4) {
-            int64_t pull = give(a, left, both); /* the pull's handle goes, not the channel */
-            CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = ah }) == 0);
-            if (how == 5) {
-                /* Another channel's end under the dropped handle's value,
-                 * with a message queued for it. */
-                uint32_t other, far;
-                CHECK(object_create_channel(1, CHANNEL_BOTH, 0, &a->share, &other, &far));
-                uint64_t generation = a->caps.next_generation;
-                a->caps.next_generation = SYS_HANDLE_GENERATION((uint64_t)ah);
-                CHECK(give(a, other, both) == ah);
-                a->caps.next_generation = generation;
-                int64_t fh = give(b, far, both);
-                CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = fh }) == 0);
-            }
-            CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 1 }) == 0);
-            CHECK(a->cq_head == before + 1 && a->pending == 0);
-            CHECK(mail_event(a, before)->kind == SYS_EVENT_TAKEN);
-            last = pull;
-            continue;
-        }
         if (how == 1) {
             CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 1 }) == 0);
         } else {
             CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bh }) == 0);
         }
-        CHECK(a->cq_head == before + 2 && a->pending == 0);
+        CHECK(a->cq_head == before + 1 && a->pending == 0);
         const struct sys_event* note = mail_event(a, before);
         uint64_t                seq;
         CHECK(note->kind == (how == 1 ? SYS_EVENT_TAKEN : SYS_EVENT_CLOSED));
         CHECK(note->endpoint == (uint64_t)ah && note->size == sizeof seq);
         memcpy(&seq, note->payload, sizeof seq);
         CHECK(seq == (uint64_t)r[0]);
+        CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = 1 }) == 0);
+        CHECK(a->cq_head == before + 2);
         const struct sys_event* e = mail_event(a, before + 1);
         CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)ah);
         CHECK(answer == 0 || e->seq == (uint64_t)answer);
@@ -4138,64 +4099,6 @@ static void cancel_at_close(void) {
     const struct sys_event* e = mail_event(a, full);
     CHECK(e->kind == SYS_EVENT_CLOSED && e->endpoint == rx);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = rx }) == 0);
-}
-
-/* A pending send reserves the reply handle before issuing the credit.
- * Cancel it, transfer demand to the alias, then complete the old send. */
-static void deferred_alias(void) {
-    struct cell* a = bedrock_cell(0);
-    struct cell* b = bedrock_cell(1);
-    a->ring->cq_tail = a->cq_head;
-    b->ring->cq_tail = b->cq_head;
-    uint32_t left, right;
-    CHECK(object_create_channel(0, CHANNEL_BOTH, 0, &a->share, &left, &right));
-    uint64_t        h = (uint64_t)give(a, left, SYS_RIGHT_RECV | SYS_RIGHT_SEND);
-    uint64_t        alias = (uint64_t)give(a, left, SYS_RIGHT_RECV);
-    uint64_t        peer = (uint64_t)give(b, right, SYS_RIGHT_RECV | SYS_RIGHT_SEND);
-    struct sys_slot pair[] = {
-        { .op = SYS_OP_MSG_SEND, .a = h },
-        { .op = SYS_OP_MSG_RECV, .a = h, .b = 1, .flags = SYS_RECV_IF_SENT }
-    };
-    int64_t results[2];
-    mail_ops(0, pair, 2, results);
-    CHECK(results[0] > 0 && results[1] == 0);
-    mail_ops(0, pair, 2, results);
-    CHECK(results[0] > 0 && results[1] == SYS_E_BUSY); /* same owner, second reservation */
-    struct sys_slot pull = { .op = SYS_OP_MSG_RECV, .a = alias, .b = 1 };
-    CHECK(mail_op(0, pull) == SYS_E_BUSY);
-    pull.flags = SYS_RECV_CANCEL;
-    CHECK(mail_op(0, pull) == 0);
-    pull.flags = 0;
-    CHECK(mail_op(0, pull) == SYS_E_BUSY);
-    pull.a = h;
-    pull.b = SYS_CQ_ENTRIES;
-    CHECK(mail_op(0, pull) == SYS_E_INVALID);
-    pull.b = SYS_CQ_ENTRIES - 1;
-    CHECK(mail_op(0, pull) == SYS_CQ_ENTRIES - 1);
-    pull.flags = SYS_RECV_CANCEL;
-    CHECK(mail_op(0, pull) == SYS_CQ_ENTRIES - 1);
-    CHECK(
-        mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = alias, .b = 1 })
-        == SYS_E_BUSY); /* reservation still belongs to h */
-    CHECK(mail_op(0, pull) == 1);
-    pull = (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = alias, .b = 1 };
-    CHECK(mail_op(0, pull) == 1);
-    mail_ops(0, pair, 2, results);
-    CHECK(results[0] > 0 && results[1] == SYS_E_BUSY);
-    uint32_t before = a->cq_head;
-    pull.a = peer;
-    pull.b = 3;
-    CHECK(mail_op(1, pull) == 0);
-    CHECK(a->cq_head == before + 3);
-    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = peer }) == 0);
-    CHECK(mail_event(a, before + 3)->endpoint == alias);
-    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = peer }) > 0);
-    CHECK(a->cq_head == before + 4);
-    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = h }) == 0);
-    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias }) == 0);
-    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = peer }) == 0);
-    a->ring->cq_tail = a->cq_head;
-    b->ring->cq_tail = b->cq_head;
 }
 
 /* Only a sole, nondelegable device reader can reserve future arrivals.
@@ -7457,7 +7360,6 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     pull_if_sent();
     counted_alias();
     cancel_at_close();
-    deferred_alias();
     counted_port();
     poll_alias();
     poll_full_batch();

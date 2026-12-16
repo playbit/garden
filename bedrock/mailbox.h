@@ -16,6 +16,7 @@ static inline uint64_t memory_map_size(const struct object* o) {
 int64_t mailbox_page_request(struct cell* c, const struct sys_slot* s);
 void    mailbox_page_finish(struct cell* c);
 int64_t op_channel_create(struct cell* c, const struct sys_slot* s);
+int64_t mailbox_pending(struct cell* c, uint32_t peer, struct message* m, bool offer);
 int64_t op_msg_send(struct cell* c, const struct sys_slot* s);
 int64_t op_msg_withdraw(struct cell* c, const struct sys_slot* s);
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s);
