@@ -486,6 +486,21 @@ sequenceDiagram
   D-->>R: Replacement frame shown
 ```
 
+On the [source desktop](../src/sys/desktop/root.g) the G root starts
+and awaits its named Home child. Startup lasts until the root receives
+init's first-frame acknowledgement. A completion that wins that race
+fails the session, even if Home sent a frame report on its way out.
+Initial boot has one further check. If init handles Home's exit before
+accepting the root's readiness, it fails the boot even after acknowledging
+the frame. Once boot and owner startup are complete, a normal exit ends
+the root and a fault permits replacement.
+The offer can precede the old owner's exit notice at init.
+The [C starter](../apps/init.c)
+still owns the Display and scene Memory, the GPU and clipboard
+administration channels and the launch records of operator-started apps.
+It joins loan returns with client exits before delivering the new grants.
+[The acceptance run](running.md#boot-a-local-g-system) exercises this split.
+
 [The isolated G supervisor](../src/tests/display_lend.g) exercises the
 two loans and first presentation on the in-memory Display. It starts
 three owners in turn. The first drops the grants before exiting. The
