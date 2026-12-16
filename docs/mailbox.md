@@ -756,11 +756,10 @@ sequenceDiagram
   capabilities, so a Channel it held closes after its name is free,
   which is how a spawner learns that it may spawn the name again.
 - **`CELL_SPAWN`** 35 selects main in a separately built G binary.
-  Slot word `a` points to a `struct sys_cell_spawn`, 480 bytes, word `b`
-  gives its size, and words `c` to `f` are zero. Its `instance` 0 makes a
-  child, under the caller; the same op with the Instance handle with
-  WRITE there makes a root, under the instance, from a binary (docs/m6.md
-  5), and a root's fields are zero for a child.
+  A child sets `slot` to `SYS_CELL_ANY` and leaves the root-only fields
+  of [`struct sys_cell_spawn`](../cell/sys.h) and slot words `c` through
+  `f` zero. An Instance handle with WRITE in `instance` selects the
+  [root form](m6.md#5-cells-at-run-time), which can specify a runtime.
   The child's `key` holds the two 32-byte digests for code and argument type.
   `names` and `names_count` give the address and count of fixed-width namespace names.
   Both kinds of start can supply one Channel value. A nonzero `payload`

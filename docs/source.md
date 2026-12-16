@@ -908,13 +908,8 @@ sequenceDiagram
   ```
 - **Starting a cell.** Init selects the data for a role or app by opening
   its heap and default store by label. It derives the key for descendant
-  tables from that label. A root's `SYS_OP_CELL_SPAWN` takes the
-  Instance, the binary, both Space grants, the key, a printed name,
-  flags, slot parameters and the optional blob Memory handle in its
-  480-byte struct. The ring carries the struct size in word `b`.
-  A caller can pass a Channel-format value with attachments. A native
-  peer can use boot and sync endpoints. On admission the Spaces and
-  the supplied grants move. Init
+  tables from that label. The [root start](m6.md#5-cells-at-run-time)
+  moves both Spaces and any argument attachments on admission. Init
   keeps the Cell handle it returns until it has handled the cell's
   `EXITED` (docs/m6.md 5). A change of binary can therefore
   keep the same data. For live services init can then send further
