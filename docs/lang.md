@@ -1836,14 +1836,14 @@ An unnamed `_` binding still holds its side to the end of its scope.
   `std.mailbox.prefetch`. Canceling a receive or losing a `select` case
   removes unused demand beyond what the remaining readers share.
   Messages already accepted by the cell wait locally for a reader.
-  Messages can also arrive before the first request. When a raw
-  `cap Mailbox` arrives, the runtime switches it to counted delivery and
-  saves messages already on the completion queue. Each saved message uses
-  one page of cell RAM. Reading or discarding it makes the page available
-  to later Mailbox grants in that cell. The program can read these messages
-  directly or through `std.mailbox.open` and `std.mailbox.packets`, in
-  arrival order. If the cell ends, drops or transfers its last read end
-  first, those messages are lost even though the sender saw completion.
+  Under [standing delivery](mailbox.md#current-abi), messages can
+  arrive before the first request. On receiving a raw `cap Mailbox`,
+  G stops automatic delivery and saves each early message on one
+  reusable page. Read them in order directly, with `std.mailbox.open`
+  or with `std.mailbox.packets`. Ending the cell or dropping or moving
+  its last reader discards unread deliveries. The
+  [planned rule](concurrency.md#receiving-on-a-channel) prevents these
+  early deliveries.
 - **Limits.** Cross-cell depth is at most `SYS_CHANNEL_DEPTH` (16). Buffered
   and pending sends together occupy at most 16 slots. Another send waits
   for room: its coroutine parks, Bedrock says when a slot is free,
