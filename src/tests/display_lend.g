@@ -49,6 +49,11 @@ fn owner inbox rchan Grant, report wchan int, gate rchan int, probe wchan cap Di
 
 fn supervise d cap Display = {
   let scene = try memcreate 4096
+  let refused, closed = channel Grant
+  drop closed
+  assert !send refused Grant { Some (lend d), lend scene }
+  await d
+  await scene
   for frame in 1..4 {
     let tx, rx = channel Grant
     let report, shown = channel int
@@ -73,10 +78,13 @@ fn supervise d cap Display = {
   }
 }
 
--- A canceled rendezvous must return the Display before we can move it.
-fn pending d cap Display, tx wchan cap Display, back wchan cap Display = {
-  assert !send tx (lend d)
+-- Cancel an unaccepted two-loan rendezvous, then reuse both handles.
+fn pending d cap Display, tx wchan Grant, back wchan cap Display = {
+  let scene = try memcreate 4096
+  assert !send tx Grant { Some (lend d), lend scene }
+  await scene
   await d
+  assert (try map scene).len == 4096
   try send back d
 }
 
@@ -84,7 +92,7 @@ fn main boot rchan std.scene.host.Boot = {
   var grant = try recv boot
   assert grant.kind == u32 sys.BootDisplay
   let device = grant.display
-  let tx, rx = channel cap Display
+  let tx, rx = channel Grant
   let back, returned = channel cap Display 1
   let offer = spawn coro pending (try device) tx back
   yield ()

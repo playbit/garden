@@ -494,11 +494,16 @@ Initial boot has one further check. If init handles Home's exit before
 accepting the root's readiness, it fails the boot even after acknowledging
 the frame. Once boot and owner startup are complete, a normal exit ends
 the root and a fault permits replacement.
-The offer can precede the old owner's exit notice at init.
-The [C starter](../apps/init.c)
-still owns the Display and scene Memory, the GPU and clipboard
+
+The root owns the Display and writable scene Memory. It waits for the
+Cell result and both loans, then clears the two inspection headers
+before reuse. Its next offer can precede the previous owner's exit
+notice at [init](../apps/init.c). Init still holds the GPU and clipboard
 administration channels and the launch records of operator-started apps.
-It joins loan returns with client exits before delivering the new grants.
+It checks the new holder and retires the previous connections before
+delivering the Input reader and a fresh GPU stream. A G loan strips
+delegation from Display and Memory. Input cannot be lent and an ordinary
+G move would keep TRANSFER, so init sends it directly with READ alone.
 [The acceptance run](running.md#boot-a-local-g-system) exercises this split.
 
 [The isolated G supervisor](../src/tests/display_lend.g) exercises the
