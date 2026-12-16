@@ -262,6 +262,10 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take, const stru
         }
         int64_t* field = (int64_t*)(void*)((uint8_t*)p + d->off);
         uint64_t cap = x->caps[x->i++].handle;
+        /* A native peer can give a duplex handle for a writer field.
+         * Only a reader or Mailbox can take its saved reverse traffic. */
+        if (d->kind != G_K_R && d->kind != G_K_MAILBOX)
+            g_mail_forget((int64_t)cap);
         if (d->kind == G_K_MAILBOX) {
             g_mail_grant((int64_t)cap);
             *field = (int64_t)cap;
