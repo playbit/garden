@@ -2,9 +2,17 @@
 -- messages. It must fit in the ordinary stash whichever reader reserves first.
 type Reply = rec value int, memory opt cap Memory, bytes arr 3968 byte
 
+-- The raw sender posts to the parked reader without dispatching the select
+-- as a typed send in the same cell would. The Memory slot travels separately.
+type Wire = rec
+  value int,
+  tag u64,
+  handle u64,
+  bytes arr 3968 byte
+
 fn release control wchan int, reply wchan Reply = {
   let mem = try memcreate 4096
-  try send reply Reply { value = 42, memory = Some mem }
+  try sendraw reply (encode Wire { value = 42, tag = 1 }) mem
   try send control 1
 }
 
