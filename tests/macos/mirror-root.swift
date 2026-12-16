@@ -75,6 +75,21 @@ func testMirrorRoot() throws {
         return try body()
     }
 
+    // /private/tmp passes wheel to new files even for a non-member.
+    let scratch = URL(fileURLWithPath: "/private/tmp/garden-mirror-" + UUID().uuidString)
+    try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: scratch) }
+    let scratchFD = try lockMirror(scratch.path, O_EXLOCK)
+    defer { close(scratchFD) }
+    for byte: UInt8 in [1, 2] {
+        let revision = [UInt8](repeating: byte, count: 32)
+        _ = try mirrorWrite(scratchFD, [("a.g", [byte])], revision)
+        var parent = stat(), file = stat()
+        guard try mirrorBase(scratchFD, scratch.path) == revision, fstat(scratchFD, &parent) == 0,
+              fstatat(scratchFD, ".base", &file, AT_SYMLINK_NOFOLLOW) == 0,
+              file.st_gid == parent.st_gid else { throw Failure("lost the mirror directory's group") }
+    }
+
     try fm.createDirectory(at: named.appendingPathComponent(".base"), withIntermediateDirectories: true)
     let main = named.appendingPathComponent("main.g")
     let same = named.appendingPathComponent("same.g")

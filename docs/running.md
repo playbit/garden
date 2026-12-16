@@ -344,6 +344,32 @@ To check Home’s Show Source action with an older source graph, run
 cell list that arrives first, fragmented program names, an in-flight ref change
 and a thread query during a 35-message namespace save.
 
+## Keep a development Garden on this Mac
+
+After `gmake`, run `./run.sh dev`. Open Source in Home to edit a program.
+The first launch imports a copy of this checkout's `src/` before opening
+Home. Personal `main` and `upstream` start at the same commit. Reopening
+leaves both refs alone. The named instance is `dev`. To run a program at your graph's
+`main` from the terminal, for example, use
+`_build/garden run -n dev tests.hello.main main`.
+
+Quit Garden or run `_build/garden halt -n dev`. After updating the checkout
+and rebuilding, run `./run.sh dev` again. Each launch uses the checkout's
+kernel, Bedrock, compiler and Home binaries. Your refs, drafts and program
+data stay on the same disk. This is the [binary boot](source.md#8-init-and-the-root-function)
+used by `./run.sh`. It leaves the boot slots alone. The graph keeps its
+own copy of the libraries and system source. For a language change, see
+[how to export with the old build](source.md#7-the-mirror) before updating.
+The [store compatibility contract](store.md) applies to this disk too.
+
+The profile is `~/.garden-dev` or a separate directory you choose with
+`GARDEN_PROFILE`. Keep it outside the checkout. The link
+`_build/dev.store.img` points to its `disk.img` and can be recreated
+after a clean build. To switch profiles, halt dev and remove just that
+link. Use `./run.sh dev background=1` for tests. Plain `./run.sh` still
+uses `_build/store.img`. The [packaged app](vzrun.md#9-gardenapp-by-itself)
+keeps its own profile and disk version.
+
 ## Source graph and boot roots
 
 The instance's graph is canonical. Git and the Mac build see its export in

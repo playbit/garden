@@ -195,7 +195,7 @@ func standaloneExit(_ status: Int32) -> Never {
 // true is removed, which only the lock's holder may do: the socket of a
 // run that is over, which a garden would take for one that does not
 // answer, and what an unpack that was cut short left behind.
-func lockProfile(_ home: String) {
+func lockProfileDisk(_ home: String) {
     let path = home + "/garden.lock"
     let fd = open(path, O_RDWR | O_CREAT, 0o644)
     if fd < 0 { standaloneFail("cannot open \(path): \(String(cString: strerror(errno)))") }
@@ -206,9 +206,13 @@ func lockProfile(_ home: String) {
         }
         standaloneFail("cannot lock \(path): \(String(cString: strerror(errno)))")
     }
+    standaloneLock = fd // Hold through VM exit or standaloneRelease.
+}
+
+func lockProfile(_ home: String) {
+    lockProfileDisk(home)
     standaloneHome = home
     standaloneProfile = home
-    standaloneLock = fd // stays open: closing it drops the lock (standaloneRelease)
     do {
         try "\(getpid())\n".write(toFile: home + "/garden.pid", atomically: true, encoding: .utf8)
     } catch {

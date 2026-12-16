@@ -719,9 +719,6 @@ private func mirrorRead(_ root: Int32, _ path: String) throws -> [UInt8] {
     }
 }
 
-// The system makes item-replacement directories privately on the destination
-// filesystem. Verify the held directory and its ACL before creating a payload,
-// then keep both descriptors until publication or cleanup.
 func mirrorACLEntryCount(_ fd: Int32) throws -> Int {
     errno = 0
     guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else {
@@ -744,18 +741,30 @@ func mirrorACLEntryCount(_ fd: Int32) throws -> Int {
 }
 
 func withMirrorStagedFile<T>(_ parent: Int32, _ path: String, body: (Int32, Int32) throws -> T) throws -> T {
-    let destination = URL(fileURLWithPath: try mirrorPhysicalPath(parent), isDirectory: true)
-    let stageURL: URL
-    do {
-        stageURL = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                               appropriateFor: destination, create: true)
-    } catch {
-        throw Failure("cannot stage " + path)
+    // Inherit the directory's group. Under /private/tmp that can be wheel,
+    // which the owner may inherit but cannot assign with fchown. Where an
+    // ACL could grant access before we check permissions, stage privately
+    // in the system's replacement directory on this volume instead.
+    let stageName: String
+    let stageParent: Int32
+    if try mirrorACLEntryCount(parent) == 0 {
+        stageParent = parent
+        stageName = ".garden-stage-" + UUID().uuidString
+        guard mkdirat(parent, stageName, 0o700) == 0 else { throw Failure("cannot stage " + path) }
+    } else {
+        let destination = URL(fileURLWithPath: try mirrorPhysicalPath(parent), isDirectory: true)
+        let stageURL: URL
+        do {
+            stageURL = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                   appropriateFor: destination, create: true)
+        } catch {
+            throw Failure("cannot stage " + path)
+        }
+        stageName = stageURL.lastPathComponent
+        stageParent = open(stageURL.deletingLastPathComponent().path, O_SEARCH | O_CLOEXEC)
+        guard stageParent >= 0, !stageName.isEmpty else { throw Failure("cannot stage " + path) }
     }
-    let stageName = stageURL.lastPathComponent
-    let stageParent = open(stageURL.deletingLastPathComponent().path, O_SEARCH | O_CLOEXEC)
-    guard stageParent >= 0, !stageName.isEmpty else { throw Failure("cannot stage " + path) }
-    defer { close(stageParent) }
+    defer { if stageParent != parent { close(stageParent) } }
     let stage = openat(stageParent, stageName, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC)
     guard stage >= 0 else { throw Failure("cannot stage " + path) }
     defer {

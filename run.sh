@@ -5,15 +5,22 @@ _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service, and the G model when the store holds it"
+  echo "       $0 dev [background=1]    # Home with a persistent development profile (docs/running.md)"
   echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [home=<cell>] [llm=<cell>] [prog=<G binary>]... [incognito=1] [pause=<seconds>] [timeout=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
   echo "       timeout= limits the run in positive whole seconds. Only headless runs without agent=1 default to 120 seconds."
   exit 0
-elif [ $# -eq 0 ]; then
+elif [ $# -eq 0 ] || [ "$1" = dev ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
+  if [ "$#" -gt 0 ]; then
+    shift
+    case "$#:$*" in 0:|1:background=1) ;; *) _err "usage: $0 dev [background=1]" ;; esac
+    . ./host/macos/dev.sh
+    set -- -n dev "$@"
+  fi
   # fs= holds the store's blobs, among them the G model's; llm= answers
   # Home's threads with it, and on a store without it init starts no llm
   # cell and the agent service answers (docs/llm_plan.md).
-  exec _build/garden boot home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
+  exec _build/garden boot "$@" home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
     _build/apps/home.g.bin _build/apps/gateway.g.bin _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin \
     _build/apps/fs.g.bin _build/apps/llm.g.bin
 fi

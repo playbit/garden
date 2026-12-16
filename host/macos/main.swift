@@ -247,6 +247,17 @@ for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPa
     fail("cannot read \(url.path)")
 }
 
+// Different checkouts can point at the same profile. Resolve the named
+// instance link once, then hold the same disk lock as a packaged launch.
+let developmentProfile: Bool = {
+    guard standalone == nil, !incognito, let path = diskPath, path.hasSuffix(".store.img") else { return false }
+    let disk = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    guard disk.lastPathComponent == "disk.img" else { return false }
+    lockProfileDisk(disk.deletingLastPathComponent().path)
+    diskPath = disk.path
+    return true
+}()
+
 // A foreground CLI boot owns this VM. Watch its parent before starting the
 // guest. If the CLI ended during setup, release the private SDK and profile.
 let bootParentWatch: DispatchSourceProcess? = {
@@ -1345,7 +1356,7 @@ final class WindowDelegate: NSObject, NSWindowDelegate {
     // A foreground system has no gateway. Closing its only window
     // interrupts the CLI run. Standalone normally asks its gateway to halt.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if standalone == nil && !reportBoot { return true }
+        if standalone == nil && !developmentProfile && !reportBoot { return true }
         shutDown()
         return false
     }
@@ -1658,7 +1669,7 @@ if let size = displaySize {
     window.contentMinSize = NSSize(width: 64, height: 64)
     window.delegate = windowDelegate
     app.mainMenu = applicationMenu()
-    if standalone != nil || reportBoot { app.delegate = terminator }
+    if standalone != nil || developmentProfile || reportBoot { app.delegate = terminator }
     window.setFrameOrigin(NSPoint(x: 40, y: 40))
     if background {
         // Shown, not activated: an inactive application's orderFront keeps
