@@ -168,6 +168,11 @@ void bedrock_unlock(void) {
         host_unlocked();
 }
 
+void bedrock_batch_break(void) {
+    bedrock_unlock();
+    bedrock_lock();
+}
+
 int bedrock_locked(void) {
     if (host_between)
         host_between();
