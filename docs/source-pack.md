@@ -109,7 +109,7 @@ again with a fresh GET after connection loss. The only persistent transfer
 state is the verified local cache, pending inventory and pins described in
 [the store format](store.md#the-source-graph).
 
-The provider indexes verified hashes in the graph's idle app index
+The provider indexes verified hashes in the graph's closure walk
 workspace. Each direction keeps its own ordered entries between frames,
 36 bytes per object. The recipient sorts a copy of the offered hashes
 after the root in graph scratch, rejects duplicates before WANT and

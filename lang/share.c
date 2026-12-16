@@ -35,9 +35,7 @@ int share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes)
     return memcmp(actual, hash, 32) ? -1 : (int)n;
 }
 
-/* The app index is idle throughout a closure operation, including the
- * binding and program checks that reuse the compiler passes. No part of
- * this scratch survives another graph operation. */
+/* The inventory stays live across the binding and program checks. */
 struct walk {
     struct share_entry   entries[SHARE_OBJECTS];
     uint16_t             slots[2 * SHARE_OBJECTS]; /* entry index + 1, zero empty */
@@ -45,11 +43,13 @@ struct walk {
     struct source_member members[SHARE_OBJECTS];
     int                  missing;
 };
-_Static_assert(sizeof(struct walk) <= sizeof(struct apps), "closure fits the app index workspace");
+size_t graph_walk_bytes(void) {
+    return sizeof(struct walk);
+}
 _Static_assert(SHARE_OBJECTS <= UINT16_MAX, "one-based inventory index");
 
 static int visit(struct graph* g, struct share_inventory* inv, const uint8_t hash[32]) {
-    struct walk* w = (void*)g->apps;
+    struct walk* w = g->walk;
     /* At most half full. Only verified hashes enter this table. */
     uint32_t slot = get32(hash) % (2 * SHARE_OBJECTS);
     while (w->slots[slot]) {
@@ -95,7 +95,7 @@ static int group(
     int                     root_group,
     uint32_t                index,
     char                    name[DEF_STR_MAX]) {
-    struct walk*   w = (void*)g->apps;
+    struct walk*   w = g->walk;
     const uint8_t* b = w->objects[i];
     uint32_t       len = inv->entries[i].size;
     if (len < 5)
@@ -140,7 +140,7 @@ static int group(
 
 static int read_closure(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
-    struct walk* w = (void*)g->apps;
+    struct walk* w = g->walk;
     w->missing = 0;
     memset(w->slots, 0, sizeof w->slots);
     inv->entries = w->entries;
@@ -184,7 +184,7 @@ static int read_closure(
 enum share_result share_walk(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
     if (!read_closure(g, root, inv, name))
-        return ((struct walk*)g->apps)->missing ? SHARE_MISSING : SHARE_ERROR;
+        return g->walk->missing ? SHARE_MISSING : SHARE_ERROR;
     if (graph_read_loaded(g, 0) != 0)
         return SHARE_ERROR;
     uint32_t d = names_full(g->ck, name);
@@ -323,8 +323,7 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
             if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, inv, name))
                 count++;
             else {
-                if ((count < SHARE_PINS_MAX && !((struct walk*)g->apps)->missing)
-                    || dropped == 2 * SHARE_PINS_MAX)
+                if ((count < SHARE_PINS_MAX && !g->walk->missing) || dropped == 2 * SHARE_PINS_MAX)
                     return graph_end(g, 2);
                 memcpy(stale[dropped++], c.key, 33);
             }
@@ -581,7 +580,7 @@ int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, u
                 return 0;
             uint32_t count = get32(bytes + 1);
             if (!count || count > SHARE_OBJECTS
-                || !graph_group_read(bytes + 5, size - 5, count, ((struct walk*)g->apps)->members))
+                || !graph_group_read(bytes + 5, size - 5, count, g->walk->members))
                 return 0;
             break;
         }

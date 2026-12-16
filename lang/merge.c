@@ -1062,11 +1062,9 @@ static void conflict_line(
 
 /* ---- the outcomes ------------------------------------------------------------------- */
 
-/* The tree of root read and checked as a commit is, its apps folded into
- * g->apps for the index of the ref it moves to: 0, or the status said. */
 static int tree_checks(struct graph* g, const uint8_t root[32]) {
     int status = graph_tree_for_commit(g, root);
-    return status != 0 ? status : run_tree(g->ck, g->passes, NULL, g->apps);
+    return status != 0 ? status : run_tree(g->ck, g->passes, NULL);
 }
 
 /* A session that is not new, moved on to the commit and its root, its
@@ -1102,9 +1100,6 @@ static int forward(
         return 2;
     }
     g->changed = 1;
-    if (!graph_index_put(g, ref, o, g->apps)) {
-        return 2;
-    }
     if (s != NULL && !fresh && !session_on(g, s, o, root)) {
         return 2;
     }
@@ -1113,8 +1108,7 @@ static int forward(
 }
 
 /* The merged tree's objects written and, for a clean merge, the automatic
- * commit of the two heads and the ref moved to it, then the ref's app
- * index, of the apps the check folded: the root in root, the commit in
+ * commit of the two heads and the ref moved to it: the root in root, the commit in
  * commit. 1, or 0 said. */
 static int merged_store(
     struct graph*      g,
@@ -1147,7 +1141,7 @@ static int merged_store(
         return 0;
     }
     g->changed = 1;
-    return !clean || graph_index_put(g, ref, commit, g->apps);
+    return 1;
 }
 
 static void conflicts_print(struct out* out) {
@@ -1224,15 +1218,13 @@ int graph_merge_into(
     int clean = conflict_count == 0;
     if (clean) {
         /* the check reads the tree unresolved, and the store wants it
-         * resolved; it folds the apps for the ref's index.
+         * resolved.
          * Decision: a check that fails with status 2, a fault said,
          * refuses the merge: a merge session would hold nothing to
-         * resolve, and its commit would fail the same way. A tree whose
-         * apps pass the index's limits does not check, status 1, and is
-         * a merge session, in which apps can be deleted */
+         * resolve, and its commit would fail the same way. */
         int checked = 0;
         if ((status = graph_edit_read(g, 0)) == 0) {
-            checked = run_tree(g->ck, g->passes, NULL, g->apps);
+            checked = run_tree(g->ck, g->passes, NULL);
         }
         if (status != 0 || checked == 2 || (status = graph_edit_read(g, 1)) != 0) {
             return status != 0 ? status : 2;

@@ -846,10 +846,9 @@ none, whatever the Finder shows for it.
   never reaches `main`: the graph refuses the commit with the
   compiler's diagnostics (docs/source.md 6), and the tree's check holds
   every `main` to what a build of it refuses. A build fails, then, for
-  a program `main` does not hold, with Source’s diagnostic, or when the bundle is incomplete. `garden_apps` lists the app index of `main`'s head
-  through `garden src apps`: each record's program, the namespace's
-  `main` when that main's code hash is the one in the record, and
-  whether its binary is built in the profile.
+  a program `main` does not hold, with Source’s diagnostic, or when the bundle is incomplete. `garden_apps` lists
+  declarations at `main`. Supply `record` to check one and get its
+  program hash and matching local binary, if present.
 - **For another Mac**, `host/macos/notarize.sh <identity> <notary-profile> <provisionprofile>`
   signs that app where it is with a Developer ID certificate and the
   hardened runtime. Supply the **Garden Developer ID** provisioning profile

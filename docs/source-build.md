@@ -155,10 +155,10 @@ unknown directives, and text that could introduce another statement
 must fail the check before C emission. The guest SDK filesystem boundary
 also applies to the integrated assembler.
 
-## From Clicker in the app index to an executable
+## From Clicker to an executable
 
-In a disposable instance, `garden src apps main` returned
-`tests.clicker.APP` with program code hash
+In a disposable instance, Clicker’s selected record
+(`garden src apps main tests.clicker.APP` today) gave program code hash
 `bef3a610b5e52bd6e46b6956b1057fe8a8e764f139e012f6853ad3a086eb1224`
 (P). That is the folded `prog main` field. `garden src hash main
 tests.clicker.main` gave the same P and retrievable source root
@@ -168,7 +168,7 @@ The ref-qualified SDK build produced 75,288 bytes with plain SHA-256
 (B). In that explicit upload, PUSH copied and hashed those bytes and
 `object_for(B)` rehashed the private executable on fill. Starting B as
 a compositor client drew Clicker's first frame and exited 0.
-[App index](source.md#11-apps-what-a-person-or-an-agent-can-pick) · [Init cache](../apps/init.c)
+[App discovery](source.md#11-apps-what-a-person-or-an-agent-can-pick) · [Init cache](../apps/init.c)
 
 1. **Select the toolchain.** H is the digest of the guest SDK manifest.
    The static helper includes Clang, LLD, libc++ and the cc1 flags.
@@ -201,8 +201,7 @@ a compositor client drew Clicker's first frame and exited 0.
    program. If deletion fails, report the store error and keep the
    candidate out of use.
 3. **Miss.** The source cell resolves the requested P against a retained
-   graph snapshot. For Clicker it follows the constant's `prog` reference
-   at the indexed commit. A hash-only request checks installed and on-demand closures
+   graph snapshot. A hash-only request checks installed and on-demand closures
    before main, live edit sessions and historical commits. Init gives Source
    its absolute 150-second deadline. Source reserves the 120-second worker job
    and its one-second terminal reply allowance before submitting any C.

@@ -133,7 +133,7 @@ fn udigit d u64 -> byte = match d {
 
 -- An app: a program a person or an agent picks from a list (docs/source.md
 -- 11), a compositor's client, and what the list shows of it. A constant of
--- this type names one; the graph's app index holds each, folded.
+-- this type names one. Source checks its target on selection.
 type App = rec name buffer 64 byte, about buffer 256 byte, main prog std.start.Grants
 
 -- A span of time in nanoseconds, the step of a MonoTime and of walltime. A

@@ -2136,13 +2136,12 @@ handles the remaining reclamation. [Field operations](lang.md#owned-object-field
 
 A key-value store that holds the source graph (docs/source.md 4) has
 root 0 a tree (above) of objects and refs, and root 1 a plain map of
-sessions, their conflicts, the app index, and shared source. On the Mac the store is a file that `lang graph` reads whole
+sessions, their conflicts and shared source. On the Mac the store is a file that `lang graph` reads whole
 (docs/lang.md 2, "The source graph"): the store's pages from its first
 byte, a whole number of blocks, at most `KV_BLOCKS_MAX`. In a Garden it
 is the source cell's default store (`apps/source.c`; docs/source.md 4),
 under the label `source` in every run, so that its id is one from boot
-to boot and in every Garden. `lang/graph.c` writes everything here, the
-app index through `lang/index.c`.
+to boot and in every Garden.
 
 A new store is made in this order: root 1 forked from root 0 while
 root 0 is empty, which a fork of an empty root allows and which makes
@@ -2169,8 +2168,7 @@ Root 1, a plain map:
 |---|---|
 | `0x73` (`s`) and a session's name | the session entry below |
 | `0x63` (`c`), a merge session's name, a zero byte, and SHA-256 of the conflict's subject byte and its full name, 32 bytes | the conflict entry below |
-| `0x61` (`a`), a ref's name and a zero byte | the ref's app index header below |
-| `0x61` (`a`), a ref's name, a zero byte, and SHA-256 of a constant's full name, 32 bytes | the app entry below |
+| `0x61` (`a`) prefix | reserved for retired local app data. Leave existing bytes untouched and ignore them. |
 | `o` and a 32-byte source object hash | verified encoded source object, including its kind |
 | `p` and a 32-byte program root | one flags byte, bit 0 installed, bit 1 published |
 | `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects, 4 MiB and 1,024 members per source group |
@@ -2361,66 +2359,8 @@ holds them, and zero means no comment. A rebound definition's three
 hashes are its name's texts as for any definition; what it reads as now
 is the session's own text.
 
-**An app index header**, one for each ref of this Garden's, 40 bytes.
-The index is derived from the graph and never synced (docs/source.md
-11), and root 1 is not the replicator's. A ref's index is the keys from
-its prefix on, the header first, since a key that is a prefix of
-another sorts before it; the zero byte ends the ref's name, which never
-holds one, so that no other ref's keys fall in the range, as with a
-conflict entry's.
-
-| offset | size | field | contents |
-|---|---|---|---|
-| 0 | 4 | version | 2 |
-| 4 | 4 | count | the ref's app entries, 0 to 4,096 |
-| 8 | 32 | commit | the ref's head the entries were folded from |
-
-The index is current when its header is of this version, names the
-ref's head and counts the entries in its range. Anything else, a store
-from before the index among it, is written again from a scan of the head
-when `apps` reads it. Version 2 refolds the program pins in a version 1
-index using the code hashes for separately spawnable programs.
-A write of a ref's index is one transaction: the
-entries of constants the head no longer holds deleted, those new or
-changed put, and the header put.
-
-**An app entry**, one for each constant of the root namespace's `App`
-at the ref's head (docs/source.md 11), 40 bytes, the record and the full
-name. The full name is hashed in the key for the reason a conflict
-entry's is.
-
-| offset | size | field | contents |
-|---|---|---|---|
-| 0 | 1 | version | 1 |
-| 1 | 1 | | zero |
-| 2 | 2 | name | the full name's bytes, 1 to 584 |
-| 4 | 4 | size | the record's bytes, `n`: 368 for `src/prelude.g`'s `App` |
-| 8 | 32 | schema | the code hash of the root namespace's `App` the record was folded with |
-| 40 | n | record | the constant's folded value as `encode` lays out the `App`, as C lays out its type with natural alignment on aarch64, a `prog` as its program's code hash: for `src/prelude.g`'s, `name`'s length, 8 bytes, and its 64 bytes, zero after the length, at 0; `about`'s length and its 256 bytes at 72; `main`, 32 bytes, at 336 |
-| 40 + n | name | | the full name: `tests.clicker.APP` |
-
-A reader decodes the record of an entry whose schema is the code hash of
-the `App` it was built with, and lists any other by its full name and its
-schema. The schema is a code hash, structural (docs/lang.md 2, "The two
-hashes"): it tells a reader the record's layout, its fields' types in
-their order, and not their names, nor the `T` of a `prog` field, which
-hashes as its type byte alone. An `App` whose fields of one type were
-renamed or swapped, or whose `main` is a `prog` of another `T`, has the
-same schema. `lang`'s reader is `src/prelude.g`'s `App`
-(`lang/apps.c`, `APP_SCHEMA`), and `lang/test.sh` holds the two to one
-code hash. The constant's own code hash is not in the entry, since it
-is a function of the schema and the record, and an entry is put again
-exactly when its bytes change: a change to what its program reaches
-changes the program's hash in the record.
-
-The index's limits, 4,096 entries a ref, 4 MiB of them and an entry of
-at most a value of the store, `KV_VALUE_MAX`, are the tree's check's
-(docs/lang.md 2, "The tree's check"): a tree past one does not check,
-so no ref advances to it and its index is never written.
-
 Root 0 retains every authored object, including objects from an aborted
-session (docs/source.md 4). An abort deletes the session entry and its conflicts. A ref's app index is written again, not
-reclaimed: each write deletes the entries its head no longer holds. The pages a write copies are the
+session (docs/source.md 4). An abort deletes the session entry and its conflicts. The pages a write copies are the
 key-value store's, which a compaction reclaims (docs/kv.md 4).
 
 ## The boot space

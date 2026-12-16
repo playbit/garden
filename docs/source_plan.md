@@ -13,7 +13,7 @@ In parallel, [save unfinished work](#structural-commits) and keep using
 |---|---|
 | S1–S3 | [Init and roles](source.md#8-init-and-the-root-function), [binary cache](store.md#the-binary-cache), [staged boot and fallback](store.md#the-boot-space) |
 | L1–L3 including L3b and L3c | [Namespaces](source.md#2-the-language-namespaces-and-files), [identity](source.md#3-identity-text-code-and-source-hashes), [graph](source.md#4-the-graph) |
-| L4–L5, G1 | [Merge](source.md#5-history-sync-and-merge), [app index](source.md#11-apps-what-a-person-or-an-agent-can-pick), [Source operations](source.md#6-the-operations), [Mac acceptance](source.md#12-acceptance-and-open-questions) |
+| L4–L5, G1 | [Merge](source.md#5-history-sync-and-merge), [app discovery](source.md#11-apps-what-a-person-or-an-agent-can-pick), [Source operations](source.md#6-the-operations), [Mac acceptance](source.md#12-acceptance-and-open-questions) |
 
 ## Sharing and boot from a source root
 
@@ -60,33 +60,21 @@ Reopen Sketch at the same label with the drawing intact. Find the
 error at the saved revision, fix it and run the game. Preserve a live
 cell and the active boot selection throughout the source update.
 
-1. **Separate discovery from commit.** Browse declarations at one
-   revision. Let the launcher request a checked target when needed.
-   Keep healthy entries usable beside a broken one. Show its name and
-   diagnostic without a stale hash. Cover two records for one program,
-   a target other than `main`, another schema and an unlisted program.
-   Exercise CLI and MCP listing and launch across a moving ref.
-   Compare cold and repeated listings with the [index](source.md#11-apps-what-a-person-or-an-agent-can-pick).
-   Rechecking every record on every listing was [expensive](measurements/source-commit.md).
-   Try ordinary Source queries and launcher-owned presentation first.
-   Let Home choose what to show and ordinary G launchers supply arguments.
-   Retire the compiler's special `App` handling
-   only once its consumers have a simpler replacement.
-2. **Remove work from ref advancement.** With discovery independent,
-   remove eager index writes, repair and index limits from the commit
-   path. Preserve the [store contract](store.md) and sharing's use of
-   the same scratch memory. Remove semantic checks from commit, merge
+[Discovery](source.md#11-apps-what-a-person-or-an-agent-can-pick) now
+checks on selection. [Measurements](measurements/source-discovery.md)
+
+1. **Remove work from ref advancement.** Remove semantic checks from commit, merge
    and fast-forward together. Update the [operations](source.md#6-the-operations),
    language reference, run guide and tests in that change. After removal
    of `std.mailbox.open`, merge the personal caller and require `E007`
    on check. A competing edit still gives status 3. Repeat across sync
    with two current readers and test refusal by an older reader.
-3. **Expose source identity independently.** When a named definition
+2. **Expose source identity independently.** When a named definition
    fails to type-check, reuse the source hash in the graph listing.
    Exercise a broken shared dependency, an unaffected program and an
    older pin. Keep sharing editable history separate from publishing
    a runnable program.
-4. **Then measure named builds.** Compare loading a whole tree with
+3. **Then measure named builds.** Compare loading a whole tree with
    resolving the selected name once and using the existing
    [closure reader](../lang/share.c) for local and pinned source.
    Verify identical bindings, diagnostics and output before combining paths.
@@ -125,7 +113,7 @@ Refuse an unsupported contract.
    publisher's ref during selection. Run the approved revision or stop.
 2. Give the unchanged launcher a second editor with private resource
    types and the same public entry protocol. Run both without the
-   author's app index. Keep a prepared [checked START](source-build.md#selecting-a-runtime)
+   author's App declarations. Keep a prepared [checked START](source-build.md#selecting-a-runtime)
    to one turn and a warm hit to zero builds.
 3. Try an unrelated same-shaped declaration and an incompatible
    executable. Check recognition and admission separately. A changed

@@ -35,7 +35,7 @@ struct share_inventory {
 
 /* Lookup and walk require the caller's graph readers. Lookup returns the
  * encoded size, zero on a miss, or -1 for corrupt data. Walk leaves the
- * verified private tree in g->u. Its inventory borrows g->apps until the
+ * verified private tree in g->u. Its inventory borrows g->walk until the
  * next graph operation. Only a missing object warrants a fetch. */
 int               share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes);
 enum share_result share_walk(

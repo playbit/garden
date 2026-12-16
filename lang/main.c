@@ -49,11 +49,7 @@
  *                                    name; a program's hash is its root's
  *                                    code hash
  *   lang mains src                   the qualified name of each namespace main function
- *   lang apps src                    the tree's apps, the scan of the app
- *                                    index (lang/apps.c, docs/source.md
- *                                    11): a line an app, as lang graph
- *                                    store apps ref prints them; nothing
- *                                    written
+ *   lang apps src [record]           browse declarations or select one program
  *
  * Of a text, any number of definitions put into the root namespace, which
  * is how the compiler's tests and the documentation's examples are written:
@@ -125,7 +121,7 @@ static int usage(void) {
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name | "
-        "lang mains dir | lang apps dir | lang assets dir program | lang blob file\n"
+        "lang mains dir | lang apps dir [record] | lang assets dir program | lang blob file\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
         "       lang graph store operation [arguments] | lang cursor [dir]\n",
@@ -623,27 +619,28 @@ int main(int argc, char** argv) {
      * whole and built from its main, and hash takes one of its definitions.
      * The reading commands are a tree's: a namespace or nothing for list, a
      * name for show and find; apps a tree's alone. */
-    if ((cmd == C_APPS || cmd == C_MAINS) ? (!tree || name != NULL)
-        : cmd == C_ASSETS                 ? (!tree || name == NULL)
-        : reading                         ? (!tree || (name == NULL && cmd != C_LIST))
-        : cmd == C_HASH                   ? name == NULL
-        : tree                            ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
-                                          : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
+    if (cmd == C_APPS     ? (!tree || (name && !*name))
+        : cmd == C_MAINS  ? (!tree || name != NULL)
+        : cmd == C_ASSETS ? (!tree || name == NULL)
+        : reading         ? (!tree || (name == NULL && cmd != C_LIST))
+        : cmd == C_HASH   ? name == NULL
+        : tree            ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
+                          : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
     {
         return usage();
     }
     int plain = !tree && cmd == C_FMT; /* a text rendered as written: no names needed */
     int whole = cmd == C_CHECK && tree && name == NULL; /* the tree's check */
     /* One allocation: the unit, then the checker and what the run's passes
-     * need after it (lang/run.c), and for apps the fold's entries. */
+     * need after it (lang/run.c). */
     int           program_assets = cmd == C_ASSETS && name != NULL;
     enum run_kind kind = cmd == C_BUILD || whole || program_assets ? RUN_BUILD : RUN_CHECK;
     if (cmd == C_HASH || cmd == C_APPS) {
-        kind = RUN_HASH; /* the hasher, which the fold of apps uses */
+        kind = RUN_HASH;
     }
     size_t unit = run_unit_bytes();
     size_t run = plain ? 0 : (sizeof(struct checker) + run_pass_bytes(kind) + 15) & ~(size_t)15;
-    char*  arena = malloc(unit + run + (cmd == C_APPS ? sizeof(struct apps) : 0));
+    char*  arena = malloc(unit + run);
     if (arena == NULL) {
         fputs("lang: out of memory\n", stderr);
         return 2;
@@ -683,13 +680,11 @@ int main(int argc, char** argv) {
                 }
             }
         } else if (whole) {
-            status = run_tree(ck, (char*)(ck + 1), &answer, NULL);
+            status = run_tree(ck, (char*)(ck + 1), &answer);
         } else if (cmd == C_APPS) {
-            struct apps* apps = (struct apps*)(void*)(arena + unit + run);
-            status = run_apps(ck, (char*)(ck + 1), apps);
-            if (status == 0) {
-                status = apps_print(apps, &answer, &wrong);
-            }
+            if (!errors && !name)
+                resolve_all(ck, NULL, NULL);
+            status = ck->errors ? 1 : run_apps(ck, (char*)(ck + 1), name ? name : "", &answer);
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
             status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
         } else if (cmd == C_HASH) {

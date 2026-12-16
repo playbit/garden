@@ -61,7 +61,7 @@ static int usage(void) {
         "       lang graph store show where name [columns] | list where [namespace] | find where "
         "name\n"
         "       lang graph store check where | hash where [name] | log where | diff where where\n"
-        "       lang graph store export where dir [--source] | apps ref\n",
+        "       lang graph store export where dir [--source] | apps where [record]\n",
         stderr);
     return 2;
 }
@@ -144,8 +144,8 @@ static int operation(struct graph* g, int argc, char** argv) {
     {
         return mirror_export(
             g, argv[1], argv[2], argc == 4 ? GRAPH_EXPORT_SOURCE : GRAPH_EXPORT_MIRROR);
-    } else if (strcmp(op, "apps") == 0 && argc == 2) {
-        return graph_apps(g, argv[1]);
+    } else if (strcmp(op, "apps") == 0 && (argc == 2 || (argc == 3 && *argv[2]))) {
+        return graph_apps(g, argv[1], argc == 3 ? argv[2] : "");
     }
     return usage();
 }

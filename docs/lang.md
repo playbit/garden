@@ -365,8 +365,7 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   Supply a foldable scalar, a string literal or string constant of at most
   `n` bytes, or `prog f`, respectively. Named construction may omit fields
   with a zero value. The compiler lays out the record as `encode` would and
-  checks its computed sizes, alignments and offsets against C. The app index
-  reads constants of the prelude’s `App` type. Emitting a record constant in
+  checks its computed sizes, alignments and offsets against C. Emitting a record constant in
   executable code is `E036`. [App entries](source.md#11-apps-what-a-person-or-an-agent-can-pick)
 - **Persistent root.** `persist name T` declares durable state with a zero
   initial value. [Persistent roots](#persistent-roots)
@@ -2227,7 +2226,7 @@ failures use the function’s bare name and statement index.
 | E001 | Unexpected | Grammar or terminator error. An inserted semicolon is reported as the end of the line. |
 | E002 | Lexical | Invalid token, malformed number or unterminated literal. |
 | E003 | Nesting | Parser depth exceeded. |
-| E004 | Limit | A bounded compiler table, source unit, layout or app index exceeded its limit. |
+| E004 | Limit | A bounded compiler table, source unit or layout exceeded its limit. |
 | E005 | UnknownType | Type name does not resolve to a type. |
 | E006 | Duplicate | Duplicate or reserved definition, constructor or binding, a value or case that a `match` matches twice, or a `_` that stands for no case. |
 | E007 | Unresolved | Unresolved value, constructor or qualified reference, ending in `(pending)` or `(final)` (below). |
@@ -2355,7 +2354,7 @@ the leading `@`.
 | `lang check src` | Check the whole tree, including unused definitions and emit-time restrictions on each program. Print definition and program counts. |
 | `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips stack, coroutine and emission checks. |
 | `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |
-| `lang apps src` | Scan and fold app constants in the directory and print the app listing. |
+| `lang apps src [record]` | Browse App declarations or check the selected record and print its target and code hash. |
 | `lang cursor` | Answer [cursor](#the-cursor) requests on stdin, one line each on stdout. |
 | `lang cursor src` | Cut every definition of the tree at each token's end and middle and each line's end, and print how many cuts were judged wrong. Status 1 when any was. |
 
@@ -2372,12 +2371,7 @@ program check. Emission visits the chosen root and its dependencies breadth-firs
 references in source order. This determines function, global and stack order. A hidden definition contributes nothing, including its initializer.
 `lang check src` performs three passes.
 
-1. Resolve and type-check the definitions together. Validate app constants
-   of the root namespace’s `App` record. Each app index entry occupies 40
-   bytes plus the record’s layout size and full name. Limits are 4,096 apps,
-   4 MiB of entries, 1 MiB per entry and a 32-bit record size. The prelude
-   defines `App` as `name buffer 64 byte, about buffer 256 byte, main prog std.start.Grants`
-   with a size of 368 bytes.
+1. Resolve and type-check the definitions together.
 2. Check each function named `main` and each function named by `prog` once
    as a program, including memory, suspension and emitter checks.
 3. Run memory and suspension checks on otherwise unreached definitions.
@@ -2505,7 +2499,7 @@ program that names it.
 
 Garden’s source cell holds the canonical graph in its default store. Root 0
 stores immutable, content-addressed definitions, namespaces and commits,
-plus refs. Root 1 holds sessions, the app index, cached source objects and
+plus refs. Root 1 holds sessions, cached source objects and
 pins. A namespace stores its comment and ordered entries. `src/` is the
 directory projection. [Graph model](source.md#4-the-graph) · [Stored format](store.md#the-source-graph)
 
@@ -2544,7 +2538,7 @@ names following `after` are local to the named namespace.
 | `conflicts session` | List `both`, `deleted` or `rebound` by name, including namespace comment conflicts and base/ours/theirs hashes. Writing the conflicted name clears it. |
 | `log where`, `diff where where` | Log follows first parents (lower hash first on a merge). Diff lists added, removed or changed definitions and namespace-only changes to order or comments. |
 | `show where name [columns]`, `list where [namespace]`, `find where name`, `check where`, `hash where [name]` | Without a name, hash prints the root of the source tree. Graph listings prefix definition heads with their stored source hashes. Graph hash prints that hash, the code hash (or `-`) and the name. The directory hash command prints the text hash in its first column. |
-| `apps ref` | List app constants at the ref head in full-name order, with program hash, name and description, or the schema for an unfamiliar `App`. Ref advancement updates the index. A missing or inconsistent index is rebuilt from the head. |
+| `apps where [record]` | List [App declarations](source.md#11-apps-what-a-person-or-an-agent-can-pick) by full name or check one and prefix it with its function name and code hash. |
 
 The source-graph specification defines session transactions, conflict
 resolution and mirror behavior in full. [Operations](source.md#6-the-operations) · [Merge](source.md#5-history-sync-and-merge) · [Mirror](source.md#7-the-mirror)

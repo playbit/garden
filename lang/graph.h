@@ -118,13 +118,13 @@ struct graph {
     struct graph_model*  text; /* a put's or replace-all's text, in the passes; neither runs one */
     uint8_t*             def; /* a definition object being written: its kind byte, then its bytes */
     uint8_t*             obj; /* a namespace or commit object being assembled, the same */
-    struct apps*         apps; /* the apps a ref's advance folds, outside the passes, or read */
+    struct walk*         walk; /* source closure inventory, outside the compiler passes */
     uint32_t             file_of[NS_MAX];     /* each namespace's file in the unit, plus one */
     uint8_t              ns_hash[NS_MAX][32]; /* each namespace's object, as stored */
     /* The root whose tree the model holds while read_kept, as a read of
      * the root that said nothing left it; the unit and the checker hold it
-     * too, resolved, while read_resolved also: show, find and list read
-     * that, and hash makes the unit and the checker again for its check,
+     * too, resolved, while read_resolved also: browsing uses that unit,
+     * while hashing or selecting a program rebuilds it for the check,
      * in passes that may overwrite the source work. graph_begin drops it,
      * and every operation that writes them begins with it. A root names
      * its contents, so the tree is the one a read of the root would make. */
@@ -141,7 +141,7 @@ size_t graph_work_start(void);
 size_t graph_work_bytes(void);
 /* Readies g on the store s, open and writable, with work as
  * above, aligned as malloc aligns, and the sinks out and err. The work is
- * g's alone: between operations it holds the tree show, find, list or hash
+ * g's alone: between operations it holds the tree show, find, list, apps or hash
  * read. */
 void graph_attach(
     struct graph* g, struct kv* s, char* work, uint64_t now_ms, struct out* out, struct out* err);
@@ -216,11 +216,8 @@ int graph_hash(struct graph* g, const char* where, const char* name);
 int graph_log(struct graph* g, const char* where);
 /* A NULL left side means the empty tree of a draft with no base commit. */
 int graph_diff(struct graph* g, const char* a, const char* b);
-/* The apps at the ref's head on out, a line each in the order of their
- * full names (lang/apps.c, apps_print), from the ref's app index, which a
- * scan of the head's tree writes first when it is not current
- * (docs/source.md 11; lang/index.c). */
-int graph_apps(struct graph* g, const char* ref);
+/* Browse App constants, or check the selected record and return its target. */
+int graph_apps(struct graph* g, const char* where, const char* record);
 /* MIRROR is a tree an import can take back (lang/mirror_format.h); SOURCE
  * is any tree, for a build. */
 enum graph_export_kind { GRAPH_EXPORT_MIRROR, GRAPH_EXPORT_SOURCE };
@@ -237,15 +234,4 @@ int graph_export(
 /* For the model test: the root namespace's hash at where, and the tree
  * read into g->m, its entries in their order. 0, or 2 said. */
 int graph_tree(struct graph* g, const char* where, uint8_t root[32]);
-/* For the model test: the ref's app index as bytes, each entry of its
- * range in the order of the keys as the key's length (2 bytes), the key,
- * the value's length (4) and the value; as root 1 holds it (scan 0), or
- * as a scan of the ref's head would write it (scan 1). At most max bytes
- * at out, their count in len. 0, or 2 said. */
-int graph_index_image(
-    struct graph* g, const char* ref, int scan, uint8_t* out, uint32_t max, uint32_t* len);
-/* For the model test: the header of the ref's app index deleted, so that
- * apps finds the index not current. 0, or 2 said. */
-int graph_index_drop(struct graph* g, const char* ref);
-
 #endif

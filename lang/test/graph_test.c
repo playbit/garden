@@ -27,12 +27,6 @@
  * to functions, an app's to a program: a reference to another kind does
  * not check.
  *
- * After every commit, fast-forward and merge that moved a ref, the ref's
- * app index as the store holds it, its header and its entries, must be
- * byte for byte what a scan of the ref's head writes; every third time the
- * header is deleted, and apps must list the same lines and give the same
- * index back.
- *
  * The second phase (L4) branches two refs from the head by merges, writes
  * on each at random, and merges them: the model's merge, the name merge
  * and the note's list merge written again from PR 134's note, is the
@@ -63,7 +57,7 @@
 #define REFS_N    3u
 #define COMMITS_N 128u
 #define SERIAL    (1u << 18)
-#define IMAGE_MAX (1u << 20) /* an app index's image: entries of some 450 bytes, at most DEFS_N */
+
 /* The test's files, each in the build's directory (paths_set). */
 static char DIR[256];     /* graphtest.dir: a session's export */
 static char LOG[256];     /* graphtest.log */
@@ -152,17 +146,10 @@ static char            text[8192];
 static char            serial_a[SERIAL];
 static char            serial_b[SERIAL];
 static uint32_t        done[3]; /* commits made, refused for no check, refused for no change */
-static uint32_t        writes;  /* writes read back, exported and imported */
+static uint32_t        kept_n, kept_moved;
+static uint32_t        writes;        /* writes read back, exported and imported */
 static const char*     sess = "work"; /* the session the writes go to */
 static uint32_t        name_next;     /* a new definition's name: f and this, never used before */
-static uint8_t*        image_a;       /* an app index as stored, and as scanned */
-static uint8_t*        image_b;
-static char            apps_a[SERIAL]; /* the lines of apps */
-static char            apps_b[SERIAL];
-static uint32_t        indexes[3]; /* app indexes compared with a scan, their entries, and of them
-                                       those given back by apps */
-static uint32_t kept_n;            /* reads from a kept tree compared with a fresh read */
-static uint32_t kept_moved;        /* of them, the session's after it moved under the tree */
 
 int64_t kv_host_grow(struct kv* s) {
     (void)s;
@@ -496,7 +483,6 @@ static void root_now(uint8_t root[32]) {
     need(graph_tree(&ga, sess, root) == 0, "the session's tree reads back");
 }
 
-/* The lines apps prints of the ref, into out. */
 struct into {
     char*    at;
     uint32_t len;
@@ -509,61 +495,6 @@ static void into_write(void* arg, const char* bytes, uint32_t len) {
     memcpy(i->at + i->len, bytes, len);
     i->len += len;
     i->at[i->len] = 0;
-}
-
-static void apps_lines(const char* ref, char* out) {
-    struct into buf = { out, 0 };
-    struct out  sink = { into_write, &buf };
-    struct out* was = ga.out;
-    out[0] = 0;
-    ga.out = &sink;
-    int status = graph_apps(&ga, ref);
-    ga.out = was;
-    need(status == 0, "apps of %s: status %d", ref, status);
-}
-
-/* The ref's app index, as the store holds it, is byte for byte what a scan
- * of its head writes, the header naming the head. Every third time the
- * header is deleted: apps then finds the index not current, lists the
- * same lines as from the index, and gives the same index back. */
-static void index_is_scan(const char* ref) {
-    uint32_t a_len = 0;
-    uint32_t b_len = 0;
-    need(graph_index_image(&ga, ref, 0, image_a, IMAGE_MAX, &a_len) == 0, "%s's index reads", ref);
-    need(graph_index_image(&ga, ref, 1, image_b, IMAGE_MAX, &b_len) == 0, "%s's head scans", ref);
-    need(
-        a_len == b_len && memcmp(image_a, image_b, a_len) == 0,
-        "%s's app index is the scan of its head (%u bytes, the scan's %u)",
-        ref,
-        a_len,
-        b_len);
-    /* Bound: the image's entries, each at least 6 bytes; the first is the header. */
-    for (uint32_t at = 0; at < a_len; indexes[1]++) {
-        uint32_t key_len = (uint32_t)image_a[at] | (uint32_t)image_a[at + 1] << 8;
-        at += 2 + key_len;
-        at += 4
-            + ((uint32_t)image_a[at] | (uint32_t)image_a[at + 1] << 8
-               | (uint32_t)image_a[at + 2] << 16 | (uint32_t)image_a[at + 3] << 24);
-    }
-    indexes[1]--;
-    if (indexes[0]++ % 3 != 0) {
-        return;
-    }
-    apps_lines(ref, apps_a);
-    need(graph_index_drop(&ga, ref) == 0, "%s's index header deleted", ref);
-    apps_lines(ref, apps_b);
-    need(
-        strcmp(apps_a, apps_b) == 0,
-        "apps of %s from a scan is apps from its index:\n%s--- from the index:\n%s",
-        ref,
-        apps_b,
-        apps_a);
-    need(graph_index_image(&ga, ref, 0, image_b, IMAGE_MAX, &b_len) == 0, "%s's index reads", ref);
-    need(
-        a_len == b_len && memcmp(image_a, image_b, a_len) == 0,
-        "apps gives %s's index back as it was",
-        ref);
-    indexes[2]++;
 }
 
 /* ---- the operations ------------------------------------------------------------ */
@@ -940,7 +871,6 @@ static void op_commit(void) {
         memcpy(s->hash, ga.last, 32); /* what the commit printed */
         base = m;
         verify_commits();
-        index_is_scan("main");
     }
 }
 
@@ -1814,7 +1744,6 @@ static void side_writes(
     if (want_status == 0) {
         memcpy(head, ga.last, 32);
         *side = m;
-        index_is_scan(ref);
     }
     expect(graph_abort(&ga, session), 0, "a side's abort");
     sess = "work";
@@ -1846,10 +1775,8 @@ static int merge_apart(
         uint8_t first[32];
         memcpy(first, ga.last, 32);
         tree_is_merge(rx, "the clean merge");
-        index_is_scan(rx);
         expect(graph_merge(&ga, ry, hx, NULL), 0, "the clean merge the other way");
         need(memcmp(first, ga.last, 32) == 0, "a clean merge both ways is one commit");
-        index_is_scan(ry);
         merges[0]++;
         return 1;
     }
@@ -1863,7 +1790,6 @@ static int merge_apart(
         expect(
             graph_commit(&ga, "mg", "merged", "graphtest"), 0, "a resolved merge session's commit");
         tree_is_merge(rx, "the resolved merge");
-        index_is_scan(rx);
         merges[1]++;
     } else {
         expect(graph_commit(&ga, "mg", "merged", "graphtest"), 1, "a merge that does not check");
@@ -1927,9 +1853,6 @@ static void moved_commit(const char* rx, const struct model* at) {
     int status = graph_commit(&ga, "s3", "the second", "graphtest");
     if (!model_checks(&sy_m) || strcmp(a, b) == 0 || !moved) {
         expect(status, !model_checks(&sy_m) ? 1 : strcmp(a, b) == 0 ? 2 : 0, "a second commit");
-        if (status == 0) {
-            index_is_scan(rx);
-        }
     } else {
         model_merge(at, 0, 1);
         other = mm;
@@ -1937,7 +1860,6 @@ static void moved_commit(const char* rx, const struct model* at) {
         int clean = want_n == 0 && model_checks(&mm);
         expect(status, clean ? 0 : 3, "a commit whose ref moved");
         tree_is_either(clean ? rx : "s3", &mm, &other, "the moved commit's merge");
-        index_is_scan(rx);
         if (!clean) {
             conflicts_are("s3");
         }
@@ -1962,9 +1884,7 @@ static void phase_two(void) {
         snprintf(ry, sizeof ry, "y%u", r);
         expect(graph_merge(&ga, rx, "main", NULL), 0, "a ref branched by a merge");
         memcpy(kb, ga.last, 32);
-        index_is_scan(rx);
         expect(graph_merge(&ga, ry, "main", NULL), 0, "a second ref branched");
-        index_is_scan(ry);
         memcpy(kx, kb, 32);
         memcpy(ky, kb, 32);
         sx_m = base;
@@ -1986,7 +1906,6 @@ static void phase_two(void) {
         } else if (memcmp(kx, kb, 32) == 0) {
             expect(graph_merge(&ga, rx, hy, NULL), 0, "a fast-forward");
             need(memcmp(ga.last, ky, 32) == 0, "a fast-forward moves the ref to the commit");
-            index_is_scan(rx);
             now = sy_m;
         } else if (merge_apart(rx, ry, kx, ky, &base)) {
             now = mm;
@@ -2010,9 +1929,6 @@ static void branch(const char* x_text) {
     expect(graph_commit(&ga, "w", "base", "graphtest"), 0, "the base");
     expect(graph_merge(&ga, "x", "main", NULL), 0, "x branched");
     expect(graph_merge(&ga, "y", "main", NULL), 0, "y branched");
-    index_is_scan("main");
-    index_is_scan("x");
-    index_is_scan("y");
     expect(graph_open(&ga, "x", "sx"), 0, "x's session");
     expect(graph_open(&ga, "y", "sy"), 0, "y's session");
 }
@@ -2026,8 +1942,6 @@ static void commit_both(void) {
     memcpy(dir_kx, ga.last, 32);
     expect(graph_commit(&ga, "sy", "y", "graphtest"), 0, "y's commit");
     memcpy(dir_ky, ga.last, 32);
-    index_is_scan("x");
-    index_is_scan("y");
 }
 
 /* The definitions of namespace x at where, in their order, each with its
@@ -2079,14 +1993,12 @@ static void directed(void) {
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, NULL), 0, "the merge of two runs");
     hex_of(ga.last, first);
-    index_is_scan("x");
     order_is(
         "x",
         memcmp(dir_kx, dir_ky, 32) < 0 ? "a1 b2 p5 q6 r7 u8 v9 w10" : "a1 b2 u8 v9 w10 p5 q6 r7",
         "two runs added at the end");
     expect(graph_merge(&ga, "y", hx, NULL), 0, "the merge of two runs the other way");
     hex_of(ga.last, hx);
-    index_is_scan("y");
     need(strcmp(first, hx) == 0, "two runs merged both ways are one commit");
     /* one side moves a definition the other edits: the edit in the new place */
     branch(abcd);
@@ -2095,7 +2007,6 @@ static void directed(void) {
     commit_both();
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, NULL), 0, "a move and an edit");
-    index_is_scan("x");
     order_is("x", "b2 c3 a11 d4", "a move and an edit");
     /* the price: an entry put after one the other side moved stays */
     branch("fn a -> int = 1\n\nfn b -> int = 2\n\nfn c -> int = 3\n");
@@ -2104,7 +2015,6 @@ static void directed(void) {
     commit_both();
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, NULL), 0, "a move and a put after it");
-    index_is_scan("x");
     order_is("x", "z9 b2 c3 a1", "a put after an entry moved away");
     /* one definition edited differently: a conflict by name; a session
      * aborted takes its conflicts with it */
@@ -2145,7 +2055,6 @@ static void directed(void) {
     conflicts_are("mg");
     expect(
         graph_commit(&ga, "mg", "merged", "graphtest"), 0, "the merge kept without the namespace");
-    index_is_scan("x");
     /* a clean merge that does not check commits nothing */
     branch(abcd);
     expect(graph_delete(&ga, "sx", "x.a"), 0, "a delete");
@@ -3152,12 +3061,7 @@ int main(void) {
     buf_b = aligned_alloc(KV_PAGE_SIZE, (size_t)CAPACITY * KV_BLOCK_SIZE);
     work_a = malloc(graph_work_bytes());
     work_b = malloc(graph_work_bytes());
-    image_a = malloc(IMAGE_MAX);
-    image_b = malloc(IMAGE_MAX);
-    need(
-        buf_a != NULL && buf_b != NULL && work_a != NULL && work_b != NULL && image_a != NULL
-            && image_b != NULL,
-        "memory");
+    need(buf_a != NULL && buf_b != NULL && work_a != NULL && work_b != NULL, "memory");
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run(seed);
         phase_two();
@@ -3180,8 +3084,7 @@ int main(void) {
         "graphtest: %u seeds of %u operations: %u writes read back, exported and imported "
         "again; %u commits, %u refused as not checking, %u as changing nothing; merges: %u "
         "clean both ways, %u sessions resolved and committed, %u refused as not checking, %u "
-        "commits merged into a moved ref; %u app indexes the scan of their ref's head, %u "
-        "entries in them, %u given back by apps without their header; %u reads from a kept tree "
+        "commits merged into a moved ref; %u reads from a kept tree "
         "the same as from a fresh one; the directed cases\n",
         SEEDS,
         OPS,
@@ -3193,9 +3096,6 @@ int main(void) {
         merges[1],
         merges[2],
         merges[3],
-        indexes[0],
-        indexes[1],
-        indexes[2],
         kept_n);
     return 0;
 }

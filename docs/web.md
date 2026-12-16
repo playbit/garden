@@ -88,7 +88,7 @@ the Mac's are compiled for more (docs/m1.md 2.6), and Bedrock here refuses
 to start one of those: a binary says what it needs of the CPU
 (cell/sys.h, `SYS_BINARY_ISA`). A binary is named by
 the hash of its bytes, so the two targets' binaries of one program are
-two binaries. The [compiler cache identity](source-build.md#from-clicker-in-the-app-index-to-an-executable)
+two binaries. The [compiler cache identity](source-build.md#from-clicker-to-an-executable)
 includes the SDK and the compiler's flags as well as the Source cell's identity.
 
 ## What Bedrock does on this host
