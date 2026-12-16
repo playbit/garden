@@ -307,11 +307,16 @@ restricted grants with their authorized recipients.
 
 ### Bind a shared program
 
+The current advertisement convention in step 1 is temporary. Under
+[program discovery](source_plan.md#finding-programs), the caller can
+present a source name, a comment or a file chosen by the person.
+The same binding rules apply when no advertisement exists.
+
 1. **Resolve the entry.** Keep the exact function source hash from
    selection through launch. Recover arity and declared types from the
    immutable closure even on a cache hit. A code hash cannot distinguish
    all declared protocols. Keep display metadata in the
-   [app index](source.md#11-apps-what-a-person-or-an-agent-can-pick).
+   [App declaration](source.md#11-apps-what-a-person-or-an-agent-can-pick).
    Someone receiving a function by source hash may never see its entry.
 2. **Recognize a whole protocol.** Start with a small set of declared
    argument types the caller supports. Keep public declarations small.

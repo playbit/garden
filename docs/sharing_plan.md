@@ -90,8 +90,9 @@ The first [shared session](project.md#the-vision) should let a friend
 join a drawing already in progress. Sharing a program gives someone
 its source. An invitation also connects them to this drawing. Keep
 those actions separate even when they resolve to the same source hash.
-The [sessions as files plan](sessions_plan.md) follows one drawing
-through closing, reopening, copying and changing Sketch together.
+**Next.** Deliver [two local drawings](sessions_plan.md#smallest-useful-steps-and-checks)
+through Home first. Reopen offline, rename, make an alias and edit a
+private duplicate before adding remote participation.
 
 **Implemented locally.** The [Sketch fixture](running.md#sketch-with-two-local-views)
 hosts a desktop for two separately started clients. A G service owns
@@ -108,8 +109,8 @@ the demonstration.
    opens the [entry hash](source_plan.md#launching-an-unfamiliar-program)
    offline in Home. The graphical test checks independent sheets, input
    after resize and replacing one window while the other keeps its drawing.
-2. **Keep a drawing across replacements.** Start a shareable drawing
-   under a session owner before the first stroke. Exercise the same
+2. **Keep a drawing across replacements.** Open a named drawing with
+   one G owner for its resolved FileRef. Exercise the same
    view with a subscription to this drawing. Replace either client
    through its ordinary launcher. Draw in the second client during the
    gap. Verify a fresh scene and pen, the complete drawing exactly once
@@ -129,10 +130,10 @@ the demonstration.
    Home and the invitation mechanism need no knowledge of strokes.
    Keep the leader online. Use two accounts to exercise today's AP
    source fetch. Installing a program alone cannot join a drawing.
-5. **Add a brush.** Publish a new revision. Both Gardens prepare it
-   and [replace their views](system.md#replace-a-view). Verify the
-   original line, both contributors' strokes and the new brush after
-   leaving and rejoining.
+5. **Add a brush.** [Try it privately while June draws](sessions_plan.md#change-sketch-while-june-draws).
+   Adopt the selected code with the latest live strokes. Keep the
+   trial marks private. Let each Garden [replace its view](system.md#replace-a-view)
+   or keep a compatible client. Leave, rejoin and check both histories.
 
 ```mermaid
 sequenceDiagram
@@ -145,8 +146,9 @@ sequenceDiagram
   D-->>B: Recorded strokes and live edits in order
   B->>D: Draw a second line
   D-->>A: Second line
-  A->>B: Follow revision B with a new brush
-  B->>D: Rejoin from the replacement client
+  A->>D: Adopt B with both lines
+  A->>B: Offer revision B with a new brush
+  B->>D: Accept and rejoin from the replacement client
   D-->>B: Both lines
 ```
 
@@ -158,11 +160,9 @@ files. Keep the working client during preparation and refuse additional
 access by default. Later, offer an **Ask before reloading** switch,
 off by default. Leave session policy with the supervising G program.
 
-**Open question.** How can a person invite someone after starting a
-private drawing with only a window? The window grants no right to
-publish the drawing. The first trial can start with a session owner
-and defer the invitation. It need not transfer a running coroutine,
-its memory or its Channels to another cell.
+For this trial, invite from an owner of a named drawing. A standalone
+window grants no right to publish. Defer inviting from a temporary
+sheet until the person can choose where to save it.
 
 ## Acceptance for one account store
 

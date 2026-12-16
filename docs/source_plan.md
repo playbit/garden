@@ -148,6 +148,34 @@ wrapper and dynamic packing until a concrete use cannot be served by
 a conventional entry or an ordinary G adapter. No parallel manifest,
 provider registry or protocol identifier scheme is needed for this trial.
 
+## Finding programs
+
+**Milestones 12–13.** [Open a program or a drawing](home.md#opening-work-and-programs)
+without registering an application. A namespace's `main` is its default.
+Allow explicit selection of another entry such as `paint.open`.
+Resolve a moving name once, hold the chosen revision through launch
+and [supply the argument in G](system.md#what-a-program-needs).
+
+1. **Browse definitions.** Separate matching names from finding their
+   callers. [Home](../src/sys/home/real.g) currently asks for every
+   caller of every `main` and discards those lines. Try showing a
+   namespace's default entry in its parent listing. Measure cold and
+   repeated browsing in the guest. Keep reference search for inspection.
+2. **Retire the special `App` type.** After decoupling discovery from
+   commit, serve CLI and MCP from ordinary source queries. Check only
+   the chosen target. Keep broken entries inspectable, multiple ways
+   to open one function and explicit non-`main` choices. Remove the
+   record adapter, advertisements and dedicated operation together.
+   Read historical declarations as ordinary G. Preserve comment
+   attachment and compare entry source hashes, code hashes and emitted C.
+3. **Inspect without building.** List installed pins by stored identity
+   and name without checking every program in [the list](../lang/share.c).
+   Keep object validation and full checks at use. A broken pin must not
+   hide the others. For running cells prefer the entry source hash
+   captured at launch. Retire path guesses and Home's global list of
+   program names as their last consumers move. Show unknown provenance
+   honestly.
+
 ## Where they meet
 
 ### G2 Building inside Garden

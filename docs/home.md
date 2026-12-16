@@ -1337,6 +1337,31 @@ Ctrl-Alt-Space to switch display holders. Representing a thread and
 its ref as one graph object also remains open. Home currently derives
 the ref name from the thread number (section 3).
 
+### Opening work and programs
+
+**Proposed experience.** People organize their work as files. Programs
+give it behavior, cells perform the work and views present it.
+On my desktop I can start a new drawing with Sketch or open
+[Cypress Cove](sessions_plan.md) to continue a drawing. Either can
+have an alias. I can rename the alias without editing Sketch.
+
+| What I choose | What Home opens |
+|---|---|
+| A function in Source | The selected definition. Offer `main` as a namespace's default. |
+| A program file | A reference to a function. A name can follow a chosen ref, or a source hash can fix the version. |
+| A session file | Work with its own identity, committed state and exact program revision. |
+| An invitation | The operations the owner offers on that work, subject to my Garden's choices. |
+
+Organize collections in ordinary directories and use filesystem aliases
+for shortcuts. A namespace name and comment suffice for browsing.
+Home can add titles and icons without changing program identity.
+Installed programs come from retained pins. The desktop shows what
+I choose to put there.
+
+Start with named drawings. Defer a general program file format until
+a second use needs it. [Selecting a function](source_plan.md#finding-programs)
+confers no authority over a file or a device.
+
 ### When Home cannot run a function
 
 **Proposed experience.** I open a synthesizer effect by hash. Home
