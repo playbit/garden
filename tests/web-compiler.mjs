@@ -121,7 +121,7 @@ async function compileHello(conn, report, files) {
 
 const [chromium, base = "http://127.0.0.1:8099/"] = process.argv.slice(2);
 assert.ok(chromium, "usage: node tests/web-compiler.mjs <Chromium binary> [local web host URL]");
-const files = Buffer.concat(["prelude.g", "std.g", "std/scene.g", "tests/hello.g"].map(name => {
+const files = Buffer.concat(["prelude.g", "std.g", "std/scene.g", "std/start.g", "tests/hello.g"].map(name => {
 	const path = Buffer.from(name);
 	const text = readFileSync(`src/${name}`);
 	const bytes = Buffer.alloc(8 + Math.ceil((path.length + text.length) / 8) * 8);

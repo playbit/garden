@@ -126,7 +126,7 @@ the frame.
 
 The worker has its program's GPU Channel. The `gpu` cell knows a client
 by its own end of the Channel and has one stream a Channel, so the
-program gives the GPU up, both ends before it used either. That is
+program moves the intact GPU Mailbox to the worker, which opens it. That is
 enough for a program that leaves all drawing to its worker. For both to
 draw, the program would ask the `gpu` cell for a second Channel with
 the note a compositor vouches for its client with (3.6,

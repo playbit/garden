@@ -510,9 +510,9 @@ bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
 printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
 printf 'const SOURCE str = "%s"\n' "$(cat src/c/source.binary.g)" >> "$tree/platform.g"
 cat > "$tree/system.g" <<'G'
-fn main = {
+fn main ready wchan int = {
   bedrock platform.BEDROCK
-  sys.desktop.root.run (binary platform.SOURCE)
+  sys.desktop.root.run ready (binary platform.SOURCE)
 }
 G
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }

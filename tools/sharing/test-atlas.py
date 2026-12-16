@@ -41,7 +41,8 @@ def exercise(tmp, host, author, friend, live):
     tree.mkdir()
     shutil.copy(repo / "src/prelude.g", tree)
     (tree / "std").mkdir()
-    shutil.copy(repo / "src/std/scene.g", tree / "std")
+    for name in ("mailbox.g", "scene.g", "start.g"):
+        shutil.copy(repo / "src/std" / name, tree / "std")
     shutil.copy(fixture, tree / "viewer.g")
     log = tmp / "read-log"
     starts = tmp / "read-starts"

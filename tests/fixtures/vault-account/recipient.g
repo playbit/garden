@@ -20,7 +20,7 @@ fn check -> int = {
   0
 }
 
-fn main = {
+fn main boot rchan sys.vault.Grant = {
   let _ = spawn coro check ()
-  sys.vault.main ()
+  sys.vault.main boot
 }
