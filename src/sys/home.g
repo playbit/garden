@@ -102,6 +102,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   if let held = h.gateway then {
     var g = held
     data.live = true
+    if files.visible then files.prepare ()
     data.begin ()
     members { }
     serve w (ref g) (ref h) services
@@ -213,6 +214,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       select {
         until (cell.deadline ()) => cell.poll ()
         recv w.inbox m => std.ui.handle (try m)
+        recv files.answers result => files.done result
         recv g.inbox a => real.take g (try a)
         recv services.model m => if let packet = m then llm.take packet else {
           services.model = None
@@ -258,6 +260,10 @@ fn draw w ref std.ui.Window = {
 -- described before it is the one a Shift-Tab in its first goes to.
 fn screen = {
   use std.ui
+  if files.visible then {
+    files.view ()
+    return
+  }
   let modal = sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
   let buffered = ui.keyn
   let grabbed = ui.grabbing
