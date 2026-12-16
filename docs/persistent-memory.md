@@ -491,6 +491,33 @@ Reuse one path of at most four levels across Spaces. Leave committed
 roots and old places intact. An unrelated flush sees the old trees and
 excludes all private leaves and upper nodes.
 
+[Reuse verified upper nodes](measurements/upper-walk.md) within a
+walk. For example, discarding blocks 16 and 17 checks their parent
+once and still checks each backed sparse leaf. That walk ends before
+changing grants. The publisher starts a separate walk for relatives.
+At each upper level keep the complete pointer that verified the node
+in that walk's scratch space. A different hash, physical check or
+place requires another read. Forget the pointer on a failed read and
+start empty on retry.
+
+The frozen editor can encode and verify its replacement without
+choosing a publication order. Reading an old leaf also needs no
+publisher by itself. Its places are needed when comparing owners.
+Reading it earlier would require keeping them or reading it again.
+Use the publisher's current path and family order to decide which
+places lose their last owner. Keep the decision with hold transfer
+and the root switch with metadata indivisible.
+
+```mermaid
+flowchart LR
+  A[Discard blocks 16 and 17] --> B[Verify shared parent once]
+  B --> C[Check each backed leaf]
+  C --> D[Record pending discards]
+  D --> E[Freeze and prepare edits]
+  E --> F[Publisher checks current family roots]
+  F --> G[Decide and switch roots]
+```
+
 The [store model](../lib/test/ostore_test.c) exercises one publisher.
 The [plan](../lib/ostore_private.h) borrows stable path reservations
 and keeps a proposed top per named Space. It has no list of page

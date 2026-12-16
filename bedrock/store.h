@@ -188,7 +188,8 @@ void store_node_pages(const struct ostore_block* node, uint64_t pages[STORE_PAGE
  * count of what loading it will take: every page of a block written whole,
  * and every page when its node cannot be read, which the load will find
  * and refuse. */
-int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64]);
+int64_t store_block_pages(
+    uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64], struct ostore_scan* scan);
 
 /* ---- Transactions (docs/m2.md 3) -------------------------------------- */
 

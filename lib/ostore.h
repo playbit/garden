@@ -225,6 +225,11 @@ struct ostore_ptr {
     uint64_t check;    /* a node's, of its bytes as stored; 0 for a page or a whole block */
 };
 
+/* The verified upper nodes in one uninterrupted walk, indexed by level minus two. */
+struct ostore_scan {
+    struct ostore_ptr upper[OSTORE_LEVELS - 1];
+};
+
 /* A verified leaf and the bits of the allocation map it needs. A whole
  * extent spans eight words. At worst each page has its own word and
  * each five-page node copy straddles two. No holds for a zero leaf. */
@@ -667,9 +672,14 @@ int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from);
 /* The pages of block block that are not zeros, a bit each (bit i % 64 of
  * word i / 64), by its level-1 node alone, its pages unread: every page of
  * a block written whole. 0, or OSTORE_E_IO when a node on its path or its
- * own is lost, reported. */
+ * own is lost, reported. Use NULL for one block. For consecutive calls
+ * supply a zeroed scan and make no other store calls until done. */
 int64_t ostore_block_pages(
-    struct ostore* s, uint64_t rec, uint64_t block, uint64_t pages[OSTORE_BLOCK_PAGES / 64]);
+    struct ostore*      s,
+    uint64_t            rec,
+    uint64_t            block,
+    uint64_t            pages[OSTORE_BLOCK_PAGES / 64],
+    struct ostore_scan* scan);
 
 /* Admit before starting a direct write. Supply one object's reserved
  * upper pairs at a time. A direct write borrows them until the next

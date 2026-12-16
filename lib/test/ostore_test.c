@@ -1282,7 +1282,7 @@ static void op_read(void) {
         uint64_t pages[BLOCK / 64];
         int      all = 1;
         int      over = 0;
-        check(ostore_block_pages(&st, o->rec, b->block, pages) == 0, "a block's pages");
+        check(ostore_block_pages(&st, o->rec, b->block, pages, NULL) == 0, "a block's pages");
         for (uint32_t i = 0; i < BLOCK; i++) {
             int set = (int)(pages[i / 64] >> (i % 64) & 1);
             all &= set;
@@ -1300,7 +1300,7 @@ static void op_read(void) {
     }
     check(ostore_block_read(&st, o->rec, block, readbuf, &nodes[0]) == 0, "a read of zeros");
     uint64_t pages[BLOCK / 64];
-    check(ostore_block_pages(&st, o->rec, block, pages) == 0, "a block of zeros' pages");
+    check(ostore_block_pages(&st, o->rec, block, pages, NULL) == 0, "a block of zeros' pages");
     for (uint32_t w = 0; w < BLOCK / 64; w++) {
         check(pages[w] == 0, "a block of zeros has no page");
     }
@@ -3924,6 +3924,32 @@ static void adopt_spills(void) {
     }
 }
 
+/* The same upper nodes serve adjacent holes. A failed replacement can
+ * clobber the decoded node, so retrying the old group must read it again. */
+static void scan_groups(void) {
+    struct ostore_scan scan = { 0 };
+    uint64_t           pages[BLOCK / 64];
+    plan_reads = 0;
+    check(
+        !ostore_block_pages(&st, 2, 16, pages, &scan) && !pages[0] && plan_reads == 2,
+        "read both upper levels");
+    check(
+        !ostore_block_pages(&st, 2, 17, pages, &scan) && pages[0] == 1 && plan_reads == 3,
+        "read only the sparse leaf");
+    reports_allowed = 1;
+    bad_read = 4;
+    check(
+        ostore_block_pages(&st, 2, 17, pages, &scan) == OSTORE_E_IO && plan_reads == 5,
+        "check the leaf again even with a verified parent");
+    check(
+        ostore_block_pages(&st, 2, 620, pages, &scan) == OSTORE_E_IO && plan_reads == 7,
+        "both copies of the next group failed");
+    bad_read = reports_allowed = 0;
+    check(
+        !ostore_block_pages(&st, 2, 17, pages, &scan) && pages[0] == 1 && plan_reads == 9,
+        "reread the displaced parent and leaf");
+}
+
 /* Two changing relatives, three different level-two groups. Leave an
  * older revision pinned across the flush, then compare with recovery. */
 static void stream_relatives(void) {
@@ -3934,6 +3960,7 @@ static void stream_relatives(void) {
     m_write(0, 620, BLOCK);
     m_write(0, 1400, BLOCK);
     check(m_clone(0) == 3, "shared tree");
+    scan_groups();
     op_flush(0);
     uint64_t           free = st.free_pages;
     struct ostore_pin  pin = { 0 };
