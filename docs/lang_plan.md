@@ -77,8 +77,6 @@ in ordinary G arguments. Keep [native adapters](../src/std/mailbox.g)
 where a device or a foreign peer dictates the wire format. As each
 caller moves, delete obsolete builtins, lowering, tests and docs together.
 
-- Audit `read`, `write` and `duplicate` across fixtures and generated
-  programs. Move checks of raw ABI behavior to native tests where appropriate.
 - Try decoding the gateway's short and full boot records at the protocol
   boundary. Preserve length and attachment checks. Retire `padded` if
   the [gateway](../src/sys/gateway.g) no longer needs runtime support.

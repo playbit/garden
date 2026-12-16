@@ -1159,11 +1159,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             em->packet_send_tag = msg_tag(em, type_new(em->ck, TY_ARR, TY_BYTE, 0));
             em->packet_tag = msg_tag(em, t);
             eline(em, "%s.r0 = %s.r1 = g_split(%s, %u);", out, out, values[0], em->packet_tag);
-        } else if (strcmp(bi->name, "std.mailbox.duplicate") == 0) {
-            eline(
-                em, "%s.v = cell_cap_clone(*%s, SYS_RIGHT_SEND | SYS_RIGHT_RECV);", out, values[0]);
-            eline(em, "%s.tag = %s.v > 0;", out, out);
-            eline(em, "if (!%s.tag) %s.v = 0;", out, out);
         } else if (strcmp(bi->name, "std.mailbox.prefetch") == 0) {
             em->prefetch = true;
             eline(em, "%s = g_bedrock_prefetch(g_chan_at(*%s), %s);", out, values[0], values[1]);
@@ -1171,7 +1166,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(
                 em,
                 "%s = g_mail_write(g_chan_at(*%s)->bedrock_w, g_slice_data(&%s), g_slice_len(&%s), "
-                "0, "
                 "0);",
                 out,
                 values[0],
@@ -1186,7 +1180,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(
                 em,
                 "if (%s > 0) %s = g_mail_write(g_chan_at(*%s)->bedrock_w, "
-                "g_slice_data(&%s), g_slice_len(&%s), %s, 0);",
+                "g_slice_data(&%s), g_slice_len(&%s), %s);",
                 out,
                 out,
                 values[0],
@@ -1234,28 +1228,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "%s.r1.tag = %s.r0 > 0;", out, out);
             eline(em, "%s.r1.v = %s.r1.tag ? %s.r0 : 0;", out, out, out);
             eline(em, "if (%s.r1.tag) %s.r0 = 0;", out, out);
-        } else if (strcmp(bi->name, "std.mailbox.read") == 0) {
-            eline(em, "%s.r1.v = 0;", out);
-            eline(
-                em,
-                "%s.r0 = g_mail_read(*%s, %s.data, %s.len, &%s.r1.v);",
-                out,
-                values[0],
-                values[1],
-                values[1],
-                out);
-            eline(em, "%s.r1.tag = %s.r1.v > 0;", out, out);
         } else {
-            eline(
-                em,
-                "%s = g_mail_write(*%s, g_slice_data(&%s), g_slice_len(&%s), %s.tag ? %s.v : 0, "
-                "SYS_MSG_NOW) >= 0;",
-                out,
-                values[0],
-                values[1],
-                values[1],
-                values[2],
-                values[2]);
+            refuse(em, E_SCHEMA, "Schema", "unknown std.mailbox operation");
         }
         return;
     }

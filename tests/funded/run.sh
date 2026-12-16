@@ -16,14 +16,19 @@ check() {
     "$@" > "$dir/console" 2>&1 || { cat "$dir/console"; exit 1; }
     cat "$dir/console"
     grep -q "^$expected" "$dir/console"
-    grep -q '^funded starts passed' "$dir/console"
     grep -Eq 'cell [0-9]+: exit 0:' "$dir/console"
 }
 
 check 'Instance alone' ./run.sh incognito=1 first=5 prog="$counter" "$parent" "$counter" "$empty" "$note" "$bytes" "$starter"
+grep -q '^funded starts passed' "$dir/console"
 
 line="console=hvc0 share=garden driver_async_probe=virtio-pci first=5 prog0=/garden/$counter"
-line="$line quic=0 gateway=0 peer=1 vault=1 gpu=0 fs=0 -- /garden/$parent /garden/$counter /garden/$empty /garden/$note /garden/$bytes /garden/$starter"
-check 'Instance with UDP and ports' _build/vzrun _build/linux/Image _build/initramfs.cpio \
-    "$line" 2048 4 "share=$PWD" disk=_build/store.img incognito=1 display=1 background=1 gpu=1 \
-    "agent=$PWD/$dir/agent" "peer=$PWD/$dir/peer" "vault=$PWD/$dir/vault"
+line="$line quic=0 gateway=0 peer=1 vault=1 gpu=0 fs=0 -- /garden/$parent /garden/$counter /garden/$empty /garden/$note /garden/$bytes"
+devices() {
+    check "$1" _build/vzrun _build/linux/Image _build/initramfs.cpio \
+        "$line /garden/$2" 2048 4 "share=$PWD" disk=_build/store.img incognito=1 display=1 background=1 gpu=1 \
+        "agent=$PWD/$dir/agent" "peer=$PWD/$dir/peer" "vault=$PWD/$dir/vault"
+}
+devices 'Instance with UDP and ports' "$starter"
+grep -q '^funded starts passed' "$dir/console"
+devices 'bootports: five duplex clones without delegation' _build/tests/bootports.bin
