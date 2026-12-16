@@ -28,13 +28,29 @@ def exercise(profile, native=False):
     disk = BUILD / (name + ".store.img")
     tree = profile / "src"
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns("tests", "c", ".base"))
-    # F12 faults only this staged Home, after it has received real Input.
+    # Only the staged Home handles these test keys. Fail a replacement
+    # before its first frame, exit cleanly, or fault after real Input.
     driver = tree / "sys/desktop.g"
     text = driver.read_text()
     hook = "fn oninput c ref Caps, r InputRecord = {"
     assert text.count(hook) == 1
-    driver.write_text(text.replace(hook, hook + '''
-  if r.kind == Key && r.code == 88 && r.value == 1 then panic "test: replace Home"'''))
+    start = "  host.mode = try display.info host.Mode c.display"
+    assert text.count(start) == 1
+    driver.write_text(text.replace(hook, hook + """
+  if r.kind == Key && r.value == 1 then {
+    if r.code == 68 then {
+      fail_next = true
+      commit fail_next
+      panic "test: lose Home"
+    }
+    if r.code == 87 then exit 0
+    if r.code == 88 then panic "test: replace Home"
+  }""").replace(start, start + """
+  if fail_next then {
+    fail_next = false
+    commit fail_next
+    panic "test: replacement failed"
+  }""") + "\npersist fail_next bool\n")
     bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
     source = (ROOT / "src/c/source.binary.g").read_text().strip()
     (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
@@ -69,11 +85,19 @@ fn main ready wchan int = {
 
 fn helper tx wchan int = {
   try send tx 1
-  select { until (monotime () + 400000000000) => exit 0 }
+  var count = 0
+  loop {
+    count = count + 1
+    print "headless tick " count "\\n"
+    select { until (monotime () + 250000000) => { } }
+  }
 }
 """)
     app = (ROOT / "src/tests/clicker.g").read_text().replace("4000000000 +", "400000000000 +")
-    app = app.replace('for c in "none" { push t c }', 'digits t (revision ())')
+    # A stale scene from the same slot cannot satisfy the next visit.
+    app = app.replace('for c in "none" { push t c }', """digits t (revision ())
+    for c in " at " { push t c }
+    digits t (visits - 1000)""")
     (tree / "editor.g").write_text(app.replace("  let ring =", """  visits = visits + 1
   commit visits
   print "edition " (revision ()) " visit " visits "\\n"
@@ -124,22 +148,68 @@ fn helper tx wchan int = {
     def jobs():
         return log().count("cc-service: build ")
 
-    def clipboard():
-        def replace():
-            before = cell_records(name)
-            marker = "replacement compositor presented its first frame"
-            count = log().count(marker)
-            garden("input", "key 88 down", "key 88 up")
-            eventually(lambda: log().count(marker) > count, "replacement presentation")
-            conversation()
-            after = cell_records(name)
-            assert before["#system.home"] != after["#system.home"]
-            for label, identity in before.items():
-                if label != "#system.home":
-                    assert after[label] == identity, (label, before, after)
-            print("Home replaced", before["#system.home"], after["#system.home"],
-                  "clipboard", after["#clipboard"], flush=True)
+    def counter():
+        ticks = re.findall(r"headless tick (\d+)", log())
+        return int(ticks[-1]) if ticks else 0
 
+    def check_counter(before):
+        # A tick during the restart says nothing about progress after it.
+        tick = counter()
+        eventually(lambda: counter() > tick, "counter after replacement")
+        assert cell_records(name)["#system#0"] == before["#system#0"]
+        print("counter", before["#system#0"], tick, "->", counter(), flush=True)
+
+    def loans(records):
+        init = records["/garden/_build/apps/init.bin"][0]
+        held = garden("caps", str(init))
+        home = garden("caps", str(records["#system.home"][0]))
+        result = {}
+        for kind in ("Display", "Memory"):
+            loan = re.search(rf"slot (\d+): {kind} .*?object (\d+), [^\n]+, lent", held)
+            assert loan, held
+            borrowed = rf": {kind} .*?object {loan[2]}, [^\n]+, borrowed"
+            if kind == "Memory":
+                borrowed += r", \d+ bytes, mapped at "
+            assert re.search(borrowed, home), home
+            result[kind] = loan.groups()
+        return result
+
+    def replace():
+        before = cell_records(name)
+        lent = loans(before)
+        marker = "desktop: replacement compositor presented its first frame"
+        count = log().count(marker)
+        garden("input", "key 88 down", "key 88 up")
+        eventually(lambda: log().count(marker) > count, "replacement presentation")
+        assert log().count("test: replace Home") > count
+        conversation()
+        after = cell_records(name)
+        assert loans(after) == lent
+        for label, identity in before.items():
+            if label in ("#system.home", "notes"):
+                assert after[label] != identity, (label, before, after)
+            else:
+                assert after[label] == identity, (label, before, after)
+        check_counter(before)
+        print("Home replaced", before["#system.home"], after["#system.home"],
+              "clipboard", after["#clipboard"], "loans", lent, flush=True)
+        return after
+
+    def end_session(key):
+        pid = int((BUILD / (name + ".pid")).read_text())
+        garden("input", f"key {key} down", f"key {key} up")
+
+        def stopped():
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            return False
+
+        eventually(stopped, "desktop shutdown")
+        return log()
+
+    def clipboard():
         def shown(text):
             def check():
                 scene = garden("tree")
@@ -210,7 +280,7 @@ fn helper tx wchan int = {
         wait(f"edition {revision} visit {visit}\n")
         live = re.findall(r"cell (\d+): notes, (?:waiting|runnable)", garden("cells"))
         assert len(live) == 1 and f"cell {live[0]} runs notes" in out, out
-        assert any(f"cell/{live[0]}/node/" in row and f'"clicked: {revision}"' in row
+        assert any(f"cell/{live[0]}/node/" in row and f'"clicked: {revision} at {visit}"' in row
                    for row in garden("tree").splitlines()), out
         assert f"pin app/notes: {code}" in garden("binaries")
         print("edition", revision, "visit", visit, "builds", jobs(), out.strip(), flush=True)
@@ -255,7 +325,13 @@ fn helper tx wchan int = {
         garden("src", "commit", "edit", "Revision two")
         two = garden("src", "hash", "main", "editor.main").split()[1]
         assert one != two
+        before = cell_records(name)
         cell = launch(two, 2, 3)
+        after = cell_records(name)
+        assert before["notes"] != after["notes"]
+        for label in ("#system.home", "#clipboard", "#system#0"):
+            assert before[label] == after[label]
+        check_counter(before)
         assert "is paused" in garden("pause", cell)
         assert "is running" in garden("resume", cell)
         assert jobs() == 2
@@ -271,11 +347,17 @@ fn helper tx wchan int = {
         assert f"cell {cell}: notes, " in garden("cells")
         assert f"pin app/notes: {two}" in garden("binaries")
         assert "(-7)" in garden("retire", "notes", ok=False)
+        after = replace()
+        wait("edition 2 visit 4\n")
+        slot = after["notes"][0]
+        eventually(lambda: any(f"cell/{slot}/node/" in row and '"clicked: 2 at 4"' in row
+                               for row in garden("tree").splitlines()), "reconnected notes scene")
+        assert jobs() == 2
         garden("collect")
         garden("src", "export", tree)
         garden("halt")
         boot(desktop)
-        cell = launch(two, 2, 4)
+        cell = launch(two, 2, 5)
         assert jobs() == 0
         subprocess.run(["node", "host/macos/profile.mjs", BUILD / (name + ".vault"), secret],
                        cwd=ROOT, check=True, timeout=20)
@@ -284,7 +366,15 @@ fn helper tx wchan int = {
         launch(two, 2, 1)
         assert jobs() == 0
         assert "exited with 0" in garden("start", "-w", "5", "plain.main", "plain")
-        garden("halt")
+        ended = end_session(87)
+        assert "cell 0: exit 0:" in ended and "cell 11: exit 0:" in ended, ended[-2500:]
+        assert ended.count("is Home: the Display and the Input") == 1
+        boot(desktop)
+        failed = end_session(68)
+        assert "test: replacement failed" in failed and "cell 11: exit 1:" in failed, failed[-2500:]
+        assert failed.count("is Home: the Display and the Input") == 2
+        assert "replacement compositor presented" not in failed
+        print("Intentional exit and failure before replacement presentation passed", flush=True)
         if native:
             native_clipboard(desktop)
 

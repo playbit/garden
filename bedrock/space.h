@@ -30,7 +30,7 @@ struct window {
 };
 /* A window's flags. */
 #define WINDOW_WRITABLE 1u /* the capability has WRITE: a store opens the window */
-#define WINDOW_OPEN     2u /* the grant is writable: a store came, no commit since */
+#define WINDOW_OPEN     2u /* opened by a store, writable unless its Space is frozen */
 /* What the cell's VM has for the window, which is what the window's record
  * says but while the VM is busy (bedrock/cell.h, vm_busy): these two outlive
  * the window's release, being the VM's state and not the mapping's. */
@@ -38,8 +38,7 @@ struct window {
 #define WINDOW_UNSETTLED 8u /* the record changed while the VM was busy: the grant */
                             /* is not what the record says until the cell's thread */
                             /* settles it (space_vm_busy) */
-#define WINDOW_FROZEN 16u   /* was open before the publisher closed writable aliases */
-#define WINDOW_VM     (WINDOW_SLOT | WINDOW_UNSETTLED)
+#define WINDOW_VM (WINDOW_SLOT | WINDOW_UNSETTLED)
 
 #ifdef BEDROCK_RING_TEST
 extern uint32_t space_test_limit;
@@ -68,8 +67,9 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s);
 int64_t space_op_discard(struct cell* c, const struct sys_slot* s);
 int64_t space_op_grow(struct cell* c, const struct sys_slot* s);
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s);
-/* Hold the lock across both calls. On success the publisher owns the
- * decision. Finish once, even if the caller is stopping. */
+/* Preparation may drop the lock. Keep it from decision through publication. On
+ * success the publisher owns the decision. Finish once, even if the caller is
+ * stopping. */
 int64_t space_commit_decide(struct cell* c, const struct sys_slot* s);
 int64_t space_publish(void);
 

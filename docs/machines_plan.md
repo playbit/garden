@@ -2,18 +2,19 @@
 
 ## One Garden across many instances
 
-Sign in to Home in two VMs on the same Mac. Both show the same Source
-refs and files. Both list two instances. Start three hosted instances
-and sign them in to the same account. Every Home now lists five,
+Sign in to Home in two VMs on the same Mac and approve both devices
+for the same personal Space. After sync both show the same Source refs
+and files. Both list two instances. Start three hosted instances
+and sign them in to the same account. Every connected Home now lists five,
 including any that run without a desktop. Each display can show a
 different page. Each instance runs its own tree of cells.
 
-This is the [account model](project.md#the-vision) we want to support.
-One person's Garden spans all those instances. The source graph is
-global. The account owns its index, refs, file systems and other data.
-An instance can keep a local replica and work offline. Updates must
-converge after reconnection. Seeing a peer does not imply its latest
-changes have arrived.
+This is [one Garden](project.md#the-vision). The source graph is global.
+A personal [Space](spaces.md) can hold my index. Source owns ref history
+and merges. I can begin offline and add a Playbit account later.
+Signing in can locate my Garden. A trusted device or recovery procedure
+must authorize access to its private data. I can run a hosted worker
+with just its job inputs.
 
 Now run a test on the Mac in the studio from a laptop. The studio Mac
 has a boot configuration called `dev`. This is **proposed CLI syntax**.
@@ -28,10 +29,10 @@ garden halt -n studio/dev
 Use `dev` locally or `playbit/dev` on a hosted machine. The same CLI
 and MCP operations should work wherever the system offers them.
 
-**Decided 2026-12-15.** Start with remote management. Running an
-instance on a host requires no change to G programs. Later a
-program can choose where to start a worker and communicate with it over
-a Channel. The two operations have different owners and lifetimes.
+Remote management and [direct Channels](#25-paths) can proceed
+independently. Two running programs can talk before a G program can
+start a remote worker. Booting an instance and starting a worker
+have different owners and lifetimes.
 Neither moves a running cell ([migration](hypercell.md)).
 
 The earlier placement and link decisions date from 2026-12-10.
@@ -80,7 +81,8 @@ flowchart LR
   M["Two VMs on one Mac"] -->|Sign in| A["One account"]
   H["Three hosted VMs"] -->|Sign in| A
   A -->|Current membership and changes| L["Instances in each Home<br/>five rows"]
-  A -->|Source refs and file systems| R["Local replicas on each instance"]
+  S["Space authority"] -->|Approve selected devices| R["Enrolled replicas"]
+  R <-->|Sync within grants| T["Other enrolled replicas"]
 ```
 
 The AP's [Joined and Presence](../ap/protocol.md) supply a snapshot
@@ -90,6 +92,13 @@ running instance, including the local one. A reboot starts a new
 instance even if the name and disk are reused. Never apply an old
 selection or cell action to a new boot. Listing an instance grants no
 right to inspect it, run code or read its data.
+
+Keep a [saved machine](spaces.md#what-a-fileref-names) across boots.
+Resolve it to a verified device and current boot before acting.
+A nearby peer can be available for one conversation without joining
+the account list. A saved service can move to a different machine.
+Check the provider, protocol and permission again on reconnect. A lost
+job reply needs a receipt or an explicit decision before resubmission.
 
 Keep discovery independent of replication. Today the
 [store binding](../src/sys/ap/store.g) requires a unique other peer in
@@ -191,7 +200,7 @@ constraints.
   can be supplied. For example, a training job needs access to its
   dataset and output directory as well as a GPU. Prefer an eligible
   instance that already has the data. Open fresh scoped connections
-  there. An account file reference identifies the selection but only
+  there. A FileRef identifies the selection but only
   an authorized provider can supply access.
 - Put job-specific configuration in a [G launch function](system.md#what-a-program-needs).
   For example, select a training entry by hash and ask for 80 GiB of
@@ -210,6 +219,16 @@ Each instance runs a link cell. It holds the local end of every Channel
 that crosses and relays its messages to the link cell of the other
 instance. Bedrock sees local Channels on both sides and does not change.
 [The rules a link keeps](concurrency.md#61-channels-between-machines)
+
+With [explicit receive demand](cells_plan.md#explicit-receive-demand),
+delete the early-message backlog, polling loop and replay branch in
+[`sys.link`](../src/sys/link.g). Pull from each attached reader only
+when its four-record window has room. Try passing Channel 0's reader
+directly at spawn and remove the `ready` exchange if it serves no
+other purpose. Keep one opening offer in flight. Check prefilled
+offers and attached readers followed by live traffic, stalled sinks,
+lost acknowledgements and close in the [link tests](../src/tests/link.g).
+Keep the wire protocol, retry and sequence rules unchanged.
 
 ```mermaid
 sequenceDiagram
@@ -276,17 +295,21 @@ ethernet cable moved to a different switch port".
 
 ### 2.5 Paths
 
-**Decided:** machines that are apart relay through the AP first. Two
-Macs on a cable or on one network use plain QUIC over IP, which for a
-cable is Thunderbolt Bridge, with no kernel extension.
+Prefer a verified direct path. The AP can help with rendezvous and relay
+where available. Two strangers on a LAN must be able to communicate
+without it. Start by proving reachability between two actual Mac hosts.
+The guest NIC uses NAT and today's QUIC cell only connects out.
 
 - **The relay** needs nothing new of QUIC, since both instances connect
   out. A link's frames are small, as a topic's messages are expected to
   be, and bulk data goes through the blob store by hash.
 - **Sealed frames.** The two instances seal a link's frames so that the
   relay cannot read them. [Account derivation and handshake](../ap/guest.md#channels-between-instances)
-- **A direct path** needs the QUIC cell to listen for a connection, which
-  is new work, so it comes after the relay (step 7).
+- **A direct path** needs its own reviewed offline pairing. Discovery
+  suggests a route. Both people approve the scope of the conversation.
+  The AP adapter's shared account key is unavailable here. Retain the
+  [same link state](concurrency.md#across-two-instances) across path
+  changes to the same verified peer within the lease.
 - **rdma-anywhere** ([nbald/rdma-anywhere](https://github.com/nbald/rdma-anywhere))
   was read and set aside: it needs a Thunderbolt cable, a kernel
   extension with SIP off on a Mac, and is GPL-2.0. Its one-sided read and
@@ -301,7 +324,7 @@ can run only one at a time. Each has its own store and boot selection.
 A stopped entry in the host's `garden instances` inventory can be
 booted again. It has no row in Home's live list. Destroying a hosted
 configuration removes its local state and can lose unsynced changes.
-It must never issue deletes against the account's refs or files.
+It must never issue deletes against shared refs or files.
 
 For example, a person could resize a server between runs.
 
@@ -332,7 +355,10 @@ flowchart LR
   S2 --> S3["3 · A link through the AP"]
   S3 --> S4["4 · The G model on another machine"]
   S3 --> S5["5 · A start on another instance"]
-  S3 --> S7["7 · A direct path"]
+  S2 --> S7["7 · A direct path"]
+  S7 --> D["Draw together on a LAN"]
+  S7 --> R["Change routes within a lease"]
+  S3 --> R
   S5 --> S6["6 · Choosing a machine"]
   S6 --> S8["8 · Place a worker on a hosted instance"]
   P --> S8
@@ -375,8 +401,10 @@ hosted instances until the host is available.
    goes from two to five rows, then four when one signs out. Rejoin,
    reboot under the same name and switch accounts. Check that rows
    never duplicate, cross accounts or retarget an old cell action.
-2. **Data.** Change a ref on one instance and a file on another. Verify
-   the same ref and contents on all five after sync, including a late
+2. **Data.** Verify a signed-in but unenrolled device cannot open the
+   private index. Approve all five for this trial. Change a ref on one
+   instance and a file on another. Verify the same ref and contents
+   on all five after sync, including a late
    joiner. Disconnect one, make independent edits, reconnect and check
    convergence under the respective merge rules. Halt one and verify
    the other four retain the data.
@@ -384,7 +412,8 @@ hosted instances until the host is available.
 ### Placing workers from G
 
 Keep the existing step numbers for the Channel and placement work.
-Steps 0 through 3 are built. Hosted management can ship before step 5.
+Steps 0 through 3 are built. Start step 7 now, independently of worker
+placement and hosted management.
 
 0. **The rules a Channel keeps.** Written down as
    [concurrency.md 6.1](concurrency.md#61-channels-between-machines),
@@ -427,15 +456,14 @@ Steps 0 through 3 are built. Hosted management can ship before step 5.
    messages, a short cut, reconnect, a second account and lasting cuts
    in both directions and either alone. [Round trip and useful throughput](measurements/ap-link.md)
    include runs on two Macs over Wi-Fi and on one Mac.
-4. **The G model on another machine.** **Decided:** the first real cell.
-   Home's Channel to `llm` reaches the `llm` cell of another instance of
-   the account. That cell is a system cell its own init starts, so this
+4. **The G model on another machine.** Home obtains a grant to use an
+   existing `llm` service. The destination starts that cell, so this
    step makes no start, and the weights reach its instance through its
    own blob store by hash ([llm_plan.md](llm_plan.md)). Acceptance: a
    thread in Home on a laptop is answered by the model on pbmini2, with
    tokens per second beside the local figure.
-5. **A start on another instance.** An Instance capability for a far
-   instance, whose init makes the root start. The start names the program
+5. **A start on another instance.** The destination's authorized starter
+   admits the worker as a root. The start names the program
    by its code hash and brings its source hash, which the spawner's
    instance looks up among the source it holds, as a build by code hash
    does. The far instance fetches that source when it lacks it, builds
@@ -447,14 +475,21 @@ Steps 0 through 3 are built. Hosted management can ship before step 5.
    which did not hold the program. It ends when its handle drops. When
    the link is cut for longer than the grace period, in both directions
    or in one, it ends before its spawner hears CLOSED.
-6. **Choosing a machine.** Use account membership with the placer
+6. **Choosing a machine.** Give eligible instances to the placer
    and its policy function (2.2). Ask for a GPU and 8 GiB. Verify the
    selected machine has both. Then require a dataset only one of two
    qualifying machines can open. Verify that machine runs the job.
    When neither can supply all requirements, the start returns `None`.
-7. **A direct path.** The QUIC cell listens, and two instances on one
-   network or cable connect without the relay. Acceptance: the round
-   trip over Thunderbolt Bridge, measured beside the relay's.
+7. **A direct path.** [Two-host delivery](measurements/direct-link.md)
+   works over a dedicated cable using the Mac peer ports and a test
+   adapter. This proves reachability only. Next, review offline pairing
+   and the separate application grant, then pass the
+   [two strangers test](spaces.md#acceptance-test-for-two-strangers)
+   including decline. Exercise [Sketch](sharing_plan.md#two-people-drawing-together)
+   with local windows. Separately, on peers eligible for both routes,
+   cut each path during a transfer. Verify ordered delivery exactly
+   once within the lease and a fresh conversation after expiry or reboot.
+   Compare direct and relayed round trips.
 8. **Place a worker on a hosted instance.** Let the placer request a
    named size through the host service (2.6). Check the worker obeys
    the same lease and Channel rules as in step 5 and the host records

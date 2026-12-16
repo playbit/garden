@@ -148,7 +148,7 @@ int64_t host_thread_start(struct cell* c) {
 }
 
 void host_wake(volatile uint32_t* word) {
-    if (linux_futex_wake(word, 1) < 0) {
+    if (linux_futex_wake(word, INT32_MAX) < 0) {
         bedrock_die("futex wake failed");
     }
 }

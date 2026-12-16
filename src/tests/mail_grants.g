@@ -8,7 +8,7 @@ type Grants = rec
   onward opt cap Mailbox,
   stream opt cap Mailbox
 
-type Nested = rec input rchan int
+type Nested = rec input rchan int, output wchan int
 
 fn release handle cap Any = { drop handle }
 

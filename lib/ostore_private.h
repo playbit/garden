@@ -18,26 +18,22 @@ void ostore_return_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n,
 struct ostore_private {
     uint64_t          rec, block;
     struct ostore_ptr base, leaf;
-    /* A checked prepare retains the unused ends of its node pair and
+    /* A checked or frozen write retains the unused ends of its node pair and
      * unspent run credits. Dropping the leaf restores the same promise. */
     struct ostore_range retained[2];
     uint32_t            credit;
 };
 
-/* After cancelling a resident proposal, its just-encoded node supplies
+/* When resuming a resident write, its just-encoded node supplies
  * the places. Otherwise pass NULL to verify the inventory from storage. */
 int ostore_resume(
     struct ostore*             s,
     struct ostore_private*     work,
     struct ostore_pair*        pair,
     const struct ostore_block* cached);
-int64_t ostore_check_work(struct ostore* s, const struct ostore_private* work);
 int64_t ostore_reload(
     struct ostore* s, const struct ostore_private* work, uint8_t* dst, struct ostore_block* node);
 void ostore_abandon(struct ostore* s, struct ostore_private* work);
-/* Adopt without a data reservation. Direct adoption verifies before
- * taking a transaction position. A failed plan must be cancelled. */
-int64_t ostore_tx_adopt(struct ostore* s, struct ostore_private* work);
 
 /* One proposed top per publish handle, regardless of the number of edits.
  * Keep this storage, the path pairs and edits alive independently of the
@@ -69,6 +65,7 @@ struct ostore_plan {
  * last step and the admitted births and retirements under the same lock.
  * marks covers the combined OSTORE_OWED debt of that metadata. */
 void    ostore_plan_begin(struct ostore* s, struct ostore_plan* plan);
+int64_t ostore_tx_adopt(struct ostore* s, const struct ostore_private* work);
 int64_t ostore_decide(struct ostore* s, int publish, uint64_t marks);
 int     ostore_plan_step(struct ostore* s);
 /* After successful publication, drop the edit without rereading it. */

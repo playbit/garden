@@ -273,6 +273,7 @@ struct object {
             bool     start_root; /* Space: ownerless NEW record awaiting a successful CELL_SPAWN */
             bool     retiring_root;  /* Space: init opened this inactive label root to retire it */
             bool     labelled_store; /* the default-store derivation below was checked by Bedrock */
+            uint32_t freeze;         /* Space preparation, including waiters (space.c) */
             uint64_t table_root[2];  /* key for named tables on disks written before owners */
             /* A Cell (docs/mailbox.md 6): the slot and the incarnation that ran in
              * it when the object was made, so that a drop after the slot was
