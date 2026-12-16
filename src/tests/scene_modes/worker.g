@@ -12,10 +12,9 @@ fn main startup cap Mailbox = {
   let shows = try memcreate (W * H * 4)
   let reads = clone shows
   let px = try map reads
-  let gputx, gpurx = std.mailbox.split std.wgpu.Note startup
   let down, inbox = channel scene.Msg 16
   let out, up = channel host.Up
-  let _ = try spawn cell scene.worker.serve gputx gpurx down up (u32 W) (u32 H) shows
+  let _ = try spawn cell scene.worker.serve startup down up (u32 W) (u32 H) shows
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
