@@ -1401,10 +1401,8 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     }
     uint64_t id[2];
     store_random_id(id);
-    int64_t space = store_space_create(
+    int64_t space = store_try_create(
         id, s->a, s->b | SYS_SPACE_DELETABLE, under); /* new: born at a commit */
-    if (space == SYS_E_FULL && (s->flags & SYS_REPORT_DISK_FULL) && !store_owned_create_room())
-        return SYS_E_DISK_FULL;
     if (space < 0) {
         return space;
     }
@@ -1661,7 +1659,7 @@ int64_t space_op_grow(struct cell* c, const struct sys_slot* s) {
     if ((cap->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
-    return store_space_grow(object_at(cap->object)->space, s->b, s->flags);
+    return store_space_grow(object_at(cap->object)->space, s->b);
 }
 
 /* Check every range and committed leaf before changing a grant or reservation.
@@ -1720,7 +1718,7 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
     for (uint32_t i = 0; i < BLOCK_WORDS; i++)
         after[i] = (pending[cap->object][i] & ~selected[i]) | needed[i];
     if (!store_paths(space, groups_of(after)))
-        return SYS_E_FULL;
+        return SYS_E_DISK_FULL;
     discard_windows(space, selected);
     discard_units(space, selected);
     store_space_state(space)->object = cap->object;
@@ -1853,7 +1851,7 @@ static enum space_access unit_dirty(struct cell* c, const struct window* win, ui
     uint64_t after[BLOCK_WORDS];
     memcpy(after, pending[object], sizeof after);
     after[index / 64] |= SYS_U64(1) << (index % 64);
-    int64_t r = store_admit(space, index, groups_of(after));
+    int64_t r = store_try_admit(space, index, groups_of(after));
     if (r == SYS_E_IO)
         return SPACE_ACCESS_UNREADABLE;
     if (r == SYS_E_FULL)
@@ -1983,8 +1981,9 @@ static enum space_access try_store(struct cell* c, uint64_t ipa) {
  * most two spill attempts on disk pressure, then use disk_admission's
  * bound. A batch may drop the lock. Resolve the window afresh each time. */
 enum space_access space_store(struct cell* c, uint64_t ipa) {
-    uint64_t incarnation = c->incarnation, idle = 0;
-    uint32_t spills = 0, batches = 0;
+    struct store_pressure pressure = { 0 };
+    uint64_t              incarnation = c->incarnation;
+    uint32_t              spills = 0;
     for (;;) {
         enum space_access result = try_store(c, ipa);
         if (result != SPACE_ACCESS_DISK)
@@ -1998,7 +1997,7 @@ enum space_access space_store(struct cell* c, uint64_t ipa) {
                 return SPACE_ACCESS_UNREADABLE;
             spills = 2;
         }
-        if (batches++ == 16 || !bedrock_reclaim_batch(&idle))
+        if (!store_recover(&pressure))
             return result;
         if (c->incarnation != incarnation || c->stopping)
             return SPACE_ACCESS_DEAD;
@@ -2375,23 +2374,18 @@ int64_t space_commit_decide(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID;
     struct cap*    consume[SYS_TX_DELETES_MAX];
     struct commit* tx = &publisher;
-    for (unsigned attempt = 0; attempt < 2; attempt++) {
-        if (c->stopping)
-            return SYS_E_INVALID;
-        int64_t r = commit_check(c, s, tx, consume);
-        if (r < 0)
-            return r;
-        if (store_commit_room(tx->births, tx->deletes))
-            break;
-        if (attempt)
-            return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
-        (void)bedrock_flush_wait(); /* recheck both lists after any unlock */
-    }
+    if (c->stopping)
+        return SYS_E_INVALID;
+    int64_t r = commit_check(c, s, tx, consume);
+    if (r < 0)
+        return r;
+    if (!store_commit_room(tx->births, tx->deletes))
+        return SYS_E_DISK_FULL;
     tx->start = bedrock_now_ns();
     commit_close(tx->spaces, tx->count);
     store_plan_begin();
-    int64_t r = commit_write(tx);
-    bool    publish = !r && !c->stopping;
+    r = commit_write(tx);
+    bool publish = !r && !c->stopping;
     if (store_decide(publish, tx->births, tx->deletes) < 0 || !publish) {
         (void)store_tx_end();
         commit_restore(tx);
@@ -2624,7 +2618,7 @@ int64_t space_start_check(uint32_t heap, uint32_t store, const char* name) {
     if (replicator_writes(h->space) || replicator_writes(s->space))
         return replicator_busy(name);
     uint32_t births = (uint32_t)h->start_root + (uint32_t)s->start_root;
-    return store_commit_room(births, 0) ? 0 : SYS_E_FULL;
+    return store_start_room(births) ? 0 : SYS_E_FULL;
 }
 
 static void start_birth(struct object* o) {

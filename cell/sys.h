@@ -537,7 +537,8 @@
 #define SYS_EXTENT_BLOCKS SYS_U64(0x80000)
 /* Spaces in one COMMIT: a 512-byte list of handles in the cell's RAM. */
 #define SYS_TX_SPACES_MAX 64
-/* Up to 16 unlinks fit above the smallest device's reclamation floor. */
+/* Bound retirement work per COMMIT. At ordinary exhaustion the smallest
+ * volume has 511 pages above the floor. Sixteen unlinks can need 704. */
 #define SYS_TX_DELETES_MAX 16
 /* COMMIT's slot flag: the doorbell returns after the flush, so the
  * revisions are on the drive. Without it, after the writes; the flush

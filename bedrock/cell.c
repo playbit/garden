@@ -2671,21 +2671,25 @@ static int64_t op_random(struct cell* c, const struct sys_slot* s) {
     return got == (int64_t)s->b ? 0 : SYS_E_IO;
 }
 
-/* Only an opted-in store reservation refusal can request cleanup. One
- * batch before each retry and at most 16 batches (1,024 walk steps, the
- * maximum dirty blocks in one commit) bound the work of one caller. */
+/* Retry the entire slot after any unlock. Keep physical refusals
+ * distinct until the cell's choice of error at the boundary. */
 static int64_t disk_admission(struct cell* c, const struct sys_slot* s) {
-    uint64_t idle = 0;
-    for (uint32_t batch = 0;; batch++) {
+    struct store_pressure pressure = { 0 };
+    for (;;) {
         int64_t r;
         switch (s->op) {
-            case SYS_OP_SPACE_CREATE: r = space_op_create(c, s); break;
-            case SYS_OP_SPACE_GROW:   r = space_op_grow(c, s); break;
-            case SYS_OP_COMMIT:       r = space_op_commit(c, s); break;
-            default:                  bedrock_die("bug: unexpected disk admission op");
+            case SYS_OP_SPACE_CREATE:  r = space_op_create(c, s); break;
+            case SYS_OP_SPACE_GROW:    r = space_op_grow(c, s); break;
+            case SYS_OP_SPACE_DISCARD: r = space_op_discard(c, s); break;
+            case SYS_OP_COMMIT:        r = space_op_commit(c, s); break;
+            default:                   bedrock_die("bug: unexpected disk admission op");
         }
-        if (r != SYS_E_DISK_FULL || batch == 16 || !bedrock_reclaim_batch(&idle))
+        if (r != SYS_E_DISK_FULL)
             return r;
+        if (!store_recover(&pressure))
+            return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
+        if (c->stopping)
+            return SYS_E_INVALID;
     }
 }
 
@@ -2755,13 +2759,13 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_CAP_DROP:         return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
         case SYS_OP_SPACE_CREATE:
         case SYS_OP_SPACE_GROW:
+        case SYS_OP_SPACE_DISCARD:
         case SYS_OP_COMMIT:           return disk_admission(c, s);
         case SYS_OP_SPACE_OPEN:       return space_op_open(c, s);
         case SYS_OP_STACK_MAP:
         case SYS_OP_STACK_UNMAP:      return stack_mapping(c, s);
         case SYS_OP_SPACE_UNMAP:      return space_unmap_handle(c, s);
         case SYS_OP_SPACE_MAP:        return space_op_map(c, s);
-        case SYS_OP_SPACE_DISCARD:    return space_op_discard(c, s);
         case SYS_OP_SPACE_PREPARE:    return space_op_prepare(c, s);
         case SYS_OP_DISPLAY_INFO:     return op_display_info(c, s);
         case SYS_OP_DISPLAY_MAP:      return op_display_map(c, s);

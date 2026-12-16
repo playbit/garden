@@ -2008,12 +2008,13 @@ static void records(void) {
         if (i == 16382) {
             refuse_growth = 1;
             check(
-                !ostore_room(&st, id, 1, 0) && ostore_create(&st, id, 1, 0, 0) == OSTORE_E_FULL
+                ostore_room(&st, id, 1, 0) == OSTORE_E_FULL
+                    && ostore_create(&st, id, 1, 0, 0) == OSTORE_E_FULL
                     && st.table.head->count == 16384,
                 "metadata admission refused before changing a record");
             refuse_growth = 0;
         }
-        check(ostore_room(&st, id, 1, 0), "the next record fits");
+        check(ostore_room(&st, id, 1, 0) == 0, "the next record fits");
         check(ostore_create(&st, id, 1 + i % 600, 0, 0) == (int64_t)(2 + i), "create record");
     }
     check(flush_begin() != 0, "the large table flushed");
@@ -2303,15 +2304,15 @@ static void room(void) {
     for (; e >= 0 && made < 8600; made += e >= 0) {
         id[0] = made + 1;
         uint64_t owner = made % 2 != 0 ? 3 : 0; /* every other one under an owner */
-        int      yes = ostore_room(&st, id, 1, owner != 0);
+        int      room = ostore_room(&st, id, 1, owner != 0);
         e = ostore_create(&st, id, 1, 0, owner);
-        check(e == (yes ? (int64_t)(3 + made) : OSTORE_E_FULL), "room answers as the create does");
+        check(e == (room ? room : (int64_t)(3 + made)), "room answers as the create does");
     }
     check(
-        e == OSTORE_E_FULL && made > 8000
+        e == OSTORE_E_DISK_FULL && made > 8000
             && room_gap() < (made % 2 != 0 ? OSTORE_OWED_OWNED : OSTORE_OWED_CREATE),
         "a create refused for what the flush would owe after it");
-    check(ostore_room(&st, id, 1, 1) == 0, "no room under an owner either");
+    check(ostore_room(&st, id, 1, 1) == OSTORE_E_DISK_FULL, "no room under an owner either");
     for (e = 0; e >= 0 && grown < 350; grown += e >= 0) {
         e = ostore_grow(&st, 3 + 2000 + 16 * (grown + 1), 1);
         check(e == 2 || e == OSTORE_E_FULL, "a grow or its refusal");
@@ -2320,9 +2321,9 @@ static void room(void) {
         e == OSTORE_E_FULL && room_gap() < OSTORE_OWED(1),
         "a grow refused for what the flush would owe after it");
     uint64_t cid[2] = { 9000, 0x99 };
-    check(ostore_clone(&st, 3, cid, 0) == OSTORE_E_FULL, "a clone refused with the grow");
-    check(ostore_room(&st, id, 1, 0) == 0, "no room for a record");
-    check(ostore_room(&st, id, 0, 0) == 1, "room for no record, whatever is free");
+    check(ostore_clone(&st, 3, cid, 0) == OSTORE_E_DISK_FULL, "a clone refused with the grow");
+    check(ostore_room(&st, id, 1, 0) == OSTORE_E_DISK_FULL, "no room for a record");
+    check(ostore_room(&st, id, 0, 0) == 0, "room for no record, whatever is free");
     uint64_t free = st.free_pages;
     check(flush_begin() != 0, "the changed records' flush begins");
     check(
@@ -2331,7 +2332,7 @@ static void room(void) {
     check(
         !ostore_reserve_work(&st, pairs, OSTORE_LEVELS, OSTORE_RUN_PAGES + OSTORE_OWED(1)),
         "a begin before the flush's end refused");
-    check(ostore_room(&st, id, 0, 0) == 1, "room for no record, during a flush too");
+    check(ostore_room(&st, id, 0, 0) == 0, "room for no record, during a flush too");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
     own_copies_apart();
@@ -2569,9 +2570,11 @@ static void bucket(void) {
     check(found == OSTORE_BUCKET_SLOTS + 2, "ids for one bucket");
     for (uint64_t m = 0; m <= OSTORE_BUCKET_SLOTS; m++) {
         uint64_t two = OSTORE_BUCKET_SLOTS - m >= 2; /* room for this id and the next */
-        check(ostore_room(&st, ids[m], 2, 0) == (int)two, "room for two as two creates find it");
         check(
-            ostore_room(&st, ids[m], 1, 0) == (m < OSTORE_BUCKET_SLOTS),
+            ostore_room(&st, ids[m], 2, 0) == (two ? 0 : OSTORE_E_FULL),
+            "room for two as two creates find it");
+        check(
+            ostore_room(&st, ids[m], 1, 0) == (m < OSTORE_BUCKET_SLOTS ? 0 : OSTORE_E_FULL),
             "room as a create finds it");
         int64_t e = ostore_create(&st, ids[m], 1, 0, 0);
         check(
@@ -2588,7 +2591,7 @@ static void bucket(void) {
         sha256(in, sizeof in, h);
         memcpy(&v, h, 8);
         if ((v & 1) != 0) {
-            check(ostore_room(&st, id, 1, 0) == 1, "room in another bucket");
+            check(ostore_room(&st, id, 1, 0) == 0, "room in another bucket");
             check(ostore_create(&st, id, 1, 0, 0) >= 0, "another bucket takes a create");
             break;
         }
@@ -4635,7 +4638,7 @@ static void many_owned(void) {
     (void)own_pages(1);
     uint64_t count = st.table.head->count;
     check(
-        count == 3 + MANY && ostore_room(&st, id, 1, 0) == 1,
+        count == 3 + MANY && ostore_room(&st, id, 1, 0) == 0,
         "the table as it grew, and room in it");
     for (uint64_t i = 0; i + 2 < count; i++) {
         uint64_t cid[2] = { i + 1, 21 };
@@ -4844,7 +4847,8 @@ static void fill_delete(void) {
     check(ostore_step(&st) == OSTORE_E_FULL, "a step says full there, at a record to act on");
     uint64_t cid[2] = { 1, 33 };
     check(
-        ostore_create(&st, cid, 1, 0, 0) == OSTORE_E_FULL && ostore_room(&st, cid, 1, 0) == 0,
+        ostore_create(&st, cid, 1, 0, 0) == OSTORE_E_DISK_FULL
+            && ostore_room(&st, cid, 1, 0) == OSTORE_E_DISK_FULL,
         "no create there");
     check(flush_begin() != 0 && st.free_pages >= OSTORE_FLOOR, "the flush finds its pages");
     ostore_flush_write(&st);

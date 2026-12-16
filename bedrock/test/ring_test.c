@@ -1493,13 +1493,13 @@ static int64_t charged(struct cell* c, int64_t h) {
     return h;
 }
 
-/* As in lib/test/ostore_test.c, a buffer is the smallest device. Each
- * world starts with blank media. ostore reuses its table reservations. */
+/* A smallest volume with room for exactly one doubling. */
+#define MODEL_PAGES (2 * OSTORE_DEVICE_MIN)
 void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size) {
     (void)path;
     (void)hwcap;
     static uint8_t* media;
-    *size = (uint64_t)OSTORE_DEVICE_MIN * OSTORE_PAGE_SIZE;
+    *size = (uint64_t)MODEL_PAGES * OSTORE_PAGE_SIZE;
     if (!media) {
         int64_t p = host_reserve(*size);
         CHECK(p > 0);
@@ -1511,14 +1511,14 @@ void* host_store_open(const char* path, uint64_t hwcap, uint64_t* size) {
 }
 
 void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
-    CHECK(page <= OSTORE_DEVICE_MIN && pages <= OSTORE_DEVICE_MIN - page);
+    CHECK(page <= MODEL_PAGES && pages <= MODEL_PAGES - page);
     memcpy(buf, (uint8_t*)dev + page * OSTORE_PAGE_SIZE, pages * OSTORE_PAGE_SIZE);
     if (m.corrupt_reads && pages)
         ((uint8_t*)buf)[0] ^= 1;
 }
 
 void ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages) {
-    CHECK(page <= OSTORE_DEVICE_MIN && pages <= OSTORE_DEVICE_MIN - page);
+    CHECK(page <= MODEL_PAGES && pages <= MODEL_PAGES - page);
     memcpy((uint8_t*)dev + page * OSTORE_PAGE_SIZE, buf, pages * OSTORE_PAGE_SIZE);
     if (m.stop_on_write) {
         m.stop_on_write = false;
@@ -5539,13 +5539,146 @@ static void while_reader_busy(struct sys_slot op, bool deferred) {
 }
 
 #ifndef RING_FUZZ
+/* Break every seven-page run in the old area. The first real pair
+ * needs growth despite more than half the volume being free. */
+static void fragmented(void) {
+    struct ostore* s = store_test();
+    uint64_t       id[2];
+    store_random_id(id);
+    uint32_t space = made(store_space_create(id, 1536, 0, STORE_NO_OWNER));
+    (void)bedrock_flush();
+    CHECK(s->pages == OSTORE_DEVICE_MIN);
+    for (uint64_t i = OSTORE_NODE_PAGES; i < s->area_end; i += OSTORE_NODE_PAGES) {
+        uint64_t bit = UINT64_C(1) << (i % 64);
+        if (s->live[i / 64] & bit)
+            continue;
+        s->live[i / 64] |= bit;
+        s->efree[i / OSTORE_BLOCK_PAGES]--;
+        s->free_pages--;
+    }
+    CHECK(s->free_pages > s->pages / 2 && !store_admit(space, 0, 1));
+    CHECK(s->pages == MODEL_PAGES && !store_admit(space, 1, 1));
+    CHECK(!store_admit(space, 512, 2));
+    (void)bedrock_flush();
+
+    /* At maximum size the fourth leaf fits, but its path doesn't.
+     * Direct writers have no dirty bits to guide the edit lookup. */
+    uint64_t hold = store_available() - 531;
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    uint64_t                  free = s->free_pages;
+    struct store_space_state* state = store_space_state(space);
+    CHECK(!state->dirty && store_admit(space, 1024, 3) == SYS_E_DISK_FULL);
+    CHECK(!store_edit(space, 1024) && state->paths == 3 && state->groups == 2);
+    CHECK(s->free_pages == free && s->promised == hold + 1561 && s->temporary_pages == 84);
+    ostore_return_work(s, NULL, 0, hold);
+    for (uint32_t i = 0; i < 3; i++)
+        store_forget(space, state->edits);
+    CHECK(
+        store_paths(space, 0) && !s->promised && !s->temporary_pages && s->free_pages == free + 84);
+}
+
+/* First cover the shortfall by finishing a flush. Keep that checked
+ * grant through growth on the next block and publish both together. */
+static void checked_growth(void) {
+    struct ostore*  s = store_test();
+    struct cell*    c = bedrock_cell(0);
+    uint64_t        h = (uint64_t)space_paid(c, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = h,
+        .c = 2,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_SPACE_VA
+    };
+    CHECK(mail_op(0, map) == (int64_t)map.f);
+    (void)bedrock_flush();
+    uint64_t id[2];
+    store_random_id(id);
+    CHECK(store_space_create(id, 1, 0, STORE_NO_OWNER) >= 0 && s->owed);
+    uint64_t hold = store_available() - 554; /* one short of leaf + path + record */
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    struct sys_slot prepare = {
+        .op = SYS_OP_SPACE_PREPARE, .flags = SYS_REPORT_DISK_FULL, .a = map.f
+    };
+    CHECK(!mail_op(0, prepare) && !s->owed && s->pages == OSTORE_DEVICE_MIN);
+    ((uint8_t*)mapped_block(0, map.f, 3))[0] = 37;
+    prepare.a += SYS_BLOCK_SIZE;
+    CHECK(!mail_op(0, prepare) && s->pages == MODEL_PAGES);
+    CHECK(s->promised == hold + 1044 && s->temporary_pages == 42);
+    ((uint8_t*)mapped_block(0, prepare.a, 3))[0] = 42;
+    CHECK(mapped_block(0, map.f, 3)[0] == 37);
+    ostore_return_work(s, NULL, 0, hold);
+    struct sys_slot commit = {
+        .op = SYS_OP_COMMIT, .flags = SYS_COMMIT_SYNC, .a = put(c, &h, sizeof h), .b = 1
+    };
+    CHECK(mail_op(0, commit) > 0 && !s->promised && !s->temporary_pages);
+    CHECK(mapped_block(0, map.f, 1)[0] == 37 && mapped_block(0, prepare.a, 1)[0] == 42);
+}
+
+/* A non-disk refusal wins even when there are no ordinary pages left. */
+static void family_full(void) {
+    struct ostore* s = store_test();
+    uint64_t       h = (uint64_t)space_paid(bedrock_cell(0), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    uint32_t space = object_at(cap_lookup(&bedrock_cell(0)->caps, h, SYS_OBJ_SPACE)->object)->space;
+    uint64_t id[2];
+    for (uint32_t i = 1; i < OSTORE_FAMILY_MAX; i++) {
+        store_random_id(id);
+        CHECK(store_space_fork(space, id) >= 0);
+    }
+    uint64_t hold = store_available();
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    store_random_id(id);
+    CHECK(store_space_fork(space, id) == SYS_E_FULL && s->pages == OSTORE_DEVICE_MIN);
+    ostore_return_work(s, NULL, 0, hold);
+}
+
+/* Three births and eleven unlinks fit separately. Together they
+ * need 514 pages when only 511 remain above the floor. */
+static void metadata_growth(void) {
+    struct ostore*  s = store_test();
+    struct cell*    c = bedrock_cell(0);
+    uint32_t        rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+    uint64_t        owner = (uint64_t)space_paid(c, rights);
+    uint64_t        handles[14];
+    struct sys_slot create = { .op = SYS_OP_SPACE_CREATE, .a = 1, .c = out(16), .d = owner };
+    for (uint32_t i = 0; i < 14; i++) {
+        int64_t h = mail_op(0, create);
+        CHECK(h > 0);
+        handles[i] = (uint64_t)h;
+    }
+    struct sys_slot commit = {
+        .op = SYS_OP_COMMIT, .flags = SYS_COMMIT_SYNC, .a = put(c, handles, sizeof handles), .b = 11
+    };
+    CHECK(mail_op(0, commit) > 0);
+    uint64_t hold = store_available();
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    CHECK(store_commit_room(0, 11) && store_commit_room(51, 0));
+    CHECK(!store_commit_room(0, 16) && !store_commit_room(3, 11));
+    store_plan_begin();
+    CHECK(!store_recover(&(struct store_pressure){ 0 }));
+    CHECK(ostore_decide(s, 1, 3 * OSTORE_OWED(1) + 11 * OSTORE_OWED_DELETE) == OSTORE_E_FULL);
+    CHECK(store_tx_end() > 0 && s->pages == OSTORE_DEVICE_MIN && s->promised == hold);
+    commit.c = commit.a;
+    commit.d = 11;
+    commit.a += 11 * sizeof(uint64_t);
+    commit.b = 3;
+    CHECK(mail_op(0, commit) > 0 && s->pages == MODEL_PAGES && s->promised == hold);
+    ostore_return_work(s, NULL, 0, hold);
+    for (uint32_t i = 0; i < 14; i++) {
+        struct cap* cap = cap_lookup(&c->caps, handles[i], SYS_OBJ_SPACE);
+        CHECK((i < 11) == !cap);
+        if (cap)
+            CHECK(!(ostore_record(s, object_at(cap->object)->space + 2)->flags & OSTORE_REC_NEW));
+    }
+}
+
 /* No descriptor for the last block. Rewriting an existing block still
  * works, and discarding it makes its descriptor available immediately. */
 static void edit_room(void) {
     struct cell* a = bedrock_cell(0);
     uint64_t     h = (uint64_t)space_paid(a, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
     uint64_t     n = room_page() / sizeof(struct store_edit);
-    CHECK(n > 1 && n < OSTORE_TX_BLOCKS_MAX);
+    CHECK(n > 1 && n < SYS_SPACE_BLOCKS_MAX);
     CHECK(
         mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = h, .b = n - 1 })
         == (int64_t)n + 1);
@@ -5567,6 +5700,7 @@ static void edit_room(void) {
     }
     uint64_t available = store_available();
     CHECK(mail_op(0, prepare) == SYS_E_FULL && !grant_at(0, prepare.a));
+    CHECK(store_test()->pages == OSTORE_DEVICE_MIN);
     CHECK(store_available() == available && mapped_block(0, map.f, 3)[0] == 57);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = map.f }) == 0);
     struct sys_block_range first = { 0, 1 };
@@ -6701,6 +6835,18 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     run_start(bytes, size, seed);
     if (seed == 1) {
         io_pressure();
+        world_end();
+        run_start(bytes, size, seed);
+        fragmented();
+        world_end();
+        run_start(bytes, size, seed);
+        checked_growth();
+        world_end();
+        run_start(bytes, size, seed);
+        family_full();
+        world_end();
+        run_start(bytes, size, seed);
+        metadata_growth();
         world_end();
         run_start(bytes, size, seed);
         edit_room();
