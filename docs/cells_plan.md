@@ -267,6 +267,79 @@ queue, including after a transfer.
 [Prefilled boot](../src/tests/channel_boot.g) ·
 [Transfer-only writer](../src/tests/channel_promotion.g)
 
+### Independent readers
+
+**B2 after [explicit demand](mailbox.md#explicit-demand).** Implement
+[reader ownership](concurrency.md#reader-ownership) without asking G
+whether two handles name the same queue. Keep ordinary `clone`, the
+public Channel operations and the existing local fast path. Use the
+counted implementation as the baseline. Test these changes separately.
+
+1. **Conditional replies.** Check every native and generated caller of
+   `SYS_RECV_IF_SENT`. Try arming the reply only when the send returns
+   immediate success. Keep send, pull and wait in one doorbell there.
+   On a pending send, wait for TAKEN or CLOSED and issue an ordinary
+   receive if the caller reaches it. Never repeat an accepted send. Check
+   refusal, withdrawal and a wait splitting the batch. If no caller
+   needs deferred replies, delete the reserved credit, saved sequence
+   and message callback together. This changes the native contract.
+2. **Independent pulls.** Try one credit count per active RECV slot
+   and one list of requesting slots per cell and endpoint. Choose the
+   cell in the existing rotation, then serve a requesting slot fairly.
+   Unlink it at zero demand or departure. Poll behind earlier demand.
+   Keep the sole device reader check where future prefetch needs it.
+3. **Delete G coordination in the same prototype.** Remove receiver
+   identity discovery, sticky alias flags, shared waiter counts, retry
+   scans, substitution on departure and rewriting of completion events.
+   Keep accepted values with their reader. Remove alias checks on fused
+   waits only after proving progress when a reader moves.
+
+The prototype replaces the shared 16-credit ceiling with up to 16 per
+handle. Queue depth and completion queue (CQ) size stay fixed. More
+demand can still accept more rendezvous sends and retain more values
+and grants locally. Bound and measure that storage. Try one CLOSED per
+handle with demand left at drain. Continue as CQ space returns, without
+allocating a backlog of notices or walking every holder under the lock.
+
+Use the [ring model](bedrock_plan.md#track-a-the-core-under-test),
+[cancellation](../src/tests/channel_cancel.g) and [Mailbox grants](../src/tests/mail_grants.g).
+Race cancellation before and after posting, including a losing `select`,
+different decoders, a reused slot and a moved reader whose peer must
+send before replying. Exercise 16 waiting clones plus a second handle,
+more closing handles than CQ slots, and many handles competing against
+one in another cell. Check one delivery or release per grant, independent
+progress, FIFO and no idle demand.
+
+Compare one reader first, then many active and idle readers. Record
+slot and receiver bytes, peak retained storage, worst work under the
+lock, generated code size, doorbells and paired Hello, ping-pong and
+streaming results. Keep the mechanism only if total complexity falls
+and the common path, fairness and resource bounds hold.
+
+### One object per FIFO
+
+**Independent B2 experiment.** Model a one-way Channel with one
+object, one queue and counts of SEND and RECV holders, including
+in-flight grants. Last writer lets readers drain. Last reader discards
+queued values, releases grants and ends pending sends. Reclaim after
+both sides leave. Compare a request stream and an independent event
+stream with a native duplex connection.
+
+```mermaid
+flowchart LR
+    CW["Caller writer"] --> R["Request FIFO · depth 16"] --> SR["Service reader"]
+    SW["Service writer"] --> E["Event FIFO · depth 4"] --> CR["Caller reader"]
+```
+
+Measure which peer lookups, lifetime rules and forwarding exceptions
+disappear. Count objects, handles per cell and attachments per message
+for boot, devices, lending and a real service. A duplex grant may need
+two attachment slots. Check rights, transfer-only grants, close in each
+direction and the cost of partial failure. The [pool](mailbox.md#pooled-records-and-progress)
+already reserves records only for usable directions. Report metadata
+and payload reservations separately. Keep the paired ABI until those
+callers and budgets justify a replacement.
+
 ### C1 after fixed placement
 
 Reconsider a shared queue only after measuring the remaining cost
@@ -331,12 +404,16 @@ flowchart LR
     M["Same-cell measurements"] --> P["Fixed Channel placement"]
     M --> B["Measure pooled I/O storage"]
     P --> R["Explicit receive demand"]
+    R --> I["Independent readers"]
+    R --> O["Study one object per FIFO"]
+    R --> G["Measure G dispatch and reduce native adapters"]
     P --> C1["Reassess C1"]
     C2a["C2a typed views"] --> C3["C3 lending"]
     C3 --> C2b["C2b fast views with proven exclusivity"]
 ```
 
-[Buffer storage](mailbox.md#pooled-io-storage) can proceed independently.
+[G adapters and dispatch](lang_plan.md#channel-boundaries) and
+[buffer storage](mailbox.md#pooled-io-storage) can proceed independently.
 Keep each change buildable and reviewable on its own.
 
 ## 7) Out of scope

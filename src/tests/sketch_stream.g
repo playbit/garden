@@ -18,14 +18,20 @@ fn write out wchan sketch.drawing.Stroke, ink byte, started wchan bool, gate rch
 -- Compare the total order byte for byte even when the batch boundaries differ.
 global order arr TOTAL byte = arr TOTAL byte
 
-fn read inbox rchan arr sketch.drawing.Stroke, record bool = {
+fn read inbox rchan arr sketch.drawing.Stroke, record bool, markers int = {
   var next = arr 2 int
   var n = 0
-  while n < order.len {
+  while n < order.len + markers {
     let batch = try recv inbox
     assert batch.len > 0
     for i in 0..batch.len {
       let s = batch[i]
+      assert n < order.len + markers
+      if n >= order.len then {
+        assert s.ink == 3 && int s.x == n - order.len
+        n = n + 1
+        continue
+      }
       if n == 0 then assert s.ink == 2 else {
         let k = int s.ink
         assert int s.x + int s.y * 512 == next[k]
@@ -36,6 +42,14 @@ fn read inbox rchan arr sketch.drawing.Stroke, record bool = {
     }
   }
   assert next[0] == LINES && next[1] == LINES
+}
+
+-- With one subscription gone the other writer must still see its edit
+-- next. This also catches a replay spilling into the live stream.
+fn mark survivor ref sketch.drawing.Drawing, i int = {
+  try send survivor.edit sketch.drawing.Stroke { x = u16 i, ink = 3 }
+  let batch = try recv survivor.updates
+  assert batch.len == 1 && batch[0].ink == 3 && int batch[0].x == i
 }
 
 -- Fill out a page exactly. A fresh reader must finish opening
@@ -54,19 +68,30 @@ fn main = {
   let two = try spawn cell write (clone slow.edit) 1 started gate
   for _ in 0..2 { assert try recv ready }
   for _ in 0..2 { try send resume true }
-  read (clone a.updates) true
+  read (clone a.updates) true 0
   assert order[1] != order[2]
   assert try await one == 0
   assert try await two == 0
-  read (clone slow.updates) false
+  read (clone slow.updates) false 0
   var gone = drawing.open (ref book) true
   let _ = try recv gone.updates
   drop gone
-  let again = drawing.open (ref book) true
-  read (clone again.updates) false
+  var b = drawing.open (ref book) true
+  read (clone b.updates) false 0
+  drop a
+  mark (ref b) 0
+  var first = drawing.open (ref book) false
+  read (clone first.updates) false 1
+  drop b
+  mark (ref first) 1
+  var second = drawing.open (ref book) true
+  read (clone second.updates) false 2
+  mark (ref second) 2
+  let live = try recv first.updates
+  assert live.len == 1 && live[0].ink == 3 && live[0].x == 2
   let pages = drawing.LIMIT / drawing.BATCH
-  for _ in order.len..drawing.LIMIT { try send a.edit drawing.Stroke { } }
-  assert !send a.edit drawing.Stroke { }
+  for _ in order.len + 3..drawing.LIMIT { try send first.edit drawing.Stroke { } }
+  assert !send first.edit drawing.Stroke { }
   let exact = drawing.open (ref book) true
   for _ in 0..pages { assert (try recv exact.updates).len == drawing.BATCH }
   assert (try recv exact.updates).len == 0

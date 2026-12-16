@@ -150,13 +150,26 @@ def standalone(out):
     return left
 
 
+def button(x, label, out, expected, pair=False):
+    before = frame()
+    stroke((x, 86))
+    assert capture(label, before, out, pair) == expected, f"{label}: the drawing changed"
+
+
+def mira_x():
+    # While the old scene drains, the compositor can assign the new
+    # view a different tile. Find Mira by her blue background.
+    pixel = png(BUILD / "frames" / f"{frame()}.png")
+    left, right = pixel(32, 80), pixel(672, 80)
+    assert (left[2] > left[0]) != (right[2] > right[0])
+    return 0 if left[2] > left[0] else 640
+
+
 def exercise(out, private):
     settle(1)
     solo = landscape("solo", out)
     assert solo == private, "same strokes produced different private and shared sheets"
-    before = frame()
-    stroke((824, 86))
-    assert capture("joined", before, out, True) == solo
+    button(824, "joined", out, solo, True)
     before = frame()
     # Leo adds the near shore. Mira draws the boat from the left tile.
     for x, y in [(768, 340), (805, 370), (1125, 348)]:
@@ -184,26 +197,21 @@ def exercise(out, private):
     together = capture("together", before, out, True)
     assert together != shore
 
-    before = frame()
-    stroke((1085, 86))
-    assert capture("replaced", before, out, True) == together
+    button(1085, "replaced", out, together, True)
     assert len(re.findall(r"compositor: client cell [0-9]+,", console())) == 3
     before = frame()
-    stroke((989, 541), (1018, 541))
+    leo = 640 - mira_x()
+    stroke((leo + 349, 541), (leo + 378, 541))
     together = capture("resumed", before, out, True)
     mark = 3 * ((541 - 133) * 512 + 1000 - 704)
     red, green, blue = together[mark:mark + 3]
     assert green > blue > red, "replacement did not start with its own green pen"
-    before = frame()
-    stroke((1177, 86))
-    assert capture("alone", before, out) == together
+    button(leo + 537, "alone", out, together)
     before = frame()
     stroke((600, 518), (622, 518))
     later = capture("later", before, out)
     assert later != together
-    before = frame()
-    stroke((824, 86))
-    assert capture("rejoined", before, out, True) == later
+    button(824, "rejoined", out, later, True)
 
     # Drag outside the left edge, move down, then return to the paper.
     before = frame()
@@ -216,6 +224,126 @@ def exercise(out, private):
     text = console()
     assert text.count("spawned by cell 0") == 5  # one service and four client lifetimes
     assert not re.search("fault:|FAILED|did not go|refused", text), text[-1800:]
+
+
+def replay_counts():
+    scenes = re.findall(r"sketch: scene (\d+) replayed (\d+) strokes", console())
+    assert len(set(scene for scene, _ in scenes)) == len(scenes), "reused a scene"
+    return [int(n) for _, n in scenes]
+
+
+def clients():
+    # An immediate replacement can reuse the same cell number.
+    text = subprocess.check_output([BUILD / "garden", "cells", "-n", NAME],
+                                   cwd=BUILD.parent, timeout=15, text=True)
+    return set(re.findall(r"cell (\d+): [^\n]+sketch_\w+\.g\.bin#\d+,[^\n]*incarnation (\d+)", text))
+
+
+def outage(out):
+    settle(1)
+    initial = clients()
+    assert len(initial) == 2
+    before = frame()
+    stroke((594, 702))  # red
+    stroke((470, 230), (540, 265))
+    paper = capture("first", before, out)
+    pos = 3 * ((230 - 133) * 512 + 470 - 384)
+    red, green, blue = paper[pos:pos + 3]
+    assert red > green > blue
+    button(824, "both", out, paper, True)
+    both = clients()
+    assert initial < both and len(both) == 3
+    assert replay_counts() == [0, 2]
+
+    # Mira leaves a red pen behind. Leo continues with the same service
+    # while the first tile has no scene or subscription.
+    button(360, "mira-away", out, paper)
+    survivors = clients()
+    assert len(survivors) == 2 and survivors < both
+    assert len(initial & survivors) == 1
+    before = frame()
+    stroke((526, 352), (648, 270), (784, 355))
+    more = capture("gap", before, out)
+    assert more != paper
+    button(824, "mira-back", out, more, True)
+    assert replay_counts() == [0, 2, 5]
+    current = clients()
+    assert survivors < current and len(current) == 3 and current != both
+
+    # Every replacement must acquire a new scene even when the same
+    # application revision comes straight back.
+    for i in range(2):
+        button(mira_x() + 445, f"replace-{i}", out, more, True)
+        assert replay_counts() == [0, 2, 5] + [5] * (i + 1)
+        new = clients()
+        assert new & current == survivors and len(new) == 3
+        current = new
+    before = frame()
+    mira = mira_x()
+    stroke((mira + 248, 454), (mira + 345, 454))
+    resumed = capture("new-pen", before, out, True)
+    pos = 3 * ((454 - 133) * 512 + 300 - 64)
+    red, green, blue = resumed[pos:pos + 3]
+    assert blue > green > red, "Mira kept the old pen"
+
+    # Take Leo away, cancel his pending return and then signal that a
+    # scene is available. Only a new, explicit join may start a client.
+    button(640 - mira + 360, "leo-away", out, resumed)
+    remaining = clients()
+    assert len(remaining) == 2 and remaining < current
+    assert remaining & survivors == initial & survivors
+    button(695, "closed", out, resumed)
+    button(823, "still-closed", out, resumed)
+    before = frame()
+    stroke((637, 510), (715, 510))
+    later = capture("after-close", before, out)
+    assert later != resumed and clients() == remaining
+    assert replay_counts() == [0, 2, 5, 5, 5]
+    button(824, "manual-join", out, later, True)
+    assert replay_counts() == [0, 2, 5, 5, 5, 9]
+    assert remaining < clients()
+
+    # Both tiles can request departure before either receives a status
+    # update. Leave one live controller whichever request wins.
+    before = frame()
+    garden("input", "move 360 86", "down left", "up left",
+           "move 1000 86", "down left", "up left")
+    assert capture("simultaneous", before, out) == later
+    assert len(clients()) == 2
+    button(824, "recovered", out, later, True)
+    assert replay_counts() == [0, 2, 5, 5, 5, 9, 9]
+
+
+def refused(out):
+    settle(1)
+    initial = clients()
+    before = frame()
+    stroke((824, 86))
+    blank = capture("joined-before-failure", before, out, True)
+    before = frame()
+    stroke((808, 402), (968, 275))
+    marked = capture("before-failure", before, out, True)
+    assert marked != blank
+    button(1085, "failed", out, marked)
+    assert console().count("sketch: unavailable view revision") == 1
+    assert replay_counts() == [0, 0] and clients() == initial
+    before = frame()
+    stroke((648, 275), (814, 402))
+    later = capture("after-failure", before, out)
+    assert later != marked and clients() == initial
+    button(824, "retry", out, later, True)
+    assert replay_counts() == [0, 0, 4] and initial < clients()
+
+
+def demo(program, test, *args):
+    garden("boot", "network=0", "offscreen=1", "incognito=1", "frames=4000", "service=0",
+           "compositor=0", "gateway=1", "gpu=2", "prog0=/garden/_build/tests/sketch_demo/viewer.g.bin",
+           f"_build/tests/{program}.g.bin", "_build/apps/gateway.g.bin", "_build/apps/gpu.g.bin")
+    try:
+        test(*args)
+        assert not re.search("fault:|FAILED|did not go", console()), console()[-1800:]
+    finally:
+        garden("halt")
 
 
 def main():
@@ -236,13 +364,9 @@ def main():
         private = standalone(out)
     finally:
         garden("halt")
-    garden("boot", "network=0", "offscreen=1", "incognito=1", "frames=4000", "service=0",
-           "compositor=0", "gateway=1", "gpu=2", "prog0=/garden/_build/tests/sketch_demo/viewer.g.bin",
-           "_build/tests/sketch_demo.g.bin", "_build/apps/gateway.g.bin", "_build/apps/gpu.g.bin")
-    try:
-        exercise(out, private)
-    finally:
-        garden("halt")
+    demo("sketch_demo", exercise, out, private)
+    demo("sketch_demo", outage, out)
+    demo("sketch_refusal", refused, out)
 
 
 if __name__ == "__main__":
