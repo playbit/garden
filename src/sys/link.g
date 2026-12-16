@@ -61,6 +61,7 @@ const RETRY int = 5
 type Record = rec
   next int,
   taildue bool,
+  terminal bool,
   pending buffer 4008 byte,
   prefix buffer 128 byte
 
@@ -308,7 +309,11 @@ fn retain s ref State H T, i int, f Frame = {
   assert s.lanes[i].retained < WINDOW && f.seq == s.lanes[i].seq + s.lanes[i].retained
   s.lanes[i].retained = s.lanes[i].retained + 1
   let slot = ref s.lanes[i].records[f.seq % WINDOW]
-  slot = Record { next = s.now }
+  slot.next = s.now
+  slot.taildue = false
+  slot.terminal = f.kind != Data
+  trim slot.pending
+  trim slot.prefix
   if f.body.len > 3960 then {
     assert i != 0 && f.kind == Data && f.body.len <= 4008
     let head = encode Frame { kind = Prefix, id = f.id, seq = f.seq, body = f.body[0..64] }
@@ -400,6 +405,7 @@ fn renew s ref State H T = {
 -- Data can beat the offer. Ignore it until the retry. For a retired
 -- id answer again, including when the final acknowledgement was lost.
 -- Each delivery implies that all earlier local sends succeeded.
+-- Taken retires the lane for Finish or Stop. A split Data still owns one credit.
 fn receive s ref State H T, f Frame, unpack (fn str -> opt T) = {
   if f.seq <= 0 || f.id < 0 then return
   if f.kind == Ask then {
@@ -430,8 +436,7 @@ fn receive s ref State H T, f Frame, unpack (fn str -> opt T) = {
   }
   if s.lanes[i].retained > 0 then {
     if f.kind != Taken || f.seq < seq || f.seq - seq >= s.lanes[i].retained then return
-    let sent = try decode Frame s.lanes[i].records[seq % WINDOW].pending
-    if sent.kind != Data && sent.kind != Tail then {
+    if s.lanes[i].records[seq % WINDOW].terminal then {
       retire s i
       return
     }
@@ -636,9 +641,8 @@ fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wcha
       recv events id => try id
       recv incoming message => {
         if message then { } else exit 0
-        let data = try message
-        if data.len == 0 then s.nextask = 0
-        frame = data
+        frame = try message
+        if frame.len == 0 then s.nextask = 0
         -1
       }
     }
