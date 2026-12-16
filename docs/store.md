@@ -47,11 +47,15 @@ free-space area's bitmap and three levels of hash pages above it cover
 largest volume is the largest such P within it. A volume **grows** by
 doubling where the device holds the larger one (below, "Writing"). Bedrock
 formats a new store with a volume of 8 GiB, or the device's largest
-when that is smaller, and doubles it when an operation is refused for
-room with at least half of the volume in use: half of 8 GiB is more than
-the reserve and the largest transaction together, so a refusal for want
-of pages always finds it so. Bedrock holds tables of about half a byte a
-page of the volume: 1 MiB at 8 GiB, 8 MiB at 64 GiB, 130 MiB at 1 TiB.
+when that is smaller. Today [Bedrock](../bedrock/store.c) considers
+growth on refusal only when fewer than half the pages remain free
+after promises. This heuristic misses [fragmented volumes](measurements/atomic-commit-studies.md#volume-growth-and-the-editor).
+Two node copies can need contiguous ranges in different extents even
+with ample total space. [Step 7d](persistent-memory.md#7d-remove-the-transaction-block-ceiling)
+will base growth on the failed reservation.
+
+Bedrock's tables use about half a byte per volume page, or 1 MiB at
+8 GiB, 8 MiB at 64 GiB and 130 MiB at 1 TiB.
 The Makefile and `garden` create images of 1 TiB, sparse: the Mac's disk
 holds what Bedrock has written, and the volume grows to 1 TiB.
 
