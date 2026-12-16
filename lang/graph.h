@@ -141,7 +141,7 @@ size_t graph_work_start(void);
 size_t graph_work_bytes(void);
 /* Readies g on the store s, open and writable, with work as
  * above, aligned as malloc aligns, and the sinks out and err. The work is
- * g's alone: between operations it holds the tree show, find, list, apps or hash
+ * g's alone: between operations it holds the tree show, find, list or hash
  * read. */
 void graph_attach(
     struct graph* g, struct kv* s, char* work, uint64_t now_ms, struct out* out, struct out* err);
@@ -216,8 +216,6 @@ int graph_hash(struct graph* g, const char* where, const char* name);
 int graph_log(struct graph* g, const char* where);
 /* A NULL left side means the empty tree of a draft with no base commit. */
 int graph_diff(struct graph* g, const char* a, const char* b);
-/* Browse App constants, or check the selected record and return its target. */
-int graph_apps(struct graph* g, const char* where, const char* record);
 /* MIRROR is a tree an import can take back (lang/mirror_format.h); SOURCE
  * is any tree, for a build. */
 enum graph_export_kind { GRAPH_EXPORT_MIRROR, GRAPH_EXPORT_SOURCE };

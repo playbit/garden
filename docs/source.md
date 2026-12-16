@@ -25,8 +25,9 @@ launch by published name see the [plan](source_plan.md).
 
 Source stores G definitions. A mutable ref such as `main`
 selects an immutable tree. A function's source hash identifies it
-and its dependencies even after the ref moves. [App discovery](#11-apps-what-a-person-or-an-agent-can-pick)
-shows declarations. Selecting one checks its program. [Structural commits](#structural-commits)
+and its dependencies even after the ref moves. [Finding programs](#11-finding-programs)
+uses ordinary definition queries. Selecting a function checks what it reaches.
+[Structural commits](#structural-commits)
 let unfinished programs coexist with working ones.
 
 For example, after editing Clicker, run the new revision at its old
@@ -648,7 +649,6 @@ reply object, waiting for each `PART` to be taken before reuse. See
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
 | `hash [name]` | the source tree root, or the stored source hash, code hash (or `-`) and name of the requested definition |
-| `apps where [record]` | Browse declarations or select one program at a ref, commit or session (section 11). |
 | `build name` | the program's binary made and cached (section 10), or the diagnostics |
 
 - **An explicit check** verifies resolution and types across the tree.
@@ -1156,56 +1156,40 @@ An unauthenticated binding is a miss. A corrupt fill fails this start.
 Keep the pin so a later attempt can rebuild. Bare tests can pre-enroll
 a program with `run.sh prog=<binary>`.
 
-## 11) Apps: what a person or an agent can pick
+## 11) Finding programs
 
-[Clicker](../src/tests/clicker.g) advertises a program by naming it in
-a constant of the root namespace's [`App` type](../src/prelude.g).
-
-```g
-const APP App = App {
-  name = "Clicker",
-  about = "Twelve rects that turn on and off at a click",
-  main = prog main }
-```
-
-The checker requires `prog std.start.Grants`. The launcher chooses the
-label and actual [connections](system.md#desktop-grants). Several records
-can name one program. Editing the description leaves the program hash
-unchanged. Editing reachable code changes the folded program hash even
-when the constant's text stays the same. An unlisted G function or
-C binary can still start by hash or full name.
-
-### Listing and launching
+A program is a function and what it reaches. A namespace's default
+entry is `main`. Choose any other entry by its full name. A function
+heading alone says nothing about whether the program checks or what
+arguments the caller can supply.
 
 ```mermaid
 flowchart LR
-  B["apps main"] -->|resolve names| D["const tests.clicker.APP …"]
-  D -->|choose record| S["apps main tests.clicker.APP"]
-  S -->|check selected closure| P["tests.clicker.main + code hash"]
-  S -->|broken| E["diagnostic"]
-  P -->|start by hash| I["Init"]
+  B["find main main"] -->|headings| F["tests.clicker.main"]
+  L["list main tests.clicker"] --> F
+  F -->|inspect| S["show main tests.clicker.main"]
+  F -->|select| H["hash main tests.clicker.main"]
+  H -->|code hash| A["start HASH clicker client"]
+  H -->|diagnostic| S
 ```
 
-- `garden src apps main` returns one declaration per line in full-name
-  order. It reads the resolved tree, including the usual verification of
-  stored bindings. It lists constants declared with the root record type
-  `App`, even with a type error in their values. It never evaluates them.
-  A presenter can show the source, including unfamiliar fields.
-- `garden src apps main tests.clicker.APP` checks that constant and
-  its dependencies at the head read for **this request**. It prefixes the
-  declaration with the actual function name and code hash, or reports
-  a diagnostic without a hash. The [query](../lang/apps.c) reads the
-  folded `main` field of type `prog std.start.Grants`. It needs no
-  display schema. As with `hash`, build checks still apply at launch.
-- To keep the choice fixed, use the same commit ID for both requests.
-  A ref can move between them. Pass the selected hash to start that
-  code, or select again for the new head. Sessions work too.
-  `lang graph <store> apps <where> [record]` and
-  `lang apps <directory> [record]` use the same output.
-  See [MCP](m6.md#7-garden-on-the-mac) and [measurements](measurements/source-discovery.md).
-- `garden start` and `garden_start` resolve full names to a code or
-  content hash. The caller requests client wiring explicitly. See
-  [Home's Run](m6.md#3-the-gateway) for a checked launch from the editor.
+- Browse with `garden src list`, `show` and `find`, or the same
+  operations of [`garden_src`](m6.md#7-garden-on-the-mac). Use
+  `find main tests.clicker.main --refs` for incoming references.
+  Earlier revisions' declarations are ordinary G definitions.
+- `garden src hash main tests.clicker.main` checks the chosen function
+  at one snapshot. It returns the source hash, code hash and name.
+  A type error gives diagnostics without a checked hash. Repeat the
+  query to select a newer revision. Use the source hash for
+  [sharing](sharing.md#follow-one-hash) and the code hash for
+  [replacement at a label](#replacing-an-app).
+- `garden run tests.clicker.main main client` checks, builds and starts
+  in one request. Use a commit instead of a moving ref to run that
+  revision. `garden start` also accepts a full name at the current
+  `main` or a cached binary's hash. Request client wiring explicitly.
+- [Home](home.md#opening-work-and-programs) decides what to present.
+  Several files or aliases can lead to the same function. Choosing a
+  label decides which cell's state to reopen.
 - In G, [`prog f`](lang.md#cells) pins the version when compiling its
   caller. A program received as data still needs runtime checks. Bedrock
   checks the entry argument, actual attachments and required namespace
@@ -1250,11 +1234,11 @@ are cited by the build and tests. [Remaining work](source_plan.md)
     without the index](measurements/l5-app-index.md). Measure import
     (L3c), [guest builds](measurements/g2-build-workspace.md),
     [collection](measurements/g2-init-cache.md) and [restart](measurements/s3-boot-space.md).
-11. Browse via MCP and start by the selected hash. A program edit
-    changes the hash. A description edit leaves it alone. Start unlisted
-    G and C programs by full name. Compare directory and graph listings
-    and Clicker's selected hash. Check a broken sibling, an older
-    revision and shared targets in the [fixture](../lang/test.sh).
+11. Browse definitions via CLI and MCP. Check the chosen function and
+    start by name or code hash. In the [guest test](../tests/label-replacement.py),
+    change reachable and unrelated code, open one explicit entry under
+    different labels and inspect a broken default. Move the ref and
+    check that the prior commit still selects the earlier code.
 
 Open:
 
@@ -1309,9 +1293,6 @@ Open:
   binary's, filled through its parent's while the parent lives; a named
   one's is its table, which its parent never holds, so the replicator
   pulls into it once the cell has ended, which init tells it (A8g).
-- What an app's icon is: pixels in the record, which every listing
-  then reads, or the hash of a constant that holds them, which
-  the language cannot yet write.
 - Whether a run with a window restarts cleanly after Bedrock executes
   itself. The console ports and the Display, which is in memory, reopen
   in the [S3 trials](measurements/s3-boot-space.md). Those trials did
@@ -1402,17 +1383,14 @@ Decisions 11–53 can be revisited.
     its [automatic fallback](#staging-and-boot).
 27. **The words are `first=` and `system=`.** The Linux kernel consumes
     `init=` and `root=` and never shows them to its init.
-28. **An app is a constant that names a program, not a keyword on a
-    function.** That a function can be a cell is in its type already,
-    and what a list shows of it is data, which must not be in the
-    program's hash.
+28. **Presentation belongs to the caller.** Naming or arranging
+    programs in Home leaves their hashes alone.
 29. **The checker uses the program's declared parameter type.**
     The transfer hash covers its structure. Bedrock checks rights
     on the actual handles. Desktop clients accept `std.start.Grants`.
 30. **Browse declarations and check on selection.** Reuse the ordinary
     resolved tree by root. No ref carries a derived list or checked hashes.
-31. **C programs are in no list of apps.** They are started by hash or
-    by full name, and become apps when they are ported.
+31. **C programs have binary leaves.** Start them by hash or full name.
 32. **The full form marks a reference to a definition with `@`**, over
     a leading dot, which would make `f .a.b` a field or an argument by
     its spaces alone, where whitespace carries no meaning. The `@` is
@@ -1478,8 +1456,8 @@ Decisions 11–53 can be revisited.
     program's hash.
 45. **Record constants fold in the checker.** Emission awaits a program
     that reads one.
-46. **Select by constant name.** Multiple records can name the same
-    program and a program can have any function name.
+46. **Select by function.** Use the namespace's `main` by convention.
+    Other functions can be selected explicitly.
 47. **A hash that arrived as data is decoded, `decode prog T b`, with no
     conversion word**, over `prog T h` from an `arr 32 byte`: a `prog T`
     is 32 flat bytes like any value, and the word would be a second way

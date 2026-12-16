@@ -1,6 +1,6 @@
 -- The root namespace, the prelude: the definitions every program has
 -- (docs/lang.md 2, "Namespaces and files"), which are the printers that
--- print expands to, the App record, Duration, Length and FileSize with
+-- print expands to, Duration, Length and FileSize with
 -- their units, MonoTime, and the declarations of the builtins.
 
 -- The size of print's buffer. Decision: a page, SYS_PAGE_SIZE of
@@ -130,11 +130,6 @@ fn udigit d u64 -> byte = match d {
   8 => 56
   _ => 57
 }
-
--- An app: a program a person or an agent picks from a list (docs/source.md
--- 11), a compositor's client, and what the list shows of it. A constant of
--- this type names one. Source checks its target on selection.
-type App = rec name buffer 64 byte, about buffer 256 byte, main prog std.start.Grants
 
 -- A span of time in nanoseconds, the step of a MonoTime and of walltime. A
 -- number becomes a Duration by its unit, 5ms or n * 1ns, and leaves it by a

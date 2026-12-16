@@ -2697,7 +2697,7 @@ static int where_tree(struct graph* g, const char* where, int resolve, struct wh
     return graph_tree_read(g, w->root, resolve);
 }
 
-/* Browse (show, find, list, apps) needs a resolved tree. A hash or
+/* Browse (show, find, list) needs a resolved tree. A hash or
  * app selection starts with its own reachable definitions. For the
  * same root as the previous operation, browsing takes the
  * unit and the checker it left resolved; else the unit and the checker are
@@ -2741,13 +2741,6 @@ static int write_out(struct graph* g) {
     }
     out_bytes(g->out, g->u.out, g->u.out_len);
     return 0;
-}
-
-int graph_apps(struct graph* g, const char* where, const char* record) {
-    int status = read_begin(g, where, !record[0]);
-    if (!status)
-        status = run_apps(g->ck, g->passes, record, g->out);
-    return graph_end(g, status);
 }
 
 int graph_show(struct graph* g, const char* where, const char* name, uint32_t columns) {

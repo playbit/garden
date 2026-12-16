@@ -842,13 +842,12 @@ none, whatever the Finder shows for it.
   and the build, since garden processes run side by side on one
   instance. `<profile>/src` is the build's,
   written again at every build: the source is changed through
-  `garden_src`, which the agent is told. A program that does not check
-  never reaches `main`: the graph refuses the commit with the
-  compiler's diagnostics (docs/source.md 6), and the tree's check holds
-  every `main` to what a build of it refuses. A build fails, then, for
-  a program `main` does not hold, with Source’s diagnostic, or when the bundle is incomplete. `garden_apps` lists
-  declarations at `main`. Supply `record` to check one and get its
-  program hash and matching local binary, if present.
+  `garden_src`. Browse with `find main main` or list a namespace.
+  Use `hash main <function>` to check one program. Broken programs
+  remain visible and an unrelated one does not prevent a build.
+  Explicit entries other than namespace defaults build under
+  `_build/entries` using the SHA-256 of their full name as the filename
+  stem. Use the path returned by the build.
 - **For another Mac**, `host/macos/notarize.sh <identity> <notary-profile> <provisionprofile>`
   signs that app where it is with a Developer ID certificate and the
   hardened runtime. Supply the **Garden Developer ID** provisioning profile

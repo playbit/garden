@@ -182,7 +182,7 @@ def run(host, native, first_action):
         click(author, "tests")
         click(author, "clicker")
         # Wait for Clicker's definitions. The branch selector also says "main".
-        label(author, "APP")
+        label(author, "CLICKER")
         click(author, "main")
         click(author, "Share")
         # Move main after the Share click, while its hash is waiting for sign-in.

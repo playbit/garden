@@ -23,14 +23,12 @@ def main():
         profile = Path(tmp)
         env = dict(os.environ, GARDEN_PROFILE=tmp)
         tree = profile / "src"
-        # One real app, its protocol library, an unlisted function and a C leaf.
+        # One real app, its protocol library, a second default and a C leaf.
         for path in ("prelude.g", "std/scene.g", "std/start.g", "tests/clicker.g", "c/counter.binary.g"):
             (tree / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "src" / path, tree / path)
         clicker = tree / "tests/clicker.g"
         clicker = clicker.rename(tree / "tests" / (name + ".g"))
-        sdk_binary = BUILD / "at/main/tests" / (name + ".g.bin")
-        linked = False
         app = clicker.read_text().replace("4000000000 +", "400000000000 +")
         app = app.replace('for c in "none" { push t c }', 'digits t (revision ())')
         clicker.write_text(app.replace("  let ring =", '  visits = visits + 1\n  commit visits\n'
@@ -75,9 +73,7 @@ def main():
             return call("src", dict(operation=operation, args=list(args), **kw))
 
         def entry():
-            apps = call("apps", {"record": namespace + ".APP"})["apps"]
-            assert len(apps) == 1 and apps[0]["record"] == namespace + ".APP", apps
-            return apps[0]
+            return src("hash", "main", namespace + ".main")["output"].split()[1]
 
         def start(digest, where=label, error=False, **kw):
             return call("start", dict(hash=digest, label=where, **kw), error=error)
@@ -103,19 +99,13 @@ def main():
             cli("src", "import", tree)
             print("import ms", round((time.monotonic() - t) * 1000, 2), flush=True)
             assert len(call("apps", instance=False)["apps"]) > 1
-            # A host SDK pathname can hold a previous revision's executable.
-            # Give this test a unique namespace and its own output file.
-            local = Path(cli("src", "build", namespace + ".main").strip().splitlines()[-1])
-            sdk_binary.parent.mkdir(parents=True, exist_ok=True)
-            os.link(local, sdk_binary)
-            linked = True
-            declarations = call("apps")["apps"]
-            assert len(declarations) == 1 and declarations[0]["record"] == namespace + ".APP"
-            assert "hash" not in declarations[0] and "built" not in declarations[0]
+            headings = src("find", "main", "main")["output"]
+            assert headings.splitlines() == cli("src", "find", "main", "main").splitlines(), headings
+            assert {line.split()[1] for line in headings.splitlines()} == {"plain.main", namespace + ".main"}
+            assert namespace + ".main:" in src("find", "main", "revision", "--refs")["output"]
             first = entry()
-            assert first["built"] and first["binary"] == str(sdk_binary), first
             src("open", "main", "edit")
-            run = start(first["hash"], client=True)
+            run = start(first, client=True)
             assert "first_frame" in run and len(live()) == 1, run
             # Unavailable code, a non-executable and an image too large for
             # its requested share all leave the old writer in place.
@@ -125,18 +115,16 @@ def main():
             for candidate, options in [("ed" * 32, {}), (text_hash, {}), (large, {"ram": 2})]:
                 start(candidate, error=True, **options)
                 assert live()[0]["incarnation"] == old["incarnation"]
-                assert {"name": "app/" + label, "hash": first["hash"]} in call("binaries")["pins"]
+                assert {"name": "app/" + label, "hash": first} in call("binaries")["pins"]
             assert call("collect")["deleted"] == 2
-            seen = {first["hash"]}
+            seen = {first}
             elapsed = []
             for revision in range(1, 101):
                 t = time.monotonic()
                 src("put", "edit", namespace, text=f"fn revision -> int = {revision}\n")
                 src("commit", "edit", f"Revision {revision}")
-                app = entry()
-                assert not app["built"] and not app["binary"], app
-                digest = app["hash"]
-                assert digest not in seen and app["record"] == first["record"]
+                digest = entry()
+                assert digest not in seen
                 seen.add(digest)
                 run = start(digest, client=True)
                 assert "first_frame" in run, run
@@ -151,10 +139,9 @@ def main():
                 wait_log(f"edition {revision} visit {revision + 1}\n")
                 if revision == 1 or revision % 10 == 0:
                     print("edit", revision, "loop ms", round(elapsed[-1], 2), "start us", run["us"], flush=True)
-            # Editing only the app record leaves the executable identity alone.
-            src("put", "edit", namespace, text='const APP App = App { name = "Clicker", about = "Edited text", main = prog main }\n')
+            src("put", "edit", namespace, text='const TITLE str = "Edited text"\n')
             src("commit", "edit", "Describe the app")
-            assert entry()["hash"] == digest and "Edited text" in entry()["description"]
+            assert entry() == digest
             call("unpin", {"name": "app/" + label})
             # An unpinned live writer still owns its label. A full pin table
             # refuses its replacement before it loses its cell or state.
@@ -269,34 +256,31 @@ def main():
             assert "is gone" in message and "stopped" not in message, message
             print("CLI saw disappearance and the waiting MCP client received its result", flush=True)
 
-            # A moved ref can redirect the very same record to a different function.
-            src("put", "edit", namespace, text="""
-fn alternate launch std.start.Grants = { drop launch; exit 0 }
-const APP App = App { main = prog alternate }
-const ALSO App = App { main = prog alternate }
-const EMPTY App = App { name = "Unfinished" }
-""")
-            src("commit", "edit", "Choose another program")
-            assert len(call("apps")["apps"]) == 3
-            assert namespace + ".EMPTY" in cli("src", "apps", "main")
-            other = entry()
-            assert other["source"] == namespace + ".alternate" and other["hash"] != digest
-            assert cli("src", "apps", "main", namespace + ".ALSO").split()[1] == other["hash"]
-            bad = call("apps", {"record": namespace + ".EMPTY"}, error=True)
-            assert namespace + ".EMPTY" in bad["content"][0]["text"]
-            assert start(other["hash"], "alternate", client=True, wait=5)["code"] == 0
-            src("put", "edit", namespace, text="fn alternate launch std.start.Grants = { drop launch; exit true }")
-            broken = src("apps", "edit", namespace + ".APP")
+            # A default can be broken while another entry in its namespace works.
+            src("put", "edit", "plain", text="fn main = exit true\nfn alternate = exit 0\n")
+            old = src("commit", "edit", "Keep a working alternate")["output"].split()[0]
+            assert "fn plain.main" in src("find", "main", "main")["output"]
+            assert "exit true" in src("show", "main", "plain.main")["output"]
+            bad = src("hash", "main", "plain.main")
+            assert bad["status"] == 1 and "output" not in bad and "E008" in bad["diagnostics"], bad
+            alternate = "plain.alternate"
+            other = cli("src", "hash", "main", alternate).split()[1]
+            assert start(other, "alternate", wait=5)["code"] == 0
+            assert start(alternate, "second", wait=5)["code"] == 0
+            assert call("run", dict(program=alternate, wait=5))["code"] == 0
+            src("put", "edit", "plain", text="fn alternate = exit true\n")
+            src("commit", "edit", "Break the alternate")
+            broken = src("hash", "main", alternate)
             assert broken["status"] == 1 and "output" not in broken and "E008" in broken["diagnostics"], broken
-            print("selected and started a shared non-main target and diagnosed broken records", flush=True)
+            assert src("hash", old, alternate)["output"].split()[1] == other
+            assert entry() == digest
+            print("opened one function three ways and kept the previous selection by commit", flush=True)
         finally:
             mcp.stdin.close()
             mcp.wait(timeout=15)
             subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, env=env,
                            capture_output=True, timeout=30)
             link.unlink(missing_ok=True)
-            if linked:
-                sdk_binary.unlink()
 
 
 if __name__ == "__main__":

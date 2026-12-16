@@ -157,18 +157,17 @@ also applies to the integrated assembler.
 
 ## From Clicker to an executable
 
-In a disposable instance, Clicker’s selected record
-(`garden src apps main tests.clicker.APP` today) gave program code hash
+In a disposable instance, `garden src hash main tests.clicker.main`
+gave program code hash
 `bef3a610b5e52bd6e46b6956b1057fe8a8e764f139e012f6853ad3a086eb1224`
-(P). That is the folded `prog main` field. `garden src hash main
-tests.clicker.main` gave the same P and retrievable source root
+(P) and retrievable source root
 `f51700870f0b5a5b26f64f69c78e942ad2099bc73dd894be691adafc63a7a72b`.
 The ref-qualified SDK build produced 75,288 bytes with plain SHA-256
 `85ee31d782aa5252fc8a3d39f45fee3a2db6a335ff1be5359ceb2132ff473ce9`
 (B). In that explicit upload, PUSH copied and hashed those bytes and
 `object_for(B)` rehashed the private executable on fill. Starting B as
 a compositor client drew Clicker's first frame and exited 0.
-[App discovery](source.md#11-apps-what-a-person-or-an-agent-can-pick) · [Init cache](../apps/init.c)
+[Finding programs](source.md#11-finding-programs) · [Init cache](../apps/init.c)
 
 1. **Select the toolchain.** H is the digest of the guest SDK manifest.
    The static helper includes Clang, LLD, libc++ and the cc1 flags.
@@ -339,7 +338,7 @@ code hash in its `struct sys_cell_spawn`, then checks the expected argument
 type, namespace bindings, name and requested attachment rights against the
 selected binary and the caller's capabilities.
 Publishing a target requires the boot operator's authority.
-[Lookup and admission](source.md#11-apps-what-a-person-or-an-agent-can-pick)
+[Lookup and admission](source.md#11-finding-programs)
 
 **Runtime publication.** Init looks up (P, T) under the active toolchain
 and asks the source cell to build on a miss. Init alone may supply a

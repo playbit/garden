@@ -46,8 +46,6 @@ int run_find_program(
     char            name[DEF_STR_MAX],
     int (*expired)(void));
 int run_tree(struct checker* ck, char* passes, struct out* out);
-/* Browse resolved declarations, or check one record on a fresh checker. */
-int run_apps(struct checker* ck, char* passes, const char* record, struct out* out);
 int run_code_hash(struct checker* ck, char* after, const char* name, uint8_t digest[32]);
 int run_hash(
     struct checker* ck, char* passes, const char* name, const uint8_t* source, struct out* out);

@@ -49,7 +49,6 @@
  *                                    name; a program's hash is its root's
  *                                    code hash
  *   lang mains src                   the qualified name of each namespace main function
- *   lang apps src [record]           browse declarations or select one program
  *
  * Of a text, any number of definitions put into the root namespace, which
  * is how the compiler's tests and the documentation's examples are written:
@@ -112,8 +111,7 @@ enum command {
     C_FIND,
     C_REFS,
     C_MAINS,
-    C_ASSETS,
-    C_APPS
+    C_ASSETS
 };
 
 static int usage(void) {
@@ -123,7 +121,7 @@ static int usage(void) {
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name "
         "[--refs] | "
-        "lang mains dir | lang apps dir [record] | lang assets dir program | lang blob file\n"
+        "lang mains dir | lang assets dir program | lang blob file\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
         "       lang graph store operation [arguments] | lang cursor [dir]\n",
@@ -605,8 +603,6 @@ int main(int argc, char** argv) {
         cmd = C_ASSETS;
     } else if (strcmp(argv[1], "mains") == 0) {
         cmd = C_MAINS;
-    } else if (strcmp(argv[1], "apps") == 0) {
-        cmd = C_APPS;
     } else {
         return usage();
     }
@@ -621,9 +617,8 @@ int main(int argc, char** argv) {
      * nothing for check, a definition for full and hash; a text is rendered
      * whole and built from its main, and hash takes one of its definitions.
      * The reading commands are a tree's: a namespace or nothing for list, a
-     * name for show and find; apps a tree's alone. */
-    if (cmd == C_APPS     ? (!tree || (name && !*name))
-        : cmd == C_MAINS  ? (!tree || name != NULL)
+     * name for show and find. */
+    if (cmd == C_MAINS    ? (!tree || name != NULL)
         : cmd == C_ASSETS ? (!tree || name == NULL)
         : reading         ? (!tree || (name == NULL && cmd != C_LIST))
         : cmd == C_HASH   ? name == NULL
@@ -638,7 +633,7 @@ int main(int argc, char** argv) {
      * need after it (lang/run.c). */
     int           program_assets = cmd == C_ASSETS && name != NULL;
     enum run_kind kind = cmd == C_BUILD || whole || program_assets ? RUN_BUILD : RUN_CHECK;
-    if (cmd == C_HASH || cmd == C_APPS) {
+    if (cmd == C_HASH) {
         kind = RUN_HASH;
     }
     size_t unit = run_unit_bytes();
@@ -684,10 +679,6 @@ int main(int argc, char** argv) {
             }
         } else if (whole) {
             status = run_tree(ck, (char*)(ck + 1), &answer);
-        } else if (cmd == C_APPS) {
-            if (!errors && !name)
-                resolve_all(ck, NULL, NULL);
-            status = ck->errors ? 1 : run_apps(ck, (char*)(ck + 1), name ? name : "", &answer);
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
             status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
         } else if (cmd == C_HASH) {

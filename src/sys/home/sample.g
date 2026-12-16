@@ -120,7 +120,6 @@ fn node i int = {
     edge data.RefersTo data.Namespace "AnneOS.TextEdit.toolbar"
     edge data.RefersTo data.Function "AnneOS.lib.window"
     edge data.RefersTo data.Function "System.print"
-    edge data.ReferredBy data.Program "AnneOS.TextEdit.APP"
   } else if data.same full "AnneOS.TextEdit.toolbar" then edge data.ReferredBy data.Function "AnneOS.TextEdit.main" else if data.same full "AnneOS.TextEdit.toolbar.toolbar" then {
     edge data.RefersTo data.TypeDef "AnneOS.TextEdit.toolbar.metrics"
     edge data.RefersTo data.Function "AnneOS.TextEdit.slider"

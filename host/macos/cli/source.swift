@@ -18,7 +18,7 @@ let sourceForms: [(op: String, words: String)] = [
     ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
     ("show", "<where> <name> [<columns>]"), ("list", "<where> [<namespace>]"), ("find", "<where> <name> [--refs]"), ("check", "<where>"),
     ("hash", "<where> [<name>]"), ("log", "<where>"), ("diff", "<where> <where>"),
-    ("build", "<program> [<where>]"), ("runtime", "[<where>]"), ("import", "[<session>] <directory>"), ("export", "[<where>] <directory>"), ("apps", "<where> [<record>]"),
+    ("build", "<program> [<where>]"), ("runtime", "[<where>]"), ("import", "[<session>] <directory>"), ("export", "[<where>] <directory>"),
     ("publish", "<source-hash> [--export-public]"), ("add", "<source-hash>"), ("status", "<source-hash>"),
     ("drop", "<source-hash>"), ("collect", ""),
 ]
@@ -141,9 +141,6 @@ func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> Sour
         let snapshot = try MirrorSnapshot(w[0], locked: fd)
         return .mirrorImport(dir: w[0], snapshot: snapshot)
     case "export" where w.count == 1 || w.count == 2: return .mirrorExport(at: w.count == 2 ? w[0] : "main", dir: w[w.count - 1])
-    case "apps" where w.count == 1 || w.count == 2:
-        if w.count == 2 && w[1].isEmpty { throw Failure("expected an App constant name") }
-        return .request(SourceRequest(kind: SOURCE_APPS, at: w[0], name: w.count == 2 ? w[1] : ""))
     default: return nil
     }
 }

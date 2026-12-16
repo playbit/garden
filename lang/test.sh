@@ -37,8 +37,8 @@
 #                        definition's and which the compiler skips, what the
 #                        compiler must do with it: one block per command,
 #     $ <command> [name] `lang <command> lang/test/<name> [name]` for fmt,
-#                        full, check, build, hash, list, show, find and
-#                        apps, the name a definition's or, for fmt and
+#                        full, check, build, hash, list, show and find,
+#                        the name a definition's or, for fmt and
 #                        full, a file's path or a directory's to its "/"
 #                        and, for list, a namespace's,
 #                        and for show a width in columns after it; or
@@ -977,75 +977,6 @@ if [ "$("$lang" mains "$mains_tree")" = rsms.pong.main ]; then
 else
   fail mains "expected only rsms.pong.main"
 fi
-
-# Browse declarations without checking them. Select one checked program by record.
-say "app discovery"
-APPS="$OUT/apps"
-rm -rf "$APPS"
-mkdir -p "$APPS/src/std"
-cp src/prelude.g "$APPS/src/prelude.g"
-echo 'type Msg = arr byte' > "$APPS/src/std/scene.g"
-echo 'type Grants = rec out opt wchan scene.Msg, inbox opt rchan scene.Msg' > "$APPS/src/std/start.g"
-cat > "$APPS/src/demo.g" <<'G'
-fn main launch std.start.Grants = { drop launch; exit 0 }
-const APP App = App { name = "Demo", about = "Original", main = prog main }
-fn other launch std.start.Grants = { drop launch; exit 2 }
-const OTHER App = App { name = "Other", about = "Stable", main = prog other }
-G
-app_graph() {
-  "$lang" graph "$APPS/store" "$@"
-}
-app_lines() {
-  same "apps: browse $1" "$(app_graph apps "$1")" "const demo.APP App = App { name = \"Demo\", about = \"$3\", main = prog main }
-const demo.OTHER App = App { name = \"Other\", about = \"Stable\", main = prog other }"
-  same "apps: select $1" "$(app_graph apps "$1" demo.APP | cut -d ' ' -f1-2)" "demo.main $2"
-  same "apps: other $1" "$(app_graph apps "$1" demo.OTHER | cut -d ' ' -f1-2)" "demo.other $other_hash"
-}
-original=$("$lang" hash "$APPS/src" demo.main | cut -d ' ' -f 2)
-other_hash=$("$lang" hash "$APPS/src" demo.other | cut -d ' ' -f 2)
-app_graph open main w > /dev/null
-app_graph import w "$APPS/src" > /dev/null
-first_app_commit=$(app_graph commit w initial)
-app_lines main "$original" Original
-echo 'fn main launch std.start.Grants = { drop launch; exit 1 }' | app_graph put w demo > /dev/null
-app_graph commit w "program edited" > /dev/null
-edited=$(app_graph hash main demo.main | cut -d ' ' -f 2)
-differ "apps: the edited program's hash" "$original" "$edited"
-app_lines main "$edited" Original
-echo 'const APP App = App { name = "Demo", about = "Edited", main = prog main }' |
-  app_graph put w demo > /dev/null
-app_graph commit w "about edited" > /dev/null
-app_lines main "$edited" Edited
-app_graph merge other main > /dev/null
-app_lines other "$edited" Edited
-# Save a broken program alongside a working one and keep the old target by hash.
-echo 'const ALSO App = App { main = prog other }
-fn main launch std.start.Grants = { drop launch; exit true }' | app_graph put w demo > /dev/null
-same "apps: two records" "$(app_graph apps w demo.ALSO | cut -d ' ' -f1-2)" "demo.other $other_hash"
-app_graph commit w "unfinished main" > /dev/null
-same "apps: independent sibling" "$(app_graph apps main demo.OTHER | cut -d ' ' -f1-2)" "demo.other $other_hash"
-app_graph apps main | grep -q '^const demo.APP ' || fail apps "missing broken declaration"
-status=0
-app_graph apps main demo.APP > "$APPS/out" 2> "$APPS/err" || status=$?
-if [ "$status" = 1 ] && [ ! -s "$APPS/out" ] && grep -q 'E008 demo.main' "$APPS/err"; then
-  passed=$((passed + 1))
-else
-  fail apps "selected broken app: status $status, $(cat "$APPS/err")"
-fi
-app_lines "$first_app_commit" "$original" Original
-# A missing name can exceed the formatted diagnostic buffer on the host.
-status=0
-app_graph apps main "$(printf '%08192d' 0)" > "$APPS/out" 2> "$APPS/err" || status=$?
-[ "$status" = 2 ] && [ ! -s "$APPS/out" ] && grep -q 'no constant named' "$APPS/err" ||
-  fail apps "missing record: status $status"
-mkdir -p "$APPS/other"
-echo 'type App = rec n int
-const ITEM App = App { n = 1 }' > "$APPS/other/prelude.g"
-same "apps: another schema" "$("$lang" apps "$APPS/other")" 'const ITEM App = App { n = 1 }'
-status=0
-"$lang" apps "$APPS/other" ITEM > "$APPS/out" 2> "$APPS/err" || status=$?
-[ "$status" = 1 ] && [ ! -s "$APPS/out" ] && grep -q 'ITEM requires' "$APPS/err" ||
-  fail apps "another schema supplied a target"
 
 # The cursor (docs/lang.md 6): no cut of a definition of src/, at a token's
 # end or middle or a line's end, is final, and each definition whole is

@@ -10,7 +10,7 @@
 |---|---|
 | S1–S3 | [Init and roles](source.md#8-init-and-the-root-function), [binary cache](store.md#the-binary-cache), [staged boot and fallback](store.md#the-boot-space) |
 | L1–L3 including L3b and L3c | [Namespaces](source.md#2-the-language-namespaces-and-files), [identity](source.md#3-identity-text-code-and-source-hashes), [graph](source.md#4-the-graph) |
-| L4–L5, G1 | [Merge](source.md#5-history-sync-and-merge), [app discovery](source.md#11-apps-what-a-person-or-an-agent-can-pick), [Source operations](source.md#6-the-operations), [Mac acceptance](source.md#12-acceptance-and-open-questions) |
+| L4–L5, G1 | [Merge](source.md#5-history-sync-and-merge), [finding programs](source.md#11-finding-programs), [Source operations](source.md#6-the-operations), [Mac acceptance](source.md#12-acceptance-and-open-questions) |
 
 ## Sharing and boot from a source root
 
@@ -52,8 +52,8 @@ covers a draft that the new head fixes and a resolution across restart.
 
 ### Structural commits
 
-[Discovery](source.md#11-apps-what-a-person-or-an-agent-can-pick) now
-checks on selection. [Measurements](measurements/source-discovery.md)
+[Discovery](source.md#11-finding-programs) checks only the chosen function.
+[Measurements](measurements/source-programs.md)
 
 1. **Expose source identity independently.** When a named definition
    fails to type-check, reuse the source hash in the graph listing.
@@ -86,8 +86,8 @@ Refuse an unsupported contract.
    cancelled selection, a revoked grant and a renamed file. Move the
    publisher's ref during selection. Run the approved revision or stop.
 2. Give the unchanged launcher a second editor with private resource
-   types and the same public entry protocol. Run both without the
-   author's App declarations. Keep a prepared [checked START](source-build.md#selecting-a-runtime)
+   types and the same public entry protocol. Run both by source hash.
+   Keep a prepared [checked START](source-build.md#selecting-a-runtime)
    to one turn and a warm hit to zero builds.
 3. Try an unrelated same-shaped declaration and an incompatible
    executable. Check recognition and admission separately. A changed
@@ -152,14 +152,7 @@ and [supply the argument in G](system.md#what-a-program-needs).
    `find` for names and `--refs` for incoming references on inspection.
    [Guest measurements](measurements/source-find.md). Try showing a
    namespace's default entry in its parent listing.
-2. **Retire the special `App` type.** After decoupling discovery from
-   commit, serve CLI and MCP from ordinary source queries. Check only
-   the chosen target. Keep broken entries inspectable, multiple ways
-   to open one function and explicit non-`main` choices. Remove the
-   record adapter, advertisements and dedicated operation together.
-   Read historical declarations as ordinary G. Preserve comment
-   attachment and compare entry source hashes, code hashes and emitted C.
-3. **Inspect without building.** List installed pins by stored identity
+2. **Inspect without building.** List installed pins by stored identity
    and name without checking every program in [the list](../lang/share.c).
    [Installed browsing](source.md#sharing-source-by-hash) now does this
    even beside a broken pin. [Measurements](measurements/source-installed.md)
