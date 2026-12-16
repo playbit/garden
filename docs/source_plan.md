@@ -173,6 +173,17 @@ or run headless by editing G alone. Keep each step runnable.
      to check the Instance alone and with its second grant, ports and
      the boot Space through ordinary G Channels. Preserve counts,
      rights and restricted boots.
+
+     **B2 follow-up.** Init must [request the grants](cells_plan.md#explicit-receive-demand).
+     Today a test-line boot uses init's completion queue before init
+     runs to free FIFO space for up to 11
+     binaries. Compare a finite Channel carrying the binary grants
+     (pass its reader with `WORDS`, then drain to close) with feeding
+     unsent grants into the existing FIFO as init pulls. Measure
+     temporary storage and compare cleanup on early exit. Keep the
+     simpler bounded producer. Check the fullest grant set with all
+     11 binaries and the ordinary source boot with none. Keep the
+     existing queue bounds and avoid extra state on a source boot.
    - **4b. Read one cached executable (implemented).** The [G reader](../src/sys/bootstrap.g)
      uses the selected source slot, the populated plain KV index and a
      snapshot of the executable’s Space. The [test](running.md#read-a-staged-binary-from-g)

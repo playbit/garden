@@ -220,6 +220,16 @@ that crosses and relays its messages to the link cell of the other
 instance. Bedrock sees local Channels on both sides and does not change.
 [The rules a link keeps](concurrency.md#61-channels-between-machines)
 
+With [explicit receive demand](cells_plan.md#explicit-receive-demand),
+delete the early-message backlog, polling loop and replay branch in
+[`sys.link`](../src/sys/link.g). Pull from each attached reader only
+when its four-record window has room. Try passing Channel 0's reader
+directly at spawn and remove the `ready` exchange if it serves no
+other purpose. Keep one opening offer in flight. Check prefilled
+offers and attached readers followed by live traffic, stalled sinks,
+lost acknowledgements and close in the [link tests](../src/tests/link.g).
+Keep the wire protocol, retry and sequence rules unchanged.
+
 ```mermaid
 sequenceDiagram
   participant A as cell A
