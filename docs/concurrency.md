@@ -52,6 +52,38 @@ determine whether a Channel can cross cells, even when the compiler
 cannot prove confinement. Pooling storage for I/O is independent of
 placement.
 
+### Receiving on a Channel
+
+**Decided for B2.** A reader gives permission to receive. Only a
+receive request supplies demand. Creating, acquiring, cloning or
+forwarding a reader requests nothing. This replaces
+[standing delivery](mailbox.md#4-receiving) in the
+[planned transition](cells_plan.md#explicit-receive-demand).
+
+Suppose a launcher sends 41 with a Memory grant, then 42, and passes
+the reader through a cell that never reads it. Even if that cell runs
+for a while, the final recipient can take both messages in order.
+
+```mermaid
+sequenceDiagram
+    participant Q as Channel FIFO
+    participant B as Forwarder
+    participant C as Consumer
+    Note over Q: 41 with a Memory grant, then 42
+    B->>C: Forward the unopened reader
+    C->>Q: Request one message
+    Q-->>C: Post 41 and the grant to C
+    Note over Q: 42 stays queued
+    Note over C: Later cancellation cannot retract 41
+```
+
+The boundary is acceptance by the receiver. If B had requested a
+message and Bedrock had posted 41 to B's completion queue, B would
+own 41 and its grant. Passing the reader would leave 42 for C.
+Canceling before delivery withdraws unused demand. A losing `select`
+case follows the same rule. Preserve these outcomes for direct local
+operations and for each local Channel a link joins.
+
 ### Cell completion and observation
 
 **Design target, 2026-12-14.** The result of a cell belongs to its
@@ -326,9 +358,8 @@ flowchart LR
 #### The link on one instance
 
 [sys.link.run](../src/sys/link.g) runs twice. Each cell owns local
-Channel ends. Only bytes pass between them. The near link creates
-Channel 0 and sends its writer to the spawner on `ready`. This lets
-the near link request one offer at a time from the first send. In this
+Channel ends. Only bytes pass between them. Today the near link creates
+Channel 0 and sends its writer to the spawner on `ready`. In this
 example the spawner is Ping. Its first offer brings the reader for
 requests and the writer for replies. The message number gives the two
 directions fresh ids, even when the link reuses a slot.
@@ -360,8 +391,11 @@ Channel 0 allows one outstanding offer. Each attached direction allows
 four records in flight. A send succeeds when the local end accepts it.
 With a blocked destination and no delivery credit returned, the link
 can take four values in addition to the source Channel's own queue.
-Moving a prefilled reader can also bring already accepted values. Only
-a reply from the program proves that the program has read a value.
+Today the link also saves messages delivered automatically with an
+imported reader. With [explicit demand](#receiving-on-a-channel), a
+prefilled reader uses the same four slots as later traffic.
+[Link transition](machines_plan.md#23-the-network-is-a-cell)
+Only a reply from the program proves that the program has read a value.
 
 The source retains each record until Taken. The sink admits a contiguous
 prefix in order and has one local send in progress. It discards later
