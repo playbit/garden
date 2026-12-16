@@ -362,10 +362,10 @@ void cell_main(const struct sys_boot_info* boot) {
     memcpy(saved, bytes, sizeof saved);
     int64_t ro = cell_cap_clone(grant, SYS_RIGHT_SNAPSHOT);
     CHECK(ro > 0 && !cell_kv_close(&home));
-    CHECK(!cell_kv_close(&other_db));
     hinted = 0;
     int64_t client = replace();
-    turn(); /* finish the interrupted turn */
+    CHECK(!cell_kv_close(&other_db)); /* overlap the grants, keeping the direct map busy */
+    turn();                           /* finish the interrupted turn */
     CHECK(hinted);
     CHECK(refusals == 5 && packet[4] == 104);
     put(&remote, 1);

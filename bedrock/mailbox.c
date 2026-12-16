@@ -5,6 +5,7 @@
 #include "bedrock/input.h"
 #include "bedrock/mem.h"
 #include "bedrock/port.h"
+#include "bedrock/store.h"
 #include "bedrock/udp.h"
 
 static void revision_forget(struct cell* c, struct cap* k);
@@ -511,6 +512,7 @@ void mailbox_discard(void) {
             (void)endpoint_pair_free(e, share_of(object_at(e)->owner));
         }
     }
+    store_notify(); /* all discarded and unbound grants have been released */
 }
 
 /* The queues nothing can ever take are listed for discard (docs/mailbox.md
@@ -1192,7 +1194,10 @@ static int deliver_message(struct cell* c, struct sys_event* e, struct receive_p
     event_header(e, endpoint, SYS_EVENT_MESSAGE, m->seq, (uint32_t)m->size);
     e->ncaps = m->ncaps;
     for (uint32_t i = 0; i < m->ncaps; i++) { /* Bound: SYS_MSG_CAPS */
-        e->caps[i] = (uint64_t)take_cap(c, m, &m->caps[i]);
+        int64_t h = take_cap(c, m, &m->caps[i]);
+        e->caps[i] = (uint64_t)h;
+        if (h < 0)
+            store_notify(); /* a refused grant, queued behind this delivery */
     }
     if (m->size != 0) {
         memcpy(e->payload, m->payload, m->size);

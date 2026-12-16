@@ -464,8 +464,9 @@
 #define SYS_SPACE_OPEN_DEFAULT_STORE 2
 
 /* SPACES, f on page zero only, raw replicator only. Arm one SPACES
- * event for a change to visible IDs or committed generations. Consume
- * it before starting another armed scan. Other pages leave it alone. */
+ * event for a visible ID or generation change, or the last hold of a
+ * Space whose WRITE map was refused for conflicting grants. Consume it
+ * before another armed scan. Other pages leave the arm alone. */
 #define SYS_INSPECT_ARM_SPACES 1
 
 /* A space is an array of blocks with an id Bedrock assigns (docs/m2.md 1). The

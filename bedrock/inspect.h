@@ -9,6 +9,7 @@
 #ifndef BEDROCK_INSPECT_H
 #define BEDROCK_INSPECT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* A struct sys_inspect_cell per slot in use with an index of start or
@@ -20,7 +21,7 @@ int64_t inspect_caps(uint64_t index, uint64_t start, uint8_t* dst, uint64_t size
 /* A struct sys_inspect_space per space in the store with an index of
  * start or above, in the order of the indices, a record given back
  * passed; 0 when there is none. */
-int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size);
+int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size, bool raw);
 /* A struct sys_inspect_display, then the rows of the rectangle of the
  * frame presented last: every row or none, and their count. SYS_E_FULL
  * when they do not fit. */

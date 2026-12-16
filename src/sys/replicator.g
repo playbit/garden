@@ -17,6 +17,7 @@ type Store = rec
   known bool,
   synced bool,
   want bool,
+  blocked bool,
   absent bool
 
 type Owner = rec
@@ -180,9 +181,9 @@ fn hint i int, repeat bool = {
 
 -- A raw follower hints immediately to wake an idle leader. An unknown
 -- store gets no reply, so later hints must not wait for one.
-fn changed i int = {
+fn changed i int, repeat bool = {
   wanted = true
-  if account || !lead then hint i false
+  if account || !lead then hint i repeat
 }
 
 fn update i int, root Hash, initial bool -> bool = {
@@ -210,35 +211,41 @@ global retryread bool
 -- Cache only the generation we read. Zero is a valid first generation.
 -- Wait for the final owner ACK before comparing the merged result.
 -- Echo no hint for an exact match. Include any concurrent local edits.
-fn discover i int, generation u64 = {
+fn discover i int, generation u64 -> bool = {
   stores[i].seen = true
   var initial = true
   if let last = stores[i].generation then {
-    if last == generation then return
+    if last == generation then return false
     initial = false
   }
   if work == Pulling && active == i && owner >= 0 then {
     aftersession = true
-    return
+    return false
   }
   var root = arr 32 byte
   let r, actual = std.replica.root stores[i].id root
   if r < 0 then {
     retryread = true
-    return
+    return false
   }
   stores[i].generation = Some actual
   if r == 0 then {
     stores[i].tree = false
-    return
+    return false
   }
-  if !update i root initial || !heard then return
-  if stores[i].synced && same root stores[i].pulled then stores[i].hinted = root else changed i
+  if !update i root initial || !heard then return false
+  if stores[i].synced && same root stores[i].pulled then {
+    stores[i].hinted = root
+    return false
+  }
+  true
 }
 
 -- Consume the wake before arming page zero. A publication behind the
 -- cursor now queues another pass. Match by ID, never by row.
 -- A slot may have been freed only at the end of the pass.
+-- A release changes neither the generation nor the root. Recheck
+-- the ID and hold count even when discovery uses its cached root.
 fn spaces h ref Handles, arm bool = {
   let capslot = h.instance
   var grant = try capslot
@@ -266,7 +273,11 @@ fn spaces h ref Handles, arm bool = {
           stores[i] = Store { live = true }
           std.blit stores[i].id page[p..p + 16]
         }
-        discover i (load u64 page (p + 24))
+        let edited = discover i (load u64 page (p + 24))
+        let released = stores[i].blocked && load u32 page (p + 44) == 0
+        if released then stores[i].blocked = false
+        let retry = released && stores[i].want && heard && ownerof stores[i].id < 0
+        if edited || retry then changed i retry
       }
     }
     for i in 0..LIMIT {
@@ -594,6 +605,7 @@ fn pull = {
   if !lost && stores[active].live then {
     if owner < 0 then r = std.kvts.pull stores[active].id else if stores[active].tree then r = snapshot (ref binding) stores[active].id true
   }
+  if !account then stores[active].blocked = owner < 0 && !lost && stores[active].live && r == -7
   if r < 0 then {
     sendframe 7 "\0\0"
     if temporary r then retrylater PULL_AGAIN else {
@@ -732,6 +744,7 @@ fn frame data str = {
     wanted = true
   } else if (kind == HAVE || kind == NONE) && body.len == 0 && work == Opening then {
     if kind == HAVE then pull () else {
+      stores[active].blocked = false
       stores[active].absent = true
       stores[active].want = false
       work = Free
@@ -782,7 +795,7 @@ fn revision = {
   if !stores[0].live then return
   let r = refresh false
   if temporary r then retrylater HINT_AGAIN
-  if r > 0 && heard && admission.said then changed 0
+  if r > 0 && heard && admission.said then changed 0 false
 }
 
 type Notice = enum#u32 Clear#0 | Sent#1 | Again#2

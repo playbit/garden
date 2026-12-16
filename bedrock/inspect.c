@@ -186,11 +186,12 @@ static int64_t page_find(uint32_t space, uint64_t n) {
  * capabilities name it: a page costs its records and that walk, and no
  * cell is looked at. A record given back (docs/store_plan.md 13) is
  * passed, so the next page starts past the last record's index. */
-int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size) {
+int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size, bool raw) {
     if (!bedrock_locked()) {
         bedrock_die("bug: an inspection without the lock");
     }
     struct sys_inspect_space r;
+    uint64_t                 held[SPACES_PAGE / 64] = { 0 };
     if (size < sizeof r) {
         return SYS_E_INVALID;
     }
@@ -223,11 +224,24 @@ int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size) {
         if (at < 0) {
             continue; /* a space of another page */
         }
+        if (b->holds)
+            held[at / 64] |= UINT64_C(1) << (at % 64);
         /* The two words written over, never read back: the buffer is the cell's. */
         uint8_t* p = dst + (uint64_t)at * sizeof r;
         uint32_t object = (uint32_t)o;
         memcpy(p + offsetof(struct sys_inspect_space, object), &object, sizeof object);
         memcpy(p + offsetof(struct sys_inspect_space, holds), &b->holds, sizeof b->holds);
+    }
+    /* Only the raw reader consumes a wait. A grant reacquired before
+     * this page keeps it armed even if the old object was recycled. */
+    if (raw) {
+        for (uint64_t i = 0; i < n; i++) {
+            if (held[i / 64] & (UINT64_C(1) << (i % 64)))
+                continue;
+            struct store_space_state* state = store_space_state(page_space[i]);
+            if (state->write_wait)
+                state->write_wait = 0;
+        }
     }
     return (int64_t)n;
 }
