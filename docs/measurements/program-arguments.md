@@ -128,7 +128,7 @@ its live data. The fixed-size benchmarks above need no such stack.
 Using `git diff --numstat 6c854ae9`, count hand-written production
 code separately from docs, scripts and tests. The compiler (`lang/`
 excluding `test*` and `crt*`) adds 468 lines and deletes 586. The
-generated runtime sources (`lang/crt*`) add 259 and delete 136.
+generated runtime sources (`lang/crt*`) add 263 and delete 136.
 Bedrock excluding tests adds 91 and deletes 58. The cell ABI and
 helpers add 46 and delete 31. Init and Source add 110 and delete 74.
 G callers and libraries outside tests add 106 and delete 172. The
