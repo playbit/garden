@@ -470,7 +470,10 @@ placement and hosted management.
    selected machine has both. Then require a dataset only one of two
    qualifying machines can open. Verify that machine runs the job.
    When neither can supply all requirements, the start returns `None`.
-7. **A direct path.** Prove two-host delivery, then pass the
+7. **A direct path.** [Two-host delivery](measurements/direct-link.md)
+   works over a dedicated cable using the Mac peer ports and a test
+   adapter. This proves reachability only. Next, review offline pairing
+   and the separate application grant, then pass the
    [two strangers test](spaces.md#acceptance-test-for-two-strangers)
    including decline. Exercise [Sketch](sharing_plan.md#two-people-drawing-together)
    with local windows. Separately, on peers eligible for both routes,
