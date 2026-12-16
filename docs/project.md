@@ -11,8 +11,9 @@ design that serves it and the plan, and says of each part whether it is
 built.
 
 **I have one Garden.** I can open it on any device that runs Garden.
-If I sign in on two VMs on my Mac and three hosted machines, I see
-the same source refs, files and five running instances in each Home.
+I can start on one machine offline and add devices later. When I sign
+in and approve two VMs on my Mac and three hosted machines, I see the
+same source refs, files and five running instances in each Home.
 I can close my laptop and leave a training job running elsewhere.
 
 **A program is identified by its source.** It declares what it needs
@@ -33,16 +34,15 @@ can replace a running program.
 - **An instance** runs Garden on virtual or physical hardware and has
   its own tree of cells. I can ask to run a program on an instance with
   enough GPU memory for a job, or choose a particular instance myself.
-- **The source graph and the data are an account's, not a computer's.**
-  Neither is specific to one computer: both are associated with a user
-  account. So the source of a cell can be changed on one instance and
-  its running cell reloaded on another machine.
+- **My work belongs to my Garden.** I can edit a program on one instance
+  and reload it on another. Home brings my personal and shared
+  [Spaces](spaces.md) together. I can use Garden without a Playbit
+  account or ask Playbit to help me find my devices and keep my data.
 - **The source graph is global**, and accessible to all users. The data
   of a leaf of the graph is an immutable blob, identified by its content
   hash.
 - **All source is public but not indexed: its hash reveals it.** Nothing
-  lists what the graph holds. What a person has of it is their index,
-  which is their account's.
+  lists what the graph holds. I choose what to keep in my index.
 - **Share a program.** I can send a friend a link to an exact source
   hash or a published name that resolves to a hash. They can run it or
   keep it in their index with its dependencies. Each Garden decides
@@ -51,12 +51,14 @@ can replace a running program.
 - **Invite someone to a session.** We can each run the program in our
   own Garden and work together on the same data. The session identifies
   the current source revision and the resources we share. An update
-  cannot grant itself additional access.
+  cannot grant itself additional access. Two strangers on the same
+  local network can draw together without accounts, internet access
+  or joining each other's Spaces.
 
 ```mermaid
 flowchart TB
   G["the source graph: global<br/>immutable blobs named by content hash<br/>public, not indexed"]
-  subgraph mine["my account"]
+  subgraph mine["my Garden"]
     X1["index"]
     D1["data"]
     I1["instance: a Mac<br/>a tree of cells"]
@@ -66,7 +68,7 @@ flowchart TB
     D1 --- I1
     D1 --- I2
   end
-  subgraph theirs["a friend's account"]
+  subgraph theirs["a friend's Garden"]
     X2["index"]
     I3["instance<br/>a tree of cells"]
     X2 --- I3
