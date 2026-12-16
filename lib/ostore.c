@@ -2779,9 +2779,9 @@ static void spill_finish(
     *target.work = *next;
 }
 
-/* Both sources still own their private pages until the decision. Use the
- * places from this encode or verified read before the family walk reuses
- * rel_page. A failed relative read refuses the plan at the decision. */
+/* The edit owns its private pages until the decision. Install from
+ * verified places before the family walk reuses rel_page. A failed
+ * relative read refuses the plan at the decision. */
 static void tx_propose(
     struct ostore*               s,
     const struct ostore_ptr*     old,
@@ -2835,10 +2835,7 @@ int64_t ostore_stage(
 
     struct ostore_ptr          old[OSTORE_LEVELS + 1];
     const struct ostore_block* base = node;
-    int                        preparing = target.mode == OSTORE_PROPOSE;
-    if (preparing)
-        need(s, s->plan && target.work && !target.work->rec, "store: invalid resident proposal");
-    if (target.work && !preparing) {
+    if (target.work) {
         const struct ostore_private* work = target.work;
         if (work->rec && (work->rec != rec || work->block != block))
             return OSTORE_E_INVALID;
@@ -2855,7 +2852,7 @@ int64_t ostore_stage(
     if (!src_hash(s, r, block, src, changed, base))
         return OSTORE_E_INVALID;
 
-    if (!target.work || preparing) {
+    if (!target.work) {
         if (!tx_position(s, rec, block, old))
             return OSTORE_E_IO;
         /* leaf_read already checked this for a spill. A cached node
@@ -2877,8 +2874,6 @@ int64_t ostore_stage(
         if (replaced)
             private_places(s, &next, s->page_new, base->place, STAGE);
         spill_finish(s, target, &next, free);
-        if (preparing && replaced)
-            tx_propose(s, old, target.work, node->place, s->page_new);
     } else if (replaced) {
         tx_install(s, old, &leaf, node->place, s->page_new);
     }
