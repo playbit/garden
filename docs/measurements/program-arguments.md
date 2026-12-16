@@ -131,7 +131,7 @@ excluding `test*` and `crt*`) adds 468 lines and deletes 586. The
 generated runtime sources (`lang/crt*`) add 176 and delete 103.
 Bedrock excluding tests adds 91 and deletes 58. The cell ABI and
 helpers add 46 and delete 31. Init and Source add 110 and delete 74.
-G callers and libraries outside tests add 105 and delete 170. The
+G callers and libraries outside tests add 106 and delete 172. The
 Mac trailer check changes one line. The MCP instructions add four
 lines and delete three. The compiler no longer searches
 the call graph for an endpoint or recognizes desktop layouts. Init
