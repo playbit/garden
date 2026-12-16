@@ -1032,6 +1032,11 @@ else
   fail apps "selected broken app: status $status, $(cat "$APPS/err")"
 fi
 app_lines "$first_app_commit" "$original" Original
+# A missing name can exceed the formatted diagnostic buffer on the host.
+status=0
+app_graph apps main "$(printf '%08192d' 0)" > "$APPS/out" 2> "$APPS/err" || status=$?
+[ "$status" = 2 ] && [ ! -s "$APPS/out" ] && grep -q 'no constant named' "$APPS/err" ||
+  fail apps "missing record: status $status"
 mkdir -p "$APPS/other"
 echo 'type App = rec n int
 const ITEM App = App { n = 1 }' > "$APPS/other/prelude.g"

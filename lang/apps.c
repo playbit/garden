@@ -90,7 +90,7 @@ int run_apps(struct checker* ck, char* passes, const char* record, struct out* o
         return browse(ck, app, passes, out);
     uint32_t d = names_full(ck, record);
     if (!d || ck->defs[d].kind != D_CONST) {
-        out_printf(ck->u->err, "lang: no constant named %s\n", record);
+        out_put3(ck->u->err, "lang: no constant named ", record, "\n");
         return 2;
     }
     program_add(ck, d);
