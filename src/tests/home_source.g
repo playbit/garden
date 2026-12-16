@@ -18,12 +18,15 @@ fn main = {
   real.pump (ref gateway)
   assert real.nasks == 1 && real.nsent == 1
   assert real.asks[0].kind == real.AskMains
+  if let request = recv gateway.inbox then {
+    assert load u32 request 8 == u32 std.gateway.SourceFind
+    assert load u32 request 12 == 0
+  } else panic "missing main search"
   let prefix = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefgh"
-  for i in 100..228 {
+  for i in 100..1100 {
     real.mainbytes "fn "
     real.mainbytes (home.look.num prefix i)
     real.mainbytes ".main\n"
-    for _ in 0..10 { real.mainbytes "  user.functionthathappenstoreferenceanotherprogram:1\n" }
   }
   real.mainbytes "fn apps.gard"
   real.mainbytes "enap.main\n"
