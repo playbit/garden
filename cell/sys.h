@@ -1061,7 +1061,8 @@
  * For either start, a nonzero payload supplies the first message with
  * endpoint zero, including for a zero-length value. The payload and up
  * to SYS_MSG_CAPS moved attachments use the Channel representation.
- * A native root may supply boot and sync instead. No loans on entry.
+ * A root may supply a native boot endpoint instead of a payload. Its
+ * sync endpoint is independent and must be distinct. No loans on entry.
  * The result is a Cell handle with WRITE and TRANSFER, as
  * CELL_FORK's: its drop ends the cell, and its holder gets
  * SYS_EVENT_READY and SYS_EVENT_ENDED. The Cell object is charged to the
@@ -1588,7 +1589,7 @@ struct sys_program {            /* compiler-built binary trailer */
     char                   magic[8];
     struct sys_program_key key;
     uint16_t               named;     /* needs a place in the parent's table chain */
-    uint16_t               direction; /* 0, VALUE, SEND, RECV or both for a port */
+    uint16_t               direction; /* 0, VALUE or allowed directions (both for a raw port) */
     char word[SYS_SPAWN_WORD_MAX];    /* implicit name, empty if an explicit one is needed */
 };
 _Static_assert(sizeof(struct sys_program) == 140, "flat binary program trailer");

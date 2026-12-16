@@ -1387,7 +1387,7 @@ uint32_t check_start(struct checker* ck, uint32_t n, int kind) {
                 return TY_ERR;
             }
             uint32_t ch = check_expr(ck, args, arg, 0, NULL);
-            if (ch != arg) {
+            if (!type_fits(ck, ch, arg, 0)) {
                 type_error(ck, arg, ch);
                 return TY_ERR;
             }

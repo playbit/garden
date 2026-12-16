@@ -8,7 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| G program arguments, M5 Max | Reader 368.26 µs, writer 385.26 µs and five mixed grants 381.24 µs including exit and await. Mixed grants save 70,260 bytes of peak sampled charge. | [Dec 15, owned arguments](program-arguments.md) |
+| G program arguments, M5 Max | Reader 282.87 µs, writer 268.97 µs and five mixed grants 291.69 µs including exit and await. Mixed grants save 70,260 bytes of peak sampled charge. | [Dec 15, owned arguments](program-arguments.md) |
 | G, 64 MiB in memory, M5 Max | Fragmented replication input 2.06 ms, file staging 1.15 ms, QUIC stream send and ACK 26.69 ms. Medians of six boots. | [Dec 14, byte transfers](g-blit-streams.md) |
 | K4, raw replication, 64 idle owners | 142 to zero vCPU exits over 2.2 s. Median observed closure 699,633 to 75 µs at one sweep phase. Five M5 Max pairs. | [Dec 15, owner replies](kvr-owner-replies.md) |
 | K4, selected account store, two VMs | Median start to remote APPLY fell from 1,415 to 44 ms for six single edits and from 2,827 to 80.5 ms for three concurrent pairs. Idle AP exits rose from 25.75 to 30–30.25/s. | [Dec 15, store wakeup](ap-store-wake.md) |

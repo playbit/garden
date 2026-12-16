@@ -167,7 +167,8 @@ struct ginfo {
     uint32_t res_def;  /* the global or persistent root one may be rooted in */
     uint32_t base;     /* the first stack of the instance */
     uint32_t need;     /* how many it uses at once */
-    uint8_t  go_only;  /* every call of it is a spawn coro: it runs only as a coroutine root */
+    uint8_t  dynamic;  /* reached on a coroutine's own stacks */
+    uint8_t  fixed;    /* also or only reached on the static stacks */
     uint32_t items;    /* head and tail of its item list */
     uint32_t items_tail;
     uint32_t bdef; /* G_BLOCK: the definition and statement the block is written in */
@@ -236,7 +237,6 @@ struct stacks {
     /* Which instances suspend (co_mark), and whether the program starts a
      * coroutine, so that another may run at a suspension point. */
     const struct co* co;
-    uint8_t          has_go;
     uint8_t          tuple_part;   /* walking a tuple field which can carry stack storage */
     uint8_t          stored_tuple; /* a binding may keep result pointers past a statement */
     uint32_t         root_slot[ROOT_SLOTS]; /* the roots by their keys' hash, 0 empty */

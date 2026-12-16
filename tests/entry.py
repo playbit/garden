@@ -47,20 +47,78 @@ with tempfile.TemporaryDirectory(dir="_build") as scratch:
     # A zero-byte array is one present argument, unlike a parameterless call.
     tree = tmp / "src"
     tree.mkdir()
-    (tree / "empty.g").write_text("fn main value arr byte = { assert value.len == 0 }\n")
-    (tree / "number.g").write_text("fn main value int = exit value\n")
-    (tree / "sender.g").write_text(r"""fn main = {
+    # The initializer's ordinary call needs a data stack of its own.
+    (tree / "empty.g").write_text("""type Bytes = arr byte
+fn allocate n int -> int = {
+  let scratch = encode n
+  scratch.len
+}
+global size int = allocate 31
+fn main value Bytes = { assert size == 8 && value.len == 0 }
+""")
+    (tree / "optional.g").write_text(
+        "fn main out opt wchan int = {\n  let tx = try out\n  try send tx 17\n}\n")
+    (tree / "again.g").write_text("""global waiting bool
+global service task int = spawn coro begin
+fn begin -> int = {
+  let worker = spawn coro main (encode (int 66))
+  try await worker
+  1
+}
+fn main value arr byte = {
+  if waiting then {
+    assert try decode int value == 66
+  } else {
+    waiting = true
+    assert try decode int value == 59
+    assert try await service == 1
+    assert try decode int value == 59
+  }
+}
+""")
+    (tree / "linked.g").write_text("""type Note = rec name str, next opt link Note
+fn main note Note = { assert note.name.len == 41 }
+""")
+    # Reusing main in a new cell must not reserve the same 33 of 64 stacks twice.
+    (tree / "number.g").write_text(
+        "fn main value int = {\n"
+        "  if value > 0 then {\n"
+        "    let worker = try spawn cell main 0\n"
+        "    assert try await worker == 0\n  }\n"
+        "  body value\n}\n"
+        "fn body value int = {\n  yield ()\n"
+        + "".join(f"  let a{i} = encode value\n" for i in range(33))
+        + "".join(f"  assert a{i}.len == 8\n" for i in range(33))
+        + "  exit value\n}\n")
+    (tree / "sender.g").write_text(r"""global ready bool
+fn begin -> int = {
+  ready = true
+  1
+}
+global service task int = spawn coro begin
+fn main = {
+  assert ready
+  assert try await service == 1
+  let tx, rx = channel int
+  let writer = try spawn prog optional.main tx
+  assert try recv rx == 17
+  assert try await writer == 0
   let data = arr 1 byte
   let bytes = try spawn prog empty.main (copy data[0..0])
   assert try await bytes == 0
+  let second = try spawn prog again.main (encode (int 59))
+  assert try await second == 0
+  let msg = linked.Note { "an out-of-line string that must be packed", None }
+  let linkedchild = try spawn prog linked.main msg
+  assert try await linkedchild == 0
   let child = try spawn prog number.main 42
   assert try await child == 42
   print "entry: empty payload and scalar passed\n"
 }
 """)
-    sender, empty, number = [build(tmp / name, name + ".main", tree)
-                             for name in ("sender", "empty", "number")]
-    guest(sender, [empty, number], "entry: empty payload and scalar passed")
+    sender, *targets = [build(tmp / name, name + ".main", tree)
+                        for name in ("sender", "empty", "number", "optional", "linked", "again")]
+    guest(sender, targets, "entry: empty payload and scalar passed")
 
     worker = build(tmp / "worker", "tests.entry.worker")
     note = tests / "entry_note.g.bin"
@@ -71,13 +129,25 @@ with tempfile.TemporaryDirectory(dir="_build") as scratch:
     guest(tests / "channel_boot.g.bin", [tests / "channel_home.g.bin"], "channel_boot: ok")
     guest(tests / "proggrant.bin", [tests / "proggrant.bin"], "proggrant: SEND alone")
 
+    (tree / "port.g").write_text("""fn finish port cap Mailbox = { drop port }
+fn main port cap Mailbox = {
+  let child = try spawn cell finish port
+  assert try await child == 0
+}
+""")
+    port = build(tmp / "port", "port.main", tree)
+
+    def key(name, image):
+        trailer = image[-140:]
+        assert trailer[:8] == b"GRNPRG4\0"
+        data = ", ".join("{" + ",".join(map(str, d)) + "}" for d in (trailer[8:40], trailer[40:72]))
+        return "static const struct sys_program_key " + name + " = {" + data + "};\n"
+
     image = note.read_bytes()
     trailer = image[-140:]
-    assert trailer[:8] == b"GRNPRG4\0"
-    key = ", ".join("{" + ",".join(map(str, d)) + "}" for d in (trailer[8:40], trailer[40:72]))
-    (tmp / "target.h").write_text("static const struct sys_program_key target = {" + key + "};\n")
+    (tmp / "target.h").write_text(key("target", image) + key("port", port.read_bytes()))
     caller = build(tmp / "raw", Path("tests/fixtures/entry.c"))
-    log = guest(caller, [note], "entry: refusal retained, receiver fault released")
+    log = guest(caller, [note, port], "entry: refusal retained, receiver fault released")
     assert "entry: attachment kind or direction mismatch" in log, log[-2400:]
 
     foreign = tmp / "foreign.bin"

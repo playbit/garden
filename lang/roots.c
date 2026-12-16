@@ -2563,7 +2563,7 @@ static void call_globals(
 static void wait_check(struct stacks* st, uint32_t list, const struct xr* xa, uint32_t na) {
     char x[TYPE_STR_MAX];
     char y[TYPE_STR_MAX];
-    if (!st->has_go) {
+    if (!st->co->has_go) {
         return;
     }
     for (uint32_t k = 0; k < na; k++) {
@@ -2840,12 +2840,12 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             if (bi->special == SB_DECODE || bi->special == SB_DISPLAYINFO
                 || bi->special == SB_SPLIT)
             {
-                /* the type's words, then the bytes, or the Display: a use */
+                /* Split takes the Mailbox. Decode and Display only read. */
                 uint32_t a = args;
                 while (a != 0 && at(st, a)->next != 0) {
                     a = at(st, a)->next;
                 }
-                xwalk(st, a, P_VALUE, &xa[0]);
+                xwalk(st, a, P_VALUE | (bi->special == SB_SPLIT ? P_MOVE : 0), &xa[0]);
             }
             return;
         case SB_EMPTY:
@@ -3441,8 +3441,14 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             if (spawn && st->ck->ninst[n] == 0) {
                 xwalk(st, head, P_VALUE, &v);
                 if (args) {
+                    uint32_t arg = ty(st, v.type)->a;
                     xwalk(st, args, P_VALUE | P_MOVE, &v);
-                    msg_check(st, v.type);
+                    copied_check(st, &v, 1, "the program argument");
+                    msg_check(st, arg);
+                    /* Resolution may park while another coroutine overwrites
+                     * the source. A fresh temporary already owns its bytes. */
+                    if (st->co->has_go && is_varsize(st, arg) && !copied_out(st, args))
+                        item_add(st, 0, n, stack_take(st, 1), 0);
                 }
                 wait_check(st, 0, NULL, 0);
                 xr_none(out, ntype(st, n));

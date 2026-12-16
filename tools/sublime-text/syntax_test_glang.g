@@ -73,6 +73,8 @@ fn send ch cap Channel, msg view byte, gift opt cap Any;
 fn pong a rchan int, b wchan int;
 --        ^^^^^ storage.type.glang
 --                     ^^^^^ storage.type.glang
+fn dispatch child prog0;
+--                ^^^^^ storage.type.primitive.glang
 fn tail s str, xs slice int -> str;
 --        ^^^ storage.type.primitive.glang
 --                ^^^^^ storage.type.glang
@@ -283,6 +285,8 @@ fn main = {
   let w2 = clone w; drop w2;
 --         ^^^^^ support.function.builtin.glang
 --                  ^^^^ support.function.builtin.glang
+  endpoint x;
+--^^^^^^^^ variable.other.glang
   let tx, rx = channel int 4;
 --             ^^^^^^^ support.function.builtin.glang
 --                     ^^^ storage.type.primitive.glang

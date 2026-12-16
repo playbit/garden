@@ -930,13 +930,13 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `map m` | `opt view byte` | Borrow the object's bytes with the handle's permissions. A write through a READ clone faults. |
 | `map T m` | `opt view T` | Borrow the whole object as writable [plain elements](#typed-mappings). Requires READ and WRITE. Failure gives `None`. |
 | `map slice T m` | `slice T` | Borrow the same elements read-only. Requires READ. Failure gives an empty slice. |
-| `std.mailbox.split T port` | `wchan T, rchan T` | Consume a native duplex Mailbox carrying protocol `T` in both directions. Both views share one capability. |
+| `std.mailbox.split T port` | `wchan T, rchan T` | Consume a native duplex Mailbox carrying protocol `T` in both directions. Both views share one capability. See [forwarding](#channels-across-cells). |
 | `std.mailbox.share writer bytes memory` | `int` | Submit raw bytes and a READ-only Memory clone through a native Mailbox writer of any protocol type. The caller retains the Memory. Returns a send sequence, zero for delivery or a negative Bedrock error. As with `sendraw`, the receiver checks the wire format. |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from Bedrock. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle Bedrock will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
 | `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative Bedrock status identifies a refusal. |
-| `std.mailbox.open port` | `wchan arr byte, rchan arr byte` | Consume a Mailbox and open a local writer and reader of byte messages. For a receive-only grant, discard the writer. Dropping both releases the endpoint. The two directions cannot be forwarded. |
+| `std.mailbox.open port` | `wchan arr byte, rchan arr byte` | Consume a Mailbox and open a local writer and reader of byte messages. For a receive-only grant, discard the writer. Dropping both releases the endpoint. See [forwarding](#channels-across-cells). |
 | `std.mailbox.packets port` | `wchan arr byte, rchan std.mailbox.Packet` | Open a duplex Mailbox for byte writes and counted reads of raw messages with an optional Memory attachment. Each packet has a byte count, the checked gift, and storage for up to 4000 bytes. Both directions share the original capability. |
 | `std.mailbox.padded input prefix fullKind` | `bool` | Configure a cross-cell reader before its first message is processed. A fixed record whose first little-endian u32 equals `fullKind` must arrive at full size. Other kinds must have exactly `prefix` bytes (4 through the record size minus one). The shorter form is zero-extended before the ordinary type and attachment checks. Returns false on other channel shapes, invalid lengths, or a late change of format. |
 | `std.mailbox.valid input` | `bool` | Watch a typed receiver for malformed input. A malformed message interrupts a receive with `None` after buffered values. While the fault is pending, further input is discarded. Returns false and clears a pending fault. |
@@ -1805,12 +1805,12 @@ inspects or moves queued values or changes a pending operation.
 
 A Bedrock Channel has its declared depth and a counted reader before
 the first operation. Exhausting Channel capacity at creation ends the
-cell. The cell holds one capability per side regardless of its local
-holder count. Passing the last holder transfers its capability.
-If other holders remain, the runtime first tries to clone the capability.
-For an imported end with TRANSFER but no DUPLICATE, a successful send
-transfers the original. Every local direction backed by that capability
-then closes, including both directions of a duplex boot endpoint.
+cell. For a single imported end or one side of a pair the cell made,
+all local holders of that side share one capability. Passing the last
+holder transfers it. If other holders remain, the runtime first tries
+to clone it. For an imported end with TRANSFER but no DUPLICATE, a
+successful send transfers the original and closes the remaining local
+handles for that end.
 Dropping the last local handle drops that side’s capability. A Bedrock
 channel costs the program group two Bedrock entries and one
 [mailbox reservation](mailbox.md#pooled-records-and-progress), about 69 KiB.
@@ -1819,8 +1819,17 @@ A pending send still receives its completion after the capability moves.
 The runtime imports the entry argument before global initializers can
 poll. A prefilled reader keeps its FIFO. Pass the owned handles to helpers
 and `clone` for additional users. The runtime retains no extra owner.
-A native duplex pair shares one capability until both sides drop or move.
 An unnamed `_` binding still holds its side to the end of its scope.
+
+The two views returned by `std.mailbox.open`, `std.mailbox.split` or
+`std.mailbox.packets` share **one** capability. The reader cannot be
+forwarded. Forwarding the writer requires a clone with SEND and DELEGATE
+(DUPLICATE and TRANSFER), even if the reader has been dropped. If cloning
+fails, the transfer is refused and the shared capability stays in place.
+To give another cell the reader or both directions, move the intact
+`cap Mailbox` and open it there. If a waiting message carries a reader,
+messages already delivered for that reader stay in order until it is
+imported. Discarding the outer message releases their attachments too.
 
 - **Delivery.** A cross-cell send completes when buffered or when the
   receiving **cell** takes the value. Completion says the value was
@@ -1984,6 +1993,8 @@ with one argument. An optional name precedes the argument and bindings
 follow it, as in `spawn prog p "reader" inbox in shared`.
 
 The caller constructs the actual value and gives it up on the spawn.
+If lookup waits for a build, the child receives the value evaluated
+before the wait, even if another coroutine changes the source.
 The same reader-taking worker can run with `spawn coro worker input`,
 `spawn cell worker input` or `spawn prog worker input`.
 A record needs no dedicated Channel. Its attachments move in field order
@@ -2030,9 +2041,10 @@ Either form returns `None` for `SYS_E_BUSY`. A live named child can hold
 the name, a WRITE grant can hold a named one-writer child's table, or
 the replicator can have a writable window on the heap or store. The
 moved argument handles are dropped. Passing a [local-only Channel](#channels-across-cells)
-to a child ends the spawner with a diagnostic. A `spawn cell` refused with
-`SYS_E_INVALID` ends the spawner and reports the refusal. Slot or
-object-share exhaustion ends the spawner. A child fault during startup ends
+or exhausting cell slots or the object share returns `None` for
+`spawn prog`. For `spawn cell`, those failures and a refusal with
+`SYS_E_INVALID` end the spawner with a diagnostic.
+For either form, a child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an
 already-ended handle. Spawned cells charge resources to the
 original program’s share, including RAM beyond each cell’s first 2 MiB,

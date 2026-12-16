@@ -730,8 +730,8 @@ sequenceDiagram
   IPA distinguishes a present empty value from no argument. `bytes` is
   at most 4,000. `caps` addresses `ncaps` attachments, at most eight,
   checked as for `MSG_SEND` with moves only. Independent roots have a
-  separate share and cannot take Space attachments. The native root's
-  `boot` and `sync` are mutually exclusive with a payload.
+  separate share and cannot take Space attachments. A native root's
+  `boot` replaces the payload. A distinct `sync` endpoint may accompany either.
   `name` holds the child's word
   under its caller's name, or is empty for the program's own word or
   none. Flags are zero. Under the lock Bedrock resolves the
@@ -744,7 +744,8 @@ sequenceDiagram
   four bits per following attachment. A Channel reports writer, reader
   or duplex. Other attachments report their object kind. Bedrock derives
   these from the transferred rights and objects. It checks the direction
-  of a single-end program before admission. The receiver checks the
+  of a single-end program before admission. A raw Mailbox accepts either
+  or both directions, retaining only the rights transferred. The receiver checks the
   record and the kinds of its active fields before importing any handle.
   A refusal leaves the caller's handles intact. A receiver failure
   releases the admitted handles with the cell.

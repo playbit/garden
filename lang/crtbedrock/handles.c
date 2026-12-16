@@ -188,6 +188,7 @@ static void g_out_sent(struct g_xfer* x) {
                     g_bedrock_room_gone(ch);
                 }
                 if (ch->bedrock_r == moved) {
+                    g_mail_forget(moved);
                     g_reader_left(ch, x);
                     g_settled(ch);
                     ch->bedrock_r = 0;
@@ -244,9 +245,17 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take, const stru
             continue;
         }
         if (!take) {
-            if (x->entry_kinds
-                && (x->i >= x->n || ((x->entry_kinds >> (4 * x->i)) & 15) != d->object))
-                G_FAIL("entry: attachment kind or direction mismatch\n");
+            if (x->entry_kinds) {
+                uint32_t kind = x->i < x->n ? (x->entry_kinds >> (4 * x->i)) & 15 : 0;
+#if G_MAILBOX_GRANTS
+                if (d->kind == G_K_MAILBOX
+                    && (kind == SYS_ENTRY_READER || kind == SYS_ENTRY_WRITER
+                        || kind == SYS_ENTRY_DUPLEX))
+                    kind = SYS_OBJ_CHANNEL;
+#endif
+                if (kind != d->object)
+                    G_FAIL("entry: attachment kind or direction mismatch\n");
+            }
             x->i++;
             x->recs += d->kind == G_K_W || d->kind == G_K_R;
             continue;
@@ -273,6 +282,7 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take, const stru
 /* The capabilities of a message nobody here takes, retired. */
 static void g_xfer_retire(const struct g_xfer* x) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        g_mail_forget((int64_t)x->caps[i].handle);
         g_bedrock_drop(x->caps[i].handle);
     }
 }
@@ -328,8 +338,7 @@ G_COLD void g_bedrock_last_w(struct g_chan* ch) {
 }
 
 G_COLD void g_bedrock_last_r(struct g_chan* ch) {
-    if (ch->duplex)
-        g_mail_forget(ch->bedrock_r);
+    g_mail_forget(ch->bedrock_r);
     /* With the writer alive the slot stays in Bedrock, so dropping it cannot
      * retire a pull. Only a reader that asked may cancel the shared credit. */
     if (ch->bedrock_r && ch->bedrock_r == ch->bedrock_w && ch->credits

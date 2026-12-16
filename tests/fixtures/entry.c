@@ -57,6 +57,29 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_event_done();
     }
     cell_assert(cell_msg_send(writer, NULL, 0, NULL, 0, 0) == SYS_E_CLOSED);
+    /* A raw port preserves RECV and TRANSFER through both a separate
+     * program start and a same-binary fork. No SEND right is required. */
+    reader = cell_channel_create(1, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, SYS_RIGHT_SEND, &writer);
+    cell_assert(reader > 0);
+    start.key = port;
+    start.index = start.incarnation = 0;
+    start.bytes = sizeof(uint64_t);
+    ends[0] = (struct sys_attachment){ (uint64_t)reader, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    child = admit();
+    cell_assert(child > 0 && cell_cap_drop(reader) == SYS_E_INVALID);
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->endpoint == (uint64_t)child && e->kind == SYS_EVENT_ENDED) {
+            struct sys_ended ended;
+            cell_assert(e->size == sizeof ended);
+            memcpy(&ended, e->payload, sizeof ended);
+            cell_assert(ended.code == 0);
+            cell_event_done();
+            break;
+        }
+        cell_event_done();
+    }
+    cell_assert(cell_msg_send(writer, NULL, 0, NULL, 0, 0) == SYS_E_CLOSED);
     static const char ok[] = "entry: refusal retained, receiver fault released\n";
     cell_write(ok, sizeof ok - 1);
 }

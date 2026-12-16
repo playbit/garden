@@ -31,7 +31,7 @@ variables:
   # (rec, enum, ref) are not told apart here: the contexts a line may end
   # in after one of them have no such rule.
   lineend: '(?<=[A-Za-z0-9_`"\)\]\}])(?=[ \t]*(?:--|$))'
-  primitive: '(?:int|byte|float|bool|i8|i16|i32|u16|u32|u64|f32|cell|str)'
+  primitive: '(?:int|byte|float|bool|i8|i16|i32|u16|u32|u64|f32|cell|str|prog0)'
   typector: >-
     (?x:arr|buffer|view|slice|link|opt|packed|cap|wchan|rchan|task|prog|obj
     |opened)
@@ -40,7 +40,7 @@ variables:
     |memread|memwrite|map|drop|sendraw
     |encode|store|load|recordmount|recordstage
     |recordedit|recordeditread|recordadopt|recordwrite|recordread|recordhash|recordhashstep|recordfinish|recordpublish|recordgrant|recordmap|sha256
-    |yield|send|recv|clone|channel|endpoint|print|push|trim|newobj|openobj
+    |yield|send|recv|clone|channel|print|push|trim|newobj|openobj
     |moveobj|objref|commit|decode|prog)
   # Where a call may begin: not directly after a name, a literal or a
   # closing bracket, where a word is an argument, but after a keyword that

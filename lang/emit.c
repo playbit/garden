@@ -1297,6 +1297,10 @@ int stack_expr(struct emitter* em, uint32_t node, char* out) {
     }
     if (fr->dyn) {
         snprintf(out, CX_MAX, "co->sbase + %u", fr->rel_base + s);
+    } else if (em->co_root && fr->gnode == em->co_root && em->co_tag[em->co_root] == 1) {
+        /* The entry runs directly above the globals. Ordinary calls to
+         * the same function from an initializer use the graph's base. */
+        snprintf(out, CX_MAX, "%u", em->st->globals + s);
     } else {
         snprintf(out, CX_MAX, "%u", em->st->ginfo[fr->gnode].base + s);
     }
@@ -1881,7 +1885,10 @@ static void emit_argument(struct emitter* em, uint32_t arg, uint32_t g) {
             return;
         }
         char key[32], ptr[CX_MAX];
-        snprintf(key, sizeof key, "%u", em->st->ginfo[g].base + stack);
+        if (em->co->root[g])
+            snprintf(key, sizeof key, "g_cos[slot].sbase + %u", stack);
+        else
+            snprintf(key, sizeof key, "%u", em->st->globals + stack);
         stack_ptr(em, arg, key, STACK_HEADER, ptr);
         eline(em, "if (!boot->entry) {");
         em->indent++;
@@ -1960,7 +1967,11 @@ static uint32_t emit_main(struct emitter* em, uint32_t d) {
     uint32_t g = inst_of_def(em, d);
     if (em->co->conc) {
         uint32_t tag = root_tag(em, g);
-        eline(em, "int32_t slot = boot->entry ? g_enter(boot->entry) : g_co_new(%u, 0);", tag);
+        eline(
+            em,
+            "int32_t slot = boot->entry ? g_enter(boot->entry) : g_co_new(%u, %u);",
+            tag,
+            em->co->rneed[g]);
     }
     if (params) {
         em->ck->def = d;

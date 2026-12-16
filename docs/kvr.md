@@ -593,8 +593,11 @@ sequenceDiagram
     R->>O: Next batch can reuse the bytes
 ```
 
-`std.replica.bootstrap` installs both control readers when the boot
-message arrives. This keeps an early Pair and its peer's HELLO in order.
+The replicator takes an owned `rchan std.replica.Boot` and calls
+`std.replica.adapt input` before its first receive. The adapter decodes
+the native handoff and installs native control framing on the selection
+and pair readers it carries. This keeps an early Pair and its peer's
+HELLO in order.
 The G cell keeps one reader per binding and per pair. Closing the pair
 cancels its snapshot walk and releases its watch. Closing the binding
 also drops its batch Memory. An endpoint waiting for a later account

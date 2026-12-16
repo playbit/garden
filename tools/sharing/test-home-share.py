@@ -162,7 +162,7 @@ def run(host, native, first_action):
             boot(instance, True)
             profile(instance, actor)
             tree = private / instance
-            for file in ("prelude.g", "sys.g", "std.g", "std/scene.g", "tests/clicker.g"):
+            for file in ("prelude.g", "sys.g", "std.g", "std/scene.g", "std/start.g", "tests/clicker.g"):
                 (tree / file).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(pong.REPO / "src" / file, tree / file)
             pong.src(instance, "import", str(tree))

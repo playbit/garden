@@ -47,6 +47,7 @@ struct co {
     uint32_t        called[GNODES_MAX];   /* the global whose initializer calls it, the first */
     uint8_t         conc; /* the program uses a channel, a task or a coroutine: it needs
                              the scheduler, and main runs as its first coroutine */
+    uint8_t  has_go;      /* a spawn coro, including one in a global initializer */
     uint8_t  loans;       /* the program lends capabilities */
     uint32_t select_max;  /* the most cases of one select, at least 1 */
     uint32_t inst;        /* the instance whose body is walked: its parameters */
@@ -57,6 +58,9 @@ struct co {
  * through a call, and the roots spawn coro and spawn cell start, and refuses a global's
  * initializer that suspends. Returns the error count. */
 uint32_t co_mark(struct co* co, struct checker* ck);
+
+/* An ordinary call that uses the caller's frame and stack base. */
+int co_inlined(const struct co* co, uint32_t g);
 
 /* The rest of the pass, once co_mark and the stacks pass ran: computes
  * each root's stack need and, when out is not NULL, prints one line per
