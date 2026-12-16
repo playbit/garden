@@ -273,8 +273,6 @@ int graph_model_load(struct graph* g, uint32_t n, const uint8_t hash[32]);
  * what every operation that reads does first. With resolve, resolved for
  * the renderers. 0, or the status said. */
 int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve);
-/* Whether the resolved canonical unit can be published or exported as one mirror. */
-int graph_mirror_valid(struct graph* g);
 /* Verify a stored tree and its mirror limits before advancing a ref. */
 int graph_tree_valid(struct graph* g, const uint8_t root[32]);
 /* After graph_tree_read, a read-only build needs just the unit, checker and

@@ -1426,10 +1426,20 @@ big:
     return 0;
 }
 
+/* Reading back the canonical unit below bounds its mirror. Short names
+ * remove text, choose_aliases budgets both bytes and tokens against the
+ * stored form, and EDIT_BYTES_MAX includes the backticks. Charge every
+ * namespace for the longest path, a binary digest and the frame padding. */
+_Static_assert(
+    EDIT_BYTES_MAX
+            + NS_MAX * (sizeof(struct source_file) + PATH_BYTES + sizeof ".binary.g" + 65 + 7)
+        <= SOURCE_IMPORT_MAX,
+    "the framed files of a canonical tree fit an import");
+
 /* Store the resolved definitions and their namespaces, children before parents. */
 int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32]) {
     struct unit* u = &g->u;
-    if (!graph_mirror_valid(g) || !graph_source_store(g, format, 1)) {
+    if (!graph_source_store(g, format, 1)) {
         return 0;
     }
     files_of(g);
@@ -1544,9 +1554,11 @@ static void binary_path(
     strcat(path, ".binary.g");
 }
 
-/* A mirror is every namespace's file and a .binary.g file a binary
- * namespace, each framed within one import. */
-int graph_mirror_valid(struct graph* g) {
+/* graph_read_loaded verified the canonical form of bound definitions.
+ * Text-only history can grow when formatted, so measure its actual files. */
+static int mirror_fits(struct graph* g) {
+    if (g->m->bound_defs)
+        return 1;
     struct unit* u = &g->u;
     uint64_t     bytes = 0;
     for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
@@ -1573,7 +1585,7 @@ large:
 /* An existing root, including one received from another Garden, must
  * pass the same binding and mirror checks as a newly written tree. */
 int graph_tree_valid(struct graph* g, const uint8_t root[32]) {
-    return graph_tree_read(g, root, 1) == 0 && graph_mirror_valid(g);
+    return graph_tree_read(g, root, 1) == 0 && mirror_fits(g);
 }
 
 /* The objects of the unit, parsed and resolved, into the store, those it
@@ -2862,7 +2874,7 @@ int graph_export(
     if (status != 0) {
         return graph_end(g, status);
     }
-    if (kind == GRAPH_EXPORT_MIRROR && !graph_mirror_valid(g))
+    if (kind == GRAPH_EXPORT_MIRROR && !mirror_fits(g))
         return graph_end(g, 2);
     memcpy(base, w.commit, 32);
     struct unit* u = &g->u;
