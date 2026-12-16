@@ -544,12 +544,14 @@ rereading it. Only the next flush can make this publication durable.
 ### Bedrock publication and Cell completion
 
 [Cell commits](../bedrock/space.c) freeze both lists together. Walk
-each Space's sorted edits with the publisher free, releasing the mutex
-between edits. The next link survives eviction because the Space owns
-the edit. A discard has no edit and needs no preparation. Recheck both
-lists and available room before publication and after an admission flush.
-The lock still covers adoption through cleanup. A plain
-unlock and relock gives no guarantee that a waiting peer runs.
+each Space's sorted edits with the publisher free. The turn that revokes
+grants also prepares one edit. With more work left, offer a turn then
+and after each four further edits. An edit covers 512 pages. Refreshing
+the base of a cancelled frame can read another 512. The next link
+survives eviction because the Space owns the edit. A discard has no edit
+and needs no preparation. Recheck both lists and available room before
+publication and after an admission flush. The lock still covers adoption
+through cleanup.
 
 ```mermaid
 sequenceDiagram
@@ -603,35 +605,23 @@ thread cannot yet enter that interval.
 
 ### Remaining work in 7c
 
-[Space ownership](measurements/space-freeze.md) and
-[frozen verification](measurements/frozen-verification.md) build on
-[shared installation](measurements/leaf-installation.md). Each edit now
-gets one turn with the publisher free. Each attempt checks earlier
-spills again, even when the leaf is unchanged.
-The [three studies](measurements/atomic-commit-studies.md) tested separate
-images. Keep the 1,024-block ceiling throughout 7c.
+[Space ownership](measurements/space-freeze.md),
+[frozen verification](measurements/frozen-verification.md) and
+[voluntary handoff](measurements/commit-handoff.md) let another
+writer publish and an earlier flush finish during preparation.
+Keep the 1,024-block ceiling throughout 7c.
 
-1. **7c.3. Establish progress under contention.** Measure voluntary
-   handoff independently of 7c.2. Compare bare reacquisition, contended
-   breaks and ordinary uncontended operations. Check a peer going idle,
-   concurrent volunteers, flush start and finish and two continuous
-   writers. Account for the measured two-cell Hello cost before adoption.
-   Land the mechanism with a measured caller.
-2. **Bound the work around the decision.** Budget pages processed and
-   positions visited, including skips and discards. Resume at the cursor. Bound
-   revocation, path and family work, settlement, retirement, cancellation,
-   cleanup and notification too. Retain the indivisible decision with
-   hold transfer and the indivisible root switch with metadata.
-
-Repeat the [independent writer test](measurements/bedrock-publication.md)
-with sparse, dense, resident, fully spilled and mixed edits. Require
-multiple peer publications and an earlier flush starting and finishing
-**during preparation** with room available. Record longest holds, gaps
-between publications, flush delays, time occupying the publisher and
-time through SYNC. A handoff during path construction still occupies
-the publisher. Measure that interval separately on discard-heavy saves.
-Exercise coupled birth and retirement, forks, old pins and power cuts.
-Check generations, reachability and exact ownership on retry and reopen.
+**Bound the work around the decision.** The ceiling still bounds
+the path walk and cleanup. Discards use no preparation turns. A
+discard-heavy save can spend most of its time in the publisher.
+Budget positions visited, including skips and discards, and resume
+at the cursor. Bound revocation, path and family work, settlement,
+retirement, cancellation, cleanup and notification too. Retain the
+indivisible decision with hold transfer and the indivisible root switch
+with metadata. A handoff during path construction would still occupy
+the publisher. Time that interval separately. Recheck coupled birth
+and retirement, forks, old pins, power cuts and exact ownership on
+retry and reopen as these bounds change.
 
 ### 7d. Remove the transaction block ceiling
 
@@ -802,8 +792,9 @@ history and the stored-data contract.
      bitmap and the 1,024-block limit remain.
    - **[7c. Separate preparation from publication](#remaining-work-in-7c).**
      **7c.1** separates [verification from installation](measurements/leaf-installation.md)
-     under the existing lock. Combine Space ownership and voluntary
-     handoff to prepare and verify before acquiring the publisher.
+     under the existing lock. **7c.2** freezes the participating Spaces.
+     **7c.3** prepares and verifies before taking the publisher, with
+     voluntary handoff between batches.
    - **[7d. Remove the transaction block ceiling](#7d-remove-the-transaction-block-ceiling).**
      **7d.1** admits each reservation. Remove the refusal after 7c and 7d.1 pass
      and run the 3 GiB editor save on a 2 GiB guest.

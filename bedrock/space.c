@@ -2262,7 +2262,9 @@ static void commit_release(const struct commit* tx, bool published) {
 /* The arena has fixed addresses. Only insertion, removal or rewriting
  * can invalidate this cursor, all excluded by the Space freeze. Eviction
  * may stage ahead of us. Never carry a unit or a cap across the pause.
- * Each turn encodes a resident or verifies an earlier spill anew. */
+ * The first turn also revokes grants, so break after one edit. Then
+ * encode or verify up to four blocks (2,048 pages) per turn. A dirty
+ * frame left by cancellation can also need one base refresh. */
 static int64_t commit_prepare(struct cell* c, const struct commit* tx) {
     uint64_t incarnation = c->incarnation;
     uint32_t visited = 0;
@@ -2271,10 +2273,9 @@ static int64_t commit_prepare(struct cell* c, const struct commit* tx) {
         for (struct store_edit* e = store_space_state(space)->edits; e; e = e->next) {
             if (visited == tx->dirty)
                 bedrock_die("bug: too many edits");
-            if (visited++) {
+            if (visited++ % 4 == 1) {
                 cell_handoff_off();
-                bedrock_unlock();
-                bedrock_lock();
+                bedrock_batch_break();
                 if (c->incarnation != incarnation || c->stopping)
                     return SYS_E_INVALID;
             }

@@ -201,6 +201,10 @@ void bedrock_walk_due(void);
  * assertions. */
 void bedrock_lock(void);
 void bedrock_unlock(void);
+/* Give a registered contender a turn between bounded batches. Called
+ * with the lock, returns with it. End cell lending first if serving a
+ * doorbell. Revalidate anything that could change across the unlock. */
+void bedrock_batch_break(void);
 /* The mappings this hold of the lock let go of so far, unmapped now, in
  * the hold: for the machine's room, where it would refuse (bedrock/room.c). */
 void bedrock_unmap_now(void);

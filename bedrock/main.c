@@ -37,6 +37,7 @@
 #include "bedrock/clipboard.h"
 #include "bedrock/display.h"
 #include "bedrock/gpu.h"
+#include "bedrock/host.h"
 #include "bedrock/input.h"
 #include "linux/dhcp.h"
 #include "bedrock/mem.h"
@@ -205,8 +206,8 @@ static void mount_proc(void) {
 
 /* ---- The lock (docs/m3.md 1) ------------------------------------------ */
 
-/* A mutex on a futex word: 0 free, 1 held, 2 held with a thread asleep on
- * it (Drepper, "Futexes are tricky", the second mutex). The owner is for
+/* A mutex on a futex word: 0 free, 1 held, 2 held with a possible
+ * sleeper (Drepper, "Futexes are tricky", the second mutex). The owner is for
  * the assertions. */
 static volatile uint32_t lock_word;
 static uint64_t          lock_owner; /* 1 + bedrock_thread() of the holder; 0 when free */
@@ -217,16 +218,40 @@ uint64_t bedrock_thread(void) {
     return t;
 }
 
+/* Count a slow acquisition from the first miss through all retries. A
+ * woken contender is still registered, even if a fast arrival holds 1.
+ * The last slow winner can hold 2 with nobody left to wake. */
+static uint32_t lock_waiters;
+/* Only the holder changes the turn. Odd means a slow winner is owed.
+ * Even after wrap a matching odd value still has a contender. */
+static uint32_t lock_turn;
+
+/* Keep the calls and their stack frame off the fast path. */
+static __attribute__((noinline)) void lock_slow(uint32_t c) {
+    __atomic_fetch_add(&lock_waiters, 1, __ATOMIC_RELAXED);
+    if (c != 2) {
+        c = __atomic_exchange_n(&lock_word, 2, __ATOMIC_ACQUIRE);
+    }
+    while (c != 0) { /* Bound: each turn is one sleep that an unlock ends */
+        host_wait(&lock_word, 2);
+        c = __atomic_exchange_n(&lock_word, 2, __ATOMIC_ACQUIRE);
+    }
+    lock_owner = 1 + bedrock_thread();
+    __atomic_fetch_sub(&lock_waiters, 1, __ATOMIC_RELAXED);
+    uint32_t turn = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED);
+    if (turn & 1) {
+        __atomic_store_n(&lock_turn, turn + 1, __ATOMIC_RELEASE);
+        /* Several fast arrivals may have volunteered on the same turn. */
+        if (linux_futex_wake(&lock_turn, INT32_MAX) < 0)
+            bedrock_die("futex wake failed");
+    }
+}
+
 void bedrock_lock(void) {
     uint32_t c = 0;
     if (!__atomic_compare_exchange_n(&lock_word, &c, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
-        if (c != 2) {
-            c = __atomic_exchange_n(&lock_word, 2, __ATOMIC_ACQUIRE);
-        }
-        while (c != 0) { /* Bound: each turn is one sleep that an unlock ends */
-            (void)linux_futex_wait(&lock_word, 2); /* 0, -EAGAIN or -EINTR: look again */
-            c = __atomic_exchange_n(&lock_word, 2, __ATOMIC_ACQUIRE);
-        }
+        lock_slow(c);
+        return;
     }
     lock_owner = 1 + bedrock_thread();
 }
@@ -313,6 +338,24 @@ void bedrock_unlock(void) {
     for (uint32_t i = 0; i < count; i++) { /* Bound: UNMAP_LATER_MAX */
         vm_extent_free(gone[i].mapping, gone[i].size);
     }
+}
+
+/* Between independent steps only. A registered contender cannot withdraw.
+ * Let one slow acquisition finish before competing again. The turn may
+ * already have changed during the deferred unmaps in bedrock_unlock. */
+void bedrock_batch_break(void) {
+    if (!bedrock_locked())
+        bedrock_die("bug: batch break without the lock");
+    uint32_t request = 0;
+    if (__atomic_load_n(&lock_waiters, __ATOMIC_RELAXED)) {
+        request = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED) | 1;
+        __atomic_store_n(&lock_turn, request, __ATOMIC_RELAXED);
+    }
+    bedrock_unlock();
+    /* Bound: the first slow winner advances the turn and wakes all. */
+    while (request && __atomic_load_n(&lock_turn, __ATOMIC_ACQUIRE) == request)
+        host_wait(&lock_turn, request);
+    bedrock_lock();
 }
 
 /* ---- The main thread's resources, the tick and the flush ---------------- */
