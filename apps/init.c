@@ -925,7 +925,7 @@ static int64_t spawn_root(
         };
         struct sys_attachment caps[] = {
             { (uint64_t)proof, SYS_RIGHT_SNAPSHOT, SYS_CAP_MOVE },
-            { (uint64_t)peer, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DUPLICATE, SYS_CAP_MOVE }
+            { (uint64_t)peer, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_CAP_MOVE }
         };
         int64_t sent = cell_msg_send_attached(to_replicator, &msg, sizeof msg, caps, 2, 0);
         if (sent >= 0)

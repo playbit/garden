@@ -1293,7 +1293,7 @@
 #define SYS_BOOT_PEER 9
 /* OWNER, from the starter to the raw replicator (docs/kvr.md 5).
  * recv holds a SNAPSHOT of the actual default store, gpu_send the
- * SEND + RECV + DUPLICATE peer of the new cell's sync endpoint.
+ * SEND + RECV peer of the new cell's sync endpoint.
  * cell is diagnostic only. Only REPLACE supersedes a live binding. */
 #define SYS_BOOT_OWNER         10
 #define SYS_BOOT_OWNER_REPLACE 1
