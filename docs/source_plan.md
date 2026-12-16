@@ -133,7 +133,8 @@ a program in an app record (L5). The local G4 slice stages a G root,
 selects its Bedrock and starts children with `spawn prog`. The
 [desktop](../src/sys/desktop/root.g) selects Source, the gateway, vault,
 clipboard, GPU relay and Home by program identity. Both boots share
-session startup, grants and recovery. Home receives a fresh private port
+session startup and grants. The G root supervises its named Home child
+through its Cell. Home receives a fresh private port
 on replacement and can paste from the surviving [clipboard](clipboard.md).
 Home inspects live cells and reads the same source graph
 as the CLI through the [gateway](source.md#8-init-and-the-root-function).
@@ -203,10 +204,14 @@ or run headless by editing G alone. Keep each step runnable.
      build bindings, refused commits and fallback with child data intact.
      [Image sizes](measurements/g4-confirm.md)
 
-5. **Recover a custom desktop.** Run the [counter example](system.md#one-desktop-recovery).
-   Check continuity of the counter and clipboard, fresh connections,
-   stable client data, first presentation, intentional exit and failed
-   replacement. The G root holds Home's Cell and supervises it directly.
+5. **Recover a custom desktop.** The [source desktop](../src/sys/desktop/root.g)
+   decides when to replace Home. [The test](../tests/desktop-start.py)
+   covers a client replacement and Home faults with a live counter and
+   clipboard. C init still holds the loans, retires attached clients and
+   issues fresh grants. Move that wiring into G for the
+   [counter example](system.md#one-desktop-recovery). Preserve clipboard
+   contents, client data and the checks for first presentation,
+   intentional exit and failed replacement.
    Wait for both loans and the exit in any order. Retire old client and
    GPU connections before reusing their identities. Boot a game directly
    with the same primitives.

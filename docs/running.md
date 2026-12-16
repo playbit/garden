@@ -565,8 +565,11 @@ and halt without application management.
 
 Run `python3 tests/desktop-start.py` after `gmake` for a cold client start,
 explicit cache hit, edit and replacement, failed build, reboot, vault-backed
-retirement and a modified gateway. The test also copies text in Home,
-faults the display owner and pastes into the replacement Home. Add
+retirement and a modified gateway. The test replaces a client under
+the same Home, then faults Home with the client attached. It checks
+both returned loans, the reconnected client's scene and committed data,
+a ticking headless child and a paste across Home replacement. It also
+checks intentional exit and failure before a replacement frame. Add
 `--native` to [verify the clipboard device](clipboard.md) with an isolated
 pasteboard. `python3 tests/boot-source.py` exercises
 compiler-free restart and fallback to good.

@@ -879,7 +879,7 @@ sequenceDiagram
   rights. Input comes as separate read and write grants. The display owner
   receives a nontransferable read clone. The gateway receives the input
   injection grant. See [handle rights and loans](mailbox.md#5-handle-rights-moves-and-loans).
-- **Recovering the desktop.** Init lends the compositor the Display and the
+- **Recovering the packaged desktop.** Init lends the compositor the Display and the
   writable scene inspection Memory. The gateway keeps its read clone for the
   lifetime of the instance. On an unexpected compositor exit, init stops each
   attached graphical client by incarnation, including Home. It waits for their
@@ -972,11 +972,11 @@ sequenceDiagram
   Both boot paths then use the same session startup and private grants.
   A missing GPU port or loss of Source, the gateway or the GPU relay
   ends the source desktop.
-- **Home's store.** Init asks for Home with 2. The root uses
-  `spawn prog home.session` and keeps the Cell.
+- **Home's store.** The G root uses `spawn prog home.session` and keeps
+  the Cell. Home can start while init prepares the session.
   Every incarnation opens the child table `home` under `#system`.
   A direct start labelled `#system.home` would open a different store.
-  After each spawn the root replies with 2 and the writer of the
+  After each spawn the root sends 2 and the writer of the
   child's unbuffered channel. Init sends an empty channel reader with
   RECV alone. After delivery, init checks that the live named child in
   the root's share holds that exact reader and records its incarnation.
@@ -1021,12 +1021,21 @@ incarnation of each application. When a root declares readiness without
 asking for services, C init retains the agent port for PING and HALT.
 The offline G first cell drops that port.
 
-After Home's first shown presentation, init acknowledges the frame on
-the supplied writer. Only then can the G root confirm readiness. A cursor
-frame cannot confirm a boot. A sleeping display leaves the gateway available
-while confirmation waits. Init retains the display control writer for
-graphical starts and recovery. Both boots handle exits, build requests,
-cache exports and label replacement in the same event loop.
+Init acknowledges each Home's first shown frame on the supplied writer.
+The G root sends readiness once. If init processes the first Home's exit
+before it accepts readiness, it fails the boot even if it already
+acknowledged the frame. A cursor frame cannot confirm a boot. A sleeping
+display leaves the gateway available while confirmation waits.
+
+After confirmation the G root awaits Home's Cell and replaces a faulted
+owner only after receiving that owner's acknowledgement. A clean exit
+then ends the root.
+Init retains the display control writer and retires the old GPU stream
+and attached clients by incarnation.
+The replacement can wait on its private channel while init waits for both
+loan returns and client exits. Only then does init grant the devices again
+and reconnect the clients. Both boots handle build requests, cache exports
+and label replacement in the same event loop.
 
 ```mermaid
 sequenceDiagram
@@ -1041,7 +1050,6 @@ sequenceDiagram
         Init->>Vault: Start exact vault and grant unlock source
     end
     Init->>Clipboard: Home port
-    Init->>Root: Request Home start
     Root->>Home: Spawn named child with reader
     Root->>Init: 2 and writer after startup
     Init->>Home: Nontransferable reader
@@ -1063,6 +1071,15 @@ sequenceDiagram
     end
     Init->>Home: CLIENT with scene channel and incarnation
     Init-->>Gateway: Started cell and incarnation
+    opt Home faults after presenting
+        Home-->>Root: Cell completion
+        Root->>Home: Spawn same named child
+        Root->>Init: Fresh offer
+        Init->>Init: Retire clients and GPU stream, await loan returns
+        Init->>Home: Checked grants and fresh connections
+        Home->>Init: First frame shown
+        Init->>Root: Presentation acknowledged
+    end
 ```
 
 - **C programs are leaves.** `make` writes an entry of kind
