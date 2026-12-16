@@ -1134,6 +1134,7 @@ static uint32_t dir_list(const struct graph_model* m, uint32_t mn, int root, str
 static void graph_unit(struct graph* g, int names) {
     run_unit(&g->u, g->unit_mem, names, g->err);
     g->u.grow = g->grow;
+    g->u.graph_source = true;
 }
 
 /* The unit of the model, in g->u: the namespaces numbered breadth first

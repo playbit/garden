@@ -595,8 +595,8 @@ void     scope_pop(struct checker* ck, uint32_t mark);
 void program_add(struct checker* ck, uint32_t d);
 /* Resolves every definition of the program, adding what each refers to,
  * until nothing is added: the program is its roots and what they reach.
- * Reports each qualified name that names nothing (E007); returns their
- * count. */
+ * Reports unresolved qualified names (E007) and declarations without
+ * implementations (E032). Returns the number of errors. */
 uint32_t program_reach(struct checker* ck);
 /* Resolves every definition of the unit, for the renderers. */
 typedef void (*resolve_edge_fn)(void* arg, uint32_t from, uint32_t to);

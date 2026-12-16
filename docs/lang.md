@@ -878,9 +878,14 @@ session, does not, so a prelude can gain its declarations one at a time.
 
 A root builtin declaration is an entry of the prelude. A definition in a
 namespace still hides the builtin there, and `@monotime` names no definition.
-The tree reader rejects a bodyless function outside a recognized builtin name
-(`E032`), a duplicate definition in the prelude (`E006`) and a top-level
-namespace with a declared builtin's name (`E028`).
+Ordinary files and the graph's prelude reject an unrecognized bodyless
+function (`E032`). A duplicate definition in the prelude is `E006` and a
+top-level namespace with a declared builtin's name is `E028`.
+
+A [stored namespaced declaration](source.md#when-the-language-changes)
+can outlive its implementation. It keeps its name and signature for
+binding and editing. Checking it, a caller that reaches it or the whole
+tree reports `E032`. Only the compiler's builtin table supplies behavior.
 
 To upgrade a stored tree whose prelude still names retired builtins, export
 `main` and each open session you want to keep with the previous build.

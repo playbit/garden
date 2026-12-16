@@ -239,7 +239,8 @@ struct unit {
     uint32_t     made_nodes;
     struct file* files;
     uint32_t     file_count;
-    int          has_text; /* files[0] is the text of the command line */
+    int          has_text;     /* files[0] is the text of the command line */
+    bool         graph_source; /* stored declarations can outlive their implementations */
     /* A cursor query (cursor_viable, lang/parse.c): the first token that a
      * continuation of the text can change, as its index plus 1, or 0
      * outside a query; whether the parser has read that token or one after

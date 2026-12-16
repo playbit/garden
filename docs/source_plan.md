@@ -37,28 +37,14 @@ without an account. Keep the mirror and its `.base` separate. The
 [guest test](../tests/source-update.py) exercises interruption and
 recovery with compatible source.
 
-1. **Recover across a compiler change.** Pair the
-   [declaration fix](lang_plan.md#retired-builtin-declarations) with a
-   guest trial. Seed a disposable profile at `92533812`, branch a clean
-   control, commit a personal counter and leave a draft open. Reopen
-   with the newer compiler and obtain a release after `2e09880c` and
-   `75f19807`. Fast-forward the control and merge the same reviewed commit
-   into personal `main`. Check the personal definition's source hash,
-   rebuild at the same label and verify the count across restart. Check
-   the original draft's base and contents. A fast-forward alone misses
-   the failure in [three-way merge](source.md#when-the-language-changes).
+The compiler can [read a retired namespaced declaration](source.md#when-the-language-changes)
+and check the merged tree. An unfinished session keeps its original base.
 
-   Repeat with a personal call to `std.mailbox.open`. Name a fresh
-   repair session. Require status 3, unchanged `main`, an empty conflict
-   list and `E007` at the unresolved call.
-   Reopen the session after restart, fix the call and commit. Compare
-   automatic merge identities from identical parents where both
-   compilers can check the result.
-2. **Try the customized desktop.** Use the [G4 package checks](#remaining-work)
+1. **Try the customized desktop.** Use the [G4 package checks](#remaining-work)
    below. Test a host upgrade separately from a ref change. A store can
    open even when the new compiler rejects old source. Do not assume a
    previous build can read data after an incompatible write.
-3. **Obtain published history.** Replace checkout import with an owned
+2. **Obtain published history.** Replace checkout import with an owned
    [published name](#sharing-and-boot-from-a-source-root). Fetch the
    reviewed commit and the history needed to find the common base.
    Check identical commit identities on two machines, a moving name,

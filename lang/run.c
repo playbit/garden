@@ -257,7 +257,7 @@ int run_program(struct checker* ck, char* after, const char* name, int bld, stru
         return 2;
     }
     if (program_reach(ck) != 0) {
-        return 1; /* a qualified name of nothing: the checker would misread it */
+        return 1;
     }
     uint32_t errors = program_check(
         ck, st, bld ? (struct emitter*)(void*)(co + 1) : NULL, name == NULL);

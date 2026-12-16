@@ -74,7 +74,7 @@ struct resolver {
     struct unit*    u;
     resolve_edge_fn edge;
     void*           edge_arg;
-    int             report;            /* a qualified name of nothing is an error, said */
+    int             report;            /* report unresolved names and missing implementations */
     int             quiet;             /* a reference adds nothing to the program */
     bool            declaration;       /* the definition walked is a builtin's declaration */
     uint32_t        ns;                /* the namespace of the definition being walked */
@@ -1472,9 +1472,10 @@ static void resolve_def(
     rs.u = ck->u;
     rs.report = report;
     rs.quiet = quiet;
-    /* the prelude's fn without a body is one (lang/names.c declare) */
+    /* A declaration's signature still reads the prelude alone after
+     * its builtin is retired. Its stored bindings must verify as before. */
     rs.declaration = def->kind == D_FN && ck->u->nodes[def->node].c == 0
-                  && (def_is_prelude(ck, d) || def->builtin);
+                  && (def_is_prelude(ck, d) || def->builtin || rs.u->graph_source);
     rs.edge = edge;
     rs.edge_arg = arg;
     rs.ns = def->ns;
@@ -1505,6 +1506,11 @@ static void resolve_def(
             break;
         }
         case N_FN:
+            if (report && rs.declaration && def->ns != NS_ROOT && !def->builtin) {
+                uint32_t tok = def->tok;
+                check_error(
+                    ck, 32, "Undefined", "%.*s has no body", tok_len(ck, tok), tok_text(ck, tok));
+            }
             for (uint32_t p = n->a; p != 0; p = at(&rs, p)->next) {
                 walk(&rs, p);
                 bind(&rs, p);
