@@ -27,6 +27,8 @@ def main():
         for path in ("prelude.g", "std/scene.g", "std/start.g", "tests/clicker.g", "c/counter.binary.g"):
             (tree / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "src" / path, tree / path)
+        with (tree / "prelude.g").open("a") as prelude:
+            prelude.write("\nfn client = exit 0\n")
         clicker = tree / "tests/clicker.g"
         clicker = clicker.rename(tree / "tests" / (name + ".g"))
         app = clicker.read_text().replace("4000000000 +", "400000000000 +")
@@ -274,6 +276,8 @@ def main():
             assert broken["status"] == 1 and "output" not in broken and "E008" in broken["diagnostics"], broken
             assert src("hash", old, alternate)["output"].split()[1] == other
             assert entry() == digest
+            # The program name can also spell the optional wiring flag.
+            assert "exited with 0" in cli("run", "-w", "5", "client", "main")
             print("opened one function three ways and kept the previous selection by commit", flush=True)
         finally:
             mcp.stdin.close()
