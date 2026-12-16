@@ -398,22 +398,11 @@ void store_identity(uint64_t id[2]) {
 
 /* ---- The volume's growth --------------------------------------------- */
 
-/* Only a refused page or placement request gets here. A pair can
- * fail on a mostly free volume. Drain both the in-flight flush and
- * newer debt and retry the actual request before doubling once.
- * Direct writers and the walk must keep the lock throughout. */
-static bool retry_locked(struct store_pressure* p) {
+/* A pair can fail on a mostly free volume. Only a refused page or
+ * placement request can ask to grow, between flushes. */
+static bool grow(void) {
     locked();
-    if (st.tx_open || p->grew)
-        return false;
-    if (store_flush_target() != flushed) {
-        if (p->flushed)
-            return false;
-        (void)bedrock_flush();
-        p->flushed = true;
-        return true;
-    }
-    if (2 * st.pages > st.largest)
+    if (st.tx_open || store_flush_target() != flushed || 2 * st.pages > st.largest)
         return false;
     uint64_t start_ns = bedrock_now_ns();
     int64_t  e = ostore_expand(&st, 2 * st.pages);
@@ -426,7 +415,6 @@ static bool retry_locked(struct store_pressure* p) {
     if (e < 0) {
         bedrock_die("store: a growth the core refused");
     }
-    p->grew = true;
     print_str(BEDROCK_STDERR, "bedrock: store: the volume grown to ");
     print_u64(BEDROCK_STDERR, st.pages);
     print_str(BEDROCK_STDERR, " pages, ");
@@ -435,6 +423,23 @@ static bool retry_locked(struct store_pressure* p) {
     print_u64(BEDROCK_STDERR, (bedrock_now_ns() - start_ns) / 1000u);
     print_str(BEDROCK_STDERR, " us\n");
     return true;
+}
+
+/* Drain both the in-flight flush and newer debt, retry the actual
+ * request, then double at most once. Direct writers retain the lock. */
+static bool retry_locked(struct store_pressure* p) {
+    locked();
+    if (st.tx_open || p->grew)
+        return false;
+    if (store_flush_target() != flushed) {
+        if (p->flushed)
+            return false;
+        (void)bedrock_flush();
+        p->flushed = true;
+        return true;
+    }
+    p->grew = grow();
+    return p->grew;
 }
 
 /* Only whole cell operations may drop the lock. Retry after each
@@ -615,12 +620,14 @@ int64_t store_space_delete(uint32_t space) {
     require_store();
     if (st.tx_open)
         bedrock_die("store: a delete inside a transaction");
-    uint64_t              start = bedrock_now_ns();
-    struct store_pressure p = { 0 };
-    int64_t               e;
-    do {
+    /* Never flush here or in store_step. COMMITTED delivery can drop
+     * another Space and advance the walk past this unheld record.
+     * On a pending flush, label_space rechecks the id and last close
+     * leaves the record for the walk after the flush. */
+    uint64_t start = bedrock_now_ns();
+    int64_t  e = ostore_delete(&st, rec_of(space));
+    if (e == OSTORE_E_FULL && grow())
         e = ostore_delete(&st, rec_of(space));
-    } while (e == OSTORE_E_FULL && retry_locked(&p));
     if (e == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }
@@ -637,13 +644,12 @@ int64_t store_step(void) {
     if (st.tx_open) {
         bedrock_die("store: a step inside a transaction");
     }
-    uint64_t              start;
-    struct store_pressure p = { 0 };
-    int                   r;
-    do {
+    uint64_t start = bedrock_now_ns();
+    int      r = ostore_step(&st);
+    if (r == OSTORE_E_FULL && grow()) {
         start = bedrock_now_ns();
         r = ostore_step(&st);
-    } while (r == OSTORE_E_FULL && retry_locked(&p));
+    }
     if (r > 0) {
         uint64_t ns = bedrock_now_ns() - start;
         step_ns += ns;

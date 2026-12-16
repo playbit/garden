@@ -6,6 +6,8 @@ Headless incognito boots on the shared Mac. Compare Bedrock from
 `cecd175d` with step 7d.1 on the same kernel and Hello binary.
 The baseline initramfs uses the saved Bedrock and its matching build grant.
 
+## Initial implementation at `151c8e70`
+
 Eight pairs in two runs, each ordered AB BA BA AB with A the baseline.
 All 16 boots completed one million synchronous NOPs and one million
 batched NOPs, 1,000 per doorbell. The table gives medians and ranges.
@@ -19,3 +21,13 @@ Synchronous time rose in seven pairs. The first four pairs had medians
 of 1,450 and 1,485.5 ns. The repeat had wide variation, including a pair
 at 2,072 ns before and 1,410 ns after. This control exercises the ring.
 It does not measure time to place a pair or grow a volume.
+
+## After deferring last-close unlink on a pending flush
+
+Four more pairs against the same baseline, again AB BA BA AB. All eight
+boots completed. Synchronous time rose in two pairs and fell in two.
+
+| ns per operation | Before | 7d.1 |
+|---|---:|---:|
+| Synchronous | 1,393 (1,375–1,451) | 1,403 (1,356–1,445) |
+| Batched | 7.5 (7–9) | 7.5 (7–8) |

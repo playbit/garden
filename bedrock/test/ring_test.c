@@ -5632,6 +5632,33 @@ static void family_full(void) {
     ostore_return_work(s, NULL, 0, hold);
 }
 
+/* A flush delivers COMMITTED and can in turn release a Space and
+ * advance the walk. At last close, defer the unlink to that walk
+ * before delivery can invalidate the unheld record number. */
+static void deferred_unlink(void) {
+    struct ostore* s = store_test();
+    struct cell*   c = bedrock_cell(0);
+    uint64_t       owner = (uint64_t)space_paid(c, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    (void)bedrock_flush();
+    struct sys_slot create = { .op = SYS_OP_SPACE_CREATE, .a = 1, .c = out(16), .d = owner };
+    int64_t         h = mail_op(0, create);
+    CHECK(h > 0 && s->owed);
+    uint32_t space = object_at(cap_lookup(&c->caps, (uint64_t)h, SYS_OBJ_SPACE)->object)->space;
+    uint64_t before = store_flushed();
+    uint64_t incarnation = store_space_incarnation(space);
+    /* Model outstanding promises after other unlinks spent the reserve,
+     * one page short of another unlink until the flush returns pages. */
+    CHECK(!s->promised);
+    s->promised = s->free_pages - s->owed - OSTORE_FLOOR - OSTORE_OWED_DELETE + 1;
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h }));
+    CHECK(store_flushed() == before && store_space_incarnation(space) != incarnation);
+    CHECK(ostore_record(s, space + 2)->flags & OSTORE_REC_NEW);
+    CHECK(bedrock_flush() > before && store_step() == 1);
+    CHECK(ostore_record(s, space + 2)->flags & OSTORE_REC_DELETING);
+    CHECK(s->pages == OSTORE_DEVICE_MIN);
+    ostore_return_work(s, NULL, 0, s->promised);
+}
+
 /* Three births and eleven unlinks fit separately. Together they
  * need 514 pages when only 511 remain above the floor. */
 static void metadata_growth(void) {
@@ -6844,6 +6871,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         world_end();
         run_start(bytes, size, seed);
         family_full();
+        world_end();
+        run_start(bytes, size, seed);
+        deferred_unlink();
         world_end();
         run_start(bytes, size, seed);
         metadata_growth();
