@@ -666,26 +666,8 @@ static struct message* oldest_takeable(
     return best;
 }
 
-/* A pending send reserves a credit but cannot spend it before its note.
- * A cancel or slot departure clears the reservation. The sequence is
- * unique even if a handle and its endpoint have both been reused. */
-static void pull_after_send(struct cell* k, const struct message* m) {
-    struct cap* ep = cap_lookup(&k->caps, m->then_pull, SYS_OBJ_CHANNEL);
-    if (!ep || !(ep->rights & SYS_RIGHT_RECV))
-        return;
-    struct receiver* r = cap_receiver(&k->caps, ep);
-    if (r->deferred != m->seq)
-        return;
-    if (r->pull_handle != m->then_pull || r->credit >= SYS_CQ_ENTRIES)
-        bedrock_die("bug: lost a reserved reply credit");
-    r->deferred = 0;
-    r->credit++;
-}
-
-/* A send completed, or its message was discarded (docs/mailbox.md 3): the
- * sender, if it is still the cell that sent, is owed the event, which
- * mailbox_deliver puts on its CQ as its notes' turn comes, and the pull
- * that rode with the send is made (pull_after_send). */
+/* A pending send completed or its message was discarded. Queue the
+ * sender's TAKEN or CLOSED until its CQ has room (docs/mailbox.md 3). */
 static void note_push(struct message* m, uint32_t kind) {
     if (m->sender >= bedrock_cell_count) {
         return; /* Bedrock's own message: nobody waits for it */
@@ -696,10 +678,6 @@ static void note_push(struct message* m, uint32_t kind) {
     {
         return; /* the sender ended, or its slot runs another cell */
     }
-    /* A WAIT may split a doorbell between MSG_SEND and RECV_IF_SENT.
-     * Retire its pointer before a different queue can reuse this record. */
-    if (k->send_waits == m)
-        k->send_waits = NULL;
     if (m->offer) {
         k->offers[m->offer - 1] = 0;
         m->offer = 0;
@@ -712,9 +690,6 @@ static void note_push(struct message* m, uint32_t kind) {
     n->handle = m->sender_handle;
     n->seq = m->seq;
     k->note_count++;
-    if (m->then_pull != 0) {
-        pull_after_send(k, m);
-    }
     deliver_and_wake(k);
 }
 
@@ -1659,15 +1634,17 @@ static uint32_t offer_paid(
     return cost;
 }
 
-/* The ordinary send retains its sequence even if the handle moves.
- * Deferred IF_SENT applies only to irrevocable submissions: the next
- * receive of a pending ordinary sender must wait for its actual result. */
-static int64_t track_offer(struct cell* c, uint32_t peer, struct message* m) {
+/* Both ordinary channels and clipboard sessions can queue a send.
+ * Only a withdrawable send needs an index back to the peer's queue. */
+int64_t mailbox_pending(struct cell* c, uint32_t peer, struct message* m, bool offer) {
+    m->pending = 1;
+    c->pending++;
+    if (!offer)
+        return (int64_t)m->seq;
     for (uint32_t i = 0; i < SYS_SENDS_PENDING_MAX; i++) {
         if (!c->offers[i]) {
             c->offers[i] = peer + 1;
             m->offer = (uint16_t)(i + 1);
-            c->send_waits = NULL;
             return (int64_t)m->seq;
         }
     }
@@ -1754,8 +1731,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     /* A port's end: the bytes go to the Mac (docs/m6.md 2). */
     if (clipboard_peer(peer)) {
-        int64_t r = n == 0 ? clipboard_send(c, s, peer, payload) : SYS_E_INVALID;
-        return offer && r > 0 ? track_offer(c, peer, c->send_waits) : r;
+        return n == 0 ? clipboard_send(c, s, peer, payload) : SYS_E_INVALID;
     }
     if (udp_peer(peer)) {
         return n == 0 ? udp_send(payload, s->c) : SYS_E_INVALID;
@@ -1795,18 +1771,14 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
             share_repay(cell_share(c), cost);
             return s->flags == flags ? waiter_add(c, ep, q, true) : SYS_E_FULL;
         }
-        m->pending = 1;
-        c->pending++;
-        c->send_waits = m;
-        result = offer ? track_offer(c, peer, m) : (int64_t)seq;
+        result = mailbox_pending(c, peer, m, offer);
     }
     send_done_with(c, sent, caps, n);
     mailbox_discard();
     return result;
 }
 
-/* Retire live credits first, then a reply still waiting for its send.
- * b = 0 cancels the handle's whole balance and returns zero. */
+/* b = 0 cancels the handle's whole balance and returns zero. */
 static int64_t cancel_pull(struct receiver* r, uint64_t handle, uint64_t count) {
     if (count > SYS_CQ_ENTRIES)
         return SYS_E_INVALID;
@@ -1814,17 +1786,11 @@ static int64_t cancel_pull(struct receiver* r, uint64_t handle, uint64_t count) 
         return 0;
     uint8_t remove = !count || count >= r->credit ? r->credit : (uint8_t)count;
     r->credit -= remove;
-    if (r->deferred && (!count || count > remove)) {
-        r->deferred = 0;
-        remove++;
-    }
     return count ? remove : 0;
 }
 
 /* A poll may use only slots left after older credits have received. */
 static int64_t poll_receiver(struct cell* c, struct receiver* r, const struct sys_slot* s) {
-    if (r->deferred && r->pull_handle != s->a)
-        return SYS_E_BUSY;
     struct receive_poll poll = { .receiver = r, .handle = s->a, .remaining = (uint32_t)s->b };
     run_delivery(c, UINT32_MAX, &poll);
     if (poll.remaining < s->b)
@@ -1834,9 +1800,7 @@ static int64_t poll_receiver(struct cell* c, struct receiver* r, const struct sy
     return r->credit && r->pull_handle != s->a ? SYS_E_BUSY : 0;
 }
 
-/* A handle owns its balance until it drains or leaves. Keep one pending
- * reply sequence per receiver. A second conditional send may retry its
- * receive after completion, without repeating the send. */
+/* A handle owns its balance until it drains or leaves. */
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     if ((s->c | s->d | s->e | s->f) != 0
         || (s->flags != 0 && s->flags != SYS_RECV_CANCEL && s->flags != SYS_RECV_IF_SENT
@@ -1863,7 +1827,7 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
          * nondelegable handle cannot acquire an alias while held. Require
          * zero credit too: this handle may already have requested data. */
         bool sole = !(ep->rights & SYS_RIGHT_DELEGATE) && o->receivers == 1 && !o->dormant_receivers
-                 && !r->credit && !r->deferred && port_of_endpoint(o->peer) != PORT_COUNT;
+                 && !r->credit && port_of_endpoint(o->peer) != PORT_COUNT;
         return ((int64_t)ep->receiver << 1) | sole;
     }
     if (s->b == 0 || s->b > SYS_CQ_ENTRIES) {
@@ -1871,31 +1835,17 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     }
     if (s->flags == SYS_RECV_NOW)
         return poll_receiver(c, r, s);
-    struct message* pending = NULL;
     if (s->flags == SYS_RECV_IF_SENT) {
         if (s->b != 1)
             return SYS_E_INVALID;
-        pending = c->send_waits;
-        int accepted = c->send_accepted;
-        c->send_accepted = 0;
-        c->send_waits = NULL;
-        if (!accepted)
-            return 0; /* refused, withdrawable offer or no send */
+        if (!c->send_immediate)
+            return 0;
+        c->send_immediate = 0;
     }
-    if ((r->credit || r->deferred) && r->pull_handle != s->a)
+    if (r->credit && r->pull_handle != s->a)
         return SYS_E_BUSY;
-    if (pending && r->deferred)
-        return SYS_E_BUSY;
-    if (r->credit + (r->deferred != 0) + s->b > SYS_CQ_ENTRIES)
+    if (r->credit + s->b > SYS_CQ_ENTRIES)
         return SYS_E_INVALID;
-    if (pending) {
-        if (!pending->pending)
-            bedrock_die("bug: deferred pull on a completed message");
-        pending->then_pull = s->a;
-        r->pull_handle = s->a;
-        r->deferred = pending->seq;
-        return 0;
-    }
     /* Closed for receivers and drained at the pull: nothing will ever
      * come (docs/mailbox.md 2), so the credits become the CLOSED event
      * the delivery below puts on the CQ, which ends a WAIT a pushed pull

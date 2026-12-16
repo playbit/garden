@@ -5,6 +5,17 @@ Proposal for [milestone 13](project.md#6-milestones-after-m0).
 **You have one Garden.** You can grow it across as many machines as you
 like. Playbit can take care of it for you.
 
+**Create a new Garden** works offline. Home suggests **Garden** as the
+name. Accept it, edit it now or rename it later. Start saving files
+without an account. On another machine choose **Open my existing Garden**
+and approve that machine from the first. Both can work while disconnected.
+Add Playbit services later and keep the same files, contacts and identity.
+
+One personal Space anchors this experience. Home brings together the
+Spaces, devices and services available to the person. There is no extra
+Garden record above the Spaces. **Join someone nearby** can open a
+conversation without creating a Space or enrolling a device.
+
 **Garden instances can communicate directly.** Two people who have
 never met can run programs together on a local network without accounts,
 a subscription, a shared Space or an internet connection.
@@ -139,11 +150,9 @@ This is a proposed use of a filesystem. Bedrock's existing
 meaning. No new kernel object or universal open operation is needed.
 
 A personal Space represents me. A shared Space represents a group.
-Use the logical filesystem ID for continuity and authenticate its founding
-record and subsequent policy. An authorized device proves it may act for
-that identity. The first machine can be replaced. A Playbit account can
-attest to the identity and provide services to it. Neither a public
-profile nor access to the private root is required to verify a contact.
+Use the same founding and membership rules for both. An authorized
+device proves which operations it may perform. A contact can verify
+that authority without seeing the private root or the whole roster.
 
 Keep the editable index, signed policy and [vault](vault.md) distinct.
 The index contains names and descriptions. Policy determines who can
@@ -158,6 +167,60 @@ it, storing a replica or paying for backup gives no such right. A single
 filesystem works for files with one encryption audience. Use a separate
 filesystem for a separately encrypted collection and link it by alias.
 A narrower local subtree handle can limit an app within that audience.
+
+### Permanent identity
+
+**Design for new Spaces.** The vault generates a fresh, independent
+membership signing key for each Space. The immutable **foundation**
+contains a format tag and the initial public authority. Version 1
+describes the canonical encoding and verification suite for one founding
+key. Hash the original, purpose-tagged foundation bytes once with SHA-256.
+The full digest identifies the Space. A verifier obtains the public key
+from the foundation and checks the digest against a trusted introduction.
+An ID alone cannot reconstruct the key. Never derive a private key from
+public inputs.
+
+The version answers “how do I read these founding bytes?” Keep them
+unchanged for life. Re-encoding a v1 foundation as v2 would name a
+different Space. New policies can change the active signer and evolve
+their own formats under verified transitions. Keep the editable name,
+physical archive, machine, account, writer allocation and current policy
+out of the foundation.
+
+```mermaid
+flowchart LR
+    V["Local vault"] -->|Public founding key| F["Immutable foundation"]
+    F -->|Hash once| I["Permanent Space identity"]
+    I --> P["Policy 1 · laptop"]
+    P --> Q["Policy 2 · add desktop"]
+    Q --> R["Policy 3 · replace signer"]
+```
+
+### Sharing a Space ID
+
+Proposed spelling for **Copy Space ID** in Home. Use Garden's
+[Base58](../src/std/base58.g) over the full 32 bytes, up to 44 characters.
+For example, these two forms name the same illustrative digest.
+
+```text
+7Ydjr7QUwkzNqhq2ifwPicNFchZpwZsCwUUUffTQ1zqd
+garden:space/7Ydjr7QUwkzNqhq2ifwPicNFchZpwZsCwUUUffTQ1zqd
+```
+
+Paste the bare value in a Space field. The URI distinguishes it from a
+source hash in free text. Keep case and leading zero bytes. Require an
+exact full-length decode for an identity. Opening a link can show an
+introduction. It supplies no route, membership, file grant or proof of
+who sent it. A peer, contact card or directory can supply the foundation
+and current evidence. Verify them before acting.
+
+For typing, try encoding the first 16 **bytes** of the digest separately,
+at most 22 characters (`D1XqVCkwZuMtQ2qgCSFSdp` here). Use this only to find a
+candidate. Confirm the full identity through an independent introduction
+before first trust. Never silently choose between conflicting foundations.
+Evaluate the same compact ID for the filesystem field of a FileRef
+against retaining the full digest before [choosing a format](file_system_plan.md#file-id-allocation).
+Existing FileRefs keep their original meaning.
 
 ### Membership and removal
 
@@ -193,12 +256,27 @@ require independent reconciliation. Never choose by clock or arrival.
 The signed epoch close determines which offline edits enter shared
 history. Preserve excluded work for private recovery.
 
+### Replacing the signer
+
+Keep one active membership signer. A normal replacement is a successor
+in the same policy history. Bind the Space, predecessor and new authority
+to the transition. Require authorization by the old authority and
+confirmation by the new one. After acceptance only the successor can
+advance that branch. A new signer inherits no file contents by signing.
+
+Retain a trusted policy checkpoint across restarts. Refuse regression
+below it. A machine restoring an old disk needs independent evidence of
+freshness. Replaying that disk alone cannot reveal later removals.
+Exercise interrupted transfer, two competing successors and a stale
+device returning. Planned replacement requires the old signer. Recovery
+after losing it needs a separately authorized method arranged in advance.
+
 ## From a new machine to a working Garden
 
-1. **Start here.** Generate a device identity. Offer sign-in, nearby
-   enrollment or creation of a new personal Space. Signing up later must
-   preserve the existing Space and FileRefs. Signing in locates my Garden.
-   A trusted device or recovery procedure must still authorize this one.
+1. **Start here.** Unlock the local vault. Create a personal Space or
+   locate an existing one through a nearby device or sign-in. Use
+   credentials scoped to each enrollment. A roster entry identifies
+   that device in that Space without requiring a global hardware ID.
 2. **Join nearby.** Use the same direct pairing to introduce a new
    machine. Joining my Space requires separate approval from its authority.
 3. **Open Home.** Transfer verified policy, keys wrapped for this device
@@ -207,9 +285,13 @@ history. Preserve excluded work for private recovery.
    Source owns [ref history and merges](source.md#5-history-sync-and-merge).
    A filesystem conflict winner cannot replace those semantics.
 
-Playbit can sell encrypted retention, account verification, assisted
-recovery and hosted instances. A subscription ending must leave local
-identities and grants intact except for the service entitlements themselves.
+Linking a Playbit account requires approval from both sides. Playbit
+can attest to a binding, locate replicas and supply retention or compute.
+Test linking, sign-out, cancellation and account deletion with the same
+Space, FileRefs, Source history and local enrollments. End the affected
+service access. Locking the vault, removing a device from the roster
+and forgetting local data are separate decisions.
+
 Distinguish recovery of identity from recovery of data. Restoring after
 total device loss requires prior arrangements for both authority and
 decryption, plus retained bytes. If Playbit alone can restore the keys,
@@ -255,19 +337,12 @@ discovery, Bluetooth and RDMA can wait for callers with measured needs.
        S -->|"Checked binary hash"| G
        G -->|"Start game"| I["Init"]
    ```
-2. **Found a personal Space offline.** Today [private creation](../src/sys/fs/create.g)
-   and the [founding journal](../src/sys/fs/membership/journal.g) depend
-   on a confirmed account. Specify an account-independent founding proof,
-   device delegation, recovery authority and durable bootstrap in
-   `sys.fs` and `sys.vault`. Follow the [store contract](store.md) before
-   writing a format. Start with an empty archive. Founding assigns a new
-   logical ID, so leave the trial archive behind. Implement signed moves
-   on private mounts and repeat step 1 there. Today
-   [local publication](../src/sys/fs/publication.g) rejects those moves.
-   Create and reopen while signed out, interrupt each
-   durable step and verify a retry yields one identity. Reject a replay
-   of a retired policy. Prove signer replacement without old authority
-   returning before relying on this for personal data.
+2. **Found a personal Space offline.** Run the [creation and FileRef
+   checks](file_system_plan.md#offline-founding) on a fresh archive with
+   a [device-local vault](vault_plan.md#offline-space-credentials).
+   Repeat step 1 there. Transfer administration and restart with the
+   same identity. Keep the trials disposable until independent recovery
+   of authority, keys and retained data has passed.
 3. **Pair and sync two instances.** Extend [step 7](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts)
    to enroll a second writer with its own keys and disjoint File IDs. Use
    the direct Channel without an AP. Only after enrollment can the

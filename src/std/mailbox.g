@@ -1,4 +1,5 @@
--- Consume a duplex C peer, using one typed protocol in both directions.
+-- Consume a native Mailbox. Both views share one capability. For a
+-- receive-only grant, discard the writer. Use arr byte for byte messages.
 fn split port cap Mailbox -> wchan T, rchan T
 
 -- A counted duplex byte Channel for interoperation with a C peer.
@@ -18,10 +19,6 @@ fn write port ref cap Mailbox, bytes str, gift opt cap Memory -> bool
 -- A temporary SEND and RECV handle for a duplex port with DUPLICATE.
 -- Use one reader at a time. The new handle has no delegation rights.
 fn duplicate port ref cap Mailbox -> opt cap Mailbox
-
--- Consume a received endpoint for local byte-stream I/O. Both directions
--- share its capability. For a receive-only grant, discard the writer.
-fn open port cap Mailbox -> wchan arr byte, rchan arr byte
 
 -- The bytes of one cross-cell message and its optional Memory attachment.
 type Packet = rec size int, gift opt cap Memory, bytes arr 4000 byte

@@ -38,7 +38,7 @@
 #define TRIPS_FULL 1000
 #define LEAVES_MAX 400
 /* More than a leaf's start takes of the share, its megabyte, and less
- * than its full table's steps, 7 MiB. */
+ * than its full table's steps, 6.5 MiB. */
 #define RESERVE (4 * 1024 * 1024)
 
 static volatile struct sys_ring* const ring = (volatile struct sys_ring*)SYS_RING_IPA;

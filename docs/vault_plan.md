@@ -2,8 +2,8 @@
 
 The vault keeps what a copy of an instance's disk must not reveal. Its
 cell, account-key custody, sign-in, Mac Keychain storage and ordinary
-program compartments and account-marked items are built. A password on
-hardware remains.
+program compartments and account-marked items are built. Hardware
+unlock and offline Space credentials remain.
 Remove this plan with its last step, after moving what is then true into
 the permanent documents.
 [The vault as built](vault.md) · [Accounts milestone](project.md#6-milestones-after-m0)
@@ -16,9 +16,37 @@ flowchart LR
     A --> C["Program compartments · built"]
     A --> D["4 · Password on hardware"]
     C --> E["5 · Account tier and sync · built"]
+    C --> F["Offline Space credentials"]
 ```
 
 Bedrock, init, the Linux kernel and the host stay in the trust set.
+
+## Offline Space credentials
+
+For [offline founding](file_system_plan.md#offline-founding), use the
+existing instance-local filesystem compartment and [membership key
+roles](vault.md#filesystem-membership-keys). Let the archive reservation
+and creation nonce name the local slots before the Space ID exists.
+Resume the same prepared keys after a cut. Keep the binding to the
+selected slots across restart. A second archive or enrollment needs
+its own credentials. Neither the reservation nor the device unlock
+secret is a public identity.
+
+For new mounts bind a file session to the unlocked compartment, its
+enrollment and current policy. Preserve the revision checks around
+credential selection and recheck before publication. Replace the
+dependency on the active Playbit login. Lock, removal or key replacement
+must stop stale sessions. Account sign-out still retires account items.
+Check that a local mount survives account switching without handing
+its sessions to another user. Existing account-bound mounts retain
+their documented checks.
+
+Prove [planned signer replacement](spaces.md#replacing-the-signer)
+first. Separately specify authority for recovery after signer loss,
+how to recover decryption keys and where to obtain a fresh trusted
+checkpoint. Test restoration on a blank device with the founder gone,
+with missing bytes and with only a provider account reset. Keep
+ordinary writer devices free of the membership signing secret.
 
 ## Owed by what is built
 
@@ -145,13 +173,6 @@ would require resealing these rows or introducing a wrapped random tier key.
 
 ## After the account tier
 
-- **Offline Spaces.** [Found a personal Space](spaces.md#implementation-plan)
-  while signed out. Keep device keys in the vault and the trusted binding
-  to signed policy outside the editable index. Adding a Playbit account
-  later must preserve the filesystem ID and existing FileRefs. Sign-out
-  still retires the account tier. Check that the independent local Space
-  reopens offline. Test recovery of authority and recovery of retained
-  bytes separately.
 - **Approval of a new instance.** An instance already signed in admits a
   new one after the person confirms there, so a stolen account key opens
   nothing by itself. It brings a random tier key wrapped for each

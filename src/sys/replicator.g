@@ -1091,7 +1091,7 @@ fn main input rchan std.replica.Boot = {
   }
   if first.kind != PEER then return
   let port = first.port
-  let tx, rx = std.mailbox.open (try port)
+  let tx, rx = std.mailbox.split arr byte (try port)
   handles.peer = Some tx
   var second = try recv boots
   if second.kind != INSTANCE then return
