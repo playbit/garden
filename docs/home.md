@@ -1401,9 +1401,9 @@ own ref uses its ordinary work session. While the browser shows
 `main` before that ref exists, the editor also uses the main draft.
 
 **Commit draft...** reviews changes across the session against the
-commit the draft started from. **Commit** checks the graph and commits
-the saved changes together to the branch shown. If a concurrent commit
-requires a merge, Source keeps the merge in that session. Inspect it
+commit the draft started from. **Commit** saves the changes together
+on the branch shown, even if a program fails to build. If concurrent
+changes conflict, Source keeps the merge in that session. Inspect it
 with `garden src conflicts <session>` and finish the merge before
 reopening the editor. Closing the editor leaves saved work in the session.
 **Discard edits** discards just the changes since the last save.

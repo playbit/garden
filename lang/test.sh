@@ -1018,14 +1018,15 @@ app_graph commit w "about edited" > /dev/null
 app_lines main "$edited" Edited
 app_graph merge other main > /dev/null
 app_lines other "$edited" Edited
-# An old commit and a draft can name different targets beside a broken sibling.
+# Save a broken program alongside a working one and keep the old target by hash.
 echo 'const ALSO App = App { main = prog other }
 fn main launch std.start.Grants = { drop launch; exit true }' | app_graph put w demo > /dev/null
 same "apps: two records" "$(app_graph apps w demo.ALSO | cut -d ' ' -f1-2)" "demo.other $other_hash"
-same "apps: independent sibling" "$(app_graph apps w demo.OTHER | cut -d ' ' -f1-2)" "demo.other $other_hash"
-app_graph apps w | grep -q '^const demo.APP ' || fail apps "missing broken declaration"
+app_graph commit w "unfinished main" > /dev/null
+same "apps: independent sibling" "$(app_graph apps main demo.OTHER | cut -d ' ' -f1-2)" "demo.other $other_hash"
+app_graph apps main | grep -q '^const demo.APP ' || fail apps "missing broken declaration"
 status=0
-app_graph apps w demo.APP > "$APPS/out" 2> "$APPS/err" || status=$?
+app_graph apps main demo.APP > "$APPS/out" 2> "$APPS/err" || status=$?
 if [ "$status" = 1 ] && [ ! -s "$APPS/out" ] && grep -q 'E008 demo.main' "$APPS/err"; then
   passed=$((passed + 1))
 else

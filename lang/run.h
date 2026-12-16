@@ -34,8 +34,7 @@ int    asset_manifest(struct checker* ck, struct out* out);
  * every definition of the unit's text with its main as the root, checked
  * (RUN_CHECK), its stack and suspension reports on out; with build
  * (RUN_BUILD) its C on out in their place.
- * run_tree: the tree's check (RUN_BUILD), one line on out when clean, or
- * none for out NULL.
+ * run_tree: the tree's check (RUN_BUILD), one line on out when clean.
  * run_hash: a definition's two hashes (RUN_HASH), one line on out. */
 int run_program(struct checker* ck, char* passes, const char* name, int build, struct out* out);
 /* Build the three sys.runtime functions together, without an app entry. */

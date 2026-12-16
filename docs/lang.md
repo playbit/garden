@@ -2518,8 +2518,10 @@ source cell. Both use the same compiler with separate result and diagnostic
 streams. Reads reconstruct the named tree from full forms, subject to the
 source-unit size limit. Writes parse the input, resolve the resulting tree,
 and write changed objects and the session root. Syntax errors, duplicate
-names and table limits leave the tree intact. A session may contain type
-errors or unresolved references until commit.
+names and table limits leave the tree intact. Both sessions and commits
+may contain type errors or unresolved references. A missing target
+keeps its spelling. Use `check where` to check a whole revision.
+[Structural commits](source.md#structural-commits)
 
 `where` denotes a session, ref head or 64-hex-digit commit hash. Session
 names use 1–64 lower-case letters, digits or hyphens. Ref names use 1–58.
@@ -2533,8 +2535,8 @@ names following `after` are local to the named namespace.
 | `replace-all session namespace` | Make the namespace comment, entries and order exactly stdin's. Delete every definition stdin does not define, and name them after the session root on a line `deleted: a, b`, none when none. |
 | `delete session name`, `move session old new`, `place session name [after other]` | Delete a definition or empty namespace. Move renames a definition or an entire namespace subtree and updates references throughout the session. A namespace needs a vacant destination outside its subtree. Moving a single definition between namespaces appends it. Place reorders within a namespace, at the top when `after` is absent. |
 | `import session dir`, `export where dir` | Import replaces the tree. A differing `.base` rebases an unedited session and refuses an edited one. Export writes changed short-form files, removes obsolete `.g` files and empty directories and preserves other files and dot names. `.base` holds the commit or session base, or 64 zeros, then a newline. |
-| `commit session message [author]` | Check the tree and create a commit on the session base. Reject unresolved conflicts and unchanged non-merge trees. Advance the ref or merge concurrent changes, with the session as ours. The session remains open. |
-| `merge ref where [session]` | Merge a ref or commit into the ref. A checked fast-forward advances it directly. A clean merge creates a two-parent commit. On conflicts or a tree that fails to check, a named merge session receives the result (status 3). Invalid syntax, invalid names or compiler faults leave the ref unchanged. |
+| `commit session message [author]` | Verify the source structure and bindings and commit on the session base. Reject unresolved conflicts and unchanged non-merge trees. Advance the ref or merge concurrent changes, with the session as ours. The session remains open. |
+| `merge ref where [session]` | Merge a ref or commit into the ref. Verify the incoming tree before fast-forwarding. A clean merge creates a two-parent commit. Source conflicts go to a named merge session (status 3). Structural errors leave the ref unchanged. |
 | `conflicts session` | List `both`, `deleted` or `rebound` by name, including namespace comment conflicts and base/ours/theirs hashes. Writing the conflicted name clears it. |
 | `log where`, `diff where where` | Log follows first parents (lower hash first on a merge). Diff lists added, removed or changed definitions and namespace-only changes to order or comments. |
 | `show where name [columns]`, `list where [namespace]`, `find where name`, `check where`, `hash where [name]` | Without a name, hash prints the root of the source tree. Graph listings prefix definition heads with their stored source hashes. Graph hash prints that hash, the code hash (or `-`) and the name. The directory hash command prints the text hash in its first column. |
