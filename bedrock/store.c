@@ -978,10 +978,11 @@ void store_node_pages(const struct ostore_block* node, uint64_t pages[STORE_PAGE
     }
 }
 
-int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64]) {
+int64_t store_block_pages(
+    uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64], struct ostore_scan* scan) {
     locked();
     require_store();
-    int64_t e = ostore_block_pages(&st, rec_of(space), index, pages);
+    int64_t e = ostore_block_pages(&st, rec_of(space), index, pages, scan);
     if (e == OSTORE_E_IO) {
         memset(pages, 0xff, STORE_PAGES / 8); /* reported; the load will refuse it */
     } else if (e < 0) {

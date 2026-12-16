@@ -51,6 +51,7 @@ struct ostore_root {
 
 struct ostore_plan {
     struct ostore_root roots[OSTORE_PLAN_ROOTS];
+    struct ostore_scan relatives;
     uint64_t           marks;
     uint32_t           count, bitmap, end, cleanup;
     int                failed;

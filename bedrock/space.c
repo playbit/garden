@@ -1740,7 +1740,8 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
     uint64_t selected[BLOCK_WORDS] = { 0 }, needed[BLOCK_WORDS] = { 0 };
     if (blocks > SYS_SPACE_BLOCKS_MAX)
         blocks = SYS_SPACE_BLOCKS_MAX;
-    uint32_t last = 0, added = 0, removed = 0;
+    struct ostore_scan scan = { 0 };
+    uint32_t           last = 0, added = 0, removed = 0;
     for (uint32_t i = 0; i < s->c; i++) {
         struct sys_block_range r;
         memcpy(&r, cell_ram_at(c, s->b + (uint64_t)i * sizeof r), sizeof r);
@@ -1752,7 +1753,7 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
             if (!dirty && working(space, b))
                 continue;
             uint64_t pages[PAGE_WORDS];
-            if (store_block_pages(space, b, pages) < 0)
+            if (store_block_pages(space, b, pages, &scan) < 0)
                 return SYS_E_IO;
             uint64_t bit = SYS_U64(1) << (b % 64);
             if (!pages_none(pages)) {
@@ -3231,7 +3232,7 @@ void space_snapshot_check(struct cell* c) {
     uint32_t verified = 0;
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) { /* failures are reported by the store */
         uint64_t pages[PAGE_WORDS];
-        store_block_pages((uint32_t)space, i, pages);
+        store_block_pages((uint32_t)space, i, pages, NULL);
         if (pages_none(pages)) {
             continue;
         }
@@ -3264,7 +3265,7 @@ static int space_held(uint32_t space) {
  * what the cell touched and not the size of its RAM. */
 static int snapshot_held(
     const struct cell* c, uint32_t space, uint32_t i, uint64_t held[PAGE_WORDS]) {
-    store_block_pages(space, i, held);
+    store_block_pages(space, i, held, NULL);
     pages_present(c->ram + (uint64_t)i * SYS_BLOCK_SIZE, held);
     return !pages_none(held);
 }

@@ -1652,10 +1652,36 @@ int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages) {
 
 /* ---- Reading a block -------------------------------------------------- */
 
+/* Each walk owns its decoded upper nodes until it ends. Match the
+ * entire pointer, including both places, the check and the logical hash.
+ * A failed read may overwrite the old node. */
+static int read_upper(
+    struct ostore*           s,
+    const struct ostore_ptr* x,
+    uint32_t                 level,
+    struct ostore_node*      node,
+    struct ostore_scan*      scan) {
+    if (!scan)
+        return node_read(s, x, level, node);
+    struct ostore_ptr* last = &scan->upper[level - 2];
+    if (last->place[0] && !memcmp(last, x, sizeof *x))
+        return 1;
+    if (!node_read(s, x, level, node)) {
+        memset(last, 0, sizeof *last);
+        return 0;
+    }
+    *last = *x;
+    return 1;
+}
+
 /* The pointer to block's level-1 node or whole extent, through the nodes
  * above it: 0, or OSTORE_E_IO when one of them is lost. */
 static int64_t path_to(
-    struct ostore* s, const struct ostore_record* r, uint64_t block, struct ostore_ptr* out) {
+    struct ostore*              s,
+    const struct ostore_record* r,
+    uint64_t                    block,
+    struct ostore_ptr*          out,
+    struct ostore_scan*         scan) {
     struct ostore_ptr x = r->top;
     for (uint32_t l = (uint32_t)r->height; l >= 2; l--) {
         if (zero_at(s, &x, l)) {
@@ -1666,7 +1692,7 @@ static int64_t path_to(
             report(s, OSTORE_R_NODE, 0, "a node known and not on this machine");
             return OSTORE_E_IO;
         }
-        if (!node_read(s, &x, l, &s->walk[l])) {
+        if (!read_upper(s, &x, l, &s->walk[l], scan)) {
             return OSTORE_E_IO;
         }
         x = s->walk[l].child[child_of(block, l)];
@@ -1841,7 +1867,7 @@ static int64_t block_leaf(struct ostore* s, uint64_t rec, uint64_t block, struct
     if (r == NULL || block >= blocks_of(r)) {
         return OSTORE_E_INVALID;
     }
-    return path_to(s, r, block, leaf);
+    return path_to(s, r, block, leaf, NULL);
 }
 
 int64_t ostore_block_read(
@@ -1859,10 +1885,9 @@ int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from) {
     if (r == NULL) {
         return OSTORE_E_INVALID;
     }
-    uint32_t h = (uint32_t)r->height;
-    uint64_t b = from;
-    uint64_t at[OSTORE_LEVELS + 1]; /* the position of the node s->walk holds at each level */
-    uint32_t have = 0;
+    uint32_t           h = (uint32_t)r->height;
+    uint64_t           b = from;
+    struct ostore_scan scan = { 0 };
     /* Bound: a node is passed over only when nothing at or after b's child
      * in it is stored, which happens on the first path alone, at a higher
      * level each time: at most a turn a level and one more. */
@@ -1877,13 +1902,8 @@ int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from) {
             if (zero_at(s, &x, l)) {
                 return OSTORE_E_NOTFOUND; /* the top: a child taken is never zero */
             }
-            if ((have >> l & 1) == 0 || at[l] != pos_at(b, l)) {
-                if (!node_read(s, &x, l, &s->walk[l])) {
-                    return OSTORE_E_IO;
-                }
-                have |= 1u << l;
-                at[l] = pos_at(b, l);
-            }
+            if (!read_upper(s, &x, l, &s->walk[l], &scan))
+                return OSTORE_E_IO;
             uint32_t k0 = child_of(b, l);
             uint32_t k = k0;
             while (k < BLOCK && zero_at(s, &s->walk[l].child[k], l - 1)) {
@@ -1908,14 +1928,18 @@ int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from) {
 }
 
 int64_t ostore_block_pages(
-    struct ostore* s, uint64_t rec, uint64_t block, uint64_t pages[OSTORE_BLOCK_PAGES / 64]) {
+    struct ostore*      s,
+    uint64_t            rec,
+    uint64_t            block,
+    uint64_t            pages[OSTORE_BLOCK_PAGES / 64],
+    struct ostore_scan* scan) {
     const struct ostore_record* r = object_at(s, rec);
     if (r == NULL || block >= blocks_of(r)) {
         return OSTORE_E_INVALID;
     }
     memset(pages, 0, BLOCK / 8);
     struct ostore_ptr x;
-    int64_t           e = path_to(s, r, block, &x);
+    int64_t           e = path_to(s, r, block, &x, scan);
     if (e < 0) {
         return e;
     }
@@ -1998,7 +2022,7 @@ static uint32_t rel_walk(
         if (zero_at(s, &cur, l) || cur.place[0] == 0) {
             return HOLDS_NONE;
         }
-        if (!node_read(s, &cur, l, &s->rel[l])) {
+        if (!read_upper(s, &cur, l, &s->rel[l], s->plan ? &s->plan->relatives : NULL)) {
             preparation_failed(s);
             return HOLDS_ALL;
         }
@@ -2858,7 +2882,7 @@ int64_t ostore_stage(
         const struct ostore_private* work = target.work;
         if (work->rec != rec || work->block != block)
             return OSTORE_E_INVALID;
-        if (path_to(s, r, block, &old[1]) < 0)
+        if (path_to(s, r, block, &old[1], NULL) < 0)
             return OSTORE_E_IO;
         if (memcmp(&old[1], &work->base, sizeof old[1]))
             return OSTORE_E_INVALID;
@@ -2933,6 +2957,7 @@ void ostore_plan_begin(struct ostore* s, struct ostore_plan* plan) {
     plan->state = OSTORE_BUILD;
     plan->failed = 0;
     plan->marks = 0;
+    memset(&plan->relatives, 0, sizeof plan->relatives);
     s->plan = plan;
 }
 
