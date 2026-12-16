@@ -6,8 +6,8 @@ type View = rec
   intent viewer.Action,
   id u32,
   child opt cell,
-  requests opt rchan viewer.Action,
-  notify opt wchan viewer.Update,
+  requests opt rchan viewer.Request,
+  notify opt wchan viewer.State,
   dirty bool
 
 fn main display cap Mailbox = run display (prog viewer.main)
@@ -41,21 +41,23 @@ fn run display cap Mailbox, replacement prog viewer.Resources = {
         a.dirty = true
       }
       recv a.requests request => if let cmd = request then {
-        change (ref a) (ref b) cmd (ref book) (clone control)
+        change (ref a) (ref b) cmd.action (ref book) (clone control)
+        let _ = send cmd.reply (a.intent != viewer.Stay)
         a.dirty = true
       } else a.requests = None
       recv b.requests request => if let cmd = request then {
-        change (ref b) (ref a) cmd (ref book) (clone control)
+        change (ref b) (ref a) cmd.action (ref book) (clone control)
+        let _ = send cmd.reply (b.intent != viewer.Stay)
         b.dirty = true
       } else b.requests = None
-      send left viewer.Update { b.state, a.intent != viewer.Stay } _ => a.dirty = false
-      send right viewer.Update { a.state, b.intent != viewer.Stay } _ => b.dirty = false
+      send left b.state _ => a.dirty = false
+      send right a.state _ => b.dirty = false
     }
   }
 }
 
 -- A slow view need only hear the latest state of its partner.
-fn pending v ref View -> opt wchan viewer.Update = {
+fn pending v ref View -> opt wchan viewer.State = {
   if v.dirty then if let out = v.notify then {
     v.notify = Some (clone out)
     return Some out
@@ -105,8 +107,8 @@ global next u32 = 0x80000000
 fn launch v ref View, book ref sketch.drawing.Book, control wchan std.scene.host.Boot, target prog viewer.Resources = {
   let down, inbox = channel std.scene.Msg 16
   let out, up = channel std.scene.host.Up 16
-  let ask, requests = channel viewer.Action 1
-  let notify, status = channel viewer.Update 1
+  let ask, requests = channel viewer.Request 1
+  let notify, status = channel viewer.State 1
   let resources = viewer.Resources { viewer.Window { out, inbox }, sketch.drawing.open book v.second, v.second, ask, status }
   if let child = spawn prog target resources then {
     v.id = next

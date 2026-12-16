@@ -4,15 +4,17 @@ type Window = rec out wchan std.scene.host.Up, inbox rchan std.scene.Msg
 
 type State = enum#u32 Closed#0 | Live#1 | Away#2 | Canceled#3 | Failed#4
 type Action = enum#u32 Stay#0 | Join#1 | Close#2 | Back#3 | Pause#4 | Replace#5 | Leave#6
-type Update = rec other State, stop bool
+type Request = rec action Action, reply wchan bool
 
 type Resources = rec
   window Window,
   drawing sketch.drawing.Drawing,
   second bool,
-  ask wchan Action,
-  status rchan Update
+  ask wchan Request,
+  status rchan State
 
+-- No frame is outstanding here. Decide before presenting
+-- so an approved exit never waits on another frame.
 fn main resources Resources = {
   use std.scene sketch.client std.ui std.scene.host
   var r = resources
@@ -25,7 +27,7 @@ fn main resources Resources = {
   ui.start info (arr 32 byte)
   second = r.second
   if second then client.ink = 2
-  other = (try recv r.status).other
+  other = try recv r.status
   client.begin (ref r.drawing)
   print "sketch: scene " (int info.cell) " replayed " client.lines " strokes\n"
   loop {
@@ -36,7 +38,9 @@ fn main resources Resources = {
       }
       if let cmd = request then {
         request = None
-        try send r.ask cmd
+        let reply, stop = channel bool 1
+        try send r.ask Request { cmd, reply }
+        if try recv stop then exit 0
       }
       ui.changes { remove id n text =>
         if remove then assert scene.trydelete bytes id else scene.put bytes n text
@@ -49,12 +53,7 @@ fn main resources Resources = {
       recv r.window.inbox msg => client.handle (ref r.drawing) (try msg)
       recv r.drawing.updates update => client.update (try update)
       recv r.status status => {
-        let update = try status
-        if update.stop then {
-          while ui.inflight { ui.handle (try recv r.window.inbox) }
-          exit 0
-        }
-        other = update.other
+        other = try status
         ui.again ()
       }
     }
