@@ -5,9 +5,9 @@ const LINES int = 800
 const TOTAL int = 1 + 2 * LINES
 
 -- Make both cells contribute before either one can finish its line.
-fn write out wchan sketch.drawing.Stroke, ink byte, started wchan bool, gate rchan bool = {
+fn write out wchan sketch.drawing.Edit, ink byte, started wchan bool, gate rchan bool = {
   for i in 0..LINES {
-    try send out sketch.drawing.Stroke { x = u16 (i % 512), y = u16 (i / 512), ink = ink }
+    try send out sketch.drawing.Line { sketch.drawing.Stroke { x = u16 (i % 512), y = u16 (i / 512), ink = ink } }
     if i == 0 then {
       try send started true
       assert try recv gate
@@ -47,7 +47,7 @@ fn read inbox rchan arr sketch.drawing.Stroke, record bool, markers int = {
 -- With one subscription gone the other writer must still see its edit
 -- next. This also catches a replay spilling into the live stream.
 fn mark survivor ref sketch.drawing.Drawing, i int = {
-  try send survivor.edit sketch.drawing.Stroke { x = u16 i, ink = 3 }
+  try send survivor.edit sketch.drawing.Line { sketch.drawing.Stroke { x = u16 i, ink = 3 } }
   let batch = try recv survivor.updates
   assert batch.len == 1 && batch[0].ink == 3 && int batch[0].x == i
 }
@@ -59,8 +59,8 @@ fn main = {
   var book, service = drawing.start ()
   var a = drawing.open (ref book) false
   assert (try recv a.updates).len == 0
-  try send a.edit drawing.Stroke { x = u16 drawing.SIDE }
-  try send a.edit drawing.Stroke { ink = 2 }
+  try send a.edit drawing.Line { drawing.Stroke { x = u16 drawing.SIDE } }
+  try send a.edit drawing.Line { drawing.Stroke { ink = 2 } }
   var slow = drawing.open (ref book) true
   let started, ready = channel bool
   let resume, gate = channel bool
@@ -90,8 +90,8 @@ fn main = {
   let live = try recv first.updates
   assert live.len == 1 && live[0].ink == 3 && live[0].x == 2
   let pages = drawing.LIMIT / drawing.BATCH
-  for _ in order.len + 3..drawing.LIMIT { try send first.edit drawing.Stroke { } }
-  assert !send first.edit drawing.Stroke { }
+  for _ in order.len + 3..drawing.LIMIT { try send first.edit drawing.Line { drawing.Stroke { } } }
+  assert !send first.edit drawing.Line { drawing.Stroke { } }
   let exact = drawing.open (ref book) true
   for _ in 0..pages { assert (try recv exact.updates).len == drawing.BATCH }
   assert (try recv exact.updates).len == 0

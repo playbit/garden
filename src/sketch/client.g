@@ -64,7 +64,10 @@ fn point d ref drawing.Drawing, p std.scene.Pointer = {
   use std.scene
   let down = p.what == scene.PointerDown && p.button == scene.BUTTON_LEFT
   if !down && !(p.what == scene.PointerMove && pen && p.buttons & u32 1 << scene.BUTTON_LEFT != 0) then {
-    if p.what == scene.PointerUp && p.button == scene.BUTTON_LEFT || p.what == scene.PointerLeave then pen = false
+    if pen && (p.what == scene.PointerUp && p.button == scene.BUTTON_LEFT || p.what == scene.PointerLeave) then {
+      pen = false
+      let _ = send d.edit drawing.Lift
+    }
     return
   }
   if lines >= drawing.LIMIT then return
@@ -80,7 +83,7 @@ fn point d ref drawing.Drawing, p std.scene.Pointer = {
     y = b
   } else if a == x && b == y then return
   let stroke = drawing.Stroke { u16 x, u16 y, u16 a, u16 b, byte (radius size), byte ink }
-  if !send d.edit stroke then pen = false
+  if !send d.edit drawing.Line { stroke } then pen = false
   x = a
   y = b
 }

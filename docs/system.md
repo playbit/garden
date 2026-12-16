@@ -263,17 +263,22 @@ or ordered stroke reader. The [source graph](source.md#sharing-source-by-hash)
 brings the drawing provider along because the entry calls it.
 [Private sheet and offline pin tests](running.md#sketch)
 
-Choose the owner by how long the drawing must live. For a blank sheet
-that can go away with the window, run the drawing loop as a coroutine
-in the app's cell. The entry opens one subscription and calls the view
-directly. Two launches give me two independent sheets.
+Choose the owner by how long the drawing must live. The private
+drawing coroutine owns one [persistent buffer](lang.md#persistent-roots)
+of ordered segments. Its entry calls the view with a new window and
+subscription. The first batches rebuild the picture, then the same
+stream carries live edits. Only the buffer survives a restart under
+the same application label. The pen, pixels and reader position belong
+to this run.
 
 ```mermaid
 flowchart LR
   H["Desktop"] -->|Scene connection| V
   subgraph P["Private Sketch cell"]
-    V["View and pen"] -->|Edits| D["Drawing coroutine"]
-    D -->|Ordered strokes| V
+    V["View and pen"] -->|Blue line, then lift| D["Drawing coroutine"]
+    D -->|Append segments and commit on lift| B["Persistent paper"]
+    B -->|History| D
+    D -->|Replay and live strokes| V
   end
 ```
 
