@@ -2,11 +2,19 @@
 -- here until the kit can open a G-created connection directly.
 type Window = rec out wchan std.scene.host.Up, inbox rchan std.scene.Msg
 
-type Controls = rec join opt wchan bool, joined opt rchan bool
-type Resources = rec window Window, drawing sketch.drawing.Drawing, controls Controls
+type State = enum#u32 Closed#0 | Live#1 | Away#2 | Canceled#3 | Failed#4
+type Action = enum#u32 Stay#0 | Join#1 | Close#2 | Back#3 | Pause#4 | Replace#5 | Leave#6
+type Request = rec action Action, reply wchan bool
 
-const REPLACE int = 1
+type Resources = rec
+  window Window,
+  drawing sketch.drawing.Drawing,
+  second bool,
+  ask wchan Request,
+  status rchan State
 
+-- No frame is outstanding here. Decide before presenting
+-- so an approved exit never waits on another frame.
 fn main resources Resources = {
   use std.scene sketch.client std.ui std.scene.host
   var r = resources
@@ -17,23 +25,22 @@ fn main resources Resources = {
   try send r.window.out host.Up { kind = u32 scene.MsgInfo }
   let info = try decode scene.Info (try recv r.window.inbox)
   ui.start info (arr 32 byte)
-  if let sendjoin = r.controls.join then {
-    first = true
-    r.controls.join = Some sendjoin
-  } else client.ink = 2
+  second = r.second
+  if second then client.ink = 2
+  other = try recv r.status
   client.begin (ref r.drawing)
+  print "sketch: scene " (int info.cell) " replayed " client.lines " strokes\n"
   loop {
     if ui.due () then {
       if client.dirty then publish (ref r.window)
       ui.describe {
-        client.screen (if first then client.SOFT else 0x3C003AD73B1A3B2C) { controls () }
+        client.screen (if second then 0x3C003AD73B1A3B2C else client.SOFT) { controls () }
       }
-      if request then {
-        request = false
-        if let join = r.controls.join then {
-          try send join true
-          r.controls.join = Some join
-        }
+      if let cmd = request then {
+        request = None
+        let reply, stop = channel bool 1
+        try send r.ask Request { cmd, reply }
+        if try recv stop then exit 0
       }
       ui.changes { remove id n text =>
         if remove then assert scene.trydelete bytes id else scene.put bytes n text
@@ -45,8 +52,8 @@ fn main resources Resources = {
     select {
       recv r.window.inbox msg => client.handle (ref r.drawing) (try msg)
       recv r.drawing.updates update => client.update (try update)
-      recv r.controls.joined status => {
-        joined = try status
+      recv r.status status => {
+        other = try status
         ui.again ()
       }
     }
@@ -69,9 +76,9 @@ fn publish w ref Window = {
   client.image = std.ui.image.Image { name, drawing.SIDE, drawing.SIDE }
 }
 
-global first bool = false
-global joined bool = false
-global request bool = false
+global second bool
+global other State
+global request opt Action
 
 fn button key int, label str, primary bool -> bool = {
   use sketch.client std.ui
@@ -83,16 +90,23 @@ fn button key int, label str, primary bool -> bool = {
 
 fn controls = {
   use std.ui
-  ui.text (if first then "Mira" else "Leo") 0x3C0033A1312F3040
+  ui.text (if second then "Leo" else "Mira") 0x3C0033A1312F3040
   ui.rect { w = ui.FILL }
-  if first then {
-    if joined then ui.title "Drawing together" sketch.client.INK else if button 1 "Join as Leo" true then {
-      request = true
-      joined = true
-      ui.again ()
+  match other {
+    Live => {
+      if button 1 "Pause" false then request = Some Pause
+      if button 2 "Replace" false then request = Some Replace
+      if button 3 "Leave" false then request = Some Leave
     }
-  } else {
-    if button 2 "Replace" false then exit REPLACE
-    if button 3 "Leave" false then exit 0
+    Closed => if button 5 (if second then "Join as Mira" else "Join as Leo") true then request = Some Join
+    Away => {
+      if button 6 (if second then "Close Mira" else "Close Leo") false then request = Some Close
+      if button 7 (if second then "Resume Mira" else "Resume Leo") true then request = Some Back
+    }
+    Canceled => {
+      ui.text (if second then "Mira closed" else "Leo closed") sketch.client.INK
+      if button 8 "End outage" false then request = Some Back
+    }
+    Failed => if button 9 (if second then "Retry Mira" else "Retry Leo") true then request = Some Join
   }
 }
