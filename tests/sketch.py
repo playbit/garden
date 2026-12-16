@@ -156,6 +156,15 @@ def button(x, label, out, expected, pair=False):
     assert capture(label, before, out, pair) == expected, f"{label}: the drawing changed"
 
 
+def mira_x():
+    # While the old scene drains, the compositor can assign the new
+    # view a different tile. Find Mira by her blue background.
+    pixel = png(BUILD / "frames" / f"{frame()}.png")
+    left, right = pixel(32, 80), pixel(672, 80)
+    assert (left[2] > left[0]) != (right[2] > right[0])
+    return 0 if left[2] > left[0] else 640
+
+
 def exercise(out, private):
     settle(1)
     solo = landscape("solo", out)
@@ -191,12 +200,13 @@ def exercise(out, private):
     button(1085, "replaced", out, together, True)
     assert len(re.findall(r"compositor: client cell [0-9]+,", console())) == 3
     before = frame()
-    stroke((989, 541), (1018, 541))
+    leo = 640 - mira_x()
+    stroke((leo + 349, 541), (leo + 378, 541))
     together = capture("resumed", before, out, True)
     mark = 3 * ((541 - 133) * 512 + 1000 - 704)
     red, green, blue = together[mark:mark + 3]
     assert green > blue > red, "replacement did not start with its own green pen"
-    button(1177, "alone", out, together)
+    button(leo + 537, "alone", out, together)
     before = frame()
     stroke((600, 518), (622, 518))
     later = capture("later", before, out)
@@ -263,13 +273,14 @@ def outage(out):
     # Every replacement must acquire a new scene even when the same
     # application revision comes straight back.
     for i in range(2):
-        button(445, f"replace-{i}", out, more, True)
+        button(mira_x() + 445, f"replace-{i}", out, more, True)
         assert replay_counts() == [0, 2, 5] + [5] * (i + 1)
         new = clients()
         assert new & current == survivors and len(new) == 3
         current = new
     before = frame()
-    stroke((248, 454), (345, 454))
+    mira = mira_x()
+    stroke((mira + 248, 454), (mira + 345, 454))
     resumed = capture("new-pen", before, out, True)
     pos = 3 * ((454 - 133) * 512 + 300 - 64)
     red, green, blue = resumed[pos:pos + 3]
@@ -277,7 +288,7 @@ def outage(out):
 
     # Take Leo away, cancel his pending return and then signal that a
     # scene is available. Only a new, explicit join may start a client.
-    button(1000, "leo-away", out, resumed)
+    button(640 - mira + 360, "leo-away", out, resumed)
     remaining = clients()
     assert len(remaining) == 2 and remaining < current
     assert remaining & survivors == initial & survivors
@@ -291,6 +302,16 @@ def outage(out):
     button(824, "manual-join", out, later, True)
     assert replay_counts() == [0, 2, 5, 5, 5, 9]
     assert remaining < clients()
+
+    # Both tiles can request departure before either receives a status
+    # update. Leave one live controller whichever request wins.
+    before = frame()
+    garden("input", "move 360 86", "down left", "up left",
+           "move 1000 86", "down left", "up left")
+    assert capture("simultaneous", before, out) == later
+    assert len(clients()) == 2
+    button(824, "recovered", out, later, True)
+    assert replay_counts() == [0, 2, 5, 5, 5, 9, 9]
 
 
 def refused(out):

@@ -3,17 +3,15 @@
 type Window = rec out wchan std.scene.host.Up, inbox rchan std.scene.Msg
 
 type State = enum#u32 Closed#0 | Live#1 | Away#2 | Canceled#3 | Failed#4
-type Action = enum#u32 Join#0 | Close#1 | Back#2
+type Action = enum#u32 Stay#0 | Join#1 | Close#2 | Back#3 | Pause#4 | Replace#5 | Leave#6
+type Update = rec other State, stop bool
 
 type Resources = rec
   window Window,
   drawing sketch.drawing.Drawing,
   second bool,
   ask wchan Action,
-  status rchan State
-
-const REPLACE int = 1
-const PAUSE int = 2
+  status rchan Update
 
 fn main resources Resources = {
   use std.scene sketch.client std.ui std.scene.host
@@ -27,7 +25,7 @@ fn main resources Resources = {
   ui.start info (arr 32 byte)
   second = r.second
   if second then client.ink = 2
-  other = try recv r.status
+  other = (try recv r.status).other
   client.begin (ref r.drawing)
   print "sketch: scene " (int info.cell) " replayed " client.lines " strokes\n"
   loop {
@@ -51,7 +49,12 @@ fn main resources Resources = {
       recv r.window.inbox msg => client.handle (ref r.drawing) (try msg)
       recv r.drawing.updates update => client.update (try update)
       recv r.status status => {
-        other = try status
+        let update = try status
+        if update.stop then {
+          while ui.inflight { ui.handle (try recv r.window.inbox) }
+          exit 0
+        }
+        other = update.other
         ui.again ()
       }
     }
@@ -92,9 +95,9 @@ fn controls = {
   ui.rect { w = ui.FILL }
   match other {
     Live => {
-      if button 1 "Pause" false then exit PAUSE
-      if button 2 "Replace" false then exit REPLACE
-      if button 3 "Leave" false then exit 0
+      if button 1 "Pause" false then request = Some Pause
+      if button 2 "Replace" false then request = Some Replace
+      if button 3 "Leave" false then request = Some Leave
     }
     Closed => if button 5 (if second then "Join as Mira" else "Join as Leo") true then request = Some Join
     Away => {

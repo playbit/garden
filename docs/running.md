@@ -1056,6 +1056,8 @@ sequenceDiagram
   participant O as Session owner
   participant D as Drawing service
   participant L as Leo
+  M->>O: Request pause
+  O->>M: Approve while Leo stays
   M->>O: View exits
   O->>O: Retire Mira's scene
   L->>D: Add a line
@@ -1069,7 +1071,9 @@ sequenceDiagram
 ```
 
 The session owner holds the drawing service and both optional view
-Cells. It waits for a Cell result before retiring that scene. Each
+Cells. It approves a departure only while the other view is staying,
+so simultaneous requests leave a way to resume. It waits for the Cell
+result before retiring that scene. Each
 [client](../src/tests/sketch_demo/viewer.g) receives its own window,
 subscription and controls in one record. It uses the same
 [view](../src/sketch/client.g) as the private sheet. Both paint only
