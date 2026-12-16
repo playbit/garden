@@ -8,13 +8,23 @@ fn run startup cap Mailbox = {
 type Local = rec replies wchan std.scene.Msg, icons std.ui.Asset, copies wchan bool
 
 fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands opt rchan std.scene.Msg = {
+  own (try recv boot) boot ready local commands
+}
+
+fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands opt rchan std.scene.Msg = {
   use std.scene.host std.scene
-  var first = try recv boot
+  var first = grant
   if first.kind != u32 BootDisplay then host.fail "the first boot message is not the Display: run with compositor=<this cell>"
   stay = first.flags & BOOT_DISPLAY_STAY != 0
   let fwdtx, fwdrx = channel host.Fwd
   if let d = first.display then {
     var caps = Caps { display = d, boot = Some (clone boot), ready = ready, shown = std.display.frames host.Shown, records = std.input.events InputRecord, fwd = fwdrx, peers = host.PeerCaps { fwdtx = fwdtx }, commands = commands }
+    if let i = first.input then {
+      caps.input = Some i
+      sentcaret = None
+      updatecaret caps
+    }
+    if let t = first.memory then inspect caps t
     if first.flags & BOOT_DISPLAY_GPU == 0 then host.fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.g.bin"
     if let grants = local then {
       var ui = grants
@@ -629,14 +639,8 @@ fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
   }
   if m.kind == u32 BootTree then {
     if let t = m.memory then {
-      if let v = map t then {
-        if v.len >= host.TREE_SIZE then {
-          c.tree = Some std.paint.Mapped { mem = t, bytes = v }
-          treeheld = true
-          host.dirty = true
-          return
-        }
-      }
+      inspect c t
+      return
     }
     host.fail "the tree object"
   }
@@ -651,6 +655,19 @@ fn bootmsg c ref Caps, m ref std.scene.host.Boot, running bool = {
       }
     }
   }
+}
+
+fn inspect c ref Caps, t cap Memory = {
+  use std.scene.host
+  if let v = map t then {
+    if v.len >= host.TREE_SIZE then {
+      c.tree = Some std.paint.Mapped { mem = t, bytes = v }
+      treeheld = true
+      host.dirty = true
+      return
+    }
+  }
+  host.fail "the tree object"
 }
 
 -- A disconnect revokes every route immediately. A shown hide revokes only

@@ -972,16 +972,22 @@ sequenceDiagram
   Both boot paths then use the same session startup and private grants.
   A missing GPU port or loss of Source, the gateway or the GPU relay
   ends the source desktop.
-- **Home's store.** The G root uses `spawn prog home.session` and keeps
-  the Cell. Home can start while init prepares the session.
-  Every incarnation opens the child table `home` under `#system`.
-  A direct start labelled `#system.home` would open a different store.
-  After each spawn the root sends 2 and the writer of the
-  child's unbuffered channel. Init sends an empty channel reader with
-  RECV alone. After delivery, init checks that the live named child in
-  the root's share holds that exact reader and records its incarnation.
-  Only then does init send Home's prepared grants on the private channel
-  and lend the Display. Init refuses starts as busy until DISPLAY precedes any CLIENT.
+- **The desktop devices.** Init moves the Display and writable scene
+  Memory to the desktop supervisor in the first reply. Each has READ,
+  WRITE and TRANSFER. The gateway retains a separate READ-only view.
+  The supervisor lends both in one unbuffered send to each new Home.
+  The borrower cannot duplicate or transfer either grant.
+- **Home's store and private grants.** The G root uses
+  `spawn prog home.session` and keeps the Cell. Every incarnation opens
+  the child table `home` under `#system`. A direct start labelled
+  `#system.home` would open a different store. With the loans the child
+  receives a reader. The root sends 2 and its writer to init.
+  Init sends an empty private reader with RECV alone. It checks that
+  the live named child in the root's share holds both that exact reader
+  and the Display and records its incarnation. It can then queue the
+  session grants directly on the verified Channel. Input follows the
+  last grant, then the GPU stream, on the display control Channel.
+  Init refuses starts as busy until the connection is ready.
   The root cannot register clipboard clients or unlock the vault.
 - **Session clipboard.** Init starts [the clipboard](clipboard.md) under
   `#clipboard`. An authenticated build of the image's clipboard is required
@@ -1027,14 +1033,14 @@ before it accepts readiness, it fails the boot even if it already
 acknowledged the frame. A cursor frame cannot confirm a boot. A sleeping
 display leaves the gateway available while confirmation waits.
 
-After confirmation the G root awaits Home's Cell and replaces a faulted
-owner only after receiving that owner's acknowledgement. A clean exit
-then ends the root.
-Init retains the display control writer and retires the old GPU stream
-and attached clients by incarnation.
-The replacement can wait on its private channel while init waits for both
-loan returns and client exits. Only then does init grant the devices again
-and reconnect the clients. Both boots handle build requests, cache exports
+After confirmation the G root replaces a faulted Home only after
+receiving that owner's acknowledgement. A clean exit ends the root.
+The supervisor collects the Cell result and both loan returns, then
+clears the tree and picture headers before lending again. Independently,
+init retires the GPU stream and attached clients by incarnation. The
+replacement can wait on its private reader until those clients exit.
+Init then issues fresh restricted grants and reconnects the clients.
+Both boots handle build requests, cache exports
 and label replacement in the same event loop.
 
 ```mermaid
@@ -1049,13 +1055,14 @@ sequenceDiagram
     opt Verified management and vault port
         Init->>Vault: Start exact vault and grant unlock source
     end
-    Init->>Clipboard: Home port
-    Root->>Home: Spawn named child with reader
-    Root->>Init: 2 and writer after startup
+    Init->>Root: Display and writable scene Memory
+    Root->>Home: Spawn named child, lend both objects and give reader
+    Root->>Init: 2 and writer after delivery
     Init->>Home: Nontransferable reader
-    Init->>Init: Verify holder and incarnation
-    Init->>Home: Boot reader with control, inspection link and clipboard port
-    Init->>Home: Display grants and GPU stream
+    Init->>Init: Verify reader, Display and incarnation
+    Init->>Clipboard: Home port
+    Init->>Home: Control, inspection link and clipboard port
+    Init->>Home: Input reader and GPU stream
     Init->>Gateway: Home link
     Home->>Init: First frame shown
     Init->>Root: Presentation acknowledged
@@ -1072,10 +1079,14 @@ sequenceDiagram
     Init->>Home: CLIENT with scene channel and incarnation
     Init-->>Gateway: Started cell and incarnation
     opt Home faults after presenting
-        Home-->>Root: Cell completion
-        Root->>Home: Spawn same named child
-        Root->>Init: Fresh offer
-        Init->>Init: Retire clients and GPU stream, await loan returns
+        par Device
+            Home-->>Root: Cell completion and both loan returns
+            Root->>Root: Clear inspection headers
+            Root->>Home: Spawn same named child and lend both objects
+            Root->>Init: Fresh offer
+        and Connections
+            Init->>Init: Retire clients and GPU stream
+        end
         Init->>Home: Checked grants and fresh connections
         Home->>Init: First frame shown
         Init->>Root: Presentation acknowledged

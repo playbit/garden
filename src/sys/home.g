@@ -19,18 +19,32 @@ fn main boot rchan std.gateway.Boot = {
   }
 }
 
--- Init checks that we hold the nontransferable reader before sending
--- the prepared grants over it. The parent holds only the first writer.
-fn session handoff rchan rchan rchan std.gateway.Boot = {
-  let inbox = try recv handoff
-  let boot = try recv inbox
+-- Both loans cross together. Init delivers the nontransferable grants
+-- to this child after checking its private reader and Display.
+type Attempt = rec display opt cap Display, scene opt cap Memory, handoff rchan rchan std.gateway.Boot
+
+-- Input follows all session grants and identifies this incarnation's
+-- scene slot. The fresh GPU stream follows it on the same control port.
+fn session start rchan Attempt = {
+  var grant = try recv start
+  let boot = try recv grant.handoff
   var first = try recv boot
-  start boot first
+  let reader = first.control
+  let control = try reader
+  let writer = first.ready
+  let ready = try writer
+  var input = try recv control
+  assert input.kind == u32 BootInput
+  let display = std.scene.host.Boot { kind = u32 BootDisplay, cell = input.cell, flags = sys.desktop.BOOT_DISPLAY_STAY | sys.desktop.BOOT_DISPLAY_GPU, display = grant.display, memory = grant.scene, input = input.input }
+  local boot control ready display
 }
 
 fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
   if let control = first.control then {
-    if let ready = first.ready then local boot control ready else panic "home: missing display acknowledgement channel\n"
+    if let ready = first.ready then {
+      let display = try recv control
+      local boot control ready display
+    } else panic "home: missing display acknowledgement channel\n"
   } else {
     var h = try std.gateway.remote boot first
     var w = std.ui.windowon (clone h.out) (clone h.inbox)
@@ -39,7 +53,7 @@ fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
   }
 }
 
-fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot = {
+fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot = {
   use std.scene std.ui
   let out, commands = channel scene.Msg 2
   let replies, inbox = channel scene.Msg 2
@@ -53,7 +67,7 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let icons = ui.icons.asset ()
   let iconname = icons.desc.hash
   let selected, copies = channel bool 1
-  let _ = spawn coro sys.desktop.drive control ready (Some sys.desktop.Local { replies, icons, selected }) (Some commands)
+  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, icons, selected }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }

@@ -39,18 +39,29 @@ def exercise(profile, native=False):
     driver.write_text(text.replace(hook, hook + """
   if r.kind == Key && r.value == 1 then {
     if r.code == 68 then {
-      fail_next = true
+      -- A duplicate reply on the dying control port cannot confirm its successor.
+      try send c.ready std.scene.host.Boot { }
+      fail_next = 2
       commit fail_next
       panic "test: lose Home"
     }
     if r.code == 87 then exit 0
     if r.code == 88 then panic "test: replace Home"
   }""").replace(start, start + """
-  if fail_next then {
-    fail_next = false
+  if let t = c.tree then {
+    assert load u64 t.bytes 0 == 0
+    assert load u64 t.bytes host.PICTURE == 0
+    c.tree = Some t
+  } else panic "test: missing inspection Memory"
+  if fail_next != 0 then {
+    fail_next = fail_next - 1
     commit fail_next
+    if fail_next == 0 then {
+      print "test: initial exit before presentation\\n"
+      exit 0
+    }
     panic "test: replacement failed"
-  }""") + "\npersist fail_next bool\n")
+  }""") + "\npersist fail_next int\n")
     bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
     source = (ROOT / "src/c/source.binary.g").read_text().strip()
     (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
@@ -160,15 +171,18 @@ fn helper tx wchan int = {
         print("counter", before["#system#0"], tick, "->", counter(), flush=True)
 
     def loans(records):
-        init = records["/garden/_build/apps/init.bin"][0]
-        held = garden("caps", str(init))
+        held = garden("caps", str(records["#system"][0]))
+        gateway = garden("caps", str(records["#gateway"][0]))
         home = garden("caps", str(records["#system.home"][0]))
+        assert "Input READ," in home and "Input WRITE," in gateway, (home, gateway)
+        assert "Input " not in held and "Input WRITE" not in home, (held, home)
         result = {}
         for kind in ("Display", "Memory"):
-            loan = re.search(rf"slot (\d+): {kind} .*?object (\d+), [^\n]+, lent", held)
+            loan = re.search(rf"slot (\d+): {kind} READ\|WRITE\|TRANSFER, object (\d+), [^\n]+, lent", held)
             assert loan, held
-            borrowed = rf": {kind} .*?object {loan[2]}, [^\n]+, borrowed"
+            borrowed = rf": {kind} READ\|WRITE, object {loan[2]}, [^\n]+, borrowed"
             if kind == "Memory":
+                assert f"Memory READ, object {loan[2]}," in gateway, gateway
                 borrowed += r", \d+ bytes, mapped at "
             assert re.search(borrowed, home), home
             result[kind] = loan.groups()
@@ -177,11 +191,13 @@ fn helper tx wchan int = {
     def replace():
         before = cell_records(name)
         lent = loans(before)
+        retired = log().count("its client is gone")
         marker = "desktop: replacement compositor presented its first frame"
         count = log().count(marker)
         garden("input", "key 88 down", "key 88 up")
         eventually(lambda: log().count(marker) > count, "replacement presentation")
         assert log().count("test: replace Home") > count
+        assert log().count("its client is gone") > retired, log()[-2500:]
         conversation()
         after = cell_records(name)
         assert loans(after) == lent
@@ -374,7 +390,11 @@ fn helper tx wchan int = {
         assert "test: replacement failed" in failed and "cell 11: exit 1:" in failed, failed[-2500:]
         assert failed.count("is Home: the Display and the Input") == 2
         assert "replacement compositor presented" not in failed
-        print("Intentional exit and failure before replacement presentation passed", flush=True)
+        # The failed replacement left the next initial owner a clean early exit.
+        early = garden("boot", "offscreen=1", "network=0", "buildport=0", desktop, ok=False)
+        assert "test: initial exit before presentation" in early, early[-2500:]
+        assert "init: G root ready" not in early and "cell 11: exit 1:" in early, early[-2500:]
+        print("Intentional exit, stale reply, failed replacement and early exit passed", flush=True)
         if native:
             native_clipboard(desktop)
 
