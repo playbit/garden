@@ -1036,26 +1036,41 @@ on the same paper from two cells.
   _build/tests/sketch_demo.g.bin _build/apps/gpu.g.bin
 ```
 
-Draw on Mira's paper. Choose **Join as Leo**
-to open a second tile with its own pen. Draw from either side. **Replace**
-starts a new copy of Leo's program with fresh connections. **Leave**
-closes his tile. Draw again and join again. The paper lives until the
-drawing service stops or the instance closes.
+Draw on Mira's paper. Choose **Join as Leo**. With both tiles open,
+try these actions on either side.
+
+- **Pause** takes that view offline. Keep drawing in the remaining
+  tile. **Resume** opens the missing view with the entire drawing
+  and a fresh pen.
+- **Close** during the pause cancels the pending return. **End outage**
+  then leaves the view closed. Choose **Join** to open it explicitly.
+- **Replace** starts a new copy immediately. **Leave** closes the
+  tile until someone chooses **Join**.
 
 To end this run, choose **Quit Garden** or press Control-C in the terminal.
 Closing the window alone can leave the VM running.
 
 ```mermaid
-flowchart LR
-  L["Test launcher and scene host"] -->|Window and drawing| A["Mira"]
-  L -->|New window and drawing on each join| B["Leo"]
-  L -->|Open subscriptions| D["Drawing service"]
-  A & B -->|Line segments| D
-  D -->|Ordered batches| A
-  D -->|Ordered batches| B
+sequenceDiagram
+  participant M as Mira
+  participant O as Session owner
+  participant D as Drawing service
+  participant L as Leo
+  M->>O: View exits
+  O->>O: Retire Mira's scene
+  L->>D: Add a line
+  D-->>L: Ordered strokes
+  alt Mira still wants a view
+    O->>M: Fresh scene and subscription
+    D-->>M: History, then live strokes
+  else Closed during the gap
+    O->>O: Leave Mira closed
+  end
 ```
 
-The [fixture](../src/tests/sketch_demo/viewer.g) receives its window,
+The session owner holds the drawing service and both optional view
+Cells. It waits for a Cell result before retiring that scene. Each
+[client](../src/tests/sketch_demo/viewer.g) receives its own window,
 subscription and controls in one record. It uses the same
 [view](../src/sketch/client.g) as the private sheet. Both paint only
 the ordered segments the [service](../src/sketch/drawing.g) returns.
@@ -1071,7 +1086,10 @@ The [stream test](../src/tests/sketch_stream.g) races two writers while
 one reader stalls, checks the order at both readers and fills the page.
 The [offscreen run](../tests/sketch.py) starts two independent sheets
 through the CLI, resizes them, draws and replaces one. It also checks
-the shared paper pixel for pixel across joins and replacement.
+the shared paper pixel for pixel across joins, outages and repeated
+replacement. A [second entry](../src/tests/sketch_refusal.g) selects
+an unavailable revision for **Replace**. **Retry** starts the installed
+viewer after the other client has continued drawing.
 
 ### Bedrock conformance and proofs
 
