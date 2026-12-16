@@ -174,7 +174,7 @@ int64_t store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_P
 /* The first Space opens the transaction. Each later Space finishes the previous path. */
 void    store_tx_space(uint32_t space);
 int64_t store_tx_discard(uint32_t space, uint32_t index);
-/* A resident proposal retains its reservation for rollback. A direct
+/* A frozen writer retains its reservation for rollback. A direct
  * transaction consumes it. Outside a transaction, stage privately. An unreadable base leaves the
  * reservation intact. Write the changed pages of src (SYS_BLOCK_SIZE bytes) and refill node with
  * their hashes and places. The transaction's blocks come space by space, each space's blocks in

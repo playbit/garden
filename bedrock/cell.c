@@ -2681,7 +2681,6 @@ static int64_t disk_admission(struct cell* c, const struct sys_slot* s) {
         switch (s->op) {
             case SYS_OP_SPACE_CREATE: r = space_op_create(c, s); break;
             case SYS_OP_SPACE_GROW:   r = space_op_grow(c, s); break;
-            case SYS_OP_COMMIT:       r = space_op_commit(c, s); break;
             default:                  bedrock_die("bug: unexpected disk admission op");
         }
         if (r != SYS_E_DISK_FULL || batch == 16 || !bedrock_reclaim_batch(&idle))
@@ -2754,8 +2753,8 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_CELL_TAKE:        return op_cell_take(c, s);
         case SYS_OP_CAP_DROP:         return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
         case SYS_OP_SPACE_CREATE:
-        case SYS_OP_SPACE_GROW:
-        case SYS_OP_COMMIT:           return disk_admission(c, s);
+        case SYS_OP_SPACE_GROW:       return disk_admission(c, s);
+        case SYS_OP_COMMIT:           return space_op_commit(c, s);
         case SYS_OP_SPACE_OPEN:       return space_op_open(c, s);
         case SYS_OP_STACK_MAP:
         case SYS_OP_STACK_UNMAP:      return stack_mapping(c, s);

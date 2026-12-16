@@ -683,17 +683,13 @@ int64_t ostore_tx_discard(struct ostore* s, uint64_t rec, uint64_t block);
 struct ostore_target {
     struct ostore_pair*    pair; /* reserved with OSTORE_RUN_PAGES */
     struct ostore_private* work; /* NULL to install directly in the transaction */
-    /* A checked spill and a resident proposal keep the full rewrite promise. */
-    enum { OSTORE_SPILL, OSTORE_RETAIN, OSTORE_PROPOSE } mode;
+    /* A checked or frozen write keeps the full rewrite promise. */
+    enum { OSTORE_SPILL, OSTORE_RETAIN } mode;
 };
 /* Write one block from src. With work NULL, install the new leaf in the
  * open transaction and release replaced places after checking relatives.
  * Supply the node from ostore_block_read. Write each object's blocks
  * together in increasing order.
- *
- * With OSTORE_PROPOSE, use the same cached base but install into the plan.
- * Supply empty work. Until the decision keep node and work together for
- * read-free cancellation (ostore_resume) or success (ostore_consumed).
  *
  * For a spill with private work, verify the committed base from storage
  * instead and keep the new leaf private. An unreadable base returns
