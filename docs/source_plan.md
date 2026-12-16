@@ -1,44 +1,29 @@
 # Implementing the source graph and boot by hash
 
-Garden builds graph revisions on a cache miss (G2) and replaces a running
-app under its label (G3). A small system boots by G root source hash
-(G4), including on a recipient that fetches its source. A local root
-can start Home, Source, the gateway, vault, clipboard and GPU relay.
-Packaged desktop conversion remains.
+**Next in G4** — [replace one view of a live shared drawing](#remaining-work)
+(step 5b). Keep the packaged desktop runnable until the switch in step 7.
+[Source and boot contracts](source.md) · [Composition in G](system.md)
 
 ## Where it stands
 
-| Shipped step | Contract |
+| Shipped | Contract and evidence |
 |---|---|
-| S1–S3 | Init assigns roles, caches binaries by hash and restarts into a staged boot slot with fallback. [Init](source.md#8-init-and-the-root-function) · [Cache and boot](source.md#9-the-binary-cache-boot-and-the-way-back) |
-| L1–L3 (including L3c) | Namespaces and program hashes identify definitions. The graph stores them in trees, sessions and commits. [Identity](source.md#3-identity-text-code-and-source-hashes) · [Graph](source.md#4-the-graph) |
-| L4–L5 | Three-way merge and the per-tree app index. [Merge](source.md#5-history-sync-and-merge) · [Apps](source.md#11-apps-what-a-person-or-an-agent-can-pick) |
-| G1 | The source cell serves the graph with the shared compiler front end. [Operations](source.md#6-the-operations) |
+| S1–S3 | [Init and roles](source.md#8-init-and-the-root-function), [binary cache](store.md#the-binary-cache), [staged boot and fallback](store.md#the-boot-space) |
+| L1–L3 including L3b and L3c | [Namespaces](source.md#2-the-language-namespaces-and-files), [identity](source.md#3-identity-text-code-and-source-hashes), [graph](source.md#4-the-graph) |
+| L4–L5, G1 | [Merge](source.md#5-history-sync-and-merge), [app index](source.md#11-apps-what-a-person-or-an-agent-can-pick), [Source operations](source.md#6-the-operations), [Mac acceptance](source.md#12-acceptance-and-open-questions) |
 
 ## Sharing and boot from a source root
 
-1. **Store direct source references (implemented).** Resolve each definition's references
-   once for the edited tree and write their names and source hashes. Preserve
-   existing immutable history. In the Pong acceptance test, walk from the hash
-   of `main` alone into an empty store. Change only `handle_input`, repeat
-   for the new hash, then build the old and new program using the copies.
-   Both reach the same frame and system definitions. See the
-   [Pong acceptance test](../lang/test/graph_test.c) and
-   [object formats](store.md#the-source-graph).
-2. **Publish and fetch (implemented).** The source owner fetches by main
-   hash over a direct link or the Garden AP, resumes interrupted transfers,
-   and pins verified closures for offline use. Clean-Mac release qualification
-   is tracked in the [sharing plan](sharing_plan.md#first-acceptance-test).
-   [Two-instance recipe](running.md#share-a-program-between-two-gardens)
+Shipped by hash. See [direct references and retrieval](source.md#sharing-source-by-hash),
+the [Pong test](../lang/test/graph_test.c), [two-instance transfer](running.md#share-a-program-between-two-gardens)
+and [shared boot](running.md#boot-a-shared-g-system).
+[Clean-Mac qualification](sharing_plan.md#first-acceptance-test) remains.
 
-3. **Publish a symbol.** Advance an owned name only after its target is
-   available. Resolve it once for Add, and compare its head on a later pull.
-4. **Boot by root hash (implemented) or symbol (planned).** The CLI selects a staged
-   hash or prepares its verified closure on the target disk, using the compatible
-   local Bedrock and trusted local builds. [Two-Garden acceptance](running.md#boot-a-shared-g-system)
-   Once published names exist, resolve the selected name once and use its hash. Boot a root
-   naming Home without supplying individual role arguments. Change Home,
-   advance the symbol and show that the earlier root still boots by hash.
+- **Publish a symbol.** Advance an owned name only after its target is
+  available. Resolve it once for Add and compare its head on a later pull.
+- **Boot by symbol.** Resolve the selected name once and use its hash.
+  Boot a root naming Home without individual role arguments. Change Home,
+  advance the symbol and show that the earlier root still boots by hash.
 
 ## Launching an unfamiliar program
 
@@ -49,22 +34,11 @@ and delivery of [entry parameters](lang.md#cells).
 
 ### Establish what the caller can supply
 
-- Resolve the selected immutable closure. Recover the entry's arity
-  and declared protocol there, even on an executable cache hit.
-  [Code hashes](source.md#3-identity-text-code-and-source-hashes) erase
-  names. Two declarations can share a layout and speak different
-  protocols. Keep the exact revision from selection through launch.
-- Start with exact source identity of the agreed declaration, including
-  the actual arguments of a generic type. Keep public declarations
-  small. A change to an attached comment can change source identity.
-  A change to an opcode defined outside the declaration can leave it
-  unchanged. Exercise real message exchanges as well as type matching.
-  Support a reviewed equivalent revision explicitly or write an adapter
-  in G. Refuse an unsupported contract.
-- Construct a known value with an ordinary typed call at the destination.
-  Bind only authorized resources. Check the selected executable's
-  structural interface and the rights and direction of each attachment.
-  A decoded program hash alone establishes none of these properties.
+Follow [the binding rules](system.md#bind-a-shared-program). Exercise
+real messages as well as type matching. An attached comment can change source
+identity while an opcode defined elsewhere can change without affecting
+it. Support a reviewed equivalent explicitly or write an adapter in G.
+Refuse an unsupported contract.
 
 ### Acceptance
 
@@ -79,7 +53,7 @@ and delivery of [entry parameters](lang.md#cells).
    executable. Check recognition and admission separately. A changed
    binding must never inherit a grant just because two fields fit.
 4. Give the launcher an unfamiliar `Drawing`. Explain the missing
-   protocol. Then launch [standalone Sketch](sharing_plan.md#two-people-drawing-together)
+   protocol. Then launch [standalone Sketch](running.md#sketch)
    by its own hash. Supply only a scene connection. Its verified
    closure brings the drawing code along. Check independent launches
    and offline replay without adding a second Sketch program to the
@@ -100,124 +74,49 @@ provider registry or protocol identifier scheme is needed for this trial.
 
 ### G2 Building inside Garden
 
-On a trusted Mac boot, `garden src build <program> [<where>]` holds a
-graph snapshot while the source cell checks the program and emits C.
-Source uses the guest Linux worker on a miss and init admits the binary
-to its authenticated cache. The CLI writes the verified bytes locally.
-Home’s Run can export the same revision and start its binary by byte hash.
-[Build protocol and authority](source-build.md) · [Measured builds](measurements/g2-build-workspace.md)
-
-Init starts the requested P from the authenticated (P, T) cache or asks Source
-to build it against a retained graph revision. Runtime A8g publication and
-collection use the checked start identities. The build writes C binary leaves.
-Run `python3 tests/build-cache.py --measure` on the Mac for a cold start, a
-persistent hit, a changed source hash, collection, corruption and a boot
-without a compiler. [Cache contract](store.md#the-binary-cache) ·
-[Measured starts and builds](measurements/g2-init-cache.md)
+Shipped. [Build protocol](source-build.md) · [Cache test and measurement mode](../tests/build-cache.py)
+· [Workspace](measurements/g2-build-workspace.md) · [Cold and warm starts](measurements/g2-init-cache.md)
 
 ### G3 The loop, end to end
 
-An agent can list an instance’s app index, edit a definition, commit to
-`main` and start the new hash at the same label. Init keeps the label’s
-state and pins the last requested hash. Full names start unlisted G programs
-and C binary entries. The Mac acceptance run exercised 100 edits, collection
-and S3 trial, activation and return to the previous root with a graph-built
-compositor. [Launch contract](source.md#9-the-binary-cache-boot-and-the-way-back) ·
-[VM test](../tests/label-replacement.py) · [Measurements](measurements/g3-label-replacement.md)
+Shipped. [Label replacement](source.md#replacing-an-app) ·
+[100-edit MCP test](../tests/label-replacement.py) · [Results](measurements/g3-label-replacement.md)
 
 ### G4 The root function in the language
 
-The packaged desktop still boots `apps/init.c` and its line of role
-hashes, including `home=`. G can receive capabilities (A7) and name
-a program in an app record (L5). The local G4 slice stages a G root,
-selects its Bedrock and starts children with `spawn prog`. The
-[desktop](../src/sys/desktop/root.g) selects Source, the gateway, vault,
-clipboard, GPU relay and Home by program identity. Both boots share
-session startup and grants. The G root supervises its named Home child
-through its Cell. Home receives a fresh private port
-on replacement and can paste from the surviving [clipboard](clipboard.md).
-Home inspects live cells and reads the same source graph
-as the CLI through the [gateway](source.md#8-init-and-the-root-function).
-The gateway uses one entry for both desktops. A managed instance
-with the verified gateway and Source can build, start and replace apps
-by label. A matching vault supports retirement.
-The root confirms an activated current after Home presents. The boot
-runtime remains pinned to the selected Bedrock.
-[Run the local acceptance](running.md#boot-a-local-g-system) ·
-[Launch acceptance](../tests/desktop-start.py)
-· [Local G boot measurements](measurements/g4-local-boot.md)
-· [Desktop gateway measurements](measurements/g4-desktop-gateway.md)
+Steps 1–4 and 5a ship today. Keep the desktop `Services` record frozen.
 
-The target is [composing a Garden in G](system.md). Freeze the desktop
-`Services` record. A person should be able to change the shell, boot a game
-or run headless by editing G alone. Keep each step runnable.
+| Step | Check before extending it |
+|---|---|
+| 1. Observe completion | [Await and select](lang.md#cells), [exit, fault, stop, startup, cancellation, moves and full queues](running.md#tests-by-subsystem) |
+| 2. Lend Display and scene Memory | [Loan rules](lang.md#lending-memory-and-display), [isolated supervisor](../src/tests/display_lend.g) |
+| 3. Fund an independent start | [Data and refusal rules](system.md#two-ways-to-start-a-program), [queued gift and distinct tables](../src/tests/funded.g) |
+| 4a. Receive typed grants | [Order and rights](source.md#initial-grants-and-tests), [both configurations](../tests/funded/run.sh) |
+| 4b–4d. [Offline G boot](system.md#booting-a-staged-system-offline) | [Reader and installation](running.md#read-a-staged-binary-from-g), [offline recovery](running.md#confirm-and-recover-offline), [reader costs](measurements/g4-cache-reader.md) |
+| 5a. [Supervise Home and lend Display and scene Memory](source.md#desktop-recovery) | [Presentation, stale replies, replacement, data and exits](../tests/desktop-start.py), [refusal and cancellation](../src/tests/display_lend.g) |
 
-1. **Observe a child ending (implemented).** [Await a Cell](lang.md#cells)
-   directly or in a `select` after spawn. [Acceptance tests](running.md#tests-by-subsystem)
-   cover exit, fault, stop, startup failure, cancellation, moves and a full
-   queue. Instance-wide exit reporting stays with init.
-2. **Lend the Display (implemented).** [Lend Display and scene Memory](lang.md#lending-memory-and-display)
-   under the same Channel and cancellation rules. The [isolated supervisor](../src/tests/display_lend.g)
-   waits for both returns and the child’s end in either order, then starts
-   a replacement with the same resources.
-3. **Start an independently funded program from G (implemented).**
-   The [funded start test](../src/tests/funded.g) exercises explicit
-   data, budget, binary and grants. It recovers a queued gift on refusal,
-   replaces by incarnation and reopens distinct tables for the independent
-   label `#system.home` and the child `home` beneath `#system`.
-   [Start contracts](system.md#two-ways-to-start-a-program)
-4. **[Boot a staged headless system offline](system.md#booting-a-staged-system-offline).**
-   Keep the packaged path working. Prove each part on a disposable store.
+**B2 follow-up to 4a.** Init must [request the grants](cells_plan.md#explicit-receive-demand).
+Today a test-line boot uses init's completion queue before init runs to
+free FIFO space for up to 11 binaries. Compare a finite Channel carrying
+the binary grants (pass its reader with `WORDS`, then drain to close)
+with feeding unsent grants into the existing FIFO as init pulls. Measure
+temporary storage and compare cleanup on early exit. Keep the simpler
+bounded producer. Check all 11 binaries and ordinary source boot with
+none. Keep the queue bounds and avoid extra state on a source boot.
 
-   - **4a. Receive typed initial grants (implemented).** [Bedrock](../bedrock/main.c)
-     tags attachments at the sender. [Run both configurations](../tests/funded/run.sh)
-     to check the Instance alone and with its second grant, ports and
-     the boot Space through ordinary G Channels. Preserve counts,
-     rights and restricted boots.
+#### Remaining work
 
-     **B2 follow-up.** Init must [request the grants](cells_plan.md#explicit-receive-demand).
-     Today a test-line boot uses init's completion queue before init
-     runs to free FIFO space for up to 11
-     binaries. Compare a finite Channel carrying the binary grants
-     (pass its reader with `WORDS`, then drain to close) with feeding
-     unsent grants into the existing FIFO as init pulls. Measure
-     temporary storage and compare cleanup on early exit. Keep the
-     simpler bounded producer. Check the fullest grant set with all
-     11 binaries and the ordinary source boot with none. Keep the
-     existing queue bounds and avoid extra state on a source boot.
-   - **4b. Read one cached executable (implemented).** The [G reader](../src/sys/bootstrap.g)
-     uses the selected source slot, the populated plain KV index and a
-     snapshot of the executable’s Space. The [test](running.md#read-a-staged-binary-from-g)
-     checks length, digest and program interface, including refusals
-     without building or changing the cache. [Measurements](measurements/g4-cache-reader.md)
-   - **4c. Install the staged programs (implemented).** The
-     [G first cell](../src/sys/bootstrap.g) checks C content leaves and
-     public assets, publishes G programs and starts `#system` with the
-     same frozen image. The [test](running.md#read-a-staged-binary-from-g)
-     checks refused starts, image copies and retained Memory.
-     [Measurements](measurements/g4-install.md)
-   - **4d. Confirm and recover (implemented).** Stage the
-     [headless root](../tests/fixtures/bootstrap/offline/system.g) with
-     the trusted G first cell and pinned Bedrock. The
-     [acceptance test](running.md#confirm-and-recover-offline) checks
-     an immediate exit after readiness, explicit selection, changed
-     build bindings, refused commits and fallback with child data intact.
-     [Image sizes](measurements/g4-confirm.md)
+[Local recipe](running.md#boot-a-local-g-system),
+[boot costs](measurements/g4-local-boot.md),
+[gateway costs](measurements/g4-desktop-gateway.md)
 
-5. **Recover a custom desktop.** The [counter example](system.md#one-desktop-recovery)
-   keeps a headless child and clipboard live through a client replacement
-   and a Home fault. Boot a game directly with the same primitives.
+5. **Recover a custom desktop.** Preserve the live counter, clipboard
+   and client data through [display recovery](source.md#desktop-recovery).
+   Boot a game directly with the same primitives. Keep restricted grants
+   direct and remove C handoffs only with their last caller.
 
-   - **5a. Manage [display resources](system.md#one-display-attempt) in G.**
-     The [G root](../src/sys/desktop/root.g) supervises Home and collects
-     the Cell result and both loans. Init delivers restricted grants and
-     still restores funded clients. Packaged boots still use C loans.
-     [Desktop acceptance](../tests/desktop-start.py) checks presentation,
-     fresh connections, stable data, early and normal exit, stale replies
-     and failed replacement. The [loan test](../src/tests/display_lend.g)
-     also covers refused delivery and cancellation.
    - **5b. Keep a [shared drawing](sharing_plan.md#two-people-drawing-together)
-     alive.** In parallel, replace one view under a live compositor.
+     alive.** Replace one view under a live compositor.
      Hold it offline while the other draws. Reopen it with a fresh ring,
      subscription and pen. Require the same drawing service and second
      client throughout. Repeat with an explicit close and leave it closed.
@@ -255,21 +154,14 @@ or run headless by editing G alone. Keep each step runnable.
    fixtures. Keep the [stored data contract](store.md#the-boot-space).
    Move remaining facts into permanent docs and retire this plan.
 
-Steps 1–4 establish the primitives and offline headless path. Step 5
-must exercise a real display owner. The [local drawing example](sharing_plan.md#two-people-drawing-together)
-and the isolated lending test cover parts of that path. Keep the
-packaged boot until the G starter can also perform step 6.
-
-[Desktop grants](system.md#desktop-grants) are one owned argument.
-Keep the [typed constructor](system.md#what-a-program-needs) in the
-caller when moving setup to G. Reuse the destination's
-[checked start](source-build.md#selecting-a-runtime) and cache for a shared
-hash. Preserve independent funding, writer retirement and the trusted
-first cell's grant ceiling. Check the selected root's interface at stage
-time and again at boot.
+Across steps 5 and 6 preserve the
+[typed desktop argument](system.md#desktop-grants), the caller's
+[constructor](system.md#what-a-program-needs), independent funding,
+writer retirement and the installed grant ceiling. Check the root
+interface at stage time and at boot. Reuse the destination's
+[checked start](source-build.md#selecting-a-runtime) and cache for shared hashes.
 
 ## Not in this plan
 
-Later work includes replacing a
-cell in place while keeping its capabilities, and native code generation
-in Garden. [Source design](source.md)
+Defer in-place replacement that preserves live capabilities and native
+code generation in Garden. [Source design](source.md)
