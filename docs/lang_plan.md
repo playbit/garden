@@ -70,21 +70,6 @@ identical input. The [host driver](../lang/main.c) and the
 
 ## 3) Remaining work
 
-### Retired builtin declarations
-
-**Next for [Source recovery](source.md#when-the-language-changes).**
-When reading a graph, keep a namespaced function declaration in the
-name table even if this compiler lacks its implementation. Report `E032`
-when checking the declaration, the whole tree or a program reaching it.
-Never grant builtin behavior by spelling alone. Keep prelude rules,
-ordinary file diagnostics, duplicate checks and binding verification.
-
-Exercise `show`, `list`, `diff`, export, edit and [merge](source_plan.md#keeping-personal-work-across-updates)
-with `open`, `read`, `write` and `duplicate` absent from the Mailbox
-builtin table. Refuse a contradictory stored binding. Verify that
-adding a nearer name cannot silently redirect an existing reference.
-Use the ordinary checker and merge engine. Keep retired operations deleted.
-
 ### Scope of checking
 
 **Decision for [structural commits](source.md#structural-commits).**

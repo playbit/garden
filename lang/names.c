@@ -297,6 +297,8 @@ static void declare(struct checker* ck, uint32_t d) {
     }
     if (s == 0) {
         names_enter(ck, d);
+        if (ck->u->graph_source && ck->defs[d].ns != NS_ROOT)
+            return; /* program_reach diagnoses a missing implementation */
         check_error(ck, 32, "Undefined", "%.*s has no body", tok_len(ck, tok), tok_text(ck, tok));
     } else if (ck->sys_decl[s - 1] != 0) {
         check_error(

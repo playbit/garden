@@ -1051,14 +1051,13 @@ Restoring data is a separate, explicit choice.
 
 ### When the language changes
 
-**Design for milestone 12.** Source is a person's work. Replacing the
-compiler must leave a way to read and repair it.
+Source is a person's work. Replacing the compiler must leave a way to
+read and repair it.
 
-Suppose I added Notes to a Garden that
-declared `std.mailbox.open`. A release removes that builtin and updates
-its callers. If Notes never used it, my update should merge cleanly.
-If Notes did use it, I should be able to open the call and change it to
-`std.mailbox.split arr byte` in the ordinary merge session.
+Suppose I added Notes to a Garden that declared `std.mailbox.open`.
+A release removes that builtin and updates its callers. If Notes never
+used it, my update can merge cleanly. If Notes did use it, I can change
+the call to `std.mailbox.split arr byte` in the ordinary merge session.
 
 Source asks three questions at different times. They require no stored
 state flags.
@@ -1069,13 +1068,13 @@ state flags.
 | Can I edit this revision? | Parse the stored definitions, reconstruct their names and verify their canonical forms and bindings. An unresolved reference can remain in a draft. |
 | Can this compiler build the program? | Check the program and the definitions it reaches, including required builtin implementations. Executable admission and grants still apply separately. |
 
-Today [name construction](../lang/names.c) rejects an unknown bodyless
-function with `E032`. That can prevent even `show` of an unrelated name.
-An untouched ref can fast-forward to a checked release while a personal
-edit requires [reading all three trees](../lang/merge.c) and fails
-before the merge. The [proposed change](lang_plan.md#retired-builtin-declarations)
-keeps the declaration readable and diagnoses the missing implementation
-during semantic checking.
+A [namespaced declaration](lang.md#the-abi-generated) remains readable
+after its builtin is retired. The [name table](../lang/names.c) still
+binds callers to it, so the [merge](../lang/merge.c) can read all three
+trees. Checking the old tree or a program that reaches the declaration
+reports `E032`. An independent program can still build. If a merge
+removes the declaration and leaves a personal call, the check reports
+`E007` at that call.
 
 Today a failed semantic check can leave a repair session with **zero
 name conflicts**. Show its diagnostics too. The [commit change](source_plan.md#structural-commits)

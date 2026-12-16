@@ -416,10 +416,10 @@ function. Repair the session with `devsrc put`, check it again and run
 `devsrc commit "$review" "Resolve update"`. This session stays open.
 Use a fresh name next time. No source operation here activates a boot root.
 
-If even `show` fails with `E032` on a retired declaration, a merge can
-fail before creating a session. Preserve the profile and check
-`devsrc sessions`. Use a [compatible build](source.md#when-the-language-changes)
-on a separate copy of the halted profile to inspect the old work.
+An old tree can fail `check` with `E032` for a retired namespaced
+declaration and still [merge normally](source.md#when-the-language-changes).
+If the compiler cannot parse the old source, preserve the profile and
+use a compatible build on a separate copy of the halted profile.
 
 After an interruption, inspect `devsrc sessions`, `devsrc log upstream` and
 `devsrc diff upstream incoming` before resuming a staged import or closing

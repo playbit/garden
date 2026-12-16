@@ -2348,7 +2348,7 @@ static void source_hash(const char* where, const char* name, uint8_t hash[32]) {
     struct into buf = { serial_a, 0 };
     struct out  sink = { into_write, &buf };
     ga.out = &sink;
-    expect(graph_hash(&ga, where, name), 0, "Pong source hash");
+    expect(graph_hash(&ga, where, name), 0, "source hash");
     ga.out = &log_out;
     need(buf.len > 64 && serial_a[64] == ' ', "source and code hashes printed");
     serial_a[64] = 0;
@@ -2917,6 +2917,43 @@ static void recursive_source_case(void) {
     expect(graph_diff(&ga, "cycle", "stale"), 2, "diff refuses contradictory source bindings");
 }
 
+/* A stored declaration still binds its callers. Only a check that
+ * reaches it needs its implementation. */
+static void declaration_case(void) {
+    branch("fn independent = exit 0\n");
+    put_x("sx", "fn retired v T -> T\nfn main = exit (retired 1)\n");
+    expect(graph_list(&ga, "sx", "x"), 0, "list a declaration");
+    expect(graph_diff(&ga, "x", "sx"), 0, "diff a declaration");
+    expect(graph_hash(&ga, "sx", "x.independent"), 0, "an independent program checks");
+    const char* names[] = { "x.retired", "x.main" };
+    for (unsigned i = 0; i < 2; i++) {
+        expect(read_lines(READ_HASH, "sx", names[i], 0, serial_a), 1, "missing implementation");
+        need(!strcmp(serial_a, "E032 x.retired:0 Undefined retired has no body\n"), "one E032");
+    }
+    expect(graph_check(&ga, "sx"), 1, "the whole tree needs the implementation");
+    expect(graph_commit(&ga, "sx", "broken", ""), 1, "refuse the unchecked commit");
+    put_x("sx", "type T = int\n");
+    expect(graph_show(&ga, "sx", "x.retired", 0), 0, "read after an edit");
+    expect(read_lines(READ_FIND, "sx", "x.T", 0, serial_a), 0, "references to the nearer type");
+    need(!strcmp(serial_a, "type x.T = int\n"), "the declaration's T is still a type variable");
+    const char root[] = "fn retired v T -> T\n";
+    expect(graph_put(&ga, "sx", "", root, sizeof root - 1, NULL), 1, "unknown prelude builtin");
+}
+
+static void nearer_name_case(void) {
+    branch("fn amount -> int = 41\n");
+    const char answer[] = "fn answer -> int = amount () + 1\n";
+    const char nearer[] = "fn amount -> int = 90\n";
+    expect(graph_put(&ga, "sx", "x.mine", answer, sizeof answer - 1, NULL), 0, "personal caller");
+    expect(graph_put(&ga, "sy", "x.mine", nearer, sizeof nearer - 1, NULL), 0, "nearer name");
+    commit_both();
+    uint8_t before[32], after[32];
+    source_hash("x", "x.mine.answer", before);
+    expect(graph_merge(&ga, "x", "y", NULL), 0, "merge a nearer name");
+    source_hash("x", "x.mine.answer", after);
+    need(!memcmp(before, after, 32), "the caller still names x.amount");
+}
+
 /* A program that reads the clock names no MonoTime, and its closure holds
  * the prelude's all the same: monotime gives that type, and a tree made of
  * the closure without it would give an int, which is no Duration when two
@@ -3132,6 +3169,8 @@ int main(void) {
     pong_case();
     inventory_case();
     recursive_source_case();
+    declaration_case();
+    nearer_name_case();
     clock_source_case();
     import_base_case();
     blob_case();
