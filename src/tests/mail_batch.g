@@ -13,6 +13,9 @@ fn consume input rchan arr byte, start rchan int, ack wchan int = {
 
 -- A Memory mapping takes the staging path. Its entries still carry
 -- their own result and arrive as separate byte messages in index order.
+-- Mailbox operations place the queue in Bedrock from creation. Check a
+-- complete round trip before moving the reader, then fill the queue only
+-- after the consumer has imported it and is waiting for the start signal.
 fn main = {
   use std.mailbox
   let output, input = channel arr byte 1
@@ -20,14 +23,18 @@ fn main = {
   var data = arr 16 byte
   var results = arr 16 int
   results[0] = 42
-  assert !mailbox.submit_many tx data 1 results
   let proceed, start = channel int 1
   let ack, seen = channel int 1
-  let _ = try spawn cell consume input start ack
-  assert try recv seen == 0
   assert !mailbox.submit_many tx data 0 results
   assert !mailbox.submit_many tx data 1 results[0..15]
   assert results[0] == 42
+  data[0] = byte 42
+  assert mailbox.submit_many tx data[0..1] 1 results[0..1]
+  assert results[0] == 0
+  let first = try recv input
+  assert first.len == 1 && first[0] == 42
+  let _ = try spawn cell consume input start ack
+  assert try recv seen == 0
   let mem = try memcreate 4096
   let mapped = try map mem
   for i in 0..16 { mapped[i] = byte i }

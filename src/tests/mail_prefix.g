@@ -46,15 +46,18 @@ fn receiver input rchan Record, bytes rchan arr byte, ack wchan int, tx wchan Re
   }
 }
 
+-- The reader already supports a prefix before it crosses into the child.
 fn main = {
   let tx, input = channel Record 4
   let proceed, byteinput = channel arr byte 1
-  var local = input
-  assert !std.mailbox.padded local 24 31
+  var rx = input
+  assert !std.mailbox.padded rx 32 31
+  assert std.mailbox.padded rx 24 31
+  assert !std.mailbox.padded rx 16 31
   let ack, replies = channel int 1
   var heard = replies
   let grant, accepted = channel int
-  let _ = try spawn cell receiver local byteinput ack (clone tx) grant
+  let _ = try spawn cell receiver rx byteinput ack (clone tx) grant
   assert !std.mailbox.padded heard 4 31
   assert try recv heard == 0
   try send proceed (copy "continue")
