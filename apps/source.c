@@ -1597,12 +1597,13 @@ static int request_fields(const struct source_request* q) {
         u = F_SESSION | F_WHERE;
     }
     if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
-        || q->kind == SOURCE_REPLACE_ALL || q->kind == SOURCE_CHECK || q->kind == SOURCE_COMMIT)
+        || q->kind == SOURCE_REPLACE_ALL || q->kind == SOURCE_IMPORT || q->kind == SOURCE_CHECK
+        || q->kind == SOURCE_COMMIT)
     {
         flags |= SOURCE_IF_SESSION;
     }
     if (q->flags & SOURCE_IF_SESSION) {
-        if (q->flags & SOURCE_IF_ROOT)
+        if (q->flags & (SOURCE_IF_ROOT | SOURCE_BASE))
             return 0;
         u |= F_SESSION | F_WHERE;
     }
