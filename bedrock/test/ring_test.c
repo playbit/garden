@@ -5742,7 +5742,18 @@ static void family_full(void) {
 static void deferred_unlink(void) {
     struct ostore* s = store_test();
     struct cell*   c = bedrock_cell(0);
-    uint64_t       owner = (uint64_t)space_paid(c, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    bedrock_init_cell = c;
+    struct sys_slot root = {
+        .op = SYS_OP_SPACE_OPEN,
+        .a = instance_of(c),
+        .b = put(c, "pending", 7),
+        .c = 7,
+        .d = SYS_SPACE_OPEN_DEFAULT_STORE
+    };
+    int64_t grant = mail_op(0, root);
+    CHECK(grant > 0);
+    uint64_t owner = (uint64_t)grant;
+    uint32_t parent = object_at(cap_lookup(&c->caps, owner, SYS_OBJ_SPACE)->object)->space;
     (void)bedrock_flush();
     struct sys_slot create = { .op = SYS_OP_SPACE_CREATE, .a = 1, .c = out(16), .d = owner };
     int64_t         h = mail_op(0, create);
@@ -5756,6 +5767,8 @@ static void deferred_unlink(void) {
     int64_t         second = mail_op(0, open);
     CHECK(second > 0);
     CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)second }));
+    int64_t held = mail_op(0, create);
+    CHECK(held > 0);
     /* Model outstanding promises after other unlinks spent the reserve,
      * one page short of another unlink until the flush returns pages. */
     CHECK(!s->promised);
@@ -5765,6 +5778,13 @@ static void deferred_unlink(void) {
     CHECK(ostore_record(s, space + 2)->flags & OSTORE_REC_NEW);
     CHECK(mail_op(0, open) == SYS_E_INVALID);
     CHECK(store_space_lookup(id) == space);
+    /* Keep the other child open across the pending label's last close.
+     * Its birth must fail before the walk marks either record deleting. */
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = owner }));
+    CHECK(object_find_space(parent) < 0 && (ostore_record(s, parent + 2)->flags & OSTORE_REC_NEW));
+    struct sys_slot commit = { .op = SYS_OP_COMMIT, .a = put(c, &held, sizeof held), .b = 1 };
+    CHECK(mail_op(0, commit) == SYS_E_INVALID);
+    bedrock_init_cell = NULL;
     CHECK(bedrock_flush() > before && store_step() == 1);
     CHECK(ostore_record(s, space + 2)->flags & OSTORE_REC_DELETING);
     CHECK(s->pages == OSTORE_DEVICE_MIN);
