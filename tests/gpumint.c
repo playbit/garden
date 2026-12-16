@@ -90,11 +90,6 @@ static int64_t vouch(int64_t to, enum reply_mode mode) {
     if (answer < 0) {
         fail("a Channel for the answer");
     }
-    if (mode == DELAYED
-        && hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, answer, 0, 0, 0, 0, 0) != 0)
-    {
-        fail("counting the delayed reply with no receive credit");
-    }
     if (mode == READY)
         cell_msg_recv(answer, 1);
     if (mode == CLOSED) {

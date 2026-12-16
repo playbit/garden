@@ -17,8 +17,13 @@ static int follows_size; /* cell_scene_follow_size: an INFO that comes unasked i
 
 /* The next message from the compositor; an event that is not one is released. */
 static const struct sys_event* compositor_event(void) {
+    cell_msg_recv(compositor, 1);
     for (;;) { /* Bound: the compositor answers every present */
         const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)compositor) {
+            cell_event_done();
+            return NULL;
+        }
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)compositor) {
             return e;
         }
@@ -67,7 +72,10 @@ int64_t cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info*
     }
     /* The reply is the compositor's first message to this cell. */
     const struct sys_event* e = compositor_event();
+    if (!e)
+        return SYS_E_CLOSED;
     if (e->size != sizeof *info) {
+        cell_event_done();
         return SYS_E_INVALID;
     }
     memcpy(info, e->payload, sizeof *info);
@@ -185,6 +193,7 @@ uint32_t cell_scene_event(union scene_reply* reply) {
      * (docs/m7.md 6); any other message ends the loop. */
     for (;;) {
         const struct sys_event* e = compositor_event();
+        cell_assert(e != NULL); /* The scene requires a live compositor. */
         cell_assert(e->size >= sizeof(uint32_t) && e->size <= sizeof *reply);
         memset(reply, 0, sizeof *reply);
         memcpy(reply, e->payload, e->size);

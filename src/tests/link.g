@@ -14,16 +14,20 @@ type End = rec
 type Path = rec near End, far End
 
 fn connect output wchan sys.link.Delivery H T, inbox rchan sys.link.Delivery H T -> Path, wchan sys.link.Offer H T, sys.link.Reader (sys.link.Delivery H T) = {
-  use sys.link
-  let ready, started = channel wchan (link.Offer H T) 1
+  let offers, input0 = channel (sys.link.Offer H T) 2
+  let path, rx = start output inbox input0
+  path, offers, rx
+}
+
+fn start output wchan sys.link.Delivery H T, inbox rchan sys.link.Delivery H T, input0 rchan sys.link.Offer H T -> Path, sys.link.Reader (sys.link.Delivery H T) = {
   let held, gone = channel bool
   let a, ai = channel arr byte
   let ao, ar = channel arr byte
   let b, bi = channel arr byte
   let bo, br = channel arr byte
-  let near = try spawn cell link.run { ready = Some ready } ai ao TERM MARGIN
-  let far = try spawn cell link.run { output = Some output, gone = Some gone } bi bo TERM MARGIN
-  Path { End { a, ar, near, 0 }, End { b, br, far, 0 } }, try recv started, link.Reader { inbox, held }
+  let near = try spawn cell sys.link.run { input = Some input0 } ai ao TERM MARGIN
+  let far = try spawn cell sys.link.run { output = Some output, gone = Some gone } bi bo TERM MARGIN
+  Path { End { a, ar, near, 0 }, End { b, br, far, 0 } }, sys.link.Reader { inbox, held }
 }
 
 -- Delay is a function of frame identity, independent of which cell ran
@@ -463,16 +467,20 @@ type Big = rec payload arr 3952 byte
 -- Send three offers before the first poll. Only one may arrive.
 -- Then transfer a reader whose second arrival cannot fit beside the
 -- first in the runtime's one-page stash. Neither may block Taken.
+-- Fill Channel 0 before its reader belongs to the link cell.
 fn prefilled = {
   use sys.link
   net = Network { seed = 17 }
   let output, input = channel (link.Delivery Big Big) 2
-  var path, sendq, inbox = connect output input
+  let sendq, input0 = channel (link.Offer Big Big) 2
   var value = Big { }
-  for i in 1..4 {
+  for i in 1..3 {
     value.payload[3951] = byte i
     try send sendq link.Offer { value = value }
   }
+  var path, inbox = start output input input0
+  value.payload[3951] = 3
+  try send sendq link.Offer { value = value }
   for i in 1..4 {
     for _ in 0..40 { advance path }
     let initial = try recv inbox.data

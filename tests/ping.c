@@ -3,13 +3,9 @@
  * with a pattern, sends a READ clone of its capability (keeping WRITE) and
  * a 16-byte message to pong, and WAITs for pong's one-byte reply, the send
  * and the WAIT in one doorbell. Then the measurement, three times:
- * ROUND_TRIPS times send one byte and WAIT for the reply, first standing
- * on the Channel as every cell starts, two doorbells a round; then
- * batched, the send and the WAIT in one doorbell (cell_msg_send_wait,
- * docs/mailbox.md 3); then counted, a MSG_RECV of one credit pushed before
- * each round's send and flushed by the same doorbell (docs/mailbox.md 4).
- * The byte says which, so that pong answers the same way. The three
- * numbers are printed. A zero-length message tells pong to exit. */
+ * ten replies per pull with separate send and WAIT, then ten with
+ * cell_msg_send_wait, then one with separate send and WAIT. The byte
+ * tells pong which pattern to use. A zero-length message tells pong to exit. */
 #include "cell/cell.h"
 
 #define SAY(s)      cell_write(s, sizeof s - 1)
@@ -47,16 +43,14 @@ static uint64_t ticks_to_ns(uint64_t ticks, uint64_t freq) {
     return (ticks / freq) * 1000000000u + ((ticks % freq) * 1000000000u) / freq;
 }
 
-/* ROUND_TRIPS round trips of the byte b: 's' standing, 'b' with the send
- * and the WAIT in one doorbell, 'c' counted, pulling one message per
- * round; the ns per round trip. */
+/* Ten divides ROUND_TRIPS so each phase uses its last credit. */
 static uint64_t round_trips(int64_t ep, char b) {
     uint64_t freq = cell_ticks_per_second();
     uint64_t t0 = cell_ticks();
     for (uint64_t i = 0; i < ROUND_TRIPS; i++) {
-        if (b == 'c') {
-            cell_msg_recv(ep, 1); /* flushed by the send's doorbell */
-        }
+        uint64_t window = b == 'c' ? 1 : 10;
+        if (i % window == 0)
+            cell_msg_recv(ep, window);
         int64_t sent = b == 'b' ? cell_msg_send_wait(ep, &b, 1, NULL, 0, 0)
                                 : cell_msg_send(ep, &b, 1, NULL, 0, 0);
         if (sent != 0) {
@@ -108,6 +102,7 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("CAP_CLONE");
     }
     static const char greeting[] = "ping to pong 16B"; /* 16 bytes sent, no terminator */
+    cell_msg_recv(ep, 1);
     if (cell_msg_send_wait(ep, greeting, sizeof greeting - 1, &ro, 1, 0) != 0) {
         fail("sending the capability");
     }
@@ -121,8 +116,9 @@ void cell_main(const struct sys_boot_info* boot) {
     /* A refused send pushed ahead of a send and its WAIT, all in one
      * doorbell: the WAIT goes by the latest send, which pong takes, and
      * waits for the answer (docs/mailbox.md 3). Handle 0 names nothing. */
+    cell_msg_recv(ep, 1);
     hcall_push(SYS_OP_MSG_SEND, 0, 0, 0, 0, 0, 0);
-    if (cell_msg_send_wait(ep, "s", 1, NULL, 0, 0) != 0) {
+    if (cell_msg_send_wait(ep, "c", 1, NULL, 0, 0) != 0) {
         fail("a send and its WAIT behind a refused send");
     }
     e = cell_event_wait();
@@ -131,7 +127,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     cell_event_done();
 
-    report("standing", round_trips(ep, 's'));
+    report("window", round_trips(ep, 's'));
     report("batched", round_trips(ep, 'b'));
     report("counted", round_trips(ep, 'c'));
 

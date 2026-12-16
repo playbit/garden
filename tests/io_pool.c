@@ -127,7 +127,6 @@ static void open_channels(uint32_t depth) {
     for (uint32_t i = 0; i < CHANNELS; i++) {
         tx[i] = cell_channel_create(depth, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &rx[i]);
         check(tx[i] > 0 && rx[i] > 0);
-        check(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)rx[i], 0, 0, 0, 0, 0) == 0);
     }
     uint64_t elapsed = cell_ticks() - start;
     cell_write("io_pool create and count ns/pair ", sizeof "io_pool create and count ns/pair " - 1);

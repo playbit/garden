@@ -2408,7 +2408,7 @@ static void audit(void) {
         for (struct receiver* r = cap_records_first(&c->caps); r != NULL;
              r = cap_records_next(&c->caps, r))
         {
-            CHECK(records++ < c->caps.top - 1 + CAP_AHEAD_MAX);
+            CHECK(records++ < c->caps.top - 1);
             CHECK(r->cell == i && r->credit <= SYS_CQ_ENTRIES);
         }
     }
@@ -3014,7 +3014,6 @@ struct inbox {
     uint32_t object, depth, count, next_taker;
     uint32_t queue[SYS_CHANNEL_DEPTH]; /* letter numbers, oldest first */
     uint64_t send[SENDERS], recv[TAKERS];
-    bool     counted[TAKERS];
     uint32_t credits[TAKERS];
     bool     waits[SENDERS];   /* the sender asked for room at the full queue */
     uint32_t waiting[SENDERS]; /* those that did, in the order they asked */
@@ -3158,7 +3157,7 @@ static void check_mail(void) {
             struct cap*  k = cap_lookup(&c->caps, box->recv[t], SYS_OBJ_CHANNEL);
             CHECK(k != NULL);
             struct receiver* r = cap_receiver(&c->caps, k);
-            CHECK(r->counted == box->counted[t] && r->credit == box->credits[t]);
+            CHECK(r->credit == box->credits[t]);
         }
     }
     for (uint32_t from = 0; from < SENDERS; from++) {
@@ -3203,7 +3202,7 @@ static void complete_send(uint32_t d, uint32_t id, uint32_t kind) {
 }
 
 static bool can_take(const struct inbox* box, uint32_t t) {
-    return box->recv[t] && (!box->counted[t] || box->credits[t]);
+    return box->recv[t] && box->credits[t];
 }
 
 /* The trace has already dropped RECV on its other direction. Each taker
@@ -3247,8 +3246,7 @@ static void take_mail(uint32_t t, uint32_t offered) {
         struct inbox* b = &mail.inbox[best];
         expect_event(slot, SYS_EVENT_MESSAGE, b->recv[t], b->queue[0]);
         b->next_taker = (t + 1) % TAKERS;
-        if (b->counted[t])
-            b->credits[t]--;
+        b->credits[t]--;
         if (b->count > b->depth)
             complete_send(best, b->queue[b->depth], SYS_EVENT_TAKEN);
         memmove(b->queue, b->queue + 1, --b->count * sizeof b->queue[0]);
@@ -3356,7 +3354,7 @@ static void pull_mail(uint32_t d, uint32_t t, uint32_t credits) {
     take_mail(t, DIRECTIONS); /* the doorbell observes any earlier tail release before the pull */
     if (credits != 0 && 1 + b->credits[t] <= SYS_CQ_ENTRIES) {
         /* With no send before it in its doorbell, a pull that asks for one
-         * is no op: no credit, no delivery, standing or counted as before. */
+         * is no op: no credit, no delivery. */
         int64_t none = mail_op(
             SENDERS + t,
             (struct sys_slot){
@@ -3375,7 +3373,6 @@ static void pull_mail(uint32_t d, uint32_t t, uint32_t credits) {
         CHECK(result == SYS_E_INVALID);
     } else {
         bool closed = !b->send[0] && !b->send[1] && !b->count;
-        b->counted[t] = true;
         b->credits[t] = credits ? b->credits[t] + credits : 0;
         if (credits)
             take_mail(t, DIRECTIONS);
@@ -3529,12 +3526,7 @@ static void pull_after_parked_wait(void) {
     b->ring->cq_tail = b->cq_head;
     uint32_t left, right;
     CHECK(object_create_channel(0, CHANNEL_BOTH, 0, &a->share, &left, &right));
-    int64_t         ah = give(a, left, both), bh = give(b, right, both);
-    struct sys_slot cancel = { .op = SYS_OP_MSG_RECV, .flags = SYS_RECV_CANCEL };
-    cancel.a = (uint64_t)ah;
-    CHECK(mail_op(0, cancel) == 0);
-    cancel.a = (uint64_t)bh;
-    CHECK(mail_op(1, cancel) == 0);
+    int64_t ah = give(a, left, both), bh = give(b, right, both);
     int64_t answer = mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)bh });
     CHECK(answer > 0);
     uint32_t before = a->cq_head;
@@ -3799,6 +3791,8 @@ static void wait_deadline_handoff(void) {
     CHECK(object_create_channel(1, CHANNEL_BOTH, 0, &a->share, &left, &right));
     int64_t         ah = give(a, left, both), bh = give(b, right, both);
     struct sys_slot wait = { .op = SYS_OP_WAIT };
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = 6 }) == 6);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 6 }) == 6);
     struct sys_slot send_wait[] = {
         { .op = SYS_OP_MSG_SEND, .a = (uint64_t)ah }, wait, { .op = SYS_OP_CLOCK }
     };
@@ -3901,10 +3895,10 @@ static void wait_deadline_handoff(void) {
 }
 
 /* A MSG_RECV with SYS_RECV_IF_SENT behind a MSG_SEND of its doorbell
- * (docs/mailbox.md 4). A is counted with no credit on each channel, so
+ * (docs/mailbox.md 4). A starts with no credit on each channel, so
  * that only a pull lets in the answer B queued first. Taken at once: the
  * pull is made in the doorbell, and a second such MSG_RECV behind the
- * same send is no op. Pending (B counted too, on an unbuffered channel):
+ * same send is no op. Pending (unbuffered Channel):
  * nothing in the doorbell; B's take makes it, so that A's CQ has the
  * TAKEN and then the answer. Pending, B's end then dropped: the CLOSED
  * the send is owed makes it, and the answer, which outlives its sender,
@@ -3934,12 +3928,8 @@ static void pull_made_now(void) {
         b->ring->cq_tail = b->cq_head;
         uint32_t left, right;
         CHECK(object_create_channel(1, CHANNEL_BOTH, 0, &a->share, &left, &right));
-        int64_t ah = give(a, left, both);
-        int64_t bh = give(b, right, closed ? SYS_RIGHT_RECV : both);
-        CHECK(
-            mail_op(
-                0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .flags = SYS_RECV_CANCEL })
-            == 0);
+        int64_t  ah = give(a, left, both);
+        int64_t  bh = give(b, right, closed ? SYS_RIGHT_RECV : both);
         uint32_t before = a->cq_head;
         ops[0] = (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = ah };
         ops[1] =
@@ -3981,16 +3971,6 @@ static void pull_if_sent(void) {
         CHECK(object_create_channel(pending ? 0 : 1, CHANNEL_BOTH, 0, &a->share, &left, &right));
         int64_t ah = give(a, left, both), bh = give(b, right, both);
         last = ah;
-        CHECK(
-            mail_op(
-                0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .flags = SYS_RECV_CANCEL })
-            == 0);
-        if (pending)
-            CHECK(
-                mail_op(
-                    1,
-                    (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .flags = SYS_RECV_CANCEL })
-                == 0);
         int64_t answer = mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = bh });
         CHECK(answer >= 0);
         uint32_t before = a->cq_head;
@@ -4013,7 +3993,7 @@ static void pull_if_sent(void) {
             CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = ah }) == 0);
             if (how == 5) {
                 /* Another channel's end under the dropped handle's value,
-                 * counted with no credit, a message queued for it. */
+                 * with a message queued for it. */
                 uint32_t other, far;
                 CHECK(object_create_channel(1, CHANNEL_BOTH, 0, &a->share, &other, &far));
                 uint64_t generation = a->caps.next_generation;
@@ -4021,12 +4001,6 @@ static void pull_if_sent(void) {
                 CHECK(give(a, other, both) == ah);
                 a->caps.next_generation = generation;
                 int64_t fh = give(b, far, both);
-                CHECK(
-                    mail_op(
-                        0,
-                        (struct sys_slot){
-                            .op = SYS_OP_MSG_RECV, .a = ah, .flags = SYS_RECV_CANCEL })
-                    == 0);
                 CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = fh }) == 0);
             }
             CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 1 }) == 0);
@@ -4072,8 +4046,7 @@ static void pull_if_sent(void) {
     wait_deadline_handoff();
 }
 
-/* A raw grant opts into counted delivery even if the cell already holds a
- * reading handle to this endpoint. An outstanding credit belongs to the
+/* Querying or trying to pull on an alias must preserve the
  * existing pull and its MESSAGE must still name the original handle. */
 static void counted_alias(void) {
     struct cell* a = bedrock_cell(0);
@@ -4086,21 +4059,22 @@ static void counted_alias(void) {
     int64_t         alias = give(a, left, SYS_RIGHT_RECV);
     int64_t         sender = give(b, right, SYS_RIGHT_SEND);
     struct sys_slot count = {
-        .op = SYS_OP_MSG_RECV, .a = (uint64_t)alias, .flags = SYS_RECV_COUNTED
+        .op = SYS_OP_MSG_RECV, .a = (uint64_t)alias, .flags = SYS_RECV_IDENTIFY
     };
     struct sys_slot send = { .op = SYS_OP_MSG_SEND, .a = (uint64_t)sender };
     CHECK(
         mail_op(
             1,
             (struct sys_slot){
-                .op = SYS_OP_MSG_RECV, .a = (uint64_t)sender, .flags = SYS_RECV_COUNTED })
+                .op = SYS_OP_MSG_RECV, .a = (uint64_t)sender, .flags = SYS_RECV_IDENTIFY })
         == SYS_E_RIGHTS);
     uint32_t before = a->cq_head;
     int64_t  token = mail_op(0, count);
     CHECK(token > 0 && !(token & 1));
     CHECK(
         mail_op(
-            0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = original, .flags = SYS_RECV_COUNTED })
+            0,
+            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = original, .flags = SYS_RECV_IDENTIFY })
         == token);
     CHECK(mail_op(1, send) == 0 && a->cq_head == before);
     CHECK(
@@ -4111,9 +4085,15 @@ static void counted_alias(void) {
     count.b = 1;
     CHECK(mail_op(0, count) == SYS_E_INVALID);
     count.b = 0;
-    count.flags = SYS_RECV_COUNTED | SYS_RECV_CANCEL;
+    count.flags = SYS_RECV_CANCEL;
+    CHECK(mail_op(0, count) == 0);
+    count.flags = 0;
+    count.b = 1;
+    CHECK(mail_op(0, count) == SYS_E_BUSY);
+    count.b = 0;
+    count.flags = SYS_RECV_IDENTIFY | SYS_RECV_CANCEL;
     CHECK(mail_op(0, count) == SYS_E_INVALID);
-    count.flags = SYS_RECV_COUNTED | SYS_RECV_IF_SENT;
+    count.flags = SYS_RECV_IDENTIFY | SYS_RECV_IF_SENT;
     CHECK(mail_op(0, count) == SYS_E_INVALID);
     count.flags = 0;
     CHECK(mail_op(0, count) == SYS_E_INVALID);
@@ -4129,9 +4109,98 @@ static void counted_alias(void) {
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)sender }) == 0);
 }
 
+/* Closing with a full CQ leaves a credit cancelable. Once CLOSED
+ * reaches the CQ it belongs to the cell, just like an accepted value. */
+static void cancel_at_close(void) {
+    struct cell* a = bedrock_cell(0);
+    struct cell* b = bedrock_cell(1);
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+    uint32_t left, right;
+    CHECK(object_create_channel(1, CHANNEL_TO_FIRST, 0, &a->share, &left, &right));
+    uint64_t        rx = give(a, left, SYS_RIGHT_RECV);
+    uint64_t        tx = give(b, right, SYS_RIGHT_SEND);
+    struct sys_slot pull = { .op = SYS_OP_MSG_RECV, .a = rx, .b = SYS_CQ_ENTRIES };
+    struct sys_slot cancel = { .op = SYS_OP_MSG_RECV, .a = rx, .b = 1, .flags = SYS_RECV_CANCEL };
+    CHECK(mail_op(0, pull) == SYS_CQ_ENTRIES);
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++)
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = tx }) == 0);
+    uint32_t full = a->cq_head;
+    CHECK(full - a->ring->cq_tail == SYS_CQ_ENTRIES);
+    pull.b = 1;
+    CHECK(mail_op(0, pull) == 1);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = tx }) == 0);
+    CHECK(mail_op(0, cancel) == 1);
+    a->ring->cq_tail = full;
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_NOP }) == 0 && a->cq_head == full);
+    CHECK(mail_op(0, pull) == SYS_E_CLOSED);
+    CHECK(mail_op(0, cancel) == 0 && a->cq_head == full + 1);
+    const struct sys_event* e = mail_event(a, full);
+    CHECK(e->kind == SYS_EVENT_CLOSED && e->endpoint == rx);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = rx }) == 0);
+}
+
+/* A pending send reserves the reply handle before issuing the credit.
+ * Cancel it, transfer demand to the alias, then complete the old send. */
+static void deferred_alias(void) {
+    struct cell* a = bedrock_cell(0);
+    struct cell* b = bedrock_cell(1);
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+    uint32_t left, right;
+    CHECK(object_create_channel(0, CHANNEL_BOTH, 0, &a->share, &left, &right));
+    uint64_t        h = (uint64_t)give(a, left, SYS_RIGHT_RECV | SYS_RIGHT_SEND);
+    uint64_t        alias = (uint64_t)give(a, left, SYS_RIGHT_RECV);
+    uint64_t        peer = (uint64_t)give(b, right, SYS_RIGHT_RECV | SYS_RIGHT_SEND);
+    struct sys_slot pair[] = {
+        { .op = SYS_OP_MSG_SEND, .a = h },
+        { .op = SYS_OP_MSG_RECV, .a = h, .b = 1, .flags = SYS_RECV_IF_SENT }
+    };
+    int64_t results[2];
+    mail_ops(0, pair, 2, results);
+    CHECK(results[0] > 0 && results[1] == 0);
+    mail_ops(0, pair, 2, results);
+    CHECK(results[0] > 0 && results[1] == SYS_E_BUSY); /* same owner, second reservation */
+    struct sys_slot pull = { .op = SYS_OP_MSG_RECV, .a = alias, .b = 1 };
+    CHECK(mail_op(0, pull) == SYS_E_BUSY);
+    pull.flags = SYS_RECV_CANCEL;
+    CHECK(mail_op(0, pull) == 0);
+    pull.flags = 0;
+    CHECK(mail_op(0, pull) == SYS_E_BUSY);
+    pull.a = h;
+    pull.b = SYS_CQ_ENTRIES;
+    CHECK(mail_op(0, pull) == SYS_E_INVALID);
+    pull.b = SYS_CQ_ENTRIES - 1;
+    CHECK(mail_op(0, pull) == SYS_CQ_ENTRIES - 1);
+    pull.flags = SYS_RECV_CANCEL;
+    CHECK(mail_op(0, pull) == SYS_CQ_ENTRIES - 1);
+    CHECK(
+        mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = alias, .b = 1 })
+        == SYS_E_BUSY); /* reservation still belongs to h */
+    CHECK(mail_op(0, pull) == 1);
+    pull = (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = alias, .b = 1 };
+    CHECK(mail_op(0, pull) == 1);
+    mail_ops(0, pair, 2, results);
+    CHECK(results[0] > 0 && results[1] == SYS_E_BUSY);
+    uint32_t before = a->cq_head;
+    pull.a = peer;
+    pull.b = 3;
+    CHECK(mail_op(1, pull) == 0);
+    CHECK(a->cq_head == before + 3);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = peer }) == 0);
+    CHECK(mail_event(a, before + 3)->endpoint == alias);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = peer }) > 0);
+    CHECK(a->cq_head == before + 4);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = h }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias }) == 0);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = peer }) == 0);
+    a->ring->cq_tail = a->cq_head;
+    b->ring->cq_tail = b->cq_head;
+}
+
 /* Only a sole, nondelegable device reader can reserve future arrivals.
  * Model grants co-held by two cells, a RECV in transit, and the last slot
- * inheriting credit left by another slot in this cell. */
+ * receiving no credit from a dropped slot in this cell. */
 static void counted_port(void) {
     struct cell* a = bedrock_cell(0);
     struct cell* b = bedrock_cell(1);
@@ -4141,7 +4210,7 @@ static void counted_port(void) {
     CHECK(object_create_channel(1, CHANNEL_BOTH, 0, &a->share, &left, &right));
     uint64_t        owner = give(b, left, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     uint64_t        sender = give(b, right, SYS_RIGHT_SEND);
-    struct sys_slot count = { .op = SYS_OP_MSG_RECV, .a = owner, .flags = SYS_RECV_COUNTED };
+    struct sys_slot count = { .op = SYS_OP_MSG_RECV, .a = owner, .flags = SYS_RECV_IDENTIFY };
     bound_port_peer = right;
     CHECK((mail_op(1, count) & 1) == 0); /* sole but duplicable */
     uint64_t reader = give(a, left, SYS_RIGHT_RECV);
@@ -4152,7 +4221,7 @@ static void counted_port(void) {
     CHECK(object_create_channel(1, CHANNEL_BOTH, 0, &a->share, &tx, &rx));
     uint64_t out = give(b, tx, SYS_RIGHT_SEND), in = give(a, rx, SYS_RIGHT_RECV);
     CHECK(
-        mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = in, .flags = SYS_RECV_COUNTED })
+        mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = in, .flags = SYS_RECV_IDENTIFY })
         > 0);
     struct sys_attachment at = {
         .handle = owner, .rights = SYS_RIGHT_RECV, .disposition = SYS_CAP_MOVE
@@ -4171,7 +4240,7 @@ static void counted_port(void) {
     uint64_t old = gift->caps[0];
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = old, .b = 1 }) == 1);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = old }) == 0);
-    CHECK(mail_op(0, count) == token); /* old's credit still exists */
+    CHECK(mail_op(0, count) == (token | 1)); /* unused demand expired */
     CHECK(
         mail_op(
             0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = reader, .flags = SYS_RECV_CANCEL })
@@ -4208,7 +4277,7 @@ static void poll_alias(void) {
     invalid.b = SYS_CQ_ENTRIES + 1;
     CHECK(mail_op(0, invalid) == SYS_E_INVALID);
     invalid = poll;
-    invalid.flags |= SYS_RECV_COUNTED;
+    invalid.flags |= SYS_RECV_IDENTIFY;
     CHECK(mail_op(0, invalid) == SYS_E_INVALID);
     invalid = poll;
     invalid.a = sender;
@@ -4257,7 +4326,7 @@ static void poll_full_batch(void) {
     uint64_t sender = give(b, right, SYS_RIGHT_SEND);
     CHECK(
         mail_op(
-            0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = reader, .flags = SYS_RECV_COUNTED })
+            0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = reader, .flags = SYS_RECV_IDENTIFY })
         > 0);
     uint32_t first = a->cq_head;
     uint8_t  bytes[SYS_MSG_MAX];
@@ -4308,13 +4377,14 @@ static void reply_after_completion(void) {
     uint32_t start = a->cq_head, peer_start = b->cq_head;
     CHECK(start == a->ring->cq_tail && peer_start == b->ring->cq_tail);
     CHECK(
-        mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .flags = SYS_RECV_CANCEL })
-        == 0);
+        mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = SYS_CQ_ENTRIES })
+        == SYS_CQ_ENTRIES);
     for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
         CHECK(mail_op(1, reply) == 0);
         const struct sys_event* e = mail_event(a, start + i);
         CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == ah);
     }
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = ah, .b = 2 }) == 2);
     int64_t sent = mail_op(0, request);
     CHECK(sent > 0 && b->cq_head == peer_start);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = bh, .b = 1 }) == 0);
@@ -4375,16 +4445,13 @@ static int64_t send_room(uint32_t slot, int64_t handle) {
         (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = (uint64_t)handle, .flags = SYS_MSG_ROOM });
 }
 
-/* A queue of depth 0 whose RECV cell 3 holds, counted and with no credit:
+/* A queue of depth 0 whose RECV cell 3 holds with no credit:
  * what is sent there stays pending. The receiving object; *recv the
  * holder's handle, *sending the object to give SEND on. */
 static uint32_t room_queue(struct cell* t, int64_t* recv, uint32_t* sending) {
     uint32_t receiving;
     CHECK(object_create_channel(0, CHANNEL_BOTH, 3, &t->share, sending, &receiving));
     *recv = give(t, receiving, SYS_RIGHT_RECV);
-    struct sys_slot count = { .op = SYS_OP_MSG_RECV, .a = (uint64_t)*recv };
-    count.flags = SYS_RECV_CANCEL;
-    CHECK(mail_op(3, count) == 0);
     return receiving;
 }
 
@@ -4553,9 +4620,6 @@ static void room_leaves(struct cell* t) {
     struct queue* q = object_queue(room_queue(t, &rx, &sending));
     CHECK(object_create_channel(2, CHANNEL_BOTH, 3, &t->share, &carrying, &receiving));
     int64_t         carried = give(t, receiving, SYS_RIGHT_RECV);
-    struct sys_slot count = { .op = SYS_OP_MSG_RECV, .a = (uint64_t)carried };
-    count.flags = SYS_RECV_CANCEL;
-    CHECK(mail_op(3, count) == 0);
     int64_t         carrier = give(c, carrying, SYS_RIGHT_SEND);
     int64_t         other = give(bedrock_cell(1), sending, SYS_RIGHT_SEND);
     uint32_t        others = bedrock_cell(1)->pending;
@@ -4717,11 +4781,6 @@ static void room_waiters(void) {
     uint32_t sending, receiving;
     CHECK(object_create_channel(0, CHANNEL_BOTH, 3, &t->share, &sending, &receiving));
     int64_t th = give(t, receiving, SYS_RIGHT_RECV);
-    CHECK(
-        mail_op(
-            3,
-            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)th, .flags = SYS_RECV_CANCEL })
-        == 0); /* counted, with no credit: nothing is taken until it pulls */
     int64_t h[3];
     for (uint32_t i = 0; i < 3; i++)
         h[i] = give(bedrock_cell(i), sending, SYS_RIGHT_SEND);
@@ -5006,10 +5065,16 @@ static void mailbox_trace(void) {
         for (uint32_t t = 0; t < TAKERS; t++)
             b->recv[t] = give(bedrock_cell(SENDERS + t), b->object, SYS_RIGHT_RECV);
     }
-    /* Fill both standing takers' CQs, then interleave queued letters on
+    for (uint32_t t = 0; t < TAKERS; t++)
+        pull_mail(0, t, SYS_CQ_ENTRIES);
+    /* Fill both credited takers' CQs, then interleave queued letters on
      * both directions. Reading makes both directions eligible at once. */
     for (uint32_t i = 0; i < 2 * SYS_CQ_ENTRIES; i++)
         send_mail(0, i % SENDERS, false);
+    for (uint32_t t = 0; t < TAKERS; t++) {
+        pull_mail(0, t, SYS_CQ_ENTRIES);
+        pull_mail(1, t, SYS_CQ_ENTRIES);
+    }
     /* cell_event_done releases a slot without a doorbell. Both takers
      * release two, then a send offers the queued letter and the new one. */
     send_mail(0, 0, false);
@@ -5323,6 +5388,10 @@ static void grant_trace(void) {
     struct cell*   b = bedrock_cell(1);
     const uint32_t rw = SYS_RIGHT_READ | SYS_RIGHT_WRITE;
     uint64_t       tx = handle(a, SYS_OBJ_CHANNEL);
+    CHECK(
+        mail_op(
+            1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = handle(b, SYS_OBJ_CHANNEL), .b = 2 })
+        == 2);
     display_trace(tx);
     uint64_t size = SYS_BLOCK_SIZE + next() * SYS_PAGE_SIZE;
     int64_t  h = mail_op(0, (struct sys_slot){ .op = SYS_OP_MEM_CREATE, .a = size });
@@ -5517,10 +5586,11 @@ static void completion_trace(int64_t code, bool ready, bool full, bool move) {
  * its SNAPSHOT handle only committed bytes. Refuse the second snapshot
  * pin after capturing the first. Nothing of the failed range may survive. */
 static struct sys_slot pin_snapshot(struct sys_slot map, uint64_t generation, uint64_t* reader) {
-    struct cell*          a = bedrock_cell(0);
-    struct cell*          b = bedrock_cell(1);
-    uint64_t              tx = handle(a, SYS_OBJ_CHANNEL);
-    uint64_t              rx = handle(b, SYS_OBJ_CHANNEL);
+    struct cell* a = bedrock_cell(0);
+    struct cell* b = bedrock_cell(1);
+    uint64_t     tx = handle(a, SYS_OBJ_CHANNEL);
+    uint64_t     rx = handle(b, SYS_OBJ_CHANNEL);
+    CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = rx, .b = 1 }) == 1);
     struct sys_attachment at[2] = {
         { .rights = SYS_RIGHT_SNAPSHOT, .disposition = SYS_CAP_MOVE },
         { .rights = SYS_RIGHT_READ, .disposition = SYS_CAP_MOVE }
@@ -6213,16 +6283,12 @@ static void moved_commit(void) {
     struct cell*                a = bedrock_cell(1);
     struct cell*                b = bedrock_cell(0);
     const struct sys_boot_info* sender = (const void*)cell_ram_at(b, SYS_BOOT_INFO_IPA);
-    const struct sys_boot_info* receiver = (const void*)cell_ram_at(a, SYS_BOOT_INFO_IPA);
-    int64_t                     tx = (int64_t)sender->boot_cap, rx = (int64_t)receiver->boot_cap;
-    CHECK(!mail_op(
-        1,
-        (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL }));
-    struct sys_slot op = dirty_block(1);
-    uint64_t        h = commit_handle(1, op);
-    uint32_t        x = cap_lookup(&a->caps, h, SYS_OBJ_SPACE)->object;
-    uint32_t        space = object_at(x)->space;
-    uint64_t        alias = map_alias(0, x, SYS_SPACE_VA, false);
+    int64_t                     tx = (int64_t)sender->boot_cap;
+    struct sys_slot             op = dirty_block(1);
+    uint64_t                    h = commit_handle(1, op);
+    uint32_t                    x = cap_lookup(&a->caps, h, SYS_OBJ_SPACE)->object;
+    uint32_t                    space = object_at(x)->space;
+    uint64_t                    alias = map_alias(0, x, SYS_SPACE_VA, false);
     (void)map_alias(0, x, SYS_EXTENT_VA, true);
     trace_fault(0, SYS_SPACE_VA, true, false);
     trace_fault(0, SYS_SPACE_VA + SYS_BLOCK_SIZE, true, false);
@@ -6435,8 +6501,12 @@ static uint64_t committed(struct cell* c, uint32_t pos) {
  * its drain on its own thread. If B waits too, it has to finish both
  * flushes before A even sleeps. A still gets its original target. */
 static void flush_trace(void) {
-    struct cell*    a = bedrock_cell(0);
-    struct cell*    b = bedrock_cell(1);
+    struct cell* a = bedrock_cell(0);
+    struct cell* b = bedrock_cell(1);
+    CHECK(
+        mail_op(
+            1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = handle(b, SYS_OBJ_CHANNEL), .b = 1 })
+        == 1);
     struct sys_slot first = dirty_block(0), second = dirty_block(1);
     int64_t         prior = mail_op(1, second);
     CHECK(prior > 0 && b->tx_unflushed == CELL_TX_NEXT);
@@ -6484,6 +6554,10 @@ static void handoff_recall(void) {
         return; /* the holder cannot lend */
     struct cell* a = bedrock_cell(0);
     struct cell* b = bedrock_cell(1);
+    CHECK(
+        mail_op(
+            1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = handle(b, SYS_OBJ_CHANNEL), .b = 1 })
+        == 1);
     struct cell* c = boot_cell(2);
     cell_wake(c);
     bool            display = next() & 32;
@@ -6491,7 +6565,7 @@ static void handoff_recall(void) {
     if (display) {
         uint32_t tx, rx;
         CHECK(object_create_channel(1, CHANNEL_BOTH, c->index, &c->share, &tx, &rx));
-        give(b, rx, SYS_RIGHT_RECV);
+        uint64_t input = give(b, rx, SYS_RIGHT_RECV);
         uint64_t h = (uint64_t)give(
             c,
             made(object_create_display()),
@@ -6503,6 +6577,7 @@ static void handoff_recall(void) {
             .d = put(c, &cap, sizeof cap),
             .e = 1
         };
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = input, .b = 1 }) == 1);
     } else {
         struct sys_slot publish = dirty_block(0);
         CHECK(mail_op(0, publish) > 0);
@@ -6672,11 +6747,6 @@ static void spill_move(void) {
     const struct sys_boot_info* sender = (const void*)cell_ram_at(a, SYS_BOOT_INFO_IPA);
     const struct sys_boot_info* receiver = (const void*)cell_ram_at(b, SYS_BOOT_INFO_IPA);
     int64_t                     tx = (int64_t)sender->boot_cap, rx = (int64_t)receiver->boot_cap;
-    CHECK(
-        mail_op(
-            1,
-            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL })
-        == 0);
     int64_t         h = space_paid(a, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE);
     struct sys_slot map = {
         .op = SYS_OP_SPACE_MAP,
@@ -7004,12 +7074,7 @@ static void space_charge_follows(void) {
     }
     uint32_t left, right;
     CHECK(object_create_channel(SYS_CHANNEL_DEPTH, CHANNEL_BOTH, 0, &a->share, &left, &right));
-    int64_t ah = give(a, left, SYS_RIGHT_SEND), bh = give(b, right, SYS_RIGHT_RECV);
-    CHECK(
-        mail_op(
-            1,
-            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)bh, .flags = SYS_RECV_CANCEL })
-        == 0); /* counted, no credit: a message waits for b's pull */
+    int64_t        ah = give(a, left, SYS_RIGHT_SEND), bh = give(b, right, SYS_RIGHT_RECV);
     struct share*  as = cell_share(a);
     struct share*  bs = cell_share(b);
     uint32_t       a0 = as->objects, b0 = bs->objects;
@@ -7243,12 +7308,6 @@ static void io_pressure(void) {
             j == SLOW ? 8 : 0, CHANNEL_BOTH, 0, &bedrock_cell(0)->share, &e[0], &e[1]));
         for (uint32_t i = 0; i < 2; i++) {
             h[i][j] = give(bedrock_cell(i), e[i], both);
-            CHECK(
-                mail_op(
-                    i,
-                    (struct sys_slot){
-                        .op = SYS_OP_MSG_RECV, .a = h[i][j], .flags = SYS_RECV_CANCEL })
-                == 0);
         }
     }
     host_refuse = 1;
@@ -7397,6 +7456,8 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     blob_table_bound();
     pull_if_sent();
     counted_alias();
+    cancel_at_close();
+    deferred_alias();
     counted_port();
     poll_alias();
     poll_full_batch();

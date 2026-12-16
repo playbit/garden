@@ -20,14 +20,12 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
      * can give the peer the first writer, a common request/reply. */
     int shared = !rc->unshared;
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
-        if (x->kind[i] == G_K_MAILBOX)
-            return 0; /* retiring its standing traffic may drop attachments */
         if (x->kind[i] == G_K_CELL) {
             if (g_cell_waiters)
                 return 0; /* the move can wake a local borrower before WAIT */
             continue;
         }
-        if (x->kind[i] == G_K_CAP) {
+        if (x->kind[i] == G_K_CAP || x->kind[i] == G_K_MAILBOX) {
             continue;
         }
         const struct g_chan* ch = g_chan_at(*x->field[i]);
@@ -49,7 +47,7 @@ static int g_moves_quietly(const struct g_xfer* x, const struct g_chan* rc) {
             return 0;
         int same = ch == rc && (x->kind[i] == G_K_R || rc->bedrock_w == rc->bedrock_r);
         if (same || held != 1 || ch->recvq != 0 || ch->sendq != 0
-            || (x->kind[i] == G_K_R && (ch->count != 0 || g_mail_waiting(ch->bedrock_r))))
+            || (x->kind[i] == G_K_R && ch->count != 0))
         {
             return 0;
         }
@@ -70,7 +68,7 @@ static const struct sys_event* g_bedrock_next(void);
  * request from an aliased reader, and x
  * moves nothing that Bedrock having it would close or drop here
  * (g_moves_quietly). Its WAIT would come next: nothing else in the cell is
- * ready, no spawn waits and no record settles, which would each run or
+ * ready, no spawn waits, which would run or
  * ring first, and no event is on the queue, looked at last since the
  * look includes a message held aside from a full CQ and takes what is
  * the runtime's own, as dispatch does before WAIT; and the coroutine is not
@@ -80,12 +78,12 @@ static const struct sys_event* g_bedrock_next(void);
  * seq all the same, no later than the deadline the scheduler's WAIT would
  * have carried, which the ride's carries (g_bedrock_ride). */
 static struct g_chan* g_bedrock_then(int64_t next, const struct g_xfer* x) {
-    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_settling != 0 || g_cos[g_current].canceled) {
+    if (next == 0 || g_runq != 0 || g_spawns != 0 || g_cos[g_current].canceled) {
         return (struct g_chan*)0;
     }
     struct g_chan* rc = g_chan_at(next);
     if (!rc->bedrock || rc->bedrock_r == 0 || rc->aliased || g_recv_dead(rc) || rc->count != 0
-        || rc->recvq != 0 || g_mail_waiting(rc->bedrock_r) || !g_moves_quietly(x, rc)
+        || rc->recvq != 0 || !g_moves_quietly(x, rc)
         || g_bedrock_next() != (const struct sys_event*)0)
     {
         return (struct g_chan*)0;
@@ -335,7 +333,7 @@ static void g_bedrock_resend(struct g_chan* ch) {
 }
 
 /* Before either handle is visible. The record has no local queue.
- * A counted reader needs no standing credit until a receiver waits. */
+ * A waiting receiver supplies the credit. */
 G_COLD void g_bedrock_pair(struct g_chan* ch) {
     static int64_t reader; /* in cell RAM for CHANNEL_CREATE */
     int64_t        writer = cell_channel_create(
@@ -346,8 +344,8 @@ G_COLD void g_bedrock_pair(struct g_chan* ch) {
         G_FAIL("channel: Bedrock refused to make a Channel\n");
     ch->bedrock_w = writer;
     ch->bedrock_r = reader;
-    if (!g_count_reader(ch))
-        G_FAIL("channel: Bedrock refused to count a new reader\n");
+    /* Fresh and private. Only cloning the reader for transfer can
+     * introduce another handle while this one remains in the cell. */
     ch->bedrock = 1;
     ch->unshared = 1;
     ch->cap = 0;
@@ -440,8 +438,6 @@ G_RT uint8_t g_randombytes(void* dst, int64_t n) {
     return 1;
 }
 
-/* A raw duplex mailbox has no G channel record. Opt in to counted
- * delivery before passing the peer end. */
 G_RT int64_t g_mail_offer(int64_t control, const void* bytes, int64_t size) {
     struct g_chan* ch = g_chan_at(control);
     if (size < 0 || size > SYS_MSG_MAX || !ch->bedrock)
@@ -454,12 +450,10 @@ G_RT int64_t g_mail_offer(int64_t control, const void* bytes, int64_t size) {
         SYS_CHANNEL_DEPTH, duplex, duplex | SYS_RIGHT_TRANSFER, &peer);
     if (port < 0)
         return port;
-    int64_t result = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, port, 0, 0, 0, 0, 0);
-    if (result >= 0) {
-        struct sys_attachment end = { (uint64_t)peer, duplex, SYS_CAP_MOVE };
-        memcpy(g_bounce, bytes, (size_t)size);
-        result = cell_msg_send_attached(ch->bedrock_w, size ? g_bounce : NULL, size, &end, 1, 0);
-    }
+    struct sys_attachment end = { (uint64_t)peer, duplex, SYS_CAP_MOVE };
+    memcpy(g_bounce, bytes, (size_t)size);
+    int64_t result = cell_msg_send_attached(
+        ch->bedrock_w, size ? g_bounce : NULL, size, &end, 1, 0);
     if (result >= 0)
         return port;
     g_bedrock_drop(peer);
@@ -521,56 +515,35 @@ G_RT int g_mail_submit_many(
     return 1;
 }
 
-/* Messages already captured with the grant precede its CQ events. A
- * nonzero-sequence CLOSED completes a send and belongs to its sender. */
-static int64_t mail_read_queued(int64_t port, void* out, int64_t capacity, int64_t* gift) {
-    const struct sys_event* saved = g_mail_take(port);
+/* A raw handle only polls. No earlier read can have left a credit.
+ * A positive result puts exactly one message on this handle's CQ. */
+G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
+    *gift = 0;
+    int64_t poll = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, port, 1, 0, 0, 0, 0);
+    if (poll <= 0)
+        return poll == 0 ? SYS_E_BUSY : poll;
     for (uint32_t k = 0; k < SYS_CQ_ENTRIES; k++) {
-        const struct sys_event* e = saved ? saved : cell_event_peek(k);
+        const struct sys_event* e = cell_event_peek(k);
         if (!e)
             break;
-        if (e->endpoint != (uint64_t)port)
-            continue;
-        if (e->kind == SYS_EVENT_CLOSED && e->size == sizeof(uint64_t)) {
-            uint64_t seq;
-            memcpy(&seq, e->payload, sizeof seq);
-            if (seq != 0)
-                continue;
-            cell_event_remove(k);
-            return SYS_E_CLOSED;
-        }
-        if (e->kind != SYS_EVENT_MESSAGE)
+        if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port)
             continue;
         int64_t result;
         if (e->size > capacity || e->ncaps > 1
             || (e->ncaps && hcall(SYS_OP_MEM_MAP, e->caps[0], 0, 0, 0, 0, 0) < 0))
         {
             for (uint32_t i = 0; i < e->ncaps; i++)
-                g_mailbox_drop((int64_t)e->caps[i]);
+                g_bedrock_drop(e->caps[i]);
             result = SYS_E_INVALID;
         } else {
             memcpy(out, e->payload, e->size);
             *gift = e->ncaps ? (int64_t)e->caps[0] : 0;
             result = e->size;
         }
-        if (!saved)
-            cell_event_remove(k);
+        cell_event_remove(k);
         return result;
     }
-    return SYS_E_BUSY;
-}
-
-G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
-    *gift = 0;
-    int64_t result = mail_read_queued(port, out, capacity, gift);
-    if (result != SYS_E_BUSY)
-        return result;
-    int64_t poll = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, port, 1, 0, 0, 0, 0);
-    if (poll < 0 && poll != SYS_E_CLOSED && poll != SYS_E_BUSY)
-        return poll;
-    /* An older pull can also have delivered to this handle. */
-    result = mail_read_queued(port, out, capacity, gift);
-    return result == SYS_E_BUSY && poll == SYS_E_CLOSED ? SYS_E_CLOSED : result;
+    G_FAIL("mailbox: polled message missing from the CQ\n");
 }
 
 /* sendraw (lang.md 2): n bytes at p as one message on the channel h, with

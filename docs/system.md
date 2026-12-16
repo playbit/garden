@@ -111,6 +111,11 @@ On source boots the selected-slot message ends the
 [typed grant sequence](source.md#initial-grants-and-tests). The first
 cell can use `recv` without waiting for a quiet interval.
 
+The [receive contract](mailbox.md#explicit-demand) is part of the runtime
+identity. Bedrock checks the v2 digest before starting a loose binary and
+the v2 tag on a separately supplied runtime. A pinned slot continues to
+use its own checks and binaries.
+
 Staging selects the manifest’s G first cell for the structural boot
 type `type Startup = rec ready wchan int`. The first cell checks the
 same type in the root trailer. It starts `#system` with its own data,
@@ -161,8 +166,9 @@ rollback. Never reconstruct it from the printed name.
 ## Who owns the argument
 
 The program owns its [entry argument](lang.md#cells). The runtime registers
-incoming ends before global initialization. It retains no extra
-owner after delivery. If a helper drops the only request reader, the
+incoming ends before global initialization. Queued messages wait for
+explicit demand. The runtime retains no extra owner after delivery.
+If a helper drops the only request reader, the
 parent can observe closure while the worker still computes. Keep the
 Cell for the result.
 

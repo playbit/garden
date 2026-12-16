@@ -9,22 +9,12 @@ static uint8_t           piece[SYS_MSG_MAX];
 static uint64_t          replica;
 static uint64_t          peer_replica;
 
-/* Ask for a message only when the CQ runs dry. A counted receiver
- * also hears CLOSED if its peer exits partway through the reply. */
+/* Each reply consumes one credit. Skip unrelated events without asking again. */
 static const struct sys_event* peer_event(uint32_t kind) {
-    bool requested = false;
+    if (kind == SYS_EVENT_MESSAGE)
+        cell_msg_recv(peer, 1);
     for (;;) {
-        const struct sys_event* e = cell_event_next();
-        if (e == NULL) {
-            if (kind == SYS_EVENT_MESSAGE && !requested) {
-                cell_msg_recv(peer, 1);
-                requested = true;
-            }
-            /* Flush a pushed credit even if a standing delivery raced
-             * the empty check. cell_event_wait could skip the doorbell. */
-            (void)cell_wait();
-            continue;
-        }
+        const struct sys_event* e = cell_event_wait();
         if ((int64_t)e->endpoint == peer) {
             EXPECT(e->kind != SYS_EVENT_CLOSED, "peer closed");
             EXPECT(e->kind == kind, "unexpected peer event");

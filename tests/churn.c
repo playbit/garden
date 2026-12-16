@@ -88,8 +88,7 @@ static void said(const char* what, uint64_t rounds, uint64_t ns) {
 }
 
 /* Entry 2: two Channels, each one's RECV end and 4 MiB in the other's
- * queue, the cell counted with no credit on both so that it takes neither
- * itself. 1 when both sends went. */
+ * queue, neither receiver pulling. 1 when both sends went. */
 static int parked(void) {
     int64_t a1;
     int64_t b1;
@@ -100,11 +99,6 @@ static int parked(void) {
     int64_t m1 = cell_mem_create(4 * 1024 * 1024);
     int64_t m2 = cell_mem_create(4 * 1024 * 1024);
     if (a0 <= 0 || b0 <= 0 || m1 <= 0 || m2 <= 0) {
-        return 0;
-    }
-    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)a1, 0, 0, 0, 0, 0) != 0
-        || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)b1, 0, 0, 0, 0, 0) != 0)
-    {
         return 0;
     }
     int64_t into_b[2] = { a1, m1 };

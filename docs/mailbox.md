@@ -2,8 +2,8 @@
 
 Each direction of a Channel has a queue. SEND and RECV capabilities in
 tables and messages determine when it closes. Unbuffered sends complete
-when the receiver takes the message. [Explicit demand](#explicit-demand)
-will replace today's automatic delivery. Messages can carry moved or
+when the receiver takes the message. A reader supplies
+[explicit demand](#explicit-demand) before delivery. Messages can carry moved or
 loaned capabilities. Spawn starts a child with a first grant and
 returns a Cell handle.
 [Ring ABI](../cell/sys.h) · [Moves and loans](#5-handle-rights-moves-and-loans) ·
@@ -32,8 +32,8 @@ flowchart LR
     ER["receivers: RECV on E"]
   end
   A["cell A: a handle with SEND on F"] -- "MSG_SEND on F" --> EQ
-  EQ -- "taken into a CQ" --> B["cell B: RECV on E, standing"]
-  EQ -- "taken into a CQ, one credit" --> C["cell C: RECV on E, counted"]
+  EQ -- "taken into a CQ" --> B["cell B: RECV on E, one credit"]
+  EQ -- "taken into a CQ, one credit" --> C["cell C: RECV on E, two credits"]
   C -- "MSG_SEND on E" --> FQ
   FQ --> A
 ```
@@ -156,14 +156,14 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
 - **Closed for receivers:** no capability with SEND on F exists. The
   last SEND drop offers the messages queued at E in the same receiver
   rotation as a send. Any message that nobody can take stays queued.
-  Once the queue drains, every cell with credits outstanding on E gets one
-  `SYS_EVENT_CLOSED` and its credits are cleared. The event names the
-  handle of its last pull and carries an eight-byte zero. A new pull
+  Once the queue drains, each cell with active credits on E gets one
+  `SYS_EVENT_CLOSED` and those credits clear. A reserved reply becomes
+  active only on send completion. The event names the issuing handle
+  and carries an eight-byte zero. A new pull
   (`MSG_RECV`, section 4) on E returns `SYS_E_CLOSED` and produces the
   same event, so a pull pushed with a `WAIT` ends the `WAIT` even when
-  nobody reads the result. A standing cell's `WAIT` continues until
-  another event arrives. This is
-  lang.md 4's drain-then-None.
+  nobody reads the result. This is
+  the drain-then-None rule in [G](lang.md#channels-across-cells).
 - **Closed for senders:** no capability with RECV on E exists. `MSG_SEND`
   on F returns `SYS_E_CLOSED`, and the messages queued at E at that moment
   are discarded, since nobody can ever take them: every capability inside
@@ -434,10 +434,10 @@ sequenceDiagram
 
 ### Explicit demand
 
-**Decided, pending implementation.** Apply the
+Bedrock applies the
 [Channel ownership rule](concurrency.md#receiving-on-a-channel) to every
-Mailbox, including nested grants and boot endpoints. Keep the existing
-`MSG_RECV` operations. A credit is permission to deliver one message.
+Mailbox, including nested grants and boot endpoints. A credit is
+permission to deliver one message.
 
 | Action | Effect on delivery |
 | --- | --- |
@@ -463,73 +463,46 @@ argument directly. Receiving that argument requests nothing on the
 handles inside it. Device events and completion notices keep their own
 delivery rules.
 
-### Current ABI
+### Receive operations
 
-Until the [transition](cells_plan.md#explicit-receive-demand) lands,
-the following rules describe the two modes implemented by Bedrock.
+`MSG_RECV` (25) takes an endpoint handle with RECV in a, a count in b
+and zero in c through f. The flags are mutually exclusive. FIFO order
+holds within each direction. Programs must allow different orders
+across Channels. [Channels between machines](concurrency.md#61-channels-between-machines)
 
-- **Standing.** Every cell holding RECV on an endpoint starts standing on
-  it: messages flow to its CQ as the CQ has room, oldest first. The
-  order of one endpoint's messages is promised. Across the endpoints a
-  cell holds they come in the order Bedrock served their sends, which a
-  program must not rely on: two Channels may take two paths.
-  [Channels between machines](concurrency.md#61-channels-between-machines)
-- **Counted.** `MSG_RECV` 25: a = the endpoint handle (RECV), b = credits
-  to add, 1 to `SYS_CQ_ENTRIES`, c to f = 0; the flags are mutually exclusive.
-  `SYS_RECV_COUNTED` with b = 0 makes the cell counted. It preserves
-  outstanding credits and the handle their events name. The result shifted
-  right one bit identifies the cell's receiver for as long as it holds a
-  RECV slot for that endpoint. The number can be reused after the last
-  slot leaves. Bit zero certifies the sole, nondelegable reader of a bound
-  device port and no credit exists. The receive count includes grants in
-  transit and dormant lenders. Bedrock creates the port’s cell-side
-  grant once, and this handle cannot be cloned or passed on, so its holder
-  can reserve future arrivals on the port. When a handle that issued
-  `SYS_RECV_COUNTED` leaves the table, unused credits naming that handle
-  expire. Another slot can then read the next message at its own pace.
-  `SYS_RECV_CANCEL` with b = 0 clears the cell's credits on that endpoint
-  and returns 0. With b in 1 to `SYS_CQ_ENTRIES` it retires up to b unused
-  credits naming this handle and returns the actual number removed.
-  Events already posted and another handle's pulls are unaffected.
-  `SYS_RECV_NOW` polls for up to b queued messages (1 to `SYS_CQ_ENTRIES`).
-  Outstanding credits receive first on their existing handle. The result
-  counts the further MESSAGE events delivered on the polling handle. With
-  none, it returns `SYS_E_CLOSED` if drained and closed, `SYS_E_BUSY`
-  if another handle still owns credit, and 0 otherwise. CQ space bounds
-  each poll. It leaves no credit and posts no CLOSED of its own.
-  `SYS_RECV_IF_SENT`, with b = 1, ties the pull to the latest `MSG_SEND`
-  before it in the same doorbell that no such `MSG_RECV` followed yet:
-  a pending `SYS_MSG_OFFER` skips the pull even if the offer completes
-  before that slot runs. For other sends, the pull is made now when
-  that send completed at once (or has
-  completed since), and is left on its message when it is pending, made
-  as its TAKEN or CLOSED is owed, so that the event is on the CQ ahead of
-  any message the pull lets in, unless the handle has left the cell (a
-  later capability that took its value is pulled on only if it is to the
-  same endpoint) or
-  its credits are at the bound by then; behind a refused send, or none,
-  the op does nothing. A `WAIT` between the two that parks does not part
-  them: the drain that resumes is the same doorbell's. The slot is
-  checked as any `MSG_RECV`'s first,
-  its handle, rights and credits with this one within the bound. Its
-  result is 0 when the pull is not made now, and else any `MSG_RECV`'s
-  (0 again when a message that waited used the credit, so the result
-  does not tell whether the pull was made: it is made behind a send
-  whose result is 0, and by the time a pending post's TAKEN or CLOSED
-  is on the CQ), and
-  standing or counted the cell stays as it was until the pull is made
-  (combining flags is `SYS_E_INVALID`).
-  The first `MSG_RECV` a cell makes on an endpoint turns it from standing
-  to counted on that endpoint, for good: until it holds no capability on
-  the endpoint, after which a capability it gets again starts it standing
-  again. Each ordinary counted delivery consumes one credit. A pull that
-  adds credits returns the credits
-  outstanding once the op has delivered what they let in, or `SYS_E_CLOSED` when the direction is
-  closed for receivers and the queue is empty (the credits asked for
-  become one CLOSED event instead, section 2), or
-  `SYS_E_INVALID` when the outstanding credits would exceed
-  `SYS_CQ_ENTRIES`: a cell cannot hold more events than its CQ, so a
-  credit is a byte and the bound is the CQ's.
+- **Pull.** With no flags, add 1 to `SYS_CQ_ENTRIES` credits. One
+  handle owns the balance, including any reserved reply. A competing
+  handle gets `SYS_E_BUSY` until it drains or the owner cancels or
+  leaves. Exceeding the shared bound returns `SYS_E_INVALID`. The
+  result is the number of active credits left after delivery. On a
+  drained, closed direction the result is `SYS_E_CLOSED` and one
+  CLOSED event completes the active credits as CQ space permits.
+- **Identify.** `SYS_RECV_IDENTIFY` with b = 0 preserves all demand.
+  The result shifted right one bit identifies this receiver until
+  the cell loses its last RECV slot for the endpoint. Bit zero
+  certifies a sole nondelegable reader of a bound device port with
+  no demand. Grants in transit and dormant lenders count against
+  that certification.
+- **Cancel.** `SYS_RECV_CANCEL` with b = 0 retires all unused demand
+  of this handle and returns zero. With b from 1 to `SYS_CQ_ENTRIES`
+  it removes up to b credits, active first and reserved last, and
+  returns the number removed. Posted events and another handle's
+  balance stay intact.
+- **Poll.** `SYS_RECV_NOW` takes up to b messages immediately, from
+  1 to `SYS_CQ_ENTRIES`. Earlier credits receive first on their owner.
+  The result counts only additional MESSAGE events on the polling
+  handle. With none, it returns `SYS_E_CLOSED` if drained and closed,
+  `SYS_E_BUSY` for another owner's remaining demand, or zero. A
+  competing reservation returns busy before polling. The poll leaves
+  no credit and posts no CLOSED of its own.
+- **Reply.** `SYS_RECV_IF_SENT` with b = 1 consumes the latest send
+  in the same doorbell, even across a suspended WAIT. No send,
+  refusal or a pending OFFER yields zero without a pull. A completed
+  send performs a normal pull. An ordinary pending send reserves a
+  credit and returns zero. Its unique sequence activates that credit
+  after queuing TAKEN or CLOSED, unless the owner canceled it or left.
+  A second reservation returns `SYS_E_BUSY`. If the pull fails, the
+  send still stands. Retry just the receive after completion.
 - **A pull costs no exit.** A `MSG_RECV` pushed with `hcall_push` and
   flushed by the next `cell_wait` is one doorbell with the `WAIT`: Bedrock
   serves the pull, delivers what it can take, and the `WAIT` after it
@@ -546,7 +519,7 @@ the following rules describe the two modes implemented by Bedrock.
   long as a capability with RECV on that endpoint does, in a table or in
   transit.
 - **Takers and round robin.** A cell is a taker of E when it holds RECV on
-  E and is standing on it or has a credit on it. The oldest message at E
+  E and has credit or an immediate poll slot. The oldest message at E
   goes to a taker with room on its CQ; when several have room, the one
   after the last one served, a cursor per endpoint. A message nobody can
   take waits in the queue until a taker has room or a credit; a cell that
@@ -557,21 +530,16 @@ the following rules describe the two modes implemented by Bedrock.
   rotates between them for each queued message.
 - **A record for a cell and an endpoint**, `struct receiver` in
   `bedrock/cap.h`: how many of the cell's slots hold RECV on the endpoint,
-  whether the cell is counted there, its credits, and the handle the
-  event names, the latest pull's for a counted cell, and for a standing
-  cell its first slot for the endpoint; when that slot leaves the table,
-  another of the cell's slots for the endpoint, which the record lists,
-  so that no event names a handle the cell no longer holds. A cell that
-  holds two handles on one endpoint, or twenty, is one taker with one
-  credit count. The record is made with the cell's first slot for the
-  endpoint and goes with its last.
+  the owner of its credits, their count and the sequence of any send
+  reserving a reply. A cell holding twenty aliases is still one taker.
+  Its first RECV slot creates the record and its last removes it.
 - **The record lives in the receiving cell**, in its capability table,
   which has one for each slot: a cell holds RECV on no more endpoints
   than it has slots, so what bounds a cell's records is its table, and
   an endpoint has any number of capabilities with RECV and of cells
   holding them. Every slot with RECV on an endpoint names its cell's
   record, so that an op on a handle reaches the record without a search,
-  and the record lists those slots. The cell's records in use are a list
+  even with many aliases. The cell's records in use are a list
   of the cell's, which a delivery walks for the oldest message the cell
   may take: one record an endpoint the cell takes from, whatever else
   its table holds. A record never moves while it is in use.
@@ -594,11 +562,11 @@ flowchart LR
   subgraph C1["cell 1: its capability table"]
     S1["slot 3: RECV on E"]
     S2["slot 9: RECV on E"]
-    R1["record of E: recv_held 2, standing"]
+    R1["record of E: recv_held 2, no credit"]
   end
   subgraph C4["cell 4: its capability table"]
     S4["slot 5: RECV on E"]
-    R4["record of E: recv_held 1, counted, 1 credit, the handle of its last pull"]
+    R4["record of E: recv_held 1, one credit on slot 5"]
   end
   S1 --> R1
   S2 --> R1
@@ -957,7 +925,7 @@ sequenceDiagram
 ## 7) The ABI
 
 Every constant has its "why this value" comment in `cell/sys.h`; the
-"Protocol" comment there covers standing and counted receivers, TAKEN
+"Protocol" comment there covers explicit demand, TAKEN
 and CLOSED.
 
 | What | Number | Why |
@@ -973,9 +941,9 @@ and CLOSED.
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
 | `SYS_MSG_ROOM` | 2 | `MSG_SEND`'s slot flag, the next bit after `SYS_MSG_NOW` |
 | `SYS_MSG_OFFER` | 4 | next bit after ROOM, used with ROOM for ordinary sends |
-| `SYS_RECV_CANCEL` | 1 | clear all credit or retire a bounded number of unused pulls on the delivery handle |
+| `SYS_RECV_CANCEL` | 1 | retire unused demand on this handle |
 | `SYS_RECV_IF_SENT` | 2 | `MSG_RECV`'s slot flag, the next bit |
-| `SYS_RECV_COUNTED` | 4 | `MSG_RECV`'s slot flag, the next bit |
+| `SYS_RECV_IDENTIFY` | 4 | query receiver identity and sole port ownership |
 | `SYS_RECV_NOW` | 8 | `MSG_RECV`'s slot flag, the next bit |
 | `SYS_MSG_CAPS` | 8 | section 5 |
 | `SYS_MSG_MAX` | 4000 | a page less the 96-byte header |
@@ -1006,8 +974,7 @@ flowchart TB
 
 - `struct sys_boot_info` is 120 bytes. Its final words are the entry,
   startup flags, snapshot binding and granted boot Channel directions.
-- `SYS_RIGHT_RECV`'s comment: "messages sent to it reach the cell:
-  standing, or by MSG_RECV".
+- `SYS_RIGHT_RECV` permits requests for messages on this endpoint.
 - `struct sys_inspect_cap`: a Cell's `size` is the cell's
   index, its `peer` -1; a Channel's `peer` is the object of its other
   endpoint, which a capability to that end has as its `object`
@@ -1020,7 +987,7 @@ flowchart TB
   the message or dropped the last holder; a cell asleep in `WAIT` wakes
   for them. The deadlock rule: a cell waiting for TAKEN is a
   cell in `WAIT`, and a run where every live cell waits with no port,
-  input, display or flush pending is a deadlock, which a counted cell with
+  input, display or flush pending is a deadlock, which a cell with
   no credit and a sender pending to it is. A cell flagged to stop counts
   as one that can act, whatever it was doing: the stop makes a waiting
   cell runnable (section 6).
@@ -1073,9 +1040,10 @@ flowchart TB
 - **Fixed limits, static allocation.** The counts, the lists' heads and
   the cursors are in the object table; the receivers' records, with the
   credits and pull handles, in each cell's capability table, as many as
-  its slots and three more, for the ports' ends that init is counted on
-  before it holds them (`bedrock/main.c`, `give_port`); the notes in
-  `struct cell`; the
+  its slots. Each `struct cell` holds its notes. Bedrock keeps test-line
+  binary grants after WORDS in order, filling the boot queue as init
+  pulls. Up to eleven descriptors hold the remaining objects. Discarding
+  the queue releases the unsent holds too. A source boot has none. The
   binary objects, one per booted binary, each from the pool of the
   objects under 2 MiB, or a mapping of its own for a binary of 2 MiB or
   more. Nothing allocates on the cell-to-Bedrock path.
@@ -1162,10 +1130,10 @@ limit and one CLOSED per receiving cell are the baseline for the
   holds READ.
 - **G.** [Placement](concurrency.md#channel-placement) chooses the queue
   at creation. The [language contract](lang.md#channels-across-cells)
-  defines transfer, cancellation and prefetch. On import the runtime
-  currently calls `SYS_RECV_COUNTED` to stop standing delivery. It also
-  uses the result to identify aliases and check for a sole device reader.
-  [Explicit demand](#explicit-demand) removes the need to switch modes.
+  defines transfer, cancellation and prefetch. Imported readers query identity for
+  alias coordination and sole device ownership. A new local pair needs
+  this query only before duplicating its reader for transfer. A raw
+  Mailbox can be passed on without importing its queued grants.
 - **Aliases.** When a pull's handle leaves, G can reroute unread shared
   deliveries in the cell to a surviving reader and replace unused demand
   there. Explicit polls stay with the polling record. G retries deferred
@@ -1182,7 +1150,7 @@ Pair Hello with `./run.sh _build/tests/ping.bin _build/tests/pong.bin`.
 Record round-trip time and exits per cell to check that a pull batched
 with a wait costs no extra exit. The [original B2 measurements](measurements/lang-b2-mailbox.md)
 cover the nested KVM backend. Use matched builds on the current backend
-for the [receive transition](cells_plan.md#explicit-receive-demand).
+for [explicit demand](measurements/mailbox-demand.md).
 
 ## 11) Acceptance
 
@@ -1210,8 +1178,9 @@ for the [receive transition](cells_plan.md#explicit-receive-demand).
    page, which serves no slot; the knock on the boot Channel when it has
    one, waking `tests/wait`.
 2. **`tests/ping` and `tests/pong`** on the mailbox API: the pattern through
-   a READ clone, 1,000 round trips standing, 1,000 with the send and the
-   `WAIT` in one doorbell and 1,000 counted, each printed; `pong` reads
+   a READ clone, 1,000 round trips with ten replies per pull, 1,000
+   with the same window and send and WAIT batched, then 1,000 pulling
+   each reply separately. `pong` reads
    `ping`'s last message after `ping` exited.
 3. **`tests/readonly`** gets its READ-only handle from `CAP_CLONE`, writes
    through it, and the run ends with the fault record.
@@ -1257,9 +1226,8 @@ Decision 5 tracks the change to receiving.
    it: Bedrock cannot see the cell's scheduler, and a rendezvous that waited
    for a coroutine would make a cell's progress depend on another cell's
    program (section 1).
-5. **[Explicit demand](#explicit-demand) replaces standing delivery.**
-   A cell can forward a reader without consuming its messages.
-   [Current ABI](#current-abi) describes the implementation during the transition.
+5. **[Explicit demand](#explicit-demand) preserves forwarding.**
+   A cell can pass on a reader without consuming its messages.
 6. **Delegation is explicit.** A transfer moves or lends one handle with
    the rights its sender selects. Duplication checks the object's allowed
    access rights (section 5).

@@ -202,9 +202,6 @@ static void events(void) {
     int64_t q0 = cell_channel_create(
         1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &q1);
     EXPECT(q0 > 0, "a Channel to hold the Cell handle");
-    EXPECT(
-        hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)q1, 0, 0, 0, 0, 0) == 0,
-        "no credit");
     EXPECT(cell_msg_send(q0, NULL, 0, &cell, 1, 0) == 0, "the Cell handle into the buffer");
     EXPECT(cell_msg_send(go, "\x09", 1, NULL, 0, 0) == 0, "the code 9");
     e = cell_event_wait(); /* teardown closes the writer while the Cell is in transit */
@@ -291,9 +288,6 @@ static void parent(void) {
     int64_t q0 = cell_channel_create(
         1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &q1);
     EXPECT(q0 > 0, "a Channel to park the Cell handle in");
-    EXPECT(
-        hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)q1, 0, 0, 0, 0, 0) == 0,
-        "no credit");
     EXPECT(cell_msg_send(q0, NULL, 0, &discarded, 1, 0) == 0, "the Cell handle into the buffer");
     settle();
     EXPECT(cell_cap_drop(q1) == 0, "the last RECV dropped: the message is discarded");

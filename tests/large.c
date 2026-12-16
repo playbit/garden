@@ -141,13 +141,11 @@ static _Noreturn void work(uint64_t entry) {
         result = cell_msg_send(out, "k", 1, &h, 1, 0);
     } else {
         /* A send nobody can take: a Channel of depth 0 whose receiver, this
-         * cell, has no credit, asked for now. */
+         * cell, never pulls. */
         int64_t s;
         int64_t recv = cell_channel_create(
             0, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &s);
-        if (recv <= 0
-            || hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)recv, 0, 0, 0, 0, 0) != 0)
-        {
+        if (recv <= 0) {
             fail("the Channel of the refused send");
         }
         t5 = cell_ticks();

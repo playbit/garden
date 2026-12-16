@@ -95,15 +95,6 @@ Steps 1–4 and 5a ship today. Keep the desktop `Services` record frozen.
 | 4b–4d. [Offline G boot](system.md#booting-a-staged-system-offline) | [Reader and installation](running.md#read-a-staged-binary-from-g), [offline recovery](running.md#confirm-and-recover-offline), [reader costs](measurements/g4-cache-reader.md) |
 | 5a. [Supervise Home and lend Display and scene Memory](source.md#desktop-recovery) | [Presentation, stale replies, replacement, data and exits](../tests/desktop-start.py), [refusal and cancellation](../src/tests/display_lend.g) |
 
-**B2 follow-up to 4a.** Init must [request the grants](cells_plan.md#explicit-receive-demand).
-Today a test-line boot uses init's completion queue before init runs to
-free FIFO space for up to 11 binaries. Compare a finite Channel carrying
-the binary grants (pass its reader with `WORDS`, then drain to close)
-with feeding unsent grants into the existing FIFO as init pulls. Measure
-temporary storage and compare cleanup on early exit. Keep the simpler
-bounded producer. Check all 11 binaries and ordinary source boot with
-none. Keep the queue bounds and avoid extra state on a source boot.
-
 #### Remaining work
 
 [Local recipe](running.md#boot-a-local-g-system),

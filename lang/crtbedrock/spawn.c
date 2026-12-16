@@ -59,6 +59,7 @@ G_RT int64_t g_resolve_program(const uint8_t* code, const uint8_t* type) {
     if (reply <= 0)
         return reply;
     struct g_co* co = &g_cos[g_current];
+    g_pull_push(reply, 1);
     co->task = reply;
     co->status = G_WAIT_PROGRAM;
     g_spawns++;

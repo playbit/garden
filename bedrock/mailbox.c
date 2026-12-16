@@ -605,15 +605,12 @@ int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
 }
 
 /* Is k, whose record of an endpoint r is, a taker of it (docs/mailbox.md
- * 4): live, holding RECV on it, and standing there or with a credit? */
+ * 4): live, holding RECV on it, and with a credit? */
 static int taker(const struct receiver* r, const struct cell* k) {
     if (k->state != CELL_RUNNABLE && k->state != CELL_WAITING) {
         return 0;
     }
-    if (r->recv_held == 0) {
-        return 0; /* counted ahead of a capability that has not come */
-    }
-    return !r->counted || r->credit != 0;
+    return r->credit != 0;
 }
 
 /* The oldest message queued at any endpoint the cell may take from now,
@@ -636,7 +633,7 @@ static struct message* oldest_takeable(
     struct message* best = NULL;
     *taker = NULL;
     *closed = NULL;
-    uint32_t made = c->caps.top - 1 + CAP_AHEAD_MAX;
+    uint32_t made = c->caps.top - 1;
     uint32_t n = 0;
     for (struct receiver* r = cap_records_first(&c->caps); r != NULL;
          r = cap_records_next(&c->caps, r))
@@ -644,8 +641,8 @@ static struct message* oldest_takeable(
         if (n++ == made) {
             bedrock_die("bug: a cell's records in use are more than its table made");
         }
-        if (r->recv_held == 0 || (r->counted && r->credit == 0 && r != once)) {
-            continue; /* counted ahead of a capability that has not come, or no credit */
+        if (r->credit == 0 && r != once) {
+            continue;
         }
         struct queue*   q = object_queue(r->object);
         struct message* m = queue_peek(q);
@@ -654,13 +651,13 @@ static struct message* oldest_takeable(
                 best = m;
                 *taker = r;
             }
-        } else if (q->room_slot != 0 && (!r->counted || r->credit != 0)) {
+        } else if (q->room_slot != 0 && r->credit != 0) {
             /* A one-shot poll cannot take a later send. Otherwise this
              * same walk sees new credits, new holders and CQ releases.
              * Delivery defers the notes until after this walk. */
             cell_tell_room(r->object);
         } else if (
-            *closed == NULL && r->counted && r->credit != 0
+            *closed == NULL && r->credit != 0
             && object_at(object_at(r->object)->peer)->senders == 0)
         {
             *closed = r;
@@ -669,30 +666,20 @@ static struct message* oldest_takeable(
     return best;
 }
 
-/* The pull a MSG_RECV with SYS_RECV_IF_SENT left on k's pending send
- * (op_msg_recv), made as the send completes: one credit on the endpoint
- * of handle, as the op makes at once behind a send that completed at once,
- * unless the handle has left k's table or holds RECV no more, or its
- * record's credits are at their bound. A send may stay pending for as
- * long as its peer likes, and a handle's value comes back once the table
- * has gone round its generations (cell/sys.h, SYS_HANDLE): a capability
- * that took the value since is pulled on only if it is one to the same
- * endpoint, object, so that no credit goes out on an endpoint the cell
- * never asked on (sends_forget does as much for the handle a TAKEN
- * names). The delivery that follows the note finds the credit; the record
- * moves nowhere, since adding a credit takes no slot. */
-static void pull_after_send(struct cell* k, uint64_t handle, uint32_t object) {
-    struct cap* ep = cap_lookup(&k->caps, handle, SYS_OBJ_CHANNEL);
-    if (ep == NULL || ep->object != object || (ep->rights & SYS_RIGHT_RECV) == 0) {
+/* A pending send reserves a credit but cannot spend it before its note.
+ * A cancel or slot departure clears the reservation. The sequence is
+ * unique even if a handle and its endpoint have both been reused. */
+static void pull_after_send(struct cell* k, const struct message* m) {
+    struct cap* ep = cap_lookup(&k->caps, m->then_pull, SYS_OBJ_CHANNEL);
+    if (!ep || !(ep->rights & SYS_RIGHT_RECV))
         return;
-    }
     struct receiver* r = cap_receiver(&k->caps, ep);
-    if (r->credit >= SYS_CQ_ENTRIES) {
+    if (r->deferred != m->seq)
         return;
-    }
-    r->counted = 1;
+    if (r->pull_handle != m->then_pull || r->credit >= SYS_CQ_ENTRIES)
+        bedrock_die("bug: lost a reserved reply credit");
+    r->deferred = 0;
     r->credit++;
-    r->pull_handle = handle;
 }
 
 /* A send completed, or its message was discarded (docs/mailbox.md 3): the
@@ -726,7 +713,7 @@ static void note_push(struct message* m, uint32_t kind) {
     n->seq = m->seq;
     k->note_count++;
     if (m->then_pull != 0) {
-        pull_after_send(k, m->then_pull, m->then_object);
+        pull_after_send(k, m);
     }
     deliver_and_wake(k);
 }
@@ -909,7 +896,7 @@ static void tell_if_closed(const struct object* o) {
     for (const struct receiver* r = o->recv_first; r != NULL; r = r->next) {
         if (n++ == bedrock_cell_count)
             bedrock_die("bug: an endpoint lists more receivers than cells");
-        if (r->recv_held && r->counted && r->credit)
+        if (r->credit)
             deliver_later(bedrock_cell(r->cell));
     }
 }
@@ -1237,9 +1224,9 @@ static int deliver_message(struct cell* c, struct sys_event* e, struct receive_p
     }
     if (polled) {
         poll->remaining--;
-    } else if (r->counted) {
+    } else {
         if (r->credit == 0) {
-            bedrock_die("bug: a counted cell took a message without a credit");
+            bedrock_die("bug: a cell took a message without a credit");
         }
         r->credit--;
     }
@@ -1384,8 +1371,6 @@ int64_t mailbox_page_request(struct cell* c, const struct sys_slot* s) {
     int64_t h = cell_cap_give(c, rx, SYS_RIGHT_RECV);
     if (h < 0)
         bedrock_die("bug: no slot for reserved pager reply");
-    struct cap* k = cap_lookup(&c->caps, h, SYS_OBJ_CHANNEL);
-    cap_receiver(&c->caps, k)->counted = 1;
     struct sys_asset_page page = { .offset = s->b };
     struct msg_cap        reply = { .object = tx, .rights = SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE };
     object_hold(tx, reply.rights);
@@ -1447,9 +1432,9 @@ static void offer(uint32_t e) {
     struct queue*  q = object_queue(e);
     if (o->recv_first) {
         struct cell* c = bedrock_cell(o->recv_first->cell);
-        if (c->page_reply && o->recv_first->pull_handle == (uint64_t)c->page_reply
-            && c->state == CELL_WAITING)
-        {
+        struct cap*  reply =
+            c->page_reply ? cap_lookup(&c->caps, c->page_reply, SYS_OBJ_CHANNEL) : NULL;
+        if (reply && reply->object == e && c->state == CELL_WAITING) {
             bedrock_cell_state_set(c, CELL_RUNNABLE);
             cell_wake(c);
         }
@@ -1820,20 +1805,42 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     return result;
 }
 
-/* MSG_RECV (docs/mailbox.md 4): b credits on the endpoint a, the cell
- * counted there from now (Decision 5 of docs/mailbox.md 13: standing by
- * default, counted by opt-in, for good); with SYS_RECV_CANCEL and b = 0,
- * its credits cleared. What the credits let it take is delivered now, so
- * that a WAIT in the same doorbell finds it. With SYS_RECV_IF_SENT, the
- * pull follows the latest MSG_SEND of this doorbell that no such MSG_RECV
- * followed yet: made now if the send has completed,
- * left on its message if it is pending, to be made
- * when the send completes (note_push), and nothing if it was refused or
- * there is none, once the slot is found well formed, b = 1. */
+/* Retire live credits first, then a reply still waiting for its send.
+ * b = 0 cancels the handle's whole balance and returns zero. */
+static int64_t cancel_pull(struct receiver* r, uint64_t handle, uint64_t count) {
+    if (count > SYS_CQ_ENTRIES)
+        return SYS_E_INVALID;
+    if (r->pull_handle != handle)
+        return 0;
+    uint8_t remove = !count || count >= r->credit ? r->credit : (uint8_t)count;
+    r->credit -= remove;
+    if (r->deferred && (!count || count > remove)) {
+        r->deferred = 0;
+        remove++;
+    }
+    return count ? remove : 0;
+}
+
+/* A poll may use only slots left after older credits have received. */
+static int64_t poll_receiver(struct cell* c, struct receiver* r, const struct sys_slot* s) {
+    if (r->deferred && r->pull_handle != s->a)
+        return SYS_E_BUSY;
+    struct receive_poll poll = { .receiver = r, .handle = s->a, .remaining = (uint32_t)s->b };
+    run_delivery(c, UINT32_MAX, &poll);
+    if (poll.remaining < s->b)
+        return (int64_t)(s->b - poll.remaining);
+    if (object_queue(r->object)->count == 0 && object_at(object_at(r->object)->peer)->senders == 0)
+        return SYS_E_CLOSED;
+    return r->credit && r->pull_handle != s->a ? SYS_E_BUSY : 0;
+}
+
+/* A handle owns its balance until it drains or leaves. Keep one pending
+ * reply sequence per receiver. A second conditional send may retry its
+ * receive after completion, without repeating the send. */
 int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     if ((s->c | s->d | s->e | s->f) != 0
         || (s->flags != 0 && s->flags != SYS_RECV_CANCEL && s->flags != SYS_RECV_IF_SENT
-            && s->flags != SYS_RECV_COUNTED && s->flags != SYS_RECV_NOW))
+            && s->flags != SYS_RECV_IDENTIFY && s->flags != SYS_RECV_NOW))
     {
         return SYS_E_INVALID;
     }
@@ -1846,76 +1853,54 @@ int64_t op_msg_recv(struct cell* c, const struct sys_slot* s) {
     }
     const struct object* o = object_at(ep->object);
     struct receiver*     r = cap_receiver(&c->caps, ep); /* the handle's slot's own: no search */
-    if (s->flags == SYS_RECV_CANCEL && s->b != 0) {
-        if (s->b > SYS_CQ_ENTRIES)
+    if (s->flags == SYS_RECV_CANCEL)
+        return cancel_pull(r, s->a, s->b);
+    if (s->flags == SYS_RECV_IDENTIFY) {
+        if (s->b != 0)
             return SYS_E_INVALID;
-        if (r->pull_handle != s->a)
-            return 0;
-        uint8_t remove = r->credit < s->b ? r->credit : (uint8_t)s->b;
-        r->credit -= remove;
-        return remove;
-    }
-    if (s->flags == SYS_RECV_COUNTED || s->flags == SYS_RECV_CANCEL) {
-        if (s->b != 0) {
-            return SYS_E_INVALID;
-        }
-        r->counted = 1;
-        if (s->flags == SYS_RECV_CANCEL) {
-            r->credit = 0;
-            r->pull_handle = s->a;
-            return 0;
-        }
         /* give_port sends the cell side once. receivers includes RECV in
          * other cells, in transit and held by a dormant lender. A sole
          * nondelegable handle cannot acquire an alias while held. Require
-         * zero credit too: an earlier slot may have left its pull here. */
-        ep->scoped_pull = true;
+         * zero credit too: this handle may already have requested data. */
         bool sole = !(ep->rights & SYS_RIGHT_DELEGATE) && o->receivers == 1 && !o->dormant_receivers
-                 && !r->credit && port_of_endpoint(o->peer) != PORT_COUNT;
+                 && !r->credit && !r->deferred && port_of_endpoint(o->peer) != PORT_COUNT;
         return ((int64_t)ep->receiver << 1) | sole;
     }
     if (s->b == 0 || s->b > SYS_CQ_ENTRIES) {
         return SYS_E_INVALID;
     }
-    if (s->flags == SYS_RECV_NOW) {
-        struct receive_poll poll = { .receiver = r, .handle = s->a, .remaining = (uint32_t)s->b };
-        r->counted = 1;
-        run_delivery(c, UINT32_MAX, &poll);
-        if (poll.remaining < s->b)
-            return (int64_t)(s->b - poll.remaining);
-        if (object_queue(r->object)->count == 0
-            && object_at(object_at(r->object)->peer)->senders == 0)
-            return SYS_E_CLOSED;
-        return r->credit && r->pull_handle != s->a ? SYS_E_BUSY : 0;
-    }
-    if (r->credit + s->b > SYS_CQ_ENTRIES) {
-        return SYS_E_INVALID; /* a cell cannot hold more events than its CQ */
-    }
-    if ((s->flags & SYS_RECV_IF_SENT) != 0) {
-        if (s->b != 1) {
-            return SYS_E_INVALID; /* a pending send's message holds one credit's pull */
-        }
-        struct message* m = c->send_waits;
-        int             accepted = c->send_accepted;
+    if (s->flags == SYS_RECV_NOW)
+        return poll_receiver(c, r, s);
+    struct message* pending = NULL;
+    if (s->flags == SYS_RECV_IF_SENT) {
+        if (s->b != 1)
+            return SYS_E_INVALID;
+        pending = c->send_waits;
+        int accepted = c->send_accepted;
         c->send_accepted = 0;
         c->send_waits = NULL;
-        if (m != NULL) {
-            if (!m->pending)
-                bedrock_die("bug: deferred pull on a completed message");
-            m->then_pull = s->a; /* its TAKEN or CLOSED makes the pull */
-            m->then_object = ep->object;
-            return 0;
-        }
-        if (!accepted) {
-            return 0; /* nothing was sent, or the send was refused */
-        }
+        if (!accepted)
+            return 0; /* refused, withdrawable offer or no send */
+    }
+    if ((r->credit || r->deferred) && r->pull_handle != s->a)
+        return SYS_E_BUSY;
+    if (pending && r->deferred)
+        return SYS_E_BUSY;
+    if (r->credit + (r->deferred != 0) + s->b > SYS_CQ_ENTRIES)
+        return SYS_E_INVALID;
+    if (pending) {
+        if (!pending->pending)
+            bedrock_die("bug: deferred pull on a completed message");
+        pending->then_pull = s->a;
+        r->pull_handle = s->a;
+        r->deferred = pending->seq;
+        return 0;
     }
     /* Closed for receivers and drained at the pull: nothing will ever
      * come (docs/mailbox.md 2), so the credits become the CLOSED event
      * the delivery below puts on the CQ, which ends a WAIT a pushed pull
      * came with, and the op says so too (Decision 17 of docs/mailbox.md 13). */
     int closed = object_queue(ep->object)->count == 0 && object_at(o->peer)->senders == 0;
-    r->counted = 1;
     r->credit += (uint8_t)s->b;
     r->pull_handle = s->a;
     mailbox_deliver(c);
@@ -2122,7 +2107,7 @@ void cell_caps_end(struct cell* c) {
     for (struct receiver* r = cap_records_first(&c->caps); r != NULL;
          r = cap_records_next(&c->caps, r))
     {
-        if (checked++ == c->caps.top - 1 + CAP_AHEAD_MAX) {
+        if (checked++ == c->caps.top - 1) {
             bedrock_die("bug: a cell's records in use are more than its table made");
         }
         endpoint_check(r->object);
@@ -2134,13 +2119,6 @@ void cell_caps_end(struct cell* c) {
         }
         cell_cap_close(c, k);
     }
-    /* No record of the cell's is in an endpoint's list from here. Before
-     * the discards below, which free an endpoint nothing holds any more:
-     * a record names its endpoint by index, and one the cell was counted
-     * ahead by has no slot to keep the entry. Today the only such record
-     * is init's of a port's end, whose pair stays for the run, since Bedrock
-     * never drops its own end (bedrock/main.c, give_port): so the order is a
-     * precaution today, and endpoint_pair_free checks what it is for. */
     cap_table_release(c);
     if (c->assets)
         cap_release(c->assets - 1, SYS_RIGHT_READ);

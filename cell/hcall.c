@@ -264,7 +264,8 @@ int64_t cell_msg_send_wait(
 }
 
 void cell_msg_recv(int64_t endpoint, uint64_t credits) {
-    cell_assert(pull_count < SYS_CQ_ENTRIES);
+    if (pull_count == SYS_CQ_ENTRIES)
+        hcall_flush();
     uint32_t pos = ring_enqueue(SYS_OP_MSG_RECV, (uint64_t)endpoint, credits, 0, 0, 0, 0);
     pull_slots[pull_count++] = pos;
 }

@@ -5,14 +5,10 @@
  * byte. Then it replies one byte to every message until a zero-length
  * one, and exits 0: to a 'b' with the reply and the WAIT for the next
  * message in one doorbell (cell_msg_send_wait, docs/mailbox.md 3), so that
- * a round is one exit a side where it is two; standing on the Channel
- * until a message's byte is 'c', from which it pulls instead, a MSG_RECV
- * of one credit pushed before each WAIT and flushed by its doorbell
- * (docs/mailbox.md 4), so that the pull costs no exit. Bedrock's summary shows
- * both. While ping fills its object,
- * pong is inside WAIT and is not run: its exit count shows that too.
- * ping's last message, the zero-length one, is read after ping has
- * exited: what is queued is delivered after the last sender is gone. */
+ * a round is one exit a side. Keep one or ten credits in flight as ping does. While ping fills its
+ * object, pong is inside WAIT and is not run: its exit count shows that too. ping's last message,
+ * the zero-length one, is read after ping has exited: what is queued is delivered after the last
+ * sender is gone. */
 #include "cell/cell.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
@@ -39,6 +35,7 @@ void cell_main(const struct sys_boot_info* boot) {
     if (ep == 0) {
         fail("no boot Channel: run ping and pong together");
     }
+    cell_msg_recv(ep, 1);
     const struct sys_event* e = cell_event_wait();
     if (e->size != 16 || e->ncaps != 1) {
         fail("the first message");
@@ -65,23 +62,22 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_msg_send(ep, "p", 1, NULL, 0, 0) != 0) {
         fail("the first reply");
     }
-    int counted = 0;
+    uint32_t left = 1;
+    cell_msg_recv(ep, left);
     for (;;) {
-        if (counted) {
-            cell_msg_recv(ep, 1); /* flushed by the WAIT's doorbell */
-        }
         e = cell_event_wait(); /* no WAIT of its own after a batched reply */
         if (e->kind != SYS_EVENT_MESSAGE) {
             fail("an event that is not a message");
         }
         uint32_t size = e->size;
         uint8_t  how = size == 0 ? 0 : e->payload[0];
-        if (how == 'c') {
-            counted = 1;
-        }
         cell_event_done();
         if (size == 0) {
             break; /* ping is done */
+        }
+        if (--left == 0) {
+            left = how == 'c' ? 1 : 10;
+            cell_msg_recv(ep, left);
         }
         int64_t sent = how == 'b' ? cell_msg_send_wait(ep, "p", 1, NULL, 0, 0)
                                   : cell_msg_send(ep, "p", 1, NULL, 0, 0);

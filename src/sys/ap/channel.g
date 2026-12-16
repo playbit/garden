@@ -249,9 +249,9 @@ fn serve keeper std.vault.Link, name arr 32 byte, port sys.link.Port H T -> int 
   if !ok || version != epoch then return 0
   var target = port
   var hello = Hello { }
-  if let ready = target.ready then {
+  if let input = target.input then {
     hello.near = true
-    target.ready = Some ready
+    target.input = Some input
   }
   if !randombytes hello.nonce then return 0
   let incoming, frames = channel arr byte 4

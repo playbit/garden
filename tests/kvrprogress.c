@@ -59,7 +59,6 @@ struct ids {
 static void enqueue(int64_t port, int64_t root, const uint64_t id[2], bool deliver) {
     int64_t caps[2];
     int64_t reader = channel(&caps[0]);
-    CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, reader, 0, 0, 0, 0, 0) == 0);
     caps[1] = cell_space_open(root, id);
     CHECK(caps[1] > 0);
     int64_t sender = cell_fork(2, NULL, 0, caps, 2);

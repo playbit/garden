@@ -59,7 +59,6 @@ static void local(void) {
     returned(m);
     volatile uint32_t* after = cell_mem_map(m, &info);
     REQUIRE(after != NULL && after != before && *after == 42);
-    REQUIRE(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)rx, 0, 0, 0, 0, 0) == 0);
     REQUIRE(attach(tx, m, SYS_RIGHT_READ, SYS_CAP_LEND) == 0);
     REQUIRE(cell_cap_drop(rx) == 0);
     returned(m);
@@ -129,7 +128,6 @@ static void abandoned_cycle(void) {
     int64_t tx0 = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &rx0);
     int64_t tx1 = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &rx1);
     REQUIRE(tx0 > 0 && tx1 > 0);
-    REQUIRE(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)rx1, 0, 0, 0, 0, 0) == 0);
     REQUIRE(attach(tx1, rx0, SYS_RIGHT_RECV, SYS_CAP_LEND) == 0);
     REQUIRE(attach(tx0, rx1, SYS_RIGHT_RECV, SYS_CAP_MOVE) == 0);
     REQUIRE(cell_cap_drop(rx0) == 0);
