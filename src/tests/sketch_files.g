@@ -43,26 +43,36 @@ fn close o sketch.file.Owner = {
   assert try await try child == 0
 }
 
--- Lose only the answer to SYNC. Reconnection must recover the receipt
--- without overwriting another revision or publishing the same edit twice.
-fn interrupt grant std.fs.Session, requests rchan std.fs.Request, answers wchan std.fs.Reply = {
+-- For the power cut, signal on receiving SYNC after the acknowledged
+-- PUT. For receipt recovery let the service commit and lose its reply.
+fn interrupt grant std.fs.Session, requests rchan std.fs.Request, answers wchan std.fs.Reply, cut bool = {
   var s = grant
   for q in requests {
     use std.fs
     let closing = q.op == fs.CLOSE && q.mode == fs.SYNC
+    if cut && closing then print "named: publishing\n"
     let r = fs.call (ref s) q
     assert r.status == fs.Ok
-    if closing then return
+    if !cut && closing then return
     try send answers r
   }
 }
 
 fn drawings root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
   use std.fs sketch.file sketch.drawing
-  let a, cove = file.create s "Drawings/Cypress Cove" entry
-  let b, house = file.create s "Drawings/Summer House" entry
-  assert a == fs.Ok && b == fs.Ok && cove.target.file != house.target.file
-  let again, _ = file.create s "Drawings/Summer House" entry
+  let a, cove = file.create s "Drawings/Cypress Cove" entry (file.request ())
+  let proxy, incoming = channel fs.Request 1
+  let output, replies = channel fs.Reply 1
+  let _ = spawn coro interrupt (fs_client.connected root) incoming output false
+  var session = fs.Session { Some proxy, Some replies, false }
+  let id = file.request ()
+  let b, _ = file.create (ref session) "Drawings/Summer House" entry id
+  assert a == fs.Ok && b == fs.Offline
+  let receipt = fs.recover s id
+  let house = opened s "Drawings/Summer House"
+  assert receipt.status == fs.Ok && receipt.info.file == house.target.file && fs.same receipt.info.revision house.revision
+  assert cove.target.file != house.target.file
+  let again, _ = file.create s "Drawings/Summer House" entry (file.request ())
   assert again == fs.Occupied
   var scoped = fs_namespace.delegated root cove.target.file
   assert (fs.replace scoped house.target house.revision).status == fs.Missing
@@ -73,10 +83,13 @@ fn drawings root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
   drop scoped
   var first = owner root cove
   var other = owner root house
+  var stalled = drawing.open (ref first.book) false
   try send first.book.edit drawing.Line { line 0 1 }
+  assert (try recv stalled.updates).len == 0
   try send other.book.edit drawing.Line { line 0 2 }
   assert (opened s "Drawings/Cypress Cove").count == 0
   let committed = lift (ref first) 1 fs.Ok
+  assert (try recv stalled.updates).len == 1
   let _ = lift (ref other) 1 fs.Ok
   close first
   close other
@@ -120,7 +133,7 @@ fn drawings root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
   assert unchanged.count == 1 && (opened s "Drawings/Private").count == 1
   let tx, requests = channel fs.Request 1
   let answers, rx = channel fs.Reply 1
-  let _ = spawn coro interrupt (fs_namespace.delegated root duplicate.file) requests answers
+  let _ = spawn coro interrupt (fs_namespace.delegated root duplicate.file) requests answers false
   let unknown = file.check (ref experiment) (Some fs.Session { Some tx, Some rx, false })
   assert unknown.status == fs.Offline && unknown.saved.count == 1
   let published = opened s "Drawings/Private"
@@ -135,7 +148,7 @@ fn drawings root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
 -- A damaged body must never become an editable blank page.
 fn malformed root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
   use sketch.file std.fs
-  let status, record = file.create s "Bad" entry
+  let status, record = file.create s "Bad" entry (file.request ())
   assert status == fs.Ok
   var bytes = arr 43 byte
   store bytes 0 file.Header { file.VERSION, entry }
@@ -155,7 +168,7 @@ fn malformed root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
 
 fn measure root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
   use sketch.drawing sketch.file std.fs
-  let status, r = file.create s "Measure" entry
+  let status, r = file.create s "Measure" entry (file.request ())
   assert status == fs.Ok
   var o = owner root r
   var n = 0
@@ -202,7 +215,7 @@ fn pin state ref sys.gateway.State, hash arr 32 byte, op std.gateway.SourceOp = 
 }
 
 fn exercise state ref sys.gateway.State = {
-  use std.fs std.ap sketch.file
+  use std.fs sketch.file std.ap
   let current = saved_program.fixture state "sketch.named"
   let tx, rx = channel fs.Attach 1
   let _ = try spawn cell saved_program.mount "drawings" rx 1 100
@@ -215,7 +228,7 @@ fn exercise state ref sys.gateway.State = {
     drawings (ref root) (ref s) current
     malformed (ref root) (ref s) current
     measure (ref root) (ref s) current
-    let created, _ = file.create (ref s) "Interrupt" current
+    let created, _ = file.create (ref s) "Interrupt" current (file.request ())
     assert created == fs.Ok
     print "named: saved\n"
     return
@@ -244,12 +257,16 @@ fn exercise state ref sys.gateway.State = {
   let interrupted = opened (ref s) "Interrupt"
   assert ap.equal cove.entry interrupted.entry
   assert interrupted.count == 0 || interrupted.count == 65000
-  var pending = owner (ref root) interrupted
+  let tx2, requests = channel fs.Request 1
+  let answers, rx2 = channel fs.Reply 1
+  let _ = spawn coro interrupt (fs_namespace.delegated (ref root) interrupted.target.file) requests answers true
+  let started, service = file.start fs.Session { Some tx2, Some rx2, false } interrupted
+  assert started == fs.Ok
+  var pending = try service
   replay (ref pending) interrupted.count 5
   print "named: recovered " interrupted.count "\n"
   if interrupted.count == 0 then {
     for i in 0..65000 { try send pending.book.edit sketch.drawing.Line { line i 5 } }
-    print "named: publishing\n"
     let _ = lift (ref pending) 65000 fs.Ok
   }
   close pending

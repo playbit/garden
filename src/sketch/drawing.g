@@ -61,13 +61,18 @@ fn sent r ref Reader, count int, ok bool = {
 
 fn valid s Stroke -> bool = int s.x < SIDE && int s.y < SIDE && int s.x1 < SIDE && int s.y1 < SIDE && int s.radius <= THICK && int s.ink <= ERASER
 
+-- A cross-cell send can finish when the cell accepts the message,
+-- before the selected arm runs. After taking a check, poll for the
+-- one outstanding rendezvous delivery before reporting saved counts.
+type Control T = rec inbox opt rchan T, pending opt T
+
 -- Save on lift. Filling the page closes input, so save that segment immediately.
 -- Only the launcher can check or retry a save after input closes. The
 -- callback reports whether all delivered lines are now durable.
 fn serve edits rchan Edit, joins rchan Join, initial int, checks opt rchan T, read (fn int, int -> arr Stroke), append (fn Stroke), save (fn opt T -> bool) = {
   var count = initial
   var saved = count
-  var control = checks
+  var control = Control { inbox = checks }
   var input = Some edits
   if count >= LIMIT then input = None
   var a = Reader { }
@@ -75,31 +80,49 @@ fn serve edits rchan Edit, joins rchan Join, initial int, checks opt rchan T, re
   loop {
     let left = ready (ref a) count
     let right = ready (ref b) count
-    select {
-      recv control request => if let check = request then {
-        if save (Some check) then saved = count
-      } else control = None
+    let next = select {
+      recv control.inbox request => if let check = request then {
+        control.pending = Some check
+        select {
+          recv input edit => edit
+          default => None
+        }
+      } else {
+        control.inbox = None
+        continue
+      }
       recv joins request => if let j = request then {
         let reader = Reader { out = Some (clone j.out), opening = true }
         if j.second then b = reader else a = reader
+        continue
       } else return
-      send left (read a.next (end (ref a) count)) ok => sent (ref a) count ok
-      send right (read b.next (end (ref b) count)) ok => sent (ref b) count ok
-      recv input request => if let edit = request then match edit {
-        Lift => if saved != count && save None then saved = count
-        Line s => {
-          if !valid s then {
-            print "sketch: ignored invalid stroke\n"
-            continue
-          }
-          append s
-          count = count + 1
-          if count == LIMIT then {
-            input = None
-            if save None then saved = count
-          }
+      send left (read a.next (end (ref a) count)) ok => {
+        sent (ref a) count ok
+        continue
+      }
+      send right (read b.next (end (ref b) count)) ok => {
+        sent (ref b) count ok
+        continue
+      }
+      recv input request => if let edit = request then Some edit else {
+        input = None
+        continue
+      }
+    }
+    if let edit = next then match edit {
+      Lift => if saved != count && save None then saved = count
+      Line s => if valid s then {
+        append s
+        count = count + 1
+        if count == LIMIT then {
+          input = None
+          if save None then saved = count
         }
-      } else input = None
+      } else print "sketch: ignored invalid stroke\n"
+    }
+    if let check = control.pending then {
+      control.pending = None
+      if save (Some check) then saved = count
     }
   }
 }

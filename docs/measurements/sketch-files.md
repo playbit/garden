@@ -3,13 +3,14 @@
 I ran [the named drawing test](../running.md#named-sketch-drawings)
 twice on 8274ee07 with this change and the standard build. Each run
 used the [usual Garden VM](README.md#the-usual-machine) on the M5 Max
-with EL0 cells, 4,096 MiB and a fresh 2 GiB sparse disk. Other Garden
-regression tests ran alongside the first run. I ran the repeat separately.
+with EL0 cells, 4,096 MiB and a fresh 2 GiB sparse disk. The two runs
+were sequential on a busy host. The one-minute load average exceeded 180
+during both runs.
 
 | Committed segments | Body bytes per save | Run 1 median ms (range) | Run 2 median ms (range) |
 |---:|---:|---:|---:|
-| 16–128 | 193–1,313 | 18.38 (17.90–26.11) | 61.72 (52.66–142.36) |
-| 65,296–65,408 | 652,993–654,113 | 22.68 (21.94–27.30) | 48.55 (37.59–63.69) |
+| 16–128 | 193–1,313 | 55.71 (24.22–135.69) | 36.21 (18.45–58.27) |
+| 65,296–65,408 | 652,993–654,113 | 73.14 (49.99–134.94) | 22.93 (21.78–24.78) |
 
 Each row covers eight consecutive lifts per run, 16 segments apart.
 Before the second series the caller fills the live sheet to 65,280

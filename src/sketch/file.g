@@ -20,11 +20,11 @@ fn request -> std.fs.RequestId = {
   std.fs.RequestId { load u64 bytes 0 | 1, load u64 bytes 8 | 1 }
 }
 
-fn create s ref std.fs.Session, path str, entry arr 32 byte -> std.fs.Status, Record = {
+-- Keep id in the launcher so it can recover a lost creation receipt.
+fn create s ref std.fs.Session, path str, entry arr 32 byte, id std.fs.RequestId -> std.fs.Status, Record = {
   use std.fs
   if std.ap.equal entry (arr 32 byte) then return fs.Invalid, Record { }
-  let id = request ()
-  if id.client == 0 then return fs.Unavailable, Record { }
+  if id.client == 0 || id.number == 0 then return fs.Invalid, Record { }
   let w = fs.open s path (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
   if w.status != fs.Ok then return w.status, Record { }
   var kind = buffer 255 byte

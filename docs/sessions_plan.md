@@ -78,10 +78,12 @@ The file length determines the count. The [test caller](running.md#named-sketch-
 exercises this interface independently of Home.
 
 1. Retain the exact source closure of `sketch.named` before creating
-   a drawing. Use `sketch.file.create (ref s) path hash` for exclusive
+   a drawing. Use `sketch.file.create (ref s) path hash id` for exclusive
    creation or `sketch.file.open (ref s) path` to resolve a name.
-   Both return a filesystem status and a `sketch.file.Record`. On success
-   use `record.target` for identity and `record.entry` to prepare the view.
+   Keep a fresh `std.fs.RequestId` from `sketch.file.request ()` for creation.
+   If its reply is lost, use `std.fs.recover` with that ID under the same grant.
+   Both return a filesystem status and a `sketch.file.Record`.
+   On success use `record.target` for identity and `record.entry` to prepare the view.
    Stop if the pinned program is unavailable or incompatible.
 2. Pass a dedicated session rooted at the resolved file to
    `sketch.file.start session record`. It returns a status and optional
