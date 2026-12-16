@@ -95,6 +95,8 @@ static int64_t vouch(int64_t to, enum reply_mode mode) {
     {
         fail("counting the delayed reply with no receive credit");
     }
+    if (mode == READY)
+        cell_msg_recv(answer, 1);
     if (mode == CLOSED) {
         (void)cell_cap_drop(answer);
         answer = -1;
@@ -108,8 +110,7 @@ static int64_t vouch(int64_t to, enum reply_mode mode) {
 /* One ask of this cell's own: 1 and the granted ends, or 0 for a refusal,
  * which has the reason there is no server and carries nothing. */
 static int grant(int64_t answer, struct end* got) {
-    struct gpu_grant g;
-    cell_msg_recv(answer, 1);
+    struct gpu_grant        g;
     const struct sys_event* e = next(answer);
     if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof g) {
         fail("the answer to a GPU_NOTE_MINT is no grant");
@@ -160,7 +161,7 @@ static uint32_t queues(const struct end* c) {
 static void vouch_refused(const struct end* c) {
     struct gpu_note n;
     cell_msg_recv(c->recv, 1);
-    int64_t                 answer = vouch(c->send, READY);
+    int64_t                 answer = vouch(c->send, DELAYED);
     const struct sys_event* e = next(c->recv);
     if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof n) {
         fail("a minted client that vouched was told nothing");
@@ -235,6 +236,7 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t delayed = vouch(gpu, DELAYED);
     if (!ask(&made[1]))
         fail("another ask while a grant is pending");
+    cell_msg_recv(delayed, 1);
     if (!grant(delayed, &made[0]))
         fail("taking the delayed grant");
     n = 2;

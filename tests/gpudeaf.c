@@ -46,11 +46,10 @@ static void up(uint32_t kind, int64_t* gift) {
     }
 }
 
-/* The next event on endpoint within seconds that is no end of a send of
+/* The next event on endpoint within ANSWER_S of t0 that is no end of a send of
  * this cell's, or NULL. Events of other endpoints are passed over. */
-static const struct sys_event* next(int64_t endpoint, uint64_t seconds) {
-    uint64_t t0 = cell_ticks();
-    while (cell_ticks() - t0 < seconds * cell_ticks_per_second()) { /* Bound: seconds */
+static const struct sys_event* next(int64_t endpoint, uint64_t t0) {
+    while (cell_ticks() - t0 < ANSWER_S * cell_ticks_per_second()) { /* Bound: ANSWER_S */
         const struct sys_event* e = cell_event_next();
         if (e == NULL) {
             continue;
@@ -67,20 +66,24 @@ static const struct sys_event* next(int64_t endpoint, uint64_t seconds) {
 static int answers(void) {
     cell_msg_recv(compositor, 1);
     up(SCENE_MSG_INFO, NULL);
-    const struct sys_event* e = next(compositor, ANSWER_S);
-    uint32_t                kind = 0;
-    while (e != NULL && kind != SCENE_MSG_INFO) { /* Bound: what it sends in ANSWER_S */
-        if (e->kind == SYS_EVENT_MESSAGE && e->size >= sizeof kind) {
+    uint64_t t0 = cell_ticks();
+    for (;;) { /* Every reply shares the same deadline. */
+        const struct sys_event* e = next(compositor, t0);
+        if (e == NULL)
+            return 0;
+        if (e->kind != SYS_EVENT_MESSAGE) {
+            cell_event_done();
+            return 0;
+        }
+        uint32_t kind = 0;
+        if (e->size >= sizeof kind)
             memcpy(&kind, e->payload, sizeof kind);
-        }
         cell_event_done();
-        if (kind != SCENE_MSG_INFO) {
-            cell_msg_recv(compositor, 1);
-            cell_ring_doorbell();
-            e = next(compositor, ANSWER_S);
-        }
+        if (kind == SCENE_MSG_INFO)
+            return 1;
+        cell_msg_recv(compositor, 1);
+        cell_ring_doorbell(); /* next polls without ringing */
     }
-    return kind == SCENE_MSG_INFO;
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -102,7 +105,7 @@ void cell_main(const struct sys_boot_info* boot) {
     /* Counted with nothing out: one credit, which a message of this
      * cell's own uses. */
     cell_msg_recv(answer, 1);
-    if (cell_msg_send(own, "x", 1, NULL, 0, 0) < 0 || next(answer, ANSWER_S) == NULL) {
+    if (cell_msg_send(own, "x", 1, NULL, 0, 0) < 0 || next(answer, cell_ticks()) == NULL) {
         fail("this cell's own message on its Channel");
     }
     cell_event_done();
@@ -117,7 +120,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_msg_recv(answer, 2);
     cell_ring_doorbell(); /* a pull is pushed, and next rings nothing */
     struct gpu_grant        g;
-    const struct sys_event* e = next(answer, ANSWER_S);
+    const struct sys_event* e = next(answer, cell_ticks());
     if (e == NULL || e->kind != SYS_EVENT_MESSAGE || e->size != sizeof g) {
         fail("the gpu cell's grant did not wait for this cell to take it");
     }
@@ -128,7 +131,7 @@ void cell_main(const struct sys_boot_info* boot) {
     (void)cell_cap_drop((int64_t)e->caps[0]);
     (void)cell_cap_drop((int64_t)e->caps[1]);
     cell_event_done();
-    e = next(answer, ANSWER_S);
+    e = next(answer, cell_ticks());
     if (e == NULL || e->kind != SYS_EVENT_CLOSED) {
         fail("the refusal this cell did not take was kept for it");
     }
