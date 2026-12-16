@@ -308,6 +308,8 @@ static void full_child(void) {
 static void deferred_ack(void) {
     int64_t w = send_while_busy(1);
     memset(batch, 0, sizeof(struct sync_entry)); /* retry owns the accepted bytes */
+    /* send_leaf requested the ACK. Withdraw that credit before the retry. */
+    CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, sender, 1, 0, 0, 0, 0) == 1);
     int64_t receivers[SYS_SENDS_PENDING_MAX / SYS_CHANNEL_DEPTH];
     for (size_t i = 0; i < sizeof receivers / sizeof receivers[0]; i++) {
         int64_t tx = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &receivers[i]);
