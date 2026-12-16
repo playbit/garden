@@ -461,8 +461,7 @@ G_RT int64_t g_mail_offer(int64_t control, const void* bytes, int64_t size) {
     return result;
 }
 
-G_RT int64_t
-g_mail_write(int64_t port, const void* bytes, int64_t size, int64_t gift, uint32_t flags) {
+G_RT int64_t g_mail_write(int64_t port, const void* bytes, int64_t size, int64_t gift) {
     int64_t result = SYS_E_BOUNDS;
     if (size >= 0 && size <= SYS_MSG_MAX) {
         struct sys_attachment mem = { (uint64_t)gift, SYS_RIGHT_READ, SYS_CAP_MOVE };
@@ -472,7 +471,7 @@ g_mail_write(int64_t port, const void* bytes, int64_t size, int64_t gift, uint32
             memcpy(g_bounce, bytes, (size_t)size);
             bytes = g_bounce;
         }
-        result = cell_msg_send_attached(port, size ? bytes : NULL, size, &mem, gift != 0, flags);
+        result = cell_msg_send_attached(port, size ? bytes : NULL, size, &mem, gift != 0, 0);
     }
     if (result < 0 && gift)
         g_bedrock_drop(gift);
@@ -513,37 +512,6 @@ G_RT int g_mail_submit_many(
         first = first + 1 == SYS_RING_SLOT_COUNT ? 0 : first + 1;
     }
     return 1;
-}
-
-/* A raw handle only polls. No earlier read can have left a credit.
- * A positive result puts exactly one message on this handle's CQ. */
-G_RT int64_t g_mail_read(int64_t port, void* out, int64_t capacity, int64_t* gift) {
-    *gift = 0;
-    int64_t poll = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, port, 1, 0, 0, 0, 0);
-    if (poll <= 0)
-        return poll == 0 ? SYS_E_BUSY : poll;
-    for (uint32_t k = 0; k < SYS_CQ_ENTRIES; k++) {
-        const struct sys_event* e = cell_event_peek(k);
-        if (!e)
-            break;
-        if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port)
-            continue;
-        int64_t result;
-        if (e->size > capacity || e->ncaps > 1
-            || (e->ncaps && hcall(SYS_OP_MEM_MAP, e->caps[0], 0, 0, 0, 0, 0) < 0))
-        {
-            for (uint32_t i = 0; i < e->ncaps; i++)
-                g_bedrock_drop(e->caps[i]);
-            result = SYS_E_INVALID;
-        } else {
-            memcpy(out, e->payload, e->size);
-            *gift = e->ncaps ? (int64_t)e->caps[0] : 0;
-            result = e->size;
-        }
-        cell_event_remove(k);
-        return result;
-    }
-    G_FAIL("mailbox: polled message missing from the CQ\n");
 }
 
 /* sendraw (lang.md 2): n bytes at p as one message on the channel h, with

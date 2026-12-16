@@ -15,7 +15,7 @@ static const struct sys_program target __attribute__((used, section(".garden.pro
 };
 
 static uint8_t       leaf[8193], received[sizeof leaf];
-static int64_t       data, retired, probe;
+static int64_t       data, retired;
 static uint64_t      generation, queued_at, retry_at;
 static const uint8_t logical[16] = {
     0x9e, 0xb9, 0xcc, 0xb2, 0xdd, 0xcf, 0xee, 0xe2, 0x37, 0x53, 0x84, 0x95, 0x6f, 0x89, 0xd5, 0x55
@@ -76,20 +76,6 @@ static void send_leaf(void) {
 static void control(const struct sys_event* e) {
     uint32_t header[2];
     uint64_t serial;
-    if (!generation && e->size == 5 && e->ncaps == 1) {
-        int64_t port = (int64_t)e->caps[0];
-        if (!memcmp(e->payload, "close", 5)) {
-            cell_assert(!probe);
-            probe = port;
-        } else {
-            cell_assert(probe && !memcmp(e->payload, "ready", 5));
-            uint8_t ready = 42;
-            cell_assert(!cell_msg_send(port, &ready, 1, NULL, 0, 0));
-            cell_assert(!cell_cap_drop(port) && !cell_cap_drop(probe));
-            probe = 0;
-        }
-        return;
-    }
     cell_assert(e->size >= 16);
     memcpy(header, e->payload, 8);
     memcpy(&serial, e->payload + 8, 8);

@@ -335,6 +335,25 @@ static void named_moves(void) {
     SAY("channel: unused demand expires with the requesting handle\n");
 }
 
+/* NOW returns CLOSED synchronously. Even more polls than CQ slots must
+ * leave the queue empty and another Mailbox's byte ready to take. */
+static void poll_closed(int64_t closed) {
+    int64_t ready;
+    int64_t out = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &ready);
+    EXPECT(out > 0 && ready > 0, "a second Channel");
+    EXPECT(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ready, 1, 0, 0, 0, 0) == 0, "empty poll");
+    EXPECT(send(out, "*", 0) == 0 && cell_cap_drop(out) == 0, "one byte before close");
+    for (uint32_t i = 0; i < 2 * SYS_CQ_ENTRIES; i++) {
+        EXPECT(
+            hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, closed, 1, 0, 0, 0, 0) == SYS_E_CLOSED,
+            "repeated poll after close");
+    }
+    EXPECT(!cell_event_next(), "no event from an empty or closed poll");
+    EXPECT(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ready, 1, 0, 0, 0, 0) == 1, "ready poll");
+    byte(ready, '*', "queued byte after repeated CLOSED");
+    EXPECT(cell_cap_drop(ready) == 0, "dropping the second reader");
+}
+
 /* Closing by drop, both ways, and a rendezvous that completes. */
 static void closing(void) {
     /* For receivers: the last SEND goes while two messages wait in a
@@ -358,6 +377,7 @@ static void closing(void) {
     cell_msg_recv(d1, 1); /* pushed: the WAIT's doorbell serves it, and its CLOSED ends the WAIT */
     EXPECT(cell_wait() == 1, "a pushed pull on a closed direction ends the WAIT");
     EXPECT(word(SYS_EVENT_CLOSED, d1, "its CLOSED") == 0, "its payload");
+    poll_closed(d1);
     EXPECT(cell_cap_drop(d1) == 0, "dropping the last RECV");
     SAY("channel: the last SEND dropped: the queue drains, then CLOSED, and a pull after gets "
         "CLOSED\n");
