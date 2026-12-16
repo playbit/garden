@@ -630,33 +630,33 @@ Check generations, reachability and exact ownership on retry and reopen.
 
 ### 7d. Remove the transaction block ceiling
 
-**7d.1. Admit the next reservation.** This can proceed alongside 7c.
-Keep the production ceiling. Bound [edit lookup](../bedrock/store.c)
-by the requested position within the Space. Direct writers can have
-edits without pending bits. Remove the largest-transaction assumption
-from [volume growth](store.md#the-device). Keep the initial volume size.
+**7d.1. Admit the next reservation.** [Volume growth](store.md#the-device)
+follows a refused reservation. The production ceiling remains at 1,024
+blocks. [Edit lookup](../bedrock/store.c) walks at most one entry per
+lower position in that Space, including boot and RAM snapshot edits
+without pending bits.
 
-In 4 KiB pages, free space must cover outstanding promises, debt owed
-to the next flush, the applicable reserve and the request's new credits,
-placements and debt. Ordinary admission uses P/64 for a volume of P
-pages. Reclamation and publication metadata use the 513-page floor
-instead. Already placed pages have reduced free space. Never spend
-pending releases or savings expected from this commit.
+For example, a first write at height two promises 517 pages for the
+leaf and 10 for the record. Its leaf and path each take a pair of
+seven-page runs. That totals 555 pages above the ordinary reserve,
+existing promises and flush debt. Already placed pages have reduced
+free space. Pending releases and expected savings cannot pay for a grant.
 
-Check actual placement too. Each node pair needs two seven-page runs
-in different extents. Preserve the cause of refusal. Where a pending
-flush or bounded reclamation can help, retry the reservation after it.
-For a remaining page or placement shortage, double once if the device
-and table memory allow, between flushes and outside a transaction.
-Retry the actual request. A RAM, family or record limit alone must
-never grow the volume. Preserve existing promises on every failure.
+```mermaid
+flowchart TD
+  A[Checked write] --> B[Promise 517 pages and place two seven-page runs]
+  B --> C{Can the path and record fit?}
+  C -->|Yes| D[Grant the write]
+  C -->|No| E[Refund this leaf and keep earlier promises]
+  E --> F[Flush or reclaim if useful and retry]
+  F -->|Still short of pages or runs| G[Double once if possible and retry]
+```
 
-Check births and retirements together at admission and decision, even
-with zero data changes. At ordinary exhaustion on the smallest volume,
-1,024 reserved pages leave 511 above the floor. Sixteen unlinks can
-require 704. Test this case, fragmentation with ample free pages,
-flush debt, growth with outstanding checked writes, maximum volume
-and a failed path reservation after a successful leaf reservation.
+Births and retirements count together at admission and decision, even
+without data changes. At ordinary exhaustion the smallest volume has
+511 pages above the floor. Sixteen unlinks can require 704. The
+[ring model](../bedrock/test/ring_test.c) exercises a blockless commit
+with three births and eleven unlinks, 514 pages together.
 
 **7d.2. After 7c and 7d.1 pass together**, remove `SPACE_DIRTY_MAX`,
 `OSTORE_TX_BLOCKS_MAX`, `SPACE_ACCESS_LIMIT`, the first-write, discard,
@@ -800,7 +800,7 @@ history and the stored-data contract.
      under the existing lock. Combine Space ownership and voluntary
      handoff to prepare and verify before acquiring the publisher.
    - **[7d. Remove the transaction block ceiling](#7d-remove-the-transaction-block-ceiling).**
-     Fix growth alongside 7c. Remove the fixed refusal after both pass
+     **7d.1** admits each reservation. Remove the refusal after 7c and 7d.1 pass
      and run the 3 GiB editor save on a 2 GiB guest.
 
 8. **Make binding implicit.** First bind the heap at start and delete

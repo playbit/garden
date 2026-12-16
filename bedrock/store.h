@@ -25,6 +25,9 @@
  * whose superblock pages are zero, and opens the store. Prints what it
  * found. Any failure is fatal: the Garden image always has a store. */
 void store_open(const char* path, uint64_t hwcap);
+#ifdef BEDROCK_RING_TEST
+struct ostore* store_test(void);
+#endif
 /* The store's identity: 16 random bytes drawn when it was formatted, never
  * changed; every cell of a run gets them in its boot info. Nonzero. */
 void store_identity(uint64_t id[2]);
@@ -35,7 +38,7 @@ void store_random_id(uint64_t id[2]);
 
 /* The space with this id: its index, or -1. */
 int64_t store_space_find(const uint64_t id[2]);
-/* Includes hidden ownerless NEW records for collision and pending-birth checks. */
+/* Includes hidden ownerless or unheld NEW records for collision and pending-birth checks. */
 int64_t store_space_lookup(const uint64_t id[2]);
 /* One pending data block in index order. A resident writer holds a
  * reserved pair. A spill exchanges it for a verified working leaf. */
@@ -60,6 +63,18 @@ struct store_space_state* store_space_state(uint32_t space);
 /* Unlink expires admitted grants before the record can be reused. */
 uint64_t store_space_incarnation(uint32_t space);
 void     store_space_expire(uint32_t space);
+/* A cell retries the whole operation on SYS_E_DISK_FULL. Recovery
+ * may drop the lock. Direct callers use store_space_create, store_admit
+ * and store_start_room to flush and grow without dropping it. */
+struct store_pressure {
+    uint64_t idle;
+    uint32_t batches;
+    bool     waited, flushed, grew;
+};
+bool    store_recover(struct store_pressure* p);
+int64_t store_try_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner);
+int64_t store_try_admit(uint32_t space, uint32_t index, uint32_t groups);
+bool    store_start_room(uint32_t births);
 /* A new space of blocks blocks with this id (nonzero, the caller's) and
  * flags (SYNCED, PRIVATE or 0 with optional DELETABLE, or NEW for a
  * pending start root), owned by the space owner, or by none for
@@ -72,7 +87,6 @@ void     store_space_expire(uint32_t space);
  * once Bedrock holds nothing of it before (store_step). One without is Bedrock's,
  * a heap, a default store, the boot space, a snapshot, and stays. */
 #define STORE_NO_OWNER (-1)
-bool    store_owned_create_room(void);
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner);
 /* The space's owner's index, or STORE_NO_OWNER: for a space Bedrock made and
  * for one being deleted. */
@@ -90,9 +104,9 @@ int store_space_room(const uint64_t* ids, uint32_t n, uint32_t owned);
  * commits. */
 int64_t store_space_fork(uint32_t parent, const uint64_t id[2]);
 /* Adds blocks zero blocks to a space: the new size, or SYS_E_FULL past
- * SYS_SPACE_BLOCKS_MAX or without room for the nodes a taller tree
+ * SYS_SPACE_BLOCKS_MAX, SYS_E_DISK_FULL without room for the nodes a taller tree
  * needs. */
-int64_t store_space_grow(uint32_t space, uint64_t blocks, uint32_t flags);
+int64_t store_space_grow(uint32_t space, uint64_t blocks);
 /* How many spaces the store has, those being deleted among them. */
 uint64_t store_space_count(void);
 /* Past the store's last record: every space's index is below it, and an
@@ -138,7 +152,7 @@ int64_t store_space_delete(uint32_t space);
 /* One step of the walk (ostore_step), under the lock and outside a
  * transaction: 1 when it did something, which changed a record for the
  * next flush; 0 when it could do nothing to the records it looked at;
- * SYS_E_FULL when it had no room, which a flush's end cures. */
+ * SYS_E_FULL when the floor leaves too little room for the step. */
 int64_t store_step(void);
 /* The records on the dying list: the walk has run out when as many steps
  * in a row as look through them, store_dying() / OSTORE_STEP_RECORDS + 1,

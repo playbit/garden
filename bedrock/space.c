@@ -1407,10 +1407,8 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     }
     uint64_t id[2];
     store_random_id(id);
-    int64_t space = store_space_create(
+    int64_t space = store_try_create(
         id, s->a, s->b | SYS_SPACE_DELETABLE, under); /* new: born at a commit */
-    if (space == SYS_E_FULL && (s->flags & SYS_REPORT_DISK_FULL) && !store_owned_create_room())
-        return SYS_E_DISK_FULL;
     if (space < 0) {
         return space;
     }
@@ -1696,7 +1694,7 @@ int64_t space_op_grow(struct cell* c, const struct sys_slot* s) {
     if ((cap->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
-    return store_space_grow(object_at(cap->object)->space, s->b, s->flags);
+    return store_space_grow(object_at(cap->object)->space, s->b);
 }
 
 /* Check every range and committed leaf before changing a grant or reservation.
@@ -1755,7 +1753,7 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
     for (uint32_t i = 0; i < BLOCK_WORDS; i++)
         after[i] = (pending[cap->object][i] & ~selected[i]) | needed[i];
     if (!store_paths(space, groups_of(after)))
-        return SYS_E_FULL;
+        return SYS_E_DISK_FULL;
     discard_windows(space, selected);
     discard_units(space, selected);
     store_space_state(space)->object = cap->object;
@@ -1890,7 +1888,7 @@ static enum space_access unit_dirty(struct cell* c, const struct window* win, ui
     uint64_t after[BLOCK_WORDS];
     memcpy(after, pending[object], sizeof after);
     after[index / 64] |= SYS_U64(1) << (index % 64);
-    int64_t r = store_admit(space, index, groups_of(after));
+    int64_t r = store_try_admit(space, index, groups_of(after));
     if (r == SYS_E_IO)
         return SPACE_ACCESS_UNREADABLE;
     if (r == SYS_E_FULL)
@@ -2027,8 +2025,9 @@ static enum space_access try_store(struct cell* c, uint64_t ipa) {
  * most two spill attempts on disk pressure, then use disk_admission's
  * bound. A batch may drop the lock. Resolve the window afresh each time. */
 enum space_access space_store(struct cell* c, uint64_t ipa) {
-    uint64_t incarnation = c->incarnation, idle = 0;
-    uint32_t spills = 0, batches = 0;
+    struct store_pressure pressure = { 0 };
+    uint64_t              incarnation = c->incarnation;
+    uint32_t              spills = 0;
     for (;;) {
         enum space_access result = try_store(c, ipa);
         if (result != SPACE_ACCESS_DISK)
@@ -2042,7 +2041,7 @@ enum space_access space_store(struct cell* c, uint64_t ipa) {
                 return SPACE_ACCESS_UNREADABLE;
             spills = 2;
         }
-        if (batches++ == 16 || !bedrock_reclaim_batch(&idle))
+        if (!store_recover(&pressure))
             return result;
         if (c->incarnation != incarnation || c->stopping)
             return SPACE_ACCESS_DEAD;
@@ -2457,9 +2456,8 @@ static void commit_metadata(const struct commit* tx) {
  * into the caller's table, execution slot or stack survives in it. */
 static struct commit publisher;
 
-/* Retry all checks after a wait. Before freeze the local descriptor
- * can change. Afterwards the same lists must still pass admission.
- * A flush may overwrite publisher scratch. Rebuild it on return. */
+/* Recheck conflicts on each wake. After freeze the same lists must
+ * still pass admission. Leave pressure recovery to the thawed caller. */
 static int64_t commit_admit(
     struct cell*           c,
     const struct sys_slot* s,
@@ -2468,8 +2466,7 @@ static int64_t commit_admit(
     struct cap**           consume,
     const struct commit*   frozen) {
     uint64_t incarnation = c->incarnation;
-    bool     flushed = false;
-    for (;;) { /* At most one flush. Recheck conflicts on each wake. */
+    for (;;) {
         if (c->incarnation != incarnation || c->stopping)
             return SYS_E_INVALID;
         int64_t r = commit_check(c, s, handles, tx, consume);
@@ -2487,12 +2484,7 @@ static int64_t commit_admit(
         }
         if (tx->dirty > OSTORE_TX_BLOCKS_MAX)
             return SYS_E_FULL;
-        if (store_commit_room(tx->births, tx->deletes))
-            return 0;
-        if (flushed)
-            return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
-        (void)bedrock_flush_wait();
-        flushed = true;
+        return store_commit_room(tx->births, tx->deletes) ? 0 : SYS_E_DISK_FULL;
     }
 }
 
@@ -2551,13 +2543,16 @@ int64_t space_commit_decide(struct cell* c, const struct sys_slot* s) {
     if (deletes)
         memcpy(handles + s->b, cell_ram_at(c, s->c), deletes);
 
-    /* As in disk_admission, retry after a bounded reclamation batch.
-     * Keep the original lists even across a complete thaw and retry. */
-    uint64_t idle = 0, incarnation = c->incarnation;
-    for (uint32_t batch = 0;; batch++) {
+    /* Recover only after releasing every freeze. Keep the copied
+     * lists and recheck their handles on each new attempt. */
+    struct store_pressure pressure = { 0 };
+    uint64_t              incarnation = c->incarnation;
+    for (;;) {
         int64_t r = commit_attempt(c, s, handles);
-        if (r != SYS_E_DISK_FULL || batch == 16 || !bedrock_reclaim_batch(&idle))
+        if (r != SYS_E_DISK_FULL)
             return r;
+        if (!store_recover(&pressure))
+            return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
         if (c->incarnation != incarnation || c->stopping)
             return SYS_E_INVALID;
     }
@@ -2782,7 +2777,7 @@ int64_t space_start_check(uint32_t heap, uint32_t store, const char* name) {
     if (replicator_writes(h->space) || replicator_writes(s->space))
         return replicator_busy(name);
     uint32_t births = (uint32_t)h->start_root + (uint32_t)s->start_root;
-    return store_commit_room(births, 0) ? 0 : SYS_E_FULL;
+    return store_start_room(births) ? 0 : SYS_E_FULL;
 }
 
 static void start_birth(struct object* o) {

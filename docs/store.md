@@ -47,12 +47,18 @@ free-space area's bitmap and three levels of hash pages above it cover
 largest volume is the largest such P within it. A volume **grows** by
 doubling where the device holds the larger one (below, "Writing"). Bedrock
 formats a new store with a volume of 8 GiB, or the device's largest
-when that is smaller. Today [Bedrock](../bedrock/store.c) considers
-growth on refusal only when fewer than half the pages remain free
-after promises. This heuristic misses [fragmented volumes](measurements/atomic-commit-studies.md#volume-growth-and-the-editor).
-Two node copies can need contiguous ranges in different extents even
-with ample total space. [Step 7d](persistent-memory.md#7d-remove-the-transaction-block-ceiling)
-will base growth on the failed reservation.
+when that is smaller. [Bedrock](../bedrock/store.c) admits each request
+against free pages after outstanding promises and the next flush's
+debt. Ordinary requests leave P/64 pages free. Publication metadata
+and reclamation leave 513 instead. The request must cover new credits,
+placements and metadata debt. A pair also needs two contiguous runs
+in distinct extents, which can fail on a [mostly free volume](measurements/atomic-commit-studies.md#volume-growth-and-the-editor).
+
+On a page or placement refusal Bedrock retries after a pending flush
+and, for cell requests, bounded reclamation when useful. If the request
+still fails, it can double once between flushes, outside a transaction,
+then retry. Existing reservations survive. RAM, record, bucket and
+family limits do not trigger growth.
 
 Bedrock's tables use about half a byte per volume page, or 1 MiB at
 8 GiB, 8 MiB at 64 GiB and 130 MiB at 1 TiB.
@@ -362,8 +368,8 @@ a zeroed root. A live object, including a grant in a queue, still holds
 the old record. An ordinary owned NEW space supplied to a start keeps its birth
 state. Its holder commits it before spawning a new durable table or
 program heap beneath it. A queued grant keeps it live. Once its last
-capability closes, descendants can no longer inherit the uncommitted
-space, even if its record awaits metadata room for unlink.
+capability closes, its owner can no longer reopen it and descendants
+can no longer inherit it, even if its record awaits metadata room for unlink.
 
 A temporary heap or store made by `fork=` is a new, ownerless clone. The
 run can use its handle and commit its contents. Its id cannot be opened.

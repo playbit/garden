@@ -1299,12 +1299,12 @@ int64_t ostore_find(const struct ostore* s, const uint64_t id[2]) {
 int ostore_room(struct ostore* s, const uint64_t* ids, uint32_t n, uint32_t owned) {
     need(s, owned <= n, "store: more creates under an owner than creates");
     if (n == 0) {
-        return 1; /* nothing made, no record changed: what is free is no matter */
+        return 0; /* nothing made, no record changed: what is free is no matter */
     }
     uint64_t marks =
         (uint64_t)(n - owned) * OSTORE_OWED_CREATE + (uint64_t)owned * OSTORE_OWED_OWNED;
-    if (!room_for(s, 0, marks) || !record_capacity(s, (s->table.head->used + 2 + n + 15) / 16)) {
-        return 0;
+    if (!record_capacity(s, (s->table.head->used + 2 + n + 15) / 16)) {
+        return OSTORE_E_FULL;
     }
     uint64_t buckets = s->table.rec[1].size;
     for (uint32_t i = 0; i < n; i++) { /* Bound: n squared, n two in Bedrock */
@@ -1314,10 +1314,10 @@ int ostore_room(struct ostore* s, const uint64_t* ids, uint32_t n, uint32_t owne
             k += bucket_of(id_hash(s, ids + 2 * j), buckets) == b;
         }
         if (k > OSTORE_BUCKET_SLOTS) {
-            return 0;
+            return OSTORE_E_FULL;
         }
     }
-    return 1;
+    return room_for(s, 0, marks) ? 0 : OSTORE_E_DISK_FULL;
 }
 
 /* One bucket more when the index is past a quarter full: the one at the
@@ -1394,11 +1394,12 @@ static int64_t record_new(struct ostore* s, const uint64_t id[2], uint64_t marks
     }
     struct ostore_bucket* b = bucket_for(s, id);
     struct ostore_head*   h = s->table.head;
-    if (b->count == OSTORE_BUCKET_SLOTS || !room_for(s, 0, marks)
-        || (h->free == 0 && !record_capacity(s, h->count / 16 + 1)))
+    if (b->count == OSTORE_BUCKET_SLOTS || (h->free == 0 && !record_capacity(s, h->count / 16 + 1)))
     {
-        return OSTORE_E_FULL; /* the last: the flush that writes the record needs its pages */
+        return OSTORE_E_FULL;
     }
+    if (!room_for(s, 0, marks))
+        return OSTORE_E_DISK_FULL;
     uint64_t rec = h->free;
     if (rec != 0) {
         need(
