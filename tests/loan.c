@@ -64,6 +64,7 @@ static void local(void) {
     returned(m);
     REQUIRE(cell_cap_drop(tx) == 0 && cell_cap_drop(ro) == 0);
     tx = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &rx);
+    REQUIRE(tx > 0 && rx > 0);
     cell_msg_recv(rx, 1);
     REQUIRE(attach(tx, m, SYS_RIGHT_READ, SYS_CAP_MOVE) == 0);
     h = take((uint64_t)rx);
@@ -92,8 +93,9 @@ static void full_cq(int abandon) {
     int64_t rx;
     int64_t tx = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &rx);
     int64_t mem = cell_mem_create(SYS_PAGE_SIZE);
+    REQUIRE(tx > 0 && rx > 0 && mem > 0);
     cell_msg_recv(rx, 1);
-    REQUIRE(tx > 0 && mem > 0 && attach(tx, mem, SYS_RIGHT_SAME, SYS_CAP_LEND) == 0);
+    REQUIRE(attach(tx, mem, SYS_RIGHT_SAME, SYS_CAP_LEND) == 0);
     int64_t loan = take((uint64_t)rx);
     cell_msg_recv(rx, SYS_CQ_ENTRIES);
     for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
@@ -194,6 +196,7 @@ static void borrower_death(void) {
 static int64_t lender(int entry, int64_t* borrowed) {
     int64_t tx;
     int64_t rx = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &tx);
+    REQUIRE(rx > 0 && tx > 0);
     cell_msg_recv(rx, 1);
     int64_t kid = cell_fork((uint64_t)entry, NULL, 0, &tx, 1);
     REQUIRE(kid > 0);
