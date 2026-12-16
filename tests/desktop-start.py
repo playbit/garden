@@ -42,8 +42,7 @@ def exercise(profile, native=False):
     # session recovery. A direct start with the same printed path misses it.
     home = tree / "sys/home.g"
     home.write_text(home.read_text() + """
-fn seed = {
-  let tx, _ = endpoint int
+fn seed tx wchan int = {
   data.live = true
   data.begin ()
   assert data.say data.MAIN "prior conversation" "" == 2
@@ -52,7 +51,7 @@ fn seed = {
 """)
     (tree / "system.g").write_text("""persist seeded bool
 
-fn main = {
+fn main ready wchan int = {
   bedrock platform.BEDROCK
   let tx, rx = channel int
   let _ = try spawn prog helper tx
@@ -65,11 +64,10 @@ fn main = {
     seeded = true
     commit seeded
   }
-  sys.desktop.root.run (binary platform.SOURCE)
+  sys.desktop.root.run ready (binary platform.SOURCE)
 }
 
-fn helper = {
-  let tx, _ = endpoint int
+fn helper tx wchan int = {
   try send tx 1
   select { until (monotime () + 400000000000) => exit 0 }
 }
@@ -294,7 +292,7 @@ fn helper = {
         # the managed clipboard's device or serve other applications.
         service = tree / "sys/clipboard.g"
         original = service.read_text()
-        service.write_text(original.replace("fn main = {", 'fn main = {\n  print "alternate clipboard\\n"'))
+        service.write_text(original.replace("fn main startup cap Mailbox = {", 'fn main startup cap Mailbox = {\n  print "alternate clipboard\\n"'))
         altered = stage()
         assert altered != desktop
         refused = garden("boot", "offscreen=1", "service=0", "network=0", "system=" + altered, ok=False)
@@ -305,7 +303,7 @@ fn helper = {
         # The same G interface with different executable bytes has only
         # inspection, Source and halt, even with a verified compiler.
         gateway = tree / "sys/gateway.g"
-        gateway.write_text(gateway.read_text().replace("fn main = {", 'fn main = {\n  print "alternate gateway\\n"'))
+        gateway.write_text(gateway.read_text().replace("fn main initial rchan Boot = {", 'fn main initial rchan Boot = {\n  print "alternate gateway\\n"'))
         other = stage()
         assert other != desktop
         boot(other)

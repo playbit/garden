@@ -511,17 +511,15 @@ static int build_result(const struct build_export* x) {
                 out_put(&sink_err, "source: wrong runtime in linked app\n");
                 return 2;
             }
-            if (graph.ck->defs[graph.ck->root].boot != TY_ERR) {
-                struct sys_program trailer;
-                if (n < sizeof trailer)
-                    return 2;
-                memcpy(&trailer, build_buffer + sizeof digest + n - sizeof trailer, sizeof trailer);
-                if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8)
-                    || memcmp(trailer.key.code, job.identity.program, 32))
-                {
-                    out_put(&sink_err, "source: compiler returned the wrong program trailer\n");
-                    return 2;
-                }
+            struct sys_program trailer;
+            if (n < sizeof trailer)
+                return 2;
+            memcpy(&trailer, build_buffer + sizeof digest + n - sizeof trailer, sizeof trailer);
+            if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8)
+                || memcmp(trailer.key.code, job.identity.program, 32))
+            {
+                out_put(&sink_err, "source: compiler returned the wrong program trailer\n");
+                return 2;
             }
             struct cell_asset_manifest m;
             if (!cell_assets(build_buffer + sizeof digest, n, &m)) {
@@ -1643,7 +1641,8 @@ static int local_root(const uint8_t source[32], struct build_root* root) {
         return graph_end(g, result == SHARE_MISSING ? INIT_E_NOSOURCE : INIT_E_BUILD);
     struct checker*   ck = g->ck;
     const struct def* f = &ck->defs[ck->root];
-    if (!f->bedrock || f->boot == TY_ERR)
+    uint32_t          arg = program_arg(ck, ck->root);
+    if (!f->bedrock || arg == TY_ERR)
         return graph_end(g, INIT_E_BUILD);
     /* Match the same structural boot hash the emitter puts in the trailer.
      * Only the checked type selects a handshake. Init pins both images. */
@@ -1652,10 +1651,10 @@ static int local_root(const uint8_t source[32], struct build_root* root) {
         0xfe, 0xed, 0x9a, 0x80, 0xc6, 0x33, 0xa4, 0x1b, 0x9c, 0x17, 0xc6,
         0xec, 0x69, 0x57, 0x50, 0xf3, 0x8b, 0x08, 0x7b, 0xd1, 0x78
     };
-    root->offline = f->boot != TY_INT;
+    root->offline = ck->types[arg].kind != TY_WCHAN || ck->types[arg].a != TY_INT;
     if (root->offline) {
         uint8_t boot[32];
-        if (hash_boot_type((struct hasher*)(void*)g->passes, ck, type_plain(ck, f->boot), boot)
+        if (hash_boot_type((struct hasher*)(void*)g->passes, ck, type_plain(ck, arg), boot)
                 != HASH_OK
             || memcmp(boot, startup, sizeof boot))
             return graph_end(g, INIT_E_BUILD);

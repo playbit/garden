@@ -36,8 +36,8 @@ server
   try await server.child
 ```
 
-For example, `start_game` creates a typed Channel, passes the reader to
-`spawn prog` and sends the game its devices and the writer for the reply.
+For example, `start_game` passes a record containing the devices
+and a writer for the reply directly to `spawn prog`.
 The caller keeps the Cell and the reply reader. The game decides when to
 reply. The runtime's `CELL_READY` means the entry can run. It says nothing
 about a frame, a listener or any other useful result.
@@ -151,7 +151,7 @@ drops it without publishing a program or granting service access.
 For each G image it checks the trailer and the required public blobs
 against the boot catalog. It publishes while still the sole holder with
 READ and DUPLICATE. The catalog retains a reference and each new child
-checks its expected boot type on spawn. For the root, independent start
+checks its expected argument type on spawn. For the root, independent start
 borrows the same Memory with READ. The public asset catalog can serve both
 calls. A private asset table requires a sole holder and cannot be shared
 this way. [Copy and retention measurements](measurements/g4-install.md)
@@ -173,9 +173,9 @@ waiting for a quiet interval.
 Staging selects the manifest’s G first cell for the structural boot
 type `type Startup = rec ready wchan int`. The first cell checks the
 same type in the root trailer. It starts `#system` with its own data,
-a 64 MiB budget and a reader prefilled with this record. It keeps the
+a 64 MiB budget and this record as its argument. It keeps the
 reply reader and owning Cell. The root sends 1 after its first useful
-result. The earlier `endpoint int` handshake still selects C init.
+result. A `wchan int` parameter selects C init.
 
 Readiness and completion can arrive in either order. If completion wins,
 poll the buffered reply once more to take an accepted message even after
@@ -195,8 +195,7 @@ the previous good build even if both have the same source hash.
 
 Supervise the root with its Cell. With the complete catalog installed
 and no further consumers, the [offline first cell](../src/sys/bootstrap.g)
-drops its initial grant reader. It takes the pair once with `endpoint`
-and drops the unused writer at entry. The last drop lets Bedrock
+drops its initial grant reader. The last drop lets Bedrock
 release queued exit reports and stop sending
 instance-wide exits. [Worker churn measurements](measurements/g4-worker-churn.md)
 
@@ -218,7 +217,7 @@ Home, I choose a photo. From Files, I select the photo first and choose
 one file. Neither needs to know how the editor makes brushes or keeps
 an undo history.
 
-Here is a sketch using the proposed [direct argument](lang_plan.md#program-entry-parameters).
+Here is a sketch using a [direct argument](lang.md#cells).
 The desktop and editor agree on `OpenFile`. The editor owns `Editor`.
 
 ```g
@@ -342,15 +341,15 @@ expand access on reload.
 
 Use [ordinary spawn](lang.md#cells) whenever the child can share the
 parent's budget and be named beneath it. The parent selects the program,
-name, bindings and typed boot endpoint. The same rules apply inside an
+name, bindings and any typed argument. The same rules apply inside an
 app and inside a root. Preserve both prefilled Channels and sending after
-spawn. A refused spawn can drop the moved endpoint. Some startup failures
+spawn. A refused spawn drops the moved argument. Some startup failures
 end the spawner.
 
 An independently funded app needs a starter with authority over its
 budget and data. Keep the existing [independent start](source.md#8-init-and-the-root-function)
 contract. The starter supplies the checked binary, heap and default store,
-descendant key, limits and boot grants. Grants move on success. A refusal
+descendant key, limits and any argument. Grants move on success. A refusal
 leaves them with the starter. Replace a running app by its incarnation
 and wait for the old writer to end before reusing its data.
 
@@ -359,9 +358,9 @@ reopens that child table. Starting an independent app labelled
 `#system.home` selects different data. Preserve the chain across updates,
 recovery and rollback. Never use the printed name to reconstruct it.
 
-## Who owns the boot endpoint
+## Who owns the argument
 
-**G4 decision.** A program owns the arguments its caller gave it. A
+**G4 decision.** The program owns the argument its caller gave it. A
 Channel end passed at startup follows the same rules as one received
 later. The runtime registers it before global initializers run so early
 messages have a destination. Once the program takes it, the runtime
@@ -387,48 +386,52 @@ sequenceDiagram
   W-->>P: Cell completion
 ```
 
-Today a reader can deliver a startup record containing grants and a reply
-writer. A child that only reports a result can start with just the
-writer. Keep genuine duplex protocols working. A program that wants
-multiple users takes its endpoint once and passes or clones the handles.
-The [Cell plan](cells_plan.md#24-take-the-boot-endpoint-once) gives the
-transition and the checks for existing programs.
+A program can take a reader for a live stream, a writer for a reply
+or a record with several capabilities. A native duplex peer uses
+`cap Mailbox`. The caller keeps its owning Cell independently of any
+connection. [Program entry](lang.md#cells)
 
-### One message for an app's service grants
+### Delivery and failure
 
-For an ordinary app with clipboard or vault access,
-[`program_boot`](../apps/init.c) queues one [`std.start.Grants`](../src/std/start.g)
-before start. Each optional connection has a writer and a reader, in
-scene, clipboard, vault order. All three use six of the eight
-[attachment slots](../cell/sys.h). Only the scene ends carry DUPLICATE
-and TRANSFER. Init marks the envelope with `SYS_CELL_GRANTS` and gives
-the app RECV alone. A scene-only start still gets its Channel directly.
+The [spawn request](../cell/sys.h) carries the caller's payload address,
+byte count and ordered attachments. A nonzero address with zero bytes
+can represent an empty array. A zero address means no argument.
+A separately compiled program uses the same Channel value encoding
+and first completion event as a same-binary cell. The destination
+checks lengths, option tags and the kinds and directions of the actual
+attachments. No additional Channel is created to hold the value.
+
+A refused independent admission leaves all supplied optionals in place.
+A receiver fault after admission releases the transferred handles as
+the cell ends. Even a fault before `CELL_READY` cannot return a gift
+to its original owner. [Language contract](lang.md#independent-starts)
+· [Startup costs](measurements/program-arguments.md)
+
+### Desktop grants
+
+[Init](../apps/init.c) constructs [`std.start.Grants`](../src/std/start.g)
+for desktop clients. Each optional connection has a writer and a reader
+in scene, clipboard and vault order. All three use six of the eight
+[attachment slots](../cell/sys.h). Only scene ends retain DUPLICATE
+and TRANSFER. The desktop caller supplies each connection according to
+the launch request. The program's type cannot authorize a grant.
 
 ```mermaid
 sequenceDiagram
   participant I as Init
-  participant Q as Marked reader
+  participant A as App
   participant V as Vault opener
   participant C as Clipboard opener
-  I->>Q: One record with three pairs
-  V->>Q: Take reader and wait in select
-  C->>C: Wait for the shared read
-  Q-->>V: Grants
-  V->>V: Store grants
-  V-->>C: Close waiting Channel
-  V->>V: Take vault pair
-  C->>C: Take clipboard pair and clone scene ends
+  I->>A: Start with Grants
+  A->>V: Take vault pair from explicit grants
+  A->>C: Take clipboard pair from explicit grants
+  A->>A: Open window with remaining scene ends
 ```
 
-Either opener can go first. A single receive case can park before the
-scheduler brings the queued message into G. Both waits use `select`,
-which stays pending if the caller is cancelled. The first reader
-stores the record before waking the others. Each opener takes its pair
-once. The window can still take the scene after the clipboard opens.
-
-A refused start leaves the caller's scene end intact. A retry can reuse
-the prepared envelope. On abandonment, dropping it closes the session
-ends. The [clipboard](clipboard.md) returns its slot after retiring the
+Each opener takes a mutable reference and consumes only its own pair.
+Either order works. On refusal init retains its scene end and can
+retry the prepared argument. Abandoning the argument closes its ends.
+The [clipboard](clipboard.md) returns its slot after retiring the
 reader. Init holds the [vault](vault.md) peer until it can publish the
 started incarnation, then orders retirement before the next grant.
 

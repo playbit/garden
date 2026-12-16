@@ -434,7 +434,8 @@ uint32_t chain_qualifier(struct unit* u, uint32_t chain) {
 /* ---- types ------------------------------------------------------------ */
 
 static const char* const prim_types[] = {
-    "int", "byte", "float", "bool", "i8", "i16", "i32", "u16", "u32", "u64", "f32", "cell", "str",
+    "int", "byte", "float", "bool", "i8",   "i16", "i32",
+    "u16", "u32",  "u64",   "f32",  "cell", "str", "prog0",
 };
 static const char* const con_types[] = {
     "view",  "slice", "ref",  "link", "opt", "packed", "cap",
@@ -1759,13 +1760,13 @@ static uint8_t spawn_kind(const struct parser* p) {
     return tok_is_word(p, p->pos, "prog") ? NF_SPAWN_PROG : 0;
 }
 
-/* spawn prog f "name" end: the target f becomes "prog f" made of the kind
- * word at word, the tree spawn (prog f) "name" end had, so that every pass
+/* spawn prog f "name" value: the target f becomes "prog f" made of the kind
+ * word at word, the tree spawn (prog f) "name" value had, so that every pass
  * after this one reads a program spawn as it did. Whether f names a
  * function or a value of type prog T is known only to the resolver, which
  * takes the prog away again for a value (lang/resolve.c spawn_target). a
  * is what followed the kind word: the target alone or its application to
- * the name and the end. */
+ * the name and the argument. */
 static uint32_t prog_target(struct parser* p, uint32_t a, uint32_t word) {
     int      applied = p->u->nodes[a].kind == N_CALL;
     uint32_t target = applied ? p->u->nodes[a].a : a;
@@ -1778,7 +1779,9 @@ static uint32_t prog_target(struct parser* p, uint32_t a, uint32_t word) {
     p->u->nodes[call].a = name;
     p->u->nodes[call].b = target;
     if (!applied) {
-        return call;
+        a = node(p, N_CALL, word);
+        if (!a)
+            return 0;
     }
     p->u->nodes[a].a = call;
     return a;

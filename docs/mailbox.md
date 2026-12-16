@@ -2,9 +2,10 @@
 
 Each direction of a Channel has a queue. SEND and RECV capabilities in
 tables and messages determine when it closes. Unbuffered sends complete
-when the receiver takes the message. A receiver can use standing delivery
-or pull credits. Messages can carry moved or loaned capabilities. Spawn
-starts a child with a first grant and returns a Cell handle.
+when the receiver takes the message. [Explicit demand](#explicit-demand)
+will replace today's automatic delivery. Messages can carry moved or
+loaned capabilities. Spawn starts a child with a first grant and
+returns a Cell handle.
 [Ring ABI](../cell/sys.h) · [Moves and loans](#5-handle-rights-moves-and-loans) ·
 [Start, spawn and ownership](#6-cell_fork-and-the-cell-object)
 
@@ -32,7 +33,7 @@ flowchart LR
 - **A Channel is a pair of endpoints.** `SYS_OBJ_CHANNEL` is one
   endpoint of a pair; a capability names an endpoint with SEND, RECV or
   both. The boot Channel, the gateway's port and the peer port are one
-  capability each, and `endpoint T` in the language is two handles over
+  capability each, and `std.mailbox.split T port` gives two handles over
   one capability. The compositor and the GPU's cell hold their end of
   each client's Channel as two, a clone with SEND and one with RECV,
   which init makes from the one end (cell/sys.h, `SYS_BOOT_CLIENT`): a
@@ -421,7 +422,43 @@ sequenceDiagram
   is `SYS_E_CLOSED`, as toward any end Bedrock keeps (section 1), since
   nothing could take it.
 
-## 4) Receiving: standing by default, a pull by opt-in
+## 4) Receiving
+
+### Explicit demand
+
+**Decided, pending implementation.** Apply the
+[Channel ownership rule](concurrency.md#receiving-on-a-channel) to every
+Mailbox, including nested grants and boot endpoints. Keep the existing
+`MSG_RECV` operations. A credit is permission to deliver one message.
+
+| Action | Effect on delivery |
+| --- | --- |
+| Install a RECV handle | No new credit. Preserve pulls on other handles. |
+| Pull one or a bounded batch | Post at most that many messages as CQ space allows. Each post uses one credit. |
+| Poll with `SYS_RECV_NOW` | Take available messages after earlier pulls. Leave no new credit. |
+| Cancel, move or drop | Retire unused demand belonging to that reader. Never pass it to a replacement handle. |
+| Last sender leaves | Drain in order on demand. Complete outstanding pulls with one CLOSED per receiving cell when drained. |
+| Last receiver leaves | Discard remaining messages and release their attachments under the existing close rule. |
+
+Keep one taker per cell and endpoint. Aliases share the credit bound
+and coordinate which handle owns a pull. A second handle must neither
+redirect an outstanding delivery nor cancel it by arriving or leaving.
+Keep receiver identity and the sole device reader check as a query
+without changing demand. Preserve round robin among eligible cells,
+room notifications and the ordering of a send completion before its
+conditional reply pull.
+
+Buffering still completes a send up to the declared depth. A rendezvous
+completes when a request takes the message into the receiving cell's CQ.
+An idle reader supplies no extra capacity. A child still gets its entry
+argument directly. Receiving that argument requests nothing on the
+handles inside it. Device events and completion notices keep their own
+delivery rules.
+
+### Current ABI
+
+Until the [transition](cells_plan.md#explicit-receive-demand) lands,
+the following rules describe the two modes implemented by Bedrock.
 
 - **Standing.** Every cell holding RECV on an endpoint starts standing on
   it: messages flow to its CQ as the CQ has room, oldest first. The
@@ -719,24 +756,37 @@ sequenceDiagram
   capabilities, so a Channel it held closes after its name is free,
   which is how a spawner learns that it may spawn the name again.
 - **`CELL_SPAWN`** 35 selects main in a separately built G binary.
-  Slot word `a` points to a `struct sys_cell_spawn`, 448 bytes, word `b`
+  Slot word `a` points to a `struct sys_cell_spawn`, 480 bytes, word `b`
   gives its size, and words `c` to `f` are zero. Its `instance` 0 makes a
   child, under the caller; the same op with the Instance handle with
   WRITE there makes a root, under the instance, from a binary (docs/m6.md
   5), and a root's fields are zero for a child.
-  The child's `key` holds the two 32-byte digests for code and boot message type.
+  The child's `key` holds the two 32-byte digests for code and argument type.
   `names` and `names_count` give the address and count of fixed-width namespace names.
-  `boot` moves a Channel endpoint, as an attachment of `MSG_SEND`, and grants the child exactly one
-  of SEND and RECV and optionally DUPLICATE and TRANSFER. The caller must
-  hold TRANSFER and every right it grants. `name` holds the child's word
+  Both kinds of start can supply one Channel value. A nonzero `payload`
+  IPA distinguishes a present empty value from no argument. `bytes` is
+  at most 4,000. `caps` addresses `ncaps` attachments, at most eight,
+  checked as for `MSG_SEND` with moves only. Independent roots have a
+  separate share and cannot take Space attachments. A native root's
+  `boot` replaces the payload. A distinct `sync` endpoint may accompany either.
+  `name` holds the child's word
   under its caller's name, or is empty for the program's own word or
   none. Flags are zero. Under the lock Bedrock resolves the
   code hash to a trusted binary, checks the
-  expected boot message type against its trailer, matches the
+  expected argument type against its trailer, matches the
   supplied names against main's reads and writes, and checks the spawner's
   snapshot and transfer rights. An accepted child runs at entry zero,
-  with the transferred capability in `boot_cap` and its directions in
-  `boot_rights`. Its heap key covers the parent chain, word and program
+  with its argument in the first completion event, endpoint zero. The
+  low four bits of `entry_kinds` describe the first attachment, then
+  four bits per following attachment. A Channel reports writer, reader
+  or duplex. Other attachments report their object kind. Bedrock derives
+  these from the transferred rights and objects. It checks the direction
+  of a single-end program before admission. A raw Mailbox accepts either
+  or both directions, retaining only the rights transferred. The receiver checks the
+  record and the kinds of its active fields before importing any handle.
+  A refusal leaves the caller's handles intact. A receiver failure
+  releases the admitted handles with the cell.
+  Its heap key covers the parent chain, word and program
   hash. A named table uses the existing parent-chain and word rule.
   Its Cell object, startup notification and resource share follow the
   function-spawn path, and Bedrock writes the child's slot and incarnation
@@ -1097,56 +1147,29 @@ to withdraw them nor their completions.
   kept with its mapping; the tail from the last frame message; a resource
   sent as a READ clone and the client's handle dropped, so the compositor
   holds READ.
-- **The language** (docs/lang.md 4, `lang/crtbedrock.c`): a channel
-  whose handle leaves a cell becomes a Channel of this note, `SEND` on
-  one endpoint and `RECV` on the other, the depth its buffer's count; a
-  `wchan T` across cells is the cell's one capability with SEND counted
-  per handle in the runtime, an `rchan T` the one with RECV; a handle in
-  a message is a slot of `caps` placed by the type's descriptor, a
-  `CAP_CLONE` of the cell's capability or the capability itself when it
-  is the side's last there; a send that is pending parks on its seq
-  until TAKEN or CLOSED; a blocking `select` retries on ROOM. A cell is counted
-  on every endpoint it receives from, from a `MSG_RECV` with
-  `SYS_RECV_COUNTED` on typed channel import and on a raw Mailbox grant.
-  Either can alias an active reader. Normally G pushes one credit per
-  parked coroutine with the WAIT. When two records identify the same
-  receiver, they share a single pull once earlier credits drain. A
-  canceled wait or losing case retires only surplus unused credit.
-  An already posted message may serve another parked alias. When the
-  pull's handle leaves, G reroutes its unread shared deliveries in place,
-  including the oldest saved message, and replaces unused demand on a
-  surviving reader. Messages taken explicitly by NOW stay with their
-  polling record. G retries
-  deferred readers when it has drained the CQ. On a channel without
-  aliases, an immediate send can ride with the next receive's credit
-  and WAIT when nothing else in the cell would run or ring first.
-  A pending ordinary send requests its reply only upon reaching `recv`.
-  `for v in rx` ends on CLOSED; `spawn cell f args` is `CELL_FORK` with the
-  arguments as the first message and the root's tag as the entry;
-  `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`
-  of a Memory capability with READ, sent in a `handles[1]`, the gift's
-  own handle kept; or a channel's sending handle, which goes in the
-  `handles[1]` as a typed message's does. What the runtime works around
-  is in lang.md 8:
-  standing from arrival and no op that says a capability's kind.
+- **G.** [Placement](concurrency.md#channel-placement) chooses the queue
+  at creation. The [language contract](lang.md#channels-across-cells)
+  defines transfer, cancellation and prefetch. On import the runtime
+  currently calls `SYS_RECV_COUNTED` to stop standing delivery. It also
+  uses the result to identify aliases and check for a sole device reader.
+  [Explicit demand](#explicit-demand) removes the need to switch modes.
+- **Aliases.** When a pull's handle leaves, G can reroute unread shared
+  deliveries in the cell to a surviving reader and replace unused demand
+  there. Explicit polls stay with the polling record. G retries deferred
+  readers after draining the CQ.
+- **Batching.** On a Channel without aliases, G can combine an immediate
+  send, the next receive's credit and `WAIT` if nothing else would run
+  or ring first. A pending ordinary send requests its reply only when
+  the program reaches `recv`. [Send path](../lang/crtbedrock/send.c)
 
 ## 10) Measurements
 
-AGENTS.md 2.5: the ring's event path and mailbox delivery are under every
-cell. Before, three boots each: `./run.sh _build/tests/ping.bin
-_build/tests/pong.bin` (ns per round trip, exits per cell) and `./run.sh
-_build/tests/hello.bin` (sync and batched), with the machine, kernel,
-host page size and that the host is nested under
-Virtualization.framework. After, in
-docs/measurements/lang-b2-mailbox.md:
-
-| Measure | How |
-|---|---|
-| ping and pong, standing | the 1,000 round trips, both cells standing on the boot Channel |
-| ping and pong, counted | the same with `cell_msg_recv(ep, 1)` pushed before each `cell_wait` in both: the pull costs no exit, which the exit counts show |
-| hello | sync and batched, three boots, against the before numbers: the delivery scan at every doorbell is the path |
-| the clicker | `./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250 _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.g.bin`, the transcript word for word and frame 200's hash against the C clicker on the same binary |
-| `tests/spawn` | the time from `CELL_FORK` to the spawned cell's first line, for the record |
+Follow the [measurement procedure](measurements/README.md#adding-an-entry).
+Pair Hello with `./run.sh _build/tests/ping.bin _build/tests/pong.bin`.
+Record round-trip time and exits per cell to check that a pull batched
+with a wait costs no extra exit. The [original B2 measurements](measurements/lang-b2-mailbox.md)
+cover the nested KVM backend. Use matched builds on the current backend
+for the [receive transition](cells_plan.md#explicit-receive-demand).
 
 ## 11) Acceptance
 
@@ -1199,10 +1222,11 @@ docs/measurements/lang-b2-mailbox.md:
 
 ## 13) Decisions
 
-Each is a `Decision:` comment at the place in the code.
+The `Decision:` comments in the code describe the shipped rules.
+Decision 5 tracks the change to receiving.
 
 1. **A Channel is a pair of endpoints; each direction is a mailbox.**
-   `endpoint T` is two handles over one capability (section 1).
+   `std.mailbox.split` gives two handles over one capability (section 1).
 2. **Close by count, drain then CLOSED, no close op.** Bedrock makes every
    capability, so the counts are exact, and a close op would be a second
    way to say what a drop says (section 2).
@@ -1220,10 +1244,9 @@ Each is a `Decision:` comment at the place in the code.
    it: Bedrock cannot see the cell's scheduler, and a rendezvous that waited
    for a coroutine would make a cell's progress depend on another cell's
    program (section 1).
-5. **Standing by default, counted by opt-in, for good.** A receiver
-   that never pulls needs nothing; a cell that pulls once has a scheduler
-   that wants to say when, and switching back would make the event
-   stream's meaning depend on history (section 4).
+5. **[Explicit demand](#explicit-demand) replaces standing delivery.**
+   A cell can forward a reader without consuming its messages.
+   [Current ABI](#current-abi) describes the implementation during the transition.
 6. **Delegation is explicit.** A transfer moves or lends one handle with
    the rights its sender selects. Duplication checks the object's allowed
    access rights (section 5).

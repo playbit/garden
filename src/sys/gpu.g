@@ -558,8 +558,7 @@ fn run ring view byte, port wchan arr byte, knocksin rchan arr byte, boots rchan
   print "gpu: no client left: " framesout " frames to vzrun, " framesin " to clients, " notes " notes, " knocks " knocks; " waits " frames waited for a client's room\n"
 }
 
-fn main = {
-  let _, boots = endpoint Boot
+fn main boots rchan Boot = {
   var firstmsg = try recv boots
   if firstmsg.kind != u32 BootGpuRing then fail "expected GPU ring from init"
   if let mem = firstmsg.ring then {

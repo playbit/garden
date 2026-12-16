@@ -8,7 +8,7 @@
 --
 -- The window and its loop:
 --
---     std.ui.window () -> std.ui.Window      once: the ring, the tile's size, the icons sent
+--     std.ui.window (ref grants) -> std.ui.Window      once: the ring, the tile's size, the icons sent
 --     std.ui.windowon out wchan std.scene.Msg, inbox rchan std.scene.Msg -> std.ui.Window
 --                                    the same on a Channel to the compositor handed to
 --                                    the program, in place of the boot endpoint: a
@@ -240,8 +240,9 @@
 -- them: a block past them is described at each description. A clip or scroll box laid out with no width or no
 -- height shows nothing of what is in it, and does not move.
 --
---     fn main = {
---       var w = std.ui.window ()
+--     fn main startup std.start.Grants = {
+--       var grants = startup
+--       var w = std.ui.window (ref grants)
 --       loop { if std.ui.due () then std.ui.frame (ref w) { screen () } else std.ui.handle (try recv w.inbox) }
 --     }
 --
@@ -3096,12 +3097,10 @@ fn readinputs = {
 }
 
 -- The window on the compositor channel, direct or inside init's service grants.
-fn window -> Window = {
-  std.start.read ()
-  let grants = ref std.start.state.grants
-  if let tx = grants.sceneout then if let rx = grants.scenein then return windowon tx rx
-  let out, inbox = endpoint scene.Msg
-  windowon out inbox
+fn window grants ref std.start.Grants -> Window = {
+  let out = grants.sceneout
+  let inbox = grants.scenein
+  windowon (try out) (try inbox)
 }
 
 -- The window on a Channel to the compositor that the program was handed,

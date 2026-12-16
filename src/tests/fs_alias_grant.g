@@ -1,8 +1,7 @@
 -- The opened child itself stays in the grant while the directory reached
 -- through the prefix alias leaves it. A staged writer must recheck that hop.
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var session = fs_client.connected (ref service)
   let s = ref session

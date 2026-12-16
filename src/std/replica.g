@@ -43,7 +43,8 @@ type Boot = rec
   selection opt rchan Control,
   pairs opt rchan Control
 
-fn bootstrap -> rchan replica.Boot
+-- Decode the native KVR owner's untagged control and handoff records.
+fn adapt input rchan replica.Boot -> rchan replica.Boot
 
 -- Consume a launch snapshot and read the public store ID from Bedrock.
 fn identify grant cap Space -> opt arr 16 byte

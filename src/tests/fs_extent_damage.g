@@ -10,9 +10,8 @@ fn touch grant std.fs.Session, done wchan bool = {
   try send done (bytes[fs_large.EXTENT + 4096] == 0)
 }
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected root
   let body = fs.open s "body" fs.READ (fs.any ())

@@ -116,17 +116,16 @@ two messages can grant eleven capabilities in total.
 [Starts by label](project.md#5-direction-volatile-and-persistent-halves-of-the-address-space)
 
 Start an ordinary program with `garden start HASH LABEL vault` or
-`garden load BINARY vault`. Its `std.vault.open ()` returns an optional
+`garden load BINARY vault`. Its `std.vault.open (ref grants)` returns an optional
 `std.vault.Link`. The first open takes the grant. Use `std.vault.share`
 to give another coroutine a link with the same request token.
 With both services, `std.clipboard.open` and
 `std.vault.open` can be called in either order. A graphical vault client can use
 `std.ui.window`. The clipboard client also carries the scene ends for
 callers using `std.ui.windowon`.
-Init marks the grant envelope with `SYS_CELL_GRANTS`. Bedrock
-gives the program only receive rights to the envelope itself. A
-spawned program’s own boot channel has its caller’s protocol and remains
-available to that program. Item requests have no compartment selector.
+The program takes [desktop grants](system.md#desktop-grants) as its
+argument. The vault ends carry SEND and RECV respectively without
+delegation. Item requests have no compartment selector.
 
 Init admits four simultaneous program or AP compartments and reserves a fifth
 for the unpaired filesystem. The AP client takes one of the four on an AP

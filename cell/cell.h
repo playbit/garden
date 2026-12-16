@@ -180,7 +180,7 @@ int64_t cell_fork(
     uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count);
 /* CELL_SPAWN of a child (cell/sys.h, struct sys_cell_spawn): main of the
  * catalog's program key under this cell, endpoint moved with rights as its
- * boot capability, named by word under this cell's name, or NULL for the
+ * single argument, named by word under this cell's name, or NULL for the
  * program's own word or none, reading the count names at names through
  * this cell's store, or NULL and 0. Its Cell handle, WRITE and TRANSFER,
  * or an error, with nothing moved. */

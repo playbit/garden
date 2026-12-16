@@ -795,7 +795,9 @@ int64_t store_try_admit(uint32_t space, uint32_t index, uint32_t groups) {
         return SYS_E_FULL;
     if (fresh)
         *e = (struct store_edit){ .index = index, .next = *at };
-    if (e->prepared) {
+    /* Frozen eviction can leave an ordinary write with a complete
+     * promise too. Recover it once, without upgrading future spills. */
+    if (e->work.retained[0].pages) {
         if (!ostore_resume(&st, &e->work, &e->pair, NULL))
             return SYS_E_IO;
         return 0;
@@ -1071,12 +1073,16 @@ int64_t store_stage(
         changed_pages(src, shadow, held, changed);
         says = changed;
     }
+    /* The direct boot and RAM writers run in a transaction. A live
+     * frame stages privately before the publisher borrows its paths. */
+    if (st.plan)
+        bedrock_die("store: encoding inside publication");
+    bool retain =
+        edit->prepared || (!st.tx_open && object_at(store_space_state(space)->object)->freeze);
     struct ostore_target target = {
         .pair = &edit->pair,
-        .work = st.tx_open && !st.plan ? NULL : &edit->work,
-        .mode = st.plan        ? OSTORE_PROPOSE
-              : edit->prepared ? OSTORE_RETAIN
-                               : OSTORE_SPILL
+        .work = st.tx_open ? NULL : &edit->work,
+        .mode = retain ? OSTORE_RETAIN : OSTORE_SPILL
     };
     int64_t e = ostore_stage(&st, rec_of(space), index, src, says, node, target);
     if (e == OSTORE_E_IO)

@@ -4,9 +4,10 @@ fn delay d Duration = {
   while monotime () < until { }
 }
 
-fn main = {
+fn main startup std.start.Grants = {
   use std.clipboard
-  var client = try clipboard.open ()
+  var grants = startup
+  var client = try clipboard.open (ref grants)
   assert clipboard.paste (ref client.clipboard) 1 0
   print "clipboard-slow: waiting before enumeration\n"
   delay 700ms

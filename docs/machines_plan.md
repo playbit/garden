@@ -220,6 +220,16 @@ that crosses and relays its messages to the link cell of the other
 instance. Bedrock sees local Channels on both sides and does not change.
 [The rules a link keeps](concurrency.md#61-channels-between-machines)
 
+With [explicit receive demand](cells_plan.md#explicit-receive-demand),
+delete the early-message backlog, polling loop and replay branch in
+[`sys.link`](../src/sys/link.g). Pull from each attached reader only
+when its four-record window has room. Try passing Channel 0's reader
+directly at spawn and remove the `ready` exchange if it serves no
+other purpose. Keep one opening offer in flight. Check prefilled
+offers and attached readers followed by live traffic, stalled sinks,
+lost acknowledgements and close in the [link tests](../src/tests/link.g).
+Keep the wire protocol, retry and sequence rules unchanged.
+
 ```mermaid
 sequenceDiagram
   participant A as cell A
@@ -470,7 +480,10 @@ placement and hosted management.
    selected machine has both. Then require a dataset only one of two
    qualifying machines can open. Verify that machine runs the job.
    When neither can supply all requirements, the start returns `None`.
-7. **A direct path.** Prove two-host delivery, then pass the
+7. **A direct path.** [Two-host delivery](measurements/direct-link.md)
+   works over a dedicated cable using the Mac peer ports and a test
+   adapter. This proves reachability only. Next, review offline pairing
+   and the separate application grant, then pass the
    [two strangers test](spaces.md#acceptance-test-for-two-strangers)
    including decline. Exercise [Sketch](sharing_plan.md#two-people-drawing-together)
    with local windows. Separately, on peers eligible for both routes,

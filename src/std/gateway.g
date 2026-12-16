@@ -35,8 +35,7 @@ type Boot = rec
   gpurecv opt rchan arr byte,
   grantpad arr 16 byte
 
-fn open -> opt Home = {
-  let _, boot = endpoint Boot
+fn open boot rchan Boot -> opt Home = {
   select {
     recv boot message => if let m = message then {
       var first = m

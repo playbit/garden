@@ -43,7 +43,7 @@ fn growtwo -> int = { push gbytes 3; push gbytes 4; 2 }
 fn growtworef xs ref buffer byte -> int = { push xs 3; push xs 4; 2 }
 type Msg = arr byte
 fn giftgrows xs ref buffer byte -> opt cap Memory = { push xs 3; push xs 4; print "gift "; None }
-fn main = {
+fn main out wchan Msg = {
   push gxs Item { 1, 5 }
   let a = gxs[0].w + refill ()
   var xs = buffer Item
@@ -118,7 +118,6 @@ fn main = {
   trim lb
   push lb 1
   push lb 2
-  let out, _ = endpoint Msg
   let sent = sendraw out lb[0..4] (giftgrows lb)
   print "sendraw: " lb.len " " sent "\n"
   push gxs Item { 1, 0 }

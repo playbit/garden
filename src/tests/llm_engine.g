@@ -30,8 +30,7 @@ const MAKE int = 64
 global made arr MAKE u32
 global want arr MAKE u32
 
-fn main = {
-  let _, boot = endpoint sys.llm.Grant
+fn main boot rchan sys.llm.Grant = {
   var grant = try recv boot
   while grant.kind != sys.llm.GRANT_GPU { grant = try recv boot }
   let tx = if let x = grant.gputx then x else return fail "no GPU's Channel"

@@ -25,9 +25,8 @@ fn exercise s ref std.fs.Session, link str, first str, next str, bytes str, gen 
   fs_namespace.release s read.file
 }
 
-fn main = {
+fn main attach wchan std.fs.Attach = {
   use std.fs
-  let attach, _ = endpoint fs.Attach
   var service = fs.Root { attach }
   var s = fs_client.connected (ref service)
   let receipt = fs.recover s (fs_client.id 4)

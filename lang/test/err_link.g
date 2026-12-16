@@ -15,6 +15,7 @@
 -- expect: E023 parts:11 Link x.left is read from a copy
 -- expect: E023 sends:2 Link the message is a copy of Node, which holds links
 -- expect: E023 sends:3 Link pool[] is a copy of Node, which holds links
+-- expect: E023 sends:4 Link the program argument is a copy of Node, which holds links
 -- expect: E023 choices:1 Link the value.left is read from a copy
 -- expect: E023 choices:3 Link q.left is read from a copy
 -- expect: E023 choices:5 Link m.right is read from a copy
@@ -98,6 +99,7 @@ fn sends pool view Node = {
   let w, _ = channel Node 1
   try send w pool[0]
   let _ = try spawn cell worker pool[0]
+  let _ = try spawn prog worker pool[0]
 }
 fn choices pool view Node, c bool, k opt int = {
   if (if c then pool[0] else pool[1]).left then print "x"

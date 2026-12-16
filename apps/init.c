@@ -185,8 +185,23 @@ static struct vault_client {
     char     label[SYS_BOOT_PATH_MAX];
 } vault_clients[VAULT_CLIENTS];
 static unsigned vault_ending; /* one unsent END per slot */
-static int64_t  program_boot(
-    int64_t scene, uint32_t flags, const char* label, int* slot, int64_t* server);
+/* std.start.Grants, in attachment order. Each connection occupies two
+ * optional Channel slots, writer then reader. */
+struct program_grants {
+    struct sys_cap_slot scene[2], clipboard[2], vault[2];
+};
+_Static_assert(sizeof(struct program_grants) == 6 * sizeof(struct sys_cap_slot), "six grant slots");
+
+struct program_offer {
+    struct program_grants value;
+    struct sys_attachment caps[6];
+    int64_t               server;
+    int                   slot;
+    uint32_t              count;
+    bool                  ready;
+};
+static int64_t program_prepare(
+    int64_t scene, uint32_t flags, const char* label, struct program_offer* o);
 static int64_t wire_vault_client(int64_t cell, uint64_t incarnation);
 static void    end_vault_client(int slot);
 /* The vault's data follows its first role label across binary paths and staged
@@ -241,10 +256,6 @@ static void                 fs_pairing(const char* p);
 static uint32_t desktop_count, desktop_next;
 /* One prepared start survives a busy reply: boot has not moved,
  * and no duplicate grant is sent to Home, the gateway or the AP on retry. */
-struct program_offer {
-    int64_t boot, server;
-    int     slot;
-};
 static struct {
     int64_t              boot, scene;
     struct program_offer offer;
@@ -926,6 +937,51 @@ static int64_t spawn_root(
     return r;
 }
 
+static void offer_drop(struct program_offer* o) {
+    for (uint32_t i = 0; i < o->count; i++)
+        drop((int64_t)o->caps[i].handle);
+    drop(o->server);
+    *o = (struct program_offer){ 0 };
+}
+
+/* This starter can supply a native peer or std.start.Grants. Check the
+ * argument before retiring a live label or creating a service session. */
+static int64_t check_argument(
+    int64_t mem, uint64_t size, int64_t peer, uint32_t flags, bool* services) {
+    /* Structural argument digest of a desktop client (tests.vault_client.window). */
+    static const uint8_t desktop[32] = {
+        0x68, 0x46, 0xd4, 0xd2, 0x13, 0x08, 0xea, 0x3f, 0xb9, 0x8b, 0x3a,
+        0x75, 0x41, 0x40, 0x3d, 0x2c, 0x99, 0x27, 0x3c, 0xc8, 0xc3, 0xec,
+        0x78, 0x82, 0xd1, 0x9f, 0xd7, 0xee, 0x62, 0x1f, 0x37, 0x7c
+    };
+    *services = false;
+    struct sys_program trailer;
+    if (size >= sizeof trailer) {
+        if (!cell_mem_copy(
+                mem,
+                (int64_t)(size - sizeof trailer),
+                (uint8_t*)&trailer,
+                sizeof trailer,
+                SYS_RIGHT_READ))
+            return SYS_E_INVALID;
+        if (!memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 6)) {
+            if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8))
+                return SYS_E_INVALID;
+            if (trailer.direction == SYS_PROGRAM_VALUE) {
+                if (memcmp(trailer.key.boot, desktop, sizeof desktop))
+                    return SYS_E_INVALID;
+                *services = true;
+            } else if (
+                (trailer.direction & ~(SYS_RIGHT_SEND | SYS_RIGHT_RECV))
+                || (trailer.direction && !peer))
+                return SYS_E_INVALID;
+        }
+    }
+    if (!*services && (flags & (INIT_START_CLIPBOARD | INIT_START_VAULT)))
+        return SYS_E_INVALID;
+    return 0;
+}
+
 /* CELL_SPAWN of a root from a binary in slot (or SYS_CELL_ANY), boot
  * moved on success, its slot's share of RAM ram_share bytes or 0 for
  * init's part of its own (start_share): the index, with *made the cell's incarnation and its Cell
@@ -989,6 +1045,12 @@ static int64_t cell_start(
         drop(assets);
         return runtime;
     }
+    bool services;
+    if (check_argument(mem, size, boot, flags, &services) < 0) {
+        drop(runtime);
+        drop(assets);
+        return SYS_E_INVALID;
+    }
     bool    check = replace_hash && live_label(name);
     int64_t r = 0;
     if (replace_hash && !check)
@@ -1002,19 +1064,15 @@ static int64_t cell_start(
         a.store = (uint64_t)store;
         struct program_offer  local = { 0 };
         struct program_offer* offer = reusable ? reusable : &local;
-        if (!check && (flags & (INIT_START_CLIPBOARD | INIT_START_VAULT))) {
-            if (!offer->boot) {
-                offer->slot = -1;
-                r = program_boot(boot, flags, a.name, &offer->slot, &offer->server);
-                if (r >= 0)
-                    offer->boot = r;
-            }
+        if (!check && services) {
+            if (!offer->ready)
+                r = program_prepare(boot, flags, a.name, offer);
             if (r >= 0) {
-                /* The envelope's reader only reads it: RECV alone. */
-                a.boot = (struct sys_attachment){
-                    .handle = (uint64_t)offer->boot, .rights = SYS_RIGHT_RECV
-                };
-                a.flags |= SYS_CELL_GRANTS;
+                a.boot = (struct sys_attachment){ 0 };
+                a.payload = (uintptr_t)&offer->value;
+                a.bytes = sizeof offer->value;
+                a.ncaps = offer->count;
+                a.caps = offer->count ? (uintptr_t)offer->caps : 0;
             }
         }
         if (r >= 0) {
@@ -1036,11 +1094,10 @@ static int64_t cell_start(
                 memcpy(v->label, a.name, n + 1);
             }
             *offer = (struct program_offer){ 0 };
-            break; /* Bedrock moved the two roots and the boot channel. */
+            break; /* Bedrock moved both Spaces and any supplied argument. */
         }
         if (!reusable) {
-            drop(offer->boot);
-            drop(offer->server);
+            offer_drop(offer);
         }
         drop(store);
         drop(heap);
@@ -2300,13 +2357,6 @@ static int64_t wire_vault_client(int64_t cell, uint64_t incarnation) {
     return SYS_E_CLOSED;
 }
 
-/* std.start.Grants, in attachment order. Each connection occupies two
- * optional Channel slots, writer then reader. */
-struct program_grants {
-    struct sys_cap_slot scene[2], clipboard[2], vault[2];
-};
-_Static_assert(sizeof(struct program_grants) == 6 * sizeof(struct sys_cap_slot), "six grant slots");
-
 static int64_t program_link(
     int64_t                end,
     uint32_t               delegate,
@@ -2324,8 +2374,9 @@ static int64_t program_link(
     return 0;
 }
 
-static int64_t program_boot(
-    int64_t scene, uint32_t flags, const char* label, int* slot, int64_t* server) {
+static int64_t program_prepare(
+    int64_t scene, uint32_t flags, const char* label, struct program_offer* o) {
+    o->slot = -1;
     if (flags & INIT_START_VAULT) {
         if (!to_vault)
             return SYS_E_CLOSED;
@@ -2334,51 +2385,34 @@ static int64_t program_boot(
             return place;
         if (vault_clients[place].label[0])
             return SYS_E_BUSY;
-        *slot = place;
+        o->slot = place;
     }
-    /* The child only reads this envelope. SYS_CELL_GRANTS distinguishes it
-     * from an ordinary boot channel with the same rights. */
-    int64_t child;
-    int64_t mine = cell_channel_create(
-        1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &child);
-    if (mine < 0)
-        return mine;
-    struct program_grants grants = { 0 };
-    struct sys_attachment caps[SYS_MSG_CAPS];
-    uint32_t              n = 0;
-    int64_t               r = uncounted(child);
+    int64_t r = 0;
     /* The caller keeps scene for retry. Only scene may leave the child. */
     if (r >= 0 && scene)
-        r = program_link(scene, SYS_RIGHT_DELEGATE, grants.scene, caps, &n);
+        r = program_link(scene, SYS_RIGHT_DELEGATE, o->value.scene, o->caps, &o->count);
     if (r >= 0 && (flags & INIT_START_CLIPBOARD)) {
         int64_t client = clipboard_client(0);
         if (client < 0)
             r = client;
         else {
-            r = program_link(client, 0, grants.clipboard, caps, &n);
+            r = program_link(client, 0, o->value.clipboard, o->caps, &o->count);
             drop(client);
         }
     }
     if (r >= 0 && (flags & INIT_START_VAULT)) {
         int64_t client;
-        r = pair(&client, server);
+        r = pair(&client, &o->server);
         if (r >= 0) {
-            r = program_link(client, 0, grants.vault, caps, &n);
+            r = program_link(client, 0, o->value.vault, o->caps, &o->count);
             drop(client);
         }
     }
-    if (r >= 0)
-        r = cell_msg_send_attached(mine, &grants, sizeof grants, caps, n, 0);
     if (r < 0)
-        for (uint32_t i = 0; i < n; i++)
-            drop((int64_t)caps[i].handle);
-    drop(mine);
-    if (r < 0) {
-        drop(child);
-        drop(*server);
-        *server = 0;
-    }
-    return r < 0 ? r : child;
+        offer_drop(o);
+    else
+        o->ready = true;
+    return r;
 }
 
 /* Home's control Channel to the vault: Home's end in home_vault until its
@@ -5988,8 +6022,7 @@ static void restore_desktop(void) {
             say_cell(r->index, "could not recover its vault grant; continuing the desktop restart");
             drop(restarting.scene);
             drop(restarting.boot);
-            drop(restarting.offer.boot);
-            drop(restarting.offer.server);
+            offer_drop(&restarting.offer);
             memset(&restarting, 0, sizeof restarting);
             desktop_next++;
             continue;
@@ -7146,6 +7179,8 @@ static void source_boot(const struct sys_boot_slot* s) {
         object_trailer(o, &trailer);
         if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(trailer.key.code, p->code, 32))
             fail("source slot program identity mismatch");
+        if (!i && trailer.direction != SYS_RIGHT_SEND)
+            fail("source root needs a readiness writer");
         if (publish_object(o, &trailer.key) < 0)
             fail("cannot publish a source slot program");
         if (!i)

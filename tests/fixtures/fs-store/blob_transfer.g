@@ -58,9 +58,8 @@ fn switchpublisher writes rchan sys.fs.transfer.Open, next sys.ap.Enrollment, ke
   ap.blobstreams service writes
 }
 
-fn main = {
+fn main input rchan sys.ap.Boot = {
   use sys.fs sys.fs.uploads sys.ap std.vault
-  let _, input = endpoint ap.Boot
   var boot = try recv input
   var compartment = try recv input
   let service = boot.service

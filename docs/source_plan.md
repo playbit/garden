@@ -45,7 +45,7 @@ Packaged desktop conversion remains.
 **G4 and milestone 13.** Compile a launcher first. Give it the source
 hash of a function written later. It can [construct a whole argument](system.md#what-a-program-needs)
 of a type it already knows. Keep that path independent of the spelling
-and delivery of [entry parameters](lang_plan.md#program-entry-parameters).
+and delivery of [entry parameters](lang.md#cells).
 
 ### Establish what the caller can supply
 
@@ -173,6 +173,17 @@ or run headless by editing G alone. Keep each step runnable.
      to check the Instance alone and with its second grant, ports and
      the boot Space through ordinary G Channels. Preserve counts,
      rights and restricted boots.
+
+     **B2 follow-up.** Init must [request the grants](cells_plan.md#explicit-receive-demand).
+     Today a test-line boot uses init's completion queue before init
+     runs to free FIFO space for up to 11
+     binaries. Compare a finite Channel carrying the binary grants
+     (pass its reader with `WORDS`, then drain to close) with feeding
+     unsent grants into the existing FIFO as init pulls. Measure
+     temporary storage and compare cleanup on early exit. Keep the
+     simpler bounded producer. Check the fullest grant set with all
+     11 binaries and the ordinary source boot with none. Keep the
+     existing queue bounds and avoid extra state on a source boot.
    - **4b. Read one cached executable (implemented).** The [G reader](../src/sys/bootstrap.g)
      uses the selected source slot, the populated plain KV index and a
      snapshot of the executable’s Space. The [test](running.md#read-a-staged-binary-from-g)
@@ -251,26 +262,13 @@ must exercise a real display owner. The [local drawing example](sharing_plan.md#
 and the isolated lending test cover parts of that path. Keep the
 packaged boot until the G starter can also perform step 6.
 
-The first cell and ordinary programs [take the boot endpoint once](cells_plan.md#24-take-the-boot-endpoint-once).
-Ordinary apps receive [one typed message](system.md#one-message-for-an-apps-service-grants).
-The [grant tests](../tools/sharing/test-vault-clients.py) exercise each
-service alone, both opening orders, concurrent and cancelled openers,
-a direct scene start, refusal and replacement. Keep these checks when
-moving the sender to G in step 6.
-
-Qualify [direct entry arguments](lang_plan.md#program-entry-parameters)
-in parallel with G4. Use the existing record to test both delivery
-paths. In B, queue it and move the reader. In C, pass the value itself.
+[Desktop grants](system.md#desktop-grants) are one owned argument.
 Keep the [typed constructor](system.md#what-a-program-needs) in the
-caller. Reuse the destination's [checked start](source-build.md#selecting-a-runtime)
-and cache for a shared hash. Preserve independent funding, writer
-retirement and the trusted first cell's grant ceiling. Check the
-selected root's interface at stage time and again at boot.
-
-Choose a single convention for new builds after comparing the two.
-Remove superseded compiler, runtime, C adapter and library paths with
-their last callers. Exercise offline fallback to older pinned systems
-as units under the [stored data contract](store.md#the-boot-space).
+caller when moving setup to G. Reuse the destination's
+[checked start](source-build.md#selecting-a-runtime) and cache for a shared
+hash. Preserve independent funding, writer retirement and the trusted
+first cell's grant ceiling. Check the selected root's interface at stage
+time and again at boot.
 
 ## Not in this plan
 

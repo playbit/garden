@@ -419,9 +419,9 @@ const STEPS int = 8
 -- list checked and kept, or the nodes put, and a frame of them
 -- placed and drawn, which is the instances written and the pass
 -- sent, not the GPU's own time.
-fn main = {
+fn main startup cap Mailbox = {
   use std.wgpu
-  wgpu.run { g =>
+  wgpu.run startup { g =>
     use std.scene.store std.scene std.paint std.paint.sdr
     let adapter = try wgpu.requestadapter g
     let device = try wgpu.adapter.requestdevice g adapter

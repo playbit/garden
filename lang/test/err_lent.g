@@ -201,7 +201,7 @@ type RQs = rec o wchan Msgb, n int
 fn trrq xs ref buffer RQs -> opt cap Memory = { trim xs; None; }
 fn consumew w wchan int -> int = { drop w; 7; }
 fn lsel = { var qs = buffer Qs; let w, _ = channel int 1; push qs Qs { w, 0 }; select { send qs[0].tx (trq qs) _ => { }; default => { }; }; }
-fn lraw = { var rqs = buffer RQs; let out, _ = endpoint Msgb; push rqs RQs { out, 0 }; var bs = buffer byte; push bs 1; let _ = sendraw rqs[0].o bs[0..1] (trrq rqs); }
+fn lraw = { var rqs = buffer RQs; let out, _ = channel Msgb; push rqs RQs { out, 0 }; var bs = buffer byte; push bs 1; let _ = sendraw rqs[0].o bs[0..1] (trrq rqs); }
 fn lmv = { let w, _ = channel int 1; let _ = send w (consumew w); }
 fn lrawb = { var qs = buffer Qs; let w, _ = channel int 1; push qs Qs { w, 0 }; var bs = buffer byte; push bs 1; let _ = sendraw qs[0].tx bs[0..trq qs] None; }
 type Ds = rec d cap Display, n int

@@ -29,9 +29,8 @@ fn exercise service ref std.fs.Root, s ref std.fs.Session = {
   fs_atomic.boundary cut 2
 }
 
-fn main = {
+fn main endpointroot wchan std.fs.Attach = {
   use std.fs
-  let endpointroot, _ = endpoint fs.Attach
   var service = fs.Root { endpointroot }
   var s = fs_client.connected (ref service)
   let first = fs.recover s (fs_client.id 1)

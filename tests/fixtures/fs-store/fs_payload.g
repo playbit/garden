@@ -1,7 +1,6 @@
 -- Init attaches this client to one saved descriptor and moves only the session.
-fn main = {
+fn main boot rchan std.fs.Session = {
   use std.fs
-  let _, boot = endpoint fs.Session
   var s = try recv boot
   assert (fs.open (ref s) "note" fs.READ (fs.any ())).status == fs.Denied
   assert (fs.recover (ref s) fs.RequestId { 17, 1 }).status == fs.Denied

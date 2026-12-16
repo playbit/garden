@@ -14,16 +14,14 @@ fn watch port rchan arr byte, inner wchan arr byte -> int = {
   0
 }
 
-fn main = {
-  use sys.vault
-  let _, boot = endpoint vault.Grant
+fn main boot rchan sys.vault.Grant = {
   let opening, waiting = channel bool
   var source = try recv boot
   let tx = source.tx
   let rx = source.rx
   let inner, forwarded = channel arr byte 4
-  vault.gate = Some opening
-  vault.hostreader = Some (spawn coro vault.host forwarded (try tx))
+  sys.vault.gate = Some opening
+  sys.vault.hostreader = Some (spawn coro sys.vault.host forwarded (try tx))
   let _ = spawn coro watch (try rx) inner
-  vault.grants boot waiting
+  sys.vault.grants boot waiting
 }

@@ -1,6 +1,7 @@
-fn main = {
+fn main startup std.start.Grants = {
   use std.vault
-  var v = try vault.open ()
+  var grants = startup
+  var v = try vault.open (ref grants)
   let deadline = monotime () + 30sec
   while monotime () < deadline {
     let status, value = vault.get v "marked name"

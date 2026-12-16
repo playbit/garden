@@ -1,7 +1,6 @@
 -- The archive has a missing sealed-empty blob or unreadable child payload.
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var s = fs_client.connected (ref service)
   let root = fs.lookup s 1

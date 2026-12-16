@@ -203,7 +203,7 @@ head of an ordinary call a local hides a builtin.
 | `cap K` | Capability handle. Kinds are `Memory`, `Channel`, `Mailbox`, `Display`, `Input`, `Instance`, `Clipboard`, `Space`, `Any`. |
 | `wchan T`, `rchan T` | Write and read handles for a channel of `T`. |
 | `task T`, `cell` | Coroutine result handle and spawned-cell handle. |
-| `prog T` | 32-byte program identity. `prog f` holds a G code hash and `binary DIGEST` holds an executable SHA-256. `T` is the boot endpoint’s message type. |
+| `prog T`, `prog0` | 32-byte code identity of a program accepting a transferable `T` or no argument, respectively. |
 
 An array or buffer count is an integer literal or integer constant in
 `1..4294967295` inclusive. In a declaration `arr N Item` has count `N`
@@ -269,7 +269,7 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
 ```
 
 - **Function.** `fn f p T, q U -> R = expr`. Commas separate parameters and
-  result types. Omit `->` for no result. A function has a body. A [builtin declaration](#the-abi-generated) omits it. A program entry has no parameters and no result.
+  result types. Omit `->` for no result. A function has a body. A [builtin declaration](#the-abi-generated) omits it. A program entry has zero or one transferable parameter and no result.
 - **Generic function.** An untyped parameter introduces a type variable.
   An unbound upper-case type name in a function signature can name one
   explicitly. Arguments must determine a consistent binding for each
@@ -372,13 +372,14 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   initial value. [Persistent roots](#persistent-roots)
 
 `prog f` denotes the code hash of the program rooted at the named function.
-`f` must take no parameters or blocks and have no type variables. Collect
-`endpoint T` in definitions reachable from `f`, excluding programs named by
-nested `prog` expressions. All endpoint types must agree and be concrete.
-If none occurs, `T` is `arr byte`. A named-entry build whose endpoint type
-depends on generic instantiation can run standalone. Only entries with a
-checked `prog T` interface carry a catalog trailer. `decode prog T bytes`
-accepts exactly 32 bytes. The hash carries no proof of the program’s existence or boot type.
+A program entry has a body, no type variables, no result and zero or
+one [transferable argument](#channels-across-cells). The declared
+parameter determines `T`, including every nested Channel direction.
+A function taking no arguments has program type `prog0`. Its interface
+differs from both `prog arr byte` and `prog rchan arr byte`.
+`decode prog T bytes` and `decode prog0 bytes` accept exactly 32 bytes.
+Resolution checks the code and the expected structural argument hash.
+The bytes alone establish neither a declaration's identity nor authority.
 Programs may receive, store, encode and spawn these values. Compiling
 `prog f` embeds the 32-byte hash. Only a function call, `spawn coro` or
 `spawn cell` makes the target's implementation part of the caller's executable.
@@ -487,7 +488,7 @@ declaration order. An omitted field without a zero is `E009`.
 | Record | The zeros of all fields, if all exist |
 | `enum#T`, including `packed` | Variant tagged zero, if present and all its fields have zeros |
 | Ordinary enum, including `packed` | First variant with its fields’ zeros, if all exist |
-| `prog T` | 32 zero bytes |
+| `prog T`, `prog0` | 32 zero bytes |
 | Bare `ref`, `view`, `link`, capability, channel end, `task`, `cell` | No zero |
 
 ### Expressions and statements
@@ -519,7 +520,7 @@ it, writing through its reference, moving it or explicitly dropping it does.
 Function parameters and the implicit block parameter `it` may go unused.
 
 Write `_` in a local binding position to leave the value unnamed, as in
-`let _, inbox = endpoint Msg` or `for _ in 0..4 { tick () }`. Each blank
+`let _, inbox = channel Msg` or `for _ in 0..4 { tick () }`. Each blank
 binding evaluates and owns its value for the usual lifetime. It can appear
 more than once in a scope and cannot be referenced.
 
@@ -910,7 +911,7 @@ program [shared by hash](source.md) carries that type.
 
 The prelude declares the byte form of `map`. Its typed forms take the same
 handle. The other root builtins that take a type or any number of arguments
-have no declaration. These include `print`, `channel`, `endpoint`, `decode`, `load`,
+have no declaration. These include `print`, `channel`, `decode`, `load`,
 `push`, `trim`, `drop`, `clone`,
 `commit`, `prog`, `newobj`, `openobj`, `moveobj`, `objref`, the
 empty values `arr` and `buffer`, and the numeric conversions.
@@ -929,13 +930,12 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `map m` | `opt view byte` | Borrow the object's bytes with the handle's permissions. A write through a READ clone faults. |
 | `map T m` | `opt view T` | Borrow the whole object as writable [plain elements](#typed-mappings). Requires READ and WRITE. Failure gives `None`. |
 | `map slice T m` | `slice T` | Borrow the same elements read-only. Requires READ. Failure gives an empty slice. |
-| `endpoint T` | `wchan T, rchan T` | Take the cell’s boot pair once. All uses in a program must agree on the message type. Calling without a boot endpoint or taking it twice ends the cell. A direction the starter did not grant is closed. |
-| `std.start.envelope T` | `opt rchan T` | Take init’s marked service-grant reader once. Returns `None` if absent or already taken. Standard service openers share one read of [`std.start.Grants`](system.md#one-message-for-an-apps-service-grants). Checking for the envelope leaves an ordinary `endpoint T` available. |
+| `std.mailbox.split T port` | `wchan T, rchan T` | Consume a native duplex Mailbox carrying protocol `T` in both directions. Both views share one capability. See [forwarding](#channels-across-cells). |
 | `walltime ()` | `int` | Unix wall time in nanoseconds from Bedrock. |
 | `randombytes dst` | `bool` | Fill a writable byte view of length 1 through 256 with cryptographic random bytes from the kernel. Failure leaves the destination untouched. |
 | `sendraw ch bytes gift` | `bool` | Send bytes on a cross-cell channel. Pass `None`, a Memory gift with READ, DUPLICATE and TRANSFER, or a channel's sending handle. The receiver gets a clone of the Memory with those three rights. Failure to clone ends the sending cell. The gift binding moves and a Memory's original mapping stays valid. A sending handle moves as in a typed message and is dropped when nothing was sent, so a message of a C peer's protocol can bring the place its answer goes to. Its channel's values must be able to cross cells, as a typed message's handle's must (`E025`, `E029`). The receiver takes it as the `opt wchan T` field of the message's type. Pass the handle bare: an `opt wchan T` is no `opt cap Any`. A closed direction, full peer queue, failed device write, empty message to a port, or a handle Bedrock will not carry returns `false`. A raw send that needs another pending slot also returns `false` when the cell has used all 128. |
 | `std.mailbox.offer control header` | `int, opt cap Mailbox` | Offer a fresh bidirectional Channel to a C peer on the cross-cell byte control channel. The header is sent verbatim with one SEND + RECV attachment. Zero means success. The caller keeps the counted local endpoint. A negative Bedrock status identifies a refusal. |
-| `std.mailbox.open port` | `wchan arr byte, rchan arr byte` | Consume a Mailbox and open a local writer and reader of byte messages. For a receive-only grant, discard the writer. Dropping both releases the endpoint. The two directions cannot be forwarded. |
+| `std.mailbox.open port` | `wchan arr byte, rchan arr byte` | Consume a Mailbox and open a local writer and reader of byte messages. For a receive-only grant, discard the writer. Dropping both releases the endpoint. See [forwarding](#channels-across-cells). |
 | `std.mailbox.packets port` | `wchan arr byte, rchan std.mailbox.Packet` | Open a duplex Mailbox for byte writes and counted reads of raw messages with an optional Memory attachment. Each packet has a byte count, the checked gift, and storage for up to 4000 bytes. Both directions share the original capability. |
 | `std.mailbox.padded input prefix fullKind` | `bool` | Configure a cross-cell reader before its first message is processed. A fixed record whose first little-endian u32 equals `fullKind` must arrive at full size. Other kinds must have exactly `prefix` bytes (4 through the record size minus one). The shorter form is zero-extended before the ordinary type and attachment checks. Returns false on other channel shapes, invalid lengths, or a late change of format. |
 | `std.mailbox.valid input` | `bool` | Watch a typed receiver for malformed input. A malformed message interrupts a receive with `None` after buffered values. While the fault is pending, further input is discarded. Returns false and clears a pending fault. |
@@ -984,7 +984,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
 | `std.instance.spaces instance label` | `int, opt cap Space, opt cap Space` | Only the first cell with Instance WRITE can open a labelled heap and default store. Returns zero and both grants or an error and neither. |
 | `std.instance.publish instance binary size code boot digest assets` | `int` | With first-cell Instance WRITE, [publish a frozen G program](#independent-starts). Return the catalog index or a negative error. |
-| `std.instance.start instance label binary size assets budget heap data boot` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
+| `std.instance.start0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Start a parameterless program with its own budget and Spaces. |
+| `std.instance.start instance label binary size assets budget heap data argument` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
 | `std.instance.stop instance index incarnation` | `int` | With Instance WRITE, request termination of that exact incarnation. Returns zero or a negative error. A zero or stale incarnation is refused. |
 | `std.instance.inspect instance what which offset page` | `int` | With READ, fill a mutable byte view in cell RAM according to the selector in `cell/sys.h`. CELLS, CAPS and SPACES return record counts, DISPLAY returns rows, and LOG returns bytes. Refusal returns a Bedrock error. |
 | `std.input.write input records` | `int` | With WRITE, submit up to 64 consecutive 240-byte input records in cell RAM. Return the accepted count or a Bedrock error. |
@@ -1803,23 +1804,31 @@ inspects or moves queued values or changes a pending operation.
 
 A Bedrock Channel has its declared depth and a counted reader before
 the first operation. Exhausting Channel capacity at creation ends the
-cell. The cell holds one capability per side regardless of its local
-holder count. Passing the last holder transfers its capability.
-If other holders remain, the runtime first tries to clone the capability.
-For an imported end with TRANSFER but no DUPLICATE, a successful send
-transfers the original. Every local direction backed by that capability
-then closes, including both directions of a duplex boot endpoint.
+cell. For a single imported end or one side of a pair the cell made,
+all local holders of that side share one capability. Passing the last
+holder transfers it. If other holders remain, the runtime first tries
+to clone it. For an imported end with TRANSFER but no DUPLICATE, a
+successful send transfers the original and closes the remaining local
+handles for that end.
 Dropping the last local handle drops that side’s capability. A Bedrock
 channel costs the program group two Bedrock entries and one
 [mailbox reservation](mailbox.md#pooled-records-and-progress), about 69 KiB.
 A pending send still receives its completion after the capability moves.
 
-The runtime registers the boot Channel before entry so early messages
-have a destination. The first `endpoint T` takes its pair. Multiple
-branches or helpers can use that expression, but only one can execute
-it per cell. Pass handles to helpers and `clone` for additional users.
-A duplex boot pair shares one capability until both sides drop or move.
+The runtime imports the entry argument before global initializers can
+poll. A prefilled reader keeps its FIFO. Pass the owned handles to helpers
+and `clone` for additional users. The runtime retains no extra owner.
 An unnamed `_` binding still holds its side to the end of its scope.
+
+The two views returned by `std.mailbox.open`, `std.mailbox.split` or
+`std.mailbox.packets` share **one** capability. The reader cannot be
+forwarded. Forwarding the writer requires a clone with SEND and DELEGATE
+(DUPLICATE and TRANSFER), even if the reader has been dropped. If cloning
+fails, the transfer is refused and the shared capability stays in place.
+To give another cell the reader or both directions, move the intact
+`cap Mailbox` and open it there. If a waiting message carries a reader,
+messages already delivered for that reader stay in order until it is
+imported. Discarding the outer message releases their attachments too.
 
 - **Delivery.** A cross-cell send completes when buffered or when the
   receiving **cell** takes the value. Completion says the value was
@@ -1836,14 +1845,14 @@ An unnamed `_` binding still holds its side to the end of its scope.
   `std.mailbox.prefetch`. Canceling a receive or losing a `select` case
   removes unused demand beyond what the remaining readers share.
   Messages already accepted by the cell wait locally for a reader.
-  Messages can also arrive before the first request. When a raw
-  `cap Mailbox` arrives, the runtime switches it to counted delivery and
-  saves messages already on the completion queue. Each saved message uses
-  one page of cell RAM. Reading or discarding it makes the page available
-  to later Mailbox grants in that cell. The program can read these messages
-  directly or through `std.mailbox.open` and `std.mailbox.packets`, in
-  arrival order. If the cell ends, drops or transfers its last read end
-  first, those messages are lost even though the sender saw completion.
+  Under [standing delivery](mailbox.md#current-abi), messages can
+  arrive before the first request. On receiving a raw `cap Mailbox`,
+  G stops automatic delivery and saves each early message on one
+  reusable page. Read them in order directly, with `std.mailbox.open`
+  or with `std.mailbox.packets`. Ending the cell or dropping or moving
+  its last reader discards unread deliveries. The
+  [planned rule](concurrency.md#receiving-on-a-channel) prevents these
+  early deliveries.
 - **Limits.** Cross-cell depth is at most `SYS_CHANNEL_DEPTH` (16). Buffered
   and pending sends together occupy at most 16 slots. Another send waits
   for room: its coroutine parks, Bedrock says when a slot is free,
@@ -1929,8 +1938,8 @@ rights and capability transfer.
 completes, and returns `opt cell`. `f` has no result or block parameters.
 Its parameters must be fixed-size transferable message types. The first
 message carries the argument record and its moved handles. The child opens
-its roots when named, runs its global initializers, verifies the first
-message and signals `CELL_READY` before executing `f`. Returning from `f` ends the cell
+its roots when named, verifies and imports the first message, runs its
+global initializers and signals `CELL_READY` before executing `f`. Returning from `f` ends the cell
 with status 0. Globals and ordinary memory are private to each cell.
 A passed Memory capability grants access to the same object with its rights.
 
@@ -1958,44 +1967,51 @@ to quit while retaining its handle. A Channel may close earlier or later.
 [Delivery and ownership](mailbox.md#6-cell_fork-and-the-cell-object)
 
 A local system root can begin its body with `bedrock digest`. This
-declaration requires a parameterless function and a string literal or
+declaration requires a program entry and a string literal or
 string constant containing the 64 lowercase hexadecimal digits of the
 Bedrock binary's SHA-256. The all-zero digest is reserved for a program with
 no declaration. The checked build records the requirement. A staged
 [offline root](system.md#two-handoffs-and-one-confirmation) receives the
-reader of `endpoint Startup`, where `type Startup = rec ready wchan int`.
-It receives one record and sends 1 on its writer to report readiness.
-A root using C init receives the sending end of `endpoint int` and sends 1
+value `Startup` where `type Startup = rec ready wchan int`.
+It sends 1 on the writer to report readiness.
+A root using C init takes a `wchan int` and sends 1
 directly. Before that it may [request desktop services](source.md#8-init-and-the-root-function)
 on the same endpoint. Its G children use ordinary program spawns. [Local G boot](running.md#boot-a-local-g-system)
 
 `binary DIGEST` takes a named string constant containing a nonzero
-SHA-256 in 64 lowercase hexadecimal digits. It gives a `prog arr byte`
+SHA-256 in 64 lowercase hexadecimal digits. It gives an `arr 32 byte`
 with those 32 bytes and records a content dependency of this executable.
 The digest travels with the source closure. A C service needs a
 [bootstrap grant](source.md#8-init-and-the-root-function) for its duplex
 channel and data label. It has no G program trailer for ordinary child spawn.
 
-`spawn prog` starts a cell of another program and takes one end of a
-channel. Its target is the name of a program's main function or a value
-`p: prog T`; name lookup tells them apart, and a function's name stands for
-`prog f`. The forms are `spawn prog p writer` and `spawn prog p reader`,
-where the end has type `wchan T` or `rchan T`. The optional word follows
-`p` and bindings follow the endpoint, as in
-`spawn prog p "reader" writer in shared`. The
-separately built child enters its main function with that direction of
-`endpoint T`. Its bound namespaces read the spawner’s committed table.
+`spawn prog` starts a cell of another program. The target is a program
+value or the function whose code it names. Write `spawn prog quiet ()`
+for a parameterless entry and `spawn prog worker input` for an entry
+with one argument. An optional name precedes the argument and bindings
+follow it, as in `spawn prog p "reader" inbox in shared`.
+
+The caller constructs the actual value and gives it up on the spawn.
+If lookup waits for a build, the child receives the value evaluated
+before the wait, even if another coroutine changes the source.
+The same reader-taking worker can run with `spawn coro worker input`,
+`spawn cell worker input` or `spawn prog worker input`.
+A record needs no dedicated Channel. Its attachments move in field order
+under the [Channel rules](#channels-across-cells). The 4,000-byte payload
+includes any live slice tails. At most eight attachments may be present.
+The recipient owns the value as an ordinary parameter.
+Its bound namespaces read the spawner’s committed table.
 It signals startup after opening its roots and running its initializers.
 
 For a function's name such as `spawn prog reader.main writer in shared`, the
 compiler checks the target’s naming and binding requirements while building
 the caller. At every program spawn Bedrock looks up the code hash,
-checks the boot message type by structure, and matches the supplied names
+checks the entry argument by structure, and matches the supplied names
 against the target’s main entry. Each external read needs one binding.
-A program spawn returns `None` and drops the moved endpoint when
-Bedrock’s final response is `SYS_E_INVALID` or `SYS_E_RIGHTS`. This includes a
+A program spawn returns `None` and drops the moved argument on transfer
+refusal or a final `SYS_E_INVALID`, `SYS_E_RIGHTS`, `SYS_E_FULL` or `SYS_E_BUSY`. This includes a
 repeated or unused binding, a commit to an external namespace, an
-unavailable program, a boot type mismatch, a refused name, or a new
+unavailable program, an argument type mismatch, a refused name, or a new
 program heap whose supplied owner is still uncommitted.
 A program spawn uses the target's namespace word when an implicit
 name is needed. Targets spawned by the same parent under the same word
@@ -2024,9 +2040,10 @@ Either form returns `None` for `SYS_E_BUSY`. A live named child can hold
 the name, a WRITE grant can hold a named one-writer child's table, or
 the replicator can have a writable window on the heap or store. The
 moved argument handles are dropped. Passing a [local-only Channel](#channels-across-cells)
-to a child ends the spawner with a diagnostic. A `spawn cell` refused with
-`SYS_E_INVALID` ends the spawner and reports the refusal. Slot or
-object-share exhaustion ends the spawner. A child fault during startup ends
+or exhausting cell slots or the object share returns `None` for
+`spawn prog`. For `spawn cell`, those failures and a refusal with
+`SYS_E_INVALID` end the spawner with a diagnostic.
+For either form, a child fault during startup ends
 the spawner with a diagnostic. An externally stopped child can return an
 already-ended handle. Spawned cells charge resources to the
 original program’s share, including RAM beyond each cell’s first 2 MiB,
@@ -2060,13 +2077,13 @@ Use `spawn prog` when the child can share the caller’s budget and name
 chain. With Instance WRITE, `std.instance.start` can instead fund a new
 share for the program and its descendants. Supply a checked binary as
 readable Memory, its byte length, an optional asset Memory and a positive
-budget in whole 2 MiB blocks. The starter verifies the binary, its boot
-type and any required assets. This path does no catalog lookup. The
+budget in whole 2 MiB blocks. The starter verifies the binary and required
+assets. The runtime checks the argument type against the trailer. This path does no catalog lookup. The
 caller retains both Memory handles and the Instance.
 
 The first cell can also use `std.instance.publish` to make a G program
 available to `spawn prog`. Bedrock checks the 32-byte code, structural
-boot type and binary digests against the image. Publish before starting
+argument type and binary digests against the image. Publish before starting
 while the caller is the sole holder of the frozen image with READ and
 DUPLICATE. A new entry retains the image and any assets for this boot.
 Publishing an identical image with the same interface returns the original
@@ -2080,10 +2097,16 @@ asset table must be frozen and solely held at admission. Once publication
 retains that table, independent start needs a separate one.
 
 Pass mutable optionals holding distinct heap and store Spaces with READ,
-WRITE and DELEGATE, and a typed reader for `endpoint T`. Admission moves the
-Spaces and reader and clears all three optionals. The recipient gets RECV
-alone. The same channel rules as for spawn apply to buffered messages.
-A refusal leaves the grants available for retry. Success means admission.
+WRITE and DELEGATE. For `start` also pass a mutable optional holding
+the complete argument. Use `start0` for no argument. The opener checks
+the interface against the supplied image. Admission moves the Spaces
+and any argument, clearing the supplied optionals. A refusal leaves
+all of them available for retry, including messages on any readers.
+An independent argument cannot move a Space across memory shares.
+
+Success means admission. A receiver that fails to import a malformed
+native value has already taken ownership. Its exit releases the handles.
+This is an early Cell failure and cannot turn into a retryable refusal.
 Keep the Cell alive and use a reply from the program to establish readiness.
 Wait for the old writer to exit before reopening its data.
 
@@ -2207,7 +2230,7 @@ failures use the function’s bare name and statement index.
 | E005 | UnknownType | Type name does not resolve to a type. |
 | E006 | Duplicate | Duplicate or reserved definition, constructor or binding, a value or case that a `match` matches twice, or a `_` that stands for no case. |
 | E007 | Unresolved | Unresolved value, constructor or qualified reference, ending in `(pending)` or `(final)` (below). |
-| E008 | Type | Type mismatch or invalid operation, declaration, field annotation or boot message type. |
+| E008 | Type | Type mismatch or invalid operation, declaration, field annotation or program argument type. |
 | E009 | Arity | Wrong number of arguments, results, fields or bindings, or a missing field without a zero value. |
 | E010 | Literal | Literal, count, constant expression, string field or spawn word is invalid or out of range. |
 | E011 | Generic | Inconsistent or undetermined generic types, a generic type's parameter that nothing binds, or a program hash requiring a template. |
@@ -2352,7 +2375,7 @@ references in source order. This determines function, global and stack order. A 
    of the root namespace’s `App` record. Each app index entry occupies 40
    bytes plus the record’s layout size and full name. Limits are 4,096 apps,
    4 MiB of entries, 1 MiB per entry and a 32-bit record size. The prelude
-   defines `App` as `name buffer 64 byte, about buffer 256 byte, main prog std.scene.Msg`
+   defines `App` as `name buffer 64 byte, about buffer 256 byte, main prog std.start.Grants`
    with a size of 368 bytes.
 2. Check each function named `main` and each function named by `prog` once
    as a program, including memory, suspension and emitter checks.
@@ -2466,11 +2489,12 @@ For a G program, `prog f` holds the root function’s code hash. It excludes
 the toolchain and source locations. Equal hashes can produce different binary bytes through
 duplicate structurally identical definitions or embedded persistent-root
 source locations and type names. Different hashes can also compile to the
-same bytes. A parameterless entry whose dependencies reach persistent state or program
+same bytes. An entry whose dependencies reach persistent state or program
 spawn includes its namespace in its code hash. This covers the implicit
-child name and relative persistent keys. The boot endpoint’s structural
-message type is a graph dependency, including the types carried by
-channel and program values.
+child name and relative persistent keys. The parameter’s structural
+transfer type is a graph dependency, including the types carried by
+channel and program values. The code of a caller that starts a program
+also depends on the structural argument type it checks at admission.
 
 For a C program, `binary DIGEST` pins the exact executable bytes. Updating
 the digest constant to select a new binary changes the identity of the G

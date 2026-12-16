@@ -345,9 +345,8 @@ fn app = {
         report(restarted)
 
         # A root that takes no grants leaves the operator port with init.
-        root.write_text("""fn main = {
+        root.write_text("""fn main ready wchan int = {
   bedrock platform.BEDROCK
-  let ready, _ = endpoint int
   try send ready 1
   select { until (monotime () + 10000000000) => exit 1 }
 }
@@ -368,10 +367,10 @@ fn app = {
             part.unlink()
         shutil.copytree(ROOT / "src", tree, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("tests", "c", ".base"))
-        root.write_text("""fn main = {
+        root.write_text("""fn main ready wchan int = {
   bedrock platform.BEDROCK
   let _ = spawn coro finish ()
-  sys.desktop.root.run (binary platform.SOURCE)
+  sys.desktop.root.run ready (binary platform.SOURCE)
 }
 
 fn finish = {

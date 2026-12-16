@@ -53,8 +53,8 @@ global wanted arr 16384 byte
 
 global px arr 16384 byte
 
-fn main = {
-  let tx, rx = endpoint std.wgpu.Note
+fn main startup cap Mailbox = {
+  let tx, rx = std.mailbox.split std.wgpu.Note startup
   std.wgpu.connect tx rx false { g => check g }
 }
 

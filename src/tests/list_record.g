@@ -75,12 +75,12 @@ fn reason step int -> std.scene.RefusalReason = {
 -- says of it heard: an INFO is answered after the present before it
 -- is applied, so the compositor has read the ring to its head by
 -- then, whether or not the present showed a frame.
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  let out, inbox = std.mailbox.split scene.Msg startup
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
   for step in 0..6 {
     writes step bytes

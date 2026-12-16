@@ -198,7 +198,7 @@ static uint32_t program_check(
     for (uint32_t i = 0; i < ck->prog_count; i++)
         pins += ck->defs[ck->prog[i]].named;
     if (!pins || !root)
-        return check_program_types(ck, em && !whole_text);
+        return check_program_types(ck);
     struct program_site* sites = (struct program_site*)(void*)st;
     _Static_assert((SITES_MAX + 1) * sizeof *sites <= sizeof *st, "spawn sites fit before stacks");
     if (em) {
@@ -299,7 +299,7 @@ int run_runtime(struct checker* ck, char* after, struct out* out) {
         exports[i] = ck->root;
     }
     ck->root = 0;
-    if (program_reach(ck) || check_program_types(ck, 0))
+    if (program_reach(ck) || check_program_types(ck))
         return 1;
     uint32_t view = type_new(ck, TY_VIEW, TY_BYTE, 0);
     uint32_t str = type_new(ck, TY_SLICE, TY_BYTE, 0);
@@ -421,7 +421,8 @@ int run_find_program(
      * candidate's expensive work and every 64 definitions through the scan. */
     for (uint32_t d = 1; d < ck->def_count; d++) {
         const struct node* f = &ck->u->nodes[ck->defs[d].node];
-        int                candidate = ck->defs[d].kind == D_FN && !f->a && !f->b && f->c;
+        int                candidate =
+            ck->defs[d].kind == D_FN && !f->b && f->c && (!f->a || !ck->u->nodes[f->a].next);
         if ((candidate || (d - 1) % 64 == 0) && expired())
             break;
         if (!candidate)
@@ -436,6 +437,8 @@ int run_find_program(
                 continue;
             check_structural(ck);
         }
+        if (program_arg(ck, d) == TY_ERR)
+            continue;
         uint8_t digest[32];
         if (hash_code((struct hasher*)(void*)after, ck, d, digest) == HASH_OK
             && !memcmp(want, digest, 32))
@@ -466,7 +469,7 @@ int run_find_program(
  *    does it, the stacks pass, the coroutine pass and the emitter's
  *    refusals, with no C written. So a tree that checks holds no main and
  *    no program a prog names that does not build, and a function named
- *    main that is no program's root, one with a parameter, is refused as
+ *    main that is no program's root, one with a result, is refused as
  *    build refuses it. Each is counted once, however many progs name it.
  * 3. Every definition that no root so far reached is a root of its own,
  *    in the order written, for the stacks pass and the coroutine pass:
@@ -477,7 +480,7 @@ int run_find_program(
  * Decision: the roots of steps 2 and 3 are checked one at a time, each
  * from check_begin, since those passes read the program from the
  * checker's tables: a program's stacks are counted over what its root
- * reaches, and one program has one boot channel type. The resolver has by
+ * reaches. The resolver has by
  * then rewritten the dotted names that are qualified names (N_FIELD to
  * N_NAME, lang/resolve.c) and resolves them again as what they became:
  * the same definition, but ref_keep, which only a rendering reads, is not
@@ -488,7 +491,7 @@ int run_find_program(
  * Decision: a function with type variables or block parameters is checked
  * once per use (lang/check.c, check_def), so one that nothing in the tree
  * uses is held to its syntax and to its qualified names alone. No program
- * holds it, and main is not one: step 2 refuses a main with a parameter.
+ * holds it, and main is not one: step 2 refuses a generic main.
  * Step 1 holds the whole tree in the tables of one program (TYPES_MAX,
  * GNODES_MAX, EDGES_MAX), and says E004 when it does not fit: a tree of
  * some 65,536 instances and blocks, where the unit holds 65,535

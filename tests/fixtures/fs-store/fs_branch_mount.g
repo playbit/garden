@@ -3,9 +3,8 @@
 -- another branch into fresh slots without acquiring the first one's context.
 -- A second copy of the disk admits the same complete groups in
 -- the opposite branch order, using the production archive reader.
-fn main = {
+fn main boot rchan sys.fs.Mount = {
   use sys.fs
-  let _, boot = endpoint fs.Mount
   var m = try recv boot
   if let archive = m.archive then { assert recordmount archive == 0 } else panic "missing archive"
   fs.initialize m

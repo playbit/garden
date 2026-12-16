@@ -444,9 +444,9 @@ fn shows g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
 
 -- The frames the test shows: main draws each from one place, since
 -- what draws a frame is compiled into every place that calls it.
-fn main = {
+fn main startup cap Mailbox = {
   use std.wgpu
-  wgpu.run { g =>
+  wgpu.run startup { g =>
     use std.scene.store std.paint
     let adapter = try wgpu.requestadapter g
     let device = try wgpu.adapter.requestdevice g adapter

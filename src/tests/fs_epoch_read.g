@@ -2,9 +2,8 @@
 -- heads and reverse lookup must describe the same bytes as the path.
 fn checkedbody -> std.fs.BlobInfo = std.fs.blobinfo 7 0 1701000000123 (sha256 "checked")
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs sys.fs.blobs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   let ready, session = fs.session (ref root)
   if ready == fs.Damaged then {

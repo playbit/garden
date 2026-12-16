@@ -38,9 +38,8 @@ fn dormant service ref std.fs.Root, s ref std.fs.Session, root std.fs.Result = {
   print "fs: deep copy retained dormant children and shallow copy activated its alias\n"
 }
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   let admission, grant = fs.session (ref service)
   if admission == fs.Damaged then {

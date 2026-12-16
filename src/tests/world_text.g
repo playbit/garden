@@ -69,8 +69,7 @@ global eye Camera = Camera { x = 0.9, z = 4.0 }
 global open bool
 global heading int
 
-fn main = {
-  let _, boot = endpoint Boot
+fn main boot rchan Boot = {
   var dm = try recv boot
   assert dm.kind == u32 sys.BootDisplay
   if let d = dm.display then {

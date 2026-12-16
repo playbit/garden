@@ -2,9 +2,10 @@
 global hold bool
 global facename arr 32 byte
 
-fn main mode int, frames int, changed bool = {
+fn main startup std.start.Grants, mode int, frames int, changed bool = {
   use std.ui std.scene
-  var w = ui.window ()
+  var grants = startup
+  var w = ui.window (ref grants)
   if mode != 0 then {
     let font = std.text.noto.FONT
     var asset = tests.fontobject.color font

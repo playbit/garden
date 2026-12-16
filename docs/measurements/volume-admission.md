@@ -31,3 +31,17 @@ boots completed. Synchronous time rose in two pairs and fell in two.
 |---|---:|---:|
 | Synchronous | 1,393 (1,375–1,451) | 1,403 (1,356–1,445) |
 | Batched | 7.5 (7–9) | 7.5 (7–8) |
+
+## Integration with Space freezing
+
+Four pairs in the same order, AB BA BA AB. Both images used the kernel,
+Hello binary and cell runtime built after merging `d1d564e2`. A used
+Bedrock from that commit with its matching build grant. B included
+7d.1 with COMMIT recovery after releasing the freezes. All eight boots
+completed. Synchronous time rose in three pairs and fell by 1,900 ns
+in the first. The wide ranges preclude a speed claim.
+
+| ns per operation | 7c.2 | 7c.2 with 7d.1 |
+|---|---:|---:|
+| Synchronous | 2,065.5 (1,480–3,399) | 2,007.5 (1,487–2,877) |
+| Batched | 7.5 (7–8) | 7 (7–8) |

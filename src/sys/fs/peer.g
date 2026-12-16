@@ -143,8 +143,7 @@ fn start b ref Boot, mounted std.fs.Status -> opt task int = {
   if mounted == std.fs.Ok && !membership.journal.current.pinned && !epoch_archive.active () then Some (spawn coro serve b.grants (try rx) (try tx)) else None
 }
 
-fn main = {
-  let _, boot = endpoint Boot
+fn main boot rchan Boot = {
   var b = try recv boot
   let m = ref b.mount
   let mounted = mount m

@@ -1,7 +1,6 @@
 -- Reboot the membership store into the production filesystem session loop.
-fn main = {
+fn main incoming rchan fs_mount_member.Setup = {
   use sys.fs
-  let _, incoming = endpoint fs_mount_member.Setup
   var setup = try recv incoming
   assert setup.phase == 4
   fs_mount_member.restore ()

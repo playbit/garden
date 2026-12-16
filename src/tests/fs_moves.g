@@ -190,8 +190,7 @@ fn rules s ref std.fs.Session, root std.fs.Result = {
   fs_namespace.release s target.file
 }
 
-fn main = {
-  let endpointroot, _ = endpoint std.fs.Attach
+fn main endpointroot wchan std.fs.Attach = {
   var service = std.fs.Root { endpointroot }
   var s = fs_client.connected (ref service)
   let root = std.fs.lookup s 1

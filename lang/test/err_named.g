@@ -3,8 +3,8 @@
 -- expect: E008 Again:0 Type a named type is no second name for the named type Msg
 -- expect: E025 Loop:0 Schema Loop contains itself
 -- expect: E025 Odd:0 Schema Odd contains itself
--- expect: E008 main:2 Type expected wchan arr byte, got wchan Msg
--- expect: E011 main:3 Generic T is arr byte and Msg
+-- expect: E008 main:1 Type expected wchan arr byte, got wchan Msg
+-- expect: E011 main:2 Generic T is arr byte and Msg
 -- expect: E008 note:1 Type expected Note, got Msg
 -- expect: E008 all:1 Type expected buffer arr byte, got buffer Msg
 -- expect: E008 make:1 Type Msg is a named type, which has no fields
@@ -35,8 +35,7 @@ type Count = int
 type Small = byte
 fn bytes out wchan arr byte -> bool = send out (encode Point { 1, 2 })
 fn put v T, ch wchan T -> bool = send ch v
-fn main = {
-  let out, _ = endpoint Msg
+fn main out wchan Msg = {
   try bytes (clone out)
   try put (encode Point { 3, 4 }) out
 }

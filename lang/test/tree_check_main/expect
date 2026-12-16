@@ -1,5 +1,5 @@
 $ check
 = 1
-E008 a.main:0 Type a program's root is a function with no parameters, no result and a body
+E008 a.main:0 Type a program needs a body, no result and at most one transferable argument
 $ fmt
 = 0

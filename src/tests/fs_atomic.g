@@ -134,9 +134,8 @@ fn verify root ref std.fs.Root, s ref std.fs.Session, work std.fs.FileInfo = {
   print "fs: complete tree and receipts after cut " cut "\n"
 }
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected (ref root)
   let work = fs.recover s (fs_client.id 1)

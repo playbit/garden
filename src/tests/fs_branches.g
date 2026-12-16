@@ -97,9 +97,8 @@ fn merged s ref std.fs.Session = {
   print "fs: merged delete witnesses, fallback, names, backlinks and pinned heads verified\n"
 }
 
-fn main = {
+fn main endpointroot wchan std.fs.Attach = {
   use std.fs
-  let endpointroot, _ = endpoint fs.Attach
   var root = fs.Root { endpointroot }
   var s = fs_client.connected (ref root)
   if (fs.recover s (fs_client.id 1)).status == fs.Missing then {

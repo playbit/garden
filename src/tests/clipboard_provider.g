@@ -1,7 +1,8 @@
 -- Load with the clipboard grant and no compositor grant. The process and
 -- its provider counter retain their identity across a desktop restart.
-fn main = {
-  var client = try std.clipboard.open ()
+fn main startup std.start.Grants = {
+  var grants = startup
+  var client = try std.clipboard.open (ref grants)
   clipboard.putlocal (ref client.clipboard)
   var reads = 0
   loop {

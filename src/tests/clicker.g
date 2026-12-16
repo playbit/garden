@@ -21,12 +21,17 @@
 -- What a list of apps shows of this program, and the program.
 const APP App = App { name = "Clicker", about = "Twelve rects that turn on and off at a click", main = prog main }
 
-fn main = {
+fn main startup std.start.Grants = {
   use std.scene
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  var grants = startup
+  let ends = ref grants
+  let sender = ends.sceneout
+  let reader = ends.scenein
+  let out = try sender
+  let inbox = try reader
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   let reply = try recv inbox
@@ -209,7 +214,7 @@ fn line ring view byte = {
 
 global previous_packets int
 
--- This fixture travels with std.scene alone in the source-sharing tests.
+-- The sharing tests bring std.scene and std.start but no text library.
 -- Only the letters of its label, in the same 14-unit Inter as the C twin.
 fn letter c byte -> u32, int = {
   if c == " "[0] then return 246, 4

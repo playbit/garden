@@ -63,7 +63,7 @@ global sleeps int
 global without int
 global errors int
 
-fn render shader str = std.wgpu.runsurface { g s =>
+fn render startup cap Mailbox, shader str = std.wgpu.runsurface startup { g s =>
   if let it = s then gradient g it shader else fail "no surface: run with display=1, and with no other cell that has it"
 }
 

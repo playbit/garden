@@ -148,9 +148,8 @@ fn finalview root ref std.fs.Root, s ref std.fs.Session = {
   fs_namespace.release s gate.file
 }
 
-fn main = {
+fn main endpointroot wchan std.fs.Attach = {
   use std.fs
-  let endpointroot, _ = endpoint fs.Attach
   var root = fs.Root { endpointroot }
   var s = fs_client.connected (ref root)
   let phase = fs.recover s (fs_client.id 13)

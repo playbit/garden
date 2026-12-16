@@ -699,6 +699,7 @@ global committed data.LoadState = data.Unasked
 
 global shareable bool = false
 
+-- Source checks whether the selected function is a program before publishing it.
 fn inspector e int = {
   use std.ui
   let entry = data.entries[e]
@@ -720,9 +721,9 @@ fn inspector e int = {
         look.kv "Source" (look.short (look.sourcehash entry.source)) 72 look.BLACK
       } else if entry.source.len > 0 then look.kv "Source" (look.short entry.source) 72 look.BLACK
       let work = data.hassession[current] && data.same data.listedat (data.sessionname current)
-      let runnable = data.live && entry.kind == data.Function && entry.sig.len == 0 && look.ishex entry.source
-      if runnable && work && committed == data.Unasked && real.offer real.AskCommitted data.mainrequest (data.fullname e) (data.refname current) "" then committed = data.Asked
-      if runnable && (!work || committed == data.Filled && shareable) then {
+      let function = data.live && entry.kind == data.Function && look.ishex entry.source
+      if function && work && committed == data.Unasked && real.offer real.AskCommitted data.mainrequest (data.fullname e) (data.refname current) "" then committed = data.Asked
+      if function && (!work || committed == data.Filled && shareable) then {
         if look.button 7100 "Share" false then sharing.publish entry.source (data.fullname e)
       }
       if isfn then look.kv "Program" (look.short entry.program) 72 look.BLACK

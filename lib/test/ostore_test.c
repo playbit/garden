@@ -978,17 +978,16 @@ static void commit_picks(uint32_t np, int prepare) {
                 page_fill(srcbuf + (uint64_t)i * PAGE, picks[p].seed[i]);
             }
         }
-        /* Mix resident proposals with checked and ordinary spills in
-         * the same power-cut runs. Only a spill needs adoption. */
+        /* Mix retained and ordinary spills in the same power-cut runs. */
         struct ostore_target target = { .pair = &leaves[p] };
         if (prepare) {
             target.work = &work[p];
-            target.mode = p % 3 == 0 ? OSTORE_PROPOSE : p % 3 == 1 ? OSTORE_RETAIN : OSTORE_SPILL;
+            target.mode = p % 3 == 2 ? OSTORE_SPILL : OSTORE_RETAIN;
         }
         check(
             ostore_stage(&st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p], target) == 0,
             "a write");
-        if (prepare && target.mode != OSTORE_PROPOSE)
+        if (prepare)
             check(!ostore_tx_adopt(&st, &work[p]), "adopt the staged write");
         block_set(b, picks[p].seed);
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "the node a write leaves");
@@ -3872,10 +3871,11 @@ static void stream_relatives(void) {
     srcbuf[0] ^= 1;
     struct ostore_plan    plan;
     struct ostore_private first = { 0 };
-    struct ostore_target  target = { &leaf, &first, OSTORE_PROPOSE };
+    struct ostore_target  target = { &leaf, &first, OSTORE_RETAIN };
+    check(!ostore_stage(&st, 2, 17, srcbuf, NULL, &nodes[0], target), "stage first group");
     ostore_plan_begin(&st, &plan);
     ostore_tx_object(&st, 2, path, 4);
-    check(!ostore_stage(&st, 2, 17, srcbuf, NULL, &nodes[0], target), "first group");
+    check(!ostore_tx_adopt(&st, &first), "first group");
     check(!ostore_tx_adopt(&st, &work), "second group");
     check(!ostore_tx_discard(&st, 2, 1400), "last group");
     ostore_tx_object(&st, 3, other, 2);

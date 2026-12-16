@@ -437,9 +437,8 @@ fn withdrawal = {
 
 -- A future version occupies a real journal slot, written with a valid
 -- store checksum. Reopening must refuse the archive, including its prefix.
-fn main = {
+fn main boot rchan sys.fs.Mount = {
   use sys.fs sys.fs.epoch_archive fs_resolver.epochs
-  let _, boot = endpoint fs.Mount
   var m = try recv boot
   assert fs.mount m == std.fs.Ok
   epochs.authorhistory ()

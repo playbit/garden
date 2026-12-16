@@ -6,9 +6,8 @@ fn another rx rchan std.fs.Attach, filesystem arr 16 byte = {
   sys.fs.run mount std.fs.Ok
 }
 
-fn main = {
+fn main endpointroot wchan std.fs.Attach = {
   use std.fs
-  let endpointroot, _ = endpoint fs.Attach
   var service = fs.Root { endpointroot }
   var s = fs_client.connected (ref service)
   let root = fs.lookup s 1

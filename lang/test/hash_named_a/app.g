@@ -6,8 +6,8 @@ type Hello = rec kind u32, n i32
 
 fn hello out wchan scene.Msg, n i32 -> bool = send out (encode Hello { 1, n })
 
-fn main = {
-  let out, inbox = endpoint scene.Msg
+fn main out wchan scene.Msg = {
+  let _, inbox = channel arr byte
   let m = try memcreate 4096
   try sendraw out (encode Hello { 2, 0 }) (Some m)
   try hello (clone out) 7

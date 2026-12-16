@@ -2,8 +2,7 @@
 -- path before moving on, so even the largest glyph stays resident.
 type Owner = rec display cap Display
 
-fn main = {
-  let _, boot = endpoint std.scene.host.Boot
+fn main boot rchan std.scene.host.Boot = {
   var dm = try recv boot
   if let d = dm.display then {
     var owner = Owner { d }

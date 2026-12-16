@@ -1,7 +1,6 @@
 -- A fresh reader sees the real owner's file and can never create a sibling.
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   let status, grant = fs.session root
   assert status == fs.Ok
@@ -29,9 +28,8 @@ fn main = {
   print "first reader: verified founder's note, writes denied\n"
 }
 
-fn recovered = {
+fn recovered tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   let ready, offered = fs.session root
   assert ready == fs.Ok
@@ -46,9 +44,8 @@ fn recovered = {
 }
 
 -- A joined source begins with signed namespace metadata and no local bodies.
-fn copyfolder = {
+fn copyfolder tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var source = fs_client.connected root
   let status, grant = fs.subtree root (-1)

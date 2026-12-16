@@ -3,9 +3,8 @@ const OLD int = 2 * fs_large.EXTENT + 17
 
 const NEW int = 3 * fs_large.EXTENT + 41
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected root
   let old = fs.recover s (fs_client.id 1)

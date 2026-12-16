@@ -1132,8 +1132,7 @@ fn mount m ref Mount -> std.fs.Status = {
   restore m admission
 }
 
-fn main = {
-  let _, boot = endpoint Mount
+fn main boot rchan Mount = {
   var m = try recv boot
   let mounted = mount (ref m)
   sessions m mounted

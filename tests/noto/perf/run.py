@@ -66,10 +66,10 @@ def build():
                                   noto.read_text(), flags=re.M | re.S)
         assert matches == 1
         noto.write_text(source)
-        entries = {name: f"tests.colorperf.feed.main {mode} 80 false" for name, mode in MODES.items()}
-        entries.update(first="tests.colorperf.feed.main 1 1 false", revised="tests.colorperf.feed.main 1 1 true",
-                       hold="tests.colorperf.feed.hold = true\n  tests.colorperf.feed.main 1 1 false")
-        entries["owner0"] = "sys.desktop.run ()\n  tests.colorperf.cache.finish 0"
+        entries = {name: f"tests.colorperf.feed.main startup {mode} 80 false" for name, mode in MODES.items()}
+        entries.update(first="tests.colorperf.feed.main startup 1 1 false", revised="tests.colorperf.feed.main startup 1 1 true",
+                       hold="tests.colorperf.feed.hold = true\n  tests.colorperf.feed.main startup 1 1 false")
+        entries["owner0"] = "sys.desktop.run startup\n  tests.colorperf.cache.finish 0"
         build_cells(src, app, entries)
 
         # Compile the from-font control before adding any persistent root.
@@ -81,14 +81,15 @@ def build():
                                         ("mem1", 1, 1), ("mapped", 1, 2), ("fenced", 1, 3)):
             owners[owner] = (f"tests.colorperf.cache.format = {version}\n"
                              f"  tests.colorperf.cache.inspect = {inspect}\n"
-                             "  sys.desktop.run ()\n"
+                             "  sys.desktop.run startup\n"
                              "  tests.colorperf.cache.finish (tests.colorperf.cache.flush ())")
         build_cells(src, app, owners)
 
 
 def build_cells(src, app, entries):
     for name, body in entries.items():
-        (app/f"{name}.g").write_text(f"fn main = {{\n  {body}\n}}\n")
+        param = "cap Mailbox" if "desktop.run" in body else "std.start.Grants"
+        (app/f"{name}.g").write_text(f"fn main startup {param} = {{\n  {body}\n}}\n")
     for name in entries:
         output = OUT/name
         output.mkdir(exist_ok=True)

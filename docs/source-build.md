@@ -334,10 +334,10 @@ later collected. The ordinary start checks still apply.
 ## Where A8g and G2 meet
 
 A8g's `prog=<binary>` publishes a target on a test boot. Bedrock
-copies the binary into private Memory, validates its `GRNPRG1` trailer
+copies the binary into private Memory, validates its `GRNPRG4` trailer
 and refuses duplicate code hashes. A child's `CELL_SPAWN` resolves the
-code hash in its `struct sys_cell_spawn`, then checks the expected boot
-type, namespace bindings, name and requested endpoint rights against the
+code hash in its `struct sys_cell_spawn`, then checks the expected argument
+type, namespace bindings, name and requested attachment rights against the
 selected binary and the caller's capabilities.
 Publishing a target requires the boot operator's authority.
 [Lookup and admission](source.md#11-apps-what-a-person-or-an-agent-can-pick)
@@ -345,7 +345,7 @@ Publishing a target requires the boot operator's authority.
 **Runtime publication.** Init looks up (P, T) under the active toolchain
 and asks the source cell to build on a miss. Init alone may supply a
 verified result to the running Bedrock. Pass an immutable copy and
-the expected P, boot-type digest and B. Bedrock checks the copy
+the expected P, argument digest and B. Bedrock checks the copy
 against these values before making it available to spawn. A preloaded
 dependency, a cache hit and a trusted build all use A8g's admission
 checks. For a dynamic pin, resolve a miss while the spawning coroutine waits on its private reply. Sibling coroutines keep running.

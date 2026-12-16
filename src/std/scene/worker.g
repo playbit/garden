@@ -5,12 +5,13 @@
 -- compositor's client speaks (cell/scene.h): a ring, resources, PRESENT,
 -- and FRAME back.
 --
+-- Pass the GPU Mailbox startup intact. The worker opens both directions.
+--
 --     let down, inbox = channel std.scene.Msg 16
 --     let out, up = channel std.scene.host.Up
---     let gputx, gpurx = endpoint std.wgpu.Note
 --     let shows = try memcreate (1280 * 800 * 4)
 --     let reads = clone shows
---     let _ = try spawn cell std.scene.worker.serve gputx gpurx down up 1280 800 shows
+--     let _ = try spawn cell std.scene.worker.serve startup down up 1280 800 shows
 --
 -- It has no window and no Display, which init lends to one cell and that
 -- cell cannot pass on: each frame is drawn at a pixel a unit into a
@@ -34,7 +35,7 @@
 -- cell it spawned. Its host's own lines say "compositor:", and name its
 -- client cell 0: a worker is not told its program's number.
 
-fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan host.Up, w u32, h u32, shows cap Memory = {
+fn serve gpu cap Mailbox, down wchan Msg, up rchan host.Up, w u32, h u32, shows cap Memory = {
   if w == 0 || h == 0 || w % 64 != 0 || w > SIDE || h > SIDE then fail "a frame that has no size, whose width is not a multiple of 64, or that is past 4096 a side"
   let px = try map shows
   if px.len < int w * int h * 4 then fail "a Memory smaller than its frame"
@@ -44,7 +45,7 @@ fn serve gputx wchan wgpu.Note, gpurx rchan wgpu.Note, down wchan Msg, up rchan 
   var peers = host.PeerCaps { fwdtx = fwdtx }
   var client = host.Boot { kind = u32 sys.BootClient, send = Some down, recv = Some up }
   host.attach peers client
-  wgpu.connect gputx gpurx false { g =>
+  wgpu.run gpu { g =>
     let adapter = try wgpu.requestadapter g
     let device = try wgpu.adapter.requestdevice g adapter
     paint.start g device (wgpu.device.getqueue g device) wgpu.FORMAT_RGBA16FLOAT

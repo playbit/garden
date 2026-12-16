@@ -70,7 +70,7 @@ type Rgba = rec
   b f32,
   a f32
 
-fn main = std.wgpu.run { g => test g }
+fn main startup cap Mailbox = std.wgpu.run startup { g => test g }
 
 fn test g ref std.wgpu.Gpu = {
   use std.wgpu std.wgpu.device

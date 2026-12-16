@@ -44,9 +44,9 @@ fn currentfile keeper ref std.vault.Link, head std.fs.Digest, sample ref Sample 
   false
 }
 
-fn main = {
+fn main startup rchan Boot = {
   use sys.fs sys.fs.invite sys.fs.membership.journal sys.fs.private_blob
-  var operator = try invite.bootservice ()
+  var operator = try invite.bootservice startup
   var keeper = try invite.custody operator
   assert journal.current.count >= 2
   let last = journal.current.count - 1

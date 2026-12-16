@@ -52,12 +52,12 @@ global fillleast int
 -- Microseconds since tick t.
 fn since t int -> int = (cpuTicks () - t) * 1000000 / cpuHz ()
 
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene sys.ui_gallery std.ui.image
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  let out, inbox = std.mailbox.split scene.Msg startup
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   var up = false

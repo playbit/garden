@@ -50,8 +50,8 @@ def main():
         assert f"garden: cell {cell} ({label}) exited with {expect}" in result[started.end():].splitlines(), result
         return result
 
-    def catalog_run(child, parent, *, needs_init=True):
-        args = ["./run.sh", "incognito=1", "prog=" + str(child), str(parent)]
+    def catalog_run(child, parent, *extra, needs_init=True):
+        args = ["./run.sh", "incognito=1", "prog=" + str(child), *("prog=" + p for p in extra), str(parent)]
         result = subprocess.run(args, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, timeout=130)
         console = result.stdout + result.stderr
@@ -86,14 +86,14 @@ def main():
                     'fn child out wchan int = { try send out FONT.len }\n'
                     'fn main = {\n  assert FONT.len == 78776\n  let tx, rx = channel int\n'
                     '  let _ = try spawn cell child tx\n  assert (try recv rx) == 78776\n}\n')
-            (src / "kid.g").write_text(f'const TAG str = blob "{ident(b"one")}"\npersist calls int\nfn main = {{\n'
-                                       '  let out, _ = endpoint int\n  calls = calls + 1\n'
+            (src / "kid.g").write_text(f'const TAG str = blob "{ident(b"one")}"\npersist calls int\nfn main out wchan int = {{\n'
+                                       '  calls = calls + 1\n'
                                        '  try send out (int TAG[0])\n}\n')
             (src / "parent.g").write_text('fn main = {\n  let out, inbox = channel int\n'
                                           '  let _ = try spawn prog kid.main "reader" out\n'
                                           '  assert (try recv inbox) == 111\n}\n')
             (src / "stockkid.g").write_text(f'const FONT str = {stockfont}\npersist calls int\n'
-                    'fn main = {\n  let out, _ = endpoint int\n  calls = calls + 1\n'
+                    'fn main out wchan int = {\n  calls = calls + 1\n'
                     '  try send out FONT.len\n}\n')
             (src / "stockparent.g").write_text('fn main = {\n  let out, inbox = channel int\n'
                     '  let _ = try spawn prog stockkid.main "stockreader" out\n'
@@ -191,7 +191,7 @@ def main():
             garden("halt")
             catalog_run(stockkid.relative_to(ROOT), stockparent.relative_to(ROOT))
             catalog_run("_build/tests/prog_reader.g.bin", stock.relative_to(ROOT))
-            catalog_run("_build/tests/prog_reader.g.bin", "_build/tests/prog_spawn.g.bin", needs_init=False)
+            catalog_run("_build/tests/prog_reader.g.bin", "_build/tests/prog_spawn.g.bin", "_build/tests/prog_writer.g.bin", needs_init=False)
             print("Blob constants: full Noto from the catalog, empty and 3-byte blobs put, initializer, two revisions, "
                   "direct cache, explicit source build, same-binary and separate-program spawn, service recovery, "
                   "no filesystem and bare public catalog passed.")

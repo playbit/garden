@@ -18,7 +18,7 @@ def desktop(tree):
     # Reach real programs through prog. Add enough distinct source to cross
     # both 10,265 objects and 4 MiB without requiring the LLM's model.
     bedrock = sha256((build / "bedrock").read_bytes()).hexdigest()
-    root = f'fn main = {{\n  bedrock "{bedrock}"\n  let ready, _ = endpoint int\n'
+    root = f'fn main ready wchan int = {{\n  bedrock "{bedrock}"\n'
     root += "".join(f"  let _ = prog sys.{role}.main\n" for role in roles)
     root += "".join(f"  let _ = part{i} ()\n" for i in range(512))
     root += "  try send ready 1\n}\n"

@@ -70,12 +70,12 @@ fn colors bytes view byte = std.scene.put bytes { id = 1, kind = std.scene.Box, 
 --                 holds 16 messages the compositor has not taken
 --   FULL*2 + 7    the second let go again
 -- and BIG rounds of a large image let go at once.
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene std.ui.image
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  let out, inbox = std.mailbox.split scene.Msg startup
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
   var last = image.Image { }
   var kept = arr 32 image.Image

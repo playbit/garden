@@ -18,13 +18,13 @@ void ostore_return_work(struct ostore* s, struct ostore_pair* pairs, uint32_t n,
 struct ostore_private {
     uint64_t          rec, block;
     struct ostore_ptr base, leaf;
-    /* A checked prepare retains the unused ends of its node pair and
+    /* A checked or frozen write retains the unused ends of its node pair and
      * unspent run credits. Dropping the leaf restores the same promise. */
     struct ostore_range retained[2];
     uint32_t            credit;
 };
 
-/* After cancelling a resident proposal, its just-encoded node supplies
+/* When resuming a resident write, its just-encoded node supplies
  * the places. Otherwise pass NULL to verify the inventory from storage. */
 int ostore_resume(
     struct ostore*             s,

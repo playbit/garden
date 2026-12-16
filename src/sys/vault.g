@@ -847,8 +847,7 @@ fn grants boot rchan Grant, waiting rchan bool = {
   }
 }
 
-fn main = {
-  let _, boot = endpoint Grant
+fn main boot rchan Grant = {
   let opening, waiting = channel bool
   var source = try recv boot
   var sourced = false

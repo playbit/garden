@@ -5,11 +5,8 @@
 persist n int in shared
 fn twice x int -> int = x * 2
 fn worker out wchan int = { try send out 1 }
-fn reader = {
-  let w, _ = endpoint int
-  try send w n
-}
-fn launch p prog int, out wchan int -> opt cell = spawn prog p "held" out in shared
+fn reader w wchan int = { try send w n }
+fn launch p prog wchan int, out wchan int -> opt cell = spawn prog p "held" out in shared
 fn main = {
   let t = spawn coro twice 21
   print (try await t) "\n"

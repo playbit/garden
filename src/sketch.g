@@ -2,8 +2,8 @@
 -- program gets its own tile, input and subscription to the same paper.
 -- The display grant must stay local. A depth above 16 keeps this
 -- Channel entirely inside the display owner.
-fn main = {
-  let ready, init = endpoint std.scene.host.Boot
+fn main display cap Mailbox = {
+  let ready, init = std.mailbox.split std.scene.host.Boot display
   let control, boot = channel std.scene.host.Boot 17
   try send control (try recv init)
   let _ = spawn coro sys.desktop.drive boot ready None None
@@ -47,7 +47,6 @@ fn launch control wchan std.scene.host.Boot, book ref drawing.Book, id u32, cont
   let down, inbox = channel std.scene.Msg 16
   let out, up = channel std.scene.host.Up 16
   try send control std.scene.host.Boot { kind = u32 sys.BootClient, cell = id, send = Some down, recv = Some up }
-  let boot, input = channel client.Resources 1
-  try send boot client.Resources { client.Window { out, inbox }, drawing.open book (id != FIRST), controls }
-  try spawn prog client.main input
+  let resources = client.Resources { client.Window { out, inbox }, drawing.open book (id != FIRST), controls }
+  try spawn prog client.main resources
 }

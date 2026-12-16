@@ -21,9 +21,10 @@
 -- What a list of apps shows of this program, and the program.
 const APP App = App { name = "UI demo", about = "The kit's rows, scrolling, wrapped text and a field", main = prog main }
 
-fn main = {
+fn main startup std.start.Grants = {
   use std.ui
-  var w = ui.window ()
+  var grants = startup
+  var w = ui.window (ref grants)
   bench (ref w)
   ui.again ()
   var frame = 0

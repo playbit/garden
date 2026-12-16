@@ -38,8 +38,7 @@ fn exercise tx wchan std.fs.Attach -> int = {
   0
 }
 
-fn main = {
-  let _, boot = endpoint sys.fs.Mount
+fn main boot rchan sys.fs.Mount = {
   var mount = try recv boot
   let tx, rx = channel std.fs.Attach 1
   mount.source = Some rx

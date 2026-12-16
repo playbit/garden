@@ -120,7 +120,7 @@ fn tiles g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, name arr 32 byte =
   print "color cache: large glyph covered every tile within 1 MiB scratch\n"
 }
 
-fn main = std.wgpu.runsurface { g _ =>
+fn main startup cap Mailbox = std.wgpu.runsurface startup { g _ =>
   use std.scene.host std.scene.store std.scene std.wgpu sys.desktop.gpu std.paint.emoji
   host.mode = host.Mode { w = 96, h = 64, period = 16666667 }
   store.period = host.mode.period

@@ -5,7 +5,19 @@
 void cell_main(const struct sys_boot_info* boot) {
     static const char label[] = "delegate";
     int64_t           peer = (int64_t)boot->boot_cap;
-    cell_assert(peer && boot->sync && boot->heap && boot->store);
+    cell_assert(boot->sync && boot->heap && boot->store);
+    if (!peer) {
+        const struct sys_event* first = cell_event_wait();
+        cell_assert(first->kind == SYS_EVENT_MESSAGE && !first->endpoint && !first->size);
+        cell_assert(first->ncaps == SYS_MSG_CAPS);
+        for (uint32_t i = 0; i < SYS_MSG_CAPS; i++) {
+            cell_assert(((first->entry_kinds >> (4 * i)) & 15) == SYS_ENTRY_WRITER);
+            cell_assert(cell_cap_drop((int64_t)first->caps[i]) == 0);
+        }
+        cell_event_done();
+        cell_assert(cell_cap_drop((int64_t)boot->sync) == 0);
+        return;
+    }
     cell_msg_recv(peer, 1);
     const struct sys_event* e = cell_event_wait();
     cell_assert(e->kind == SYS_EVENT_MESSAGE && e->ncaps == 1);

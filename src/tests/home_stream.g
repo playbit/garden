@@ -1,7 +1,6 @@
 -- A scripted llm= for exercising Home against the real source cell. Withhold
 -- Done on the first ask: only a checked, rejected block can trigger a repair.
-fn main = {
-  let _, boot = endpoint sys.llm.Grant
+fn main boot rchan sys.llm.Grant = {
   for grant in boot {
     var g = grant
     if let out = g.tx then if let inbox = g.rx then {

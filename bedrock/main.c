@@ -718,7 +718,7 @@ static void give_init(
     if (h < 0) {
         bedrock_die("no room for init's boot endpoint");
     }
-    cell_set_boot_cap(c, h, false);
+    cell_set_boot_cap(c, h);
     bedrock_init_cell = c;
     init_endpoint = b1;
     int64_t display = object_create_display();
@@ -1885,9 +1885,6 @@ static void child_install(
     if (d->binding != CELL_NO_OBJECT) {
         cell_set_binding(c, d->binding);
     }
-    if (!d->entry.program) {
-        cell_first_message(c, d->payload, d->size, d->caps, d->ncaps);
-    }
 }
 
 int64_t bedrock_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
@@ -1924,9 +1921,10 @@ int64_t bedrock_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
     } else {
         child_install(parent, c, d, &a);
     }
+    if (d->payload || (!d->root && !d->entry.program))
+        cell_first_message(c, d->payload, d->size, d->caps, d->ncaps);
     if (d->boot != NULL) { /* checked by the op before anything moved */
-        bool grants = d->root != NULL && (d->root->flags & SYS_CELL_GRANTS) != 0;
-        cell_set_boot_cap(c, cell_endpoint_enter(c, d->boot), grants);
+        cell_set_boot_cap(c, cell_endpoint_enter(c, d->boot));
     }
     if (d->sync != NULL) {
         cell_set_sync(c, cell_endpoint_enter(c, d->sync));
@@ -2808,8 +2806,8 @@ static void boot_bare(
     if (h0 < 0 || h1 < 0) {
         bedrock_die("no room for the boot channel capabilities");
     }
-    cell_set_boot_cap(bedrock_cell(0), h0, false);
-    cell_set_boot_cap(bedrock_cell(1), h1, false);
+    cell_set_boot_cap(bedrock_cell(0), h0);
+    cell_set_boot_cap(bedrock_cell(1), h1);
     print_str(
         BEDROCK_STDERR,
         "bedrock: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");

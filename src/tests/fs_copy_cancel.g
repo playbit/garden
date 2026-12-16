@@ -5,9 +5,8 @@ global parent std.fs.Result
 
 fn copying -> std.fs.Result = std.fs.copybetween (ref source) file (ref destination) parent "out" 0 (fs_client.id 4)
 
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var service = fs.Root { tx }
   var observer = fs_client.connected (ref service)
   fs_client.save (ref observer) "source" "bytes" 1

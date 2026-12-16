@@ -1,7 +1,7 @@
 -- The display owner selects input targets from the shown snapshot and drives presentation.
 
-fn run = {
-  let out, boot = endpoint std.scene.host.Boot
+fn run startup cap Mailbox = {
+  let out, boot = std.mailbox.split std.scene.host.Boot startup
   drive boot out None None
 }
 

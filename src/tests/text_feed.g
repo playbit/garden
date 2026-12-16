@@ -8,9 +8,10 @@ const EMPHASIS u64 = 0x3C00348032002A00
 const PAPER u64 = 0x3C003B303BC03BC0
 
 -- Count through the scene acknowledgement separately from work in the client.
-fn main = {
+fn main startup std.start.Grants = {
   use std.ui
-  var w = ui.window ()
+  var grants = startup
+  var w = ui.window (ref grants)
   let regular = std.text.variation.coord 400
   let bold = std.text.variation.coord 650
   var build = 0

@@ -21,8 +21,7 @@ type Record = rec
   start u32,
   end u32
 type Boot = rec kind u32, input opt cap Input
-fn main = {
-  let _, boot = endpoint Boot
+fn main boot rchan Boot = {
   let records = std.input.events Record
   let m = try recv boot
   assert m.input

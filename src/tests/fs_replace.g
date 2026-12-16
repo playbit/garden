@@ -18,9 +18,8 @@ fn sparse s ref std.fs.Session = {
 }
 
 -- Overwrite two already-checkpointed extents, then restore the pattern.
-fn exercise cut bool, exhaust bool = {
+fn exercise tx wchan std.fs.Attach, cut bool, exhaust bool = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected root
   let old = fs.open s "body" fs.READ (fs.any ())
@@ -56,4 +55,4 @@ fn exercise cut bool, exhaust bool = {
   print "fs: pinned old reader and repeated close verified\n"
 }
 
-fn main = exercise false false
+fn main tx wchan std.fs.Attach = exercise tx false false

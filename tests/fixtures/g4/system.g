@@ -1,6 +1,5 @@
-fn main = {
+fn main ready wchan int = {
   bedrock platform.BEDROCK
-  let ready, _ = endpoint int
   let report, result = channel int
   let _ = try spawn prog child.main report
   assert try recv result == 7

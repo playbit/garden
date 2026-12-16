@@ -28,8 +28,7 @@ global gpuout opt wchan arr byte
 
 global gpuin opt rchan arr byte
 
-fn main = {
-  let _, boot = endpoint Grant
+fn main boot rchan Grant = {
   for grant in boot {
     var g = grant
     var both = false

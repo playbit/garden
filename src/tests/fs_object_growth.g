@@ -1,8 +1,7 @@
 -- A dense file alone needs 16,448 extent objects. Reopen and check every
 -- byte on the second boot, using the receipt committed by the first.
-fn main = {
+fn main tx wchan std.fs.Attach = {
   use std.fs
-  let tx, _ = endpoint fs.Attach
   var root = fs.Root { tx }
   var s = fs_client.connected root
   let existing = fs.recover s (fs_client.id 1)

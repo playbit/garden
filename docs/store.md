@@ -1867,7 +1867,7 @@ docs/lang.md 2, "Types":
 | kind | node | after the kind byte |
 |---|---|---|
 | 1 to 11 | `int`, `byte`, `float`, `bool`, `i8`, `i16`, `i32`, `u16`, `u32`, `u64`, `f32` | nothing |
-| 12 | `prog T`, 32 bytes | nothing: `T` is not stored, as no code depends on it |
+| 12 | `prog T` or `prog0`, 32 bytes | nothing beyond the code hash. The caller supplies the expected interface on use |
 | 16 | `rec` | a count of fields, 2 bytes, then each field's name and its type's node |
 | 17 | `enum` | a count of variants, 2 bytes, at least 1, then each variant's name, its count of fields, 2 bytes, and the fields as a rec's |
 | 18 | `arr n T` | `n`, 4 bytes, at least 1, then `T`'s node |

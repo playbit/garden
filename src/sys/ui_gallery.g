@@ -13,9 +13,10 @@
 -- What a list of apps shows of this program, and the program.
 const APP App = App { name = "UI Gallery", about = "What the UI library draws, a page a feature", main = prog main }
 
-fn main = {
+fn main startup std.start.Grants = {
   use std.ui
-  var w = ui.window ()
+  var grants = startup
+  var w = ui.window (ref grants)
   let grant = ui.image.gpu (clone w.out)
   let asks, todo = channel Ask 1
   let done, shown = channel Shown 1

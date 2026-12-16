@@ -30,6 +30,7 @@ predate the current doorbell. Remeasure before using them to size jobs.
 
 | Work | Next step |
 |---|---|
+| Forward a reader without accepting messages | [Require explicit demand](#explicit-receive-demand) in Bedrock, G and C. |
 | Many small jobs for workers | Reassess the benefit of a shared ring (C1). |
 | Loops over shared pixels, samples or an index | C2a supports typed indexing. Vectorizing a mapped loop still needs proof of exclusive access (C2b). |
 
@@ -61,14 +62,14 @@ flowchart LR
     main -- "spawn prog" --> pmain
 ```
 
-| | `spawn coro f args` | `spawn cell f args` | `spawn prog f "name" end in shared` |
+| | `spawn coro f args` | `spawn cell f args` | `spawn prog f "name" value in shared` |
 |---|---|---|---|
 | Starts | a coroutine in this cell | a cell of this program at `f` | a cell of another program at its main |
 | Gives | `task T` | `opt cell` | `opt cell` |
 | Runs | when this coroutine waits, on this cell's core | on its own, on any core | on its own, on any core |
 | Globals | the same ones | its own, from their initializers | its own |
 | Memory | shared | none shared, but a Memory object both hold | none shared, but a Memory object both hold |
-| Arguments | values and moved handles | fixed-size message values and moved handles | one channel end, typed by the target's `endpoint T` |
+| Arguments | values and moved handles | fixed-size message values and moved handles | zero or one transferable value |
 | Its failure | ends this cell | ends that cell | ends that cell |
 | Kept apart by | nothing | the language | Bedrock and the Linux kernel |
 | Suspends the caller | no | until the child has started | until the child has started |
@@ -189,34 +190,6 @@ Retain fault records, deadlock and last-cell rules, the first cell's
 restart policy and replicator writer exclusion. None requires a global
 exit history.
 
-### 2.4 Take the boot endpoint once
-
-**Decided for G4.** [Boot ownership](system.md#who-owns-the-boot-endpoint)
-needs one move from the runtime to G. Keep registration before globals.
-Replace the artificial lifetime counts on the boot Channel with ordinary
-[handle ownership](lang.md#handles). Leave frame, input and revision
-subscriptions alone.
-
-- `endpoint T` takes the pair. A missing direction is closed. Taking
-  an absent pair or taking twice faults the cell. Helpers on different
-  paths can contain the expression if only one executes it.
-- `std.start.envelope T` takes the marked service reader. A missing
-  or already taken reader gives `None`. Probing leaves an ordinary
-  boot pair untouched. These are two interpretations of one startup
-  grant. A cell never gets a second endpoint from the probe.
-- Move, clone and drop normally. Bind and drop an unused end to release
-  it early. An unnamed `_` still holds it until scope exit. No startup
-  close operation is needed.
-
-Check a prefilled reader, delivery during initialization, a retained
-clone and last drop while the child is still running. For a duplex
-capability, dropping one side must leave the other usable. Export just
-the requested direction when cloning is allowed. Moving a transfer-only
-capability still closes every local direction it backs. Exercise both
-the [offline worker run](#23-retire-global-exit-reporting) and managed
-program requests. Neither depends on the
-[entry parameter experiment](lang_plan.md#program-entry-parameters).
-
 ## 3) Channel placement
 
 **Implemented 2026-12-14.** Keep `channel T`,
@@ -242,6 +215,40 @@ sequenceDiagram
     H->>B: Receive twice
     B->>H: Control and ready, then request and reply
 ```
+
+### Explicit receive demand
+
+**B2 follow-up.** Keep the public G operations. Switch Bedrock and its
+callers to [explicit demand](mailbox.md#explicit-demand) together.
+Remove the old mode, obsolete fixtures and old ABI descriptions in
+the same change.
+
+1. **Bedrock.** Remove the mode bit, records reserved ahead of a grant
+   and the slot list used to pick a replacement delivery handle. Retire
+   unused pulls with their issuing handle. Preserve the pager's private
+   reply wakeup. Exercise aliases, slot reuse, a full CQ, simultaneous
+   close and cancel, and independent takers in the
+   [ring model](bedrock_plan.md#track-a-the-core-under-test).
+2. **G.** Remove import-time CQ searches, saved standing messages,
+   nested grant recovery and the settling pass. Keep storage for
+   deliveries that beat cancellation and for explicit prefetch.
+   Forward an unopened prefilled reader twice. Check FIFO order and
+   ownership of a nested grant. Race cancellation and a losing `select`
+   against CQ delivery. Check a surviving alias and a duplex grant
+   imported as a writer. Verify discarded grants close exactly once.
+3. **C and boot.** Remove calls that disable automatic delivery.
+   Request each input an event loop services, then rearm it after
+   consumption. Batch a pull with the next submission or `WAIT`.
+   Exercise both peers sending first, ports under backpressure, the
+   [first cell](source_plan.md#g4-the-root-function-in-the-language)
+   and the [link](machines_plan.md#23-the-network-is-a-cell).
+   Reject incompatible loose binaries before entry and boot an existing
+   [pinned system](system.md#resolve-at-stage-time) with its own runtime.
+
+Measure paired Hello, ping/pong and streaming runs. Count doorbells,
+retained storage and worst waits. Separately measure whether scheduling
+only receivers with outstanding pulls helps a cell with many idle
+handles. Keep that optimization independent of the delivery rule.
 
 ### Compiler and runtime
 
@@ -351,6 +358,7 @@ For Channel placement and shared Memory, follow this order.
 flowchart LR
     M["Same-cell measurements"] --> P["Fixed Channel placement"]
     M --> B["Measure pooled I/O storage"]
+    P --> R["Explicit receive demand"]
     P --> C1["Reassess C1"]
     C2a["C2a typed views"] --> C3["C3 lending"]
     C3 --> C2b["C2b fast views with proven exclusivity"]

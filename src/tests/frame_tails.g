@@ -2,12 +2,12 @@
 -- Each INFO is an ordered barrier behind the preceding PRESENT on this endpoint.
 -- Separate frames must return their own ring tails, even when the host
 -- has received the second update before the first shown boundary.
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  let out, inbox = std.mailbox.split scene.Msg startup
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
   var last = u64 0
   var overlap = false

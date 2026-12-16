@@ -1,12 +1,12 @@
 -- Click the left, middle or right part of the map to inspect eight bytes.
 const ATLAS str = blob "3g1GXuT5qQ9itfb1pRFiyzrjgyLZdpE86U5xt3XMuGLk"
-fn main = {
+fn main startup cap Mailbox = {
   use std.scene
   print "atlas length " ATLAS.len "\n"
   let ring = try memcreate scene.RING_SIZE
   let bytes = try map ring
   store bytes 0 scene.Ring { magic = scene.RING_MAGIC, size = u32 scene.RING_SIZE }
-  let out, inbox = endpoint scene.Msg
+  let out, inbox = std.mailbox.split std.scene.Msg startup
   try sendraw out (encode scene.Up { kind = scene.MsgRing, tag = 1 }) (Some ring)
   scene.put bytes { id = 1, kind = scene.Box, w = 1280, h = 800, color = 0x3C00362F362F362F, flags = scene.NODE_INPUT } ""
   try send out (encode scene.Up { kind = scene.MsgPresent })

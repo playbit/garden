@@ -17,7 +17,7 @@ const ROUNDS int = 1000
 const PAUSE_US int = 200
 const SIZE int = 16777216
 
-fn main = std.wgpu.run { g => bench g }
+fn main startup cap Mailbox = std.wgpu.run startup { g => bench g }
 
 fn bench g ref std.wgpu.Gpu = {
   use std.wgpu std.wgpu.device std.wgpu.buffer

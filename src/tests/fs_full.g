@@ -41,9 +41,8 @@ fn edits s ref std.fs.Session, last std.fs.FileInfo, fill bool = {
 }
 
 -- One nonzero byte in each 4 KiB disk page, with a short final page.
-fn main = {
+fn main endpointroot wchan std.fs.Attach = {
   use std.fs
-  let endpointroot, _ = endpoint fs.Attach
   var root = fs.Root { endpointroot }
   var s = fs_client.connected (ref root)
   let before = fs.open (ref s) "full" fs.READ (fs.any ())

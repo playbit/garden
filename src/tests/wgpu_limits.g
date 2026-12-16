@@ -36,7 +36,7 @@ const SOURCE int = 16777216
 -- arithmetic, which wraps. The WGSL is src/tests/wgpu_limits.wgsl.
 const SUM str = blob "5ZCe35kFcbvHV15wJHBVWh7VVRBqeovWpoPrGoTj1JHr"
 
-fn main = std.wgpu.run { g => test g }
+fn main startup cap Mailbox = std.wgpu.run startup { g => test g }
 
 fn test g ref std.wgpu.Gpu = {
   use std.wgpu std.wgpu.device std.wgpu.compute_pass std.wgpu.buffer
