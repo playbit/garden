@@ -31,7 +31,7 @@ static const struct sys_event* event(void) {
 
 /* A pull with a credit on the boot Channel, before each wait for the
  * hoard: its next message, or CLOSED once it has gone, which a cell
- * standing there or with no credit never hears (docs/mailbox.md 2). The
+ * with no credit never hears (docs/mailbox.md 2). The
  * hoard may be gone before the pull: the pull is then SYS_E_CLOSED, with
  * the CLOSED on the CQ. A message already queued is taken by the pull,
  * which leaves no credit (docs/mailbox.md 4). */
@@ -128,15 +128,6 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_event_done();
     if (!knock) {
         SAY("tidy: FAILED: the hoard's end before its knock\n");
-        cell_exit(1);
-    }
-    /* A knock that came while tidy still stood on the Channel, before its
-     * pull, was on its CQ at the send and left the credit outstanding. It
-     * is cleared, so that the hoard's end makes one CLOSED: with the credit
-     * left, an end before the next pull would make one through the credit
-     * and the pull one more. */
-    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)boot_cap, 0, 0, 0, 0, 0) != 0) {
-        SAY("tidy: FAILED: its credit on the boot Channel cleared\n");
         cell_exit(1);
     }
     int ok = round();

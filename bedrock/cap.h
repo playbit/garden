@@ -27,45 +27,21 @@
 
 #include "cell/sys.h"
 
-/* What Bedrock keeps for a cell that holds RECV on an endpoint (docs/mailbox.md
- * 4): how many of the cell's slots do, whether it pulls (counted, from its
- * first MSG_RECV until it holds no slot), its credits, and the handle its
- * events name. One record for a cell and an endpoint, however many of the
- * cell's slots name the endpoint, kept with the cell, in its capability
- * table (struct cap_table), and listed by the endpoint: the records of the
- * cells that hold RECV on it, in the order of the cells' indices, which is
- * the order of an offer. Decision 20 of docs/mailbox.md 13: in the cell,
- * so that what bounds a cell's records is its table, an endpoint has any
- * number of receivers, and no object pays for the cells there are.
- *
- * A record is in use while recv_held != 0 or counted: a cell is counted
- * before it holds a slot only where Bedrock says so (endpoint_count_ahead). In
- * use, it is in its endpoint's list and in its cell's (struct cap_table,
- * records_first), which a delivery walks for the oldest message the cell
- * may take, so that a delivery costs the endpoints the cell takes from and
- * not the capabilities it holds; and every slot of the table with RECV on
- * the endpoint names it (struct cap, receiver) and is in its list of
- * slots, so that the handle its events name moves to another of them,
- * without a search, when that slot leaves. It never moves: a pointer to it
- * is good until the cell's last slot for the endpoint leaves, when it is
- * free again, zero, on the table's free list through next. */
+/* One record per (cell, endpoint) with at least one RECV slot.
+ * The endpoint lists cells in order for the next offer. Each cell lists
+ * its records for delivery. Acquiring a slot never creates demand. */
 struct receiver {
     struct receiver* next; /* the endpoint's next, of a cell above this one; NULL: the last */
     struct receiver* prev; /* the one before, of a cell below; NULL: the first */
-    /* The handle the cell's events on the endpoint name: its latest pull's
-     * once it is counted, and before, standing, its first slot's for the
-     * endpoint; when that slot leaves, another of slots, the list's first;
-     * 0 with no slot. Always a slot of slots while there is one. */
+    /* Only the requesting slot can keep its outstanding credit. */
     uint64_t pull_handle;
+    uint64_t deferred;  /* pending IF_SENT sequence reserving one credit, or zero */
     uint32_t object;    /* the endpoint */
     uint32_t cell;      /* the cell's index */
     uint16_t recv_held; /* the cell's slots with RECV on the endpoint */
-    uint8_t  counted;   /* 1: it takes a message only against a credit */
     uint8_t  credit;    /* the messages it may still take, 0..SYS_CQ_ENTRIES */
-    uint32_t slots;     /* the slots with RECV on the endpoint, a list through them (struct */
-                        /* cap, recv_next and recv_prev): the first's index, 0 for none */
-    uint32_t cell_next; /* the cell's records in use, a list: 1 + the index of the next in */
-    uint32_t cell_prev; /* the table's records, and of the one before; 0 for none */
+    uint16_t cell_next; /* the cell's records in use, a list: 1 + the index of the next in */
+    uint16_t cell_prev; /* the table's records, and of the one before; 0 for none */
 };
 _Static_assert(SYS_CAP_SLOTS - 1 <= UINT16_MAX, "a record counts every slot of its table");
 _Static_assert(sizeof(struct receiver) == 48, "a record is 48 bytes");
@@ -321,8 +297,7 @@ struct message {
     uint16_t       pending; /* 1: its sender waits for TAKEN or CLOSED */
     uint16_t       offer;   /* 1 + index in the sender's offers, 0 for a post */
     struct msg_cap caps[SYS_MSG_CAPS];
-    uint32_t       sender;      /* the sender's slot; UINT32_MAX for a message of Bedrock's */
-    uint32_t       then_object; /* the endpoint then_pull named when it was left here */
+    uint32_t       sender; /* the sender's slot; UINT32_MAX for a message of Bedrock's */
     uint64_t       sender_incarnation;
     uint64_t       sender_handle; /* what the sender's TAKEN or CLOSED names */
     uint64_t       then_pull;     /* a handle of the sender's with RECV that one credit is */
@@ -336,8 +311,8 @@ struct message {
  * list, object naming the next free slot. In use, two words are the kind's
  * own: a Memory capability's mapping, a Space capability's REVISION
  * waiting for the cell (bedrock/mailbox.c, "REVISION events"), and a Channel
- * capability's place in its record's list of slots with RECV, with a separate
- * return claim for a loan. A Channel capability with SEND that waits for
+ * capability's receiver index for RECV, with a separate return claim
+ * for a loan. A Channel capability with SEND that waits for
  * room has its place among the waiters in the word after those two. */
 struct cap {
     uint64_t generation; /* 0: the slot is free; else the generation in the handle */
@@ -346,10 +321,6 @@ struct cap {
     union {
         uint64_t mapped_ipa; /* Memory: where MEM_MAP put it in this cell, 0 if not yet */
         uint64_t revision;   /* Space: the generation of the REVISION waiting, 0 for none */
-        struct {
-            uint32_t recv_next; /* Channel with RECV: the next and the one before in its */
-            uint32_t recv_prev; /* record's slots (struct receiver), indices, 0 for none */
-        };
     };
     union {
         uint32_t unmapped;      /* Memory: released outside the lock during its current op */
@@ -365,16 +336,10 @@ struct cap {
     bool room;                   /* Channel with SEND: it waits for room at the peer's queue, */
                                  /* one of its cell's pending sends, until the ROOM is noted */
                                  /* or the slot leaves the table (bedrock/mailbox.c, waiter_add) */
-    bool     scoped_pull;        /* COUNTED: retire this handle’s unused credit when it leaves */
     uint32_t receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
                        /* of it in the table's records; 0 for every other slot */
 };
 _Static_assert(sizeof(struct cap) == 64, "a slot and its return claim fit a cache line");
-
-/* The endpoints a cell may be counted on at once before it holds them
- * (endpoint_count_ahead). 5: the ports' ends, which init is counted on at
- * boot (bedrock/main.c, give_port, which asserts that the ports are no more). */
-#define CAP_AHEAD_MAX 5
 
 /* What a table grows by: slots, and records with them. 128 slots are
  * 8 KiB and their records 6 KiB: a cell of a few capabilities,
@@ -388,11 +353,8 @@ _Static_assert(sizeof(struct cap) == 64, "a slot and its return claim fit a cach
 _Static_assert(SYS_CAP_SLOTS % CAP_STEP == 0, "a table's steps reach every index there is");
 /* The records a table has at most (struct receiver): one for each slot
  * that can hold a capability, since a cell holds RECV on no more endpoints
- * than it holds slots, and one for each endpoint it may be counted on
- * ahead of a slot. A table of top slots has top - 1 + CAP_AHEAD_MAX,
- * grown with its slots, so that a slot that enters finds a free record,
- * and what bounds a cell's records is its table. */
-#define CAP_RECORDS_MAX (SYS_CAP_SLOTS - 1 + CAP_AHEAD_MAX)
+ * than it holds slots. Slot zero is never used. */
+#define CAP_RECORDS_MAX (SYS_CAP_SLOTS - 1)
 
 /* A cell's capability table. Its slots and records are its cell slot's
  * span of one region that Bedrock maps at its start (cap_tables_init), room
@@ -412,7 +374,6 @@ struct cap_table {
     uint32_t         free;    /* the free slots of those, 0..top - 1 */
     uint32_t         free_first;      /* the free slots, the last dropped first, through object */
                                       /* (struct cap); 0 for none */
-    uint32_t ahead;                   /* records in use that no slot names yet, 0..CAP_AHEAD_MAX */
     uint32_t records_first;           /* the records in use, a list through cell_next: 1 + */
                                       /* the first's index; 0 for none */
     uint64_t         next_generation; /* 1..SYS_HANDLE_GENERATION_MAX, then 1 again */
@@ -446,8 +407,7 @@ int64_t cap_table_grow(struct cap_table* t);
 /* What the table holds past its first step, in bytes: its part of its
  * slot's share. */
 uint64_t cap_table_bytes(const struct cap_table* t);
-/* A cell's end, after its every slot left: what it was counted on ahead of
- * a capability that never came is forgotten, and then no slot is in use,
+/* At cell end no slot is in use,
  * no record is, and every record is on the free list. The pages past the
  * first step go back to the host, and the table is its first step again,
  * which the next cell's start writes anew. */
@@ -629,10 +589,7 @@ struct queue* object_queue(uint32_t index);
 /* The slot k of cell's table t was made, or is about to go (cap_alloc,
  * cap_drop): for an endpoint held with RECV, the cell's record of it and
  * the record's count of the cell's slots. The record is made with the
- * cell's first slot, standing, at its place in the endpoint's list, and
- * goes with its last, so that the cell is standing again if it ever holds
- * one again; a record the cell was counted ahead by is taken up by its
- * first slot. endpoint_enter finds the cell's record, or the place of a
+ * first slot and goes with its last. endpoint_enter finds the cell's record, or the place of a
  * new one, by a walk of the endpoint's list. Nothing for a slot that is
  * not an endpoint's with RECV. */
 void endpoint_enter(struct cap_table* t, struct cap* k, uint32_t cell);
@@ -641,11 +598,6 @@ void endpoint_leave(struct cap_table* t, struct cap* k);
  * endpoint_enter left in the slot, in use, the endpoint's, holding a slot.
  * Good until the cell's last slot for the endpoint leaves. */
 struct receiver* cap_receiver(struct cap_table* t, const struct cap* k);
-/* cell, whose table t is, is counted on the endpoint object, with no
- * credit, before it holds a slot there: for an endpoint nobody holds yet,
- * whose first capability is on its way to that cell. The cell's first
- * slot takes the record up. */
-void endpoint_count_ahead(uint32_t object, struct cap_table* t, uint32_t cell);
 /* The first record of the endpoint o's list whose cell's index is from or
  * above, or NULL: where a walk of the list goes on after a call that may
  * have changed it, a walk of the list from its first. */

@@ -407,13 +407,11 @@ static void bedrock_holds(uint32_t endpoint) {
 /* A boot message of Bedrock's into an endpoint's queue, with one capability Bedrock
  * makes for it, or none for object UINT32_MAX (docs/mailbox.md 5): no
  * sender, never pending. The root grants through WORDS fit in one
- * queue and CQ. Init takes these before the binary messages are queued. */
+ * queue. BINARY follows as pulls free slots. */
 /* The most at once: DISPLAY, INPUT twice, SYSTEM_ASSETS, INSTANCE, CLIPBOARD,
- * BUILD, AGENT, PEER, GPU_RING, GPU, FS_MOUNT, SOURCE_ASSETS, FS_PAYLOAD,
+ * BUILD, AGENT, PEER, GPU_RING, GPU, FS_MOUNT, FS_CONSENT, FS_PAYLOAD,
  * WORDS and one of FS_PEER and VAULT (give_init). */
-_Static_assert(
-    16 <= SYS_CHANNEL_DEPTH && 16 <= SYS_CQ_ENTRIES, "all root grants fit before binary delivery");
-_Static_assert(SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "binary messages fit after the grants");
+_Static_assert(16 <= SYS_CHANNEL_DEPTH, "root grants through WORDS fit in the boot queue");
 
 /* The first cell receives std.instance.Boot. Its first three slots agree
  * with init's outgoing messages. A duplex port occupies one slot, even
@@ -489,13 +487,7 @@ static void bedrock_send(
 
 /* A port's Channel for init (docs/m6.md 2, docs/kvts.md 5): Bedrock keeps the
  * port's end, and the cell's end goes to init in a message of kind, which
- * moves it on. Init is counted on that end with no credit from the start,
- * before it holds it, so that it never takes the port's bytes: they wait
- * in the queue for the cell init moves the end to, which is standing
- * there (docs/mailbox.md 4). The record made here, in init's table, is
- * the one init's slot takes up when the message is delivered; one for
- * each port at most, which a table has records for. */
-_Static_assert(PORT_COUNT <= CAP_AHEAD_MAX, "a table has a record for every port's end");
+ * moves it on. Port bytes wait for a pull by the eventual reader. */
 static void give_port(uint32_t which, uint32_t kind) {
     uint32_t p0; /* the port's end: what is sent there goes out */
     uint32_t p1; /* the cell's end: the port's bytes queue here */
@@ -503,7 +495,6 @@ static void give_port(uint32_t which, uint32_t kind) {
             SYS_CHANNEL_DEPTH, CHANNEL_TO_SECOND, OBJECT_OWNER_BEDROCK, NULL, &p0, &p1))
         bedrock_die("no room for a boot Channel");
     bedrock_holds(p0);
-    endpoint_count_ahead(p1, &bedrock_init_cell->caps, bedrock_init_cell->index);
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = kind;
@@ -590,30 +581,55 @@ static void give_words(const char** envp, uint32_t binaries, uint32_t flags) {
     bedrock_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
 
-/* BINARY: every binary of the line but init's, in line order, in a Memory
- * object of its own, READ, that init starts it from. */
-static void give_binaries(uint64_t argc, const char** argv, uint32_t first) {
-    for (uint32_t i = 0; i < argc - 1; i++) {
-        if (i == first) {
-            continue;
+/* Test boot only. The initial stack keeps argv for the life of Bedrock.
+ * Hold the binaries already loaded and checked at startup until there is
+ * room after WORDS. Each hold becomes a grant or dies with the boot FIFO. */
+static struct {
+    const char* path;
+    uint64_t    size;
+    uint32_t    object;
+    uint32_t    length;
+} boot_binary[SYS_BOOT_BINARIES_MAX];
+static uint32_t boot_next, boot_count;
+
+static void boot_fill(void) {
+    while (boot_next < boot_count) { /* Bound: SYS_BOOT_BINARIES_MAX */
+        bool discard = object_at(init_endpoint)->discarded;
+        if (!discard && object_queue(init_endpoint)->count == SYS_CHANNEL_DEPTH)
+            break;
+        uint32_t i = boot_next++;
+        uint32_t object = boot_binary[i].object;
+        if (!discard) {
+            struct sys_boot_message m = {
+                .kind = SYS_BOOT_BINARY, .cell = i, .code = (int64_t)boot_binary[i].size
+            };
+            memcpy(m.path, boot_binary[i].path, boot_binary[i].length);
+            bedrock_send(init_endpoint, &m, object, SYS_RIGHT_READ);
         }
-        uint64_t                size;
-        uint32_t                object = cell_binary_load(argv[1 + i], &size);
-        struct sys_boot_message m;
-        memset(&m, 0, sizeof m);
-        m.kind = SYS_BOOT_BINARY;
-        m.cell = i;
-        m.code = (int64_t)size;
-        uint64_t n = 0;
-        while (argv[1 + i][n] != 0) { /* Bound: the buffer, checked */
-            if (n == SYS_BOOT_PATH_MAX - 1) {
-                bedrock_die("a binary path too long for a BINARY message");
-            }
-            m.path[n] = argv[1 + i][n];
-            n++;
-        }
-        bedrock_send(init_endpoint, &m, object, SYS_RIGHT_READ);
+        object_release(object, SYS_RIGHT_READ);
+        if (object_unheld(object))
+            object_free(object, NULL);
     }
+}
+
+/* first= names the last binary. Every earlier one is a child of init. */
+static void give_binaries(const char** argv, uint32_t count) {
+    if (count > SYS_BOOT_BINARIES_MAX)
+        bedrock_die("bug: too many boot binaries");
+    for (uint32_t i = 0; i < count; i++) {
+        const char* path = argv[1 + i];
+        uint32_t    n = 0;
+        while (n < SYS_BOOT_PATH_MAX && path[n])
+            n++;
+        if (n == SYS_BOOT_PATH_MAX)
+            bedrock_die("a binary path too long for a BINARY message");
+        boot_binary[i].path = path;
+        boot_binary[i].length = n;
+        boot_binary[i].object = cell_binary_load(path, &boot_binary[i].size);
+        object_hold(boot_binary[i].object, SYS_RIGHT_READ);
+    }
+    boot_count = count;
+    boot_fill();
 }
 
 /* WORDS of a boot from the boot space: the slot alone, whose line init
@@ -2219,6 +2235,8 @@ void bedrock_queue_left(uint32_t endpoint) {
     if (!bedrock_locked()) {
         bedrock_die("bug: an endpoint's queue left without the lock");
     }
+    if (boot_next < boot_count && endpoint == init_endpoint)
+        boot_fill();
     if (exits_owed_first == NULL || endpoint != init_endpoint) {
         return;
     }
@@ -2815,7 +2833,7 @@ static void boot_bare(
 
 /* The form with init: init in its slot, every slot below it free, and
  * init's boot messages. */
-static void boot_first(const char** envp, uint64_t argc, const char** argv, uint32_t first) {
+static void boot_first(const char** envp, const char** argv, uint32_t first) {
     uint32_t binaries = bedrock_cell_count - 1; /* the line's, without init's */
     if (binaries > SYS_BOOT_BINARIES_MAX) {
         bedrock_die("bug: a line with more binaries than init is given");
@@ -2844,8 +2862,7 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
         raw_peer(envp),
         env_value(envp, "gpu=") != NULL,
         env_value(envp, "vault=") != NULL && vault_port_open());
-    cell_offer(init_endpoint); /* grants to init's CQ before queuing binaries */
-    give_binaries(argc, argv, first);
+    give_binaries(argv, binaries);
 }
 
 /* The name the root's init runs under, which names its heap and its
@@ -2980,7 +2997,7 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
     if (first == UINT64_MAX) {
         boot_bare(argv, fork_cell, snapshot_cell, discard_cell);
     } else {
-        boot_first(envp, argc, argv, (uint32_t)first);
+        boot_first(envp, argv, (uint32_t)first);
     }
 }
 

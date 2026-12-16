@@ -1,6 +1,5 @@
--- Two instances of run, one at each end of a fresh byte path. The
--- near link hands the spawner the first Channel's writer via ready.
--- The spawner gives the far link its local delivery writer.
+-- Each spawner supplies one end of Channel 0. The near link reads
+-- offers and the far link writes deliveries.
 -- Each message can bring another Channel in either direction. The opening value H
 -- is fixed, without handles or relative links, at most 3952 bytes
 -- (4000 less the three optional handles in the offer). Attached Channels
@@ -40,7 +39,7 @@ fn reader m ref Delivery H T -> Reader T = {
   Reader { try rx, try held }
 }
 
-type Port H T = rec ready opt wchan wchan Offer H T, output opt wchan Delivery H T, gone opt rchan bool
+type Port H T = rec input opt rchan Offer H T, output opt wchan Delivery H T, gone opt rchan bool
 type Kind = enum#u32 Data#1 | Finish#2 | Taken#3 | Stop#4 | Ask#5 | Answer#6 | Prefix#7 | Tail#8
 
 type Frame = rec
@@ -77,24 +76,16 @@ type Lane = rec
   records arr WINDOW Record,
   first buffer 64 byte
 
--- At most one completion queue (SYS_CQ_ENTRIES) of values can arrive
--- with a reader before the runtime switches it to counted delivery.
-const BACKLOG int = 16
-
-type Saved = rec bytes buffer 4008 byte
-type Source T = rec rx opt rchan T, early buffer BACKLOG Saved
-type Opening H T = rec msg Offer H T, early buffer BACKLOG Saved
-
 type State H T = rec
   lanes arr SLOTS Lane,
   input opt rchan Offer H T,
   output opt wchan Delivery H T,
-  opening opt task opt Opening H T,
+  opening opt task opt Offer H T,
   closing bool,
   offeredtx opt Writer T,
-  offeredrx opt Source T,
+  offeredrx opt rchan T,
   needed int,
-  sources arr SLOTS Source T,
+  sources arr SLOTS opt rchan T,
   sinks arr SLOTS opt wchan T,
   reads arr SLOTS opt task opt T,
   writes arr SLOTS opt task bool,
@@ -122,31 +113,6 @@ fn takeone id int, rx rchan T, done wchan int -> opt T = {
   v
 }
 
--- Yield to admit early arrivals and make room for the offer.
-fn takeoffer input rchan Offer H T, done wchan int -> opt Opening H T = {
-  if let m = recv input then {
-    var opening = Opening { msg = m }
-    if let rx = opening.msg.rx then {
-      for _ in 0..BACKLOG {
-        yield ()
-        select {
-          recv rx message => if let v = message then {
-            var saved = Saved { }
-            for b in encode v { push saved.bytes b }
-            push opening.early saved
-          } else break
-          default => break
-        }
-      }
-      opening.msg.rx = Some rx
-    }
-    let _ = send done 0
-    return Some opening
-  }
-  let _ = send done 0
-  None
-}
-
 fn putone id int, tx wchan T, v T, done wchan int -> bool = {
   let ok = send tx v
   let _ = send done id
@@ -162,7 +128,7 @@ fn room s ref State H T, need int -> bool = {
 fn pull s ref State H T, i int = {
   if i == 0 then {
     if let rx = s.input then {
-      s.opening = Some (spawn coro takeoffer (clone rx) (clone s.done))
+      s.opening = Some (spawn coro takeone 0 (clone rx) (clone s.done))
       s.input = Some rx
     }
   } else {
@@ -172,17 +138,11 @@ fn pull s ref State H T, i int = {
       if s.lanes[i].retained == 0 then retain s i { kind = Finish, id = id, seq = s.lanes[i].seq }
       return
     }
-    while s.lanes[i].retained < WINDOW {
-      let seq = s.lanes[i].seq + s.lanes[i].retained
-      if seq <= s.sources[i].early.len then {
-        retain s i { kind = Data, id = id, seq = seq, body = s.sources[i].early[seq - 1].bytes }
-      } else {
-        if let rx = s.sources[i].rx then {
-          s.lanes[i].reading = true
-          s.reads[i] = Some (spawn coro takeone id (clone rx) (clone s.done))
-          s.sources[i].rx = Some rx
-        }
-        return
+    if s.lanes[i].retained < WINDOW then {
+      if let rx = s.sources[i] then {
+        s.lanes[i].reading = true
+        s.reads[i] = Some (spawn coro takeone id (clone rx) (clone s.done))
+        s.sources[i] = Some rx
       }
     }
   }
@@ -200,18 +160,18 @@ fn retire s ref State H T, i int = {
     s.offeredtx = None
     s.offeredrx = None
   } else {
-    s.sources[i] = Source { }
+    s.sources[i] = None
     s.sinks[i] = None
   }
 }
 
-fn attach s ref State H T, id int, source opt Source T, sink opt Writer T = {
+fn attach s ref State H T, id int, source opt rchan T, sink opt Writer T = {
   var i = 1
   while i < SLOTS && s.lanes[i].live { i = i + 1 }
   assert i < SLOTS
   s.lanes[i] = Lane { live = true, id = id, seq = 1 }
   if let rx = source then {
-    s.sources[i] = rx
+    s.sources[i] = Some rx
     s.lanes[i].reader = true
     pull s i
   } else if let w = sink then {
@@ -230,22 +190,22 @@ fn activate s ref State H T, seq int = {
   if let rx = s.offeredrx then attach s (if s.near then base + 1 else base) (Some rx) None
 }
 
-fn offer s ref State H T, seq int, m Opening H T -> Frame = {
+fn offer s ref State H T, seq int, m Offer H T -> Frame = {
   var opening = m
   var ends = u32 0
-  if let tx = opening.msg.tx then {
-    if let gone = opening.msg.gone then {
+  if let tx = opening.tx then {
+    if let gone = opening.gone then {
       ends = ends + 1
       s.offeredtx = Some Writer { tx, gone }
       s.needed = s.needed + 1
     } else return Frame { kind = Finish, seq = seq }
   }
-  if let rx = opening.msg.rx then {
+  if let rx = opening.rx then {
     ends = ends + 2
-    s.offeredrx = Some Source { rx = Some rx, early = opening.early }
+    s.offeredrx = Some rx
     s.needed = s.needed + 1
   }
-  Frame { kind = Data, seq = seq, ends = ends, body = encode opening.msg.value }
+  Frame { kind = Data, seq = seq, ends = ends, body = encode opening.value }
 }
 
 fn outgoing s ref State H T, i int -> Frame = {
@@ -266,7 +226,7 @@ fn deliver s ref State H T, i int, f Frame, v H = {
   if f.ends % 2 == 1 then {
     let tx, rx = channel T
     m.tx = Some tx
-    s.offeredrx = Some Source { rx = Some rx }
+    s.offeredrx = Some rx
   }
   if f.ends >= 2 then {
     let tx, rx = channel T
@@ -488,11 +448,9 @@ fn receive s ref State H T, f Frame, unpack (fn str -> opt T) = {
   }
 }
 
-fn start s ref State H T, readyout opt wchan wchan Offer H T, lifetime opt rchan bool = {
+fn start s ref State H T, input opt rchan Offer H T, lifetime opt rchan bool = {
   s.deadline = s.term
-  if let ready = readyout then {
-    let tx, rx = channel (Offer H T) 2
-    try send ready tx
+  if let rx = input then {
     s.input = Some rx
     s.near = true
     s.deadline = s.term + s.margin
@@ -541,15 +499,12 @@ fn flush s ref State H T = {
 -- one byte. Longer records are peer frames. An empty response ends
 -- each turn. A fresh path has new Channels and cannot revive this one.
 -- Expiry drops the whole table together, including a parked worker.
--- Create the first Channel here so delivery is counted before anyone
--- can send offers. Importing a prefilled reader at spawn could put
--- several offers and their attachments ahead of the first poll.
 fn run port Port H T, incoming rchan arr byte, out wchan arr byte, term int, margin int = {
   assert term > 0 && margin > 0
   let done, events = channel int
   var p = port
   var s = State { output = p.output, done = done, out = out, term = term, margin = margin, retry = RETRY }
-  start s p.ready p.gone
+  start s p.input p.gone
   for bytes in incoming {
     if bytes.len == 0 then {
       s.now = s.now + 1
@@ -632,7 +587,7 @@ fn records port Port H T, incoming rchan arr byte, out wchan arr byte, held wcha
     if confirmed then break
   }
   clock = Clock { last = monotime (), wall = walltime () }
-  start s p.ready p.gone
+  start s p.input p.gone
   try send s.out (copy "")
   loop {
     var frame = copy ""

@@ -128,6 +128,8 @@ void cell_sync_init(int64_t handle) {
     cell_assert(handle >= 0 && sync.endpoint == 0);
     sync.endpoint = handle;
     sync.boot = handle != 0;
+    if (handle)
+        cell_msg_recv(handle, 1);
     sync.store = &default_store;
     sync.space = store_handle;
 }
@@ -169,6 +171,7 @@ int64_t cell_sync_bind(struct kv* store) {
     if (endpoint < 0)
         return endpoint;
     sync.endpoint = endpoint;
+    cell_msg_recv(endpoint, 1);
     sync.store = store;
     sync.space = store->host;
     return peer;
@@ -188,8 +191,9 @@ static void sync_release(void) {
         const struct sys_event* e = cell_event_peek(k);
         if (!e)
             break;
-        if (e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync.endpoint
-            || e->seq == sync.seen)
+        if ((int64_t)e->endpoint != sync.endpoint
+            || (e->kind != SYS_EVENT_CLOSED
+                && (e->kind != SYS_EVENT_MESSAGE || e->seq == sync.seen)))
         {
             k++;
             continue;
@@ -412,11 +416,16 @@ static int sync_invalid(const struct sys_event* e) {
 }
 
 int cell_sync_event(const struct sys_event* e) {
-    if (!sync.endpoint || e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync.endpoint)
+    if (!sync.endpoint || (int64_t)e->endpoint != sync.endpoint)
+        return 0;
+    if (e->kind == SYS_EVENT_CLOSED)
+        return 2;
+    if (e->kind != SYS_EVENT_MESSAGE)
         return 0;
     if (sync.seen == e->seq)
         return 1;
     sync.seen = e->seq;
+    cell_msg_recv(sync.endpoint, 1);
     struct sync_message m;
     if (e->size != sizeof m)
         return sync_invalid(e);

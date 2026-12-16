@@ -6,7 +6,6 @@ static int64_t mailbox(int64_t* gift) {
     uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER;
     int64_t  port = cell_channel_create(4, rights, rights, gift);
     cell_assert(port > 0 && *gift > 0);
-    cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, *gift, 0, 0, 0, 0, 0) == 0);
     return port;
 }
 
@@ -28,8 +27,6 @@ static void duplicate(int64_t control, int64_t signal) {
     int64_t        port = cell_channel_create(
         SYS_CHANNEL_DEPTH, rights, rights | SYS_RIGHT_DUPLICATE, &first);
     cell_assert(port > 0 && first > 0);
-    /* The aliases held here until P must leave the earlier bytes for the peer. */
-    cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_COUNTED, first, 0, 0, 0, 0, 0) > 0);
     int64_t grants[4];
     for (uint32_t i = 0; i < 3; i++) {
         grants[i] = hcall(SYS_OP_CAP_CLONE, (uint64_t)first, rights, 0, 0, 0, 0);
@@ -114,9 +111,9 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(cell_msg_send(ports[0], bytes + 1, 1, NULL, 0, 0) == 0);
     int64_t mem = cell_mem_create(SYS_PAGE_SIZE);
     cell_assert(mem > 0 && cell_msg_send(ports[1], bytes + 2, 1, &mem, 1, 0) == 0);
-    /* The saved message holds a reader. Its first two messages reach the
-     * G cell before it opens that Mailbox. A second chain is dropped unopened. */
-    int64_t inner[2], probe, unused;
+    /* The queued message holds a reader with two values of its own. A second chain is dropped
+     * unopened. */
+    int64_t inner[3], probe, unused;
     int64_t leaf = mailbox(&probe);
     probes[0] = mailbox(&inner[0]);
     /* The second duplex grant will be imported as only a writer. Its
@@ -127,8 +124,12 @@ void cell_main(const struct sys_boot_info* boot) {
     static const int64_t values[] = { 17, 23 };
     for (uint32_t i = 0; i < 2; i++)
         cell_assert(cell_msg_send(probes[0], &values[i], sizeof values[i], NULL, 0, 0) == 0);
-    static const int64_t slots[2] = { 0 };
-    cell_assert(cell_msg_send(ports[2], slots, sizeof slots, inner, 2, 0) == 0);
+    /* The last reader field has no RECV right. Forwarding a clone must keep it closed. */
+    int64_t refused = cell_channel_create(
+        1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &inner[2]);
+    cell_assert(refused > 0);
+    static const int64_t slots[3] = { 0 };
+    cell_assert(cell_msg_send(ports[2], slots, sizeof slots, inner, 3, 0) == 0);
     for (uint32_t i = 1; i < 3; i++) {
         int64_t attached;
         probes[i] = mailbox(&attached);
@@ -136,6 +137,7 @@ void cell_main(const struct sys_boot_info* boot) {
             cell_assert(cell_msg_send(probes[i], bytes, 1, &probe, 1, 0) == 0);
         cell_assert(cell_msg_send(ports[2 + i], bytes + 3 + i, 1, &attached, 1, 0) == 0);
     }
+    cell_assert(cell_msg_send(ports[4], bytes + 6, 1, NULL, 0, 0) == 0);
     cell_assert(cell_msg_send(ports[5], bytes + 7, 1, NULL, 0, 0) == 0);
     static const struct sys_cap_slot payload[] = {
         { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }
@@ -148,7 +150,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(cell_msg_send_attached(control, payload, sizeof payload, grants, 6, 0) >= 0);
     static const int64_t ready = 42;
     cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
-    /* The grant has arrived and its standing Memory message has been read.
+    /* The grant has arrived and its first Memory message has been read.
      * Queue fresh data for the raw poll before waking its receiver. */
     e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'D');
@@ -163,9 +165,11 @@ void cell_main(const struct sys_boot_info* boot) {
     e = message(control); /* the move and its local cleanup have both finished */
     cell_assert(e->size == 1 && e->ncaps == 0 && e->payload[0] == 'Z');
     cell_event_done();
-    /* The forwarded handle still works. Its standing traffic belonged to
-     * the original recipient and was released with that recipient's copy. */
-    cell_assert(cell_msg_send(ports[4], bytes + 6, 1, NULL, 0, 0) == 0);
+    /* The still-queued attachment survives the second move. */
+    e = message(returned);
+    cell_assert(e->ncaps == 1 && e->size == 1 && e->payload[0] == 51);
+    cell_assert(cell_cap_drop((int64_t)e->caps[0]) == 0);
+    cell_event_done();
     e = message(returned);
     cell_assert(e->ncaps == 0 && e->size == 1 && e->payload[0] == 42);
     cell_event_done();
@@ -174,6 +178,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(cell_msg_send(ports[5], bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
     cell_assert(cell_msg_send(leaf, bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
     cell_assert(cell_msg_send(reverse, bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
+    cell_assert(cell_cap_drop(refused) == 0);
     duplicate(control, signal);
     int64_t              inherited = blocked_alias(control, 'R');
     static const uint8_t late = 75;

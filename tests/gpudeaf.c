@@ -6,7 +6,7 @@
  * speaks the protocol without the library, which always takes its answer:
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin \
  *     _build/tests/gpudeaf.bin _build/apps/gpu.g.bin
- * It makes a Channel of depth 0 and is counted on it with no credit out
+ * It makes a Channel of depth 0 and leaves it without credit
  * (docs/mailbox.md 4), so that nothing sent there completes, and asks
  * twice with it. The first ask the compositor passes on: the gpu cell's
  * grant pends. The second it refuses itself. Then:
@@ -98,18 +98,9 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t answer = cell_channel_create(
         0, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &first);
     int64_t second = cell_cap_clone(first, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
-    int64_t own = cell_cap_clone(first, SYS_RIGHT_SEND);
-    if (answer < 0 || second < 0 || own < 0) {
+    if (answer < 0 || second < 0) {
         fail("a Channel for the answer");
     }
-    /* Counted with nothing out: one credit, which a message of this
-     * cell's own uses. */
-    cell_msg_recv(answer, 1);
-    if (cell_msg_send(own, "x", 1, NULL, 0, 0) < 0 || next(answer, cell_ticks()) == NULL) {
-        fail("this cell's own message on its Channel");
-    }
-    cell_event_done();
-    (void)cell_cap_drop(own);
     up(SCENE_MSG_GPU, &first);
     up(SCENE_MSG_GPU, &second);
     if (!answers()) {

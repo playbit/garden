@@ -787,7 +787,9 @@ Input read and write, public assets and Instance READ and WRITE precede
 the optional duplex UDP endpoint. Other ports each have a message and
 duplex grant. The boot can also supply a Clipboard device, GPU ring
 and filesystem options. `WORDS` carries the boot Space and the count of
-`BINARY` messages to follow. Tags confer no additional rights.
+`BINARY` messages to follow. On a test line Bedrock adds up to eleven
+[binary grants](mailbox.md#8-in-bedrock) as init’s pulls free slots. A
+source boot has no pending binaries. Tags confer no additional rights.
 [Moves and loans](mailbox.md#5-handle-rights-moves-and-loans)
 
 A binary on the command line bypasses slot selection. Bare tests run

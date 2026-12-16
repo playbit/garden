@@ -5,8 +5,7 @@
 const struct sys_event* __real_cell_event_next(void);
 const struct sys_event* __real_cell_event_peek(uint32_t k);
 
-/* Mailbox import can collect a standing DISPLAY with peek before the
- * first receive. Send the two bad replies once on either delivery path. */
+/* Inject the two bad replies once, whichever event accessor sees DISPLAY first. */
 static void probe(const struct sys_event* e) {
     static int probed;
     if (!probed && e && e->kind == SYS_EVENT_MESSAGE && e->size == sizeof(struct sys_boot_message))

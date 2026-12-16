@@ -1,4 +1,4 @@
--- The C peer transfers duplex Mailboxes with standing traffic, then signals
+-- The C peer transfers duplex Mailboxes with queued traffic, then signals
 -- a separate channel. Polling the grant after that signal must keep its data.
 type Grants = rec
   port opt cap Mailbox,
@@ -8,11 +8,18 @@ type Grants = rec
   onward opt cap Mailbox,
   stream opt cap Mailbox
 
-type Nested = rec input rchan int, output wchan int
+type Nested = rec input rchan int, output wchan int, refused rchan int
+
+-- The native sender supplied only SEND for this reader field.
+fn check_closed source rchan rchan int = {
+  let input = try recv source
+  let value = recv input
+  if value then panic "received on a SEND-only grant"
+}
 
 fn release handle cap Any = { drop handle }
 
--- No suspension since open. This newly imported reader is still settling.
+-- No suspension since open. A newly imported reader can prefetch immediately.
 fn take grant Grants, control wchan Grants, ready rchan int = {
   use std.mailbox
   var g = grant
@@ -41,13 +48,19 @@ fn take grant Grants, control wchan Grants, ready rchan int = {
     let gift = try recv outer
     assert try recv gift.input == 17
     assert try recv gift.input == 23
+    let relay, source = channel rchan int 1
+    let worker = try spawn cell check_closed source
+    try send relay (clone gift.refused)
+    let value = recv gift.refused
+    if value then panic "received on a refused reader"
+    assert try await worker == 0
   } else panic "missing nested reader"
   if let abandoned = g.erased then release abandoned else panic "missing erased grant"
   if let port = g.stream then {
     let unused, stream = mailbox.split arr byte port
     drop unused
     var reader = stream
-    assert !mailbox.prefetch reader 4
+    assert mailbox.prefetch reader 4
     let packet = try recv reader
     assert packet.len == 1 && packet[0] == 61
   } else panic "missing byte grant"
@@ -262,5 +275,5 @@ fn main startup cap Mailbox = {
   duplicate (clone control) (clone grants) (clone ready)
   inherited (clone control) (clone grants) ready
   blocking control grants
-  print "mail_grants: unrelated select ready, standing packets and attachments retained\n"
+  print "mail_grants: unrelated select ready, queued packets and attachments retained\n"
 }

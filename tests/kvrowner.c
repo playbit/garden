@@ -308,12 +308,12 @@ static void full_child(void) {
 static void deferred_ack(void) {
     int64_t w = send_while_busy(1);
     memset(batch, 0, sizeof(struct sync_entry)); /* retry owns the accepted bytes */
-    CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, sender, 0, 0, 0, 0, 0) == 0);
+    /* send_leaf requested the ACK. Withdraw that credit before the retry. */
+    CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, sender, 1, 0, 0, 0, 0) == 1);
     int64_t receivers[SYS_SENDS_PENDING_MAX / SYS_CHANNEL_DEPTH];
     for (size_t i = 0; i < sizeof receivers / sizeof receivers[0]; i++) {
         int64_t tx = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &receivers[i]);
         CHECK(tx > 0);
-        CHECK(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, receivers[i], 0, 0, 0, 0, 0) == 0);
         for (uint32_t j = 0; j < SYS_CHANNEL_DEPTH; j++)
             CHECK(cell_msg_send(tx, NULL, 0, NULL, 0, 0) > 0);
         CHECK(cell_cap_drop(tx) == 0);
@@ -668,7 +668,6 @@ static void wait_closed(int64_t endpoint) {
 /* Hold the answer to OPEN and stop taking messages as AP can while it
  * awaits a relay receipt. The first hint proves KVR saw a revision. */
 static void stalled_ap(struct kvt* tree) {
-    CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, data, 0, 0, 0, 0, 0));
     write_row(tree, 100);
     CHECK(cell_commit(&tree->s->host, 1, SYS_COMMIT_SYNC) > 0);
     CHECK(receive_message() == 56 && wire[4] == 105);

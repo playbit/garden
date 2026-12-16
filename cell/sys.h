@@ -136,7 +136,7 @@
 /* The hashed artifact is packed little-endian. The tag with NUL, the
  * 4-byte ISA word and three 7-byte NUL-terminated names each followed
  * by an 8-byte address precede up to one page of instructions. */
-#define SYS_RUNTIME_TAG    "garden-runtime-v1"
+#define SYS_RUNTIME_TAG    "garden-runtime-v2"
 #define SYS_RUNTIME_HEADER (18 + 4 + 3 * (7 + 8))
 #define SYS_RUNTIME_MAX    (SYS_RUNTIME_HEADER + SYS_PAGE_SIZE)
 /* The binary's shared word, 64 bits after the runtime digest: the
@@ -313,7 +313,7 @@
 #define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write the pages */
 #define SYS_RIGHT_SEND  0x4 /* Channel endpoint: the cell may MSG_SEND on it */
 #define SYS_RIGHT_RECV  0x8 /* Channel endpoint: messages sent to it reach the */
-                            /* cell: standing, or by MSG_RECV (docs/mailbox.md 4) */
+                            /* cell: by MSG_RECV (docs/mailbox.md 4) */
 
 /* Authority over the handle itself. Only the rights explicitly requested
  * on a clone or delivery travel with it. */
@@ -370,9 +370,10 @@
  * positive sequence until TAKEN or CLOSED. No deferred IF_SENT pull.
  * The next bit after ROOM. */
 #define SYS_MSG_OFFER 0x4
-/* MSG_RECV: b = 0 clears all credit and returns zero. With b in
+/* MSG_RECV: b = 0 clears this handle's credit and returns zero. With b in
  * 1..SYS_CQ_ENTRIES, retire up to b unused credits on this delivery
- * handle and return how many. Already posted messages stay with the cell. */
+ * handle and return how many. Retire active credits before a deferred
+ * reply. Already posted messages stay with the cell. */
 #define SYS_RECV_CANCEL 0x1
 /* MSG_RECV's slot flag, with b = 1: the pull follows the latest MSG_SEND
  * before it in the same doorbell that no MSG_RECV with the flag followed
@@ -383,17 +384,18 @@
  * credit, and one not made now gives 0 (docs/mailbox.md 4). A runtime
  * whose sender receives next asks for its answer in the send's doorbell,
  * and the credit is out from when the sender would have reached its
- * receive. The next bit after CANCEL. */
+ * receive. One deferred reply reserves one of the receiver's credits.
+ * A second deferred reply or a competing handle's pull gets SYS_E_BUSY.
+ * Neither refusal undoes the send. The next bit after CANCEL. */
 #define SYS_RECV_IF_SENT 0x2
-/* MSG_RECV with b = 0: make the cell counted, preserving any credit and
- * its delivery handle. Unused credits addressed to this handle expire
- * when it leaves. Result >> 1 identifies this cell's receiver while held,
- * so aliases can coordinate pulls. Bit 0 certifies a bound device port's
+/* MSG_RECV with b = 0: query without changing credit or its owner.
+ * Result >> 1 identifies this cell's receiver while held, so aliases can
+ * coordinate pulls. Bit 0 certifies a bound device port's
  * sole, nondelegable receive handle with no outstanding credit. */
-#define SYS_RECV_COUNTED 0x4
+#define SYS_RECV_IDENTIFY 0x4
 /* MSG_RECV with b = 1..SYS_CQ_ENTRIES: take up to b messages now, after
  * outstanding credits. Polls and byte-stream prefetch leave no credit that
- * could redirect or crowd out another handle's receive. Next bit after COUNTED. */
+ * could redirect or crowd out another handle's receive. Next bit after IDENTIFY. */
 #define SYS_RECV_NOW 0x8
 
 /* ---- Memory objects and the window region ----------------------------- */
@@ -603,16 +605,16 @@
  *
  * An endpoint's queue is a mailbox (docs/mailbox.md): a message sent on
  * the peer endpoint lands in it, and goes to one cell holding RECV on the
- * endpoint, a taker, whose CQ has room. A cell is a taker of every
- * endpoint it holds RECV on from the moment it holds it, standing: the
- * messages flow to its CQ as it has room. Its first MSG_RECV on the
- * endpoint makes it counted there, for as long as it holds the endpoint:
- * each delivery takes one credit, or a slot in a synchronous SYS_RECV_NOW poll.
+ * endpoint, a taker, whose CQ has room. Holding the endpoint requests
+ * nothing. Each delivery takes a MSG_RECV credit or a SYS_RECV_NOW slot.
+ * One handle owns all active and deferred credits per cell and endpoint.
+ * Pulling through a different handle returns SYS_E_BUSY until they drain.
+ * Leaving the table retires the handle's unused demand, including on loan.
  * The oldest message at an endpoint goes to a taker with room, the
  * one after the last served when several have; a message nobody can take
- * waits in the queue, SYS_CHANNEL_DEPTH slots. Events arrive in send order across
- * every endpoint, at the send and at the cell's next doorbell once it has
- * released entries by advancing cq_tail or added credits.
+ * waits in the queue, SYS_CHANNEL_DEPTH slots. Messages arrive in FIFO order on each endpoint.
+ * Delivery runs at send and at the cell's next doorbell after it frees
+ * CQ entries by advancing cq_tail or adds credits.
  *
  * A send whose message a taker takes during the MSG_SEND, or which lands
  * in the buffer, the first depth slots of the queue, completes at once,
@@ -624,7 +626,7 @@
  * buffer, which for depth 0 is its take. A direction closes by the count
  * of its holders: when no capability with SEND on the sending endpoint
  * exists, what is queued is still delivered, then a MSG_RECV on an empty
- * queue is SYS_E_CLOSED and a counted cell with credits outstanding gets
+ * queue is SYS_E_CLOSED and a cell with credits outstanding gets
  * SYS_EVENT_CLOSED; when no capability with RECV on the receiving endpoint
  * exists, MSG_SEND is SYS_E_CLOSED, the queue is discarded, and a sender
  * pending on a discarded message gets SYS_EVENT_CLOSED with its seq.
@@ -936,16 +938,14 @@
 #define SYS_OP_MSG_RECV 25         /* a = endpoint handle (RECV), b = credits to   */
                                    /* add, 1..SYS_CQ_ENTRIES; flags =              */
                                    /* SYS_RECV_CANCEL retires unused credits;     */
-                                   /* SYS_RECV_COUNTED with b = 0 preserves them  */
+                                   /* SYS_RECV_IDENTIFY with b = 0 preserves them  */
                                    /* and identifies the receiver as above;       */
                                    /* SYS_RECV_NOW polls for up to b now, result  */
                                    /* the number posted. With none: SYS_E_CLOSED */
                                    /* if drained and closed, SYS_E_BUSY if other */
                                    /* handle's credit remains, otherwise 0.      */
                                    /* SYS_RECV_IF_SENT skips pending OFFER and    */
-                                   /* refused sends. See flag above. The          */
-                                   /* cell is counted on the endpoint from its     */
-                                   /* first MSG_RECV (docs/mailbox.md 4). result = */
+                                   /* refused sends. See flag above. Result =     */
                                    /* the credits outstanding once what they let   */
                                    /* in is on the CQ; SYS_E_CLOSED when no SEND on */
                                    /* the peer exists and the queue is empty, the  */
@@ -2133,7 +2133,7 @@ struct sys_event {
     #define SYS_EVENT_CLOSED 7    /* for a sender, a pending message of its was          */
                                   /* discarded with its direction: endpoint the handle  */
                                   /* it sent on, or 0 as for TAKEN, the payload the     */
-                                  /* seq; for a counted receiver, no sender is left and */
+                                  /* seq; for a receiver, no sender is left and */
                                   /* the queue is empty: endpoint its last pull's       */
                                   /* handle, the payload 0, its credits cleared         */
                                   /* (docs/mailbox.md 2)                                */

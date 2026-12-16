@@ -33,19 +33,15 @@ G_RT int g_bedrock_padded(struct g_chan* ch, int64_t prefix, uint32_t full_kind)
 /* Verify a message against its descriptor before importing any handles.
  * Return 2 for delivery into direct and 1 for a parked receiver, stash
  * or discard. Return 0 to leave an unsolicited message at the head if
- * the stash or handle table has no room. Standing mail and messages on
- * a settling record consume no credit.
+ * the stash or handle table has no room.
  *
  * Frame and input events arrive unasked while the cell holds the device.
  * To keep later messages and TAKEN moving, discard the oldest stashed
  * event if necessary, or the new event if even that leaves no room. */
-static int g_bedrock_deliver(
-    struct g_chan* ch, const struct sys_event* e, void* direct, int standing) {
+static int g_bedrock_deliver(struct g_chan* ch, const struct sys_event* e, void* direct) {
     struct g_xfer x;
     g_xfer_event(&x, e);
     if (ch == (struct g_chan*)0) {
-        if (g_mail_nested(e))
-            return 1;
         g_xfer_retire(&x);
         g_events_dropped++;
         return 1;
@@ -156,7 +152,7 @@ static int g_bedrock_deliver(
             return 0;
         }
     }
-    if (!standing && !ch->settling && ch->credits != 0) {
+    if (ch->credits != 0) {
         ch->credits--;
         if (ch->polled)
             ch->polled--;
@@ -201,10 +197,10 @@ static int g_bedrock_message(
         for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
             struct g_chan* other = &g_chans[i];
             if (other->live && other->bedrock_r && other->receiver == ch->receiver && other->recvq
-                && !other->credits && !other->settling && !g_recv_dead(other))
+                && !other->credits && !g_recv_dead(other))
             {
                 ch->credits--;
-                return g_bedrock_deliver(other, e, NULL, 0);
+                return g_bedrock_deliver(other, e, NULL);
             }
         }
     }
@@ -212,7 +208,7 @@ static int g_bedrock_message(
         return 0;
     /* Older waiters take precedence. A probing receiver already has
      * storage, even when the arena cannot accommodate a stash. */
-    return g_bedrock_deliver(ch, e, ch && ch == target && !ch->recvq ? dst : NULL, 0);
+    return g_bedrock_deliver(ch, e, ch && ch == target && !ch->recvq ? dst : NULL);
 }
 
 /* A pending sender is identified by sequence alone. Its writer may
@@ -239,7 +235,6 @@ static void g_bedrock_closed(const struct sys_event* e) {
     }
     ch->closed_r = 1;
     ch->credits = 0;
-    g_settled(ch);
     for (int32_t n = g_q_pop(&ch->recvq, &ch->recvq_tail); n != 0;
          n = g_q_pop(&ch->recvq, &ch->recvq_tail)) { /* Bound: the parked receivers */
         g_fire(n, -2);
@@ -445,15 +440,6 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
         if (!e) {
             if (notices_only)
                 return G_BLOCKED;
-            for (uint32_t i = 1; g_settling != 0 && i <= G_CHANNELS_MAX; i++) {
-                struct g_chan* ch = &g_chans[i]; /* Bound: the table */
-                /* A blocked scan also drained every standing delivery for
-                 * a reader that still has storage. Other imports must wait. */
-                if (ch->live && ch->settling && (!blocked || ch->recvq || ch == target)) {
-                    g_settled(ch);
-                    g_bedrock_pull(ch);
-                }
-            }
             if (g_deferred_pulls) {
                 g_deferred_pulls = 0;
                 for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) {
@@ -536,9 +522,9 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
         } else if (e->kind == SYS_EVENT_CLOSED) {
             g_bedrock_closed(e);
         } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {
-            taken = g_bedrock_deliver(&g_chans[g_frames_chan], e, NULL, 0);
+            taken = g_bedrock_deliver(&g_chans[g_frames_chan], e, NULL);
         } else if (e->kind == SYS_EVENT_INPUT && g_inputs_chan != 0) {
-            taken = g_bedrock_deliver(&g_chans[g_inputs_chan], e, NULL, 0);
+            taken = g_bedrock_deliver(&g_chans[g_inputs_chan], e, NULL);
         } else {
             g_events_dropped++;
         }
@@ -584,7 +570,7 @@ G_COLD int g_bedrock_poll(struct g_chan* ch, void* dst, int poll) {
     if (g_bedrock_dispatch(0, ch, dst) == G_RECEIVED || g_bedrock_stashed(ch, dst)) {
         return 1;
     }
-    if (ch->bedrock_r == 0 || g_recv_dead(ch) || ch->settling) {
+    if (ch->bedrock_r == 0 || g_recv_dead(ch)) {
         return 0;
     }
     int64_t result = 0;
