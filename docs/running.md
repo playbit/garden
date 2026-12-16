@@ -1100,6 +1100,25 @@ replacement. A [second entry](../src/tests/sketch_refusal.g) selects
 an unavailable revision for **Replace**. **Retry** starts the installed
 viewer after the other client has continued drawing.
 
+### Sketch on independent displays
+
+Run `python3 tests/reopen.py` after `gmake`. The [G first cell](../src/tests/reopen.g)
+runs on a private disk in one VM. Alice uses the compositor on the memory
+Display. Bob uses a [scene worker](../src/std/scene/worker.g) with a
+separate GPU stream and a 512 × 512 framebuffer. The test supplies pen
+samples in paper coordinates. Each client waits for FRAME before reporting
+the paper it showed.
+
+Expect two deliberate display faults. After the first, Bob finishes a
+line before Alice can get a new display. Her first paper must match his
+with the pen lifted. The harness compares all 262,144 displayed pixels
+with Bob's framebuffer. His held stroke continues on both views while
+a move from Alice's old pen leaves no mark. A close during the second
+outage cancels her return.
+A separate window reopens its committed visit count on all three displays
+and refuses a concurrent writer. The same counter and local clipboard
+answer throughout. The final line from the first cell is `reopen: ok`.
+
 ### Bedrock conformance and proofs
 
 The ordinary build and fuzzer run without Lean. For the two optional

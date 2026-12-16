@@ -21,17 +21,25 @@ fn run ready wchan int, source arr 32 byte = {
   let display = try output
   let writable = devices.scene
   let scene = try writable
+  supervise display scene { start =>
+    try spawn prog home.session start
+  } { owner offer first =>
+    if sendraw ready (encode (int 2)) offer then watch owner (clone ready) (clone inbox) first else std.cell.STOPPED
+  }
+}
+
+-- Only the delivery of the two loans and the decision to try again
+-- belong to the device. The caller connects and watches this attempt.
+fn supervise display cap Display, scene cap Memory, start (fn rchan home.Attempt -> cell), connected (fn cell, wchan rchan std.gateway.Boot, bool -> int) = {
   var first = true
   loop {
-    let launch, start = channel home.Attempt
-    let owner = try spawn prog home.session start
+    let launch, grants = channel home.Attempt
+    let owner = start grants
     let offer, boot = channel rchan std.gateway.Boot
     let sent = send launch home.Attempt { Some (lend display), Some (lend scene), boot }
     drop launch
     var status = std.cell.STOPPED
-    if sent && sendraw ready (encode (int 2)) offer then {
-      status = watch owner (clone ready) (clone inbox) first
-    } else drop owner
+    if sent then { status = connected owner offer first } else drop owner
     await display
     await scene
     if status == 0 then return

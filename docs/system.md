@@ -345,10 +345,15 @@ The [isolated G supervisor](../src/tests/display_lend.g)
 already recovers the in-memory Display and scene page after an early
 return and a fault with both grants. [Run it](running.md#tests-by-subsystem).
 
-**G4 target** — Alice and Bob are drawing together. Alice's display
+[Run the two-display test](running.md#sketch-on-independent-displays).
+Alice and Bob are drawing together. Alice's display
 owner faults. Bob adds a line while her screen is blank. Alice's next
 window shows both lines exactly once. Her pen is lifted. The drawing service, its
-connection to Bob, the clipboard and a headless counter kept running.
+connection to Bob, the clipboard and a headless counter keep running.
+The [test](../src/tests/reopen.g) and Home use the same
+[supervision loop](../src/sys/desktop/root.g). The test starts each
+device owner and the application with committed data using independent
+RAM shares. The drawing owns no display grant.
 
 | Lifetime | Who decides | What it owns |
 |---|---|---|
@@ -373,15 +378,19 @@ sequenceDiagram
   participant S as Drawing
   participant B as Bob's view
   D-->>R: Fault after first presentation
-  R-->>L: Display lost
-  L->>A: Retire this view
+  D-->>A: Scene Channel closes
+  A-->>L: Cell ends
   B->>S: Add a line
   Note over R,D: Collect Cell result and both loans in any order
   R->>D: Start again with returned loans and fresh connections
   R-->>L: New scene available
-  L->>A: Open a fresh window if still wanted
-  A->>S: Subscribe
-  S-->>A: History including Bob's line, then live edits
+  alt Alice still wants the window
+    L->>S: Subscribe from the first stroke
+    L->>A: Start with a new scene and subscription
+    S-->>A: History including Bob's line, then live edits
+  else Alice closed during the outage
+    Note over L,A: Leave the window closed
+  end
   D-->>R: Replacement frame shown
 ```
 
