@@ -35,6 +35,12 @@ connection it shows **Local (offline)**, withdraws remote rows and clears
 any remote selection. A fresh account snapshot repopulates the list.
 Remote rows have no cell tree or controls.
 
+In the [proposed first run](spaces.md#from-a-new-machine-to-a-working-garden),
+**Create a new Garden** offers the editable name **Garden**. I can accept
+it immediately and rename it later without changing any links. **Open my
+existing Garden** helps me find and enroll with a Garden I already have.
+**Join someone nearby** lets me join a session without enrolling.
+
 In the [Spaces proposal](spaces.md), I can keep a named machine in
 my index while it is offline. Its record, a live boot and my permission
 to inspect that boot are separate. I can also invite someone nearby

@@ -15,7 +15,7 @@ fn refuse = {
 }
 
 fn open device cap Mailbox -> Link = {
-  let tx, rx = std.mailbox.open device
+  let tx, rx = std.mailbox.split arr byte device
   var checked = rx
   if !std.mailbox.valid checked then refuse ()
   Link { tx, checked }

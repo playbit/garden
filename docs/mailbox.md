@@ -120,9 +120,7 @@ attachment descriptors before offering, including up to 16 payload bytes
 in the header. A refused offer frees its tail index and leaves the handles
 in place. An accepted record stays put through promotion into the buffer.
 Only the completion obligation changes. Space charges and loan claims
-follow section 5. A departed sender receives no notification. Before an
-index can be reused, a completion also retires any pointer for a
-conditional pull in the sender's interrupted doorbell.
+follow section 5. A departed sender receives no notification.
 
 **Reclamation.** A pop or discard clears a bit. Pages stay warm for reuse.
 If a pair goes away, a different FIFO may still name a record above the
@@ -157,8 +155,7 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
   last SEND drop offers the messages queued at E in the same receiver
   rotation as a send. Any message that nobody can take stays queued.
   Once the queue drains, each cell with active credits on E gets one
-  `SYS_EVENT_CLOSED` and those credits clear. A reserved reply becomes
-  active only on send completion. The event names the issuing handle
+  `SYS_EVENT_CLOSED` and those credits clear. The event names the issuing handle
   and carries an eight-byte zero. A new pull
   (`MSG_RECV`, section 4) on E returns `SYS_E_CLOSED` and produces the
   same event, so a pull pushed with a `WAIT` ends the `WAIT` even when
@@ -471,9 +468,9 @@ holds within each direction. Programs must allow different orders
 across Channels. [Channels between machines](concurrency.md#61-channels-between-machines)
 
 - **Pull.** With no flags, add 1 to `SYS_CQ_ENTRIES` credits. One
-  handle owns the balance, including any reserved reply. A competing
-  handle gets `SYS_E_BUSY` until it drains or the owner cancels or
-  leaves. Exceeding the shared bound returns `SYS_E_INVALID`. The
+  handle owns the balance. A competing handle gets `SYS_E_BUSY` until
+  the balance drains or the owner cancels or leaves.
+  Exceeding the shared bound returns `SYS_E_INVALID`. The
   result is the number of active credits left after delivery. On a
   drained, closed direction the result is `SYS_E_CLOSED` and one
   CLOSED event completes the active credits as CQ space permits.
@@ -485,24 +482,20 @@ across Channels. [Channels between machines](concurrency.md#61-channels-between-
   that certification.
 - **Cancel.** `SYS_RECV_CANCEL` with b = 0 retires all unused demand
   of this handle and returns zero. With b from 1 to `SYS_CQ_ENTRIES`
-  it removes up to b credits, active first and reserved last, and
-  returns the number removed. Posted events and another handle's
-  balance stay intact.
+  it removes up to b credits and returns the number removed. Posted
+  events and another handle’s balance stay intact.
 - **Poll.** `SYS_RECV_NOW` takes up to b messages immediately, from
   1 to `SYS_CQ_ENTRIES`. Earlier credits receive first on their owner.
   The result counts only additional MESSAGE events on the polling
   handle. With none, it returns `SYS_E_CLOSED` if drained and closed,
-  `SYS_E_BUSY` for another owner's remaining demand, or zero. A
-  competing reservation returns busy before polling. The poll leaves
+  `SYS_E_BUSY` for another owner's remaining demand, or zero. The poll leaves
   no credit and posts no CLOSED of its own.
 - **Reply.** `SYS_RECV_IF_SENT` with b = 1 consumes the latest send
   in the same doorbell, even across a suspended WAIT. No send,
-  refusal or a pending OFFER yields zero without a pull. A completed
-  send performs a normal pull. An ordinary pending send reserves a
-  credit and returns zero. Its unique sequence activates that credit
-  after queuing TAKEN or CLOSED, unless the owner canceled it or left.
-  A second reservation returns `SYS_E_BUSY`. If the pull fails, the
-  send still stands. Retry just the receive after completion.
+  refusal or any pending send yields zero without a pull. Only a send
+  that returned zero performs a normal pull. A pending sender waits for
+  TAKEN or CLOSED and pulls separately if it reaches the receive. If
+  the pull fails, the send still stands. Retry just the receive.
 - **A pull costs no exit.** A `MSG_RECV` pushed with `hcall_push` and
   flushed by the next `cell_wait` is one doorbell with the `WAIT`: Bedrock
   serves the pull, delivers what it can take, and the `WAIT` after it
@@ -530,8 +523,8 @@ across Channels. [Channels between machines](concurrency.md#61-channels-between-
   rotates between them for each queued message.
 - **A record for a cell and an endpoint**, `struct receiver` in
   `bedrock/cap.h`: how many of the cell's slots hold RECV on the endpoint,
-  the owner of its credits, their count and the sequence of any send
-  reserving a reply. A cell holding twenty aliases is still one taker.
+  the owner of its credits and their count. A cell holding twenty
+  aliases is still one taker.
   Its first RECV slot creates the record and its last removes it.
 - **The record lives in the receiving cell**, in its capability table,
   which has one for each slot: a cell holds RECV on no more endpoints
@@ -1099,7 +1092,6 @@ unlinks the record, then releases the transferred holds, repays Space
 charges and returns loans using the normal discard rules. No handle is
 restored into a possibly reused slot. Removing the offer can unblock
 ROOM waiters, a cell-wide retry, clipboard output or drained close.
-A pending offer never carries a deferred reply pull.
 
 Acceptance and close clear the slot when they queue the ordinary
 completion. Its pending charge lasts until CQ publication. Sender exit

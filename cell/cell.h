@@ -156,8 +156,8 @@ int64_t cell_msg_send_wait(
     uint32_t       flags);
 /* The same with the attachments as cell_msg_send_attached takes them,
  * and, when pull is an endpoint, a pull of one credit on it between the
- * send and the WAIT, skipped after refusal or a pending
- * OFFER (SYS_RECV_IF_SENT): a sender that receives next asks for its answer in
+ * send and the WAIT, only on immediate send success
+ * (SYS_RECV_IF_SENT). A sender that receives next asks for its answer in
  * the send's doorbell (docs/mailbox.md 4). A WAIT stopped no later than
  * until when it is not 0, as cell_wait_until's: then no event may be unread
  * after a send that was not refused. */

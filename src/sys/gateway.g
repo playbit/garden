@@ -215,7 +215,7 @@ fn event state ref State, b ref Boot, port ref Output = {
     if let tx = b.tx then {
       if let reader = b.rx then {
         state.homeCell = b.cell
-        let _, rx = std.mailbox.open reader
+        let _, rx = std.mailbox.split arr byte reader
         state.inputs.home = Some rx
         attach state tx
       } else panic "gateway: missing Home reader"
@@ -339,7 +339,7 @@ fn main initial rchan Boot = {
       6 => {
         var port = Output { }
         let input = if let device = b.port then {
-          let tx, rx = std.mailbox.open device
+          let tx, rx = std.mailbox.split arr byte device
           port.channel = Some tx
           Some rx
         } else None

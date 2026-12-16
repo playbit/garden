@@ -576,8 +576,9 @@ beyond the clone rights decision remains open.
     [Account membership](../ap/guest.md#instance-discovery) lists connected
     instances. The replicator pairs two instances explicitly. Selection of
     stores, published symbols and a shared index remain open.
-    [Spaces and persistent names](spaces.md) proposes an offline index
-    using FileRefs. Its [direct communication principle](spaces.md#direct-communication)
+    [Spaces and persistent names](spaces.md) proposes founding a personal
+    Space offline, then enrolling machines and linking optional services
+    while keeping its FileRefs. Its [direct communication principle](spaces.md#direct-communication)
     applies even to two strangers with fresh instances, no accounts and
     no internet connection.
     Two paired filesystems can already sync complete edit groups. Encrypted
@@ -592,8 +593,9 @@ beyond the clone rights decision remains open.
 
 - **What the vision leaves to design** (section 6, item 13).
   - **Account and instance.** Home signs in with a Playbit account
-    through the Garden AP. Offline founding, device enrollment and the
-    choice of which stores to share remain open. A space is to say whether it is
+    through the Garden AP. The [offline plan](spaces.md#implementation-plan)
+    still needs a tested recovery procedure and a choice of which
+    stores to share. A space is to say whether it is
     local or synced (section 5). Today's replicator syncs a store when its
     root 0 is a tree (docs/kvr.md 3). Init selects default stores by label.
     Whoever joins two instances' sockets pairs their stores by id.

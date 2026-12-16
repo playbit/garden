@@ -214,16 +214,16 @@ struct cell {
      * and per-handle ROOM notes (docs/mailbox.md 3). The cell-wide retry
      * uses needs_send_slot alone. */
     uint32_t pending;
-    uint32_t pull_refused;  /* a MSG_RECV of this doorbell was refused: a WAIT after it */
-                            /* does not park (docs/mailbox.md 4) */
-    uint32_t send_refused;  /* the latest MSG_SEND of this doorbell was refused: the */
-                            /* same (docs/mailbox.md 3) */
-    uint32_t send_accepted; /* the latest MSG_SEND can trigger a conditional pull */
-                            /* and has no SYS_RECV_IF_SENT yet (docs/mailbox.md 4) */
-    int64_t  page_reply;    /* private counted RECV until the fault resolves or the cell ends */
-    uint32_t parked;        /* a WAIT stopped the drain with its slot at the tail: the */
-                            /* thread finishes that drain once the cell is runnable */
-                            /* again, the one drain no doorbell starts (cell_turn) */
+    uint32_t pull_refused;   /* a MSG_RECV of this doorbell was refused: a WAIT after it */
+                             /* does not park (docs/mailbox.md 4) */
+    uint32_t send_refused;   /* the latest MSG_SEND of this doorbell was refused: the */
+                             /* same (docs/mailbox.md 3) */
+    uint32_t send_immediate; /* the latest MSG_SEND can trigger a conditional pull */
+                             /* and has no SYS_RECV_IF_SENT yet (docs/mailbox.md 4) */
+    int64_t  page_reply;     /* private counted RECV until the fault resolves or the cell ends */
+    uint32_t parked;         /* a WAIT stopped the drain with its slot at the tail: the */
+                             /* thread finishes that drain once the cell is runnable */
+                             /* again, the one drain no doorbell starts (cell_turn) */
 
     bool needs_send_slot; /* NOW with ROOM at the limit: one ROOM for the cell */
 
@@ -231,10 +231,6 @@ struct cell {
                          /* none: written at every park (op_wait), so it says */
                          /* something only while the state is CELL_WAITING */
     uint64_t wait_after; /* the observed CQ head plus 1, or 0 for any unread event */
-    /* A pending MSG_SEND eligible for a deferred pull (never an OFFER).
-     * NULL when there is none: a MSG_RECV with SYS_RECV_IF_SENT
-     * leaves its pull there, made when the send completes (op_msg_recv). */
-    struct message* send_waits;
     /* Each outstanding offer pins its queue until taken or discarded.
      * Store one plus the destination index so a writer move cannot lose it. */
     uint32_t         offers[SYS_SENDS_PENDING_MAX];
