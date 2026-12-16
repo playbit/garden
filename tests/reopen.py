@@ -2,23 +2,28 @@
 import hashlib
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 from edr import png
 
 
-def main():
+def exercise(private):
     build = Path("_build")
-    (build / "frames").mkdir(exist_ok=True)
+    disk = private / "store.img"
+    with disk.open("xb") as f:
+        f.truncate(256 << 20)
+    share = private / "share"
+    frames = share / "_build/frames"
+    frames.mkdir(parents=True)
     # Like tests/funded, name the GPU port directly. run.sh adds C init
     # for a role line. This line boots a G first cell and a private disk.
     line = ("console=hvc0 share=garden driver_async_probe=virtio-pci first=3 gpu=0 frames=32 "
-            "prog0=/garden/_build/apps/gpu.g.bin prog1=/garden/_build/tests/reopen/clip.g.bin "
-            "-- /garden/_build/tests/reopen/owner.g.bin /garden/_build/tests/reopen/worker.g.bin "
-            "/garden/_build/tests/reopen/pad.g.bin /garden/_build/tests/reopen.g.bin")
+            "prog0=/apps/gpu.g.bin prog1=/tests/reopen/clip.g.bin "
+            "-- /tests/reopen/owner.g.bin /tests/reopen/worker.g.bin "
+            "/tests/reopen/pad.g.bin /tests/reopen.g.bin")
     run = subprocess.run([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
-                          line, "2048", "4", f"share={Path.cwd()}", "disk=_build/store.img",
-                          "incognito=1", "gpu=1", "timeout=60"],
+                          line, "2048", "4", f"share={share}", f"disk={disk}", "gpu=1", "timeout=60"],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
     print(run.stdout, flush=True)
     run.check_returncode()
@@ -34,8 +39,8 @@ def main():
     assert len(attempts) == 3
 
     def shown(attempt):
-        frames = re.findall(r"bedrock: frame (\d+):", attempt)
-        return png(build / "frames" / (frames[-1] + ".png"))
+        numbers = re.findall(r"bedrock: frame (\d+):", attempt)
+        return png(frames / (numbers[-1] + ".png"))
 
     first, recovered, closed = map(shown, attempts)
     replay = shown(attempts[1].split("reopen: Alice presented")[0])
@@ -59,4 +64,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tempfile.TemporaryDirectory(dir=Path("_build").resolve()) as tmp:
+        exercise(Path(tmp))
