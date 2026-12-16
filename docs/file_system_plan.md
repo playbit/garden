@@ -135,14 +135,8 @@ Change the source of authority for new mounts.
    The local disk can still hold decoded data. Keep the [current storage
    limitations](file_system.md#creating-the-first-private-mount) explicit.
 
-In parallel, exercise the [saved program](../src/tests/saved_program.g)
-on today's private mount. The [service](../src/sys/fs.g) already routes
-private deletes through `journal.remove`. Moves still reach
-[local publication](../src/sys/fs/publication.g), which refuses a
-mounted membership archive. Reuse the signed group and receipt path
-for binding changes. Test rename, replacement,
-path reuse, scoped denial, retry and replay. Repeat on the new mount.
-Keep the original Source pin separate from the FileRef.
+Repeat the [private saved program trial](running.md#create-a-private-filesystem)
+on the new mount. Keep the original Source pin separate from the FileRef.
 
 Prove possession before admitting a second device. A paired Channel
 alone grants no access to the index or keys. Test offline edits on

@@ -1759,6 +1759,21 @@ owner pin commits. The end-to-end check uses a disposable AP for initial sign-in
 and cold boots the filesystem offline.
 [AP test peer](../ap/guest.md#run-two-gardens) · [Owner creation check](../tools/sharing/test-fs-create.py)
 
+With the same AP fixture, run the [saved program trial](spaces.md#implementation-plan)
+on the account-founded private mount.
+
+```sh
+python3 tools/sharing/test-private-moves.py --host "$(ipconfig getifaddr en0)"
+```
+
+Only sign-in uses the network. The G client bookmarks a program, renames
+it, reuses the path and moves it over another program. A temporary build
+stops before and after the journal commit so the host can cut power.
+The packaged service reopens the archive. The client reads the original
+FileRef through a read-only session scoped to Shelf. The driver passes
+the requested hash to `garden run` and checks that the Source pin survives
+deletion and reuse of the second path.
+
 ### Verify an invited device
 
 Start with a founded owner filesystem and an empty recipient filesystem.

@@ -550,8 +550,8 @@ fn parentnode owner int, scope int, token std.fs.Token, trace ref tree.Trace -> 
   return tree.follow scope node history.len trace
 }
 
-fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply = {
-  use std.fs
+fn mutate owner int, scope int, q ref std.fs.Request, path str, gate ref membership.journal.Gate -> std.fs.Reply = {
+  use std.fs membership.journal
   if q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
   if q.mode != 0 && (q.op != fs.MOVE || q.mode != fs.EXCLUSIVE) then return fs.Reply { status = fs.Invalid }
   if q.op == fs.MOVE && !blobs.same q.filesystem filesystem then return fs.Reply { status = fs.CrossFilesystem }
@@ -587,6 +587,19 @@ fn mutate owner int, scope int, q ref std.fs.Request, path str -> std.fs.Reply =
   if allowed != fs.Ok then return fs.Reply { status = allowed }
   if history.len == GENERATIONS then return fs.Reply { status = fs.Full }
   let name = path[start..path.len]
+  if journal.current.pinned then {
+    let result = journal.rebind gate grant q parent name occupied
+    if result != fs.Ok then return fs.Reply { status = result }
+    let kept = receipt grant q.request
+    if kept == 0 then return fs.Reply { status = fs.Damaged }
+    return fs.Reply { info = history[kept - 1].info }
+  }
+  localbinding grant q node parent name occupied
+}
+
+-- Keep the publication command off the suspended session's data stacks.
+fn localbinding grant int, q ref std.fs.Request, node int, parent int, name str, occupied int -> std.fs.Reply = {
+  use std.fs
   var saved = Saved { request = q.request, grant = grant, op = q.op }
   let stamp = fs.Token { epoch, u64 (history.len + 1) }
   var command = publication.bindingcmd stamp node parent name occupied q.mode
@@ -612,7 +625,7 @@ fn writable owner int, q ref std.fs.Request -> bool = {
 }
 
 fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str, gate ref membership.journal.Gate -> std.fs.Reply = {
-  use std.fs membership.journal
+  use std.fs
   if epoch_archive.fence != fs.Ok then {
     if q.op == fs.LOOKUP then return fs.Reply { status = (if q.offset <= 0 || q.mode != 0 then fs.Invalid else epoch_archive.fence) }
     if q.op == fs.OPEN then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epoch_archive.fence) }
@@ -634,16 +647,7 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
   if q.op == fs.COPY || q.op == fs.COPY_PREPARE then return copies.start owner scope q path
   if q.op == fs.COPY_EXPORT then return copy_transfer.snapshot owner scope q gate
   if q.op == fs.COPY_IMPORT then return copy_transfer.receive owner scope q gate
-  if q.op == fs.DELETE && journal.current.pinned then {
-    if q.mode != 0 || q.request.client == 0 || q.request.number == 0 then return fs.Reply { status = fs.Invalid }
-    let grant = tree.nodes[scope].id
-    let removed = journal.remove gate grant q.file q.request
-    if removed != fs.Ok then return fs.Reply { status = removed }
-    let kept = receipt grant q.request
-    if kept == 0 then return fs.Reply { status = fs.Damaged }
-    return fs.Reply { info = history[kept - 1].info }
-  }
-  if q.op == fs.MOVE || q.op == fs.DELETE then return mutate owner scope q path
+  if q.op == fs.MOVE || q.op == fs.DELETE then return mutate owner scope q path gate
   if q.op == fs.OPEN || q.op == fs.LIST then {
     var trace = tree.emptytrace ()
     let access, parent = parentnode owner scope q.file trace

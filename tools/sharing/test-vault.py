@@ -75,9 +75,12 @@ class Garden:
         cells = ["offscreen=1", "service=0", "gateway=0", "source=1", "quic=2", "gardenap=3", "apsetup=1", "vault=4"]
         binaries = ["_build/apps/gateway.g.bin", "_build/apps/source.bin", "_build/apps/quicprovider.g.bin",
                     self.client, self.vault]
+        self.boot_with(*cells, *binaries)
+
+    def boot_with(self, *args):
         # VZ releases a killed VM's disk attachment asynchronously.
         for attempt in range(12):
-            r = pong.garden("boot", self.name, *cells, *binaries, check=False)
+            r = pong.garden("boot", self.name, *args, check=False)
             if r.returncode == 0:
                 break
             if attempt == 11 or "attachment" not in r.stdout + r.stderr:
