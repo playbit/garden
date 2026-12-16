@@ -64,6 +64,8 @@ def main():
                "gpu=3", "fs=4", "clipboard=5", "_build/apps/home.g.bin", "_build/apps/gateway.g.bin",
                "_build/apps/source.bin", "_build/apps/gpu.g.bin", "_build/apps/fs.g.bin", "_build/apps/clipboard.g.bin")
         assert src(b, "collect") == "0 cached objects collected"
+        # Home moves the hash buttons when the first listing finds no main.
+        label(b, "The source graph is empty: nothing was imported into it.")
         garden("input", b, label(b, "Add by hash..."), "down left", "up left")
         target = label(b, "sketch.main")
         if out:
