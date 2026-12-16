@@ -1368,7 +1368,11 @@ owns the file bytes. Home checks for a completed save before switching
 or closing, and reuses the view when an alias resolves to the active
 file. Renaming a drawing changes its revision, so Home reopens it.
 A duplicate opens under its own file identity. This launcher has one
-local viewer and can release its idle owner on close.
+local viewer and can release its idle owner on close. Rolling up the
+window just omits the view from Home's scene. It keeps the same view,
+subscription and pen. The two frames have fixed positions. Home draws
+their [decorations](../src/sys/home/frame.g) and chooses which to show
+in full when the two no longer fit side by side.
 
 **Proposed experience.** People organize their work as files. Programs
 give it behavior, cells perform the work and views present it.

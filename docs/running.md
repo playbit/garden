@@ -1175,9 +1175,14 @@ drawings boot background=1 network=0 home=0 gateway=1 source=2 gpu=3 clipboard=4
 Choose **New Drawing**, enter a name and press Return. Choose another
 row to switch. **Rename** changes the selected name, including when it
 is an alias. **Make Desktop Alias** puts a shortcut in Desktop.
-**Duplicate** opens an independent copy in Drawings. **Close** returns
-to the list. **Home** shows the regular browser, where **Drawings**
-takes you back. Use `drawings halt` to shut down.
+**Duplicate** opens an independent copy in Drawings.
+
+The right square rolls a window up to its title bar. Click the bar to
+restore it with the same pen. On a narrow display, click the other
+title to switch between the list and the drawing. The left square on
+a drawing saves and closes its view. On My Garden the left square,
+like **Home**, returns to the regular browser. Choose **Drawings** in
+the sidebar to come back. Use `drawings halt` to shut down.
 
 ### Sketch with two local views
 

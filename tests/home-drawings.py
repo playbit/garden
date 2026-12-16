@@ -39,12 +39,16 @@ def wait(pattern):
     raise AssertionError((pattern, re.findall(r'"([^"]+)"', tree)[:40]))
 
 
+def tap(x, y, *before):
+    garden("input", *before, f"move {x} {y}", "down left", "up left")
+    time.sleep(.15)
+
+
 def click(label, *before):
     box = wait(r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ "'
                + re.escape(label) + '"')
     x, y, w, h = map(float, box.groups())
-    garden("input", *before, f"move {round(x+w/2)} {round(y+h/2)}", "down left", "up left")
-    time.sleep(.15)
+    tap(round(x+w/2), round(y+h/2), *before)
 
 
 def name(action, text):
@@ -103,6 +107,17 @@ def run(out, tree):
     stroke((30, 250), (143, 127), (226, 195), (301, 149), (468, 245))
     cove = capture("first")
     assert cove != blank
+    # In the 1280 x 800 guest the drawing starts at (500, 20).
+    # The left square closes, the right rolls up without detaching.
+    pixel = png(out / "first.png")
+    assert [pixel(x, 25)[0] for x in (505, 523, 1243)] == [0, 255, 0]
+    live = canvas()
+    tap(1249, 31)
+    garden("shot", "-f", out / "rolled.png")
+    assert png(out / "rolled.png")(523, 25) == (204, 204, 204)
+    assert "512x512 image" not in garden("tree")
+    tap(880, 31)
+    assert canvas() == live and capture("restored") == cove
     # Retain again even if the earlier on-demand pin was dropped elsewhere.
     garden("src", "drop", pin)
     assert garden("src", "status", pin).startswith("absent ")
@@ -138,7 +153,7 @@ def run(out, tree):
     stroke((292, 55), (345, 89), (403, 48))
     private = capture("experiment")
     assert private != saved
-    click("Close")
+    tap(511, 31)
     wait("Choose a drawing")
     click("Summer House")
     assert capture("reopened") == summer
@@ -161,7 +176,7 @@ def run(out, tree):
     # Send the last lift and Close in the same batch, without waiting
     # for Sketch to echo the mark or acknowledging a save in between.
     _, x, y = canvas()
-    click("Close", f"move {x+60} {y+420}", "down left", f"move {x+155} {y+420}", "up left")
+    tap(511, 31, f"move {x+60} {y+420}", "down left", f"move {x+155} {y+420}", "up left")
     wait("Choose a drawing")
     click("Private Study")
     after = capture("last-lift")

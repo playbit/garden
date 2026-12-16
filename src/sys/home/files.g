@@ -58,6 +58,10 @@ fn dispatch action Action = {
 
 fn ask action Action = {
   if busy then return
+  if action == Open || action == Create || action == Duplicate || action == Rename then {
+    rolled = false
+    browsing = false
+  }
   committed = false
   lost = false
   busy = true
@@ -98,6 +102,7 @@ fn done result opt std.fs.Status = {
 }
 
 fn edit action Action, name str = {
+  browsing = true
   editing = action
   status = std.fs.Ok
   let _ = std.ui.set (ref field) input name
@@ -132,7 +137,6 @@ fn error -> str = {
 const BLUE u64 = 0x3C00366C2F600000
 const GREY u64 = 0x3C003A003A003A00
 const RULE u64 = 0x3C00320032003200
-const WIDTH int = 224
 const HOME int = 1
 
 fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
@@ -172,56 +176,101 @@ fn folder desktop bool = {
 }
 
 global choice Entry
+global listrolled bool
+global rolled bool
+global browsing bool
+global activated opt rchan bool
 
+fn activate = {
+  if visible && !busy && !rolled && editing == Browse && browsing then {
+    browsing = false
+    std.ui.again ()
+  }
+}
+
+fn leave = {
+  visible = false
+  editing = Browse
+  listrolled = false
+  std.ui.letgo ()
+  std.ui.again ()
+}
+
+fn browser = {
+  use std.ui std.ui.icons std.ap
+  ui.box { row = true, w = ui.FILL, h = 42, padx = 8, gap = 8, across = ui.Center } {
+    if button HOME "Home" icons.ChevronLeft false then leave ()
+    ui.rect { w = ui.FILL }
+    if !ap.equal source (arr 32 byte) && button 2 "New Drawing" icons.Plus true then edit Create ""
+  }
+  ui.rect { w = ui.FILL, h = 1, color = RULE }
+  ui.box { w = ui.FILL, h = ui.FILL, scroll = true, color = look.WHITE } {
+    folder false
+    folder true
+  }
+  ui.rect { w = ui.FILL, h = 1, color = RULE }
+  if editing != Browse && !busy then editor ()
+  if status != std.fs.Ok || unsaved then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
+    ui.para (error ()) look.BLACK
+    if unsaved && button 11 "Retry Save" icons.Reload false then ask Retry
+  }
+  if busy then ui.box { padx = 10, pady = 12 } {
+    ui.text "Opening…" look.BLACK
+  } else if selected.id == 0 then ui.box { w = ui.FILL, padx = 10, pady = 12, gap = 6 } {
+    if ap.equal source (arr 32 byte) then {
+      ui.para "Import the matching Sketch source into main to start drawing." look.BLACK
+      if button 7 "Check Source" icons.Reload false then prepare ()
+    } else ui.text (if rows.len == 0 then "Choose New Drawing to begin." else "Choose a drawing or start a new one.") look.BLACK
+  } else if editing == Browse then {
+    if selected.desktop then for item in rows {
+      if item.id == original then ui.box { row = true, w = ui.FILL, padx = 10, pady = 5, gap = 6 } {
+        ui.text "Alias of" look.DARKGREY
+        ui.cut item.name look.BLACK ui.Start
+      }
+    }
+    let narrow = ui.winw < 422
+    ui.box { row = !narrow, w = ui.FILL, padx = 8, pady = 8, gap = 7, across = (if narrow then ui.Start else ui.Center) } {
+      if button 3 "Rename" icons.Rename false then edit Rename selected.name
+      if !selected.desktop && button 4 "Make Desktop Alias" icons.ArrowNorthEast false then edit Alias selected.name
+      if button 5 "Duplicate" icons.Copy false then edit Duplicate (copyname ())
+    }
+  }
+}
+
+-- Keep room for the full sheet and its tools beside the browser.
 fn view = {
   use std.ui
-  ui.box { w = ui.FILL, h = ui.FILL, color = GREY } {
-    use std.ui.icons std.ap
-    ui.box { row = true, w = ui.FILL, h = 46, padx = 10, gap = 8, across = ui.Center } {
-      if button HOME "Home" icons.ChevronLeft false then {
-        visible = false
-        editing = Browse
-        ui.letgo ()
+  let compact = ui.winw < 1092
+  let paper = scene != 0 && !busy
+  let pad = if compact then 6 else 20
+  let height = ui.min 789 (ui.winh - 2 * pad)
+  let width = ui.min 456 (ui.winw - 2 * pad)
+  let sheet = ui.min 760 (ui.winw - 2 * pad - (if compact then 0 else width + 24))
+  let filesonly = !paper || editing != Browse || unsaved
+  let canroll = editing == Browse && !busy && status == std.fs.Ok && !unsaved
+  let listup = canroll && (if compact && paper then !browsing && !rolled else listrolled)
+  let sheetup = rolled || compact && !listup
+  ui.box { w = ui.FILL, h = ui.FILL, row = !compact, pad = pad, gap = (if compact then 6 else 24), across = (if compact then ui.Center else ui.Start), along = (if compact then ui.Start else ui.Center), color = 0x3C00387536AE32D0 } {
+    let a = frame.window 21 "My Garden" width (ui.min 552 (height - (if compact && paper then 28 else 0))) (filesonly || browsing || sheetup) listup {
+      browser ()
+    }
+    if a == frame.Close then leave ()
+    if a == frame.Select || a == frame.Roll && canroll then {
+      browsing = a == frame.Select || listup
+      listrolled = !browsing
+      if listrolled then rolled = false
+      ui.again ()
+    }
+    if paper then {
+      let b = frame.window 22 selected.name sheet (height - (if compact then 28 else 0)) (!filesonly && (!browsing || listup)) sheetup {
+        ui.show scene false { w = ui.FILL, h = ui.FILL }
+      }
+      if b == frame.Close then ask Close
+      if b == frame.Select || b == frame.Roll then {
+        rolled = b == frame.Roll && !sheetup
+        browsing = rolled
+        if rolled then listrolled = false
         ui.again ()
-      }
-      if !ap.equal source (arr 32 byte) && button 2 "New Drawing" icons.Plus true then edit Create ""
-      ui.rect { w = 4 }
-      if selected.id > 0 then {
-        ui.box { w = ui.FILL, clip = true, row = true, across = ui.Center, gap = 8 } {
-          ui.cuttitle selected.name look.BLACK ui.Start
-          if selected.desktop then for item in rows {
-            if item.id == original then {
-              ui.text "Alias of" look.DARKGREY
-              ui.cut item.name look.DARKGREY ui.Start
-            }
-          }
-        }
-        if button 3 "Rename" icons.Rename false then edit Rename selected.name
-        if !selected.desktop && button 4 "Make Desktop Alias" icons.ArrowNorthEast false then edit Alias selected.name
-        if button 5 "Duplicate" icons.Copy false then edit Duplicate (copyname ())
-        if button 6 "Close" icons.Cross false then ask Close
-      }
-    }
-    ui.rect { w = ui.FILL, h = 1, color = RULE }
-    if editing != Browse && !busy then editor ()
-    if status != std.fs.Ok || unsaved then ui.box { row = true, across = ui.Center, w = ui.FILL, padx = 12, pady = 6, gap = 8, color = look.WHITE } {
-      ui.text (error ()) look.BLACK
-      if unsaved && button 11 "Retry Save" icons.Reload false then ask Retry
-    }
-    ui.box { row = true, w = ui.FILL, h = ui.FILL } {
-      ui.box { w = WIDTH, h = ui.FILL, scroll = true, color = look.WHITE } {
-        folder false
-        folder true
-      }
-      ui.rect { w = 1, h = ui.FILL, color = RULE }
-      if scene != 0 && !busy then ui.show scene false { w = ui.FILL, h = ui.FILL } else ui.box { w = ui.FILL, h = ui.FILL, gap = 12, across = ui.Center, along = ui.Center } {
-        ui.title (if busy then "Opening…" else "Sketch") look.BLACK
-        if !busy then {
-          if ap.equal source (arr 32 byte) then {
-            ui.text "Import the matching Sketch source into main to start drawing." look.DARKGREY
-            if button 7 "Check Source" icons.Reload false then prepare ()
-          } else ui.text (if rows.len == 0 then "Choose New Drawing to begin." else "Choose a drawing or start a new one.") look.DARKGREY
-        }
       }
     }
   }
@@ -241,15 +290,15 @@ fn editor = {
     Duplicate => "Private copy of the last save"
     _ => "Rename"
   }
-  ui.box { row = true, w = ui.FILL, h = 50, padx = 12, gap = 10, across = ui.Center, color = look.WHITE } {
-    ui.title prompt look.BLACK
+  ui.box { w = ui.FILL, padx = 10, pady = 8, color = look.WHITE } { ui.title prompt look.BLACK }
+  ui.box { row = true, w = ui.FILL, h = 44, padx = 10, gap = 6, across = ui.Center, color = look.WHITE } {
     if focus then {
       ui.grab ()
       focus = false
     }
     var cancel = false
     for i in 0..ui.keyn { if ui.keyevents[i].logical == ui.KEY_ESC then cancel = true }
-    let submit = ui.hinted 8 (ref field) input { w = look.min 350 (ui.winw / 3), pad = 7, color = look.WHITE, border = 1, bordercolor = BLUE } look.BLACK "Name" look.GREY
+    let submit = ui.hinted 8 (ref field) input { w = ui.FILL, pad = 7, color = look.WHITE, border = 1, bordercolor = BLUE } look.BLACK "Name" look.GREY
     if button 9 "Cancel" ui.icons.Cross false || cancel then {
       editing = Browse
       status = std.fs.Ok

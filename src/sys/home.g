@@ -215,6 +215,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         until (cell.deadline ()) => cell.poll ()
         recv w.inbox m => std.ui.handle (try m)
         recv files.answers result => files.done result
+        recv files.activated _ => files.activate ()
         recv g.inbox a => real.take g (try a)
         recv services.model m => if let packet = m then llm.take packet else {
           services.model = None
