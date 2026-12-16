@@ -34,6 +34,18 @@ pipelines, which is also where it belongs on a Raspberry Pi.
 
 ### Channel placement
 
+In G a Channel carries values of one type in one direction. A service
+can take both directions of a conversation in its entry argument.
+
+```text
+type Client = rec requests rchan Request, events wchan Event
+```
+
+The caller keeps the request writer and event reader. The two streams
+can have different depths and close independently. Pass a reply writer
+in a request when only that request needs an answer. Keep native duplex
+[Mailbox endpoints](mailbox.md#1-the-model) at the protocol boundary.
+
 **Decided 2026-12-14.** A Channel has one identity, one authoritative
 FIFO per direction and one set of semantics for its lifetime. Passing
 an endpoint never moves or inspects queued messages. A clone adds a
@@ -83,6 +95,48 @@ own 41 and its grant. Passing the reader would leave 42 for C.
 Canceling before delivery withdraws unused demand. A losing `select`
 case follows the same rule. Preserve these outcomes for direct local
 operations and for each local Channel a link joins.
+
+### Reader ownership
+
+**Design after explicit demand.** A capability gives permission, a
+request supplies demand and acceptance assigns the message and its
+grants to the requesting reader. This refines the cell-level rule
+above. The [current G runtime](mailbox.md#9-the-runtime-and-the-language)
+can redirect a delivery between handles. [B2 follow-up](cells_plan.md#independent-readers)
+removes that behavior.
+
+A local `clone rx` shares the reader, its waiters and accepted values.
+A separately acquired RECV handle starts an independent reader, even
+when it names the same FIFO in the same cell. Each message goes to
+one reader. Duplicating a capability creates no request and gives the
+cell no extra turn against another cell.
+
+Suppose two native handles in one cell name the same FIFO. A requests
+a packet, then B requests bytes. The sender sends 41 with a Memory
+grant, then 42. A gets the first delivery.
+
+```mermaid
+sequenceDiagram
+    participant Q as FIFO
+    participant A as Reader A
+    participant B as Reader B
+    Q->>A: Post 41 and Memory to the completion queue for A
+    Note over A: Another select case wins before dispatch
+    Q->>B: Post 42 for B
+    Note over A: A or a local clone can still receive 41
+```
+
+If A cancels **before** the post, withdraw its unused request. B can
+take 41 under B's own wire checks. If A cancels **after** the post,
+only A's decoder may interpret 41. Poll, prefetch and a losing
+`select` follow the same rule. FIFO orders acceptance, independently
+of the order in which coroutines run.
+
+Moving or dropping the last local holder retires that reader's unused
+demand and releases unread deliveries and grants exactly once. A new
+holder gets only the capability. Other readers keep their own requests
+and results. Each reader consumes its accepted values before reporting
+closure.
 
 ### Cell completion and observation
 
