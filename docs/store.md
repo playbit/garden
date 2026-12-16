@@ -1470,14 +1470,15 @@ enrolled writer can import a tree with internal aliases using the signed
 copy receipt described below. Replaying the slot recovers the reply at its
 original generation.
 
-An unchanged local metadata close has kind 3. It carries the selected
+An unchanged local metadata close or move has kind 3. It carries the selected
 membership head, a zero digest, the 24-byte previous revision token and a
 local receipt. Replay checks the grant, file
 and previous revision at this position. It restores the receipt without
 changing the shared namespace. A peer cannot supply this local record.
 The 1,024-slot archive reserves 81 slots for membership evidence, leaving
-at most 943 unchanged-close receipts. A default close orders its records
-without waiting for a durability barrier. A synchronous close waits for
+at most 943 receipts for unchanged closes and moves combined. A default
+close orders its records without waiting for a durability barrier. A
+synchronous close waits for
 the local body, ciphertext carriers, signed group envelope and receipt to
 survive a restart.
 
@@ -1571,6 +1572,23 @@ entry metadata for retries. A recipient stores the ordinary verified statement
 with a zero receipt. Existing journals can append the new local record after
 any supported membership history. The maximum wrapped record is 65,576
 bytes. A reader supporting only `GRDNEPC1` stops at the first `GRDNDEL1`.
+
+#### Local signed move receipt (GRDNMOV1)
+
+Prefix the same event and 32-byte local receipt with the eight ASCII
+bytes `GRDNMOV1`. The File ID is the moved entry. This distinguishes a
+retry from a close or delete with the same grant and request ID, even
+for an unchanged binding. A kind-2 statement uses the existing signed
+group format. Replay reconstructs the move from the prior view, including
+any fallback placements and the deletion of the observed destination
+leaf. A move onto itself without exclusive creation uses kind 3 with the
+unchanged revision, as for an unchanged close. It creates no statement.
+
+The limit remains 65,576 bytes. This is a local journal extension only.
+Recipients still store the ordinary statement with a zero receipt. New
+readers accept all earlier slots unchanged and can append to an existing
+journal. Earlier readers stop at the first move receipt. There is no
+rewrite or downgrade.
 
 #### Local signed copy receipt (GRDNCPR1)
 

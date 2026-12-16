@@ -458,8 +458,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->needs_send_slot = false;
     c->pull_refused = 0;
     c->send_refused = 0;
-    c->send_accepted = 0;
-    c->send_waits = NULL;
+    c->send_immediate = 0;
     c->parked = 0;
     c->lent = NULL;
     c->borrower = NULL;
@@ -957,6 +956,10 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     stop_diagnostic(c);
     c->stopping = 0;
     bedrock_cell_state_set(c, CELL_DONE);
+    if (c == bedrock_replicator_cell) {
+        c->spaces = SPACES_IDLE;
+        store_replicator_end();
+    }
     c->exit_code = code;
     lend_finish(c);
     /* Nothing from this task may access a grant once it is released. */
@@ -1555,10 +1558,9 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
     for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS */
         attachment_sent(c, sent[i], &caps[i]);
     }
-    mailbox_discard();
     /* Delivery can charge the parent's share. Finish the admitted
      * spawn and its transfers first, here and in CELL_SPAWN. */
-    store_notify();
+    mailbox_discard();
     return handle;
 }
 
@@ -2310,13 +2312,12 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
     for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS + 1 */
         attachment_sent(c, sent[i], &caps[i]);
     }
-    mailbox_discard();
     _Static_assert(
         offsetof(struct sys_cell_spawn, incarnation)
             == offsetof(struct sys_cell_spawn, index) + sizeof(uint64_t),
         "CELL_SPAWN's two out fields are adjacent, index first");
     memcpy(cell_ram_at(c, s->a + offsetof(struct sys_cell_spawn, index)), out, sizeof out);
-    store_notify();
+    mailbox_discard();
     return handle;
 }
 
@@ -2510,7 +2511,7 @@ static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
         case SYS_INSPECT_CELLS:  return inspect_cells(s->e, dst, s->c);
         case SYS_INSPECT_CAPS:   return inspect_caps(s->e, s->f, dst, s->c);
         case SYS_INSPECT_SPACES: {
-            int64_t n = inspect_spaces(s->e, dst, s->c);
+            int64_t n = inspect_spaces(s->e, dst, s->c, c == bedrock_replicator_cell);
             if (n >= 0 && arm && c->spaces == SPACES_IDLE)
                 c->spaces = SPACES_ARMED;
             return n;
@@ -2847,9 +2848,6 @@ static void serve_range(struct cell* c, uint32_t n) {
                 slot->result = r;
             }
         } else {
-            if (s.op == SYS_OP_MSG_SEND) {
-                c->send_waits = NULL; /* the op names the message it leaves pending */
-            }
             slot->result = dispatch(c, &s);
             if (s.op == SYS_OP_MSG_RECV && slot->result < 0 && slot->result != SYS_E_CLOSED) {
                 c->pull_refused = 1; /* a WAIT after it in this doorbell does not park (op_wait) */
@@ -2858,8 +2856,7 @@ static void serve_range(struct cell* c, uint32_t n) {
                 /* Nor after this one refused; a send taken after it and
                  * before the WAIT has the cell wait again (op_wait). */
                 c->send_refused = slot->result < 0;
-                c->send_accepted =
-                    slot->result == 0 || (slot->result > 0 && !(s.flags & SYS_MSG_OFFER));
+                c->send_immediate = slot->result == 0;
             }
         }
         host_check_grants();
@@ -2878,8 +2875,8 @@ static void serve_range(struct cell* c, uint32_t n) {
  * still copied out before validation. Serving stops at a WAIT whose event
  * condition is unmet (the cell waits, tail at that slot) and after an EXIT
  * (the cell is done). Two callers: the doorbell message (cell_drain), which starts a
- * doorbell and clears what pull_refused, send_refused, send_accepted and
- * send_waits say of the one before, and the thread that runs a cell
+ * doorbell and clears what pull_refused, send_refused, send_immediate
+ * say of the one before, and the thread that runs a cell
  * runnable again after its WAIT parked, which finishes the doorbell's
  * drain (cell_turn) and keeps them: a send before that WAIT and a
  * SYS_RECV_IF_SENT pull after it are the same doorbell's. (A WAIT parks
@@ -2982,8 +2979,7 @@ static void cell_drain(struct cell* c) {
     }
     c->pull_refused = 0; /* a new doorbell (serve_slots) */
     c->send_refused = 0;
-    c->send_accepted = 0;
-    c->send_waits = NULL;
+    c->send_immediate = 0;
     serve(c);
 }
 

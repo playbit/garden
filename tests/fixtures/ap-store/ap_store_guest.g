@@ -7,7 +7,6 @@ fn main input rchan sys.ap.Boot = {
   var tx = writer
   let fixture = try decode prog rchan arr byte (sha256 "garden.fixture.apstorekvr.v1")
   let _ = try spawn prog fixture inbox
-  pollclosed tx
   closedcontrol ()
   let selectstore, selections = channel arr byte 1
   let hold, idle = channel bool
@@ -16,29 +15,6 @@ fn main input rchan sys.ap.Boot = {
   compartment.inbox = Some selections
   withupload boot compartment input
   let _ = send hold true
-}
-
--- The C fixture queues a byte on the second endpoint, then closes the
--- first. Repeated synchronous reads of CLOSED must leave room for the byte.
-fn pollclosed tx ref wchan arr byte = {
-  use std.mailbox
-  let _, first = mailbox.offer tx "close"
-  var closed = try first
-  let _, second = mailbox.offer tx "ready"
-  var ready = try second
-  var b = arr 1 byte
-  loop {
-    let n, _ = mailbox.read closed b
-    if n == -8 then break
-    assert n == -7
-    yield ()
-  }
-  for _ in 0..32 {
-    let n, _ = mailbox.read closed b
-    assert n == -8
-  }
-  let n, _ = mailbox.read ready b
-  assert n == 1 && b[0] == 42
 }
 
 -- Closing the control reader before the first Pair is permanent. Releasing

@@ -567,7 +567,7 @@ fn main boots rchan Boot = {
     var b = try recv boots
     if b.kind != u32 BootGpu || b.count < 0 then fail "expected GPU port from init"
     if let device = b.port then {
-      let tx, rx = std.mailbox.open device
+      let tx, rx = std.mailbox.split arr byte device
       expected = b.count
       desktop = b.flags & 1 != 0
       run ring tx rx boots

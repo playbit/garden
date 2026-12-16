@@ -136,7 +136,7 @@
 /* The hashed artifact is packed little-endian. The tag with NUL, the
  * 4-byte ISA word and three 7-byte NUL-terminated names each followed
  * by an 8-byte address precede up to one page of instructions. */
-#define SYS_RUNTIME_TAG    "garden-runtime-v2"
+#define SYS_RUNTIME_TAG    "garden-runtime-v3"
 #define SYS_RUNTIME_HEADER (18 + 4 + 3 * (7 + 8))
 #define SYS_RUNTIME_MAX    (SYS_RUNTIME_HEADER + SYS_PAGE_SIZE)
 /* The binary's shared word, 64 bits after the runtime digest: the
@@ -367,26 +367,18 @@
  * ends give no ROOM on SYS_E_FULL. The next bit after NOW. */
 #define SYS_MSG_ROOM 0x2
 /* With ROOM, an ordinary blocking send. The sender may withdraw its
- * positive sequence until TAKEN or CLOSED. No deferred IF_SENT pull.
+ * positive sequence until TAKEN or CLOSED.
  * The next bit after ROOM. */
 #define SYS_MSG_OFFER 0x4
 /* MSG_RECV: b = 0 clears this handle's credit and returns zero. With b in
  * 1..SYS_CQ_ENTRIES, retire up to b unused credits on this delivery
- * handle and return how many. Retire active credits before a deferred
- * reply. Already posted messages stay with the cell. */
+ * handle and return how many. Already posted messages stay with the cell. */
 #define SYS_RECV_CANCEL 0x1
-/* MSG_RECV's slot flag, with b = 1: the pull follows the latest MSG_SEND
- * before it in the same doorbell that no MSG_RECV with the flag followed
- * yet, and is made when that send completes: now when it completed at
- * once, else as its TAKEN or CLOSED is owed. Behind a pending OFFER,
- * a refused send, or none, the pull does nothing. A pull made now gives
- * MSG_RECV's result, which is 0 too when a waiting message used the
- * credit, and one not made now gives 0 (docs/mailbox.md 4). A runtime
- * whose sender receives next asks for its answer in the send's doorbell,
- * and the credit is out from when the sender would have reached its
- * receive. One deferred reply reserves one of the receiver's credits.
- * A second deferred reply or a competing handle's pull gets SYS_E_BUSY.
- * Neither refusal undoes the send. The next bit after CANCEL. */
+/* MSG_RECV with b = 1 consumes the latest MSG_SEND result in this
+ * doorbell, even across WAIT. Only an immediate success (zero) issues
+ * the pull and returns its result. Otherwise return zero without demand.
+ * For a pending send, wait for TAKEN or CLOSED and pull separately if
+ * needed. A failed pull never undoes a send. The next bit after CANCEL. */
 #define SYS_RECV_IF_SENT 0x2
 /* MSG_RECV with b = 0: query without changing credit or its owner.
  * Result >> 1 identifies this cell's receiver while held, so aliases can
@@ -472,8 +464,9 @@
 #define SYS_SPACE_OPEN_DEFAULT_STORE 2
 
 /* SPACES, f on page zero only, raw replicator only. Arm one SPACES
- * event for a change to visible IDs or committed generations. Consume
- * it before starting another armed scan. Other pages leave it alone. */
+ * event for a visible ID or generation change, or the last hold of a
+ * Space whose WRITE map was refused for conflicting grants. Consume it
+ * before another armed scan. Other pages leave the arm alone. */
 #define SYS_INSPECT_ARM_SPACES 1
 
 /* A space is an array of blocks with an id Bedrock assigns (docs/m2.md 1). The
@@ -607,7 +600,7 @@
  * the peer endpoint lands in it, and goes to one cell holding RECV on the
  * endpoint, a taker, whose CQ has room. Holding the endpoint requests
  * nothing. Each delivery takes a MSG_RECV credit or a SYS_RECV_NOW slot.
- * One handle owns all active and deferred credits per cell and endpoint.
+ * One handle owns all credits per cell and endpoint.
  * Pulling through a different handle returns SYS_E_BUSY until they drain.
  * Leaving the table retires the handle's unused demand, including on loan.
  * The oldest message at an endpoint goes to a taker with room, the
@@ -944,7 +937,7 @@
                                    /* the number posted. With none: SYS_E_CLOSED */
                                    /* if drained and closed, SYS_E_BUSY if other */
                                    /* handle's credit remains, otherwise 0.      */
-                                   /* SYS_RECV_IF_SENT skips pending OFFER and    */
+                                   /* SYS_RECV_IF_SENT skips pending sends and    */
                                    /* refused sends. See flag above. Result =     */
                                    /* the credits outstanding once what they let   */
                                    /* in is on the CQ; SYS_E_CLOSED when no SEND on */

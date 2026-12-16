@@ -1128,52 +1128,37 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         char values[FN_PARAMS_MAX][CX_MAX];
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, values);
         temp_new(em, ntype(em, n), out);
-        if (strcmp(bi->name, "std.mailbox.open") == 0
-            || strcmp(bi->name, "std.mailbox.packets") == 0)
-        {
-            uint32_t bytes = type_new(em->ck, TY_ARR, TY_BYTE, 0);
-            uint32_t tag = msg_tag(em, bytes);
-            if (strcmp(bi->name, "std.mailbox.packets") == 0) {
-                uint32_t def = names_full(em->ck, "std.mailbox.Packet");
-                uint32_t t = def ? type_of_def(em->ck, def) : TY_ERR;
-                uint32_t fields =
-                    ty(em, t)->kind == TY_REC ? at(em, at(em, em->ck->defs[def].node)->a)->a : 0;
-                uint32_t memory = type_new(em->ck, TY_CAP, CAP_MEMORY, 0);
-                uint32_t expected[] = {
-                    TY_INT,
-                    type_new(em->ck, TY_OPT, memory, 0),
-                    type_new(em->ck, TY_FIX, TY_BYTE, 4000)
-                };
-                const char* names[] = { "size", "gift", "bytes" };
-                for (uint32_t i = 0; i < 3; i++) {
-                    if (!fields || !tok_is(em->ck, at(em, fields)->tok, names[i])
-                        || field_type(em->ck, fields) != expected[i])
-                    {
-                        refuse(
-                            em,
-                            E_SCHEMA,
-                            "Schema",
-                            "std.mailbox.Packet needs size int, gift opt cap Memory, bytes arr "
-                            "4000 byte");
-                        return;
-                    }
-                    fields = at(em, fields)->next;
-                }
-                if (fields) {
-                    refuse(em, E_SCHEMA, "Schema", "unexpected fields in std.mailbox.Packet");
+        if (strcmp(bi->name, "std.mailbox.packets") == 0) {
+            uint32_t def = names_full(em->ck, "std.mailbox.Packet");
+            uint32_t t = def ? type_of_def(em->ck, def) : TY_ERR;
+            uint32_t fields =
+                ty(em, t)->kind == TY_REC ? at(em, at(em, em->ck->defs[def].node)->a)->a : 0;
+            uint32_t memory = type_new(em->ck, TY_CAP, CAP_MEMORY, 0);
+            uint32_t expected[] = {
+                TY_INT, type_new(em->ck, TY_OPT, memory, 0), type_new(em->ck, TY_FIX, TY_BYTE, 4000)
+            };
+            const char* names[] = { "size", "gift", "bytes" };
+            for (uint32_t i = 0; i < 3; i++) {
+                if (!fields || !tok_is(em->ck, at(em, fields)->tok, names[i])
+                    || field_type(em->ck, fields) != expected[i])
+                {
+                    refuse(
+                        em,
+                        E_SCHEMA,
+                        "Schema",
+                        "std.mailbox.Packet needs size int, gift opt cap Memory, bytes arr "
+                        "4000 byte");
                     return;
                 }
-                em->packet_send_tag = tag;
-                tag = em->packet_tag = msg_tag(em, t);
+                fields = at(em, fields)->next;
             }
-            eline(em, "%s.r0 = %s.r1 = g_chan_import(%s, 1, %u);", out, out, values[0], tag);
-            eline(em, "g_chan_at(%s.r0)->bedrock_w = %s;", out, values[0]);
-            eline(em, "g_chan_at(%s.r0)->writers = g_chan_at(%s.r0)->duplex = 1;", out, out);
-        } else if (strcmp(bi->name, "std.mailbox.duplicate") == 0) {
-            eline(
-                em, "%s.v = cell_cap_clone(*%s, SYS_RIGHT_SEND | SYS_RIGHT_RECV);", out, values[0]);
-            eline(em, "%s.tag = %s.v > 0;", out, out);
-            eline(em, "if (!%s.tag) %s.v = 0;", out, out);
+            if (fields) {
+                refuse(em, E_SCHEMA, "Schema", "unexpected fields in std.mailbox.Packet");
+                return;
+            }
+            em->packet_send_tag = msg_tag(em, type_new(em->ck, TY_ARR, TY_BYTE, 0));
+            em->packet_tag = msg_tag(em, t);
+            eline(em, "%s.r0 = %s.r1 = g_split(%s, %u);", out, out, values[0], em->packet_tag);
         } else if (strcmp(bi->name, "std.mailbox.prefetch") == 0) {
             em->prefetch = true;
             eline(em, "%s = g_bedrock_prefetch(g_chan_at(*%s), %s);", out, values[0], values[1]);
@@ -1181,7 +1166,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(
                 em,
                 "%s = g_mail_write(g_chan_at(*%s)->bedrock_w, g_slice_data(&%s), g_slice_len(&%s), "
-                "0, "
                 "0);",
                 out,
                 values[0],
@@ -1196,7 +1180,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(
                 em,
                 "if (%s > 0) %s = g_mail_write(g_chan_at(*%s)->bedrock_w, "
-                "g_slice_data(&%s), g_slice_len(&%s), %s, 0);",
+                "g_slice_data(&%s), g_slice_len(&%s), %s);",
                 out,
                 out,
                 values[0],
@@ -1244,28 +1228,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "%s.r1.tag = %s.r0 > 0;", out, out);
             eline(em, "%s.r1.v = %s.r1.tag ? %s.r0 : 0;", out, out, out);
             eline(em, "if (%s.r1.tag) %s.r0 = 0;", out, out);
-        } else if (strcmp(bi->name, "std.mailbox.read") == 0) {
-            eline(em, "%s.r1.v = 0;", out);
-            eline(
-                em,
-                "%s.r0 = g_mail_read(*%s, %s.data, %s.len, &%s.r1.v);",
-                out,
-                values[0],
-                values[1],
-                values[1],
-                out);
-            eline(em, "%s.r1.tag = %s.r1.v > 0;", out, out);
         } else {
-            eline(
-                em,
-                "%s = g_mail_write(*%s, g_slice_data(&%s), g_slice_len(&%s), %s.tag ? %s.v : 0, "
-                "SYS_MSG_NOW) >= 0;",
-                out,
-                values[0],
-                values[1],
-                values[1],
-                values[2],
-                values[2]);
+            refuse(em, E_SCHEMA, "Schema", "unknown std.mailbox operation");
         }
         return;
     }

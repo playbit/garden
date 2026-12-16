@@ -1317,6 +1317,7 @@ void space_discard(uint32_t space) {
  * the next flush's end (bedrock/main.c, walk). */
 void space_unheld(uint32_t space) {
     locked();
+    store_space_unheld(space);
     if (space_flags(space) & SYS_SPACE_NEW) {
         if (store_space_delete(space) == 0) {
             bedrock_flush_due();
@@ -1479,9 +1480,8 @@ static uint32_t caps_to(const struct cell* c, uint32_t obj, uint32_t rights, uin
  * (docs/mailbox.md 2: in transit counts as held). The space's object
  * counts both, a capability in every table and one in transit, and Bedrock's
  * own hold of a Space bound to a blob table, which a program's cells open
- * (bedrock/cap.h, object_bind), nothing else of Bedrock's (struct object, holds; a
- * cell that ends has dropped its every
- * slot when it is CELL_DONE): another holds it where the count passes c's
+ * (bedrock/cap.h, object_bind), and the publisher's WRITE until thaw.
+ * Another holds it where the count passes c's
  * own capabilities to it. Bound: c's table, the replicator's own, and no
  * other cell's; asked once for each writable map the replicator makes. */
 static int held_by_other(const struct cell* c, uint32_t space) {
@@ -1638,9 +1638,11 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
         return SYS_E_FULL;
     }
     int writable = !snapshot && (cap->rights & SYS_RIGHT_WRITE);
-    if (writable && c == bedrock_replicator_cell && held_by_other(c, space)) {
-        return SYS_E_BUSY; /* a live cell holds it: the replicator writes it later (docs/kvr.md 2)
-                            */
+    if (writable && c == bedrock_replicator_cell) {
+        bool busy = held_by_other(c, space);
+        store_wait_write(space, busy);
+        if (busy)
+            return SYS_E_BUSY;
     }
     /* Both kinds can fault in their frame later. Snapshot bindings
      * capture and verify the committed leaf now, under the same lock. */
@@ -2600,6 +2602,7 @@ int64_t space_publish(void) {
     commit_release(tx, true);
     for (uint32_t i = 0; i < tx->count + tx->deletes; i++)
         mailbox_release_space(tx->objects[i]);
+    store_notify(); /* the publisher may have held the last grant */
     return generation;
 }
 

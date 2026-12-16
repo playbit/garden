@@ -18,7 +18,7 @@ if exports.keys() != {"memcpy", "memset", "memcmp"}:
 
 # Hash the address contract as well as the bytes. The SDK already hashes
 # start.o, including these absolute symbols and the binary header.
-artifact = b"garden-runtime-v2\0" + int(isa, 0).to_bytes(4, "little")
+artifact = b"garden-runtime-v3\0" + int(isa, 0).to_bytes(4, "little")
 link = output == ["--link"]
 if not link:
     print("#ifdef __ASSEMBLER__")

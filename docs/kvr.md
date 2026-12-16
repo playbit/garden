@@ -182,11 +182,10 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
 
 ### Progress without cell exits
 
-**Raw link design, 2026-12-14.** The preceding sections describe the
-implementation. The target is to synchronize a store while its app is
-running, after it quits and when it starts again. A user can free space
-in an unrelated app and have a stalled pull resume on the same idle link.
-No step requires a cell to exit.
+The raw link can discover stores, replace owners and retry a direct pull
+while the app stays alive. One remaining goal is for a user to free
+physical capacity in an unrelated app and have a stalled pull resume
+on the same idle link.
 
 #### Bind an owner to one store
 
@@ -198,21 +197,46 @@ With no binding, moving a conflicting grant between a queue and a cell
 still excludes a direct writer. Neither transfer needs a holder scan.
 The selected private store always requires its owner.
 
+#### Release a conflicting grant
+
+[Writer exclusion](../bedrock/space.c) records interest under the store
+lock when another hold prevents a raw WRITE mapping. The [direct
+pull](../cell/inventory.c) closes its temporary handle on failure.
+Consequently the last release brings the count to zero even if the
+other holder closed first. A queued attachment, a bound Space and the
+publisher's WRITE through thaw all count. Moving a grant preserves it.
+
 ```mermaid
 sequenceDiagram
-    participant A as App
-    participant Q as Channel
+    participant R as Raw follower
     participant B as Bedrock
-    participant R as Replicator
-    A->>Q: Move Space grant
-    A->>B: Exit
-    R->>B: Request writable mapping
-    B-->>R: BUSY
-    Q->>B: Release queued grant
-    B-->>R: Retry may succeed
-    R->>B: Request writable mapping again
-    B-->>R: Granted if still available
+    participant A as Live app
+    participant P as Peer leader
+    R->>B: Map wanted Space for WRITE
+    B-->>R: BUSY, remember interest
+    R->>B: Close temporary handle
+    A->>B: Drop RECV holding last queued grant
+    B-->>R: SPACES
+    R->>B: Rearm and inspect holds
+    B-->>R: Zero holds for this ID
+    R->>P: CHANGED with unchanged root
+    P-->>R: OVER
+    R->>P: OPEN
+    R->>B: Retry WRITE with exclusion checks
 ```
+
+An interest follows the volatile Space record through object recycling.
+A last release invalidates the [collection](#discover-committed-stores).
+Only the raw reader observing zero consumes the wait during inspection.
+A grant reacquired before inspection keeps it live for the next release.
+A successful WRITE map, unlink or replicator teardown cancels it.
+No capability or revision is pinned.
+
+The reader checks the count even for cached generations. It retries a
+still-wanted direct refusal once, subject to the current binding. An owner
+can supersede that refusal while Bedrock still owes a scan. A new conflict
+after inspection is checked again at MAP and can establish a fresh wait.
+See [grant measurements](measurements/kvr-grant-relief.md).
 
 #### Retry on a change that can help
 
@@ -226,9 +250,10 @@ Keep the wanted root until success or retirement. Arm interest with the
 refusal or compare a generation before sleeping. A change between the
 failed attempt and sleep must be observable, even after its temporary
 handle closes. Coalesce wakes, recheck on retry and cancel interest
-when work ends. A wake grants no rights and reserves no capacity. Direct
-WRITE conflicts and physical admission still need independent wakeups.
-Section 5 describes the owner signal.
+when work ends. A wake grants no rights and reserves no capacity. Physical
+admission still depends on EXITED. After [reclamation and volume
+growth](measurements/storage-admission.md), a final refusal needs its own
+observation of the allocator. Section 5 describes the owner signal.
 
 The leader can start another round. A follower can request one by
 repeating CHANGED for a known store, even with the same root. The leader
@@ -248,10 +273,10 @@ include the cost of rescanning after a single edit.
 The reader supplies `SYS_INSPECT_ARM_SPACES` in f on the first
 `SYS_INSPECT_SPACES` page (e = 0). Bedrock checks Instance READ and
 the raw replicator role. The page and arm share the store lock. The
-first visible birth, committed generation change or unlink consumes
-the arm. One empty `SYS_EVENT_SPACES` waits for CQ room. Further
-changes fold into the upcoming scan. Ordinary inspection leaves the
-arm alone. No Space or revision is held by the arm.
+first visible birth, committed generation change, unlink or last
+release after a refused WRITE consumes the arm. One empty
+`SYS_EVENT_SPACES` waits for CQ room. Further changes fold into
+the upcoming scan. Ordinary inspection leaves the arm alone. No Space or revision is held by the arm.
 
 ```mermaid
 sequenceDiagram

@@ -128,7 +128,7 @@ def run(directory, args):
 
     clone = directory / "orphan.img"
     disk_copy(backlog, clone)
-    starter("/garden/orphan.bin", "refused birth under an abandoned owner", drive=clone)
+    starter("/garden/orphan.bin", "replicator cannot reopen an abandoned NEW child", drive=clone)
 
     if args.table_disk:
         shutil.copyfile(directory / "tree.bin", directory / "app.bin")

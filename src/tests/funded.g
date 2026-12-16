@@ -110,8 +110,7 @@ fn stop authority ref cap Instance, events rchan std.instance.Boot, running Runn
 fn port events rchan std.instance.Boot, kind u32 = {
   var grant = try recv events
   assert grant.kind == kind
-  var handle = if let h = grant.port then h else panic "missing port"
-  let _ = try std.mailbox.duplicate handle
+  if let h = grant.port then drop h else panic "missing port"
 }
 
 fn initial events rchan std.instance.Boot -> cap Instance = {
@@ -130,8 +129,7 @@ fn initial events rchan std.instance.Boot -> cap Instance = {
   }
   assert notice.kind == 7
   if let udp = notice.port then {
-    var socket = udp
-    let _ = try std.mailbox.duplicate socket
+    drop udp
     var device = try recv events
     assert device.kind == 18
     if let h = device.clipboard then drop h else panic "missing Clipboard"

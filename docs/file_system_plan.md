@@ -53,13 +53,9 @@ the same role and subtree and receives its own wraps for retained history. Perso
 [Invitation exchange](running.md#verify-an-invited-device)
 
 Keep the account flow above as one way to attest to a recipient.
-For [Spaces](spaces.md#implementation-plan), first exercise a saved
-FileRef on a disposable local mount. Then found a private filesystem
-offline, enroll another writer and sync signed edits over a direct
-Channel. Pairing grants only the conversation. Require separate
-admission to the roster before delivering any private index or keys.
-Use the same membership history and epoch rules on either route.
-Test cross-mount aliases with independent grants after both mounts work.
+[New personal Spaces](#offline-founding) can begin signed out. Use
+the same membership history, epoch rules and mount path after local
+creation, direct enrollment or an introduction through Playbit.
 
 Specify the membership and epoch protocol, reader and writer grants, device
 enrollment/recovery and authenticated encryption before enabling encrypted
@@ -111,3 +107,60 @@ pin must preserve the bytes while another program or a running cell uses them.
 Before persistent deployment, record encodings, limits, version checks
 and compatibility in the [stored-data contract](store.md). Record open
 cryptographic and format choices in the [filesystem specification](file_system.md#9-decisions-before-freezing-formats).
+
+### Offline founding
+
+Start on an empty disposable archive with an unlocked local vault.
+Keep the existing reservation and one publication point in
+[creation](../src/sys/fs/create.g) and the [journal](../src/sys/fs/membership/journal.g).
+Change the source of authority for new mounts.
+
+1. Reserve the empty archive durably before generating keys. Record a
+   fresh creation nonce and the initial allocation. A retry resumes
+   exactly that attempt. An unrelated request cannot claim it.
+2. Use the [vault reservation](vault_plan.md#offline-space-credentials)
+   to obtain the founding public key. Derive the [Space identity](spaces.md#permanent-identity).
+   Put writer and recipient keys, role, root scope and allocation in the
+   first roster. The founding authority signs policy 1 binding that
+   identity, the roster and epoch commitment. Omit the self-invitation,
+   account certificate and verifier directory for local creation.
+3. Persist and verify the foundation, signed policy, encrypted roster
+   and device wrap. Recheck the selected local credentials. Publish
+   the mount anchor last, then replay through the ordinary verifier.
+   Keep the anchor distinct from the latest accepted policy checkpoint.
+4. Cut power at each durable boundary. Before activation, ordinary opens
+   fail. Retrying yields one identity and one active mount. After
+   activation, write a file and reopen by FileRef offline after restart.
+   Verify lock, removal and [signer succession](spaces.md#replacing-the-signer).
+   The local disk can still hold decoded data. Keep the [current storage
+   limitations](file_system.md#creating-the-first-private-mount) explicit.
+
+Repeat the [private saved program trial](running.md#create-a-private-filesystem)
+on the new mount. Keep the original Source pin separate from the FileRef.
+
+Prove possession before admitting a second device. A paired Channel
+alone grants no access to the index or keys. Test offline edits on
+both devices and [sync after disconnection](spaces.md#implementation-plan).
+
+### File ID allocation
+
+Before committing to another format, compare the [current disjoint
+intervals and external ledger](store.md#resolver-groups-grdnfil7) with
+random 128-bit File IDs and IDs derived from immutable signed birth
+evidence. A derived ID needs a unique input independent of the new ID
+and must avoid a circular dependency on the group's signature.
+
+Exercise restored disks, writable clones, simultaneous offline births,
+retry after a lost reply, deliberate duplicates, interval exhaustion,
+epoch changes and delete followed by path reuse. Preserve one root,
+stable references on move, new identities on copy and detection of
+incompatible births. Show separately what still prevents reuse of
+publication IDs and receipt IDs. Removing File ID ranges alone may
+leave another reason for the host ledger.
+
+Measure bytes per file, index, resolver fact, signed group, FileRef and
+message, plus replay time and peak memory. Count the allocator, boot and
+roster logic each design actually deletes. Keep current IDs for the
+founding trial. Before changing durable bytes, version the affected
+formats in the [store contract](store.md), specify how existing mounts
+and their FileRefs survive, and test interrupted upgrade and reopen.

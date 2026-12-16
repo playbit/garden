@@ -6,6 +6,7 @@
 #include "bedrock/cap.h"
 #include "bedrock/cell.h"
 #include "bedrock/linux.h"
+#include "bedrock/mailbox.h"
 #include "bedrock/mem.h"
 #include "bedrock/port.h"
 #include "bedrock/bedrock.h"
@@ -186,11 +187,8 @@ int64_t clipboard_send(
     if (m == NULL) {
         return SYS_E_FULL;
     }
-    m->pending = 1;
-    c->pending++;
-    c->send_waits = m;
     deferred++;
-    return (int64_t)m->seq;
+    return mailbox_pending(c, peer, m, (slot->flags & SYS_MSG_OFFER) != 0);
 }
 
 /* Preserve acceptance order across sessions while the Mac is backpressured.

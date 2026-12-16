@@ -142,11 +142,16 @@ void cell_main(const struct sys_boot_info* boot) {
     static const struct sys_cap_slot payload[] = {
         { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }, { .tag = 1 }
     };
-    cell_assert(cell_msg_send(control, payload, sizeof payload, gifts, 6, 0) >= 0);
+    /* The byte stream is receive-only. Dropping its writer view must keep it live. */
+    struct sys_attachment grants[6];
+    for (uint32_t i = 0; i < 6; i++)
+        grants[i] = (struct sys_attachment){ (uint64_t)gifts[i], SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    grants[5].rights = SYS_RIGHT_RECV;
+    cell_assert(cell_msg_send_attached(control, payload, sizeof payload, grants, 6, 0) >= 0);
     static const int64_t ready = 42;
     cell_assert(cell_msg_send(signal, &ready, sizeof ready, NULL, 0, 0) >= 0);
     /* The grant has arrived and its first Memory message has been read.
-     * Queue fresh data for the raw poll before waking its receiver. */
+     * Queue fresh data for the packet poll before waking its receiver. */
     e = message(control);
     cell_assert(e->size == 1 && e->payload[0] == 'D');
     cell_event_done();
@@ -170,6 +175,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_event_done();
     for (uint32_t i = 0; i < 3; i++)
         cell_assert(cell_msg_send(probes[i], bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
+    cell_assert(cell_msg_send(ports[5], bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
     cell_assert(cell_msg_send(leaf, bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
     cell_assert(cell_msg_send(reverse, bytes, 1, NULL, 0, 0) == SYS_E_CLOSED);
     cell_assert(cell_cap_drop(refused) == 0);

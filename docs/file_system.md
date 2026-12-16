@@ -1651,6 +1651,24 @@ cannot mask the result.
 | Two Team writers save different files through local Drafts handles using the same client and sequence. Deliver both groups in opposite orders, then retry each request after remount. | Both files and body heads appear on each replica. Each device recovers its own original result under Drafts. A claimed operation root outside the device grant, or a write outside the signed operation root, is refused. |
 | A writer signs two groups at different sequences birthing the same File ID from a base without it. Each has a dependent save. Deliver both branches in opposite orders. | While open, both births and both dependents are suspended on both replicas. A close choosing one birth and its save restores exactly that branch. A close choosing both is invalid. Replays preserve rows, heads, tokens and indexes. |
 
+An enrolled writer can rename an entry or move it between parents within
+the session grant. The service resolves both handles and checks both
+parents before handing the binding change to the writer. An intervening
+journal entry that changes the view invalidates the proposal. One signed
+group carries the placement, any ancestor fallback placements and the
+observed deletion of a replaced leaf. The body keeps its original
+assignment. Moving onto the same binding without `EXCLUSIVE` keeps the
+revision and records only a [local receipt](store.md#local-signed-move-receipt-grdnmov1).
+
+```mermaid
+flowchart LR
+    A["Programs/Renamed"] -->|"FileRef and Shelf/Game"| B["Check both parents"]
+    B --> C["Sign move and leaf deletion together"]
+    C --> D["Retain encrypted group"]
+    D --> E["Commit event and retry receipt"]
+    E -->|"Install or replay"| F["Shelf/Game has the original FileRef"]
+```
+
 On an enrolled writer’s device, a recursive delete signs the physical File IDs
 visible under the selected entry. The local receipt recovers the entry’s
 metadata at deletion. Peers apply the signed IDs against the writer’s causal
@@ -1659,6 +1677,12 @@ edit to the parent preserves its new body while its untouched children stay
 deleted. [Step 7 acceptance](file_system_plan.md#7-share-an-encrypted-filesystem-between-accounts)
 
 ## 9. Decisions before freezing formats
+
+For [offline founding](file_system_plan.md#offline-founding), compare
+the existing 16-byte filesystem name with the full [foundation
+digest](spaces.md#permanent-identity). Measure [File ID allocation](file_system_plan.md#file-id-allocation)
+separately. Keep both fields of existing FileRefs stable. Document
+the read path for account-founded mounts before writing a new version.
 
 Two v1 choices deserve review with the first callers. Concurrent content
 writes to one identity select one readable head and retain the alternatives.
