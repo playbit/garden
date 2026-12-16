@@ -64,6 +64,14 @@ secrets and device private keys in the filesystem's vault compartment.
 [TLS combiner scope](https://datatracker.ietf.org/doc/html/rfc10024#section-6) ·
 [ML-DSA](https://csrc.nist.gov/pubs/fips/204/final)
 
+The account introduction below applies to account-bound invitations.
+For [offline founding](spaces.md#permanent-identity), bind the first
+policy to the exact foundation and device credentials. Test the same
+writer and recipient proofs without an account attestation. Verify
+[signer replacement](spaces.md#replacing-the-signer) separately from
+account key rotation. Apply the [format checks](#format-compatibility)
+to foundations and transitions before use.
+
 ```mermaid
 flowchart LR
     O["Owner vault"] -->|"Targeted signed offer"| B["Recipient"]
