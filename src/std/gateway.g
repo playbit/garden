@@ -271,6 +271,7 @@ type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | Sourc
 const SOURCE_AFTER u32 = 1
 const SOURCE_SESSION u32 = 4
 const SOURCE_NAMESPACE u32 = 128
+const SOURCE_REFS u32 = 8192
 const SOURCE_RESUME u32 = 4096
 const SOURCE_IF_ROOT u32 = 16
 const SOURCE_RUNTIME u32 = 1024
@@ -322,7 +323,7 @@ fn show g ref Gateway, where str, name str -> bool = source g SourceShow 0 "" wh
 -- show laid out for a page of columns, 20 to 400 (docs/lang.md 2, "Reading").
 fn showat g ref Gateway, where str, name str, columns u32 -> bool = operation g SourceShow 0 "" where name "" "" columns
 
-fn find g ref Gateway, where str, name str -> bool = source g SourceFind 0 "" where name "" ""
+fn find g ref Gateway, where str, name str, refs bool -> bool = source g SourceFind (if refs then SOURCE_REFS else 0) "" where name "" ""
 fn log g ref Gateway, where str -> bool = source g SourceLog 0 "" where "" "" ""
 fn diff g ref Gateway, where str, other str -> bool = source g SourceDiff 0 "" where "" other ""
 

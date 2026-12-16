@@ -866,7 +866,7 @@ fn monotime -> MonoTime
 ```
 
 `lang list src` lists them with the root namespace, `lang show src monotime`
-prints one, and `lang find src monotime` lists its callers. The compiler's
+prints one, and `lang find src monotime --refs` lists its callers. The compiler's
 own table types the call. A declaration that states a different signature
 is `E008`. A prelude that declares one builtin and omits another is `E032`.
 A tree whose prelude declares none still has every root builtin. There `monotime`
@@ -2345,7 +2345,7 @@ the leading `@`.
 |---|---|
 | `lang list src [namespace]` | Entries in author order, followed by children. Definitions show their heads and first comment sentence. Free comments print in full, except an empty namespace header. |
 | `lang show src name [columns]` | Definition and comment, then each directly referenced definition’s comment and head in first-reference order. A call of a declared builtin refers to its declaration. Optional width is 20–400 columns. |
-| `lang find src name` | Definitions matching a full name or dotted suffix, then referring definitions and statement indices. Matches resolved references and calls of a declared builtin. A variant reference also counts for its enum. |
+| `lang find src name [--refs]` | Definitions matching a full name or dotted suffix. Add `--refs` for referring definitions and statement indices. Matches resolved references and calls of a declared builtin. A variant reference also counts for its enum. |
 | `lang fmt src` | Paths of files differing from canonical short form. |
 | `lang fmt src file-or-name`, `lang full src file-or-name` | Print a file (using the listed path) or a definition in short or full form. |
 | `lang fmt src directory/`, `lang full src directory/` | Print every file under a directory of the tree in short or full form, in one run. The directory is a listed path up to a `/`, `src/` for the whole tree. Each file follows a line with its line count, a space and its listed path. |
@@ -2539,7 +2539,7 @@ names following `after` are local to the named namespace.
 | `merge ref where [session]` | Merge a ref or commit into the ref. Verify the incoming tree before fast-forwarding. A clean merge creates a two-parent commit. Source conflicts go to a named merge session (status 3). Structural errors leave the ref unchanged. |
 | `conflicts session` | List `both`, `deleted` or `rebound` by name, including namespace comment conflicts and base/ours/theirs hashes. Writing the conflicted name clears it. |
 | `log where`, `diff where where` | Log follows first parents (lower hash first on a merge). Diff lists added, removed or changed definitions and namespace-only changes to order or comments. |
-| `show where name [columns]`, `list where [namespace]`, `find where name`, `check where`, `hash where [name]` | Without a name, hash prints the root of the source tree. Graph listings prefix definition heads with their stored source hashes. Graph hash prints that hash, the code hash (or `-`) and the name. The directory hash command prints the text hash in its first column. |
+| `show where name [columns]`, `list where [namespace]`, `find where name [--refs]`, `check where`, `hash where [name]` | Without a name, hash prints the root of the source tree. Graph listings prefix definition heads with their stored source hashes. Graph hash prints that hash, the code hash (or `-`) and the name. The directory hash command prints the text hash in its first column. |
 | `apps where [record]` | List [App declarations](source.md#11-apps-what-a-person-or-an-agent-can-pick) by full name or check one and prefix it with its function name and code hash. |
 
 The source-graph specification defines session transactions, conflict

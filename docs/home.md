@@ -257,6 +257,9 @@ reads the thread's source there, so that a definition shows the moment
 it is put, then at its ref, then at `main`. With no gateway
 on its line Home keeps nothing (section 7).
 
+Home uses `find <where> main` for function headings. It requests
+`--refs` only to show a selected definition’s incoming references.
+
 **A thread's changes** are what the source graph's `diff main
 <session>` names while its session is open, else `diff main <ref>`:
 `list`, `show`, `find`, `hash` and `diff` read a session by its name as

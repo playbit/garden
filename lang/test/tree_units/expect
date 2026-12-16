@@ -67,7 +67,7 @@ $ full a.d.wrong
 -- Each tick where the other belongs, which the checker refuses: the short
 -- form keeps the words that say which was written.
 fn wrong -> int = 2@a.tick + @a.d.tick 4
-$ find tick
+$ find tick --refs
 = 0
 fn a.tick n int -> int
   a.d.packed:3
@@ -75,7 +75,7 @@ fn a.tick n int -> int
 const a.d.tick int = 1
   a.d.packed:3
   a.d.wrong:1
-$ find ms
+$ find ms --refs
 = 0
 const ms Duration = 1000000ns
   main:1

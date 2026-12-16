@@ -158,8 +158,8 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskStop then return gateway.stop g (u32 asks[i].cell) asks[i].inc
   if kind == AskList then return gateway.list g where name
   if kind == AskShow then return gateway.showat g where name (u32 asks[i].cell)
-  if kind == AskFind then return gateway.find g where name
-  if kind == AskMains then return gateway.find g where "main"
+  if kind == AskFind then return gateway.find g where name true
+  if kind == AskMains then return gateway.find g where "main" false
   if kind == AskDiff || kind == AskCompare then return gateway.diff g where other
   if kind == AskMerge then return gateway.source g gateway.SourceMerge 0 "" where "" other ""
   if kind == AskShare then return gateway.source g gateway.SourcePublish 0 "" where "" "" ""
@@ -739,7 +739,7 @@ fn readshow t str = {
   }
 }
 
--- find's answer for the node full names. Its text is lang/read.c,
+-- find with --refs for the node's full name. Its text is lang/read.c,
 -- read_find: each definition whose full name is the name or ends in it,
 -- its head with its full name, "<kind> <full name> ...", or "variant
 -- <full name> of <its enum>", and under each the places that refer to it
@@ -799,7 +799,7 @@ fn bootprogram n int -> str = {
 }
 
 -- Keep just the name at the start of each function header in find main's
--- streamed reply. References can fill many records. A qualified name fits
+-- streamed reply. A qualified name fits
 -- in 600 bytes (eight namespace words and a definition, each at most 64).
 global mainhead buffer 600 byte = buffer 600 byte
 

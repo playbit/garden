@@ -619,10 +619,10 @@ void resolve_quiet(struct checker* ck, uint32_t d);
  * (lang/ast.h, fmt_shown); 0 is the canonical form.
  * read_find: every definition and variant constructor whose full name is
  * name or ends in "." and name, a line each, a definition as its head with
- * its full name; under each, indented, the places that refer to it,
+ * its full name. With refs, include the places that refer to each,
  * "name:statement" as a diagnostic writes one. */
 int read_show(struct checker* ck, const char* name, uint32_t columns);
-int read_find(struct checker* ck, const char* name);
+int read_find(struct checker* ck, const char* name, bool refs);
 
 /* ---- lang/types.c ----------------------------------------------------- */
 

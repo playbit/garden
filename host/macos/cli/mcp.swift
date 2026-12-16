@@ -357,6 +357,7 @@ let tools: [Tool] = [
                  + "With only a directory, import commits its .g files to main through the "
                  + "session mirror and exports main back into it; export writes the tree at where, main by default, into a "
                  + "directory, with its commit in .base; ")
+             + "find returns definition heads. Add --refs for referring statements. "
              + "apps lists App declarations. With a record name it returns the selected function, checked code hash and declaration at that revision. "
              + "The result is the output, then the diagnostics, then the status: 0, 1 "
              + "when the language reports what is wrong, 2 for a refusal, which is an error result, and 3 for a merge "
@@ -1538,7 +1539,7 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "name, in place of whole files (docs/lang.md 2, \"Reading\"): _build/lang list src rsms.pong prints a namespace a "
     + "line a definition, its signature and the first sentence of its comment, _build/lang show src rsms.pong.<definition> "
     + "a definition and the comment and signature of everything it refers to, and _build/lang find src <name> the "
-    + "definitions of that name and the places that refer to each. Then garden_build that program ("
+    + "definitions of that name. Add --refs to include references. Then garden_build that program ("
     + "tools/build-app.sh for that one binary, a tenth to a third of a second, safe while instances run and beside "
     + "other builds of an app; the whole build, make, is for a change to Garden itself, outside src/, apps/ and tests/, and never for "
     + "one app), garden_load its binary, _build/programs/rsms/pong.g.bin, as a client, drive it with garden_input, read what "

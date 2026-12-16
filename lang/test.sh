@@ -521,7 +521,7 @@ tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
   t="$1.$3"
   set -- "$1" "$2" "$3" "$4" "$5" "$6" ${4}
   t_cmd="$7"
-  t_arg="${8:-} ${9:-}" # the name, and show's width
+  t_arg="${8:-} ${9:-}" # the name, and show's width or find's --refs
   t_status=0
   case "$t_cmd" in
   cc)

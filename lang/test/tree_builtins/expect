@@ -94,12 +94,12 @@ fn send ch wchan T, v T -> bool
 fn recv ch rchan T -> opt T
 fn exit code int
 const ms Duration = 1000000
-$ find monotime
+$ find monotime --refs
 = 0
 fn monotime -> MonoTime
   app.main:1
   app.main:2
-$ find nop
+$ find nop --refs
 = 0
 fn app.nop -> int
   app.main:4

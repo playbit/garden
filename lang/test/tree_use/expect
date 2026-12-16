@@ -69,7 +69,7 @@ fn draft = {
   @lib.fs.absent.value ()
   @lib.fs.deep.Missing
 }
-$ find lib.fs.scale
+$ find lib.fs.scale --refs
 = 0
 fn lib.fs.scale x int -> int
   app.calc:1

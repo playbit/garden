@@ -22,7 +22,7 @@ fn main = {
   let y = lib.area { gap = 1 }
   exit (x + y + n)
 }
-$ find Box
+$ find Box --refs
 = 0
 type app.Box = rec q int
 type lib.Box = rec w int, h int, gap int
