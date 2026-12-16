@@ -145,6 +145,13 @@ would require resealing these rows or introducing a wrapped random tier key.
 
 ## After the account tier
 
+- **Offline Spaces.** [Found a personal Space](spaces.md#implementation-plan)
+  while signed out. Keep device keys in the vault and the trusted binding
+  to signed policy outside the editable index. Adding a Playbit account
+  later must preserve the filesystem ID and existing FileRefs. Sign-out
+  still retires the account tier. Check that the independent local Space
+  reopens offline. Test recovery of authority and recovery of retained
+  bytes separately.
 - **Approval of a new instance.** An instance already signed in admits a
   new one after the person confirms there, so a stolen account key opens
   nothing by itself. It brings a random tier key wrapped for each

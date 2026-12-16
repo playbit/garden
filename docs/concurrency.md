@@ -261,9 +261,10 @@ stay valid. Placement is explicit first, and made at a start: the
 spawner says where the new hypercell runs. Two hypercells on different
 machines are joined by Channels alone (6.1).
 
-The control plane is a directory: object id → replicas, cell group → host.
-Its natural home is the account's sync service, which already knows every
-device the account is signed in to.
+Placement needs live information about hosts and replicas. A saved
+[machine or service record](spaces.md#what-a-fileref-names) can identify
+the intended peer. Nearby discovery or the account service can suggest
+a route. Verify the current boot and permission to place work separately.
 
 ### 6.1 Channels between machines
 
@@ -396,6 +397,12 @@ margin from the tick it sent its last answer. On expiry the link cell
 exits, dropping all its ends together.
 
 #### Across two instances
+
+The [direct path](spaces.md#direct-communication) should use the same
+link as the relay. Changing routes within the lease to the same verified
+conversation preserves sequence numbers, outstanding credit, pending
+closes and the lease. A different boot or an expired lease requires a
+new conversation. Neither route requires a shared filesystem.
 
 [The AP adapter](../src/sys/ap/channel.g) runs in the AP cell. It owns
 one membership on the account's authenticated connection. A separate
