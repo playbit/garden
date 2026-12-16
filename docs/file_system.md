@@ -1660,6 +1660,12 @@ deleted. [Step 7 acceptance](file_system_plan.md#7-share-an-encrypted-filesystem
 
 ## 9. Decisions before freezing formats
 
+For [offline founding](file_system_plan.md#offline-founding), compare
+the existing 16-byte filesystem name with the full [foundation
+digest](spaces.md#permanent-identity). Measure [File ID allocation](file_system_plan.md#file-id-allocation)
+separately. Keep both fields of existing FileRefs stable. Document
+the read path for account-founded mounts before writing a new version.
+
 Two v1 choices deserve review with the first callers. Concurrent content
 writes to one identity select one readable head and retain the alternatives.
 Physical children keep a concurrently installed alias dormant until those
