@@ -87,25 +87,23 @@ Use the ordinary checker and merge engine. Keep retired operations deleted.
 
 ### Scope of checking
 
-**Experiment.** Break one program beside two independent programs.
-Trace which operations need a valid whole tree, especially the app
-index, named hashes, publication, sync and builds from a pinned closure.
-Compare today's checked commits with checking affected programs and
-with checking only a selected program at build time. Include a change
-to a shared dependency. Record what work disappears and what new
-dependency tracking or index semantics each choice would require.
-Keep the checked-commit contract during the experiment.
+**Decision for [structural commits](source.md#structural-commits).**
+Keep `run_tree` for explicit checks and release qualification. Remove
+it from ref advancement after [discovery is independent](source_plan.md#structural-commits).
+Reuse the existing reachable checks for code hashes and the full
+program checks for builds. Keep stack, coroutine and emitter checks
+where required. Avoid reverse dependencies, persisted validity flags
+and compiler-specific commit identities. [Comparison](measurements/source-commit.md)
 
 ### Stored syntax
 
-**Experiment.** Try a real grammar change. Can both surface spellings
-produce the same [stored form](source.md#3-identity-text-code-and-source-hashes)
-with identical bindings and hashes? If the new reader cannot verify the
-old text, use a compatible reader to prepare a revision both understand.
-If neither can do that, preserve the original objects and convert the
-affected definitions explicitly. Replaying short names in a different
-namespace can change their meaning. Check for that before adopting a
-conversion. Defer format changes until a concrete case requires one.
+Preserve canonical stored spellings when editable G changes.
+A reader must reproduce stored bytes and bindings. Accepting an old
+spelling in the parser alone can still change a definition's identity
+when rendered. Test a common ancestor as well as both heads. A bridge
+revision works only if the trees needed for merge remain readable.
+Use a compatible reader and explicit conversion where necessary.
+Keep the originals. Changing enum tags can also change persistent data.
 
 ### Channel boundaries
 
