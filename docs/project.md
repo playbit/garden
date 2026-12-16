@@ -11,8 +11,9 @@ design that serves it and the plan, and says of each part whether it is
 built.
 
 **I have one Garden.** I can open it on any device that runs Garden.
-If I sign in on two VMs on my Mac and three hosted machines, I see
-the same source refs, files and five running instances in each Home.
+I can start on one machine offline and add devices later. When I sign
+in and approve two VMs on my Mac and three hosted machines, I see the
+same source refs, files and five running instances in each Home.
 I can close my laptop and leave a training job running elsewhere.
 
 **A program is identified by its source.** It declares what it needs
@@ -33,16 +34,15 @@ can replace a running program.
 - **An instance** runs Garden on virtual or physical hardware and has
   its own tree of cells. I can ask to run a program on an instance with
   enough GPU memory for a job, or choose a particular instance myself.
-- **The source graph and the data are an account's, not a computer's.**
-  Neither is specific to one computer: both are associated with a user
-  account. So the source of a cell can be changed on one instance and
-  its running cell reloaded on another machine.
+- **My work belongs to my Garden.** I can edit a program on one instance
+  and reload it on another. Home brings my personal and shared
+  [Spaces](spaces.md) together. I can use Garden without a Playbit
+  account or ask Playbit to help me find my devices and keep my data.
 - **The source graph is global**, and accessible to all users. The data
   of a leaf of the graph is an immutable blob, identified by its content
   hash.
 - **All source is public but not indexed: its hash reveals it.** Nothing
-  lists what the graph holds. What a person has of it is their index,
-  which is their account's.
+  lists what the graph holds. I choose what to keep in my index.
 - **Share a program.** I can send a friend a link to an exact source
   hash or a published name that resolves to a hash. They can run it or
   keep it in their index with its dependencies. Each Garden decides
@@ -51,12 +51,14 @@ can replace a running program.
 - **Invite someone to a session.** We can each run the program in our
   own Garden and work together on the same data. The session identifies
   the current source revision and the resources we share. An update
-  cannot grant itself additional access.
+  cannot grant itself additional access. Two strangers on the same
+  local network can draw together without accounts, internet access
+  or joining each other's Spaces.
 
 ```mermaid
 flowchart TB
   G["the source graph: global<br/>immutable blobs named by content hash<br/>public, not indexed"]
-  subgraph mine["my account"]
+  subgraph mine["my Garden"]
     X1["index"]
     D1["data"]
     I1["instance: a Mac<br/>a tree of cells"]
@@ -66,7 +68,7 @@ flowchart TB
     D1 --- I1
     D1 --- I2
   end
-  subgraph theirs["a friend's account"]
+  subgraph theirs["a friend's Garden"]
     X2["index"]
     I3["instance<br/>a tree of cells"]
     X2 --- I3
@@ -98,9 +100,9 @@ leaves, opens the invitation again and sees what we drew.
   are others, each a tree of cells.
 - Developers and users are the same people. Everyone is expected to make or
   modify software for it, mostly by asking an AI.
-- Not one computer's. The source graph and a person's data are
-  associated with their account, not with a machine; the source graph is
-  global, public and not indexed, and software is passed on by its hash.
+- One Garden across devices. The public source graph is global and
+  unindexed. People share software by hash and decide which devices
+  and programs have access to their private data.
 - Built for AI tools: the entire desktop environment is inspectable as a graph
   or tree of typed information, not just pixels.
 - Apps are native aarch64 code. Each cell runs as a single Linux task at EL0.
@@ -154,10 +156,11 @@ flowchart TB
 - **Instance**: one running Garden, virtualized or on hardware: one Bedrock process,
   the store it opened and the tree of cells it runs. The diagram above is
   one instance.
-- **Account**: what a person's index of the source graph and their data
-  are associated with in the design. Home and the AP client support Playbit
-  sign-in. Source pins are local to an instance. Account-wide indexes and
-  private filesystem membership are planned. [Sharing](sharing.md)
+- **Account**: a sign-in for Playbit services. Home and the AP client
+  use it for [sharing](sharing.md) and presence. Source pins are local
+  to an instance. In the [Spaces proposal](spaces.md), a filesystem
+  identity and signed policy govern access to a personal or shared index.
+  Bedrock's existing Space handles retain their storage meaning.
 
 - **Cell**: an app and its runtime running in one Linux address space.
   A cell starts cells, and one
@@ -542,7 +545,7 @@ and global graph beyond today's linked instances.
     [plan](vault_plan.md) covers a password on hardware and sync.
     [Account membership](../ap/guest.md#instance-discovery) lists connected
     instances. The replicator pairs two instances explicitly. Selection of
-    stores, published symbols and the account index remain open.
+    stores, published symbols and a shared index remain open.
     [Spaces and persistent names](spaces.md) proposes an offline index
     using FileRefs. Its [direct communication principle](spaces.md#direct-communication)
     applies even to two strangers with fresh instances, no accounts and
@@ -559,8 +562,8 @@ and global graph beyond today's linked instances.
 
 - **What the vision leaves to design** (section 6, item 13).
   - **Account and instance.** Home signs in with a Playbit account
-    through the Garden AP. Filesystem device enrollment and the choice of which
-    stores an account shares remain open. A space is to say whether it is
+    through the Garden AP. Offline founding, device enrollment and the
+    choice of which stores to share remain open. A space is to say whether it is
     local or synced (section 5). Today's replicator syncs a store when its
     root 0 is a tree (docs/kvr.md 3). Init selects default stores by label.
     Whoever joins two instances' sockets pairs their stores by id.
@@ -573,13 +576,13 @@ and global graph beyond today's linked instances.
     for published names remain to be designed.
   - **What an index holds.** Today an instance has refs, each the head
     of one tree of namespaces, and the list of that tree's apps. What
-    an account's index is beside those, and how a cell that was added
-    by its hash sits beside the account's own definitions of the same
+    a personal index is beside those, and how a cell that was added
+    by its hash sits beside a person's own definitions of the same
     names, is open.
   - **What is source.** Public is for good: an immutable blob that
     someone holds cannot be taken back. Work not yet committed stays in
-    its instance today (docs/source.md 4, sessions), and data is the
-    account's; where each line is drawn is open.
+    its instance today (docs/source.md 4, sessions). Which edits stay
+    private and which become public remains open.
 - **App language.** The OS fixes only the contract: a flat aarch64 binary,
   the cell runtime's C API, and `cell/sys.h`. Any language that can emit
   freestanding aarch64 code against a C ABI qualifies, and apps are
@@ -609,7 +612,7 @@ and global graph beyond today's linked instances.
   node types few and boring.
 - Source that its hash reveals is public to whoever has the hash, for
   good. A key or a person's data written into a definition goes where
-  the definition goes. They belong in an account's data, and the tools
+  the definition goes. They belong in private storage, and the tools
   that write source have to keep them out of it.
 - Agent-written C silently corrupting persistent data. Debug-build commit
   checks, sanitizers in process mode, fuzzing of everything Bedrock parses.

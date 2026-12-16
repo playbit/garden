@@ -233,14 +233,23 @@ discovery, Bluetooth and RDMA can wait for callers with measured needs.
 
 1. **Save and run a program.** Try this on a disposable
    [local filesystem](running.md#local-file-service) with a fresh File ID
-   range. Extend [Home's startup grants](../apps/init.c) with a scoped
-   filesystem session. Today Home cannot double as the `fsclient` boot
-   role. Write a bounded, versioned record containing the function hash
+   range. Have an [ordinary G caller](system.md#what-a-program-needs)
+   supply a scoped [filesystem session](../src/std/fs.g). Start with
+   a small launcher that Home can call. Keep any temporary C bridge to
+   grant delivery alone. Leave the desktop `Services` list, default
+   app grants and `fsclient` role unchanged.
+
+   Write a bounded, versioned record containing the exact function hash
    of an installed Source pin. Keep the pin. Save the record's FileRef,
-   rename the file, reboot offline and launch that hash. Reuse the old
-   path and verify it cannot redirect the launch. Delete the original
-   and verify the saved reference fails. Reject a malformed body.
-   Copying the record alone promises no retention.
+   rename the file and reboot offline. On an explicit Run, use the
+   read-only session for that filesystem, look up the File ID and check
+   both IDs on the pinned result. Read that revision once and launch
+   the selected hash through the ordinary checked start. The launched
+   program gains no access to the index. Reuse the old path and verify
+   it cannot redirect the launch. Delete the original and verify the
+   reference fails. Try the same File ID on another mount, an out-of-scope
+   record, malformed data and a missing pin. Copying the record alone
+   promises no retention.
 2. **Found a personal Space offline.** Today [private creation](../src/sys/fs/create.g)
    and the [founding journal](../src/sys/fs/membership/journal.g) depend
    on a confirmed account. Specify an account-independent founding proof,

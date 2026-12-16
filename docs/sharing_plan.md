@@ -107,16 +107,25 @@ the demonstration.
 2. **Keep a drawing across replacements.** Start a shareable drawing
    under a session owner before the first stroke. Exercise the same
    view with a subscription to this drawing. Replace either client
-   through its ordinary launcher. Verify a fresh scene and pen, the
-   complete drawing and an uninterrupted second client. Keep replay
-   and live delivery on one ordered stream per subscriber.
-3. **Invite a second account.** Draw first, then issue an invitation.
+   through its ordinary launcher. Draw in the second client during the
+   gap. Verify a fresh scene and pen, the complete drawing exactly once
+   and an uninterrupted second client. Keep replay and live delivery
+   on one ordered stream per subscriber. Repeat across a [display
+   fault](system.md#one-desktop-recovery) with independent displays.
+3. **Draw on an isolated LAN.** After the [two strangers test](spaces.md#acceptance-test-for-two-strangers),
+   use the same preinstalled revision of Sketch on both hosts. Pair for
+   this session only. Each Garden supplies its own window. Only drawing
+   traffic crosses the link. Draw before and after joining and check
+   both histories. Declining leaves the drawing private. This requires
+   neither an account nor a filesystem grant.
+4. **Invite by link.** Draw first, then issue an invitation.
    Open it in another Garden. Resolve the session's exact joining
    revision, fetch and build it there and supply a local window and an
    authorized session connection. [Sketch obtains the subscription](system.md#supply-an-unfamiliar-resource).
    Home and the invitation mechanism need no knowledge of strokes.
-   Keep the leader online for this trial.
-4. **Add a brush.** Publish a new revision. Both Gardens prepare it
+   Keep the leader online. Use two accounts to exercise today's AP
+   source fetch. Installing a program alone cannot join a drawing.
+5. **Add a brush.** Publish a new revision. Both Gardens prepare it
    and [replace their views](system.md#replace-a-view). Verify the
    original line, both contributors' strokes and the new brush after
    leaving and rejoining.

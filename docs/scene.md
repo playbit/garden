@@ -694,6 +694,56 @@ is a language change of its own and nothing here waits for it.
 It is each feature's first caller, the place to tune details, and a
 test whose frames are hashed (`tests/ui-gallery.py`).
 
+### Who manages windows
+
+**G4 experiment.** Imagine a classic desktop with two overlapping
+windows. I drag Sketch by its title bar. The drawing comes along. I
+drag inside the paper and draw a line. I switch to a tiling shell
+and keep drawing in the very same client.
+
+The desktop chooses a **window manager**. The manager draws the title
+bar, border, controls and resize handles as ordinary scene nodes. It
+places the client's scene inside the frame. Changing position, size
+or stacking order is an edit to the manager's scene. The compositor
+clips and draws the result, reports size changes and routes input
+against the frame actually shown. It enforces focus and grabs.
+
+```mermaid
+flowchart LR
+  M["Home or a tiler"] -->|"Frame, controls and content bounds"| C["Compositor"]
+  V["Sketch"] -->|"Paper and strokes"| C
+  C -->|"Press on the title bar"| M
+  C -->|"Press on the paper"| V
+  C -->|"Composed frame"| D["Display"]
+```
+
+Let the desktop choose which connection the compositor admits as
+manager. A client cannot claim that role by calling itself Home.
+Today [the host](../src/std/scene/host.g) already gives one client
+(`BOOT_CLIENT_HOME`) exclusive use of `CELL` nodes and focus requests.
+[`std.ui.show`](../src/std/ui.g) embeds a client's picture. Without
+a designated client the host tiles. Use these operations first. A
+second window tree, drawing protocol or Bedrock `Manager` object
+would duplicate much of that machinery.
+
+The manager can arrange, obscure and focus clients on this display.
+Choose it accordingly. It needs no raw Input, access to another client's
+ring, inspection rights or power to stop a cell. Route a close request to the program
+that owns the view. Treat a missing manager separately from a desktop
+configured for tiling. Today [losing the manager](../src/std/scene/host.g)
+falls back to tiling. In the experiment, clear stale focus and grabs
+and withhold client presentation and input until the new layout is
+shown. Never reveal a hidden window merely because the shell exited.
+
+Today a `CELL` names a numeric cell. Before relying on independent
+replacement, bind each placement and focus request to a live client
+connection. Reuse the host's incarnation and generation checks. Test
+slot reuse, a late request from the old manager, overlapping frames,
+clipping, pointer capture across a drag and keyboard focus after resize.
+Compare memory, idle wakeups, frame time, input latency and time to
+the first usable frame after replacing the shell. Keep the
+[display recovery](system.md#one-desktop-recovery) test separate.
+
 ### A supplied window
 
 The transferable part of a window is a connection to the compositor.
