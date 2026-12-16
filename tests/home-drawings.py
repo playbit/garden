@@ -129,9 +129,12 @@ def run(out, tree):
     stroke((100, 310), (306, 310))
     saved = capture("cove")
     assert saved != cove
+    garden("src", "drop", pin)
+    assert garden("src", "status", pin).startswith("absent ")
     name("Duplicate", "Private Study")
     wait('"Private Study"')
     assert capture("copy") == saved
+    assert garden("src", "status", pin).startswith("on-demand ")
     stroke((292, 55), (345, 89), (403, 48))
     private = capture("experiment")
     assert private != saved
@@ -146,6 +149,7 @@ def run(out, tree):
     client.write_text(client.read_text().replace('ui.title "Sketch"', 'ui.title "Sketch 2"'))
     garden("src", "import", tree)
     assert garden("src", "hash", "main", "sketch.named").split()[0] != pin
+    assert ": fault:" not in (BUILD / (NAME + ".console")).read_text(errors="replace")
     garden("halt")
     boot()
     wait("Choose a drawing")
@@ -163,6 +167,7 @@ def run(out, tree):
     after = capture("last-lift")
     k = 3 * (420 * 512 + 105)
     assert after[k:k+3] != private[k:k+3]
+    assert ": fault:" not in (BUILD / (NAME + ".console")).read_text(errors="replace")
     print("Home reopened both drawings, the alias and the independent copy after main moved")
 
 

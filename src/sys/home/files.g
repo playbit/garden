@@ -19,6 +19,8 @@ global visible bool
 global requests opt wchan Action
 global answers opt rchan std.fs.Status
 global busy bool
+global pending Action
+global lost bool
 global status std.fs.Status
 global input arr 255 byte
 global field std.ui.Field
@@ -44,7 +46,7 @@ fn resolved result int, text str = {
 
 fn retained creating bool, result int, text str = {
   pinned = result == 0 && (if creating then real.starts text "ready locally" else real.starts text "on-demand " || real.starts text "installed ")
-  if !creating then dispatch Browse else if pinned then dispatch Create else done (Some std.fs.Unavailable)
+  if !creating then dispatch Browse else if pinned then dispatch pending else done (Some std.fs.Unavailable)
 }
 
 fn dispatch action Action = {
@@ -57,6 +59,7 @@ fn dispatch action Action = {
 fn ask action Action = {
   if busy then return
   committed = false
+  lost = false
   busy = true
   status = std.fs.Ok
   std.ui.again ()
@@ -74,7 +77,8 @@ fn ask action Action = {
       return
     }
   }
-  if action == Create then {
+  if action == Create || action == Duplicate then {
+    pending = action
     if std.ap.equal source (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex source) "" then done (Some std.fs.Unavailable)
   } else dispatch action
 }
@@ -105,6 +109,7 @@ fn edit action Action, name str = {
 
 fn error -> str = {
   use std.fs
+  if lost then return "Sketch stopped. Reopen the drawing from its last save."
   if unsaved && status == fs.Busy then return "Finish a stroke to save before switching."
   if unsaved && status != fs.Stale then return "Changes are still in memory. Save before switching."
   if committed then return "File saved. Could not open the drawing."

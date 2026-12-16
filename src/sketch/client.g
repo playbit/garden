@@ -7,8 +7,8 @@ fn run window std.ui.Window, d ref drawing.Drawing = {
       std.ui.frame (ref w) { screen (u64 SOFT) { } }
     }
     select {
-      recv w.inbox msg => handle d (try msg)
-      recv d.updates batch => update (try batch)
+      recv w.inbox msg => if let m = msg then handle d m else return
+      recv d.updates batch => if let b = batch then update b else return
     }
   }
 }

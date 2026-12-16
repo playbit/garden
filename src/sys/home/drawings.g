@@ -74,7 +74,17 @@ fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.s
   var s = session
   var active = Active { }
   loop {
+    use std.fs
     select {
+      await active.service _ => {
+        window = None
+        if files.scene != 0 then detach (clone out)
+        stop (ref active)
+        files.unsaved = false
+        files.committed = false
+        files.lost = true
+        if !files.busy then try send notify fs.Offline
+      }
       recv actions request => {
         let action = try request
         if action == files.Create && files.pinned && !std.ap.equal pin.source files.source then {
@@ -82,9 +92,9 @@ fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.s
           commit pin
         }
         let result = perform (ref active) root (ref s) (clone out) action
-        if result != std.fs.Ok && files.scene == 0 && target.file != 0 then {
+        if result != fs.Ok && files.scene == 0 && target.file != 0 then {
           let shown = reattach (ref active) (clone out)
-          if shown != std.fs.Ok then print "home: cannot restore drawing view " (u32 shown) "\n"
+          if shown != fs.Ok then print "home: cannot restore drawing view " (u32 shown) "\n"
         }
         try send notify result
       }
@@ -93,7 +103,7 @@ fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.s
         detach (clone out)
         if !files.busy then {
           files.committed = false
-          try send notify std.fs.Stale
+          try send notify fs.Stale
         }
       }
     }
@@ -101,21 +111,37 @@ fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.s
 }
 
 global window opt cell
+global feeding opt wchan bool
+global relay opt task int
 
-type Active = rec owner opt sketch.file.Owner
+type Active = rec owner opt sketch.file.Owner, service opt cell
 
 global target std.fs.FileRef
 global nextscene u32 = 0x80000000
 
--- Detaching drops the compositor's sender. Let Sketch drain its
--- buffered input through EOF before asking the owner about saves.
+-- Give the input stream its own end. The compositor keeps accepting
+-- redraws until the view has finished the pointer messages preceding
+-- Close. A buffered receive takes priority over the stop signal.
+fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> int = {
+  if let info = recv feed then { if !send down info then return 0 } else return 0
+  loop {
+    select {
+      recv feed message => if let m = message then { if !send down m then return 0 } else return 0
+      recv stop _ => return 0
+    }
+  }
+}
+
 fn retire out wchan std.scene.host.Boot = {
   if files.scene == 0 then return
-  detach out
+  feeding = None
   select { await window _ => window = None }
+  detach out
 }
 
 fn detach out wchan std.scene.host.Boot = {
+  feeding = None
+  relay = None
   try send out std.scene.host.Boot { kind = u32 BootGone, cell = files.scene }
   files.scene = 0
 }
@@ -140,6 +166,7 @@ fn finish active ref Active, out wchan std.scene.host.Boot -> std.fs.Status = {
 
 fn stop active ref Active = {
   active.owner = None
+  active.service = None
   target = std.fs.FileRef { }
   files.selected = files.Entry { }
 }
@@ -148,17 +175,23 @@ fn stop active ref Active = {
 -- checked host.Up receiver. Transfer the sender through a Mailbox
 -- slot exactly as a packaged client receives it.
 fn present o ref sketch.file.Owner, control wchan std.scene.host.Boot -> std.fs.Status = {
-  use std.fs
-  let down, inbox = channel std.scene.Msg 16
-  let out, up = channel std.scene.host.Up 16
-  let put, take = channel opt wchan std.scene.Msg 1
+  use std.scene std.fs
+  let down, inbox = channel scene.Msg 16
+  let out, up = channel scene.host.Up 16
+  let put, take = channel opt wchan scene.Msg 1
   var slot = arr 16 byte
   slot[0] = 1
   if !sendraw put slot out then return fs.Unavailable
   let output = try recv take
-  let view = sketch.View { try output, inbox, sketch.drawing.open (ref o.book) false }
+  let receiver, updates = channel arr sketch.drawing.Stroke 1
+  if !send o.book.join sketch.drawing.Join { false, receiver } then return fs.Offline
+  let view = sketch.View { try output, inbox, sketch.drawing.Drawing { clone o.book.edit, updates } }
   if let child = spawn cell sketch.named view then {
-    if !send control std.scene.host.Boot { kind = u32 BootClient, cell = nextscene, send = Some down, recv = Some up } then return fs.Offline
+    let deliver, feed = channel scene.Msg 16
+    let keep, stop = channel bool
+    relay = Some (spawn coro input feed down stop)
+    if !send control scene.host.Boot { kind = u32 BootClient, cell = nextscene, send = Some deliver, recv = Some up } then return fs.Offline
+    feeding = Some keep
     window = Some child
     files.scene = nextscene
     nextscene = nextscene + 1
@@ -199,6 +232,7 @@ fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.
   let shown = present (ref o) (clone control)
   if shown == fs.Ok then {
     target = selected.target
+    if let child = o.service then active.service = Some child
     active.owner = Some o
     files.selected = row
     files.original = selected.target.file
@@ -292,6 +326,7 @@ fn change s ref std.fs.Session, action files.Action, name str, request std.fs.Re
 fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, action files.Action -> std.fs.Status = {
   use std.fs sketch.file
   if action == files.Browse then return refresh s
+  if action != files.Create && action != files.Open && target.file == 0 then return fs.Offline
   if action == files.Retry then {
     let grant, access = fs.subtree root target.file
     if grant != fs.Ok then return grant
