@@ -275,20 +275,12 @@ whether two handles name the same queue. Keep ordinary `clone`, the
 public Channel operations and the existing local fast path. Use the
 counted implementation as the baseline. Test these changes separately.
 
-1. **Conditional replies.** Check every native and generated caller of
-   `SYS_RECV_IF_SENT`. Try arming the reply only when the send returns
-   immediate success. Keep send, pull and wait in one doorbell there.
-   On a pending send, wait for TAKEN or CLOSED and issue an ordinary
-   receive if the caller reaches it. Never repeat an accepted send. Check
-   refusal, withdrawal and a wait splitting the batch. If no caller
-   needs deferred replies, delete the reserved credit, saved sequence
-   and message callback together. This changes the native contract.
-2. **Independent pulls.** Try one credit count per active RECV slot
+1. **Independent pulls.** Try one credit count per active RECV slot
    and one list of requesting slots per cell and endpoint. Choose the
    cell in the existing rotation, then serve a requesting slot fairly.
    Unlink it at zero demand or departure. Poll behind earlier demand.
    Keep the sole device reader check where future prefetch needs it.
-3. **Delete G coordination in the same prototype.** Remove receiver
+2. **Delete G coordination in the same prototype.** Remove receiver
    identity discovery, sticky alias flags, shared waiter counts, retry
    scans, substitution on departure and rewriting of completion events.
    Keep accepted values with their reader. Remove alias checks on fused

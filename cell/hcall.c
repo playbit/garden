@@ -200,7 +200,7 @@ int64_t cell_msg_send(
  * in the same doorbell or that rule would not see the send: slots pushed
  * before are flushed first when the ring has no room for two more, or
  * three with pull, a MSG_RECV of one credit between the two with
- * SYS_RECV_IF_SENT, skipped after refusal or a pending OFFER, and
+ * SYS_RECV_IF_SENT, skipped after refusal or a pending send, and
  * checked as a pushed pull is (cell_ring_doorbell). */
 int64_t cell_msg_send_pull_wait(
     int64_t                      endpoint,
@@ -242,9 +242,8 @@ int64_t cell_msg_send_pull_wait(
     int64_t unread = ring->slots[wait].result;
     /* It waited for an event unless this send was refused or the deadline came first. */
     cell_assert(sent < 0 || until != 0 ? unread >= 0 : unread > 0);
-    /* Count a pull immediately on a zero result. A pending OFFER
-     * makes no pull. Other pending sends defer it until TAKEN or CLOSED.
-     * The pull slot alone cannot distinguish these outcomes. */
+    /* Only sent == 0 issues the requested pull. Its own result can
+     * also be zero when the reply has already reached the CQ. */
     return sent;
 }
 
