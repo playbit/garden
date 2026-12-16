@@ -567,9 +567,10 @@ Run `python3 tests/desktop-start.py` after `gmake` for a cold client start,
 explicit cache hit, edit and replacement, failed build, reboot, vault-backed
 retirement and a modified gateway. The test replaces a client under
 the same Home, then faults Home with the client attached. It checks
-both returned loans, the reconnected client's scene and committed data,
-a ticking headless child and a paste across Home replacement. It also
-checks intentional exit and failure before a replacement frame. Add
+both loans from the G root, Input and inspection rights, cleared scene
+headers, the client's new scene and committed data, a ticking headless
+child and a paste across Home replacement. It also checks intentional
+exit, a stale reply, failed replacement and exit before boot readiness. Add
 `--native` to [verify the clipboard device](clipboard.md) with an isolated
 pasteboard. `python3 tests/boot-source.py` exercises
 compiler-free restart and fallback to good.
@@ -1010,17 +1011,37 @@ from node 12 at (−107,20) and from node 11 at (180,60).
   _build/apps/compositor.g.bin _build/tests/typer.bin _build/tests/clicker.bin _build/apps/gpu.g.bin
 ```
 
+### Sketch
+
+After `gmake`, run [Sketch](../src/sketch.g) on a disposable desktop.
+The white swatch erases. Each launch gets a blank sheet. Closing or
+replacing its window ends that drawing.
+
+```sh
+./run.sh incognito=1 display=1280x800 background=1 compositor=0 gpu=2 \
+  _build/apps/compositor.g.bin _build/programs/sketch.g.bin _build/apps/gpu.g.bin
+```
+
+Share the source hash of `sketch.main`. Home supplies a scene connection.
+The entry runs the drawing service as a coroutine and calls the view
+with the kit window and a subscription. To test this, build the
+[offline origin](#installed-ranges-with-an-offline-origin) without
+`--reader` and run `python3 tools/sharing/test-sketch.py --out /tmp/sketch`.
+The test transfers the entry to a second store and opens the installed
+pin in Home after restarting without the publisher, origin or network.
+
 ### Sketch with two local views
 
-After `gmake`, start [Sketch](../src/sketch.g) in a window.
+Start the [collaboration fixture](../src/tests/sketch_demo.g) to draw
+on the same paper from two cells.
 
 ```sh
 ./run.sh incognito=1 display=1280x800 background=1 compositor=0 gpu=1 \
-  prog=_build/programs/sketch/client.g.bin \
-  _build/programs/sketch.g.bin _build/apps/gpu.g.bin
+  prog=_build/tests/sketch_demo/viewer.g.bin \
+  _build/tests/sketch_demo.g.bin _build/apps/gpu.g.bin
 ```
 
-Draw on Mira's paper. The white swatch erases. Choose **Join as Leo**
+Draw on Mira's paper. Choose **Join as Leo**
 to open a second tile with its own pen. Draw from either side. **Replace**
 starts a new copy of Leo's program with fresh connections. **Leave**
 closes his tile. Draw again and join again. The paper lives until the
@@ -1031,7 +1052,7 @@ Closing the window alone can leave the VM running.
 
 ```mermaid
 flowchart LR
-  L["Sketch launcher and scene host"] -->|Window and drawing| A["Mira"]
+  L["Test launcher and scene host"] -->|Window and drawing| A["Mira"]
   L -->|New window and drawing on each join| B["Leo"]
   L -->|Open subscriptions| D["Drawing service"]
   A & B -->|Line segments| D
@@ -1039,10 +1060,11 @@ flowchart LR
   D -->|Ordered batches| B
 ```
 
-The [client](../src/sketch/client.g) takes its window, drawing subscription
-and optional controls directly in one owned record. Both clients paint only the ordered
-segments the [service](../src/sketch/drawing.g) returns. Each subscription
-starts at zero. One cursor advances on each accepted batch, through
+The [fixture](../src/tests/sketch_demo/viewer.g) receives its window,
+subscription and controls in one record. It uses the same
+[view](../src/sketch/client.g) as the private sheet. Both paint only
+the ordered segments the [service](../src/sketch/drawing.g) returns.
+Each subscription starts at zero. One cursor advances on each batch through
 history and live edits alike. The first batch shorter than 256 segments
 lets the client show its first frame. This includes an empty batch for
 a blank page or an exact multiple of 256. A stalled reader holds at most
@@ -1052,8 +1074,9 @@ stays available for reading.
 Run `python3 tests/sketch.py --out /tmp/sketch` to keep the screenshots.
 The [stream test](../src/tests/sketch_stream.g) races two writers while
 one reader stalls, checks the order at both readers and fills the page.
-The [offscreen run](../tests/sketch.py) drives the pointer in each tile
-and compares the full paper pixel for pixel across joins and replacement.
+The [offscreen run](../tests/sketch.py) starts two independent sheets
+through the CLI, resizes them, draws and replaces one. It also checks
+the shared paper pixel for pixel across joins and replacement.
 
 ### Bedrock conformance and proofs
 

@@ -770,7 +770,8 @@ A successful PUT returns the tree hash for the next request.
 
 Bedrock runs the [slot's pinned Bedrock and first cell](store.md#the-boot-space).
 The installed first cell holds Instance management rights and the
-writable boot Space, which can replace Bedrock itself. Selecting a G root cannot increase its grants.
+writable boot Space, which can replace Bedrock itself. Selecting a G
+root cannot increase its grants.
 
 | Boot | First cell | What chooses the programs |
 |---|---|---|
@@ -836,37 +837,59 @@ Init delivers restricted grants directly to the recipient.
 
 ### Desktop recovery
 
-On the packaged path C init supervises the display owner. On the
-source path the **G root decides whether to replace Home**. In both
-cases **C init collects the loans and reconnects clients**.
+On the [packaged desktop](store.md#the-boot-space) C init supervises
+the owner and collects both loans. On the [source desktop](../src/sys/desktop/root.g)
+the **G root owns Display and scene Memory and supervises Home**.
+C init still manages the GPU stream, restricted grants and independently
+funded clients.
 
-1. The source root spawns `prog home.session` as child `home` and keeps
-   its Cell. This [child table](system.md#two-ways-to-start-a-program)
-   must survive replacement. For each attempt the root sends `2` and
-   the writer of the child's unbuffered channel. Init sends a reader
-   with RECV alone and checks that the live named child in the root's
-   share holds that exact reader. It records the incarnation before
-   delivering private grants. Client starts stay busy until DISPLAY.
-2. Init acknowledges the first shown frame. A cursor frame cannot count.
-   A sleeping display leaves the gateway available. Cell completion
-   before acknowledgement fails startup even with a frame in flight.
-   The root sends readiness once. If init handles the first Home's exit
-   before accepting readiness, boot still fails.
-3. After startup the root awaits Home. Only a fault permits replacement.
-   A clean exit ends the root. A failed replacement takes the
-   [root failure path](#staging-and-boot). A fresh offer can reach init
-   before the previous exit notice.
-4. Init retires the GPU stream, stops attached clients by incarnation
-   and waits for client exits and both loans, Display and writable
-   scene inspection Memory. Only then can it lend again. It supplies
-   fresh Input read authority, GPU and client connections, reconnects
-   Home to the gateway and any AP session, and restarts clients with the
-   same binary, label and RAM share. Clipboard and headless providers
-   survive.
+1. **Lend.** Init's first reply transfers Display and writable scene
+   Memory to the G root with READ, WRITE and TRANSFER. The root spawns
+   `prog home.session` as [named child](system.md#two-ways-to-start-a-program)
+   `home` and keeps its Cell. One unbuffered send delivers a reader
+   and both loans. Home gets READ and WRITE alone.
+2. **Verify and connect.** The root sends `2` and the corresponding
+   writer to init. Init sends an empty private reader with RECV alone.
+   It checks that the live named child in the root's share holds both
+   that exact reader and Display, then records its incarnation. Init
+   delivers session grants directly, followed by Input READ and a fresh
+   GPU stream on the display control Channel. Input cannot be lent and
+   an ordinary G move would retain TRANSFER. Client starts stay busy
+   until the connection is ready.
+3. **Confirm.** Init acknowledges the first shown frame on this attempt's
+   control path. A cursor frame cannot count. A sleeping display leaves
+   the gateway available. Cell completion before acknowledgement fails
+   startup even with a frame in flight. The root sends readiness once.
+   If init handles Home's exit before accepting readiness, boot still
+   fails. A stale reply cannot confirm a replacement.
+4. **Recover.** Only a fault after startup permits replacement. A clean
+   exit ends the root. A stop or failed replacement takes the
+   [root failure path](#staging-and-boot). The root collects the Cell
+   result and both loans, clears the tree and picture headers and
+   repeats the handoff. A fresh offer can reach init before the previous
+   exit notice.
 
-See [packaged Home rules](store.md#the-boot-space), the
-[desktop test](../tests/desktop-start.py) and the
-[proposed G supervisor](system.md#one-desktop-recovery).
+```mermaid
+sequenceDiagram
+    Home-->>Root: Fault after presentation
+    par Device ownership
+        Root->>Root: Collect completion and both loans, clear headers
+        Root->>Home: Spawn same named child, lend Display and scene Memory
+        Root->>Init: Fresh offer
+    and Client connections
+        Init->>Init: Retire GPU stream and stop clients by incarnation
+        Init->>Init: Wait for client exits
+    end
+    Init->>Home: Verify holder, send restricted grants and new stream
+    Init->>Home: Reconnect clients
+    Home-->>Init: First frame shown
+    Init-->>Root: Presentation acknowledged
+```
+
+On both desktops init reconnects Home to the gateway and any AP
+session. It restarts attached clients with the same binary, label and
+RAM share. Clipboard and headless providers survive.
+[Desktop test](../tests/desktop-start.py) · [Recovery design](system.md#one-desktop-recovery)
 
 ### C content leaves
 

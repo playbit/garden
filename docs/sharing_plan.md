@@ -91,7 +91,7 @@ join a drawing already in progress. Sharing a program gives someone
 its source. An invitation also connects them to this drawing. Keep
 those actions separate even when they resolve to the same source hash.
 
-**Implemented locally.** [Sketch](running.md#sketch-with-two-local-views)
+**Implemented locally.** The [Sketch fixture](running.md#sketch-with-two-local-views)
 hosts a desktop for two separately started clients. A G service owns
 one ordered history. Keep [the graphical test](../tests/sketch.py) and
 [the stream test](../src/tests/sketch_stream.g) as coverage for late
@@ -99,11 +99,13 @@ join, simultaneous edits, a slow reader, replacement, leave and rejoin.
 The two names, second tile, join and replacement controls belong in
 the demonstration.
 
-1. **Share program.** Give an older Home just the [entry hash](source_plan.md#launching-an-unfamiliar-program).
-   Home supplies a [window connection](scene.md#a-supplied-window). Sketch starts a
-   private drawing and calls the view in the same cell. Check two
-   independent sheets, input after resize and replacing one view while
-   the other keeps its drawing. Reopen the installed pin offline.
+1. **Share program.** [Standalone Sketch](running.md#sketch) takes a
+   [window connection](scene.md#a-supplied-window) through today's desktop
+   grants. Its [entry](../src/sketch.g) starts a private drawing and calls
+   the view in the same cell. The [pin test](../tools/sharing/test-sketch.py)
+   opens the [entry hash](source_plan.md#launching-an-unfamiliar-program)
+   offline in Home. The graphical test checks independent sheets, input
+   after resize and replacing one window while the other keeps its drawing.
 2. **Keep a drawing across replacements.** Start a shareable drawing
    under a session owner before the first stroke. Exercise the same
    view with a subscription to this drawing. Replace either client

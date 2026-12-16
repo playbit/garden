@@ -12,7 +12,8 @@ fn main boot rchan sys.fs.Mount = {
 
 fn origin requests rchan sys.fs.transfer.Open -> int = {
   use sys.fs.blobs sys.fs.transfer
-  var part = arr 16388 byte
+  -- Each body message includes four bytes of status within SYS_MSG_MAX.
+  var part = arr 4000 byte
   for request in requests {
     if request.upload then {
       retained (clone request.reply)

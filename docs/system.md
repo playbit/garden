@@ -251,11 +251,11 @@ one. [`std.fs.subtree`](../src/std/fs.g) opens a scoped session that a
 caller can move to a client. [`std.ui.windowon`](../src/std/ui.g) turns
 supplied scene endpoints into a window inside the client.
 
-**A Sketch window is one view of a drawing.** Share a standalone entry
-that takes a window connection. Home need never have seen Sketch's
-`Drawing`, a writer for edits and a reader for ordered batches of
-strokes. The [source graph](source.md#sharing-source-by-hash) brings
-the drawing provider along because the entry calls it.
+[Standalone Sketch](../src/sketch.g) accepts desktop grants with a
+scene connection. Home needs no knowledge of the drawing's edit writer
+or ordered stroke reader. The [source graph](source.md#sharing-source-by-hash)
+brings the drawing provider along because the entry calls it.
+[Private sheet and offline pin tests](running.md#sketch)
 
 Choose the owner by how long the drawing must live. For a blank sheet
 that can go away with the window, run the drawing loop as a coroutine
@@ -333,8 +333,9 @@ expand access on reload.
 
 ## One desktop recovery
 
-**Today** the [source desktop](source.md#desktop-recovery) splits
-supervision between G and C. The [isolated G supervisor](../src/tests/display_lend.g)
+For current ownership, grant checks and recovery order see the
+[source desktop handoff](source.md#desktop-recovery).
+The [isolated G supervisor](../src/tests/display_lend.g)
 already recovers the in-memory Display and scene page after an early
 return and a fault with both grants. [Run it](running.md#tests-by-subsystem).
 

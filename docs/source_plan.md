@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-**Next in G4** — [move display recovery into G](#remaining-work)
-(step 5). Keep the packaged desktop runnable until the switch in step 7.
+**Next in G4** — [replace one view of a live shared drawing](#remaining-work)
+(step 5b). Keep the packaged desktop runnable until the switch in step 7.
 [Source and boot contracts](source.md) · [Composition in G](system.md)
 
 ## Where it stands
@@ -53,7 +53,7 @@ Refuse an unsupported contract.
    executable. Check recognition and admission separately. A changed
    binding must never inherit a grant just because two fields fit.
 4. Give the launcher an unfamiliar `Drawing`. Explain the missing
-   protocol. Then launch [standalone Sketch](sharing_plan.md#two-people-drawing-together)
+   protocol. Then launch [standalone Sketch](running.md#sketch)
    by its own hash. Supply only a scene connection. Its verified
    closure brings the drawing code along. Check independent launches
    and offline replay without adding a second Sketch program to the
@@ -84,9 +84,7 @@ Shipped. [Label replacement](source.md#replacing-an-app) ·
 
 ### G4 The root function in the language
 
-Steps 1–4 ship today. The [source desktop](source.md#desktop-recovery)
-also supervises Home. The [G first cell](system.md#booting-a-staged-system-offline)
-boots headless systems. Keep the desktop `Services` record frozen.
+Steps 1–4 and 5a ship today. Keep the desktop `Services` record frozen.
 
 | Step | Check before extending it |
 |---|---|
@@ -94,7 +92,8 @@ boots headless systems. Keep the desktop `Services` record frozen.
 | 2. Lend Display and scene Memory | [Loan rules](lang.md#lending-memory-and-display), [isolated supervisor](../src/tests/display_lend.g) |
 | 3. Fund an independent start | [Data and refusal rules](system.md#two-ways-to-start-a-program), [queued gift and distinct tables](../src/tests/funded.g) |
 | 4a. Receive typed grants | [Order and rights](source.md#initial-grants-and-tests), [both configurations](../tests/funded/run.sh) |
-| 4b–4d. Read, install, confirm and recover | [Reader and installation](running.md#read-a-staged-binary-from-g), [offline recovery](running.md#confirm-and-recover-offline), [reader costs](measurements/g4-cache-reader.md) |
+| 4b–4d. [Offline G boot](system.md#booting-a-staged-system-offline) | [Reader and installation](running.md#read-a-staged-binary-from-g), [offline recovery](running.md#confirm-and-recover-offline), [reader costs](measurements/g4-cache-reader.md) |
+| 5a. [Supervise Home and lend Display and scene Memory](source.md#desktop-recovery) | [Presentation, stale replies, replacement, data and exits](../tests/desktop-start.py), [refusal and cancellation](../src/tests/display_lend.g) |
 
 **B2 follow-up to 4a.** Init must [request the grants](cells_plan.md#explicit-receive-demand).
 Today a test-line boot uses init's completion queue before init runs to
@@ -108,25 +107,16 @@ none. Keep the queue bounds and avoid extra state on a source boot.
 #### Remaining work
 
 [Local recipe](running.md#boot-a-local-g-system),
-[desktop test](../tests/desktop-start.py), [boot costs](measurements/g4-local-boot.md),
+[boot costs](measurements/g4-local-boot.md),
 [gateway costs](measurements/g4-desktop-gateway.md)
 
-5. **Recover a custom desktop.** Move C init's remaining wiring into G.
-   Pass the [counter and clipboard example](system.md#one-desktop-recovery)
-   and boot a game directly with the same primitives. Preserve the
-   [startup, exit and replacement rules](source.md#desktop-recovery).
-   Wait for both loans and the exit in any order. Retire old client and
-   GPU connections before reusing their identities.
+5. **Recover a custom desktop.** Preserve the live counter, clipboard
+   and client data through [display recovery](source.md#desktop-recovery).
+   Boot a game directly with the same primitives. Keep restricted grants
+   direct and remove C handoffs only with their last caller.
 
-   - **5a. Manage [display resources](system.md#one-display-attempt) in G.**
-     Move from the isolated loan test to real Home, input, inspection
-     and GPU presentation. Preserve direct delivery of restricted grants.
-     Test early exit, fault with both loans, stale replies, cancellation
-     and a failed replacement. Keep existing funded clients working
-     during the transition. Remove C loan tracking and the special Home
-     handoff as each loses its last caller.
    - **5b. Keep a [shared drawing](sharing_plan.md#two-people-drawing-together)
-     alive.** In parallel, replace one view under a live compositor.
+     alive.** Replace one view under a live compositor.
      Hold it offline while the other draws. Reopen it with a fresh ring,
      subscription and pen. Require the same drawing service and second
      client throughout. Repeat with an explicit close and leave it closed.
