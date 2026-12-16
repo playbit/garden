@@ -54,11 +54,9 @@ placement.
 
 ### Receiving on a Channel
 
-**Decided for B2.** A reader gives permission to receive. Only a
-receive request supplies demand. Creating, acquiring, cloning or
-forwarding a reader requests nothing. This replaces
-[standing delivery](mailbox.md#4-receiving) in the
-[planned transition](cells_plan.md#explicit-receive-demand).
+A reader gives permission to receive. Only a
+[receive request](mailbox.md#4-receiving) supplies demand. Creating,
+acquiring, cloning or forwarding a reader requests nothing.
 
 Suppose a launcher sends 41 with a Memory grant, then 42, and passes
 the reader through a cell that never reads it. Even if that cell runs
@@ -391,10 +389,9 @@ Channel 0 allows one outstanding offer. Each attached direction allows
 four records in flight. A send succeeds when the local end accepts it.
 With a blocked destination and no delivery credit returned, the link
 can take four values in addition to the source Channel's own queue.
-Today the link also saves messages delivered automatically with an
-imported reader. With [explicit demand](#receiving-on-a-channel), a
-prefilled reader uses the same four slots as later traffic.
-[Link transition](machines_plan.md#23-the-network-is-a-cell)
+A prefilled reader uses the same four slots as later traffic.
+The near link receives Channel 0's reader at spawn and pulls one
+opening offer at a time. [Link](machines_plan.md#23-the-network-is-a-cell)
 Only a reply from the program proves that the program has read a value.
 
 The source retains each record until Taken. The sink admits a contiguous
@@ -405,10 +402,8 @@ earlier record in the direction, even after a lost reply. Finish waits for
 the final Taken. A failed local delivery returns Stop and releases
 the opposite reader. A refused first message releases its attached ends.
 
-Values already queued on a reader can arrive with the reader itself.
-The near link saves those arrivals immediately, freeing room for the
-offer's acknowledgement. Once the offer is accepted, the link forwards
-the saved values in order, one per credit, before asking for more.
+Values queued before transfer stay at the source until the link accepts
+the offer and requests them. A stalled sink can hold up the next pull.
 
 Export each direction once. Two separate offers of clones of the same
 writer would get different ids and could reorder sends to one queue.

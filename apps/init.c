@@ -25,8 +25,8 @@
  * nonzero code it heard; a role cell that ends badly ends the run. A
  * message goes on a Channel only after the end that receives it has moved
  * to its cell, but for the home's two, queued before its start
- * (start_home), and init is counted with no credit on every end it makes
- * for others: it never takes their messages. An EXITED names the cell by
+ * (start_home), and init never pulls from an end it makes
+ * for another cell. An EXITED names the cell by
  * slot and incarnation, so that one that comes after the slot was reused
  * is not taken for the new cell's; a START that gets a slot whose last
  * cell init has not heard end yet is wired once it has. Two tables, and
@@ -474,8 +474,8 @@ static void tell_or_fail(
     }
 }
 
-/* Init never takes on this end: counted there, with no credit. */
-static int64_t uncounted(int64_t endpoint) {
+/* Stop waiting for an RPC reply when its deadline passes. */
+static int64_t cancel_reply(int64_t endpoint) {
     return hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)endpoint, 0, 0, 0, 0, 0);
 }
 
@@ -492,15 +492,6 @@ static int64_t pair_of(uint64_t depth, int64_t* e0, int64_t* e1) {
     *e0 = *e1 = 0;
     if (a < 0) {
         return a;
-    }
-    int64_t r = uncounted(a);
-    if (r == 0) {
-        r = uncounted(b);
-    }
-    if (r < 0) {
-        drop(a);
-        drop(b);
-        return r;
     }
     *e0 = a;
     *e1 = b;
@@ -605,7 +596,7 @@ static int64_t await_service(int64_t mine, enum service_reply kind, int64_t* rec
         else if (cell_ticks() >= deadline)
             canceled = SYS_E_BUSY;
         /* Cancel credit, then consume any completion published before cancellation. */
-        if (canceled && uncounted(mine) < 0)
+        if (canceled && cancel_reply(mine) < 0)
             fail("cancel service reply credit");
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
@@ -1610,6 +1601,7 @@ static void read_boot(void) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
             struct sys_boot_message m;
+            cell_msg_recv(boot_cap, 1);
             boot_message(e, &m);
             if (m.kind == SYS_BOOT_EXITED) {
                 fail("an EXITED message before init started a cell");
@@ -1637,7 +1629,7 @@ static int64_t selection_channel(int64_t* reader) {
         SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER,
         SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER,
         reader);
-    if (writer < 0 || uncounted(*reader) < 0)
+    if (writer < 0)
         fail("creating a selected-store Channel");
     return writer;
 }
@@ -1727,6 +1719,7 @@ static int64_t display_inbox(void) {
         &child);
     if (to_display < 0)
         fail("compositor boot Channel");
+    cell_msg_recv(to_display, 1);
     return child;
 }
 
@@ -1888,9 +1881,9 @@ static int64_t start_source(void) {
             SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
             &updates);
         int64_t caps[] = { source_asset_session, updates };
-        if (source_asset_updates < 0 || uncounted(updates) < 0
-            || cell_msg_send(source_end, &m, sizeof m, caps, 2, 0) < 0)
+        if (source_asset_updates < 0 || cell_msg_send(source_end, &m, sizeof m, caps, 2, 0) < 0)
             fail("source asset grant");
+        cell_msg_recv(source_asset_updates, 1);
         source_asset_session = 0;
     }
     source_catalog();
@@ -1972,12 +1965,15 @@ static void start_gateway(void) {
             &theirs);
         if (requests < 0)
             fail("CHANNEL_CREATE");
+        cell_msg_recv(requests, 1);
         tell_or_fail(to_gateway, SYS_BOOT_INIT, gateway, 0, NULL, theirs);
     } else if (agent) {
         system_root.halt = cell_channel_create(
             1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &theirs);
         struct sys_boot_message m = { .kind = SYS_BOOT_INIT, .send.tag = 1 };
         struct sys_attachment   grant = { (uint64_t)theirs, SYS_RIGHT_SEND, SYS_CAP_MOVE };
+        if (system_root.halt > 0)
+            cell_msg_recv(system_root.halt, 1);
         if (system_root.halt < 0
             || cell_msg_send_attached(to_gateway, &m, sizeof m, &grant, 1, 0) < 0)
             fail("gateway halt grant");
@@ -1988,7 +1984,7 @@ static void start_gateway(void) {
             SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER,
             SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER,
             &ap_setup_reader);
-        if (writer < 0 || uncounted(ap_setup_reader) < 0)
+        if (writer < 0)
             fail("AP setup Channel");
         struct sys_boot_message m = { .kind = SYS_BOOT_AP_SETUP, .cell = (uint32_t)quic_client };
         m.send.tag = 1;
@@ -2140,9 +2136,7 @@ static int64_t prepare_display_clipboard(void) {
         1, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &reader);
     if (writer < 0)
         return writer;
-    int64_t result = uncounted(reader);
-    if (result >= 0)
-        result = offer_clipboard(writer, 0);
+    int64_t result = offer_clipboard(writer, 0);
     drop(writer);
     if (result >= 0)
         return reader;
@@ -2181,7 +2175,9 @@ static void start_clipboard(void) {
         SYS_RIGHT_SEND | SYS_RIGHT_RECV,
         SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         &child);
-    if (clipboard_admin < 0 || uncounted(child) < 0)
+    if (clipboard_admin > 0)
+        cell_msg_recv(clipboard_admin, 1);
+    if (clipboard_admin < 0)
         fail("clipboard administration Channel");
     clipboard = start_binary(clipboard, 0, child);
     if (clipboard_device != 0) {
@@ -2242,8 +2238,6 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
 static int64_t make_home_boot(int64_t end, int direct) {
     int64_t child;
     int64_t mine = boot_channel(&child);
-    if (uncounted(child) < 0)
-        fail("MSG_RECV with no credit on a home's boot endpoint");
     send_home_boot(mine, end, direct);
     return child;
 }
@@ -2456,8 +2450,6 @@ static void vault_writer_grant(int64_t kind, int64_t end) {
 static void start_vault(void) {
     int64_t child, end;
     to_vault = boot_channel(&child);
-    if (uncounted(child) < 0)
-        fail("MSG_RECV with no credit on the vault's boot endpoint");
     vault = start_binary(vault, 0, child);
     if (vault_grant(VAULT_GRANT_PORT, vault_port, NULL, 0) < 0)
         fail("the vault's unlock source");
@@ -2544,8 +2536,6 @@ static void llm_client(void) {
 static void start_llm(void) {
     int64_t child;
     to_llm = boot_channel(&child);
-    if (uncounted(child) < 0)
-        fail("MSG_RECV with no credit on the llm cell's boot endpoint");
     start_binary(llm_cell, 0, child);
     if (cell_of(llm_cell) == NULL) {
         drop(to_llm);
@@ -2616,7 +2606,7 @@ static void start_quic(void) {
         SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
         SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
         &client);
-    if (service < 0 || uncounted(service) < 0) {
+    if (service < 0) {
         fail("the QUIC service Channel");
     }
     start_binary(quic, 0, child);
@@ -2740,7 +2730,7 @@ static int64_t fs_session_open(
             SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
             SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
             &caps[2]);
-        r = *pager < 0 ? *pager : uncounted(caps[2]);
+        r = *pager;
         attach.pages.tag = 1;
     }
     if (r >= 0)
@@ -2779,7 +2769,7 @@ static void serve_installed_ranges(void) {
                 SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
                 SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
                 &range->receive);
-            if (range->send < 0 || uncounted(range->receive) < 0)
+            if (range->send < 0)
                 fail("installed range inbox");
         }
     }
@@ -2805,8 +2795,7 @@ static int64_t fs_payload_boot(int64_t root) {
         struct sys_cap_slot tx, rx;
         uint64_t            busy;
     } session = { .tx.tag = 1, .rx.tag = 1 };
-    if (caps[0] < 0 || caps[1] < 0 || uncounted(child) < 0
-        || cell_msg_send(boot, &session, sizeof session, caps, 2, 0) < 0)
+    if (caps[0] < 0 || caps[1] < 0 || cell_msg_send(boot, &session, sizeof session, caps, 2, 0) < 0)
         fail("fs payload grant");
     drop(boot);
     drop(client);
@@ -2917,7 +2906,7 @@ static void wire_session(void) {
                 .port.tag = 1,
                 .owner.tag = 1
             };
-            if (uncounted(child) < 0 || cell_msg_send(admin, &boot, sizeof boot, caps, 2, 0) < 0)
+            if (cell_msg_send(admin, &boot, sizeof boot, caps, 2, 0) < 0)
                 fail("filesystem peer boot");
             drop(admin);
             fs_peer_local = 0;
@@ -3404,9 +3393,7 @@ static int64_t fs_boot(void) {
     int64_t         child, admin = try_boot_channel(&child);
     if (admin < 0)
         return admin;
-    int64_t r = uncounted(child);
-    if (r >= 0)
-        r = cell_cap_clone(fs_accept, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
+    int64_t r = cell_cap_clone(fs_accept, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     if (r < 0) {
         drop(admin);
         drop(child);
@@ -3487,10 +3474,8 @@ static int64_t fs_boot(void) {
                 SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
                 SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
                 &reader);
-            if (r >= 0) {
+            if (r >= 0)
                 notice = r;
-                r = uncounted(reader);
-            }
         }
         if (r >= 0) {
             struct sys_cap_slot grant[2] = { { .tag = 1 }, { .tag = 1 } };
@@ -4580,7 +4565,7 @@ static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t 
     for (;;) {
         int source_gone = !cell_of(source_cell) || !cell_of(source_cell)->live;
         int expired = full || build_now() >= deadline || source_gone;
-        if (expired && uncounted(mine) < 0)
+        if (expired && cancel_reply(mine) < 0)
             fail("cancel build reply credit");
         uint32_t head = cell_event_head();
         bool     handled = false;
@@ -6473,6 +6458,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
         }
     }
     cell_event_remove(index);
+    cell_msg_recv(requests, 1);
     uint32_t kind = request_fields(&q) ? q.kind : 0;
     /* A desktop manages applications. Only the staging boot manages
      * slots. In particular GOOD must never bypass first presentation. */
@@ -6644,6 +6630,7 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
         fail("invalid program lookup from Bedrock");
     int64_t reply = (int64_t)e->caps[0];
     cell_event_remove(index);
+    cell_msg_recv(boot_cap, 1);
     struct sys_program_key key;
     memcpy(&key, m.path, sizeof key);
     int64_t r = SYS_E_BUSY;
@@ -6774,6 +6761,13 @@ done:
 static bool source_event(const struct sys_event* e);
 
 static void lifecycle(const struct sys_event* e) {
+    /* EXITED supervises the child. A final pull can finish before it. */
+    if (e->kind == SYS_EVENT_CLOSED && e->size == sizeof(uint64_t)) {
+        uint64_t sent;
+        memcpy(&sent, e->payload, sizeof sent);
+        if (!sent)
+            return;
+    }
     if (system_root.ready && source_event(e))
         return;
     if (build_jobs && e->endpoint == (uint64_t)build_jobs && e->kind == SYS_EVENT_MESSAGE) {
@@ -6787,6 +6781,7 @@ static void lifecycle(const struct sys_event* e) {
     }
     if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
         struct sys_boot_message m;
+        cell_msg_recv(boot_cap, 1);
         boot_message(e, &m);
         if (m.kind != SYS_BOOT_EXITED) {
             fail("a boot message after boot that is not EXITED");
@@ -6798,12 +6793,14 @@ static void lifecycle(const struct sys_event* e) {
     {
         for (uint32_t i = 0; i < e->ncaps; i++)
             drop((int64_t)e->caps[i]);
+        cell_msg_recv(source_asset_updates, 1);
         if (!e->size && !e->ncaps && fs != NONE && !fs_restarting.deadline)
             renew_source_assets();
     } else if (
         e->kind == SYS_EVENT_MESSAGE && clipboard_admin != 0
         && e->endpoint == (uint64_t)clipboard_admin)
     {
+        cell_msg_recv(clipboard_admin, 1);
         /* The private service returns a slot only after the reader and
          * its channels have retired. Foreign attachments confer nothing. */
         for (uint32_t i = 0; i < e->ncaps; i++)
@@ -6825,6 +6822,8 @@ static void lifecycle(const struct sys_event* e) {
     } else if (e->kind == SYS_EVENT_MESSAGE) {
         /* Only the current standalone display owner can claim this incarnation's
          * session. Readers that only consume DISPLAY and INPUT keep the usual boot. */
+        if (to_display && e->endpoint == (uint64_t)to_display)
+            cell_msg_recv(to_display, 1);
         const uint32_t clipboard_request = SYS_BOOT_CLIENT_CLIPBOARD;
         if (compositor_clipboard && e->endpoint == (uint64_t)to_display && !e->ncaps
             && e->size == sizeof clipboard_request
@@ -7132,6 +7131,7 @@ static bool source_event(const struct sys_event* e) {
     }
     if (e->endpoint != (uint64_t)system_root.ready)
         return false;
+    cell_msg_recv(system_root.ready, 1);
     int64_t signal = 0;
     if (e->size == sizeof signal)
         memcpy(&signal, e->payload, sizeof signal);
@@ -7201,6 +7201,7 @@ static void source_boot(const struct sys_boot_slot* s) {
         1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &child);
     if (system_root.ready < 0)
         fail("cannot create source root readiness channel");
+    cell_msg_recv(system_root.ready, 1);
     start_binary(0, 0, child);
     SAY("init: started G root\n");
 }
@@ -7210,6 +7211,7 @@ void cell_main(const struct sys_boot_info* boot) {
     if (boot_cap == 0) {
         fail("no boot endpoint: run with first=<this cell>");
     }
+    cell_msg_recv(boot_cap, SYS_CQ_ENTRIES);
     read_boot();
     self_look();
     init_data = cell_root();

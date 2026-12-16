@@ -91,6 +91,8 @@ static int g_out_one(struct g_xfer* x, int64_t* field, uint8_t kind) {
             || (cap == g_boot->boot_cap
                 && g_boot->boot_rights == (SYS_RIGHT_SEND | SYS_RIGHT_RECV)))
         {
+            if (kind == G_K_R && !ch->receiver && !g_identify_reader(ch))
+                G_FAIL("channel: Bedrock refused to identify a reader\n");
             int64_t c = hcall(
                 SYS_OP_CAP_CLONE,
                 (uint64_t)own,
@@ -188,9 +190,7 @@ static void g_out_sent(struct g_xfer* x) {
                     g_bedrock_room_gone(ch);
                 }
                 if (ch->bedrock_r == moved) {
-                    g_mail_forget(moved);
                     g_reader_left(ch, x);
-                    g_settled(ch);
                     ch->bedrock_r = 0;
                     ch->closed_r = 1;
                     ch->credits = 0;
@@ -201,8 +201,6 @@ static void g_out_sent(struct g_xfer* x) {
                 g_wchan_drop(*field);
             else
                 g_rchan_drop(*field);
-        } else if (x->kind[i] == G_K_MAILBOX) {
-            g_mail_forget(*field);
         } else if (x->kind[i] == G_K_CELL) {
             /* A later select arm can move a Cell before the earlier
              * await has parked and entered g_cell_waiters. */
@@ -262,14 +260,7 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take, const stru
         }
         int64_t* field = (int64_t*)(void*)((uint8_t*)p + d->off);
         uint64_t cap = x->caps[x->i++].handle;
-        /* A native peer can give a duplex handle for a writer field.
-         * Only a reader or Mailbox can take its saved reverse traffic. */
-        if (d->kind != G_K_R && d->kind != G_K_MAILBOX)
-            g_mail_forget((int64_t)cap);
-        if (d->kind == G_K_MAILBOX) {
-            g_mail_grant((int64_t)cap);
-            *field = (int64_t)cap;
-        } else if (d->kind == G_K_CAP || d->kind == G_K_CELL) {
+        if (d->kind == G_K_MAILBOX || d->kind == G_K_CAP || d->kind == G_K_CELL) {
             *field = (int64_t)cap;
         } else {
             *field = g_chan_import(cap, d->kind == G_K_R, d->tag);
@@ -286,7 +277,6 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take, const stru
 /* The capabilities of a message nobody here takes, retired. */
 static void g_xfer_retire(const struct g_xfer* x) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
-        g_mail_forget((int64_t)x->caps[i].handle);
         g_bedrock_drop(x->caps[i].handle);
     }
 }
@@ -306,8 +296,6 @@ static void g_msg_drop(uint32_t tag, void* p) {
             g_wchan_drop(*field);
         } else if (d->kind == G_K_R) {
             g_rchan_drop(*field);
-        } else if (d->kind == G_K_MAILBOX) {
-            g_mailbox_drop(*field);
         } else if (*field != 0) {
             g_bedrock_drop((uint64_t)*field);
         }
@@ -342,7 +330,6 @@ G_COLD void g_bedrock_last_w(struct g_chan* ch) {
 }
 
 G_COLD void g_bedrock_last_r(struct g_chan* ch) {
-    g_mail_forget(ch->bedrock_r);
     /* With the writer alive the slot stays in Bedrock, so dropping it cannot
      * retire a pull. Only a reader that asked may cancel the shared credit. */
     if (ch->bedrock_r && ch->bedrock_r == ch->bedrock_w && ch->credits
@@ -352,7 +339,6 @@ G_COLD void g_bedrock_last_r(struct g_chan* ch) {
     g_stash_drop(ch);
     ch->room = 0; /* only readers use the stash; a surviving writer needs no extent */
     ch->cap = 0;
-    g_settled(ch);
     if (ch->bedrock_r != 0) {
         if (ch->bedrock_r != ch->bedrock_w)
             g_bedrock_drop((uint64_t)ch->bedrock_r);

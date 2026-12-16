@@ -116,16 +116,16 @@ static void locked(void) {
 
 /* In use: in its endpoint's list (bedrock/cap.h, struct receiver). */
 static int receiver_used(const struct receiver* r) {
-    return r->recv_held != 0 || r->counted;
+    return r->recv_held != 0;
 }
 
 /* ---- The tables' region ---------------------------------------------- */
 
 /* A cell slot's span of the region: room for its slots, then for its
- * records, the slots' 2 MiB being whole host pages on every host, so that
+ * records, the slots' 4 MiB being whole host pages on every host, so that
  * the records start on one, and the span whole units of
- * SYS_MAP_ALIGN, so that the next span does. 5.1 MiB, and the spans
- * of every index there is 648 GiB of address space, which the host would
+ * SYS_MAP_ALIGN, so that the next span does. 7 MiB, and the spans
+ * of every index there is 896 GiB of address space, which the host would
  * refuse as one mapping larger than the machine's memory
  * (mm/util.c, __vm_enough_memory, OVERCOMMIT_GUESS) were it counted: it
  * backs the pages that tables have grown into and no others, and the
@@ -167,14 +167,13 @@ void cap_table_place(struct cap_table* t, uint32_t index) {
 
 /* The records a table of top slots has (bedrock/cap.h, CAP_RECORDS_MAX). */
 static uint32_t records_made(const struct cap_table* t) {
-    return t->top == 0 ? 0 : t->top - 1 + CAP_AHEAD_MAX;
+    return t->top == 0 ? 0 : t->top - 1;
 }
 
 /* The slots from from to the top and the records from first to the
  * records made, written free and put on the fronts of their free lists,
  * the lowest index first: what a start or a growth made. Slot 0 is
- * written and never listed. Bound: a step, and CAP_AHEAD_MAX - 1 records
- * more at a start. */
+ * written and never listed. Bound: a step. */
 static void step_free(struct cap_table* t, uint32_t from, uint32_t first) {
     for (uint32_t i = t->top; i > from; i--) {
         struct cap* c = &t->slots[i - 1];
@@ -206,7 +205,6 @@ void cap_table_init(struct cap_table* t) {
     t->top = CAP_STEP;
     t->free = 0;
     t->free_first = 0;
-    t->ahead = 0;
     t->records_first = 0;
     t->next_generation = 1;
     t->receiver_free = NULL;
@@ -1584,7 +1582,7 @@ struct receiver* endpoint_receiver_from(const struct object* o, uint64_t from) {
     return receiver_place(o, from, &before);
 }
 
-/* cell's record of the endpoint o, made if it has none: zero, a standing
+/* cell's record of the endpoint o, made if it has none: zero, a
  * cell that holds no slot yet, which the caller makes one in use, at its
  * place in o's list. A free record is there by what CAP_RECORDS_MAX says;
  * none is a bug. */
@@ -1631,16 +1629,16 @@ static struct receiver* receiver_make(
     /* At the front of the cell's records in use. */
     uint32_t index = 1 + (uint32_t)(r - t->records);
     r->cell_prev = 0;
-    r->cell_next = t->records_first;
+    r->cell_next = (uint16_t)t->records_first;
     if (t->records_first != 0) {
-        t->records[t->records_first - 1].cell_prev = index;
+        t->records[t->records_first - 1].cell_prev = (uint16_t)index;
     }
     t->records_first = index;
     return r;
 }
 
 /* r leaves o's list and its cell's and is free again: zero, so that the
- * cell is standing if it ever holds the endpoint again. */
+ * cell has no credit if it ever holds the endpoint again. */
 static void receiver_drop(struct object* o, struct cap_table* t, struct receiver* r) {
     if (o->recv_count == 0 || (r->prev != NULL ? r->prev->next : o->recv_first) != r
         || (r->next != NULL && r->next->prev != r))
@@ -1649,7 +1647,7 @@ static void receiver_drop(struct object* o, struct cap_table* t, struct receiver
     }
     uint32_t index = 1 + (uint32_t)(r - t->records);
     uint32_t made = records_made(t);
-    if (r->slots != 0 || r->cell_next > made || r->cell_prev > made
+    if (r->recv_held != 0 || r->cell_next > made || r->cell_prev > made
         || (r->cell_prev != 0 ? t->records[r->cell_prev - 1].cell_next : t->records_first) != index
         || (r->cell_next != 0 && t->records[r->cell_next - 1].cell_prev != index))
     {
@@ -1698,31 +1696,11 @@ void endpoint_enter(struct cap_table* t, struct cap* k, uint32_t cell) {
         return;
     }
     struct receiver* r = receiver_make(o, k->object, t, cell);
-    if (r->recv_held == 0 && r->counted) {
-        /* Counted ahead (endpoint_count_ahead): the capability arrived. */
-        if (t->ahead == 0) {
-            bug("a record counted ahead that the table did not count");
-        }
-        t->ahead--;
-    }
     if (r->recv_held == SYS_CAP_SLOTS - 1) {
         bug("endpoint_enter: more RECV slots than a table has");
     }
     r->recv_held++;
     k->receiver = 1 + (uint32_t)(r - t->records);
-    k->scoped_pull = false;
-    /* At the front of the record's slots; the first names the events of a
-     * cell that stands (struct receiver, pull_handle). */
-    uint32_t index = slot_index(t, k);
-    k->recv_prev = 0;
-    k->recv_next = r->slots;
-    if (r->slots != 0) {
-        t->slots[r->slots].recv_prev = index;
-    }
-    r->slots = index;
-    if (r->pull_handle == 0) {
-        r->pull_handle = SYS_HANDLE(k->generation, (uint64_t)index);
-    }
 }
 
 void endpoint_leave(struct cap_table* t, struct cap* k) {
@@ -1736,54 +1714,14 @@ void endpoint_leave(struct cap_table* t, struct cap* k) {
     }
     struct receiver* r = cap_receiver(t, k);
     uint32_t         index = slot_index(t, k);
-    if (k->recv_next >= t->top || k->recv_prev >= t->top
-        || (k->recv_prev != 0 ? t->slots[k->recv_prev].recv_next : r->slots) != index
-        || (k->recv_next != 0 && t->slots[k->recv_next].recv_prev != index))
-    {
-        bug("a slot with RECV that its record's list does not hold");
-    }
-    if (k->recv_prev != 0) {
-        t->slots[k->recv_prev].recv_next = k->recv_next;
-    } else {
-        r->slots = k->recv_next;
-    }
-    if (k->recv_next != 0) {
-        t->slots[k->recv_next].recv_prev = k->recv_prev;
-    }
-    k->recv_next = 0;
-    k->recv_prev = 0;
     k->receiver = 0;
-    /* The events named this slot: another of the record's names them from
-     * now on, so that no event names a handle the cell no longer holds
-     * (docs/mailbox.md 4); with none the record goes below. */
     if (r->pull_handle == SYS_HANDLE(k->generation, (uint64_t)index)) {
-        /* A counted runtime owns its pulls by handle. An unopened alias
-         * has no reader yet and must not consume a later send in its place. */
-        if (k->scoped_pull)
-            r->credit = 0;
-        r->pull_handle =
-            r->slots == 0 ? 0 : SYS_HANDLE(t->slots[r->slots].generation, (uint64_t)r->slots);
+        r->credit = 0;
+        r->deferred = 0;
+        r->pull_handle = 0;
     }
-    if (--r->recv_held == 0) {
-        /* The record goes, and with it counted, the credits and the
-         * handle: standing again, if the cell ever holds a slot again. */
+    if (--r->recv_held == 0)
         receiver_drop(o, t, r);
-    }
-}
-
-void endpoint_count_ahead(uint32_t object, struct cap_table* t, uint32_t cell) {
-    locked();
-    struct object* o = object_at(object);
-    if (o->kind != SYS_OBJ_CHANNEL || o->receivers != 0 || o->recv_count != 0
-        || o->recv_first != NULL)
-    {
-        bug("endpoint_count_ahead: not an endpoint nobody holds yet");
-    }
-    if (t->ahead == CAP_AHEAD_MAX) {
-        bug("endpoint_count_ahead: more than a table has records for");
-    }
-    receiver_make(o, object, t, cell)->counted = 1;
-    t->ahead++;
 }
 
 void endpoint_check(uint32_t object) {
@@ -1837,13 +1775,6 @@ void cap_table_end(struct cap_table* t) {
         if (r->recv_held != 0) {
             bug("a cell ended with a record that holds a slot");
         }
-        if (r->counted) { /* counted ahead, and the capability never came */
-            if (t->ahead == 0) {
-                bug("a record counted ahead that the table did not count");
-            }
-            t->ahead--;
-            receiver_drop(object_at(r->object), t, r);
-        }
     }
     uint32_t listed = 0;
     for (const struct receiver* r = t->receiver_free; r != NULL; r = r->next) {
@@ -1851,7 +1782,7 @@ void cap_table_end(struct cap_table* t) {
             bug("a table's free list is longer than its records");
         }
     }
-    if (listed != made || t->ahead != 0 || t->records_first != 0) {
+    if (listed != made || t->records_first != 0) {
         bug("a cell ended with a record that is neither free nor in use");
     }
     /* The first step stays, for the slot's next cell, whose start writes it
@@ -1860,7 +1791,7 @@ void cap_table_end(struct cap_table* t) {
         t->slots, (uint64_t)CAP_STEP * sizeof(struct cap), (uint64_t)t->top * sizeof(struct cap));
     pages_give_back(
         t->records,
-        (uint64_t)(CAP_STEP - 1 + CAP_AHEAD_MAX) * sizeof(struct receiver),
+        (uint64_t)(CAP_STEP - 1) * sizeof(struct receiver),
         (uint64_t)made * sizeof(struct receiver));
     t->top = CAP_STEP;
     t->free = 0;
@@ -1888,29 +1819,12 @@ static void reach_root(uint32_t object, uint32_t rights) {
  * on the endpoint (bedrock/cap.h, struct receiver; endpoint_check). What the
  * walk costs is the object table, whatever the cells there are: it is made
  * where a cell ends, and a walk of every cell's table there was the cells
- * times their tables. Bound: the table, and each list up to its first
- * record that holds a slot; the ones before it were counted ahead of a
- * capability, CAP_AHEAD_MAX a cell at the most. */
+ * times their tables. Every listed record now has a live slot. */
 static void reach_tables(void) {
     for (uint32_t e = 0; e < object_top; e++) {
         const struct object* o = &objects[e];
-        if (o->kind != SYS_OBJ_CHANNEL) {
-            continue;
-        }
-        if (o->dormant_receivers != 0) {
+        if (o->kind == SYS_OBJ_CHANNEL && (o->dormant_receivers || o->recv_first))
             reach_root(e, SYS_RIGHT_RECV);
-            continue;
-        }
-        uint32_t seen = 0;
-        for (const struct receiver* r = o->recv_first; r != NULL; r = r->next) {
-            if (seen++ == o->recv_count) {
-                bug("an endpoint's list is longer than its count");
-            }
-            if (r->recv_held != 0) {
-                reach_root(e, SYS_RIGHT_RECV);
-                break;
-            }
-        }
     }
 }
 
@@ -2002,7 +1916,6 @@ struct message* queue_push(
     m->sender_incarnation = sender_incarnation;
     m->sender_handle = sender_handle;
     m->then_pull = 0;
-    m->then_object = 0;
     if (size != 0) {
         memcpy(m->payload, payload, size);
     }

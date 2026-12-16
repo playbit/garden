@@ -69,11 +69,10 @@ static int                    credit, fetch_failed;
 static char     fetch_error[256];
 static uint32_t fetch_error_size;
 static int      receiving;
-/* A multipart gateway reply may begin while the initial standing backlog
- * is draining, or later with one pull outstanding. Keep those bytes in
+/* A multipart gateway reply may begin with one pull outstanding. Keep those bytes in
  * order until the graph readers close. */
-static uint8_t  deferred[SYS_CQ_ENTRIES * (2 + SYS_MSG_MAX)];
-static uint32_t deferred_size;
+static uint8_t deferred[SYS_MSG_MAX];
+static int32_t deferred_size = -1;
 
 static void fail(const char* what) {
     SAY("source: FAILED: ");
@@ -313,6 +312,7 @@ static int compiler_event(const struct sys_event* e) {
     if (build_jobs && e->endpoint == (uint64_t)build_jobs) {
         if ((e->size != sizeof(struct build_request) && e->size != 32) || e->ncaps != 1)
             fail("invalid competing build request");
+        cell_msg_recv(build_jobs, 1);
         int64_t reply = (int64_t)e->caps[0], busy = SYS_E_BUSY;
         int64_t sent = cell_msg_send(reply, &busy, sizeof busy, NULL, 0, SYS_MSG_NOW);
         if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
@@ -358,6 +358,8 @@ static int compiler_event(const struct sys_event* e) {
             received = 0;
         }
     }
+    if (compiler)
+        cell_msg_recv(compiler, 1);
     return 1;
 }
 
@@ -891,7 +893,7 @@ static int export_cached(
         &peer);
     int64_t r = *channel;
     if (r >= 0) {
-        cell_msg_recv(*channel, 1); /* switch from standing before handing init the peer */
+        cell_msg_recv(*channel, 1);
         r = cell_msg_send(build_jobs, x, sizeof *x, &peer, 1, SYS_MSG_NOW);
         if (r < 0)
             cell_cap_drop(peer);
@@ -1362,14 +1364,10 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
 
 /* Preserve each channel message boundary while the gateway reads a PART. */
 static void defer_peer(const struct sys_event* e) {
-    if (e->size + (ap_link ? 2u : 0u) > sizeof deferred - deferred_size)
-        fail("peer bytes exceeded outstanding credits");
-    if (ap_link) {
-        deferred[deferred_size++] = (uint8_t)(e->size >> 8);
-        deferred[deferred_size++] = (uint8_t)e->size;
-    }
-    memcpy(deferred + deferred_size, e->payload, e->size);
-    deferred_size += e->size;
+    if (!credit || deferred_size >= 0 || e->size > sizeof deferred)
+        fail("peer bytes exceeded outstanding credit");
+    memcpy(deferred, e->payload, e->size);
+    deferred_size = (int32_t)e->size;
     credit = 0;
 }
 
@@ -2259,6 +2257,7 @@ static void wait_taken(void) {
             fail("an event that is no TAKEN while the gateway reads a PART");
         }
         struct source_request q;
+        cell_msg_recv(gateway, 1);
         from_gateway(e, &q);
         cell_event_done();
         if (q.kind != SOURCE_TAKEN) {
@@ -2276,6 +2275,7 @@ void cell_main(const struct sys_boot_info* boot) {
     if (gateway == 0) {
         fail("no boot endpoint: run with source=<this cell> and gateway=");
     }
+    cell_msg_recv(gateway, 1);
     answers_mem = cell_mem_create(SOURCE_REPLY_SIZE);
     answers = answers_mem < 0 ? NULL : cell_mem_map(answers_mem, NULL);
     if (answers == NULL) {
@@ -2304,16 +2304,12 @@ void cell_main(const struct sys_boot_info* boot) {
         if (notice) {
             meet();
         }
-        if (deferred_size) {
-            if (ap_link) {
-                for (uint32_t at = 0; peer_port && at < deferred_size;) {
-                    uint32_t n = (uint32_t)deferred[at] * 256 + deferred[at + 1];
-                    ap_feed(deferred + at + 2, n);
-                    at += n + 2;
-                }
-            } else
-                share_feed(&stream, deferred, deferred_size, receive_peer, NULL);
-            deferred_size = 0;
+        if (deferred_size >= 0) {
+            if (!ap_link)
+                share_feed(&stream, deferred, (uint32_t)deferred_size, receive_peer, NULL);
+            else if (peer_port)
+                ap_feed(deferred, (uint32_t)deferred_size);
+            deferred_size = -1;
         }
         if (refresh_holds && asset_updates && build_now() >= refresh_at) {
             if (asset_session)
@@ -2322,9 +2318,6 @@ void cell_main(const struct sys_boot_info* boot) {
                 (void)request_asset_session(build_now());
             refresh_at = refresh_holds ? build_now() + FS_WAIT_NS : 0;
         }
-        /* Drain messages delivered while the peer endpoint was standing
-         * before issuing its first pull. A credit then accounts for exactly
-         * one message, including while a gateway reply is outstanding. */
         const struct sys_event* e = cell_event_next();
         if (e == NULL) {
             if (peer_port && !credit) {
@@ -2337,6 +2330,8 @@ void cell_main(const struct sys_boot_info* boot) {
             }
             e = cell_event_wait();
         }
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway)
+            cell_msg_recv(gateway, 1);
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway
             && e->size == sizeof(struct sys_boot_message) && e->ncaps == 3 && !build_jobs)
         {
@@ -2346,6 +2341,8 @@ void cell_main(const struct sys_boot_info* boot) {
                 fail("unexpected compiler grant");
             compiler = (int64_t)e->caps[0];
             build_jobs = (int64_t)e->caps[1];
+            cell_msg_recv(build_jobs, 1);
+            cell_msg_recv(compiler, SYS_CQ_ENTRIES);
             struct sys_mem_info info;
             job_bytes = cell_mem_map((int64_t)e->caps[2], &info);
             if (!job_bytes || info.size < INIT_TRANSFER_SIZE)
@@ -2355,6 +2352,7 @@ void cell_main(const struct sys_boot_info* boot) {
             continue;
         }
         if (build_jobs && e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)build_jobs) {
+            cell_msg_recv(build_jobs, 1);
             if (e->size == 32 && e->ncaps == 1) {
                 uint8_t source[32];
                 memcpy(source, e->payload, sizeof source);
@@ -2464,9 +2462,6 @@ void cell_main(const struct sys_boot_info* boot) {
             ap_link = m.flags == SOURCE_PEER_AP;
             peer_port = (int64_t)e->caps[0];
             cell_event_done();
-            if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)peer_port, 0, 0, 0, 0, 0)
-                != 0)
-                fail("cannot switch the peer port to counted delivery");
             SAY("source: peer port for source sharing\n");
             continue;
         }

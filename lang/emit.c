@@ -2313,11 +2313,7 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
                 strcpy(buf, "g_loan_drop");
                 return buf;
             }
-            strcpy(
-                buf,
-                x->kind == TY_CAP && (x->a == CAP_MAILBOX || x->a == CAP_ANY) && em->co->conc
-                    ? "g_mailbox_drop"
-                    : "g_cap_drop");
+            strcpy(buf, "g_cap_drop");
             return buf;
         case TY_RCHAN:
         case TY_TASK:
@@ -2434,7 +2430,6 @@ void need_drop_protos(struct emitter* em) {
         ebuf_put(
             &em->decls,
             "static __attribute__((unused)) void g_cell_drop(int64_t h);\n"
-            "static __attribute__((unused)) void g_mailbox_drop(int64_t h);\n"
             "static void  g_wchan_drop(int64_t h);\n"
             "static void  g_rchan_drop(int64_t h);\n"
             "static int   g_rchan_last(int64_t h);\n"

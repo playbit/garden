@@ -942,7 +942,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.mailbox.valid input` | `bool` | Watch a typed receiver for malformed input. A malformed message interrupts a receive with `None` after buffered values. While the fault is pending, further input is discarded. Returns false and clears a pending fault. |
 | `std.mailbox.post ch value` | `bool` | Submit a typed message without waiting. Returns true if delivered, buffered or pending with Bedrock. The value moves on success and is dropped on refusal. |
 | `std.mailbox.read port dst` | `int, opt cap Memory` | Poll one raw message, consuming its bytes and optional Memory. Returns the byte count, -7 when empty, or another negative error. Refused messages release their attachments. |
-| `std.mailbox.prefetch input count` | `bool` | Request up to `count` byte messages (1–16) on a cross-cell reader. Reads already in progress on this reader finish first. A batch requires room for every message. The runtime grows the reader’s stash from a separate 64 KiB pool. The sole nondelegable reader of a device port can reserve future arrivals when imported without outstanding credit. Other readers poll the messages already queued and can find zero. Returns false for an invalid request, a closed or local reader, insufficient space, a newly imported reader whose standing traffic is still settling, or a poll that yielded nothing while another handle had outstanding credit. |
+| `std.mailbox.prefetch input count` | `bool` | Request up to `count` byte messages (1–16) on a cross-cell reader. Reads already in progress on this reader finish first. A batch requires room for every message. The runtime grows the reader’s stash from a separate 64 KiB pool. The sole nondelegable reader of a device port can reserve future arrivals when imported without outstanding credit. Other readers poll the messages already queued and can find zero. Returns false for an invalid request, a closed or local reader, insufficient space, or a poll refused because another handle owns the pending demand. |
 | `std.mailbox.submit writer bytes` | `int` | Submit bytes to a cross-cell writer and return Bedrock’s send sequence or error. A positive sequence identifies a pending send. |
 | `std.mailbox.submit_many writer bytes width results` | `bool` | Submit consecutive messages in order. The writable result view has one entry per message (1–16), each message is 1–4,000 bytes, and the input length must equal `width * results.len`. Each entry gets the same sequence or error as a single submit, including entries after a refused send. A local writer, a writer already marked closed, or an invalid shape returns false and leaves results untouched. A closure reported by Bedrock appears in the corresponding result. |
 | `std.mailbox.write port bytes gift` | `bool` | Post bytes and an optional transferable Memory. Its receiver gets READ. The call consumes the gift and returns false if the message cannot be queued immediately. |
@@ -1846,14 +1846,11 @@ imported. Discarding the outer message releases their attachments too.
   `std.mailbox.prefetch`. Canceling a receive or losing a `select` case
   removes unused demand beyond what the remaining readers share.
   Messages already accepted by the cell wait locally for a reader.
-  Under [standing delivery](mailbox.md#current-abi), messages can
-  arrive before the first request. On receiving a raw `cap Mailbox`,
-  G stops automatic delivery and saves each early message on one
-  reusable page. Read them in order directly, with `std.mailbox.open`
-  or with `std.mailbox.packets`. Ending the cell or dropping or moving
-  its last reader discards unread deliveries. The
-  [planned rule](concurrency.md#receiving-on-a-channel) prevents these
-  early deliveries.
+  Acquiring a raw `cap Mailbox` requests nothing. Messages stay queued
+  through forwarding until a reader [supplies demand](concurrency.md#receiving-on-a-channel).
+  Moving a reader retires its unused pulls. Already accepted messages
+  stay in the receiving cell. Dropping its last reader releases unread
+  deliveries and their grants.
 - **Limits.** Cross-cell depth is at most `SYS_CHANNEL_DEPTH` (16). Buffered
   and pending sends together occupy at most 16 slots. Another send waits
   for room: its coroutine parks, Bedrock says when a slot is free,
@@ -1904,7 +1901,7 @@ imported. Discarding the outer message releases their attachments too.
   channel end whose release would close or drop something in this cell,
   other than the sending end of the receive's own channel), and nothing else in the cell would run or
   reach Bedrock first (no coroutine ready, the completion queue
-  empty, no spawn waiting, no newly arrived channel settling, the sender
+  empty, no spawn waiting, the sender
   not canceled), the send, the receive's request and the `WAIT` go to
   Bedrock together, the `WAIT` no later than the soonest deadline a
   `select` waits until ([Timers](#timers)). Bedrock makes the request

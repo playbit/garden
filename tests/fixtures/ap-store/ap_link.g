@@ -1,6 +1,5 @@
 -- Disposable profiles only. Ping and Pong see ordinary byte Channels.
-fn ping ready rchan wchan sys.link.Offer int std.scene.Msg, restored rchan bool, count int = {
-  let offers = try recv ready
+fn ping offers wchan sys.link.Offer int std.scene.Msg, restored rchan bool, count int = {
   let tx, requests = channel std.scene.Msg 4
   let grant, rx = sys.link.request 41 requests
   try send offers grant
@@ -147,7 +146,7 @@ fn main channelin rchan sys.ap.Boot = {
   let name = sha256 "garden.fixture.ping.v1"
   let role = try recv profiles
   if role[1] == 3 then outsider name
-  let ready, started = channel wchan (sys.link.Offer int std.scene.Msg) 1
+  let offers, input0 = channel (sys.link.Offer int std.scene.Msg) 2
   let out, inbox = channel (sys.link.Delivery int std.scene.Msg) 1
   let held, gone = channel bool
   let near = role[1] == 1
@@ -157,18 +156,19 @@ fn main channelin rchan sys.ap.Boot = {
     assert role[2] == 1 || role[2] == 2
     count = if role[2] == 1 then 512 else 8192
   }
-  let client = if near then try spawn cell ping started restored count else try spawn cell pong sys.link.Reader { inbox, held } count
-  let port = if near then sys.link.Port { ready = Some ready } else sys.link.Port { output = Some out, gone = Some gone }
+  let client = if near then try spawn cell ping offers restored count else try spawn cell pong sys.link.Reader { inbox, held } count
+  let port = if near then sys.link.Port { input = Some input0 } else sys.link.Port { output = Some out, gone = Some gone }
   let path = spawn coro ap.channel.serve (vault.share v) name port
   if near then {
     let _ = try recv profiles
     try send resume true
-    let notify, waiting = channel wchan (sys.link.Offer int std.scene.Msg) 1
-    let idle = spawn coro ap.channel.serve (vault.share v) (sha256 "garden.fixture.idle") { ready = Some notify }
+    -- Wait for the canceled worker to release its reader.
+    let probe, waiting = channel (sys.link.Offer int std.scene.Msg)
+    let idle = spawn coro ap.channel.serve (vault.share v) (sha256 "garden.fixture.idle") { input = Some waiting }
     let cancel = try recv profiles
     assert cancel[1] == 5
     drop idle
-    if let _ = recv waiting then panic "unexpected peer"
+    assert !send probe sys.link.Offer { }
     print "AP link canceled\n"
   }
   let _ = recv profiles

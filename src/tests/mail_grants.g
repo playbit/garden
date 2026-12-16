@@ -1,4 +1,4 @@
--- The C peer transfers duplex Mailboxes with standing traffic, then signals
+-- The C peer transfers duplex Mailboxes with queued traffic, then signals
 -- a separate channel. Polling the grant after that signal must keep its data.
 type Grants = rec
   port opt cap Mailbox,
@@ -12,7 +12,7 @@ type Nested = rec input rchan int, output wchan int
 
 fn release handle cap Any = { drop handle }
 
--- No suspension since open. This newly imported reader is still settling.
+-- No suspension since open. A newly imported reader can prefetch immediately.
 fn take grant Grants, control wchan Grants, ready rchan int = {
   use std.mailbox
   var g = grant
@@ -46,7 +46,7 @@ fn take grant Grants, control wchan Grants, ready rchan int = {
   if let port = g.stream then {
     let _, stream = mailbox.open port
     var reader = stream
-    assert !mailbox.prefetch reader 4
+    assert mailbox.prefetch reader 4
     let packet = try recv reader
     assert packet.len == 1 && packet[0] == 61
   } else panic "missing byte grant"
@@ -261,5 +261,5 @@ fn main startup cap Mailbox = {
   duplicate (clone control) (clone grants) (clone ready)
   inherited (clone control) (clone grants) ready
   blocking control grants
-  print "mail_grants: unrelated select ready, standing packets and attachments retained\n"
+  print "mail_grants: unrelated select ready, queued packets and attachments retained\n"
 }

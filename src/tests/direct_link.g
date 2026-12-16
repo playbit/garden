@@ -48,8 +48,7 @@ fn transmit frames rchan arr byte, tx wchan arr byte = {
   }
 }
 
-fn ping ready rchan wchan sys.link.Offer int Message = {
-  let offers = try recv ready
+fn ping offers wchan sys.link.Offer int Message = {
   let tx, requests = channel Message 4
   let grant, rx = sys.link.request 41 requests
   try send offers grant
@@ -121,10 +120,10 @@ fn main startup cap Mailbox = {
   read input tag
   assert tag[0] == 1 || tag[0] == 2
   let near = tag[0] == 1
-  let ready, started = channel wchan (link.Offer int Message) 1
+  let offers, input0 = channel (link.Offer int Message) 2
   let out, inbox = channel (link.Delivery int Message) 1
   let held, gone = channel bool
-  let port = if near then link.Port { ready = Some ready } else link.Port { output = Some out, gone = Some gone }
+  let port = if near then link.Port { input = Some input0 } else link.Port { output = Some out, gone = Some gone }
   let incoming, frames = channel arr byte 4
   let output, outgoing = channel arr byte 4
   let live, _ = channel bool
@@ -139,7 +138,7 @@ fn main startup cap Mailbox = {
   if !near then try send tx (copy "!")
   let _ = spawn coro receive input incoming
   let _ = spawn coro transmit outgoing tx
-  if near then ping started else pong link.Reader { inbox, held }
+  if near then ping offers else pong link.Reader { inbox, held }
   print "direct: ok\n"
   exit 0
 }

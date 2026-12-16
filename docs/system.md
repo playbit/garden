@@ -120,6 +120,10 @@ locally. Write trial only after its dependencies are durable. The
 Bedrock and first-cell digests and up to sixteen code and executable
 hash pairs, root first. Keep the listed binaries reachable through
 collection. Old slots boot their own Bedrock and first cell.
+The [receive contract](mailbox.md#explicit-demand) is part of the
+runtime identity. Bedrock checks the v2 digest before starting a loose
+binary and the v2 tag on a separately supplied runtime. A pinned slot
+continues to use its own checks and binaries.
 
 On boot, Bedrock selects and checks the slot and starts its inline first
 cell. The first cell reads that exact list. Publish the G programs so
@@ -163,7 +167,7 @@ objects that dynamic collection needs to evict.
 
 ### Two handoffs and one confirmation
 
-Bedrock sends initial grants as ordinary typed messages. Tag each
+The first cell requests the initial grants as ordinary typed messages. Tag each
 attachment at the sender, including the Instance with its optional
 second grant, ports and the boot Space. Preserve order and rights.
 The selected-slot message ends this initial sequence on a source boot.
@@ -362,8 +366,8 @@ recovery and rollback. Never use the printed name to reconstruct it.
 
 **G4 decision.** The program owns the argument its caller gave it. A
 Channel end passed at startup follows the same rules as one received
-later. The runtime registers it before global initializers run so early
-messages have a destination. Once the program takes it, the runtime
+later. The runtime registers it before global initializers run. Queued
+messages wait for an explicit receive. Once the program takes it, the runtime
 keeps no extra owner.
 
 For example, a worker passes its only request reader to a helper.

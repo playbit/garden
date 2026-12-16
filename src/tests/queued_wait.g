@@ -58,7 +58,7 @@ fn private = {
 -- A sender completion, child start and end, and loan returns pass the unread grants.
 -- Close wins before drop. Its completion needs a slot in the full CQ.
 -- The report must reach its waiting receiver behind the unread grants.
--- The newly imported reader has no standing deliveries. It can pull
+-- The new reader has no demand yet. It can pull
 -- and poll before the unrelated grants leave the completion queue.
 fn main = {
   private ()

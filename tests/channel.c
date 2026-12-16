@@ -1,7 +1,7 @@
 /* tests/channel: the Channel test (docs/mailbox.md 11, acceptance 1). One
  * cell exercises the mailbox end to end: a Channel of depth 1 with a
- * SEND-only and a RECV-only endpoint; a message that arrives as it is
- * sent while the cell stands; the cell counted by a pull, then a send
+ * SEND-only and a RECV-only endpoint; a buffered message that waits
+ * for demand, then a send
  * taken at once, one into the buffer and one pending, with its seq, whose
  * TAKEN comes with the pull that makes room; several events from one WAIT
  * in send order; the credits' bound; CAP_CLONE with narrowed rights and
@@ -105,11 +105,10 @@ static int64_t send(int64_t endpoint, const char* b, uint32_t flags) {
 /* The depth-1 Channel: a send completes at once into the buffer or is
  * pending, and TAKEN says when a pending one entered the buffer. */
 static void sends_and_taken(int64_t a, int64_t b) {
-    EXPECT(send(a, "s", 0) == 0, "a send while standing");
-    byte(b, 's', "the message arrives as it is sent");
-    SAY("channel: standing, a message arrives as it is sent\n");
-
-    EXPECT(pull(b, 1) == 1, "the first pull");
+    EXPECT(send(a, "s", 0) == 0, "send before first pull");
+    EXPECT(!cell_event_next() && pull(b, 1) == 0, "first pull takes the buffered message");
+    byte(b, 's', "queued until requested");
+    EXPECT(pull(b, 1) == 1, "leave one credit");
     EXPECT(send(a, "1", 0) == 0, "a send a credit takes at once");
     byte(b, '1', "message 1");
     EXPECT(send(a, "2", 0) == 0, "a send into the buffer");
@@ -198,7 +197,7 @@ static int64_t clone_moves(int64_t a, int64_t b, int64_t mem, volatile uint64_t*
 }
 
 /* SYS_SENDS_PENDING_MAX: eight rendezvous Channels of 16 slots, their
- * receivers counted with no credit, take 128 pending sends; a ninth
+ * idle receivers, take 128 pending sends; a ninth
  * Channel's first is refused. Then each RECV end dropped: its 16 messages
  * discarded, 16 CLOSED events in order, 129 in all. */
 static void pending_bound(void) {
@@ -207,7 +206,7 @@ static void pending_bound(void) {
     for (uint32_t i = 0; i < 9; i++) {
         s[i] = cell_channel_create(
             0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &r[i]);
-        EXPECT(s[i] > 0 && cancel(r[i]) == 0, "a rendezvous Channel, counted with no credit");
+        EXPECT(s[i] > 0, "a rendezvous Channel");
     }
     for (uint32_t i = 0; i < 8; i++) {
         for (uint32_t j = 0; j < SYS_CHANNEL_DEPTH; j++) {
@@ -246,7 +245,6 @@ static void dropped_sender_owed(void) {
     int64_t s1 = cell_channel_create(
         0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &r1);
     EXPECT(s0 > 0 && s1 > 0, "two rendezvous Channels");
-    EXPECT(cancel(r0) == 0 && cancel(r1) == 0, "counted with no credit");
     int64_t t = cell_cap_clone(s1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(t > 0, "a clone of the second's SEND end");
     int64_t seq[SYS_CQ_ENTRIES];
@@ -272,8 +270,7 @@ static void dropped_sender_owed(void) {
 
 /* Twenty capabilities with RECV on one endpoint, clones, in one cell: one
  * taker with one count of credits, whichever handle it pulls on. A message
- * arrives once, named by the first handle while the cell stands and by the
- * handle of the latest pull once it is counted; with all but one dropped
+ * arrives once, named by the handle of the latest pull; with all but one dropped
  * it still arrives, once. */
 #define RECV_HANDLES 20
 static void many_receivers(void) {
@@ -287,7 +284,8 @@ static void many_receivers(void) {
         EXPECT(r[i] > 0, "a clone with RECV");
     }
     EXPECT(send(s, "a", 0) == 0, "a send to the end held twenty times");
-    byte(r[0], 'a', "its message, standing");
+    EXPECT(!cell_event_next() && pull(r[0], 1) == 0, "cloning supplied no credit");
+    byte(r[0], 'a', "its requested message");
     EXPECT(cell_event_next() == NULL, "the message a second time");
     for (uint32_t i = 0; i < RECV_HANDLES; i++) {
         EXPECT(pull(r[i], 1) == 1, "a pull on each handle");
@@ -309,10 +307,7 @@ static void many_receivers(void) {
     SAY("channel: twenty capabilities with RECV on an endpoint, each receives, a message once\n");
 }
 
-/* The handle a cell's events on an endpoint name goes with its slot to
- * another the cell holds the endpoint through (docs/mailbox.md 4):
- * standing, the first handle, and once it is dropped the other; counted,
- * the latest pull's, and once that is dropped the other. */
+/* Leaving retires unused demand even when another slot survives. */
 static void named_moves(void) {
     int64_t s;
     int64_t a = cell_channel_create(
@@ -320,20 +315,24 @@ static void named_moves(void) {
     int64_t b = cell_cap_clone(a, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     EXPECT(a > 0 && b > 0, "a Channel's RECV end and a clone of it");
     EXPECT(send(s, "a", 0) == 0, "a send to the end held twice");
-    byte(a, 'a', "standing, on the first handle");
+    EXPECT(!cell_event_next() && pull(a, 1) == 0, "no inherited demand");
+    byte(a, 'a', "the requested message");
     EXPECT(cell_cap_drop(a) == 0, "the first handle dropped");
     EXPECT(send(s, "b", 0) == 0, "a send to the end held once");
-    byte(b, 'b', "standing, on the other once the first was dropped");
+    EXPECT(!cell_event_next() && pull(b, 1) == 0, "no inherited demand");
+    byte(b, 'b', "the requested message");
     int64_t c = cell_cap_clone(b, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
     EXPECT(c > 0 && pull(c, 2) == 2, "a clone, pulled on with two credits");
+    EXPECT(pull(b, 1) == SYS_E_BUSY && cancel(b) == 0, "a competitor cannot take or cancel demand");
     EXPECT(send(s, "c", 0) == 0, "a send a credit takes");
     byte(c, 'c', "counted, on the handle pulled on");
     EXPECT(cell_cap_drop(c) == 0, "the handle pulled on dropped");
-    EXPECT(send(s, "d", 0) == 0, "a send the other credit takes");
-    byte(b, 'd', "counted, on the other once the handle pulled on was dropped");
+    EXPECT(send(s, "d", 0) == 0, "a buffered send after the requesting handle left");
+    EXPECT(!cell_event_next() && pull(b, 1) == 0, "no inherited demand");
+    byte(b, 'd', "the requested message");
     EXPECT(cell_event_next() == NULL, "an event too many");
     EXPECT(cell_cap_drop(b) == 0 && cell_cap_drop(s) == 0, "the Channel dropped");
-    SAY("channel: the handle a message names goes with its slot to another the cell holds\n");
+    SAY("channel: unused demand expires with the requesting handle\n");
 }
 
 /* Closing by drop, both ways, and a rendezvous that completes. */
@@ -346,7 +345,6 @@ static void closing(void) {
     int64_t d0 = cell_channel_create(
         2, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &d1);
     EXPECT(d0 > 0 && d1 > 0, "a Channel of depth 2");
-    EXPECT(cancel(d1) == 0, "counted with no credit");
     EXPECT(send(d0, "m", 0) == 0 && send(d0, "n", 0) == 0, "two sends into a buffer of two");
     EXPECT(cell_event_next() == NULL, "a message without a credit");
     EXPECT(cell_cap_drop(d0) == 0, "dropping the last SEND with two messages queued");
@@ -371,7 +369,6 @@ static void closing(void) {
     int64_t r0 = cell_channel_create(
         0, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &r1);
     EXPECT(r0 > 0 && r1 > 0, "a rendezvous Channel");
-    EXPECT(cancel(r1) == 0, "counted with no credit");
     int64_t seqp = send(r0, "p", 0);
     EXPECT(seqp > 0, "a rendezvous send pends");
     EXPECT(send(r0, "q", SYS_MSG_NOW) == SYS_E_FULL, "NOW on a rendezvous with no taker");
@@ -400,6 +397,7 @@ static void send_and_wait(void) {
     int64_t w0 = cell_channel_create(
         1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &w1);
     EXPECT(w0 > 0 && w1 > 0, "a Channel to send and wait on");
+    cell_msg_recv(w1, 1);
     EXPECT(cell_msg_send_wait(w0, "w", 1, NULL, 0, 0) == 0, "a send and its WAIT");
     EXPECT(cell_event_next() != NULL, "the WAIT of a send that completed found no event");
     byte(w1, 'w', "the message the WAIT found");
@@ -408,7 +406,6 @@ static void send_and_wait(void) {
     EXPECT(
         cell_msg_send_wait(w1, "x", 1, NULL, 0, 0) == SYS_E_RIGHTS,
         "a send on a RECV-only endpoint, with its WAIT");
-    EXPECT(cancel(w1) == 0, "counted with no credit");
     EXPECT(send(w0, "1", 0) == 0, "a send into the buffer");
     EXPECT(
         cell_msg_send_wait(w0, "2", 1, NULL, 0, SYS_MSG_NOW) == SYS_E_FULL,

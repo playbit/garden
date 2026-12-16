@@ -49,23 +49,16 @@
  *    that ends in WAIT, which Bedrock's hand-off needs (docs/m3.md 2). Bedrock makes
  *    the pull only for an immediate completion (SYS_RECV_IF_SENT).
  *    A pending sender asks when its coroutine reaches recv.
- *  - Receiving. The cell is counted on every endpoint it receives from, by
- *    a MSG_RECV with SYS_RECV_COUNTED when the record is made, and pulls one
- *    credit per receiver parked on the record, pushed, so that the WAIT of
+ *  - Receiving. SYS_RECV_IDENTIFY identifies aliases without pulling.
+ *    Push one credit per parked receiver so that the WAIT of
  *    the scheduler flushes it. Separate records for the same receiver share
  *    their pulls (docs/mailbox.md 4). A message goes to the first parked
  *    receiver or, if none, directly to a select probing that record.
  *    With neither, the record stashes it in a buffer from the arena
  *    (lang/crt.c). If the stash or the table for the message's handles
- *    has no room, the message waits at the head of the queue. The stash
- *    exists because a message can be here with no receiver: a cell stands
- *    on an endpoint from the moment the capability is in its table until
- *    its first MSG_RECV, so what was sent in between came unasked, and a
- *    losing case or canceled receiver can retire only unused demand.
- *    A message already posted remains with the cell. An arrived record
- *    settles once the queue drains. What is on it came unasked
- *    and consumes no credit. The boot channel's record is made before main
- *    runs, for the same reason. Decision: a value is taken when the cell
+ *    has no room, the message waits at the head of the queue. A losing select or canceled
+ *    receiver can retire only unused demand. Already posted messages and
+ *    prefetched data remain with the cell. Decision: a value is taken when the cell
  *    has it (docs/mailbox.md decision 4), so what a cell stashed and never
  *    received is dropped, and counted, when its last rchan drops or
  *    leaves; the sender was told it was taken.

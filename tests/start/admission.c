@@ -31,7 +31,6 @@ static void queued_store(int64_t store) {
     int64_t receiver;
     int64_t sender = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &receiver);
     cell_assert(sender > 0);
-    cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, receiver, 0, 0, 0, 0, 0) == 0);
     cell_assert(cell_msg_send(sender, NULL, 0, &store, 1, 0) == 0);
     ended(cell_fork(1, NULL, 0, NULL, 0));
     cell_assert(cell_cap_drop(receiver) == 0);
@@ -67,7 +66,6 @@ static void queued_writer(void) {
     int64_t end = cell_channel_create(
         1, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, SYS_RIGHT_RECV, &peer);
     cell_assert(end > 0);
-    cell_assert(hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, peer, 0, 0, 0, 0, 0) == 0);
     struct sys_attachment cap = { .handle = (uint64_t)end, .rights = SYS_RIGHT_SAME };
     ended(cell_fork_attached(2, NULL, 0, &cap, 1, target.word));
     cell_assert(cell_fork_attached(1, NULL, 0, NULL, 0, target.word) == SYS_E_BUSY);

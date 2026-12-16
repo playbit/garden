@@ -17,8 +17,7 @@
  * at or after 1 + slot % (top - 1), wrapping. Clone requires DUPLICATE,
  * move requires TRANSFER. Keep source rights masked by arg, or all source
  * rights if bit 7 is set. Push moves one cap into a real queue on a pair
- * held by Bedrock. Table 0 starts counted ahead on the mailbox's receiving
- * end. The table ends while Bedrock still holds its first RECV cap. Take
+ * held by Bedrock. Take
  * installs the oldest message's cap with the rights it carries.
  *
  * New slots have READ, WRITE and DELEGATE. Channels use SEND and RECV
@@ -183,38 +182,24 @@ static uint32_t check_slots(
 static void check_records(
     struct fixture* f, uint32_t cell, struct counts* counts, uint32_t recv_slots) {
     struct cap_table* t = &f->table[cell];
-    uint32_t          made = t->top - 1 + CAP_AHEAD_MAX;
-    uint32_t          used = 0, prev = 0, held = 0, ahead = 0;
+    uint32_t          made = t->top - 1;
+    uint32_t          used = 0, prev = 0, held = 0;
     for (uint32_t i = t->records_first; i; i = t->records[i - 1].cell_next) {
         CHECK(i <= made && ++used <= made);
         struct receiver* r = &t->records[i - 1];
         CHECK(r->cell == cell && r->cell_prev == prev);
         CHECK(endpoint_receiver_from(object_at(r->object), cell) == r);
         counts[r->object].records++;
-        uint32_t slots = 0, last = 0;
-        for (uint32_t j = r->slots; j; j = t->slots[j].recv_next) {
-            CHECK(j < t->top && ++slots <= recv_slots);
-            struct cap* k = &t->slots[j];
-            CHECK(k->generation && k->receiver == i && k->recv_prev == last);
-            last = j;
-        }
-        CHECK(slots == r->recv_held);
-        if (slots) {
-            struct cap* pull = cap_lookup(t, r->pull_handle, SYS_OBJ_CHANNEL);
-            CHECK(pull && pull->receiver == i);
-        } else {
-            CHECK(r->counted == 1 && !r->credit && !r->pull_handle);
-            ahead++;
-        }
-        held += slots;
+        CHECK(r->recv_held && !r->credit && !r->pull_handle);
+        held += r->recv_held;
         prev = i;
     }
-    CHECK(held == recv_slots && ahead == t->ahead && ahead <= CAP_AHEAD_MAX);
+    CHECK(held == recv_slots);
     uint32_t free = 0;
     for (struct receiver* r = t->receiver_free; r; r = r->next) {
         uintptr_t offset = (uintptr_t)r - (uintptr_t)t->records;
         CHECK(offset % sizeof *r == 0 && offset / sizeof *r < made);
-        CHECK(!r->recv_held && !r->counted && ++free <= made);
+        CHECK(!r->recv_held && ++free <= made);
     }
     CHECK(free + used == made);
 }
@@ -240,7 +225,7 @@ static void check(struct fixture* f) {
         } else {
             const struct cap_table* t = &f->table[c];
             CHECK(t->top == CAP_STEP && !t->free && !t->free_first && !t->receiver_free);
-            CHECK(!t->ahead && !t->records_first);
+            CHECK(!t->records_first);
         }
     }
     for (uint32_t j = 0; j < 2; j++)
@@ -327,15 +312,9 @@ static int64_t install(struct fixture* f, uint32_t cell, uint32_t id, uint32_t r
         k && k->object == id && k->generation == gen && (uint64_t)cap_handle(t, k) == (uint64_t)h);
     CHECK(t->next_generation == (gen == SYS_HANDLE_GENERATION_MAX ? 1 : gen + 1));
     f->granted[cell][SYS_HANDLE_INDEX(h)] = rights;
-    struct object* o = object_at(id);
-    uint64_t       event = 0;
-    if (o->kind == SYS_OBJ_CHANNEL && (rights & SYS_RIGHT_RECV)) {
-        const struct receiver* r = endpoint_receiver_from(o, cell);
-        event = r && r->cell == cell && r->recv_held ? r->pull_handle : (uint64_t)h;
-    }
     endpoint_enter(t, k, cell);
-    if (event)
-        CHECK(cap_receiver(t, k)->pull_handle == event);
+    if (object_at(id)->kind == SYS_OBJ_CHANNEL && (rights & SYS_RIGHT_RECV))
+        CHECK(!cap_receiver(t, k)->credit);
     return h;
 }
 
@@ -383,30 +362,12 @@ static int64_t create_channel(struct fixture* f, uint32_t cell, uint8_t arg) {
         || !object_create_channel(
             arg % (SYS_CHANNEL_DEPTH + 1), CHANNEL_BOTH, owner, s, &pair[0], &pair[1]))
         return SYS_E_FULL;
-    struct receiver* ahead = NULL;
-    uint32_t         pending = t->ahead;
-    if (arg & 128) {
-        endpoint_count_ahead(pair[0], t, cell);
-        endpoint_check(pair[0]);
-        ahead = endpoint_receiver_from(object_at(pair[0]), cell);
-        CHECK(ahead && ahead->cell == cell && ahead->object == pair[0]);
-        CHECK(t->ahead == pending + 1 && ahead->counted == 1 && !ahead->credit);
-        CHECK(!ahead->recv_held && !ahead->slots && !ahead->pull_handle);
-    }
     uint32_t rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE;
     int64_t  handles[2];
     for (uint32_t i = 0; i < 2; i++) {
         remember(f, pair[i], owner);
         object_hold(pair[i], rights);
         handles[i] = install(f, cell, pair[i], rights);
-    }
-    if (ahead) {
-        struct cap* k = cap_lookup(t, handles[0], SYS_OBJ_CHANNEL);
-        CHECK(k && cap_receiver(t, k) == ahead && ahead->recv_held == 1);
-        CHECK(t->ahead == pending && ahead->counted == 1 && !ahead->credit);
-        CHECK(
-            ahead->slots == SYS_HANDLE_INDEX(handles[0])
-            && ahead->pull_handle == (uint64_t)handles[0]);
     }
     return handles[0];
 }
@@ -647,9 +608,6 @@ static uint64_t run(const uint8_t* bytes, size_t size) {
         NULL,
         &f.transport[0],
         &f.transport[1]));
-    endpoint_count_ahead(f.transport[1], &f.table[0], 0);
-    const struct receiver* pending = endpoint_receiver_from(object_at(f.transport[1]), 0);
-    CHECK(f.table[0].ahead == 1 && pending && pending->cell == 0 && !pending->recv_held);
     for (uint32_t i = 0; i < 2; i++) {
         remember(&f, f.transport[i], OBJECT_OWNER_BEDROCK);
         object_hold(f.transport[i], TRANSPORT_RIGHTS);

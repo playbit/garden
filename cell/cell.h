@@ -109,8 +109,7 @@ int64_t cell_display_present(int64_t handle, uint32_t buffer);
  * SYS_MSG_ROOM or 0;
  * 0 when the send completed at once, the message's seq when it is
  * pending, which SYS_EVENT_TAKEN with that seq completes, or an error.
- * cell_msg_recv: credits more messages the cell will take on endpoint,
- * from which it is counted there; pushed, not rung, so that the next
+ * cell_msg_recv: request messages on endpoint. Push the pull so the next
  * cell_wait flushes it in the same doorbell and finds what it let in.
  * cell_cap_clone: a second handle to the same object with rights, a
  * subset allowed by the object kind. Requires DUPLICATE. cell_cap_drop: retires
