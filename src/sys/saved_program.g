@@ -9,6 +9,7 @@ type Record = rec version byte, hash Hash
 
 fn save s ref std.fs.Session, path str, hash Hash, request std.fs.RequestId -> std.fs.Status, std.fs.FileRef = {
   use std.fs
+  if request.client == 0 || request.number == 0 then return fs.Invalid, fs.FileRef { }
   let file = fs.open s path (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
   if file.status != fs.Ok then return file.status, fs.FileRef { }
   var kind = buffer 255 byte

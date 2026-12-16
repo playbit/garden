@@ -40,6 +40,11 @@ fn picker start wchan sys.saved_program.Start, setup wchan wchan sys.saved_progr
     try send setup out
     let original = try recv hashes
     let other = try recv hashes
+    for _ in 0..sys.fs.HANDLES {
+      let client, _ = saved_program.save (ref s) "Programs/Game" original fs.RequestId { 0, 1 }
+      let number, _ = saved_program.save (ref s) "Programs/Game" original fs.RequestId { 1, 0 }
+      assert client == fs.Invalid && number == fs.Invalid
+    }
     let saved = save (ref s) "Programs/Game" original 1
     assert recordstage 24 == 0 && recordwrite 0 (encode saved) == 0 && recordfinish key >= 0
     let game = fs_moves.reader (ref s) "Programs/Game"
