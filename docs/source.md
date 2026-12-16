@@ -23,11 +23,13 @@ launch by published name see the [plan](source_plan.md).
 
 ## 1) The model
 
-Source checks and stores G definitions. A mutable ref such as `main`
+Source stores G definitions. A mutable ref such as `main`
 selects an immutable tree. A function's source hash identifies it
 and its dependencies even after the ref moves. The
 [app index](#11-apps-what-a-person-or-an-agent-can-pick) offers programs
-at a ref's head. Its entries give checked **code** hashes.
+at a ref's head. Its entries give checked **code** hashes. Sections 4–7
+and 11 describe today's checked commits. [Structural commits](#structural-commits)
+are the next design for personal history.
 
 For example, after editing Clicker, run the new revision at its old
 label. On a managed native boot `garden run tests.clicker.main main client`
@@ -335,8 +337,8 @@ store from boot to boot and the same tree in every Garden.
   own. Last-writer-wins, which is all the replicator does, is then
   always right: two Gardens never write one key. Section 5 says how the
   heads meet.
-- **The invariant:** a ref points at a commit whose namespace checks
-  (section 6). Main always builds.
+- **Current invariant.** Advancing a local ref requires its namespace
+  to check (section 6) with the compiler doing the advance.
 - **Sessions** are uncommitted work: a base commit and a working root
   namespace, in root 1 of the same store, a plain map. The replicator
   syncs root 0 alone (docs/kvr.md), so a session stays in its Garden. A
@@ -1005,7 +1007,7 @@ flowchart LR
     A --> C["My changes · main"]
     B --> D["Review and merge"]
     C --> D
-    D --> E["Checked commit · main"]
+    D --> E["Merged source · main"]
     E -->|"Resolve my root function"| F["Stage its source hash on the laptop"]
     F --> G["Try, activate and confirm there"]
 ```
@@ -1075,29 +1077,57 @@ before the merge. The [proposed change](lang_plan.md#retired-builtin-declaration
 keeps the declaration readable and diagnoses the missing implementation
 during semantic checking.
 
-```mermaid
-flowchart TD
-    A["Common base, my head and reviewed release"] --> B["Read and verify each tree"]
-    B -->|"Cannot verify"| C["Stop and preserve the inputs"]
-    B -->|"Bindings verified"| D["Merge definitions"]
-    D -->|"Conflict or failed semantic check"| E["Repair in a session"]
-    D -->|"Clean"| F["Checked commit and app index"]
-    E -->|"Resolve, check and commit"| F
-```
-
-Keep the [whole-tree check for commits](#6-the-operations) while we
-[study its scope](lang_plan.md#scope-of-checking). A failed semantic
-check can leave a repair session with **zero name conflicts**. Show
-its diagnostics too. Refuse malformed trees and inconsistent bindings.
+Today a failed semantic check can leave a repair session with **zero
+name conflicts**. Show its diagnostics too. The [commit change](source_plan.md#structural-commits)
+below removes this case.
 If the reader cannot verify the old syntax, keep the original objects
 and use a [compatible reader](lang_plan.md#stored-syntax) for recovery.
 
-**Drafts have their own bases.** Updating `main` leaves my unfinished
-session on its old tree. Today [commit](../lang/graph.c) checks that tree
-before merging with a newer head. A perfectly good edit can therefore
-fail against definitions already replaced on `main`. The
-[draft experiment](source_plan.md#bringing-a-draft-forward) combines
-the edits with the newer head before requiring a successful check.
+### Structural commits
+
+**Milestone 12 design.** Source records what people write. The compiler
+determines what they can run. I can save an unfinished game, merge a
+Garden update and keep drawing in Sketch. I can open the same game
+on another machine after sync and fix it there.
+
+```mermaid
+flowchart LR
+    A["My edits or a reviewed update"] --> B["Verify source and bindings"]
+    B -->|"Source conflict"| C["Resolve in a session"]
+    C --> B
+    B -->|"Representable, no conflicts"| D["Advance main"]
+    D -->|"Check Game"| E["Diagnostic in Game"]
+    D -->|"Build Sketch"| F["Check Sketch and its dependencies"]
+    F --> G["Run at my drawing's label"]
+```
+
+- **Record.** Use the same structural rules for edits, commits,
+  fast-forwards and merged trees. Verify objects, syntax, namespace
+  uniqueness, canonical text, recorded bindings and representation
+  limits, including mirror round trips. Refuse inconsistent data before
+  moving a ref. An unresolved name may lack a recorded edge. Preserve
+  its spelling, including an absolute target such as `@lib.count` after deletion.
+  Never substitute a nearer definition. Type, ownership and executable
+  errors can remain in history.
+- **Merge.** Keep the [ordinary conflict rules](#5-history-sync-and-merge)
+  for competing edits, delete versus edit and accidental rebinding.
+  Removing a function while another person adds a caller can merge.
+  Checking the caller reports the missing target. Only source conflicts
+  need a resolution session. Preserve deterministic parent order and
+  leave idle drafts on their original bases.
+- **Use.** A stored source hash identifies editable work even when a
+  [code hash](#3-identity-text-code-and-source-hashes) cannot be computed.
+  A code hash alone does not establish that a program builds. Check the
+  selected closure for the requested operation. Keep publication,
+  installation, launch and boot checks. A failed build leaves my
+  running version alone. Offer an earlier pin explicitly and never
+  present it as the newly selected source.
+
+Keep whole-tree checking available on request and in the repository
+build. Show diagnostics for the revision and programs actually checked.
+Changing a ref makes no promise about unexamined programs. An older
+compiler may refuse to advance to a revision it can read. Keep its
+local head and the received history available for recovery.
 
 ## 10) Building
 

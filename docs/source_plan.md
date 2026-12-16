@@ -4,8 +4,8 @@
 (step 5c). Keep the packaged desktop runnable until the switch in step 7.
 [Source and boot contracts](source.md) · [Composition in G](system.md)
 
-In parallel, [keep personal work across updates](#keeping-personal-work-across-updates)
-on the current desktop.
+In parallel, [save unfinished work](#structural-commits) and keep using
+[Sketch](running.md#sketch) on the current desktop.
 
 ## Where it stands
 
@@ -65,28 +65,57 @@ recovery with compatible source.
    missing ancestry and [independent activation](machines_plan.md#one-account-across-instances).
    Stop on missing history before merging unrelated trees.
 
+### Structural commits
+
+**Next for milestone 12.** [Save the game, update Garden, run Sketch](source.md#structural-commits).
+Use one disposable development profile. Draw a stroke, commit a type
+error in an unrelated game, merge a reviewed release and restart.
+Reopen Sketch at the same label with the drawing intact. Find the
+error at the saved revision, fix it and run the game. Preserve a live
+cell and the active boot selection throughout the source update.
+
+1. **Separate discovery from commit.** Browse declarations at one
+   revision. Let the launcher request a checked target when needed.
+   Keep healthy entries usable beside a broken one. Show its name and
+   diagnostic without a stale hash. Cover two records for one program,
+   a target other than `main`, another schema and an unlisted program.
+   Exercise CLI and MCP listing and launch across a moving ref.
+   Compare cold and repeated listings with the [index](source.md#11-apps-what-a-person-or-an-agent-can-pick).
+   Rechecking every record on every listing was [expensive](measurements/source-commit.md).
+   Try ordinary Source queries and launcher-owned presentation first.
+   Let Home choose what to show and ordinary G launchers supply arguments.
+   Retire the compiler's special `App` handling
+   only once its consumers have a simpler replacement.
+2. **Remove work from ref advancement.** With discovery independent,
+   remove eager index writes, repair and index limits from the commit
+   path. Preserve the [store contract](store.md) and sharing's use of
+   the same scratch memory. Remove semantic checks from commit, merge
+   and fast-forward together. Update the [operations](source.md#6-the-operations),
+   language reference, run guide and tests in that change. After removal
+   of `std.mailbox.open`, merge the personal caller and require `E007`
+   on check. A competing edit still gives status 3. Repeat across sync
+   with two current readers and test refusal by an older reader.
+3. **Expose source identity independently.** When a named definition
+   fails to type-check, reuse the source hash in the graph listing.
+   Exercise a broken shared dependency, an unaffected program and an
+   older pin. Keep sharing editable history separate from publishing
+   a runnable program.
+4. **Then measure named builds.** Compare loading a whole tree with
+   resolving the selected name once and using the existing
+   [closure reader](../lang/share.c) for local and pinned source.
+   Verify identical bindings, diagnostics and output before combining paths.
+
 ### Bringing a draft forward
 
-**Experiment.** A draft adds `fn title -> str = sheet.COLOR`. On its
-base, `COLOR` is an integer. On the new head it is a string. The draft
-should be able to use the new definition without retyping the function.
+First try ordinary commit and merge under the new rule. A draft adds
+`fn title -> str = sheet.COLOR` on an integer base. The new head defines
+a string. The intermediate commit can keep the type error and the merge
+can resolve it without retyping. No refresh command is needed for this.
 
-Use the existing three-way merge on the original base, working tree
-and newer head. Preserve full names and detect rebinding. Compare two
-ways to request the same operation against today's commit-first path.
-
-- **Refresh explicitly.** Put the result in a fresh session based on
-  the newer head. Keep the original draft. The result can need repair.
-- **Combine at commit.** When the head moved, merge before checking
-  and try one commit on that head. This loses the separate commit on
-  the draft's old base. Measure what that costs in history and review.
-
-Neither option rewrites idle sessions when a ref moves. Keep both
-parents of an existing pending merge and the deterministic merge of
-published commits. Test a stale head during the operation, conflicting
-edits, unresolved names, a nearer name that would capture a reference,
-no free session and restart. Keep the original work recoverable on
-refusal. Count tree reads, checks and writes before choosing a default.
+For a real conflict, change 7 to 8 in the draft and to 9 on the head.
+Resolve to 11, restart and commit. Check both parents, a second head
+move and preservation on refusal. Retrying against the unchanged base
+can repeat the same conflict forever. Keep the existing merge session.
 
 ## Launching an unfamiliar program
 
