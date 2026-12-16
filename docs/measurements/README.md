@@ -8,6 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
+| Named Sketch file, M5 Max, 65,296–65,408 segments | 652,993–654,113 body bytes per lift. Median synchronous saves of 22.68 and 48.55 ms in two runs. | [Dec 16, named Sketch files](sketch-files.md) |
 | Sketch, M5 Max, 65,280 segments | Medians of 29.24 ms from press to frame, 9.49 ms to commit and 183.06 ms from main to first frame. | [Dec 16, Sketch](sketch.md) |
 | G program arguments, M5 Max | Reader 282.87 µs, writer 268.97 µs and five mixed grants 291.69 µs including exit and await. Mixed grants save 70,260 bytes of peak sampled charge. | [Dec 15, owned arguments](program-arguments.md) |
 | G, 64 MiB in memory, M5 Max | Fragmented replication input 2.06 ms, file staging 1.15 ms, QUIC stream send and ACK 26.69 ms. Medians of six boots. | [Dec 14, byte transfers](g-blit-streams.md) |

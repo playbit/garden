@@ -1,14 +1,13 @@
-fn run window std.ui.Window, subscription drawing.Drawing = {
+fn run window std.ui.Window, d ref drawing.Drawing = {
   var w = window
-  var d = subscription
-  begin (ref d)
+  begin d
   loop {
     if std.ui.due () then {
       if dirty then publish (ref w)
       std.ui.frame (ref w) { screen (u64 SOFT) { } }
     }
     select {
-      recv w.inbox msg => handle (ref d) (try msg)
+      recv w.inbox msg => handle d (try msg)
       recv d.updates batch => update (try batch)
     }
   }

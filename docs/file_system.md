@@ -1088,6 +1088,7 @@ Logical interface, independent of the wire encoding:
 
 ```text
 open(parent, path, mode, expected_revision?) -> File
+replace(resolved_file_ref, expected_revision) -> File
 read(file, offset, length, destination) -> count
 write(file, offset, bytes) -> count
 info(file) -> FileInfo
@@ -1136,6 +1137,14 @@ writes in `WRITE` mode publishes an empty blob. Section 4 also defines how
 to create an alias without first writing a body. A metadata patch distinguishes an
 omitted field, a supplied value and an explicit clear. Blob metadata is
 read-only through `setinfo`.
+
+`std.fs.replace` opens a conditional `WRITE` handle by resolved FileRef.
+This lets a launcher grant just the drawing subtree, including write
+access to its root body. The G service accepts `LOOKUP` with mode `WRITE`
+only for an existing in-scope file in this filesystem, with a nonzero
+expected revision. It refuses the permanent filesystem root and alias
+entries. Ordinary write checks apply at open and publication. A rename
+preserves the FileRef and changes the revision, so reopen after a rename.
 
 ### Publication
 

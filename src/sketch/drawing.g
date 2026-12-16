@@ -59,10 +59,15 @@ fn sent r ref Reader, count int, ok bool = {
   r.next = n
 }
 
+fn valid s Stroke -> bool = int s.x < SIDE && int s.y < SIDE && int s.x1 < SIDE && int s.y1 < SIDE && int s.radius <= THICK && int s.ink <= ERASER
+
 -- Save on lift. Filling the page closes input, so save that segment immediately.
-fn serve edits rchan Edit, joins rchan Join, initial int, read (fn int, int -> arr Stroke), append (fn Stroke), save (fn) = {
+-- Only the launcher can check or retry a save after input closes. The
+-- callback reports whether all delivered lines are now durable.
+fn serve edits rchan Edit, joins rchan Join, initial int, checks opt rchan T, read (fn int, int -> arr Stroke), append (fn Stroke), save (fn opt T -> bool) = {
   var count = initial
   var saved = count
+  var control = checks
   var input = Some edits
   if count >= LIMIT then input = None
   var a = Reader { }
@@ -71,6 +76,9 @@ fn serve edits rchan Edit, joins rchan Join, initial int, read (fn int, int -> a
     let left = ready (ref a) count
     let right = ready (ref b) count
     select {
+      recv control request => if let check = request then {
+        if save (Some check) then saved = count
+      } else control = None
       recv joins request => if let j = request then {
         let reader = Reader { out = Some (clone j.out), opening = true }
         if j.second then b = reader else a = reader
@@ -78,12 +86,9 @@ fn serve edits rchan Edit, joins rchan Join, initial int, read (fn int, int -> a
       send left (read a.next (end (ref a) count)) ok => sent (ref a) count ok
       send right (read b.next (end (ref b) count)) ok => sent (ref b) count ok
       recv input request => if let edit = request then match edit {
-        Lift => if saved != count then {
-          save ()
-          saved = count
-        }
+        Lift => if saved != count && save None then saved = count
         Line s => {
-          if int s.x >= SIDE || int s.y >= SIDE || int s.x1 >= SIDE || int s.y1 >= SIDE || int s.radius > THICK || int s.ink > ERASER then {
+          if !valid s then {
             print "sketch: ignored invalid stroke\n"
             continue
           }
@@ -91,7 +96,7 @@ fn serve edits rchan Edit, joins rchan Join, initial int, read (fn int, int -> a
           count = count + 1
           if count == LIMIT then {
             input = None
-            save ()
+            if save None then saved = count
           }
         }
       } else input = None
@@ -102,7 +107,13 @@ fn serve edits rchan Edit, joins rchan Join, initial int, read (fn int, int -> a
 -- The collaboration and display recovery fixtures own disposable sessions.
 fn disposable edits rchan Edit, joins rchan Join = {
   var paper = buffer Stroke
-  serve edits joins 0 { lo hi => copy paper[lo..hi] } { s => push paper s } { }
+  serve edits joins 0 (nochecks ()) { lo hi =>
+    copy paper[lo..hi]
+  } { s =>
+    push paper s
+  } { _ =>
+    true
+  }
 }
 
 fn start -> Book, cell = {
@@ -111,3 +122,5 @@ fn start -> Book, cell = {
   let service = try spawn cell disposable edits joins
   Book { edit, join }, service
 }
+
+fn nochecks -> opt rchan bool = None

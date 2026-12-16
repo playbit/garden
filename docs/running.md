@@ -1135,6 +1135,17 @@ with the kit window and a subscription. To test this, build the
 The test transfers the entry to a second store and opens the installed
 pin in Home after restarting without the publisher, origin or network.
 
+### Named Sketch drawings
+
+Build the [offline origin](#installed-ranges-with-an-offline-origin)
+without `--reader` after `gmake`. Run `python3 tests/sketch-files.py`.
+The [G caller](../src/tests/sketch_files.g) installs `sketch.named`,
+creates two drawings, edits through an alias and edits a private copy.
+It checks conditional saves, a lost reply and retry on a full page.
+The harness changes the source ref and removes the origin. It boots
+offline, cuts power during a save, then checks the pin and every replayed
+segment. [Save measurements](measurements/sketch-files.md)
+
 ### Sketch with two local views
 
 Start the [collaboration fixture](../src/tests/sketch_demo.g) to draw
