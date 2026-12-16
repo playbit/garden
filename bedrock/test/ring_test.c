@@ -6213,7 +6213,7 @@ static void conflicting_commit(enum conflict_op op) {
 
 /* A prepared rewrite still borrows page zero. Fail pressure before
  * losing our only resident copy, including after cancellation. */
-static void damaged_prefix(void) {
+static void damaged_prefix(bool cold) {
     space_test_limit = 1; /* no disposable shadow frame */
     struct cell* a = bedrock_cell(1);
 
@@ -6234,6 +6234,15 @@ static void damaged_prefix(void) {
     }
     uint64_t           free = store_available();
     struct ostore_pair pair = store_edit(space, 0)->pair;
+    struct sys_slot    pressure = {
+        .op = SYS_OP_SPACE_PREPARE, .a = SYS_SPACE_VA, .b = SYS_RIGHT_READ
+    };
+    if (cold) {
+        CHECK(!mail_op(0, pressure) && store_edit(space, 0)->work.rec);
+        space_test_limit = 0;
+        pressure.a = va;
+    }
+    uint64_t gen = store_flush_target();
     pause_commit(op);
     CHECK(store_edit(space, 0)->work.rec && !store_edit(space, 1)->work.rec);
     /* Damage only the private node. The old base is still readable. */
@@ -6241,16 +6250,24 @@ static void damaged_prefix(void) {
         m.corrupt_node[i] = store_edit(space, 0)->work.leaf.place[i] & OSTORE_PLACE_PAGE;
         CHECK(m.corrupt_node[i]);
     }
-    struct sys_slot pressure = {
-        .op = SYS_OP_SPACE_PREPARE, .a = SYS_SPACE_VA, .b = SYS_RIGHT_READ
-    };
-    CHECK(mail_op(0, pressure) == SYS_E_IO);
-    m.corrupt_node[0] = m.corrupt_node[1] = 0;
-    m.corrupt_reads = true;
-    CHECK(!grant_at(0, va) && store_space_state(space)->units == 2);
+    CHECK(mail_op(0, pressure) == SYS_E_IO && !grant_at(0, va));
+    if (cold) {
+        /* Repair before admission. The live reload failure alone must
+         * still refuse this attempt, even after a successful reread. */
+        m.corrupt_node[0] = m.corrupt_node[1] = 0;
+        CHECK(!mail_op(0, pressure));
+        CHECK(finish_commit() == SYS_E_IO && store_flush_target() == gen);
+        CHECK(store_edit(space, 0)->work.rec && store_available() == free);
+        CHECK(mail_op(1, op) > 0);
+        CHECK(mapped_block(0, va, 1)[0] == 11 && mapped_block(0, va, 1)[SYS_PAGE_SIZE] == 60);
+        return;
+    }
+    CHECK(store_space_state(space)->units == 2);
     trace_fault(0, va, false, false);
     CHECK(mapped_block(0, va, 1)[0] == 11 && mapped_block(0, va, 1)[SYS_PAGE_SIZE] == 60);
-    CHECK(finish_commit() == SYS_E_IO);
+    CHECK(finish_commit() == SYS_E_IO && store_flush_target() == gen);
+    m.corrupt_node[0] = m.corrupt_node[1] = 0;
+    m.corrupt_reads = true;
     CHECK(store_available() == free && !memcmp(&pair, &store_edit(space, 0)->pair, sizeof pair));
     CHECK(store_edit(space, 0)->refresh && !store_edit(space, 0)->work.rec);
     /* Eviction detached the writer. The fault above installed a read grant. */
@@ -7478,7 +7495,10 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
             world_end();
             run_start(bytes, size, seed);
         }
-        damaged_prefix();
+        damaged_prefix(false);
+        world_end();
+        run_start(bytes, size, seed);
+        damaged_prefix(true);
         world_end();
         run_start(bytes, size, seed);
         evicted_commit();

@@ -677,6 +677,21 @@ static uint32_t unit_victim(int small, uint32_t keep) {
 static void    window_detach(struct cell* c, uint32_t w);
 static int64_t unit_stage(uint32_t u, struct store_edit* edit);
 
+enum { FROZEN = 1, WAITERS = 2, CHECK_CLOSE = 4, CHECK_FAILED = 8 };
+
+/* A peer may discover damage behind the preparation cursor. The
+ * publisher will not read payload again. Refuse this freeze even if
+ * the frame survives or a later read succeeds. Thaw clears the error. */
+static int64_t edit_read(
+    uint32_t space, const struct store_edit* e, uint8_t* dst, struct ostore_block* node) {
+    if (store_reload(e, dst, node) >= 0)
+        return 0;
+    struct object* o = object_at(store_space_state(space)->object);
+    if (o->freeze)
+        o->freeze |= CHECK_FAILED;
+    return SYS_E_IO;
+}
+
 /* Unit u evicted: every window onto it, in every cell, loses its grant,
  * so that the cell's next access there exits and loads the block again
  * (window_fill). Linux retires the old translation before revoke returns.
@@ -708,7 +723,7 @@ static int64_t unit_evict(uint32_t u) {
          * A frozen writer may already have staged the replacement. It
          * can borrow pages from the base and have pages of its own. */
         if (e->work.rec) {
-            if (store_verify_edit(e) < 0)
+            if (edit_read(space, e, NULL, NULL) < 0)
                 return SYS_E_IO;
         } else {
             e->refresh = true;
@@ -937,7 +952,7 @@ static uint32_t unit_read(
     }
     uint8_t* data = small ? staged : unit_pages(u);
     int64_t  r = pin  ? store_pin_read(&pin->saved, data, &nodes[u])
-               : edit ? store_reload(edit, data, &nodes[u])
+               : edit ? edit_read(space, edit, data, &nodes[u])
                       : store_block_read(space, index, data, &nodes[u]);
     if (r < 0) {
         *err = SYS_E_IO;
@@ -1663,8 +1678,6 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
 /* The stopped caller holds the Space capability throughout its op. Its
  * object, in the fixed address reservation in cap.c, cannot be recycled.
  * Sleep on that object without the lock, then resolve the request again. */
-enum { FROZEN = 1, WAITERS = 2, CHECK_CLOSE = 4 };
-
 static void freeze_wait(struct object* o) {
     o->freeze |= WAITERS;
     uint32_t seen = o->freeze;
@@ -2269,7 +2282,7 @@ static int64_t commit_prepare(struct cell* c, const struct commit* tx) {
                     bedrock_die("bug: lost resident edit");
                 if (unit_stage(u, e) < 0)
                     return SYS_E_IO;
-            } else if (store_verify_edit(e) < 0) {
+            } else if (edit_read(space, e, NULL, NULL) < 0) {
                 return SYS_E_IO;
             }
         }
@@ -2485,6 +2498,10 @@ static int64_t commit_admit(
         if (frozen) {
             if (memcmp(tx, frozen, sizeof *tx))
                 return SYS_E_INVALID;
+            for (uint32_t i = 0; i < tx->count; i++) {
+                if (object_at(tx->objects[i])->freeze & CHECK_FAILED)
+                    return SYS_E_IO;
+            }
         } else {
             struct object* busy = commit_conflict(tx);
             if (busy) {

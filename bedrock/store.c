@@ -843,14 +843,9 @@ void store_forget(uint32_t space, struct store_edit* e) {
     returned = e;
 }
 
-int64_t store_reload(struct store_edit* e, uint8_t* dst, struct ostore_block* node) {
+int64_t store_reload(const struct store_edit* e, uint8_t* dst, struct ostore_block* node) {
     locked();
-    return ostore_reload(&st, &e->work, dst, node);
-}
-
-int64_t store_verify_edit(const struct store_edit* e) {
-    locked();
-    return ostore_reload(&st, &e->work, NULL, &st.scratch) < 0 ? SYS_E_IO : 0;
+    return ostore_reload(&st, &e->work, dst, node ? node : &st.scratch);
 }
 
 int64_t store_space_grow(uint32_t space, uint64_t blocks) {

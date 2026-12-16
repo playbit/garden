@@ -420,8 +420,11 @@ This moves today's check earlier. It lets a second writer publish even
 when the whole image has spilled. It also [widens the interval](measurements/commit-preparation.md#verification)
 in which media damage can escape this commit and can change which error
 appears first. A freeze excludes logical rewrites only. Refuse the save
-if the data cannot be verified. Damage introduced after the check can
-first surface on a later verified read. Test both timings.
+if the data cannot be verified. A peer can detect damage behind the
+cursor when dropping a staged dirty frame or reloading working bytes.
+Record that failure on the Space freeze and refuse final admission
+even if a later read succeeds. Thaw clears the failure. Undetected
+damage introduced after the check can first surface on a later read.
 
 ### Let another writer finish
 
@@ -600,8 +603,11 @@ thread cannot yet enter that interval.
 
 ### Remaining work in 7c
 
-**7c.2 is in place.** [Space ownership](measurements/space-freeze.md)
-builds on [shared installation](measurements/leaf-installation.md).
+[Space ownership](measurements/space-freeze.md) and
+[frozen verification](measurements/frozen-verification.md) build on
+[shared installation](measurements/leaf-installation.md). Each edit now
+gets one turn with the publisher free. Each attempt checks earlier
+spills again, even when the leaf is unchanged.
 The [three studies](measurements/atomic-commit-studies.md) tested separate
 images. Keep the 1,024-block ceiling throughout 7c.
 
@@ -611,12 +617,8 @@ images. Keep the 1,024-block ceiling throughout 7c.
    concurrent volunteers, flush start and finish and two continuous
    writers. Account for the measured two-cell Hello cost before adoption.
    Land the mechanism with a measured caller.
-2. **Integrate both in the cell commit path.** Move spill verification
-   alongside encoding ahead of the publisher. Preserve checks on
-   reload and retry. Count source hashes, data checks and sparse node
-   reads against 7c.1, including unchanged leaves, bad copies, eviction
-   after encoding and late refusal. Budget pages processed and positions
-   visited, including skips and discards. Resume at the cursor. Bound
+2. **Bound the work around the decision.** Budget pages processed and
+   positions visited, including skips and discards. Resume at the cursor. Bound
    revocation, path and family work, settlement, retirement, cancellation,
    cleanup and notification too. Retain the indivisible decision with
    hold transfer and the indivisible root switch with metadata.

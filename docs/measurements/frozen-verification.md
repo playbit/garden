@@ -29,7 +29,9 @@ rollback. A staged eviction reads the working leaf with second-copy
 fallback. The three pages here are specific to this layout. A whole
 replacement can cost one 512-page read at eviction. A frame that stays
 resident needs neither read. Losing a clean, reloadable frame needs
-no new check. Every actual reload still verifies.
+no new check. Every actual reload still verifies. A failed check of
+working data during a freeze also refuses that save, even when a
+subsequent read succeeds.
 
 Each resident node gains 24 bytes for its two places and check, 24 KiB
 over the minimum pool of 1,024 frames. The allocation and room check
@@ -49,8 +51,9 @@ Count only the large writer inside its attempt. Count nonzero source
 page hashes, payload page checks and level-one node copy checks
 including prefetch. Two boots per case and build, reversing order.
 Both builds release and immediately reacquire between edits. The
-instrumented images predate a shortcut for unchanged leaves, which
-these saves did not contain.
+instrumented images predate the unchanged-leaf shortcut and the
+propagation of failed working reads to final admission. All leaves
+changed and all reads succeeded in these runs.
 
 | Work | Main dense | Prepared dense | Main sparse | Prepared sparse |
 |---|---:|---:|---:|---:|
@@ -91,3 +94,12 @@ Encoding refills the frame's node before publication. Recovering the
 old sparse places for 17 costs one read. The cold spill needs its new
 sparse places again after verification, costing the other. Neither
 requires a per-edit array of 512 places.
+
+## Hello
+
+Six alternating pairs of uninstrumented images with one Hello cell,
+one million synchronous and one million batched NOPs each. Median
+and range in ns. Main took 1,146.5 (1,122–1,202) synchronous and
+5 (5–5) batched. Frozen verification took 1,150 (1,124–1,191) and
+5 (5–6). These runs include the final refusal check. Another
+incognito guest ran commit workloads concurrently.
