@@ -231,25 +231,30 @@ with an independently reviewed offline pairing protocol. Pass the
 that path for enrollment. Start with one transport. Ethernet, multicast
 discovery, Bluetooth and RDMA can wait for callers with measured needs.
 
-1. **Save and run a program.** Try this on a disposable
-   [local filesystem](running.md#local-file-service) with a fresh File ID
-   range. Have an [ordinary G caller](system.md#what-a-program-needs)
-   supply a scoped [filesystem session](../src/std/fs.g). Start with
-   a small launcher that Home can call. Keep any temporary C bridge to
-   grant delivery alone. Leave the desktop `Services` list, default
-   app grants and `fsclient` role unchanged.
+1. **Save and run a program.** The [local trial](running.md#local-file-service)
+   uses [a G caller](../src/tests/saved_program.g) on a disposable filesystem.
+   [`sys.saved_program.save`](../src/sys/saved_program.g) creates an ordinary
+   file of kind `garden.program` and returns its FileRef after synchronous
+   close. The body is exactly 33 bytes. Version 1 is one byte followed by
+   the 32-byte [function source hash](source.md#sharing-source-by-hash).
+   Keep the Source pin separately. Copying the file retains no program.
 
-   Write a bounded, versioned record containing the exact function hash
-   of an installed Source pin. Keep the pin. Save the record's FileRef,
-   rename the file and reboot offline. On an explicit Run, use the
-   read-only session for that filesystem, look up the File ID and check
-   both IDs on the pinned result. Read that revision once and launch
-   the selected hash through the ordinary checked start. The launched
-   program gains no access to the index. Reuse the old path and verify
-   it cannot redirect the launch. Delete the original and verify the
-   reference fails. Try the same File ID on another mount, an out-of-scope
-   record, malformed data and a missing pin. Copying the record alone
-   promises no retention.
+   On Run, the caller supplies a read-only session scoped to Programs.
+   Lookup pins a revision. Check both IDs on that result because another
+   mount can issue the same number and lookup can follow an alias. Only
+   Run sends the validated hash to the starter. The test gateway uses the
+   [checked start](source-build.md) with no index grant. Home has no new
+   grants or UI.
+
+   ```mermaid
+   flowchart LR
+       P["Run Game"] -->|"Read-only session and (A, 101)"| F["sys.fs"]
+       F -->|"Pinned reader and file info"| R["Check IDs, kind and body"]
+       R -->|"Function source hash"| G["Test gateway"]
+       G -->|"Link pinned source"| S["Source"]
+       S -->|"Checked binary hash"| G
+       G -->|"Start game"| I["Init"]
+   ```
 2. **Found a personal Space offline.** Today [private creation](../src/sys/fs/create.g)
    and the [founding journal](../src/sys/fs/membership/journal.g) depend
    on a confirmed account. Specify an account-independent founding proof,

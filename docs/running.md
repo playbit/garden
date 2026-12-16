@@ -1246,6 +1246,15 @@ a synchronous close, boots stored roots with and without the service, boots a pa
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
 
+Run `python3 tests/saved-program.py` for [Spaces step 1](spaces.md#implementation-plan).
+Three boots use one disposable disk and no NIC. Install two Source pins,
+save one as `Programs/Game`, rename it and reuse its path for the other.
+Remove the original function from the current tree. On the last boot,
+launch by the saved FileRef, inspect the app's grants and check that
+deleting the file leaves the Source pin installed. The test also checks
+a colliding File ID on another mount, scope, aliases, a concurrent edit,
+invalid records and an absent pin.
+
 The [training caller](../src/tests/fs_training.g) gives a separately built
 [trainer](../src/tests/fs_trainer.g) a read-only input subtree and a
 writable output subtree. The trainer averages four samples, stores its
