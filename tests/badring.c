@@ -36,6 +36,7 @@ static void send(int64_t compositor, uint32_t kind) {
     struct scene_msg_client m;
     memset(&m, 0, sizeof m);
     m.kind = kind;
+    cell_msg_recv(compositor, 1);
     if (cell_msg_send(compositor, &m, sizeof m, NULL, 0, 0) != 0) {
         fail("a message to the compositor");
     }

@@ -58,6 +58,7 @@ static int64_t exit_code(uint32_t slot, uint32_t incarnation) {
         const struct sys_event* e = cell_event_wait();
         if (e->endpoint == (uint64_t)boot_cap && e->kind == SYS_EVENT_MESSAGE) {
             struct sys_boot_message m;
+            cell_msg_recv(boot_cap, 1);
             boot_message(e, &m);
             cell_event_done();
             if (m.kind == SYS_BOOT_EXITED && m.cell == slot && m.incarnation == incarnation) {
@@ -515,6 +516,7 @@ static void old_owner(void) {
 
 void cell_main(const struct sys_boot_info* boot) {
     boot_cap = (int64_t)boot->boot_cap;
+    cell_msg_recv(boot_cap, 1);
     read_boot();
     self_look(); /* init's own share, which a start that names none takes a part of */
     const char* name = binaries[0].path;

@@ -11,6 +11,7 @@ static int64_t mailbox(int64_t* gift) {
 }
 
 static const struct sys_event* message(int64_t h) {
+    cell_msg_recv(h, 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)h)

@@ -9,12 +9,12 @@
  * was served while the hog holds what it took. Then the hog drops every
  * handle and takes the same again: what it gave back is its to have.
  * Last, a cell it spawns has no share of its own (bedrock/bedrock.h, cell_share),
- * and neither has one that cell spawns, and each is a megabyte of the
- * hog's share itself: a spawn while the hog holds its share is refused,
- * a cell spawned after the hog dropped 8 MiB gets those less its own
- * megabyte and the hog none of them, a cell that a cell it spawns then
+ * and neither has one that cell spawns. Each start costs at least a MiB.
+ * A spawn while the hog holds its share is refused,
+ * a cell spawned after the hog dropped 12 MiB gets those less its own
+ * charge and the hog none of them, a cell that a cell it spawns then
  * spawns gets less again, by its spawner, and once they are ended by the
- * drop of a Cell handle the hog has the 8 MiB again, but 64 KiB it
+ * drop of a Cell handle the hog has the 12 MiB again, but 64 KiB it
  * leaves for a step of its table of handles. Its
  * exit code is 0 when the neighbour got its memory, the second taking
  * was the first's and the spawned cells got what the hog left.
@@ -175,7 +175,7 @@ static void between(void) {
 
 /* The spawned cell ended by the drop of its Cell handle: 1 once the close
  * of the SEND end is heard, by when Bedrock has freed everything its holder
- * held, the megabyte the cell was with it. A cell it spawned is stopped
+ * held, the cell's own charge with it. A cell it spawned is stopped
  * by then and ends a moment later: the one that goes through entry 2
  * gave that cell the SEND end, so the close is that cell's end, the later
  * of the two. */
@@ -190,14 +190,14 @@ static int end_one(int64_t cell, int64_t recv) {
 }
 
 /* What a cell spawned at entry, alone under the hog or with a cell
- * between, got of the 8 MiB the hog dropped: at least a piece, and no
- * more than they leave beside the megabyte each cell is; the hog none
+ * between, got of the 12 MiB the hog dropped: at least a piece, and no
+ * more than they leave after at least a MiB per cell; the hog none
  * while the cell holds it. 1 when that held and the cells ended. */
 static int spawned_took(uint64_t entry, uint64_t cells, uint64_t* kib) {
     int64_t cell;
     int64_t recv;
     if (!spawn_one(entry, &cell, &recv, kib) || *kib < PIECE / 1024
-        || *kib > (2 * PIECE - cells * MIB) / 1024)
+        || *kib > (3 * PIECE - cells * MIB) / 1024)
     {
         put_str("hog: a spawned cell did not get what the hog dropped less the cells' megabytes\n");
         return 0;
@@ -208,12 +208,12 @@ static int spawned_took(uint64_t entry, uint64_t cells, uint64_t* kib) {
     }
     put_str(cells == 1 ? "hog: a cell it spawned got " : "hog: a cell of a cell it spawned got ");
     put_u64(*kib);
-    put_str(" KiB of the 8192 dropped, and the hog none\n");
+    put_str(" KiB of the 12288 dropped, and the hog none\n");
     return end_one(cell, recv);
 }
 
 /* The hog holds its whole share, in pieces of 4 MiB: a cell it spawns
- * is a megabyte of that share, and what the cell may have is what the
+ * costs at least a megabyte of that share, and what the cell may have is what the
  * hog and the cells leave of it. 1 when that held. */
 static int spawned_share(void) {
     if (cell_fork(1, NULL, 0, NULL, 0) != SYS_E_FULL) {
@@ -221,7 +221,8 @@ static int spawned_share(void) {
         return 0;
     }
     put_str("hog: a spawn is refused while the hog holds its share\n");
-    if (cell_cap_drop(held[0]) != 0 || cell_cap_drop(held[1]) != 0) {
+    /* Leave room for two cell starts and at least one 4 MiB object. */
+    if (cell_cap_drop(held[0]) != 0 || cell_cap_drop(held[1]) != 0 || cell_cap_drop(held[2]) != 0) {
         return 0;
     }
     uint64_t one;
@@ -241,9 +242,10 @@ static int spawned_share(void) {
      * objects of 64 KiB are more than the share has, with the step or
      * without. */
     held[0] = cell_mem_create(PIECE);
-    held[1] = cell_mem_create(PIECE / 2);
+    held[1] = cell_mem_create(PIECE);
+    held[2] = cell_mem_create(PIECE / 2);
     int64_t last = cell_mem_create(PIECE / 2 - CRUMB);
-    if (held[0] <= 0 || held[1] <= 0 || last <= 0) {
+    if (held[0] <= 0 || held[1] <= 0 || held[2] <= 0 || last <= 0) {
         put_str("hog: what its spawned cells held did not come back to the hog\n");
         return 0;
     }
@@ -251,7 +253,7 @@ static int spawned_share(void) {
         put_str("hog: the hog took more again than it dropped\n");
         return 0;
     }
-    put_str("hog: the spawned cells ended, and the hog took 8 MiB less 64 KiB again\n");
+    put_str("hog: the spawned cells ended, and the hog took 12 MiB less 64 KiB again\n");
     return 1;
 }
 
@@ -267,6 +269,7 @@ void cell_main(const struct sys_boot_info* boot) {
     if (!take_all(&pieces, &crumbs) || boot->boot_cap == 0) {
         cell_exit(1);
     }
+    cell_msg_recv((int64_t)boot->boot_cap, 1);
     if (cell_msg_send((int64_t)boot->boot_cap, "go", 2, NULL, 0, 0) != 0) {
         put_str("hog: no neighbour to knock on\n");
         cell_exit(1);
@@ -288,6 +291,6 @@ void cell_main(const struct sys_boot_info* boot) {
     put_str(
         same ? "hog: dropped it all and took the same again\n"
              : "hog: what it dropped did not come back\n");
-    int tree = same && pieces >= 2 && spawned_share();
+    int tree = same && pieces >= 3 && spawned_share();
     cell_exit(got && same && tree ? 0 : 1);
 }

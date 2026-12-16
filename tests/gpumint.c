@@ -95,6 +95,8 @@ static int64_t vouch(int64_t to, enum reply_mode mode) {
     {
         fail("counting the delayed reply with no receive credit");
     }
+    if (mode == READY)
+        cell_msg_recv(answer, 1);
     if (mode == CLOSED) {
         (void)cell_cap_drop(answer);
         answer = -1;
@@ -135,6 +137,7 @@ static int ask(struct end* got) {
 /* The stream a minted client is told with its queues. */
 static uint32_t queues(const struct end* c) {
     struct gpu_note n = { .kind = GPU_NOTE_QUEUE };
+    cell_msg_recv(c->recv, 1);
     if (cell_msg_send(c->send, &n, sizeof n, NULL, 0, 0) < 0) {
         fail("asking for a minted client's queues");
     }
@@ -156,8 +159,9 @@ static uint32_t queues(const struct end* c) {
 /* A minted client vouches: the gpu cell ends its stream for the protocol,
  * in a note since it has no queues, and keeps nothing of what came. */
 static void vouch_refused(const struct end* c) {
-    struct gpu_note         n;
-    int64_t                 answer = vouch(c->send, READY);
+    struct gpu_note n;
+    cell_msg_recv(c->recv, 1);
+    int64_t                 answer = vouch(c->send, DELAYED);
     const struct sys_event* e = next(c->recv);
     if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof n) {
         fail("a minted client that vouched was told nothing");
@@ -247,6 +251,7 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("the first stream made is not the highest place");
     }
     vouch_refused(&made[1]);
+    cell_msg_recv(made[2].recv, 1);
     if (cell_msg_send(made[2].send, "?", 1, NULL, 0, 0) < 0)
         fail("posting a short note");
     const struct sys_event* e = next(made[2].recv);

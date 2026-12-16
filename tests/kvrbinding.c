@@ -179,6 +179,7 @@ static void turn(void) {
 /* The new cell holds a second writable tree besides its default store.
  * It runs the real boot sync handler. Hold the ACK behind a live writer. */
 static void live_owner(const struct sys_boot_info* boot) {
+    cell_msg_recv((int64_t)boot->boot_cap, 1);
     const struct sys_event* e = cell_event_wait();
     CHECK(e->kind == SYS_EVENT_MESSAGE && e->endpoint == boot->boot_cap && e->ncaps == 1);
     CHECK(cell_kv_open((int64_t)e->caps[0], &other_db) == 0);
@@ -204,12 +205,14 @@ static void live_owner(const struct sys_boot_info* boot) {
             break;
     }
     CHECK(cell_msg_send(boot->boot_cap, NULL, 0, NULL, 0, 0) >= 0);
+    cell_msg_recv((int64_t)boot->boot_cap, 1);
     while ((e = cell_event_wait())->kind != SYS_EVENT_MESSAGE || e->endpoint != boot->boot_cap)
         cell_event_done();
     cell_event_done();
     CHECK(!kv_abort(s, w));
     cell_sync_idle();
     SAY("raw owner: replacement released writer\n");
+    cell_msg_recv((int64_t)boot->boot_cap, 1);
     while (cell_event_wait()->kind != SYS_EVENT_CLOSED)
         cell_event_done();
 }
@@ -258,6 +261,7 @@ void cell_main(const struct sys_boot_info* boot) {
         return;
     }
     boot_cap = boot->boot_cap;
+    cell_msg_recv(boot_cap, 1);
     read_boot();
     self_look();
     struct kvt       original;

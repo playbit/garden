@@ -18,6 +18,7 @@ static void send(const void* bytes, uint32_t size) {
  * the reply to each phase before writing the next one. */
 static void receive(const uint8_t* expected_bytes, uint32_t size) {
     for (uint32_t at = 0; at < size;) {
+        cell_msg_recv(port, 1);
         const struct sys_event* e = cell_event_wait();
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)port || e->ncaps || !e->size
             || e->size > size - at || memcmp(e->payload, expected_bytes + at, e->size) != 0)

@@ -94,6 +94,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
  * init's, the Instance among them. */
 static void boot_messages(void) {
     for (;;) {
+        cell_msg_recv(boot_cap, 1);
         const struct sys_event* e = cell_event_wait();
         struct sys_boot_message m;
         EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap, "a boot message");
@@ -109,6 +110,7 @@ static void boot_messages(void) {
 /* The next EXITED, which must be of slot with the low 32 bits of
  * incarnation, stopped; READY and ENDED of the counters' handles passed. */
 static void exited(uint32_t slot, uint64_t incarnation) {
+    cell_msg_recv(boot_cap, 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
@@ -130,6 +132,7 @@ static void exited(uint32_t slot, uint64_t incarnation) {
 static volatile const uint64_t* spawn_counter(int64_t rep_r, int64_t rep_s, int64_t* cell) {
     int64_t s = cell_cap_clone(rep_s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(s > 0, "a SEND clone");
+    cell_msg_recv(rep_r, 1);
     *cell = cell_fork(1, NULL, 0, &s, 1);
     EXPECT(*cell > 0, "CELL_FORK of a counter");
     for (;;) {

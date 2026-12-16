@@ -57,6 +57,7 @@ void cell_main(const struct sys_boot_info* boot) {
         movable > 0 && spawn(movable, SYS_RIGHT_SEND | SYS_RIGHT_DUPLICATE) == SYS_E_RIGHTS);
     cell_assert(spawn(end, SYS_RIGHT_SEND | SYS_RIGHT_RECV) == SYS_E_INVALID);
     cell_assert(spawn(end, SYS_RIGHT_RECV) == SYS_E_INVALID);
+    cell_msg_recv(peer, 1);
     int64_t child = spawn(end, SYS_RIGHT_SEND);
     cell_assert(child > 0);
     bool replied = false, finished = false;

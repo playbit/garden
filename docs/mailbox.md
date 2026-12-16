@@ -162,7 +162,7 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
   (`MSG_RECV`, section 4) on E returns `SYS_E_CLOSED` and produces the
   same event, so a pull pushed with a `WAIT` ends the `WAIT` even when
   nobody reads the result. A standing cell's `WAIT` continues until
-  another event arrives, as in the compositor and `tests/wait`. This is
+  another event arrives. This is
   lang.md 4's drain-then-None.
 - **Closed for senders:** no capability with RECV on E exists. `MSG_SEND`
   on F returns `SYS_E_CLOSED`, and the messages queued at E at that moment
@@ -191,9 +191,9 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
   message after `ping` has exited. A client of the compositor that exits
   closes the compositor's end of its Channel: the compositor hears GONE
   and a late frame message to it is refused with `SYS_E_CLOSED`.
-  `tests/wait` beside `tests/hello` holds the boot Channel's endpoint 1, is
-  standing, and waits; `hello` exits, nothing pends, and Bedrock reports the
-  deadlock.
+  `tests/wait` requests one knock on the boot Channel. When its peer
+  `tests/hello` exits without sending one, it consumes CLOSED and waits
+  again without requesting another event. Bedrock reports the deadlock.
 
 ## 3) Sending: depth, pending sends, TAKEN
 

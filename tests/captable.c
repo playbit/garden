@@ -184,6 +184,7 @@ static uint64_t pairs(int64_t m) {
 static uint64_t round_trips(int64_t send, int64_t recv, uint32_t n) {
     uint64_t t0 = cell_ticks();
     for (uint32_t i = 0; i < n; i++) {
+        cell_msg_recv(recv, 1);
         int64_t                 r = cell_msg_send_wait(send, &i, sizeof i, NULL, 0, 0);
         const struct sys_event* e = cell_event_next();
         if (r != 0 || e == NULL || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)recv) {
@@ -262,6 +263,7 @@ static int tree(int64_t m) {
             cell_cap_clone(m, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE),
             cell_cap_clone(send, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE)
         };
+        cell_msg_recv(recv, 1);
         int64_t c = cell_fork(1, NULL, 0, handles, 2);
         if (c == SYS_E_FULL && reserve != 0) {
             if (cell_cap_drop(reserve) != 0) {

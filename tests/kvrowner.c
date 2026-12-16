@@ -146,6 +146,7 @@ static void send_leaf(const uint8_t* key, uint32_t klen, const uint8_t* entry, u
     memcpy(batch + sizeof h, key, klen);
     memcpy(batch + sizeof h + klen, entry, elen);
     struct sync_message apply = { .kind = SYNC_APPLY, .bytes = bytes, .count = 1 };
+    cell_msg_recv(sender, 1);
     CHECK(cell_msg_send(sender, &apply, sizeof apply, NULL, 0, 0) == 0);
 }
 
@@ -180,6 +181,7 @@ static void snapshot_grants(void) {
     struct sys_attachment a = { (uint64_t)grant, SYS_RIGHT_READ, SYS_CAP_MOVE };
     CHECK(cell_msg_send_attached(tx, NULL, 0, &a, 1, 0) == SYS_E_RIGHTS);
     a.rights = snap;
+    cell_msg_recv(rx, 1);
     CHECK(cell_msg_send_attached(tx, NULL, 0, &a, 1, 0) == 0);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
@@ -500,6 +502,7 @@ static int64_t refuse_import(
 }
 
 static uint32_t receive_message(void) {
+    cell_msg_recv(data, 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         CHECK(e->kind != SYS_EVENT_CLOSED || (int64_t)e->endpoint != data);
@@ -511,6 +514,7 @@ static uint32_t receive_message(void) {
         uint32_t n = e->size;
         if (n == 1 && !e->ncaps && e->payload[0] == KVR_STORAGE_RETRY) {
             CHECK(!storage_retry_requested);
+            cell_msg_recv(data, 1);
             storage_retry_requested = 1;
             cell_event_done();
             continue;
@@ -667,7 +671,6 @@ static void stalled_ap(struct kvt* tree) {
     CHECK(!hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, data, 0, 0, 0, 0, 0));
     write_row(tree, 100);
     CHECK(cell_commit(&tree->s->host, 1, SYS_COMMIT_SYNC) > 0);
-    cell_msg_recv(data, 1);
     CHECK(receive_message() == 56 && wire[4] == 105);
     for (unsigned i = 0; i < 4 * SYS_CHANNEL_DEPTH; i++) {
         write_row(tree, 101 + i);
@@ -677,7 +680,6 @@ static void stalled_ap(struct kvt* tree) {
     root_hash(tree, root);
     int before = hints;
     control_frame(103, NULL, 0);
-    cell_msg_recv(data, SYS_CHANNEL_DEPTH);
     expect_frame(104, 8);
     CHECK(hints == before);
     control_frame(104, NULL, 0);

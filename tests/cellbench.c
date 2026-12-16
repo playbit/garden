@@ -63,12 +63,15 @@ static void wait_flag(_Atomic uint32_t* flag, uint32_t value) {
 }
 
 static void peer_run(int64_t ep) {
+    cell_msg_recv(ep, 1);
     check(receive(NULL) == 0);
     for (uint64_t seq = 0; seq < ROUNDS; seq++) {
+        cell_msg_recv(ep, 1);
         check(cell_msg_send_wait(ep, &seq, sizeof seq, NULL, 0, 0) == 0);
         check(receive(NULL) == seq + 1);
     }
     uint64_t seq = ROUNDS;
+    cell_msg_recv(ep, 1);
     check(cell_msg_send_wait(ep, &seq, sizeof seq, NULL, 0, 0) == 0);
     int64_t cap;
     check(receive(&cap) == 0);
@@ -78,6 +81,7 @@ static void peer_run(int64_t ep) {
     struct feedback* f = cell_mem_map(report, NULL);
     int64_t          copy = cell_cap_clone(report, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     uint64_t         greeting = 0;
+    cell_msg_recv(ep, 2); /* one start per mapping size */
     check(f && copy > 0 && cell_msg_send_wait(ep, &greeting, 8, &copy, 1, 0) == 0);
     for (uint32_t phase = 1; phase <= 4; phase++) {
         if (phase % 2 == 1) {
@@ -217,10 +221,12 @@ void cell_main(const struct sys_boot_info* boot) {
     check(started->kind == SYS_EVENT_READY);
     cell_event_done();
     uint64_t seq = 0;
+    cell_msg_recv(ep, 1);
     check(cell_msg_send_wait(ep, &seq, sizeof seq, NULL, 0, 0) == 0);
     check(receive(NULL) == 0);
     uint64_t start = cell_ticks();
     for (seq = 1; seq <= ROUNDS; seq++) {
+        cell_msg_recv(ep, 1);
         check(cell_msg_send_wait(ep, &seq, sizeof seq, NULL, 0, 0) == 0);
         check(receive(NULL) == seq);
     }
@@ -232,11 +238,13 @@ void cell_main(const struct sys_boot_info* boot) {
     check(m != NULL);
     int64_t clone = cell_cap_clone(cap, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     seq = 0;
+    cell_msg_recv(ep, 1);
     check(clone > 0 && cell_msg_send_wait(ep, &seq, sizeof seq, &clone, 1, 0) == 0);
     int64_t report;
     check(receive(&report) == 0);
     struct feedback* f = cell_mem_map(report, NULL);
     check(f != NULL);
+    cell_msg_recv(ep, 1);
     unmap(ep, m, f, 128 * MIB, 1);
     unmap(ep, m, f, 1024 * MIB, 3);
     check(receive(NULL) == ROUNDS + 2);

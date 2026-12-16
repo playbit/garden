@@ -66,6 +66,7 @@ static void hear(void) {
         fail("an event that is not a knock on the GPU port");
     }
     cell_event_done();
+    cell_msg_recv(port, 1);
     knocks_heard++;
 }
 
@@ -189,6 +190,7 @@ static void say_trips(const char* what, uint64_t whatlen, uint64_t ticks, uint64
 /* Init's two boot messages: the ring and the port's Channel. */
 static void take_boot(int64_t boot) {
     int64_t mem = 0;
+    cell_msg_recv(boot, 2);
     while (mem == 0 || port == 0) { /* Bound: init sends two */
         const struct sys_event* e = cell_event_wait();
         struct sys_boot_message m;
@@ -224,6 +226,7 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("no boot Channel: run with gpu=<this cell>");
     }
     take_boot((int64_t)boot->boot_cap);
+    cell_msg_recv(port, 1);
     /* vzrun writes the hello when it has mapped the ring, and knocks. */
     while (gpu_load(&ring->hello.magic) != GPU_MAGIC) {
         hear();

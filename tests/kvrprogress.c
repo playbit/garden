@@ -22,6 +22,8 @@ static const struct sys_event* next(void) {
 }
 
 static void expect(uint32_t kind, int64_t handle) {
+    if (kind == SYS_EVENT_MESSAGE)
+        cell_msg_recv(handle, 1);
     const struct sys_event* e = next();
     CHECK(e->kind == kind && e->endpoint == (uint64_t)handle);
     if (kind == SYS_EVENT_ENDED) {
@@ -211,6 +213,7 @@ void cell_main(const struct sys_boot_info* boot) {
             application(port, grant);
         return;
     }
+    cell_msg_recv((int64_t)boot->boot_cap, 2);
     for (int i = 0; i < 2; i++) {
         const struct sys_event* e = next();
         struct sys_boot_message m;
@@ -228,6 +231,7 @@ void cell_main(const struct sys_boot_info* boot) {
     uint64_t root[2];
     grants[1] = cell_space_create(cell_store_handle(), 1, 0, root);
     CHECK(grants[1] > 0 && cell_commit(&grants[1], 1, 0) > 0);
+    cell_msg_recv(port, 1);
     int64_t app = cell_fork(1, NULL, 0, grants, 2);
     CHECK(app > 0);
     probe(port);
