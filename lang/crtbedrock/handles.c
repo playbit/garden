@@ -188,6 +188,7 @@ static void g_out_sent(struct g_xfer* x) {
                     g_bedrock_room_gone(ch);
                 }
                 if (ch->bedrock_r == moved) {
+                    g_mail_forget(moved);
                     g_reader_left(ch, x);
                     g_settled(ch);
                     ch->bedrock_r = 0;
@@ -281,6 +282,7 @@ G_RT void g_msg_in(uint32_t tag, void* p, struct g_xfer* x, int take, const stru
 /* The capabilities of a message nobody here takes, retired. */
 static void g_xfer_retire(const struct g_xfer* x) {
     for (uint32_t i = 0; i < x->n; i++) { /* Bound: SYS_MSG_CAPS */
+        g_mail_forget((int64_t)x->caps[i].handle);
         g_bedrock_drop(x->caps[i].handle);
     }
 }
@@ -336,8 +338,7 @@ G_COLD void g_bedrock_last_w(struct g_chan* ch) {
 }
 
 G_COLD void g_bedrock_last_r(struct g_chan* ch) {
-    if (ch->duplex)
-        g_mail_forget(ch->bedrock_r);
+    g_mail_forget(ch->bedrock_r);
     /* With the writer alive the slot stays in Bedrock, so dropping it cannot
      * retire a pull. Only a reader that asked may cancel the shared credit. */
     if (ch->bedrock_r && ch->bedrock_r == ch->bedrock_w && ch->credits
