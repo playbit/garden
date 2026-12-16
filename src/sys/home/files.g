@@ -74,7 +74,7 @@ fn ask action Action = {
       return
     }
   }
-  if action == Create && !pinned then {
+  if action == Create then {
     if std.ap.equal source (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex source) "" then done (Some std.fs.Unavailable)
   } else dispatch action
 }
@@ -88,7 +88,7 @@ fn done result opt std.fs.Status = {
   }
   if status == std.fs.Ok || committed || unsaved then {
     editing = Browse
-    std.ui.letgo ()
+    if visible then std.ui.letgo ()
   }
   std.ui.again ()
 }
@@ -105,7 +105,8 @@ fn edit action Action, name str = {
 
 fn error -> str = {
   use std.fs
-  if unsaved then return "Changes are still in memory. Save before switching."
+  if unsaved && status == fs.Busy then return "Finish a stroke to save before switching."
+  if unsaved && status != fs.Stale then return "Changes are still in memory. Save before switching."
   if committed then return "File saved. Could not open the drawing."
   match status {
     fs.Stale => "The view closed unexpectedly. Select the drawing to reopen it."
@@ -127,6 +128,7 @@ const BLUE u64 = 0x3C00366C2F600000
 const GREY u64 = 0x3C003A003A003A00
 const RULE u64 = 0x3C00320032003200
 const WIDTH int = 224
+const HOME int = 1
 
 fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
   use std.ui
@@ -134,7 +136,7 @@ fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
     ui.icon icon primary
     ui.text text (look.ink primary)
   }
-  p.clicked && !busy
+  p.clicked && (!busy || key == HOME)
 }
 
 fn folder desktop bool = {
@@ -171,7 +173,7 @@ fn view = {
   ui.box { w = ui.FILL, h = ui.FILL, color = GREY } {
     use std.ui.icons std.ap
     ui.box { row = true, w = ui.FILL, h = 46, padx = 10, gap = 8, across = ui.Center } {
-      if button 1 "Home" icons.ChevronLeft false then {
+      if button HOME "Home" icons.ChevronLeft false then {
         visible = false
         editing = Browse
         ui.letgo ()

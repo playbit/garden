@@ -82,11 +82,19 @@ fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.s
           commit pin
         }
         let result = perform (ref active) root (ref s) (clone out) action
+        if result != std.fs.Ok && files.scene == 0 && target.file != 0 then {
+          let shown = reattach (ref active) (clone out)
+          if shown != std.fs.Ok then print "home: cannot restore drawing view " (u32 shown) "\n"
+        }
         try send notify result
       }
       await window _ => {
-        retire (clone out)
-        try send notify std.fs.Stale
+        window = None
+        detach (clone out)
+        if !files.busy then {
+          files.committed = false
+          try send notify std.fs.Stale
+        }
       }
     }
   }
@@ -99,9 +107,16 @@ type Active = rec owner opt sketch.file.Owner
 global target std.fs.FileRef
 global nextscene u32 = 0x80000000
 
+-- Detaching drops the compositor's sender. Let Sketch drain its
+-- buffered input through EOF before asking the owner about saves.
 fn retire out wchan std.scene.host.Boot = {
-  window = None
-  if files.scene != 0 then try send out std.scene.host.Boot { kind = u32 BootGone, cell = files.scene }
+  if files.scene == 0 then return
+  detach out
+  select { await window _ => window = None }
+}
+
+fn detach out wchan std.scene.host.Boot = {
+  try send out std.scene.host.Boot { kind = u32 BootGone, cell = files.scene }
   files.scene = 0
 }
 
@@ -116,8 +131,14 @@ fn saved active ref Active, reconnect opt std.fs.Session -> std.fs.Status = {
   std.fs.Ok
 }
 
-fn stop active ref Active, out wchan std.scene.host.Boot = {
+fn finish active ref Active, out wchan std.scene.host.Boot -> std.fs.Status = {
   retire out
+  let checked = saved active None
+  files.unsaved = checked != std.fs.Ok
+  checked
+}
+
+fn stop active ref Active = {
   active.owner = None
   target = std.fs.FileRef { }
   files.selected = files.Entry { }
@@ -146,26 +167,35 @@ fn present o ref sketch.file.Owner, control wchan std.scene.host.Boot -> std.fs.
   fs.Full
 }
 
+fn reattach active ref Active, control wchan std.scene.host.Boot -> std.fs.Status = {
+  if window then return std.fs.Ok
+  if let held = active.owner then {
+    var o = held
+    let status = present (ref o) control
+    active.owner = Some o
+    return status
+  }
+  std.fs.Offline
+}
+
 fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.Boot, selected sketch.file.Record, row files.Entry -> std.fs.Status = {
   use std.fs std.ap
   if !files.pinned || !ap.equal selected.entry pin.source || !ap.equal pin.code files.code then return fs.Unavailable
   if target.file == selected.target.file && ap.equal target.filesystem selected.target.filesystem then {
     files.selected = row
     files.original = selected.target.file
-    if window then return fs.Ok
-    if let held = active.owner then {
-      var o = held
-      let status = present (ref o) (clone control)
-      active.owner = Some o
-      return status
-    }
+    return reattach active (clone control)
+  }
+  if target.file != 0 then {
+    let checked = finish active (clone control)
+    if checked != fs.Ok then return checked
   }
   let grant, access = fs.subtree root selected.target.file
   if grant != fs.Ok then return grant
   let status, started = sketch.file.start (try access) selected
   if status != fs.Ok then return status
   var o = try started
-  stop active (clone control)
+  stop active
   let shown = present (ref o) (clone control)
   if shown == fs.Ok then {
     target = selected.target
@@ -269,11 +299,12 @@ fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, contro
     files.unsaved = retried != fs.Ok
     return retried
   }
-  let checked = saved active None
-  files.unsaved = checked != fs.Ok
-  if checked != fs.Ok then return checked
+  if action != files.Open && action != files.Alias && !(action == files.Rename && files.selected.desktop) then {
+    let checked = finish active (clone control)
+    if checked != fs.Ok then return checked
+  }
   if action == files.Close then {
-    stop active (clone control)
+    stop active
     return fs.Ok
   }
   var row = files.choice
@@ -297,7 +328,7 @@ fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, contro
       id = prior.info.file
     } else if result != fs.Ok then return result
     row = files.Entry { id = id, desktop = action == files.Alias || action == files.Rename && files.selected.desktop }
-    if action == files.Rename && !row.desktop then stop active (clone control)
+    if !row.desktop then stop active
     for b in name { push row.name b }
     files.committed = true
     let refreshed = refresh s

@@ -39,11 +39,11 @@ def wait(pattern):
     raise AssertionError((pattern, re.findall(r'"([^"]+)"', tree)[:40]))
 
 
-def click(label):
+def click(label, *before):
     box = wait(r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ "'
                + re.escape(label) + '"')
     x, y, w, h = map(float, box.groups())
-    garden("input", f"move {round(x+w/2)} {round(y+h/2)}", "down left", "up left")
+    garden("input", *before, f"move {round(x+w/2)} {round(y+h/2)}", "down left", "up left")
     time.sleep(.15)
 
 
@@ -103,8 +103,12 @@ def run(out, tree):
     stroke((30, 250), (143, 127), (226, 195), (301, 149), (468, 245))
     cove = capture("first")
     assert cove != blank
+    # Retain again even if the earlier on-demand pin was dropped elsewhere.
+    garden("src", "drop", pin)
+    assert garden("src", "status", pin).startswith("absent ")
     name("New Drawing", "Summer House")
     wait('"Summer House"')
+    assert garden("src", "status", pin).startswith("on-demand ")
     assert capture("empty") == blank
     stroke((60, 215), (250, 90), (440, 215), (440, 420), (60, 420), (60, 215))
     summer = capture("summer")
@@ -150,6 +154,15 @@ def run(out, tree):
         click(label)
         assert capture("again-" + label) == sheet
         wait('"Sketch"')
+    # Send the last lift and Close in the same batch, without waiting
+    # for Sketch to echo the mark or acknowledging a save in between.
+    _, x, y = canvas()
+    click("Close", f"move {x+60} {y+420}", "down left", f"move {x+155} {y+420}", "up left")
+    wait("Choose a drawing")
+    click("Private Study")
+    after = capture("last-lift")
+    k = 3 * (420 * 512 + 105)
+    assert after[k:k+3] != private[k:k+3]
     print("Home reopened both drawings, the alias and the independent copy after main moved")
 
 
