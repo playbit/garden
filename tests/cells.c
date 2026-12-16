@@ -161,6 +161,7 @@ static void branch(void) {
             rep.refused = cell; /* the clones stay here, and go with this cell */
             break;
         }
+        cell_msg_recv(r, 1);
         e = event_wait();
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)r || e->size != 1) {
             fail("a leaf's byte at its branch");
@@ -232,6 +233,7 @@ static void root(void) {
             break;
         }
         handles[branches] = cell;
+        cell_msg_recv(r, 1);
         const struct sys_event* e = event_wait();
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)r
             || e->size != sizeof(struct report))

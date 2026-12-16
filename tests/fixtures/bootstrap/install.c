@@ -26,6 +26,7 @@ static void heap(void) {
 void cell_main(const struct sys_boot_info* boot) {
     int64_t slots = 0;
     for (uint32_t i = 0; i < SYS_CHANNEL_DEPTH; i++) {
+        cell_msg_recv((int64_t)boot->boot_cap, 1);
         const struct sys_event* e = cell_event_wait();
         cell_assert(e->kind == SYS_EVENT_MESSAGE && e->endpoint == boot->boot_cap);
         struct sys_boot_message m;

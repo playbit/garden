@@ -52,6 +52,7 @@ void cell_main(const struct sys_boot_info* boot) {
     litter_ended();
     volatile uint8_t* p = dirty();
     int64_t           boot_cap = (int64_t)boot->boot_cap;
+    cell_msg_recv(boot_cap, 1);
     if (cell_msg_send(boot_cap, "go", 2, NULL, 0, 0) != 0) {
         fail("a knock on the boot Channel");
     }

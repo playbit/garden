@@ -17,6 +17,7 @@ void __wrap_cell_main(const struct sys_boot_info* boot) {
         cell_exit(1);
     int64_t gate = (int64_t)first->caps[0];
     cell_event_done();
+    cell_msg_recv(gate, 1);
     const struct sys_event* go = cell_event_wait();
     cell_exit(go->kind == SYS_EVENT_MESSAGE && go->endpoint == (uint64_t)gate ? 0 : 1);
 }

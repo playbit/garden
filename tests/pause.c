@@ -121,6 +121,7 @@ static void counter(void) {
 static void worker(void) {
     int64_t caps[2]; /* its endpoint, the report Channel */
     first_message(caps, 2);
+    cell_msg_recv(caps[0], 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind != SYS_EVENT_MESSAGE) {
@@ -136,6 +137,7 @@ static void worker(void) {
         spin(q.spin_ms);
         EXPECT(cell_msg_send(back, &q.tag, sizeof q.tag, NULL, 0, 0) == 0, "the tag back");
         EXPECT(cell_cap_drop(back) == 0, "the reply's end dropped");
+        cell_msg_recv(caps[0], 1);
         report(caps[1], 'B', (int64_t)q.tag);
     }
 }
@@ -146,6 +148,7 @@ static void worker(void) {
 static void lender(void) {
     int64_t caps[3]; /* its endpoint, the worker's, the report Channel */
     first_message(caps, 3);
+    cell_msg_recv(caps[0], 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind != SYS_EVENT_MESSAGE) {
@@ -160,6 +163,7 @@ static void lender(void) {
         int64_t rr = cell_channel_create(
             1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &rs);
         EXPECT(rr > 0, "a Channel for the answer");
+        cell_msg_recv(rr, 1);
         EXPECT(cell_msg_send_wait(caps[1], &q, sizeof q, &rs, 1, 0) == 0, "the request passed on");
         e = cell_event_wait();
         EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)rr, "the answer");
@@ -167,6 +171,7 @@ static void lender(void) {
         memcpy(&tag, e->payload, sizeof tag);
         cell_event_done();
         EXPECT(tag == q.tag && cell_cap_drop(rr) == 0, "the answer's tag");
+        cell_msg_recv(caps[0], 1);
         report(caps[2], 'L', (int64_t)tag);
     }
 }
@@ -176,6 +181,7 @@ static void lender(void) {
 static void self(void) {
     int64_t caps[2]; /* the report Channel, its endpoint */
     first_message(caps, 2);
+    cell_msg_recv(caps[1], 1);
     const struct sys_event* e = cell_event_wait();
     while (e->kind != SYS_EVENT_MESSAGE) { /* its own READY may come with its handle */
         cell_event_done();
@@ -263,6 +269,7 @@ static void refusals(int64_t cell, int64_t rep_r, int64_t rep_s) {
     int64_t caps[2] = { send_clone(rep_s), ss };
     int64_t s = cell_fork(5, NULL, 0, caps, 2);
     EXPECT(s > 0, "CELL_FORK of entry 5");
+    cell_msg_recv(rep_r, 1);
     EXPECT(cell_msg_send(sr, NULL, 0, &s, 1, 0) == 0, "its own handle sent to it");
     expect_report(rep_r, 'S', SYS_E_INVALID);
     EXPECT(cell_cap_drop(sr) == 0, "its Channel dropped");
@@ -298,6 +305,8 @@ static void parent(void) {
         1, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &kc_s);
     EXPECT(kc_r > 0, "the counter's Channel");
     int64_t mcaps[2] = { kc_s, send_clone(rep_s) };
+    cell_msg_recv(rep_r, 1);
+    cell_msg_recv(kc_r, 1);
     int64_t mid = cell_fork(1, NULL, 0, mcaps, 2);
     EXPECT(mid > 0, "CELL_FORK of the middle");
     int64_t k = 0;
@@ -366,6 +375,8 @@ static void parent(void) {
         SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
         &rs);
     EXPECT(rr > 0, "the answers' Channel");
+    cell_msg_recv(rr, 3);
+    cell_msg_recv(rep_r, 3);
     spin(50); /* the worker is in WAIT */
     EXPECT(cell_pause(b, 0, SYS_PAUSE) == 0, "the worker paused");
     for (uint64_t tag = 1; tag <= 3; tag++) {
@@ -407,6 +418,7 @@ static void parent(void) {
     EXPECT(l > 0, "CELL_FORK of the lender");
     spin(50);
     struct request q = { 300, 10 };
+    cell_msg_recv(rep_r, 2);
     EXPECT(cell_msg_send(go_s, &q, sizeof q, NULL, 0, 0) == 0, "a request to the lender");
     spin(50); /* the worker spins on the lender's thread */
     EXPECT(cell_pause(b, 0, SYS_PAUSE) == 0, "the worker paused on a borrowed thread");
@@ -416,6 +428,7 @@ static void parent(void) {
     SAY("pause: a cell paused on a borrowed thread answered once resumed\n");
 
     q.tag = 11;
+    cell_msg_recv(rep_r, 2);
     EXPECT(cell_msg_send(go_s, &q, sizeof q, NULL, 0, 0) == 0, "a request to the lender");
     spin(50);
     EXPECT(cell_pause(l, 0, SYS_PAUSE) == 0, "the lender paused while it lends");
@@ -445,6 +458,8 @@ static void parent(void) {
     q.spin_ms = 0;
     q.tag = 12;
     int64_t back = send_clone(rs);
+    cell_msg_recv(rr, 1);
+    cell_msg_recv(rep_r, 1);
     EXPECT(cell_msg_send(in_s, &q, sizeof q, &back, 1, 0) == 0, "the last request");
     (void)event_wait();
     fail("the paused worker answered");

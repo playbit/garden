@@ -104,6 +104,7 @@ static void sleeper(void) {
 static void echo(void) {
     int64_t caps[2]; /* its endpoint, the way back */
     (void)first_message(caps, 2);
+    cell_msg_recv(caps[0], 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind != SYS_EVENT_MESSAGE) {
@@ -111,6 +112,7 @@ static void echo(void) {
             continue;
         }
         uint64_t tag;
+        cell_msg_recv(caps[0], 1);
         EXPECT(e->endpoint == (uint64_t)caps[0] && e->size == sizeof tag, "a message to echo");
         memcpy(&tag, e->payload, sizeof tag);
         cell_event_done();
@@ -164,6 +166,7 @@ static void say_late(const char* what, uint64_t ns) {
 static int64_t sleeper_start(uint64_t ms, int64_t* report) {
     int64_t send;
     *report = channel(1, &send);
+    cell_msg_recv(*report, 1);
     int64_t cell = cell_fork(1, &ms, sizeof ms, &send, 1);
     EXPECT(cell > 0, "CELL_FORK of a sleeper");
     return cell;
@@ -179,8 +182,10 @@ static void timed_round_trips(void) {
     for (uint64_t i = 1; i <= ROUND_TRIPS; i++) {
         /* The send and the WAIT in one doorbell, as cell_msg_send_wait
          * pushes them, the WAIT with a deadline it does not reach. */
+        uint64_t deadline = now() + 1000 * MS;
+        cell_msg_recv(back_r, 1);
         hcall_push(SYS_OP_MSG_SEND, (uint64_t)to_s, (uint64_t)(uintptr_t)&i, sizeof i, 0, 0, 0);
-        int64_t n = hcall(SYS_OP_WAIT, now() + 1000 * MS, 0, 0, 0, 0, 0);
+        int64_t n = hcall(SYS_OP_WAIT, deadline, 0, 0, 0, 0, 0);
         EXPECT(n > 0, "a timed WAIT behind a send, with the answer to come");
         const struct sys_event* ev = event_until(now() + 1000 * MS);
         while (ev != NULL && ev->kind != SYS_EVENT_MESSAGE) { /* the send's TAKEN */

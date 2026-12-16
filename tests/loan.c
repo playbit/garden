@@ -45,6 +45,7 @@ static void local(void) {
     REQUIRE(cell_msg_send_attached(tx, NULL, 0, both, 2, 0) == SYS_E_RIGHTS);
     REQUIRE(cell_fork_attached(1, NULL, 0, both, 2, NULL) == SYS_E_RIGHTS);
     REQUIRE(cell_mem_map(m, &info) == before && *before == 41);
+    cell_msg_recv(rx, 1);
     REQUIRE(attach(tx, m, SYS_RIGHT_SAME, SYS_CAP_LEND) == 0);
     REQUIRE(cell_cap_clone(m, SYS_RIGHT_READ) == SYS_E_INVALID);
     int64_t            h = take((uint64_t)rx);
@@ -64,6 +65,8 @@ static void local(void) {
     returned(m);
     REQUIRE(cell_cap_drop(tx) == 0 && cell_cap_drop(ro) == 0);
     tx = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &rx);
+    REQUIRE(tx > 0 && rx > 0);
+    cell_msg_recv(rx, 1);
     REQUIRE(attach(tx, m, SYS_RIGHT_READ, SYS_CAP_MOVE) == 0);
     h = take((uint64_t)rx);
     REQUIRE(cell_cap_drop(m) == SYS_E_INVALID && cell_mem_map(h, &info) != NULL);
@@ -72,6 +75,7 @@ static void local(void) {
         && attach(tx, h, SYS_RIGHT_SAME, SYS_CAP_MOVE) == SYS_E_RIGHTS);
     REQUIRE(cell_cap_drop(h) == 0);
     m = cell_mem_create(SYS_PAGE_SIZE);
+    cell_msg_recv(rx, 1);
     REQUIRE(attach(tx, m, SYS_RIGHT_SAME, SYS_CAP_LEND) == 0);
     h = take((uint64_t)rx);
     REQUIRE(cell_cap_drop(m) == 0);
@@ -90,8 +94,11 @@ static void full_cq(int abandon) {
     int64_t rx;
     int64_t tx = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &rx);
     int64_t mem = cell_mem_create(SYS_PAGE_SIZE);
-    REQUIRE(tx > 0 && mem > 0 && attach(tx, mem, SYS_RIGHT_SAME, SYS_CAP_LEND) == 0);
+    REQUIRE(tx > 0 && rx > 0 && mem > 0);
+    cell_msg_recv(rx, 1);
+    REQUIRE(attach(tx, mem, SYS_RIGHT_SAME, SYS_CAP_LEND) == 0);
     int64_t loan = take((uint64_t)rx);
+    cell_msg_recv(rx, SYS_CQ_ENTRIES);
     for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
         REQUIRE(cell_msg_send(tx, NULL, 0, NULL, 0, 0) == 0);
     }
@@ -191,6 +198,8 @@ static void borrower_death(void) {
 static int64_t lender(int entry, int64_t* borrowed) {
     int64_t tx;
     int64_t rx = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &tx);
+    REQUIRE(rx > 0 && tx > 0);
+    cell_msg_recv(rx, 1);
     int64_t kid = cell_fork((uint64_t)entry, NULL, 0, &tx, 1);
     REQUIRE(kid > 0);
     int ended = 0;

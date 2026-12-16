@@ -201,6 +201,7 @@ void cell_main(const struct sys_boot_info* boot) {
     if (boot->boot_cap == 0) {
         fail("no boot endpoint: run with compositor=0");
     }
+    cell_msg_recv((int64_t)boot->boot_cap, 2); /* Display and Input */
     const struct sys_event* e = cell_event_wait();
     struct sys_boot_message m;
     if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m || e->ncaps == 0) {
@@ -210,6 +211,8 @@ void cell_main(const struct sys_boot_info* boot) {
     if (m.kind != SYS_BOOT_DISPLAY) {
         fail("the first message is not the Display");
     }
+    if (m.flags & SYS_BOOT_DISPLAY_GPU)
+        cell_msg_recv((int64_t)boot->boot_cap, 1);
     int64_t display = (int64_t)e->caps[0];
     cell_event_done();
     /* The Input comes next (docs/m5.md 3): held, and its records printed below. */

@@ -10,7 +10,8 @@
 #define SAY(s) cell_write(s, sizeof s - 1)
 
 void cell_main(const struct sys_boot_info* boot) {
-    (void)boot;
+    if (boot->boot_rights & SYS_RIGHT_RECV)
+        cell_msg_recv((int64_t)boot->boot_cap, 1);
     SAY("wait: waiting for an event that cannot come\n");
     int64_t n = cell_wait();
     SAY("wait: woke up\n");

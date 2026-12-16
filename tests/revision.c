@@ -57,6 +57,7 @@ static void le64(uint8_t out[8], uint64_t v) {
 
 /* The next message from the reader, other events passed over. */
 static const struct sys_event* next_message(void) {
+    cell_msg_recv(peer, 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == peer) {

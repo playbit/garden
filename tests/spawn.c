@@ -116,6 +116,7 @@ static void exiter(void) {
     EXPECT(e->ncaps == 1 || e->ncaps == 2, "its capabilities");
     int64_t in = (int64_t)e->caps[0];
     cell_event_done();
+    cell_msg_recv(in, 1);
     e = cell_event_wait();
     EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)in && e->size == 1, "its code");
     uint8_t code = e->payload[0];
@@ -179,6 +180,7 @@ static void events(void) {
     int64_t self = cell_channel_create(
         1, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &self_in);
     EXPECT(self > 0 && self_in > 0, "a Channel to itself");
+    cell_msg_recv(self_in, 1);
     EXPECT(cell_msg_send(self, NULL, 0, &cell, 1, 0) == 0, "the Cell handle to itself");
     const struct sys_event* e = cell_event_wait();
     EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)self_in, "it comes back");
@@ -235,6 +237,7 @@ static void parent(void) {
         SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
         &s);
     EXPECT(r > 0 && s > 0, "CHANNEL_CREATE");
+    EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)r, 3, 0, 0, 0, 0) == 3, "three credits");
     int64_t cells[2];
     for (uint32_t i = 0; i < 2; i++) {
         int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
@@ -246,7 +249,6 @@ static void parent(void) {
     }
     int64_t last = cell_cap_clone(s, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
     EXPECT(last > 0 && cell_cap_drop(s) == 0, "the last clone, and the parent's SEND dropped");
-    EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)r, 3, 0, 0, 0, 0) == 3, "three credits");
     for (uint32_t i = 0; i < 2; i++) {
         const struct sys_event* e = event_wait();
         EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)r, "a child's message");

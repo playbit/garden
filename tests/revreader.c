@@ -197,6 +197,7 @@ static void check(uint64_t i, uint64_t committed_at) {
 void cell_main(const struct sys_boot_info* boot) {
     peer = (int64_t)boot->boot_cap;
     EXPECT(peer > 0, "the boot Channel to tests/revision");
+    cell_msg_recv(peer, 1);
     for (;;) {
         const struct sys_event* e = cell_event_wait();
         if (e->kind == SYS_EVENT_REVISION) {
@@ -233,6 +234,7 @@ void cell_main(const struct sys_boot_info* boot) {
             } else {
                 fail("an unknown message");
             }
+            cell_msg_recv(peer, 1);
         }
         cell_event_done();
     }

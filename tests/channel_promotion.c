@@ -8,6 +8,7 @@ void cell_main(const struct sys_boot_info* boot) {
         1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &writer);
     cell_assert(reader > 0 && writer > 0);
     static const struct sys_cap_slot grant = { .tag = 1 };
+    cell_msg_recv(reader, 1);
     cell_assert(cell_msg_send((int64_t)boot->boot_cap, &grant, sizeof grant, &writer, 1, 0) >= 0);
 
     const struct sys_event* e;

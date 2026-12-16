@@ -65,6 +65,7 @@ static const struct sys_event* next(int64_t endpoint, uint64_t seconds) {
 
 /* An INFO asked of the compositor is answered within ANSWER_S. */
 static int answers(void) {
+    cell_msg_recv(compositor, 1);
     up(SCENE_MSG_INFO, NULL);
     const struct sys_event* e = next(compositor, ANSWER_S);
     uint32_t                kind = 0;
@@ -74,6 +75,8 @@ static int answers(void) {
         }
         cell_event_done();
         if (kind != SCENE_MSG_INFO) {
+            cell_msg_recv(compositor, 1);
+            cell_ring_doorbell();
             e = next(compositor, ANSWER_S);
         }
     }
