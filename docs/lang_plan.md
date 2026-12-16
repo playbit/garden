@@ -70,6 +70,43 @@ identical input. The [host driver](../lang/main.c) and the
 
 ## 3) Remaining work
 
+### Retired builtin declarations
+
+**Next for [Source recovery](source.md#when-the-language-changes).**
+When reading a graph, keep a namespaced function declaration in the
+name table even if this compiler lacks its implementation. Report `E032`
+when checking the declaration, the whole tree or a program reaching it.
+Never grant builtin behavior by spelling alone. Keep prelude rules,
+ordinary file diagnostics, duplicate checks and binding verification.
+
+Exercise `show`, `list`, `diff`, export, edit and [merge](source_plan.md#keeping-personal-work-across-updates)
+with `open`, `read`, `write` and `duplicate` absent from the Mailbox
+builtin table. Refuse a contradictory stored binding. Verify that
+adding a nearer name cannot silently redirect an existing reference.
+Use the ordinary checker and merge engine. Keep retired operations deleted.
+
+### Scope of checking
+
+**Experiment.** Break one program beside two independent programs.
+Trace which operations need a valid whole tree, especially the app
+index, named hashes, publication, sync and builds from a pinned closure.
+Compare today's checked commits with checking affected programs and
+with checking only a selected program at build time. Include a change
+to a shared dependency. Record what work disappears and what new
+dependency tracking or index semantics each choice would require.
+Keep the checked-commit contract during the experiment.
+
+### Stored syntax
+
+**Experiment.** Try a real grammar change. Can both surface spellings
+produce the same [stored form](source.md#3-identity-text-code-and-source-hashes)
+with identical bindings and hashes? If the new reader cannot verify the
+old text, use a compatible reader to prepare a revision both understand.
+If neither can do that, preserve the original objects and convert the
+affected definitions explicitly. Replaying short names in a different
+namespace can change their meaning. Check for that before adopting a
+conversion. Defer format changes until a concrete case requires one.
+
 ### Channel boundaries
 
 For [B2](cells_plan.md#independent-readers) and G4, pass typed ends
