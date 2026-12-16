@@ -12,6 +12,7 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("neighbour: no hog beside me\n");
         cell_exit(1);
     }
+    cell_msg_recv((int64_t)boot->boot_cap, 1);
     const struct sys_event* e = cell_event_wait();
     if (e->kind != SYS_EVENT_MESSAGE) {
         SAY("neighbour: an event that is no knock\n");
