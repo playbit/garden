@@ -30,3 +30,21 @@ fn valid s ref Check, table ref layout.Table, op Op -> bool = {
   if id == RECORD_HASH_STEP then return n == 5 && bytes.writable s table && pop s INT && pop s INT && pop s STR && pop s INT
   (id == RECORD_FINISH || id == RECORD_PUBLISH || id == RECORD_DROP) && n == 1 && pop s STR
 }
+
+fn replica s ref Check, t ref layout.Table, x Op -> bool = {
+  let id = x.id
+  let n = x.imm
+  if id == REPLICA_USAGE || id == REPLICA_ROOT then {
+    let r = t.types[x.ty]
+    if r.kind != layout.RECORD || r.size != 16 || r.count != 2 || t.fields[r.first].ty != INT then return false
+    if id == REPLICA_ROOT then return t.fields[r.first + 1].ty == U64 && n == 2 && bytes.writable s t && pop s STR
+    return t.fields[r.first + 1].ty == INT && n == 1 && pop s STR
+  }
+  if x.ty != INT then return false
+  if id == REPLICA_FLUSH then return n == 0
+  if id == REPLICA_LIMITS || id == REPLICA_RETIRE then return n == 1 && pop s STR
+  if id == REPLICA_WRITE then return n == 2 && pop s STR && pop s STR
+  if id == REPLICA_READ then return n == 2 && bytes.writable s t && pop s STR
+  if id == REPLICA_OPEN then return n == 3 && pop s BOOL && bytes.writable s t && pop s STR
+  id == REPLICA_PUBLISH && n == 3 && pop s STR && pop s U64 && pop s UNIT && reference t s.stack[s.height] CAP
+}

@@ -213,7 +213,16 @@ enum intrinsic {
     DISPLAY_MAP,
     DISPLAY_PRESENT,
     DISPLAY_FRAMES,
-    INPUT_EVENTS
+    INPUT_EVENTS,
+    REPLICA_LIMITS = 150,
+    REPLICA_RETIRE,
+    REPLICA_OPEN,
+    REPLICA_FLUSH,
+    REPLICA_READ,
+    REPLICA_WRITE,
+    REPLICA_PUBLISH,
+    REPLICA_USAGE,
+    REPLICA_ROOT
 };
 enum kind {
     UNIT,
@@ -1833,6 +1842,15 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             && (!drop || transfer(w, e->b));
     }
     static const char* const intrinsics[] = {
+        [REPLICA_LIMITS] = "std.replica.limits",
+        [REPLICA_RETIRE] = "std.replica.retire",
+        [REPLICA_OPEN] = "std.replica.open",
+        [REPLICA_FLUSH] = "std.replica.flush",
+        [REPLICA_READ] = "std.replica.read",
+        [REPLICA_WRITE] = "std.replica.write",
+        [REPLICA_PUBLISH] = "std.replica.publish",
+        [REPLICA_USAGE] = "std.replica.usage",
+        [REPLICA_ROOT] = "std.replica.root",
         [RECORD_MOUNT] = "recordmount",
         [RECORD_STAGE] = "recordstage",
         [RECORD_EDIT] = "recordedit",
@@ -1869,7 +1887,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         [ATOMIC_CAS] = "std.atomic.cas",
         [ATOMIC_FENCE] = "std.atomic.fence"
     };
-    for (enum intrinsic op = WALLTIME; op <= RECORD_MAP; op++) {
+    for (enum intrinsic op = WALLTIME; op <= REPLICA_ROOT; op++) {
         if (!intrinsics[op] || strcmp(name, intrinsics[op]))
             continue;
         if (op >= READ_BYTES && op <= ATOMIC_CAS)

@@ -220,6 +220,15 @@ const DISPLAY_MAP int = 142
 const DISPLAY_PRESENT int = 143
 const DISPLAY_FRAMES int = 144
 const INPUT_EVENTS int = 145
+const REPLICA_LIMITS int = 150
+const REPLICA_RETIRE int = 151
+const REPLICA_OPEN int = 152
+const REPLICA_FLUSH int = 153
+const REPLICA_READ int = 154
+const REPLICA_WRITE int = 155
+const REPLICA_PUBLISH int = 156
+const REPLICA_USAGE int = 157
+const REPLICA_ROOT int = 158
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
 const CHANNEL_PAIR int = 66
@@ -337,7 +346,8 @@ type Program = rec
   awaitparts int,
   tasks bool,
   records bool,
-  builtin arr 146 int,
+  replica bool,
+  builtin arr 159 int,
   printers arr 15 int,
   output int,
   quit int,
@@ -474,8 +484,11 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     return true
   }
   if id == ENCODE || id == DECODE then return codec.check s p.table x
-  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_EVENTS then {
-    if id >= DISPLAY_INFO then {
+  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_EVENTS || id >= REPLICA_LIMITS && id <= REPLICA_ROOT then {
+    if id >= REPLICA_LIMITS then {
+      if !record.replica s p.table x then return false
+      p.replica = true
+    } else if id >= DISPLAY_INFO then {
       if !memory.device s p.table x then return false
       p.builtin[id] = -1
     } else if id >= RECORD_MOUNT then {

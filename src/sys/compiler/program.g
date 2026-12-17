@@ -40,6 +40,17 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.builtin[input.DISPLAY_PRESENT] != 0 then p.builtin[input.DISPLAY_PRESENT] = object.symbol obj "app_display_present"
   if p.builtin[input.DISPLAY_FRAMES] != 0 then p.builtin[input.DISPLAY_FRAMES] = object.symbol obj "app_display_frames"
   if p.builtin[input.INPUT_EVENTS] != 0 then p.builtin[input.INPUT_EVENTS] = object.symbol obj "app_input_events"
+  if p.replica then {
+    p.builtin[input.REPLICA_LIMITS] = object.symbol obj "cell_replica_limits"
+    p.builtin[input.REPLICA_RETIRE] = object.symbol obj "cell_replica_retire"
+    p.builtin[input.REPLICA_OPEN] = object.symbol obj "cell_replica_open"
+    p.builtin[input.REPLICA_FLUSH] = object.symbol obj "cell_replica_flush"
+    p.builtin[input.REPLICA_READ] = object.symbol obj "cell_replica_read"
+    p.builtin[input.REPLICA_WRITE] = object.symbol obj "cell_replica_write"
+    p.builtin[input.REPLICA_PUBLISH] = object.symbol obj "app_replica_publish"
+    p.builtin[input.REPLICA_USAGE] = object.symbol obj "cell_replica_usage"
+    p.builtin[input.REPLICA_ROOT] = object.symbol obj "cell_replica_root"
+  }
   if p.records then {
     p.builtin[input.RECORD_MOUNT] = object.symbol obj "cell_record_mount"
     p.builtin[input.RECORD_STAGE] = object.symbol obj "cell_record_stage"

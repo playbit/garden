@@ -809,6 +809,12 @@ static struct channel* channel_of(int64_t h, enum kind kind) {
     return ch;
 }
 
+int64_t app_replica_publish(
+    const int64_t* tx, uint64_t generation, const uint8_t* name, size_t size) {
+    struct channel* ch = channel_of(*tx, TX);
+    return cell_replica_publish(ch ? ch->tx : 0, generation, name, size);
+}
+
 int64_t app_local_clone(int64_t h) {
     enum kind       kind = kind_of(h);
     struct channel* ch = channel_of(h, kind);

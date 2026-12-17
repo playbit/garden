@@ -656,7 +656,7 @@ def run(compile):
         "edr", "emoji", "latin_field", "scene_bars", "scene_motion", "scene_pick",
         "scene_states", "ui_edit", "ui_selection"))
     required.update(MIGRATIONS)
-    required.update(("lang.stacks_spawn", "lang.build_names", "src.tests.stacks_out.main", "src.tests.co_grow.main"))
+    required.update(("lang.stacks_spawn", "lang.build_names", "src.tests.stacks_out.main", "src.tests.co_grow.main", "src.tests.compiler_replica.main"))
     required.update(("lang.build_persist_obj", "lang.stacks_calls", "src.tests.sized.main",
                      "src.tests.names.main", "src.tests.instances.main"))
     required.update(("lang.build_persist_shapes", "src.tests.grow_lost.main", "src.tests.root_grow.main", "src.tests.root_limit.main"))
