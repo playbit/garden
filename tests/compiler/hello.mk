@@ -11,11 +11,17 @@ $(B)/native/observe.o: tests/compiler/observe.c tests/compiler/hello.mk Makefile
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@
 
+$(B)/native/stack.o: tests/compiler/stack.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h
+	@mkdir -p $(@D)
+	@$(APP_CC) -c $< -o $@
+
+# The C control already has the strong definition of cell_stack_count.
+NATIVE_SUPPORT := $(if $(NATIVE_CONTROL),,$(B)/native/support.o $(B)/native/stack.o)
 .PHONY: native-link
-native-link: $(APP_OBJS) $(B)/native/support.o $(NATIVE_OBJ)
-	@$(APP_LD) $(APP_OBJS) $(NATIVE_OBJ) $(B)/native/support.o -Wl,-Map=$(NATIVE_OBJ:.o=.map) -o $(NATIVE_OBJ:.o=.elf)
+native-link: $(APP_OBJS) $(NATIVE_SUPPORT) $(NATIVE_OBJ)
+	@$(APP_LD) $(APP_OBJS) $(NATIVE_OBJ) $(NATIVE_SUPPORT) -Wl,-Map=$(NATIVE_OBJ:.o=.map) -o $(NATIVE_OBJ:.o=.elf)
 
 .PHONY: native-count
-native-count: $(APP_OBJS) $(B)/native/support.o $(B)/native/observe.o $(NATIVE_OBJ)
-	@$(APP_LD) $(APP_OBJS) $(NATIVE_OBJ) $(B)/native/support.o $(B)/native/observe.o \
+native-count: $(APP_OBJS) $(NATIVE_SUPPORT) $(B)/native/observe.o $(NATIVE_OBJ)
+	@$(APP_LD) $(APP_OBJS) $(NATIVE_OBJ) $(NATIVE_SUPPORT) $(B)/native/observe.o \
 	  -Wl,--wrap=task_doorbell,-Map=$(COUNT_DIR)/$(COUNT_NAME).map -o $(COUNT_DIR)/$(COUNT_NAME).elf

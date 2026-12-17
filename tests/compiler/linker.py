@@ -271,7 +271,8 @@ def check(peer):
     page = (DIR / "runtime.bin").read_bytes()
     paths = [Path(p) for p in (DIR / "objects").read_text().splitlines()]
     helpers = [BUILD / "app" / f"test-{n}.o" for n in ("app", "abi", "calls")]
-    inventory(paths + helpers + [BUILD / "support.o"])
+    support = [Path(p) for p in (DIR / "support").read_text().splitlines()]
+    inventory(paths + helpers + support)
     sdk = [p.read_bytes() for p in paths] + [b""]
     abi = sdk + [p.read_bytes() for p in helpers]
     main, _ = compare(peer, target, BUILD / "app.in", abi, page, True)
@@ -283,7 +284,7 @@ def check(peer):
     log = run("checked", checked)
     assert "\nnative calls passed\n" in log and "bedrock: cell 0: exit 0:" in log and log.count(": fault:") == 4
 
-    files = sdk + [(BUILD / "support.o").read_bytes()]
+    files = sdk + [p.read_bytes() for p in support]
     invalid(peer, target, files, page)
     image, _ = compare(peer, target, BUILD / "hello.in", files, page)
     assert image == link(peer, target, (BUILD / "hello.in").read_bytes(), bundle(files), page)
@@ -292,7 +293,8 @@ def check(peer):
     print("G Hello", len(image), "bytes", hashlib.sha256(image).hexdigest())
     web = (WEB / "target.bin").read_bytes()
     paths = (WEB / "linker" / "objects").read_text().splitlines()
-    web_files = [Path(p).read_bytes() for p in paths] + [b"", (WEB / "support.o").read_bytes()]
+    extra = (WEB / "linker" / "support").read_text().splitlines()
+    web_files = [Path(p).read_bytes() for p in paths] + [b""] + [Path(p).read_bytes() for p in extra]
     web_page = (WEB / "linker" / "runtime.bin").read_bytes()
     assert web[:4] != target[:4] and web_page != page
     programs = []

@@ -96,6 +96,7 @@ const ELEMENT int = 34
 const READ int = 35
 const UPDATE int = 36
 const SPAN int = 37
+const NEXT int = 38
 const PATHS int = 2 * input.LOCALS + 1
 
 -- Slot zero is the current memory definition. Bindings that survive
@@ -584,7 +585,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     let sig = ref p.functions[entry]
     for j in 0..sig.n {
       let ty = sig.params[j]
-      if addressed[j + 1] && !layout.aggregate p.table ty then {
+      if addressed[j + 1] && !layout.aggregate p.table ty && !layout.dynamic p.table ty then {
         let addr = aggregate.slot f s p.table.types[ty].size
         if !aggregate.assign f s p addr ty s.path.slots[j + 1] s.path.slots[j + 1 + input.LOCALS] then return "argument copy"
         s.path.slots[j + 1] = addr
@@ -597,7 +598,15 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     s.site = op.site
     let k = op.op
     if k == input.ENDFN then break
-    if k == input.PARAM || k == input.CHUNK then continue
+    if k == input.PARAM then {
+      if op.imm != 0 then {
+        put s s.path.slots[op.id]
+        if !aggregate.stack f s p op.ty op.imm op.ty then return "stack parameter"
+        s.path.slots[op.id] = take s
+      }
+      continue
+    }
+    if k == input.CHUNK then continue
     if k == input.IF || k == input.FOR || k == input.LOOP then {
       if !descend s then return "control capacity"
       let frame = ref s.frames[s.top - 1]
@@ -626,6 +635,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let value = take s
       let ty = p.table.fields[p.table.types[op.imm].first].ty
       if !aggregate.assign f s p dstaddr ty value s.extra[s.count] then return "reference assignment"
+    } else if (k == input.COPY || k == input.ZERO) && layout.dynamic p.table op.ty then {
+      if !aggregate.stack f s p op.ty op.id (if k == input.ZERO then -1 else op.imm) then return "stack placement"
+    } else if k == input.EXTEND || k == input.TRIM then {
+      if !aggregate.buffer_op f s p op then return "buffer operation"
     } else if k == input.COPY then {
       let value = take s
       let dstaddr = aggregate.slot f s p.table.types[op.ty].size
@@ -690,7 +703,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       put s (if app then s.extra[s.count] else length f base size srcsize)
     } else if k == input.LET || k == input.SET then {
       let value = take s
-      if addressed[op.id] || layout.aggregate p.table op.ty then {
+      if !layout.dynamic p.table op.ty && (addressed[op.id] || layout.aggregate p.table op.ty) then {
         if k == input.LET then s.path.slots[op.id] = aggregate.slot f s p.table.types[op.ty].size
         if !aggregate.assign f s p s.path.slots[op.id] op.ty value s.extra[s.count] then return "assignment capacity"
       } else {
@@ -829,6 +842,7 @@ fn validtype f ref Func, v Value -> bool = {
   let k = v.op
   if k == FRAME then return f.entry == 0 && t == PTR && v.imm >= 0 && v.imm < f.storage && v.imm % 8 == 0
   if k == OFFSET then return f.entry == 0 && t == PTR && x == PTR && v.imm >= 0
+  if k == NEXT then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0 && f.values[v.b].op == READ
   if k == ELEMENT || k == SPAN then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0
   if k == READ then return f.entry == 0 && x == PTR && f.values[v.c].ty == MEM && (input.scalar t || t == PTR)
   if k == UPDATE then return f.entry == 0 && x == PTR && (input.scalar y || y == PTR) && f.values[v.d].ty == MEM && t == MEM

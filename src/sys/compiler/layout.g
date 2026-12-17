@@ -3,7 +3,9 @@
 const RECORD int = 1
 
 const ARRAY int = 2
+const SIZED int = 3
 const BUFFER int = 4
+const GROW int = 5
 const VIEW int = 6
 const SLICE int = 7
 const REF int = 8
@@ -25,13 +27,28 @@ type Table = rec
   end int
 
 fn valid t ref Table, id int -> bool = id > 0 && id < t.types.len && t.types[id].alignment > 0
+
+fn element t ref Table, id int -> int = {
+  if id == 0 || id == input.STR then return input.BYTE
+  if !valid t id then return 0
+  let item = t.types[id]
+  if item.kind < ARRAY || item.kind > SLICE then return 0
+  t.fields[item.first].ty
+}
+
 fn wide t ref Table, id int -> bool = id == input.STR || t.types[id].kind == VIEW || t.types[id].kind == SLICE
-fn aggregate t ref Table, id int -> bool = id >= FIRST && !wide t id && t.types[id].kind != REF
+fn dynamic t ref Table, id int -> bool = t.types[id].kind == SIZED || t.types[id].kind == GROW
+fn aggregate t ref Table, id int -> bool = id >= FIRST && !dynamic t id && !wide t id && t.types[id].kind != REF
 fn round n int, a int -> int = (n + a - 1) / a * a
 
 -- Return 0 for an unresolved component, -1 for an invalid layout.
 fn resolve t ref Table, id int -> int = {
   let item = ref t.types[id]
+  if dynamic t id then {
+    if item.count != 1 || item.size != 0 || t.fields[item.first].offset != 0 || dynamic t t.fields[item.first].ty then return -1
+    item.alignment = 8
+    return 1
+  }
   var a = 1
   var n = 0
   if item.kind == RECORD then {
@@ -39,6 +56,7 @@ fn resolve t ref Table, id int -> int = {
     for i in item.first..item.first + item.count {
       let field = t.fields[i]
       let ty = t.types[field.ty]
+      if dynamic t field.ty then return -1
       if ty.alignment == 0 then return 0
       n = round n ty.alignment
       if field.offset != n then return -1
@@ -50,6 +68,7 @@ fn resolve t ref Table, id int -> int = {
     let field = t.fields[item.first]
     let elem = t.types[field.ty]
     if item.kind == ARRAY || item.kind == BUFFER then {
+      if dynamic t field.ty then return -1
       if elem.alignment == 0 then return 0
       if field.offset < 0 || field.offset > 4294967295 || elem.size != 0 && field.offset > 4294967295 / elem.size then return -1
       n = field.offset * elem.size
@@ -83,8 +102,8 @@ fn read t ref Table, data str -> bool = {
     let x = input.read data i
     if x.op == input.TYPE then {
       let k = x.id
-      if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site != 1 || x.imm < 0 || x.imm > 4294967295 then return false
-      if k != RECORD && k != ARRAY && k != BUFFER && k != VIEW && k != SLICE && k != REF then return false
+      if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site != (if k == GROW then 4 else if k == SIZED then 3 else 1) || x.imm < 0 || x.imm > 4294967295 then return false
+      if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF then return false
       last = x.ty
       t.types[last] = Type { kind = k, first = t.used, size = x.imm }
       left = left + 1

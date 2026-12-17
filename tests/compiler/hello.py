@@ -9,9 +9,11 @@ BUILD = Path("_build/native")
 MAKE = ["gmake", "-s", "-f", "Makefile", "-f", "tests/compiler/hello.mk"]
 
 
-def link(obj, count=None):
+def link(obj, count=None, *, control=False):
     obj = Path(obj)
     args = [f"NATIVE_OBJ={obj}"]
+    if control:
+        args.append("NATIVE_CONTROL=1")
     if count is None:
         elf = obj.with_suffix(".elf")
         args.append("native-link")
@@ -23,7 +25,8 @@ def link(obj, count=None):
     objects = set(re.findall(r"(\S+\.o):\(", report))
     assert str(obj) in objects, objects
     assert (str(BUILD / "observe.o") in objects) == (count is not None), objects
-    if count != "control":
+    assert (str(BUILD / "stack.o") in objects) == (not control), objects
+    if not control:
         assert not any(name.endswith(".g.o") for name in objects if name != str(obj)), objects
     print(elf.stem, "link", *sorted(objects), flush=True)
     return elf
@@ -76,7 +79,7 @@ def verify(elf, counted):
 def main():
     obj = BUILD / "hello.o"
     plain = verify(link(obj), False)
-    control = verify(link("_build/obj/tests/hello.g.o", "control"), True)
+    control = verify(link("_build/obj/tests/hello.g.o", "control", control=True), True)
     native = verify(link(obj, "counted"), True)
     assert native == control and native[0] == plain, (control, native, plain)
 

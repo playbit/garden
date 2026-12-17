@@ -23,6 +23,14 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   if p.table.end > 0 then {
     p.move = object.symbol obj "memmove"
     p.clear = object.symbol obj "memset"
+    for i in layout.FIRST..p.table.types.len {
+      if layout.dynamic p.table i then {
+        p.stack = object.symbol obj "app_stack"
+        p.stackcopy = object.symbol obj "app_stack_copy"
+        p.trim = object.symbol obj "app_stack_trim"
+        break
+      }
+    }
   }
   p.builtin[input.OUT] = object.symbol obj "app_write"
   p.builtin[input.HZ] = object.symbol obj "app_hz"

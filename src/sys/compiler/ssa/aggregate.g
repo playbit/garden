@@ -28,7 +28,7 @@ fn transfer f ref Func, s ref Builder, p ref input.Program, ty int, dst int, src
 }
 
 fn fetch f ref Func, s ref Builder, t ref layout.Table, base int, ty int = {
-  if layout.aggregate t ty then put s base else if layout.wide t ty then {
+  if layout.aggregate t ty || layout.dynamic t ty then put s base else if layout.wide t ty then {
     let ptr = read f s base PTR
     putwide s ptr (read f s (address f s base 8) INT)
   } else put s (read f s base (if ty >= layout.FIRST then PTR else ty))
@@ -75,7 +75,7 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   var base = take s
   var n = s.extra[s.count]
   if item.kind == layout.ARRAY then n = literal f s p.table.fields[item.first].offset
-  if item.kind == layout.BUFFER then {
+  if item.kind == layout.BUFFER || layout.dynamic p.table op.imm then {
     n = read f s base INT
     base = address f s base 8
   }
@@ -106,5 +106,61 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     return assign f s p dst elem value s.extra[s.count]
   }
   if op.op == input.INDEX_ADDR then put s dst else fetch f s p.table dst elem
+  true
+}
+
+-- Callee slots may be used again at the next call. Materialize the
+-- value at its checked destination as soon as its expression finishes.
+fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, source int -> bool = {
+  var data = 0
+  var n = 0
+  if source >= 0 then {
+    data = take s
+    n = s.extra[s.count]
+    let item = p.table.types[source]
+    if item.kind == layout.ARRAY then n = literal f s p.table.fields[item.first].offset
+    if item.kind == layout.BUFFER || layout.dynamic p.table source then {
+      n = read f s data INT
+      data = address f s data 8
+    }
+  }
+  put s (literal f s (dest - 1))
+  if !invoke f s p.stack 1 ty then return false
+  if source < 0 then {
+    store_value f s s.stack[s.count - 1] (literal f s 0)
+    return true
+  }
+  put s data
+  put s n
+  put s (literal f s p.table.types[layout.element p.table ty].size)
+  invoke f s p.stackcopy 4 ty
+}
+
+-- Append evaluates the value first. A nested push can change the length.
+-- Counted buffers have an explicit limit. Growable ones use the cell's
+-- data stack guard and first-touch mapping.
+fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let item = p.table.types[op.imm]
+  let elem = p.table.fields[item.first]
+  if op.op == input.TRIM then {
+    if item.kind == layout.GROW then return invoke f s p.trim 1 input.UNIT
+    let dst = take s
+    store_value f s dst (literal f s 0)
+    return true
+  }
+  let header = take s
+  let value = take s
+  let second = s.extra[s.count]
+  let n = read f s header INT
+  if item.kind == layout.BUFFER then {
+    let limit = literal f s elem.offset
+    guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = n, b = limit }) true 8
+  }
+  let base = address f s header 8
+  let addr = emit f s { op = (if item.kind == layout.BUFFER then ELEMENT else NEXT), ty = PTR, a = base, b = n, imm = p.table.types[elem.ty].size }
+  if !assign f s p addr elem.ty value second then return false
+  let end = sum f s n (literal f s 1)
+  store_value f s header end
+  put s addr
   true
 }

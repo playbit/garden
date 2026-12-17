@@ -104,16 +104,42 @@ fn main = {{ trap {value} }}
 
 
 def layouts():
-    for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot", "views", "slice_bounds"):
+    for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
+                 "views", "slice_bounds", "stacks", "buffer_full"):
         path = Path("tests/compiler") / (name + ".g")
         yield Case("layout." + name, (path,), markers(path, "run"))
+
+    # Each nested call holds eight buffers over the next call. The
+    # first and last values on each level expose an overlapping slot.
+    for extra in range(2):
+        path = OUT / f"limit{64 + extra}.g"
+        parts = []
+        for level in range(8):
+            fn = "main" if not level else f"nest{level}"
+            parts.append(f"fn {fn} = {{")
+            for i in range(8 + (extra if level == 7 else 0)):
+                parts.append(f"  var b{i} = buffer byte")
+                parts.append(f"  push b{i} {8 * level + i}")
+            if level < 7:
+                parts.append(f"  nest{level + 1} ()")
+            parts.append('  print b0[0] " " b7[0] "\\n"')
+            if not level:
+                parts.append("  exit 0")
+            parts.append("}")
+        path.write_text("\n".join(parts) + "\n")
+        if extra:
+            error = "E026 nest7:0 Stacks 65 stacks, the limit is 64\n"
+            yield Case("layout.limit65", (path,), error=error, code=1)
+        else:
+            lines = tuple(f"{i} {i + 7}" for i in range(56, -1, -8))
+            yield Case("layout.limit64", (path,), lines)
 
 
 def control(case):
     obj = OUT / (case.name + ".control.o")
     with obj.with_suffix(".c").open("wb") as f:
         subprocess.run(["_build/lang", "build", *case.args], stdout=f, check=True)
-    return hello.link(obj)
+    return hello.link(obj, control=True)
 
 
 def observe(elf, expected):
@@ -200,11 +226,12 @@ def run(compile):
     # subset explicitly and fail on any regression within it.
     required = {
         "lang." + name for name in ("build_bits", "build_monotime", "build_points",
-                                    "comments", "roots_bound_unused", "stacks_literal",
+                                    "comments", "roots_bound_unused", "stacks_literal", "build_trim", "stacks_two",
                                     "build_main_pending", "check_only")
     }
     required.update(("tree.hash_units_a.cc.app.main", "tree.hash_units_b.cc.app.main",
                      "tree.short_cons.cc.app.main", "tree.tree_units.cc.main",
+                     "tree.tree_counts.cc.app.main", "tree.tree_typewords.cc.lib.main",
                      "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
                      "src.tests.entry_empty.main", "src.tests.hello.main", "src.tests.panic.main"))
     required.update(name for name in rows if name.startswith(("scalar.", "layout.")))
