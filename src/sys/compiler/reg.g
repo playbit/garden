@@ -36,7 +36,7 @@ type Plan = rec
   tied arr SLOTS int,
   loc arr SLOTS int
 
-type Flow = rec inputs arr LABELS Set, graph arr SLOTS Set, across Set
+type Flow = rec inputs view Set, graph view Set, across Set
 
 -- All phi destinations, even unused ones, are written simultaneously.
 fn walk f ref ssa.Func, flow ref Flow, build bool, id int -> bool = {
@@ -172,8 +172,12 @@ fn audit f ref ssa.Func, p ref Plan, flow ref Flow -> bool = {
   true
 }
 
+-- The interference matrix grows quadratically. Allocate only the
+-- rows this function needs, on a data stack.
 fn allocate f ref ssa.Func, p ref Plan -> bool = {
-  var flow = Flow { }
+  var rows = buffer Set
+  for _ in 0..f.nv + f.nb + 2 { push rows (arr WORDS u64) }
+  var flow = Flow { inputs = rows[0..f.nb + 1], graph = rows[f.nb + 1..rows.len] }
   if !analyze f flow then return false
   for i in 1..f.nv + 1 {
     if f.values[i].ty == ssa.MEM then continue

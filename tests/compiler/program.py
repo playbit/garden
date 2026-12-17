@@ -86,6 +86,16 @@ def greeting(compile):
     path = BUILD / "hello.in"
     subprocess.run([BUILD / "export", "--program", "src", "tests.hello.main", path], check=True)
     data = path.read_bytes()
+    # The per-function stacks have independent bounds. A long, malformed
+    # stream must not overwrite a checker frame or kill the compiler.
+    start = next(i for i in range(8, len(data), 16) if data[i] == 1)
+    length, = struct.unpack_from("<I", data, start + 20)
+    body = start + 32 + 16 * ((length + 7) // 8)
+    for op, ty in ((4, 1), (46, 0)):
+        records = struct.pack("<BBHIq", op, ty, 1, 0, 0) * 1100
+        bad = bytearray(data[:body] + records + data[body:])
+        struct.pack_into("<I", bad, 4, (len(bad) - 8) // 16)
+        compile(bad, "checked stack capacity")
     obj = compile(data)
     assert obj == compile(data)
     (BUILD / "hello.o").write_bytes(obj)

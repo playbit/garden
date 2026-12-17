@@ -5,16 +5,18 @@ fn stress obj ref sys.compiler.arm64.object.File = {
   use sys.compiler.ssa sys.compiler sys.compiler.arm64.object
   var f = ssa.Func { nb = 1, nv = 1 }
   f.blocks[1] = ssa.Block { term = ssa.RETURN, first = 1, end = 2, mem = 1, site = 1 }
-  f.values[1] = ssa.Value { op = ssa.INIT, ty = ssa.MEM, block = 1, site = 1 }
+  push f.values ssa.Value { }
+  push f.values ssa.Value { op = ssa.INIT, ty = ssa.MEM, block = 1, site = 1 }
   let first = compiler.program.symbol obj (obj.count + 1)
   assert (ssa.verify f).len == 0 && object.add obj f first
-  f.values[2] = ssa.Value { op = ssa.CONST, ty = ssa.INT, block = 1, site = 1, imm = 23 }
+  push f.values ssa.Value { op = ssa.CONST, ty = ssa.INT, block = 1, site = 1, imm = 23 }
   for i in 0..16 { f.args[i] = 2 }
   for i in 0..7000 {
     let id = compiler.program.symbol obj (obj.count + 1)
     let count = if i == 0 then 96 else 14
     f.na = if i == 0 then 16 else 2
     f.nv = 2 + count
+    while f.values.len <= f.nv { push f.values ssa.Value { } }
     f.blocks[1].end = f.nv + 1
     f.blocks[1].mem = f.nv
     for j in 3..f.nv + 1 {

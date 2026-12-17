@@ -162,7 +162,7 @@ static const char* const functions[] = {
 };
 enum { FUNCTIONS = sizeof functions / sizeof functions[0], IMPORT = 3 };
 
-enum { RECORDS = 1024, LOCALS = 64, CALLEES = 64 };
+enum { RECORDS = 131072, LOCALS = 64, CALLEES = 4096, GLOBALS = 128 };
 /* A block captures the slot map where it is written. It never escapes
  * its enclosing call, and captures IDs, not copies of mutable locals. */
 struct closure {
@@ -172,7 +172,7 @@ struct closure {
 };
 struct writer {
     struct checker* ck;
-    uint8_t         bytes[8 + RECORDS * 16];
+    uint8_t*        bytes;
     uint32_t        count;
     uint32_t        start;
     uint32_t        result;
@@ -195,7 +195,7 @@ struct writer {
     uint32_t        nentry;
     uint32_t        entry[CALLEES];
     uint32_t        nglobals;
-    uint32_t        globals[RECORDS];
+    uint32_t        globals[GLOBALS];
     uint32_t        graph[CALLEES];
     uint32_t        ntypes;
     uint32_t        types[256];
@@ -775,8 +775,8 @@ static bool text(
 /* Print of literal arguments has the same immutable backing and batching
  * behavior as one write. Literal constants are resolved by the checker. */
 static bool string_literal(struct writer* w, const struct node* e, uint32_t n, bool join) {
-    uint8_t  bytes[RECORDS * 8];
-    uint32_t len = 0;
+    static uint8_t bytes[RECORDS * 8];
+    uint32_t       len = 0;
     do {
         uint32_t str = str_node(w->ck, n);
         if (!str)
@@ -1873,7 +1873,7 @@ static bool collect_globals(struct writer* w) {
         }
         /* A zero-initialized optional global holds no capability.
          * Assignment to a global owner is refused above. */
-        if (w->nglobals == RECORDS
+        if (w->nglobals == GLOBALS
             || (has_handle(w->st, def->type)
                 && (ck->types[def->type].kind != TY_OPT || ck->u->nodes[def->node].b))
             || wire_type(w, ck->defs[d].type) == UNSUPPORTED)
@@ -2047,7 +2047,11 @@ int export_program(
     bool            app,
     bool            program,
     const char*     root) {
-    struct writer w = { .ck = ck, .bytes = "N0G1", .app = app, .program = program };
+    /* Both drivers process one unit at a time. Keep the stream and
+     * string decoder scratch off the guest worker's machine stack. */
+    static uint8_t bytes[8 + RECORDS * 16];
+    memcpy(bytes, "N0G1", 4);
+    struct writer w = { .ck = ck, .bytes = bytes, .app = app, .program = program };
     int           status;
     if (program) {
         status = prepare_program(ck, passes, root);

@@ -163,6 +163,19 @@ fn main = {{ trap {value} }}
         yield Case("float." + name, (path,), ("before", f"trap:2 {dst} out of range", FAULT))
 
 
+def scale():
+    # Over 1,024 values in main, 128 reachable functions, and a pool
+    # beyond 8 KiB. All calls must retain their distinct targets.
+    path = OUT / "scale.calls.g"
+    functions = [f"fn step{i} x int -> int = x + {i}" for i in range(1, 128)]
+    code = ["fn main = {", "  var x = 0"]
+    for i in range(1, 128):
+        code.extend([f"  x = step{i} x"] * 5)
+    code.extend(['  let text = "' + "a" * 9000 + '"', r'  print x " " text.len "\n"', "}"])
+    path.write_text("\n".join(functions + code) + "\n")
+    yield Case("scale.calls", (path,), ("40640 9000",))
+
+
 def layouts():
     for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
@@ -311,7 +324,7 @@ def test(case, compile, row):
 def run(compile):
     OUT.mkdir(parents=True, exist_ok=True)
     rows = {}
-    for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *memory(), *layouts()]:
+    for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *memory(), *layouts(), *scale()]:
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output))
         if case.output:
@@ -323,7 +336,7 @@ def run(compile):
             print("FAILED", case.name, str(e)[-900:], flush=True)
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "layout"):
+    for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "layout", "scale"):
         items = [row for name, row in rows.items() if name.startswith(group + ".")]
         print(group, len(items), "negative", sum(r["negative"] for r in items),
               "runnable", sum(r["runnable"] for r in items),
@@ -353,7 +366,7 @@ def run(compile):
                      "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
     required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))
     required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
-    required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "memory.", "layout.")))
+    required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "memory.", "layout.", "scale.")))
     required.update(name for name, r in rows.items() if r["negative"])
     assert not [n for n, r in rows.items() if r["status"] == "failed"], report
     missing = [n for n in sorted(required) if n not in rows or rows[n]["status"] == "unsupported"]

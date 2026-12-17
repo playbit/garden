@@ -204,11 +204,10 @@ type Layout = rec
   storage int,
   outgoing int,
   saved u64,
-  refs arr reg.SLOTS Relocation,
-  nr int,
   optimize bool,
   fold arr reg.SLOTS bool,
-  flags arr reg.SLOTS bool
+  flags arr reg.SLOTS bool,
+  refs buffer Relocation
 
 type Fix = rec pos int, target int, cond int
 
@@ -483,12 +482,11 @@ fn adrp dst int, pages int -> u32 = {
 }
 
 fn relocation p ref Buffer, l ref Layout, symbol int, offset int, dst int = {
-  if !l.app || l.nr == l.refs.len then {
+  if !l.app then {
     let _ = fail p BAD_FUNCTION
     return
   }
-  l.refs[l.nr] = Relocation { p.size, symbol, offset, dst }
-  l.nr = l.nr + 1
+  push l.refs Relocation { p.size, symbol, offset, dst }
   if symbol == 0 || symbol == GLOBALS then {
     word p (adrp dst 0)
     word p (immediate 0x91000000 dst dst 0)

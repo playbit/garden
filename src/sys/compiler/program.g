@@ -83,7 +83,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
     }
     let index = g.name
     let n = g.length
-    if n > pool.bytes.len - pool.n - 8 then return "global name capacity"
+    ssa.extend pool n
     g.name = pool.n
     for j in 0..(n + 7) / 8 {
       store pool.bytes (pool.n + j * 8) (input.read data (index + 1 + j)).imm

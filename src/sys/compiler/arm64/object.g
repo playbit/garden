@@ -100,11 +100,10 @@ fn add obj ref File, f ref ssa.Func, id int -> bool = {
   let offset = TEXT + obj.text
   var p = Buffer { bytes = obj.bytes[offset..TEXT + CODE] }
   var l = Layout { trap = obj.trap }
-  if !app p f l || l.nr > obj.refs.len - obj.nr then return reject obj
+  if !app p f l || l.refs.len > obj.refs.len - obj.nr then return reject obj
   if l.plan.slots > obj.slots then obj.slots = l.plan.slots
   obj.saved = obj.saved | l.saved
-  for i in 0..l.nr {
-    let r = l.refs[i]
+  for r in l.refs {
     if r.symbol < 0 || r.symbol > obj.count && r.symbol != GLOBALS then return reject obj
     if r.pos < 0 || r.pos > p.size - 4 || r.offset < 0 || r.symbol != GLOBALS && r.offset > CODE || r.symbol == GLOBALS && r.offset >= obj.bss || r.dst < 0 || r.dst > 30 then return reject obj
     obj.refs[obj.nr] = Reference { u32 (obj.text + r.pos), u32 r.symbol, u32 r.offset, u32 r.dst }

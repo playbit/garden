@@ -1,11 +1,11 @@
 -- IDs begin at 1. A block owns values[first..end] in evaluation order,
 -- starting with its phis. Each phi pairs values a,b with edges p,q
 -- using predecessor IDs c,d. A loop's second predecessor is its latch.
-const BLOCKS int = 128
+const BLOCKS int = 512
 
 const LABELS int = BLOCKS + 1
 const WORDS int = (BLOCKS + 63) / 64
-const VALUES int = 512
+const VALUES int = 2048
 const SLOTS int = VALUES + 1
 const BOUNDS int = SLOTS + 1
 
@@ -26,7 +26,7 @@ type Func = rec
   depth int,
   operands int,
   blocks arr LABELS Block,
-  values arr SLOTS Value
+  values buffer Value
 
 type Block = rec
   term int,
@@ -175,7 +175,7 @@ fn emit f ref Func, s ref Builder, v Value -> int = {
     return 0
   }
   f.nv = f.nv + 1
-  f.values[f.nv] = v
+  push f.values v
   f.values[f.nv].block = s.path.current
   f.values[f.nv].site = s.site
   f.nv
@@ -458,7 +458,12 @@ fn views f ref Func, data str, entry int, separate bool -> str = {
   lower f data p pool entry separate
 }
 
-type Pool = rec bytes arr 8192 byte, n int
+type Pool = rec n int, bytes buffer byte
+
+-- Keep a full word writable at the end for a partial final chunk.
+fn extend pool ref Pool, n int = {
+  for _ in pool.bytes.len..pool.n + n + 8 { push pool.bytes (byte 0) }
+}
 
 -- CALL uses an argument range (a,b), a symbol (c) and incoming memory
 -- (d). A non-void call produces both its value and a memory projection.
@@ -572,6 +577,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   if entry < 1 || entry > p.count || p.functions[entry].imported then return "invalid function"
   let app = p.general || p.output != 0
   f = Func { entry = (if app then 0 else entry), separate = separate, result = p.functions[entry].result }
+  push f.values Value { }
   var frames = buffer Frame
   for _ in 0..32 { push frames Frame { } }
   var s = Builder { frames = frames[0..frames.len] }
@@ -732,7 +738,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if !builtin f s p op then return "unsupported builtin or call capacity"
     } else if k == input.NAME || k == input.STRING then {
       let pos = pool.n
-      if op.id > pool.bytes.len - pos - 8 then return "literal capacity"
+      extend pool op.id
       for piece in 0..(op.id + 7) / 8 {
         store pool.bytes (pos + piece * 8) (input.read data (j + piece + 1)).imm
       }
@@ -746,7 +752,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         putwide s base len
       }
     } else if k == input.WRITE then {
-      if pool.n > pool.bytes.len - 8 then return "literal capacity"
+      extend pool op.id
       store pool.bytes pool.n op.imm
       put s (emit f s { op = DATA, ty = PTR, imm = pool.n })
       pool.n = pool.n + op.id
@@ -813,7 +819,7 @@ fn incoming f ref Func, dest int, p int -> bool = dest > 0 && dest <= f.nb && (f
 
 fn shape f ref Func -> str = {
   if f.na < 0 || f.na > f.args.len then return "argument capacity"
-  if f.nb < 1 || f.nb > BLOCKS || f.nv < 1 || f.nv > VALUES then return "SSA size"
+  if f.nb < 1 || f.nb > BLOCKS || f.nv < 1 || f.nv > VALUES || f.nv >= f.values.len then return "SSA size"
   for i in 1..f.nb + 1 {
     let b = f.blocks[i]
     if i == 1 then {

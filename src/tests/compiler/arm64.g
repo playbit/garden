@@ -99,9 +99,10 @@ fn constraints = {
   use sys.compiler.ssa sys.compiler.reg
   var f = ssa.Func { entry = 1, nb = 1, nv = 3 }
   f.blocks[1] = ssa.Block { first = 1, end = 4, term = ssa.RETURN, ctrl = 3 }
-  f.values[1] = ssa.Value { op = ssa.CONST, ty = ssa.INT, block = 1 }
-  f.values[2] = ssa.Value { op = ssa.CONST, ty = ssa.INT, block = 1, imm = 1 }
-  f.values[3] = ssa.Value { op = ssa.ADD, ty = ssa.INT, block = 1, a = 1, b = 2 }
+  push f.values ssa.Value { }
+  push f.values ssa.Value { op = ssa.CONST, ty = ssa.INT, block = 1 }
+  push f.values ssa.Value { op = ssa.CONST, ty = ssa.INT, block = 1, imm = 1 }
+  push f.values ssa.Value { op = ssa.ADD, ty = ssa.INT, block = 1, a = 1, b = 2 }
   var plan = reg.Plan { available = 1 }
   assert !reg.allocate f plan
   plan = reg.Plan { available = 3 }
@@ -110,7 +111,9 @@ fn constraints = {
   plan.tied[3] = 1
   assert reg.allocate f plan
   assert plan.loc[1] == 1 && plan.loc[2] == 0 && plan.loc[3] == 1
-  var flow = reg.Flow { }
+  var inputs = arr 2 reg.Set
+  var graph = arr 4 reg.Set
+  var flow = reg.Flow { inputs = inputs, graph = graph }
   assert reg.analyze f flow
   plan.loc[2] = 1
   assert !reg.audit f plan flow
@@ -123,7 +126,8 @@ fn badliteral = {
   let sym = object.symbol obj "bad_offset"
   var f = ssa.Func { nb = 1, nv = 1 }
   f.blocks[1] = ssa.Block { first = 1, end = 2, term = ssa.RETURN, ctrl = 1 }
-  f.values[1] = ssa.Value { op = ssa.DATA, ty = ssa.PTR, imm = 1048576, block = 1 }
+  push f.values ssa.Value { }
+  push f.values ssa.Value { op = ssa.DATA, ty = ssa.PTR, imm = 1048576, block = 1 }
   assert object.add obj f sym
   assert !object.finish obj "x" && obj.failed && obj.size == 0
 }

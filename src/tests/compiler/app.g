@@ -3,6 +3,7 @@
 fn bindings -> sys.compiler.input.Program = {
   use sys.compiler.input
   var p = input.Program { count = 6 }
+  for _ in 0..7 { push p.functions input.Signature { } }
   for id in 2..7 {
     let sig = ref p.functions[id]
     sig.result = if id == 5 then input.UNIT else input.INT

@@ -14,7 +14,8 @@ type Op = rec
   id int,
   imm int
 
-const MAX int = 1024
+const MAX int = 131072
+const FUNCTIONS int = 4096
 const LOCALS int = 64
 const BINDINGS int = LOCALS + 1
 const UNIT int = 0
@@ -194,7 +195,6 @@ type Program = rec
   ng int,
   bss int,
   count int,
-  functions arr 33 Signature,
   general bool,
   table layout.Table,
   move int,
@@ -207,10 +207,12 @@ type Program = rec
   builtin arr 40 int,
   printers arr 15 int,
   output int,
-  quit int
+  quit int,
+  functions buffer Signature
 
 fn runtime -> Program = {
   var p = Program { count = 3 }
+  for _ in 0..4 { push p.functions Signature { } }
   for id in 1..4 {
     let sig = ref p.functions[id]
     sig.result = if id == 1 then INT else UNIT
@@ -242,11 +244,11 @@ type Check = rec
   last int,
   locals arr BINDINGS int,
   height int,
-  stack arr 1024 int,
+  stack arr 257 int,
   depth int,
   printing bool,
   remaining int,
-  scopes arr 1025 Scope
+  scopes arr 34 Scope
 
 fn pop s ref Check, ty int -> bool = {
   if s.height <= s.scopes[s.depth].height then return false
@@ -567,16 +569,18 @@ fn discover data str, p ref Program -> str = {
   let n = count data
   if n > MAX || data.len != 8 + 16 * n then return "bad checked input length"
   p.general = true
+  push p.functions Signature { }
   if !layout.read p.table data then return "invalid layout"
   if !globals data p then return "invalid global"
   for i in p.table.end..n {
     let x = read data i
     if x.op != FN then continue
-    if x.id != p.count + 1 || x.id >= p.functions.len || i + 1 >= n then return "bad function id"
+    if x.id != p.count + 1 || x.id > FUNCTIONS || i + 1 >= n then return "bad function id"
     if x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported result"
     let name = read data (i + 1)
     if name.op != NAME || name.id == 0 || name.id > 255 then return "bad function name"
     p.count = x.id
+    push p.functions Signature { }
     let sig = ref p.functions[x.id]
     sig.start = i
     sig.result = x.ty
@@ -594,6 +598,7 @@ fn discover data str, p ref Program -> str = {
   validate data p
 }
 
+-- Each record can push at most one operand or open one scope.
 fn validate data str, p ref Program -> str = {
   if p.count < 1 || p.count >= p.functions.len then return "bad signature count"
   for i in 1..p.count + 1 {
@@ -616,6 +621,7 @@ fn validate data str, p ref Program -> str = {
       chunks = chunks - 1
       continue
     }
+    if s.height >= s.stack.len || s.depth + 1 >= s.scopes.len then return "checked stack capacity"
     if s.printing && (op != BUILTIN || id != APPEND && id != ENDPRINT) then return "interleaved print"
     if p.general && (op == STRING || op == NAME) then {
       if s.entry == 0 || x.ty != STR || x.imm != 0 || id > 8 * (n - i - 1) then return "bad literal length"
