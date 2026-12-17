@@ -10,12 +10,17 @@
 -- UI and display can send simultaneously when a pointer crosses into Home
 -- while its next presentation is queued. Each drains its own inbox.
 fn main boot rchan std.gateway.Boot = {
-  select {
-    recv boot m => {
-      var first = try m
-      start boot first
-    }
+  var first = select {
+    recv boot m => try m
     default => panic "home: FAILED: select the Home role with home=<cell>\n"
+  }
+  if let control = first.control then {
+    if let ready = first.ready then {
+      let display = try recv control
+      local boot control ready display
+    } else panic "home: missing display acknowledgement channel\n"
+  } else {
+    client (try std.gateway.remote boot first)
   }
 }
 
@@ -39,19 +44,10 @@ fn session start rchan Attempt = {
   local boot control ready display
 }
 
-fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
-  if let control = first.control then {
-    if let ready = first.ready then {
-      let display = try recv control
-      local boot control ready display
-    } else panic "home: missing display acknowledgement channel\n"
-  } else {
-    var h = try std.gateway.remote boot first
-    var w = std.ui.windowon (clone h.out) (clone h.inbox)
-    let _ = std.ui.sendasset (clone w.out) (art.asset ())
-    let app = spawn coro desktop h w None
-    assert await app
-  }
+fn client h std.gateway.Home = {
+  let w = std.ui.windowon (clone h.out) (clone h.inbox)
+  let _ = std.ui.sendasset (clone w.out) (art.asset ())
+  run h w None
 }
 
 fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot = {
@@ -74,7 +70,13 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }
-  let app = spawn coro desktop h w (Some copies)
+  run h w (Some copies)
+}
+
+-- Keep the UI in one coroutine across all entry points. Inlining it in
+-- the boot coroutine adds over 100 KiB to the desktop executable.
+fn run h std.gateway.Home, w std.ui.Window, copies opt rchan bool = {
+  let app = spawn coro desktop h w copies
   assert await app
 }
 
@@ -90,9 +92,10 @@ type Services = rec
   model opt rchan std.scene.Msg,
   poked opt rchan int
 
--- Both boot paths run the same UI coroutine. Its parent holds the local
--- display task for the lifetime of the window.
+-- The display task, when present, lives for the lifetime of the window.
 -- With the llm cell Home answers its threads with the G model (sys.home.llm).
+-- Sample windows are all in this scene. Only the outer manager
+-- can direct keys to a different scene.
 fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan bool = {
   var h = connection
   var w = window
@@ -119,7 +122,6 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   loop {
     if std.ui.due () then {
       draw w
-      carry w
       frames = frames + 1
       if frames == 1 then print "home: on screen\n"
     } else select {

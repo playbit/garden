@@ -190,6 +190,12 @@ pins for a warm Run and reuses the first
 preview label after restart to check that the committed count is gone.
 [Measurements](measurements/home-run.md)
 
+To [try Home itself](home.md#trying-home-in-a-window), run
+`python3 tests/home-editor.py --home /tmp/home-frame`. It changes the
+bar height in Home, opens a sample window in the preview and checks
+that the original Cells survive stopping it.
+[Measurements](measurements/home-frame.md)
+
 ## Replace one cell's runtime
 
 ### Edit and build in Garden
