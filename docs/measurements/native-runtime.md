@@ -4,7 +4,7 @@
 uses a host build of the three G runtime functions as the control. Apple
 M5 Max, macOS 27.2 (26B123), arm64, 16 KiB host pages, Homebrew Clang
 23.1.5, macOS cell target. Each tree contains just `sys/runtime.g`.
-The second replaces the copy with [the shared edit](../../tests/compiler/edited.g).
+The second replaces the copy with [the shared edit](../../src/tests/compiler/edited.g).
 The control artifact includes its 67-byte descriptor.
 
 | Input | Checked bytes | Control bytes | Export ms | Build ms | Peak export RSS, bytes | Peak build RSS, bytes |

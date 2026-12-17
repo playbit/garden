@@ -32,7 +32,7 @@ fn main = {
   }
 }
 """
-EDIT = (ROOT / "tests/compiler/edited.g").read_text()
+EDIT = (ROOT / "src/tests/compiler/edited.g").read_text()
 
 
 def exercise(profile):

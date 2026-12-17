@@ -3,7 +3,8 @@
 fn compile request cap Memory, n int, reply wchan arr byte = {
   use sys.compiler.input
   let bytes = map slice byte request
-  let data = bytes[34..n]
+  let mode = int bytes[34]
+  let data = bytes[35..n]
   let why = input.check data
   if why.len != 0 then {
     try send reply (copy why)
@@ -13,6 +14,21 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
   if target.header != target.tag.len + 4 + 3 * 15 || target.page <= 0 || target.base % 4 != 0 || target.isa == 0 then {
     try send reply (copy "bad target")
     return
+  }
+  if mode == 1 then ssa.check data
+  var f = sys.compiler.ssa.Func { }
+  for entry in 1..4 {
+    let err = sys.compiler.ssa.build f data entry
+    if err.len != 0 then {
+      print "compiler entry " entry " failed: " err "\n"
+      try send reply (copy err)
+      return
+    }
+    if mode == 1 || mode == 2 then {
+      print "entry " entry " peaks blocks " f.nb " values " f.peak " control depth " f.depth " operands " f.operands "\n"
+      corpus.run f (mode == 2)
+    }
+    if mode == 3 && entry == 2 then corpus.fault f
   }
   let digest = sha256 data
   try send reply (copy "")
@@ -28,7 +44,7 @@ fn main startup cap Mailbox = {
     direct_link.read stream header
     let n = int (load u32 header 0)
     if n == 0 then break
-    assert n >= 34 && n <= 34 + 8 + sys.compiler.input.MAX * 16
+    assert n >= 35 && n <= 35 + 8 + sys.compiler.input.MAX * 16
     let request = try memcreate ((n + 4095) / 4096 * 4096)
     {
       let bytes = try map request

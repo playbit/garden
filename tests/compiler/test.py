@@ -10,7 +10,7 @@ import time
 BUILD = Path("_build/native")
 STOCK = Path("src/sys/runtime.g").read_text()
 COPY = next(line for line in STOCK.splitlines() if line.startswith("fn memcpy "))
-EDITED = STOCK.replace(COPY, Path("tests/compiler/edited.g").read_text())
+EDITED = STOCK.replace(COPY, Path("src/tests/compiler/edited.g").read_text())
 
 
 def export(path, source, *, error=None, control=False):
@@ -60,8 +60,8 @@ def receive(peer, n):
     return bytes(data)
 
 
-def request(peer, target, data, error=None):
-    payload = target + data
+def request(peer, target, data, error=None, mode=0):
+    payload = target + bytes([mode]) + data
     peer.sendall(struct.pack("<I", len(payload)) + payload)
     n, = struct.unpack("<I", receive(peer, 4))
     assert n <= 4096
@@ -82,6 +82,10 @@ def check(peer, bodies):
         for _ in range(3):
             assert request(peer, target, data) == digest
         print("three fresh compiler cells agreed on", digest.hex())
+    for mode, data in enumerate(bodies.values(), 1):
+        assert request(peer, target, data, mode=mode) == hashlib.sha256(data).digest()
+    shifted = export(BUILD / "shifted", STOCK.replace("src[i]", "src[i + 1]"))
+    assert request(peer, target, shifted, mode=3) == hashlib.sha256(shifted).digest()
     data = bodies["stock"]
     request(peer, target, data[:-1], error="length")
     bad = bytearray(data)
@@ -104,7 +108,7 @@ def trial(bodies):
         vm = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-                peer.settimeout(30)
+                peer.settimeout(300)
                 deadline = time.monotonic() + 15
                 while True:
                     try:
@@ -122,6 +126,10 @@ def trial(bodies):
             output = log.read()
             assert b"compiler: done" in output and b"cc-service:" not in output
             assert b": fault " not in output
+            assert output.count(b"passed 77338 cases") == 6
+            for line in output.splitlines():
+                if line.startswith((b"entry ", b"corpus ")):
+                    print(line.decode())
         except BaseException:
             if vm.poll() is None:
                 vm.kill()
