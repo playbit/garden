@@ -40,7 +40,7 @@ needs to understand the rest.
 | File kind | Version 1 body | On explicit open |
 | --- | --- | --- |
 | [`garden.program`](../src/sys/saved_program.g) | Exactly 33 bytes | Start the selected function. |
-| `garden.session` | The same 33-byte prefix followed by zero or more program-owned bytes | Continue this file's work. |
+| [`garden.session`](../src/std/session.g) | The same 33-byte prefix followed by zero or more program-owned bytes | Continue this file's work. |
 
 Byte 0 is 1. Bytes 1 through 32 hold the raw **function source hash**.
 For a session this selects the function that opens the file. Reject
@@ -118,29 +118,42 @@ flowchart LR
 
 ## Local Sketch interface
 
-[Sketch](../src/sketch/file.g) stores a `garden.sketch` file. Version 1
-starts with byte 1 and 32 bytes of entry source hash. The remaining bytes
-are up to 65,536 ordered ten-byte segments. Each holds four little-endian
+`std.session.open (ref s) path` resolves a name and reads only the prefix
+from the pinned handle. It returns a filesystem status and a
+`std.session.Record` containing the resolved `target` FileRef, `revision`
+and `entry` source hash. Home can select the opener without decoding
+the drawing.
+
+[Drawings in Home](running.md#drawings-in-home) retains
+[`sketch.window.main`](../src/sketch/window.g) for New Drawing. This
+entry takes [`std.open_file.OpenFile`](../src/std/open_file.g), runs
+`sketch.open_file` in its own cell as a coroutine and connects the view
+to the drawing. Home can therefore open a different program's file
+without knowing the drawing protocol. The direct Sketch fixture below
+uses its own entry and a Sketch-specific argument.
+
+[Sketch](../src/sketch/file.g) opens an empty payload as a blank sheet.
+The first save adds a private drawing version byte (1), then up to
+65,536 ordered ten-byte segments. Each holds four little-endian
 16-bit coordinates (x, y, x1, y1), then one byte each for radius and ink.
 The file length determines the count. The [test caller](running.md#named-sketch-drawings)
 exercises this interface independently of Home.
 
-1. Retain the exact source closure of `sketch.named` before creating
-   a drawing. Use `sketch.file.create (ref s) path hash id` for exclusive
-   creation or `sketch.file.open (ref s) path` to resolve a name.
-   Keep a fresh `std.fs.RequestId` from `sketch.file.request ()` for creation.
-   If its reply is lost, use `std.fs.recover` with that ID under the same grant.
-   Both return a filesystem status and a `sketch.file.Record`.
-   On success use `record.target` for identity and `record.entry` to prepare the view.
-   Stop if the pinned program is unavailable or incompatible.
+1. Retain the exact source closure of `sketch.open_file` before creating
+   a drawing. Use `std.session.create (ref s) path hash id` for exclusive
+   creation. Keep a fresh `std.fs.RequestId` from `std.session.request ()`.
+   If the reply is lost, use `std.fs.recover` with that ID under the same grant.
+   Creation writes just the prefix and returns the same selection as
+   `std.session.open`.
 2. Pass a dedicated session rooted at the resolved file to
    `sketch.file.start session record`. It returns a status and optional
-   owner after rechecking the selection and validating every segment.
+   owner. The [opening function](../src/sketch.g) checks the selection
+   again, validates the drawing and returns the stream and view identity.
    Serialize opens by the full target in the launcher. Concurrent writers
    can conflict. A rename changes the expected revision.
 3. Give the view `sketch.View { out, inbox, subscription }`, using
    the scene endpoints and `sketch.drawing.open (ref owner.book) false`.
-   Keep the owner in the launcher. The same ordered stream serves both
+   Use `sketch.named` for that view. The same ordered stream serves both
    replay and edits.
 4. After lift and before closing, `sketch.file.check (ref owner) None`
    waits for accepted saves. Compare `live` with `saved.count` and check

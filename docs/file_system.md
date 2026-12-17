@@ -1139,12 +1139,13 @@ omitted field, a supplied value and an explicit clear. Blob metadata is
 read-only through `setinfo`.
 
 `std.fs.replace` opens a conditional `WRITE` handle by resolved FileRef.
-This lets a launcher grant just the drawing subtree, including write
-access to its root body. The G service accepts `LOOKUP` with mode `WRITE`
-only for an existing in-scope file in this filesystem, with a nonzero
-expected revision. It refuses the permanent filesystem root and alias
-entries. Ordinary write checks apply at open and publication. A rename
-preserves the FileRef and changes the revision, so reopen after a rename.
+A path-based `open` requires a child name, so a grant rooted at a drawing
+cannot address the drawing itself by path. The G service accepts `LOOKUP`
+with mode `WRITE` only for an existing in-scope file in this filesystem,
+with a nonzero expected revision. It refuses the permanent filesystem
+root and alias entries. Ordinary write checks apply at open and publication.
+A rename preserves the FileRef and changes the revision, so reopen after
+a rename.
 
 ### Publication
 

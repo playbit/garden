@@ -24,6 +24,7 @@ def garden(op, *args):
 def boot():
     garden("boot", "offscreen=1", "network=0", "home=0", "gateway=1", "source=2", "gpu=3",
            "clipboard=4", "fs=5", "prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin",
+           "prog1=/garden/_build/programs/sketch/window.g.bin",
            "_build/programs/sys/home/drawings.g.bin", "_build/apps/gateway.g.bin",
            "_build/apps/source.bin", "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin",
            "_build/apps/fs.g.bin")
@@ -95,7 +96,7 @@ def run(out, tree):
            "_build/apps/gateway.g.bin", "_build/apps/source.bin")
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns("c", "tests", ".base"))
     garden("src", "import", tree)
-    pin = garden("src", "hash", "main", "sketch.named").split()[0]
+    pin = garden("src", "hash", "main", "sketch.window.main").split()[0]
     garden("halt")
     boot()
     wait("Choose New Drawing")
@@ -163,11 +164,20 @@ def run(out, tree):
     client = tree / "sketch/client.g"
     client.write_text(client.read_text().replace('ui.title "Sketch"', 'ui.title "Sketch 2"'))
     garden("src", "import", tree)
-    assert garden("src", "hash", "main", "sketch.named").split()[0] != pin
+    assert garden("src", "hash", "main", "sketch.window.main").split()[0] != pin
     assert ": fault:" not in (BUILD / (NAME + ".console")).read_text(errors="replace")
     garden("halt")
     boot()
     wait("Choose a drawing")
+    # The packaged executable is still present. It must not substitute for
+    # missing source or redirect the alias to the new main.
+    garden("src", "drop", pin)
+    click("Cove shortcut")
+    wait("The saved program is unavailable")
+    assert garden("src", "status", pin).startswith("absent ")
+    name("New Drawing", "Autumn")
+    canvas()
+    assert garden("src", "status", pin).startswith("on-demand ")
     for label, sheet in [("Cypress Bay", saved), ("Summer House", summer),
                          ("Cove shortcut", saved), ("Private Study", private)]:
         click(label)
