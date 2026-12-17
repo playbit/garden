@@ -139,7 +139,8 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- same history. Count the draft's additional rows separately (draftcost).
 -- What a message costs is its text's, shaped and wrapped as it is drawn
 -- (messagecost). The sharing dialog's installed list needs three elements
--- per pin line.
+-- per pin line. Reserve space for the editor's visible rows, selection,
+-- controls and diagnostic, or the whole read-only page.
 fn shownfrom t int, panelwidth int -> int = {
   use std.ui
   let width = look.max 1 (panelwidth * 8 / 9 - 24)
@@ -153,7 +154,11 @@ fn shownfrom t int, panelwidth int -> int = {
   }
   if data.activity[t].len > 0 then nodes = nodes - (textcost data.activity[t] panelwidth).nodes - (textcost data.agent panelwidth).nodes
   if data.refusal.len > 0 then nodes = nodes - (textcost data.refusal panelwidth).nodes
-  if editor.phase == editor.Viewing then {
+  if editor.phase == editor.Editing then {
+    let cost = textcost editor.message (look.max 1 (look.min 800 ui.winw - 40))
+    elements = elements - cost.elements - 128
+    nodes = nodes - cost.nodes - 128
+  } else if editor.phase == editor.Viewing then {
     let page = editor.document[editor.offsets[editor.page]..editor.offsets[editor.page + 1]]
     let cost = textcost page (look.max 1 (look.min 800 ui.winw - 40))
     elements = elements - cost.elements - 16

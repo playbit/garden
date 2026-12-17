@@ -159,14 +159,6 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   if kind == PUSH && (result == 0 || result == 1) then {
     emit out (u32 gateway.MsgBinary) (encode gateway.Binary { hash = r.hash, size = load u64 b 0 })
   } else if kind == u32 gateway.MsgStart && result >= 0 then {
-    if link && load u32 b (prefix + 4) == source.DRAFT then {
-      var release = Request { kind = INIT_UNPIN }
-      let n = length q.name
-      std.blit release.name[0..4] "app/"
-      std.blit release.name[4..4 + n] q.name[0..n]
-      let reply = ask state out release ""
-      if reply.result < 0 then print "gateway: preview started but could not release its pin: " reply.result "\n"
-    }
     emit out (u32 gateway.MsgStarted) (encode Target { cell = u32 result, incarnation = r.incarnation })
     home.cells ()
   } else if kind == u32 gateway.MsgBinaries || kind == STAGE || kind == ROOTS || kind == STAGE_SOURCE then result = rows (ref state.service) out kind result

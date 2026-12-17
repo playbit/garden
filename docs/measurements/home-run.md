@@ -16,12 +16,12 @@ repaired run includes a CLI scene query during guest compilation.
 
 | Action | Elapsed | Jobs |
 |---|---:|---:|
-| Run Sunset with a concurrent update to main | 3.821 s | 1 |
-| Run with an integer where ui.text takes a string | 204 ms | 0 |
-| Fix the argument and run Afterglow | 3.785 s | 1 |
-| Run Afterglow again in the same instance | 187 ms | 0 |
-| Reopen the draft and run Afterglow after restart | 183 ms | 0 |
-| Change the session outside Home and run the stale selection | 112 ms | 0 |
+| Run Sunset with a concurrent update to main | 3.868 s | 1 |
+| Run with an integer where ui.text takes a string | 203 ms | 0 |
+| Fix the argument and run Afterglow | 3.805 s | 1 |
+| Run Afterglow again in the same instance | 181 ms | 0 |
+| Reopen the draft and run Afterglow after restart | 186 ms | 0 |
+| Change the session outside Home and run the stale selection | 116 ms | 0 |
 
 The original, Morning sky, had already compiled in its own job. During
 Sunset's compilation the test queued a commit changing the same function
@@ -39,13 +39,14 @@ across restarts. Collection may evict an unused preview build.
 
 Each preview committed a visit count of one to its anonymous heap.
 The first preview's exact label, reused in an ordinary start after
-restart, opened empty and recorded visit one. The gateway released its own temporary
-app pin after admission. The original kept its pin and data. After restart
+restart, opened empty and recorded visit one. The original kept its
+pin and data. The repeated launch ran with all 64 pins occupied.
+The preview used no pin. After restart
 MCP and the program page reopened the original label with counts two
 and three. The fixture removes the whole profile at the end.
 
 On the same host, one incognito Hello boot before adding temporary
 roots (37ff6687) measured 1,126 ns synchronous and 5 ns batched.
-The revised image measured 1,054 ns and 5 ns for the same million
+The revised image measured 1,043 ns and 5 ns for the same million
 operations each. These single samples check the launch path. They
 do not establish a performance change.

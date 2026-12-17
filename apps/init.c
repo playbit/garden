@@ -1003,8 +1003,12 @@ static int64_t cell_start(
             .handle = (uint64_t)boot,
             .rights = private_display_boot ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME
         };
-    if (flags & INIT_START_PREVIEW)
+    /* A preview uses the linked runtime but replaces no writer.
+     * Temporary stores are ineligible for replication. */
+    if (flags & INIT_START_PREVIEW) {
         store_kind = SYS_SPACE_OPEN_TEMPORARY;
+        policy = NO_OWNER;
+    }
     a.flags = flags & ~(uint32_t)(INIT_START_CLIPBOARD | INIT_START_VAULT | INIT_START_PREVIEW);
     a.slot = slot;
     if (start_share == 0)
@@ -1044,6 +1048,8 @@ static int64_t cell_start(
         drop(assets);
         return SYS_E_INVALID;
     }
+    if (flags & INIT_START_PREVIEW)
+        replace_hash = NULL;
     bool    check = replace_hash && live_label(name);
     int64_t r = 0;
     if (replace_hash && !check)
@@ -5660,6 +5666,10 @@ static int64_t finish_start(
     c->from = (uint8_t)(o + 1);
     if (r < 0)
         return cache_settle(r);
+    /* The running cell already roots its binary. A disposable start
+     * has no named application to retain after exit. */
+    if (flags & INIT_START_PREVIEW)
+        return c->index;
     char     pin[INIT_PIN_NAME_MAX];
     uint32_t n = app_pin(pin, name);
     int64_t  writer = prepare_pin(pin, n, hash);

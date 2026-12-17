@@ -222,7 +222,17 @@ def exercise(profile, shots):
         shot("fixed")
         front_home()
         edit()
+        # The preview needs no persistent app pin, even during START.
+        listing = garden("binaries")
+        original = re.search(r"pin app/banner.main@main: ([0-9a-f]{64})", listing)[1]
+        free = 64 - int(re.search(r", (\d+) pins", listing)[1])
+        for i in range(free):
+            garden("pin", f"reserved-{i}", original)
+        assert ", 64 pins" in garden("binaries")
         launch("Afterglow", 0)
+        assert ", 64 pins" in garden("binaries")
+        for i in range(free):
+            garden("unpin", f"reserved-{i}")
         garden("halt")
         boot()
         edit()
