@@ -6957,7 +6957,14 @@ static void space_trace(void) {
     struct sys_slot snap = pin_snapshot(map, (uint64_t)first, &reader);
     CHECK(!grant_at(1, pin));
     trace_fault(1, pin + off, true, true);
+    if (block) {
+        /* The live frame and its shadow are free. Reclaim the first
+         * and refuse new backing. The other must serve this fault. */
+        CHECK(space_reclaim(SYS_BLOCK_SIZE));
+        host_refuse = 1;
+    }
     trace_fault(1, pin + off, false, false);
+    CHECK(!host_refuse);
     CHECK(mapped_block(1, pin, 1)[off] == 11);
     /* A second reader shares B's frame. Evict both grants with one
      * live load, even while B is stopped in a large revoke. */
@@ -7048,6 +7055,7 @@ static void space_trace(void) {
     map.a = b->heap_handle;
     CHECK(mail_op(1, map) == (int64_t)map.f);
     uint64_t heap = SYS_HEAP_VA + block * SYS_BLOCK_SIZE;
+    (void)space_reclaim(SYS_BLOCK_POOL_LEAST); /* no spare backing */
     host_refuse = 1;
     trace_fault(1, heap + off, false, false);
     CHECK(!host_refuse && !grant_at(0, va) && mapped_block(1, heap, 1)[off] == 0);

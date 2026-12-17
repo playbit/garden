@@ -533,6 +533,17 @@ static void unit_release(uint32_t u) {
     fills.cleared++;
 }
 
+/* Only after the last grant is gone (linux/task-map.inc, garden_unmap).
+ * Linux UAPI linux/falloc.h, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE
+ * (bedrock/task_mem.c, task_discard). */
+static void unit_discard_pages(uint32_t u) {
+    if (unit_small(u) || unit_marked(u) || units[u].space != NONE)
+        bedrock_die("bug: giving back a block still in use");
+    if (task_discard(unit_pages(u), SYS_BLOCK_SIZE) < 0)
+        bedrock_die("cannot give a huge unit's pages back to the host");
+    units[u].cached = false;
+}
+
 uint64_t space_owed(void) {
     return pool_owed;
 }
@@ -578,9 +589,9 @@ static int unit_room(uint32_t u) {
     return room_has(bytes + room_shared_absent(unit_pages(u), SYS_BLOCK_SIZE), ROOM_UNIT);
 }
 
-/* A free unit of the kind, or NONE: the lowest, when the machine has the
- * memory for it and its node (unit_room). The units ever taken are the
- * lowest, so the lowest free one costs the least. */
+/* Prefer the lowest free unit. After reclamation its pages can be
+ * missing while a later free unit still has backing. Try those before
+ * evicting a live block or refusing the fault. */
 static uint32_t unit_free(int small) {
 #ifdef BEDROCK_RING_TEST
     if (space_test_limit) {
@@ -592,10 +603,15 @@ static uint32_t unit_free(int small) {
     }
 #endif
     uint32_t u = unit_lowest(small);
-    if (u == NONE) {
-        return NONE;
+    if (u == NONE || unit_room(u))
+        return u;
+    if (!small) {
+        for (uint32_t v = u + 1; v < units_huge; v++) {
+            if (units[v].cached && !unit_marked(v) && unit_room(v))
+                return v;
+        }
     }
-    return unit_room(u) ? u : NONE;
+    return NONE;
 }
 
 static void unit_detach(uint32_t u) {
@@ -953,6 +969,10 @@ static uint32_t unit_read(
                : edit ? edit_read(space, edit, data, &nodes[u])
                       : store_block_read(space, index, data, &nodes[u]);
     if (r < 0) {
+        /* Verification can fail after a direct read filled the frame.
+         * It is still free, so no unit_release will account for it. */
+        if (!small)
+            unit_discard_pages(u);
         *err = SYS_E_IO;
         return NONE;
     }
@@ -1121,17 +1141,6 @@ static void window_detach(struct cell* c, uint32_t w) {
     win->unit = NONE;
     win->flags &= (uint16_t)~WINDOW_OPEN;
     window_update(c, w);
-}
-
-/* Only after the last grant is gone (linux/task-map.inc, garden_unmap).
- * Linux UAPI linux/falloc.h, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE
- * (bedrock/task_mem.c, task_discard). */
-static void unit_discard_pages(uint32_t u) {
-    if (!units[u].cached || unit_marked(u) || units[u].space != NONE)
-        bedrock_die("bug: giving back a block still in use");
-    if (task_discard(unit_pages(u), SYS_BLOCK_SIZE) < 0)
-        bedrock_die("cannot give a huge unit's pages back to the host");
-    units[u].cached = false;
 }
 
 /* A scan of a large blob can leave almost the whole pool resident.

@@ -5,7 +5,7 @@ reclamation](../revisions.md#3-the-commit) on the slow path of memory
 admission. Both ran on the same shared Apple M4 Pro, macOS 27.2 with
 16 KiB pages, Garden Linux 7.3.3 with 4 KiB pages, four vCPUs, 2 GiB
 guest RAM and EL0 cells without nesting. Each run used an incognito
-store. A file transfer continued during the measurements.
+store cloned from the model test setup.
 
 ## Memory after a scan
 
@@ -30,8 +30,8 @@ in nanoseconds per operation.
 
 | Operation | Baseline | With reclamation |
 |---|---:|---:|
-| Synchronous | 1,027 (1,024–1,029) | 1,029 (1,028–1,030) |
-| Batched | 5 (5–5) | 5 (5–5) |
+| Synchronous | 1,038 (1,035–1,045) | 1,039 (1,036–1,042) |
+| Batched | 5 (5–6) | 5 (5–5) |
 
 Hello exercises the ordinary path. These timings do not bound the
 time spent reclaiming memory under pressure.
