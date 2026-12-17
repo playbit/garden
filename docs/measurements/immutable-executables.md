@@ -72,13 +72,15 @@ initialization and the per-cell tail copy. No performance budget changes.
 
 Medians with min–max in milliseconds. All 18 timed boots completed.
 Earlier pilots and an incomplete matrix stopped by a log parser
-matching Linux's “default” as a fault are excluded.
+matching Linux's “default” as a fault are excluded. We repeated the
+whole matrix after moving the end timestamp before the first logging
+call. Only this last run is tabulated.
 
 | Path | Fill | Spawn | Bytes hashed | Bytes copied | Store reads through spawn |
 |---|---:|---:|---:|---:|---:|
-| Current v3 | 2.505 (2.173–2.659) | 0.346 (0.306–0.510) | 975,596 | 1,951,192 | 18 / 2,084,864 B |
-| v3 mapped writer | 2.508 (2.388–2.595) | 0.426 (0.276–0.511) | 975,596 | 975,596 | 18 / 2,084,864 B |
-| Private record | 2.698 (2.423–2.884) | 0.363 (0.306–0.563) | 975,660 | 975,660 | 26 / 2,150,400 B |
+| Current v3 | 2.152 (2.118–2.183) | 0.268 (0.224–0.331) | 975,596 | 1,951,192 | 18 / 2,084,864 B |
+| v3 mapped writer | 2.100 (2.048–2.192) | 0.299 (0.269–0.443) | 975,596 | 975,596 | 18 / 2,084,864 B |
+| Private record | 2.309 (2.207–2.707) | 0.319 (0.271–0.372) | 975,660 | 975,660 | 26 / 2,150,400 B |
 
 All three reached selection at 11 reads and 65,536 bytes. Through
 fill the two v3 paths reached 17 reads and 2,080,768 bytes, the record
@@ -88,8 +90,8 @@ The current [64 KiB bounce buffer](../../cell/window.c#L12-L26) and
 [Bedrock copy](../../bedrock/cell.c#L1045-L1065) move the body twice.
 The control writes once into mapped Memory with the existing reader.
 The record adds a 64-byte descriptor read and hash. The saved copy
-is available independently of storage. Timings overlap. A mapped
-writer also needs a free window. Keep the bounded copy path for now.
+is available independently of storage. Record fills took longer than both v3 paths in these six rounds.
+Spawn times overlap. A mapped writer also needs a free window. Keep the bounded copy path for now.
 
 **Storage.** At shutdown, the formatted control used 110,592 bytes.
 Both single installs used 1,138,688 bytes, an increment of 1,028,096

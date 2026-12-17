@@ -79,7 +79,8 @@ edit("apps/init.c", "    init_data = cell_root();", """    init_data = cell_root
 edit("apps/init.c", "        start_binary(fs, 0, boot);", """
         uint64_t start = cell_ticks();
         start_binary(fs, 0, boot);
+        uint64_t elapsed = cell_ticks() - start;
         SAY("spawn_ns ");
-        put_u64((cell_ticks() - start) * 1000000000 / cell_ticks_per_second());
+        put_u64(elapsed * 1000000000 / cell_ticks_per_second());
         SAY("\\n");
         SAY("meter\\n");""")

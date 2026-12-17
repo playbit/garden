@@ -1,8 +1,8 @@
 /* Included only in the export's init. One trusted choice (expected, body_size)
  * from the image build. The named pin expresses retention, never authority. */
-bool study_mapped;
+bool            study_mapped;
 extern uint64_t study_hash, study_copy;
-static bool record_mode;
+static bool     record_mode;
 
 static void sync_index(void) {
     int64_t owner = cell_store_handle();
@@ -26,8 +26,8 @@ static void install(char op) {
         cell_assert(!cell_record_write(64, src, body_size / 2));
         if (op == 'h')
             cut();
-        cell_assert(!cell_record_write(64 + body_size / 2, src + body_size / 2,
-                                       body_size - body_size / 2));
+        cell_assert(
+            !cell_record_write(64 + body_size / 2, src + body_size / 2, body_size - body_size / 2));
         uint8_t got[32];
         cell_assert(cell_record_hash(NULL, 0, 64, body_size, got) == body_size + 64);
         cell_assert(!memcmp(got, expected, 32));
@@ -69,7 +69,7 @@ static int64_t record_object(void) {
         return KV_E_CORRUPT;
     o = object_take();
     cell_assert(o >= 0);
-    int64_t writer = binary_memory(body_size, -1);
+    int64_t  writer = binary_memory(body_size, -1);
     uint8_t* dst = cell_mem_map(writer, NULL);
     cell_assert(writer > 0 && dst);
     int64_t n = cell_record_read(blob_id, 32, 64, dst, body_size);
@@ -121,7 +121,7 @@ static int64_t reader_open(const uint8_t** bytes) {
         return h;
     }
     struct binary_entry e;
-    int64_t r = entry_get(expected, &e);
+    int64_t             r = entry_get(expected, &e);
     if (r == INIT_E_NOBINARY)
         return KV_E_NOTFOUND;
     cell_assert(!r && e.size == body_size);
@@ -156,7 +156,7 @@ static void use_slot(int64_t k, int64_t o, const char* name) {
 /* Two real FS cells held at recv Mount. No competing archive writers. */
 static void overlap(int64_t o, char op) {
     const uint8_t *a, *b;
-    int64_t first = reader_open(&a), second = reader_open(&b);
+    int64_t        first = reader_open(&a), second = reader_open(&b);
     cell_assert(first > 0 && second > 0 && first != second);
     uint8_t digest[32];
     sha256(a, body_size, digest);
@@ -241,7 +241,7 @@ static void study(void) {
     cell_assert(!live_count && select_fs(blob_id) == SYS_E_RIGHTS);
     SAY("meter\n");
     uint64_t start = cell_ticks();
-    int64_t o = select_fs(expected);
+    int64_t  o = select_fs(expected);
     uint64_t elapsed = cell_ticks() - start;
     if (op == 'd') {
         cell_assert(o == KV_E_CORRUPT && object_holding(expected) < 0);
