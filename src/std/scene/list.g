@@ -40,8 +40,35 @@ fn validglyph kind text.FontKind, id u32 -> bool = {
   id < u32 text.inter.GLYPHS
 }
 
+-- Perceptual Display P3 channel for estimating ink brightness only.
+-- x^(1/2.4) = sqrt(x) / cbrt(sqrt(sqrt(x))). Above the linear toe
+-- the fourth root is in [0.236, 1], so five Newton steps suffice.
+fn encoded bits u64 -> float = {
+  let x = store.unhalf (bits & 0xFFFF)
+  if x <= 0 then return 0
+  if x >= 1 then return 1
+  if x <= 0.0031308 then return 12.92 * x
+  let root = math.sqrt x
+  let fourth = math.sqrt root
+  var c = float 1
+  for _ in 0..5 { c = (2 * c + fourth / (c * c)) / 3 }
+  1.055 * root / c - 0.055
+}
+
+-- Playbit Engine 0d4cf03c. Thicken dark stems in small type as it
+-- is painted. Leave advances, placements and the declared weight alone.
+-- Alpha (including a group fade) must not change the glyph's shape.
+fn inkweight face text.FontKind, weight u32, pixels f32, color u64 -> u32 = {
+  if pixels >= 52 || color & 0xFFFFFFFFFFFF == 0x3C003C003C00 then return weight
+  let light = 0.2290 * encoded color + 0.6917 * encoded (color >> 16) + 0.0793 * encoded (color >> 32)
+  let strength = (1 - light) * (if pixels <= 26 then float 1 else 2 - float pixels / 26)
+  u32 (text.variation.darkened face (int weight - text.variation.ONE) strength + text.variation.ONE)
+}
+
+-- Use the display scale even when drawing an inspector picture or
+-- an opacity group. Changing targets must not change the outlines.
 -- The batch fade applies to outline instances; the color pass takes its alpha directly.
-fn glyphrun g ref wgpu.Gpu, fonts opt ref paint.emoji.Fonts, index int, name arr 32 byte, k paint.Clip, x float, y float, em f32, weight u32, color u64, dim u32, onto wgpu.TextureView, placements (fn -> str) = {
+fn glyphrun g ref wgpu.Gpu, fonts opt ref paint.emoji.Fonts, index int, name arr 32 byte, k paint.Clip, x float, y float, em f32, scale f32, weight u32, color u64, dim u32, onto wgpu.TextureView, placements (fn -> str) = {
   var face = text.ColorEmoji
   if index < 0 then {
     face = try stockface name
@@ -62,7 +89,10 @@ fn glyphrun g ref wgpu.Gpu, fonts opt ref paint.emoji.Fonts, index int, name arr
     paint.emoji.run g (if index >= 0 then fonts else None) index name k x y em (store.faded color paint.batch.fade) dim onto {
       placements ()
     }
-  } else paint.glyphs.run g face k x y em weight color (placements ()) dim onto
+  } else {
+    let drawn = inkweight face weight (em * scale) color
+    paint.glyphs.run g face k x y em drawn color (placements ()) dim onto
+  }
 }
 
 -- The draws of a list painted in order by the program that holds it,
@@ -96,7 +126,7 @@ fn draw g ref wgpu.Gpu, clip paint.Clip, x f32, y f32, draws str, dim u32, onto 
         let placements = draws[run..run + count * PLACEMENT]
         let shiftx, shifty = store.listshift (ref row) off n.rowfirst lx ly placements scale
         let gx, gy = store.glyphplace lx ly shiftx shifty scale
-        glyphrun g None (-1) n.resource (store.clipwide k gx gy n.w n.h) gx gy n.em n.weight (store.clampalpha n.color) dim onto {
+        glyphrun g None (-1) n.resource (store.clipwide k gx gy n.w n.h) gx gy n.em scale n.weight (store.clampalpha n.color) dim onto {
           placements
         }
       }

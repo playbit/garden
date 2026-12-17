@@ -1119,10 +1119,13 @@ fn more = {
       }
     }
     48 => {
-      let _ = ui.latin.line "b3d9b9d2f2727257" INK 30 0
-      let _ = ui.latin.line "09b11c4fb62316fc" INK 30 0
-      let _ = ui.latin.line "b3d9b9d2f2727257" INK 100 0
-      let _ = ui.latin.line "b3d9b9d2f2727257" INK 100 (-1)
+      use std.ui.latin
+      ui.box { w = 65 } { ui.cutspaced "aaaaaax́xyz" INK ui.Start (latin.medium ()) (13 * 64) 20 }
+      ui.cutspaced "b3d9b9d2f2727257" INK ui.Center 0 (13 * 64) 20
+      let _ = latin.line "b3d9b9d2f2727257" INK 30 0
+      let _ = latin.line "09b11c4fb62316fc" INK 30 0
+      let _ = latin.line "b3d9b9d2f2727257" INK 100 0
+      let _ = latin.line "b3d9b9d2f2727257" INK 100 (-1)
     }
     23 => {
       ui.text "a label that stays" INK
@@ -1765,6 +1768,8 @@ fn saying n int -> int = {
 -- their runs even if a press uses the same key, while a block too large
 -- for the remaining text budget is still described anew. Two different
 -- 16-byte labels have the same FNV-1a hash at the same weight.
+-- At this width x fits before the dots but its trailing mark and gap
+-- do not. Leave both out so the title never loses just the accent.
 fn reshapes = {
   use std.ui.latin
   mode = 23
@@ -1819,16 +1824,29 @@ fn reshapes = {
   mode = 48
   let start = latin.shapes
   frame ()
-  assert latin.shapes == start + 3
+  assert latin.shapes == start + 5
+  var shortened = false
+  for j in 0..count {
+    let n = records[j].n
+    if n.kind == std.scene.GlyphRun && n.saidsize == 6 then {
+      assert n.textsize == n.saidsize + u32 (6 * std.scene.PLACEMENT)
+      shortened = true
+    }
+  }
+  assert shortened
   let a = "b3d9b9d2f2727257"
   let b = "09b11c4fb62316fc"
   let h = latin.fingerprint a 0
   assert h == latin.fingerprint b 0
-  let first = latin.lineof a 0 h
-  let other = latin.lineof b 0 h
+  let first = latin.lineof a 0 0 h
+  let other = latin.lineof b 0 0 h
   assert first >= 0 && other >= 0 && first != other
-  assert latin.lineof a (-1) (latin.fingerprint a (-1)) >= 0
+  assert latin.lineof a (-1) 0 (latin.fingerprint a (-1)) >= 0
   latin.rowsfor first 1
+  let spaced = latin.lineof a 0 20 h
+  assert spaced >= 0 && spaced != first
+  let extra = (a.len - 1) * 41
+  assert latin.lines[spaced].run.advance == latin.lines[first].run.advance + extra
   let rowbase = latin.lines[first].rowbase
   let held = latin.rowtable.len
   let narrow = copy latin.rowtable[rowbase..rowbase + latin.lines[first].rows]
@@ -1845,7 +1863,7 @@ fn reshapes = {
     assert latin.rowtable[rowbase + i].end == narrow[i].end && latin.rowtable[rowbase + i].next == narrow[i].next
   }
   frame ()
-  assert latin.shapes == start + 3
+  assert latin.shapes == start + 5
   print "ui_library: 4000 label edits kept bounded storage, kept text shared identical lines across keys, and a hash collision kept each text its own run\n"
 }
 

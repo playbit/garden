@@ -119,13 +119,27 @@ fn adjustment defs str, d str, base int, field int, coord int -> int = {
 
 -- The kit stores its Inter coordinate. Recover the requested design weight
 -- before mapping it through another face's own fvar and avar.
-fn weight coord int -> int = {
-  if coord == 0 then return interaxis.normal
-  var lo = interaxis.minimum
-  var hi = interaxis.maximum
+fn weight coord int -> int = designweight inter.FONT interaxis coord
+
+fn designweight bytes str, axis Axis, coord int -> int = {
+  if coord == 0 then return axis.normal
+  var lo = axis.minimum
+  var hi = axis.maximum
   while lo < hi {
     let mid = (lo + hi) / 2
-    if normalized inter.FONT interaxis mid < coord then lo = mid + 1 else hi = mid
+    if normalized bytes axis mid < coord then lo = mid + 1 else hi = mid
   }
   lo
+}
+
+-- Shared by the painter and the kit sizing a packet for the heaviest
+-- outline it may have to contain after a change of display scale.
+fn darkened kind FontKind, coord int, strength float -> int = {
+  let bytes = if kind == Cjk then cjk.bytes () else inter.FONT
+  let axis = if kind == Cjk then cjk.family.axis else interaxis
+  let base = designweight bytes axis coord
+  let dark = float base * 0.8167 + 208.50
+  let result = math.nearest (float base + (dark - float base) * strength)
+  if result <= base then return coord
+  normalized bytes axis (if result > axis.maximum then axis.maximum else result)
 }
