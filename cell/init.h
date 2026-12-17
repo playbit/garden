@@ -16,7 +16,7 @@
  * BINARIES, ROOTS or STAGE, so the gateway may read the listing until its
  * next request.
  *
- * STAGE, ACTIVATE, GOOD and ROOTS are the boot space's (docs/store.md,
+ * STAGE, CHOOSE, ACTIVATE, GOOD and ROOTS are the boot space's (docs/store.md,
  * "The boot space"): init holds it from Bedrock's WORDS message, maps it at
  * the first of them, or at a boot from it, whose line it reads there,
  * and commits it with SYNC, with its own store, at every change. A
@@ -143,8 +143,8 @@ _Static_assert(
  * current and trial headers in expected. Commit current without restart. */
 #define INIT_CHOOSE 17
 
-/* ROOTS: the run was booted from no slot, a line of binaries. */
-#define INIT_ROOTS_TEST SYS_BOOT_SLOTS
+/* ROOTS: no slot holds the running build. */
+#define INIT_ROOTS_NONE SYS_BOOT_SLOTS
 
 /* Results of init's own, outside Bedrock's (-1 to -8) and the store's (-65 to -71). */
 #define INIT_E_CHANGED   (-42) /* selection or slots changed since review */
@@ -234,7 +234,7 @@ struct init_start_error {
 
 /* The listing of ROOTS and of a STAGE that succeeded. */
 struct init_roots {
-    uint32_t             booted; /* slot holding the running build, or INIT_ROOTS_TEST */
+    uint32_t             booted; /* slot holding the running build, or INIT_ROOTS_NONE */
     uint32_t             reserved;
     struct sys_boot_slot slots[SYS_BOOT_SLOTS]; /* as the boot space holds them */
 };

@@ -207,7 +207,7 @@ def exercise(profile):
         assert headers() == [original, original, prepared]
         assert f"committed {build} for next boot" in garden("choose", build, approval)
         assert "changed since review" in garden("choose", build, approval, ok=False)
-        garden("good", ok=False)
+        assert "-7" in garden("good", ok=False)
         garden("activate", b, ok=False)
         garden("stage", c, "if=" + sha256(bytes.fromhex(c) + prepared + prepared).hexdigest(), ok=False)
         pending = garden("roots")

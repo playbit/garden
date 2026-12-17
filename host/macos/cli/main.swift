@@ -676,7 +676,7 @@ do {
             } else if selected != nil {
                 throw Failure("live staging requires a confirmed current system")
             }
-            if !list.contains(where: { $0.booted }) { say("garden: \(name) was booted from a line of binaries, a test run") }
+            if !list.contains(where: { $0.booted }) { say("garden: \(name) has no slot holding the running build") }
         }
     case "choose":
         guard rest.count == 2, rest[1].hasPrefix("if=") else { throw Failure("garden choose <trial-binding> if=<review-hash>") }
@@ -694,6 +694,7 @@ do {
             case 0: say("garden: committed \(hashHex(build[...])) for next boot")
             case -42: throw Failure("running build, selection or trial changed since review. Inspect garden roots again")
             case INIT_E_NOBINARY: throw Failure("prepared executable missing or corrupt")
+            case SYS_E_FULL: throw Failure("insufficient resources to verify or commit the choice")
             default: throw Failure("next boot choice refused (\(result))")
             }
         }
