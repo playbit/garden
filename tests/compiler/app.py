@@ -125,7 +125,7 @@ def main():
     hello = run(text)
     assert "\nhello\n" in hello and "fault:" not in hello
     sites = {}
-    for op, _, site, number, _ in struct.iter_unpack("<BBHIQ", (BUILD / "app.in").read_bytes()[8:]):
+    for op, site, number, _, _ in struct.iter_unpack("<HHHHQ", (BUILD / "app.in").read_bytes()[8:]):
         if op == 1:
             fn = number
         if op == 9 and fn in (4, 5):

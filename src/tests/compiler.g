@@ -113,6 +113,8 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
   publish (clone reply) digest[0..32]
 }
 
+-- The transport includes a 36-byte request prefix and up to one
+-- complete checked input, starting with its eight-byte header.
 fn main startup cap Mailbox = {
   let tx, rx = std.mailbox.split arr byte startup
   var stream = direct_link.Input { rx = rx }
@@ -122,7 +124,7 @@ fn main startup cap Mailbox = {
     direct_link.read stream header
     let n = int (load u32 header 0)
     if n == 0 then break
-    assert n >= 36 && n <= 4194304
+    assert n >= 36 && n <= 44 + sys.compiler.input.MAX * 16
     let request = try memcreate ((n + 4095) / 4096 * 4096)
     {
       let bytes = try map request

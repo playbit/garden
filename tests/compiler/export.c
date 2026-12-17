@@ -198,7 +198,7 @@ enum kind {
     F64,
     CAP,
     AGGREGATE = 16,
-    UNSUPPORTED = 256
+    UNSUPPORTED = 1024
 };
 
 /* Only this host ABI fixture binds a checked G function to a C symbol.
@@ -208,7 +208,7 @@ static const char* const functions[] = {
 };
 enum { FUNCTIONS = sizeof functions / sizeof functions[0], IMPORT = 3 };
 
-enum { RECORDS = 131072, LOCALS = 512, CALLEES = 4096, GLOBALS = 1024 };
+enum { RECORDS = 262144, LOCALS = 1024, CALLEES = 4096, GLOBALS = 1024 };
 /* A block captures the slot map where it is written. It never escapes
  * its enclosing call, and captures IDs, not copies of mutable locals. */
 struct closure {
@@ -248,7 +248,7 @@ struct writer {
     uint32_t        stack_plan[CALLEES], relative[CALLEES];
     uint32_t        active;
     uint32_t        ntypes;
-    uint32_t        types[256];
+    uint32_t        types[UNSUPPORTED];
     struct stacks*  st;
     uint32_t        direction;
     uint32_t        last_child;
@@ -408,7 +408,7 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
     for (uint32_t i = AGGREGATE; i < w->ntypes; i++)
         if (w->types[i] == t)
             return i;
-    if (w->ntypes == 256)
+    if (w->ntypes == UNSUPPORTED)
         return UNSUPPORTED;
     w->types[w->ntypes] = t;
     return w->ntypes++;
@@ -421,6 +421,11 @@ static uint32_t base_type(struct writer* w, uint32_t node) {
     return base == STR ? 0 : base;
 }
 
+static void put16(uint8_t* p, uint16_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
 static void put32(uint8_t* p, uint32_t v) {
     for (unsigned i = 0; i < 4; i++)
         p[i] = (uint8_t)(v >> (8 * i));
@@ -428,15 +433,14 @@ static void put32(uint8_t* p, uint32_t v) {
 
 static bool put(
     struct writer* w, uint32_t line, enum op op, enum kind type, uint32_t id, uint64_t value) {
-    if (line > UINT16_MAX || w->count == RECORDS || type == UNSUPPORTED
+    if (line > UINT16_MAX || id > UINT16_MAX || w->count == RECORDS || type >= UNSUPPORTED
         || (!w->program && type > (w->app ? PAIR : VIEW)))
         return false;
     uint8_t* p = w->bytes + 8 + 16 * w->count++;
-    p[0] = (uint8_t)op;
-    p[1] = (uint8_t)type;
-    p[2] = (uint8_t)line;
-    p[3] = (uint8_t)(line >> 8);
-    put32(p + 4, id);
+    put16(p, (uint16_t)op);
+    put16(p + 2, (uint16_t)line);
+    put16(p + 4, (uint16_t)id);
+    put16(p + 6, (uint16_t)type);
     put32(p + 8, (uint32_t)value);
     put32(p + 12, (uint32_t)(value >> 32));
     return true;
@@ -946,7 +950,8 @@ static bool text(
     enum kind          type,
     const uint8_t*     bytes,
     uint32_t           len) {
-    if (!record(w, e, op, type, len, 0))
+    /* A source string may exceed the 16-bit ID range. */
+    if (!record(w, e, op, type, op == STRING ? 0 : len, op == STRING ? len : 0))
         return false;
     for (uint32_t i = 0; i < len; i += 8) {
         uint64_t word = 0;
@@ -1174,7 +1179,7 @@ static bool codec(
     } else if (!expression(w, a))
         return false;
     return text(w, e, MESSAGE_SCHEMA, STR, schema, len)
-        && record(w, e, BUILTIN, type, decode ? DECODE : ENCODE, dest * 256 + payload);
+        && record(w, e, BUILTIN, type, decode ? DECODE : ENCODE, dest * 65536u + payload);
 }
 
 /* Match lang/cmsg.c's order. The offset and each value are
@@ -1291,7 +1296,7 @@ static bool record_message(
             return false;
         op = RECV_TYPED;
     }
-    return record(w, e, BUILTIN, result, op, shape * 256 + ty);
+    return record(w, e, BUILTIN, result, op, shape * 65536u + ty);
 }
 
 static bool byte_message(struct checker* ck, uint32_t t) {
@@ -1317,7 +1322,7 @@ static bool send_raw(struct writer* w, const struct node* e) {
         return false;
     return expression(w, e->b) && value(w, gift, t, true) && transfer(w, gift)
         && value(w, msg, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
-        && record(w, e, BUILTIN, BOOL, SEND_RAW, how * 256 + wire_type(w, t));
+        && record(w, e, BUILTIN, BOOL, SEND_RAW, how * 65536u + wire_type(w, t));
 }
 
 static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
@@ -3231,7 +3236,7 @@ int export_program(
     /* Both drivers process one unit at a time. Keep the stream and
      * string decoder scratch off the guest worker's machine stack. */
     static uint8_t bytes[8 + RECORDS * 16];
-    memcpy(bytes, "N0G1", 4);
+    memcpy(bytes, "N0G2", 4);
     struct writer w = { .ck = ck, .bytes = bytes, .app = app, .program = program };
     int           status;
     if (program) {

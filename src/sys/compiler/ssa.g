@@ -834,18 +834,19 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if k == input.BUILTIN then {
       if !builtin f s p op then return "unsupported builtin or call capacity"
     } else if k == input.NAME || k == input.STRING || k == input.MESSAGE_SCHEMA then {
+      let length = if k == input.STRING then op.imm else op.id
       let pos = pool.n
-      extend pool op.id
-      for piece in 0..(op.id + 7) / 8 {
+      extend pool length
+      for piece in 0..(length + 7) / 8 {
         store pool.bytes (pos + piece * 8) (input.read data (j + piece + 1)).imm
       }
-      pool.n = pos + (if op.id == 0 then 1 else op.id)
+      pool.n = pos + (if length == 0 then 1 else length)
       if k == input.NAME then {
         f.name = pos
-        f.length = op.id
+        f.length = length
       } else {
         let base = emit f s { op = DATA, ty = PTR, imm = pos }
-        if op.ty == input.STR then putwide s base (aggregate.literal f s op.id) else {
+        if op.ty == input.STR then putwide s base (aggregate.literal f s length) else {
           let digest = aggregate.slot f s 32
           if !aggregate.transfer f s p op.ty digest base then return "digest copy"
           put s digest

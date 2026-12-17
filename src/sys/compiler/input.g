@@ -14,9 +14,9 @@ type Op = rec
   id int,
   imm int
 
-const MAX int = 131072
+const MAX int = 262144
 const FUNCTIONS int = 4096
-const LOCALS int = 512
+const LOCALS int = 1024
 const BINDINGS int = LOCALS + 1
 const UNIT int = 0
 const INT int = 1
@@ -308,9 +308,13 @@ fn runtime -> Program = {
 
 fn count data str -> int = int (load u32 data 4)
 
+-- N0G2 stores four little-endian 16-bit fields and one 64-bit immediate.
+-- Type IDs occupy the low 16 bits of combined type/destination operands.
+const TYPE_RADIX int = 65536
+
 fn read data str, index int -> Op = {
   let i = 8 + 16 * index
-  Op { int data[i], int data[i + 1], int (load u16 data (i + 2)), int (load u32 data (i + 4)), load int data (i + 8) }
+  Op { int (load u16 data i), int (load u16 data (i + 6)), int (load u16 data (i + 2)), int (load u16 data (i + 4)), load int data (i + 8) }
 }
 
 -- Check the postfix stack at each structural boundary. Locals are numbered
@@ -340,7 +344,7 @@ type Check = rec
 fn pop s ref Check, ty int -> bool = {
   if s.height <= s.scopes[s.depth].height then return false
   s.height = s.height - 1
-  s.stack[s.height] < 256 && (ty == UNIT || s.stack[s.height] == ty)
+  s.stack[s.height] < TYPE_RADIX && (ty == UNIT || s.stack[s.height] == ty)
 }
 
 fn boundary s ref Check, op Op -> bool = {
@@ -448,13 +452,13 @@ fn construct s ref Check, x Op, t ref layout.Table -> bool = {
   let item = t.types[x.ty]
   if item.kind != layout.RECORD && item.kind != layout.VARIANT || x.id > item.count || x.id > s.height - s.scopes[s.depth].height then return false
   let first = s.height - x.id
-  if item.kind == layout.VARIANT && (x.id == 0 || s.stack[first] / 256 != 1) then return false
+  if item.kind == layout.VARIANT && (x.id == 0 || s.stack[first] / TYPE_RADIX != 1) then return false
   for i in first..s.height {
-    let field = s.stack[i] / 256
-    if field < 1 || field > item.count || t.fields[item.first + field - 1].ty != s.stack[i] % 256 then return false
+    let field = s.stack[i] / TYPE_RADIX
+    if field < 1 || field > item.count || t.fields[item.first + field - 1].ty != s.stack[i] % TYPE_RADIX then return false
     let dst = t.fields[item.first + field - 1]
     for j in first..i {
-      let index = s.stack[j] / 256
+      let index = s.stack[j] / TYPE_RADIX
       if index == field then return false
       if item.kind == layout.VARIANT then {
         let other = t.fields[item.first + index - 1]
@@ -526,7 +530,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     }
   } else if p.general && (op >= BEGIN_MAKE && op <= END_PUSH || op == INIT_FIELD && x.imm != 0) then return holder.check s x p.table else if p.general && op == INIT_FIELD then {
     if ty == UNIT || x.id < 1 || x.id > p.table.fields.len || !pop s ty then return false
-    s.stack[s.height] = x.id * 256 + ty
+    s.stack[s.height] = x.id * TYPE_RADIX + ty
     s.height = s.height + 1
     return true
   } else if p.general && op == MAKE then {
@@ -738,7 +742,7 @@ fn globals data str, p ref Program -> bool = {
 -- 128 is outside the static stack count and smaller than every
 -- private run. A scrub call must execute on the main stack.
 fn discover data str, p ref Program -> str = {
-  if data.len < 8 || load u32 data 0 != 0x3147304e then return "bad checked input header"
+  if data.len < 8 || load u32 data 0 != 0x3247304e then return "bad checked input header"
   let n = count data
   if n > MAX || data.len != 8 + 16 * n then return "bad checked input length"
   p.general = true
@@ -834,7 +838,7 @@ fn validate data str, p ref Program -> str = {
     if sig.n < 0 || sig.n > sig.params.len then return "bad parameter count"
   }
   let app = p.general || p.output != 0
-  if data.len < 8 || load u32 data 0 != 0x3147304e then return "bad checked input header"
+  if data.len < 8 || load u32 data 0 != 0x3247304e then return "bad checked input header"
   let n = count data
   if n > MAX || data.len != 8 + 16 * n then return "bad checked input length"
   var s = Check { }
@@ -844,6 +848,7 @@ fn validate data str, p ref Program -> str = {
     let x = read data i
     let op = x.op
     let id = x.id
+    if x.ty >= layout.TYPES then return "unsupported program type"
     if chunks > 0 then {
       if op != CHUNK || x.ty != STR || id != 0 then return "bad literal chunk"
       chunks = chunks - 1
@@ -853,9 +858,10 @@ fn validate data str, p ref Program -> str = {
     if p.general && !tasks.sequence s data i x then return "bad select"
     if s.printing && (op != BUILTIN || id != APPEND && id != ENDPRINT) then return "interleaved print"
     if p.general && (op == STRING || op == NAME || op == MESSAGE_SCHEMA) then {
-      if s.entry == 0 || x.imm != 0 || id > 8 * (n - i - 1) then return "bad literal length"
+      let length = if op == STRING then x.imm else id
+      if s.entry == 0 || (if op == STRING then id != 0 else x.imm != 0) || length < 0 || length > 8 * (n - i - 1) then return "bad literal length"
       if x.ty != STR then {
-        if op != STRING || id != 32 || !layout.valid p.table x.ty then return "bad digest type"
+        if op != STRING || length != 32 || !layout.valid p.table x.ty then return "bad digest type"
         let t = p.table.types[x.ty]
         if t.kind != layout.ARRAY || t.size != 32 || p.table.fields[t.first].ty != BYTE then return "bad digest layout"
       }
@@ -870,7 +876,7 @@ fn validate data str, p ref Program -> str = {
         } else s.stack[s.height] = x.ty
         s.height = s.height + 1
       }
-      chunks = (id + 7) / 8
+      chunks = (length + 7) / 8
       continue
     }
     if p.general && op == COMMIT then {

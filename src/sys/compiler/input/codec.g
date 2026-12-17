@@ -1,13 +1,13 @@
 -- Schema literals are compile-time constants, never caller supplied
 -- operands. Only the immediately following codec may consume one.
-const MARKER int = 524288
+const MARKER int = TYPE_RADIX * TYPE_RADIX
 
 fn check s ref Check, table ref layout.Table, x Op -> bool = {
-  if x.imm < 0 || x.imm >= (STACKS + 1) * 256 || !layout.valid table x.ty then return false
+  if x.imm < 0 || x.imm >= (STACKS + 1) * TYPE_RADIX || !layout.valid table x.ty then return false
   if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != MARKER then return false
   s.height = s.height - 1
-  let ty = x.imm % 256
-  let dest = x.imm / 256
+  let ty = x.imm % TYPE_RADIX
+  let dest = x.imm / TYPE_RADIX
   if !layout.valid table ty || !pop s (if x.id == ENCODE then ty else STR) then return false
   let item = table.types[ty]
   let result = table.types[x.ty]

@@ -11,6 +11,7 @@ const SLICE int = 7
 const REF int = 8
 const VARIANT int = 9
 const FIRST int = 16
+const TYPES int = 1024
 
 type Field = rec ty int, offset int, alignment int
 
@@ -40,8 +41,8 @@ type Case = rec
 type Table = rec
   cases arr 1024 Case,
   tags int,
-  types arr 256 Type,
-  fields arr 1024 Field,
+  types arr TYPES Type,
+  fields arr 4096 Field,
   used int,
   end int
 
@@ -181,6 +182,7 @@ fn read t ref Table, data str -> bool = {
   var left = 0
   for i in 0..input.count data {
     let x = input.read data i
+    if x.ty >= TYPES then return false
     if x.op == input.TYPE then {
       let k = x.id
       if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site < 1 || x.site > 4 || x.imm < 0 || x.imm > 4294967295 then return false

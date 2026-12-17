@@ -1,8 +1,8 @@
 -- The descriptor names the encoded value, separate from its arr byte
 -- or optional result. A holder also carries its field-walk table.
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  let ty = op.imm % 256
-  let dest = op.imm / 256
+  let ty = op.imm % input.TYPE_RADIX
+  let dest = op.imm / input.TYPE_RADIX
   let item = p.table.types[ty]
   let decode = op.id == input.DECODE
   let schema = take s

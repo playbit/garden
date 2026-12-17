@@ -20,8 +20,8 @@ def layouts(compile):
     data = path.read_bytes()
     # Outer contains a forward reference to Inner. Corrupt one checked
     # size, alignment, field offset or type at a time, then retry unchanged.
-    assert struct.unpack_from("<BBHIq", data, 8) == (51, 16, 1, 1, 24)
-    for i, offset, value in ((0, 8, 23), (1, 2, 8), (2, 8, 1), (2, 1, 16), (2, 1, 255)):
+    assert struct.unpack_from("<HHHHq", data, 8) == (51, 1, 1, 16, 24)
+    for i, offset, value in ((0, 8, 23), (1, 2, 8), (2, 8, 1), (2, 6, 16), (2, 6, 255), (2, 7, 4)):
         bad = bytearray(data)
         bad[8 + 16 * i + offset] = value
         compile(bad, "invalid layout")
@@ -36,7 +36,7 @@ def floats(compile):
     # Remainder and bitwise complement are invalid on either precision.
     for ty, op, pos, value in ((13, 4, 12, 1), (13, 33, 0, 34), (14, 45, 0, 44)):
         bad = bytearray(data)
-        i = next(i for i in range(8, len(data), 16) if data[i:i + 2] == bytes((op, ty)))
+        i = next(i for i in range(8, len(data), 16) if data[i] == op and data[i + 6] == ty)
         bad[i + pos] = value
         compile(bad, "bad checked operation")
     assert compile(data) == compile(data)
@@ -48,7 +48,7 @@ def roots(compile):
     data = path.read_bytes()
     # A scalar schema must match its destination. A commit of two roots
     # cannot refer to an unknown root, repeat one or split the transaction.
-    assert struct.unpack_from("<BBHIq", data, 8) == (71, 1, 3, 1, 0)
+    assert struct.unpack_from("<HHHHq", data, 8) == (71, 3, 1, 1, 0)
     shape = next(i for i in range(8, len(data), 16) if data[i] == 81)
     assert data[shape + 16] == 36 and data[shape + 24] == 1
     first = next(i for i in range(8, len(data), 16) if data[i] == 76)
@@ -72,12 +72,12 @@ def handles(compile):
     # A moved binding can only hold zero. Changing slice u64 into
     # slice cap must also be rejected, despite the identical alignment.
     bad = bytearray(data)
-    i = next(i for i in range(8, len(data), 16) if data[i:i + 2] == bytes((4, 15)))
+    i = next(i for i in range(8, len(data), 16) if data[i] == 4 and data[i + 6] == 15)
     bad[i + 8] = 1
     compile(bad, "bad checked operation")
     bad = bytearray(data)
-    i = next(i for i in range(8, len(data), 16) if data[i:i + 2] == bytes((52, 12)))
-    bad[i + 1] = 15
+    i = next(i for i in range(8, len(data), 16) if data[i] == 52 and data[i + 6] == 12)
+    bad[i + 6] = 15
     compile(bad, "bad builtin")
     assert compile(data) == compile(data)
 
@@ -101,7 +101,7 @@ def tasks(compile):
     data = path.read_bytes()
     # A task may only start a private function with a matching signature.
     i = next(i for i in range(8, len(data), 16) if data[i] == 95)
-    for offset, value in ((1, 1), (4, 1), (4, 255), (8, 5)):
+    for offset, value in ((6, 1), (4, 1), (4, 255), (8, 5)):
         bad = bytearray(data)
         bad[i + offset] = value
         compile(bad, "bad checked operation")
@@ -141,7 +141,7 @@ def holders(compile):
     data = path.read_bytes()
     # A fixed record containing a string must own its backing. A push
     # must close with its own buffer and a field must match its parent.
-    assert struct.unpack_from("<BBHIq", data, 8) == (51, 16, 2, 1, 48)
+    assert struct.unpack_from("<HHHHq", data, 8) == (51, 2, 1, 16, 48)
     for op, pos, value, reason in ((51, 2, 1, "invalid layout"),
                                    (77, 4, 65, "bad checked operation"),
                                    (53, 4, 2, "bad checked operation"),
@@ -160,8 +160,8 @@ def codecs(compile):
     # A schema cannot come from a string value. Reject an empty
     # descriptor, wrong destination or mismatched optional payload.
     for op, id_, pos, value, reason in ((81, 0, 4, 0, "bad message schema"),
-                                        (81, 0, 0, 35, "bad builtin"),
-                                        (37, 48, 9, 65, "bad builtin"),
+                                        (81, 0, 0, 35, "bad literal length"),
+                                        (37, 48, 10, 65, "bad builtin"),
                                         (37, 49, 8, 3, "bad builtin")):
         bad = bytearray(data)
         i = next(i for i in range(8, len(data), 16) if data[i] == op and (not id_ or data[i + 4] == id_))
@@ -224,7 +224,7 @@ def program_arguments(compile):
     pos = next(i for i in range(8, len(data), 16) if data[i] == 37 and data[i + 4] == 90)
     for malformed in (0, 5, 17):
         bad = bytearray(data)
-        bad[pos + 9] = malformed
+        bad[pos + 10] = malformed
         compile(bad, "bad builtin")
 
     # These three independently compiled programs are exercised together
@@ -263,14 +263,14 @@ def digests(compile):
     data = path.read_bytes()
     # The two references to the image agree. The worker, root program
     # and worker source each have their own nonzero checked digest.
-    starts = [i for i in range(8, len(data), 16) if data[i] == 35 and data[i + 1] != 4]
+    starts = [i for i in range(8, len(data), 16) if data[i] == 35 and data[i + 6] != 4]
     values = [b"".join(data[j+8:j+16] for j in range(i+16, i+80, 16)) for i in starts]
     assert values[:2] == [bytes.fromhex("ab" + "00" * 30 + "cd")] * 2
     assert len(values) == 5 and len(set(values)) == 4 and bytes(32) not in values
-    for offset, value in ((1, 1), (4, 31)):
+    for offset, value in ((6, 1), (8, 31)):
         bad = bytearray(data)
         bad[starts[0] + offset] = value
-        compile(bad, "bad digest layout" if offset == 1 else "bad digest type")
+        compile(bad, "bad digest layout" if offset == 6 else "bad digest type")
     obj = compile(data)
     assert all(value in obj for value in values)
 
@@ -294,7 +294,7 @@ def assets(compile):
     subprocess.run([BUILD / "export", "--program", "src", "tests.compiler.assets.main", path], check=True)
     data = path.read_bytes()
     start = next(i for i in range(8, len(data), 16) if data[i] == 86)
-    assert struct.unpack_from("<I", data, start + 4) == (64,)
+    assert struct.unpack_from("<H", data, start + 4) == (64,)
     for offset, value, error in ((4, 63, "bad asset table"), (16, 37, "bad asset id")):
         bad = bytearray(data)
         bad[start + offset] = value
@@ -338,19 +338,24 @@ def global_limits(compile):
     checked = BUILD / "many_globals.in"
     for n in (1024, 1025):
         names = [f"item{i}" for i in range(n)]
-        lines = [f"global {name} int" for name in names]
+        # 1008 array shapes and the 16 reserved IDs fill the type table.
+        # Use each distinct type in an operand, including IDs above 255.
+        lines = [f"global {name} arr {i + 1} byte" if i < 1008 else f"global {name} int"
+                 for i, name in enumerate(names)]
+        values = [name + ".len" if i < 1008 else name for i, name in enumerate(names)]
         groups = []
         for i in range(0, n, 32):
             groups.append(f"(part{i} ())")
-            lines.append(f"fn part{i} -> int = " + " + ".join(names[i:i + 32]))
+            lines.append(f"fn part{i} -> int = " + " + ".join(values[i:i + 32]))
         lines.append("fn main = { print (" + " + ".join(groups) + ") }")
         path.write_text("\n".join(lines) + "\n")
         result = subprocess.run([BUILD / "export", "--program", path, checked], capture_output=True)
         if n == 1024:
             assert result.returncode == 0, result.stderr
             data = checked.read_bytes()
+            assert max(t for _, _, _, t, _ in struct.iter_unpack("<HHHHq", data[8:])) == 1023
             assert compile(data) == compile(data)
-            extra = struct.pack("<BBHIq", 71, 1, 1, 1025, 0)
+            extra = struct.pack("<HHHHq", 71, 1, 1025, 1, 0)
             suffix = next(i for i in range(8, len(data), 16) if data[i] == 1)
             bad = bytearray(data[:suffix] + extra + data[suffix:])
             struct.pack_into("<I", bad, 4, (len(bad) - 8) // 16)
@@ -358,6 +363,21 @@ def global_limits(compile):
         else:
             assert result.returncode == 1 and b"global layout or capacity" in result.stderr
             assert not checked.stat().st_size
+
+
+def long_literal(compile):
+    path = BUILD / "long_literal.g"
+    checked = BUILD / "long_literal.in"
+    literal = "x" * 65536
+    path.write_text('fn main = { print "' + literal + '" }\n')
+    subprocess.run([BUILD / "export", "--program", path, checked], check=True)
+    data = checked.read_bytes()
+    assert literal.encode() in compile(data)
+    pos = next(i for i in range(8, len(data), 16) if data[i] == 35)
+    for length in (-1, 1 << 40):
+        bad = bytearray(data)
+        struct.pack_into("<q", bad, pos + 8, length)
+        compile(bad, "bad literal length")
 
 
 def scrub(compile):
@@ -368,7 +388,7 @@ def scrub(compile):
     assert [data[i + 8] for i in funcs] == [0, 128, 128]
     for offset, value, reason in ((funcs[0] + 8, 128, "bad scrub signature"),
                                   (funcs[1] + 8, 2, "bad coroutine stacks"),
-                                  (funcs[1] + 49, 1, "bad scrub parameter")):
+                                  (funcs[1] + 54, 1, "bad scrub parameter")):
         bad = bytearray(data)
         bad[offset] = value
         compile(bad, reason)
@@ -390,6 +410,7 @@ def greeting(compile):
     scrub(compile)
     inline_limits(compile)
     global_limits(compile)
+    long_literal(compile)
     mapped_root(compile)
     assets(compile)
     packed(compile)
@@ -412,10 +433,10 @@ def greeting(compile):
     # The per-function stacks have independent bounds. A long, malformed
     # stream must not overwrite a checker frame or kill the compiler.
     start = next(i for i in range(8, len(data), 16) if data[i] == 1)
-    length, = struct.unpack_from("<I", data, start + 20)
+    length, = struct.unpack_from("<H", data, start + 20)
     body = start + 32 + 16 * ((length + 7) // 8)
     for op, ty in ((4, 1), (46, 0)):
-        records = struct.pack("<BBHIq", op, ty, 1, 0, 0) * 1100
+        records = struct.pack("<HHHHq", op, 1, 0, ty, 0) * 1100
         bad = bytearray(data[:body] + records + data[body:])
         struct.pack_into("<I", bad, 4, (len(bad) - 8) // 16)
         compile(bad, "checked stack capacity")

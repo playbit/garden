@@ -98,7 +98,7 @@ def application(peer):
     assert nb > 1 and nv > 0 and len(dump) == 16 + 80 * nb + 72 * nv
     assert dump == request(peer, web, data, mode=8) and target[:4] != web[:4]
     print("scalar SSA identical for both profiles", nb, "blocks", nv, "values")
-    for pos, (op, _, _, _, _) in enumerate(struct.iter_unpack("<BBHIq", data[8:])):
+    for pos, (op, _, _, _, _) in enumerate(struct.iter_unpack("<HHHHq", data[8:])):
         if op == 26:
             for field, value in ((4, 70), (8, 0)):
                 bad = bytearray(data)
@@ -149,7 +149,7 @@ def check(peer, bodies):
     request(peer, target[:8] + bytes(4) + target[12:], data, error="target", mode=4)
     request(peer, target, data[:-1], error="length")
     bad = bytearray(data)
-    struct.pack_into("<I", bad, 8 + 16 + 4, 513)
+    struct.pack_into("<H", bad, 8 + 16 + 4, 1025)
     request(peer, target, bad, error="local id")
     bad = bytearray(data)
     bad[8 + 3 * 16] = 255

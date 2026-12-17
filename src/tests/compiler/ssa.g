@@ -88,11 +88,11 @@ type Program = rec bytes arr 2048 byte, n int
 fn op p ref Program, code int, ty int, arg int = {
   let off = 8 + p.n * 16
   assert off + 16 <= p.bytes.len
-  p.bytes[off] = byte code
-  p.bytes[off + 1] = byte ty
+  store p.bytes off (u16 code)
+  store p.bytes (off + 6) (u16 ty)
   p.n = p.n + 1
   store p.bytes (off + 2) (u16 p.n)
-  if code == sys.compiler.input.LITERAL then store p.bytes (off + 8) arg else store p.bytes (off + 4) (u32 arg)
+  if code == sys.compiler.input.LITERAL then store p.bytes (off + 8) arg else store p.bytes (off + 4) (u16 arg)
 }
 
 fn start p ref Program, i int = {
@@ -180,7 +180,7 @@ fn program p ref Program, seed int = {
   start p 3
   op p input.RETURN input.UNIT 0
   op p input.ENDFN input.UNIT 0
-  store p.bytes 0 (u32 0x3147304e)
+  store p.bytes 0 (u32 0x3247304e)
   store p.bytes 4 (u32 p.n)
 }
 

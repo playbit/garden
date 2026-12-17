@@ -1,7 +1,7 @@
 -- A pending destination cannot be consumed as an ordinary operand.
 -- The push marker also records the buffer type until its length is
 -- checked again and the element is published.
-const BASE int = 1048576
+const BASE int = 2 * TYPE_RADIX * TYPE_RADIX
 
 const CHILD int = BASE * 2
 const PUSHING int = BASE * 3
@@ -23,7 +23,7 @@ fn check s ref Check, op Op, t ref layout.Table -> bool = {
       if s.height <= s.scopes[s.depth].height then return false
       let marker = s.stack[s.height - 1]
       if marker < BASE then return false
-      let parent = t.types[marker % 256]
+      let parent = t.types[marker % TYPE_RADIX]
       if base < 1 || base > parent.count || t.fields[parent.first + base - 1].ty != ty then return false
     } else if base != 0 then return false
     s.stack[s.height] = (if id == 0 then CHILD else BASE) + ty
@@ -43,11 +43,11 @@ fn check s ref Check, op Op, t ref layout.Table -> bool = {
     let marker = s.stack[s.height - 1]
     let dst = t.fields[item.first + id - 1].ty
     if dst != ty && t.types[dst].source != ty && !layout.wide t ty then return false
-    return marker >= BASE && marker % 256 == base && compatible t dst ty
+    return marker >= BASE && marker % TYPE_RADIX == base && compatible t dst ty
   }
   if item.kind != layout.GROW || !layout.held t base then return false
   let elem = t.fields[item.first].ty
-  let marker = PUSHING + 256 * base + elem
+  let marker = PUSHING + TYPE_RADIX * base + elem
   if op.op == BEGIN_PUSH then {
     if elem != ty || !pop s base then return false
     s.stack[s.height] = marker

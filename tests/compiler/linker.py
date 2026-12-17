@@ -119,13 +119,13 @@ def compare(peer, target, path, objects, page, abi=False, *, web=False):
         trailer = b"".join(source[j + 8:j + 16] for j in range(catalog + 16, catalog + 304, 16))[:140]
         assert trailer.startswith(b"GRNPRG4\0") and image.endswith(trailer)
     if assets:
-        size, = struct.unpack_from("<I", source, assets + 4)
+        size, = struct.unpack_from("<H", source, assets + 4)
         ids = b"".join(source[j + 8:j + 16] for j in range(assets + 16, assets + 16 + 2 * size, 16))
         assert image.endswith(ids + b"GRNAS02\0" + struct.pack("<II", size // 32, 0) + trailer)
     flags = writer
     if spaces:
         flags = table["cell_binary_flags"][0] & ~2
-        size, = struct.unpack_from("<I", source, spaces + 4)
+        size, = struct.unpack_from("<H", source, spaces + 4)
         access = b"".join(source[j + 8:j + 16] for j in range(spaces + 16, spaces + 16 + 2 * size, 16))
         assert flags >= BASE and image[flags - BASE:flags - BASE + size] == access[:size]
     verify(image, table, target, page, flags + (2 if assets else 0))

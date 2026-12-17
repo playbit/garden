@@ -7,15 +7,15 @@ fn pair t ref layout.Table, id int -> bool = {
 -- Each role takes two bits, writer, reader or opaque capability.
 -- Add a third bit only for an optional handle after its tag.
 fn fields t ref layout.Table, x Op, slots ref arr 8 int -> bool = {
-  if x.imm <= 0 || x.imm >= 16777216 then return false
-  let ty = x.imm % 256
+  if x.imm <= 0 || x.imm >= TYPE_RADIX * TYPE_RADIX then return false
+  let ty = x.imm % TYPE_RADIX
   if !layout.valid t ty then return false
   let item = t.types[ty]
   if item.kind != layout.RECORD || item.size <= 0 || item.size > 4000 then return false
   if x.id == SEND_PACKED then {
     if item.shape != 2 then return false
   } else if layout.dynamic t ty then return false
-  var shape = x.imm / 256
+  var shape = x.imm / TYPE_RADIX
   var n = 0
   for i in item.first..item.first + item.count {
     let f = t.fields[i]
@@ -55,9 +55,10 @@ fn wire_bytes s ref Check, t ref layout.Table, x Op -> bool = {
     let ty = t.fields[item.first + 1].ty
     return layout.element t ty == BYTE && t.types[ty].kind == layout.SIZED && pop s CAP
   }
-  if x.id != SEND_RAW || x.imm < 0 || x.imm >= 768 || x.ty != BOOL then return false
-  let ty = x.imm % 256
-  if x.imm / 256 == 2 then {
+  if x.id != SEND_RAW || x.imm < 0 || x.imm >= 3 * TYPE_RADIX || x.ty != BOOL then return false
+  let ty = x.imm % TYPE_RADIX
+  if !layout.valid t ty then return false
+  if x.imm / TYPE_RADIX == 2 then {
     if ty != CAP then return false
   } else {
     let opt = t.types[ty]
@@ -77,7 +78,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     return pair.kind == layout.RECORD && pair.count == 2 && t.fields[pair.first].ty == CAP && t.fields[pair.first + 1].ty == CAP && pop s INT
   }
   if x.id == SEND_RECORD || x.id == RECV_RECORD || x.id >= RECV_FLAT && x.id <= SEND_PACKED then {
-    let ty = x.imm % 256
+    let ty = x.imm % TYPE_RADIX
     if !layout.valid t ty then return false
     let payload = t.types[ty]
     if payload.flat && (x.id == SEND_RECORD || x.id == RECV_FLAT) then {
