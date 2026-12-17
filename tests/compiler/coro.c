@@ -1195,6 +1195,8 @@ int64_t app_argument(const struct sys_boot_info* boot, uint64_t direction) {
     return end;
 }
 
+int64_t app_check_links(const uint8_t*, const uint8_t*, uint32_t, uint32_t);
+
 /* The first event is consumed before opening any persistent root.
  * Imported handles remain local until the entry's snapshot is ready. */
 int64_t app_child(
@@ -1203,7 +1205,10 @@ int64_t app_child(
     uint64_t                    shape,
     uint64_t                    entry,
     uint32_t                    plan,
-    const char*                 name) {
+    const char*                 name,
+    const uint8_t*              schema,
+    uint32_t                    length,
+    uint32_t                    size) {
     if (boot->entry != tag)
         return 0;
     uint64_t*               args = child_args;
@@ -1211,9 +1216,18 @@ int64_t app_child(
     if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint)
         fail("spawn: the cell has no first message\n");
     uint64_t n = shape & 7;
-    if (boot->boot_cap || n > 4 || e->size != n * sizeof(*args))
+    if (boot->boot_cap || n > 4 || e->size != (size ? size : n * sizeof(*args)))
         fail("spawn: the first message is not the entry's arguments\n");
-    memcpy(args, e->payload, e->size);
+    if (size) {
+        static _Alignas(8) uint8_t record[SYS_MSG_MAX];
+        cell_assert((shape & 2047) == 25 && size <= sizeof record);
+        memcpy(record, e->payload, size);
+        if (!app_check_links(record, schema, length, size))
+            fail("spawn: invalid record argument\n");
+        args[0] = (uintptr_t)record;
+        n = 0;
+    } else
+        memcpy(args, e->payload, e->size);
     uint32_t count = 0, kinds = e->entry_kinds;
     for (uint32_t i = 0; i < n; ++i) {
         uint32_t k = (shape >> (3 + 2 * i)) & 3;
@@ -1331,13 +1345,30 @@ struct optional_cell app_cell_spawn(
     uint64_t       d,
     const uint8_t* word,
     uint64_t       size,
-    const char*    name) {
+    const char*    name,
+    uint32_t       record_size) {
     cell_assert(tag > 1 && (shape & 7) <= 4);
     if (shape & 2048) {
         if (size != SYS_SPAWN_WORD_MAX || !word[0] || word[size - 1])
             fail("spawn: invalid child name\n");
     } else if (word || size || shape >> 16)
         fail("spawn: unexpected child name\n");
+    if (record_size) {
+        static uint8_t record[SYS_MSG_MAX];
+        cell_assert((shape & 2047) == 25 && record_size <= sizeof record);
+        memcpy(record, (const void*)(uintptr_t)a, record_size);
+        return start_result(
+            hcall_flags(
+                SYS_OP_CELL_FORK,
+                (uint32_t)(shape >> 16),
+                tag,
+                (uintptr_t)record,
+                record_size,
+                0,
+                0,
+                (uintptr_t)word),
+            name);
+    }
     static uint64_t args[4];
     args[0] = a;
     args[1] = b;

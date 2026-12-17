@@ -116,7 +116,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "task_arrays", "task_owners", "messages", "single"):
+    for name in ("child", "words", "task_arrays", "task_owners", "messages", "single", "link_arg"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -395,6 +395,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "child: 42": (2, 3),
         "words: 42": (2,),
         "single: ok": (2,),
+        "linked argument: ok": (2,),
         "lend ok": (2 if control else 3,),
         "ride_share: ok": (2,),
         "ride_two: ok": (2,),
@@ -486,6 +487,9 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[-1] == PANIC:
         pc = int(re.search(r"elr=(0x[0-9a-f]+)", rest)[1], 16)
         assert main_bounds and main_bounds[0] <= pc < main_bounds[1], (hex(pc), main_bounds)
+    if expected[0].startswith("link_bench:"):
+        group = [line.removesuffix(" (three such lines)") for line in expected[3:7]]
+        expected = [*expected[:3], *(group[:2] * 3), *(group[2:] * 3), *expected[7:]]
     lines = expected[:-1] if fault else expected
     # Both outputs must match the entire transcript, including newlines.
     # Only decimal fields explicitly declared variable may differ.
@@ -610,6 +614,7 @@ def run(compile):
     required.update(("lang.build_cells", "lang.build_send_then", "lang.persist_init",
                      "src.tests.start_fail.main", "src.tests.raw_reply.main"))
     required.update(("lang.build_lend", "lang.check_conc", "lang.build_placement"))
+    required.update(("lang.build_send_link", "src.tests.link_bench.main"))
     required.update(catalog.CASES)
     required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))

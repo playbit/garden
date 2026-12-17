@@ -18,6 +18,11 @@ static void read_schema(const uint8_t* shape, uint32_t len, uint32_t size, int h
     cell_assert(root->size == size && !root->var && !root->owns && root->slices == held);
 }
 
+int64_t app_check_links(const uint8_t* src, const uint8_t* shape, uint32_t len, uint32_t size) {
+    read_schema(shape, len, size, 0);
+    return schema_check(&parsed, src, size) == 0;
+}
+
 /* Non-persistent numeric variants with explicit non-u32 tags carry a
  * little-endian tag set. No inactive payload bytes participate. */
 static int valid_tag(const uint8_t* shape, uint32_t len, const void* src, uint32_t size) {

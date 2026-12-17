@@ -181,6 +181,7 @@ enum intrinsic {
     LEND,
     WAIT_LOAN,
     SELECT_RECORD,
+    CHECK_LINKS,
     FIXED_CHANNEL = 110,
     RECORD_MOUNT = 125,
     RECORD_STAGE,
@@ -376,8 +377,8 @@ static bool link_type(struct checker* ck, uint32_t t) {
 /* Fixed local messages own their bytes and no capabilities. */
 static bool fixed_message(struct writer* w, uint32_t t) {
     const struct tinfo* i = tinfo_get(w->st, t, 0);
-    return i->shape == SH_FIXED && !i->has_ref && !i->has_handle && !i->any_link && !i->has_slice
-        && i->size && i->size <= SYS_MSG_MAX;
+    return i->shape == SH_FIXED && !i->has_ref && !i->has_handle && !i->has_slice && i->size
+        && i->size <= SYS_MSG_MAX;
 }
 
 /* Intern only the aggregates used by the checked operations. References
@@ -1237,6 +1238,22 @@ static bool codec(
         && record(w, e, BUILTIN, type, decode ? DECODE : ENCODE, dest * 65536u + payload);
 }
 
+/* A stale relative link is a sender-side fault. Check the entire
+ * value, including live buffer lengths, before any transfer. Spawn
+ * also supplies the checked schema to the child's entry. */
+static bool outgoing(struct writer* w, const struct node* e, uint32_t t, int64_t target) {
+    if (target <= 1 && !tinfo_get(w->st, t, 0)->any_link)
+        return true;
+    uint8_t   schema[SCHEMA_BYTES_MAX];
+    uint32_t  len = shape_write(w->ck, t, schema);
+    enum kind ty = wire_type(w, t);
+    /* A waiting send must retain the checked snapshot, even when
+     * the source is global and a different coroutine can mutate it. */
+    return len && fixed_message(w, t) && (target > 0 || record(w, e, COPY, ty, 0, ty))
+        && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
+        && record(w, e, BUILTIN, ty, CHECK_LINKS, target);
+}
+
 /* Match lang/cmsg.c's order. The offset and each value are
  * captured before taking a view of the bytes, since evaluating
  * the offset or a value can grow the buffer. */
@@ -1256,10 +1273,9 @@ static bool byte_access(struct writer* w, const struct node* e, enum intrinsic o
     uint32_t            arg = nodes[off].next;
     uint32_t            t = ck->ntype[arg];
     const struct tinfo* info = tinfo_get(w->st, t, 0);
-    if (info->shape != SH_FIXED || info->any_link || info->has_slice || info->has_ref
-        || info->has_handle)
+    if (info->shape != SH_FIXED || info->has_slice || info->has_ref || info->has_handle)
         return false;
-    if (!expression(w, off) || !value(w, arg, t, true))
+    if (!expression(w, off) || !value(w, arg, t, true) || !outgoing(w, e, t, 1))
         return false;
     if (op == ATOMIC_CAS && !expression(w, nodes[arg].next))
         return false;
@@ -1309,7 +1325,7 @@ static bool record_message(
     struct checker*     ck = w->ck;
     const struct tinfo* info = tinfo_get(w->st, type, 0);
     bool                packed = send && slice_message(w->st, type);
-    if (info->size > SYS_MSG_MAX || info->any_link
+    if (info->size > SYS_MSG_MAX || (info->any_link && !fixed_message(w, type))
         || (!packed && (info->shape != SH_FIXED || info->has_ref || info->has_slice)))
         return false;
     enum kind ty = wire_type(w, type);
@@ -1320,7 +1336,8 @@ static bool record_message(
     }
     if (fixed_message(w, type)) {
         if (send)
-            return record(w, e, BUILTIN, result, op, ty);
+            return (op == SELECT_RECORD || outgoing(w, e, type, 0))
+                && record(w, e, BUILTIN, result, op, ty);
         uint32_t len = shape_write(ck, type, schema);
         return len && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
             && record(w, e, BUILTIN, result, RECV_FLAT, ty);
@@ -1861,7 +1878,8 @@ static bool direct(
         if (g)
             pt = type_subst(ck, pt, ck->gnodes[g].bindings);
         if (!value(w, arg, pt, nodes[arg].next != 0)
-            || (!type_is_reference(ck, pt) && !transfer(w, arg)))
+            || (!type_is_reference(ck, pt) && !transfer(w, arg))
+            || (op == SPAWN_CELL && (shape & 3) == 3 && !outgoing(w, e, pt, id)))
             return false;
         list = ck->types[list].b;
     }
@@ -1959,6 +1977,8 @@ static bool spawn_task(struct writer* w, uint32_t n) {
             shape |= 1u << shift;
         else if (ck->types[t].kind == TY_RCHAN)
             shape |= 2u << shift;
+        else if (slots == 1 && ck->types[t].kind == TY_REC && fixed_message(w, t))
+            shape |= 3;
         else
             return false;
     }
@@ -2499,7 +2519,8 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
                     record(w, a, LOCAL, wire_type(w, t), tmp, 0) && present(w, a, t)
                     && record(w, a, IF, INT, 0, 0)))
                 return false;
-            if (!value(w, a->b, payload ? payload : TY_INT, false) || !transfer(w, a->b))
+            if (!value(w, a->b, payload ? payload : TY_INT, false) || !transfer(w, a->b)
+                || (payload && !outgoing(w, a, payload, -1)))
                 return false;
             if (opt
                 && !(

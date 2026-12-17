@@ -576,6 +576,14 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     if read && !holder.unpack f s p (s.count - 1) then return false
     if id == input.AES && !holder.unpack f s p (s.count - 2) then return false
   }
+  if id == input.CHECK_LINKS then {
+    let payload = s.stack[s.count - 2]
+    put s (aggregate.literal f s p.table.types[op.ty].size)
+    if !invoke f s p.builtin[id] 3 BOOL then return false
+    guard f s (take s) true (if op.imm > 1 then 104 else 102 + op.imm)
+    put s payload
+    return true
+  }
   if id == input.ENCODE || id == input.DECODE then return codec.lower f s p op
   if id >= input.MEM_CREATE && id <= input.TRY_MAP then return memory.lower f s p op
   if id >= input.BLIT && id <= input.FENCE then return bytes.lower f s p op

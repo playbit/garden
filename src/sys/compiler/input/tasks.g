@@ -137,7 +137,8 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
 
 -- Only compiler-discovered child entries may be selected at boot.
 -- The low three bits count arguments. Each remaining pair describes
--- an integer (0), wchan int (1) or rchan int (2), in parameter order.
+-- an integer (0), wchan (1) or rchan (2), in parameter order.
+-- A single fixed record (3) carries the child's whole message.
 -- Store the shape plus one so a zero-argument entry is still marked.
 fn child s ref Check, p ref Program, x Op -> bool = {
   let item = p.table.types[x.ty]
@@ -155,8 +156,11 @@ fn child s ref Check, p ref Program, x Op -> bool = {
   var shape = x.imm % 2048 / 8
   for i in 0..sig.n {
     let kind = shape % 4
-    let ty = if kind == 0 then INT else CAP
-    if kind == 3 || sig.params[i] != ty || !pop s sig.params[sig.n - 1 - i] then return false
+    if kind == 3 then {
+      let member = p.table.types[sig.params[i]]
+      if sig.n != 1 || sig.arg_shape == 0 || member.kind != layout.RECORD || !member.flat || member.size <= 0 || member.size > 4000 then return false
+    } else if sig.params[i] != (if kind == 0 then INT else CAP) then return false
+    if !pop s sig.params[sig.n - 1 - i] then return false
     shape = shape / 4
   }
   if shape != 0 || x.imm >= 2048 && !pop s STR then return false

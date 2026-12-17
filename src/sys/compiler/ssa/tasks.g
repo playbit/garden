@@ -94,7 +94,15 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
     put s (aggregate.literal f s (sig.child - 1))
     put s (emit f s { op = ENTRY, ty = PTR, imm = id })
     plan f s sig
-    if !invoke f s p.start 6 input.BOOL then return false
+    if sig.arg_len == 0 then {
+      let zero = aggregate.literal f s 0
+      putwide s zero zero
+      put s zero
+    } else {
+      putwide s (emit f s { op = DATA, ty = PTR, imm = sig.arg_shape }) (aggregate.literal f s sig.arg_len)
+      put s (aggregate.literal f s p.table.types[sig.params[0]].size)
+    }
+    if !invoke f s p.start 8 input.BOOL then return false
     if sig.child > 2048 && p.rootread != 0 then {
       var frame = Frame { }
       branch f s (ref frame) input.UNIT
@@ -133,7 +141,9 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     for a in args { put s (if a == 0 then aggregate.literal f s 0 else a) }
     putwide s word size
     put s (emit f s { op = DATA, ty = PTR, imm = p.functions[op.id].task_name })
-    if !invoke f s p.forkcell 8 input.STR then return false
+    let sig = ref p.functions[op.id]
+    put s (aggregate.literal f s (if sig.arg_len == 0 then 0 else p.table.types[sig.params[0]].size))
+    if !invoke f s p.forkcell 9 input.STR then return false
   }
   let ok = take s
   aggregate.store_value f s dst ok

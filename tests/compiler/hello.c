@@ -183,6 +183,12 @@ void app_failure(
         case 50: text(" message larger than SYS_MSG_MAX\n"); break;
         case 48: text(" buffer past half its stack\n"); break;
         case 46: text(" map failed\n"); break;
+        case 101:
+            text(" select: a link in a send case's value lands on no value of its type\n");
+            break;
+        case 102: text(" send: a link in the value lands on no value of its type\n"); break;
+        case 103: text(" store: a link in the value lands on no value of its type\n"); break;
+        case 104: text(" spawn: a link in an argument lands on no value of its type\n"); break;
         case 69:
             text(
                 app_canceled() ? " try send failed: the coroutine is canceled\n"

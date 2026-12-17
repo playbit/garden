@@ -183,6 +183,11 @@ const SEND_RAW int = 98
 const LEND int = 99
 const WAIT_LOAN int = 100
 const SELECT_RECORD int = 101
+
+-- CHECK_LINKS preserves a fixed payload and consumes its schema.
+-- The destination is select (-1), send (0), store (1), or a child ID.
+const CHECK_LINKS int = 102
+
 const RECORD_MOUNT int = 125
 const RECORD_STAGE int = 126
 const RECORD_EDIT int = 127
@@ -243,6 +248,8 @@ type Signature = rec
   scrub bool,
   stacks int,
   task_name int,
+  arg_shape int,
+  arg_len int,
   destinations arr 8 int,
   start int,
   result int,
@@ -426,6 +433,14 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
       s.stack[s.height] = x.ty
       s.height = s.height + 1
     }
+    return true
+  }
+  if id == CHECK_LINKS then {
+    if x.imm < -1 || x.imm > p.count || !layout.valid p.table x.ty || !layout.aggregate p.table x.ty then return false
+    let t = p.table.types[x.ty]
+    if !t.flat || t.size <= 0 || t.size > 4000 || s.height < s.scopes[s.depth].height + 2 then return false
+    if s.stack[s.height - 1] != codec.MARKER || s.stack[s.height - 2] != x.ty then return false
+    s.height = s.height - 1
     return true
   }
   if id == ENCODE || id == DECODE then return codec.check s p.table x
@@ -907,6 +922,13 @@ fn validate data str, p ref Program -> str = {
         if op == MESSAGE_SCHEMA then {
           let next = i + 1 + (id + 7) / 8
           if id < 1 || id > 4096 || next >= n || (read data next).op != BUILTIN then return "bad message schema"
+          let check = read data next
+          if check.id == CHECK_LINKS && check.imm > 1 then {
+            if check.imm > p.count || next + 1 >= n then return "bad child schema"
+            let start = read data (next + 1)
+            if start.op != SPAWN_CELL || start.id != check.imm || start.imm % 2048 != 25 then return "bad child schema"
+            p.functions[check.imm].arg_shape = i
+          }
           s.stack[s.height] = codec.MARKER
         } else s.stack[s.height] = x.ty
         s.height = s.height + 1

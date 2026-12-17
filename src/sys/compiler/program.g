@@ -96,6 +96,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.WAIT_LOAN] = object.symbol obj "app_wait_loan"
   p.builtin[input.SEND_RAW] = object.symbol obj "app_sendraw"
   p.builtin[input.RECV_FLAT] = object.symbol obj "app_recv_flat"
+  p.builtin[input.CHECK_LINKS] = object.symbol obj "app_check_links"
   p.builtin[input.SELECT_RECORD] = object.symbol obj "app_select_record"
   p.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
   p.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"
@@ -221,6 +222,16 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   for i in 1..p.count + 1 {
     let sig = ref p.functions[i]
     if sig.stacks == 0 && sig.child == 0 then continue
+    if sig.arg_shape != 0 then {
+      let index = sig.arg_shape
+      sig.arg_len = (input.read data index).id
+      ssa.extend pool sig.arg_len
+      sig.arg_shape = pool.n
+      for j in 0..(sig.arg_len + 7) / 8 {
+        store pool.bytes (pool.n + j * 8) (input.read data (index + 1 + j)).imm
+      }
+      pool.n = pool.n + sig.arg_len
+    }
     let marker = sig.start + 1
     let n = (input.read data marker).id
     ssa.extend pool n
