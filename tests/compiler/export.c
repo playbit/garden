@@ -32,9 +32,21 @@ enum op {
     RETURN,
     LET,
     SET,
-    DROP
+    DROP,
+    CALL,
+    INTEXT,
+    FIELD,
+    WRITE,
+    EXIT
 };
-enum kind { UNIT, INT, BYTE, BOOL, STR, VIEW, UNSUPPORTED };
+enum kind { UNIT, INT, BYTE, BOOL, STR, VIEW, I32, PAIR, UNSUPPORTED };
+
+/* Only this host ABI fixture binds a checked G function to a C symbol.
+ * Its body remains available to the control compiler. */
+static const char* const functions[] = {
+    "abi.main", "abi.mixed", "abi.foreign", "abi.sum", "abi.discard", "abi.rotate"
+};
+enum { FUNCTIONS = sizeof functions / sizeof functions[0], IMPORT = 3 };
 
 enum { RECORDS = 1024, LOCALS = 32 };
 struct writer {
@@ -45,9 +57,11 @@ struct writer {
     uint32_t        ids;
     uint32_t        depth;
     uint32_t        local[SCOPE_MAX + 1];
+    bool            app;
+    uint32_t        entry[FUNCTIONS];
 };
 
-static enum kind kind(const struct checker* ck, uint32_t t) {
+static enum kind kind(struct checker* ck, uint32_t t) {
     switch (ck->types[t].kind) {
         case TY_UNIT:
         case TY_NEVER: return UNIT;
@@ -56,7 +70,18 @@ static enum kind kind(const struct checker* ck, uint32_t t) {
         case TY_BOOL:  return BOOL;
         case TY_SLICE: return ck->types[t].a == TY_BYTE ? STR : UNSUPPORTED;
         case TY_VIEW:  return ck->types[t].a == TY_BYTE ? VIEW : UNSUPPORTED;
-        default:       return UNSUPPORTED;
+        case TY_I32:   return I32;
+        case TY_REC:   {
+            const struct node* nodes = ck->u->nodes;
+            uint32_t           d = ck->defs[ck->types[t].a].node;
+            uint32_t           x = nodes[nodes[d].a].a, y = nodes[x].next;
+            if (x && y && !nodes[y].next && tok_is(ck, nodes[x].tok, "x")
+                && tok_is(ck, nodes[y].tok, "y") && field_type(ck, x) == TY_INT
+                && field_type(ck, y) == TY_INT)
+                return PAIR;
+            return UNSUPPORTED;
+        }
+        default: return UNSUPPORTED;
     }
 }
 
@@ -74,7 +99,7 @@ static bool record(
     uint64_t           value) {
     const struct unit* u = w->ck->u;
     uint32_t           line = 1 + lex_lines(u->src, w->start, u->toks[e->tok].off);
-    if (line > UINT16_MAX || w->count == RECORDS || type == UNSUPPORTED)
+    if (line > UINT16_MAX || w->count == RECORDS || type == UNSUPPORTED || (!w->app && type > VIEW))
         return false;
     uint8_t* p = w->bytes + 8 + 16 * w->count++;
     p[0] = (uint8_t)op;
@@ -102,6 +127,43 @@ static bool local(struct writer* w, const struct node* e, enum op op, enum kind 
 }
 
 static bool expression(struct writer* w, uint32_t n);
+
+static bool call(struct writer* w, uint32_t n, enum kind type) {
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    const struct node* e = &nodes[n];
+    uint32_t           b = builtin_of(ck, n);
+    if (b) {
+        const char* name = sys_at(b)->name;
+        if (!e->b || nodes[e->b].next)
+            return false;
+        if (!strcmp(name, "write") && nodes[e->b].kind == N_STR) {
+            uint8_t  bytes[8];
+            uint32_t count = str_decode(ck, e->b, bytes, sizeof bytes);
+            if (!count || count > sizeof bytes)
+                return false;
+            uint64_t value = 0;
+            for (uint32_t i = 0; i < count; i++)
+                value |= (uint64_t)bytes[i] << (8 * i);
+            return record(w, e, WRITE, UNIT, count, value);
+        }
+        if (!strcmp(name, "exit"))
+            return expression(w, e->b) && record(w, e, EXIT, UNIT, 0, 0);
+        enum kind source = kind(ck, ck->ntype[e->b]);
+        return !strcmp(name, "int") && (source == I32 || source == BYTE) && expression(w, e->b)
+            && record(w, e, INTEXT, INT, 0, source);
+    }
+    uint32_t d = names_lookup(ck, nodes[e->a].tok);
+    for (uint32_t i = 0; i < FUNCTIONS; i++) {
+        if (w->entry[i] != d)
+            continue;
+        for (uint32_t arg = e->b; arg; arg = nodes[arg].next)
+            if (!expression(w, arg))
+                return false;
+        return record(w, e, CALL, type, i + 1, count_list(ck, e->b));
+    }
+    return false;
+}
 
 static bool body(struct writer* w, uint32_t n, bool discard) {
     struct checker*    ck = w->ck;
@@ -194,7 +256,11 @@ static bool expression(struct writer* w, uint32_t n) {
                 return local(w, a, SET, kind(ck, ck->ntype[e->a]));
             return a->kind == N_INDEX && expression(w, a->a) && expression(w, a->b)
                 && record(w, a, STORE, UNIT, 0, 0);
+        case N_CALL: return w->app && call(w, n, type);
         case N_FIELD:
+            if (w->app && kind(ck, ck->ntype[e->a]) == PAIR)
+                return expression(w, e->a)
+                    && record(w, e, FIELD, INT, tok_is(ck, e->tok, "x") ? 1 : 2, 0);
             return tok_is(ck, e->tok, "len") && expression(w, e->a)
                 && record(w, e, LEN, type, 0, 0);
         case N_INDEX:
@@ -234,9 +300,12 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
             return false;
         list = ck->types[list].b;
     }
+    uint32_t start = w->count;
     if (!body(w, fn->c, result == UNIT))
         return false;
-    if (ck->ntype[fn->c] != TY_NEVER && !record(w, &ck->u->nodes[fn->c], RETURN, result, 0, 0))
+    if (w->app && id == IMPORT)
+        w->count = start; /* Retain only the signature after checking the body. */
+    else if (ck->ntype[fn->c] != TY_NEVER && !record(w, &ck->u->nodes[fn->c], RETURN, result, 0, 0))
         return false;
     return record(w, fn, END_FN, UNIT, 0, 0);
 }
@@ -245,19 +314,62 @@ static void stream(void* arg, const char* bytes, uint32_t len) {
     fwrite(bytes, 1, len, arg);
 }
 
-static int export_runtime(struct checker* ck, char* passes, FILE* file, FILE* control) {
-    uint32_t entries[3];
-    int      status = check_runtime(ck, passes, entries);
+static int check_app(struct checker* ck, char* passes, uint32_t entries[FUNCTIONS]) {
+    for (uint32_t i = 0; i < FUNCTIONS; i++) {
+        uint32_t d = names_full(ck, functions[i]);
+        if (!d || ck->defs[d].kind != D_FN || !ck->u->nodes[ck->defs[d].node].c) {
+            fprintf(stderr, "expected function %s\n", functions[i]);
+            return 1;
+        }
+        entries[i] = d;
+        program_add(ck, d);
+    }
+    ck->root = entries[0];
+    struct stacks* st = (void*)passes;
+    struct co*     co = (void*)(st + 1);
+    if (program_reach(ck, passes) || check_program_types(ck) || co_mark(co, ck)
+        || stacks(st, ck, co, NULL) || coroutines(co, ck, st, NULL))
+        return 1;
+    /* Check both directions against the exact test caller's ABI. */
+    static const enum kind params[FUNCTIONS][11] = {
+        { UNIT },
+        { INT, INT, PAIR, INT, INT, INT, INT, INT, I32, BYTE },
+        { INT, INT, PAIR, INT, INT, INT, INT, INT, I32, BYTE },
+        { INT, INT },
+        { INT, INT },
+        { INT, INT, INT }
+    };
+    static const enum kind results[] = { UNIT, INT, INT, INT, UNIT, INT };
+    for (uint32_t i = 0; i < FUNCTIONS; i++) {
+        const struct def*  def = &ck->defs[entries[i]];
+        const struct type* sig = &ck->types[def->type];
+        uint32_t           list = sig->a;
+        uint32_t           j = 0;
+        while (list && params[i][j] && kind(ck, ck->types[list].a) == params[i][j]) {
+            j++;
+            list = ck->types[list].b;
+        }
+        if (def->nvars || list || params[i][j] || kind(ck, type_results(ck, sig->b)) != results[i])
+        {
+            fprintf(stderr, "wrong ABI fixture signature for %s\n", functions[i]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int export_program(struct checker* ck, char* passes, FILE* file, FILE* control, bool app) {
+    struct writer w = { .ck = ck, .bytes = "N0G1", .app = app };
+    int status = app ? check_app(ck, passes, w.entry) : check_runtime(ck, passes, w.entry);
     if (status)
         return status;
-    struct writer w = { .ck = ck, .bytes = "N0G1" };
-    for (uint32_t i = 0; i < 3; i++) {
-        if (!function(&w, entries[i], i + 1)) {
+    for (uint32_t i = 0; i < (app ? FUNCTIONS : 3); i++) {
+        if (!function(&w, w.entry[i], i + 1)) {
             char name[DEF_STR_MAX];
             fprintf(
                 stderr,
                 "%s: unsupported native input or capacity exceeded after %u records\n",
-                def_str(ck, entries[i], name),
+                def_str(ck, w.entry[i], name),
                 w.count);
             return 1;
         }
@@ -265,7 +377,7 @@ static int export_runtime(struct checker* ck, char* passes, FILE* file, FILE* co
     put32(w.bytes + 4, w.count);
     if (control) {
         struct out out = { stream, control };
-        if (emit_checked_runtime(ck, passes, entries, &out) || ferror(control))
+        if (emit_checked_runtime(ck, passes, w.entry, &out) || ferror(control))
             return 1;
     }
     size_t size = 8 + 16 * w.count;
@@ -273,8 +385,13 @@ static int export_runtime(struct checker* ck, char* passes, FILE* file, FILE* co
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3 && argc != 4) {
-        fputs("usage: export src output [control.c]\n", stderr);
+    bool app = argc > 1 && !strcmp(argv[1], "--app");
+    if (app) {
+        argv++;
+        argc--;
+    }
+    if (argc != 3 && (app || argc != 4)) {
+        fputs("usage: export src output [control.c] | export --app src output\n", stderr);
         return 2;
     }
     FILE*  output = fopen(argv[2], "wb");
@@ -291,7 +408,7 @@ int main(int argc, char** argv) {
     struct checker* ck = (void*)(arena + unit);
     int             status = 1;
     if (tree_load(&u, argv[1], 0) && !parse(&u) && !check_begin(ck, &u))
-        status = export_runtime(ck, (char*)(ck + 1), output, control);
+        status = export_program(ck, (char*)(ck + 1), output, control, app);
     free(arena);
     if (control && fclose(control))
         status = 2;

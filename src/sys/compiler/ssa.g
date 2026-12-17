@@ -8,6 +8,9 @@ const VALUES int = 256
 type Func = rec
   entry int,
   separate bool,
+  result int,
+  na int,
+  args arr 256 int,
   nb int,
   nv int,
   peak int,
@@ -44,6 +47,7 @@ const BYTE int = 2
 const BOOL int = 3
 const PTR int = 4
 const MEM int = 5
+const I32 int = 6
 const JUMP int = 1
 const BRANCH int = 2
 const RETURN int = 3
@@ -63,6 +67,10 @@ const GE int = 12
 const INBOUNDS int = 13
 const ADD int = 14
 const OVERFLOW int = 15
+const DATA int = 16
+const CALL int = 17
+const MEMRESULT int = 18
+const EXTEND int = 19
 
 -- Slot zero is the current memory definition. Bindings that survive
 -- a branch are the slots that were in scope before it.
@@ -301,12 +309,12 @@ fn compact f ref Func, alias ref arr 257 int = {
   for id in 1..f.nv + 1 {
     if alias[id] != id then continue
     var v = f.values[id]
-    v.a = before[alias[v.a]]
-    v.b = before[alias[v.b]]
-    if v.op != PHI then {
-      v.c = before[alias[v.c]]
-      v.d = before[alias[v.d]]
+    if v.op != CALL then {
+      v.a = before[alias[v.a]]
+      v.b = before[alias[v.b]]
+      if v.op != PHI then v.c = before[alias[v.c]]
     }
+    if v.op != PHI then v.d = before[alias[v.d]]
     f.values[before[id]] = v
   }
   for i in 1..f.nb + 1 {
@@ -316,6 +324,7 @@ fn compact f ref Func, alias ref arr 257 int = {
     b.mem = before[alias[b.mem]]
     b.ctrl = before[alias[b.ctrl]]
   }
+  for i in 0..f.na { f.args[i] = before[alias[f.args[i]]] }
   f.nv = n
 }
 
@@ -339,10 +348,34 @@ fn length f ref Func, base int, size int, other int -> int = {
 }
 
 fn views f ref Func, data str, entry int, separate bool -> str = {
-  let error = input.check data
+  var p = input.runtime ()
+  var pool = Pool { }
+  lower f data p pool entry separate
+}
+
+type Pool = rec bytes arr 1024 byte, n int
+
+-- CALL uses an argument range (a,b), a symbol (c) and incoming memory
+-- (d). A non-void call produces both its value and a memory projection.
+fn invoke f ref Func, s ref Builder, callee int, n int, ty int -> bool = {
+  if n < 0 || n > f.args.len - f.na || n > s.count then return false
+  let start = f.na
+  for i in 0..n { f.args[start + n - i - 1] = take s }
+  f.na = start + n
+  let id = emit f s { op = CALL, ty = (if ty == input.UNIT then MEM else ty), a = start, b = n, c = callee, d = s.path.slots[0] }
+  if ty == input.UNIT then s.path.slots[0] = id else {
+    put s id
+    s.path.slots[0] = emit f s { op = MEMRESULT, ty = MEM, a = id }
+  }
+  true
+}
+
+fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, separate bool -> str = {
+  let error = input.validate data p
   if error.len != 0 then return error
-  if entry < 1 || entry > 3 then return "runtime entry"
-  f = Func { entry = entry, separate = separate }
+  if entry < 1 || entry > p.count || p.functions[entry].imported then return "invalid function"
+  let app = p.output != 0
+  f = Func { entry = (if app then 0 else entry), separate = separate, result = p.functions[entry].result }
   var s = Builder { }
   let n = input.count data
   var i = 0
@@ -356,13 +389,30 @@ fn views f ref Func, data str, entry int, separate bool -> str = {
   }
   let first = reserve f s 0 0
   enter f s first
-  let dst = emit f s { op = ARG, ty = PTR, imm = 0 }
-  let src = emit f s { op = ARG, ty = (if entry == 3 then BYTE else PTR), imm = 1 }
-  let size = emit f s { op = ARG, ty = INT, imm = 2 }
-  let srcsize = if separate then emit f s { op = ARG, ty = INT, imm = 3 } else size
+  var dst = 0
+  var size = 0
+  var srcsize = 0
+  var second = arr 33 int
+  if app then {
+    let sig = ref p.functions[entry]
+    var slot = 0
+    for j in 0..sig.n {
+      let ty = sig.params[j]
+      s.path.slots[j + 1] = emit f s { op = ARG, ty = (if ty == input.PAIR then INT else ty), imm = slot }
+      slot = slot + 1
+      if ty == input.PAIR then {
+        second[j + 1] = emit f s { op = ARG, ty = INT, imm = slot }
+        slot = slot + 1
+      }
+    }
+  } else {
+    dst = emit f s { op = ARG, ty = PTR, imm = 0 }
+    s.path.slots[1] = dst
+    s.path.slots[2] = emit f s { op = ARG, ty = (if entry == 3 then BYTE else PTR), imm = 1 }
+    size = emit f s { op = ARG, ty = INT, imm = 2 }
+    srcsize = if separate then emit f s { op = ARG, ty = INT, imm = 3 } else size
+  }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
-  s.path.slots[1] = dst
-  s.path.slots[2] = src
   for j in i..n {
     let op = input.read data j
     s.site = op.site
@@ -382,7 +432,31 @@ fn views f ref Func, data str, entry int, separate bool -> str = {
         if k == input.ELSE then other f s frame else if k == input.ENDIF then join f s frame else endfor f s frame
       }
       if k != input.ELSE then s.top = s.top - 1
-    } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then put s s.path.slots[op.id] else if k == input.LEN then {
+    } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then {
+      put s s.path.slots[op.id]
+      if op.ty == input.PAIR then put s second[op.id]
+    } else if k == input.FIELD then {
+      let y = take s
+      let x = take s
+      put s (if op.id == 1 then x else y)
+    } else if k == input.INTEXT then {
+      let a = take s
+      put s (emit f s { op = EXTEND, ty = INT, a = a })
+    } else if k == input.CALL then {
+      let sig = ref p.functions[op.id]
+      var slots = sig.n
+      for arg in 0..sig.n { if sig.params[arg] == input.PAIR then slots = slots + 1 }
+      if !invoke f s op.id slots op.ty then return "call capacity"
+    } else if k == input.WRITE then {
+      if pool.n > pool.bytes.len - 8 then return "literal capacity"
+      store pool.bytes pool.n op.imm
+      put s (emit f s { op = DATA, ty = PTR, imm = pool.n })
+      pool.n = pool.n + op.id
+      put s (emit f s { op = CONST, ty = INT, imm = op.id })
+      if !invoke f s p.output 2 input.UNIT then return "call capacity"
+    } else if k == input.EXIT then {
+      if !invoke f s p.quit 1 input.UNIT then return "call capacity"
+    } else if k == input.LEN then {
       let base = take s
       put s (length f base size srcsize)
     } else if k == input.LET || k == input.SET then s.path.slots[op.id] = take s else if k == input.DROP then {
@@ -403,7 +477,7 @@ fn views f ref Func, data str, entry int, separate bool -> str = {
         s.path.slots[0] = emit f s { op = STORE, ty = MEM, a = base, b = idx, c = v, d = s.path.slots[0] }
       }
     } else if k == input.RETURN then {
-      let result = if entry == 1 then take s else dst
+      let result = if op.ty != input.UNIT then take s else dst
       finish f s RETURN result 0 0
       s.path.current = 0
     } else return "unsupported SSA operation"
@@ -424,6 +498,7 @@ fn connects f ref Func, p int, dest int -> bool = p > 0 && p <= f.nb && (f.block
 fn incoming f ref Func, dest int, p int -> bool = dest > 0 && dest <= f.nb && (f.blocks[dest].p == p || f.blocks[dest].q == p)
 
 fn shape f ref Func -> str = {
+  if f.na < 0 || f.na > f.args.len then return "argument capacity"
   if f.nb < 1 || f.nb > BLOCKS || f.nv < 1 || f.nv > VALUES then return "SSA size"
   for i in 1..f.nb + 1 {
     let b = f.blocks[i]
@@ -437,7 +512,7 @@ fn shape f ref Func -> str = {
     } else if b.term == BRANCH then {
       if b.ctrl == 0 || b.yes == b.no || !incoming f b.yes i || !incoming f b.no i then return "branch"
     } else if b.term == RETURN || b.term == TRAP then {
-      if b.yes != 0 || b.no != 0 || b.term == TRAP != (b.ctrl == 0) then return "exit"
+      if b.yes != 0 || b.no != 0 || (b.term == TRAP || f.entry == 0 && f.result == input.UNIT) != (b.ctrl == 0) then return "exit"
     } else return "missing terminator"
     for j in b.first..b.end { if f.values[j].block != i then return "overlapping blocks" }
   }
@@ -446,6 +521,11 @@ fn shape f ref Func -> str = {
     if v.site <= 0 || v.block < 1 || v.block > f.nb then return "value block"
     let b = f.blocks[v.block]
     if j < b.first || j >= b.end then return "orphan value"
+    if v.op == CALL then {
+      if f.entry != 0 || v.a < 0 || v.b < 0 || v.b > f.na || v.a > f.na - v.b || v.c <= 0 || v.d <= 0 || v.d > f.nv then return "call range"
+      for k in v.a..v.a + v.b { if f.args[k] <= 0 || f.args[k] > f.nv then return "argument range" }
+      continue
+    }
     if v.a < 0 || v.a > f.nv || v.b < 0 || v.b > f.nv || v.c < 0 || v.c > f.nv || v.d < 0 || v.d > f.nv then return "operand range"
   }
   ""
@@ -486,11 +566,16 @@ fn available f ref Func, dom ref Dom, id int, block int, limit int -> bool = {
 }
 
 fn validtype f ref Func, v Value -> bool = {
+  if v.op == CALL then return (v.ty == INT || v.ty == MEM) && f.values[v.d].ty == MEM
   let x = f.values[v.a].ty
   let y = f.values[v.b].ty
   let t = v.ty
   let k = v.op
+  if k == DATA then return f.entry == 0 && t == PTR && v.imm >= 0
+  if k == EXTEND then return t == INT && (x == I32 || x == BYTE)
+  if k == MEMRESULT then return t == MEM && f.values[v.a].op == CALL && x != MEM
   if k == ARG then {
+    if f.entry == 0 then return v.block == 1 && v.imm >= 0 && (t == INT || t == BYTE || t == I32)
     if v.imm < 0 || v.imm > (if f.separate then 3 else 2) || v.block != 1 || v.a != 0 then return false
     if v.imm >= 2 then return t == INT
     if v.imm == 1 && f.entry == 3 then return t == BYTE
@@ -551,6 +636,19 @@ fn verify f ref Func -> str = {
         continue
       }
       seen = true
+      if v.op == CALL then {
+        if v.d != mem || !available f dom mem i id then return "call memory"
+        for k in v.a..v.a + v.b {
+          let arg = f.args[k]
+          if !available f dom arg i id || f.values[arg].ty == MEM then return "call argument"
+        }
+        if v.ty == MEM then mem = id else if id + 1 >= b.end || f.values[id + 1].op != MEMRESULT then return "missing call memory"
+        continue
+      }
+      if v.op == MEMRESULT then {
+        if v.a != id - 1 || f.values[v.a].block != i then return "call projection"
+        mem = id
+      }
       if v.a != 0 && !available f dom v.a i id || v.b != 0 && !available f dom v.b i id || v.c != 0 && !available f dom v.c i id || v.d != 0 && !available f dom v.d i id then return "dominance"
       if !validguard f dom b id then return "failure edge"
       if v.op == INIT then {
@@ -565,7 +663,7 @@ fn verify f ref Func -> str = {
     if b.ctrl != 0 && !available f dom b.ctrl i b.end then return "control dominance"
     let ty = f.values[b.ctrl].ty
     if b.term == BRANCH && ty != BOOL then return "branch type"
-    if b.term == RETURN && ty != (if f.entry == 1 then INT else PTR) then return "return type"
+    if b.term == RETURN && ty != (if f.entry == 0 then f.result else if f.entry == 1 then INT else PTR) then return "return type"
   }
   ""
 }
@@ -581,6 +679,7 @@ fn over a int, b int -> bool = b > 0 && a > 9223372036854775807 - b || b < 0 && 
 -- Interpret verified graphs only. Pointers are input numbers, never
 -- addresses. Evaluate every incoming phi before assigning any result.
 fn eval f ref Func, dst view byte, src str, fill byte -> Outcome = {
+  assert f.entry >= 1 && f.entry <= 3
   assert f.separate || f.entry == 3 || dst.len == src.len
   var result = Outcome { }
   var values = arr 257 int
@@ -858,6 +957,7 @@ fn rewrite f ref Func, level int -> bool = {
 }
 
 fn optimize f ref Func, level int -> str = {
+  if f.entry == 0 then return "app optimization unsupported"
   if level < 0 || level > 3 then return "unknown optimization level"
   let before = verify f
   if before.len != 0 then return before

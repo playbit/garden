@@ -22,6 +22,8 @@ const BYTE int = 2
 const BOOL int = 3
 const STR int = 4
 const VIEW int = 5
+const I32 int = 6
+const PAIR int = 7
 const FN int = 1
 const PARAM int = 2
 const ENDFN int = 3
@@ -46,6 +48,37 @@ const RETURN int = 22
 const LET int = 23
 const SET int = 24
 const DROP int = 25
+const CALL int = 26
+const INTEXT int = 27
+const FIELD int = 28
+const WRITE int = 29
+const EXIT int = 30
+
+-- The caller supplies the permitted signatures and import bindings.
+-- A pair contains two integers and occupies two argument slots.
+type Signature = rec
+  result int,
+  n int,
+  params arr 16 int,
+  imported bool
+
+type Program = rec
+  count int,
+  functions arr 7 Signature,
+  output int,
+  quit int
+
+fn runtime -> Program = {
+  var p = Program { count = 3 }
+  for id in 1..4 {
+    let sig = ref p.functions[id]
+    sig.result = if id == 1 then INT else UNIT
+    sig.n = 2
+    sig.params[0] = if id == 1 then STR else VIEW
+    sig.params[1] = if id == 3 then BYTE else STR
+  }
+  p
+}
 
 fn count data str -> int = int (load u32 data 4)
 
@@ -107,7 +140,7 @@ fn boundary s ref Check, op Op -> bool = {
   true
 }
 
-fn operation s ref Check, x Op -> bool = {
+fn operation s ref Check, x Op, p ref Program -> bool = {
   let op = x.op
   let ty = x.ty
   if op == LITERAL then {
@@ -127,7 +160,21 @@ fn operation s ref Check, x Op -> bool = {
     let a = s.stack[s.height]
     if a != INT && a != BYTE && !(a == BOOL && op <= NE) || !pop s a then return false
   } else if op == RETURN then {
-    return if s.entry == 1 then ty == INT && pop s INT else ty == UNIT
+    return ty == p.functions[s.entry].result && (ty == UNIT || pop s ty)
+  } else if op == FIELD then {
+    if ty != INT || x.id < 1 || x.id > 2 || !pop s PAIR then return false
+  } else if op == INTEXT then {
+    if ty != INT || x.imm != I32 && x.imm != BYTE || !pop s x.imm then return false
+  } else if op == WRITE then {
+    return ty == UNIT && x.id >= 1 && x.id <= 8 && p.output > 0
+  } else if op == EXIT then {
+    return ty == UNIT && p.quit > 0 && pop s INT
+  } else if op == CALL then {
+    if x.id < 1 || x.id > p.count then return false
+    let sig = ref p.functions[x.id]
+    if x.imm != sig.n || ty != sig.result then return false
+    for i in 0..sig.n { if !pop s sig.params[sig.n - i - 1] then return false }
+    if ty == UNIT then return true
   } else if op == DROP then return ty == UNIT && pop s UNIT else return false
   s.stack[s.height] = ty
   s.height = s.height + 1
@@ -135,6 +182,17 @@ fn operation s ref Check, x Op -> bool = {
 }
 
 fn check data str -> str = {
+  var p = runtime ()
+  validate data p
+}
+
+fn validate data str, p ref Program -> str = {
+  if p.count < 1 || p.count >= p.functions.len then return "bad signature count"
+  for i in 1..p.count + 1 {
+    let sig = ref p.functions[i]
+    if sig.n < 0 || sig.n > sig.params.len then return "bad parameter count"
+  }
+  let app = p.output != 0
   if data.len < 8 || load u32 data 0 != 0x3147304e then return "bad checked input header"
   let n = count data
   if n > MAX || data.len != 8 + 16 * n then return "bad checked input length"
@@ -145,13 +203,15 @@ fn check data str -> str = {
     let op = x.op
     let id = x.id
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
-    if local && (id < 1 || id > LOCALS) || !local && op != FN && id != 0 then return "bad local id"
-    if x.ty > VIEW || x.site == 0 || op != LITERAL && x.imm != 0 then return "bad operation metadata"
+    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && id != 0 then return "bad local id"
+    if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
+    if app && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
-      if s.entry != 0 || done >= 3 || id != done + 1 || x.ty != (if id == 1 then INT else UNIT) then return "bad entry id or result"
+      if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }
-    } else if s.entry == 0 then return "expected function" else if s.params < 2 then {
-      let want = if s.params == 0 then if s.entry == 1 then STR else VIEW else if s.entry == 3 then BYTE else STR
+    } else if s.entry == 0 then return "expected function" else if s.params < p.functions[s.entry].n then {
+      let want = p.functions[s.entry].params[s.params]
       if op != PARAM || id != s.params + 1 || x.ty != want then return "bad parameter"
       s.params = id
       s.locals[id] = x.ty
@@ -160,7 +220,7 @@ fn check data str -> str = {
       if s.height != 0 || s.depth != 0 || x.ty != UNIT then return "unbalanced function"
       s.entry = 0
       done = done + 1
-    } else if op >= IF && op <= ENDFOR then {
+    } else if p.functions[s.entry].imported then return "import with body" else if op >= IF && op <= ENDFOR then {
       if op != IF && op != FOR && x.ty != UNIT then return "bad end type"
       if !boundary s x then return "bad control structure"
       if op == FOR then {
@@ -175,7 +235,7 @@ fn check data str -> str = {
         s.locals[id] = x.ty
       }
       if x.ty == UNIT || s.locals[id] != x.ty || !pop s x.ty then return "bad binding"
-    } else if !operation s x then return "bad checked operation"
+    } else if !operation s x p then return "bad checked operation"
   }
-  if done == 3 && s.entry == 0 then "" else "missing runtime entry"
+  if done == p.count && s.entry == 0 then "" else "missing function"
 }

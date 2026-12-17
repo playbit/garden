@@ -21,12 +21,29 @@ fn edge live view u64, f ref ssa.Func, inputs view Set, pred int, target int = {
   }
 }
 
+-- The target owns register masks and call clobbers. Locations 64 and
+-- above are spill slots. Each slot lives for one SSA definition.
+const FIRST_SLOT int = 64
+
+const LOCATIONS int = FIRST_SLOT + SLOTS
+
+type Plan = rec
+  available u64,
+  clobber u64,
+  spill bool,
+  slots int,
+  forced arr SLOTS u64,
+  tied arr SLOTS int,
+  loc arr SLOTS int
+
+type Flow = rec inputs arr LABELS Set, graph arr SLOTS Set, across Set
+
 -- All phi destinations, even unused ones, are written simultaneously.
-fn walk f ref ssa.Func, inputs view Set, graph view Set, build bool, id int -> bool = {
+fn walk f ref ssa.Func, flow ref Flow, build bool, id int -> bool = {
   let block = f.blocks[id]
   var live = arr WORDS u64
-  edge live f inputs id block.yes
-  edge live f inputs id block.no
+  edge live f flow.inputs id block.yes
+  edge live f flow.inputs id block.no
   add live block.ctrl
   var i = block.end
   while i > block.first {
@@ -39,12 +56,15 @@ fn walk f ref ssa.Func, inputs view Set, graph view Set, build bool, id int -> b
       }
       for j in 1..f.nv + 1 {
         if has live j then {
-          add graph[i] j
-          add graph[j] i
+          add flow.graph[i] j
+          add flow.graph[j] i
         }
       }
     }
-    if v.op != ssa.PHI then {
+    if v.op == ssa.CALL then {
+      if build then { for k in 0..WORDS { flow.across[k] = flow.across[k] | live[k] } }
+      for k in 0..v.b { add live f.args[v.a + k] }
+    } else if v.op != ssa.PHI && v.op != ssa.MEMRESULT then {
       add live v.a
       add live v.b
       if v.op == ssa.STORE then add live v.c
@@ -52,38 +72,130 @@ fn walk f ref ssa.Func, inputs view Set, graph view Set, build bool, id int -> b
   }
   var changed = false
   for j in 0..WORDS {
-    if inputs[id][j] != live[j] then changed = true
-    inputs[id][j] = live[j]
+    if flow.inputs[id][j] != live[j] then changed = true
+    flow.inputs[id][j] = live[j]
   }
   changed
 }
 
 -- Monotone propagation. Every live value has a simple path to a use
 -- with at most nb blocks. One extra sweep observes convergence.
-fn allocate f ref ssa.Func, loc view int, available u64 -> bool = {
-  var inputs = arr LABELS Set
-  var graph = arr SLOTS Set
+fn analyze f ref ssa.Func, flow ref Flow -> bool = {
   for pass in 0..f.nb + 1 {
     var changed = false
-    for k in 0..f.nb { if walk f inputs graph false (f.nb - k) then changed = true }
+    for k in 0..f.nb { if walk f flow false (f.nb - k) then changed = true }
     if !changed then break
     if pass == f.nb then return false
   }
-  for i in 1..f.nb + 1 { assert !walk f inputs graph true i }
-  for i in 1..f.nv + 1 {
-    let v = f.values[i]
-    if v.ty == ssa.MEM || v.op == ssa.ARG then continue
-    var free = available
-    for j in 1..i {
-      if has graph[i] j then free = free & (0xffffffffffffffff ^ u64 1 << u64 loc[j])
+  for i in 1..f.nb + 1 { if walk f flow true i then return false }
+  true
+}
+
+fn bit r int -> u64 = u64 1 << u64 r
+
+fn nextuse f ref ssa.Func, pos int, id int -> int = {
+  for j in pos..f.nv + 1 {
+    let v = f.values[j]
+    if v.op == ssa.CALL then {
+      for k in 0..v.b { if f.args[v.a + k] == id then return j }
+    } else if v.a == id || v.b == id || v.op == ssa.STORE && v.c == id then return j
+    if f.blocks[v.block].ctrl == id then return j
+  }
+  f.nv + 1
+}
+
+-- Reassign a previously colored value to a spill slot only if this
+-- frees its register for the new definition on *all* paths.
+fn evict f ref ssa.Func, p ref Plan, flow ref Flow, i int, allowed u64 -> bool = {
+  var victim = i
+  var far = if p.forced[i] == 0 && p.tied[i] == 0 then nextuse f i i else -1
+  for j in 1..i {
+    let r = p.loc[j]
+    if r >= FIRST_SLOT || !has flow.graph[i] j || allowed & bit r == 0 || p.forced[j] != 0 || p.tied[j] != 0 then continue
+    let distance = nextuse f i j
+    if distance <= far then continue
+    var ok = true
+    for k in 1..i {
+      if p.tied[k] == j || k != j && p.loc[k] == r && has flow.graph[i] k then ok = false
     }
-    if free == 0 then return false
+    if ok then {
+      victim = j
+      far = distance
+    }
+  }
+  if far < 0 then return false
+  p.loc[i] = p.loc[victim]
+  p.loc[victim] = FIRST_SLOT + p.slots
+  p.slots = p.slots + 1
+  true
+}
+
+-- Replay every scheduled use against the value currently occupying
+-- each register and slot. At an exit include all edge reads before
+-- parallel copies, including the loop latch's back edge.
+fn audit f ref ssa.Func, p ref Plan, flow ref Flow -> bool = {
+  for id in 1..f.nb + 1 {
+    var held = arr LOCATIONS int
+    let block = f.blocks[id]
+    for j in 1..f.nv + 1 {
+      if has flow.inputs[id] j then {
+        if held[p.loc[j]] != 0 then return false
+        held[p.loc[j]] = j
+      }
+    }
+    for i in block.first..block.end {
+      let v = f.values[i]
+      if v.op == ssa.CALL then {
+        for k in 0..v.b {
+          let arg = f.args[v.a + k]
+          if held[p.loc[arg]] != arg then return false
+        }
+        for r in 0..FIRST_SLOT { if p.clobber & bit r != 0 then held[r] = 0 }
+      } else if v.op != ssa.PHI && v.op != ssa.MEMRESULT then {
+        if v.a != 0 && held[p.loc[v.a]] != v.a || v.b != 0 && held[p.loc[v.b]] != v.b then return false
+        if v.op == ssa.STORE && held[p.loc[v.c]] != v.c then return false
+      }
+      if v.ty == ssa.MEM then continue
+      let r = p.loc[i]
+      if p.forced[i] != 0 && (r >= FIRST_SLOT || p.forced[i] & bit r == 0) then return false
+      if p.tied[i] != 0 && r != p.loc[p.tied[i]] then return false
+      held[r] = i
+    }
+    var live = arr WORDS u64
+    edge live f flow.inputs id block.yes
+    edge live f flow.inputs id block.no
+    add live block.ctrl
+    for j in 1..f.nv + 1 { if has live j && held[p.loc[j]] != j then return false }
+  }
+  true
+}
+
+fn allocate f ref ssa.Func, p ref Plan -> bool = {
+  var flow = Flow { }
+  if !analyze f flow then return false
+  for i in 1..f.nv + 1 {
+    if f.values[i].ty == ssa.MEM then continue
+    var allowed = if p.forced[i] != 0 then p.forced[i] else p.available
+    if p.tied[i] != 0 then {
+      let src = p.tied[i]
+      if src >= i || p.loc[src] >= FIRST_SLOT then return false
+      allowed = allowed & bit p.loc[src]
+    }
+    if has flow.across i then allowed = allowed & (0xffffffffffffffff ^ p.clobber)
+    var free = allowed
+    for j in 1..i {
+      if has flow.graph[i] j && p.loc[j] < FIRST_SLOT then free = free & (0xffffffffffffffff ^ bit p.loc[j])
+    }
+    if free == 0 then {
+      if !p.spill || !evict f p flow i allowed then return false
+      continue
+    }
     var r = 0
     while free & 1 == 0 {
       r = r + 1
       free = free >> 1
     }
-    loc[i] = r
+    p.loc[i] = r
   }
-  true
+  audit f p flow
 }

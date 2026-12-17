@@ -181,7 +181,8 @@ fn program p ref Program, seed int = {
   store p.bytes 4 (u32 p.n)
 }
 
-fn differential = {
+-- Standalone evaluator with no dependency on the instruction selector.
+fn main = {
   var seed = 20261217
   var traps = 0
   var pass = 0

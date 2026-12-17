@@ -6,13 +6,8 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
   let mode = int bytes[34]
   let level = int bytes[35]
   let data = bytes[36..n]
-  if level > 4 || mode > 6 then {
+  if level > 4 || mode > 8 || mode >= 7 && level != 0 then {
     try send reply (copy "bad compiler test")
-    return
-  }
-  let why = compiler.input.check data
-  if why.len != 0 then {
-    try send reply (copy why)
     return
   }
   let target = compiler.input.Target { int (load u32 bytes 0), int (load u32 bytes 4), int (load u32 bytes 8), int (load u32 bytes 12), bytes[16..34] }
@@ -20,9 +15,17 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
     try send reply (copy "bad target")
     return
   }
+  if mode >= 7 then {
+    app.compile data (mode == 8) (clone reply)
+    return
+  }
+  let why = compiler.input.check data
+  if why.len != 0 then {
+    try send reply (copy why)
+    return
+  }
   if mode == 1 && level == 0 then {
     ssa.check data
-    ssa.differential ()
     arm64.run target
   }
   var page = compiler.arm64.Page { }

@@ -52,6 +52,12 @@ strb w30,[x0]
 cmp x30,#4095
 b.eq #-1048576
 b.le #1048572
+adr x0,#-1048576
+adr x30,#1048575
+ldr x30,[sp,#32760]
+str x0,[sp]
+sxtw x30,w0
+uxtb w0,w30
 mov x6,x4
 mov x16,x3
 mov x3,x4

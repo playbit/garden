@@ -21,6 +21,18 @@ Require identical bytes across repeated builds by the **same** compiler.
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can we maintain Garden locally? | N8 rebuilds the system in G and recovers from a failed trial on hardware. |
 
+**Implemented through N5** in the [experimental compiler](../src/sys/compiler/).
+The [test driver](../tests/compiler/test.py) uses the C checker and
+a private stream of checked functions. G emits a complete runtime page
+or, for [the first app](../tests/compiler/abi.g), a relocatable object.
+The optimization passes cover the runtime subset. The app path uses
+instruction selection and register allocation directly on verified SSA.
+The test binds one imported function and support for write, exit and
+overflow to C, then uses LLD and the existing cell objects. See the
+[run recipes](running.md#tests-by-subsystem) and
+[measurements](measurements/native-runtime.md). Source still uses the
+existing compiler.
+
 ## First program
 
 The three functions in `sys.runtime` exercise loops, control flow,

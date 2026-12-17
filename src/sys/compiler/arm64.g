@@ -27,7 +27,7 @@ fn fail p ref Page, reason int -> bool = {
 fn begin p ref Page, t input.Target -> bool = {
   p.error = 0
   if t.header != HEADER || t.page != CAPACITY || t.tag.len != 18 || t.tag[17] != 0 then return fail p BAD_TARGET
-  if t.isa < 0 || t.isa > 0xffffffff || t.base < 0 || t.base > 0x7fffffffffffffff - CAPACITY || t.base % CAPACITY != 0 then return fail p BAD_TARGET
+  if t.isa <= 0 || t.isa > 0xffffffff || t.base < 0 || t.base > 0x7fffffffffffffff - CAPACITY || t.base % CAPACITY != 0 then return fail p BAD_TARGET
   std.blit p.bytes[0..18] t.tag
   store p.bytes 18 (u32 t.isa)
   p.size = HEADER
@@ -125,40 +125,63 @@ fn cset dst int, cond int -> u32 = {
   0x9a9f07e0 | (u32 cond ^ 1) << 12 | u32 dst
 }
 
+-- Stack slots start above the outgoing call area. x14/x15 reload
+-- operands, x16 breaks copy cycles and x17 carries spill-to-spill moves.
+fn stack offset int, r int, loadop bool -> u32 = {
+  if !valid r || offset < 0 || offset > 32760 || offset % 8 != 0 then return 0
+  let op = if loadop then u32 0xf94003e0 else u32 0xf90003e0
+  op | u32 (offset / 8) << 10 | u32 r
+}
+
+fn reload p ref Page, l ref Layout, loc int, scratch int -> int = {
+  if loc < reg.FIRST_SLOT then return loc
+  word p (stack (l.outgoing + 8 * (loc - reg.FIRST_SLOT)) scratch true)
+  scratch
+}
+
+fn transfer p ref Page, l ref Layout, dst int, src int = {
+  if dst == src then return
+  if dst >= reg.FIRST_SLOT then {
+    let r = reload p l src 17
+    word p (stack (l.outgoing + 8 * (dst - reg.FIRST_SLOT)) r false)
+  } else if src >= reg.FIRST_SLOT then {
+    let _ = reload p l src dst
+  } else word p (move dst src)
+}
+
 -- The critical edge from a conditional branch gets its own sequence
 -- of moves. Emit destinations that are no longer sources first. If all
 -- remaining moves form cycles, save one old value in x16.
-const REGS int = 16
-
-type Copies = rec pending u32, src arr REGS int
+type Copies = rec count int, dst arr reg.SLOTS int, src arr reg.SLOTS int
 
 fn assign c ref Copies, dst int, src int = {
   if dst == src then return
-  c.src[dst] = src
-  c.pending = c.pending | u32 1 << u32 dst
+  c.src[c.count] = src
+  c.dst[c.count] = dst
+  c.count = c.count + 1
 }
 
-fn moves p ref Page, c ref Copies = {
-  while c.pending != 0 {
-    var needed = u32 0
-    var last = 0
-    for r in 0..REGS {
-      if c.pending & u32 1 << u32 r != 0 then {
-        needed = needed | u32 1 << u32 c.src[r]
-        last = r
+fn moves p ref Page, l ref Layout, c ref Copies = {
+  while c.count > 0 {
+    var needed = arr reg.LOCATIONS bool
+    for i in 0..c.count { needed[c.src[i]] = true }
+    var progress = false
+    var i = 0
+    while i < c.count {
+      if needed[c.dst[i]] then {
+        i = i + 1
+        continue
       }
+      transfer p l c.dst[i] c.src[i]
+      progress = true
+      c.count = c.count - 1
+      c.src[i] = c.src[c.count]
+      c.dst[i] = c.dst[c.count]
     }
-    if needed & c.pending == c.pending then {
-      word p (move 16 c.src[last])
-      c.src[last] = 16
-    } else {
-      for r in 0..REGS {
-        let bit = u32 1 << u32 r
-        if c.pending & bit != 0 && needed & bit == 0 then {
-          word p (move r c.src[r])
-          c.pending = c.pending ^ bit
-        }
-      }
+    if !progress then {
+      let tail = c.count - 1
+      transfer p l 16 c.src[tail]
+      c.src[tail] = 16
     }
   }
 }
@@ -170,7 +193,14 @@ type Layout = rec
   label arr reg.LABELS int,
   fix arr JUMPS Fix,
   count int,
-  loc arr reg.SLOTS int,
+  plan reg.Plan,
+  app bool,
+  trap int,
+  frame int,
+  outgoing int,
+  saved u64,
+  refs arr reg.SLOTS Relocation,
+  nr int,
   optimize bool,
   fold arr reg.SLOTS bool,
   flags arr reg.SLOTS bool
@@ -194,6 +224,13 @@ fn selectops f ref ssa.Func, l ref Layout = {
   var uses = arr reg.SLOTS int
   for i in 1..f.nv + 1 {
     let v = f.values[i]
+    if v.op == ssa.CALL then {
+      for j in 0..v.b {
+        let arg = f.args[v.a + j]
+        uses[arg] = uses[arg] + 1
+      }
+      continue
+    }
     uses[v.a] = uses[v.a] + 1
     uses[v.b] = uses[v.b] + 1
     if v.op == ssa.STORE then uses[v.c] = uses[v.c] + 1
@@ -205,6 +242,7 @@ fn selectops f ref ssa.Func, l ref Layout = {
   for i in 1..f.nv + 1 {
     let v = f.values[i]
     let b = f.blocks[v.block]
+    if v.op == ssa.CALL then continue
     let rhs = f.values[v.b]
     if v.op != ssa.PHI && v.op >= ssa.LOAD && v.op <= ssa.ADD && uses[v.b] == 1 && rhs.op == ssa.CONST && rhs.imm >= 0 && rhs.imm <= 4095 then l.fold[v.b] = true
     if b.term == ssa.BRANCH && b.ctrl == i && uses[i] == 1 && i + 1 == b.end && condition v.op >= 0 then l.flags[i] = true
@@ -225,21 +263,35 @@ fn edge p ref Page, f ref ssa.Func, l ref Layout, pred int, target int, fall boo
     if v.op != ssa.PHI then break
     if v.ty == ssa.MEM then continue
     let src = if block.p == pred then v.a else v.b
-    assign c l.loc[i] l.loc[src]
+    assign c l.plan.loc[i] l.plan.loc[src]
   }
-  moves p c
+  moves p l c
   if !fall || !l.optimize || target != pred + 1 then fixup p l target (-1)
 }
 
 fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
   let v = f.values[i]
-  let dst = l.loc[i]
-  let a = l.loc[v.a]
-  let b = l.loc[v.b]
-  if v.op == ssa.ARG || v.op == ssa.INIT || v.op == ssa.PHI then return
+  if v.op == ssa.INIT || v.op == ssa.PHI || v.op == ssa.MEMRESULT then return
+  let dst = if l.plan.loc[i] >= reg.FIRST_SLOT then 14 else l.plan.loc[i]
+  if v.op == ssa.ARG then {
+    if l.app then argument p l v dst
+    return
+  }
+  if v.op == ssa.CALL then {
+    call p f l v dst
+    return
+  }
+  if v.op == ssa.DATA then {
+    relocation p l 0 v.imm dst
+    return
+  }
+  let a = if v.op == ssa.OVERFLOW then 0 else reload p l l.plan.loc[v.a] 14
+  let b = if l.fold[v.b] then 0 else reload p l l.plan.loc[v.b] 15
   let imm = f.values[v.b].imm
   if v.op == ssa.CONST then {
     if !l.fold[i] then constant p dst v.imm
+  } else if v.op == ssa.EXTEND then {
+    extend p f.values[v.a].ty dst a
   } else if v.op == ssa.ADD then {
     let checked = i < f.nv && f.values[i + 1].op == ssa.OVERFLOW
     let flags = if checked then u32 0x20000000 else u32 0
@@ -247,7 +299,8 @@ fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
   } else if v.op == ssa.LOAD then {
     if l.fold[v.b] then word p (immediate 0x39400000 dst a imm) else word p (triple 0x38606800 dst a b)
   } else if v.op == ssa.STORE then {
-    if l.fold[v.b] then word p (immediate 0x39000000 l.loc[v.c] a imm) else word p (triple 0x38206800 l.loc[v.c] a b)
+    let src = reload p l l.plan.loc[v.c] 17
+    if l.fold[v.b] then word p (immediate 0x39000000 src a imm) else word p (triple 0x38206800 src a b)
   } else {
     if v.op == ssa.OVERFLOW then {
       if v.a != i - 1 || f.values[v.a].block != v.block || f.values[v.a].op != ssa.ADD then {
@@ -265,7 +318,10 @@ fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
 fn block p ref Page, f ref ssa.Func, l ref Layout, id int = {
   let b = f.blocks[id]
   l.label[id] = p.size
-  for i in b.first..b.end { value p f l i }
+  for i in b.first..b.end {
+    value p f l i
+    if f.values[i].op != ssa.PHI && l.plan.loc[i] >= reg.FIRST_SLOT && !l.fold[i] && !l.flags[i] then transfer p l l.plan.loc[i] 14
+  }
   if p.error != 0 then return
   if b.term == ssa.JUMP then edge p f l id b.yes true else if b.term == ssa.BRANCH then {
     let cond = condition f.values[b.ctrl].op
@@ -276,19 +332,27 @@ fn block p ref Page, f ref ssa.Func, l ref Layout, id int = {
       fixup p l b.yes cond
       edge p f l id b.no true
     } else {
+      let r = if l.flags[b.ctrl] then 0 else reload p l l.plan.loc[b.ctrl] 14
       let pos = p.size
       word p (branch 0)
       edge p f l id b.yes false
       if p.error != 0 then return
       let delta = p.size - pos
-      let skip = if l.flags[b.ctrl] then conditional (int (u32 cond ^ 1)) delta else zero l.loc[b.ctrl] delta
+      let skip = if l.flags[b.ctrl] then conditional (int (u32 cond ^ 1)) delta else zero r delta
       store p.bytes pos skip
       edge p f l id b.no true
     }
   } else if b.term == ssa.RETURN then {
-    if l.loc[b.ctrl] != 0 then word p (move 0 l.loc[b.ctrl])
+    if b.ctrl != 0 then transfer p l 0 l.plan.loc[b.ctrl]
+    if l.app then frame p l true
     word p 0xd65f03c0
-  } else if b.term == ssa.TRAP then word p 0xd4200000 else {
+  } else if b.term == ssa.TRAP then {
+    if l.app then {
+      constant p 0 b.site
+      relocation p l l.trap 0 0
+    }
+    word p 0xd4200000
+  } else {
     let _ = fail p BAD_FUNCTION
   }
 }
@@ -305,15 +369,22 @@ fn emit p ref Page, f ref ssa.Func, optimize bool -> bool = {
     let v = f.values[i]
     if v.op == ssa.ARG then {
       if v.imm < 0 || v.imm > 2 then return fail p BAD_FUNCTION
-      l.loc[i] = v.imm
+      l.plan.forced[i] = reg.bit v.imm
     }
   }
-  if !reg.allocate f l.loc 0xfff8 then return fail p PRESSURE
+  l.plan.available = 0xfff8
+  if !reg.allocate f l.plan then return fail p PRESSURE
   let offset = 22 + 15 * p.entries
   let name = if f.entry == 1 then "memcmp\0" else if f.entry == 2 then "memcpy\0" else "memset\0"
   std.blit p.bytes[offset..offset + 7] name
   store p.bytes (offset + 7) (u64 (p.base + (p.size - HEADER)))
   if f.entry == 3 then word p 0x53001c21
+  if !body p f l then return false
+  p.entries = p.entries + 1
+  true
+}
+
+fn body p ref Page, f ref ssa.Func, l ref Layout -> bool = {
   for id in 1..f.nb + 1 {
     block p f l id
     if p.error != 0 then return false
@@ -325,6 +396,108 @@ fn emit p ref Page, f ref ssa.Func, optimize bool -> bool = {
     if ins == 0 then return fail p BAD_OPERAND
     store p.bytes fix.pos ins
   }
-  p.entries = p.entries + 1
   true
+}
+
+-- AAPCS64 6.1 and 6.8. The frontend splits a small aggregate into
+-- eight-byte integer argument slots. Keep x0..x7 free between calls.
+-- Fixed x0 results move immediately to the allocated location.
+const ARG_LIMIT int = 16
+
+const VOLATILE u64 = 0x3f00
+const PRESERVED u64 = 0x1ff80000
+
+type Relocation = rec
+  pos int,
+  symbol int,
+  offset int,
+  dst int
+
+fn adr dst int, delta int -> u32 = {
+  if !valid dst || delta < -1048576 || delta > 1048575 then return 0
+  let n = u32 (delta + 2097152) & 0x1fffff
+  0x10000000 | (n & 3) << 29 | n >> 2 << 5 | u32 dst
+}
+
+fn relocation p ref Page, l ref Layout, symbol int, offset int, dst int = {
+  if !l.app || l.nr == l.refs.len then {
+    let _ = fail p BAD_FUNCTION
+    return
+  }
+  l.refs[l.nr] = Relocation { p.size, symbol, offset, dst }
+  l.nr = l.nr + 1
+  word p (if symbol == 0 then adr dst 0 else u32 0x94000000)
+}
+
+fn extend p ref Page, ty int, dst int, src int = {
+  if ty == ssa.BYTE then word p (0x53001c00 | u32 src << 5 | u32 dst) else if ty == ssa.I32 then word p (0x93407c00 | u32 src << 5 | u32 dst) else if dst != src then word p (move dst src)
+}
+
+fn argument p ref Page, l ref Layout, v ssa.Value, dst int = {
+  if v.imm < 8 then extend p v.ty dst v.imm else {
+    word p (stack (l.frame + 8 * (v.imm - 8)) dst true)
+    extend p v.ty dst dst
+  }
+}
+
+fn call p ref Page, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
+  for j in 0..v.b {
+    let src = l.plan.loc[f.args[v.a + j]]
+    if j < 8 then transfer p l j src else {
+      let r = reload p l src 14
+      word p (stack (8 * (j - 8)) r false)
+    }
+  }
+  relocation p l v.c 0 0
+  if v.ty != ssa.MEM then extend p v.ty dst 0
+}
+
+-- Outgoing arguments, spills, saved registers, padding and frame record.
+-- The record at x29 holds the caller's FP and LR in that order.
+fn frame p ref Page, l ref Layout, leave bool = {
+  let amount = u32 l.frame << 10
+  if !leave then word p (0xd10003ff | amount)
+  var offset = l.outgoing + 8 * l.plan.slots
+  for r in 19..29 {
+    if l.saved & reg.bit r != 0 then {
+      word p (stack offset r leave)
+      offset = offset + 8
+    }
+  }
+  word p (stack (l.frame - 16) 29 leave)
+  word p (stack (l.frame - 8) 30 leave)
+  if leave then word p (0x910003ff | amount) else word p (0x910003fd | u32 (l.frame - 16) << 10)
+}
+
+fn app p ref Page, f ref ssa.Func, l ref Layout -> bool = {
+  if f.entry != 0 || f.nb == 0 then return fail p BAD_FUNCTION
+  l.app = true
+  l.optimize = true
+  for i in 1..f.nv + 1 {
+    let v = f.values[i]
+    if v.op == ssa.ARG && (v.imm < 0 || v.imm >= ARG_LIMIT) then return fail p BAD_FUNCTION
+    if v.op == ssa.CALL then {
+      if v.c <= 0 || v.b < 0 || v.b > ARG_LIMIT || v.a < 0 || v.a > f.na - v.b then return fail p BAD_FUNCTION
+      let out = 8 * (v.b - 8)
+      if out > l.outgoing then l.outgoing = out
+    }
+  }
+  for i in 1..f.nb + 1 {
+    if f.blocks[i].term == ssa.TRAP && l.trap == 0 then return fail p BAD_FUNCTION
+  }
+  selectops f l
+  l.plan = reg.Plan { available = VOLATILE | PRESERVED, clobber = VOLATILE, spill = true }
+  if !reg.allocate f l.plan then return fail p PRESSURE
+  var used = l.outgoing + 8 * l.plan.slots
+  for i in 1..f.nv + 1 {
+    let r = l.plan.loc[i]
+    if r >= 19 && r < 29 && l.saved & reg.bit r == 0 then {
+      l.saved = l.saved | reg.bit r
+      used = used + 8
+    }
+  }
+  l.frame = (used + 15) / 16 * 16 + 16
+  if l.frame > 4095 then return fail p TOO_BIG
+  frame p l false
+  body p f l
 }
