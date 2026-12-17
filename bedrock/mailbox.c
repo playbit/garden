@@ -539,6 +539,16 @@ void mailbox_discard(void) {
     store_notify(); /* all discarded and unbound grants have been released */
 }
 
+/* A full receiver can refuse a buffered Program outside a send or drop.
+ * Wait for delivery to finish before unbinding its assets. Releasing a
+ * pager's last SEND can itself offer messages, including another refusal.
+ * No table can be created here under the lock. */
+void cell_finish_delivery(void) {
+    while (unbound_count) { /* Bound: SYS_ASSET_TABLES_MAX */
+        mailbox_discard();
+    }
+}
+
 /* The queues nothing can ever take are listed for discard (docs/mailbox.md
  * 3; Decision 18 of docs/mailbox.md 13): a capability inside a queued
  * message is held, so two Channels that each hold the other's last RECV

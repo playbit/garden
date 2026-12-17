@@ -326,6 +326,7 @@ void bedrock_unlock(void) {
     if (!bedrock_locked()) {
         bedrock_die("bug: unlock by a thread that does not hold the lock");
     }
+    cell_finish_delivery();
     /* The mappings this hold let go of are this thread's to unmap: taken
      * off the list here, under the lock, which the next holder fills. */
     struct unmap_later gone[UNMAP_LATER_MAX];

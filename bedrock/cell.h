@@ -556,6 +556,8 @@ uint64_t cell_input_dropped(const struct cell* c);
 /* Messages were queued at an endpoint c holds (docs/m6.md 2, the port's):
  * onto its CQ while it has room, and c woken if it waits. Under the lock. */
 void cell_deliver(struct cell* c);
+/* Finish asset releases from queued replies before leaving the lock. */
+void cell_finish_delivery(void);
 /* Offer queued messages in receiver rotation, including on the last SEND
  * drop. A drained, closed endpoint wakes credited takers for CLOSED. Under
  * the lock (docs/mailbox.md 2, 4). */
