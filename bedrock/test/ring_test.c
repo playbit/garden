@@ -6719,6 +6719,9 @@ static void pending_trace(uint64_t owner, uint64_t child, uint64_t va, uint64_t 
     ((uint8_t*)mapped_block(0, va, 3))[off] = 42;
     trace_fault(0, map.f + off, true, false);
     ((uint8_t*)mapped_block(0, map.f, 3))[off] = 43;
+    /* Give back the huge shadow. The dirty bytes must still publish. */
+    CHECK(space_reclaim(SYS_BLOCK_POOL_LEAST));
+    CHECK(mapped_block(0, high, 3)[off] == 41);
     struct sys_slot unmap = { .op = SYS_OP_SPACE_UNMAP, .a = owner };
     CHECK(mail_op(0, unmap) == 0 && !grant_at(0, high) && !grant_at(0, map.f));
     uint64_t        handles[] = { child, owner, owner };
@@ -6746,6 +6749,10 @@ static void pending_trace(uint64_t owner, uint64_t child, uint64_t va, uint64_t 
     trace_fault(0, high, false, false);
     trace_fault(0, map.f, false, false);
     CHECK(mapped_block(0, high, 1)[off] == 41 && mapped_block(0, map.f, 1)[off] == 43);
+    /* Dropping the snapshot frame must preserve the saved leaf. */
+    CHECK(space_reclaim(SYS_BLOCK_POOL_LEAST) && !grant_at(0, high));
+    trace_fault(0, high + off, false, false);
+    CHECK(mapped_block(0, high, 1)[off] == 41);
     trace_fault(0, va + off, false, false);
     CHECK(!mapped_block(0, va, 1)[off]);
 }
@@ -6950,7 +6957,14 @@ static void space_trace(void) {
     struct sys_slot snap = pin_snapshot(map, (uint64_t)first, &reader);
     CHECK(!grant_at(1, pin));
     trace_fault(1, pin + off, true, true);
+    if (block) {
+        /* The live frame and its shadow are free. Reclaim the first
+         * and refuse new backing. The other must serve this fault. */
+        CHECK(space_reclaim(SYS_BLOCK_SIZE));
+        host_refuse = 1;
+    }
     trace_fault(1, pin + off, false, false);
+    CHECK(!host_refuse);
     CHECK(mapped_block(1, pin, 1)[off] == 11);
     /* A second reader shares B's frame. Evict both grants with one
      * live load, even while B is stopped in a large revoke. */
@@ -7041,6 +7055,7 @@ static void space_trace(void) {
     map.a = b->heap_handle;
     CHECK(mail_op(1, map) == (int64_t)map.f);
     uint64_t heap = SYS_HEAP_VA + block * SYS_BLOCK_SIZE;
+    (void)space_reclaim(SYS_BLOCK_POOL_LEAST); /* no spare backing */
     host_refuse = 1;
     trace_fault(1, heap + off, false, false);
     CHECK(!host_refuse && !grant_at(0, va) && mapped_block(1, heap, 1)[off] == 0);
@@ -7048,6 +7063,18 @@ static void space_trace(void) {
     CHECK(mapped_block(0, va, 1)[off] == 23);
     trace_fault(0, other + off, false, false);
     CHECK(!mapped_block(0, other, 1)[off]);
+    if (block) {
+        /* Pressure must leave the busy reader and the heap's last
+         * fill alone. Then reclaim the clean block and fault it back. */
+        space_vm_busy(a, true);
+        (void)space_reclaim(SYS_BLOCK_POOL_LEAST);
+        CHECK(mapped_block(0, va, 1)[off] == 23);
+        space_vm_busy(a, false);
+        CHECK(space_reclaim(SYS_BLOCK_SIZE));
+        CHECK(!grant_at(0, va) && grant_at(0, other) && grant_at(1, heap));
+        trace_fault(0, va + off, false, false);
+        CHECK(mapped_block(0, va, 1)[off] == 23);
+    }
     pending_trace(owner, (uint64_t)reopened, va, off);
 }
 
