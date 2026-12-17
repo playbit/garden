@@ -351,7 +351,19 @@ def run(out, tree):
     stroke((292, 55), (345, 89), (403, 48))
     private = capture("experiment")
     assert private != saved
+    # Closing the target of an unfinished rename dismisses that field.
+    inspect("Private Study")
+    click("Rename...")
+    wait('"Cancel"')
+    click("Window")
+    click("Cypress Bay")
     close_drawing()
+    wait('"Cancel"')
+    click("Window")
+    click("Private Study")
+    close_drawing()
+    wait('"Closed"')
+    assert '"Cancel"' not in garden("tree")
     open_drawing("Summer House")
     assert capture("reopened") == summer
     reopened = canvas()[0]

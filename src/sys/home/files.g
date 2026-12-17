@@ -8,7 +8,8 @@ type Entry = rec
   id int,
   desktop bool,
   target int,
-  program arr 32 byte
+  program arr 32 byte,
+  interrupted bool
 
 const LIMIT int = 128
 
@@ -69,10 +70,12 @@ global offer opt std.session.Record
 global queries opt rchan arr 32 byte
 global replies opt wchan Binding
 global requests opt wchan Action
-global answers opt rchan std.fs.Status
+
+type Answer = rec status std.fs.Status, interrupted int
+
+global answers opt rchan Answer
 global busy bool
 global pending Action
-global lost bool
 global status std.fs.Status
 global input arr 255 byte
 global field std.ui.Field
@@ -127,7 +130,6 @@ fn ask action Action = {
   }
   pending = action
   committed = false
-  lost = false
   busy = true
   status = std.fs.Ok
   std.ui.again ()
@@ -151,11 +153,34 @@ fn ask action Action = {
   } else dispatch action
 }
 
+-- An exit can arrive during an unrelated request. Keep it on the
+-- original file until a successful Open, without completing that request.
+fn answer result opt Answer = {
+  let reply = if let r = result then r else return done None
+  if reply.interrupted == 0 then return done (Some reply.status)
+  let i = findfile reply.interrupted
+  if i >= 0 then {
+    rows[i].interrupted = true
+    if editing != Create && current () < 0 then editing = Browse
+    if !busy && editing == Browse && status == std.fs.Ok then {
+      reveal reply.interrupted
+      frame.open frame.FILES
+    }
+  }
+  std.ui.again ()
+}
+
 -- Show the failure first, but let the person return to the live
 -- drawing to finish a stroke before retrying.
+-- A name field may outlive its drawing when Close comes from the
+-- Window menu. Leave a draft for a different file alone.
 fn done result opt std.fs.Status = {
   use std.fs std.ui
   busy = false
+  for i in 0..catalog.len {
+    let prior = findfile catalog[i].id
+    catalog[i].interrupted = prior >= 0 && rows[prior].interrupted
+  }
   rows = catalog
   most = 1
   for i in 0..rows.len {
@@ -173,7 +198,8 @@ fn done result opt std.fs.Status = {
     editing = Browse
     reveal sheets[working].original
   }
-  if pending != Close && (status == fs.Ok || committed || unsaved ()) then {
+  let orphan = editing != Browse && editing != Create && current () < 0
+  if orphan || pending != Close && (status == fs.Ok || committed || unsaved ()) then {
     editing = Browse
     if frame.front () == frame.FILES then ui.letgo ()
   }
@@ -182,7 +208,11 @@ fn done result opt std.fs.Status = {
       expand DESKTOP
       if depth DESKTOP place.root < 0 then visit GARDEN place.id
     }
-    if pending == Open || pending == Create || pending == Rename || pending == Duplicate then reveal choice.id
+    if pending == Open || pending == Create || pending == Rename || pending == Duplicate then {
+      let opened = findfile sheets[working].original
+      if opened >= 0 then rows[opened].interrupted = false
+      reveal choice.id
+    }
     if place.id > 0 && findfile place.id < 0 then reveal DRAWINGS
   }
   if status != fs.Ok || pending == Alias || pending == Browse || pending == Retry then frame.open frame.FILES else if pending != Close && working >= 0 then frame.open (frame.SHEET - working)
@@ -204,12 +234,10 @@ fn edit action Action, name str = {
 
 fn error -> str = {
   use std.fs
-  if lost then return "The program stopped. Reopen the last save."
   if unsaved () && status == fs.Busy then return "Finish the stroke before saving."
-  if unsaved () && status != fs.Stale then return "Changes are still in memory. Retry the save before closing."
+  if unsaved () then return "Changes are still in memory. Retry the save before closing."
   if committed then return "File saved. Could not open the drawing."
   match status {
-    fs.Stale => "The view closed unexpectedly. Select the drawing to reopen it."
     fs.Busy => "Home is busy. Try again."
     fs.Occupied => "That name is already taken."
     fs.Invalid => if editing == Browse then "This session could not be opened." else "Use one name without a slash."
@@ -677,6 +705,8 @@ fn empty desktop bool = {
 
 fn info id int -> str = {
   let i = attached id
+  let row = findfile id
+  if row >= 0 && rows[row].interrupted then return if i < 0 then "Stopped" else "View closed"
   if i >= 0 then return if sheets[i].unsaved then "Unsaved" else if sheets[i].scene != 0 then "Open" else "Running"
   "Closed"
 }
@@ -768,6 +798,7 @@ fn session i int, w int = {
     }
     property "Location" "This computer"
     property "My view" (if t < 0 then "Unavailable" else info id)
+    if t >= 0 && rows[t].interrupted then ui.para (if view < 0 then "The program stopped. Reopen the last save." else "The view closed unexpectedly. Open it again to continue.") look.BLACK
   }
   rule ()
   ui.box { w = ui.FILL, padx = 20, pady = 16, gap = 10 } {

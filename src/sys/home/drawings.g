@@ -47,7 +47,7 @@ fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, rea
   let out, messages = channel std.scene.host.Boot 17
   let _ = spawn coro forward control (clone out)
   let requests, actions = channel files.Action 1
-  let notify, answers = channel std.fs.Status 1
+  let notify, answers = channel files.Answer 1
   let ask, queries = channel arr 32 byte 1
   let replies, answer = channel files.Binding 1
   query = Some ask
@@ -73,7 +73,7 @@ fn resolve hash arr 32 byte -> opt files.Binding = {
   select { recv resolution reply => return reply }
 }
 
-fn work actions rchan files.Action, notify wchan std.fs.Status, out wchan std.scene.host.Boot = {
+fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.scene.host.Boot = {
   if let mounted = mount () then {
     var root = mounted
     let status, access = std.fs.session (ref root)
@@ -87,11 +87,10 @@ fn work actions rchan files.Action, notify wchan std.fs.Status, out wchan std.sc
 
 -- One scene belongs to Home. The remaining six can each have
 -- an owner and a view. Watch both even while another is front.
-fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.scene.host.Boot, root ref std.fs.Root, session std.fs.Session = {
+fn serve actions rchan files.Action, notify wchan files.Answer, out wchan std.scene.host.Boot, root ref std.fs.Root, session std.fs.Session = {
   var s = session
   var live = arr files.VIEWS Active
   loop {
-    use std.fs
     let ended = select {
       await live[0].service _ => 0
       await live[1].service _ => 1
@@ -109,11 +108,11 @@ fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.s
         let action = try request
         let result = perform (ref live) root (ref s) (clone out) action
         let i = files.working
-        if result != fs.Ok && i >= 0 && files.sheets[i].original != 0 && files.sheets[i].scene == 0 && (action == files.Close || action == files.Rename) then {
+        if result != std.fs.Ok && i >= 0 && files.sheets[i].original != 0 && files.sheets[i].scene == 0 && (action == files.Close || action == files.Rename) then {
           let shown = reattach (ref live[i]) i (clone out)
-          if shown != fs.Ok then print "home: cannot restore drawing view " (u32 shown) "\n"
+          if shown != std.fs.Ok then print "home: cannot restore drawing view " (u32 shown) "\n"
         }
-        try send notify result
+        try send notify files.Answer { status = result }
         continue
       }
     }
@@ -121,13 +120,9 @@ fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.s
     let active = ref live[i]
     active.window = None
     detach active i (clone out)
-    let lost = ended < files.VIEWS
-    if lost then stop active i
-    if !files.busy then {
-      files.committed = false
-      files.lost = lost
-      try send notify (if lost then fs.Offline else fs.Stale)
-    }
+    let id = files.sheets[i].original
+    if ended < files.VIEWS then stop active i
+    try send notify files.Answer { interrupted = id }
   }
 }
 
