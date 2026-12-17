@@ -464,7 +464,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                  "then the newline: 4,207 bytes in two WRITEs of 4,096 and 111)")
     lines = ["long: " + "0123456789" * 420 if line == long_line else line for line in lines]
     pattern = re.escape("".join(line + "\n" for line in lines))
-    for slot in ("<us>", "<ms>", "<ns>", "<ticks>"):
+    for slot in ("<us>", "<ms>", "<ns>", "<ticks>", "<n>"):
         pattern = pattern.replace(slot, r"\d+")
     pattern = pattern.replace(re.escape("<n.n>"), r"\d+\.\d")
     pattern = pattern.replace(re.escape("<n.nn>"), r"\d+\.\d{2}")
@@ -582,6 +582,9 @@ def run(compile):
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))
     required.add("src.tests.snap_roots.main")
     required.update(("src.tests.text.main", "src.tests.weight.main"))
+    required.update(f"src.tests.{name}.main" for name in (
+        "edr", "emoji", "latin_field", "scene_bars", "scene_motion", "scene_pick",
+        "scene_states", "ui_edit", "ui_selection"))
     required.update(MIGRATIONS)
     required.update(("lang.stacks_spawn", "lang.build_names", "src.tests.stacks_out.main", "src.tests.co_grow.main"))
     required.update(("lang.build_persist_obj", "lang.stacks_calls", "src.tests.sized.main",

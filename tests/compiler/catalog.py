@@ -13,7 +13,7 @@ SESSION = "src.tests.compiler.session.main"
 DEPENDENCIES = {"src." + name for name in (ROOT, "tests.prog_writer.main", "tests.prog_reader.main")}
 MESSAGES = "src.tests.compiler.messages.main"
 SENDERS = ("lang.build_bytes", "lang.build_named", "lang.build_order")
-SCENES = ("list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair",
+SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair",
           "surface_pointer", "bar_pointer", "image_churn")
 CASES = DEPENDENCIES | {MAILBOX, SESSION, *PEERS, *GRANTS, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
@@ -140,7 +140,7 @@ def byte_output(log, expected, fault):
 
 def scenes(directory, versions, names=SCENES):
     for name in names:
-        source = Path("src/tests", name + ".g")
+        source = Path("src/tests", *name.split(".")).with_suffix(".g")
         expected = re.findall(r"^-- run: (.*)$", source.read_text(), re.M)
         if name == "not_home":
             expected.append("not_home: unknown node kind refused")
@@ -154,7 +154,7 @@ def scenes(directory, versions, names=SCENES):
                  "_build/apps/compositor.g.bin", client, "_build/apps/gpu.g.bin"],
                 text=True, stderr=subprocess.STDOUT, timeout=150)
             assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
-            lines = [line for line in log.splitlines() if line.startswith(name + ":")]
+            lines = [line for line in log.splitlines() if line.startswith(name.split(".")[0] + ":")]
             if name == "frame_tails":
                 # The client checks ordered frame numbers and both ring
                 # tails. At least one INFO must overtake its first frame.

@@ -323,7 +323,8 @@ type Scope = rec
   kind int,
   ty int,
   height int,
-  last int
+  last int,
+  stopped bool
 
 type Check = rec
   entry int,
@@ -351,7 +352,7 @@ fn boundary s ref Check, op Op -> bool = {
   let top = s.scopes[s.depth]
   if op.op == LOOP || op.op == INLINE then {
     s.depth = s.depth + 1
-    s.scopes[s.depth] = Scope { op.op, UNIT, s.height, s.last }
+    s.scopes[s.depth] = Scope { op.op, UNIT, s.height, s.last, false }
     return true
   }
   if op.op == TEST then {
@@ -364,7 +365,7 @@ fn boundary s ref Check, op Op -> bool = {
       if !pop s BOOL then return false
     } else if op.ty != INT || !pop s INT || !pop s INT then return false
     s.depth = s.depth + 1
-    s.scopes[s.depth] = Scope { op.op, op.ty, s.height, s.last }
+    s.scopes[s.depth] = Scope { op.op, op.ty, s.height, s.last, false }
     return true
   }
   if s.depth == 0 then return false
@@ -376,11 +377,14 @@ fn boundary s ref Check, op Op -> bool = {
     if top.kind != FOR || s.height != top.height then return false
   } else {
     if top.kind != (if op.op == ELSE then IF else ELSE) then return false
-    if top.ty != UNIT && !pop s top.ty then return false
+    if !top.stopped && top.ty != UNIT && !pop s top.ty then return false
     if s.height != top.height then return false
   }
   for i in top.last + 1..s.last + 1 { s.locals[i] = UNIT }
-  if op.op == ELSE then s.scopes[s.depth].kind = ELSE else {
+  if op.op == ELSE then {
+    s.scopes[s.depth].kind = ELSE
+    s.scopes[s.depth].stopped = false
+  } else {
     s.depth = s.depth - 1
     if top.kind == ELSE && top.ty != UNIT then {
       s.stack[s.height] = top.ty
@@ -890,6 +894,7 @@ fn validate data str, p ref Program -> str = {
     }
     if p.general && op == BUILTIN then {
       if s.entry == 0 || s.params != p.functions[s.entry].n || x.site == 0 || !builtin s x p then return "bad builtin"
+      if x.id == PANIC then s.scopes[s.depth].stopped = true
       continue
     }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
@@ -929,6 +934,7 @@ fn validate data str, p ref Program -> str = {
       }
       if x.ty == UNIT || s.locals[id] != x.ty || !pop s x.ty then return "bad binding"
     } else if !operation s x p then return "bad checked operation"
+    if op == RETURN || op == EXIT || op == CONTINUE || op == BREAK || op == LEAVE then s.scopes[s.depth].stopped = true
   }
   if done == p.count && s.entry == 0 && chunks == 0 && !s.printing then "" else "missing function"
 }
