@@ -38,9 +38,9 @@ def sha(p):
     return sha256(p.read_bytes()).hexdigest()
 
 
-def garden(op, *args, ok=True):
+def garden(op, *args, ok=True, timeout=240):
     p = subprocess.run([b / "garden", op, "-n", name, *args], env=env, text=True,
-                       capture_output=True, timeout=240)
+                       capture_output=True, timeout=timeout)
     out = p.stdout + p.stderr
     if (p.returncode == 0) != ok:
         raise RuntimeError((op, out, console.read_text()[-2200:] if console.exists() else ""))
@@ -230,10 +230,15 @@ def run():
     cold("A", "second", "system=previous")
 
 
-try:
-    run()
-finally:
-    # The runner can leave both the pidfile and the socket after a fault.
-    subprocess.run([b / "garden", "halt", "-n", name], env=env, capture_output=True, timeout=30)
-    link.unlink()
-print("PASS")
+def exercise(scenario):
+    try:
+        scenario()
+    finally:
+        # The runner can leave both the pidfile and the socket after a fault.
+        subprocess.run([b / "garden", "halt", "-n", name], env=env, capture_output=True, timeout=30)
+        link.unlink()
+    print("PASS")
+
+
+if __name__ == "__main__":
+    exercise(run)
