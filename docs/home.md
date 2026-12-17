@@ -1346,15 +1346,18 @@ the ref name from the thread number (section 3).
 
 [Drawings in Home](running.md#drawings-in-home) is a local first step.
 The G entry [sys.home.drawings.main](../src/sys/home/drawings.g)
-opens the file browser and supports one attached drawing at a time.
-The browser, the Home window and the drawing move independently.
+opens the file browser. Home uses one of the seven scene slots. Up to
+six drawings can each have a window, an input stream and an owner.
+Other scene clients share those six slots.
+A window keeps its position, size, zoom and pen as focus moves.
+The browser and Home window can move independently of the drawings.
 It mounts a private, persistent `sys.fs` child under its own named store.
 Drawings and Desktop are directories on that volume, with room in this
 browser for 128 entries together. This entry can be replaced by a G
 launcher with a grant to an existing volume when one is available.
 
 The outline and inspector share a selection, separate from the window
-root and the open drawing. The browser keeps 32 visits as pairs of root
+root and the frontmost drawing. The browser keeps 32 visits as pairs of root
 and selection. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once. Running Cells
@@ -1371,7 +1374,8 @@ the program.
 flowchart LR
   Home -->|Look up Cove shortcut| FS[sys.fs]
   FS -->|FileRef A, revision R, opening hash H| Home
-  Home -->|H and argument name| Source
+  Home -->|Already open, matching A, R and H| Raise[Raise Cypress Cove]
+  Home -->|Unopened, H and argument name| Source
   Source -->|Missing pin| Offer[Get and Keep]
   Offer -->|On confirmation, Add H| Source
   Source -->|Installed, recheck A, R and H| Home
@@ -1414,10 +1418,11 @@ Init can [reuse a verified build or request one](source-build.md#where-a8g-and-g
 from local Source with the network off.
 
 A duplicate copies the saved revision into an independent file. An alias
-can reuse the live view of its target. This launcher can release an idle
-owner after a successful close. Zooming and restoring the [window](../src/sys/home/frame.g)
-keep its view, subscription and pen. Both the browser and the drawing
-remain available from the Window menu even when fully covered.
+raises its target's window. Home keys each open drawing by the resolved
+file ID on the mounted volume, so renaming an alias cannot retitle it.
+Closing a [window](../src/sys/home/frame.g) drains that view's input
+and checks the save before releasing its owner. Other windows remain
+available from the Window menu even when fully covered.
 
 **Proposed experience.** People organize their work as files. Programs
 give it behavior, cells perform the work and views present it.
