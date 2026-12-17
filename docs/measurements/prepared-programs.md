@@ -279,21 +279,31 @@ These are measured store requests for the common VM path. They include
 the existing manifest and guest startup work. Do not add the entire
 metadata table to them or infer a VM speed difference between codecs.
 
+A fresh run on a clone of the completed #409 export reproduced all seven
+staged program and asset inventories. B second and C first again read
+1,089,536 bytes each. Both desktops read 39,436,288 bytes, one page
+more than in the first run. All four starts wrote zero bytes through
+readiness. Both returns again wrote 184,320 bytes.
+
 ## What the host comparison establishes
 
-The median of 31 batches of 100 in-memory preparations and opens gave
-these microseconds per operation. Preparation includes canonicalization,
+The table uses the fresh run of `compare.py` at `04e037da`. Each value
+is the median of 31 batches of 100 in-memory operations, in µs per
+operation. Preparation includes canonicalization,
 checking the input graph and hashing. Opening checks the preapproved
 object digests, reconstructs bindings against observed headers and checks
-payload availability. It excludes file I/O, payload hashing and compilation.
+payload availability. The indexed reader also checks ordering, cycles
+and reachability. The other readers do less structural validation.
+The timings include those differences and exclude file I/O, payload
+hashing and compilation.
 
 | Representation | Small prepare / open | Desktop prepare / open |
 |---|---:|---:|
-| Versioned rows | 10.09 / 4.72 | 15.05 / 6.60 |
-| Flat P and B | 4.35 / 2.01 | 5.93 / 2.60 |
-| Linked results | 7.83 / 6.05 | 11.77 / 7.93 |
-| Flat B, eager | 4.50 / 1.80 | 6.27 / 2.08 |
-| Flat B with indexes | 6.17 / 2.32 | 8.73 / 2.90 |
+| Versioned rows | 15.00 / 6.59 | 23.30 / 9.49 |
+| Flat P and B | 7.74 / 2.92 | 9.65 / 3.38 |
+| Linked results | 11.07 / 8.85 | 15.48 / 11.38 |
+| Flat B, eager | 6.38 / 2.45 | 10.13 / 2.96 |
+| Flat B with indexes | 10.18 / 6.98 | 17.55 / 16.80 |
 
 For vault, the guest selected `3a4f75be` and the checkout produced
 `895d856a` for P `5f68ae1a`. The comparison opened both choices side by
