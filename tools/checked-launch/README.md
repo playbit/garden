@@ -11,8 +11,13 @@ from the committed checkout, run
 tools/checked-launch/run.sh
 ```
 
-This builds an archive of HEAD in a new ignored directory. The path
-printed at startup contains the scripts, the disposable garden directory,
+This builds an archive of [the original experiment](https://github.com/playbit/garden/pull/415)
+at `f1d6ae41` in a new ignored directory. The checkout needs that commit
+in its history. The experiment patches the original pin and asset code.
+See the [production measurements](../../docs/measurements/live-pin.md)
+for the current Source path.
+
+The directory printed at startup contains the scripts, the disposable Garden tree,
 the logs, table.md and evidence by run. It needs room for a second build
 and up to four concurrent 2 GiB guests. No test uses the person's data.
 The disposable persistent profiles are temporary directories outside the

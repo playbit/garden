@@ -191,18 +191,24 @@ static int fs_exchange(
 /* A snapshot supersedes provisional install holds only after the source
  * store settled its flags. A lost reply or failed install can only keep
  * extra bytes until the next snapshot. The session is init's private grant. */
-static int send_asset_holds(const struct share_asset* assets, uint32_t count, int adding) {
+static int send_asset_holds(const struct share_assets* const lists[], uint32_t n, int adding) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < n; i++)
+        count += lists[i]->count;
     struct fs_message q = { .op = FSHARE_HOLDS, .mode = adding, .count = count };
     struct fs_result  r;
     int64_t           gift = 0;
     if (count) {
-        uint32_t bytes = count * sizeof *assets;
+        uint32_t bytes = count * sizeof(struct share_asset);
         int64_t  h = cell_mem_create((bytes + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
         if (h < 0)
             return 0;
-        void* p = cell_mem_map(h, NULL);
+        struct share_asset* p = cell_mem_map(h, NULL);
         if (p) {
-            memcpy(p, assets, bytes);
+            for (uint32_t i = 0; i < n; i++) {
+                memcpy(p, lists[i]->entries, lists[i]->count * sizeof *p);
+                p += lists[i]->count;
+            }
             gift = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
         }
         cell_assert(cell_cap_drop(h) == 0);
@@ -221,7 +227,7 @@ static int hold_assets(const struct share_assets* assets) {
         /* A catalog ID can also have a fetched filesystem receipt. Protect
          * it before verification, then refresh the committed pin inventory. */
         refresh_holds = 1;
-        return ensure_asset_session() && send_asset_holds(assets->entries, assets->count, 1);
+        return ensure_asset_session() && send_asset_holds(&assets, 1, 1);
     }
     /* A source-only boot can install a local program using the image catalog. */
     for (uint32_t i = 0; i < assets->count; i++) {
@@ -234,25 +240,18 @@ static int hold_assets(const struct share_assets* assets) {
 }
 
 static int refresh_asset_holds(void) {
-    static struct share_asset ids[SHARE_PINS_MAX * BLOBS_MAX];
-    uint32_t                  count = 0;
-    if (!graph_begin(&graph)) {
-        graph_end(&graph, 2);
-        return 0;
-    }
-    struct share_roots roots;
-    int                ok = share_roots(&graph, &roots);
+    const struct share_assets* lists[SHARE_PINS_MAX];
+    struct share_roots         roots;
+    int                        ok = graph_begin(&graph) && share_roots(&graph, &roots);
     for (uint32_t i = 0; ok && i < roots.count; i++) {
-        char name[DEF_STR_MAX];
-        ok = share_walk(&graph, roots.id[i], &closure, name) == SHARE_OK
-          && closure.assets.count <= SHARE_PINS_MAX * BLOBS_MAX - count;
-        if (ok) {
-            memcpy(ids + count, closure.assets.entries, closure.assets.count * sizeof *ids);
-            count += closure.assets.count;
-        }
+        const struct live_pin* pin = checked_pin(roots.id[i], NULL);
+        if (!pin)
+            ok = 0;
+        else
+            lists[i] = &pin->assets;
     }
     graph_end(&graph, 0);
-    return ok && send_asset_holds(ids, count, 0);
+    return ok && send_asset_holds(lists, roots.count, 0);
 }
 
 static int asset_request(int op, const uint8_t id[32], int mode, struct fs_result* r) {

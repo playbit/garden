@@ -118,23 +118,22 @@ flowchart LR
 
 **Today.** The [Home walkthrough](../tests/home-drawings.py) starts
 the named volume and opener without preloads. The [pinned query](source.md#sharing-source-by-hash)
-returns the argument declaration's source hash and P. On a later
+reuses the declaration and P checked for H on the live pin. On a later
 [spawn miss](source-build.md#where-a8g-and-g2-meet) only P may reach
 [Source](../apps/source.c), which can search pins, main, drafts and
 old commits to rediscover the function Home just chose.
 
-**Keep checked facts with the live pin.** Reuse the checked association
-between H, declaration and P. On a miss [build the pinned snapshot](source-build.md#selecting-a-runtime).
+**Carry the selection through a miss.** [Build the pinned snapshot](source-build.md#selecting-a-runtime)
+when the caller has already selected H.
 Check pin validity, authority, expected declaration and target even on
 a hit. An admitted reference for the matching selection can serve
 repeated launches. Keep it out of Home. A source pin alone need not
 keep executable RAM resident. Obtain fresh file grants for each open.
 
-The [checked launch study](measurements/checked-launch.md) avoided
-full walks and compiler jobs on warm reopen. Preserve those results
-without its side table or permanent publication. Test a moved main,
-comment edit, changed dependency, dropped pin and wrong declaration
-under both cache key policies. Preserve the previous view on refusal.
+Both the [live pin measurements](measurements/live-pin.md) and the
+[checked launch study](measurements/checked-launch.md) show zero full
+walks and compiler jobs on warm reopen. Preserve that result and the
+previous view on refusal under both cache key policies.
 
 ### Acceptance
 

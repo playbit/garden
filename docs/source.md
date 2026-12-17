@@ -299,13 +299,21 @@ publication and execution still require their program checks.
 
 For a typed launch, `SOURCE_HASH` with `SOURCE_BUILD_PINNED` accepts
 an installed or on-demand **function source hash** in `where` and the
-expected argument declaration's full name in `name`. Source checks the
-immutable closure and requires a single named, non-generic argument.
-It returns the entry's code hash and the declaration's source hash as
-two hexadecimal words. [Home](home.md) checks the second against the
-declaration hash it was built with before using the first with
-`spawn prog`. A structurally compatible executable alone cannot identify
-the declaration.
+expected argument declaration's full name in `name`. Each request checks
+the pin's current flags and matches the full name of the single named,
+non-generic parameter. Source returns the entry's code hash and the
+declaration's source hash as two hexadecimal words. [Home](home.md)
+checks the second against the declaration hash it was built with
+before using the first with `spawn prog`. A structurally compatible
+executable alone cannot identify the declaration.
+
+Source keeps these facts with the live pin's checked blob IDs. The
+parameter's resolved token selects the declaration when Source verifies
+the closure. Distinct source hashes keep separate pins even if they
+compile to identical code. Dropping the pin discards its facts. After
+restart the first filesystem hold refresh or pinned query checks the
+closure again. The store format is unchanged. No executable or file
+grant is held by the source pin.
 
 A local G system is selected by the source hash of its root function.
 Changing a child named by `prog` changes that hash. The packaged desktop
