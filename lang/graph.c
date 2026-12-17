@@ -2824,6 +2824,14 @@ int graph_check(struct graph* g, const char* where) {
     return graph_end(g, status);
 }
 
+const uint8_t* graph_model_source(struct graph* g, const char* name) {
+    char        path[PATH_BYTES];
+    const char* bare;
+    uint32_t    n = split_name(g, name, path, &bare) ? ns_at(g->m, path) : 0;
+    uint32_t    e = n ? model_find(g->m, n, bare, (uint32_t)strlen(bare), NULL) : 0;
+    return e ? g->m->e[e].source : NULL;
+}
+
 int graph_hash(struct graph* g, const char* where, const char* name) {
     if (name[0] == 0) {
         struct where w;
@@ -2842,11 +2850,7 @@ int graph_hash(struct graph* g, const char* where, const char* name) {
             out_printf(g->out, "%s %s %s\n", hash, hash, name);
             return graph_end(g, 0);
         }
-        char           path[PATH_BYTES];
-        const char*    bare;
-        uint32_t       n = split_name(g, name, path, &bare) ? ns_at(g->m, path) : 0;
-        uint32_t       e = n ? model_find(g->m, n, bare, (uint32_t)strlen(bare), NULL) : 0;
-        const uint8_t* stored = e ? g->m->e[e].source : NULL;
+        const uint8_t* stored = graph_model_source(g, name);
         status = run_hash(g->ck, g->passes, name, stored, g->out);
     }
     return graph_end(g, status);

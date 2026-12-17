@@ -80,7 +80,7 @@ enum source_ap_op {
 #define SOURCE_PIN_TREE \
     27 /* where: installed or on-demand hash; OUT logical name, FILE per namespace */
 #define SOURCE_PREVIEW   28 /* where: verified local function name, empty on a cache miss */
-#define SOURCE_INSTALLED 29 /* local installed pins: source hash and verified name per line */
+#define SOURCE_INSTALLED 29 /* each pin's source hash and stored name or <unavailable> */
 #define SOURCE_BUILD     30 /* where, name: checked flat binary bytes on OUT */
 #define SOURCE_BLOB_PUT                                                       \
     31 /* text: a source_blob_part and its bytes; the blob's base58 id on OUT \
@@ -120,7 +120,10 @@ enum source_ap_op {
 #define SOURCE_EXPORT_PUBLIC 0x100
 #define SOURCE_BUILD_PINNED \
     0x200 /* BUILD: checked installed or on-demand closure at the source hash in where */
-/* BUILD_PINNED derives the entry name from the closure. Leave name empty.
+/* HASH with BUILD_PINNED checks the retained entry at where. Name must
+ * identify its single, non-generic parameter declaration. Return the code
+ * hash and that declaration's source hash as two hex words. */
+/* BUILD with BUILD_PINNED derives the entry name from the closure. Leave name empty.
  * RUNTIME builds sys.runtime at where and returns its hex digest on OUT.
  * LINK returns the executable's 32-byte digest on OUT for START. A named
  * program may select a runtime digest in other. Empty uses the active SDK. */

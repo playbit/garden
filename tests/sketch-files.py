@@ -53,14 +53,14 @@ def exercise(tmp):
                     time.sleep(.05)
             if phase == "install":
                 garden("src", "import", tree)
-                pin = garden("src", "hash", "main", "sketch.named").split()[0]
+                pin = garden("src", "hash", "main", "sketch.open_file").split()[0]
             elif phase == "save":
                 assert garden("src", "status", pin).startswith("installed ")
                 assert "named: alias, rename, duplicate, stale owner and retry passed" in text
                 client = tree / "sketch/client.g"
                 client.write_text(client.read_text().replace('ui.title "Sketch"', 'ui.title "Sketch 2"'))
                 garden("src", "import", tree)
-                assert garden("src", "hash", "main", "sketch.named").split()[0] != pin
+                assert garden("src", "hash", "main", "sketch.open_file").split()[0] != pin
             else:
                 assert f"named: reopened {pin}" in text
                 if phase == "recover":

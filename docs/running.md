@@ -1144,12 +1144,53 @@ pin in Home after restarting without the publisher, origin or network.
 
 Build the [offline origin](#installed-ranges-with-an-offline-origin)
 without `--reader` after `gmake`. Run `python3 tests/sketch-files.py`.
-The [G caller](../src/tests/sketch_files.g) installs `sketch.named`,
+The [G caller](../src/tests/sketch_files.g) installs `sketch.open_file`,
 creates two drawings, edits through an alias and edits a private copy.
-It checks conditional saves, a lost reply and retry on a full page.
+It checks prefix discovery independently of private drawing validation,
+conditional saves, a lost reply and retry on a full page.
 The harness changes the source ref and removes the origin. It boots
 offline, cuts power during a save, then checks the pin and every replayed
-segment. [Save measurements](measurements/sketch-files.md)
+segment. [Save measurements](measurements/sketch-sessions.md)
+
+### Drawings in Home
+
+After `gmake`, run `python3 tests/home-drawings.py --out /tmp/drawings`
+for a keyboard and pointer walkthrough with screenshots. To use it
+yourself, choose a fresh instance name. Seed Source once from this
+checkout and keep the same instance disk.
+
+```sh
+drawings() { op=$1; shift; _build/garden "$op" -n mydrawings "$@"; }
+tree=$(mktemp -d)
+cp -R src/prelude.g src/std.g src/std src/sys.g src/sys src/sketch.g src/sketch "$tree/"
+drawings boot offscreen=1 network=0 service=0 gateway=0 source=1 \
+  _build/apps/gateway.g.bin _build/apps/source.bin
+drawings src import "$tree"
+drawings halt
+```
+
+Start Home with the following command each time.
+
+```sh
+drawings boot background=1 network=0 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 \
+  prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin \
+  prog1=/garden/_build/programs/sketch/window.g.bin \
+  _build/programs/sys/home/drawings.g.bin _build/apps/gateway.g.bin \
+  _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin
+```
+
+Choose **New Drawing**, enter a name and press Return. Choose another
+row to switch. **Rename** changes the selected name, including when it
+is an alias. **Make Desktop Alias** puts a shortcut in Desktop.
+**Duplicate** opens an independent copy in Drawings.
+
+The right square rolls a window up to its title bar. Click the bar to
+restore it with the same pen. On a narrow display, click the other
+title to switch between the list and the drawing. The left square on
+a drawing saves and closes its view. On My Garden the left square,
+like **Home**, returns to the regular browser. Choose **Drawings** in
+the sidebar to come back. When the sidebar is hidden, **Drawings**
+appears under the top bar. Use `drawings halt` to shut down.
 
 ### Sketch with two local views
 
