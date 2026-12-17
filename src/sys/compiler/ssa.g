@@ -134,6 +134,7 @@ type Frame = rec
   exit int
 
 type Builder = rec
+  private_base int,
   path Path,
   site int,
   failed int,
@@ -623,6 +624,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if op.op == input.ENDIF || op.op == input.ENDFOR || op.op == input.ENDLOOP then depth = depth - 1
   }
   var s = Builder { frames = frames[0..frames.len] }
+  if p.functions[entry].stacks > 0 then s.private_base = input.STACKS
   s.site = (input.read data (i - 1)).site
   let first = reserve f s 0 0
   enter f s first

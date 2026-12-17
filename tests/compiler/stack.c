@@ -8,7 +8,13 @@
  * validates this strong definition at startup and services first touches. */
 const uint32_t cell_stack_count = SYS_DATA_STACKS_MAX;
 
+uint32_t app_task_slot(uint32_t relative);
+
 void* app_stack(int64_t slot) {
+    if (slot >= SYS_DATA_STACKS_MAX) {
+        cell_assert(slot < 2 * SYS_DATA_STACKS_MAX);
+        slot = app_task_slot((uint32_t)slot - SYS_DATA_STACKS_MAX);
+    }
     cell_assert((uint64_t)slot < cell_stack_count);
     return cell_stack_base((uint32_t)slot);
 }

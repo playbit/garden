@@ -234,6 +234,8 @@ struct writer {
     uint32_t        nglobals;
     uint32_t        globals[GLOBALS];
     uint32_t        graph[CALLEES];
+    uint32_t        stack_plan[CALLEES], relative[CALLEES];
+    uint32_t        active;
     uint32_t        ntypes;
     uint32_t        types[256];
     struct stacks*  st;
@@ -348,8 +350,14 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
         t = type_new(ck, TY_FIX, TY_BYTE, 32);
     if (ck->types[t].kind == TY_CELL)
         return CAP;
-    if (ck->types[t].kind == TY_TASK)
-        return ck->types[t].a == TY_UNIT || ck->types[t].a == TY_INT ? CAP : UNSUPPORTED;
+    if (ck->types[t].kind == TY_TASK) {
+        uint32_t           result = ck->types[t].a;
+        const struct type* item = &ck->types[result];
+        return result == TY_UNIT || result == TY_INT || item->kind == TY_ARR
+                    || (item->kind == TY_OPT && item->a == TY_INT)
+                 ? CAP
+                 : UNSUPPORTED;
+    }
     if (ck->types[t].kind == TY_WCHAN || ck->types[t].kind == TY_RCHAN)
         return CAP;
     if (ck->types[t].kind == TY_CAP)
@@ -608,7 +616,9 @@ static uint32_t destination(struct writer* w, uint32_t n) {
     uint32_t i = stack_item(w->st, w->instance, n);
     if (!i || w->st->items[i].stack == NO_STACK)
         return 0;
-    return w->st->ginfo[w->instance].base + w->st->items[i].stack + 1;
+    uint32_t base =
+        w->stack_plan[w->active] ? w->relative[w->active] : w->st->ginfo[w->instance].base;
+    return base + w->st->items[i].stack + 1;
 }
 
 /* A scalar handle is itself the value to retire, zero after a move.
@@ -1521,12 +1531,29 @@ static bool direct(
     uint32_t           shape) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
-    uint32_t           i = 0;
-    while (i < w->nentry && (w->entry[i] != d || w->graph[i] != g))
+    /* A suspended caller retains its own stack range. As in lang/co.c,
+     * an inlined call uses the following range. A non-suspending ordinary
+     * call still uses the graph's static base. A function can occur in
+     * both contexts, with different data-stack addresses. */
+    uint32_t plan = 0, relative = 0;
+    if (op == SPAWN || op == SPAWN_CELL) {
+        uint32_t need = w->st->co->rneed[g];
+        if (need)
+            plan = need * 256 + w->st->count;
+    } else if (w->stack_plan[w->active] && co_inlined(w->st->co, g)) {
+        plan = w->stack_plan[w->active];
+        relative = w->relative[w->active] + w->st->ginfo[w->instance].need;
+    }
+    uint32_t i = 0;
+    while (i < w->nentry
+           && (w->entry[i] != d || w->graph[i] != g || w->stack_plan[i] != plan
+               || w->relative[i] != relative))
         i++;
     if (i == w->nentry) {
         if (!w->program || i == CALLEES)
             return false;
+        w->stack_plan[i] = plan;
+        w->relative[i] = relative;
         w->graph[i] = g;
         w->entry[w->nentry++] = d;
     }
@@ -1620,7 +1647,7 @@ static bool spawn_task(struct writer* w, uint32_t n) {
                 call.b = ck->u->nodes[given].next;
             shape = 256; /* bit 11 after the argument count */
         }
-    } else if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO || w->st->co->rneed[g])
+    } else if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO)
         return false;
     const struct node* fn = &call;
     if (count_list(ck, fn->b) > 4)
@@ -1630,7 +1657,7 @@ static bool spawn_task(struct writer* w, uint32_t n) {
         if (wire_type(w, t) == INT)
             continue;
         if (!cell) {
-            if (wire_type(w, t) != CAP)
+            if (wire_type(w, t) != CAP && ck->types[t].kind != TY_ARR)
                 return false;
         } else if (ck->types[t].kind == TY_WCHAN && ck->types[t].a == TY_INT)
             shape |= 1u << shift;
@@ -1647,7 +1674,8 @@ static bool wait_task(struct writer* w, const struct node* e, uint32_t arg, enum
     const struct type* task = &w->ck->types[w->ck->ntype[arg]];
     if (task->kind == TY_CELL)
         return expression(w, arg) && record(w, e, BUILTIN, type, WAIT_CELL, 1);
-    return task->kind == TY_TASK && (task->a == TY_INT || task->a == TY_UNIT) && expression(w, arg)
+    return task->kind == TY_TASK && wire_type(w, w->ck->ntype[arg]) == CAP
+        && w->ck->types[task->a].kind != TY_ARR && expression(w, arg)
         && record(w, e, BUILTIN, type, WAIT_TASK, 1);
 }
 
@@ -2701,6 +2729,13 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
     enum kind          t = wire_type(w, ck->ntype[n]);
+    /* A try await binding receives the array directly. Plain await
+     * writes the optional tag and its array into the same stack. */
+    const struct node* a =
+        e->kind == N_PREFIX && ck->u->toks[e->tok].kind == T_TRY ? &ck->u->nodes[e->a] : e;
+    if (a->kind == N_AWAIT && !ck->u->nodes[a->a].next && ck->types[ck->ntype[a->a]].kind == TY_TASK
+        && ck->types[ck->types[ck->ntype[a->a]].a].kind == TY_ARR)
+        return expression(w, a->a) && record(w, e, BUILTIN, t, WAIT_TASK, dest);
     if (e->kind == N_MATCH)
         return match(w, e, t, dest);
     if (e->kind == N_BLOCK)
@@ -2839,6 +2874,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     const struct node* fn = &ck->u->nodes[ck->defs[d].node];
     const struct type* sig = &ck->types[ck->defs[d].type];
     uint32_t           g = w->graph[id - 1];
+    w->active = id - 1;
     w->instance = g;
     if (ck->defs[d].nvars) {
         if (!g)
@@ -2856,7 +2892,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     w->start = ck->u->toks[fn->tok].off;
     w->statement = 1;
     w->top = fn->c;
-    if (!fn->c || fn->flags || !record(w, fn, FN, result, id, 0))
+    if (!fn->c || fn->flags || !record(w, fn, FN, result, id, w->stack_plan[id - 1]))
         return false;
     if (w->program) {
         uint32_t tok = ck->defs[d].tok;

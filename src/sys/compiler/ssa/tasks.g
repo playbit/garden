@@ -1,11 +1,35 @@
 -- Spawn copies the register arguments into the new context. Its
 -- entry address is a relocation against the actual private function.
+-- A fixed pair has a hidden result pointer in the next free argument
+-- register. A positive stride identifies a variable-size result.
 fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   var args = arr 4 int
   for i in 0..op.imm { args[op.imm - i - 1] = take s }
   put s (emit f s { op = ENTRY, ty = PTR, imm = op.id })
   for a in args { put s (if a == 0 then aggregate.literal f s 0 else a) }
-  invoke f s p.newtask 5 input.CAP
+  let sig = ref p.functions[op.id]
+  plan f s sig
+  let result = sig.result
+  let size = if p.table.types[result].kind == layout.SIZED then p.table.types[layout.element p.table result].size else 0
+  put s (aggregate.literal f s (if layout.aggregate p.table result then -(sig.n + 1) else size))
+  if !invoke f s p.newtask 8 input.CAP then return false
+  let task = take s
+  for j in 0..sig.n {
+    let ty = sig.params[j]
+    if p.table.types[ty].kind != layout.SIZED then continue
+    put s task
+    put s (aggregate.literal f s j)
+    put s (aggregate.literal f s (sig.destinations[j] - 1))
+    put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
+    if !invoke f s p.taskarg 4 input.UNIT then return false
+  }
+  put s task
+  true
+}
+
+fn plan f ref Func, s ref Builder, sig ref input.Signature = {
+  put s (aggregate.literal f s sig.stacks)
+  put s (if sig.stacks == 0 then aggregate.literal f s 0 else emit f s { op = DATA, ty = PTR, imm = sig.task_name })
 }
 
 -- Read the cell's own table first, then just the namespaces named by
@@ -48,7 +72,8 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
     branch f s (ref frame) input.UNIT
     if sig.child > 2048 && !roots f s p boot id then return false
     put s (emit f s { op = ENTRY, ty = PTR, imm = id })
-    if !invoke f s p.child_run 1 input.UNIT then return false
+    plan f s sig
+    if !invoke f s p.child_run 3 input.UNIT then return false
     finish f s RETURN 0 0 0
     other f s (ref frame)
     join f s (ref frame)
@@ -115,11 +140,36 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
 
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
+  if op.id == input.WAIT_TASK && p.table.types[op.ty].shape >= 3 then {
+    if !aggregate.stack f s p op.ty op.imm (-1) then return false
+    let dst = take s
+    let result = p.table.types[op.ty]
+    let direct = result.kind == layout.SIZED
+    let array = if direct then op.ty else p.table.fields[result.first + 1].ty
+    put s (if direct then dst else aggregate.address f s dst p.table.fields[result.first + 1].offset)
+    put s (aggregate.literal f s p.table.types[layout.element p.table array].size)
+    if !invoke f s symbol 3 BOOL then return false
+    let ok = take s
+    if direct then guard f s ok true 10 else aggregate.store_value f s dst ok
+    put s dst
+    return true
+  }
   if op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
   if op.id == input.YIELD_TASK || op.id == input.SEND_WORD then return invoke f s symbol op.imm op.ty
   if op.ty == BOOL then {
     put s (aggregate.literal f s 0)
-    return invoke f s symbol (op.imm + 1) BOOL
+    put s (aggregate.literal f s 0)
+    return invoke f s symbol 3 BOOL
+  }
+  if op.id == input.WAIT_TASK && p.table.types[op.ty].size == 24 then {
+    let dst = aggregate.slot f s 24
+    if !aggregate.transfer f s p op.ty dst 0 then return false
+    put s (aggregate.address f s dst 8)
+    put s (aggregate.literal f s (-16))
+    if !invoke f s symbol 3 BOOL then return false
+    aggregate.store_value f s dst (take s)
+    put s dst
+    return true
   }
   let dst = aggregate.slot f s 16
   let payload = aggregate.address f s dst 8
@@ -131,7 +181,8 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   } else {
     aggregate.store_value f s payload (aggregate.literal f s 0)
     put s payload
-    if !invoke f s symbol (op.imm + 1) BOOL then return false
+    if op.id == input.WAIT_TASK then put s (aggregate.literal f s 0)
+    if !invoke f s symbol (if op.id == input.WAIT_TASK then 3 else op.imm + 1) BOOL then return false
     aggregate.store_value f s dst (take s)
   }
   put s dst

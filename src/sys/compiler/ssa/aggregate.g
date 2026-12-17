@@ -170,7 +170,7 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
     }
   }
   if dest > input.STACKS then put s (mapped f s p dest) else {
-    put s (literal f s (dest - 1))
+    put s (literal f s (s.private_base + dest - 1))
     if !invoke f s p.stack 1 ty then return false
   }
   if source < 0 then {

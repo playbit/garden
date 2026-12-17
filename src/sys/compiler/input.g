@@ -212,6 +212,9 @@ fn fits t int, x int -> bool = {
 -- The caller supplies the permitted signatures and import bindings.
 -- A pair contains two integers and occupies two argument slots.
 type Signature = rec
+  stacks int,
+  task_name int,
+  destinations arr 4 int,
   start int,
   result int,
   n int,
@@ -271,6 +274,7 @@ type Program = rec
   child_run int,
   spawnprog int,
   newtask int,
+  taskarg int,
   tasks bool,
   builtin arr 94 int,
   printers arr 15 int,
@@ -596,10 +600,15 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     let sig = ref p.functions[x.id]
     if x.imm != sig.n then return false
     if op == SPAWN then {
-      if x.id == 1 || ty != CAP || sig.n > 4 || sig.result != INT && sig.result != UNIT then return false
-      for i in 0..sig.n { if sig.params[i] != INT && sig.params[i] != CAP then return false }
+      if x.id == 1 || ty != CAP || sig.n > 4 then return false
+      if sig.result != INT && sig.result != UNIT && !tasks.pair p.table sig.result && (sig.stacks == 0 || p.table.types[sig.result].kind != layout.SIZED) then return false
+      for i in 0..sig.n {
+        let arg = sig.params[i]
+        if arg == INT || arg == CAP then continue
+        if p.table.types[arg].kind != layout.SIZED || sig.destinations[i] < 1 || sig.destinations[i] > sig.stacks / 256 then return false
+      }
       p.tasks = true
-    } else if ty != sig.result then return false
+    } else if ty != sig.result || sig.stacks != 0 && sig.stacks != p.functions[s.entry].stacks then return false
     for i in 0..sig.n { if !pop s sig.params[sig.n - i - 1] then return false }
     if ty == UNIT then return true
   } else if op == DROP then return ty == UNIT && pop s UNIT else return false
@@ -771,6 +780,8 @@ fn discover data str, p ref Program -> str = {
     p.count = x.id
     push p.functions Signature { }
     let sig = ref p.functions[x.id]
+    if x.imm < 0 || x.imm > STACKS * 256 + STACKS || x.imm % 256 > STACKS || x.imm != 0 && (x.imm < 256 || x.id == 1) then return "bad coroutine stacks"
+    sig.stacks = x.imm
     sig.start = i
     sig.result = x.ty
     var j = i + 2 + (name.id + 7) / 8
@@ -778,6 +789,7 @@ fn discover data str, p ref Program -> str = {
       let param = read data j
       if param.op != PARAM then break
       if sig.n == sig.params.len || !layout.valid p.table param.ty then return "unsupported parameter"
+      if sig.n < 4 then sig.destinations[sig.n] = param.imm
       sig.params[sig.n] = param.ty
       sig.n = sig.n + 1
       j = j + 1
@@ -854,7 +866,7 @@ fn validate data str, p ref Program -> str = {
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
     if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
-    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == SPAWN || op == SPAWN_CELL || op == ROOT_START || op == SPAWN_PROG || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FN || op == SPAWN || op == SPAWN_CELL || op == ROOT_START || op == SPAWN_PROG || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }

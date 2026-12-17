@@ -56,6 +56,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.spawnprog = object.symbol obj "app_program"
   p.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
   p.newtask = object.symbol obj "app_coro_spawn"
+  p.taskarg = object.symbol obj "app_coro_arg"
   p.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
   p.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
   p.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
@@ -182,6 +183,19 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
       }
       pool.n = pool.n + g.schema_len
     }
+  }
+  for i in 1..p.count + 1 {
+    let sig = ref p.functions[i]
+    if sig.stacks == 0 then continue
+    let marker = sig.start + 1
+    let n = (input.read data marker).id
+    ssa.extend pool n
+    sig.task_name = pool.n
+    for j in 0..(n + 7) / 8 {
+      store pool.bytes (pool.n + j * 8) (input.read data (marker + 1 + j)).imm
+    }
+    pool.bytes[pool.n + n] = 0
+    pool.n = pool.n + n + 1
   }
   support obj p
   if !holders.prepare obj p pool then return "holder layout capacity"

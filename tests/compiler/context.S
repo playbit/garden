@@ -46,6 +46,7 @@ app_coro_begin:
     mov x1, x21
     mov x2, x22
     mov x3, x23
+    mov x4, x24
     blr x19
     b app_coro_done
 .size app_coro_begin, .-app_coro_begin

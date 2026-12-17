@@ -1,3 +1,8 @@
+fn pair t ref layout.Table, id int -> bool = {
+  let r = t.types[id]
+  r.kind == layout.RECORD && r.size == 16 && r.count == 2 && t.fields[r.first].ty == BOOL && t.fields[r.first + 1].ty == INT
+}
+
 -- Derive every attachment position from a validated record layout.
 -- Each direction takes two bits in declaration order.
 fn fields t ref layout.Table, key int, slots ref arr 8 int -> bool = {
@@ -41,6 +46,14 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     let result = t.types[x.ty]
     return result.kind == layout.RECORD && result.count == 2 && t.fields[result.first].ty == BOOL && t.fields[result.first + 1].ty == ty && pop s CAP
   }
+  if x.id == WAIT_TASK && layout.valid t x.ty && t.types[x.ty].shape >= 3 then {
+    let result = t.types[x.ty]
+    if x.imm < 1 || x.imm > STACKS then return false
+    if result.kind == layout.SIZED then return pop s CAP
+    if result.kind != layout.RECORD || result.count != 2 then return false
+    let field = t.fields[result.first + 1]
+    return t.fields[result.first].ty == BOOL && t.types[field.ty].kind == layout.SIZED && pop s CAP
+  }
   if x.id == YIELD_TASK then return x.ty == UNIT && x.imm == 0
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
@@ -52,7 +65,9 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.imm != (if x.id == SELECT_RECEIVED then 0 else 1) || !layout.valid t x.ty then return false
   if x.id == WAIT_TASK && x.ty == BOOL then return pop s CAP
   let item = t.types[x.ty]
-  if item.kind != layout.RECORD || item.size != 16 || item.count != 2 then return false
+  if item.kind != layout.RECORD || item.count != 2 then return false
+  if x.id == WAIT_TASK && item.size == 24 then return t.fields[item.first].ty == BOOL && pair t t.fields[item.first + 1].ty && pop s CAP
+  if item.size != 16 then return false
   let a = t.fields[item.first].ty
   let b = t.fields[item.first + 1].ty
   if x.id == SPLIT_MAILBOX then return a == CAP && b == CAP && pop s CAP

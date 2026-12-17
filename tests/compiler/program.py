@@ -108,6 +108,24 @@ def tasks(compile):
     assert compile(data) == compile(data)
 
 
+def private_stacks(compile):
+    path = BUILD / "task_arrays.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/task_arrays.g", path], check=True)
+    data = path.read_bytes()
+    # The private run includes the suspending helper. Its size is
+    # bounded by the cell stack count. A task parameter must be in it.
+    records = range(8, len(data), 16)
+    fn = next(i for i in records if data[i] == 1 and data[i + 4] == 2)
+    param = next(i for i in records if data[i] == 2)
+    for index, plan, reason in ((fn, 1, "bad coroutine stacks"),
+                                (fn, 65 * 256, "bad coroutine stacks"),
+                                (fn, 0, "bad checked operation"),
+                                (param, 64, "bad checked operation")):
+        bad = bytearray(data)
+        struct.pack_into("<Q", bad, index + 8, plan)
+        compile(bad, reason)
+
+
 def holders(compile):
     path = BUILD / "held.in"
     subprocess.run([BUILD / "export", "--program", "tests/compiler/held.g", path], check=True)
@@ -333,6 +351,7 @@ def greeting(compile):
     holders(compile)
     choices(compile)
     tasks(compile)
+    private_stacks(compile)
     handles(compile)
     roots(compile)
     layouts(compile)

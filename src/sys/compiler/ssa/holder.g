@@ -27,7 +27,7 @@ fn place f ref Func, s ref Builder, p ref input.Program, ty int, dest int, src i
     return true
   }
   descriptor f s p ty
-  put s (aggregate.literal f s (dest - 1))
+  put s (aggregate.literal f s (s.private_base + dest - 1))
   put s (if src == 0 then aggregate.literal f s 0 else src)
   invoke f s p.place 4 ty
 }

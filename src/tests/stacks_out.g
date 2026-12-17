@@ -7,6 +7,7 @@
 -- printed before the loop is how many a cell has to give.
 -- run: stacks_out: 64 stacks, 1 static
 -- run: stacks: spawn coro hold needs 1, none left
+-- run: (a fault record)
 
 fn hold src rchan int -> int = {
   var xs = buffer int

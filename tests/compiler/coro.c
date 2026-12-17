@@ -1,4 +1,4 @@
-/* N6. A cooperative scheduler for scalar G programs. Main uses
+/* N6. A cooperative scheduler for G programs. Main uses
  * the fixed native stack. Each other slot keeps one 64 KiB pool run
  * across generations. Only positive capabilities go to Bedrock. */
 #include "cell/cell.h"
@@ -36,6 +36,9 @@ struct task {
     struct context    regs;
     uintptr_t         top;
     uint32_t          generation, next;
+    uint32_t          base, need;
+    int64_t           result_stride;
+    uint64_t          pair[2];
     enum state        state;
     uint32_t          awaiter, waiting;
     uint64_t          child, seq;
@@ -334,7 +337,59 @@ static struct task* task_of(int64_t h) {
     return h == handle(TASK, id, t->generation) && t->state != FREE ? t : NULL;
 }
 
-int64_t app_coro_spawn(uint64_t entry, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+/* lang/co.c assigns ordinary calls static slots below all private runs.
+ * Allocate the lowest available run, retaining it until the task result
+ * is collected. Inlined callees use offsets above their caller's slots. */
+_Static_assert(SYS_DATA_STACKS_MAX == 64, "stack allocation bitmap");
+static uint64_t occupied;
+void*           app_stack_copy(int64_t*, const void*, int64_t, int64_t, int64_t);
+
+static void reserve_stacks(struct task* t, uint32_t plan, const char* name) {
+    if (!plan)
+        return;
+    uint32_t need = plan >> 8;
+    cell_assert(need && need <= SYS_DATA_STACKS_MAX);
+    uint64_t mask = UINT64_MAX >> (64 - need);
+    for (uint32_t k = plan & 255; k + need <= SYS_DATA_STACKS_MAX; k++) {
+        if (!(occupied & (mask << k))) {
+            t->base = k;
+            t->need = need;
+            occupied |= mask << k;
+            return;
+        }
+    }
+    write_text("stacks: spawn coro ");
+    write_text(name);
+    write_text(" needs ");
+    app_print_uint(need);
+    app_print_flush();
+    fail(", none left\n");
+}
+
+static void finish_task(struct task* t) {
+    for (uint32_t k = t->base; k < t->base + t->need; k++) {
+        cell_stack_idle(k);
+        occupied &= ~(UINT64_C(1) << k);
+    }
+    t->need = 0;
+    t->state = FREE;
+}
+
+uint32_t app_task_slot(uint32_t relative) {
+    struct task* t = &tasks[current];
+    cell_assert(relative < t->need);
+    return t->base + relative;
+}
+
+int64_t app_coro_spawn(
+    uint64_t    entry,
+    uint64_t    a,
+    uint64_t    b,
+    uint64_t    c,
+    uint64_t    d,
+    uint32_t    plan,
+    const char* name,
+    int64_t     stride) {
     uint32_t id = 2;
     while (id <= CO_FRAMES_MAX && tasks[id].state != FREE)
         ++id;
@@ -353,21 +408,46 @@ int64_t app_coro_spawn(uint64_t entry, uint64_t a, uint64_t b, uint64_t c, uint6
     *t = (struct task){
         .generation = t->generation + 1, .top = top, .canceled = tasks[current].canceled
     };
+    reserve_stacks(t, plan, name);
+    t->result_stride = stride;
     t->regs.sp = top;
     t->regs.x[0] = entry;
     t->regs.x[1] = a;
     t->regs.x[2] = b;
     t->regs.x[3] = c;
     t->regs.x[4] = d;
+    if (stride < 0) {
+        cell_assert(stride >= -5);
+        t->regs.x[-stride] = (uintptr_t)t->pair;
+        t->result_stride = -(int64_t)sizeof t->pair;
+    }
     t->regs.x[11] = (uintptr_t)app_coro_begin;
     ready(id);
     return handle(TASK, id, t->generation);
 }
 
+/* A spawn cannot yield between creating the task and binding its
+ * arguments. Copy each array before the caller can change it. */
+void app_coro_arg(int64_t h, uint32_t index, uint32_t slot, int64_t stride) {
+    struct task* t = task_of(h);
+    cell_assert(t && t->state == READY && index < 4 && slot < t->need);
+    const int64_t* src = (const int64_t*)(uintptr_t)t->regs.x[index + 1];
+    void*          dst = cell_stack_base(t->base + slot);
+    t->regs.x[index + 1] = (uintptr_t)app_stack_copy(dst, src, *src, stride, 1);
+}
+
 _Noreturn void app_coro_done(uint64_t word) {
     struct task* t = &tasks[current];
+    if (!t->dropped && t->result_stride > 0) {
+        const int64_t* src = (const int64_t*)(uintptr_t)word;
+        void*          dst = cell_stack_base(app_task_slot(0));
+        word = (uintptr_t)app_stack_copy(dst, src, *src, t->result_stride, 1);
+    }
     t->word = word;
-    t->state = t->dropped ? FREE : DONE;
+    if (t->dropped)
+        finish_task(t);
+    else
+        t->state = DONE;
     if (t->awaiter)
         ready(t->awaiter);
     dispatch();
@@ -375,7 +455,7 @@ _Noreturn void app_coro_done(uint64_t word) {
     __builtin_unreachable();
 }
 
-int64_t app_await(int64_t h, void* result) {
+int64_t app_await(int64_t h, void* result, int64_t stride) {
     struct task* t = task_of(h);
     if (!t)
         return 0;
@@ -391,16 +471,22 @@ int64_t app_await(int64_t h, void* result) {
         if (t->state != DONE)
             return 0;
     }
-    if (result)
+    cell_assert(stride == t->result_stride);
+    if (stride < 0) {
+        memcpy(result, t->pair, sizeof t->pair);
+    } else if (stride > 0) {
+        const int64_t* src = (const int64_t*)(uintptr_t)t->word;
+        app_stack_copy(result, src, *src, stride, 1);
+    } else if (result)
         memcpy(result, &t->word, sizeof t->word);
-    t->state = FREE;
+    finish_task(t);
     return 1;
 }
 
 static void cancel(uint32_t id) {
     struct task* t = &tasks[id];
     if (t->state == DONE) {
-        t->state = FREE;
+        finish_task(t);
         return;
     }
     t->dropped = true;
@@ -996,7 +1082,8 @@ int64_t app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t shape
     return 1;
 }
 
-void app_child_run(uint64_t entry) {
+void app_child_run(uint64_t entry, uint32_t plan, const char* name) {
+    reserve_stacks(&tasks[current], plan, name);
     cell_ready();
     app_call_child(entry, child_args);
     cell_exit(0);
