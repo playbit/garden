@@ -21,6 +21,14 @@ and can run wherever those needs can be met. I can share the program,
 the resources it uses, or both. As the source evolves, a new revision
 can replace a running program.
 
+**I can develop Garden from Garden.** I boot Garden on my own hardware,
+open the source of the system I'm using and change it. I can try a new
+window manager, rebuild the compiler or change Bedrock itself. I can
+boot my revision and recover the previous one with my work intact, all
+on this machine. I need no second operating system to host a Garden VM.
+The goal is for all of Garden, including Bedrock, to be written in G
+and editable in Garden.
+
 - **A substrate, not a desktop with apps on it.** People are expected to
   make everything on Garden: an "OS" of their own, full-screen games,
   little apps. [PR 89](https://playbit.garden/historical/pr89.md)
