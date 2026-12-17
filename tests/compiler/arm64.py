@@ -81,7 +81,7 @@ def vectors(log):
         assert a == b, (line, hex(a), hex(b))
 
 
-def decode(artifact, target):
+def decode(artifact, target, *, control=False):
     """Check every export and instruction, including unreachable words."""
     isa, base, page, header, tag = struct.unpack("<IIII18s", target)
     assert artifact[:22] == tag + struct.pack("<I", isa)
@@ -108,13 +108,18 @@ def decode(artifact, target):
             allowed = ("mov", "movk", "movn", "movz", "uxtb", "ldrb", "strb", "adds", "add",
                        "cmp", "cset", "cbz", "b", "ret", "brk")
             cond = op in ("b.eq", "b.ne", "b.lo", "b.hs", "b.vs", "b.vc", "b.ge", "b.lt", "b.gt", "b.le")
+            if control:
+                allowed += ("ands", "and", "subs", "sub", "cneg", "sturb")
+                cond |= op == "b.ls"
             assert op in allowed or cond, (pc, ins)
             for r in re.findall(r"\b([a-z]+\d+|sp|wsp|[xw]zr)\b", ins):
+                if control and r in ("wzr", "xzr"):
+                    continue
                 assert re.fullmatch(r"[xw](?:[0-9]|1[0-6])", r), (pc, ins, r)
             if op in ("b", "cbz") or cond:
                 target_pc = pc + int(ins.split("#")[-1], 0)
                 assert target_pc % 4 == 0 and lo <= target_pc < hi, (pc, ins, target_pc)
             elif op in ("ret", "brk"):
-                assert ins in ("ret", "brk #0"), ins
+                assert ins in ("ret", "brk #0") or control and ins in ("brk #1", "brk #0x1"), ins
         assert insns[hi // 4 - 1].split()[0] in ("ret", "brk", "b")
     return insns

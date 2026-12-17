@@ -14,8 +14,8 @@ STOCK = BUILD / "stock"
 def fixture(level):
     target = (BUILD / "target.bin").read_bytes()
     _, base, _, header, _ = struct.unpack("<IIII18s", target)
-    page = (STOCK / f"pass{level}.bin").read_bytes()
-    arm64.decode(page, target)
+    page = (STOCK / ("control.bin" if level == "C" else f"pass{level}.bin")).read_bytes()
+    arm64.decode(page, target, control=level == "C")
     labels = {struct.unpack_from("<Q", page, 29 + i * 15)[0] - base: name
               for i, name in enumerate(("compare", "copy", "set"))}
     asm = [".text", ".p2align 4"]
@@ -32,13 +32,14 @@ def fixture(level):
 
 
 def measure():
-    binaries = [fixture(level) for level in range(5)]
+    binaries = [fixture(level) for level in ("C", 0, 1, 2, 3, 4)]
     for op, name in enumerate(("memcmp", "memcpy", "memset")):
         for size in (16, 256, 4096):
             rows = [[] for _ in binaries]
             for n in range(11):
+                # Reverse the order every round to alternate each pair.
                 for i in range(len(rows)):
-                    index = (i + n) % len(rows)
+                    index = i if n % 2 else len(rows) - 1 - i
                     result = subprocess.run(["/usr/bin/time", "-l", binaries[index], str(size), str(op)],
                                             text=True, capture_output=True, check=True)
                     match = re.search(r"(\d+)\s+cycles elapsed", result.stderr)
