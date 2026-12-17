@@ -213,6 +213,7 @@ type Signature = rec
   n int,
   params arr 16 int,
   child int,
+  reads u32,
   imported bool
 
 type Global = rec
@@ -233,6 +234,7 @@ type Program = rec
   assets int,
   globals arr 513 Global,
   ng int,
+  objects int,
   last_root int,
   last_bound int,
   snapshot int,
@@ -262,6 +264,7 @@ type Program = rec
   argument int,
   direction int,
   forkcell int,
+  child_run int,
   spawnprog int,
   newtask int,
   tasks bool,
@@ -630,7 +633,6 @@ fn schema ty int -> int = match ty {
 fn globals data str, p ref Program -> bool = {
   let n = count data
   var i = p.table.end
-  var objects = 0
   while i < n {
     let x = read data i
     if x.op != GLOBAL then break
@@ -642,8 +644,8 @@ fn globals data str, p ref Program -> bool = {
     let item = p.table.types[x.ty]
     let mapped = x.site == 3 && item.shape >= 3
     if mapped then {
-      objects = objects + 1
-      if objects > 32 || x.imm != 0 then return false
+      p.objects = p.objects + 1
+      if p.objects > 32 || slot != 0 then return false
     } else if if dynamic then slot <= 0 || slot > STACKS else slot != 0 then return false
     p.bss = layout.round p.bss item.alignment
     let g = ref p.globals[x.id]

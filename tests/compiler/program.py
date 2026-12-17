@@ -162,10 +162,31 @@ def children(compile):
     data = path.read_bytes()
     spawn = next(i for i in range(8, len(data), 16) if data[i] == 96)
     assert struct.unpack_from("<Q", data, spawn + 8) == (51,)  # rchan, wchan, int
-    for shape in (3, 59, 179, 563, 2099):  # missing, reserved, wrong type, extra, high bits
+    # Missing, reserved, wrong type, extra, missing name and high bits.
+    for shape in (3, 59, 179, 563, 2099, 4147):
         bad = bytearray(data)
         struct.pack_into("<Q", bad, spawn + 8, shape)
         compile(bad, "bad checked operation")
+
+
+def named(compile):
+    path = BUILD / "spawn_bench.in"
+    subprocess.run([BUILD / "export", "--program", "src", "tests.spawn_bench.main", path], check=True)
+    data = path.read_bytes()
+    spaces = next(i for i in range(8, len(data), 16) if data[i] == 88)
+    # The unnamed worker has no grants. Only the last entry can
+    # read the shared namespace, and it cannot write it.
+    count, entries = struct.unpack_from("<II", data, spaces + 24)
+    assert count == 2 and entries == 6
+    rows = spaces + 40
+    assert [struct.unpack_from("<II", data, rows + j * 16) for j in range(entries)] == [
+        (1, 1), (0, 0), (0, 0), (0, 0), (1, 1), (3, 1)]
+    for offset, value, reason in ((32, 1, "bad child access"), (84, 3, "bad child access"),
+                                  (80, 1, "unbound root")):
+        bad = bytearray(data)
+        bad[rows + offset] = value
+        compile(bad, reason)
+    assert compile(data) == compile(data)
 
 
 def program_arguments(compile):
@@ -297,6 +318,7 @@ def greeting(compile):
     digests(compile)
     program_arguments(compile)
     children(compile)
+    named(compile)
     codecs(compile)
     holders(compile)
     choices(compile)

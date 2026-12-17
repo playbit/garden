@@ -251,11 +251,23 @@ FAULT_RESTART = "(a fault record; on the next start:)"
 
 
 def restart(expected):
+    if expected and expected[0] == "spawn_count: main 1":
+        return True
     return (FAULT_RESTART in expected or len(expected) == 2 and expected[1].endswith(", on the next boot")
             or len(expected) == 4 and expected[2].endswith(", on the next boot"))
 
 
 def boots(binaries, expected):
+    if expected[0] == "spawn_count: main 1":
+        # On the same disk both the main table and each child's own
+        # table must advance independently across the compiler switch.
+        assert expected[-1] == "spawn_count: main 2, on the next boot, fred 3 and 4, keeper's log 2"
+        second = list(expected[:-1])
+        second[0] = "spawn_count: main 2"
+        second[1] = second[1].replace("fred 1", "fred 3")
+        second[3] = second[3].replace("fred 2", "fred 4")
+        second[4] = second[4].replace("holds 1", "holds 2")
+        return sequence(binaries, (expected[:-1], second))
     if len(expected) == 4 and expected[2].endswith(", on the next boot"):
         return sequence(binaries, [expected[:2], (expected[2].removesuffix(", on the next boot"), expected[3])])
     if FAULT_RESTART in expected:
@@ -301,6 +313,9 @@ SCENARIOS = {
     "slice_object": [
         ("slice_object", ("slice_object: replaced 20 name bytes and 20 score bytes",)),
         ("slice_object", ("slice_object: reopened Alexandra Richardson de Oliveira",)),
+        ("slice_object_wide", ("persist rows: its object rewritten from an earlier form, 1 elements, 938475408 bytes, in <n.n> ms",
+                               "upgraded row: Alexandra Richardson de Oliveira, a new field on the existing row")),
+        ("slice_object_wide", ("upgraded row: Alexandra Richardson de Oliveira, a new field on the existing row",)),
     ],
     "user": [
         ("user_old", ("user_old: read , age 0", "user_old: committed Ann, age 30")),
@@ -376,6 +391,7 @@ def output(log, expected, main_bounds=None, *, control=False):
     # Child IDs may be reused and independent workers can finish in
     # any order. Check starts, stops and exit codes before comparing text.
     starts = {
+        "snap_roots: first child sees 1, second child sees 2": ("chess", "chess2"),
         "child: 42": (2, 3),
         "words: 42": (2,),
         "ride_share: ok": (2,),
@@ -384,21 +400,30 @@ def output(log, expected, main_bounds=None, *, control=False):
         "room: 40 senders on a queue of 16 slots in this cell, 21 more in another":
             (3, 5, 6, 7) if control else (3, 5, 7, 8),
     }.get(expected[0])
+    if expected[0].startswith("spawn_bench:"):
+        starts = (2,) * 20 + ("fred",) * 62
+        expected = [*expected, "spawn_bench: 20 pairs through CELL_READY, named <us> us, bound <us> us"]
+    if expected[0].startswith("spawn_count:"):
+        starts = ("fred", "fred", "spawn_count", 4, 4, 4, 4)
+    if expected[-1].startswith("upgraded row:"):
+        starts = ("reader",)
     if starts:
         seen = []
         live = {}
         lines = []
         for line in text.splitlines(keepends=True):
-            child = re.fullmatch(r"bedrock: cell (\d+): /garden/.*#(\d+), \d+ bytes at "
+            child = re.fullmatch(r"bedrock: cell (\d+): /garden/.*(?:#(\d+)|\.([a-z_0-9]+)), \d+ bytes at "
                                  r"0x[0-9a-f]+, \d+ shared, spawned by cell 0\n", line)
             end = re.fullmatch(r"bedrock: cell (\d+): (?:exit (\d+): exits=\d+ wall=\d+ ms|stopped)\n", line)
             if child:
                 assert child[1] not in live, text
                 live[child[1]] = len(seen)
-                seen.append(int(child[2]))
+                seen.append(int(child[2]) if child[2] else child[3])
             elif end:
                 i = live.pop(end[1])
-                if starts == (2, 2, 3) and i == 2:
+                if starts == ("chess", "chess2"):
+                    assert end[2] is None, text
+                elif starts == (2, 2, 3) and i == 2:
                     assert end[2] is None, text
                     lines.append("bedrock: cell <n>: stopped ...\n")
                 else:
@@ -406,7 +431,14 @@ def output(log, expected, main_bounds=None, *, control=False):
             else:
                 lines.append(line)
         # The C and native compilers number intervening functions differently in room.
-        assert not live and tuple(seen) == starts, text
+        if starts == ("chess", "chess2"):
+            # Both readers are blocked when the parent exits. Either
+            # stop can be logged before or after the parent's exit.
+            stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
+            assert sorted(live) == sorted(stopped), rest
+        else:
+            assert not live, text
+        assert tuple(seen) == starts, text
         text = "".join(lines)
     if expected[-1] == WRITE_FAULT or root_guard(expected):
         # Distinguish a write to a read-only clone from a write past a
@@ -432,7 +464,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                  "then the newline: 4,207 bytes in two WRITEs of 4,096 and 111)")
     lines = ["long: " + "0123456789" * 420 if line == long_line else line for line in lines]
     pattern = re.escape("".join(line + "\n" for line in lines))
-    for slot in ("<ms>", "<ns>", "<ticks>"):
+    for slot in ("<us>", "<ms>", "<ns>", "<ticks>"):
         pattern = pattern.replace(slot, r"\d+")
     pattern = pattern.replace(re.escape("<n.n>"), r"\d+\.\d")
     pattern = pattern.replace(re.escape("<n.nn>"), r"\d+\.\d{2}")
@@ -547,6 +579,7 @@ def run(compile):
                      "src.tests.ride_two.main", "src.tests.room.main"))
     required.update(catalog.CASES)
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))
+    required.add("src.tests.snap_roots.main")
     required.update(MIGRATIONS)
     required.update(("lang.build_persist_obj", "lang.stacks_calls", "src.tests.sized.main",
                      "src.tests.names.main", "src.tests.instances.main"))
@@ -562,7 +595,10 @@ def run(compile):
     required.update(("lang.build_blank", "lang.suspends", "lang.stacks_sinks", "tree.tree_full.cc.a.b.main",
                      "src.tests.memory.main", "src.tests.slice_bench.main"))
     required.add("lang.build_spawn_prog_word")
+    required.update(("src.tests.spawn_bench.main", "src.tests.spawn_count.main"))
     required.add("lang.build_spawn_kinds")
+    required.update(("lang.roots_bound_object", "lang.roots_bound_callbacks",
+                     "tree.tree_spawn_word.cc.m.main", "tree.tree_bound_print.cc.app.bound"))
     required.update(("lang.build_prog", "lang.build_prog_pin"))
     required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))

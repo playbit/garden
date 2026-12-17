@@ -905,10 +905,14 @@ int64_t app_argument(const struct sys_boot_info* boot, uint64_t direction) {
     return import_end(cap, kind);
 }
 
-void app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t shape, uint64_t entry) {
+/* The first event is consumed before opening any persistent root.
+ * Imported handles remain local until the entry's snapshot is ready. */
+static uint64_t child_args[4];
+
+int64_t app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t shape) {
     if (boot->entry != tag)
-        return;
-    uint64_t                args[4] = { 0 };
+        return 0;
+    uint64_t*               args = child_args;
     const struct sys_event* e = cell_event_next();
     if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint)
         fail("spawn: the cell has no first message\n");
@@ -930,8 +934,12 @@ void app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t shape, u
     if (count != e->ncaps || kinds)
         fail("spawn: extra arguments\n");
     cell_event_done();
+    return 1;
+}
+
+void app_child_run(uint64_t entry) {
     cell_ready();
-    app_call_child(entry, args);
+    app_call_child(entry, child_args);
     cell_exit(0);
 }
 
@@ -959,7 +967,7 @@ static struct sys_attachment stage_end(int64_t h, uint32_t k, struct channel** m
     return (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
 }
 
-static int64_t fork_child(uint64_t tag, uint64_t shape, uint64_t args[4]) {
+static int64_t fork_child(uint64_t tag, uint64_t shape, uint64_t args[4], const uint8_t* word) {
     static struct sys_attachment caps[4];
     uint32_t                     n = shape & 7, count = 0;
     struct channel*              moved[4];
@@ -972,8 +980,15 @@ static int64_t fork_child(uint64_t tag, uint64_t shape, uint64_t args[4]) {
         caps[count] = stage_end(h, k, &moved[count]);
         ++count;
     }
-    int64_t h = cell_fork_attached(
-        tag, n ? args : NULL, n * sizeof(*args), count ? caps : NULL, count, NULL);
+    int64_t h = hcall_flags(
+        SYS_OP_CELL_FORK,
+        (uint32_t)(shape >> 16),
+        tag,
+        n ? (uintptr_t)args : 0,
+        n * sizeof(*args),
+        count ? (uintptr_t)caps : 0,
+        count,
+        (uintptr_t)word);
     if (h > 0) {
         for (uint32_t i = 0; i < count; ++i)
             moved[i]->shared = true;
@@ -1006,14 +1021,26 @@ static struct optional_cell start_result(int64_t h) {
 }
 
 struct optional_cell app_cell_spawn(
-    uint64_t tag, uint64_t shape, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    uint64_t       tag,
+    uint64_t       shape,
+    uint64_t       a,
+    uint64_t       b,
+    uint64_t       c,
+    uint64_t       d,
+    const uint8_t* word,
+    uint64_t       size) {
     cell_assert(tag > 1 && (shape & 7) <= 4);
+    if (shape & 2048) {
+        if (size != SYS_SPAWN_WORD_MAX || !word[0] || word[size - 1])
+            fail("spawn: invalid child name\n");
+    } else if (word || size || shape >> 16)
+        fail("spawn: unexpected child name\n");
     static uint64_t args[4];
     args[0] = a;
     args[1] = b;
     args[2] = c;
     args[3] = d;
-    return start_result(fork_child(tag, shape, args));
+    return start_result(fork_child(tag, shape, args, word));
 }
 
 /* A hit returns immediately. On a miss, resolution can give us a

@@ -84,15 +84,16 @@ static struct document lookup(int64_t txn, const char* key, uint32_t len) {
 
 /* Read bound keys from one committed revision after the cell's own
  * roots. A new, unformatted table is a valid empty snapshot. */
-static struct kv snapshot;
-static int64_t   binding;
+static struct kv             snapshot;
+static int64_t               binding;
+static struct sys_space_info revision;
+static void                  startup(void);
 
 void app_snapshot_begin(const struct sys_boot_info* boot) {
-    struct sys_space_info info;
     binding = (int64_t)boot->binding;
     int64_t r = KV_E_BUSY;
     for (unsigned i = 0; i < 8 && r == KV_E_BUSY; i++)
-        r = cell_kv_open_snapshot(binding, &snapshot, &info);
+        r = cell_kv_open_snapshot(binding, &snapshot, &revision);
     if (r && r != KV_E_READONLY)
         fail("persist: cannot open committed namespace\n");
     table.s = NULL;
@@ -102,9 +103,11 @@ void app_snapshot_begin(const struct sys_boot_info* boot) {
 void app_snapshot_end(void) {
     if (table.s)
         cell_space_unmap(binding);
+    kvt_attach(&table, cell_store());
+    startup();
     if (cell_space_close(binding))
         fail("persist: cannot close committed namespace\n");
-    kvt_attach(&table, cell_store());
+    binding = 0;
 }
 
 /* docs/store.md, "A persistent root's object". The table carries an id,
@@ -134,11 +137,11 @@ struct object {
     int64_t        handle, old;
     uint8_t        hash[32], prior[32];
     struct header* base;
-    bool           found, sliced, publish;
+    bool           found, sliced, publish, bound;
     char           name[8 + 255];
 };
 static struct object objects[CELL_RUNS_MAX / 2];
-static uint32_t      object_count;
+static uint32_t      object_count, object_roots;
 
 static uint32_t offset(uint32_t n, bool sliced) {
     return 64 + ((n + 63) & ~63u) + (sliced ? 16 : 0);
@@ -157,6 +160,7 @@ static void inspect(
     o->shape = shape;
     o->n = n;
     o->place = place;
+    o->bound = binding != 0;
     memcpy(o->name, "persist ", 8);
     memcpy(o->name + 8, key, len);
     sha256(shape, n, o->hash);
@@ -189,9 +193,12 @@ static void inspect(
     o->found = true;
 }
 
-static void validate(struct object* o, const struct header* b) {
+static void validate(struct object* o, const struct header* b, bool source) {
     uint64_t owner[2];
-    cell_store_id(owner);
+    if (source && o->bound)
+        memcpy(owner, revision.id, sizeof owner);
+    else
+        cell_store_id(owner);
     if (b->version != 2 || (b->kind != 0 && b->kind != 2) || (!b->kind && b->dead) || !b->len
         || b->len > SCHEMA_BYTES_MAX || b->offset != offset(b->len, b->kind == 2))
         invalid(o->key, "its object's header is not one of this version");
@@ -217,7 +224,7 @@ static void initialize(struct object* o, struct header* b) {
         struct arena* a = (struct arena*)((uint8_t*)b + b->offset) - 1;
         a->split = (uint32_t)(o->room / 2 - b->offset);
     }
-    o->publish = true;
+    o->publish = !o->bound;
 }
 
 static void make_space(struct object* o, uint64_t blocks) {
@@ -229,11 +236,13 @@ static void make_space(struct object* o, uint64_t blocks) {
 }
 
 static struct header* window(
-    struct object* o, int64_t handle, uint64_t blocks, struct sys_space_info* info) {
+    struct object* o, int64_t handle, uint64_t blocks, struct sys_space_info* info, bool source) {
     uint64_t va = cell_space_reserve(handle, blocks);
     if (!va)
         invalid(o->key, "its object and its rewrite need more of the space slots than are free");
-    if (cell_space_map_at(handle, 0, blocks, va, info) < 0)
+    if ((source && o->bound ? cell_space_snapshot_at : cell_space_map_at)(
+            handle, 0, blocks, va, info)
+        < 0)
         invalid(o->key, "Bedrock refused the map of its object");
     return (struct header*)(uintptr_t)va;
 }
@@ -296,14 +305,16 @@ static uint64_t check_slices(
 }
 
 /* Map the old value through the last byte the conversion reads. */
-static uint64_t source_size(struct object* o, struct header** base, struct sys_space_info* info) {
+static uint64_t source_size(
+    struct object* o, struct header** base, struct sys_space_info* info, bool copy) {
+    uint64_t       generation = info->generation;
     struct header* b = *base;
     uint64_t       blocks = 1;
     for (uint32_t i = 0; i <= SCHEMA_DEPTH_MAX + 1; i++) {
         uint64_t       mapped = blocks * SYS_BLOCK_SIZE - b->offset;
         uint64_t       limit = info->blocks * SYS_BLOCK_SIZE - b->offset;
         const uint8_t* value = (const uint8_t*)b + b->offset;
-        int64_t        n = schema_value_prefix(&stored, value, mapped, 0);
+        int64_t        n = schema_value_prefix(&stored, value, mapped, copy);
         if (n < 0 || (uint64_t)n > limit)
             invalid(o->key, "its object runs past its blocks or has an invalid value");
         uint64_t end = (uint64_t)n;
@@ -323,18 +334,57 @@ static uint64_t source_size(struct object* o, struct header** base, struct sys_s
         }
         blocks = (end + b->offset + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
         cell_space_unmap(o->handle);
-        b = window(o, o->handle, blocks, info);
-        validate(o, b);
+        b = window(o, o->handle, blocks, info, true);
+        if (o->bound && info->generation != generation)
+            invalid(o->key, "its committed object changed during startup");
+        validate(o, b, true);
         stored.bytes = (const uint8_t*)(b + 1);
     }
     invalid(o->key, "its object's schema cannot be read");
 }
 
+/* A bound object of identical shape is a private byte copy. Keep even
+ * inactive opt payloads and dead slice allocations, leaving sparse
+ * blocks between the live headers and the arena untouched. */
+static void snapshot_copy(struct object* o, const struct header* old, uint64_t n) {
+    uint32_t off = old->offset;
+    if (n > o->room - off)
+        invalid(o->key, "its value is larger than its run of the space slots");
+    int64_t  prior = o->handle;
+    uint64_t blocks = (off + n + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
+    make_space(o, blocks);
+    struct sys_space_info info;
+    struct header*        b = window(o, o->handle, blocks, &info, false);
+    initialize(o, b);
+    const uint8_t* src = (const uint8_t*)old + off;
+    uint8_t*       dst = (uint8_t*)b + off;
+    if (o->sliced) {
+        const struct arena* from = (const struct arena*)src - 1;
+        struct arena*       to = (struct arena*)dst - 1;
+        int64_t             rows = schema_value_prefix(&stored, src, n, 1);
+        cell_assert(rows >= 8 && (uint64_t)rows <= n && (uint64_t)rows <= from->split);
+        b->dead = old->dead;
+        *to = *from;
+        if (to->split > o->room - off) {
+            cell_assert(!to->used);
+            to->split = (uint32_t)(o->room / 2 - off);
+            if (to->split < (uint64_t)rows)
+                to->split = padded((uint32_t)rows);
+        }
+        memcpy(dst, src, (uint64_t)rows);
+        if (to->used)
+            memcpy(dst + to->split, src + from->split, to->used);
+    } else
+        memcpy(dst, src, n);
+    cell_space_unmap(o->handle);
+    cell_assert(!cell_space_close(prior));
+}
+
 static void rewrite(struct object* o) {
     uint64_t              start = cell_ticks();
     struct sys_space_info info;
-    struct header*        old = window(o, o->handle, 1, &info);
-    validate(o, old);
+    struct header*        old = window(o, o->handle, 1, &info, true);
+    validate(o, old, true);
     if (schema_parse(&stored, (const uint8_t*)(old + 1), old->len) || !stored.nodes[1].var
         || stored.nodes[1].owns || stored.nodes[1].slices != (old->kind == 2))
         invalid(o->key, "its object's schema cannot be read");
@@ -344,10 +394,15 @@ static void rewrite(struct object* o) {
         invalid(o->key, why);
     if (more & SCHEMA_MORE_FROM)
         invalid(o->key, "its object is of a later form than this program's");
-    uint64_t       n = source_size(o, &old, &info);
+    bool           copy = o->bound && !memcmp(o->hash, o->prior, 32);
+    uint64_t       n = source_size(o, &old, &info, copy);
     const uint8_t* src = (const uint8_t*)old + old->offset;
     uint32_t       off = offset(o->n, o->sliced);
     uint64_t       split = o->sliced ? o->room / 2 - off : 0;
+    if (copy) {
+        snapshot_copy(o, old, n);
+        return;
+    }
     if (o->sliced) {
         uint64_t rows;
         memcpy(&rows, src, 8);
@@ -364,11 +419,11 @@ static void rewrite(struct object* o) {
             o->key, "its object in this program's form is larger than its run of the space slots");
     if (r)
         invalid(o->key, "its object is not a value of its schema");
-    bool     retire = info.flags & SYS_SPACE_DELETABLE;
+    bool     retire = !o->bound && (info.flags & SYS_SPACE_DELETABLE);
     int64_t  prior = o->handle;
     uint64_t blocks = (off + m.end + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
     make_space(o, blocks);
-    struct header* b = window(o, o->handle, blocks, &info);
+    struct header* b = window(o, o->handle, blocks, &info, false);
     initialize(o, b);
     uint8_t* value = (uint8_t*)b + off;
     uint64_t room = blocks * SYS_BLOCK_SIZE - off;
@@ -387,7 +442,8 @@ static void rewrite(struct object* o) {
     } else
         cell_assert(!cell_space_close(prior));
     memcpy(o->prior, o->hash, 32);
-    report(o, &m, start);
+    if (!o->bound)
+        report(o, &m, start);
 }
 
 static void mount(struct object* o, uint64_t slots) {
@@ -403,7 +459,7 @@ static void mount(struct object* o, uint64_t slots) {
         invalid(o->key, "Bedrock refused the map of its object");
     struct header* b = (struct header*)(uintptr_t)va;
     if (o->found)
-        validate(o, b);
+        validate(o, b, false);
     else
         initialize(o, b);
     if (b->kind != (o->sliced ? 2 : 0) || b->len != o->n || memcmp(b + 1, o->shape, o->n))
@@ -504,9 +560,10 @@ static void stage(struct object* o) {
 }
 
 static void startup(void) {
-    if (!object_count || objects[0].value)
+    if (!object_count)
         return;
-    uint64_t slots = (SYS_SPACE_SLOTS - KV_BLOCKS_MAX) / object_count;
+    cell_assert(object_count <= object_roots);
+    uint64_t slots = (SYS_SPACE_SLOTS - KV_BLOCKS_MAX) / object_roots;
     for (uint32_t i = 0; i < object_count; i++) {
         struct object* o = &objects[i];
         if (o->guard >= slots)
@@ -514,13 +571,21 @@ static void startup(void) {
         o->room = (slots - o->guard) * SYS_BLOCK_SIZE;
         if (!o->found)
             continue;
-        o->handle = cell_space_open(cell_store_handle(), o->id);
+        o->handle = cell_space_open(o->bound ? binding : cell_store_handle(), o->id);
         if (o->handle == SYS_E_INVALID)
             invalid(o->key, "its object is not on this machine");
         if (o->handle < 0)
             invalid(o->key, "its object cannot be opened");
-        if (memcmp(o->hash, o->prior, 32))
+        if (o->bound || memcmp(o->hash, o->prior, 32))
             rewrite(o);
+    }
+    if (binding && objects[object_count - 1].bound && !empty) {
+        struct sys_space_info end;
+        uint64_t              va = cell_space_reserve(binding, 1);
+        if (!va || cell_space_snapshot_at(binding, 0, 1, va, &end) < 0
+            || end.generation != revision.generation)
+            fail("persist: binding changed while reading objects");
+        cell_space_unmap(binding);
     }
     for (uint32_t i = 0; i < object_count; i++)
         mount(&objects[i], slots);
@@ -540,6 +605,7 @@ static void commit_object(const uint8_t* place) {
         struct object* o = &objects[i];
         if (o->place != place)
             continue;
+        cell_assert(!o->bound);
         if (o->sliced) {
             cell_assert(!schema_parse(&program, o->shape, o->n));
             o->base->dead = check_slices(o, &program, o->base, o->room, o->room, false);
@@ -561,6 +627,10 @@ void app_root_read(
     int64_t        left) {
     if (slot != UINT32_MAX)
         check_program(schema, n, size, slot);
+    else {
+        cell_assert(size && size <= CELL_RUNS_MAX / 2 && (!object_roots || object_roots == size));
+        object_roots = size;
+    }
     if (!table.s && !empty) {
         kvt_attach(&table, binding ? &snapshot : cell_store());
         reader = kv_begin_read(table.s, 0);
@@ -591,9 +661,9 @@ void app_root_read(
                 ((uint64_t*)place)[-1] = (uintptr_t)place + padded((uint32_t)result.end);
         }
     }
-    if (!left && table.s && kv_end_read(table.s, reader))
+    if (left <= 0 && table.s && kv_end_read(table.s, reader))
         fail("persist: the table's reader does not end\n");
-    if (!left)
+    if (!left && !binding)
         startup();
 }
 

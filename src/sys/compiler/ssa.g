@@ -667,19 +667,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if !invoke f s p.argument 2 input.CAP then return "program argument capacity"
     s.path.slots[1] = take s
   }
-  if entry == 1 && p.rootread != 0 then {
-    for j in 1..p.ng + 1 {
-      if p.globals[j].schema != 0 && p.globals[j].space == 0 && !aggregate.root f s p j (-1) then return "root load capacity"
-    }
-    if p.last_bound != 0 then {
-      put s boot
-      if !invoke f s p.snapshot 1 input.UNIT then return "snapshot capacity"
-      for j in 1..p.ng + 1 {
-        if p.globals[j].space != 0 && !aggregate.root f s p j (-1) then return "bound root load capacity"
-      }
-      if !invoke f s p.release_snapshot 0 input.UNIT then return "snapshot capacity"
-    }
-  }
+  if boot != 0 && !tasks.roots f s p boot 1 then return "root load capacity"
   if p.general then {
     let sig = ref p.functions[entry]
     for j in 0..sig.n {
@@ -746,7 +734,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if k == input.BREAK || k == input.CONTINUE then {
       if !escape f s (k == input.BREAK) then return "missing loop"
     } else if k == input.COMMIT then {
-      if !aggregate.root f s p op.id op.imm then return "root commit capacity"
+      if !aggregate.root f s p op.id false op.imm then return "root commit capacity"
     } else if k >= input.GET_GLOBAL && k <= input.GLOBAL_ADDR then {
       if !aggregate.global_value f s p op then return "global capacity"
     } else if k == input.NULL then {

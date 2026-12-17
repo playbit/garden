@@ -1,3 +1,4 @@
+-- run: snap_roots: first child sees 1, second child sees 2
 -- Both readers report their values after the second commit. Each also reads a separately
 -- stored object whose live first element differs from its committed one.
 persist count int

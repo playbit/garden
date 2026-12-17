@@ -51,6 +51,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.ready = object.symbol obj "app_root_ready"
   p.argument = object.symbol obj "app_argument"
   p.start = object.symbol obj "app_child"
+  p.child_run = object.symbol obj "app_child_run"
   p.forkcell = object.symbol obj "app_cell_spawn"
   p.spawnprog = object.symbol obj "app_program"
   p.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
@@ -130,9 +131,18 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
     var entries = 1
     for i in 2..p.count + 1 { if p.functions[i].child != 0 then entries = i + 1 }
     if !linker.access spec || int (load u32 spec 4) != entries then return "bad namespace table"
-    for i in 1..entries { if load u64 spec (8 + i * 8) != 0 then return "bad child access" }
-    let reads = load u32 spec 8
+    var reads = load u32 spec 8
     if reads & 1 == 0 || load u32 spec 12 != 1 then return "bad namespace access"
+    p.functions[1].reads = reads
+    for i in 1..entries {
+      let row = load u32 spec (8 + i * 8)
+      let writes = load u32 spec (12 + i * 8)
+      if p.functions[i].child > 2048 then {
+        if row & 1 == 0 || writes != 1 then return "bad child access"
+        p.functions[i].reads = row
+        reads = reads | row
+      } else if row != 0 || writes != 0 then return "bad child access"
+    }
     for i in 1..p.ng + 1 {
       if reads & u32 1 << u32 p.globals[i].space == 0 then return "unbound root"
     }

@@ -8,6 +8,32 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   invoke f s p.newtask 5 input.CAP
 }
 
+-- Read the cell's own table first, then just the namespaces named by
+-- this entry. The last read ends its snapshot before READY.
+fn roots f ref Func, s ref Builder, p ref input.Program, boot int, id int -> bool = {
+  if p.rootread == 0 then return true
+  let reads = p.functions[id].reads
+  for j in 1..p.ng + 1 {
+    let g = p.globals[j]
+    let left = if j == p.last_root && reads > 1 then -1 else p.last_root - j
+    if g.schema != 0 && g.space == 0 && !aggregate.root f s p j true left then return false
+  }
+  if reads <= 1 then return true
+  var last = 0
+  for j in 1..p.ng + 1 {
+    let space = p.globals[j].space
+    if space != 0 && reads & u32 1 << u32 space != 0 then last = j
+  }
+  if last == 0 then return false
+  put s boot
+  if !invoke f s p.snapshot 1 input.UNIT then return false
+  for j in 1..last + 1 {
+    let space = p.globals[j].space
+    if space != 0 && reads & u32 1 << u32 space != 0 && !aggregate.root f s p j true (last - j) then return false
+  }
+  invoke f s p.release_snapshot 0 input.UNIT
+}
+
 -- The boot record contains a tag. Only the code generator supplies
 -- executable addresses, via relocations against the matching symbols.
 fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
@@ -17,8 +43,15 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
     put s boot
     put s (aggregate.literal f s id)
     put s (aggregate.literal f s (sig.child - 1))
+    if !invoke f s p.start 3 input.BOOL then return false
+    var frame = Frame { }
+    branch f s (ref frame) input.UNIT
+    if sig.child > 2048 && !roots f s p boot id then return false
     put s (emit f s { op = ENTRY, ty = PTR, imm = id })
-    if !invoke f s p.start 4 input.UNIT then return false
+    if !invoke f s p.child_run 1 input.UNIT then return false
+    finish f s RETURN 0 0 0
+    other f s (ref frame)
+    join f s (ref frame)
   }
   true
 }
@@ -32,10 +65,14 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     var args = arr 4 int
     let n = op.imm % 8
     for i in 0..n { args[n - i - 1] = take s }
+    let word = if op.imm >= 2048 then take s else aggregate.literal f s 0
+    let size = if op.imm >= 2048 then s.extra[s.count] else aggregate.literal f s 0
     put s (aggregate.literal f s op.id)
-    put s (aggregate.literal f s op.imm)
+    let mask = int (p.functions[op.id].reads & 0xfffffffe)
+    put s (aggregate.literal f s (op.imm + mask * 65536))
     for a in args { put s (if a == 0 then aggregate.literal f s 0 else a) }
-    if !invoke f s p.forkcell 6 input.STR then return false
+    putwide s word size
+    if !invoke f s p.forkcell 7 input.STR then return false
   }
   let ok = take s
   aggregate.store_value f s dst ok

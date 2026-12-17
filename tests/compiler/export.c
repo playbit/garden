@@ -235,6 +235,8 @@ struct writer {
     struct stacks*  st;
     uint32_t        direction;
     uint32_t        last_child;
+    bool            child[CALLEES];
+    struct emitter* em;
     struct hasher*  hs;
     uint8_t (*blobs)[32];
     uint32_t       blob_count;
@@ -1474,8 +1476,11 @@ static bool direct(
         w->graph[i] = g;
         w->entry[w->nentry++] = d;
     }
-    if (op == SPAWN_CELL && w->last_child < i + 1)
-        w->last_child = i + 1;
+    if (op == SPAWN_CELL) {
+        w->child[i] = true;
+        if (w->last_child < i + 1)
+            w->last_child = i + 1;
+    }
     uint32_t list = ck->types[ck->defs[d].type].a;
     for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
         if (!list)
@@ -1538,22 +1543,34 @@ static bool spawn_task(struct writer* w, uint32_t n) {
     uint32_t           g = ck->ninst[n];
     if (!g || ck->gnodes[g].nblocks)
         return false;
-    const struct node* fn = &ck->u->nodes[e->a];
-    if ((fn->kind != N_CALL && fn->kind != N_NAME) || count_list(ck, fn->b) > 4)
+    struct node call = ck->u->nodes[e->a];
+    if (call.kind != N_CALL && call.kind != N_NAME)
         return false;
-    bool cell = (e->flags & NF_SPAWN_KIND) == NF_SPAWN_CELL;
+    bool     cell = (e->flags & NF_SPAWN_KIND) == NF_SPAWN_CELL;
+    uint32_t shape = 0, shift = 0;
     if (cell) {
-        /* Each cell gets its own globals. Until we can repeat their
-         * initializers in a child, accept only roots the child never
-         * reaches and no ordinary globals. */
-        if (w->named[g] || spawn_name_node(ck, n) || e->b || g == w->graph[0])
+        if (g == w->graph[0])
             return false;
+        /* A child loads the roots of its own entry before READY.
+         * Ordinary global initializers still require main. */
         for (uint32_t i = 0; i < w->nglobals; i++)
             if (ck->defs[w->globals[i]].kind != D_PERSIST)
                 return false;
+        if (w->named[g]) {
+            char word[SYS_SPAWN_WORD_MAX] = { 0 };
+            if (roots_spawn_word(w->em, n, g, word) != 1
+                || !text(w, e, STRING, STR, (const uint8_t*)word, sizeof word))
+                return false;
+            uint32_t given = spawn_name_node(ck, n);
+            if (given)
+                call.b = ck->u->nodes[given].next;
+            shape = 256; /* bit 11 after the argument count */
+        }
     } else if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO || w->st->co->rneed[g])
         return false;
-    uint32_t shape = 0, shift = 0;
+    const struct node* fn = &call;
+    if (count_list(ck, fn->b) > 4)
+        return false;
     for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next, shift += 2) {
         uint32_t t = ck->ntype[a];
         if (wire_type(w, t) == INT)
@@ -2671,6 +2688,10 @@ static bool expression(struct writer* w, uint32_t n) {
  * explicit empty initializers that overwrite an earlier write. */
 static bool collect_globals(struct writer* w) {
     struct checker* ck = w->ck;
+    uint32_t        reads = ck->gnodes[w->graph[0]].reads;
+    for (uint32_t g = 1; g < ck->gnode_count; ++g)
+        for (uint32_t e = ck->gnodes[g].spawns; e; e = ck->edges[e].next)
+            reads |= ck->gnodes[ck->edges[e].to].reads;
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t          d = ck->prog[i];
         const struct def* def = &ck->defs[d];
@@ -2683,10 +2704,10 @@ static bool collect_globals(struct writer* w) {
              * including initializers. Unlike its own table, the cell
              * opens a bound table only when it reads that namespace. */
             uint32_t ns = ck->u->nodes[def->node].b;
-            if (ns && !(ck->gnodes[w->graph[0]].reads & storage_mask(ck, ns)))
+            if (ns && !(reads & storage_mask(ck, ns)))
                 continue;
             const struct tinfo* info = tinfo_get(w->st, def->type, 0);
-            if ((ns && info->shape >= SH_SIZED) || info->has_obj)
+            if (info->has_obj)
                 return false;
         }
         if (w->nglobals == GLOBALS || wire_type(w, def->type) == UNSUPPORTED)
@@ -2871,6 +2892,13 @@ static bool spaces(struct writer* w) {
         return false;
     memcpy(spec, &header, sizeof header);
     memcpy(spec + sizeof header, &root, sizeof root);
+    for (uint32_t tag = 2; tag < header.entries; ++tag) {
+        uint32_t g = w->graph[tag - 1];
+        if (!w->child[tag - 1] || !w->named[g])
+            continue;
+        struct sys_namespace_access row = { ck->gnodes[g].reads | 1u, ck->gnodes[g].writes | 1u };
+        memcpy(spec + sizeof header + tag * sizeof row, &row, sizeof row);
+    }
     for (uint32_t i = 1; i < ck->storage_count; i++) {
         uint32_t tok = ck->storage_names[i];
         if (tok_len(ck, tok) >= SYS_NAMESPACE_NAME)
@@ -2965,6 +2993,7 @@ int export_program(
             return 1;
         }
         w.named = em->named;
+        w.em = em;
         w.ntypes = AGGREGATE;
         w.graph[0] = inst_of_def(em, ck->root);
         if (!collect_globals(&w)) {

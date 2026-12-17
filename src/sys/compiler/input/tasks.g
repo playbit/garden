@@ -34,16 +34,16 @@ fn child s ref Check, p ref Program, x Op -> bool = {
   }
   if x.id <= 1 || x.id > p.count then return false
   let sig = ref p.functions[x.id]
-  if sig.result != UNIT || sig.n > 4 || x.imm < 0 || x.imm >= 2048 || x.imm % 8 != sig.n then return false
+  if sig.result != UNIT || sig.n > 4 || x.imm < 0 || x.imm >= 4096 || x.imm % 8 != sig.n then return false
   if sig.child != 0 && sig.child != x.imm + 1 then return false
-  var shape = x.imm / 8
+  var shape = x.imm % 2048 / 8
   for i in 0..sig.n {
     let kind = shape % 4
     let ty = if kind == 0 then INT else CAP
     if kind == 3 || sig.params[i] != ty || !pop s sig.params[sig.n - 1 - i] then return false
     shape = shape / 4
   }
-  if shape != 0 then return false
+  if shape != 0 || x.imm >= 2048 && !pop s STR then return false
   sig.child = x.imm + 1
   true
 }
