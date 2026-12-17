@@ -100,13 +100,42 @@ fn wire_bytes s ref Check, t ref layout.Table, x Op -> bool = {
   pop s STR && pop s ty && pop s CAP
 }
 
+-- Each variable child is a bare array of transferable elements.
+-- A variant may have different array tails in different arms.
+fn sized t ref layout.Table, ty int -> bool = {
+  if !layout.valid t ty then return false
+  let item = t.types[ty]
+  if item.shape != 3 || item.kind != layout.RECORD && item.kind != layout.VARIANT then return false
+  for i in item.first..item.first + item.count {
+    let child = t.types[t.fields[i].ty]
+    if child.flat then continue
+    if child.kind != layout.SIZED || !t.types[t.fields[child.first].ty].flat then return false
+  }
+  true
+}
+
+fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
+  if x.id == SEND_SIZED then return x.ty == BOOL && sized t x.imm && pop s x.imm && pop s CAP
+  let ty = x.imm % TYPE_RADIX
+  let dest = x.imm / TYPE_RADIX
+  if dest < 1 || dest > STACKS || !sized t ty || !layout.valid t x.ty then return false
+  if x.ty != ty then {
+    let result = t.types[x.ty]
+    if result.kind != layout.RECORD || result.count != 2 || t.fields[result.first].ty != BOOL || t.fields[result.first + 1].ty != ty then return false
+  }
+  pop s CAP
+}
+
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == LEND || x.id == WAIT_LOAN then return x.imm == 1 && x.ty == (if x.id == LEND then CAP else UNIT) && pop s CAP
+  if x.id == SEND_SIZED || x.id == RECV_SIZED then return sized_call s t x
   if x.id >= SEND_BYTES && x.id <= SEND_RAW then return wire_bytes s t x
-  if x.id == FIXED_CHANNEL || x.id == ARRAY_CHANNEL then {
+  if x.id == FIXED_CHANNEL || x.id == ARRAY_CHANNEL || x.id == SIZED_CHANNEL then {
     if !layout.valid t x.imm || !layout.valid t x.ty then return false
     let elem = t.types[x.imm]
-    if x.id == ARRAY_CHANNEL then {
+    if x.id == SIZED_CHANNEL then {
+      if !sized t x.imm then return false
+    } else if x.id == ARRAY_CHANNEL then {
       if elem.kind != layout.SIZED then return false
       let entry = t.types[layout.element t x.imm]
       if !entry.flat || entry.size < 1 || entry.size > 4000 then return false

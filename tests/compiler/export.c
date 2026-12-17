@@ -187,6 +187,9 @@ enum intrinsic {
     CHECK_LINKS,
     FIXED_CHANNEL = 110,
     ARRAY_CHANNEL = 111,
+    SEND_SIZED = 114,
+    RECV_SIZED,
+    SIZED_CHANNEL,
     RECORD_MOUNT = 125,
     RECORD_STAGE,
     RECORD_EDIT,
@@ -1508,6 +1511,31 @@ static bool byte_message(struct checker* ck, uint32_t t) {
     return ck->types[t].kind == TY_ARR && ck->types[t].a == TY_BYTE;
 }
 
+/* Records and variants ending in an array carry their live
+ * extent, including the final array's length word. A bare arr byte
+ * instead uses the packet size as its length. */
+static bool sized_message(struct writer* w, uint32_t type) {
+    const struct tinfo* info = tinfo_get(w->st, type, 0);
+    uint32_t            kind = w->ck->types[type].kind;
+    if ((kind != TY_REC && kind != TY_ENUM) || info->shape != SH_SIZED || info->has_handle
+        || info->has_ref || info->has_slice || info->any_link)
+        return false;
+    for (uint32_t f = fields(w->ck, type); f; f = w->ck->u->nodes[f].next) {
+        uint32_t p = kind == TY_REC ? f : w->ck->u->nodes[f].a;
+        for (; p; p = kind == TY_REC ? 0 : w->ck->u->nodes[p].next) {
+            uint32_t t = field_type(w->ck, p);
+            if (w->ck->types[t].kind != TY_ARR && !fixed_message(w, t))
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool receive_sized(
+    struct writer* w, const struct node* e, uint32_t elem, enum kind result, uint32_t dest) {
+    return dest && record(w, e, BUILTIN, result, RECV_SIZED, dest * 65536u + wire_type(w, elem));
+}
+
 /* A value entry uses the first message. The upper bits describe
  * the same attachment slots as a channel receive. First-message
  * imports also check the direction supplied by Bedrock. */
@@ -1682,6 +1710,10 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             return depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
                 && record(w, e, BUILTIN, type, CHANNEL_PAIR, 1);
         if (!shared && elem != TY_INT) {
+            if (sized_message(w, elem))
+                return depth <= CO_CHANNEL_BYTES_MAX / CO_CHANNEL_VBYTES
+                    && record(w, e, LITERAL, INT, 0, depth)
+                    && record(w, e, BUILTIN, type, SIZED_CHANNEL, wire_type(w, elem));
             if (ck->types[elem].kind == TY_ARR && depth <= SYS_CHANNEL_DEPTH
                 && fixed_message(w, ck->types[elem].a))
                 return record(w, e, LITERAL, INT, 0, depth)
@@ -1711,6 +1743,9 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             uint32_t dest = send ? wire_type(w, elem) : destination(w, e - nodes);
             return dest && record(w, e, BUILTIN, type, send ? SEND_BYTES : RECV_BYTES, dest);
         }
+        if (sized_message(w, elem))
+            return send ? record(w, e, BUILTIN, type, SEND_SIZED, wire_type(w, elem))
+                        : receive_sized(w, e, elem, type, destination(w, e - nodes));
         return record_message(w, e, elem, type, send ? SEND_RECORD : RECV_RECORD);
     }
     if (sys_at(b)->special == SB_COMMIT) {
@@ -2484,6 +2519,8 @@ static bool loop(struct writer* w, const struct node* e) {
                 : byte_message(w->ck, elem)
                     ? (destination(w, e - nodes)
                        && record(w, e, BUILTIN, t, RECV_BYTES, destination(w, e - nodes)))
+                : sized_message(w, elem)
+                    ? receive_sized(w, e, elem, t, destination(w, e - nodes))
                     : record_message(w, e, elem, t, RECV_RECORD))
             || !record(w, e, LET, t, tmp, 0) || !record(w, e, LOCAL, t, tmp, 0)
             || !record(w, e, FIELD, BOOL, 1, t) || !record(w, e, LOOP_COND, UNIT, 0, 0)
@@ -3349,8 +3386,13 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
         e->kind == N_PREFIX && ck->u->toks[e->tok].kind == T_TRY ? &ck->u->nodes[e->a] : e;
     if (a->kind == N_CALL) {
         uint32_t b = builtin_of(ck, a - ck->u->nodes);
-        if (b && !strcmp(sys_at(b)->name, "recv") && byte_message(ck, ck->types[ck->ntype[a->b]].a))
-            return expression(w, a->b) && record(w, e, BUILTIN, t, RECV_BYTES, dest);
+        if (b && !strcmp(sys_at(b)->name, "recv")) {
+            uint32_t elem = ck->types[ck->ntype[a->b]].a;
+            if (byte_message(ck, elem))
+                return expression(w, a->b) && record(w, e, BUILTIN, t, RECV_BYTES, dest);
+            if (sized_message(w, elem))
+                return expression(w, a->b) && receive_sized(w, e, elem, t, dest);
+        }
     }
     if (a->kind == N_AWAIT && !ck->u->nodes[a->a].next && ck->types[ck->ntype[a->a]].kind == TY_TASK
         && ck->types[ck->types[ck->ntype[a->a]].a].kind == TY_ARR)

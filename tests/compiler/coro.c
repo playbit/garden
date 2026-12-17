@@ -63,7 +63,7 @@ struct queue {
 };
 struct channel {
     uint32_t       generation, writers, readers;
-    uint32_t       start, capacity, head, count, stride, size;
+    uint32_t       start, capacity, head, count, stride, size, tail;
     int64_t        tx, rx;
     bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
     uint64_t       saved;
@@ -78,7 +78,7 @@ struct ends {
 static _Alignas(8) uint8_t arena[CO_CHANNEL_BYTES_MAX];
 /* Variable arrays have a separate arena. Reserve a complete slot for
  * each transferable message and keep the element count with its data. */
-enum { ARRAY_SIZE = 8 + SYS_MSG_MAX };
+enum { ARRAY_SIZE = 8 + SYS_MSG_MAX, SIZED_SIZE = ARRAY_SIZE + 2 };
 static uint8_t*       arrays;
 static struct channel channels[CO_CHANNELS_MAX + 1];
 static struct task    tasks[CO_FRAMES_MAX + 1];
@@ -650,8 +650,10 @@ static uint32_t reserve(uint32_t count, bool array) {
 struct ends app_wire_channel(int64_t depth);
 
 struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
-    cell_assert(size <= SYS_MSG_MAX || size == ARRAY_SIZE);
+    cell_assert(size <= SYS_MSG_MAX || size == ARRAY_SIZE || size == SIZED_SIZE);
     uint32_t stride = size ? 8 + ((size + 7u) & ~7u) : 16;
+    if (size == SIZED_SIZE)
+        stride = CO_CHANNEL_VBYTES;
     if ((uint64_t)capacity > sizeof arena / stride)
         fail("channel: buffer exceeds G_CHANNEL_BYTES_MAX bytes\n");
     uint32_t id = 1;
@@ -687,9 +689,67 @@ struct ends app_array_channel(int64_t capacity) {
     return app_fixed_channel(capacity, ARRAY_SIZE);
 }
 
+/* A local-only sized record is not constrained by SYS_MSG_MAX.
+ * A parked sender's data stack remains live until the transfer. */
+struct ends app_sized_channel(int64_t capacity) {
+    return app_fixed_channel(capacity, SIZED_SIZE);
+}
+
+struct sized {
+    const void* data;
+    uint64_t    len;
+};
+
+/* Match g_buf_alloc. Store the live size and its bytes together.
+ * Wrap only between entries, and leave a marker if space remains. */
+static bool buffer_sized(struct channel* ch, const struct sized* msg) {
+    uint8_t* base = arena + ch->start;
+    uint32_t room = ch->capacity * CO_CHANNEL_VBYTES;
+    uint64_t need = 8 + ((msg->len + 7) & ~UINT64_C(7));
+    if (ch->count == ch->capacity || need > room)
+        return false;
+    if (ch->tail > ch->head) {
+        if (ch->tail + need > room) {
+            if (need > ch->head)
+                return false;
+            if (ch->tail < room)
+                memset(base + ch->tail, 255, 8);
+            ch->tail = 0;
+        }
+    } else if (ch->count && ch->tail + need > ch->head)
+        return false;
+    memcpy(base + ch->tail, &msg->len, 8);
+    memcpy(base + ch->tail + 8, msg->data, msg->len);
+    ch->tail += (uint32_t)need;
+    ++ch->count;
+    return true;
+}
+
+static void pop_sized(struct channel* ch, void* dst) {
+    const uint8_t* base = arena + ch->start;
+    uint32_t       room = ch->capacity * CO_CHANNEL_VBYTES;
+    uint64_t       n = UINT64_MAX;
+    if (ch->head < room)
+        memcpy(&n, base + ch->head, 8);
+    if (n == UINT64_MAX) {
+        ch->head = 0;
+        memcpy(&n, base, 8);
+    }
+    cell_assert(room - ch->head >= 8 && n <= room - ch->head - 8);
+    memcpy(dst, base + ch->head + 8, n);
+    ch->head += 8 + (((uint32_t)n + 7) & ~7u);
+    if (!--ch->count)
+        ch->head = ch->tail = 0;
+}
+
 /* A short array may end at the last mapped byte of a data stack.
  * Read just its count and the bytes present, never a whole slot. */
 static void copy_value(void* dst, const void* src, uint32_t size) {
+    if (size == SIZED_SIZE) {
+        const struct sized* msg = src;
+        memcpy(dst, msg->data, msg->len);
+        return;
+    }
     if (size == ARRAY_SIZE) {
         uint64_t len;
         memcpy(&len, src, sizeof len);
@@ -743,7 +803,10 @@ static bool match(int64_t h, uint64_t* word) {
                 continue;
             if (word) {
                 uint32_t size = channels[index_of(h)].size;
-                if (size) {
+                if (size == SIZED_SIZE && kind_of(h) == TX && !*word) {
+                    if (!buffer_sized(&channels[index_of(h)], (const void*)(uintptr_t)a.word))
+                        return false;
+                } else if (size) {
                     /* The parked frame stays live until the copy finishes.
                      * Neither peer can run between this and ready. */
                     bool sender = kind_of(h) == TX;
@@ -1109,6 +1172,8 @@ static int try_send(int64_t tx, uint64_t word, bool select) {
         return 1;
     if (ch->count == ch->capacity)
         return -1;
+    if (ch->size == SIZED_SIZE)
+        return buffer_sized(ch, (const void*)(uintptr_t)word) ? 1 : -1;
     buffer_word(ch, word);
     return 1;
 }
@@ -1120,6 +1185,12 @@ static int try_recv(int64_t rx, uint64_t* word) {
     if (ch->rx || ch->events)
         return wire_recv(ch, word);
     int64_t tx = handle(TX, index_of(rx), ch->generation);
+    if (ch->count && ch->size == SIZED_SIZE) {
+        pop_sized(ch, (void*)(uintptr_t)*word);
+        uint64_t refill = 0;
+        (void)match(tx, &refill);
+        return 1;
+    }
     if (ch->count) {
         uint8_t* slot = slot_at(ch, ch->head);
         copy_value(
@@ -2080,6 +2151,17 @@ int64_t app_recv_flat(int64_t h, uint8_t* dst, uint32_t size, const uint8_t* sch
     if (ch && ch->size)
         return app_fixed_recv(h, dst, size);
     return app_recv_typed(h, dst, size, 0, 0, schema, len);
+}
+
+uint64_t app_extent(const struct layout*, uint32_t, const uint8_t*);
+
+int64_t app_send_sized(int64_t h, const void* src, const struct layout* table, uint32_t type) {
+    struct sized msg = { src, app_extent(table, type, src) };
+    return app_fixed_send(h, &msg, SIZED_SIZE);
+}
+
+int64_t app_recv_sized(int64_t h, void* dst) {
+    return app_fixed_recv(h, dst, SIZED_SIZE);
 }
 
 /* Message length is authoritative on the wire. Array length

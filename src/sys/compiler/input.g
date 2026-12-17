@@ -179,6 +179,9 @@ const SPLIT_MAILBOX int = 92
 const RECV_FLAT int = 93
 const FIXED_CHANNEL int = 110
 const ARRAY_CHANNEL int = 111
+const SEND_SIZED int = 114
+const RECV_SIZED int = 115
+const SIZED_CHANNEL int = 116
 const RECV_TYPED int = 94
 const SEND_PACKED int = 95
 const SEND_BYTES int = 96
@@ -446,11 +449,13 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_TYPED then {
+  if id >= SEND_SIZED && id <= SIZED_CHANNEL || id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_TYPED then {
     if id == WAIT_TASK && p.table.types[x.ty].pack == layout.OPTIONAL_PACK then {
       let payload = p.table.fields[p.table.types[x.ty].first + 1].ty
       if !tasks.words p.table payload || !backs p s.entry x.ty x.imm || !pop s CAP then return false
     } else if !tasks.valid s p.table x then return false
+    if id == RECV_SIZED && p.functions[s.entry].stacks != 0 && x.imm / TYPE_RADIX > p.functions[s.entry].stacks / 256 then return false
+    if id >= SEND_SIZED && id <= SIZED_CHANNEL then p.builtin[id] = -1
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
       s.height = s.height + 1

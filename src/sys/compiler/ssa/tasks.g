@@ -239,6 +239,23 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   true
 }
 
+fn sized f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let symbol = p.builtin[op.id]
+  if op.id == input.SEND_SIZED then {
+    holder.descriptor f s p op.imm
+    return invoke f s symbol 4 BOOL
+  }
+  if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX) (-1) then return false
+  let dst = take s
+  let opt = p.table.types[op.ty]
+  let direct = op.ty == op.imm % input.TYPE_RADIX
+  put s (if direct then dst else aggregate.address f s dst p.table.fields[opt.first + 1].offset)
+  if !invoke f s symbol 2 BOOL then return false
+  if direct then guard f s (take s) true input.TRY_RECV else aggregate.store_value f s dst (take s)
+  put s dst
+  true
+}
+
 fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
   if op.id == input.SEND_BYTES then return invoke f s symbol 2 BOOL
@@ -307,7 +324,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   }
   let dst = aggregate.slot f s 16
   let payload = aggregate.address f s dst 8
-  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL || op.id == input.ARRAY_CHANNEL || op.id == input.FIXED_CHANNEL then {
+  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL || op.id == input.SIZED_CHANNEL || op.id == input.ARRAY_CHANNEL || op.id == input.FIXED_CHANNEL then {
     if op.id == input.FIXED_CHANNEL then put s (aggregate.literal f s p.table.types[op.imm].size)
     if !invoke f s symbol (if op.id == input.FIXED_CHANNEL then 2 else 1) input.STR then return false
     let tx = take s
