@@ -722,10 +722,6 @@ fn routes = {
   if keyswanted && host.clientof keysto >= 0 then givekeys keysto
 }
 
--- The cursor: an arrow of 11 x 19, '#' black, '.' white, drawn last over
--- every tile at the pointer, so that a scripted frame has it too.
-const CURSOR str = "#          ##         #.#        #..#       #...#      #....#     #.....#    #......#   #.......#  #........# #.....######..#..#    #.# #..#   ##  #..#   #    #..#       #..#        ##                                "
-
 -- The wheel over a scroll group that scrolls along its axis: moved by
 -- delta units, clamped so that the content's far edge never passes the
 -- clip's, and its client told when it moved. What it cannot take goes
