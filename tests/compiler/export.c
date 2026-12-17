@@ -102,7 +102,22 @@ enum intrinsic {
     PRINT_ARG,
     PRINT_END,
     PUSH_WRITE,
-    TRY
+    TRY,
+    WALLTIME = 16,
+    RANDOM_BYTES,
+    ERASE_BYTES,
+    BLIT,
+    HASH_BYTES,
+    AES_BYTES,
+    GHASH_MUL,
+    READ_BYTES,
+    WRITE_BYTES,
+    ATOMIC_LOAD,
+    ATOMIC_STORE,
+    ATOMIC_ADD,
+    ATOMIC_SWAP,
+    ATOMIC_CAS,
+    ATOMIC_FENCE
 };
 enum kind {
     UNIT,
@@ -675,6 +690,37 @@ static bool construct(struct writer* w, uint32_t n, enum kind type) {
     return record(w, &nodes[n], MAKE, type, count, 0);
 }
 
+/* Match lang/cmsg.c's order. The offset and each value are
+ * captured before taking a view of the bytes, since evaluating
+ * the offset or a value can grow the buffer. */
+static bool byte_access(struct writer* w, const struct node* e, enum intrinsic op, enum kind type) {
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    uint32_t           bytes = e->b;
+    if (op == READ_BYTES || op == ATOMIC_LOAD) {
+        /* Skip the type words, keeping the final two arguments. */
+        while (nodes[nodes[bytes].next].next)
+            bytes = nodes[bytes].next;
+        return expression(w, nodes[bytes].next)
+            && value(w, bytes, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
+            && record(w, e, BUILTIN, type, op, 2);
+    }
+    uint32_t            off = nodes[bytes].next;
+    uint32_t            arg = nodes[off].next;
+    uint32_t            t = ck->ntype[arg];
+    const struct tinfo* info = tinfo_get(w->st, t, 0);
+    if (info->shape != SH_FIXED || info->any_link || info->has_slice || info->has_ref
+        || info->has_handle)
+        return false;
+    if (!expression(w, off) || !value(w, arg, t, true))
+        return false;
+    if (op == ATOMIC_CAS && !expression(w, nodes[arg].next))
+        return false;
+    uint32_t imm = op == ATOMIC_ADD || op == ATOMIC_SWAP ? 3 : wire_type(w, t);
+    return value(w, bytes, type_new(ck, TY_VIEW, TY_BYTE, 0), false)
+        && record(w, e, BUILTIN, type, op, imm);
+}
+
 static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -695,6 +741,37 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return read_base(w, e->b) && record(w, e, TRIM, UNIT, 0, base_type(w, e->b));
     if (sys_at(b)->special == SB_PRINT && print_is_literal(ck, e->b))
         return string_literal(w, e, e->b, true) && record(w, e, BUILTIN, UNIT, PUT, 1);
+    static const char* const byte_ops[] = {
+        [WALLTIME] = "walltime",
+        [RANDOM_BYTES] = "randombytes",
+        [ERASE_BYTES] = "erasebytes",
+        [BLIT] = "std.blit",
+        [HASH_BYTES] = "sha256",
+        [AES_BYTES] = "std.crypto.aes",
+        [GHASH_MUL] = "std.crypto.ghashmul",
+        [READ_BYTES] = "load",
+        [WRITE_BYTES] = "store",
+        [ATOMIC_LOAD] = "std.atomic.load",
+        [ATOMIC_STORE] = "std.atomic.store",
+        [ATOMIC_ADD] = "std.atomic.add",
+        [ATOMIC_SWAP] = "std.atomic.swap",
+        [ATOMIC_CAS] = "std.atomic.cas",
+        [ATOMIC_FENCE] = "std.atomic.fence"
+    };
+    for (enum intrinsic op = WALLTIME; op <= ATOMIC_FENCE; op++) {
+        if (strcmp(name, byte_ops[op]))
+            continue;
+        if (op >= READ_BYTES && op <= ATOMIC_CAS)
+            return byte_access(w, e, op, type);
+        uint32_t sig = ck->sys_sig[b - 1];
+        uint32_t params = ck->types[sig].a;
+        for (uint32_t p = e->b; p; p = nodes[p].next) {
+            if (!params || !value(w, p, ck->types[params].a, nodes[p].next != 0))
+                return false;
+            params = ck->types[params].b;
+        }
+        return !params && record(w, e, BUILTIN, type, op, count_list(ck, e->b));
+    }
     uint32_t count = count_list(ck, e->b);
     bool     print = sys_at(b)->special == SB_PRINT;
     bool     write = !strcmp(name, "write");

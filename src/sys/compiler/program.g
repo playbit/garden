@@ -32,6 +32,12 @@ fn support obj ref arm64.object.File, p ref input.Program = {
       }
     }
   }
+  p.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
+  p.builtin[input.RANDOM] = object.symbol obj "app_random"
+  p.builtin[input.ERASE] = object.symbol obj "cell_erase"
+  p.builtin[input.SHA] = object.symbol obj "sha256"
+  p.builtin[input.AES] = object.symbol obj "aes_encrypt"
+  p.builtin[input.GHASH] = object.symbol obj "ghash_multiply"
   p.builtin[input.OUT] = object.symbol obj "app_write"
   p.builtin[input.HZ] = object.symbol obj "app_hz"
   p.builtin[input.TICKS] = object.symbol obj "app_ticks"

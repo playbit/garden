@@ -238,7 +238,7 @@ fn selectops f ref ssa.Func, l ref Layout = {
     }
     uses[v.a] = uses[v.a] + 1
     uses[v.b] = uses[v.b] + 1
-    if v.op == ssa.STORE then uses[v.c] = uses[v.c] + 1
+    if v.op == ssa.STORE || v.op == ssa.ACAS then uses[v.c] = uses[v.c] + 1
   }
   for i in 1..f.nb + 1 {
     let ctrl = f.blocks[i].ctrl
@@ -309,7 +309,13 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   let a = if v.op == ssa.OVERFLOW then 0 else reload p l l.plan.loc[v.a] 14
   let b = if l.fold[v.b] then 0 else reload p l l.plan.loc[v.b] 15
   let imm = f.values[v.b].imm
-  if v.op == ssa.FRAME then {
+  if v.op == ssa.FITS then atomic.fits p v.imm dst a b else if v.op == ssa.BYTEADDR then word p (triple 0x8b000000 dst a b) else if v.op == ssa.ALIGNED then {
+    word p (0xf240001f | atomic.scale (8 * v.imm) - 1 << 10 | u32 a << 5)
+    word p (cset dst 0)
+  } else if v.op == ssa.BARRIER then word p 0xd5033bbf else if ssa.bytes.atomic v.op then {
+    let next = reload p l l.plan.loc[v.c] 17
+    atomic.access p v.op v.imm dst a b next
+  } else if v.op == ssa.FRAME then {
     let offset = l.outgoing + 8 * l.plan.slots + v.imm
     relative p dst offset false
   } else if v.op == ssa.RESOLVE || v.op == ssa.DISTANCE then {

@@ -120,6 +120,21 @@ const APPEND int = 11
 const ENDPRINT int = 12
 const PUSHWRITE int = 13
 const TRY int = 14
+const WALLTIME int = 16
+const RANDOM int = 17
+const ERASE int = 18
+const BLIT int = 19
+const SHA int = 20
+const AES int = 21
+const GHASH int = 22
+const READ_BYTES int = 23
+const WRITE_BYTES int = 24
+const ATOMIC_LOAD int = 25
+const ATOMIC_STORE int = 26
+const ATOMIC_ADD int = 27
+const ATOMIC_SWAP int = 28
+const ATOMIC_CAS int = 29
+const FENCE int = 30
 
 fn signed t int -> bool = t == INT || t == I32 || t == I16 || t == I8
 fn unsigned t int -> bool = t == BYTE || t >= U16 && t <= U64
@@ -169,7 +184,7 @@ type Program = rec
   stack int,
   stackcopy int,
   trim int,
-  builtin arr 14 int,
+  builtin arr 23 int,
   printers arr 15 int,
   output int,
   quit int
@@ -262,8 +277,16 @@ fn boundary s ref Check, op Op -> bool = {
 
 -- The print operands are evaluated left to right before any output.
 -- Consume them in that same order and reject interleaved operations.
-fn builtin s ref Check, x Op -> bool = {
+fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
+  if id >= WALLTIME && id <= FENCE then {
+    if !bytes.valid s p.table x then return false
+    if x.ty != UNIT then {
+      s.stack[s.height] = x.ty
+      s.height = s.height + 1
+    }
+    return true
+  }
   if id >= HZ && id <= NOP then {
     if x.ty != INT || x.imm != 0 then return false
     s.stack[s.height] = INT
@@ -562,7 +585,7 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     if p.general && op == BUILTIN then {
-      if s.entry == 0 || s.params != p.functions[s.entry].n || x.site == 0 || !builtin s x then return "bad builtin"
+      if s.entry == 0 || s.params != p.functions[s.entry].n || x.site == 0 || !builtin s x p then return "bad builtin"
       continue
     }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET

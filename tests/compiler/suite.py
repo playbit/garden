@@ -103,6 +103,25 @@ fn main = {{ trap {value} }}
         yield Case("scalar." + name, (path,), ("before", "trap:2 " + msg, FAULT))
 
 
+def byte_ops():
+    path = Path("tests/compiler/atomics.g")
+    yield Case("bytes.atomics", (path,), markers(path, "run"))
+    for root, trap in [("bad_blit", "2 std.blit: different lengths"),
+                       ("bad_aes", "1 std.crypto.aes: invalid schedule or block size")]:
+        yield Case("bytes." + root, ("src", "tests.compiler.bytes." + root), (root + ":" + trap, FAULT))
+    # Test a too-short input, a negative offset and a huge offset. The
+    # bounds failure takes precedence when the atomic is also misaligned.
+    for name, expr, msg in [
+        ("read", "let _ = load int data 0", "load"),
+        ("negative", "store data (-1) (byte 0)", "store"),
+        ("overflow", "store data 9223372036854775807 (u32 1)", "store"),
+        ("precedence", "let _ = std.atomic.load u32 data 1", "std.atomic.load"),
+    ]:
+        path = OUT / f"bytes.{name}.g"
+        path.write_text(f"fn main = {{ var data = arr 4 byte; {expr} }}\n")
+        yield Case("bytes." + name, (path,), (f"main:2 {msg} out of bounds", FAULT))
+
+
 def floats():
     path = Path("tests/compiler/floats.g")
     yield Case("float.values", (path,), markers(path, "run"))
@@ -232,7 +251,7 @@ def test(case, compile, row):
 def run(compile):
     OUT.mkdir(parents=True, exist_ok=True)
     rows = {}
-    for case in [*language(), *programs(), *scalars(), *floats(), *layouts()]:
+    for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *layouts()]:
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output))
         if case.output:
@@ -244,7 +263,7 @@ def run(compile):
             print("FAILED", case.name, str(e)[-900:], flush=True)
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    for group in ("lang", "tree", "src", "scalar", "float", "layout"):
+    for group in ("lang", "tree", "src", "scalar", "float", "bytes", "layout"):
         items = [row for name, row in rows.items() if name.startswith(group + ".")]
         print(group, len(items), "negative", sum(r["negative"] for r in items),
               "runnable", sum(r["runnable"] for r in items),
@@ -266,8 +285,8 @@ def run(compile):
                      "tree.tree_counts.cc.app.main", "tree.tree_typewords.cc.lib.main",
                      "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
                      "src.tests.entry_empty.main", "src.tests.grow.main", "src.tests.tree.main", "src.tests.hello.main", "src.tests.panic.main"))
-    required.update(("lang.build_units", "lang.check_match", "lang.check_refs", "tree.tree_unitzero.cc.main"))
-    required.update(name for name in rows if name.startswith(("scalar.", "float.", "layout.")))
+    required.update(("src.tests.compiler.bytes.main", "lang.build_units", "lang.check_match", "lang.check_refs", "tree.tree_unitzero.cc.main"))
+    required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "layout.")))
     required.update(name for name, r in rows.items() if r["negative"])
     assert not [n for n, r in rows.items() if r["status"] == "failed"], report
     missing = [n for n in sorted(required) if n not in rows or rows[n]["status"] == "unsupported"]

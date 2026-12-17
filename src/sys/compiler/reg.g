@@ -68,7 +68,7 @@ fn walk f ref ssa.Func, flow ref Flow, build bool, id int -> bool = {
     } else if v.op != ssa.PHI && v.op != ssa.MEMRESULT then {
       add live v.a
       add live v.b
-      if v.op == ssa.STORE then add live v.c
+      if v.op == ssa.STORE || v.op == ssa.ACAS then add live v.c
     }
   }
   var changed = false
@@ -99,7 +99,7 @@ fn nextuse f ref ssa.Func, pos int, id int -> int = {
     let v = f.values[j]
     if v.op == ssa.CALL then {
       for k in 0..v.b { if f.args[v.a + k] == id then return j }
-    } else if v.a == id || v.b == id || v.op == ssa.STORE && v.c == id then return j
+    } else if v.a == id || v.b == id || (v.op == ssa.STORE || v.op == ssa.ACAS) && v.c == id then return j
     if f.blocks[v.block].ctrl == id || f.lengths[v.block] == id then return j
   }
   f.nv + 1
@@ -154,7 +154,7 @@ fn audit f ref ssa.Func, p ref Plan, flow ref Flow -> bool = {
         for r in 0..FIRST_SLOT { if p.clobber & bit r != 0 then held[r] = 0 }
       } else if v.op != ssa.PHI && v.op != ssa.MEMRESULT then {
         if v.a != 0 && held[p.loc[v.a]] != v.a || v.b != 0 && held[p.loc[v.b]] != v.b then return false
-        if v.op == ssa.STORE && held[p.loc[v.c]] != v.c then return false
+        if (v.op == ssa.STORE || v.op == ssa.ACAS) && held[p.loc[v.c]] != v.c then return false
       }
       if v.ty == ssa.MEM then continue
       let r = p.loc[i]

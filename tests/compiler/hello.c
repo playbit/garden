@@ -29,6 +29,22 @@ int64_t app_ticks(void) {
     return (int64_t)cell_ticks();
 }
 
+int64_t app_walltime(void) {
+    return hcall(SYS_OP_TIME, 0, 0, 0, 0, 0, 0);
+}
+
+/* As in g_randombytes, a data stack is not a permitted hcall target. */
+int64_t app_random(void* dst, int64_t n) {
+    static uint8_t bounce[SYS_RANDOM_MAX];
+    if (n < 1 || n > SYS_RANDOM_MAX)
+        return 0;
+    if (hcall(SYS_OP_RANDOM, (uintptr_t)bounce, (uint64_t)n, 0, 0, 0, 0))
+        return 0;
+    memcpy(dst, bounce, (size_t)n);
+    cell_erase(bounce, (size_t)n);
+    return 1;
+}
+
 int64_t app_monotime(void) {
     return hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
@@ -118,6 +134,20 @@ void app_failure(
             text(" used before initialization\n");
             break;
         }
+        case 19:           text(" std.blit: different lengths\n"); break;
+        case 21:           text(" std.crypto.aes: invalid schedule or block size\n"); break;
+        case 23:           text(" load out of bounds\n"); break;
+        case 24:           text(" store out of bounds\n"); break;
+        case 25:           text(" std.atomic.load out of bounds\n"); break;
+        case 26:           text(" std.atomic.store out of bounds\n"); break;
+        case 27:           text(" std.atomic.add out of bounds\n"); break;
+        case 28:           text(" std.atomic.swap out of bounds\n"); break;
+        case 29:           text(" std.atomic.cas out of bounds\n"); break;
+        case 41:           text(" std.atomic.load misaligned\n"); break;
+        case 42:           text(" std.atomic.store misaligned\n"); break;
+        case 43:           text(" std.atomic.add misaligned\n"); break;
+        case 44:           text(" std.atomic.swap misaligned\n"); break;
+        case 45:           text(" std.atomic.cas misaligned\n"); break;
         case 4 + 256 * 1:  text(" int out of range\n"); break;
         case 4 + 256 * 2:  text(" byte out of range\n"); break;
         case 4 + 256 * 6:  text(" i32 out of range\n"); break;

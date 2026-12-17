@@ -102,6 +102,15 @@ const NEXT int = 38
 const RESOLVE int = 39
 const DISTANCE int = 40
 const FNEG int = 100
+const FITS int = 101
+const BYTEADDR int = 102
+const ALIGNED int = 103
+const BARRIER int = 104
+const ALOAD int = 105
+const ASTORE int = 106
+const AADD int = 107
+const ASWAP int = 108
+const ACAS int = 109
 const GLOBAL int = 41
 const PATHS int = 2 * input.LOCALS + 1
 
@@ -517,6 +526,7 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
+  if id >= input.BLIT && id <= input.FENCE then return bytes.lower f s p op
   if id == input.ASSERT || id == input.TRY then {
     let cond = take s
     guard f s cond true (if id == input.ASSERT then 3 else 10)
@@ -888,7 +898,11 @@ fn validtype f ref Func, v Value -> bool = {
   if k == DATA then return f.entry == 0 && t == PTR && v.imm >= 0
   if k == EXTEND then return t == INT && (x == I32 || x == BYTE)
   if k == SECOND then return t == INT && x == PTR && f.values[v.a].op == CALL
-  if k == MEMRESULT then return t == MEM && f.values[v.a].op == CALL && x != MEM
+  if k == MEMRESULT then return t == MEM && (f.values[v.a].op == CALL || bytes.atomic f.values[v.a].op) && x != MEM
+  if k == FITS then return f.entry == 0 && t == BOOL && x == INT && y == INT && v.imm > 0
+  if k == BYTEADDR then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0
+  if k == ALIGNED then return f.entry == 0 && t == BOOL && x == PTR && (v.imm == 2 || v.imm == 4 || v.imm == 8)
+  if k == BARRIER || bytes.atomic k then return bytes.valid f v
   if k == ARG then {
     if f.entry == 0 then return v.block == 1 && v.imm >= 0 && (input.scalar t || t == PTR)
     if v.imm < 0 || v.imm > (if f.separate then 3 else 2) || v.block != 1 || v.a != 0 then return false
@@ -915,9 +929,17 @@ fn validtype f ref Func, v Value -> bool = {
 
 fn validguard f ref Func, dom ref Dom, b Block, id int -> bool = {
   let v = f.values[id]
-  if v.op == INBOUNDS || v.op == OVERFLOW then {
+  if v.op == BYTEADDR || bytes.atomic v.op then {
+    let p = f.blocks[b.p]
+    let test = f.values[p.ctrl]
+    if v.op != BYTEADDR && input.width v.imm == 8 then return true
+    if p.term != BRANCH || b.q != 0 || p.yes != v.block then return false
+    if v.op == BYTEADDR then return test.op == FITS && test.a == v.b && test.imm == v.imm
+    return test.op == ALIGNED && test.a == v.a && test.imm == f.values[v.a].imm
+  }
+  if v.op == INBOUNDS || v.op == OVERFLOW || v.op == FITS || v.op == ALIGNED then {
     if b.term != BRANCH || b.ctrl != id || id + 1 != b.end then return false
-    let fail = if v.op == INBOUNDS then b.no else b.yes
+    let fail = if v.op == OVERFLOW then b.yes else b.no
     let trap = f.blocks[fail]
     return trap.term == TRAP && trap.site == v.site && trap.first == trap.end && trap.q == 0
   }
@@ -986,6 +1008,10 @@ fn verify f ref Func -> str = {
         }
         if v.ty == MEM then mem = id else if id + 1 >= b.end || f.values[id + 1].op != MEMRESULT then return "missing call memory"
         continue
+      }
+      if v.op == BARRIER || bytes.atomic v.op then {
+        if v.d != mem then return "atomic memory"
+        if v.ty == MEM then mem = id else if id + 1 >= b.end || f.values[id + 1].op != MEMRESULT then return "missing atomic memory"
       }
       if v.op == SECOND && (v.a != id - 2 || f.values[v.a].block != i) then return "call length"
       if v.op == MEMRESULT then {

@@ -1,7 +1,7 @@
 -- A single corpus shared with the independent assembler check.
 fn run target sys.compiler.input.Target = {
   use sys.compiler.arm64 sys.compiler sys.compiler.input sys.compiler.ssa sys.compiler.arm64.fp
-  use sys.compiler.arm64.scalar
+  use sys.compiler.arm64.scalar sys.compiler.arm64.atomic
   var backing = arr arm64.LIMIT byte
   var p = arm64.Buffer { bytes = backing[0..backing.len] }
   assert arm64.begin p target
@@ -61,6 +61,12 @@ fn run target sys.compiler.input.Target = {
   fp.convert p input.F32 input.F64 8 9
   fp.convert p input.INT input.F32 8 9
   fp.convert p input.U64 input.F64 8 9
+  atomic.fits p 4 8 9 10
+  atomic.access p ssa.ALOAD input.I8 8 9 0 0
+  atomic.access p ssa.ASTORE input.U16 0 9 10 0
+  atomic.access p ssa.AADD input.I32 8 9 10 0
+  atomic.access p ssa.ASWAP input.U64 8 9 10 0
+  atomic.access p ssa.ACAS input.I16 8 9 10 11
   var c = arm64.Copies { }
   arm64.assign c 3 4
   arm64.assign c 4 5

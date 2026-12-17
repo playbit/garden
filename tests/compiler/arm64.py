@@ -130,6 +130,21 @@ fmov d1,x16
 fcmp d0,#0.0
 fccmp d0,d1,#0,ge
 fcvtzu x8,d0
+movz x16,#4
+subs x16,x10,x16
+ccmp x9,x16,#2,hs
+cset x8,ls
+ldarb w8,[x9]
+sxtb x8,w8
+stlrh w10,[x9]
+ldaddal w10,w8,[x9]
+sxtw x8,w8
+swpal x10,x8,[x9]
+mov x16,x10
+casalh w16,w11,[x9]
+sxth x16,w16
+cmp x16,x10
+cset x8,eq
 mov x6,x4
 mov x16,x3
 mov x3,x4
@@ -145,7 +160,7 @@ def vectors(log):
     with tempfile.TemporaryDirectory() as directory:
         obj = Path(directory) / "vectors.o"
         out = Path(directory) / "vectors.bin"
-        subprocess.run([*MC, "-filetype=obj", "-o", obj], input=ASSEMBLY, text=True, check=True)
+        subprocess.run([*MC, "-mattr=+lse", "-filetype=obj", "-o", obj], input=ASSEMBLY, text=True, check=True)
         subprocess.run([LLVM / "llvm-objcopy", "-O", "binary", "--only-section=.text", obj, out], check=True)
         expected = [n for n, in struct.iter_unpack("<I", out.read_bytes())]
     assert len(actual) == len(expected), (actual, expected)
