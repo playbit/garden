@@ -667,7 +667,12 @@ do {
                     if selection == "home" {
                         guard let proposal else { throw Failure("Home has no pending request") }
                         say("Home requests sys.garden.main at commit " + proposal)
-                        selected = try entryHashes(c, "sys.garden.main", at: proposal).source
+                        let entry = try entryHashes(c, "sys.garden.main", at: proposal)
+                        // Source reports a binary leaf's content digest in both fields.
+                        guard entry.source != entry.code else {
+                            throw Failure("sys.garden.main is a binary leaf. Review a G system entry.")
+                        }
+                        selected = entry.source
                     } else {
                         selected = try parseHash(selection)
                     }

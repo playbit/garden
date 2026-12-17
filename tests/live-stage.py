@@ -319,6 +319,26 @@ def exercise(profile):
         garden("halt")
         garden("boot", *opts)
         wait(lambda: "init: G root ready" in log(), "B after explicit trial")
+
+        # On this copy only, a binary leaf claims A's retained Source
+        # digest. The operator must not offer to stage A for this commit.
+        leaf = profile / "leaf"
+        (leaf / "sys/garden").mkdir(parents=True)
+        shutil.copyfile(ROOT / "src/prelude.g", leaf / "prelude.g")
+        (leaf / "sys/garden/main.binary.g").write_text(a + "\n")
+        garden("src", "open", "main", "leaf")
+        garden("src", "import", "leaf", leaf)
+        garden("src", "commit", "leaf", "Substitute binary leaf")
+        assert garden("src", "hash", "main", "sys.garden.main").split() == [a, a, "sys.garden.main"]
+        click("Source")
+        click("Use this system on…")
+        wait(lambda: "sys.garden.main at commit" in garden("tree"), "leaf commit")
+        click("This instance")
+        wait(lambda: "Requested local review" in garden("tree"), "leaf proposal")
+        assert "binary leaf" in garden("roots", "home", ok=False)
+        assert headers() == [current, good, trial]
+        print("binary leaf cannot substitute a stored root", flush=True)
+
         build, approval = choice()
         record = struct.pack("<II", 37, 64) + bytes.fromhex(build + approval[3:])
         for message in (record[:-1], record):
