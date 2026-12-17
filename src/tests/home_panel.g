@@ -124,6 +124,25 @@ fn main = {
   assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 2400
   print "home_panel: a mixed-font draft and history fit with the diagnostic\n"
   editor.close ()
+  var wide = buffer byte
+  for b in "-- ⌚\n" { push wide b }
+  for _ in 0..34 {
+    for b in "-- " { push wide b }
+    for _ in 0..170 { push wide 32 }
+    for b in "x\n" { push wide b }
+  }
+  editor.length = wide.len
+  std.blit editor.document[0..wide.len] wide
+  editor.loaded ()
+  editor.note "E008 app.main"
+  ui.describe {
+    panel.view 280
+    editor.view ()
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 2100
+  print "home_panel: long ASCII rows fit beside mixed-font history\n"
+  editor.close ()
   assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245).nodes == 1
   push data.threads data.Thread { state = data.Open }
   assert data.post 1 data.Agent 0 "Agent" message[0..1900]

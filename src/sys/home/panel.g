@@ -141,6 +141,10 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- (messagecost). The sharing dialog's installed list needs three elements
 -- per pin line. Reserve space for the editor's visible rows, selection,
 -- controls and diagnostic, or the whole read-only page.
+-- Bound the 440-point field's row boxes, selections and two partial
+-- packets per row, plus controls. Allow a placement and a source byte
+-- per ASCII glyph across packets. Count the entire field so scrolling
+-- cannot bring unbudgeted rows into view.
 -- A change of face starts another packet. Each non-ASCII scalar
 -- has at least two bytes, enough for a switch and a switch back.
 fn shownfrom t int, panelwidth int -> int = {
@@ -158,8 +162,10 @@ fn shownfrom t int, panelwidth int -> int = {
   if data.refusal.len > 0 then nodes = nodes - (textcost data.refusal panelwidth).nodes
   if editor.phase == editor.Editing then {
     let cost = textcost editor.message (look.max 1 (look.min 800 ui.winw - 40))
-    elements = elements - cost.elements - 128
-    nodes = nodes - cost.nodes - 128
+    let rows = 440 / ui.latin.LINE + 2 + 2 * ui.OVERSCAN
+    let perpacket = std.scene.store.TEXT_MAX / (std.scene.PLACEMENT + 1)
+    elements = elements - cost.elements - 2 * rows - 32
+    nodes = nodes - cost.nodes - 4 * rows - 32 - editor.field.len / perpacket
     for b in editor.code[0..editor.field.len] {
       if b >= 128 then nodes = nodes - 1
       if nodes <= 0 then return data.messages.len
