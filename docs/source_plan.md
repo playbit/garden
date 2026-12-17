@@ -318,13 +318,12 @@ for the whole interaction without host commands. First installation uses managem
    disposable profile. Before switching, verify the selected programs,
    their grants and data compatibility before any mutation. Account for
    earlier named-child data. Keep a supported way back to the checkout.
-   Test the configured [local model](../src/sys/llm.g) and its absence.
-   A direct `prog` edge would make its 33.5 GB weights mandatory at
-   staging. Prepare it separately when configured, check the mounted
-   blob, then start it independently. Have a long-lived supervisor
-   [mint a GPU stream](../src/tests/reopen.g) and replace the client
-   Channel on Home recovery using `sys.llm.Grant`. Keep the outside
-   agent available when the weights are absent.
+   The [optional model](running.md#an-optional-model-on-the-installed-desktop)
+   starts separately under the G supervisor. Its GPU stream survives
+   Home replacement. Before switching, account for checkout profiles
+   that already use local weights. Preserve their choice of agent.
+   Move the optional start to its own retained selection as the
+   [executable catalog retires](#retiring-the-executable-catalog).
    Retire the checkout's desktop role list and
    separate packaging recipe as each adopts the installed root. Keep
    explicit binary boots for tests and platform development. Test
