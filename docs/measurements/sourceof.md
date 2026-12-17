@@ -139,12 +139,11 @@ exports. An unrelated edit took 156.35 ms and no backend job. An attached
 comment edit took 797.97 ms and one job. Subsequent exports in both cases
 took zero jobs.
 
-## New Drawing
+## New Drawing prototype
 
 Built isolated copies of [PR #374](https://github.com/playbit/garden/pull/374)
 at `cebfc4d6`. Host times are medians of 15 interleaved directory builds of
-`sys.home.drawings.main`. These are compilation experiments. The modified
-Home UI and grant handoff have not been exercised on a VM.
+`sys.home.drawings.main`. The later VM run below uses the merged Home.
 
 | Version | Host ms | C bytes | Binary bytes |
 |---|---:|---:|---:|
@@ -152,13 +151,8 @@ Home UI and grant handoff have not been exercised on a VM.
 | Function identity | 182.48 | 11,132,228 | 2,347,820 |
 | Also use declaration identity | 183.63 | 11,131,447 | 2,347,612 |
 
-Set `files.source = sourceof sketch.window.main`. Delete the name query
-and reply, editable-main matching prompt, program conversion and comparison,
-saved Pin pair and commit. The trial removed 36 G lines and added 7 across
-drawings, files and real. Leave the enum tag gap. Keep exact retention,
-checked argument resolution before grants, and the code lookup for dynamic
-spawn. Open and Duplicate follow the recorded entry. Ensure the packaged
-opener remains available independently of any earlier `prog` edge.
+Using `sourceof sketch.window.main` removed 36 G lines and added 7 across
+drawings, files and real in that trial.
 
 The separate type experiment changed a guard and a diagnostic, adding
 three compiler lines and removing two. `sourceof std.open_file.OpenFile`
@@ -168,4 +162,26 @@ and produced different source bytes. Removing the handwritten hex constant
 and two conversions saved another five net lines and 208 binary bytes.
 No additional hashing algorithm or workspace was needed. The choice to
 follow the compiled protocol automatically replaces a manual review point.
-Keep the lookalike refusal test and review protocol changes explicitly.
+The lookalike refusal remains part of the VM test.
+
+## Home with the production compiler
+
+Compared the [drawings launcher](../../src/sys/home/drawings.g) before
+and after removing the moving-name query, code comparison, saved pair and
+handwritten protocol identity. Both use compiler `3ada8e23` on the same Mac.
+One warmup per tree, then 15 pairs of `lang build DIR sys.home.drawings.main`
+in randomized order. Times include reading the directory and emitting C to
+the null device. Sizes are the normal Makefile outputs.
+
+| Launcher | Median ms (quartiles) | C bytes | Flat binary bytes |
+|---|---:|---:|---:|
+| Before | 180.37 (178.88–183.69) | 11,164,789 | 2,354,348 |
+| After | 180.87 (179.02–182.11) | 11,152,294 | 2,349,684 |
+
+The change removed 49 G lines and added 9. The executable shrank by
+4,664 bytes. Build time was within the observed spread. The
+[Home walkthrough](../../tests/home-drawings.py) produced 17 byte-identical
+screenshots before and after. The revised test also moves the ref to a
+different source revision with the same code before the first creation.
+The old launcher failed the retention assertion and the new one passed.
+Both VM boots used the existing executable preloads with networking off.

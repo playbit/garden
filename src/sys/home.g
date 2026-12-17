@@ -107,7 +107,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   if let held = h.gateway then {
     var g = held
     data.live = true
-    if files.requests then files.prepare ()
+    if files.requests then files.ask files.Browse
     data.begin ()
     members { }
     serve w (ref g) (ref h) services
