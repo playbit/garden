@@ -382,6 +382,14 @@ draw straight into a readable encoded P3 drawable, including when a blur
 or blend samples earlier layers. Linear surfaces, the memory Display and
 inspector captures still get a final conversion to premultiplied linear P3.
 
+White at 50% opacity over an opaque black box leaves premultiplied
+encoded RGB 0.5 and alpha 1. Over a clear scene it leaves the same
+RGB with alpha 0.5. On the Mac’s direct `EdrP3` path the window
+supplies black in the second case. Both pixels appear at encoded 0.5.
+The inspector preserves the difference in alpha. Give the scene an
+opaque fill when its background is part of the picture. See the
+[Mac window comparison](measurements/mac-direct-p3.md#partial-coverage).
+
 [W3C blend functions](https://www.w3.org/TR/compositing-1/#blending)
 operate on straight encoded components in the overlap. Soft Light follows
 Figma's choice of branches. For backdrop `b` and source `s`, it adds
