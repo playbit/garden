@@ -839,7 +839,13 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
             try runWithBootReport(proc) { line in
                 if let root, line == "bedrock: boot: system=\(root): no slot holds that root" { missing = true }
                 if line.hasPrefix("bedrock: boot: the root ") {
-                    selected = root.map { line.hasPrefix("bedrock: boot: the root \($0) in slot ") } ?? true
+                    // A return starts the owner in good. Only the following
+                    // attempt of current counts, never a fallback to good.
+                    if root == "previous" {
+                        selected = line.contains(" in slot current, attempt ")
+                    } else {
+                        selected = root.map { line.hasPrefix("bedrock: boot: the root \($0) in slot ") } ?? true
+                    }
                     started = false
                     succeeded = false
                     initCell = nil

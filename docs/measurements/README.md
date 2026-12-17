@@ -37,7 +37,8 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | G pixel tile | 4.093 ns/pixel with byte offsets, 0.313 through a shared u32 view and 0.101 in a private array. Seven boots on M5 Max. Only the byte store has a release barrier. | [Dec 12, typed Memory](typed-memory.md) |
 | Live runtime replacement | Restart one label with edited code in 2.07 ms, switch back in 1.48 ms. One extra 4 KiB page per distinct live alternate runtime on this guest. | [Dec 12, per-cell runtimes](per-cell-runtime.md) |
 | G4 headless boot archive, prepared VM store | Same 408,064 bytes for two roots and the return. Separate management boots for staging and activation. | [Dec 17, reusable boot media](reusable-boot.md) |
-| Offline G4 confirmation | 91,564 bytes for the trusted G first cell, 492,572 bytes including pinned Bedrock. | [Dec 14, G4 confirmation](g4-confirm.md) |
+| Offline G4 confirmation | 88,146 bytes for the trusted G first cell, 492,818 bytes including pinned Bedrock. | [Dec 17, G4 boot images](g4-return.md#recovery-work) · [Dec 14, G4 confirmation](g4-confirm.md) |
+| G4 return after confirmation | One previous desktop with only its root changed retained 114,757 additional logical bytes. | [Dec 17, G4 return](g4-return.md) |
 | Offline G4 workers without an exit listener | 3,612 workers/s, median of three M5 Max boots. One worker slot, 3,303,955 bytes charged at every idle checkpoint. | [Dec 14, G4 workers](g4-worker-churn.md) |
 | Offline G catalog and independent start | One upload per image and 143,360 bytes of retained executable Memory for two G programs. Same counts on three M5 Max boots. | [Dec 14, G installation](g4-install.md) |
 | G first cell, read and check a 71,476-byte staged root | 1.084 ms (0.845–9.165), median of five M5 Max boots. | [Dec 14, G cache reader](g4-cache-reader.md) |

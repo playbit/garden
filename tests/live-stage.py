@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import tempfile
 import uuid
@@ -27,22 +29,8 @@ def exercise(profile):
     (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
     # Occupy cell 1 before init starts Source. Its live index differs from
     # the Source binary's position in the service table.
-    (tree / "system.g").write_text("""fn main ready wchan int = {
-  bedrock platform.BEDROCK
-  let tx, rx = channel int
-  let _ = try spawn prog helper tx
-  assert try recv rx == 1
-  print "system revision " (revision ()) "\\n"
-  sys.desktop.root.run ready (binary platform.SOURCE)
-}
-
-fn helper tx wchan int = {
-  try send tx 1
-  select { until (monotime () + 600000000000) => exit 0 }
-}
-
-fn revision -> int = 1
-""")
+    shutil.copyfile(ROOT / "tests/fixtures/live-stage.g", tree / "system.g")
+    (tree / "studio.g").write_text('fn machines -> str = "Studio"\n')
     # Keep Home named through its persistent visits. It tries the same
     # operator record before presenting. Its connection must refuse it.
     home = tree / "sys/home.g"
@@ -99,14 +87,62 @@ fn revision -> int = 1
     with (profile / "disk.img").open("xb") as f:
         f.truncate(512 << 20)
     disk.symlink_to(profile / "disk.img")
+
+    def manage(compiler=False):
+        garden("boot", *opts, "gateway=0", "source=1", *([] if compiler else ["buildport=0"]),
+               "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+
+    def headers():
+        # Compare every byte, including the bindings and ordered closure.
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(10)
+            sock.connect(str(BUILD / (name + ".sock")))
+            sock.sendall(struct.pack("<II", 19, 0))  # AGENT_ROOTS
+            with sock.makefile("rb") as f:
+                rows = []
+                for i in range(3):
+                    assert struct.unpack("<III", f.read(12)) == (112, 1288, i)
+                    rows.append(f.read(1284)[4:])
+                assert struct.unpack("<IIIIq", f.read(24)) == (107, 16, 19, 0, 3)
+                return rows
+
+    def direct(image, line, *args, interrupt=False):
+        cmd = [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+               "console=hvc0 driver_async_probe=virtio-pci " + line,
+               "2048", "4", "disk=" + str(image), *args]
+        offline = dict(env, GARDEN_BUILD_PORT="0")
+        if interrupt:
+            trace = profile / "cut.log"
+            with trace.open("wb") as f, subprocess.Popen(cmd, env=offline, cwd=ROOT,
+                                                       stdout=f, stderr=f) as proc:
+                try:
+                    wait(lambda: b"return before readiness" in trace.read_bytes() or proc.poll() is not None,
+                         "return before readiness")
+                finally:
+                    proc.kill()
+            text = trace.read_text(errors="replace")
+            assert "return before readiness" in text and "cc-service:" not in text, text
+            return text
+        result = subprocess.run(cmd, env=offline, cwd=ROOT, capture_output=True, text=True, timeout=90)
+        text = result.stdout + result.stderr
+        assert "cc-service:" not in text
+        return text
+
     try:
-        garden("boot", *opts, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        manage(True)
         garden("src", "import", tree)
+        garden("src", "open", "main", "personal")
+        garden("src", "put", "personal", "studio", stdin='fn machines -> str = "Iris Studio"\n')
+        garden("src", "commit", "personal", "Personal name")
+        garden("src", "open", "main", "scratch")
+        garden("src", "put", "scratch", "iris", stdin="fn idea -> int = 71\n")
         a = garden("src", "hash", "main", "system.main").split()[0]
         assert a in garden("stage", a)
         garden("collect")
         garden("activate", a)
         wait(lambda: "current copied to good" in log(), "confirmed desktop")
+        original = headers()[0]
+        assert "saved garden.txt 2 irises" in log()
         before = cell_records(name)
         assert before["source"][0] == 2, before
         first = garden("roots")
@@ -142,10 +178,119 @@ fn revision -> int = 1
         garden("boot", *opts, "buildport=0", "system=" + b)
         wait(lambda: "init: G root ready" in log(), "offline trial")
         assert "Home visit 2" in log()
-        assert "system revision 2" in log() and "current copied to good" not in log()
+        assert "revision 2 Iris Studio" in log() and "current copied to good" not in log()
         assert "cc-service:" not in log()
         garden("roots", ok=False)
         print("offline trial presented without promotion")
+        garden("halt")
+        manage()
+        garden("activate", b)
+        wait(lambda: "current copied to good" in log(), "B confirmation")
+        assert "irises and poppies" in log()
+        garden("halt")
+
+        garden("boot", *opts)
+        wait(lambda: "init: G root ready" in log(), "B")
+        assert c in garden("stage", c, condition(c))
+        garden("halt")
+        manage(True)
+        current, good, trial = headers()
+        assert current == good and current[40:72].hex() == b and trial[40:72].hex() == c
+        unused = profile / "unused"
+        unused.write_bytes(b"discard after staging")
+        garbage = sha256(unused.read_bytes()).hexdigest()
+        assert garbage in garden("push", unused)
+        assert garbage in garden("binaries")
+        garden("collect")
+        garden("halt")
+        # The verified index lists unpinned builds by code. With no
+        # build grant we can compare the exact executable digests.
+        manage()
+        inventory = garden("binaries")
+        assert garbage not in inventory
+
+        def executables(header):
+            count = struct.unpack_from("<I", header, 136)[0]
+            return {header[288 + i*64:320 + i*64].hex() for i in range(count)}
+
+        sizes = dict(re.findall(r"binary ([0-9a-f]{64}): (\d+) bytes", inventory))
+        retained = executables(original)
+        assert retained <= sizes.keys(), (retained - sizes.keys(), inventory)
+        extra = retained - executables(current) - executables(trial)
+        assert original[288:320].hex() in extra
+        print("A-only executable bytes", sum(int(sizes[key]) for key in extra), flush=True)
+        assert headers() == [current, good, trial]
+        print("B confirmed, C prepared, garbage collected, retained", len(retained), "images", flush=True)
+        garden("halt")
+
+        # Cut power on attempt one. Without a GPU the second attempt
+        # fails. Another request must not reset the spent counter.
+        failed = profile / "failed.img"
+        subprocess.run(["cp", "-c", profile / "disk.img", failed], check=True)
+        output = direct(failed, "system=previous", interrupt=True)
+        assert "previous build installed" in output and "current copied to good" not in output, output
+        disk.unlink()
+        disk.symlink_to(failed)
+        manage()
+        spent = bytearray(original)
+        struct.pack_into("<I", spent, 16, 1)
+        assert headers() == [spent, good, trial]
+        garden("halt")
+        output = direct(failed, "")
+        assert f"{a} in slot current, attempt 2" in output and "booting good" in output, output
+        assert "previous requires confirmed current" in direct(failed, "system=previous")
+        manage()
+        struct.pack_into("<I", spent, 16, 2)
+        assert headers() == [spent, good, trial]
+        garden("halt")
+        garden("boot", *opts, "buildport=0")
+        wait(lambda: "init: G root ready" in log(), "B fallback")
+        assert "revision 2 Iris Studio" in log() and "current copied to good" not in log()
+        garden("halt")
+        print("unconfirmed return fell back to B and preserved C", flush=True)
+
+        # Fault injection only. The actual recovery invocation below
+        # receives neither a share nor a binary nor a remembered digest.
+        missing = profile / "missing.img"
+        subprocess.run(["cp", "-c", profile / "disk.img", missing], check=True)
+        target = profile / "share/_build/apps"
+        target.mkdir(parents=True)
+        subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
+                        ROOT / "tests/fixtures/previous-missing.c", profile], check=True)
+        shutil.copyfile(profile / "app.bin", target / "init.bin")
+        assert "removed executable" in direct(missing, "share=garden -- /garden/_build/apps/init.bin",
+                                              "share=" + str(profile / "share"))
+        refused = direct(missing, "system=previous")
+        assert "previous executable missing or corrupt" in refused, refused
+        disk.unlink()
+        disk.symlink_to(missing)
+        manage()
+        assert headers() == [current, good, trial]
+        garden("halt")
+        print("missing A executable refused before mutation", flush=True)
+
+        disk.unlink()
+        disk.symlink_to(profile / "disk.img")
+        garden("boot", *opts, "buildport=0", "system=previous")
+        wait(lambda: "current copied to good" in log(), "A confirmation")
+        assert "previous build installed" in log() and "cc-service:" not in log()
+        assert "revision 1 Iris Studio" in log() and "reopened garden.txt 2 irises and poppies" in log()
+        assert "71" in garden("src", "show", "scratch", "iris.idea")
+        assert "Iris Studio" in garden("src", "show", "main", "studio.machines")
+        assert garden("src", "hash", "main", "system.main").split()[0] == c
+        garden("halt")
+        manage()
+        assert headers() == [original, original, trial]
+        garden("halt")
+        print("exact A confirmed offline with C pending, newer file, personal source and draft", flush=True)
+
+        garden("boot", *opts, "buildport=0", "system=previous")
+        wait(lambda: "current copied to good" in log(), "B reconfirmation")
+        assert "revision 2 Iris Studio" in log() and "cc-service:" not in log()
+        garden("halt")
+        manage()
+        assert headers() == [current, good, trial]
+        print("confirmation rotated previous to B")
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, env=env,
                        capture_output=True, timeout=30)

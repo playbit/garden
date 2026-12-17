@@ -1390,6 +1390,7 @@
 #define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
 /* An automatic boot of current: init may confirm the source build on readiness. */
 #define SYS_BOOT_WORDS_PROMOTE  4
+#define SYS_BOOT_WORDS_PREVIOUS 8 /* system=previous: ask the confirmed owner before starting */
 #define SYS_BOOT_WORDS_AP_SETUP 2 /* explicitly enable AP provisioning through the agent */
 #define SYS_BOOT_WORDS_ROOT     1 /* WORDS: a boot from the boot space; cell is the slot */
 

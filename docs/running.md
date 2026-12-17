@@ -674,6 +674,20 @@ Activation still requires the management boot. Run
 `python3 tests/live-stage.py` for stale approval, a moving ref, authority
 checks, collection and an offline boot of the staged system.
 
+On a stopped development instance, return to the previous confirmed
+source build on the same Bedrock and C init with
+
+```sh
+garden boot -n NAME offscreen=1 network=0 buildport=0 system=previous
+```
+
+Use this only with compatible data. The older program reopens today's
+files. It leaves Source refs, drafts and the prepared trial in place.
+A successful confirmation makes the system you left the next previous
+choice. Use the option for one boot only. This requires neither a gateway
+in the outgoing system nor a management boot. The G-only headless first
+cell does not maintain a previous choice. [Boot sequence](source.md#staging-and-boot)
+
 Run `python3 tests/desktop-start.py` after `gmake` for a cold client start,
 explicit cache hit, edit and replacement, failed build, reboot, vault-backed
 retirement and a modified gateway. The test replaces a client under

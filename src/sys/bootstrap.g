@@ -170,6 +170,7 @@ fn main events rchan std.instance.Boot = {
     }
   }
   assert words.flags & 1 != 0 && words.code == 0
+  if words.flags & 8 != 0 then panic "bootstrap: no retained build"
   var slots = if let h = words.space then h else panic "missing boot Space"
   var authority = if let h = grants.instance then h else panic "missing Instance"
   var closure = try selected slots words.index

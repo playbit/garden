@@ -140,7 +140,7 @@ static int64_t       gpu_cell = NONE;
 static int64_t       to_ap;
 static int64_t       build_port;
 static uint8_t source_digest[32], bootstrap_digest[32], bedrock_digest[32], offline_digest[32];
-static bool    promote_source;
+static bool    promote_source, return_previous;
 static uint8_t gateway_code[32], vault_code[32], clipboard_code[32];
 /* A source slot starts #system in slot zero. Its bootstrap writer has no
  * path to the management Channel, even when it names the local gateway. */
@@ -1327,6 +1327,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             root_boot = (m->flags & SYS_BOOT_WORDS_ROOT) != 0;
             ap_setup = (m->flags & SYS_BOOT_WORDS_AP_SETUP) != 0;
             root_slot = m->cell;
+            return_previous = (m->flags & SYS_BOOT_WORDS_PREVIOUS) != 0;
             promote_source = (m->flags & SYS_BOOT_WORDS_PROMOTE) != 0;
             pending_program_assets = m->flags >> SYS_BOOT_PROGRAM_SHIFT;
             if (root_boot && (root_slot >= SYS_BOOT_SLOTS || binaries_wanted != 0 || words[0] != 0))
@@ -4946,7 +4947,7 @@ struct root_line {
 static uint8_t* slots; /* the boot space's blocks, mapped at a boot from it (root_binaries), */
                        /* or else at the first request that needs them */
 static uint8_t slot_save[SYS_BLOCK_SIZE]; /* a slot as it was, until the commit that changed it */
-static uint8_t slot_hashes[SYS_BOOT_SLOTS * (2 + 2 * BOOT_PROGRAMS_MAX)][SHA256_SIZE];
+static uint8_t slot_hashes[(SYS_BOOT_SLOTS + 1) * (2 + 2 * BOOT_PROGRAMS_MAX)][SHA256_SIZE];
 _Static_assert(BOOT_PROGRAMS_MAX >= ROOT_ROLES, "room for either slot format");
 static uint32_t slot_hash_count; /* the hashes the slots name, for a collection */
 
@@ -5020,8 +5021,7 @@ static int slot_empty(uint32_t k) {
 }
 
 /* Whether slot k's header says it holds a root; Bedrock checks the rest. */
-static int slot_root(uint32_t k) {
-    const struct sys_boot_slot* s = slot_at(k);
+static int root_header(const struct sys_boot_slot* s) {
     if (s->magic != SYS_BOOT_SLOT_MAGIC || s->state != SYS_BOOT_SLOT_ROOT)
         return 0;
     if (s->version == SYS_BOOT_SLOT_SOURCE) {
@@ -5032,6 +5032,43 @@ static int slot_root(uint32_t k) {
         return !memcmp(binding, s->binding, sizeof binding);
     }
     return s->version == SYS_BOOT_SLOT_VERSION && s->line_len < SYS_BOOT_LINE_MAX;
+}
+
+static int slot_root(uint32_t k) {
+    return root_header(slot_at(k));
+}
+
+/* Only a change of program on the same foundation. Bedrock already
+ * checked both inline binaries in good. Reuse them in place. */
+static bool same_owner(const struct sys_boot_slot* a, const struct sys_boot_slot* b) {
+    return a->version == SYS_BOOT_SLOT_SOURCE && b->version == SYS_BOOT_SLOT_SOURCE
+        && a->bedrock_size == b->bedrock_size && a->init_size == b->init_size
+        && !memcmp(a->bedrock_hash, b->bedrock_hash, 32) && !memcmp(a->init_hash, b->init_hash, 32);
+}
+
+/* One entry in init's index, outside the binary and public pin prefixes.
+ * Only a confirmation writes it. Key by the successor's exact binding
+ * so a different owner changing good cannot make a stale choice live. */
+static int64_t previous_read(struct sys_boot_slot* previous) {
+    const struct sys_boot_slot* good = slot_at(SYS_BOOT_SLOT_GOOD);
+    if (good->version != SYS_BOOT_SLOT_SOURCE || !root_header(good))
+        return KV_E_NOTFOUND;
+    int64_t t = cache_read();
+    if (t < 0)
+        return t;
+    uint8_t key[33] = { 'r' };
+    memcpy(key + 1, good->binding, 32);
+    const uint8_t* value;
+    int64_t        n = kv_get(cache, t, key, sizeof key, &value);
+    if (n == sizeof *previous)
+        memcpy(previous, value, sizeof *previous);
+    cell_assert(kv_end_read(cache, t) == 0);
+    if (n < 0)
+        return n;
+    if (n != sizeof *previous || !root_header(previous) || previous->attempts
+        || !same_owner(previous, good) || !memcmp(previous->binding, good->binding, 32))
+        return KV_E_CORRUPT;
+    return 0;
 }
 
 /* A boot from the boot space: the line of the slot Bedrock booted, read from
@@ -5153,15 +5190,17 @@ static int64_t slot_hashes_load(void) {
     if (slots_map() == NULL) {
         return SYS_E_FULL;
     }
-    for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
-        if (slot_empty(k)) {
+    struct sys_boot_slot previous;
+    int64_t              found = previous_read(&previous);
+    if (found < 0 && found != KV_E_NOTFOUND)
+        return found;
+    for (uint32_t k = 0; k < SYS_BOOT_SLOTS + (found == 0); k++) {
+        if (k < SYS_BOOT_SLOTS && slot_empty(k))
             continue;
-        }
-        if (!slot_root(k)) {
-            return SYS_E_INVALID; /* a header this init does not read: another version's */
-        }
-        const struct sys_boot_slot* s = slot_at(k);
-        struct root_line            r;
+        const struct sys_boot_slot* s = k == SYS_BOOT_SLOTS ? &previous : slot_at(k);
+        if (!root_header(s))
+            return SYS_E_INVALID;
+        struct root_line r;
         memcpy(slot_hashes[slot_hash_count++], s->bedrock_hash, SHA256_SIZE);
         memcpy(slot_hashes[slot_hash_count++], s->init_hash, SHA256_SIZE);
         if (s->version == SYS_BOOT_SLOT_SOURCE) {
@@ -5272,12 +5311,11 @@ static int64_t stage_write(struct sys_boot_slot* h) {
 }
 
 /* A source system has the image's public assets at boot, before any filesystem. */
-static int64_t stage_program_image(int64_t o, const uint8_t code[32], bool root) {
-    if (objects[o].size > SYS_PROGRAM_SIZE_MAX)
+static int64_t stage_program_image(int64_t mem, uint64_t size, const uint8_t code[32], bool root) {
+    if (size > SYS_PROGRAM_SIZE_MAX)
         return INIT_E_TOOBIG;
     struct sys_mem_info info;
-    const uint8_t*      image = cell_mem_map(objects[o].mem, &info);
-    uint64_t            size = objects[o].size;
+    const uint8_t*      image = cell_mem_map(mem, &info);
     struct sys_program  trailer;
     if (!image)
         return SYS_E_FULL;
@@ -5348,7 +5386,7 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
             return o;
         if (!i && !memcmp(build.meta.bedrock, no_bedrock, 32))
             return SYS_E_UNSUPPORTED;
-        r = stage_program_image(o, h->programs[i].code, i == 0);
+        r = stage_program_image(objects[o].mem, objects[o].size, p->code, i == 0);
         if (r < 0)
             return r;
         memcpy(p->binary, build.meta.binary, 32);
@@ -5465,6 +5503,57 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
     return stage_write(&h);
 }
 
+/* Replacing just the header requires identical, checked inline regions. */
+static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes) {
+    struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
+    int64_t               res = cell_space_prepare(current);
+    if (res < 0)
+        return res;
+    memcpy(slot_save, current, bytes);
+    if (current != target)
+        memcpy(current, target, bytes);
+    current->attempts = 0;
+    res = slots_commit();
+    if (res < 0) {
+        memcpy(current, slot_save, bytes);
+        return slots_restored(res);
+    }
+    return res;
+}
+
+/* The boot request reaches good before any selected program, with the
+ * only boot writer. Check the whole closure from committed snapshots.
+ * A failed read must not repair or retire anything in the cache. */
+static void restore_previous(void) {
+    struct sys_boot_slot target;
+    if (!root_boot || root_slot != SYS_BOOT_SLOT_GOOD || !slots_map()
+        || memcmp(slot_at(SYS_BOOT_SLOT_CURRENT), slot_at(SYS_BOOT_SLOT_GOOD), SYS_BLOCK_SIZE))
+        fail("previous requires confirmed current");
+    if (previous_read(&target) < 0)
+        fail("no previous build for good");
+    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
+    for (uint32_t i = 0; i < target.program_count; i++) {
+        const struct sys_boot_program* p = &target.programs[i];
+        int64_t                        size;
+        int64_t                        mem = cell_cached_program(p->binary, &size);
+        if (mem < 0)
+            fail("previous executable missing or corrupt");
+        const uint8_t* image = cell_mem_map(mem, NULL);
+        if (!image || size < SYS_BINARY_RUNTIME + SHA256_SIZE
+            || memcmp(image + SYS_BINARY_RUNTIME, boot + SYS_BINARY_RUNTIME, SHA256_SIZE))
+            fail("previous runtime unavailable");
+        if ((!i || memcmp(p->code, p->binary, 32))
+            && stage_program_image(mem, (uint64_t)size, p->code, i == 0) < 0)
+            fail("previous program or assets unavailable");
+        drop(mem);
+    }
+    if (write_current(&target, sizeof target) < 0)
+        fail("cannot commit previous build");
+    SAY("init: previous build installed in current\n");
+    hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, SYS_HALT_RESTART, 0, 0, 0, 0);
+    fail("INSTANCE_HALT returned");
+}
+
 /* ACTIVATE: the slot holding root, trial, good or current, copied to
  * current with no attempts and committed: 0, or the refusal with current
  * as it was. The caller restarts the run. */
@@ -5486,21 +5575,39 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
     if (k < 0) {
         return INIT_E_NOBINARY;
     }
-    uint8_t* current = (uint8_t*)slot_at(SYS_BOOT_SLOT_CURRENT);
-    int64_t  res = cell_space_prepare(current);
-    if (res < 0)
-        return res;
-    memcpy(slot_save, current, SYS_BLOCK_SIZE);
-    if (k != SYS_BOOT_SLOT_CURRENT) {
-        memcpy(current, slot_at((uint32_t)k), SYS_BLOCK_SIZE);
+    return write_current(slot_at((uint32_t)k), SYS_BLOCK_SIZE);
+}
+
+/* Rotate the single previous header in the same SYNC as good. As for
+ * entries_delete, save the index meta page in case that commit fails. */
+static int64_t remember_previous(
+    const struct sys_boot_slot* current, const struct sys_boot_slot* good) {
+    int64_t r = cache_open();
+    if (r < 0)
+        return r;
+    int64_t w = cache_writer();
+    if (w < 0)
+        return w;
+    struct kv_cursor c;
+    uint8_t          key[33] = { 'r' };
+    r = kv_seek(cache, w, &c, key, 1);
+    if (!r && c.key[0] == 'r') {
+        if (c.key_len != sizeof key)
+            return cache_abort(w, KV_E_FORMAT);
+        memcpy(key, c.key, sizeof key);
+        r = kv_del(cache, w, key, sizeof key);
     }
-    slot_at(SYS_BOOT_SLOT_CURRENT)->attempts = 0;
-    res = slots_commit();
-    if (res < 0) {
-        memcpy(current, slot_save, SYS_BLOCK_SIZE);
-        return slots_restored(res);
+    if (r < 0 && r != KV_E_NOTFOUND)
+        return cache_abort(w, r);
+    if (same_owner(current, good) && root_header(good) && !good->attempts) {
+        memcpy(key + 1, current->binding, 32);
+        r = kv_put(cache, w, key, sizeof key, (const uint8_t*)good, sizeof *good);
+        if (r < 0)
+            return cache_abort(w, r);
     }
-    return res;
+    memcpy(meta_before, cache->base, sizeof meta_before);
+    cell_assert(kv_commit(cache, w) >= 0);
+    return 0;
 }
 
 /* GOOD: current copied to good, both with no attempts, committed: 0, or
@@ -5524,6 +5631,15 @@ static int64_t good(void) {
     res = cell_space_prepare(g);
     if (res < 0)
         return slots_restored(res);
+    const struct sys_boot_slot* old = slot_at(SYS_BOOT_SLOT_GOOD);
+    bool                        rotate =
+        old->version == SYS_BOOT_SLOT_SOURCE
+        && (current->version != SYS_BOOT_SLOT_SOURCE || memcmp(old->binding, current->binding, 32));
+    if (rotate) {
+        res = remember_previous(current, old);
+        if (res < 0)
+            return slots_restored(res);
+    }
     uint32_t attempts = current->attempts;
     memcpy(slot_save, g, SYS_BLOCK_SIZE);
     memcpy(g, current, SYS_BLOCK_SIZE);
@@ -5533,6 +5649,8 @@ static int64_t good(void) {
     if (res < 0) {
         memcpy(g, slot_save, SYS_BLOCK_SIZE);
         current->attempts = attempts;
+        if (rotate)
+            res = entries_restore(cache, res);
         return slots_restored(res);
     }
     return res;
@@ -7245,6 +7363,8 @@ void cell_main(const struct sys_boot_info* boot) {
     read_boot();
     self_look();
     init_data = cell_root();
+    if (return_previous)
+        restore_previous();
     if (root_boot && slots_map() && slot_root(root_slot)
         && slot_at(root_slot)->version == SYS_BOOT_SLOT_SOURCE)
     {

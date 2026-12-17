@@ -192,6 +192,16 @@ def exercise(tmp, name, packaged):
         report(select(first, "good", "first", trial=False))
         report(select("ff" * 32, None))
         manage()
+        # Return with no desktop, gateway or compiler. The CLI must
+        # distinguish the owner's boot from the subsequent attempt.
+        assert f"committed {second} to current" in garden("activate", second)
+        assert "current copied to good" in wait_off()
+        returned = garden("boot", "console=1", "network=0", "buildport=0", "system=previous")
+        report(returned)
+        assert f"{first} in slot current, attempt 1" in returned, returned
+        assert "G4 child: first edition" in returned and "current copied to good" in returned
+        assert "cc-service:" not in returned
+        manage()
         # Name now points at the second source. Stage the first closure again by S.
         assert first in garden("stage", first)
         # All three slots now carry S. A trial must exercise the staged build.

@@ -1004,7 +1004,26 @@ the running Bedrock.
    [boot Space contract](store.md#the-boot-space) governs exact selection,
    attempt write failure, confirmation, GPU ring return and restart on
    first-cell exit. There is no hang timer. A hung root needs another
-   boot. Restage a root that has left all three slots.
+   boot.
+5. **Return after confirmation.** `system=previous` asks the installed
+   owner in good to restore its immediate predecessor before starting
+   any program. This works between source systems with the same Bedrock
+   and C first cell. Current must still duplicate good. The owner looks
+   up good's exact binding, checks the retained header, reads every
+   executable by digest and checks the embedded runtime, G trailers and
+   public assets. It replaces current's header and restarts once without
+   the request. The ordinary attempts and readiness rules apply.
+   A missing entry or dependency refuses the return. Other builds that
+   have left all three slots need staging again.
+
+```mermaid
+flowchart LR
+  B["B confirmed, A retained, C prepared"] -->|system=previous| Check[Installed owner in good]
+  Check -->|Refusal| B
+  Check -->|Commit current| Attempt["A current, B good, C prepared"]
+  Attempt -->|Readiness and one commit| A["A confirmed, B retained, C prepared"]
+  Attempt -->|Attempts spent| F["Boot B from good, leave C prepared"]
+```
 
 Add keeps the installation across AP reconnects. If the link ends after
 the last object but before END, Source can verify the closure on retry
