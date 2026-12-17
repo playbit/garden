@@ -291,6 +291,12 @@ def run(out, tree):
     garden("halt")
     boot()
     wait("Choose a drawing")
+    assert garden("src", "status", pin).startswith("on-demand ")
+    click("Cypress Bay")
+    assert capture("restart") == saved
+    wait('"Sketch"')
+    tap(512, 56)
+    wait("Choose a drawing")
     # The cached executable is still present. It must not substitute for
     # missing source or redirect the alias to the new main.
     garden("src", "drop", pin)

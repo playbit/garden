@@ -73,7 +73,7 @@ cold, 54.5 ms on restart.
 * **Create.** Home uses the source identity compiled into it by
   `sourceof`. Five full walks of Sketch each visit 1,600 objects
   (551,993 encoded bytes). The first two come from [retaining the
-  default](../../lang/share.c#L468) and [refreshing asset
+  default](../../lang/share.c#L533) and [refreshing asset
   holds](../../apps/source_assets.h#L236). The refresh walks both
   probes too. Home checks the pinned opener before [creating the
   file](../../src/sys/home/drawings.g#L324) and again for the
@@ -98,5 +98,5 @@ cold, 54.5 ms on restart.
   [fresh key](../../host/macos/compilerboot.swift#L65) both bindings
   miss even though the bytes are still on disk. The volume search
   now also examines 62 candidates and hashes 49 in retained Sketch
-  before main. The Sketch search
-  finds the saved opener despite the code edit on main.
+  before main. The Sketch search finds the saved opener despite the
+  code edit on main.
