@@ -1,5 +1,6 @@
 """Native compiler acceptance tests. Run from the repository root after gmake."""
 import hashlib
+import arm64
 from pathlib import Path
 import socket
 import struct
@@ -86,7 +87,17 @@ def check(peer, bodies):
         assert request(peer, target, data, mode=mode) == hashlib.sha256(data).digest()
     shifted = export(BUILD / "shifted", STOCK.replace("src[i]", "src[i + 1]"))
     assert request(peer, target, shifted, mode=3) == hashlib.sha256(shifted).digest()
+    web = Path("_build/web/native/target.bin").read_bytes()
+    assert target[:4] != web[:4]
+    for name, data in bodies.items():
+        for profile, desc in (("native", target), ("web", web)):
+            page = request(peer, desc, data, mode=4)
+            assert page == request(peer, desc, data, mode=4)
+            insns = arm64.decode(page, desc)
+            (BUILD / name / (profile + ".bin")).write_bytes(page)
+            print(name, profile, len(insns), "instructions", hashlib.sha256(page).hexdigest())
     data = bodies["stock"]
+    request(peer, target[:8] + bytes(4) + target[12:], data, error="target", mode=4)
     request(peer, target, data[:-1], error="length")
     bad = bytearray(data)
     struct.pack_into("<I", bad, 8 + 16 + 4, 33)
@@ -126,6 +137,7 @@ def trial(bodies):
             output = log.read()
             assert b"compiler: done" in output and b"cc-service:" not in output
             assert b": fault " not in output
+            arm64.vectors(output)
             assert output.count(b"passed 77338 cases") == 6
             for line in output.splitlines():
                 if line.startswith((b"entry ", b"corpus ")):
@@ -141,5 +153,6 @@ def trial(bodies):
 
 if __name__ == "__main__":
     subprocess.run(["gmake", BUILD / "export", BUILD / "target.bin"], check=True)
+    subprocess.run(["gmake", "TARGET=web", "_build/web/native/target.bin"], check=True)
     trial(fixtures())
     print("native compiler inputs passed")

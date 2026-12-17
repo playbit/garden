@@ -1,24 +1,32 @@
 -- The parent owns the disposable test port. Each compiler cell gets just
 -- a read-only clone of one request and a separate reply channel.
 fn compile request cap Memory, n int, reply wchan arr byte = {
-  use sys.compiler.input
+  use sys.compiler
   let bytes = map slice byte request
   let mode = int bytes[34]
   let data = bytes[35..n]
-  let why = input.check data
+  let why = compiler.input.check data
   if why.len != 0 then {
     try send reply (copy why)
     return
   }
-  let target = input.Target { int (load u32 bytes 0), int (load u32 bytes 4), int (load u32 bytes 8), int (load u32 bytes 12), bytes[16..34] }
+  let target = compiler.input.Target { int (load u32 bytes 0), int (load u32 bytes 4), int (load u32 bytes 8), int (load u32 bytes 12), bytes[16..34] }
   if target.header != target.tag.len + 4 + 3 * 15 || target.page <= 0 || target.base % 4 != 0 || target.isa == 0 then {
     try send reply (copy "bad target")
     return
   }
-  if mode == 1 then ssa.check data
-  var f = sys.compiler.ssa.Func { }
+  if mode == 1 then {
+    ssa.check data
+    arm64.run target
+  }
+  var page = compiler.arm64.Page { }
+  if mode == 4 && !compiler.arm64.begin page target then {
+    try send reply (copy "bad ARM64 target")
+    return
+  }
+  var f = compiler.ssa.Func { }
   for entry in 1..4 {
-    let err = sys.compiler.ssa.build f data entry
+    let err = compiler.ssa.build f data entry
     if err.len != 0 then {
       print "compiler entry " entry " failed: " err "\n"
       try send reply (copy err)
@@ -29,6 +37,16 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
       corpus.run f (mode == 2)
     }
     if mode == 3 && entry == 2 then corpus.fault f
+    if mode == 4 && !compiler.arm64.emit page f then {
+      print "encoder entry " entry " error " page.error "\n"
+      try send reply (copy "ARM64 emission failed")
+      return
+    }
+  }
+  if mode == 4 then {
+    try send reply (copy "")
+    try send reply (copy page.bytes[0..page.size])
+    return
   }
   let digest = sha256 data
   try send reply (copy "")
@@ -61,7 +79,12 @@ fn main startup cap Mailbox = {
       let data = try recv result
       store header 0 (u32 data.len)
       try send tx (copy header[0..4])
-      try send tx data
+      var pos = 0
+      while pos < data.len {
+        let end = if data.len - pos > 4000 then pos + 4000 else data.len
+        try send tx (copy data[pos..end])
+        pos = end
+      }
     }
     for _ in result { panic "extra compiler reply" }
   }
