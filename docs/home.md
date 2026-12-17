@@ -894,7 +894,8 @@ filesystem's normal fault rules. Home and its clients send positioned
 glyphs with the face's content hash. [Mapped font faces](scene.md#33-shape-coverage-paint)
 
 The kit hashes a line’s UTF-8 bytes and normalized weight, then checks the
-weight and compares the bytes before sharing the run. The same line can move
+weight, letter spacing and bytes before sharing the run. Window titles
+use `cutspaced` with 0.02 em between shaped clusters. The same line can move
 under another key or be shown by two elements without shaping again.
 A wrapped line keeps the end of each row and the start of the next at its
 last width. Height and drawing read those same boundaries. Changing the
@@ -1380,9 +1381,10 @@ handle for each view. Closing the input and waiting for that view lets
 the program finish its edits before Home checks the save. The program
 can give a fresh view to the same owner after a failure.
 
-**New Drawing** initially uses `sketch.window.main`. Home retains that
-source after matching the packaged code, checks the declaration against the
-`OpenFile` source hash built into Home and creates a header-only file.
+**New Drawing** uses [`sourceof sketch.window.main`](lang.md#source-identity)
+from the launcher build. Home retains that exact closure on demand, checks
+its argument against `sourceof std.open_file.OpenFile` and creates a
+header-only file. The current contents of `main` cannot change that choice.
 The same open path applies to creations and copies. An existing session selects its
 own opening hash. An unsupported declaration, missing pin or unavailable
 executable fails the open. This experiment supplies binaries in the boot

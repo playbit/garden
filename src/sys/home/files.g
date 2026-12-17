@@ -35,26 +35,9 @@ global field std.ui.Field
 global editing Action
 global focus bool
 global source arr 32 byte
-global code arr 32 byte
 
--- Ask for an exact local source closure before creating the first file.
--- Once pinned, reopening never consults a moving name.
-fn prepare = {
-  pending = Browse
-  busy = true
-  if std.ap.equal source (arr 32 byte) then {
-    if real.queue real.AskDrawing 0 "sketch.window.main" "main" "" then return
-  } else {
-    dispatch Browse
-    return
-  }
-  done (Some std.fs.Busy)
-}
-
-fn resolved result int, text str = {
-  if result == 0 && text.len >= 130 && text[64] == 32 && look.ishex text[0..64] && look.ishex text[65..129] && std.ap.equal code (look.unhex text[65..129]) then source = look.unhex text[0..64]
-  dispatch Browse
-}
+-- Only the live desktop services the gateway and file replies.
+fn available -> bool = if requests then data.live else false
 
 fn retained result int, text str = {
   if result == 0 && real.starts text "ready locally" then dispatch pending else done (Some std.fs.Unavailable)
@@ -255,11 +238,11 @@ fn listing = {
 global choice Entry
 
 fn browser w int = {
-  use std.ui std.ui.icons std.ap
+  use std.ui std.ui.icons
   ui.box { row = true, w = ui.FILL, h = 42, padx = 8, gap = 8, across = ui.Center } {
     if button HOME "Home" icons.ChevronLeft false then frame.open frame.HOME
     ui.rect { w = ui.FILL }
-    if !ap.equal source (arr 32 byte) && button 2 "New Drawing" icons.Plus true then edit Create ""
+    if button 2 "New Drawing" icons.Plus true then edit Create ""
   }
   ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
   listing ()
@@ -272,10 +255,7 @@ fn browser w int = {
   if busy then ui.box { padx = 10, pady = 12 } {
     ui.text "Opening…" look.BLACK
   } else if selected.id == 0 then ui.box { w = ui.FILL, padx = 10, pady = 12, gap = 6 } {
-    if ap.equal source (arr 32 byte) then {
-      ui.para "Import the matching Sketch source into main to start drawing." look.BLACK
-      if button 7 "Check Source" icons.Reload false then prepare ()
-    } else ui.text (if rows.len == 0 then "Choose New Drawing to begin." else "Choose a drawing or start a new one.") look.BLACK
+    ui.text (if rows.len == 0 then "Choose New Drawing to begin." else "Choose a drawing or start a new one.") look.BLACK
   } else if editing == Browse then {
     if selected.desktop then for item in rows {
       if item.id == original then ui.box { row = true, w = ui.FILL, padx = 10, pady = 5, gap = 6 } {

@@ -276,8 +276,9 @@ int graph_model_load(struct graph* g, uint32_t n, const uint8_t hash[32]);
 int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve);
 /* Verify a stored tree and its mirror limits before advancing a ref. */
 int graph_tree_valid(struct graph* g, const uint8_t root[32]);
-/* After graph_tree_read, a read-only build needs just the unit, checker and
- * passes. It may overwrite the model and object buffers until graph_end. */
+/* This buffer overlaps the model and object buffers. After graph_tree_read,
+ * keep the model intact while checking the bound unit: sourceof reads it.
+ * Reparsing the files detaches the unit before a build reuses this space. */
 uint8_t* graph_emit_buffer(struct graph* g, size_t bytes);
 /* Parse and resolve the edited model. 0, or the status said. */
 int graph_edit_read(struct graph* g);

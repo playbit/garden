@@ -1314,8 +1314,12 @@ fn cut s str, color u64, along Alignment = cutat s color along (latin.medium ())
 fn cuttitle s str, color u64, along Alignment = cutat s color along (latin.semibold ()) latin.SIZE64
 
 -- A cut line (cut) at the weight coord.
-fn cutat s str, color u64, along Alignment, coord int, em64 int = {
-  let i = latin.line s color NOWRAP coord
+fn cutat s str, color u64, along Alignment, coord int, em64 int = cutspaced s color along coord em64 0
+
+-- Extra space between clusters, from zero to one em in thousandths.
+fn cutspaced s str, color u64, along Alignment, coord int, em64 int, spacing int = {
+  assert spacing >= 0 && spacing <= 1000
+  let i = latin.spacedline s color NOWRAP coord spacing
   if i < 0 then return
   els[i].em64 = em64
   els[i].cut = true

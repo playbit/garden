@@ -1466,6 +1466,8 @@ static int stored_unit(struct graph* g) {
         out_put(g->err, "lang: invalid stored source tree\n");
         return 0;
     }
+    if (g->m->bound_defs)
+        g->u.bound = g;
     return 1;
 }
 

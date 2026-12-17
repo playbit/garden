@@ -65,6 +65,7 @@ void unit_parse_begin(struct unit* u) {
         next = (char*)(u->tok_local + ((u->tok_count + 1) & ~1u));
     }
     u->nodes = (void*)next;
+    u->bound = NULL;
     u->node_count = 0;
     u->node_room = u->grow ? 0 : AST_NODES_MAX;
     u->made_nodes = 0;
@@ -157,13 +158,13 @@ static int roots(struct checker* ck, const char* name) {
 /* The definition and what it reaches checked, then its two hashes.
  * The stacks and coroutine passes are not run: a hash does not say that
  * the program builds. */
-static int check_hash_root(struct checker* ck, const char* name) {
+static int check_hash_root(struct checker* ck, char* after, const char* name) {
     if (!roots(ck, name)) {
         return 2;
     }
     uint32_t root = ck->root;
     ck->root = 0; /* hash dependencies do not share a slot declaration */
-    if (program_reach(ck) != 0 || check(ck) != 0) {
+    if (program_reach(ck, after) != 0 || check(ck) != 0) {
         return 1;
     }
     check_structural(ck);
@@ -172,14 +173,14 @@ static int check_hash_root(struct checker* ck, const char* name) {
 }
 
 int run_code_hash(struct checker* ck, char* after, const char* name, uint8_t digest[32]) {
-    int status = check_hash_root(ck, name);
+    int status = check_hash_root(ck, after, name);
     return status ? status
                   : hash_code((struct hasher*)(void*)after, ck, ck->root, digest) != HASH_OK;
 }
 
 int run_hash(
     struct checker* ck, char* after, const char* name, const uint8_t* source, struct out* out) {
-    int status = check_hash_root(ck, name);
+    int status = check_hash_root(ck, after, name);
     if (status)
         return status;
     uint32_t root = ck->root;
@@ -255,7 +256,7 @@ int run_program(struct checker* ck, char* after, const char* name, int bld, stru
     if (!roots(ck, name)) {
         return 2;
     }
-    if (program_reach(ck) != 0) {
+    if (program_reach(ck, after) != 0) {
         return 1;
     }
     uint32_t errors = program_check(
@@ -298,7 +299,7 @@ int run_runtime(struct checker* ck, char* after, struct out* out) {
         exports[i] = ck->root;
     }
     ck->root = 0;
-    if (program_reach(ck) || check_program_types(ck))
+    if (program_reach(ck, after) || check_program_types(ck))
         return 1;
     uint32_t view = type_new(ck, TY_VIEW, TY_BYTE, 0);
     uint32_t str = type_new(ck, TY_SLICE, TY_BYTE, 0);
@@ -356,7 +357,7 @@ static uint32_t root_checks(
     }
     program_add(ck, d);
     ck->root = d;
-    uint32_t errors = program_reach(ck);
+    uint32_t errors = program_reach(ck, after);
     if (!errors)
         errors = program_check(ck, st, program ? em : NULL, 0);
     if (errors == 0) {
@@ -380,7 +381,7 @@ static uint32_t root_checks(
 /* Step 1 of the tree's check (run_tree): every definition of the tree a
  * root, resolved and checked in one checker, counted in defs. Returns the
  * errors, each said. */
-static uint32_t every_definition(struct checker* ck, uint32_t* defs) {
+static uint32_t every_definition(struct checker* ck, char* after, uint32_t* defs) {
     /* Bound: one turn per definition of the unit. */
     for (uint32_t d = 1; d < ck->def_count; d++) {
         if (ck->defs[d].kind != D_VARIANT) {
@@ -388,7 +389,7 @@ static uint32_t every_definition(struct checker* ck, uint32_t* defs) {
             (*defs)++;
         }
     }
-    uint32_t errors = program_reach(ck);
+    uint32_t errors = program_reach(ck, after);
     return errors != 0 ? errors : check(ck);
 }
 
@@ -412,7 +413,7 @@ int run_find_program(
     struct out* err = ck->u->err;
     ck->u->err = &quiet;
     uint32_t defs = 0;
-    int      whole = every_definition(ck, &defs) == 0;
+    int      whole = every_definition(ck, after, &defs) == 0;
     if (whole)
         check_structural(ck);
     int found = 0;
@@ -432,7 +433,7 @@ int run_find_program(
             if (check_begin(ck, ck->u))
                 break;
             program_add(ck, d);
-            if (program_reach(ck) || check(ck))
+            if (program_reach(ck, after) || check(ck))
                 continue;
             check_structural(ck);
         }
@@ -501,7 +502,7 @@ int run_tree(struct checker* ck, char* after, struct out* out) {
     uint32_t       count = ck->def_count;
     uint32_t       defs = 0;
     uint32_t       programs = 0;
-    if (every_definition(ck, &defs) != 0) {
+    if (every_definition(ck, after, &defs) != 0) {
         return 1;
     }
     /* What step 1's resolver marked, read before step 2's check_begin

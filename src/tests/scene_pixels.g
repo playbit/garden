@@ -7,6 +7,7 @@
 const W int = 768
 const H int = 64
 const BYTES int = W * H * 8
+const BLACK u64 = 0x3C00000000000000
 const WHITE u64 = 0x3C003C003C003C00
 const LETTERS str = "illillillillillillillillillillillillillillillillillillillill"
 
@@ -27,7 +28,7 @@ fn packets r ref std.text.Run, shift f32, named u32 = {
     use std.ui.latin
     latin.placed = 0
     let l, t, w, h = latin.bounded r 0 (j * 20) ((j + 1) * 20) latin.LINE
-    let n = std.scene.Node { id = u32 (10 + j), parent = 2, kind = std.scene.GlyphRun, rowfirst = (if j == 1 then named else 10), x = f32 l, y = f32 t, w = f32 w, h = f32 h, em = latin.EM, weight = u32 (r.coord + std.text.variation.ONE), color = WHITE, resource = std.text.fontname, textsize = u32 latin.placed }
+    let n = std.scene.Node { id = u32 (10 + j), parent = 2, kind = std.scene.GlyphRun, rowfirst = (if j == 1 then named else 10), x = f32 l, y = f32 t, w = f32 w, h = f32 h, em = latin.EM, weight = u32 (r.coord + std.text.variation.ONE), color = BLACK, resource = std.text.fontname, textsize = u32 latin.placed }
     put n latin.placements[0..latin.placed]
   }
 }
@@ -42,8 +43,10 @@ fn place id int, scale f32 = {
 
 -- No retained records in the reference. Position each glyph directly
 -- from the shaped run's design-unit origin and the first snapped pen.
-fn reference g ref std.wgpu.Gpu, target std.paint.sdr.Target, r ref std.text.Run, scale f32, shift f32 = {
-  use std.ui.latin std.paint
+-- The same placements at every weight. For 13.75 units of black
+-- medium text Engine paints 617 at 1x and 1.5x, 610 at 2x.
+fn reference g ref std.wgpu.Gpu, target std.paint.sdr.Target, r ref std.text.Run, scale f32, shift f32, color u64 = {
+  use std.ui.latin std.paint std.text
   var all = arr 720 byte
   let base = latin.LINE / 2 + latin.RISE
   let px = (5.0 + float shift) * float scale
@@ -55,7 +58,8 @@ fn reference g ref std.wgpu.Gpu, target std.paint.sdr.Target, r ref std.text.Run
     store all (i * std.scene.PLACEMENT) std.scene.Placement { u32 a.id, i32 (latin.fixed (a.pen + a.dx)), i32 (-latin.fixed a.dy) }
   }
   paint.begin g paint.Screen { f32 W, f32 H, scale } frame.rounds[0..0]
-  paint.glyphs.run g std.text.Inter paint.Clip { 0, 0, f32 W / scale, f32 H / scale, 0 } x y latin.EM (u32 (r.coord + std.text.variation.ONE)) WHITE all 0 target.view
+  let coord = if color == WHITE then r.coord else text.variation.coord (if scale == 2 then 610 else 617)
+  paint.glyphs.run g text.Inter paint.Clip { 0, 0, f32 W / scale, f32 H / scale, 0 } x y latin.EM (u32 (coord + text.variation.ONE)) color all 0 target.view
   paint.part g target.view
   assert paint.sdr.capture g target expected[0..BYTES]
 }
@@ -164,12 +168,12 @@ fn same i int = {
 
 -- Obtain the actual kit commands. A box before the line makes its
 -- first command's offset differ from the start of the list.
-fn canvasbytes -> int = {
+fn canvasbytes ink u64 -> int = {
   use std.ui std.scene
   ui.drawat = 0
   ui.drawns[0] = ui.Drawn { }
   ui.draw.box 0 0 0 0 0 WHITE
-  let _ = ui.draw.text 0 0 LETTERS WHITE
+  let _ = ui.draw.text 0 0 LETTERS ink
   ui.drawat = -1
   let end = ui.drawns[0].len
   var off = scene.NODE_BYTES
@@ -206,14 +210,18 @@ fn canvaspaint g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.p
 fn canvases g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, r ref std.text.Run = {
   use std.scene std.ui
   scene.store.clearnodes 0
-  let end = canvasbytes ()
-  for i in 0..6 {
-    let scale = 1 + f32 (i / 2) / 2
-    let shift = if i % 2 == 0 then f32 0 else f32 (-0.5)
-    reference g target r scale shift
-    for way in 0..2 {
-      canvaspaint g fonts target end scale shift (way != 0)
-      same i
+  var end = 0
+  for ink in 0..2 {
+    let color = if ink == 0 then WHITE else BLACK
+    end = canvasbytes color
+    for i in 0..6 {
+      let scale = 1 + f32 (i / 2) / 2
+      let shift = if i % 2 == 0 then f32 0 else f32 (-0.5)
+      reference g target r scale shift color
+      for way in 0..2 {
+        canvaspaint g fonts target end scale shift (way != 0)
+        same i
+      }
     }
   }
   let off = scene.NODE_BYTES + (scene.NODE_BYTES + 20 * scene.PLACEMENT + 15) / 16 * 16
@@ -234,6 +242,32 @@ fn canvases g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.pain
   }
 }
 
+-- The paint adjustment is independent of alpha. Light and large
+-- text retain the exact supplied coordinate, including intermediate
+-- values that do not correspond to an integral design weight.
+-- The right tip of the circumflex crosses the packet edge at weight 617.
+-- The dollar descends farther at 400 than at either 350 or 494.
+fn weights = {
+  use std.text.variation std.text std.scene.list std.ui.latin
+  var accent = text.shape "Î" (latin.medium ())
+  latin.placed = 0
+  let left, _, width, _ = latin.boundsat (ref accent) 0 0 1 latin.LINE (13 * 64)
+  latin.placed = 0
+  assert left + width >= 5
+  var dollar = text.shape "$" (variation.coord 350)
+  let _, top, _, height = latin.boundsat (ref dollar) 0 0 1 latin.LINE (19 * 64)
+  latin.placed = 0
+  assert top + height >= 18
+  let medium = u32 (variation.coord 500 + variation.ONE)
+  assert list.inkweight text.Inter medium 26 0x3800000000000000 == u32 (variation.coord 617 + variation.ONE)
+  assert list.inkweight text.Inter medium 39 BLACK == u32 (variation.coord 558 + variation.ONE)
+  assert list.inkweight text.Inter medium 13 0x3C00340034003400 == u32 (variation.coord 554 + variation.ONE)
+  assert list.inkweight text.Inter medium 13 0x3C00000040000000 == u32 (variation.coord 536 + variation.ONE)
+  assert list.inkweight text.Inter 32768 13 BLACK == 32768
+  assert list.inkweight text.Inter 17345 52 BLACK == 17345
+  assert list.inkweight text.Inter 17345 26 WHITE == 17345
+}
+
 fn main startup cap Mailbox = {
   use std.wgpu
   wgpu.run startup { g =>
@@ -247,6 +281,7 @@ fn main startup cap Mailbox = {
     var fonts = paint.emoji.Fonts { }
     store.sync g objects[0] fonts 1
     var r = std.text.shape LETTERS (std.ui.latin.medium ())
+    weights ()
     assert r.glyphs.len == 60 && r.glyphs[0].dx == 0 && r.glyphs[0].dy == 0
     for i in 0..6 {
       let scale = 1 + f32 (i / 2) / 2
@@ -257,7 +292,7 @@ fn main startup cap Mailbox = {
       store.draw g fonts frame paint.Screen { f32 W, f32 H, scale } target.view
       paint.part g target.view
       assert paint.sdr.capture g target actual[0..BYTES]
-      reference g target (ref r) scale shift
+      reference g target (ref r) scale shift BLACK
       same i
     }
     fallbacks (ref r)
