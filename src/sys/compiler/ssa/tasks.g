@@ -149,6 +149,25 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   true
 }
 
+fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let symbol = p.builtin[op.id]
+  if op.id == input.SEND_BYTES then return invoke f s symbol 2 BOOL
+  if op.id == input.SEND_RAW then {
+    if !holder.unpack f s p (s.count - 1) then return false
+    put s (aggregate.literal f s (op.imm / 256))
+    return invoke f s symbol 4 BOOL
+  }
+  if !aggregate.stack f s p op.ty op.imm (-1) then return false
+  let dst = take s
+  let result = p.table.types[op.ty]
+  let direct = result.kind == layout.SIZED
+  if direct then put s dst else put s (aggregate.address f s dst p.table.fields[result.first + 1].offset)
+  if !invoke f s symbol 2 BOOL then return false
+  if direct then guard f s (take s) true input.TRY_RECV else aggregate.store_value f s dst (take s)
+  put s dst
+  true
+}
+
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
   if op.id == input.WAIT_TASK && p.table.types[op.ty].shape >= 3 then {

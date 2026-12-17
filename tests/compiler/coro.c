@@ -723,6 +723,10 @@ static bool pulls(void) {
     return external;
 }
 
+/* Only synchronous sends have a waiting task. */
+static uint64_t pending[SYS_SENDS_PENDING_MAX];
+static uint32_t pending_count;
+
 /* A positive sequence has already entered Bedrock. Only WITHDRAW,
  * TAKEN or CLOSED can complete it. ROOM is solely a retry hint. */
 static void channel_event(const struct sys_event* e) {
@@ -737,6 +741,12 @@ static void channel_event(const struct sys_event* e) {
             t->seq = 0;
             t->accepted = e->kind == SYS_EVENT_TAKEN;
             ready(id);
+            return;
+        }
+        for (uint32_t i = 0; i < pending_count; ++i) {
+            if (pending[i] != word)
+                continue;
+            pending[i] = pending[--pending_count];
             return;
         }
         fail("send: unexpected completion\n");
@@ -1419,7 +1429,7 @@ int64_t app_send_packed(
         memcpy(caps, staged, count * sizeof(*staged));
         int64_t r = cell_msg_send_attached(
             ch->tx,
-            bytes,
+            n ? bytes : NULL,
             (uint32_t)n,
             count ? caps : NULL,
             count,
@@ -1530,4 +1540,92 @@ int64_t app_recv_flat(int64_t h, uint8_t* dst, uint32_t size, const uint8_t* sch
     if (ch && ch->size)
         return app_fixed_recv(h, dst, size);
     return app_recv_typed(h, dst, size, 0, 0, schema, len);
+}
+
+/* Message length is authoritative on the wire. Array length
+ * belongs to the receiver's own stack, outside the payload. */
+int64_t app_send_bytes(int64_t h, const uint64_t* src) {
+    struct channel* ch = channel_of(h, TX);
+    if (!ch || !ch->tx)
+        return 0;
+    if (*src > SYS_MSG_MAX)
+        fail("send: a message larger than SYS_MSG_MAX\n");
+    return app_send_packed(h, (const uint8_t*)(src + 1), (uint32_t)*src, 0, 0, NULL, 0);
+}
+
+int64_t app_recv_bytes(int64_t h, uint64_t* dst) {
+    struct sys_event e;
+    while (receive(h, &e)) {
+        if (e.ncaps) {
+            retire(&e);
+            continue;
+        }
+        *dst = e.size;
+        memcpy(dst + 1, e.payload, e.size);
+        return 1;
+    }
+    *dst = 0;
+    return 0;
+}
+
+/* Fire-and-forget sends never park. A positive sequence belongs
+ * to the queue until TAKEN or CLOSED arrives. */
+static int64_t submit(
+    struct channel* ch, const void* data, uint64_t n, const struct sys_attachment* gift) {
+    static uint8_t               bytes[SYS_MSG_MAX];
+    static struct sys_attachment cap;
+    if (n > sizeof bytes)
+        return SYS_E_BOUNDS;
+    if (n)
+        memcpy(bytes, data, n);
+    if (gift)
+        cap = *gift;
+    notices();
+    int64_t r = cell_msg_send_attached(
+        ch->tx, n ? bytes : NULL, n, gift ? &cap : NULL, gift ? 1 : 0, 0);
+    if (r > 0) {
+        cell_assert(pending_count < SYS_SENDS_PENDING_MAX);
+        pending[pending_count++] = (uint64_t)r;
+    }
+    return r;
+}
+
+/* how 0 keeps the mapped Memory and sends a read-only clone.
+ * how 1 moves the clone supplied by the caller. how 2 consumes
+ * a writer, including when Bedrock declines its transfer. */
+int64_t app_sendraw(int64_t h, int64_t gift, const void* data, uint64_t n, uint64_t how) {
+    struct channel* ch = channel_of(h, TX);
+    if (!ch || !ch->tx)
+        fail("sendraw: the channel does not cross cells\n");
+    if (n > SYS_MSG_MAX)
+        fail("sendraw: a message larger than SYS_MSG_MAX\n");
+    struct channel* moved = NULL;
+    uint32_t        rights = SYS_RIGHT_SAME;
+    if (how == 2) {
+        gift = stage(gift, 1, &moved);
+        if (gift <= 0)
+            return 0;
+    } else {
+        const int64_t* opt = (const void*)(uintptr_t)gift;
+        gift = (*(const uint8_t*)opt) ? opt[1] : 0;
+        rights = SYS_RIGHT_READ | SYS_RIGHT_DELEGATE;
+        if (gift && !how) {
+            gift = cell_cap_clone(gift, rights);
+            if (gift <= 0)
+                fail("sendraw: the gift cannot be cloned\n");
+        }
+    }
+    struct sys_attachment attachment = { (uint64_t)gift, rights, SYS_CAP_MOVE };
+    int64_t               r = submit(ch, data, n, gift ? &attachment : NULL);
+    if (r >= 0) {
+        if (moved)
+            moved->shared = true;
+        return 1;
+    }
+    if (gift && cell_cap_drop(gift) < 0)
+        fail("sendraw: cannot retire refused attachment\n");
+    if (r == SYS_E_FULL || r == SYS_E_CLOSED || r == SYS_E_IO || (!n && r == SYS_E_INVALID)
+        || (how == 2 && (r == SYS_E_INVALID || r == SYS_E_RIGHTS)))
+        return 0;
+    fail("sendraw: refused by Bedrock\n");
 }

@@ -11,7 +11,12 @@ MAILBOX = "lang.build_peer"
 GRANTS = ("src.tests.compiler.grants.main", "src.tests.llm_probe.main")
 SESSION = "src.tests.compiler.session.main"
 DEPENDENCIES = {"src." + name for name in (ROOT, "tests.prog_writer.main", "tests.prog_reader.main")}
-CASES = DEPENDENCIES | {MAILBOX, SESSION, *PEERS, *GRANTS}
+MESSAGES = "src.tests.compiler.messages.main"
+SENDERS = ("lang.build_bytes", "lang.build_named", "lang.build_order")
+SCENES = ("list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair",
+          "surface_pointer", "bar_pointer", "image_churn")
+CASES = DEPENDENCIES | {MAILBOX, SESSION, *PEERS, *GRANTS, MESSAGES, *SENDERS}
+CASES.update(f"src.tests.{name}.main" for name in SCENES)
 
 
 def run(directory, control=False):
@@ -34,6 +39,7 @@ def run(directory, control=False):
     # and boot digests must work for every independently linked child.
     versions = ("", ".control") if control else ("",)
     services(directory, versions)
+    scenes(directory, versions)
     for root in versions:
         for children in versions:
             paths = []
@@ -74,10 +80,18 @@ def services(directory, versions):
     # Every answer arrives on a fresh channel attached to its request.
     # The grant probe instead receives both ends in optional fields.
     # The symmetric Mailbox test splits one duplex cap per cell.
-    for names in (PEERS, GRANTS, (MAILBOX, MAILBOX)):
+    for names in (PEERS, GRANTS, (MAILBOX, MAILBOX), *((sender, MESSAGES) for sender in SENDERS)):
         expected = []
         if names[0] == MAILBOX:
             expected = ["ack 1", "ack 1"]
+        elif names[0] == "lang.build_bytes":
+            expected = ["42 true", "7 true", "250 200 1.0 -3"]
+        elif names[0] == "lang.build_named":
+            expected = ["4", "1 12", "7 true"]
+        elif names[0] == "lang.build_order":
+            src = (Path(__file__).resolve().parents[2] / "lang/test/build_order.g").read_text()
+            expected = re.findall(r"^-- run: (.*)$", src, re.M)
+            assert expected.pop() == "(a fault record)"
         else:
             for name in names:
                 src = Path(__file__).resolve().parents[2].joinpath(*name.split(".")[:-1]).with_suffix(".g").read_text()
@@ -89,6 +103,10 @@ def services(directory, versions):
                 log = subprocess.check_output(
                     ["./run.sh", "incognito=1", *paths],
                     text=True, stderr=subprocess.STDOUT, timeout=90)
+                if names[1] == MESSAGES:
+                    byte_output(log, expected, names[0] == "lang.build_order")
+                    print("byte messages", *paths, flush=True)
+                    continue
                 assert ": fault:" not in log and "bedrock: boot channel:" in log, log[-1600:]
                 assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
                 lines = re.findall(r"^(?:(?:ask|answer|llm_probe): .*|ack .*|nack|closed)$", log, re.M)
@@ -105,3 +123,43 @@ def services(directory, versions):
         assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
         assert log.splitlines().count("session: missing") == 1, log[-1800:]
         print("filesystem session", client, flush=True)
+
+
+def byte_output(log, expected, fault):
+    # The companion is silent and may exit either side of the last
+    # write. The order test intentionally faults after the send.
+    assert "bedrock: cell 1: exit 0:" in log, log[-1600:]
+    assert log.count(": fault:") == int(fault), log[-1600:]
+    stop = "fault: BRK instruction" if fault else "exit 0:"
+    body, sep, _ = log.partition("bedrock: cell 0: " + stop)
+    assert sep and "bedrock: boot channel:" in body, log[-1600:]
+    output = body.split("bedrock: boot channel:", 1)[1].splitlines()[1:]
+    lines = [line for line in output if not line.startswith("bedrock: ")]
+    assert lines == expected, (expected, lines)
+
+
+def scenes(directory, versions, names=SCENES):
+    for name in names:
+        source = Path("src/tests", name + ".g")
+        expected = re.findall(r"^-- run: (.*)$", source.read_text(), re.M)
+        if name == "not_home":
+            expected.append("not_home: unknown node kind refused")
+        script = Path("tests", name + ".input")
+        options = [f"input={script}"] if script.exists() else []
+        for version in versions:
+            client = directory / f"src.tests.{name}.main{version}.bin"
+            print("scene", client, flush=True)
+            log = subprocess.check_output(
+                ["./run.sh", "incognito=1", "compositor=0", "gpu=2", *options,
+                 "_build/apps/compositor.g.bin", client, "_build/apps/gpu.g.bin"],
+                text=True, stderr=subprocess.STDOUT, timeout=150)
+            assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
+            lines = [line for line in log.splitlines() if line.startswith(name + ":")]
+            if name == "frame_tails":
+                # The client checks ordered frame numbers and both ring
+                # tails. At least one INFO must overtake its first frame.
+                assert lines.pop() == "frame_tails: both presents and their shown tails passed"
+                assert lines and any(line.endswith("received true") for line in lines), lines
+                continue
+            pattern = re.escape("\n".join(expected)).replace("<n>", r"\d+")
+            assert expected and re.fullmatch(pattern, "\n".join(lines)), (client, lines)

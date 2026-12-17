@@ -172,6 +172,9 @@ enum intrinsic {
     RECV_FLAT,
     RECV_TYPED,
     SEND_PACKED,
+    SEND_BYTES,
+    RECV_BYTES,
+    SEND_RAW,
     FIXED_CHANNEL = 110
 };
 enum kind {
@@ -1286,6 +1289,32 @@ static bool record_message(
     return record(w, e, BUILTIN, result, op, shape * 256 + ty);
 }
 
+static bool byte_message(struct checker* ck, uint32_t t) {
+    return ck->types[t].kind == TY_ARR && ck->types[t].a == TY_BYTE;
+}
+
+/* Evaluate the gift before taking a view of the bytes: the gift's
+ * expression may grow or trim the source buffer. Only an explicitly
+ * supplied clone or a writer leaves the caller's handle table. */
+static bool send_raw(struct writer* w, const struct node* e) {
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    uint32_t           msg = nodes[e->b].next, gift = nodes[msg].next;
+    uint32_t           val = gift;
+    if (nodes[val].kind == N_CALL && tok_is(ck, nodes[nodes[val].a].tok, "Some"))
+        val = nodes[val].b;
+    uint32_t call = nodes[val].kind == N_CALL ? builtin_of(ck, val) : 0;
+    uint32_t t = ck->ntype[gift];
+    uint32_t how = ck->types[t].kind == TY_WCHAN ? 2 : call && sys_at(call)->special == SB_CLONE;
+    if (ck->types[ck->ntype[e->b]].kind != TY_WCHAN)
+        return false;
+    if (how != 2 && (ck->types[t].kind != TY_OPT || ck->types[ck->types[t].a].kind != TY_CAP))
+        return false;
+    return expression(w, e->b) && value(w, gift, t, true) && transfer(w, gift)
+        && value(w, msg, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
+        && record(w, e, BUILTIN, BOOL, SEND_RAW, how * 256 + wire_type(w, t));
+}
+
 static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -1322,6 +1351,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     if (!strcmp(name, "yield"))
         return record(w, e, BUILTIN, UNIT, YIELD_TASK, 0);
+    if (!strcmp(name, "sendraw"))
+        return send_raw(w, e);
     if (!strcmp(name, "send") || !strcmp(name, "recv")) {
         uint32_t t = ck->ntype[e->b];
         bool     send = !strcmp(name, "send");
@@ -1331,6 +1362,10 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             return false;
         if (elem == TY_INT)
             return record(w, e, BUILTIN, type, send ? SEND_WORD : RECV_WORD, send ? 2 : 1);
+        if (byte_message(ck, elem)) {
+            uint32_t dest = send ? wire_type(w, elem) : destination(w, e - nodes);
+            return dest && record(w, e, BUILTIN, type, send ? SEND_BYTES : RECV_BYTES, dest);
+        }
         return record_message(w, e, elem, type, send);
     }
     if (sys_at(b)->special == SB_COMMIT) {
@@ -2005,7 +2040,10 @@ static bool loop(struct writer* w, const struct node* e) {
         if (!record(w, e, LOOP, UNIT, 0, 0) || !expression(w, e->a)
             || !(
                 elem == TY_INT ? record(w, e, BUILTIN, t, RECV_WORD, 1)
-                               : record_message(w, e, elem, t, false))
+                : byte_message(w->ck, elem)
+                    ? (destination(w, e - nodes)
+                       && record(w, e, BUILTIN, t, RECV_BYTES, destination(w, e - nodes)))
+                    : record_message(w, e, elem, t, false))
             || !record(w, e, LET, t, tmp, 0) || !record(w, e, LOCAL, t, tmp, 0)
             || !record(w, e, FIELD, BOOL, 1, t) || !record(w, e, LOOP_COND, UNIT, 0, 0)
             || !record(w, e, LOCAL, t, tmp, 0) || !record(w, e, FIELD, item, 2, t)
@@ -2799,6 +2837,11 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
      * writes the optional tag and its array into the same stack. */
     const struct node* a =
         e->kind == N_PREFIX && ck->u->toks[e->tok].kind == T_TRY ? &ck->u->nodes[e->a] : e;
+    if (a->kind == N_CALL) {
+        uint32_t b = builtin_of(ck, a - ck->u->nodes);
+        if (b && !strcmp(sys_at(b)->name, "recv") && byte_message(ck, ck->types[ck->ntype[a->b]].a))
+            return expression(w, a->b) && record(w, e, BUILTIN, t, RECV_BYTES, dest);
+    }
     if (a->kind == N_AWAIT && !ck->u->nodes[a->a].next && ck->types[ck->ntype[a->a]].kind == TY_TASK
         && ck->types[ck->types[ck->ntype[a->a]].a].kind == TY_ARR)
         return expression(w, a->a) && record(w, e, BUILTIN, t, WAIT_TASK, dest);
@@ -2825,7 +2868,7 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
         uint32_t b = builtin_of(ck, n);
         /* A send of a holder reserves space for the packed message.
          * Its own result is scalar and has no destination. */
-        if (b && !strcmp(sys_at(b)->name, "send"))
+        if (b && (!strcmp(sys_at(b)->name, "send") || !strcmp(sys_at(b)->name, "sendraw")))
             return emit_expression(w, n);
         if (b && (sys_at(b)->special == SB_DECODE || !strcmp(sys_at(b)->name, "encode")))
             return codec(w, e, t, dest, sys_at(b)->special == SB_DECODE);

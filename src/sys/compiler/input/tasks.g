@@ -40,7 +40,35 @@ fn fields t ref layout.Table, x Op, slots ref arr 8 int -> bool = {
   shape == 0
 }
 
+-- A sized byte array carries its length on the data stack. Its
+-- wire representation omits that word. A raw gift is either an
+-- optional Memory or a checked writer, evaluated before the slice.
+fn wire_bytes s ref Check, t ref layout.Table, x Op -> bool = {
+  if x.id == SEND_BYTES then {
+    return x.ty == BOOL && layout.element t x.imm == BYTE && t.types[x.imm].kind == layout.SIZED && pop s x.imm && pop s CAP
+  }
+  if x.id == RECV_BYTES then {
+    if x.imm < 1 || x.imm > STACKS || !layout.valid t x.ty then return false
+    let item = t.types[x.ty]
+    if item.kind == layout.SIZED then return layout.element t x.ty == BYTE && pop s CAP
+    if item.kind != layout.RECORD || item.count != 2 || t.fields[item.first].ty != BOOL then return false
+    let ty = t.fields[item.first + 1].ty
+    return layout.element t ty == BYTE && t.types[ty].kind == layout.SIZED && pop s CAP
+  }
+  if x.id != SEND_RAW || x.imm < 0 || x.imm >= 768 || x.ty != BOOL then return false
+  let ty = x.imm % 256
+  if x.imm / 256 == 2 then {
+    if ty != CAP then return false
+  } else {
+    let opt = t.types[ty]
+    if opt.kind != layout.RECORD || opt.count != 2 || opt.size != 16 then return false
+    if t.fields[opt.first].ty != BOOL || t.fields[opt.first + 1].ty != CAP then return false
+  }
+  pop s STR && pop s ty && pop s CAP
+}
+
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
+  if x.id >= SEND_BYTES && x.id <= SEND_RAW then return wire_bytes s t x
   if x.id == FIXED_CHANNEL then {
     if !layout.valid t x.imm || !layout.valid t x.ty then return false
     let elem = t.types[x.imm]
