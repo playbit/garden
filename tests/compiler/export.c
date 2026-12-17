@@ -94,6 +94,7 @@ enum op {
     END_MAKE,
     BEGIN_PUSH,
     END_PUSH,
+    MESSAGE_SCHEMA,
     SPAWN = 95
 };
 enum intrinsic {
@@ -138,6 +139,8 @@ enum intrinsic {
     MEM_DROP,
     TRY_CREATE,
     TRY_MAP,
+    ENCODE = 48,
+    DECODE,
     YIELD_TASK = 64,
     WAIT_TASK,
     CHANNEL_PAIR,
@@ -314,6 +317,10 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
         t = ck->types[t].a;
     if (link_type(ck, t))
         return I32;
+    /* The checker retains the program's argument type. Its value is
+     * precisely the code digest in an array of 32 bytes. */
+    if (ck->types[t].kind == TY_PROG)
+        t = type_new(ck, TY_FIX, TY_BYTE, 32);
     if (ck->types[t].kind == TY_TASK)
         return ck->types[t].a == TY_UNIT || ck->types[t].a == TY_INT ? CAP : UNSUPPORTED;
     if (ck->types[t].kind == TY_WCHAN || ck->types[t].kind == TY_RCHAN)
@@ -836,7 +843,7 @@ static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot) {
     if (!snapshot || is_varsize(w->st, want) || link_type(ck, want)
         || (ck->types[want].kind != TY_REC && ck->types[want].kind != TY_FIX
             && ck->types[want].kind != TY_BOUND && ck->types[want].kind != TY_ENUM
-            && ck->types[want].kind != TY_OPT))
+            && ck->types[want].kind != TY_OPT && ck->types[want].kind != TY_PROG))
         return true;
     enum kind t = wire_type(w, want);
     return record(w, e, COPY, t, 0, t);
@@ -1017,6 +1024,34 @@ static bool stack_record(struct writer* w, uint32_t n, uint32_t slot, uint32_t m
     return push || record(w, &nodes[n], END_MAKE, type, 0, 0);
 }
 
+static bool codec(
+    struct writer* w, const struct node* e, enum kind type, uint32_t dest, bool decode) {
+    struct checker*     ck = w->ck;
+    const struct node*  nodes = ck->u->nodes;
+    uint32_t            a = e->b;
+    uint32_t            t = decode ? ck->types[ck->ntype[e - nodes]].a : ck->ntype[a];
+    const struct tinfo* info = tinfo_get(w->st, t, 0);
+    bool                held = slice_message(w->st, t);
+    if (info->has_handle || ((info->has_ref || info->has_slice) && !held)
+        || (decode && info->shape != SH_FIXED && !held)
+        || (info->shape >= SH_SIZED && info->any_link))
+        return false;
+    uint8_t   schema[SCHEMA_BYTES_MAX];
+    uint32_t  len = shape_write(ck, t, schema);
+    enum kind payload = wire_type(w, t);
+    if (!len || payload == UNSUPPORTED)
+        return false;
+    if (decode) {
+        while (nodes[a].next)
+            a = nodes[a].next;
+        if (!value(w, a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
+            return false;
+    } else if (!expression(w, a))
+        return false;
+    return text(w, e, MESSAGE_SCHEMA, schema, len)
+        && record(w, e, BUILTIN, type, decode ? DECODE : ENCODE, dest * 256 + payload);
+}
+
 /* Match lang/cmsg.c's order. The offset and each value are
  * captured before taking a view of the bytes, since evaluating
  * the offset or a value can grow the buffer. */
@@ -1052,6 +1087,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     const char*        name = sys_at(b)->name;
+    if (sys_at(b)->special == SB_DECODE)
+        return codec(w, e, type, 0, true);
     if (sys_at(b)->special == SB_CHANNEL) {
         uint32_t depth = channel_depth(ck, e - nodes);
         uint32_t t = ck->ntype[e - nodes];
@@ -2246,6 +2283,18 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                     && read_base(w, a->a)
                     && record(w, a, link ? LINK_STORE : SET_FIELD, UNIT, id, base_type(w, a->a));
             }
+            if (w->program && a->kind == N_INDEX) {
+                uint32_t elem = ck->types[type_through(ck, ck->ntype[a->a])].a;
+                if (link_type(ck, elem)) {
+                    uint32_t t = read_type(ck, elem);
+                    bool     none =
+                        u->nodes[e->b].kind == N_NAME && tok_is(ck, u->nodes[e->b].tok, "None");
+                    return (none ? record(w, e, NULL_REF, wire_type(w, t), 0, 0)
+                                 : value(w, e->b, t, true))
+                        && expression(w, a->b) && read_base(w, a->a)
+                        && record(w, a, LINK_STORE, UNIT, 0, base_type(w, a->a));
+                }
+            }
             if (!value(w, e->b, ck->ntype[e->a], a->kind != N_NAME))
                 return false;
             if (a->kind == N_NAME)
@@ -2294,7 +2343,15 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             }
             return (w->program ? expression(w, e->b) && read_base(w, e->a)
                                : expression(w, e->a) && expression(w, e->b))
-                && record(w, e, LOAD, type, 0, base_type(w, e->a));
+                && record(
+                       w,
+                       e,
+                       w->program && link_type(ck, ck->types[type_through(ck, ck->ntype[e->a])].a)
+                           ? LINK_LOAD
+                           : LOAD,
+                       type,
+                       0,
+                       base_type(w, e->a));
         case N_STR:  return w->program && string_literal(w, e, n, false);
         case N_NAME: {
             if (!w->program || u->tok_local[e->tok])
@@ -2378,6 +2435,8 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
         return stack_record(w, n, dest, 0, false);
     if (e->kind == N_CALL) {
         uint32_t b = builtin_of(ck, n);
+        if (b && (sys_at(b)->special == SB_DECODE || !strcmp(sys_at(b)->name, "encode")))
+            return codec(w, e, t, dest, sys_at(b)->special == SB_DECODE);
         if (b && sys_at(b)->special == SB_EMPTY)
             return record(w, e, ZERO, t, dest, 0);
     }

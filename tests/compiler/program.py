@@ -122,7 +122,25 @@ def holders(compile):
     assert compile(data) == compile(data)
 
 
+def codecs(compile):
+    path = BUILD / "codec.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/codec.g", path], check=True)
+    data = path.read_bytes()
+    # A schema cannot come from a string value. Reject an empty
+    # descriptor, wrong destination or mismatched optional payload.
+    for op, id_, pos, value, reason in ((81, 0, 4, 0, "bad message schema"),
+                                        (81, 0, 0, 35, "bad builtin"),
+                                        (37, 48, 9, 65, "bad builtin"),
+                                        (37, 49, 8, 3, "bad builtin")):
+        bad = bytearray(data)
+        i = next(i for i in range(8, len(data), 16) if data[i] == op and (not id_ or data[i + 4] == id_))
+        bad[i + pos] = value
+        compile(bad, reason)
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
+    codecs(compile)
     holders(compile)
     choices(compile)
     tasks(compile)

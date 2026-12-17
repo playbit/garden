@@ -59,25 +59,27 @@ fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
 
 -- Relative links store zero for None, otherwise an i32 displacement
 -- from the field itself. Check both failure cases before the write.
-fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  let member = p.table.fields[p.table.types[op.imm].first + op.id - 1]
-  if s.count == 0 then return false
-  let original = s.origin[s.count - 1]
-  let dst = address f s (take s) member.offset
+fn link f ref Func, s ref Builder, dst int, op input.Op -> bool = {
   if op.op == input.LINK_LOAD then {
     let delta = read f s dst input.I32
     put s (emit f s { op = RESOLVE, ty = PTR, a = dst, b = delta })
     return true
   }
-  if op.op == input.LINK_STORE then {
-    let target = take s
-    guard f s (emit f s { op = NE, ty = BOOL, a = target, b = dst }) true 11
-    let delta = emit f s { op = DISTANCE, ty = INT, a = dst, b = target }
-    let narrow = emit f s { op = CONVERT, ty = input.I32, a = delta }
-    overflow f s narrow 12
-    store_value f s dst narrow
-    return true
-  }
+  let target = take s
+  guard f s (emit f s { op = NE, ty = BOOL, a = target, b = dst }) true 11
+  let delta = emit f s { op = DISTANCE, ty = INT, a = dst, b = target }
+  let narrow = emit f s { op = CONVERT, ty = input.I32, a = delta }
+  overflow f s narrow 12
+  store_value f s dst narrow
+  true
+}
+
+fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let member = p.table.fields[p.table.types[op.imm].first + op.id - 1]
+  if s.count == 0 then return false
+  let original = s.origin[s.count - 1]
+  let dst = address f s (take s) member.offset
+  if op.op == input.LINK_LOAD || op.op == input.LINK_STORE then return link f s dst op
   if op.op == input.SET_FIELD then {
     let value = take s
     if layout.dynamic p.table op.imm then return holder.store_part f s p dst member.ty value s.extra[s.count]
@@ -136,6 +138,7 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   let idx = take s
   guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = idx, b = n }) true 6
   let dst = emit f s { op = ELEMENT, ty = PTR, a = base, b = idx, imm = stride }
+  if op.op == input.LINK_LOAD || op.op == input.LINK_STORE then return link f s dst op
   if op.op == input.STORE then {
     let value = take s
     if layout.held p.table op.imm then return holder.store_part f s p dst elem value s.extra[s.count]

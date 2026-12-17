@@ -541,6 +541,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     if read && !holder.unpack f s p (s.count - 1) then return false
     if id == input.AES && !holder.unpack f s p (s.count - 2) then return false
   }
+  if id == input.ENCODE || id == input.DECODE then return codec.lower f s p op
   if id >= input.MEM_CREATE && id <= input.TRY_MAP then return memory.lower f s p op
   if id >= input.BLIT && id <= input.FENCE then return bytes.lower f s p op
   if id == input.TRY_SEND || id == input.TRY_RECV then {
@@ -731,6 +732,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       s.ordinals[s.count - 1] = op.id
     } else if k == input.MAKE || k == input.ZERO then {
       if !aggregate.construct f s p op then return "constructor capacity"
+    } else if p.general && op.id == 0 && (k == input.LINK_LOAD || k == input.LINK_STORE) then {
+      if !aggregate.sequence f s p op then return "link index capacity"
     } else if p.general && (k == input.LINK_LOAD || k == input.LINK_STORE || k == input.FIELD || k == input.SET_FIELD || k == input.FIELD_ADDR) then {
       if !aggregate.field f s p op then return "field capacity"
     } else if p.general && (k == input.LEN || k == input.LOAD || k == input.STORE || k == input.SLICE || k == input.INDEX_ADDR) then {
@@ -756,7 +759,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if !invoke f s op.id args (if layout.wide p.table op.ty then input.STR else op.ty) then return "call capacity"
     } else if k == input.BUILTIN then {
       if !builtin f s p op then return "unsupported builtin or call capacity"
-    } else if k == input.NAME || k == input.STRING then {
+    } else if k == input.NAME || k == input.STRING || k == input.MESSAGE_SCHEMA then {
       let pos = pool.n
       extend pool op.id
       for piece in 0..(op.id + 7) / 8 {

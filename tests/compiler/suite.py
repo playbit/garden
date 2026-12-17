@@ -186,7 +186,8 @@ def scale():
 def layouts():
     for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
-                 "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth"):
+                 "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
+                 "codec", "codec_limit", "codec_link"):
         path = Path("tests/compiler") / (name + ".g")
         yield Case("layout." + name, (path,), markers(path, "run"))
 
@@ -379,6 +380,7 @@ def run(compile):
                      "tree.hash_bare_a.cc.app.main", "tree.hash_bare_b.cc.app.main"))
     required.update(("src.tests.settings.main", "src.tests.counter.main", "src.tests.uncommitted.main",
                      "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
+    required.update(("lang.build_const_rec", "lang.build_decode_link", "src.tests.math.main"))
     required.update(("lang.build_bare_cons", "lang.build_opt_cons", "lang.build_holders", "lang.build_optfield",
                      "lang.build_in", "lang.build_global_handles", "lang.build_typed_map"))
     required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))

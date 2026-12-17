@@ -113,6 +113,7 @@ const BEGIN_MAKE int = 77
 const END_MAKE int = 78
 const BEGIN_PUSH int = 79
 const END_PUSH int = 80
+const MESSAGE_SCHEMA int = 81
 const OUT int = 1
 const PANIC int = 2
 const ASSERT int = 3
@@ -154,6 +155,8 @@ const CAP_CLONE int = 38
 const CAP_DROP int = 39
 const TRY_CREATE int = 40
 const TRY_MAP int = 41
+const ENCODE int = 48
+const DECODE int = 49
 const SPAWN int = 95
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
@@ -342,6 +345,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     }
     return true
   }
+  if id == ENCODE || id == DECODE then return codec.check s p.table x
   if id >= WALLTIME && id <= TRY_MAP then {
     if id <= FENCE then {
       if !bytes.valid s p.table x then return false
@@ -419,6 +423,8 @@ fn sequence s ref Check, x Op, t ref layout.Table -> bool = {
     return elem == (if x.ty == STR then BYTE else t.fields[t.types[x.ty].first].ty)
   }
   if !pop s INT then return false
+  if x.op == LINK_LOAD then return elem == I32 && t.types[x.ty].kind == layout.REF
+  if x.op == LINK_STORE then return mutable && elem == I32 && x.ty == UNIT && pop s UNIT && t.types[s.stack[s.height]].kind == layout.REF
   if x.op == INDEX_ADDR then return mutable && reference t x.ty elem
   if x.op == STORE then return mutable && x.ty == UNIT && pop s elem
   x.ty == elem
@@ -486,6 +492,9 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if ty != BOOL || !layout.valid p.table x.imm || !pop s x.imm then return false
     let kind = p.table.types[x.imm].kind
     if kind != layout.REF && kind != layout.VIEW then return false
+  } else if p.general && x.id == 0 && (op == LINK_LOAD || op == LINK_STORE) then {
+    if !sequence s x p.table then return false
+    if op == LINK_STORE then return true
   } else if p.general && (op == LINK_LOAD || op == LINK_STORE || op == FIELD || op == FIELD_ADDR || op == SET_FIELD) then {
     if !layout.valid p.table x.imm || !pop s x.imm then return false
     let item = p.table.types[x.imm]
@@ -672,13 +681,17 @@ fn validate data str, p ref Program -> str = {
     if s.height >= s.stack.len || s.depth + 1 >= s.scopes.len then return "checked stack capacity"
     if p.general && !tasks.sequence s data i x then return "bad select"
     if s.printing && (op != BUILTIN || id != APPEND && id != ENDPRINT) then return "interleaved print"
-    if p.general && (op == STRING || op == NAME) then {
+    if p.general && (op == STRING || op == NAME || op == MESSAGE_SCHEMA) then {
       if s.entry == 0 || x.ty != STR || x.imm != 0 || id > 8 * (n - i - 1) then return "bad literal length"
       if op == NAME then {
         if i != p.functions[s.entry].start + 1 then return "bad name position"
       } else {
         if s.params != p.functions[s.entry].n || x.site == 0 then return "bad string position"
-        s.stack[s.height] = STR
+        if op == MESSAGE_SCHEMA then {
+          let next = i + 1 + (id + 7) / 8
+          if id < 1 || id > 4096 || next >= n || (read data next).op != BUILTIN then return "bad message schema"
+          s.stack[s.height] = codec.MARKER
+        } else s.stack[s.height] = STR
         s.height = s.height + 1
       }
       chunks = (id + 7) / 8

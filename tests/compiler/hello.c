@@ -154,6 +154,8 @@ void app_failure(
         case 44: text(" std.atomic.swap misaligned\n"); break;
         case 45: text(" std.atomic.cas misaligned\n"); break;
         case 47: text(" buffer grown while its element was built\n"); break;
+        case 49: text(" encode: a link in the value lands on no value of its type\n"); break;
+        case 50: text(" message larger than SYS_MSG_MAX\n"); break;
         case 48: text(" buffer past half its stack\n"); break;
         case 46: text(" map failed\n"); break;
         case 69:

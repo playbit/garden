@@ -11,6 +11,10 @@ $(B)/native/observe.o: tests/compiler/observe.c tests/compiler/hello.mk Makefile
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@
 
+$(B)/native/codec.o: tests/compiler/codec.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h lib/schema.h
+	@mkdir -p $(@D)
+	@$(APP_CC) -c $< -o $@
+
 $(B)/native/stack.o: tests/compiler/stack.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@
@@ -28,7 +32,7 @@ $(B)/native/context.o: tests/compiler/context.S tests/compiler/hello.mk Makefile
 	@$(APP_CC) -c $< -o $@
 
 # The C control already has the strong definition of cell_stack_count.
-NATIVE_SUPPORT := $(if $(NATIVE_CONTROL),,$(B)/native/support.o $(B)/native/stack.o $(B)/native/persist.o $(B)/native/coro.o $(B)/native/context.o)
+NATIVE_SUPPORT := $(if $(NATIVE_CONTROL),,$(B)/native/support.o $(B)/native/stack.o $(B)/native/codec.o $(B)/native/persist.o $(B)/native/coro.o $(B)/native/context.o)
 .PHONY: native-link
 native-link: $(APP_OBJS) $(NATIVE_SUPPORT) $(NATIVE_OBJ)
 	@$(APP_LD) $(APP_OBJS) $(NATIVE_OBJ) $(NATIVE_SUPPORT) -Wl,-Map=$(NATIVE_OBJ:.o=.map) -o $(NATIVE_OBJ:.o=.elf)

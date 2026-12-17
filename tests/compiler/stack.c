@@ -136,7 +136,11 @@ struct cursor {
     uint32_t       type, index;
 };
 
-static void keep_fields(const struct layout* table, uint32_t type, void* dst, const void* src) {
+/* The message form uses the same relative offsets as a holder, but
+ * places only live extents after the value, in field order, with zero
+ * padding. An invalid or oversized message is never published. */
+static void keep_fields(
+    const struct layout* table, uint32_t type, void* dst, const void* src, uint64_t* tail) {
     struct cursor path[256];
     size_t        depth = 1;
     path[0] = (struct cursor){ dst, src, type, 0 };
@@ -160,13 +164,36 @@ static void keep_fields(const struct layout* table, uint32_t type, void* dst, co
         }
         struct layout elem = table[child];
         if (elem.shape == SLICE) {
-            struct pair value = app_borrow((const struct pair*)(c->src + off));
-            app_keep((struct pair*)(c->dst + off), value, elem.first);
+            struct pair  value = app_borrow((const struct pair*)(c->src + off));
+            struct pair* field = (struct pair*)(c->dst + off);
+            if (!tail) {
+                app_keep(field, value, elem.first);
+            } else if (!(value.hi & SHORT)) {
+                uint64_t at = (*tail + 7) & ~UINT64_C(7);
+                if (at > SYS_MSG_MAX || value.hi > (SYS_MSG_MAX - at) / elem.first) {
+                    *tail = SYS_MSG_MAX + 1;
+                    return;
+                }
+                uint8_t* base = dst;
+                memset(base + *tail, 0, at - *tail);
+                memcpy(base + at, (const void*)(uintptr_t)value.lo, value.hi * elem.first);
+                field->lo = (uintptr_t)(base + at) - (uintptr_t)field;
+                *tail = at + value.hi * elem.first;
+            }
         } else if (elem.shape == RECORD || elem.shape == ARRAY) {
             cell_assert(depth < 256);
             path[depth++] = (struct cursor){ c->dst + off, c->src + off, child, 0 };
         }
     }
+}
+
+uint64_t app_pack(const struct layout* table, uint32_t type, void* dst, const void* src) {
+    uint64_t size = table[type].size;
+    if (size <= SYS_MSG_MAX) {
+        memmove(dst, src, size);
+        keep_fields(table, type, dst, src, &size);
+    }
+    return size;
 }
 
 void app_assign(const struct layout* table, uint32_t type, void* dst, const void* src) {
@@ -183,7 +210,7 @@ void app_assign(const struct layout* table, uint32_t type, void* dst, const void
     }
     memmove(dst, src, n);
     if (t.shape != TAIL)
-        keep_fields(table, type, dst, src);
+        keep_fields(table, type, dst, src, NULL);
 }
 
 void* app_place(const struct layout* table, uint32_t type, int64_t slot, const void* src) {
