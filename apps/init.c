@@ -4347,8 +4347,7 @@ static int64_t object_oldest(int64_t keep) {
     return best;
 }
 
-/* Object o dropped and its slot empty: Bedrock frees the object with this, its
- * last capability. */
+/* Drop init's pool hold. A live prepared image keeps its own hold. */
 static void object_drop(int64_t o) {
     drop(objects[o].mem);
     memset(&objects[o], 0, sizeof objects[o]);
@@ -4942,6 +4941,18 @@ static int64_t compiled_row(const uint8_t key[COMPILED_KEY], struct build_result
     return 0;
 }
 
+static int64_t compiled_payload(const uint8_t key[COMPILED_KEY], const struct build_metadata* m) {
+    int64_t o = object_for(m->binary);
+    if (o >= 0 && (objects[o].size != m->size || !object_matches(o, key + 1)))
+        o = KV_E_CORRUPT;
+    if (o == KV_E_CORRUPT || o == INIT_E_NOBINARY) {
+        int64_t removed = cache_write(key, COMPILED_KEY, NULL, 0);
+        garbage |= removed >= 0; /* compaction can reclaim the rejected row */
+        return removed < 0 ? removed : o;
+    }
+    return o;
+}
+
 /* The pool object of the compiled row key, its metadata and edges into
  * result. Even a pool hit requires an authenticated P,T -> B lookup. The
  * executable is the cache's binary B (object_for), which hashes it where
@@ -4954,16 +4965,7 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
     int64_t r = compiled_row(key, result);
     if (r < 0)
         return r;
-    const struct build_metadata* m = &result->meta;
-    int64_t                      o = object_for(m->binary);
-    if (o >= 0 && (objects[o].size != m->size || !object_matches(o, key + 1)))
-        o = KV_E_CORRUPT;
-    if (o == KV_E_CORRUPT || o == INIT_E_NOBINARY) {
-        int64_t removed = cache_write(key, COMPILED_KEY, NULL, 0);
-        garbage |= removed >= 0; /* compaction can reclaim the rejected row */
-        return removed < 0 ? removed : o;
-    }
-    return o;
+    return compiled_payload(key, &result->meta);
 }
 
 static int64_t resolve_code(const uint8_t hash[32], struct build_result* result) {
@@ -5604,6 +5606,8 @@ static int64_t prepare_selection(
         r = selection_bind(s, i, build.meta.binary, build.edges, build.meta.count);
         if (r < 0)
             return r;
+        if (s->count > BOOT_PROGRAMS_MAX)
+            return INIT_E_TOOBIG;
     }
     return selection_complete(s) ? 0 : INIT_E_BUILD;
 }
@@ -7116,10 +7120,99 @@ static int64_t publish_object(int64_t o, const struct sys_program_key* key) {
     return 0;
 }
 
-static int64_t publish_target(const struct sys_program_key* key) {
-    struct build_result result;
-    int64_t             o = resolve_code(key->code, &result);
-    return o < 0 ? o : publish_object(o, key);
+/* Ask only for a B authorized by this request. A hit already owns its
+ * verified bytes and asset bindings. On a miss Bedrock keeps the frozen
+ * object itself. Leave the pool slot only for independent init users. */
+static int64_t managed_image(
+    const struct sys_image_id* id, const uint8_t* key, const struct build_metadata* meta) {
+    bool    content = !meta;
+    int64_t r = hcall(SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)id, 0, 0, 0, content);
+    if (r)
+        return r;
+    if (content && (r = prepare_content(id->binary)) < 0)
+        return r;
+    int64_t o = content ? object_for(id->binary) : compiled_payload(key, meta);
+    if (o < 0)
+        return o;
+    const struct object* obj = &objects[o];
+    int64_t              assets = content ? 0 : binary_assets(obj->mem, obj->size, 0, false, true);
+    r = assets < 0
+          ? assets
+          : hcall(
+                SYS_OP_PROGRAM_IMAGE,
+                instance_,
+                (uintptr_t)id,
+                obj->mem,
+                obj->size,
+                assets,
+                content);
+    if (assets > 0)
+        drop(assets);
+    if (!object_users(o) && !root_object(o))
+        object_drop(o);
+    return r;
+}
+
+/* Use the same authenticated rows, work list and direct indexes as staging.
+ * A missing payload invalidates its compiled row. Try the compiler once. */
+static int64_t managed_entry(struct prepared_selection* s, uint32_t i) {
+    const struct prepared_entry* p = &s->entries[i];
+    struct sys_image_id          id;
+    memcpy(id.code, p->code, 32);
+    if (p->kind == BUILD_CONTENT) {
+        memcpy(id.binary, id.code, 32);
+        int64_t r = selection_bind(s, i, p->code, NULL, 0);
+        return r < 0 ? r : managed_image(&id, NULL, NULL);
+    }
+    uint8_t key[COMPILED_KEY];
+    compiled_key(key, p->code, active_toolchain);
+    for (uint32_t attempt = 0; attempt < 2; attempt++) {
+        struct build_result build;
+        int64_t             r = compiled_row(key, &build);
+        if (!r) {
+            if (!compatible_build(&build.meta))
+                return SYS_E_UNSUPPORTED;
+            memcpy(id.binary, build.meta.binary, 32);
+            r = managed_image(&id, key, &build.meta);
+            if (r > 0) {
+                int64_t bound = selection_bind(s, i, id.binary, build.edges, build.meta.count);
+                if (bound < 0) {
+                    drop(r);
+                    return bound;
+                }
+                return r;
+            }
+        }
+        if (attempt || r != INIT_E_NOBINARY)
+            return r;
+        r = build_on_miss(key);
+        if (r < 0)
+            return r;
+    }
+    return INIT_E_NOBINARY;
+}
+
+static int64_t prepare_target(const struct sys_program_key* key) {
+    if (!build_jobs)
+        return INIT_E_COMPILER;
+    struct prepared_selection s;
+    struct sys_program_row    rows[SYS_SELECTION_MAX];
+    selection_begin(&s, key->code);
+    int64_t  r = INIT_E_BUILD;
+    uint32_t n = 0;
+    for (; n < s.count; n++) {
+        r = managed_entry(&s, n);
+        if (r < 0)
+            break;
+        rows[n] = (struct sys_program_row){ (uint64_t)r, s.entries[n].direct };
+    }
+    if (n == s.count)
+        r = selection_complete(&s)
+              ? hcall(SYS_OP_PROGRAM_SELECT, instance_, (uintptr_t)rows, n, (uintptr_t)key, 0, 0)
+              : INIT_E_BUILD;
+    while (n)
+        drop(rows[--n].image);
+    return r;
 }
 
 static int target_request(const struct sys_event* e, uint32_t index, int available) {
@@ -7139,12 +7232,17 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
     int64_t r = SYS_E_BUSY;
     if (available) {
         held = key.code;
-        r = publish_target(&key);
+        r = prepare_target(&key);
         held = NULL;
     }
-    int64_t sent = cell_msg_send(reply, &r, sizeof r, NULL, 0, SYS_MSG_NOW);
+    struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ, SYS_CAP_MOVE };
+    int64_t               status = r > 0 ? 0 : r;
+    int64_t               sent = cell_msg_send_attached(
+        reply, &status, sizeof status, r > 0 ? &a : NULL, r > 0, SYS_MSG_NOW);
+    if (sent < 0 && r > 0)
+        drop(r);
     if (sent < 0 && sent != SYS_E_CLOSED)
-        fail("program publication status");
+        fail("prepared program reply");
     drop(reply);
     return 1;
 }

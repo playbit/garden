@@ -672,7 +672,7 @@ BEDROCK_OBJS := $(BEDROCK_C_OBJS) $(BEDROCK_S_OBJS) $(B)/obj/lib/sha256.o $(B)/o
 # guest compiler whether its address is declared with only the seam in
 # scope. And no core file reads bedrock/linux.h, whose calls are inline and
 # leave no symbol to ask about.
-BEDROCK_CORE := bedrock/cap.c bedrock/cell.c bedrock/mailbox.c bedrock/keymap.c bedrock/space.c bedrock/store.c lib/ostore.c lib/sha256.c
+BEDROCK_CORE := bedrock/cap.c bedrock/cell.c bedrock/program.c bedrock/mailbox.c bedrock/keymap.c bedrock/space.c bedrock/store.c lib/ostore.c lib/sha256.c
 BEDROCK_SEAM := bedrock/host.h bedrock/bedrock.h bedrock/vm.h bedrock/boot.h bedrock/store.h bedrock/display.h bedrock/input.h \
     bedrock/inspect.h bedrock/port.h bedrock/udp.h bedrock/clipboard.h bedrock/time.h bedrock/print.h bedrock/mem.h bedrock/room.h
 BEDROCK_CORE_OBJS := $(patsubst %.c,$(B)/obj/%.o,$(BEDROCK_CORE))

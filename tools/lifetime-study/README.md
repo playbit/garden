@@ -98,3 +98,52 @@ case emits these rows. The [check](projection.py) rehashes the exported
 executables, reads their P values, keeps the root at zero and renumbers
 the rest by B. It checks the decoded graph and the bytes released against
 the guest snapshots. This tests code-only selection.
+
+## Managed spawns
+
+Use the production checkout's sources in a fresh export. The optional
+[measurement patch](managed.patch) adds counters at the two Bedrock calls,
+entry acquisition and last release, and prints them on inspection. Leave
+it out for an ordinary acceptance run. The export keeps the temporary C
+caller, build outputs and private disks separate from your working tree.
+
+```sh
+set -eu
+work=$(mktemp -d /private/tmp/garden-managed.XXXXXXXX)
+mkdir "$work/garden"
+git archive HEAD | tar -xf - -C "$work/garden"
+cd "$work/garden"
+git apply tools/lifetime-study/managed.patch
+gmake -j8
+./run.sh incognito=1 _build/tests/hello.bin
+python3 -B tests/start/programs.py
+mkdir "$work/assets"
+GARDEN_PROFILE="$work/assets" python3 -B tests/resource-launch.py
+study=tools/lifetime-study/study.py
+for count in 30 40 1000; do
+    python3 -uB "$study" prepare "$work/run$count" "$count"
+    python3 -uB "$study" managed "$work/run$count"
+done
+python3 -uB "$study" prepare "$work/overlap" 17
+python3 -uB "$study" owners "$work/overlap"
+```
+
+`managed` checks the same exit codes and collection as the original
+sequential case. `owners` adds the staging test's cyclic G program to
+the concurrent case. It checks the worker after the parent exits, a
+received P, scope refusal and abandoned starts. The [Music Box test](../../tests/start/programs.py)
+uses the guest inspector to count the running cells on each digest-checked
+Memory object.
+
+The fields of each `MANAGED` record are, in order,
+
+* images sealed, hits, selections created and reused,
+* current and peak charged backing bytes, current and peak row counts,
+* images released, asset tables installed, private tables and child scope walks,
+* total seal, hit and selection time, and longest preparation call in ns,
+* init Memory bytes, charged objects, handles, total held bytes and bytes per object.
+
+Times cover the operation under the lock. They exclude lock acquisition,
+the common dispatch and the caller's wait. Peak backing counts each
+retained image once. It excludes mappings, staging, private asset tables
+and the table objects. Check those against the init share at each checkpoint.

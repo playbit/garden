@@ -1,5 +1,6 @@
 /* Channels, capability transfers and completion queues (docs/mailbox.md). */
 #include "bedrock/mailbox.h"
+#include "bedrock/program.h"
 #include "bedrock/clipboard.h"
 #include "bedrock/display.h"
 #include "bedrock/input.h"
@@ -329,6 +330,27 @@ static uint32_t  unheld_count;
 static uint32_t unbound_list[SYS_ASSET_TABLES_MAX];
 static uint32_t unbound_count;
 
+/* A prepared image owns ordinary Memory. Its release can enqueue a
+ * blob table for iterative unbinding, never another program. */
+static void release_memory(uint32_t object, uint32_t rights) {
+    struct object* o = object_at(object);
+    if (o->kind != SYS_OBJ_MEMORY)
+        bedrock_die("bug: expected a held Memory");
+    (void)object_release(object, rights);
+    if (!object_unheld(object))
+        return;
+    if (o->bound) {
+        if (unbound_count == SYS_ASSET_TABLES_MAX)
+            bedrock_die("bug: too many unbound tables");
+        unbound_list[unbound_count++] = o->bound;
+    }
+    object_free(object, share_of(o->owner));
+}
+
+void mailbox_release_memory(uint32_t object) {
+    release_memory(object, SYS_RIGHT_READ);
+}
+
 /* A capability with rights on object is destroyed: the object's count of
  * holders, the endpoint's counts and the close rule (docs/mailbox.md 2;
  * Decision 2 of docs/mailbox.md 13: close by count, drain then CLOSED, no
@@ -343,6 +365,14 @@ static uint32_t unbound_count;
  * A blob table's bound objects are released in mailbox_discard too. */
 static void cap_release(uint32_t object, uint32_t rights) {
     struct object* o = object_at(object);
+    if (o->kind == SYS_OBJ_MEMORY) {
+        release_memory(object, rights);
+        return;
+    }
+    if (o->kind == SYS_OBJ_PROGRAM || o->kind == SYS_OBJ_IMAGE) {
+        program_release(object, rights);
+        return;
+    }
     if (o->kind == SYS_OBJ_CELL && o->holds == 1
         && bedrock_cell(o->cell)->incarnation == o->incarnation)
     {
@@ -377,12 +407,6 @@ static void cap_release(uint32_t object, uint32_t rights) {
         uint32_t space = o->space;
         if (kind == SYS_OBJ_SPACE) {
             space_discard(space);
-        }
-        if (o->bound != 0) {
-            if (unbound_count == SYS_ASSET_TABLES_MAX) {
-                bedrock_die("bug: more blob tables freed than there are lists of bound objects");
-            }
-            unbound_list[unbound_count++] = o->bound;
         }
         if (kind == SYS_OBJ_CELL && bedrock_cell(o->cell)->incarnation == o->incarnation) {
             if (bedrock_cell(o->cell)->cell_object != object) {
@@ -2075,6 +2099,10 @@ void cell_caps_end(struct cell* c) {
         cell_cap_close(c, k);
     }
     cap_table_release(c);
+    if (c->program) {
+        cap_release(c->program - 1, SYS_RIGHT_READ);
+        c->program = 0;
+    }
     if (c->assets)
         cap_release(c->assets - 1, SYS_RIGHT_READ);
     cap_release(

@@ -154,8 +154,15 @@ G_RT int64_t g_spawn_program(
     a.names = (uintptr_t)names;
     a.names_count = count;
     int64_t r = SYS_E_INVALID;
-    if ((!resolved || resolved == SYS_E_UNSUPPORTED) && g_prepare(&a, &x, p, tag, packed))
+    a.binary = (uint64_t)resolved;
+    if (g_prepare(&a, &x, p, tag, packed))
         r = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
+    if (resolved)
+        g_bedrock_drop((uint64_t)resolved);
+    if (r == SYS_E_NO_PROGRAM) {
+        g_out_refused(&x);
+        return r;
+    }
     return g_spawn_result(r, 0, word, &x);
 }
 

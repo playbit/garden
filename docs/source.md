@@ -1258,7 +1258,7 @@ local head and the received history available for recovery.
 | Start code hash P | Use the authenticated binding for P and toolchain T or ask Source to build. |
 | Start byte digest B | Use locally verified executable bytes. No compiler required. |
 | [Checked START](source-build.md#selecting-a-runtime) | Link and start in one gateway turn so collection cannot intervene. |
-| [`spawn prog`](source-build.md#where-a8g-and-g2-meet) | Bedrock resolves the code hash in its private catalog. On a runtime miss it asks init for verified publication. |
+| [`spawn prog`](source-build.md#where-a8g-and-g2-meet) | Bedrock resolves P within the caller’s selection. An unselected caller can ask init for a prepared entry on a boot catalog miss. |
 
 Source checks the graph and emits C using the [shared front end](../lang/)
 and its [freestanding shim](../lang/cell/libc.c). Only verified Source gets the

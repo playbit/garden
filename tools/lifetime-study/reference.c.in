@@ -90,7 +90,12 @@ void cell_main(const struct sys_boot_info* b) {
     SAY("ABANDONED\n");
     int64_t token = get();
     a.binary = (uint64_t)token;
+    /* The prototype sealed Memory. A production Program is a different kind. */
+#ifdef SYS_OBJ_PROGRAM
+    cell_assert(hcall(SYS_OP_MEM_MAP, a.binary, 0, 0, 0, 0, 0) == SYS_E_INVALID);
+#else
     cell_assert(hcall(SYS_OP_MEM_MAP, a.binary, 0, 0, 0, 0, 0) == SYS_E_RIGHTS);
+#endif
     cell_assert(!cell_mem_copy(token, 0, (uint8_t*)&value, 8, SYS_RIGHT_READ));
     cell_assert(cell_cap_clone(token, SYS_RIGHT_READ) == SYS_E_RIGHTS);
     int64_t fake = cell_mem_create(SYS_PAGE_SIZE);

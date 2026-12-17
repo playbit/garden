@@ -339,7 +339,7 @@ static void g_bedrock_cell(const struct sys_event* e) {
     }
 }
 
-/* A private publication response belongs to exactly one suspended spawn.
+/* A private preparation response belongs to exactly one suspended spawn.
  * The reply endpoint stays live until its message or closure is consumed. */
 static int g_bedrock_program_reply(const struct sys_event* e) {
     if (!g_spawns || (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED))
@@ -349,8 +349,15 @@ static int g_bedrock_program_reply(const struct sys_event* e) {
         if (co->status != G_WAIT_PROGRAM || (uint64_t)co->task != e->endpoint)
             continue;
         int64_t status = SYS_E_INVALID;
-        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status && !e->ncaps)
+        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status)
             memcpy(&status, e->payload, sizeof status);
+        if (!status && e->ncaps == 1) {
+            status = (int64_t)e->caps[0];
+        } else {
+            for (uint32_t j = 0; j < e->ncaps; j++)
+                g_bedrock_drop(e->caps[j]);
+            status = SYS_E_INVALID;
+        }
         g_bedrock_drop(e->endpoint);
         co->task = status;
         g_spawns--;

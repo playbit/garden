@@ -80,7 +80,15 @@ def prepare(count):
 def sample(tag):
     previous = log().count('\nLIFE ')
     print(tag, garden('cells'), flush=True)
-    if mode != 'catalog':
+    if mode in ('managed', 'owners'):
+        stats = re.findall(r'^MANAGED (.+)$', log(), re.M)
+        if stats:
+            print(tag, stats[-1], flush=True)
+            values = list(map(int, stats[-1].split()))
+            if tag == 'ended':
+                assert values[0] == values[8] and values[4] == values[6] == 0
+            return values
+    elif mode != 'catalog':
         stats = re.findall(r'^LIFE (.+)$', log(), re.M)
         assert len(stats) == previous + 1, log()[-800:]
         print(tag, stats[-1], flush=True)
@@ -136,7 +144,15 @@ def sequential(keys):
         assert not failed and 'LATE OK' in data
         assert [(r[0], r[1]) for r in rows] == (
             [(1, i) for i in range(1, len(keys))] + [(2, 0)] * 100)
-        if final:
+        assert leaf not in listing
+        if mode == 'managed' and final:
+            assert held[4] == pressure[4] and held[6] == pressure[6] == 3
+            assert held[16:20] == pressure[16:20]
+            # Collection lists the cache through a new 1 MiB Memory.
+            assert pressure[19] + (1 << 20) + final[20] - final[19] == pressure[4] + 9 * final[20]
+            assert final[0] == len(keys) + 2 and final[1] == 101
+            assert final[2] == len(keys) + 1 and final[3] == 100
+        elif final:
             assert held[2] == pressure[2] and held[4] == pressure[4]
             assert held[11:15] == pressure[11:15]
             assert final[0] == len(keys) + 102 and final[7] == len(keys) + 100
@@ -249,6 +265,16 @@ fn main q Request = {
   print "PARENT EXITED\n"
   std.time.sleep 2sec
 '''
+    if mode == 'owners':
+        cycle = build('cycle', (here.parents[1] / 'tests/fixtures/g4-selection.g').read_text())
+        for entry in ('first', 'second', 'worker'):
+            garden('src', 'build', 'cycle.' + entry, 'life')
+        s = s.replace('fn main = {', f"""fn main = {{
+  let report, answer = channel int
+  let cycle = try decode prog wchan int {literal(cycle)}
+  let test = try spawn prog cycle report
+  assert try recv answer == 7
+  assert try await test == 0""")
     assert len(keys) >= 17
     for i, k in enumerate(keys[:17] + keys[:1]):
         s += f'  let w{i}, r{i} = channel int\n'
@@ -288,18 +314,29 @@ fn main q Request = {
     final = sample('ended')
     assert jobs == log().count('cc-service: build ') and 'fault:' not in log()
     assert 'RECEIVED 47 DIRECT 47 OUTSIDE REFUSED' in log()
+    times = re.sub(r'^(?:bedrock:|LOADS ).*\n', '', log(), flags=re.M)
+    for label in ('FRESH', 'REUSE', 'PREPARE'):
+        ns = re.findall(label + r' NS\n(\d+)\n', times)
+        assert len(ns) == (4 if label == 'PREPARE' else 1)
+        print(label, 'ns per operation', [int(t) / (25 if label == 'PREPARE' else 100) for t in ns])
     checkpoints = (held, parent_live, survivor, peak, shared, final)
+    if mode == 'owners':
+        assert 'G4 child: cyclic edition' in log()
+        if final:
+            assert [x[0] - x[8] for x in checkpoints] == [1, 5, 3, 20, 20, 0]
+            assert [x[6] for x in checkpoints] == [1, 5, 5, 22, 22, 0]
+            # 20 pairs of Memory and Image plus the 22 immutable rows.
+            assert shared[19] - final[19] == shared[4] + 62 * final[20]
+            assert shared[18] - final[18] == 2
+        assert 'STOPPED 100' in log()
+        assert len(re.findall(r'^bedrock: cell \d+: stopped$', log(), re.M)) == 100
+        return
     assert [x[0] - x[1] for x in checkpoints] == [2, 6, 4, 22, 22, 0]
     assert shared[14] - final[14] == shared[4] + 2 * 65536 + 47 * shared[15]
     assert final[2] == final[4] == 0
     assert final[8] == 152 and 'STOPPED 100' in log()
     assert len(re.findall(r'^bedrock: cell \d+: stopped$', log(), re.M)) == 100
     assert final[0] == 977 and final[6] == 403
-    times = re.sub(r'^(?:bedrock:|LOADS ).*\n', '', log(), flags=re.M)
-    for label in ('FRESH', 'REUSE', 'PREPARE'):
-        ns = re.findall(label + r' NS\n(\d+)\n', times)
-        assert len(ns) == (4 if label == 'PREPARE' else 1)
-        print(label, 'ns per operation', [int(t) / (25 if label == 'PREPARE' else 100) for t in ns])
     sharing('concurrent', int((out / 'sizes').read_text().split()[0]), False)
     sharing('shared', sizes[sleeper], True)
 
@@ -307,9 +344,9 @@ fn main q Request = {
 def exercise():
     keys = (out / 'keys').read_text().splitlines()
     assert len(set(keys)) == len(keys)
-    if mode in ('sequential', 'catalog'):
+    if mode in ('sequential', 'catalog', 'managed'):
         sequential(keys)
-    elif mode == 'concurrent':
+    elif mode in ('concurrent', 'owners'):
         concurrent(keys)
     else:
         raise ValueError(mode)
