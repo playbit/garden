@@ -32,6 +32,23 @@ fn support obj ref arm64.object.File, p ref input.Program = {
       }
     }
   }
+  if p.records then {
+    p.builtin[input.RECORD_MOUNT] = object.symbol obj "cell_record_mount"
+    p.builtin[input.RECORD_STAGE] = object.symbol obj "cell_record_stage"
+    p.builtin[input.RECORD_EDIT] = object.symbol obj "cell_record_edit"
+    p.builtin[input.RECORD_EDIT_READ] = object.symbol obj "cell_record_edit_read"
+    p.builtin[input.RECORD_ADOPT] = object.symbol obj "cell_record_adopt"
+    p.builtin[input.RECORD_WRITE] = object.symbol obj "cell_record_write"
+    p.builtin[input.RECORD_READ] = object.symbol obj "cell_record_read"
+    p.builtin[input.RECORD_HASH] = object.symbol obj "cell_record_hash"
+    p.builtin[input.RECORD_HASH_STEP] = object.symbol obj "cell_record_hash_step"
+    p.builtin[input.RECORD_FINISH] = object.symbol obj "cell_record_finish"
+    p.builtin[input.RECORD_PUBLISH] = p.builtin[input.RECORD_FINISH]
+    p.builtin[input.RECORD_RETRY] = object.symbol obj "cell_record_retry"
+    p.builtin[input.RECORD_DROP] = object.symbol obj "cell_record_drop"
+    p.builtin[input.RECORD_GRANT] = object.symbol obj "cell_record_grant"
+    p.builtin[input.RECORD_MAP] = object.symbol obj "cell_record_map"
+  }
   p.builtin[input.WAIT_UNTIL] = object.symbol obj "app_wait_until"
   p.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
   p.builtin[input.RANDOM] = object.symbol obj "app_random"

@@ -180,6 +180,21 @@ const SEND_PACKED int = 95
 const SEND_BYTES int = 96
 const RECV_BYTES int = 97
 const SEND_RAW int = 98
+const RECORD_MOUNT int = 125
+const RECORD_STAGE int = 126
+const RECORD_EDIT int = 127
+const RECORD_EDIT_READ int = 128
+const RECORD_ADOPT int = 129
+const RECORD_WRITE int = 130
+const RECORD_READ int = 131
+const RECORD_HASH int = 132
+const RECORD_HASH_STEP int = 133
+const RECORD_FINISH int = 134
+const RECORD_PUBLISH int = 135
+const RECORD_RETRY int = 136
+const RECORD_DROP int = 137
+const RECORD_GRANT int = 138
+const RECORD_MAP int = 139
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
 const CHANNEL_PAIR int = 66
@@ -287,7 +302,8 @@ type Program = rec
   newtask int,
   taskarg int,
   tasks bool,
-  builtin arr 111 int,
+  records bool,
+  builtin arr 140 int,
   printers arr 15 int,
   output int,
   quit int,
@@ -407,8 +423,11 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     return true
   }
   if id == ENCODE || id == DECODE then return codec.check s p.table x
-  if id >= WALLTIME && id <= TRY_MAP then {
-    if id <= FENCE then {
+  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= RECORD_MAP then {
+    if id >= RECORD_MOUNT then {
+      if !record.valid s p.table x then return false
+      p.records = true
+    } else if id <= FENCE then {
       if !bytes.valid s p.table x then return false
     } else if !memory.valid s p.table x then return false
     if x.ty != UNIT then {

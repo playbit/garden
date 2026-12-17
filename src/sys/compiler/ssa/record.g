@@ -1,0 +1,49 @@
+-- The C runtime borrows a pointer and byte length for every str.
+-- Materialize short inline strings before handing them to the runtime.
+-- SYS_COMMIT_SYNC in cell/sys.h. Publish alone is asynchronous.
+-- Grant writes the size and returns a capability. Map writes a
+-- pointer and returns its length. On error return (code, zero).
+fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let id = op.id
+  let fnid = p.builtin[id]
+  let n = op.imm
+  if id == input.RECORD_WRITE || id == input.RECORD_EDIT || id == input.RECORD_FINISH || id == input.RECORD_PUBLISH || id == input.RECORD_DROP || id == input.RECORD_GRANT then {
+    if !holder.unpack f s p (s.count - 1) then return false
+  } else if id == input.RECORD_READ || id == input.RECORD_HASH || id == input.RECORD_HASH_STEP then {
+    let index = s.count - n + (if id == input.RECORD_HASH_STEP then 1 else 0)
+    if !holder.unpack f s p index then return false
+  }
+  if id == input.RECORD_FINISH || id == input.RECORD_PUBLISH then {
+    put s (aggregate.literal f s (if id == input.RECORD_FINISH then 1 else 0))
+    return invoke f s fnid 2 INT
+  }
+  if op.ty == INT then return invoke f s fnid n INT
+  let item = p.table.types[op.ty]
+  let dst = aggregate.slot f s item.size
+  let field = p.table.fields[item.first + 1]
+  let out = aggregate.address f s dst field.offset
+  if !aggregate.transfer f s p op.ty dst 0 then return false
+  if id == input.RECORD_HASH then {
+    put s out
+    if !invoke f s fnid (n + 1) INT then return false
+    aggregate.store_value f s dst (take s)
+  } else {
+    let grant = id == input.RECORD_GRANT
+    put s (if grant then dst else out)
+    if !invoke f s fnid (n + 1) INT then return false
+    let code = take s
+    let zero = aggregate.literal f s 0
+    let ok = emit f s { op = (if grant then GT else GE), ty = BOOL, a = code, b = zero }
+    put s ok
+    var frame = Frame { }
+    branch f s (ref frame) input.UNIT
+    if grant then aggregate.store_value f s out ok
+    let offset = if grant then p.table.fields[p.table.types[field.ty].first + 1].offset else 8
+    aggregate.store_value f s (aggregate.address f s out offset) code
+    other f s (ref frame)
+    aggregate.store_value f s dst code
+    join f s (ref frame)
+  }
+  put s dst
+  true
+}

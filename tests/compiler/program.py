@@ -406,7 +406,22 @@ def scrub(compile):
     assert not path.stat().st_size
 
 
+def records(compile):
+    path = BUILD / "records.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/records.g", path], check=True)
+    data = path.read_bytes()
+    # The runtime writes into the tuple. Reject a short result buffer,
+    # an integer where an optional handle belongs, or a wrong arity.
+    positions = {op[2]: 8 + 16 * j for j, op in enumerate(struct.iter_unpack("<HHHHq", data[8:])) if op[0] == 37}
+    for id, offset, value in ((132, 6, data[positions[139] + 6]), (138, 6, 1), (139, 8, 1)):
+        bad = bytearray(data)
+        bad[positions[id] + offset] = value
+        compile(bad, "bad builtin")
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
+    records(compile)
     scrub(compile)
     inline_limits(compile)
     global_limits(compile)

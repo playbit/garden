@@ -15,6 +15,7 @@ FILES = {
     "src.tests.fs_founder.main": ("founder: encrypted note saved",),
     "src.tests.fs_aliases.main": ("fs: alias chains, target writes, pinned views and physical deletes verified",
                                   "fs: scoped, dangling and looping aliases verified"),
+    "src.tests.fs_moves.main": ("fs: move rules, observed delete and pinned entries verified",),
     "src.tests.fs_copy.main": ("fs: deep and shallow copies, snapshot, grants, aliases and backlinks verified",),
     "src.tests.fs_refs.main": ("fs: scoped backlink chains, detach and pinned names verified",),
 }

@@ -178,7 +178,22 @@ enum intrinsic {
     SEND_BYTES,
     RECV_BYTES,
     SEND_RAW,
-    FIXED_CHANNEL = 110
+    FIXED_CHANNEL = 110,
+    RECORD_MOUNT = 125,
+    RECORD_STAGE,
+    RECORD_EDIT,
+    RECORD_EDIT_READ,
+    RECORD_ADOPT,
+    RECORD_WRITE,
+    RECORD_READ,
+    RECORD_HASH,
+    RECORD_HASH_STEP,
+    RECORD_FINISH,
+    RECORD_PUBLISH,
+    RECORD_RETRY,
+    RECORD_DROP,
+    RECORD_GRANT,
+    RECORD_MAP
 };
 enum kind {
     UNIT,
@@ -545,6 +560,10 @@ static bool layout(struct writer* w) {
             uint64_t size = 0;
             uint32_t align = 1;
             for (uint32_t l = ty->a; l; l = ck->types[l].b) {
+                /* A tuple borrows its slice results. An ordinary
+                 * record owns the same fields on a data stack. */
+                if (ck->types[ck->types[l].a].kind == TY_SLICE)
+                    id = 10;
                 const struct tinfo* fi = tinfo_get(w->st, ck->types[l].a, 0);
                 if (!fi->align || fi->shape != SH_FIXED)
                     return false;
@@ -1526,7 +1545,23 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             && record(w, e, BUILTIN, type, drop ? MEM_DROP : MEM_CLONE, 1)
             && (!drop || transfer(w, e->b));
     }
-    static const char* const byte_ops[] = {
+    static const char* const intrinsics[] = {
+        [RECORD_MOUNT] = "recordmount",
+        [RECORD_STAGE] = "recordstage",
+        [RECORD_EDIT] = "recordedit",
+        [RECORD_EDIT_READ] = "recordeditread",
+        [RECORD_ADOPT] = "recordadopt",
+        [RECORD_WRITE] = "recordwrite",
+        [RECORD_READ] = "recordread",
+        [RECORD_HASH] = "recordhash",
+        [RECORD_HASH_STEP] = "recordhashstep",
+        [RECORD_FINISH] = "recordfinish",
+        [RECORD_PUBLISH] = "recordpublish",
+        [RECORD_RETRY] = "recordretry",
+        [RECORD_DROP] = "recorddrop",
+        [RECORD_GRANT] = "recordgrant",
+        [RECORD_MAP] = "recordmap",
+
         [MEM_CREATE] = "memcreate",
         [MEM_SIZE] = "memsize",
         [MEM_READ] = "memread",
@@ -1547,8 +1582,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         [ATOMIC_CAS] = "std.atomic.cas",
         [ATOMIC_FENCE] = "std.atomic.fence"
     };
-    for (enum intrinsic op = WALLTIME; op <= MEM_WRITE; op++) {
-        if (strcmp(name, byte_ops[op]))
+    for (enum intrinsic op = WALLTIME; op <= RECORD_MAP; op++) {
+        if (!intrinsics[op] || strcmp(name, intrinsics[op]))
             continue;
         if (op >= READ_BYTES && op <= ATOMIC_CAS)
             return byte_access(w, e, op, type);
@@ -1559,7 +1594,9 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 return false;
             params = ck->types[params].b;
         }
-        return !params && record(w, e, BUILTIN, type, op, count_list(ck, e->b));
+        /* The record runtime takes the Space even when the map or mount fails. */
+        return !params && record(w, e, BUILTIN, type, op, count_list(ck, e->b))
+            && ((op != RECORD_MOUNT && op != RECORD_MAP) || transfer(w, e->b));
     }
     uint32_t count = count_list(ck, e->b);
     bool     print = sys_at(b)->special == SB_PRINT;

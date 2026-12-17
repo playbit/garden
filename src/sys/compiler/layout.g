@@ -10,6 +10,7 @@ const VIEW int = 6
 const SLICE int = 7
 const REF int = 8
 const VARIANT int = 9
+const TUPLE int = 10
 const FIRST int = 16
 const TYPES int = 1024
 
@@ -24,6 +25,7 @@ type Type = rec
   plain bool,
   flat bool,
   shape int,
+  borrowed bool,
   stride int,
   start int,
   cases int,
@@ -78,6 +80,8 @@ fn round n int, a int -> int = (n + a - 1) / a * a
 -- Mapping arbitrary bytes is stricter than storing a checked value.
 -- For example, bool has an invalid representation, and a capability
 -- may never be manufactured from bytes or exported as a number.
+-- A tuple is the transient return pack for its results. Its slice
+-- fields retain the checked borrow instead of owning a data stack.
 fn resolve t ref Table, id int -> int = {
   let item = ref t.types[id]
   if sequence t id then {
@@ -158,11 +162,12 @@ fn resolve t ref Table, id int -> int = {
   item.flat = item.plain || item.kind == VARIANT || item.kind == BUFFER || item.kind == RECORD
   for i in item.first..item.first + item.count {
     let child = t.types[t.fields[i].ty]
+    if item.borrowed && child.shape >= 2 then return -1
     if (item.kind == RECORD || item.kind == ARRAY) && (slice t t.fields[i].ty || child.shape == 2) then owned = true
     if !child.plain then item.plain = false
     if !child.flat then item.flat = false
   }
-  if owned != (item.shape == 2) then return -1
+  if owned != (item.shape == 2 || item.borrowed) then return -1
   if item.shape >= 2 then {
     item.plain = false
     item.flat = false
@@ -186,10 +191,10 @@ fn read t ref Table, data str -> bool = {
     if x.op == input.TYPE then {
       let k = x.id
       if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site < 1 || x.site > 4 || x.imm < 0 || x.imm > 4294967295 then return false
-      if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF && k != VARIANT then return false
+      if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF && k != VARIANT && k != TUPLE then return false
       last = x.ty
       if k != RECORD && !(k == VARIANT && x.site >= 3) && x.site != (if k == GROW then 4 else if k == SIZED then 3 else if k == ARRAY && x.site == 2 then 2 else 1) then return false
-      t.types[last] = Type { kind = k, first = t.used, size = x.imm, shape = x.site }
+      t.types[last] = Type { kind = (if k == TUPLE then RECORD else k), borrowed = k == TUPLE, first = t.used, size = x.imm, shape = x.site }
       if k == VARIANT && x.site >= 3 then {
         if x.imm >= t.types.len then return false
         t.types[last].source = x.imm
