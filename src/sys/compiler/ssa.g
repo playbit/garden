@@ -532,7 +532,7 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
-  if id >= input.YIELD_TASK && id <= input.RECV_WORD then return tasks.lower f s p op
+  if id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
   if id >= input.MEM_CREATE && id <= input.TRY_MAP then return memory.lower f s p op
   if id >= input.BLIT && id <= input.FENCE then return bytes.lower f s p op
   if id == input.TRY_SEND || id == input.TRY_RECV then {

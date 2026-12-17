@@ -140,7 +140,14 @@ enum intrinsic {
     SEND_WORD,
     RECV_WORD,
     TRY_SEND,
-    TRY_RECV
+    TRY_RECV,
+    SELECT_START = 80,
+    SELECT_RECV,
+    SELECT_SEND,
+    SELECT_UNTIL,
+    SELECT_WAIT,
+    SELECT_SENT,
+    SELECT_RECEIVED
 };
 enum kind {
     UNIT,
@@ -1166,7 +1173,7 @@ static bool spawn_task(struct writer* w, uint32_t n) {
     const struct node* fn = &ck->u->nodes[e->a];
     if (fn->kind != N_CALL || count_list(ck, fn->b) > 4 || wire_type(w, ck->ntype[n]) != CAP)
         return false;
-    const struct co* co = (void*)(w->st + 1);
+    const struct co* co = w->st->co;
     if (co->rneed[g])
         return false;
     for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next) {
@@ -1615,6 +1622,133 @@ static bool match(struct writer* w, const struct node* e, enum kind type) {
     return true;
 }
 
+/* All operands, including the expressions for any send values, must
+ * finish before registration. They may suspend, or run another select
+ * themselves. A missing optional endpoint skips its send expression. */
+static bool choice(struct writer* w, const struct node* e, enum kind type) {
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    const struct node* first = &nodes[e->a];
+    /* A lone deadline in a program without any spawned coroutines
+     * can sleep directly. Otherwise waiting must run the scheduler. */
+    if (!w->st->co->has_go && !first->next && first->a && tok_is(ck, first->tok, "until")
+        && wire_type(w, ck->ntype[first->a]) == INT)
+        return expression(w, first->a) && record(w, e, BUILTIN, UNIT, WAIT_UNTIL, 1)
+            && branch_value(w, first->c, ck->ntype[e - nodes]);
+    bool     fallback = false;
+    uint32_t count = 0;
+    uint32_t heads[FN_PARAMS_MAX];
+    uint32_t offers[FN_PARAMS_MAX];
+    for (uint32_t c = e->a; c; c = nodes[c].next) {
+        const struct node* a = &nodes[c];
+        if (!a->a) {
+            fallback = true;
+            continue;
+        }
+        if (count == FN_PARAMS_MAX)
+            return false;
+        uint32_t t = ck->ntype[a->a];
+        bool     opt = ck->types[t].kind == TY_OPT;
+        uint32_t inner = opt ? ck->types[t].a : t;
+        if (tok_is(ck, a->tok, "until")) {
+            if (wire_type(w, inner) != INT)
+                return false;
+        } else if (
+            ck->types[inner].kind != (a->b ? TY_WCHAN : TY_RCHAN) || ck->types[inner].a != TY_INT)
+            return false;
+        uint32_t tmp = temporary(w, a->a);
+        if (!tmp)
+            return false;
+        heads[count] = tmp;
+        if (a->b) {
+            if (opt
+                && !(
+                    record(w, a, LOCAL, wire_type(w, t), tmp, 0) && present(w, a, t)
+                    && record(w, a, IF, INT, 0, 0)))
+                return false;
+            if (!value(w, a->b, TY_INT, false))
+                return false;
+            if (opt
+                && !(
+                    record(w, a, ELSE, UNIT, 0, 0) && record(w, a, LITERAL, INT, 0, 0)
+                    && record(w, a, END_IF, UNIT, 0, 0)))
+                return false;
+            if (w->ids == LOCALS)
+                return false;
+            offers[count] = ++w->ids;
+            if (!record(w, a, LET, INT, offers[count], 0))
+                return false;
+        }
+        count++;
+    }
+    if (!record(w, e, LITERAL, INT, 0, count) || !record(w, e, LITERAL, BOOL, 0, fallback)
+        || !record(w, e, BUILTIN, UNIT, SELECT_START, 2))
+        return false;
+    count = 0;
+    for (uint32_t c = e->a; c; c = nodes[c].next) {
+        const struct node* a = &nodes[c];
+        if (!a->a)
+            continue;
+        bool      until = tok_is(ck, a->tok, "until");
+        uint32_t  t = ck->ntype[a->a];
+        enum kind ty = wire_type(w, t);
+        bool      opt = ck->types[t].kind == TY_OPT;
+        uint32_t  tmp = heads[count];
+        if (until
+            && !(
+                opt ? record(w, a, LOCAL, ty, tmp, 0) && present(w, a, t)
+                    : record(w, a, LITERAL, BOOL, 0, 1)))
+            return false;
+        if (opt && !until) {
+            if (!record(w, a, LOCAL, ty, tmp, 0) || !present(w, a, t)
+                || !record(w, a, IF, CAP, 0, 0) || !record(w, a, LOCAL, ty, tmp, 0)
+                || !record(w, a, FIELD, CAP, 2, ty) || !record(w, a, ELSE, UNIT, 0, 0)
+                || !record(w, a, LITERAL, CAP, 0, 0) || !record(w, a, END_IF, UNIT, 0, 0))
+                return false;
+        } else if (!record(w, a, LOCAL, ty, tmp, 0) || (opt && !record(w, a, FIELD, INT, 2, ty)))
+            return false;
+        if (a->b && !record(w, a, LOCAL, INT, offers[count], 0))
+            return false;
+        enum intrinsic op = until ? SELECT_UNTIL : a->b ? SELECT_SEND : SELECT_RECV;
+        if (!record(w, a, BUILTIN, UNIT, op, op == SELECT_RECV ? 1 : 2))
+            return false;
+        count++;
+    }
+    if (w->ids == LOCALS)
+        return false;
+    uint32_t pick = ++w->ids;
+    if (!record(w, e, BUILTIN, INT, SELECT_WAIT, 0) || !record(w, e, LET, INT, pick, 0))
+        return false;
+    uint32_t ordinal = 0, depth = 0;
+    for (uint32_t c = e->a; c; c = nodes[c].next) {
+        const struct node* a = &nodes[c];
+        uint32_t           id = a->a ? ++ordinal : 0;
+        if (a->next) {
+            if (!record(w, a, LOCAL, INT, pick, 0) || !record(w, a, LITERAL, INT, 0, id)
+                || !record(w, a, EQ, BOOL, 0, 0) || !record(w, a, IF, type, 0, 0))
+                return false;
+            depth++;
+        }
+        uint32_t mark = w->depth;
+        if (a->d) {
+            enum kind result = wire_type(w, ck->ntype[a->d]);
+            if (!record(w, a, BUILTIN, result, a->b ? SELECT_SENT : SELECT_RECEIVED, 0)
+                || !record_binding(w, &nodes[a->d], LET, result))
+                return false;
+        }
+        if (!branch_value(w, a->c, ck->ntype[e - nodes])
+            || (ck->ntype[a->c] != TY_NEVER && !release(w, a, mark)))
+            return false;
+        w->depth = mark;
+        if (a->next && !record(w, a, ELSE, UNIT, 0, 0))
+            return false;
+    }
+    for (uint32_t i = 0; i < depth; i++)
+        if (!record(w, e, END_IF, UNIT, 0, 0))
+            return false;
+    return true;
+}
+
 /* Folded floating constants and units carry binary64 bits. The checked
  * input instead carries the expression's own width, including signed zero. */
 static uint64_t floating_bits(enum kind type, double v) {
@@ -1683,13 +1817,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 && (e->kind == N_ASSERT ? condition(w, e->a)
                                         : value(w, e->a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
                 && record(w, e, BUILTIN, UNIT, e->kind == N_ASSERT ? ASSERT : PANIC, 1);
-        case N_SELECT:
-            /* The only case is a deadline. With no other coroutine
-             * runnable, waiting for that deadline suspends the cell. */
-            return w->program && !a->next && a->a && tok_is(ck, a->tok, "until")
-                && expression(w, a->a) && record(w, e, BUILTIN, UNIT, WAIT_UNTIL, 1)
-                && branch_value(w, a->c, ck->ntype[n]);
-        case N_MATCH: return w->program && match(w, e, type);
+        case N_SELECT: return w->program && choice(w, e, type);
+        case N_MATCH:  return w->program && match(w, e, type);
         case N_IFLET:
         case N_IF:
             if (e->kind == N_IFLET) {

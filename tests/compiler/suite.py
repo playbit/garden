@@ -106,6 +106,8 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
+    path = Path("tests/compiler/choices.g")
+    yield Case("tasks.choices", (path,), markers(path, "run"))
     path = Path("tests/compiler/tasks.g")
     yield Case("tasks.fifo", (path,), markers(path, "run"))
 
@@ -378,6 +380,7 @@ def run(compile):
                      "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
     required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))
     required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
+    required.update(("lang.build_select", "lang.build_until"))
     required.update(("lang.build_chan", "lang.build_co", "lang.build_const", "lang.build_global_wait",
                      "lang.build_long_names", "lang.build_print", "lang.build_stride", "tree.tree_builtins.cc.app.main",
                      "src.tests.closed.main", "src.tests.ping_pong.main"))

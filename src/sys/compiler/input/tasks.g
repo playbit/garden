@@ -2,12 +2,42 @@
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == YIELD_TASK then return x.ty == UNIT && x.imm == 0
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
-  if x.imm != 1 || !layout.valid t x.ty then return false
+  if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
+  if x.id == SELECT_RECV then return x.ty == UNIT && x.imm == 1 && pop s CAP
+  if x.id == SELECT_SEND then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s CAP
+  if x.id == SELECT_UNTIL then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s BOOL
+  if x.id == SELECT_WAIT then return x.ty == INT && x.imm == 0
+  if x.id == SELECT_SENT then return x.ty == BOOL && x.imm == 0
+  if x.imm != (if x.id == SELECT_RECEIVED then 0 else 1) || !layout.valid t x.ty then return false
   if x.id == WAIT_TASK && x.ty == BOOL then return pop s CAP
   let item = t.types[x.ty]
   if item.kind != layout.RECORD || item.size != 16 || item.count != 2 then return false
   let a = t.fields[item.first].ty
   let b = t.fields[item.first + 1].ty
   if x.id == CHANNEL_PAIR then return a == CAP && b == CAP && pop s INT
+  if x.id == SELECT_RECEIVED then return a == BOOL && b == INT
   (x.id == WAIT_TASK || x.id == RECV_WORD) && a == BOOL && b == INT && pop s CAP
+}
+
+-- Registration is contiguous. Only the optional endpoint projection
+-- can branch. Every arm registers at the same depth, even a disabled one.
+-- offers includes the final wait so zero always means outside the group.
+fn sequence s ref Check, data str, i int, x Op -> bool = {
+  let id = if x.op == BUILTIN then x.id else 0
+  if id == SELECT_START then {
+    if i < 2 || s.offers != 0 then return false
+    let n = read data (i - 2)
+    let d = read data (i - 1)
+    if n.op != LITERAL || n.ty != INT || n.imm < 0 || n.imm > 32 || d.op != LITERAL || d.ty != BOOL || n.imm == 0 && d.imm == 0 then return false
+    s.offers = n.imm + 1
+    s.level = s.depth
+    s.selected = false
+  } else if id >= SELECT_RECV && id <= SELECT_WAIT then {
+    if s.offers == 0 || s.level != s.depth || id == SELECT_WAIT != (s.offers == 1) then return false
+    s.offers = s.offers - 1
+    s.selected = s.offers == 0
+  } else if s.offers != 0 then {
+    return x.op == LITERAL || x.op == LOCAL || x.op == FIELD || x.op == PRESENT || x.op == IF || s.depth > s.level && (x.op == ELSE || x.op == ENDIF)
+  } else if id == SELECT_SENT || id == SELECT_RECEIVED then return s.selected
+  true
 }

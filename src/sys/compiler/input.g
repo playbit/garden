@@ -158,6 +158,13 @@ const SEND_WORD int = 67
 const RECV_WORD int = 68
 const TRY_SEND int = 69
 const TRY_RECV int = 70
+const SELECT_START int = 80
+const SELECT_RECV int = 81
+const SELECT_SEND int = 82
+const SELECT_UNTIL int = 83
+const SELECT_WAIT int = 84
+const SELECT_SENT int = 85
+const SELECT_RECEIVED int = 86
 
 fn signed t int -> bool = t == INT || t == I32 || t == I16 || t == I8
 fn unsigned t int -> bool = t == BYTE || t >= U16 && t <= U64
@@ -214,7 +221,7 @@ type Program = rec
   commit int,
   newtask int,
   tasks bool,
-  builtin arr 69 int,
+  builtin arr 87 int,
   printers arr 15 int,
   output int,
   quit int,
@@ -256,6 +263,9 @@ type Check = rec
   height int,
   stack arr 257 int,
   depth int,
+  offers int,
+  level int,
+  selected bool,
   printing bool,
   remaining int,
   scopes arr 34 Scope
@@ -311,7 +321,7 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id >= YIELD_TASK && id <= RECV_WORD then {
+  if id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
     if !tasks.valid s p.table x then return false
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
@@ -645,6 +655,7 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     if s.height >= s.stack.len || s.depth + 1 >= s.scopes.len then return "checked stack capacity"
+    if p.general && !tasks.sequence s data i x then return "bad select"
     if s.printing && (op != BUILTIN || id != APPEND && id != ENDPRINT) then return "interleaved print"
     if p.general && (op == STRING || op == NAME) then {
       if s.entry == 0 || x.ty != STR || x.imm != 0 || id > 8 * (n - i - 1) then return "bad literal length"

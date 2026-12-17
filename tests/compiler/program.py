@@ -78,6 +78,19 @@ def handles(compile):
     assert compile(data) == compile(data)
 
 
+def choices(compile):
+    path = BUILD / "choices.in"
+    subprocess.run([BUILD / "export", "--program", "lang/test/build_select.g", path], check=True)
+    data = path.read_bytes()
+    # Registration count and arm sequence must agree before any code runs.
+    start = next(i for i in range(8, len(data), 16) if data[i] == 37 and data[i + 4] == 80)
+    for offset, value in ((-24, 33), (-24, 2), (4, 84)):
+        bad = bytearray(data)
+        bad[start + offset] = value
+        compile(bad, "bad select")
+    assert compile(data) == compile(data)
+
+
 def tasks(compile):
     path = BUILD / "tasks.in"
     subprocess.run([BUILD / "export", "--program", "tests/compiler/tasks.g", path], check=True)
@@ -92,6 +105,7 @@ def tasks(compile):
 
 
 def greeting(compile):
+    choices(compile)
     tasks(compile)
     handles(compile)
     roots(compile)

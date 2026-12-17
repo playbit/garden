@@ -14,13 +14,21 @@ int64_t app_monotime(void);
 void    app_print_uint(uint64_t x);
 void    app_print_flush(void);
 
-enum state { FREE, RUNNING, READY, SENDING, RECEIVING, AWAITING, TIMER, DONE };
+enum state { FREE, RUNNING, READY, SENDING, RECEIVING, AWAITING, SELECT, DONE };
+struct offer {
+    int64_t  h;
+    uint64_t word;
+};
+enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
 struct task {
     struct context regs;
     uintptr_t      top;
     uint32_t       generation, next;
     enum state     state;
     uint32_t       awaiter, waiting;
+    struct offer   offers[FN_PARAMS_MAX];
+    uint32_t       count, filled, chosen, timer;
+    bool           fallback;
     int64_t        deadline;
     uint64_t       word;
     bool           accepted, canceled, dropped;
@@ -30,9 +38,8 @@ struct queue {
     uint32_t first, last;
 };
 struct channel {
-    uint32_t     generation, writers, readers;
-    uint32_t     start, capacity, head, count;
-    struct queue senders, receivers;
+    uint32_t generation, writers, readers;
+    uint32_t start, capacity, head, count;
 };
 struct ends {
     int64_t tx, rx;
@@ -45,7 +52,8 @@ static struct channel channels[CO_CHANNELS_MAX + 1];
 static struct task    tasks[CO_FRAMES_MAX + 1];
 static struct queue   runnable;
 static uint32_t       current = 1;
-static uint32_t       earliest;
+static struct queue   waiting;
+static uint32_t       sleepers;
 
 static void write_text(const char* s) {
     size_t len = 0;
@@ -98,28 +106,66 @@ static void remove_wait(struct queue* q, uint32_t id) {
 }
 
 static void ready(uint32_t id) {
-    tasks[id].state = READY;
+    struct task* t = &tasks[id];
+    if (t->state == SENDING || t->state == RECEIVING || t->state == SELECT) {
+        remove_wait(&waiting, id);
+        if (t->deadline) {
+            --sleepers;
+            t->deadline = 0;
+        }
+    }
+    t->state = READY;
     push(&runnable, id);
 }
 
+/* Selects found due at one reading run in deadline order. Break ties
+ * in slot order as in lang/crt.c g_wake_due. A deadline is live only
+ * until the instant that ANY case wins. */
+static uint32_t earliest(void) {
+    uint32_t first = 0;
+    for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
+        const struct task* t = &tasks[i];
+        if (t->state == SELECT && t->deadline && (!first || t->deadline < tasks[first].deadline))
+            first = i;
+    }
+    return first;
+}
+
 static void wake_due(int64_t now) {
-    while (earliest && tasks[earliest].deadline <= now) {
-        uint32_t id = earliest;
-        earliest = tasks[id].next;
-        ready(id);
+    while (sleepers) {
+        uint32_t first = earliest();
+        cell_assert(first != 0);
+        if (tasks[first].deadline > now)
+            break;
+        tasks[first].chosen = tasks[first].timer;
+        ready(first);
     }
 }
+
+static uint32_t index_of(int64_t h);
 
 static _Noreturn void deadlock(void) {
     write_text("fatal: every coroutine is asleep\n");
     for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
         const struct task* t = &tasks[i];
-        if (t->state != SENDING && t->state != RECEIVING && t->state != AWAITING)
+        if (t->state != SENDING && t->state != RECEIVING && t->state != AWAITING
+            && t->state != SELECT)
             continue;
         write_text(i == 1 ? "  main" : "  coro");
         if (t->state == AWAITING)
             write_text(": await of coro\n");
-        else {
+        else if (t->state == SELECT) {
+            bool any = false;
+            for (uint32_t j = 0; j < t->count; ++j) {
+                if (t->offers[j].h >= 0)
+                    continue;
+                write_text(any ? ", " : ": select on channel ");
+                app_print_uint(index_of(t->offers[j].h));
+                app_print_flush();
+                any = true;
+            }
+            write_text(any ? "\n" : ": select with no enabled cases\n");
+        } else {
             write_text(t->state == SENDING ? ": send on channel " : ": recv on channel ");
             app_print_uint(t->waiting);
             app_print_flush();
@@ -131,9 +177,9 @@ static _Noreturn void deadlock(void) {
 
 static void dispatch(void) {
     while (!runnable.first) {
-        if (!earliest)
+        if (!sleepers)
             deadlock();
-        wake_due(cell_wait_clock((uint64_t)tasks[earliest].deadline));
+        wake_due(cell_wait_clock((uint64_t)tasks[earliest()].deadline));
     }
     uint32_t old = current;
     current = pop(&runnable);
@@ -147,29 +193,9 @@ bool app_canceled(void) {
 }
 
 void app_yield(void) {
-    if (earliest)
+    if (sleepers)
         wake_due(app_monotime());
     ready(current);
-    dispatch();
-}
-
-/* A select with one deadline. It stays pending even on cancellation.
- * Equal deadlines fire in slot order, as in lang/crt.c g_wake_due. */
-void app_wait_until(int64_t deadline) {
-    int64_t now = app_monotime();
-    wake_due(now);
-    if (deadline <= now)
-        return;
-    uint32_t* at = &earliest;
-    while (
-        *at
-        && (tasks[*at].deadline < deadline || (tasks[*at].deadline == deadline && *at < current)))
-        at = &tasks[*at].next;
-    struct task* me = &tasks[current];
-    me->state = TIMER;
-    me->deadline = deadline;
-    me->next = *at;
-    *at = current;
     dispatch();
 }
 
@@ -274,8 +300,6 @@ static void cancel(uint32_t id) {
         tasks[t->waiting].awaiter = 0;
         ready(id);
     } else if (t->state == SENDING || t->state == RECEIVING) {
-        struct channel* ch = &channels[t->waiting];
-        remove_wait(t->state == SENDING ? &ch->senders : &ch->receivers, id);
         ready(id);
     }
 }
@@ -344,6 +368,32 @@ int64_t app_local_clone(int64_t h) {
     return h;
 }
 
+/* A single FIFO covers all pending operations, at most CO_FRAMES_MAX
+ * coroutines of FN_PARAMS_MAX cases each. Taking one offer removes
+ * every other case in that select before the peer can run again.
+ * Closure (word == NULL) asks a selector to retry in source order. */
+static bool match(int64_t h, uint64_t* word) {
+    for (uint32_t id = waiting.first; id; id = tasks[id].next) {
+        struct task* t = &tasks[id];
+        for (uint32_t j = 0; j < t->count; ++j) {
+            struct offer a = t->offers[j];
+            if (a.h != h)
+                continue;
+            if (word) {
+                if (kind_of(h) == TX)
+                    *word = a.word;
+                else
+                    t->word = *word;
+                t->chosen = j + 1;
+                t->accepted = true;
+            }
+            ready(id);
+            return true;
+        }
+    }
+    return false;
+}
+
 int64_t app_local_drop(int64_t h) {
     enum kind kind = kind_of(h);
     if (kind == TASK) {
@@ -355,14 +405,15 @@ int64_t app_local_drop(int64_t h) {
     if (!ch)
         return 0;
     if (kind == TX) {
-        if (!--ch->writers)
-            while (ch->receivers.first)
-                ready(pop(&ch->receivers));
-    } else if (!--ch->readers) {
+        if (--ch->writers)
+            return 1;
+    } else {
+        if (--ch->readers)
+            return 1;
         ch->count = 0;
-        while (ch->senders.first)
-            ready(pop(&ch->senders));
     }
+    int64_t opposite = handle(kind == TX ? RX : TX, index_of(h), ch->generation);
+    while (match(opposite, NULL)) {}
     return 1;
 }
 
@@ -372,61 +423,140 @@ static void buffer_word(struct channel* ch, uint64_t word) {
     ++ch->count;
 }
 
-static void accept(uint32_t id) {
-    tasks[id].accepted = true;
-    ready(id);
+/* 1 accepted, 0 closed, -1 not ready. */
+static int try_send(int64_t tx, uint64_t word) {
+    struct channel* ch = channel_of(tx, TX);
+    if (!ch || !ch->readers)
+        return 0;
+    if (match(handle(RX, index_of(tx), ch->generation), &word))
+        return 1;
+    if (ch->count == ch->capacity)
+        return -1;
+    buffer_word(ch, word);
+    return 1;
 }
 
-static bool park(int64_t h, enum state state, struct queue* q) {
+static int try_recv(int64_t rx, uint64_t* word) {
+    struct channel* ch = channel_of(rx, RX);
+    if (!ch)
+        return 0;
+    int64_t tx = handle(TX, index_of(rx), ch->generation);
+    if (ch->count) {
+        *word = words[ch->start + ch->head];
+        ch->head = (ch->head + 1) % ch->capacity;
+        --ch->count;
+        uint64_t next;
+        if (match(tx, &next))
+            buffer_word(ch, next);
+        return 1;
+    }
+    if (match(tx, word))
+        return 1;
+    return ch->writers ? -1 : 0;
+}
+
+static bool park(int64_t h, enum state state, uint64_t word) {
     struct task* me = &tasks[current];
     if (me->canceled)
         return false;
     me->waiting = index_of(h);
     me->accepted = false;
+    me->deadline = 0;
     me->state = state;
-    push(q, current);
+    me->count = 1;
+    me->offers[0] = (struct offer){ h, word };
+    push(&waiting, current);
     dispatch();
     return me->accepted;
 }
 
 int64_t app_send(int64_t tx, uint64_t word) {
-    struct channel* ch = channel_of(tx, TX);
-    if (!ch || !ch->readers)
-        return 0;
-    if (ch->receivers.first) {
-        uint32_t id = pop(&ch->receivers);
-        tasks[id].word = word;
-        accept(id);
-    } else if (ch->count < ch->capacity) {
-        buffer_word(ch, word);
-    } else {
-        tasks[current].word = word;
-        return park(tx, SENDING, &ch->senders);
-    }
-    return 1;
+    int status = try_send(tx, word);
+    return status >= 0 ? status : park(tx, SENDING, word);
 }
 
 int64_t app_recv(int64_t rx, uint64_t* word) {
-    struct channel* ch = channel_of(rx, RX);
-    if (!ch)
+    int status = try_recv(rx, word);
+    if (status >= 0)
+        return status;
+    if (!park(rx, RECEIVING, 0))
         return 0;
-    if (ch->count) {
-        *word = words[ch->start + ch->head];
-        ch->head = (ch->head + 1) % ch->capacity;
-        --ch->count;
-        if (ch->senders.first) {
-            uint32_t id = pop(&ch->senders);
-            buffer_word(ch, tasks[id].word);
-            accept(id);
-        }
-    } else if (ch->senders.first) {
-        uint32_t id = pop(&ch->senders);
-        *word = tasks[id].word;
-        accept(id);
-    } else {
-        if (!ch->writers || !park(rx, RECEIVING, &ch->receivers))
-            return 0;
-        *word = tasks[current].word;
-    }
+    *word = tasks[current].word;
     return 1;
+}
+
+/* Evaluate all operands before registration. The result is 1-based in
+ * source order among non-default arms. Zero chooses the default. */
+void app_select_start(int64_t count, int64_t fallback) {
+    struct task* me = &tasks[current];
+    cell_assert((uint64_t)count <= FN_PARAMS_MAX);
+    me->count = (uint32_t)count;
+    me->filled = 0;
+    me->fallback = fallback != 0;
+    me->chosen = 0;
+    me->accepted = false;
+}
+
+static void offer(int64_t h, uint64_t word) {
+    struct task* me = &tasks[current];
+    cell_assert(me->filled < me->count);
+    me->offers[me->filled++] = (struct offer){ h, word };
+}
+
+void app_select_send(int64_t h, uint64_t word) {
+    offer(h, word);
+}
+
+void app_select_recv(int64_t h) {
+    offer(h, 0);
+}
+
+void app_select_until(int64_t enabled, int64_t deadline) {
+    offer(enabled ? UNTIL : DISABLED, (uint64_t)deadline);
+}
+
+int64_t app_select_wait(void) {
+    struct task* me = &tasks[current];
+    cell_assert(me->filled == me->count);
+    do {
+        me->deadline = 0;
+        for (uint32_t j = 0; j < me->count; ++j) {
+            struct offer a = me->offers[j];
+            if (a.h == DISABLED)
+                continue;
+            if (a.h == UNTIL) {
+                if (app_monotime() >= (int64_t)a.word)
+                    return j + 1;
+                me->deadline = (int64_t)a.word;
+                me->timer = j + 1;
+                continue;
+            }
+            int status = kind_of(a.h) == TX ? try_send(a.h, a.word) : try_recv(a.h, &me->word);
+            if (status >= 0) {
+                me->accepted = status == 1;
+                return j + 1;
+            }
+        }
+        if (me->fallback)
+            return 0;
+        if (me->deadline)
+            ++sleepers;
+        me->state = SELECT;
+        push(&waiting, current);
+        dispatch();
+    } while (!me->chosen);
+    return me->chosen;
+}
+
+int64_t app_select_result(uint64_t* word) {
+    struct task* me = &tasks[current];
+    if (me->accepted && word)
+        *word = me->word;
+    return me->accepted;
+}
+
+void app_wait_until(int64_t deadline) {
+    app_select_start(1, 0);
+    app_select_until(1, deadline);
+    (void)app_select_wait();
 }
