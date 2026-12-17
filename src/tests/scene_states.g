@@ -1,7 +1,6 @@
--- tests.scene_states: a node's looks in its states (docs/scene.md 3.9;
--- docs/scene.md 3.9) in std.scene.store, with no host and no GPU:
--- records and states' records put into scene 0, the states set as a
--- host sets them, and the scene advanced a tick at a time.
+-- tests.scene_states exercises node states in std.scene.store (docs/scene.md 3.9).
+-- It puts nodes and state records into scene 0, sets the states as a host
+-- would and advances the scene one tick at a time without a host or GPU.
 --   ./run.sh incognito=1 _build/tests/scene_states.g.bin
 -- run: scene_states: a hovered box went to its hover color by its curve, half way at half, and back
 -- run: scene_states: pressed shows before hovered, and what is under a group that says STATES shows its states with the node that takes input

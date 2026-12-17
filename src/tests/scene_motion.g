@@ -1,6 +1,6 @@
--- tests.scene_motion: std.scene.store's motion (docs/scene.md 3.4;
--- docs/scene.md 3.4) with no host and no GPU: records put into
--- scene 0 and the scene advanced a tick at a time.
+-- tests.scene_motion exercises motion in std.scene.store (docs/scene.md 3.4).
+-- It puts records into scene 0 and advances the scene one tick at a time
+-- without a host or GPU.
 --   ./run.sh incognito=1 _build/tests/scene_motion.g.bin
 -- A spring's presented value is compared at every tick with the spring's
 -- equation of motion integrated in small steps, which shares nothing
