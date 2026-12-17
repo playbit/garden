@@ -89,18 +89,36 @@ fn support obj ref arm64.object.File, p ref input.Program = {
 
 -- G forbids recursion. The sum bounds every direct call chain.
 -- Reserve 16 KiB of each 64 KiB task stack for the pinned helpers.
+-- Keep the sorted IDs in one read-only table at the start of the
+-- literal pool. The flat linker publishes these exact bytes.
 fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
+  use arm64.object
   var p = input.Program { }
   let error = input.discover data p
   if error.len != 0 then return error
   for i in 1..p.count + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.bss = p.bss
+  if p.assets > 0 then {
+    let bytes = 32 * p.assets
+    if pool.n != 0 then return "nonempty literal pool"
+    obj.assets = bytes + 16
+    ssa.extend pool obj.assets
+    for i in 0..bytes / 8 {
+      store pool.bytes (8 * i) (input.read data (p.table.end - bytes / 8 + i)).imm
+    }
+    std.blit pool.bytes[bytes..bytes + 8] "GRNAS02\0"
+    store pool.bytes (bytes + 8) p.assets
+    if !linker.metadata { assets = pool.bytes[0..obj.assets] } then return "bad metadata"
+    pool.n = obj.assets
+    p.builtin[input.REGISTER_BLOBS] = object.symbol obj "app_assets"
+    p.builtin[input.GET_BLOB] = object.symbol obj "app_blob"
+  }
   for i in 1..p.ng + 1 {
     let g = ref p.globals[i]
     if g.name == 0 then continue
     if g.schema != 0 && p.rootread == 0 then {
-      p.rootread = arm64.object.symbol obj "app_root_read"
-      p.commit = arm64.object.symbol obj "app_commit"
+      p.rootread = object.symbol obj "app_root_read"
+      p.commit = object.symbol obj "app_commit"
       obj.writer = true
     }
     let index = g.name
@@ -132,7 +150,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
       print "native function " i " failed: " why "\n"
       return why
     }
-    if !arm64.object.add obj f i then {
+    if !object.add obj f i then {
       print "native function " i " blocks " f.nb " values " f.nv " failed to encode\n"
       return "app encoding failed"
     }

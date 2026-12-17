@@ -318,14 +318,14 @@ def observe(elf, expected):
 
 def output(log, expected, main_bounds=None, *, control=False):
     if not expected:
-        assert re.search(r"^bedrock: cell 0: /garden/.* shared\nbedrock: cell 0: exit 0:", log, re.M), log
+        assert re.search(r"^bedrock: cell 0: /garden/.* shared(, started by cell 11)?\nbedrock: cell 0: exit 0:", log, re.M), log
         return ""
     # A print fixture specifies both the expanded data and total VM exits.
     if expected[-1] == "bedrock: cell 0: exit 0: exits=14 wall=<ms> ms":
         assert re.search(r"^bedrock: cell 0: exit 0: exits=14 wall=\d+ ms$", log, re.M), log[-1600:]
         expected = expected[:-1]
     fault = expected[-1] in (FAULT, PANIC, WRITE_FAULT)
-    start = re.search(r"^bedrock: cell 0: /garden/.* shared\n", log, re.M)
+    start = re.search(r"^bedrock: cell 0: /garden/.* shared(, started by cell 11)?\n", log, re.M)
     assert start, log
     text, sep, rest = log[start.end():].partition("bedrock: cell 0: ")
     # Child IDs may be reused and independent workers can finish in
@@ -482,6 +482,7 @@ def run(compile):
     required.update(MIGRATIONS)
     required.update(("lang.build_persist_link", "lang.build_enum_u32", "lang.persist",
                      "src.tests.slice_user.main", "src.tests.slice_user_old.main"))
+    required.update(("lang.build_zero", "lang.stacks_scope"))
     required.update(("lang.build_packed", "lang.build_enum_tags", "lang.build_enum_u32_fields"))
     required.update(("lang.build_bare_cons", "lang.build_opt_cons", "lang.build_holders", "lang.build_optfield",
                      "lang.build_in", "lang.build_global_handles", "lang.build_typed_map"))
@@ -490,6 +491,7 @@ def run(compile):
     required.update(("lang.build_blank", "lang.suspends", "lang.stacks_sinks", "tree.tree_full.cc.a.b.main",
                      "src.tests.memory.main", "src.tests.slice_bench.main"))
     required.update(("lang.build_prog", "lang.build_prog_pin"))
+    required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
     required.update(("lang.build_select", "lang.build_until"))
     required.update(("lang.build_chan", "lang.build_co", "lang.build_co_tags", "lang.build_const", "lang.build_global_wait",

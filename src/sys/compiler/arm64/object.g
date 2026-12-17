@@ -2,9 +2,9 @@
 -- One text section, its relocations, global symbols and a shared string
 -- table. Reserve space for section headers before writing the text so
 -- no instruction moves. Publish size only after every reference resolves.
-const TEXT int = 64 + 6 * 64
+const TEXT int = 64 + 7 * 64
 
-const NAMES str = "\0.text\0.rela.text\0.symtab\0.strtab\0$x\0$d\0.bss\0"
+const NAMES str = "\0.text\0.rela.text\0.symtab\0.strtab\0$x\0$d\0.bss\0.garden.assets\0"
 
 -- The image cap applies to code and data. The host ELF comparison
 -- also needs room for two RELA entries per address, symbols and names.
@@ -39,6 +39,7 @@ type File = rec
   bss int,
   frames int,
   writer bool,
+  assets int,
   strings cap Memory,
   names view byte in strings,
   used int,
@@ -138,7 +139,9 @@ fn header obj ref File, i int, name int, kind int, flags int, pos int, size int,
 -- writer declaration. The direct linker binds it from Metadata.
 fn finish obj ref File, literals str -> bool = {
   if obj.failed || obj.text == 0 || obj.size > 0 || literals.len > CODE - obj.text then return reject obj
-  let flags = if obj.writer then symbol obj "cell_binary_flags" else 0
+  if obj.assets < 0 || obj.assets > literals.len then return reject obj
+  let bits = (if obj.writer then 1 else 0) + (if obj.assets != 0 then 2 else 0)
+  let flags = if bits != 0 then symbol obj "cell_binary_flags" else 0
   if obj.failed then return false
   let pool = TEXT + obj.text
   std.blit obj.bytes[pool..pool + literals.len] literals
@@ -194,7 +197,7 @@ fn finish obj ref File, literals str -> bool = {
     if i == flags then {
       obj.bytes[pos + 4] = 0x10
       store obj.bytes (pos + 6) (u16 0xfff1)
-      store obj.bytes (pos + 8) (u64 1)
+      store obj.bytes (pos + 8) (u64 bits)
       continue
     }
     obj.bytes[pos + 4] = 0x12
@@ -211,7 +214,7 @@ fn finish obj ref File, literals str -> bool = {
   store obj.bytes 40 (u64 64)
   store obj.bytes 52 (u16 64)
   store obj.bytes 58 (u16 64)
-  store obj.bytes 60 (if obj.bss > 0 then u16 6 else u16 5)
+  var sections = if obj.bss > 0 then 6 else 5
   store obj.bytes 62 (u16 4)
   header obj 1 1 1 6 TEXT (obj.text + literals.len) 0 0 0 4
   header obj 2 7 4 0 rel (sym - rel) 24 3 1 8
@@ -219,5 +222,14 @@ fn finish obj ref File, literals str -> bool = {
   header obj 4 26 3 0 strings obj.used 0 0 0 1
   if obj.bss > 0 then header obj 5 40 8 3 rel obj.bss 0 0 0 8
   obj.size = strings + obj.used
+  if obj.assets != 0 then {
+    let start = (obj.size + 3) / 4 * 4
+    if obj.assets > obj.bytes.len - start then return reject obj
+    header obj sections 45 1 2 start obj.assets 0 0 0 4
+    sections = sections + 1
+    obj.size = start + obj.assets
+    std.blit obj.bytes[start..obj.size] literals[0..obj.assets]
+  }
+  store obj.bytes 60 (u16 sections)
   true
 }

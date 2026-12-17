@@ -158,6 +158,7 @@ const TRY_CREATE int = 40
 const TRY_MAP int = 41
 const ENCODE int = 48
 const DECODE int = 49
+const ASSETS int = 86
 const SPAWN int = 95
 const SPAWN_CELL int = 96
 const ROOT_START int = 97
@@ -170,6 +171,8 @@ const SEND_WORD int = 67
 const RECV_WORD int = 68
 const TRY_SEND int = 69
 const TRY_RECV int = 70
+const REGISTER_BLOBS int = 72
+const GET_BLOB int = 73
 const SELECT_START int = 80
 const SELECT_RECV int = 81
 const SELECT_SEND int = 82
@@ -220,6 +223,7 @@ type Global = rec
   slot int
 
 type Program = rec
+  assets int,
   globals arr 129 Global,
   ng int,
   last_root int,
@@ -366,6 +370,12 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
       s.stack[s.height] = x.ty
       s.height = s.height + 1
     }
+    return true
+  }
+  if id == GET_BLOB then {
+    if x.ty != STR || x.imm < 0 || x.imm >= p.assets then return false
+    s.stack[s.height] = STR
+    s.height = s.height + 1
     return true
   }
   if id >= HZ && id <= NOP then {
@@ -666,6 +676,20 @@ fn discover data str, p ref Program -> str = {
   push p.functions Signature { }
   if !layout.read p.table data then return "invalid layout"
   if !globals data p then return "invalid global"
+  if p.table.end < n then {
+    let slots = read data p.table.end
+    if slots.op == ASSETS then {
+      if slots.ty != STR || slots.imm != 0 || slots.id < 32 || slots.id % 32 != 0 || slots.id > 60 * 32 then return "bad asset table"
+      let end = p.table.end + 1 + slots.id / 8
+      if end > n then return "short asset table"
+      for j in p.table.end + 1..end {
+        let piece = read data j
+        if piece.op != CHUNK || piece.id != 0 || piece.ty != STR then return "bad asset id"
+      }
+      p.assets = slots.id / 32
+      p.table.end = end
+    }
+  }
   for i in p.table.end..n {
     let x = read data i
     if x.op != FN then continue

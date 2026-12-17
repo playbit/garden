@@ -2,6 +2,31 @@
  * formatting and emits the flush at the end, as in src/prelude.g. */
 #include "cell/cell.h"
 
+/* The ordered slots in the image come from the same ID table as
+ * these runtime mappings. Store-backed slots remain lazy. */
+static const uint8_t* blobs[SYS_ASSETS_MAX];
+static uint64_t       lengths[SYS_ASSETS_MAX];
+static uint32_t       blob_count;
+
+void app_assets(
+    const struct sys_boot_info* boot, const struct sys_asset_slot* slots, uint64_t count) {
+    cell_assert(count && count <= SYS_ASSETS_MAX);
+    blob_count = (uint32_t)count;
+    cell_blobs(boot->assets, slots, blob_count, blobs, lengths);
+}
+
+struct app_bytes {
+    const uint8_t* p;
+    uint64_t       n;
+};
+
+struct app_bytes app_blob(uint64_t slot) {
+    cell_assert(slot < blob_count);
+    if (!blobs[slot])
+        cell_blob_map((uint32_t)slot, &blobs[slot], &lengths[slot]);
+    return (struct app_bytes){ blobs[slot], lengths[slot] };
+}
+
 void app_write(const uint8_t* data, int64_t n) {
     cell_assert(n >= 0);
     cell_write(data, (uint64_t)n);

@@ -731,9 +731,14 @@ fn flat l ref Link, dst view byte, objects str, obj ref arm64.object.File, liter
 
 -- Init sends the three addresses and the digest of the verified
 -- runtime. The bytes stay with init and are mapped by Bedrock.
-fn linked l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, target input.Target, addrs str, digest str, meta Metadata -> str = {
+fn linked l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, target input.Target, addrs str, digest str, supplied Metadata -> str = {
   l.size = 0
   if l.n != 0 || !descriptor target then return "bad target"
+  var meta = supplied
+  if obj.assets != 0 then {
+    if obj.assets < 0 || obj.assets > literals.len || supplied.assets.len != 0 then return "bad asset manifest"
+    meta.assets = literals[0..obj.assets]
+  }
   if !metadata meta || obj.writer && !meta.writer then return "bad metadata"
   let why = inputs l objects obj literals
   if why.len != 0 then return why

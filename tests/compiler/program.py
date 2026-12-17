@@ -200,7 +200,24 @@ def packed(compile):
     assert compile(data) == compile(data)
 
 
+def assets(compile):
+    path = BUILD / "assets.in"
+    subprocess.run([BUILD / "export", "--program", "src", "tests.compiler.assets.main", path], check=True)
+    data = path.read_bytes()
+    start = next(i for i in range(8, len(data), 16) if data[i] == 86)
+    assert struct.unpack_from("<I", data, start + 4) == (64,)
+    for offset, value, error in ((4, 63, "bad asset table"), (16, 37, "bad asset id")):
+        bad = bytearray(data)
+        bad[start + offset] = value
+        compile(bad, error)
+    bad = bytearray(data)
+    bad[start + 80:start + 144] = data[start + 16:start + 80]
+    compile(bad, "bad metadata")
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
+    assets(compile)
     packed(compile)
     digests(compile)
     children(compile)

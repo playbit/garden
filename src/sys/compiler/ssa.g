@@ -535,6 +535,10 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
+  if id == input.GET_BLOB then {
+    put s (aggregate.literal f s op.imm)
+    return invoke f s p.builtin[id] 1 input.STR
+  }
   if id == input.WAIT_CELL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
   if p.unpack != 0 then {
     let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.BLIT || id == input.SHA || id == input.AES || id == input.READ_BYTES || id == input.ATOMIC_LOAD || id == input.MEM_WRITE
@@ -647,6 +651,12 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   var boot = 0
   if p.general && entry == 1 then boot = emit f s { op = ARG, ty = PTR, imm = 0 }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  if boot != 0 && p.assets != 0 then {
+    put s boot
+    put s (emit f s { op = DATA, ty = PTR, imm = 0 })
+    put s (aggregate.literal f s p.assets)
+    if !invoke f s p.builtin[input.REGISTER_BLOBS] 3 input.UNIT then return "asset registration"
+  }
   if boot != 0 && !tasks.children f s p boot then return "child dispatch capacity"
   if entry == 1 && p.rootread != 0 then {
     for j in 1..p.ng + 1 {

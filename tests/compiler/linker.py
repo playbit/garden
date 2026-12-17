@@ -86,10 +86,10 @@ def control(files, page, web):
     return (directory / "control.bin").read_bytes(), table
 
 
-def verify(image, table, target, page, writer=False):
+def verify(image, table, target, page, expected_flags=0):
     entry, flags, blocks, fault, isa, digest, shared = struct.unpack_from("<IIQII32sQ", image)
     assert table["_start"][0] == table["__binary_start"][0] == BASE
-    assert entry == 0x14000010 and flags == writer
+    assert entry == 0x14000010 and flags == expected_flags
     assert fault >> 26 == 5 and BASE + 16 + 4 * (fault & 0x3ffffff) == table["cell_handle_fault"][0]
     assert isa == struct.unpack_from("<I", target)[0] and digest == hashlib.sha256(page).digest()
     assert 68 <= shared == table["__binary_shared"][0] <= len(image)
@@ -109,7 +109,12 @@ def compare(peer, target, path, objects, page, abi=False, *, web=False):
     expected, table = control(control_input, page, web)
     assert image == expected, (path, len(image), len(expected),
                                next((i for i, (a, b) in enumerate(zip(image, expected)) if a != b), None))
-    verify(image, table, target, page, writer)
+    assets = next((i for i in range(8, len(source), 16) if source[i] == 86), 0)
+    if assets:
+        size, = struct.unpack_from("<I", source, assets + 4)
+        ids = b"".join(source[j + 8:j + 16] for j in range(assets + 16, assets + 16 + 2 * size, 16))
+        assert image.endswith(ids + b"GRNAS02\0" + struct.pack("<II", size // 32, 0))
+    verify(image, table, target, page, writer + (2 if assets else 0))
     return image, table
 
 

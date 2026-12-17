@@ -97,6 +97,7 @@ enum op {
     END_PUSH,
     MESSAGE_SCHEMA,
     VARIANT_TAG = 82,
+    ASSETS = 86,
     SPAWN = 95,
     SPAWN_CELL,
     ROOT_START
@@ -153,6 +154,7 @@ enum intrinsic {
     TRY_SEND,
     TRY_RECV,
     WAIT_CELL,
+    GET_BLOB = 73,
     WIRE_CHANNEL = 74,
     SELECT_START = 80,
     SELECT_RECV,
@@ -228,7 +230,9 @@ struct writer {
     uint32_t        ntypes;
     uint32_t        types[256];
     struct stacks*  st;
-    const uint8_t*  named;
+    uint8_t (*blobs)[32];
+    uint32_t       blob_count;
+    const uint8_t* named;
 };
 
 static enum kind kind(struct checker* ck, uint32_t t) {
@@ -2494,8 +2498,15 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 return construct(w, n, type);
             if (!d || ck->defs[d].kind != D_CONST)
                 return false;
-            if (type == STR)
-                return string_literal(w, e, n, false);
+            if (type == STR) {
+                uint8_t id[32];
+                if (!const_blob(ck, d, id))
+                    return string_literal(w, e, n, false);
+                for (uint32_t slot = 0; slot < w->blob_count; slot++)
+                    if (!memcmp(w->blobs[slot], id, 32))
+                        return record(w, e, BUILTIN, STR, GET_BLOB, slot);
+                return false;
+            }
             return (type == BOOL || type_is_numeric(type_scalar(ck, ck->ntype[n])))
                 && record(w, e, LITERAL, type, 0, folded_bits(type, ck->defs[d].value));
         }
@@ -2794,9 +2805,17 @@ int export_program(
             return 1;
         }
         w.st = st;
-        w.named = ((struct emitter*)(co + 1))->named;
+        struct emitter* em = (void*)(co + 1);
+        w.blobs = em->blobs;
+        w.blob_count = blob_slots(ck, w.blobs);
+        if (w.blob_count > BLOBS_MAX) {
+            ck->def = 0;
+            check_error(ck, 4, "Limit", "more than %u blobs in a program", BLOBS_MAX);
+            return 1;
+        }
+        w.named = em->named;
         w.ntypes = AGGREGATE;
-        w.graph[0] = inst_of_def((void*)(co + 1), ck->root);
+        w.graph[0] = inst_of_def(em, ck->root);
         if (!collect_globals(&w)) {
             out_put(ck->u->err, "unsupported native input: global layout or capacity\n");
             return 1;
@@ -2834,6 +2853,18 @@ int export_program(
     uint32_t ops = w.count;
     if (program && (!layout(&w) || !global_layout(&w))) {
         out_put(ck->u->err, "unsupported native input: layout or capacity\n");
+        return 1;
+    }
+    if (w.blob_count
+        && !text(
+            &w,
+            &ck->u->nodes[ck->defs[ck->root].node],
+            ASSETS,
+            STR,
+            (const uint8_t*)w.blobs,
+            32 * w.blob_count))
+    {
+        out_put(ck->u->err, "unsupported native input: blob manifest capacity\n");
         return 1;
     }
     put32(w.bytes + 4, w.count);
