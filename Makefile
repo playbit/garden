@@ -634,7 +634,7 @@ $(B)/app-backend: tools/app-backend.c cell/build.h Makefile
 	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(MACOS),-mmacosx-version-min=$(MACOS_MIN)) -I. $< -o $@
 
 .PHONY: $(B)/app.env
-$(B)/app.env: $(B)/app-backend $(APP_LANG) $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS)
+$(B)/app.env: $(B)/app-backend $(APP_LANG) $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS) $(B)/wallpaper.rgba
 	@{ \
 	  echo "# $@: what tools/build-app.sh builds an app with. Written by make: the Makefile is the source."; \
 	  $(foreach v,$(APP_RECORD),echo "$(v)='$($(v))'";) \
