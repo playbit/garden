@@ -116,6 +116,8 @@ fn start g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
 -- then is the wake's (cell/gpu.h). True when the surface was fitted: the
 -- scene's size in units is then width and height divided by scale.
 -- A top-level blend or blur samples the frame drawn so far.
+-- The transfer curve applies to straight color. Keep alpha for the
+-- system to decode partially covered pixels over the black window.
 fn fit g ref std.wgpu.Gpu -> bool = {
   use std.wgpu
   if !scene.onsurface || g.window.asleep then return false
@@ -126,7 +128,8 @@ fn fit g ref std.wgpu.Gpu -> bool = {
   scene.encoded = wgpu.surface.supports g.window wgpu.EdrP3
   let mode = if scene.encoded then wgpu.EdrP3 else wgpu.EdrLinearP3
   let usage = wgpu.TEXTURE_RENDER_ATTACHMENT + (if scene.encoded then wgpu.TEXTURE_TEXTURE_BINDING else 0)
-  wgpu.surface.configure g scene.surface wgpu.SurfaceConfiguration { scene.device, mode, usage, w, h, wgpu.ALPHA_OPAQUE, wgpu.PRESENT_FIFO }
+  let alpha = if scene.encoded then wgpu.ALPHA_PREMULTIPLIED else wgpu.ALPHA_OPAQUE
+  wgpu.surface.configure g scene.surface wgpu.SurfaceConfiguration { scene.device, mode, usage, w, h, alpha, wgpu.PRESENT_FIFO }
   scene.fitted = true
   scene.width = w
   scene.height = h
