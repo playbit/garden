@@ -625,7 +625,7 @@ static inline void gpu_wake(struct gpu_queue* i) {
  *
  * A client that init named may vouch for another cell, which init did
  * not name to the gpu cell: the compositor does for a client of its own
- * that asks (cell/scene.h, SCENE_MSG_GPU). It sends a GPU_NOTE_MINT with
+ * that asks (std.scene.MsgGpu). It sends a GPU_NOTE_MINT with
  * the SEND end of a Channel on which the other cell waits. The gpu cell
  * makes a Channel for requests and another for replies, assigns a stream,
  * and sends the client's SEND and RECV handles in a struct gpu_grant on

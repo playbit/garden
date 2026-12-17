@@ -1,5 +1,5 @@
 -- tests.surface_pointer: what a client hears of the pointer and the keys
--- while a surface of its shows (cell/scene.h, "Surfaces"), which the
+-- while a surface of its shows (docs/scene.md 3.9), which the
 -- compositor routes. A client of the compositor with a box, a list
 -- three groups deep and a surface over that list with a list of its
 -- own, driven by tests/surface_pointer.input:

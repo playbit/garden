@@ -58,6 +58,17 @@
 #include "cell/build_cache.h"
 #include "apps/fs_wire.h"
 
+/* Init names Home in std.scene.host.Boot. On desktop recovery it clears
+ * only TreeHeader and Picture in the shared inspection object. The gateway
+ * uses zero widths to distinguish an unwritten tree and a memory Display. */
+#define BOOT_CLIENT_HOME     1u
+#define TREE_HEADER_BYTES    128u
+#define PICTURE_OFFSET       0x400000u
+#define PICTURE_HEADER_BYTES 32u
+_Static_assert(
+    TREE_HEADER_BYTES <= PICTURE_OFFSET && PICTURE_OFFSET + PICTURE_HEADER_BYTES <= SYS_TREE_SIZE,
+    "inspection headers fit the tree loan");
+
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
 
@@ -1689,7 +1700,7 @@ static int plain(int64_t k) {
 
 /* The compositor, and every plain binary as its client: the CLIENT
  * messages before the clients start, so that it knows them all at once,
- * the home's with SCENE_CLIENT_HOME (cell/scene.h), the one client that
+ * the home's with BOOT_CLIENT_HOME, the one client that
  * has the whole display.
  * On a line with a GPU's cell its DISPLAY says so and its end of the
  * Channel to that cell follows the Input and the tree, before the first
@@ -1791,7 +1802,7 @@ static void start_display(void) {
         if (plain(k)) {
             int64_t e0;
             pair_or_fail(&e0, &client_boot[k]);
-            uint32_t flags = k == home_cell ? SCENE_CLIENT_HOME : 0;
+            uint32_t flags = k == home_cell ? BOOT_CLIENT_HOME : 0;
             tell_or_fail(to_display, SYS_BOOT_CLIENT, k, flags, binaries[k].path, e0);
         }
     }
@@ -5933,8 +5944,8 @@ static void prepare_restart(struct restart* r) {
             uint8_t* bytes = cell_mem_map(tree, NULL);
             if (!bytes)
                 fail("clear the old inspection tree");
-            memset(bytes, 0, sizeof(struct scene_tree_header));
-            memset(bytes + SCENE_PICTURE, 0, sizeof(struct scene_picture));
+            memset(bytes, 0, TREE_HEADER_BYTES);
+            memset(bytes + PICTURE_OFFSET, 0, PICTURE_HEADER_BYTES);
             /* The new loan removes this writable mapping. */
         }
         if (!system_root.replies)
@@ -6026,7 +6037,7 @@ static void restore_desktop(void) {
                 to_display,
                 SYS_BOOT_CLIENT,
                 k,
-                r->home ? SCENE_CLIENT_HOME : 0,
+                r->home ? BOOT_CLIENT_HOME : 0,
                 r->launch.name,
                 restarting.scene);
         }

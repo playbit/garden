@@ -1273,9 +1273,9 @@
 /* TREE, to the compositor with READ and WRITE and to the gateway with
  * READ: the Memory object of SYS_TREE_SIZE the compositor writes its
  * scene into after every composite and the inspector reads (docs/m6.md
- * 6); the records are cell/scene.h's. After them, on a window's WebGPU
+ * 6). After the records, on a window's WebGPU
  * surface, the desktop's picture, which the compositor takes when the
- * scene comes to rest (cell/scene.h, "The picture"). */
+ * scene comes to rest (std.scene.host.Picture). */
 #define SYS_BOOT_TREE 8
 #define SYS_TREE_SIZE                                                                             \
     SYS_U64(0x2400000) /* 36 MiB: 4 for the tree, then a 2560 by 1600 RGBA16Float picture and its \

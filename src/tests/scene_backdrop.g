@@ -1,5 +1,5 @@
--- tests.scene_backdrop: the backdrop paint (cell/scene.h,
--- SCENE_PAINT_BACKDROP; std.paint.backdrop), in this program's own
+-- tests.scene_backdrop: the backdrop paint (std.scene.BackdropPaint;
+-- std.paint.backdrop), in this program's own
 -- cell: records put into scene 0 of std.scene.store, placed into a
 -- frame, drawn with std.paint onto a target of binary16, whose pixels
 -- are read back as they are. What is under the glass is mostly an edge:

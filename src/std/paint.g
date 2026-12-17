@@ -445,7 +445,7 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
-const BLEND str = blob "ApwSdjXit2ENs91DocdxYSgkjPk4cqCZTpuX9nXueVpL"
+const BLEND str = blob "DCW6q5rUYUPNEMaP8JfcXZ63pc53mfththGRsKmTyEDN"
 
 -- Finish the earlier draws before reading their pixels. Copy just the
 -- affected rectangle at one texel per destination pixel, then replace
@@ -784,8 +784,7 @@ fn submit g ref wgpu.Gpu, view wgpu.TextureView, behind wgpu.BindGroup = {
 
 -- A placed glyph of a run, as std.paint.glyphs.run and
 -- std.paint.emoji.draw read it: twelve bytes, the glyph's id, then its
--- baseline origin's x and y in 26.6 units (cell/scene.h, struct
--- scene_placement).
+-- baseline origin's x and y in 26.6 units (std.scene.Placement).
 const PLACEMENT int = 12
 
 -- A texture given back.

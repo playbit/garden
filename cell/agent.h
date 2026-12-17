@@ -169,8 +169,8 @@ struct agent_target {
 #define AGENT_PONG        101 /* the ping's 8 bytes */
 #define AGENT_CELL        102 /* a struct sys_inspect_cell */
 #define AGENT_CAP         103 /* a struct sys_inspect_cap */
-#define AGENT_TREE_HEADER 104 /* a struct scene_tree_header (cell/scene.h) */
-#define AGENT_NODE        105 /* a struct scene_tree_node */
+#define AGENT_TREE_HEADER 104 /* std.scene.host.TreeHeader */
+#define AGENT_NODE        105 /* std.scene.store.TreeNode */
 #define AGENT_EXITED      106 /* a struct agent_exited, unasked: a cell ended (docs/m6.md 5) */
 #define AGENT_DONE        107 /* a struct agent_done: a request is done */
 #define AGENT_ERROR       108 /* a struct agent_error: a request was not taken */

@@ -1,5 +1,5 @@
 -- tests.scene_fx: the effect paint and its one entry, a shimmer
--- (cell/scene.h, SCENE_PAINT_EFFECT; std.fx), in this program's own
+-- (std.scene.EffectPaint; std.fx), in this program's own
 -- cell: records put into scene 0 of std.scene.store, placed into a
 -- frame at a tick, drawn with std.paint onto a target of binary16,
 -- whose pixels are read back as they are. The display's tick is a 64th

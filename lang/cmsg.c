@@ -43,7 +43,7 @@
  *    protocol brings the place its answer goes to.
  *  - store bytes off v and load T bytes off: typed access into bytes at a
  *    checked offset, for a protocol over a mapped object (the scene ring,
- *    cell/scene.h). Decision: a store is a release, a dmb ish before the
+ *    std.scene). Decision: a store is a release, a dmb ish before the
  *    copy, so that a reader who sees the stored value sees every write
  *    before it; a load is one copy of a number, since a record read from
  *    bytes is decoded.

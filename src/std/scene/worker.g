@@ -2,7 +2,7 @@
 -- that spawns it (docs/scene.md 3.1, "A worker of one's own"). The
 -- program gives it the GPU, which it then has none of itself (std.wgpu,
 -- a Channel has one stream), and is its one client, by the protocol a
--- compositor's client speaks (cell/scene.h): a ring, resources, PRESENT,
+-- compositor's client speaks (std.scene): a ring, resources, PRESENT,
 -- and FRAME back.
 --
 -- Pass the GPU Mailbox startup intact. The worker opens both directions.

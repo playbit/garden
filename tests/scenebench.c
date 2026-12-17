@@ -2,7 +2,7 @@
  * and 11). Beside the compositor it shows thirteen scenes in turn, twenty
  * frames each: nothing, 100 boxes, 1,000 boxes, a box painted with an
  * image the size of its tile, 50 lines of text, 100 round shadows,
- * three of groups (cell/scene.h, "Scopes"): the 100 boxes under one at a
+ * three of groups (docs/scene.md 3.5): the 100 boxes under one at a
  * half, under one with a rounded clip, and eight at a half of two boxes
  * that overlap, the 100 boxes filled by an effect
  * (SCENE_EFFECT_SHIMMER), and three of them under boxes of the backdrop

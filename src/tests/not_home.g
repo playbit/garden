@@ -1,12 +1,12 @@
 -- tests.not_home: a client of the compositor that is no home, beside
--- tests.embed's (cell/scene.h, SCENE_NODE_CELL and SCENE_MSG_KEYS): it
+-- tests.embed's (std.scene.Cell and std.scene.MsgKeys): it
 -- puts a CELL node naming cell 2 and asks for the keys to cell 2, and the
 -- compositor refuses both, the node for REASON_CELL and the message as
 -- KEYS, each the next refusal after what it sent, frames and unasked
 -- INFOs passed over. An unknown node tag is refused on the same ring. tests.embed's header has the line.
 -- run: not_home: a CELL node refused for its reason, 9, and KEYS refused, as a client that is no home's
 
--- The record header is 16 bytes; kind follows id and parent in scene_node.
+-- The record header is 16 bytes; kind follows id and parent in std.scene.Node.
 fn main startup cap Mailbox = {
   use std.scene
   let ring = try memcreate scene.RING_SIZE

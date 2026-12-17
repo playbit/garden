@@ -639,16 +639,17 @@ the message with `SYS_E_FULL` in that capability's place in `caps`, and
 the capability is released as a drop would release it, so that neither
 the sender's share pays for it nor the receiver ends.
 
-- **The scene ring's tail.** The client writes the ring of cell/scene.h,
+- **The scene ring's tail.** The client writes the ring of `std.scene`,
   `head` and the records. The compositor holds a READ clone of the ring
   and keeps the tail itself, and the client learns it from the
-  compositor's `SCENE_MSG_FRAME`, which carries `uint64_t tail`, the bytes
+  compositor's `std.scene.MsgFrame`, which carries `uint64_t tail`, the bytes
   the compositor has read: the compositor reads the ring only at a
   `PRESENT` (`drain`), and a `FRAME` answers the present, so the client
   has the new tail with the message it waits for anyway, and a client that
   fills more than its ring between two frames sees `SYS_E_FULL` from
   `cell_node_put` and presents and waits, which is what the protocol says
-  a full ring is. cell/scene.c keeps the tail from the last frame;
+  a full ring is. The [C test client](../tests/scene_client.h) keeps
+  the tail from the last frame.
   `tests.clicker` reads it from its `Frame` record; the compositor
   maps the ring READ and writes its `tail` into the frame message;
   `tests/badring` sends a READ clone and corrupts its own header (decision
@@ -1116,7 +1117,7 @@ limit and one CLOSED per receiving cell are the baseline for the
   pushes the `MSG_RECV` with `hcall_push` and lets the next `cell_wait`
   flush it; `cell_cap_clone(handle, rights)`; `cell_fork(entry, payload,
   size, handles, count)`. A message's handles are `e->caps[0]` on.
-- **`cell/scene.c`:** the ring sent as a READ clone, the client's handle
+- **`tests/scene_client.h`:** the ring sent as a READ clone, the client's handle
   kept with its mapping; the tail from the last frame message; a resource
   sent as a READ clone and the client's handle dropped, so the compositor
   holds READ.

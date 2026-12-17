@@ -1,5 +1,5 @@
--- tests.scene_scopes: a group's opacity and its rounded clip (cell/scene.h,
--- "Scopes"), in this program's own cell: records put into scene 0 of
+-- tests.scene_scopes: a group's opacity and its rounded clip (docs/scene.md
+-- 3.5), in this program's own cell: records put into scene 0 of
 -- std.scene.store, placed into a frame, drawn with std.paint onto a
 -- target of binary16, whose pixels are read back as they are.
 --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_scopes.g.bin
@@ -92,7 +92,7 @@ fn eight k int, first int = {
 -- wider for. A picture at one and a half pixels a unit
 -- is from the pixel its first unit is in to the one its last is in. A
 -- surface under a group with an opacity is
--- not under that opacity (cell/scene.h, "Scopes"): its rows come after
+-- not under that opacity (docs/scene.md 3.5): its rows come after
 -- the group's, at no fade.
 fn slivers = {
   use std.scene
@@ -309,7 +309,7 @@ fn edges = {
 
 -- A group that does not clip, one of its sizes zero, has no rounded
 -- clip while a spring takes its other size under zero: what is in it
--- is shown and picked (cell/scene.h, "Motion"). One that clips clips
+-- is shown and picked (docs/scene.md 3.4). One that clips clips
 -- to nothing while a spring has a size of it under zero.
 fn unclipped = {
   use std.scene std.scene.store

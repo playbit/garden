@@ -1,6 +1,6 @@
 -- tests.gpu_share: a texture that a compositor's client draws with its
 -- own GPU device and the compositor shows on a canvas (cell/gpu.h,
--- GPU_SHARE and GPU_PRESENT; cell/scene.h, SCENE_RECORD_NODE_TEXTURE;
+-- GPU_SHARE and GPU_PRESENT; std.scene.NodeTexture;
 -- std.wgpu.shared), from a client beside the compositor.
 --
 -- A canvas's texture is refused for each reason the scene has: before

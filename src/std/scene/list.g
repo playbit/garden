@@ -1,7 +1,7 @@
 -- std.scene.list: display lists (docs/scene.md 3.2, 3.6). A list is
 -- draws alone, in order: each a node's record with no id, parent, order
 -- or motion, and the placements after it when it is a glyph run, the
--- two padded to 16 bytes (cell/scene.h, "Display lists"). A program
+-- two padded to 16 bytes (docs/scene.md 3.6). A program
 -- writes one into bytes of its own and gives it to a canvas of a scene
 -- (std.scene.trylist), which paints each draw as it paints a node of
 -- that kind (std.scene.store.draw), or paints it itself, for the same

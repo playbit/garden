@@ -1,6 +1,6 @@
 -- std.fx: the catalog of effects (docs/scene.md 3.7). An effect is a
 -- paint: a node names one by its number, with four numbers and a seed
--- (cell/scene.h, SCENE_PAINT_EFFECT), and its shape is filled with what
+-- (std.scene.EffectPaint), and its shape is filled with what
 -- the entry makes of the node's color. An entry is a fragment stage,
 -- fx, in a file of its own, which the painter's shader goes before
 -- (std.paint.pipeline); what its four numbers may be (valid); whether
@@ -14,8 +14,7 @@
 --     ...the shape's draws...
 --     std.paint.shade (std.wgpu.RenderPipeline { }) (arr 4 f32)
 
--- One past the last of the catalog's numbers (cell/scene.h,
--- SCENE_EFFECT_*; std.scene.EFFECT_SHIMMER).
+-- One past the last of the catalog's numbers (std.scene.EFFECT_SHIMMER).
 const EFFECTS int = 2
 
 -- The shimmer's stage. The WGSL is src/std/fx/shimmer.wgsl: the fill is

@@ -1,5 +1,5 @@
 -- run: scene_surface: a surface was placed over everything, kept on the display and out of its parent's clip; a new one ended the others but those it is in; an ended one stayed away until it was put anew; a fifth was refused; a key pressed while one showed was the compositor's until it was up
--- Surfaces in the scene store and host (cell/scene.h, "Surfaces"), with
+-- Surfaces in the scene store and host (docs/scene.md 3.9), with
 -- no display: what a put takes, where a frame places a surface and what
 -- a pick finds there, which surfaces a new one ends and who is to be
 -- told, that an ended one is placed again only once it is deleted and
