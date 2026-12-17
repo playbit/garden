@@ -323,6 +323,18 @@ uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
     bedrock_unmap_now();
     uint64_t owe = owed_recount();
     have = available();
+    /* The store and the pool can be in the middle of a fill or a spill.
+     * Only reclaim for other users. Huge units carry no missing-page
+     * promise. Count only what Linux actually gave back. */
+    if (use != ROOM_UNIT && use != ROOM_STORE) {
+        /* MemAvailable need not rise by the bytes discarded. Limit the
+         * number of pool walks under the lock even if it never rises. */
+        for (unsigned pass = 0; pass < 3 && !holds(have, owe, least); pass++) {
+            if (!space_reclaim(owe + ROOM_KEPT + least - have))
+                break;
+            have = available();
+        }
+    }
     if (holds(have, owe, least)) {
         uint64_t fit = have - owe - ROOM_KEPT;
         return bytes < fit ? bytes : fit;
