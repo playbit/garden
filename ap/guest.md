@@ -172,7 +172,11 @@ ML-DSA-65 public key in PEM or DER and encodes the appropriate wire form. A zero
 the AP anchor. The complete record fits in 3,978 bytes.
 
 For a cold read the native guest negotiates `h3` with that origin and
-requests the descriptor and payload without credentials. An
+requests the descriptor and payload without credentials. The filesystem
+serializes reads. Each GET gets a new bidirectional stream on the same
+connection until GOAWAY, an error or two seconds of inactivity. If reuse
+fails before the filesystem receives a body, the client can retry once on a
+fresh connection. It never retries a non-success HTTP status. An
 origin at the profile's TLS name can use the configured IP. Other names
 resolve in the guest. The guest checks the TLS certificate
 against the read hostname and the independently configured read CA. Profiles that omit a separate

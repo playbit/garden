@@ -11,7 +11,20 @@ const SLOTS int = LOCAL + 4
 -- STREAM type, largest id and offset, two-byte length and half a full Write.
 const FRAME_MAX int = 1 + 8 + 8 + 2 + 1024
 
-const RXWINDOW int = 8192
+-- Keep the receive rings out of State. Opening and closing a connection
+-- copies State on the native stack. Only bytes marked in the stream's
+-- fresh bitmap are readable when a connection or stream slot is reused.
+const CONNECTIONS int = 4
+
+const RXWINDOW int = 262144
+const RXDATA int = 4 * RXWINDOW
+const BITMAP int = RXWINDOW / 8
+const CREDIT int = 16384
+
+type Receive = rec bytes arr RXWINDOW byte, seen arr BITMAP byte
+
+global received arr CONNECTIONS arr SLOTS Receive
+
 const MAXIMUM int = 0x3fffffffffffffff
 const MAXSTREAMS int = 0x1000000000000000
 
@@ -20,8 +33,6 @@ type Stream = rec
   attached bool,
   detached bool,
   id int,
-  rx arr 8192 byte,
-  seen arr 1024 byte,
   base int,
   highest int,
   rxlimit int,
@@ -46,6 +57,7 @@ type Stream = rec
   error int
 
 type State = rec
+  bank int,
   slots arr SLOTS Stream,
   uniopened int,
   unireceived int,
@@ -68,7 +80,7 @@ type State = rec
   cursor int
 
 fn init s ref State = {
-  s = State { }
+  s = State { bank = s.bank }
   limits s
 }
 
@@ -77,8 +89,8 @@ fn init s ref State = {
 fn limits s ref State = {
   s.remotemax = 4
   s.remotecredit = 4
-  s.recvlimit = 65536
-  s.recvcredit = 65536
+  s.recvlimit = RXDATA
+  s.recvcredit = RXDATA
 }
 
 fn configure s ref State, maxdata int, bidilocal int, bidiremote int, maxstreams int = {
@@ -97,6 +109,7 @@ fn allocate s ref State, id int -> int = {
   let end = if first == 0 then LOCAL else s.slots.len
   for i in first..end {
     if !s.slots[i].used then {
+      received[s.bank][i].seen = arr BITMAP byte
       s.slots[i] = Stream { used = true, attached = id % 2 == 0, id = id, final = (if id % 4 == 2 then 0 else -1), finacked = id % 4 == 3, finsent = id % 4 == 3, fin = id % 4 == 3, rxlimit = RXWINDOW, txlimit = (if id % 4 == 2 then s.unidata else if first == 0 then s.bidiremote else s.bidilocal) }
       return i
     }
@@ -242,11 +255,12 @@ fn read s ref State, index int -> Result = {
   let p = ref s.slots[index]
   if p.id % 4 == 2 then return Result { status = Invalid }
   if p.canceled || p.peerreset then return Result { status = StreamReset }
+  let rx = ref received[s.bank][index]
   var b = arr 2048 byte
   var n = 0
-  while n < b.len && p.base + n < p.highest && present p.seen (p.base + n) {
-    b[n] = p.rx[(p.base + n) % RXWINDOW]
-    mark p.seen (p.base + n) false
+  while n < b.len && p.base + n < p.highest && present rx.seen (p.base + n) {
+    b[n] = rx.bytes[(p.base + n) % RXWINDOW]
+    mark rx.seen (p.base + n) false
     n = n + 1
   }
   if n > 0 then {
@@ -288,11 +302,12 @@ fn incoming s ref State, index int, offset int, data str, fin bool, reset bool -
   if end > p.rxlimit then return errors.FLOW_CONTROL
   let growth = maximum 0 (end - p.highest)
   if growth > s.recvlimit - s.recvbytes then return errors.FLOW_CONTROL
+  let rx = ref received[s.bank][index]
   let start = minimum data.len (maximum 0 (p.base - offset))
   if !reset && !p.canceled && !p.peerreset then {
     for i in start..data.len {
       let pos = offset + i
-      if present p.seen pos && p.rx[pos % RXWINDOW] != data[i] then return errors.PROTOCOL_VIOLATION
+      if present rx.seen pos && rx.bytes[pos % RXWINDOW] != data[i] then return errors.PROTOCOL_VIOLATION
     }
   }
   if fin then p.final = end
@@ -307,8 +322,8 @@ fn incoming s ref State, index int, offset int, data str, fin bool, reset bool -
   for i in start..data.len {
     let pos = offset + i
     let slot = pos % RXWINDOW
-    p.rx[slot] = data[i]
-    mark p.seen pos true
+    rx.bytes[slot] = data[i]
+    mark rx.seen pos true
   }
   0
 }
@@ -380,7 +395,7 @@ fn next s ref State -> arr byte = {
     return copy b[0..pos]
   }
   let credit = s.recvcredit - s.recvlimit
-  if credit >= 16384 || credit > 0 && s.recvlimit - s.recvbytes <= RXWINDOW then {
+  if credit >= CREDIT || credit > 0 && s.recvlimit - s.recvbytes <= RXWINDOW then {
     s.recvlimit = s.recvcredit
     packet.put b pos 16
     packet.put b pos s.recvlimit
@@ -401,7 +416,7 @@ fn next s ref State -> arr byte = {
         packet.put b pos p.id
         packet.put b pos 0
         p.stopsent = true
-      } else if !p.canceled && p.final < 0 && minimum MAXIMUM (p.base + RXWINDOW) - p.rxlimit >= RXWINDOW / 2 then {
+      } else if !p.canceled && p.final < 0 && minimum MAXIMUM (p.base + RXWINDOW) - p.rxlimit >= CREDIT then {
         p.rxlimit = minimum MAXIMUM (p.base + RXWINDOW)
         packet.put b pos 17
         packet.put b pos p.id

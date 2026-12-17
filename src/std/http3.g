@@ -1,5 +1,5 @@
 -- Anonymous HTTP/3 GET. RFC 9114 sections 4, 6 and 7. QPACK uses a zero
--- dynamic table. One request owns its connection and control stream.
+-- dynamic table. Sequential requests share a connection and its control stream.
 type Origin = rec
   host buffer 253 byte,
   authority buffer 260 byte,

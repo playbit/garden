@@ -80,7 +80,12 @@ class Origin(QuicConnectionProtocol):
                 self.http.send_headers(msg.stream_id, [(b":status", b"404")], end_stream=True)
                 continue
             self.http.send_headers(msg.stream_id, [(b":status", b"200"), (b"content-length", str(len(data)).encode())])
-            if data is DESCRIPTOR:
+            if msg.stream_id == 4:
+                assert data is PAYLOAD and self.updated
+                self.http.send_goaway()
+                self.transmit()
+                self.response = asyncio.create_task(self.finish_last(msg.stream_id))
+            elif data is DESCRIPTOR:
                 self.http.send_data(msg.stream_id, data, end_stream=True)
                 self.transmit()
                 self.response = asyncio.create_task(self.close_after_descriptor())
@@ -88,6 +93,12 @@ class Origin(QuicConnectionProtocol):
                 self.http.send_data(msg.stream_id, data[:1024], end_stream=False)
                 self.transmit()
                 self.response = asyncio.create_task(self.finish_payload(msg.stream_id))
+
+    async def finish_last(self, stream):
+        # GOAWAY accepts stream 4 and refuses any subsequent request.
+        await self.ping()
+        self.http.send_data(stream, PAYLOAD, end_stream=True)
+        self.transmit()
 
     async def close_after_descriptor(self):
         # The response has reached the guest before the connection closes.
@@ -101,6 +112,7 @@ class Origin(QuicConnectionProtocol):
         await self.ping()
         self.request_key_update()
         await self.ping()
+        self.updated = True
         self.http.send_data(stream, PAYLOAD[1024:], end_stream=True)
         self.transmit()
 
@@ -148,7 +160,7 @@ async def check(host, mac):
                         await guest.wait()
             console = (work / "guest.log").read_text()
             init = re.search(r"^bedrock: cell (\d+) is init:", console, re.M)
-            markers = ["bedrock: all cells exited", "h3_client: verified response after STOP during HEADERS write",
+            markers = ["bedrock: all cells exited", "h3_client: verified second GET on the same connection", "h3_client: verified response after STOP during HEADERS write",
                        "h3_client: verified queued response after CLOSE before request FIN", "quicprovider.g.bin,", "h3_client: descriptor and payload verified through FIN",
                        *(f"bedrock: cell {i}: exit 0:" for i in (0, 1, init[1] if init else "missing"))]
             if status or any(marker not in console for marker in markers):
@@ -156,7 +168,7 @@ async def check(host, mac):
             timings = re.findall(r"h3_client: completion (\d+) us", console)
             if len(timings) != 3:
                 raise RuntimeError(f"missing HTTP/3 completion measurements\n{console}")
-            print("aioquic: verified response after STOP during HEADERS write, descriptor after CLOSE before request FIN, and 32768-byte payload across peer key update")
+            print("aioquic: verified response after STOP during HEADERS write, descriptor after CLOSE before request FIN, two GETs across a key update and retirement on GOAWAY")
             print("aioquic: body FIN through critical-stream drain and local close (us):", ", ".join(timings))
     finally:
         server.close()

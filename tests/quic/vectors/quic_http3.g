@@ -352,7 +352,7 @@ fn peererror data str, kind int -> u64 = {
     var s = quic.Stream { out, inbox }
     var r = std.ap.Reader { end = data.len }
     for i in 0..data.len { r.pending[i] = data[i] }
-    if kind == 0 then http3.peer.control r s else http3.peer.instructions r s kind
+    if kind == 0 then http3.peer.control r s { _ => } else http3.peer.instructions r s kind
 }
 
 fn wireerrors = {
@@ -387,8 +387,8 @@ fn checkclose status std.quic.Status, expected u64 = {
     let responses, rx = channel arr byte 1
     assert send responses (encode quic.Header { quic.SendStatus, status })
     let control = quic.Stream { tx, rx }
-    let done, finish = channel u64 1
-    assert send done (u64 0x200)
+    let done, finish = channel std.http3.peer.Command 1
+    assert send done std.http3.peer.Command { code = 0x200 }
     assert !std.http3.peer.run connection control finish
     let query = try recv requests
     assert query.len == 8
@@ -438,8 +438,8 @@ fn acceptbacklog exhausted bool -> bool = {
     let replies, rx = channel quic.StreamOffer 1
     let control, polls = channel arr byte 1
     let status, poll = channel arr byte 1
-    let done, finish = channel u64 1
-    assert send done (u64 0x100)
+    let done, finish = channel std.http3.peer.Command 1
+    assert send done std.http3.peer.Command { code = 0x100 }
     let owner = spawn coro std.http3.peer.run (quic.Connection { tx, rx }) (quic.Stream { control, poll }) finish
     let reads, _ = channel arr byte 2
     let answers, input = channel arr byte 1
@@ -492,8 +492,8 @@ fn connectionend data str, ending std.quic.Status, acceptstate std.quic.Status, 
     let status, poll = channel arr byte 2
     assert send status (encode quic.Header { op = quic.SendStatus })
     assert send status (encode quic.Header { quic.SendStatus, sendstate })
-    let done, finish = channel u64 1
-    assert send done (u64 0x100)
+    let done, finish = channel std.http3.peer.Command 1
+    assert send done std.http3.peer.Command { code = 0x100 }
     let usable = std.http3.peer.run (quic.Connection { tx, rx }) (quic.Stream { commands, poll }) finish
     assert usable == (expected == 0)
     if expected != 0 then {

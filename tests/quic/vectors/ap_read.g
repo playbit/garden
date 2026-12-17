@@ -9,7 +9,13 @@ fn countdials requests rchan std.quic.Request -> int = {
   count
 }
 
-fn dials p ref sys.ap.Profile, base str -> int = {
+-- The owner can retire an idle connection between two reads.
+fn retired commands rchan std.http3.peer.Command, ready wchan bool -> bool = {
+  drop commands
+  send ready true
+}
+
+fn dials p ref sys.ap.Profile, base str, stale bool -> int = {
   let out, requests = channel std.quic.Request
   let counted = spawn coro countdials requests
   var service = std.quic.Service { out }
@@ -17,7 +23,16 @@ fn dials p ref sys.ap.Profile, base str -> int = {
   let _, done = channel bool
   var open = sys.fs.transfer.Open { reply = reply, done = done }
   for b in base { push open.base b }
-  assert !sys.ap.readobject service p open
+  var reads = sys.ap.Reads { }
+  if stale then {
+    let commands, inbox = channel std.http3.peer.Command 1
+    let connection, _ = channel arr byte 1
+    let ready, wait = channel bool
+    let worker = spawn coro retired inbox ready
+    assert try recv wait
+    reads.session = Some (sys.ap.ReadSession { std.http3.peer.Completion { commands, connection }, worker })
+  }
+  assert !sys.ap.readobject service p open reads
   drop service
   try await counted
 }
@@ -26,10 +41,11 @@ fn main = {
   use sys.ap
   var p = ap.Profile { port = 443, namesize = 1, casize = 1 }
   p.name[0] = 97
-  assert dials p "" == 0
+  assert dials p "" false == 0
   for b in "https://cdn.test/objects" { push p.readbase b }
-  assert dials p "" == 1 && dials p "https://cdn.test/objects" == 1
-  assert dials p "https://cdn.test/other" == 0
+  assert dials p "" false == 1 && dials p "https://cdn.test/objects" false == 1
+  assert dials p "" true == 1
+  assert dials p "https://cdn.test/other" true == 0
   httpstatuses ()
   httpbodies ()
   stoppedget ()
@@ -130,20 +146,26 @@ fn httpbody suffix str, size int, end std.quic.Status, code ref u64, healthy boo
   for i in 0..suffix.len { frame[17 + i] = suffix[i] }
   assert send replies (copy frame[0..17 + suffix.len])
   assert send replies (encode quic.Header { quic.WaitRead, end })
-  let completed, finish = channel u64 1
+  let completed, finish = channel std.http3.peer.Command 1
   let result, actual = channel u64 1
   let peer = spawn coro complete finish result healthy
-  let endinput, command = channel arr byte 1
+  let endinput, command = channel arr byte 2
   let outcome = std.http3.peer.Completion { completed, endinput }
-  assert sys.ap.sendbody open s (buffer 1024 byte) outcome peer
+  var reads = sys.ap.Reads { }
+  assert sys.ap.sendbody open s (buffer 1024 byte) (sys.ap.ReadSession { outcome, peer }) reads
+  if suffix.len == 0 && size == 2 && end == quic.Eof then assert std.ap.equal (try recv command) (encode quic.Header { op = quic.Interrupt })
   assert std.ap.equal (try recv command) (encode quic.Header { op = quic.Drain })
   code = try recv actual
   try await reader
 }
 
-fn complete finish rchan u64, result wchan u64, healthy bool -> bool = {
-    let code = try recv finish
-    assert send result code
+fn complete finish rchan std.http3.peer.Command, result wchan u64, healthy bool -> bool = {
+    var cmd = try recv finish
+    if let reply = cmd.check then {
+      assert send reply false
+      cmd = try recv finish
+    }
+    assert send result cmd.code
     healthy
 }
 
