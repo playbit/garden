@@ -709,10 +709,11 @@ scene's count of surfaces: a fifth is not shown, and the log says so. A
 menu whose anchor scrolls stays at the anchor's edge, and one whose
 anchor leaves by a motion goes at once, as does a menu that closes:
 its own box's exit is not played. A box's `shadow` is its shape in
-`shadowcolor` behind it, spread by a Gaussian of that standard
-deviation in units and `shadowy` units lower: a second box with a
-blur, which the compositor draws from the Gaussian's integral with no
-texture. `square`, `TOP` or `BOTTOM`, keeps those corners of a box
+`shadowcolor` behind it. `spread` extends each edge outwards and
+`shadowx` and `shadowy` offset the result. Like `border`, these
+dimensions allow fractional units. The compositor blurs the second
+box using `shadow` as the Gaussian standard deviation in units.
+Zero gives a hard edge. `square`, `TOP` or `BOTTOM`, keeps those corners of a box
 square, as where a menu meets the button it hangs from.
 
 **A frame.** The program's loop is two lines: while `std.ui.due ()` says

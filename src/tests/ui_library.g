@@ -47,7 +47,7 @@ fn waits = {
   use std.ui
   ui.text "waits here" INK
   ui.box { w = 60 } { ui.para "one two three four five six seven" INK }
-  ui.box { w = 40, h = 20, color = 91, shadow = 4, shadowcolor = 92, border = 1, bordercolor = 93 } {
+  ui.box { w = 40, h = 20, color = 91, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadow = 10.5, shadowcolor = 92, border = 0.5, bordercolor = 93 } {
     ui.rect { w = 5, h = 5, color = 94 }
   }
   ui.box { w = 40, h = 20, color = 95, fade = 0.5 } { }
@@ -95,7 +95,11 @@ fn shimmers = {
   }
   assert shimmered (colored 91) && shimmered (colored 94) && shimmered (colored 95) && unlit (colored 92) && unlit (colored 96)
   assert shimmered (colored 97) && shimmered (colored 98) && shimmered (colored 89)
-  assert (colored 92).blur == 4 && (colored 91).border == 1 && (colored 91).bordercolor == 93
+  let shade = colored 92
+  let face = colored 91
+  assert shade.blur == 10.5 && shade.x == face.x - 0.5 && shade.y == face.y
+  assert shade.w == 42 && shade.h == 22 && shade.radii[0] == 5
+  assert face.border == 0.5 && face.bordercolor == 93
   let over = grouped (colored 95).parent
   assert over.paint == std.scene.ColorPaint && over.effect == 0 && over.source[0] == 0
   let first = keptruns
@@ -105,7 +109,7 @@ fn shimmers = {
   frame ()
   let plainruns, none, left = runsput ()
   assert count == runs - 1 + 5 && plainruns == runs - 1 && none == 0 && left == 0 && keptruns == first + 1
-  assert unlit (colored 91) && unlit (colored 94) && unlit (colored 95) && (colored 91).border == 1
+  assert unlit (colored 91) && unlit (colored 94) && unlit (colored 95) && (colored 91).border == 0.5
   assert unlit (colored 98) && unlit (colored 89)
   frame ()
   assert count == 0 && keptruns == first + 1
@@ -782,7 +786,7 @@ fn more = {
       }
     }
     29 => {
-      ui.box { w = 100, h = 50, color = 50, clip = true, curve = scene.Linear, duration = 200, shadow = 8 + above, shadowcolor = 51 } {
+      ui.box { w = 100, h = 50, color = 50, clip = true, curve = scene.Linear, duration = 200, shadow = f32 (8 + above), shadowcolor = 51 } {
         ui.rect { w = 200, h = 10, color = 52 }
       }
     }

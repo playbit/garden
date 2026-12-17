@@ -281,7 +281,7 @@ fn boxes = {
         _ => 8
       }
       ui.key i
-      swatch { w = 64, h = 64, color = CARD, radius = 12, border = b, bordercolor = INK } (number b)
+      swatch { w = 64, h = 64, color = CARD, radius = 12, border = f32 b, bordercolor = INK } (number b)
     }
     ui.key 4
     swatch { w = 64, h = 64, radius = 12, border = 2, bordercolor = BLUE } "no fill"
@@ -663,7 +663,7 @@ fn menus = {
         _ => 16
       }
       ui.key i
-      swatch { w = 64, h = 64, color = CARD, radius = 12, shadow = blur, shadowcolor = INK } (number blur)
+      swatch { w = 64, h = 64, color = CARD, radius = 12, shadow = f32 blur, shadowcolor = INK } (number blur)
     }
     ui.key 5
     swatch { w = 64, h = 64, color = CARD, radius = 12, shadow = 8, shadowy = 6, shadowcolor = SHADE } "8, 6 down"

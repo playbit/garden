@@ -422,7 +422,7 @@ fn composer = {
     return
   }
   ui.box { w = ui.FILL, padx = 16 } {
-    ui.box { w = ui.FILL, pad = 4, color = look.WHITE, border = 1, bordercolor = look.MENURULE, radius = look.BUBBLEROUND } {
+    ui.box { w = ui.FILL, pad = 4, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, radius = look.BUBBLEROUND } {
       let row = if selected == PageCell then cell.selectedrow () else -1
       if !nochip && (selected == PageNode || row >= 0) then chip row
       let submit = ui.latin.field 1 (ref draft) drafttext { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY (ui.latin.medium ()) { what gesture text =>

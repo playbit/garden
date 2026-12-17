@@ -263,6 +263,8 @@ fn contents id int, w int = {
 -- belongs to a client. Return the keys to that client as well.
 -- Only the front window participates in key handling and Tab order.
 -- A click on a background field can still focus it as we raise it.
+-- Back to front: soft shadow, hard offset and outside outline.
+-- At 2x the hard shadow peeks out one pixel to the right.
 fn window i int = {
   use std.ui
   let id = stack[i].id
@@ -288,12 +290,13 @@ fn window i int = {
     ui.box { row = true, w = ui.FILL, h = a.h } {
       ui.rect { w = a.x }
       ui.box { w = a.w, h = a.h, gap = -a.h } {
-        ui.rect { w = a.w, h = a.h, radius = 4, shadow = (if active then 27 else 10), shadowy = (if active then 18 else 7), shadowcolor = (if active then 0x34CD000000000000 else 0x3266000000000000) }
+        ui.rect { w = a.w, h = a.h, radius = 4, shadow = (if active then 27.0 else 10.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = (if active then look.OUTLINE else 0x3266000000000000) }
+        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadowcolor = (if active then 0x3266000000000000 else look.HOVER) }
+        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowcolor = look.OUTLINE }
         ui.press 2 { w = a.w, h = a.h, clip = true, color = look.PAPER, radius = 4 } {
           if id == SHEET then titlebar i files.selected.name active else titlebar i (label id) active
           ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id a.w }
         }
-        ui.rect { w = a.w, h = a.h, radius = 4, border = 1, bordercolor = look.OUTLINE }
         if !stack[i].zoom then ui.box { w = a.w, h = a.h, along = ui.End, across = ui.End } {
           handle i true { w = 12, h = 12 } { }
         }

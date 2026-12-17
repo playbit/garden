@@ -316,7 +316,7 @@ fn editor = {
     if frame.front () == frame.FILES then for i in 0..ui.keyn {
       if ui.keyevents[i].logical == ui.KEY_ESC then cancel = true
     }
-    let submit = ui.hinted 8 (ref field) input { w = ui.FILL, pad = 7, color = look.WHITE, border = 1, bordercolor = look.DARKGREY, radius = 2 } look.BLACK "Name" look.GREY
+    let submit = ui.hinted 8 (ref field) input { w = ui.FILL, pad = 7, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, radius = 2 } look.BLACK "Name" look.GREY
     if button 9 "Cancel" ui.icons.Cross false || cancel then {
       editing = Browse
       status = std.fs.Ok

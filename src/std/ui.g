@@ -162,8 +162,9 @@
 -- pointer comes and goes, so that its Press says hovered: for a
 -- program that does something of its own then; shadow, the box's shape
 -- in shadowcolor behind it, blurred by a Gaussian of that standard
--- deviation in units and shadowy units lower, which the box's own clip
--- does not cut; backdrop, glass: the box is filled with what the
+-- deviation in units. spread grows the shadow on each edge before
+-- blurring. shadowx and shadowy move it right and down. The box's
+-- own clip does not cut it; backdrop, glass: the box is filled with what the
 -- display shows under it, blurred by a Gaussian of that standard
 -- deviation in units, with the box's color over it.
 -- std.ui.Press says hovered, for a press that watches, held and clicked; std.ui.Field is the program's
@@ -322,7 +323,7 @@ type Box = rec
   across Alignment,
   color u64,
   radius int,
-  border int,
+  border f32,
   bordercolor u64,
   minw int,
   maxw int,
@@ -343,8 +344,10 @@ type Box = rec
   scroll bool,
   tail bool,
   overlay bool,
-  shadow int,
-  shadowy int,
+  shadow f32,
+  shadowx f32,
+  shadowy f32,
+  spread f32,
   shadowcolor u64,
   square u32,
   fade f32,
@@ -2326,7 +2329,7 @@ fn emit i int = {
   let empty = grouped && (ww == 0 || hh == 0)
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   let own = moves || (els[i].scoped || els[i].b.fade > 0) && !empty
-  let shadowed = els[i].b.shadow > 0 && els[i].b.shadowcolor != 0
+  let shadowed = els[i].b.shadowcolor != 0
   let boxed = els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0 || els[i].b.backdrop > 0
   var under = parent
   var ox = f32 x
@@ -2343,7 +2346,11 @@ fn emit i int = {
     oy = 0
   }
   if shadowed then {
-    var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy + f32 els[i].b.shadowy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.shadowcolor, blur = f32 els[i].b.shadow }
+    let b = ref els[i].b
+    let d = b.spread
+    var edges = radii
+    for j in 0..4 { if edges[j] > 0 then edges[j] = edges[j] + d }
+    var n = scene.Node { kind = scene.Box, parent = under, x = ox + b.shadowx - d, y = oy + b.shadowy - d, w = f32 ww + 2 * d, h = f32 hh + 2 * d, radii = edges, color = b.shadowcolor, blur = b.shadow }
     if moves then motion i (ref n)
     let _ = queue (claim (mix me 6) me) n 0 0
   }
@@ -2358,7 +2365,7 @@ fn emit i int = {
       n.source[0] = if f32 els[i].b.backdrop < scene.BACKDROP_BLUR_MAX then f32 els[i].b.backdrop else scene.BACKDROP_BLUR_MAX
     }
     if bordered then {
-      n.border = f32 els[i].b.border
+      n.border = els[i].b.border
       n.bordercolor = els[i].b.bordercolor
     }
     if moves then motion i (ref n)
