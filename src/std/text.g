@@ -487,13 +487,31 @@ fn vertexbounds vs ref truetype.Vertices, coord int -> GlyphBounds = {
   GlyphBounds { coord, floorunit lo.x, floorunit lo.y, -floorunit (-hi.x), -floorunit (-hi.y) }
 }
 
-fn bounds id int, coord int -> int, int, int, int = {
-  if coord == 0 then return truetype.bounds inter.FONT face id
+fn outlinebounds id int, coord int -> GlyphBounds = {
+  if coord == 0 then {
+    let l, t, r, b = truetype.bounds inter.FONT face id
+    return GlyphBounds { coord, l, t, r, b }
+  }
+  var vs = truetype.Vertices { }
+  assert truetype.flatten inter.FONT face id coord vs
+  vertexbounds vs coord
+}
+
+-- Full darkening is a function of coord alone. Cache the union for all
+-- display scales, offsetting the key so an empty slot never hits.
+fn bounds id int, coord int, dark int -> int, int, int, int = {
+  let key = coord + variation.ONE + 1
   let b = ref boundsbyid[id]
-  if b.coord != coord then {
-    var vs = truetype.Vertices { }
-    assert truetype.flatten inter.FONT face id coord vs
-    b = vertexbounds vs coord
+  if b.coord != key then {
+    b = outlinebounds id coord
+    b.coord = key
+    if dark != coord then {
+      let d = outlinebounds id dark
+      if d.xmin < b.xmin then b.xmin = d.xmin
+      if d.ymin < b.ymin then b.ymin = d.ymin
+      if d.xmax > b.xmax then b.xmax = d.xmax
+      if d.ymax > b.ymax then b.ymax = d.ymax
+    }
   }
   b.xmin, b.ymin, b.xmax, b.ymax
 }

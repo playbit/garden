@@ -168,12 +168,12 @@ fn same i int = {
 
 -- Obtain the actual kit commands. A box before the line makes its
 -- first command's offset differ from the start of the list.
-fn canvasbytes -> int = {
+fn canvasbytes ink u64 -> int = {
   use std.ui std.scene
   ui.drawat = 0
   ui.drawns[0] = ui.Drawn { }
   ui.draw.box 0 0 0 0 0 WHITE
-  let _ = ui.draw.text 0 0 LETTERS WHITE
+  let _ = ui.draw.text 0 0 LETTERS ink
   ui.drawat = -1
   let end = ui.drawns[0].len
   var off = scene.NODE_BYTES
@@ -210,14 +210,18 @@ fn canvaspaint g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.p
 fn canvases g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, r ref std.text.Run = {
   use std.scene std.ui
   scene.store.clearnodes 0
-  let end = canvasbytes ()
-  for i in 0..6 {
-    let scale = 1 + f32 (i / 2) / 2
-    let shift = if i % 2 == 0 then f32 0 else f32 (-0.5)
-    reference g target r scale shift WHITE
-    for way in 0..2 {
-      canvaspaint g fonts target end scale shift (way != 0)
-      same i
+  var end = 0
+  for ink in 0..2 {
+    let color = if ink == 0 then WHITE else BLACK
+    end = canvasbytes color
+    for i in 0..6 {
+      let scale = 1 + f32 (i / 2) / 2
+      let shift = if i % 2 == 0 then f32 0 else f32 (-0.5)
+      reference g target r scale shift color
+      for way in 0..2 {
+        canvaspaint g fonts target end scale shift (way != 0)
+        same i
+      }
     }
   }
   let off = scene.NODE_BYTES + (scene.NODE_BYTES + 20 * scene.PLACEMENT + 15) / 16 * 16
@@ -241,8 +245,14 @@ fn canvases g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.pain
 -- The paint adjustment is independent of alpha. Light and large
 -- text retain the exact supplied coordinate, including intermediate
 -- values that do not correspond to an integral design weight.
+-- The right tip of the circumflex crosses the packet edge at weight 617.
 fn weights = {
-  use std.text.variation std.scene.list std.text
+  use std.text.variation std.text std.scene.list std.ui.latin
+  var accent = text.shape "Î" (latin.medium ())
+  latin.placed = 0
+  let left, _, width, _ = latin.boundsat (ref accent) 0 0 1 latin.LINE (13 * 64)
+  latin.placed = 0
+  assert left + width >= 5
   let medium = u32 (variation.coord 500 + variation.ONE)
   assert list.inkweight text.Inter medium 26 0x3800000000000000 == u32 (variation.coord 617 + variation.ONE)
   assert list.inkweight text.Inter medium 39 BLACK == u32 (variation.coord 558 + variation.ONE)

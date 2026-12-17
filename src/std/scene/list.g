@@ -59,18 +59,10 @@ fn encoded bits u64 -> float = {
 -- is painted. Leave advances, placements and the declared weight alone.
 -- Alpha (including a group fade) must not change the glyph's shape.
 fn inkweight face text.FontKind, weight u32, pixels f32, color u64 -> u32 = {
-  use text.variation text.cjk
   if pixels >= 52 || color & 0xFFFFFFFFFFFF == 0x3C003C003C00 then return weight
   let light = 0.2290 * encoded color + 0.6917 * encoded (color >> 16) + 0.0793 * encoded (color >> 32)
   let strength = (1 - light) * (if pixels <= 26 then float 1 else 2 - float pixels / 26)
-  let bytes = if face == text.Cjk then cjk.bytes () else text.inter.FONT
-  let axis = if face == text.Cjk then cjk.family.axis else variation.interaxis
-  let base = variation.designweight bytes axis (int weight - variation.ONE)
-  let dark = float base * 0.8167 + 208.50
-  let result = math.nearest (float base + (dark - float base) * strength)
-  if result <= base then return weight
-  let limited = if result > axis.maximum then axis.maximum else result
-  u32 (variation.normalized bytes axis limited + variation.ONE)
+  u32 (text.variation.darkened face (int weight - text.variation.ONE) strength + text.variation.ONE)
 }
 
 -- Use the display scale even when drawing an inspector picture or

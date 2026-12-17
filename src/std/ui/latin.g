@@ -347,12 +347,16 @@ fn height i int -> int = {
 
 fn floor64 v int -> int = if v >= 0 then v / 64 else (v - 63) / 64
 
--- The union of the pinned COLRv1 clip boxes, in the line's Inter units.
-fn glyphbounds id int, coord int, font std.text.FontKind -> int, int, int, int = {
+-- Keep the original line metrics. A packet clips its own ink, so it
+-- must include both the shaped and the fully darkened outlines.
+fn glyphbounds id int, coord int, dark int, font std.text.FontKind -> int, int, int, int = {
   use std.text
   if font == text.ColorEmoji then return -256, -832, 2752, 2048
-  if font == text.Cjk then return text.cjk.bounds id coord
-  text.bounds id coord
+  if font == text.Inter then return text.bounds id coord dark
+  let l, t, r, b = text.cjk.bounds id coord
+  if coord == dark then return l, t, r, b
+  let x, y, u, v = text.cjk.bounds id dark
+  min l x, min t y, max r u, max b v
 }
 
 -- Glyphs start to end of run r as a glyph run's placements, written
@@ -362,8 +366,10 @@ fn glyphbounds id int, coord int, font std.text.FontKind -> int, int, int, int =
 fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> int, int, int, int = boundsat r pen start end lineheight SIZE64
 
 fn boundsat r ref std.text.Run, pen int, start int, end int, lineheight int, em int -> int, int, int, int = {
+  use std.text
   let first = r.glyphs[start]
-  let coord = if first.font == std.text.Cjk then std.text.cjk.coordinate r.coord else r.coord
+  let coord = if first.font == text.Cjk then text.cjk.coordinate r.coord else r.coord
+  let dark = if first.font == text.ColorEmoji then coord else text.variation.darkened first.font coord 1
   let base = lineheight / 2 + (RISE * em + SIZE64 / 2) / SIZE64
   var left = scaled em (first.pen - pen)
   var right = scaled em (r.glyphs[end - 1].pen + r.glyphs[end - 1].advance - pen)
@@ -371,7 +377,7 @@ fn boundsat r ref std.text.Run, pen int, start int, end int, lineheight int, em 
   var bottom = lineheight * 64
   for j in start..end {
     let g = r.glyphs[j]
-    let xmin, ymin, xmax, ymax = glyphbounds g.id coord first.font
+    let xmin, ymin, xmax, ymax = glyphbounds g.id coord dark first.font
     let origin = g.pen + g.dx - pen
     left = min left (scaled em (origin + xmin))
     right = max right (scaled em (origin + xmax))
@@ -440,8 +446,12 @@ fn emitcut i int, parent u32, x i32, y i32 = {
   if scaled em r.advance <= room then shift = (els[i].w - (scaled em r.advance + 63) / 64) * int (u32 els[i].b.along) / 2 else {
     dotsat r.coord
     n = 0
-    while n < r.glyphs.len && scaled em (r.glyphs[n].pen + r.glyphs[n].advance) + scaled em dots.advance <= room {
-      n = n + 1
+    while n < r.glyphs.len {
+      var next = n + 1
+      while next < r.glyphs.len && r.glyphs[next].cluster == r.glyphs[n].cluster { next = next + 1 }
+      let last = r.glyphs[next - 1]
+      if scaled em (last.pen + last.advance) + scaled em dots.advance > room then break
+      n = next
     }
   }
   var j = 0

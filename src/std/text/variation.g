@@ -131,3 +131,15 @@ fn designweight bytes str, axis Axis, coord int -> int = {
   }
   lo
 }
+
+-- Shared by the painter and the kit sizing a packet for the heaviest
+-- outline it may have to contain after a change of display scale.
+fn darkened kind FontKind, coord int, strength float -> int = {
+  let bytes = if kind == Cjk then cjk.bytes () else inter.FONT
+  let axis = if kind == Cjk then cjk.family.axis else interaxis
+  let base = designweight bytes axis coord
+  let dark = float base * 0.8167 + 208.50
+  let result = math.nearest (float base + (dark - float base) * strength)
+  if result <= base then return coord
+  normalized bytes axis (if result > axis.maximum then axis.maximum else result)
+}
