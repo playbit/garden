@@ -170,11 +170,54 @@ type Layout = rec
   label arr reg.LABELS int,
   fix arr JUMPS Fix,
   count int,
-  loc arr reg.SLOTS int
+  loc arr reg.SLOTS int,
+  optimize bool,
+  fold arr reg.SLOTS bool,
+  flags arr reg.SLOTS bool
 
-type Fix = rec pos int, target int
+type Fix = rec pos int, target int, cond int
 
-fn edge p ref Page, f ref ssa.Func, l ref Layout, pred int, target int = {
+fn immediate op u32, dst int, a int, imm int -> u32 = {
+  if !valid dst || !valid a || imm < 0 || imm > 4095 then return 0
+  op | u32 dst | u32 a << 5 | u32 imm << 10
+}
+
+fn conditional cond int, bytes int -> u32 = {
+  let rel = displacement bytes 19
+  if rel == 0xffffffff || cond < 0 || cond > 13 then return 0
+  0x54000000 | rel << 5 | u32 cond
+}
+
+-- Suppress a constant only when its sole consumer has a matching
+-- immediate form. A final single-use comparison can stay in NZCV.
+fn selectops f ref ssa.Func, l ref Layout = {
+  var uses = arr reg.SLOTS int
+  for i in 1..f.nv + 1 {
+    let v = f.values[i]
+    uses[v.a] = uses[v.a] + 1
+    uses[v.b] = uses[v.b] + 1
+    if v.op == ssa.STORE then uses[v.c] = uses[v.c] + 1
+  }
+  for i in 1..f.nb + 1 {
+    let ctrl = f.blocks[i].ctrl
+    uses[ctrl] = uses[ctrl] + 1
+  }
+  for i in 1..f.nv + 1 {
+    let v = f.values[i]
+    let b = f.blocks[v.block]
+    let rhs = f.values[v.b]
+    if v.op != ssa.PHI && v.op >= ssa.LOAD && v.op <= ssa.ADD && uses[v.b] == 1 && rhs.op == ssa.CONST && rhs.imm >= 0 && rhs.imm <= 4095 then l.fold[v.b] = true
+    if b.term == ssa.BRANCH && b.ctrl == i && uses[i] == 1 && i + 1 == b.end && condition v.op >= 0 then l.flags[i] = true
+  }
+}
+
+fn fixup p ref Page, l ref Layout, target int, cond int = {
+  l.fix[l.count] = Fix { p.size, target, cond }
+  l.count = l.count + 1
+  word p (branch 0)
+}
+
+fn edge p ref Page, f ref ssa.Func, l ref Layout, pred int, target int, fall bool = {
   let block = f.blocks[target]
   var c = Copies { }
   for i in block.first..block.end {
@@ -185,9 +228,7 @@ fn edge p ref Page, f ref ssa.Func, l ref Layout, pred int, target int = {
     assign c l.loc[i] l.loc[src]
   }
   moves p c
-  l.fix[l.count] = Fix { p.size, target }
-  l.count = l.count + 1
-  word p (branch 0)
+  if !fall || !l.optimize || target != pred + 1 then fixup p l target (-1)
 }
 
 fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
@@ -196,31 +237,54 @@ fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
   let a = l.loc[v.a]
   let b = l.loc[v.b]
   if v.op == ssa.ARG || v.op == ssa.INIT || v.op == ssa.PHI then return
-  if v.op == ssa.CONST then constant p dst v.imm else if v.op == ssa.ADD then word p (triple 0xab000000 dst a b) else if v.op == ssa.LOAD then word p (triple 0x38606800 dst a b) else if v.op == ssa.STORE then word p (triple 0x38206800 l.loc[v.c] a b) else if v.op == ssa.OVERFLOW then {
-    if v.a != i - 1 || f.values[v.a].block != v.block || f.values[v.a].op != ssa.ADD then {
-      let _ = fail p BAD_FUNCTION
-      return
-    }
-    word p (cset dst (condition v.op))
+  let imm = f.values[v.b].imm
+  if v.op == ssa.CONST then {
+    if !l.fold[i] then constant p dst v.imm
+  } else if v.op == ssa.ADD then {
+    let checked = i < f.nv && f.values[i + 1].op == ssa.OVERFLOW
+    let flags = if checked then u32 0x20000000 else u32 0
+    if l.fold[v.b] then word p (immediate (0x91000000 | flags) dst a imm) else word p (triple (0x8b000000 | flags) dst a b)
+  } else if v.op == ssa.LOAD then {
+    if l.fold[v.b] then word p (immediate 0x39400000 dst a imm) else word p (triple 0x38606800 dst a b)
+  } else if v.op == ssa.STORE then {
+    if l.fold[v.b] then word p (immediate 0x39000000 l.loc[v.c] a imm) else word p (triple 0x38206800 l.loc[v.c] a b)
   } else {
-    word p (cmp a b)
-    word p (cset dst (condition v.op))
+    if v.op == ssa.OVERFLOW then {
+      if v.a != i - 1 || f.values[v.a].block != v.block || f.values[v.a].op != ssa.ADD then {
+        let _ = fail p BAD_FUNCTION
+        return
+      }
+    } else if l.fold[v.b] then word p (immediate 0xf100001f 0 a imm) else word p (cmp a b)
+    if !l.flags[i] then word p (cset dst (condition v.op))
   }
 }
 
 -- SSA order also schedules memory operations before any later aliasing store.
+-- A single predecessor excludes phi copies on that edge. Branch
+-- directly to it and place the opposite edge's copies inline.
 fn block p ref Page, f ref ssa.Func, l ref Layout, id int = {
   let b = f.blocks[id]
   l.label[id] = p.size
   for i in b.first..b.end { value p f l i }
   if p.error != 0 then return
-  if b.term == ssa.JUMP then edge p f l id b.yes else if b.term == ssa.BRANCH then {
-    let pos = p.size
-    word p (zero l.loc[b.ctrl] 0)
-    edge p f l id b.yes
-    if p.error != 0 then return
-    store p.bytes pos (zero l.loc[b.ctrl] (p.size - pos))
-    edge p f l id b.no
+  if b.term == ssa.JUMP then edge p f l id b.yes true else if b.term == ssa.BRANCH then {
+    let cond = condition f.values[b.ctrl].op
+    if l.flags[b.ctrl] && f.blocks[b.no].q == 0 then {
+      fixup p l b.no (int (u32 cond ^ 1))
+      edge p f l id b.yes true
+    } else if l.flags[b.ctrl] && f.blocks[b.yes].q == 0 then {
+      fixup p l b.yes cond
+      edge p f l id b.no true
+    } else {
+      let pos = p.size
+      word p (branch 0)
+      edge p f l id b.yes false
+      if p.error != 0 then return
+      let delta = p.size - pos
+      let skip = if l.flags[b.ctrl] then conditional (int (u32 cond ^ 1)) delta else zero l.loc[b.ctrl] delta
+      store p.bytes pos skip
+      edge p f l id b.no true
+    }
   } else if b.term == ssa.RETURN then {
     if l.loc[b.ctrl] != 0 then word p (move 0 l.loc[b.ctrl])
     word p 0xd65f03c0
@@ -232,10 +296,11 @@ fn block p ref Page, f ref ssa.Func, l ref Layout, id int = {
 -- Append a verified function. Bind x0, x1 and x2 at entry and leave
 -- them alone for the whole leaf. Reserve x16 for parallel copies.
 -- The C memset takes a full int. G receives its low byte.
-fn emit p ref Page, f ref ssa.Func -> bool = {
+fn emit p ref Page, f ref ssa.Func, optimize bool -> bool = {
   if p.error != 0 then return false
   if p.size < HEADER || f.entry != p.entries + 1 || f.entry > 3 || f.nb == 0 then return fail p BAD_FUNCTION
-  var l = Layout { }
+  var l = Layout { optimize = optimize }
+  if optimize then selectops f l
   for i in 1..f.nv + 1 {
     let v = f.values[i]
     if v.op == ssa.ARG then {
@@ -255,7 +320,8 @@ fn emit p ref Page, f ref ssa.Func -> bool = {
   }
   for i in 0..l.count {
     let fix = l.fix[i]
-    let ins = branch (l.label[fix.target] - fix.pos)
+    let delta = l.label[fix.target] - fix.pos
+    let ins = if fix.cond < 0 then branch delta else conditional fix.cond delta
     if ins == 0 then return fail p BAD_OPERAND
     store p.bytes fix.pos ins
   }

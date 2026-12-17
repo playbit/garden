@@ -44,6 +44,14 @@ cbz x30,#1048572
 uxtb w1,w1
 brk #0
 ret
+add x30,x0,#0
+adds x0,x30,#4095
+add x30,x0,x30
+ldrb w0,[x30,#4095]
+strb w30,[x0]
+cmp x30,#4095
+b.eq #-1048576
+b.le #1048572
 mov x6,x4
 mov x16,x3
 mov x3,x4
@@ -91,12 +99,13 @@ def decode(artifact, target):
         for pc in range(lo, hi, 4):
             ins = insns[pc // 4]
             op = ins.split()[0]
-            allowed = ("mov", "movk", "movn", "movz", "uxtb", "ldrb", "strb", "adds",
+            allowed = ("mov", "movk", "movn", "movz", "uxtb", "ldrb", "strb", "adds", "add",
                        "cmp", "cset", "cbz", "b", "ret", "brk")
-            assert op in allowed, (pc, ins)
+            cond = op in ("b.eq", "b.ne", "b.lo", "b.hs", "b.vs", "b.vc", "b.ge", "b.lt", "b.gt", "b.le")
+            assert op in allowed or cond, (pc, ins)
             for r in re.findall(r"\b([a-z]+\d+|sp|wsp|[xw]zr)\b", ins):
                 assert re.fullmatch(r"[xw](?:[0-9]|1[0-6])", r), (pc, ins, r)
-            if op in ("b", "cbz"):
+            if op in ("b", "cbz") or cond:
                 target_pc = pc + int(ins.split("#")[-1], 0)
                 assert target_pc % 4 == 0 and lo <= target_pc < hi, (pc, ins, target_pc)
             elif op in ("ret", "brk"):

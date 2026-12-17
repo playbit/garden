@@ -24,6 +24,16 @@ fn run target sys.compiler.input.Target = {
   arm64.word p 0x53001c21
   arm64.word p 0xd4200000
   arm64.word p 0xd65f03c0
+  arm64.word p (arm64.immediate 0x91000000 30 0 0)
+  arm64.word p (arm64.immediate 0xb1000000 0 30 4095)
+  arm64.word p (arm64.triple 0x8b000000 30 0 30)
+  arm64.word p (arm64.immediate 0x39400000 0 30 4095)
+  arm64.word p (arm64.immediate 0x39000000 30 0 0)
+  arm64.word p (arm64.immediate 0xf100001f 0 30 4095)
+  arm64.word p (arm64.conditional 0 (-1048576))
+  arm64.word p (arm64.conditional 13 1048572)
+  assert arm64.immediate 0x91000000 3 4 (-1) == 0 && arm64.immediate 0x91000000 3 4 4096 == 0
+  assert arm64.conditional 14 0 == 0 && arm64.conditional 0 2 == 0
   var c = arm64.Copies { }
   arm64.assign c 3 4
   arm64.assign c 4 5

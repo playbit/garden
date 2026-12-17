@@ -1,6 +1,7 @@
 """Native compiler acceptance tests. Run from the repository root after gmake."""
 import hashlib
 import arm64
+import effects
 from pathlib import Path
 import socket
 import struct
@@ -61,8 +62,8 @@ def receive(peer, n):
     return bytes(data)
 
 
-def request(peer, target, data, error=None, mode=0):
-    payload = target + bytes([mode]) + data
+def request(peer, target, data, error=None, mode=0, level=0):
+    payload = target + bytes([mode, level]) + data
     peer.sendall(struct.pack("<I", len(payload)) + payload)
     n, = struct.unpack("<I", receive(peer, 4))
     assert n <= 4096
@@ -83,17 +84,28 @@ def check(peer, bodies):
         for _ in range(3):
             assert request(peer, target, data) == digest
         print("three fresh compiler cells agreed on", digest.hex())
+    effects.check(BUILD, STOCK, COPY, export, lambda data, level, short:
+                  request(peer, target, data, mode=6 if short else 5, level=level))
     for mode, data in enumerate(bodies.values(), 1):
-        assert request(peer, target, data, mode=mode) == hashlib.sha256(data).digest()
+        for level in range(4):
+            assert request(peer, target, data, mode=mode, level=level) == hashlib.sha256(data).digest()
+            print("evaluator", mode, "pass", level, "checked")
     shifted = export(BUILD / "shifted", STOCK.replace("src[i]", "src[i + 1]"))
-    assert request(peer, target, shifted, mode=3) == hashlib.sha256(shifted).digest()
+    for level in range(4):
+        assert request(peer, target, shifted, mode=3, level=level) == hashlib.sha256(shifted).digest()
     web = Path("_build/web/native/target.bin").read_bytes()
     assert target[:4] != web[:4]
     for name, data in bodies.items():
         for profile, desc in (("native", target), ("web", web)):
-            page = request(peer, desc, data, mode=4)
-            assert page == request(peer, desc, data, mode=4)
-            insns = arm64.decode(page, desc)
+            for level in range(5):
+                page = request(peer, desc, data, mode=4, level=level)
+                assert page == request(peer, desc, data, mode=4, level=level)
+                insns = arm64.decode(page, desc)
+                if profile == "native":
+                    (BUILD / name / f"pass{level}.bin").write_bytes(page)
+                if name == "stock" and level >= 3:
+                    assert all(i.split()[0] not in ("brk", "adds") for i in insns)
+                    assert sum(i.startswith(("cbz", "b.")) for i in insns) >= 4
             (BUILD / name / (profile + ".bin")).write_bytes(page)
             print(name, profile, len(insns), "instructions", hashlib.sha256(page).hexdigest())
     data = bodies["stock"]
@@ -138,9 +150,10 @@ def trial(bodies):
             assert b"compiler: done" in output and b"cc-service:" not in output
             assert b": fault " not in output
             arm64.vectors(output)
-            assert output.count(b"passed 77338 cases") == 6
+            assert output.count(b"passed 77338 cases") == 24
+            assert b"30000 comparisons passed" in output
             for line in output.splitlines():
-                if line.startswith((b"entry ", b"corpus ")):
+                if line.startswith((b"entry ", b"corpus ", b"SSA seed ")):
                     print(line.decode())
         except BaseException:
             if vm.poll() is None:

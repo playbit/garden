@@ -7,6 +7,7 @@ const VALUES int = 256
 
 type Func = rec
   entry int,
+  separate bool,
   nb int,
   nv int,
   peak int,
@@ -193,12 +194,20 @@ fn other f ref Func, s ref Builder, frame ref Frame = {
   enter f s f.blocks[frame.saved.current].no
 }
 
+-- The else arm returned, but its instructions are already after
+-- the then arm. Continue in a fresh block to keep ranges disjoint.
 fn join f ref Func, s ref Builder, frame ref Frame = {
   let a = frame.left.current
   let b = s.path.current
   if a == 0 then return
   if b == 0 then {
     s.path = frame.left
+    s.count = frame.depth
+    let target = reserve f s a 0
+    f.blocks[a].term = JUMP
+    f.blocks[a].yes = target
+    f.blocks[a].mem = frame.left.slots[0]
+    enter f s target
     if frame.ty != input.UNIT then put s frame.result
     return
   }
@@ -277,6 +286,11 @@ fn simplify f ref Func = {
     }
     if !change then break
   }
+  compact f alias
+}
+
+-- A zero alias discards a dead value, a different ID replaces all uses.
+fn compact f ref Func, alias ref arr 257 int = {
   var before = arr 258 int
   var n = 0
   for id in 1..f.nv + 1 {
@@ -307,11 +321,28 @@ fn simplify f ref Func = {
 
 -- The caller validated the whole checked stream. The wrapper arguments
 -- are a pair of bases (or a base and a byte) followed by a single count.
-fn build f ref Func, data str, entry int -> str = {
+fn build f ref Func, data str, entry int -> str = views f data entry false
+
+-- Ordinary views can have independent lengths. Only the C runtime
+-- wrapper gives both arguments the same count. Follow the first
+-- incoming definition while constructing a loop. Verification below
+-- rejects any ambiguous pointer left after removing invariant phis.
+fn length f ref Func, base int, size int, other int -> int = {
+  if !f.separate then return size
+  var id = base
+  for _ in 0..f.nv {
+    let v = f.values[id]
+    if v.op != PHI then return if v.imm == 1 then other else size
+    id = v.a
+  }
+  0
+}
+
+fn views f ref Func, data str, entry int, separate bool -> str = {
   let error = input.check data
   if error.len != 0 then return error
   if entry < 1 || entry > 3 then return "runtime entry"
-  f = Func { entry = entry }
+  f = Func { entry = entry, separate = separate }
   var s = Builder { }
   let n = input.count data
   var i = 0
@@ -328,6 +359,7 @@ fn build f ref Func, data str, entry int -> str = {
   let dst = emit f s { op = ARG, ty = PTR, imm = 0 }
   let src = emit f s { op = ARG, ty = (if entry == 3 then BYTE else PTR), imm = 1 }
   let size = emit f s { op = ARG, ty = INT, imm = 2 }
+  let srcsize = if separate then emit f s { op = ARG, ty = INT, imm = 3 } else size
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
   s.path.slots[1] = dst
   s.path.slots[2] = src
@@ -351,8 +383,8 @@ fn build f ref Func, data str, entry int -> str = {
       }
       if k != input.ELSE then s.top = s.top - 1
     } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then put s s.path.slots[op.id] else if k == input.LEN then {
-      let _ = take s
-      put s size
+      let base = take s
+      put s (length f base size srcsize)
     } else if k == input.LET || k == input.SET then s.path.slots[op.id] = take s else if k == input.DROP then {
       let _ = take s
     } else if k == input.ADD || k >= input.EQ && k <= input.GE then {
@@ -362,7 +394,7 @@ fn build f ref Func, data str, entry int -> str = {
     } else if k == input.LOAD || k == input.STORE then {
       let idx = take s
       let base = take s
-      let test = emit f s { op = INBOUNDS, ty = BOOL, a = idx, b = size }
+      let test = emit f s { op = INBOUNDS, ty = BOOL, a = idx, b = length f base size srcsize }
       guard f s test true
       if k == input.LOAD then {
         put s (emit f s { op = LOAD, ty = BYTE, a = base, b = idx, c = s.path.slots[0] })
@@ -459,8 +491,8 @@ fn validtype f ref Func, v Value -> bool = {
   let t = v.ty
   let k = v.op
   if k == ARG then {
-    if v.imm < 0 || v.imm > 2 || v.block != 1 || v.a != 0 then return false
-    if v.imm == 2 then return t == INT
+    if v.imm < 0 || v.imm > (if f.separate then 3 else 2) || v.block != 1 || v.a != 0 then return false
+    if v.imm >= 2 then return t == INT
     if v.imm == 1 && f.entry == 3 then return t == BYTE
     return t == PTR
   }
@@ -475,7 +507,7 @@ fn validtype f ref Func, v Value -> bool = {
   k == OVERFLOW && x == INT && f.values[v.a].op == ADD && t == BOOL
 }
 
-fn validguard f ref Func, b Block, id int -> bool = {
+fn validguard f ref Func, dom ref Dom, b Block, id int -> bool = {
   let v = f.values[id]
   if v.op == INBOUNDS || v.op == OVERFLOW then {
     if b.term != BRANCH || b.ctrl != id || id + 1 != b.end then return false
@@ -483,11 +515,15 @@ fn validguard f ref Func, b Block, id int -> bool = {
     let trap = f.blocks[fail]
     return trap.term == TRAP && trap.site == v.site && trap.first == trap.end && trap.q == 0
   }
-  if v.op == ADD then return id + 1 < b.end && f.values[id + 1].op == OVERFLOW && f.values[id + 1].a == id
+  if v.op == ADD then return induction f dom v.a v.block 0 id || id + 1 < b.end && f.values[id + 1].op == OVERFLOW && f.values[id + 1].a == id
   if v.op != LOAD && v.op != STORE then return true
   let p = f.blocks[b.p]
   let cond = f.values[p.ctrl]
-  b.q == 0 && p.term == BRANCH && p.yes == v.block && cond.op == INBOUNDS && cond.a == v.b && f.values[cond.b].op == ARG && f.values[cond.b].imm == 2
+  let base = f.values[v.a]
+  if f.separate && base.op != ARG then return false
+  let count = if f.separate && base.imm == 1 then 3 else 2
+  if count == 2 && induction f dom v.b v.block 0 0 then return true
+  b.q == 0 && p.term == BRANCH && p.yes == v.block && cond.op == INBOUNDS && cond.a == v.b && f.values[cond.b].op == ARG && f.values[cond.b].imm == count
 }
 
 fn verify f ref Func -> str = {
@@ -516,7 +552,7 @@ fn verify f ref Func -> str = {
       }
       seen = true
       if v.a != 0 && !available f dom v.a i id || v.b != 0 && !available f dom v.b i id || v.c != 0 && !available f dom v.c i id || v.d != 0 && !available f dom v.d i id then return "dominance"
-      if !validguard f b id then return "failure edge"
+      if !validguard f dom b id then return "failure edge"
       if v.op == INIT then {
         if mem != 0 then return "duplicate initial memory"
         mem = id
@@ -545,7 +581,7 @@ fn over a int, b int -> bool = b > 0 && a > 9223372036854775807 - b || b < 0 && 
 -- Interpret verified graphs only. Pointers are input numbers, never
 -- addresses. Evaluate every incoming phi before assigning any result.
 fn eval f ref Func, dst view byte, src str, fill byte -> Outcome = {
-  assert f.entry == 3 || dst.len == src.len
+  assert f.separate || f.entry == 3 || dst.len == src.len
   var result = Outcome { }
   var values = arr 257 int
   var inputs = arr 257 int
@@ -565,7 +601,7 @@ fn eval f ref Func, dst view byte, src str, fill byte -> Outcome = {
       let op = v.op
       let x = values[v.a]
       let y = values[v.b]
-      if op == ARG then values[j] = if v.imm == 2 then dst.len else if v.imm == 1 && f.entry == 3 then int fill else v.imm else if op == CONST then values[j] = v.imm else if op == LOAD then {
+      if op == ARG then values[j] = if v.imm == 3 then src.len else if v.imm == 2 then dst.len else if v.imm == 1 && f.entry == 3 then int fill else v.imm else if op == CONST then values[j] = v.imm else if op == LOAD then {
         values[j] = int (if x == 0 then dst[y] else src[y])
         result.reads = result.reads + 1
       } else if op == STORE then {
@@ -578,8 +614,7 @@ fn eval f ref Func, dst view byte, src str, fill byte -> Outcome = {
         let add = ref f.values[v.a]
         values[j] = if over values[add.a] values[add.b] then 1 else 0
       } else if op == INBOUNDS then values[j] = if x >= 0 && x < y then 1 else 0 else if op != INIT then {
-        let c = if op == EQ then x == y else if op == NE then x != y else if op == LT then x < y else if op == LE then x <= y else if op == GT then x > y else x >= y
-        values[j] = if c then 1 else 0
+        values[j] = if compare op x y then 1 else 0
       }
     }
     if b.term == RETURN then {
@@ -593,4 +628,248 @@ fn eval f ref Func, dst view byte, src str, fill byte -> Outcome = {
     prev = i
     i = if b.term == JUMP || values[b.ctrl] != 0 then b.yes else b.no
   }
+}
+
+fn compare op int, x int, y int -> bool = {
+  if op == EQ then return x == y
+  if op == NE then return x != y
+  if op == LT then return x < y
+  if op == LE then return x <= y
+  if op == GT then return x > y
+  x >= y
+}
+
+-- A header phi starts nonnegative. Its only other input must be the
+-- unit step on the true edge of i < limit. That edge proves i + 1 fits.
+-- For byte indexing, limit must also be the wrapper's shared count.
+-- Repeat the proof on the final graph when verifying removed checks.
+fn induction f ref Func, dom ref Dom, i int, block int, limit int, step int -> bool = {
+  let v = f.values[i]
+  if v.op != PHI || v.ty != INT then return false
+  let lo = f.values[v.a]
+  if lo.op != CONST || lo.imm < 0 then return false
+  let next = f.values[v.b]
+  if next.op != ADD || next.a != i || f.values[next.b].op != CONST || f.values[next.b].imm != 1 then return false
+  let head = f.blocks[v.block]
+  let cond = f.values[head.ctrl]
+  if head.term != BRANCH || cond.op != LT || cond.a != i then return false
+  if step == 0 then {
+    let bound = f.values[cond.b]
+    if bound.op != ARG || bound.imm != 2 || limit != 0 && cond.b != limit then return false
+  } else if step != v.b then return false
+  if f.blocks[head.yes].q != 0 then return false
+  let edge = bit head.yes
+  dom.mask[block] & edge != 0 && dom.mask[next.block] & edge != 0
+}
+
+-- Preserve the selected edge's phi operand, even if it was second.
+fn reachable f ref Func = {
+  var seen = arr 65 bool
+  seen[1] = true
+  for _ in 0..f.nb {
+    var change = false
+    for i in 1..f.nb + 1 {
+      if !seen[i] then continue
+      let b = f.blocks[i]
+      if b.yes != 0 && !seen[b.yes] then {
+        seen[b.yes] = true
+        change = true
+      }
+      if b.no != 0 && !seen[b.no] then {
+        seen[b.no] = true
+        change = true
+      }
+    }
+    if !change then break
+  }
+  var number = arr 65 int
+  var n = 0
+  for i in 1..f.nb + 1 {
+    if !seen[i] then {
+      for id in f.blocks[i].first..f.blocks[i].end { f.values[id].block = 0 }
+      continue
+    }
+    n = n + 1
+    number[i] = n
+    let b = ref f.blocks[i]
+    if !seen[b.q] || !connects f b.q i then b.q = 0
+    let second = i != 1 && (!seen[b.p] || !connects f b.p i)
+    if second then {
+      b.p = b.q
+      b.q = 0
+    }
+    for id in b.first..b.end {
+      let v = ref f.values[id]
+      if v.op != PHI then break
+      if second then v.a = v.b
+      if b.q == 0 then v.b = 0
+    }
+  }
+  for i in 1..f.nb + 1 {
+    if !seen[i] then continue
+    var b = f.blocks[i]
+    b.p = number[b.p]
+    b.q = number[b.q]
+    b.yes = number[b.yes]
+    b.no = number[b.no]
+    for id in b.first..b.end {
+      let v = ref f.values[id]
+      v.block = number[i]
+      if v.op == PHI then {
+        v.c = b.p
+        v.d = b.q
+      }
+    }
+    f.blocks[number[i]] = b
+  }
+  f.nb = n
+}
+
+-- Memory and terminator inputs are roots. Unused arithmetic results
+-- cannot discard faults because the failure branches are roots too.
+fn sweep f ref Func = {
+  var live = arr 257 int
+  for i in 1..f.nb + 1 {
+    let b = f.blocks[i]
+    live[b.ctrl] = b.ctrl
+    live[b.mem] = b.mem
+  }
+  for _ in 0..f.nv {
+    var again = false
+    var id = f.nv
+    while id > 0 {
+      if live[id] != 0 then {
+        let v = f.values[id]
+        if live[v.a] != v.a || live[v.b] != v.b then again = true
+        live[v.a] = v.a
+        live[v.b] = v.b
+        if v.op != PHI then {
+          if live[v.c] != v.c || live[v.d] != v.d then again = true
+          live[v.c] = v.c
+          live[v.d] = v.d
+        }
+      }
+      id = id - 1
+    }
+    if !again then break
+  }
+  compact f live
+  simplify f
+}
+
+fn literal v ref Value, n int = {
+  v.op = CONST
+  v.a = 0
+  v.b = 0
+  v.imm = n
+}
+
+-- When a checked sum overflows the result is unreachable. Keep the
+-- trapping edge and give its dead success path a temporary zero.
+fn fold f ref Func, alias ref arr 257 int, id int = {
+  let v = ref f.values[id]
+  let x = f.values[v.a]
+  let y = f.values[v.b]
+  if v.op == ADD && id < f.nv && f.values[id + 1].op == OVERFLOW then {
+    if x.op == CONST && y.op == CONST then {
+      let fail = over x.imm y.imm
+      literal f.values[id + 1] (if fail then 1 else 0)
+      literal v (if fail then 0 else x.imm + y.imm)
+    } else if x.op == CONST && x.imm == 0 || y.op == CONST && y.imm == 0 then {
+      alias[id] = if x.op == CONST then v.b else v.a
+      literal f.values[id + 1] 0
+    }
+  } else if v.op >= EQ && v.op <= GE && x.op == CONST && y.op == CONST then {
+    literal v (if compare v.op x.imm y.imm then 1 else 0)
+  }
+}
+
+-- Limit value numbering to expressions with fully represented effects.
+-- A load consumes the same memory ID and its earlier read must dominate.
+fn equivalent f ref Func, dom ref Dom, id int -> int = {
+  let v = f.values[id]
+  if v.op != CONST && v.op != LOAD && !(v.op >= EQ && v.op <= GE) then return id
+  for j in 1..id {
+    let x = ref f.values[j]
+    if x.op == v.op && x.ty == v.ty && x.a == v.a && x.b == v.b && x.c == v.c && x.imm == v.imm && available f dom j v.block id then return j
+  }
+  id
+}
+
+-- A discharged check leaves a jump into the continuation. Join
+-- contiguous chains when the continuation has no other predecessor.
+fn merge f ref Func -> bool = {
+  var changed = false
+  for i in 1..f.nb + 1 {
+    let b = ref f.blocks[i]
+    if b.term != JUMP || b.yes == i then continue
+    let id = b.yes
+    let next = f.blocks[id]
+    if next.q != 0 || next.p != i || b.end != next.first then continue
+    b.end = next.end
+    b.term = next.term
+    b.yes = next.yes
+    b.no = next.no
+    b.ctrl = next.ctrl
+    b.mem = next.mem
+    b.site = next.site
+    if b.yes != 0 then {
+      let out = ref f.blocks[b.yes]
+      if out.p == id then out.p = i else out.q = i
+    }
+    if b.no != 0 then {
+      let out = ref f.blocks[b.no]
+      if out.p == id then out.p = i else out.q = i
+    }
+    f.blocks[id] = Block { }
+    changed = true
+  }
+  changed
+}
+
+fn rewrite f ref Func, level int -> bool = {
+  var dom = Dom { }
+  if !dominators f dom then return false
+  var alias = arr 257 int
+  for id in 1..f.nv + 1 {
+    alias[id] = id
+    let v = f.values[id]
+    if level == 1 then fold f alias id else if level == 2 then alias[id] = equivalent f dom id else if v.op == INBOUNDS && induction f dom v.a v.block v.b 0 then literal f.values[id] 1 else if v.op == OVERFLOW && induction f dom f.values[v.a].a v.block 0 v.a then literal f.values[id] 0
+    alias[id] = alias[alias[id]]
+  }
+  let nv = f.nv
+  let nb = f.nb
+  compact f alias
+  var changed = false
+  for i in 1..f.nb + 1 {
+    let b = ref f.blocks[i]
+    let cond = f.values[b.ctrl]
+    if b.term != BRANCH || cond.op != CONST then continue
+    if cond.imm == 0 then b.yes = b.no
+    b.term = JUMP
+    b.no = 0
+    b.ctrl = 0
+    changed = true
+  }
+  if !changed && level == 3 then changed = merge f
+  if changed then reachable f
+  sweep f
+  changed || f.nb < nb || f.nv < nv
+}
+
+fn optimize f ref Func, level int -> str = {
+  if level < 0 || level > 3 then return "unknown optimization level"
+  let before = verify f
+  if before.len != 0 then return before
+  for pass in 1..level + 1 {
+    let budget = f.nv + f.nb + 1
+    for i in 0..budget {
+      let changed = rewrite f pass
+      let err = verify f
+      if err.len != 0 then return err
+      if !changed then break
+      if i + 1 == budget then return "nonconverging SSA rewrite"
+    }
+  }
+  ""
 }
