@@ -244,6 +244,17 @@ Another G program that can construct an `Editor` can call `edit`
 directly. Which functions a person can open depends on what their
 launcher knows how to call.
 
+For a [session file](sessions_plan.md#opening-a-session-file), select
+the opening function that can resume work from rest. A Sketch view
+that expects an existing subscription cannot do that on its own.
+The opening function can start the drawing owner, give the view a
+subscription and keep file access with the owner. Try the ordinary
+`OpenFile` convention first. Include the resolved FileRef, expected
+revision and source selection with the scoped access. If the caller
+still has to construct stroke, subscription or save channels, move
+that assembly behind the entry in G. A second editor must be able
+to use the same public declaration.
+
 Start with a few conventions as real callers need them. A program can
 take nothing, a window connection, an open-file request or an authorized
 session connection. These are examples of library protocols. Each
