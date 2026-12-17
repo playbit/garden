@@ -10,13 +10,22 @@ const uint32_t cell_stack_count = SYS_DATA_STACKS_MAX;
 
 uint32_t app_task_slot(uint32_t relative);
 
-void* app_stack(int64_t slot) {
+void* app_stack(int64_t slot, int buffer) {
     if (slot >= SYS_DATA_STACKS_MAX) {
         cell_assert(slot < 2 * SYS_DATA_STACKS_MAX);
-        slot = app_task_slot((uint32_t)slot - SYS_DATA_STACKS_MAX);
+        uint32_t k = app_task_slot((uint32_t)slot - SYS_DATA_STACKS_MAX);
+        return buffer ? cell_stack_buffer(k) : cell_stack_activate(k, 1);
     }
     cell_assert((uint64_t)slot < cell_stack_count);
     return cell_stack_base((uint32_t)slot);
+}
+
+/* The first page stays live after cell_stack_buffer. Publish each
+ * additional page before a write could race a reclaim of the old tail. */
+void app_claim_push(void* slot, uint64_t size) {
+    uintptr_t at = (uintptr_t)slot, end = at + size;
+    if ((at - 1) / SYS_PAGE_SIZE != (end - 1) / SYS_PAGE_SIZE)
+        cell_stack_claim((const void*)end);
 }
 
 /* Array and buffer parameters and results are private copies. The source
@@ -274,7 +283,7 @@ void app_assign(const struct layout* table, uint32_t type, void* dst, const void
 }
 
 void* app_place(const struct layout* table, uint32_t type, int64_t slot, const void* src) {
-    uint64_t*     base = app_stack(slot);
+    uint64_t*     base = app_stack(slot, 0);
     struct layout t = table[type];
     uint64_t      n = t.size;
     void*         dst = base;

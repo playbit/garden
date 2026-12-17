@@ -14,6 +14,22 @@ fn upper name arr byte -> arr byte = {
   copy s[0..n]
 }
 
+-- Reuse a retired task slot across several pages. An unclaimed idle
+-- mapping can lose the first rows while the last rows are written.
+type Row = rec id int, data arr 63 int
+fn cached seed int, release bool -> int = {
+  var xs = buffer Row
+  var row = Row { }
+  for i in 0..2048 {
+    row.id = seed + i
+    push xs row
+  }
+  for i in 0..2048 { assert xs[i].id == seed + i }
+  let last = xs[2047]
+  if release then trim xs
+  last.id
+}
+
 fn main = {
   var name = copy "abc"
   let t = spawn coro upper name
@@ -30,6 +46,10 @@ fn main = {
     let result = await v
     let r = try result
     assert r.len == 3
+  }
+  for i in 1..6 {
+    let job = spawn coro cached i (i >= 3)
+    assert try await job == i + 2047
   }
   print "arrays: " a " " b "\n"
   assert xs[0] == 1

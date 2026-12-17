@@ -283,6 +283,7 @@ type Program = rec
   clear int,
   stack int,
   stackcopy int,
+  claim int,
   desc int,
   place int,
   assign int,

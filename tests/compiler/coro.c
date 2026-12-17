@@ -478,7 +478,7 @@ void app_coro_arg(int64_t h, uint32_t index, uint64_t value, uint32_t slot, int6
     }
     cell_assert(slot < t->need);
     const int64_t* src = (const int64_t*)(uintptr_t)value;
-    void*          dst = cell_stack_base(t->base + slot);
+    void*          dst = cell_stack_activate(t->base + slot, 1);
     t->regs.x[index + 1] = (uintptr_t)app_stack_copy(dst, src, *src, stride, 1);
 }
 
@@ -486,8 +486,11 @@ _Noreturn void app_coro_done(uint64_t word) {
     struct task* t = &tasks[current];
     if (!t->dropped && t->result_stride > 0) {
         const int64_t* src = (const int64_t*)(uintptr_t)word;
-        void*          dst = cell_stack_base(app_task_slot(0));
-        word = (uintptr_t)app_stack_copy(dst, src, *src, t->result_stride, 1);
+        uint32_t       slot = app_task_slot(0);
+        if (src != cell_stack_base(slot)) {
+            void* dst = cell_stack_activate(slot, 1);
+            word = (uintptr_t)app_stack_copy(dst, src, *src, t->result_stride, 1);
+        }
     }
     t->word = word;
     if (t->dropped)

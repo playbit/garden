@@ -28,6 +28,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
         p.stack = object.symbol obj "app_stack"
         p.stackcopy = object.symbol obj "app_stack_copy"
         p.trim = object.symbol obj "app_stack_trim"
+        if p.tasks then p.claim = object.symbol obj "app_claim_push"
         break
       }
     }

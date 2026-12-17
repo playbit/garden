@@ -171,7 +171,9 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
   }
   if dest > input.STACKS then put s (mapped f s p dest) else {
     put s (literal f s (s.private_base + dest - 1))
-    if !invoke f s p.stack 1 ty then return false
+    let reuse = source < 0 && p.table.types[ty].kind == layout.GROW
+    put s (literal f s (if reuse then 1 else 0))
+    if !invoke f s p.stack 2 ty then return false
   }
   if source < 0 then {
     store_value f s s.stack[s.count - 1] (literal f s 0)
@@ -187,6 +189,7 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
 -- Append evaluates the value first. A nested push can change the length.
 -- Counted buffers have an explicit limit. Growable ones use the cell's
 -- data stack guard and first-touch mapping.
+-- A reference can target a different task's growable buffer.
 fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let item = p.table.types[op.imm]
   let elem = p.table.fields[item.first]
@@ -208,6 +211,11 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   if layout.held p.table op.imm && !holder.room f s p header n p.table.types[elem.ty].size then return false
   let base = address f s header 8
   let addr = emit f s { op = (if item.kind == layout.BUFFER then ELEMENT else NEXT), ty = PTR, a = base, b = n, imm = p.table.types[elem.ty].size }
+  if p.claim != 0 && item.kind == layout.GROW && !layout.held p.table op.imm then {
+    put s addr
+    put s (literal f s p.table.types[elem.ty].size)
+    if !invoke f s p.claim 2 input.UNIT then return false
+  }
   if layout.held p.table op.imm then {
     if !holder.store_part f s p addr elem.ty value second then return false
   } else if !assign f s p addr elem.ty value second then return false
