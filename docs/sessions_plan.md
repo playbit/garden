@@ -122,7 +122,10 @@ flowchart LR
 from the pinned handle. It returns a filesystem status and a
 `std.session.Record` containing the resolved `target` FileRef, `revision`
 and `entry` source hash. Home can select the opener without decoding
-the drawing.
+the drawing. Before handing off a grant, prepare the exact `entry`.
+Stop if the opener is unavailable or incompatible. The test launcher's
+static `sketch.file.start` can only open files selected for its own
+retained Sketch revision. A valid session prefix alone is insufficient.
 
 [Drawings in Home](running.md#drawings-in-home) retains
 [`sketch.window.main`](../src/sketch/window.g) for New Drawing. This
