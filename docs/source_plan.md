@@ -295,10 +295,10 @@ needs a way to request approval. First installation uses management.
    checkout must leave personal refs, drafts and custom boot choices alone.
    Keep the foundation and [compiler grants](source-build.md#the-private-compiler-endpoint)
    compatible for this test. Retain the reviewed source revision for Show Source.
-3. **Run from that desktop.** Today's source-selected Home cannot issue
-   [START](../src/sys/gateway/home.g). Supply just checked draft launch,
-   a window, a budget and fresh data. Verify a preview cannot replace a
-   named writer or choose a boot. Use the real Home for the full test.
+3. **Run from that desktop.** [The Home walkthrough](running.md#running-a-draft-in-home)
+   changes `sys.home.frame.BAR` on a confirmed G desktop. Its
+   [checked draft preview](m6.md#3-the-gateway) has a window, a budget
+   and fresh data. The operator retains named starts and boot selection.
 4. **Make `./run.sh dev` reopen the installed choice.** First, on a disposable
    copy of a populated profile verify conversations, drawings, files,
    Source sessions and configured services. A [named child](system.md#two-ways-to-start-a-program)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise Home guest builds, draft previews and targeted runtime restarts."""
+from hashlib import sha256
 from pathlib import Path
 import argparse
 import json
@@ -55,7 +56,7 @@ def exercise(profile, shots, home):
 
     def garden(op, *args, stdin=None):
         r = subprocess.run([BUILD / "garden", op, "-n", name, *args], cwd=ROOT,
-                           input=stdin, text=True, capture_output=True, timeout=150)
+                           input=stdin, text=True, capture_output=True, timeout=600 if op == "stage" else 150)
         assert r.returncode == 0, (op, args, r.stdout, r.stderr)
         return r.stdout
 
@@ -83,7 +84,15 @@ def exercise(profile, shots, home):
 
     tree = profile / "src"
     if home:
-        shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+        shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base", "tests", "c"))
+        bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
+        source = (ROOT / "src/c/source.binary.g").read_text().strip()
+        (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
+        (tree / "system.g").write_text("""fn main ready wchan int = {
+  bedrock platform.BEDROCK
+  sys.desktop.root.run ready (binary platform.SOURCE)
+}
+""")
     elif shots:
         tree.mkdir()
         for file in ("prelude.g", "sys.g", "std.g"):
@@ -107,7 +116,15 @@ def exercise(profile, shots, home):
 
     def manager():
         home.mkdir(parents=True, exist_ok=True)
+        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+               "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         garden("src", "import", tree)
+        root = garden("src", "hash", "main", "system.main").split()[0]
+        assert root in garden("stage", root)
+        garden("activate", root)
+        wait(lambda: "current copied to good" in console.read_text(errors="replace"), "confirmed desktop")
+        roots = garden("roots")
+        assert roots.count("root " + root) == 3, roots
         garden("load", "_build/tests/ui_demo.g.bin", "client")
         wait(lambda: locate("Name"), "outer demo")
         garden("input", "move 26 12", "down left", "up left")
@@ -127,22 +144,40 @@ def exercise(profile, shots, home):
         wait(lambda: locate("Draft saved."), "saved manager")
         assert garden("src", "diff", "main", "home-main").strip() == "~ sys.home.frame.BAR"
         before = cell_records(name)
+        garden("shot", "-f", home / "saved.png")
+        offset = console.stat().st_size
+        start = time.monotonic()
         click("Run")
         wait(lambda: locate("Anne's Garden"), "inner Home")
+        jobs = console.read_bytes()[offset:].count(b"cc-service: build")
+        print(f"Confirmed {root}, preview in {time.monotonic() - start:.3f} s, compiler jobs {jobs}", flush=True)
+        assert jobs == 1
         after = cell_records(name)
         added, = after.keys() - before.keys()
         assert added.startswith("preview-") and before.items() <= after.items()
         slot, incarnation = after[added]
-        # Check the rendered bar in this Cell, not just the edited source.
-        assert re.search(rf"cell/{slot}/node/\d+ box at .*x36 visible .*x36 color 3c00000000000000", garden("tree"))
+        caps = garden("caps", str(slot))
+        assert not re.search(r": (Instance|Display|Input|Cell) ", caps), caps
+        assert caps.count(": Channel ") == 2, caps  # scene writer and reader
+        # The real menu bar stays at 24 while the preview draws its own at 36.
+        outer = before["#system.home"][0]
+        scene = garden("tree")
+        assert re.search(rf"cell/{outer}/node/\d+ box at 0,0 1280x24 visible 0,0 1280x24 color 3c00000000000000", scene)
+        assert re.search(rf"cell/{slot}/node/\d+ box at .*x36 visible .*x36 color 3c00000000000000", scene)
         click("Window", first=True)
         click("Notes")
-        wait(lambda: locate("The picture of Notes"), "sample window")
+        note = wait(lambda: locate("The picture of Notes"), "sample window")
+        x, y = locate("Notes", first=True)  # title in front of the menu bar in tree order
+        garden("input", f"move {x} {y}", "down left", f"move {x + 24} {y + 12}", "up left")
+        wait(lambda: locate("The picture of Notes") == (note[0] + 24, note[1] + 12), "drag inside preview")
         garden("shot", "-f", home / "after.png")
-        garden("stop", str(slot), str(incarnation))
-        wait(lambda: cell_records(name) == before and not locate("Anne's Garden"), "preview retirement")
         click("Source", column=(0, 280))
         wait(lambda: locate("Edit prelude..."), "outer Source browser")
+        assert cell_records(name) == after and garden("roots") == roots
+        # Only the operator can retire a cell on this desktop.
+        garden("stop", str(slot), str(incarnation))
+        wait(lambda: cell_records(name) == before and not locate("Anne's Garden"), "preview retirement")
+        assert locate("Edit prelude...")
 
     def preview():
         shots.mkdir(parents=True, exist_ok=True)
@@ -311,10 +346,10 @@ def exercise(profile, shots, home):
 
     link.symlink_to(disk)
     try:
-        boot()
         if home:
             manager()
             return
+        boot()
         if shots:
             garden("src", "import", tree)
             preview()

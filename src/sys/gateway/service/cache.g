@@ -80,7 +80,8 @@ fn request kind u32, b str -> Request = {
     q.flags = load u32 b 32
     q.size = u64 (load u32 b 36) << 20
     let n = length b[40..272]
-    if n < 232 then std.blit q.name[0..n] b[40..40 + n]
+    if n == 232 then return Request { }
+    std.blit q.name[0..n] b[40..40 + n]
   } else if kind == PIN then {
     q.kind = INIT_PIN
     std.blit q.hash b[0..32]

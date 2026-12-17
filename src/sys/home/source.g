@@ -344,7 +344,7 @@ fn empty w int = {
       look.note "The source graph could not be read."
       ui.para (if data.rootproblem.len > 0 then data.rootproblem else "The gateway refused: is there a source cell on the line?") look.GREY
     }
-    if !data.inspectonly then sharing.hashbuttons ()
+    if data.management then sharing.hashbuttons ()
   }
 }
 
@@ -377,7 +377,7 @@ fn column level int = {
   use std.ui
   let parent = if level == 0 then data.ROOT else path[level - 1]
   data.wantcolumn parent
-  if level == 0 && data.live && !data.inspectonly then {
+  if level == 0 && data.live && data.management then {
     ui.box { w = ui.FILL, padx = 8 } {
       ui.rect { h = 8 }
       sharing.hashbuttons ()
@@ -755,14 +755,14 @@ fn running e int = {
       if data.same data.cells[c].program full then {
         ui.box { row = true, w = ui.FILL, gap = look.GAP, across = ui.Center } {
           ui.box { w = ui.FILL } { runrow c true }
-          if !data.inspectonly && look.button (72000 + data.cells[c].id) "Stop" false then {
+          if data.management && look.button (72000 + data.cells[c].id) "Stop" false then {
             data.stop data.cells[c].id
             ui.again ()
           }
         }
       }
     }
-    if !data.inspectonly then ui.box { w = ui.FILL, padx = 8, pady = 8, gap = 4 } {
+    if data.management then ui.box { w = ui.FILL, padx = 8, pady = 8, gap = 4 } {
       if pending then ui.text "Building..." look.GREY else if look.button 7001 "Run" true then {
         if !data.live then data.runerror full data.listedat "Source is offline." else if full.len >= 128 || full.len + 1 + data.listedat.len >= 191 then data.runerror full data.listedat "The program and branch name are too long." else if !real.queue real.AskRun 0 full data.listedat "" then data.runerror full data.listedat "Home is busy. Try again."
         ui.again ()

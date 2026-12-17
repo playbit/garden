@@ -43,8 +43,7 @@ global shared bool
 global wrote bool
 global where arr 72 byte
 
--- Only init can name a trusted Home. A root-supplied link cannot
--- launch through init.
+-- Only init can name a Home with management access.
 fn attach trusted bool = {
   assert !active
   management = trusted
@@ -152,12 +151,15 @@ fn close port ref Output = {
 -- Source operations that transfer files, blobs, executable bytes or
 -- export a published closure belong to the operator port.
 -- Home may build a runtime by hash. Linking is part of a checked START.
+-- A draft is the only START without management. source.link checks
+-- the client options and supplies the label before it calls Source.
 fn allowed kind u32, p str -> bool = {
-  use std.gateway
+  use std.gateway service.source
   let op = if let k = decode gateway.MessageKind (encode kind) then k else return false
   match op {
     gateway.MsgPing | gateway.MsgCells | gateway.MsgCaps | gateway.MsgTree | gateway.MsgSpaces | gateway.MsgLog => true
-    gateway.MsgStop | gateway.MsgStart | gateway.MsgBinaries | gateway.MsgPause | gateway.MsgResume => management
+    gateway.MsgStart => management || p.len == 272 + source.HEADER && load u32 p 272 == source.BUILD && load u32 p 276 == source.DRAFT
+    gateway.MsgStop | gateway.MsgBinaries | gateway.MsgPause | gateway.MsgResume => management
     gateway.MsgSource => {
       if p.len < 4 then return true
       match load u32 p 0 {

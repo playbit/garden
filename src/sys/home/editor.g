@@ -65,7 +65,7 @@ fn inspect i int = {
 
 fn eligible c int -> bool = {
   let row = data.cells[c]
-  data.live && !data.inspectonly && row.named && !row.role && !row.home && row.id == row.share && real.ends row.program ".main"
+  data.live && data.management && row.named && !row.role && !row.home && row.id == row.share && real.ends row.program ".main"
 }
 
 fn dirty -> bool = saved != std.ui.edit.edits
@@ -210,7 +210,7 @@ fn answer result int, text str, err str = {
       phase = Editing
       if build then ask Building else if text.len > 65 then note text[65..text.len] else note "Draft saved."
     } else if phase == Building then {
-      if data.inspectonly then {
+      if !data.management then {
         phase = Editing
         wantkeys = true
         note "Built runtime "
@@ -377,7 +377,7 @@ fn actions = {
           ask Saving
         }
       } else if look.button 806 "Commit draft..." false then ask Reviewing
-      if !dirty () && !data.inspectonly && namespace.len > 0 && namespace.len + 5 < 592 && !runtime () && look.button 808 "Run" true then {
+      if !dirty () && (data.preview || data.management) && namespace.len > 0 && namespace.len + 5 < 592 && !runtime () && look.button 808 "Run" true then {
         ask Running
       }
       if runtime () && look.button 803 "Build runtime" true then {
