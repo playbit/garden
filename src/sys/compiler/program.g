@@ -96,6 +96,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.WAIT_LOAN] = object.symbol obj "app_wait_loan"
   p.builtin[input.SEND_RAW] = object.symbol obj "app_sendraw"
   p.builtin[input.RECV_FLAT] = object.symbol obj "app_recv_flat"
+  p.builtin[input.SELECT_RECORD] = object.symbol obj "app_select_record"
   p.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
   p.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"
   p.builtin[input.SEND_WORD] = object.symbol obj "app_send"

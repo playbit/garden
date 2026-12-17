@@ -180,6 +180,7 @@ enum intrinsic {
     SEND_RAW,
     LEND,
     WAIT_LOAN,
+    SELECT_RECORD,
     FIXED_CHANNEL = 110,
     RECORD_MOUNT = 125,
     RECORD_STAGE,
@@ -1303,7 +1304,8 @@ static uint32_t message_schema(struct checker* ck, uint32_t type, uint8_t* bytes
  * Their two-bit roles are in declaration order. No shape information
  * from the message selects a position to import into. */
 static bool record_message(
-    struct writer* w, const struct node* e, uint32_t type, enum kind result, bool send) {
+    struct writer* w, const struct node* e, uint32_t type, enum kind result, enum intrinsic op) {
+    bool                send = op != RECV_RECORD;
     struct checker*     ck = w->ck;
     const struct tinfo* info = tinfo_get(w->st, type, 0);
     bool                packed = send && slice_message(w->st, type);
@@ -1314,11 +1316,11 @@ static bool record_message(
     uint8_t   schema[SCHEMA_BYTES_MAX];
     if (ck->types[type].kind == TY_WCHAN || ck->types[type].kind == TY_RCHAN) {
         uint32_t role = ck->types[type].kind == TY_WCHAN ? 1 : 2;
-        return record(w, e, BUILTIN, result, send ? SEND_RECORD : RECV_RECORD, role * 65536u + CAP);
+        return record(w, e, BUILTIN, result, op, role * 65536u + CAP);
     }
     if (fixed_message(w, type)) {
         if (send)
-            return record(w, e, BUILTIN, result, SEND_RECORD, ty);
+            return record(w, e, BUILTIN, result, op, ty);
         uint32_t len = shape_write(ck, type, schema);
         return len && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
             && record(w, e, BUILTIN, result, RECV_FLAT, ty);
@@ -1348,7 +1350,11 @@ static bool record_message(
         else if (!tinfo_get(w->st, t, 0)->plain)
             checked = true;
     }
-    enum intrinsic op = send ? (packed ? SEND_PACKED : SEND_RECORD) : RECV_RECORD;
+    if (packed) {
+        if (op == SELECT_RECORD)
+            return false;
+        op = SEND_PACKED;
+    }
     if (!send && checked) {
         uint32_t len = message_schema(ck, type, schema);
         if (!len || !text(w, e, MESSAGE_SCHEMA, STR, schema, len))
@@ -1518,7 +1524,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             uint32_t dest = send ? wire_type(w, elem) : destination(w, e - nodes);
             return dest && record(w, e, BUILTIN, type, send ? SEND_BYTES : RECV_BYTES, dest);
         }
-        return record_message(w, e, elem, type, send);
+        return record_message(w, e, elem, type, send ? SEND_RECORD : RECV_RECORD);
     }
     if (sys_at(b)->special == SB_COMMIT) {
         uint32_t left = count_list(ck, e->b);
@@ -1728,6 +1734,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     }
     uint32_t params[FN_PARAMS_MAX], types[FN_PARAMS_MAX], positions[FN_PARAMS_MAX];
     uint32_t count = 0, p = nodes[source].a;
+    bool     owns = false;
     for (uint32_t a = nodes[n].b; a; a = nodes[a].next, p = nodes[p].next) {
         if (!list || depth == LOCALS)
             return false;
@@ -1750,8 +1757,11 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
             };
             continue;
         }
-        if (count == FN_PARAMS_MAX || has_handle(w->st, t) || !value(w, a, t, true))
+        if (count == FN_PARAMS_MAX || (has_handle(w->st, t) && wire_type(w, t) != CAP)
+            || !value(w, a, t, true) || !transfer(w, a))
             return false;
+        if (has_handle(w->st, t))
+            owns = true;
         params[count] = p ? p : source; /* the implicit it */
         types[count] = t;
         positions[count++] = depth;
@@ -1785,6 +1795,8 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
         slots[positions[count]] = ++w->ids;
         w->declared[w->ids] = type;
         w->destination[w->ids] = dest;
+        if (type == CAP)
+            w->held[w->ids] = w->ids;
         if (!record(w, &nodes[param], LET, type, w->ids, 0))
             return false;
     }
@@ -1795,10 +1807,13 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     bool     unit = w->inline_unit;
     uint32_t floor = w->inline_floor;
     w->inline_unit = result == TY_UNIT;
-    w->inline_floor = w->depth;
+    if (owns && !w->inline_unit)
+        return false;
+    w->inline_floor = captured ? captured->depth : 0;
     if ((w->inline_unit && !record(w, &nodes[n], INLINE_SCOPE, UNIT, 0, 0))
         || !(
             nodes[code].kind == N_BLOCK ? block(w, code, result, 0) : branch_value(w, code, result))
+        || (ck->ntype[code] != TY_NEVER && !release(w, &nodes[n], w->inline_floor))
         || (w->inline_unit && !record(w, &nodes[n], END_INLINE, UNIT, 0, 0)))
         return false;
     w->inline_unit = unit;
@@ -2249,7 +2264,7 @@ static bool loop(struct writer* w, const struct node* e) {
                 : byte_message(w->ck, elem)
                     ? (destination(w, e - nodes)
                        && record(w, e, BUILTIN, t, RECV_BYTES, destination(w, e - nodes)))
-                    : record_message(w, e, elem, t, false))
+                    : record_message(w, e, elem, t, RECV_RECORD))
             || !record(w, e, LET, t, tmp, 0) || !record(w, e, LOCAL, t, tmp, 0)
             || !record(w, e, FIELD, BOOL, 1, t) || !record(w, e, LOOP_COND, UNIT, 0, 0)
             || !record(w, e, LOCAL, t, tmp, 0) || !record(w, e, FIELD, item, 2, t)
@@ -2450,6 +2465,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
     uint32_t count = 0;
     uint32_t heads[FN_PARAMS_MAX];
     uint32_t offers[FN_PARAMS_MAX];
+    uint32_t payload = 0;
     for (uint32_t c = e->a; c; c = nodes[c].next) {
         const struct node* a = &nodes[c];
         if (!a->a) {
@@ -2464,9 +2480,15 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
         if (tok_is(ck, a->tok, "until")) {
             if (wire_type(w, inner) != INT)
                 return false;
-        } else if (
-            ck->types[inner].kind != (a->b ? TY_WCHAN : TY_RCHAN) || ck->types[inner].a != TY_INT)
+        } else if (ck->types[inner].kind != (a->b ? TY_WCHAN : TY_RCHAN))
             return false;
+        else if (ck->types[inner].a != TY_INT) {
+            /* A record send is the only enabled operation. Its value
+             * is still evaluated before registration and may suspend. */
+            if (!a->b || opt || ck->types[ck->types[inner].a].kind != TY_REC)
+                return false;
+            payload = ck->types[inner].a;
+        }
         uint32_t tmp = temporary(w, a->a);
         if (!tmp)
             return false;
@@ -2477,7 +2499,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
                     record(w, a, LOCAL, wire_type(w, t), tmp, 0) && present(w, a, t)
                     && record(w, a, IF, INT, 0, 0)))
                 return false;
-            if (!value(w, a->b, TY_INT, false))
+            if (!value(w, a->b, payload ? payload : TY_INT, false) || !transfer(w, a->b))
                 return false;
             if (opt
                 && !(
@@ -2487,11 +2509,13 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
             if (w->ids == LOCALS)
                 return false;
             offers[count] = ++w->ids;
-            if (!record(w, a, LET, INT, offers[count], 0))
+            if (!record(w, a, LET, payload ? wire_type(w, payload) : INT, offers[count], 0))
                 return false;
         }
         count++;
     }
+    if (payload && count != 1)
+        return false;
     if (!record(w, e, LITERAL, INT, 0, count) || !record(w, e, LITERAL, BOOL, 0, fallback)
         || !record(w, e, BUILTIN, UNIT, SELECT_START, 2))
         return false;
@@ -2518,6 +2542,12 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
                 return false;
         } else if (!record(w, a, LOCAL, ty, tmp, 0) || (opt && !record(w, a, FIELD, INT, 2, ty)))
             return false;
+        if (payload) {
+            if (!record(w, a, LOCAL, wire_type(w, payload), offers[count], 0)
+                || !record_message(w, a, payload, UNIT, SELECT_RECORD))
+                return false;
+            break;
+        }
         if (a->b && !record(w, a, LOCAL, INT, offers[count], 0))
             return false;
         enum intrinsic op = until ? SELECT_UNTIL : a->b ? SELECT_SEND : SELECT_RECV;

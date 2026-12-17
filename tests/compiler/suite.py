@@ -116,7 +116,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "task_arrays", "task_owners", "messages"):
+    for name in ("child", "words", "task_arrays", "task_owners", "messages", "single"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -394,6 +394,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "snap_roots: first child sees 1, second child sees 2": ("chess", "chess2"),
         "child: 42": (2, 3),
         "words: 42": (2,),
+        "single: ok": (2,),
         "lend ok": (2 if control else 3,),
         "ride_share: ok": (2,),
         "ride_two: ok": (2,),
@@ -444,7 +445,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                 i = live.pop(end[1])
                 if expected[0].startswith("cells: buffered") and seen[i] == 6:
                     assert end[2] is None, text
-                elif expected[0].startswith("raw_reply:") or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18)):
+                elif expected[0].startswith(("raw_reply:", "lend ok")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts == ("chess", "chess2"):
                     assert end[2] is None, text
@@ -456,11 +457,11 @@ def output(log, expected, main_bounds=None, *, control=False):
             else:
                 lines.append(line)
         # The C and native compilers number intervening functions differently in room.
-        # hoard and spender are released just before main returns.
-        # Either can finish first or be stopped by the parent exit.
+        # relay releases leaf and main releases hoard and spender.
+        # Each can finish first or be stopped by the parent exit.
         if expected[0].startswith("cells: buffered"):
-            assert all(seen[i] in (17, 18) for i in live.values()), text
-        if starts == ("chess", "chess2") or expected[0].startswith(("raw_reply:", "cells: buffered")):
+            assert all(seen[i] in (17, 18, 19) for i in live.values()), text
+        if starts == ("chess", "chess2") or expected[0].startswith(("raw_reply:", "cells: buffered", "lend ok")):
             # Stops can be logged before or after the parent's exit.
             stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
             assert sorted(live) == sorted(stopped), rest
@@ -608,7 +609,7 @@ def run(compile):
                      "src.tests.ride_two.main", "src.tests.room.main"))
     required.update(("lang.build_cells", "lang.build_send_then", "lang.persist_init",
                      "src.tests.start_fail.main", "src.tests.raw_reply.main"))
-    required.add("lang.build_lend")
+    required.update(("lang.build_lend", "lang.check_conc", "lang.build_placement"))
     required.update(catalog.CASES)
     required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))

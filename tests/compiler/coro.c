@@ -50,7 +50,7 @@ struct task {
     struct sys_event* packet;
     struct offer      offers[FN_PARAMS_MAX];
     uint32_t          count, filled, chosen, timer;
-    bool              fallback;
+    bool              fallback, recorded;
     int64_t           deadline;
     uint64_t          word;
     bool              accepted, canceled, dropped;
@@ -956,7 +956,7 @@ static int try_recv(int64_t rx, uint64_t* word) {
 
 static bool park(int64_t h, enum state state, uint64_t word) {
     struct task* me = &tasks[current];
-    if (me->canceled)
+    if (me->canceled && state != SELECT)
         return false;
     me->waiting = index_of(h);
     me->accepted = false;
@@ -1027,6 +1027,7 @@ void app_select_start(int64_t count, int64_t fallback) {
     me->count = (uint32_t)count;
     me->filled = 0;
     me->fallback = fallback != 0;
+    me->recorded = false;
     me->chosen = 0;
     me->accepted = false;
 }
@@ -1054,6 +1055,8 @@ void app_select_until(int64_t enabled, int64_t deadline) {
 int64_t app_select_wait(void) {
     struct task* me = &tasks[current];
     cell_assert(me->filled == me->count);
+    if (me->recorded)
+        return me->chosen;
     do {
         uint64_t before = rooms;
         me->deadline = 0;
@@ -1474,7 +1477,8 @@ static int record_fields(
 struct layout;
 uint64_t app_pack(const struct layout*, uint32_t, void*, const void*);
 
-int64_t app_send_packed(
+static int64_t send_record(
+    bool                 select,
     int64_t              h,
     const uint8_t*       src,
     uint32_t             size,
@@ -1501,6 +1505,13 @@ int64_t app_send_packed(
     }
     if (ch && ch->size) {
         cell_assert(!lo && !hi && !table);
+        if (select) {
+            cell_assert(size == ch->size);
+            int result = try_send(h, (uintptr_t)src, true);
+            if (result >= 0 || tasks[current].fallback)
+                return result;
+            return park(h, SELECT, (uintptr_t)src);
+        }
         return app_fixed_send(h, src, size);
     }
     cell_assert(ch && ch->tx && size <= sizeof bytes);
@@ -1524,6 +1535,7 @@ int64_t app_send_packed(
             generation[i] = moved[i]->generation;
     }
     struct task* me = &tasks[current];
+    bool         blocked = false;
     while (ok) {
         uint64_t n = size;
         if (table) {
@@ -1541,8 +1553,19 @@ int64_t app_send_packed(
             (uint32_t)n,
             count ? caps : NULL,
             count,
-            me->canceled ? SYS_MSG_NOW : SYS_MSG_ROOM | SYS_MSG_OFFER);
+            select         ? SYS_MSG_NOW | SYS_MSG_ROOM
+            : me->canceled ? SYS_MSG_NOW
+                           : SYS_MSG_ROOM | SYS_MSG_OFFER);
+        if (select && r == SYS_E_AGAIN) {
+            if (me->fallback) {
+                blocked = true;
+                break;
+            }
+            (void)park(h, SELECT, 0);
+            continue;
+        }
         if (r >= 0) {
+            cell_assert(!select || !r);
             for (int i = 0; i < count; ++i) {
                 if (staged[i].disposition == SYS_CAP_LEND) {
                     cell_assert(loan_count < SYS_LOANS_MAX + SYS_CQ_ENTRIES);
@@ -1566,7 +1589,30 @@ int64_t app_send_packed(
         if (staged[i].disposition == SYS_CAP_MOVE && (int64_t)staged[i].handle > 0
             && cell_cap_drop((int64_t)staged[i].handle) < 0)
             fail("send: cannot retire refused attachment\n");
-    return 0;
+    return blocked ? -1 : 0;
+}
+
+/* Only one operation and an optional default. Registration may run
+ * it here because the compiler evaluates every operand beforehand. */
+void app_select_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
+    struct task* me = &tasks[current];
+    cell_assert(me->count == 1 && !me->filled);
+    int64_t status = send_record(true, h, src, size, lo, hi, NULL, 0);
+    me->accepted = status == 1;
+    me->chosen = status >= 0;
+    me->recorded = true;
+    me->filled = 1;
+}
+
+int64_t app_send_packed(
+    int64_t              h,
+    const uint8_t*       src,
+    uint32_t             size,
+    uint64_t             lo,
+    uint64_t             hi,
+    const struct layout* table,
+    uint32_t             type) {
+    return send_record(false, h, src, size, lo, hi, table, type);
 }
 
 int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {

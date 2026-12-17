@@ -182,6 +182,7 @@ const RECV_BYTES int = 97
 const SEND_RAW int = 98
 const LEND int = 99
 const WAIT_LOAN int = 100
+const SELECT_RECORD int = 101
 const RECORD_MOUNT int = 125
 const RECORD_STAGE int = 126
 const RECORD_EDIT int = 127
@@ -358,6 +359,7 @@ type Check = rec
   offers int,
   level int,
   selected bool,
+  single bool,
   printing bool,
   remaining int,
   scopes arr 34 Scope
@@ -418,7 +420,7 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id >= SEND_RECORD && id <= WAIT_LOAN || id == WAIT_CELL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
+  if id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
     if !tasks.valid s p.table x then return false
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty

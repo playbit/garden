@@ -85,16 +85,18 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     let pair = t.types[x.ty]
     return pair.kind == layout.RECORD && pair.count == 2 && t.fields[pair.first].ty == CAP && t.fields[pair.first + 1].ty == CAP && pop s INT
   }
-  if x.id == SEND_RECORD || x.id == RECV_RECORD || x.id >= RECV_FLAT && x.id <= SEND_PACKED then {
+  if x.id == SEND_RECORD || x.id == RECV_RECORD || x.id == SELECT_RECORD || x.id >= RECV_FLAT && x.id <= SEND_PACKED then {
     let ty = x.imm % TYPE_RADIX
     if !layout.valid t ty then return false
     let payload = t.types[ty]
-    if payload.flat && (x.id == SEND_RECORD || x.id == RECV_FLAT) then {
+    if x.id == SELECT_RECORD && payload.kind != layout.RECORD then return false
+    if payload.flat && (x.id == SEND_RECORD || x.id == RECV_FLAT || x.id == SELECT_RECORD) then {
       if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty && !scalar ty || payload.size < 1 || payload.size > 4000 then return false
     } else {
       var slots = arr 8 int
       if x.id == RECV_FLAT || !fields t x slots then return false
     }
+    if x.id == SELECT_RECORD then return x.ty == UNIT && pop s ty && pop s CAP
     if x.id == SEND_RECORD || x.id == SEND_PACKED then return x.ty == BOOL && pop s ty && pop s CAP
     if x.id == RECV_FLAT || x.id == RECV_TYPED then {
       if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
@@ -172,9 +174,13 @@ fn sequence s ref Check, data str, i int, x Op -> bool = {
     let n = read data (i - 2)
     let d = read data (i - 1)
     if n.op != LITERAL || n.ty != INT || n.imm < 0 || n.imm > 32 || d.op != LITERAL || d.ty != BOOL || n.imm == 0 && d.imm == 0 then return false
+    s.single = n.imm == 1
     s.offers = n.imm + 1
     s.level = s.depth
     s.selected = false
+  } else if id == SELECT_RECORD then {
+    if !s.single || s.offers != 2 || s.level != s.depth then return false
+    s.offers = 1
   } else if id >= SELECT_RECV && id <= SELECT_WAIT then {
     if s.offers == 0 || s.level != s.depth || id == SELECT_WAIT != (s.offers == 1) then return false
     s.offers = s.offers - 1

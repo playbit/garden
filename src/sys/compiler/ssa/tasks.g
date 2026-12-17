@@ -177,7 +177,7 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   if flat || typed then putwide s schema length
   if op.id == input.SEND_PACKED then holder.descriptor f s p (op.imm % input.TYPE_RADIX)
   let count = if flat then 4 else if typed then 6 else if op.id == input.SEND_PACKED then 7 else 5
-  if !invoke f s p.builtin[op.id] count BOOL then return false
+  if !invoke f s p.builtin[op.id] count (if op.id == input.SELECT_RECORD then input.UNIT else BOOL) then return false
   if dst != 0 then {
     aggregate.store_value f s dst (take s)
     put s dst
