@@ -437,6 +437,7 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
     if (ck->types[t].kind == TY_CAP)
         return ck->types[t].a == CAP_MEMORY || ck->types[t].a == CAP_SPACE
                     || ck->types[t].a == CAP_MAILBOX || ck->types[t].a == CAP_ANY
+                    || ck->types[t].a == CAP_DISPLAY || ck->types[t].a == CAP_INPUT
                  ? CAP
                  : UNSUPPORTED;
     /* Passing opt cap Memory to opt cap Any preserves tag and payload. */
@@ -1416,11 +1417,14 @@ static bool record_roles(struct writer* w, uint32_t type, uint32_t* shape, bool*
             field->kind == TY_WCHAN   ? 1
             : field->kind == TY_RCHAN ? 2
             : field->kind == TY_CELL
-                    || (field->kind == TY_CAP && (field->a == CAP_MEMORY || field->a == CAP_SPACE))
+                    || (field->kind == TY_CAP
+                        && (field->a == CAP_MEMORY || field->a == CAP_SPACE
+                            || field->a == CAP_MAILBOX || field->a == CAP_DISPLAY
+                            || field->a == CAP_INPUT))
                 ? 3
                 : 0;
         if (role) {
-            if (count == SYS_MSG_CAPS)
+            if (count == 10) /* two words of five optional field descriptors */
                 return false;
             *shape |= role << (2 * count++);
         } else if (has_handle(w->st, t))
@@ -1474,7 +1478,7 @@ static bool record_message(
             return false;
         op = RECV_TYPED;
     }
-    return record(w, e, BUILTIN, result, op, shape * 65536u + ty);
+    return record(w, e, BUILTIN, result, op, shape * 65536ll + ty);
 }
 
 static bool byte_message(struct checker* ck, uint32_t t) {

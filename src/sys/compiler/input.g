@@ -348,6 +348,9 @@ fn count data str -> int = int (load u32 data 4)
 -- Type IDs occupy the low 16 bits of combined type/destination operands.
 const TYPE_RADIX int = 65536
 
+-- Ten optional fields, at most eight present in one message.
+const MESSAGE_FIELDS int = 10
+
 fn read data str, index int -> Op = {
   let i = 8 + 16 * index
   Op { int (load u16 data i), int (load u16 data (i + 6)), int (load u16 data (i + 2)), int (load u16 data (i + 4)), load int data (i + 8) }
@@ -687,7 +690,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     } else if root.params[0] == CAP then {
       if x.imm < 1 || x.imm > 3 then return false
     } else {
-      var slots = arr 8 int
+      var slots = arr MESSAGE_FIELDS int
       if !tasks.grants p.table root.params[0] x.imm slots then return false
     }
     p.direction = x.imm

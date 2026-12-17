@@ -1545,22 +1545,26 @@ int64_t app_wait_cell(uint64_t h, uint64_t* code) {
     return me->accepted;
 }
 
-/* Sixteen bits per checked field, in declaration order. Validate
- * every placeholder before importing any attached handle. */
+/* Five 12-bit fields per word. Every handle is 8-byte aligned:
+ * the low three bits carry the role and optional bit. The number
+ * of optional fields can exceed SYS_MSG_CAPS, the number present
+ * cannot. Check all placeholders before importing any handle. */
+enum { MESSAGE_FIELDS = 10 };
+_Static_assert(SYS_MSG_MAX <= 4096, "12-bit field offsets");
 static int record_fields(
-    uint16_t       fields[SYS_MSG_CAPS],
+    uint16_t       fields[MESSAGE_FIELDS],
     uint64_t       lo,
     uint64_t       hi,
     const uint8_t* bytes,
     uint32_t       size,
     bool           incoming) {
     uint32_t n = 0;
-    for (uint32_t i = 0; i < SYS_MSG_CAPS; ++i) {
-        uint16_t f = (uint16_t)((i < 4 ? lo : hi) >> (16 * (i % 4)));
+    for (uint32_t i = 0; i < MESSAGE_FIELDS; ++i) {
+        uint16_t f = ((i < 5 ? lo : hi) >> (12 * (i % 5))) & 4095;
         if (!f)
             break;
-        uint32_t off = f / 8;
-        if (off + 8 > size || (off & 7))
+        uint32_t off = f & ~7u;
+        if (off + 8 > size || !(f & 3))
             return -1;
         if (f & 4) {
             if (off < 8 || bytes[off - 8] > 1)
@@ -1570,7 +1574,7 @@ static int record_fields(
         }
         uint64_t value;
         memcpy(&value, bytes + off, sizeof value);
-        if (incoming && value)
+        if (incoming && (value || n == SYS_MSG_CAPS))
             return -1;
         fields[n++] = f;
     }
@@ -1598,7 +1602,7 @@ void app_grants(
         cell_event_done();
         return;
     }
-    uint16_t fields[SYS_MSG_CAPS];
+    uint16_t fields[MESSAGE_FIELDS];
     int count = e->size == size ? record_fields(fields, lo, hi, e->payload, e->size, true) : -1;
     if (count < 0 || (uint32_t)count != e->ncaps)
         fail("entry: invalid program argument\n");
@@ -1610,7 +1614,7 @@ void app_grants(
     memcpy(dst, e->payload, size);
     for (int i = 0; i < count; ++i) {
         int64_t end = import_end(e->caps[i], (fields[i] & 3) == 1 ? TX : RX);
-        memcpy(dst + fields[i] / 8, &end, sizeof end);
+        memcpy(dst + (fields[i] & ~7u), &end, sizeof end);
     }
     cell_event_done();
 }
@@ -1632,7 +1636,7 @@ static int64_t send_record(
     struct sys_attachment        staged[SYS_MSG_CAPS];
     struct channel*              moved[SYS_MSG_CAPS] = { 0 };
     uint32_t                     generation[SYS_MSG_CAPS] = { 0 };
-    uint16_t                     fields[SYS_MSG_CAPS];
+    uint16_t                     fields[MESSAGE_FIELDS];
     struct channel*              ch = channel_of(h, TX);
     if (ch && !ch->tx && !ch->size && size == 8 && (lo == 1 || lo == 2) && !hi) {
         uint64_t value;
@@ -1658,10 +1662,21 @@ static int64_t send_record(
     cell_assert(ch && ch->tx && size <= sizeof bytes);
     int count = record_fields(fields, lo, hi, src, size, false);
     cell_assert(count >= 0);
+    if (count > SYS_MSG_CAPS) {
+        /* The caller has already given up its owned fields. A
+         * borrowed Memory handle stays with its lender. */
+        for (int i = 0; i < count; ++i) {
+            int64_t value;
+            memcpy(&value, src + (fields[i] & ~7u), sizeof value);
+            if ((fields[i] & 3) != 3 || value > 0)
+                cell_assert(app_cap_drop(value));
+        }
+        return 0;
+    }
     bool ok = true;
     for (int i = 0; i < count; ++i) {
         int64_t value;
-        memcpy(&value, src + fields[i] / 8, sizeof value);
+        memcpy(&value, src + (fields[i] & ~7u), sizeof value);
         uint32_t role = fields[i] & 3;
         int64_t  cap = role == 3 ? value : stage(value, role, &moved[i]);
         if (role == 3 && value <= -(int64_t)SYS_HANDLE(1, 1)) {
@@ -1686,7 +1701,7 @@ static int64_t send_record(
         } else
             memcpy(bytes, src, size);
         for (int i = 0; i < count; ++i)
-            memset(bytes + fields[i] / 8, 0, 8);
+            memset(bytes + (fields[i] & ~7u), 0, 8);
         memcpy(caps, staged, count * sizeof(*staged));
         int64_t r = cell_msg_send_attached(
             ch->tx,
@@ -1805,7 +1820,7 @@ int64_t app_recv_typed(
     const uint8_t* schema,
     uint32_t       len) {
     struct sys_event e;
-    uint16_t         fields[SYS_MSG_CAPS];
+    uint16_t         fields[MESSAGE_FIELDS];
     cell_assert(size <= SYS_MSG_MAX);
     while (receive(h, &e)) {
         int count = e.size == size ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
@@ -1821,7 +1836,7 @@ int64_t app_recv_typed(
         for (int i = 0; i < count; ++i) {
             uint32_t k = fields[i] & 3;
             int64_t  value = k == 3 ? (int64_t)e.caps[i] : import_end(e.caps[i], k == 1 ? TX : RX);
-            memcpy(e.payload + fields[i] / 8, &value, sizeof value);
+            memcpy(e.payload + (fields[i] & ~7u), &value, sizeof value);
         }
         memcpy(dst, e.payload, size);
         return 1;

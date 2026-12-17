@@ -168,12 +168,12 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   true
 }
 
--- One 16-bit entry per checked field, zero terminated unless full.
--- The layout limits each field offset to the 4,000-byte payload.
-fn attachments f ref Func, s ref Builder, slots ref arr 8 int = {
+-- Five 12-bit entries per word, zero terminated unless full.
+-- The checked offset fits 4,000 bytes with three low bits free.
+fn attachments f ref Func, s ref Builder, slots ref arr input.MESSAGE_FIELDS int = {
   for i in 0..2 {
     var word = 0
-    for j in 0..4 { word = word * 65536 + slots[i * 4 + 3 - j] }
+    for j in 0..5 { word = word * 4096 + slots[i * 5 + 4 - j] }
     put s (aggregate.literal f s word)
   }
 }
@@ -182,7 +182,7 @@ fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   let sig = ref p.functions[1]
   let ty = sig.params[0]
   let item = p.table.types[ty]
-  var slots = arr 8 int
+  var slots = arr input.MESSAGE_FIELDS int
   if !input.tasks.grants p.table ty p.direction slots then return false
   if item.kind == layout.SIZED then {
     if !aggregate.stack f s p ty sig.destinations[0] (-1) then return false
@@ -196,7 +196,7 @@ fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
 }
 
 fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  var slots = arr 8 int
+  var slots = arr input.MESSAGE_FIELDS int
   let flat = op.id == input.RECV_FLAT
   let typed = op.id == input.RECV_TYPED
   var schema = 0

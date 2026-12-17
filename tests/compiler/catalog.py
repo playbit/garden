@@ -10,6 +10,7 @@ ROOT = "tests.prog_spawn.main"
 PEERS = ("src.tests.ask.main", "src.tests.answer.main")
 MAILBOX = "lang.build_peer"
 GRANTS = ("src.tests.compiler.grants.main", "src.tests.llm_probe.main")
+WIDE = ("src.tests.compiler.boot_send.main", "src.tests.compiler.boot_recv.main")
 SESSION = "src.tests.compiler.session.main"
 FILES = {
     SESSION: ("session: missing",),
@@ -27,7 +28,7 @@ SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "moti
           "surface_pointer", "bar_pointer", "image_churn")
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
-CASES = DEPENDENCIES | {*ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, MESSAGES, *SENDERS}
+CASES = DEPENDENCIES | {*ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 
 
@@ -107,7 +108,7 @@ def services(directory, versions):
     # Every answer arrives on a fresh channel attached to its request.
     # The grant probe instead receives both ends in optional fields.
     # The symmetric Mailbox test splits one duplex cap per cell.
-    for names in (PEERS, GRANTS, (MAILBOX, MAILBOX), *((sender, MESSAGES) for sender in SENDERS)):
+    for names in (PEERS, GRANTS, WIDE, (MAILBOX, MAILBOX), *((sender, MESSAGES) for sender in SENDERS)):
         expected = []
         if names[0] == MAILBOX:
             expected = ["ack 1", "ack 1"]
@@ -136,7 +137,7 @@ def services(directory, versions):
                     continue
                 assert ": fault:" not in log and "bedrock: boot channel:" in log, log[-1600:]
                 assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
-                lines = re.findall(r"^(?:(?:ask|answer|llm_probe): .*|ack .*|nack|closed)$", log, re.M)
+                lines = re.findall(r"^(?:(?:ask|answer|llm_probe|last grant): .*|ack .*|nack|closed)$", log, re.M)
                 assert lines == expected, (paths, lines)
                 print("typed boot peers", *paths, flush=True)
 

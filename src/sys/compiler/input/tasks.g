@@ -23,8 +23,8 @@ fn pair t ref layout.Table, id int -> bool = {
 -- Derive every attachment position from a validated record layout.
 -- Each role takes two bits, writer, reader or opaque capability.
 -- Add a third bit only for an optional handle after its tag.
-fn fields t ref layout.Table, x Op, slots ref arr 8 int -> bool = {
-  if x.imm <= 0 || x.imm >= TYPE_RADIX * TYPE_RADIX then return false
+fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
+  if x.imm <= 0 || x.imm >= TYPE_RADIX * 0x100000 then return false
   let ty = x.imm % TYPE_RADIX
   if !layout.valid t ty then return false
   if ty == CAP then {
@@ -55,7 +55,8 @@ fn fields t ref layout.Table, x Op, slots ref arr 8 int -> bool = {
     }
     if n == slots.len || shape % 4 == 0 then return false
     shape = shape / 4
-    slots[n] = offset * 8 + kind
+    if offset % 8 != 0 || offset + 8 > item.size then return false
+    slots[n] = offset + kind
     n = n + 1
   }
   shape == 0
@@ -63,8 +64,8 @@ fn fields t ref layout.Table, x Op, slots ref arr 8 int -> bool = {
 
 -- Value arguments have no native peer adapter. A fixed record
 -- can import a writer or reader only at a checked handle field.
-fn grants t ref layout.Table, ty int, direction int, slots ref arr 8 int -> bool = {
-  if direction < 4 || direction >= 16 * TYPE_RADIX || direction % 16 != 4 then return false
+fn grants t ref layout.Table, ty int, direction int, slots ref arr MESSAGE_FIELDS int -> bool = {
+  if direction < 4 || direction >= 16 * 0x100000 || direction % 16 != 4 then return false
   if t.types[ty].kind == layout.SIZED then return direction == 4 && layout.element t ty == BYTE
   if !fields t { id = RECV_RECORD, imm = ty + TYPE_RADIX * (direction / 16) } slots then return false
   for i in 0..slots.len { if slots[i] % 4 == 3 then return false }
@@ -117,7 +118,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     if payload.flat && (x.id == SEND_RECORD || x.id == RECV_FLAT || x.id == SELECT_RECORD) then {
       if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty && !scalar ty || payload.size < 1 || payload.size > 4000 then return false
     } else {
-      var slots = arr 8 int
+      var slots = arr MESSAGE_FIELDS int
       if x.id == RECV_FLAT || !fields t x slots then return false
     }
     if x.id == SELECT_RECORD then return x.ty == UNIT && pop s ty && pop s CAP
