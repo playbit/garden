@@ -32,7 +32,8 @@ SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "moti
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
 DEVICES = ("lang.build_display", "lang.build_input")
-CASES = DEPENDENCIES | {*DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
+FRAMEBUFFER = "src.tests.framebuffer.main"
+CASES = DEPENDENCIES | {FRAMEBUFFER, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 
 
@@ -57,6 +58,7 @@ def run(directory, control=False):
     versions = ("", ".control") if control else ("",)
     entries(directory, versions)
     devices(directory, versions)
+    framebuffer(directory, versions)
     offers(directory, versions)
     services(directory, versions)
     scenes(directory, versions)
@@ -114,6 +116,29 @@ def devices(directory, versions):
             if name == "lang.build_display":
                 assert "frame 1: 1280x800 sha256 507b566c3625f3a7" in log, log[-1600:]
             print("device", binary, flush=True)
+
+
+def framebuffer(directory, versions):
+    # The picture is deterministic. Ignore host-dependent paint and
+    # presentation times but verify every input and all 300 completions.
+    for variant in versions:
+        binary = directory / f"{FRAMEBUFFER}{variant}.bin"
+        log = subprocess.check_output(["./run.sh", "incognito=1", "compositor=0", "frames=3",
+                                       "input=tests/framebuffer.input", binary],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert ": fault:" not in log and "bedrock: cell 0: exit 0:" in log, log[-1600:]
+        frames = re.findall(r"^bedrock: frame (\d+): 1280x800 sha256 (\w+)$", log, re.M)
+        assert frames == [("1", "95a47200f316b4c6"), ("2", "3cfa952359f47d64"), ("3", "a7c03a0e8a173e9f")], frames
+        inputs = re.findall(r"^framebuffer: input: (.+), t \d+ ms$", log, re.M)
+        assert inputs == [
+            "move at 100,80", "move at 640,400",
+            "button down 1 at 640,400", "button up 1 at 640,400", "wheel -120 at 640,400",
+            "key down 30 at 640,400", "key up 30 at 640,400",
+            "move at 1279,799", "button down 3 at 1279,799", "button up 3 at 1279,799",
+        ], inputs
+        assert "framebuffer: 300 frames shown" in log and "us over 299" in log, log[-1600:]
+        assert log.count("us over 300") == 2, log[-1600:]
+        print("framebuffer", binary, flush=True)
 
 
 def offers(directory, versions):
