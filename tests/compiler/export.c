@@ -237,6 +237,7 @@ struct writer {
     uint32_t        loop_mark;
     bool            app;
     bool            program;
+    bool            source_print;
     uint32_t        top;
     uint32_t        statement;
     uint32_t        unsupported;
@@ -1324,6 +1325,81 @@ static bool send_raw(struct writer* w, const struct node* e) {
         && record(w, e, BUILTIN, BOOL, SEND_RAW, how * 65536u + wire_type(w, t));
 }
 
+static uint32_t callee(struct writer* w, uint32_t d, uint32_t g, enum op op) {
+    /* A suspended caller retains its own stack range. As in lang/co.c,
+     * an inlined call uses the following range. A non-suspending ordinary
+     * call still uses the graph's static base. A function can occur in
+     * both contexts, with different data-stack addresses. */
+    uint32_t plan = 0, relative = 0;
+    if (op == SPAWN || op == SPAWN_CELL) {
+        uint32_t need = w->st->co->rneed[g];
+        if (need)
+            plan = need * 256 + w->st->count;
+    } else if (w->stack_plan[w->active] && co_inlined(w->st->co, g)) {
+        plan = w->stack_plan[w->active];
+        relative = w->relative[w->active] + w->st->ginfo[w->instance].need;
+    }
+    uint32_t i = 0;
+    while (i < w->nentry
+           && (w->entry[i] != d || w->graph[i] != g || w->stack_plan[i] != plan
+               || w->relative[i] != relative))
+        i++;
+    if (i == w->nentry) {
+        if (!w->program || i == CALLEES)
+            return 0;
+        w->stack_plan[i] = plan;
+        w->relative[i] = relative;
+        w->graph[i] = g;
+        w->entry[w->nentry++] = d;
+    }
+    return i + 1;
+}
+
+/* An explicit call to a prelude printer shares its buffer with print.
+ * Use the actual G definitions for both. The checked arguments are
+ * already stacked in evaluation order. Save them, then format left to
+ * right, widening the same scalar classes as lang/ccall.c xprint. */
+static bool prelude_print(struct writer* w, const struct node* e) {
+    struct checker* ck = w->ck;
+    const char*     printers[PRINT_ARGS_MAX];
+    uint32_t        count = 0;
+    enum kind       kinds[PRINT_ARGS_MAX];
+    for (uint32_t a = e->b; a; a = ck->u->nodes[a].next) {
+        if (count == PRINT_ARGS_MAX)
+            return false;
+        uint32_t t = type_through(ck, ck->ntype[a]);
+        printers[count] = print_fn(type_scalar(ck, t));
+        kinds[count] = printers[count] ? wire_type(w, t) : STR;
+        count++;
+    }
+    if (count > LOCALS - w->ids)
+        return false;
+    for (uint32_t i = count; i; i--)
+        if (!record(w, e, LET, kinds[i - 1], ++w->ids, 0))
+            return false;
+    for (uint32_t i = 0; i <= count; i++) {
+        const char* fn = i == count ? "printflush" : printers[i];
+        if (!fn)
+            fn = "printbytes";
+        uint32_t d = names_find(ck, NS_ROOT, fn, (uint32_t)strlen(fn));
+        if (!d || ck->defs[d].kind != D_FN)
+            return false;
+        uint32_t id = callee(w, d, inst_of_def(w->em, d), CALL);
+        if (!id)
+            return false;
+        if (i < count) {
+            uint32_t  param = ck->types[ck->defs[d].type].a;
+            enum kind want = wire_type(w, ck->types[param].a);
+            if (!record(w, e, LOCAL, kinds[i], w->ids - i, 0)
+                || (want != kinds[i] && !record(w, e, INTEXT, want, 0, kinds[i])))
+                return false;
+        }
+        if (!record(w, e, CALL, UNIT, id, i < count))
+            return false;
+    }
+    return true;
+}
+
 static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -1507,6 +1583,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     /* As in lang/ccall.c xprint, evaluate every argument before formatting
      * the first one. A later argument may itself print or fail. */
+    if (print && w->source_print)
+        return prelude_print(w, e);
     if (print) {
         if (!record(w, e, BUILTIN, UNIT, PRINT_BEGIN, count))
             return false;
@@ -1655,36 +1733,13 @@ static bool direct(
     uint32_t           shape) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
-    /* A suspended caller retains its own stack range. As in lang/co.c,
-     * an inlined call uses the following range. A non-suspending ordinary
-     * call still uses the graph's static base. A function can occur in
-     * both contexts, with different data-stack addresses. */
-    uint32_t plan = 0, relative = 0;
-    if (op == SPAWN || op == SPAWN_CELL) {
-        uint32_t need = w->st->co->rneed[g];
-        if (need)
-            plan = need * 256 + w->st->count;
-    } else if (w->stack_plan[w->active] && co_inlined(w->st->co, g)) {
-        plan = w->stack_plan[w->active];
-        relative = w->relative[w->active] + w->st->ginfo[w->instance].need;
-    }
-    uint32_t i = 0;
-    while (i < w->nentry
-           && (w->entry[i] != d || w->graph[i] != g || w->stack_plan[i] != plan
-               || w->relative[i] != relative))
-        i++;
-    if (i == w->nentry) {
-        if (!w->program || i == CALLEES)
-            return false;
-        w->stack_plan[i] = plan;
-        w->relative[i] = relative;
-        w->graph[i] = g;
-        w->entry[w->nentry++] = d;
-    }
+    uint32_t           id = callee(w, d, g, op);
+    if (!id)
+        return false;
     if (op == SPAWN_CELL) {
-        w->child[i] = true;
-        if (w->last_child < i + 1)
-            w->last_child = i + 1;
+        w->child[id - 1] = true;
+        if (w->last_child < id)
+            w->last_child = id;
     }
     uint32_t list = ck->types[ck->defs[d].type].a;
     for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
@@ -1698,7 +1753,7 @@ static bool direct(
             return false;
         list = ck->types[list].b;
     }
-    return !list && record(w, e, op, type, i + 1, count_list(ck, e->b) + 8 * shape);
+    return !list && record(w, e, op, type, id, count_list(ck, e->b) + 8 * shape);
 }
 
 /* The target may be a dynamic prog value. Supply the expected
@@ -2938,8 +2993,30 @@ static bool expression(struct writer* w, uint32_t n) {
     return ok;
 }
 
-/* The prelude's printer storage belongs to the native print helpers.
- * Other globals keep the checker's initialization order, including
+/* Implicit print edges are present even when no source name refers
+ * to a printer. Only explicit uses outside the prelude need its global
+ * buffer. Trees with custom printers and no buffer also use their G code. */
+static bool uses_printers(struct checker* ck) {
+    const struct unit* u = ck->u;
+    if (names_find(ck, NS_ROOT, "printflush", 10) && !names_find(ck, NS_ROOT, "printbuf", 8))
+        return true;
+    for (uint32_t f = 0; f < u->file_count; f++) {
+        if (u->files[f].ns == NS_ROOT && !(u->has_text && f == 0))
+            continue;
+        uint32_t end = f + 1 < u->file_count ? u->files[f + 1].tok_first : u->tok_count;
+        for (uint32_t t = u->files[f].tok_first; t < end; t++) {
+            uint32_t d = u->tok_def[t];
+            if (d && d != UINT32_MAX && !u->tok_local[t] && def_is_prelude(ck, d)) {
+                uint32_t name = ck->defs[d].tok;
+                if (u->toks[name].len > 5 && !memcmp(tok_text(ck, name), "print", 5))
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* Globals keep the checker's initialization order, including
  * explicit empty initializers that overwrite an earlier write. */
 static bool collect_globals(struct writer* w) {
     struct checker* ck = w->ck;
@@ -2951,7 +3028,7 @@ static bool collect_globals(struct writer* w) {
         uint32_t          d = ck->prog[i];
         const struct def* def = &ck->defs[d];
         if ((def->kind != D_GLOBAL && def->kind != D_PERSIST)
-            || (def_is_prelude(ck, d)
+            || (!w->source_print && def_is_prelude(ck, d)
                 && (tok_is(ck, def->tok, "printlen") || tok_is(ck, def->tok, "printbuf"))))
             continue;
         if (def->kind == D_PERSIST) {
@@ -3280,6 +3357,7 @@ int export_program(
         w.em = em;
         w.ntypes = AGGREGATE;
         w.graph[0] = inst_of_def(em, ck->root);
+        w.source_print = uses_printers(ck);
         if (!collect_globals(&w)) {
             out_put(ck->u->err, "unsupported native input: global layout or capacity\n");
             return 1;
