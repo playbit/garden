@@ -2,6 +2,7 @@
 -- scope. Input is the pinned cell objects (including the selectable
 -- start.S) and sections from the G encoder, in link order. Section and
 -- symbol IDs are positive. A failed link publishes no byte count.
+-- l.n names the last occupied slot. ELF section zero uses no slot.
 const SECTIONS int = 1280
 
 const SYMBOLS int = 2304
@@ -148,7 +149,7 @@ fn sections l ref Link, f ref File, b str -> bool = {
   if f.strings <= 0 || f.strings >= f.count || f.table != b.len - f.count * 64 then return false
   for i in f.table..f.table + 64 { if b[i] != 0 then return false }
   f.base = l.n
-  l.n = l.n + f.count
+  l.n = l.n + f.count - 1
   for i in 1..f.count {
     let p = header (copy f) i
     let kind = load u32 b (p + 4)

@@ -188,6 +188,23 @@ def invalid(peer, target, files, page):
     reject("bad ELF symbol", bundle([*files, files[-1]]))
     reject("invalid image size", capacity=64)
     reject("bad linker request", capacity=0x200001)
+    # Index zero stays empty. Hello contributes one native section.
+    # Repeating an empty note changes no live bytes at the exact limit.
+    limit = 1280
+    used = 1 + sum(1 for f in files if f for _ in sections(f))
+    remaining = limit - 1 - used
+    assert remaining >= 0
+    i = next(i for i, f in reversed(list(enumerate(files))) if b".note.GNU-stack\0" in f)
+    data = files[i]
+    pos = next(h for name, h, *_ in sections(data) if name == ".note.GNU-stack")
+    count, = struct.unpack_from("<H", data, 60)
+
+    def padded(extra):
+        copy = changed(data, 60, "H", count + extra) + data[pos:pos + 64] * extra
+        return bundle(files[:i] + [copy] + files[i + 1:])
+
+    assert link(peer, target, source, padded(remaining), page) == link(peer, target, source, objects, page)
+    reject("bad ELF or section bounds", padded(remaining + 1))
     reject("bad linker request", writer=2)
     for broken in (page[:67], page[:-1], page + bytes(4096), changed(page, 0, "I", 0),
                    changed(page, 18, "I", 0), changed(page, 29, "Q", BASE),
