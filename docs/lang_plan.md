@@ -210,16 +210,14 @@ Keep scheduling in the program. Bound CPU and storage, allow cancellation
 and serve interactive requests first. Warming a cache grants no
 permission to publish, install or run anything.
 
-**Experiment.** Replay the same edits and launches on a fixed source
-snapshot. Compare demand alone, previously used entries and deployed
-roots with their dependencies, and every [eligible entry](lang.md#definitions)
-including ordinary helpers. Count entries, distinct P, compiler jobs,
-CPU time, retained bytes per target, unused builds and time to first
-use. Coalesce compatible work by code and toolchain for each target
-and recipe. Include a changed dependency and its callers, a broken
-unrelated entry and a comment edit. The last can reuse code while
-requiring a new checked source association. Keep commits independent
-of background work and serve unaffected entries even if one fails.
+The [known-graph replay](measurements/background-compilation.md) found
+974 eligible entries. Preparing deployed and previously used roots with
+their static dependencies left five of 25 jobs on the launch path.
+Preparing every entry saved those five at the cost of 2,007 additional
+unused builds. Keep the source association for the selected revision
+even on a code hit. A comment can change code through `sourceof`.
+Measure contention and actual reuse on paired machines before enabling
+automatic preparation.
 
 #### Share physical pages where it pays
 

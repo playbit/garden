@@ -228,6 +228,11 @@ _build/lang: $(LANG_SOURCES) Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@
 
+# Host-only census for docs/measurements/background-compilation.md.
+_build/measure-preparation: tools/measure-preparation.c $(filter-out lang/main.c,$(LANG_SOURCES)) Makefile
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@
+
 # Standalone compiler tests load the prelude, the device bindings and
 # std.atomic.
 G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/instance.g src/std/clipboard/device.g
