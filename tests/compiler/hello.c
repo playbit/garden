@@ -1,0 +1,117 @@
+/* N6 scalar and ring support. The compiler evaluates print operands before
+ * formatting and emits the flush at the end, as in src/prelude.g. */
+#include "cell/cell.h"
+
+void app_write(const uint8_t* data, int64_t n) {
+    cell_assert(n >= 0);
+    cell_write(data, (uint64_t)n);
+}
+
+void app_push_write(const uint8_t* data, int64_t n) {
+    cell_assert(n >= 0);
+    do {
+        int64_t k = n < (int64_t)SYS_WRITE_MAX ? n : (int64_t)SYS_WRITE_MAX;
+        hcall_push(SYS_OP_WRITE, (uint64_t)(uintptr_t)data, (uint64_t)k, 0, 0, 0, 0);
+        data += k;
+        n -= k;
+    } while (n > 0);
+}
+
+_Noreturn void app_exit(int64_t code) {
+    cell_exit(code);
+}
+
+int64_t app_hz(void) {
+    return (int64_t)cell_ticks_per_second();
+}
+
+int64_t app_ticks(void) {
+    return (int64_t)cell_ticks();
+}
+
+int64_t app_monotime(void) {
+    return hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+}
+
+int64_t app_nop(void) {
+    return hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
+}
+
+void app_push_nop(void) {
+    hcall_push(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
+}
+
+void app_flush(void) {
+    hcall_flush();
+}
+
+static uint8_t  printbuf[SYS_PAGE_SIZE];
+static uint32_t printlen;
+
+void app_print_flush(void) {
+    if (printlen) {
+        cell_write(printbuf, printlen);
+        printlen = 0;
+    }
+}
+
+void app_print_bytes(const uint8_t* p, int64_t n) {
+    cell_assert(n >= 0);
+    for (int64_t i = 0; i < n; i++) {
+        if (printlen == sizeof printbuf)
+            app_print_flush();
+        printbuf[printlen++] = p[i];
+    }
+}
+
+static void text(const char* s) {
+    int64_t n = 0;
+    while (s[n])
+        n++;
+    app_print_bytes((const uint8_t*)s, n);
+}
+
+void app_print_uint(uint64_t x) {
+    uint8_t digits[20];
+    size_t  i = sizeof digits;
+    do {
+        digits[--i] = (uint8_t)('0' + x % 10);
+        x /= 10;
+    } while (x);
+    app_print_bytes(digits + i, sizeof digits - i);
+}
+
+void app_print_int(int64_t x) {
+    if (x < 0)
+        text("-");
+    app_print_uint(x < 0 ? 0 - (uint64_t)x : (uint64_t)x);
+}
+
+void app_print_bool(int64_t value) {
+    text(value ? "true" : "false");
+}
+
+/* As in fail_line in lang/emit.c. Return to the generated BRK so the
+ * fault's ELR names the check. A conversion carries the destination type. */
+void app_failure(const uint8_t* name, int64_t length, int64_t statement, int64_t kind) {
+    app_print_bytes(name, length);
+    text(":");
+    app_print_int(statement);
+    switch (kind) {
+        case 1:            text(" overflow\n"); break;
+        case 2:            text(" division by zero\n"); break;
+        case 3:            text(" assert failed\n"); break;
+        case 5:            text(" shift by the width or more\n"); break;
+        case 6:            text(" index out of bounds\n"); break;
+        case 4 + 256 * 1:  text(" int out of range\n"); break;
+        case 4 + 256 * 2:  text(" byte out of range\n"); break;
+        case 4 + 256 * 6:  text(" i32 out of range\n"); break;
+        case 4 + 256 * 8:  text(" i8 out of range\n"); break;
+        case 4 + 256 * 9:  text(" i16 out of range\n"); break;
+        case 4 + 256 * 10: text(" u16 out of range\n"); break;
+        case 4 + 256 * 11: text(" u32 out of range\n"); break;
+        case 4 + 256 * 12: text(" u64 out of range\n"); break;
+        default:           cell_assert(0);
+    }
+    app_print_flush();
+}

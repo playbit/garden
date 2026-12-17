@@ -45,6 +45,7 @@ fn walk f ref ssa.Func, flow ref Flow, build bool, id int -> bool = {
   edge live f flow.inputs id block.yes
   edge live f flow.inputs id block.no
   add live block.ctrl
+  add live f.lengths[id]
   var i = block.end
   while i > block.first {
     i = i - 1
@@ -99,7 +100,7 @@ fn nextuse f ref ssa.Func, pos int, id int -> int = {
     if v.op == ssa.CALL then {
       for k in 0..v.b { if f.args[v.a + k] == id then return j }
     } else if v.a == id || v.b == id || v.op == ssa.STORE && v.c == id then return j
-    if f.blocks[v.block].ctrl == id then return j
+    if f.blocks[v.block].ctrl == id || f.lengths[v.block] == id then return j
   }
   f.nv + 1
 }
@@ -165,6 +166,7 @@ fn audit f ref ssa.Func, p ref Plan, flow ref Flow -> bool = {
     edge live f flow.inputs id block.yes
     edge live f flow.inputs id block.no
     add live block.ctrl
+    add live f.lengths[id]
     for j in 1..f.nv + 1 { if has live j && held[p.loc[j]] != j then return false }
   }
   true

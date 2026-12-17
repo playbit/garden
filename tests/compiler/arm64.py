@@ -58,6 +58,30 @@ ldr x30,[sp,#32760]
 str x0,[sp]
 sxtw x30,w0
 uxtb w0,w30
+movn x16,#65535
+movk x16,#0,lsl #16
+movk x16,#0,lsl #32
+movk x16,#32768,lsl #48
+cmn x10,#1
+ccmp x9,x16,#0,eq
+sdiv x16,x9,x10
+msub x8,x16,x10,x9
+smulh x16,x9,x10
+mul x9,x9,x10
+cmp x16,x9,asr #63
+umulh x16,x9,x10
+mul x10,x9,x10
+cmp x16,#0
+sub x16,x9,x10
+sxth x8,w16
+cmp x8,x16
+mov w16,w8
+eor x17,x16,x8
+orr x17,x17,x8,lsr #63
+cmp x17,#0
+mov x8,x16
+lsl x10,x9,x10
+uxtb w10,w10
 mov x6,x4
 mov x16,x3
 mov x3,x4

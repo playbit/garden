@@ -1,0 +1,60 @@
+-- Checked functions have dense IDs in reach order. Private names use
+-- that order so two namespaces can both define the same bare name.
+fn symbol obj ref arm64.object.File, id int -> int = {
+  if id == 1 then return arm64.object.symbol obj "cell_main"
+  var name = arr 16 byte
+  var i = name.len
+  var n = id
+  while n > 0 {
+    i = i - 1
+    name[i] = byte (48 + n % 10)
+    n = n / 10
+  }
+  name[i - 1] = 103
+  arm64.object.symbol obj name[i - 1..name.len]
+}
+
+fn support obj ref arm64.object.File, p ref input.Program = {
+  use arm64.object
+  obj.trap = object.symbol obj "app_failure"
+  p.quit = object.symbol obj "app_exit"
+  p.builtin[input.OUT] = object.symbol obj "app_write"
+  p.builtin[input.HZ] = object.symbol obj "app_hz"
+  p.builtin[input.TICKS] = object.symbol obj "app_ticks"
+  p.builtin[input.CLOCK] = object.symbol obj "app_monotime"
+  p.builtin[input.NOP] = object.symbol obj "app_nop"
+  p.builtin[input.PUSH] = object.symbol obj "app_push_nop"
+  p.builtin[input.FLUSH] = object.symbol obj "app_flush"
+  p.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
+  p.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
+  p.printers[input.BOOL] = object.symbol obj "app_print_bool"
+  p.printers[input.STR] = object.symbol obj "app_print_bytes"
+  let signed = object.symbol obj "app_print_int"
+  let unsigned = object.symbol obj "app_print_uint"
+  for i in 1..p.printers.len {
+    if input.signed i then p.printers[i] = signed
+    if input.unsigned i then p.printers[i] = unsigned
+  }
+}
+
+fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
+  var p = input.Program { }
+  let error = input.discover data p
+  if error.len != 0 then return error
+  for i in 1..p.count + 1 { if symbol obj i != i then return "function symbol capacity" }
+  support obj p
+  if obj.failed then return "support symbol capacity"
+  var f = ssa.Func { }
+  for i in 1..p.count + 1 {
+    let why = ssa.lower f data p pool i false
+    if why.len > 0 then {
+      print "native function " i " failed: " why "\n"
+      return why
+    }
+    if !arm64.object.add obj f i then {
+      print "native function " i " blocks " f.nb " values " f.nv " failed to encode\n"
+      return "app encoding failed"
+    }
+  }
+  ""
+}

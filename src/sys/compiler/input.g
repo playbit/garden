@@ -24,6 +24,11 @@ const STR int = 4
 const VIEW int = 5
 const I32 int = 6
 const PAIR int = 7
+const I8 int = 8
+const I16 int = 9
+const U16 int = 10
+const U32 int = 11
+const U64 int = 12
 const FN int = 1
 const PARAM int = 2
 const ENDFN int = 3
@@ -53,10 +58,60 @@ const INTEXT int = 27
 const FIELD int = 28
 const WRITE int = 29
 const EXIT int = 30
+const SUB int = 31
+const MUL int = 32
+const DIV int = 33
+const REM int = 34
+const STRING int = 35
+const CHUNK int = 36
+const BUILTIN int = 37
+const NAME int = 38
+const BITAND int = 39
+const BITOR int = 40
+const BITXOR int = 41
+const SHL int = 42
+const SHR int = 43
+const NOT int = 44
+const NEG int = 45
+const LOOP int = 46
+const TEST int = 47
+const ENDLOOP int = 48
+const BREAK int = 49
+const CONTINUE int = 50
+const OUT int = 1
+const PANIC int = 2
+const ASSERT int = 3
+const HZ int = 4
+const TICKS int = 5
+const CLOCK int = 6
+const NOP int = 7
+const PUSH int = 8
+const FLUSH int = 9
+const PRINT int = 10
+const APPEND int = 11
+const ENDPRINT int = 12
+const PUSHWRITE int = 13
+
+fn signed t int -> bool = t == INT || t == I32 || t == I16 || t == I8
+fn unsigned t int -> bool = t == BYTE || t >= U16 && t <= U64
+fn integer t int -> bool = signed t || unsigned t
+fn scalar t int -> bool = integer t || t == BOOL
+fn width t int -> int = if t == INT || t == U64 then 64 else if t == I32 || t == U32 then 32 else if t == I16 || t == U16 then 16 else 8
+
+-- Imm is the bit pattern for a u64. Narrow integers are canonical.
+fn fits t int, x int -> bool = {
+  if t == BOOL then return x == 0 || x == 1
+  if !integer t then return false
+  if width t == 64 then return true
+  let bits = width t - (if signed t then 1 else 0)
+  let limit = int (u64 1 << u64 bits)
+  x < limit && x >= (if signed t then -limit else 0)
+}
 
 -- The caller supplies the permitted signatures and import bindings.
 -- A pair contains two integers and occupies two argument slots.
 type Signature = rec
+  start int,
   result int,
   n int,
   params arr 16 int,
@@ -64,7 +119,10 @@ type Signature = rec
 
 type Program = rec
   count int,
-  functions arr 7 Signature,
+  functions arr 33 Signature,
+  general bool,
+  builtin arr 14 int,
+  printers arr 13 int,
   output int,
   quit int
 
@@ -103,6 +161,8 @@ type Check = rec
   height int,
   stack arr 1024 int,
   depth int,
+  printing bool,
+  remaining int,
   scopes arr 1025 Scope
 
 fn pop s ref Check, ty int -> bool = {
@@ -113,6 +173,16 @@ fn pop s ref Check, ty int -> bool = {
 
 fn boundary s ref Check, op Op -> bool = {
   let top = s.scopes[s.depth]
+  if op.op == LOOP then {
+    s.depth = s.depth + 1
+    s.scopes[s.depth] = Scope { LOOP, UNIT, s.height, s.last }
+    return true
+  }
+  if op.op == TEST then {
+    if top.kind != LOOP || !pop s BOOL || s.height != top.height then return false
+    s.scopes[s.depth].kind = TEST
+    return true
+  }
   if op.op == IF || op.op == FOR then {
     if op.op == IF then {
       if !pop s BOOL then return false
@@ -122,7 +192,9 @@ fn boundary s ref Check, op Op -> bool = {
     return true
   }
   if s.depth == 0 then return false
-  if op.op == ENDFOR then {
+  if op.op == ENDLOOP then {
+    if top.kind != TEST || s.height != top.height then return false
+  } else if op.op == ENDFOR then {
     if top.kind != FOR || s.height != top.height then return false
   } else {
     if top.kind != (if op.op == ELSE then IF else ELSE) then return false
@@ -140,11 +212,49 @@ fn boundary s ref Check, op Op -> bool = {
   true
 }
 
+-- The print operands are evaluated left to right before any output.
+-- Consume them in that same order and reject interleaved operations.
+fn builtin s ref Check, x Op -> bool = {
+  let id = x.id
+  if id >= HZ && id <= NOP then {
+    if x.ty != INT || x.imm != 0 then return false
+    s.stack[s.height] = INT
+    s.height = s.height + 1
+    return true
+  }
+  if x.ty != UNIT then return false
+  if id == ASSERT then return x.imm == 1 && pop s BOOL
+  if id == OUT || id == PANIC || id == PUSHWRITE then return x.imm == 1 && pop s STR
+  if id == PUSH || id == FLUSH then return x.imm == 0
+  if id == PRINT then {
+    if s.printing || x.imm < 0 || x.imm > s.height - s.scopes[s.depth].height then return false
+    s.remaining = x.imm
+    s.printing = true
+  } else if id == APPEND then {
+    if !s.printing || s.remaining <= 0 || s.stack[s.height - s.remaining] != x.imm then return false
+    s.remaining = s.remaining - 1
+    s.height = s.height - 1
+    for i in s.height - s.remaining..s.height { s.stack[i] = s.stack[i + 1] }
+  } else if id == ENDPRINT then {
+    if !s.printing || s.remaining != 0 || x.imm != 0 then return false
+    s.printing = false
+  } else return false
+  true
+}
+
 fn operation s ref Check, x Op, p ref Program -> bool = {
   let op = x.op
   let ty = x.ty
+  if op == BREAK || op == CONTINUE then {
+    if !p.general || ty != UNIT then return false
+    for i in 1..s.depth + 1 {
+      let kind = s.scopes[i].kind
+      if kind == TEST || kind == FOR then return true
+    }
+    return false
+  }
   if op == LITERAL then {
-    if ty != INT && !(ty == BYTE && x.imm >= 0 && x.imm < 256) && !(ty == BOOL && (x.imm == 0 || x.imm == 1)) then return false
+    if !fits ty x.imm then return false
   } else if op == LOCAL then {
     if ty == UNIT || s.locals[x.id] != ty then return false
   } else if op == LEN || op == LOAD then {
@@ -153,22 +263,26 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if !pop s UNIT || s.stack[s.height] != STR && s.stack[s.height] != VIEW then return false
   } else if op == STORE then {
     return ty == UNIT && pop s INT && pop s VIEW && pop s BYTE
-  } else if op == ADD then {
-    if ty != INT || !pop s INT || !pop s INT then return false
+  } else if op == ADD || op >= SUB && op <= REM then {
+    if !integer ty || !pop s ty || !pop s ty then return false
+  } else if op >= BITAND && op <= SHR then {
+    if !unsigned ty || !pop s ty || !pop s ty then return false
+  } else if op == NEG || op == NOT then {
+    if !(if op == NEG then signed ty else ty == BOOL || unsigned ty) || !pop s ty then return false
   } else if op >= EQ && op <= GE then {
     if ty != BOOL || !pop s UNIT then return false
     let a = s.stack[s.height]
-    if a != INT && a != BYTE && !(a == BOOL && op <= NE) || !pop s a then return false
+    if !integer a && !(a == BOOL && op <= NE) || !pop s a then return false
   } else if op == RETURN then {
     return ty == p.functions[s.entry].result && (ty == UNIT || pop s ty)
   } else if op == FIELD then {
     if ty != INT || x.id < 1 || x.id > 2 || !pop s PAIR then return false
   } else if op == INTEXT then {
-    if ty != INT || x.imm != I32 && x.imm != BYTE || !pop s x.imm then return false
+    if !integer ty || !integer x.imm || !pop s x.imm then return false
   } else if op == WRITE then {
     return ty == UNIT && x.id >= 1 && x.id <= 8 && p.output > 0
   } else if op == EXIT then {
-    return ty == UNIT && p.quit > 0 && pop s INT
+    return ty == UNIT && (p.general || p.quit > 0) && pop s INT
   } else if op == CALL then {
     if x.id < 1 || x.id > p.count then return false
     let sig = ref p.functions[x.id]
@@ -186,26 +300,82 @@ fn check data str -> str = {
   validate data p
 }
 
+-- Discover signatures before checking calls, including forward calls.
+-- Names are data for diagnostics only. A call always uses a numeric ID.
+fn discover data str, p ref Program -> str = {
+  if data.len < 8 || load u32 data 0 != 0x3147304e then return "bad checked input header"
+  let n = count data
+  if n > MAX || data.len != 8 + 16 * n then return "bad checked input length"
+  p.general = true
+  for i in 0..n {
+    let x = read data i
+    if x.op != FN then continue
+    if x.id != p.count + 1 || x.id >= p.functions.len || i + 1 >= n then return "bad function id"
+    if x.ty != UNIT && x.ty != STR && !scalar x.ty then return "unsupported result"
+    let name = read data (i + 1)
+    if name.op != NAME || name.id == 0 || name.id > 255 then return "bad function name"
+    p.count = x.id
+    let sig = ref p.functions[x.id]
+    sig.start = i
+    sig.result = x.ty
+    var j = i + 2 + (name.id + 7) / 8
+    while j < n {
+      let param = read data j
+      if param.op != PARAM then break
+      if sig.n == sig.params.len || !scalar param.ty && param.ty != STR then return "unsupported parameter"
+      sig.params[sig.n] = param.ty
+      sig.n = sig.n + 1
+      j = j + 1
+    }
+  }
+  if p.count == 0 || p.functions[1].n != 0 || p.functions[1].result != UNIT then return "unsupported entry signature"
+  validate data p
+}
+
 fn validate data str, p ref Program -> str = {
   if p.count < 1 || p.count >= p.functions.len then return "bad signature count"
   for i in 1..p.count + 1 {
     let sig = ref p.functions[i]
     if sig.n < 0 || sig.n > sig.params.len then return "bad parameter count"
   }
-  let app = p.output != 0
+  let app = p.general || p.output != 0
   if data.len < 8 || load u32 data 0 != 0x3147304e then return "bad checked input header"
   let n = count data
   if n > MAX || data.len != 8 + 16 * n then return "bad checked input length"
   var s = Check { }
   var done = 0
+  var chunks = 0
   for i in 0..n {
     let x = read data i
     let op = x.op
     let id = x.id
+    if chunks > 0 then {
+      if op != CHUNK || x.ty != STR || id != 0 then return "bad literal chunk"
+      chunks = chunks - 1
+      continue
+    }
+    if s.printing && (op != BUILTIN || id != APPEND && id != ENDPRINT) then return "interleaved print"
+    if p.general && (op == STRING || op == NAME) then {
+      if s.entry == 0 || x.ty != STR || x.imm != 0 || id > 8 * (n - i - 1) then return "bad literal length"
+      if op == NAME then {
+        if i != p.functions[s.entry].start + 1 then return "bad name position"
+      } else {
+        if s.params != p.functions[s.entry].n || x.site == 0 then return "bad string position"
+        s.stack[s.height] = STR
+        s.height = s.height + 1
+      }
+      chunks = (id + 7) / 8
+      continue
+    }
+    if p.general && op == BUILTIN then {
+      if s.entry == 0 || s.params != p.functions[s.entry].n || x.site == 0 || !builtin s x then return "bad builtin"
+      continue
+    }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
     if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && id != 0 then return "bad local id"
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
-    if app && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
+    if p.general && x.ty != UNIT && x.ty != STR && !scalar x.ty then return "unsupported program type"
+    if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
     if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
@@ -220,7 +390,7 @@ fn validate data str, p ref Program -> str = {
       if s.height != 0 || s.depth != 0 || x.ty != UNIT then return "unbalanced function"
       s.entry = 0
       done = done + 1
-    } else if p.functions[s.entry].imported then return "import with body" else if op >= IF && op <= ENDFOR then {
+    } else if p.functions[s.entry].imported then return "import with body" else if op >= IF && op <= ENDFOR || p.general && op >= LOOP && op <= ENDLOOP then {
       if op != IF && op != FOR && x.ty != UNIT then return "bad end type"
       if !boundary s x then return "bad control structure"
       if op == FOR then {
@@ -237,5 +407,5 @@ fn validate data str, p ref Program -> str = {
       if x.ty == UNIT || s.locals[id] != x.ty || !pop s x.ty then return "bad binding"
     } else if !operation s x p then return "bad checked operation"
   }
-  if done == p.count && s.entry == 0 then "" else "missing function"
+  if done == p.count && s.entry == 0 && chunks == 0 && !s.printing then "" else "missing function"
 }

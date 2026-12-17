@@ -1,0 +1,21 @@
+# App bodies come from the generated object. Keep the observer out of the
+# ordinary link. Both test links wrap the exact same task doorbell.
+$(B)/native/suite/%.control.o: $(B)/native/suite/%.control.c tests/compiler/hello.mk Makefile
+	@$(APP_CC) -c $< -o $@
+
+$(B)/native/support.o: tests/compiler/hello.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h
+	@mkdir -p $(@D)
+	@$(APP_CC) -c $< -o $@
+
+$(B)/native/observe.o: tests/compiler/observe.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h cell/task.h
+	@mkdir -p $(@D)
+	@$(APP_CC) -c $< -o $@
+
+.PHONY: native-link
+native-link: $(APP_OBJS) $(B)/native/support.o $(NATIVE_OBJ)
+	@$(APP_LD) $(APP_OBJS) $(NATIVE_OBJ) $(B)/native/support.o -Wl,-Map=$(NATIVE_OBJ:.o=.map) -o $(NATIVE_OBJ:.o=.elf)
+
+.PHONY: native-count
+native-count: $(APP_OBJS) $(B)/native/support.o $(B)/native/observe.o $(NATIVE_OBJ)
+	@$(APP_LD) $(APP_OBJS) $(NATIVE_OBJ) $(B)/native/support.o $(B)/native/observe.o \
+	  -Wl,--wrap=task_doorbell,-Map=$(COUNT_DIR)/$(COUNT_NAME).map -o $(COUNT_DIR)/$(COUNT_NAME).elf

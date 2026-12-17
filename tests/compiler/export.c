@@ -1,7 +1,9 @@
 /* N0. Test-only exchange between the current checker and the G compiler.
  * Emit typed operands in evaluation order, then their operation. If and for
  * delimit nested statements so the G reader needs no recursive traversal.
- * IDs and lines are relative to the function. Nothing depends on the order
+ * IDs and source sites are relative to the function. Runtime and ABI
+ * fixtures use line numbers. Programs count top-level statements, as
+ * the ordinary app diagnostics do. Nothing depends on the order
  * of files, names or types in the checker. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,9 +39,44 @@ enum op {
     INTEXT,
     FIELD,
     WRITE,
-    EXIT
+    EXIT,
+    SUB,
+    MUL,
+    DIV,
+    REM,
+    STRING,
+    CHUNK,
+    BUILTIN,
+    NAME,
+    BITAND,
+    BITOR,
+    BITXOR,
+    SHL,
+    SHR,
+    NOT,
+    NEG,
+    LOOP,
+    LOOP_COND,
+    END_LOOP,
+    BREAK,
+    CONTINUE
 };
-enum kind { UNIT, INT, BYTE, BOOL, STR, VIEW, I32, PAIR, UNSUPPORTED };
+enum intrinsic {
+    PUT = 1,
+    PANIC,
+    ASSERT,
+    HZ,
+    TICKS,
+    CLOCK_READ,
+    NOP,
+    PUSH_NOP,
+    FLUSH,
+    PRINT_BEGIN,
+    PRINT_ARG,
+    PRINT_END,
+    PUSH_WRITE
+};
+enum kind { UNIT, INT, BYTE, BOOL, STR, VIEW, I32, PAIR, I8, I16, U16, U32, U64, UNSUPPORTED };
 
 /* Only this host ABI fixture binds a checked G function to a C symbol.
  * Its body remains available to the control compiler. */
@@ -48,7 +85,7 @@ static const char* const functions[] = {
 };
 enum { FUNCTIONS = sizeof functions / sizeof functions[0], IMPORT = 3 };
 
-enum { RECORDS = 1024, LOCALS = 32 };
+enum { RECORDS = 1024, LOCALS = 32, CALLEES = 64 };
 struct writer {
     struct checker* ck;
     uint8_t         bytes[8 + RECORDS * 16];
@@ -58,7 +95,12 @@ struct writer {
     uint32_t        depth;
     uint32_t        local[SCOPE_MAX + 1];
     bool            app;
-    uint32_t        entry[FUNCTIONS];
+    bool            program;
+    uint32_t        top;
+    uint32_t        statement;
+    uint32_t        unsupported;
+    uint32_t        nentry;
+    uint32_t        entry[CALLEES];
 };
 
 static enum kind kind(struct checker* ck, uint32_t t) {
@@ -71,6 +113,11 @@ static enum kind kind(struct checker* ck, uint32_t t) {
         case TY_SLICE: return ck->types[t].a == TY_BYTE ? STR : UNSUPPORTED;
         case TY_VIEW:  return ck->types[t].a == TY_BYTE ? VIEW : UNSUPPORTED;
         case TY_I32:   return I32;
+        case TY_I8:    return I8;
+        case TY_I16:   return I16;
+        case TY_U16:   return U16;
+        case TY_U32:   return U32;
+        case TY_U64:   return U64;
         case TY_REC:   {
             const struct node* nodes = ck->u->nodes;
             uint32_t           d = ck->defs[ck->types[t].a].node;
@@ -98,8 +145,10 @@ static bool record(
     uint32_t           id,
     uint64_t           value) {
     const struct unit* u = w->ck->u;
-    uint32_t           line = 1 + lex_lines(u->src, w->start, u->toks[e->tok].off);
-    if (line > UINT16_MAX || w->count == RECORDS || type == UNSUPPORTED || (!w->app && type > VIEW))
+    uint32_t           line =
+        w->program ? w->statement : 1 + lex_lines(u->src, w->start, u->toks[e->tok].off);
+    if (line > UINT16_MAX || w->count == RECORDS || type == UNSUPPORTED
+        || (!w->program && type > (w->app ? PAIR : VIEW)))
         return false;
     uint8_t* p = w->bytes + 8 + 16 * w->count++;
     p[0] = (uint8_t)op;
@@ -128,11 +177,91 @@ static bool local(struct writer* w, const struct node* e, enum op op, enum kind 
 
 static bool expression(struct writer* w, uint32_t n);
 
+/* A text occupies a header plus one CHUNK per eight bytes. The last
+ * chunk's unused high bytes are zero, and an empty string has none. */
+static bool text(
+    struct writer* w, const struct node* e, enum op op, const uint8_t* bytes, uint32_t len) {
+    if (!record(w, e, op, STR, len, 0))
+        return false;
+    for (uint32_t i = 0; i < len; i += 8) {
+        uint64_t word = 0;
+        for (unsigned j = 0; j < 8 && i + j < len; j++)
+            word |= (uint64_t)bytes[i + j] << (j * 8);
+        if (!record(w, e, CHUNK, STR, 0, word))
+            return false;
+    }
+    return true;
+}
+
+/* Print of literal arguments has the same immutable backing and batching
+ * behavior as one write. Literal constants are resolved by the checker. */
+static bool string_literal(struct writer* w, const struct node* e, uint32_t n, bool join) {
+    uint8_t  bytes[RECORDS * 8];
+    uint32_t len = 0;
+    do {
+        uint32_t str = str_node(w->ck, n);
+        if (!str)
+            return false;
+        uint32_t count = str_decode(w->ck, str, bytes + len, sizeof bytes - len);
+        if (count > sizeof bytes - len)
+            return false;
+        len += count;
+        n = w->ck->u->nodes[n].next;
+    } while (join && n);
+    return text(w, e, STRING, bytes, len);
+}
+
+static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    const char*        name = sys_at(b)->name;
+    if (sys_at(b)->special == SB_PRINT && print_is_literal(ck, e->b))
+        return string_literal(w, e, e->b, true) && record(w, e, BUILTIN, UNIT, PUT, 1);
+    uint32_t count = count_list(ck, e->b);
+    for (uint32_t arg = e->b; arg; arg = nodes[arg].next)
+        if (!expression(w, arg))
+            return false;
+    if (!strcmp(name, "exit"))
+        return record(w, e, EXIT, UNIT, 0, 0);
+    if (sys_at(b)->special == SB_CONV) {
+        enum kind source = kind(ck, ck->ntype[e->b]);
+        return source != UNSUPPORTED && record(w, e, INTEXT, type, 0, source);
+    }
+    /* As in lang/ccall.c xprint, evaluate every argument before formatting
+     * the first one. A later argument may itself print or fail. */
+    if (!strcmp(name, "print")) {
+        if (!record(w, e, BUILTIN, UNIT, PRINT_BEGIN, count))
+            return false;
+        for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
+            enum kind k = kind(ck, ck->ntype[arg]);
+            if (k == UNSUPPORTED || !record(w, e, BUILTIN, UNIT, PRINT_ARG, k))
+                return false;
+        }
+        return record(w, e, BUILTIN, UNIT, PRINT_END, 0);
+    }
+    enum intrinsic op;
+    if (!strcmp(name, "write"))
+        op = PUT;
+    else if (!strcmp(name, "cpuHz"))
+        op = HZ;
+    else if (!strcmp(name, "cpuTicks"))
+        op = TICKS;
+    else if (!strcmp(name, "monotime"))
+        op = CLOCK_READ;
+    else if (!strcmp(name, "nop"))
+        op = NOP;
+    else
+        return false;
+    return record(w, e, BUILTIN, type, op, count);
+}
+
 static bool call(struct writer* w, uint32_t n, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     const struct node* e = &nodes[n];
     uint32_t           b = builtin_of(ck, n);
+    if (b && w->program)
+        return builtin(w, e, b, type);
     if (b) {
         const char* name = sys_at(b)->name;
         if (!e->b || nodes[e->b].next)
@@ -154,15 +283,22 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
             && record(w, e, INTEXT, INT, 0, source);
     }
     uint32_t d = names_lookup(ck, nodes[e->a].tok);
-    for (uint32_t i = 0; i < FUNCTIONS; i++) {
-        if (w->entry[i] != d)
-            continue;
-        for (uint32_t arg = e->b; arg; arg = nodes[arg].next)
-            if (!expression(w, arg))
-                return false;
-        return record(w, e, CALL, type, i + 1, count_list(ck, e->b));
+    if (!d || ck->defs[d].kind != D_FN || !ck->defs[d].in_prog)
+        return false;
+    /* Discover the direct-call graph from the root. The checker includes
+     * implicit printer functions too. Those are handled by BUILTIN. */
+    uint32_t i = 0;
+    while (i < w->nentry && w->entry[i] != d)
+        i++;
+    if (i == w->nentry) {
+        if (!w->program || i == CALLEES)
+            return false;
+        w->entry[w->nentry++] = d;
     }
-    return false;
+    for (uint32_t arg = e->b; arg; arg = nodes[arg].next)
+        if (!expression(w, arg))
+            return false;
+    return record(w, e, CALL, type, i + 1, count_list(ck, e->b));
 }
 
 static bool body(struct writer* w, uint32_t n, bool discard) {
@@ -188,23 +324,118 @@ static bool binary(struct writer* w, const struct node* e, enum kind type) {
     enum op op;
     switch (k) {
         case T_PLUS:
-            if (type != INT)
+            if (!w->program && type != INT)
                 return false;
             op = ADD;
             break;
-        case T_EQEQ: op = EQ; break;
-        case T_NE:   op = NE; break;
-        case T_LT:   op = LT; break;
-        case T_LE:   op = LE; break;
-        case T_GT:   op = GT; break;
-        case T_GE:   op = GE; break;
-        default:     return false;
+        case T_MINUS:   op = SUB; break;
+        case T_STAR:    op = MUL; break;
+        case T_SLASH:   op = DIV; break;
+        case T_PERCENT: op = REM; break;
+        case T_AMP:     op = BITAND; break;
+        case T_BAR:     op = BITOR; break;
+        case T_CARET:   op = BITXOR; break;
+        case T_SHL:     op = SHL; break;
+        case T_SHR:     op = SHR; break;
+        case T_EQEQ:    op = EQ; break;
+        case T_NE:      op = NE; break;
+        case T_LT:      op = LT; break;
+        case T_LE:      op = LE; break;
+        case T_GT:      op = GT; break;
+        case T_GE:      op = GE; break;
+        default:        return false;
     }
+    if (op >= SUB && !w->program)
+        return false;
     return expression(w, e->b) && record(w, e, op, type, 0, 0);
 }
 
+/* lang/ccall.c run_emit: push adjacent calls whose result is ignored.
+ * Only immutable literal data can be queued until the doorbell. */
+static enum intrinsic pushable(struct writer* w, uint32_t n) {
+    struct checker*    ck = w->ck;
+    const struct node* e = &ck->u->nodes[n];
+    if (!w->program || e->kind != N_CALL)
+        return 0;
+    uint32_t b = builtin_of(ck, n);
+    if (!b)
+        return 0;
+    const char* name = sys_at(b)->name;
+    if (!strcmp(name, "nop"))
+        return PUSH_NOP;
+    if ((!strcmp(name, "write") && str_literal_tok(ck, e->b))
+        || (!strcmp(name, "print") && print_is_literal(ck, e->b)))
+        return PUSH_WRITE;
+    return 0;
+}
+
+static bool block(struct writer* w, uint32_t n) {
+    const struct node* nodes = w->ck->u->nodes;
+    uint32_t           mark = w->depth;
+    uint32_t           i = 0;
+    for (uint32_t s = nodes[n].b; s; s = nodes[s].next) {
+        i++;
+        if (n == w->top)
+            w->statement = i;
+        if (pushable(w, s) && pushable(w, nodes[s].next)) {
+            for (;;) {
+                enum intrinsic push = pushable(w, s);
+                if (push == PUSH_WRITE && !string_literal(w, &nodes[s], nodes[s].b, true))
+                    return false;
+                if (!record(w, &nodes[s], BUILTIN, UNIT, push, push == PUSH_WRITE))
+                    return false;
+                if (!pushable(w, nodes[s].next))
+                    break;
+                s = nodes[s].next;
+                i++;
+            }
+            if (!record(w, &nodes[s], BUILTIN, UNIT, FLUSH, 0))
+                return false;
+        } else if (!body(w, s, nodes[s].next != 0)) {
+            return false;
+        }
+    }
+    w->depth = mark;
+    return true;
+}
+
+/* An ignored NOP in a loop of NOPs is pushed for each iteration. A
+ * single flush follows the loop. Reading the NOP forces a sync call. */
+static bool loop(struct writer* w, const struct node* e) {
+    const struct node* nodes = w->ck->u->nodes;
+    uint32_t           mark = w->depth;
+    uint32_t           block = e->kind == N_LOOP ? e->a : e->b;
+    bool               counted = e->kind == N_FOR;
+    if (counted) {
+        const struct node* range = &nodes[e->a];
+        if (range->kind != N_RANGE || !expression(w, range->a) || !expression(w, range->b)
+            || !record_binding(w, e, FOR, INT))
+            return false;
+    } else if (
+        !w->program || !record(w, e, LOOP, UNIT, 0, 0)
+        || !(e->kind == N_LOOP ? record(w, e, LITERAL, BOOL, 0, 1) : expression(w, e->a))
+        || !record(w, e, LOOP_COND, UNIT, 0, 0))
+    {
+        return false;
+    }
+    uint32_t first = nodes[block].b;
+    bool     pushed = first != 0;
+    for (uint32_t s = first; pushed && s; s = nodes[s].next)
+        pushed = pushable(w, s) == PUSH_NOP;
+    if (pushed) {
+        for (uint32_t s = first; s; s = nodes[s].next)
+            if (!record(w, &nodes[s], BUILTIN, UNIT, PUSH_NOP, 0))
+                return false;
+    } else if (!body(w, block, true)) {
+        return false;
+    }
+    w->depth = mark;
+    return record(w, e, counted ? END_FOR : END_LOOP, UNIT, 0, 0)
+        && (!pushed || record(w, e, BUILTIN, UNIT, FLUSH, 0));
+}
+
 /* Recursion follows the parsed expression tree, bounded by PARSE_DEPTH_MAX. */
-static bool expression(struct writer* w, uint32_t n) {
+static bool emit_expression(struct writer* w, uint32_t n) {
     struct checker*    ck = w->ck;
     const struct unit* u = ck->u;
     const struct node* e = &u->nodes[n];
@@ -212,19 +443,16 @@ static bool expression(struct writer* w, uint32_t n) {
     enum kind          type = kind(ck, ck->ntype[n]);
     uint32_t           mark = w->depth;
     switch (e->kind) {
-        case N_BLOCK:
-            for (uint32_t s = e->b; s; s = u->nodes[s].next) {
-                if (!body(w, s, u->nodes[s].next != 0))
-                    return false;
-            }
-            w->depth = mark;
-            return true;
+        case N_BLOCK:    return block(w, n);
         case N_FOR:
-            if (a->kind != N_RANGE || !expression(w, a->a) || !expression(w, a->b)
-                || !record_binding(w, e, FOR, INT) || !body(w, e->b, true))
-                return false;
-            w->depth = mark;
-            return record(w, e, END_FOR, UNIT, 0, 0);
+        case N_LOOP:
+        case N_WHILE:    return loop(w, e);
+        case N_BREAK:    return w->program && record(w, e, BREAK, UNIT, 0, 0);
+        case N_CONTINUE: return w->program && record(w, e, CONTINUE, UNIT, 0, 0);
+        case N_ASSERT:
+        case N_PANIC:
+            return w->program && expression(w, e->a)
+                && record(w, e, BUILTIN, UNIT, e->kind == N_ASSERT ? ASSERT : PANIC, 1);
         case N_IF:
             if (!expression(w, e->a) || !record(w, e, IF, type, 0, 0)
                 || !body(w, e->b, type == UNIT))
@@ -256,7 +484,7 @@ static bool expression(struct writer* w, uint32_t n) {
                 return local(w, a, SET, kind(ck, ck->ntype[e->a]));
             return a->kind == N_INDEX && expression(w, a->a) && expression(w, a->b)
                 && record(w, a, STORE, UNIT, 0, 0);
-        case N_CALL: return w->app && call(w, n, type);
+        case N_CALL: return (w->app || w->program) && call(w, n, type);
         case N_FIELD:
             if (w->app && kind(ck, ck->ntype[e->a]) == PAIR)
                 return expression(w, e->a)
@@ -265,11 +493,29 @@ static bool expression(struct writer* w, uint32_t n) {
                 && record(w, e, LEN, type, 0, 0);
         case N_INDEX:
             return expression(w, e->a) && expression(w, e->b) && record(w, e, LOAD, type, 0, 0);
-        case N_NAME:   return local(w, e, LOCAL, type);
+        case N_STR:  return w->program && string_literal(w, e, n, false);
+        case N_NAME: {
+            if (!w->program || u->tok_local[e->tok])
+                return local(w, e, LOCAL, type);
+            uint32_t d = names_lookup(ck, e->tok);
+            if (!d || ck->defs[d].kind != D_CONST)
+                return false;
+            if (type == STR)
+                return string_literal(w, e, n, false);
+            return (type == BOOL || type_is_integer(type_scalar(ck, ck->ntype[n])))
+                && record(w, e, LITERAL, type, 0, ck->defs[d].value);
+        }
         case N_BINARY: return binary(w, e, type);
         case N_BOOL:   return record(w, e, LITERAL, type, 0, u->toks[e->tok].kind == T_TRUE);
         case N_UNARY:
-        case N_INT:    {
+            if (w->program && (a->kind != N_INT || a->a))
+                return expression(w, e->a)
+                    && record(w, e, u->toks[e->tok].kind == T_MINUS ? NEG : NOT, type, 0, 0);
+            /* fall through */
+        case N_DEC:
+        case N_INT: {
+            if (w->program && e->kind != N_UNARY && e->a)
+                return record(w, e, LITERAL, type, 0, unit_bits(ck, n));
             uint64_t           value;
             const struct node* num = e->kind == N_UNARY ? a : e;
             if (num->kind != N_INT || num->a || !tok_u64(u, num->tok, &value))
@@ -285,6 +531,13 @@ static bool expression(struct writer* w, uint32_t n) {
     }
 }
 
+static bool expression(struct writer* w, uint32_t n) {
+    bool ok = emit_expression(w, n);
+    if (!ok && !w->unsupported)
+        w->unsupported = w->ck->u->nodes[n].tok;
+    return ok;
+}
+
 static bool function(struct writer* w, uint32_t d, uint32_t id) {
     struct checker*    ck = w->ck;
     const struct node* fn = &ck->u->nodes[ck->defs[d].node];
@@ -292,8 +545,15 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     enum kind          result = kind(ck, type_results(ck, sig->b));
     w->ids = w->depth = 0;
     w->start = ck->u->toks[fn->tok].off;
-    if (fn->flags || !record(w, fn, FN, result, id, 0))
+    w->statement = 1;
+    w->top = fn->c;
+    if (!fn->c || ck->defs[d].nvars || fn->flags || !record(w, fn, FN, result, id, 0))
         return false;
+    if (w->program) {
+        uint32_t tok = ck->defs[d].tok;
+        if (!text(w, fn, NAME, (const uint8_t*)tok_text(ck, tok), tok_len(ck, tok)))
+            return false;
+    }
     uint32_t list = sig->a;
     for (uint32_t p = fn->a; p; p = ck->u->nodes[p].next) {
         if (!record_binding(w, &ck->u->nodes[p], PARAM, kind(ck, ck->types[list].a)))
@@ -305,7 +565,10 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
         return false;
     if (w->app && id == IMPORT)
         w->count = start; /* Retain only the signature after checking the body. */
-    else if (ck->ntype[fn->c] != TY_NEVER && !record(w, &ck->u->nodes[fn->c], RETURN, result, 0, 0))
+    else if (
+        (ck->ntype[fn->c] != TY_NEVER
+         || (w->program && result == UNIT && w->bytes[8 + (w->count - 1) * 16] != RETURN))
+        && !record(w, &ck->u->nodes[fn->c], RETURN, result, 0, 0))
         return false;
     return record(w, fn, END_FN, UNIT, 0, 0);
 }
@@ -358,14 +621,59 @@ static int check_app(struct checker* ck, char* passes, uint32_t entries[FUNCTION
     return 0;
 }
 
-static int export_program(struct checker* ck, char* passes, FILE* file, FILE* control, bool app) {
-    struct writer w = { .ck = ck, .bytes = "N0G1", .app = app };
-    int status = app ? check_app(ck, passes, w.entry) : check_runtime(ck, passes, w.entry);
+static int export_program(
+    struct checker* ck,
+    char*           passes,
+    FILE*           file,
+    FILE*           control,
+    bool            app,
+    bool            program,
+    const char*     root) {
+    struct writer w = { .ck = ck, .bytes = "N0G1", .app = app, .program = program };
+    int           status;
+    if (program) {
+        status = run_program(ck, passes, root, 0, NULL);
+        if (status)
+            return status;
+        if (!ck->root) {
+            ck->def = 0;
+            ck->stmt = 0;
+            check_unresolved(ck, true, "fn main");
+            return 1;
+        }
+        if (ck->defs[ck->root].kind != D_FN || (!root && program_arg(ck, ck->root) != TY_UNIT)) {
+            fputs("unsupported native input: expected parameterless entry\n", stderr);
+            return 1;
+        }
+        for (uint32_t i = 0; i < ck->prog_count; i++) {
+            const struct def* def = &ck->defs[ck->prog[i]];
+            if (def->kind == D_GLOBAL && ck->u->nodes[def->node].b) {
+                fputs("unsupported native input: global initializer\n", stderr);
+                return 1;
+            }
+        }
+        w.entry[w.nentry++] = ck->root;
+    } else {
+        status = app ? check_app(ck, passes, w.entry) : check_runtime(ck, passes, w.entry);
+        w.nentry = app ? FUNCTIONS : 3;
+    }
     if (status)
         return status;
-    for (uint32_t i = 0; i < (app ? FUNCTIONS : 3); i++) {
+    for (uint32_t i = 0; i < w.nentry; i++) {
         if (!function(&w, w.entry[i], i + 1)) {
             char name[DEF_STR_MAX];
+            if (program && w.unsupported) {
+                const struct tok* t = &ck->u->toks[w.unsupported];
+                fprintf(
+                    stderr,
+                    "%s:%u: unsupported native input near %.*s after %u records\n",
+                    def_str(ck, w.entry[i], name),
+                    w.statement,
+                    (int)(t->len > 40 ? 40 : t->len),
+                    ck->u->src + t->off,
+                    w.count);
+                return 1;
+            }
             fprintf(
                 stderr,
                 "%s: unsupported native input or capacity exceeded after %u records\n",
@@ -386,19 +694,24 @@ static int export_program(struct checker* ck, char* passes, FILE* file, FILE* co
 
 int main(int argc, char** argv) {
     bool app = argc > 1 && !strcmp(argv[1], "--app");
-    if (app) {
+    bool program = argc > 1 && !strcmp(argv[1], "--program");
+    if (app || program) {
         argv++;
         argc--;
     }
     if (argc != 3 && (app || argc != 4)) {
-        fputs("usage: export src output [control.c] | export --app src output\n", stderr);
+        fputs(
+            "usage: export src output [control.c] | export --app src output | export --program src "
+            "root output | export --program file.g output\n",
+            stderr);
         return 2;
     }
-    FILE*  output = fopen(argv[2], "wb");
-    FILE*  control = argc == 4 ? fopen(argv[3], "wb") : NULL;
-    size_t unit = run_unit_bytes();
-    char*  arena = malloc(unit + sizeof(struct checker) + run_pass_bytes(RUN_BUILD));
-    if (!output || (argc == 4 && !control) || !arena) {
+    const char* root = program && argc == 4 ? argv[2] : NULL;
+    FILE*       output = fopen(root ? argv[3] : argv[2], "wb");
+    FILE*       control = !program && argc == 4 ? fopen(argv[3], "wb") : NULL;
+    size_t      unit = run_unit_bytes();
+    char*       arena = malloc(unit + sizeof(struct checker) + run_pass_bytes(RUN_BUILD));
+    if (!output || (!program && argc == 4 && !control) || !arena) {
         perror("export");
         return 2;
     }
@@ -407,8 +720,15 @@ int main(int argc, char** argv) {
     run_unit(&u, arena, 1, &err);
     struct checker* ck = (void*)(arena + unit);
     int             status = 1;
-    if (tree_load(&u, argv[1], 0) && !parse(&u) && !check_begin(ck, &u))
-        status = export_program(ck, (char*)(ck + 1), output, control, app);
+    size_t          len = strlen(argv[1]);
+    bool            loaded =
+        program && (!root || (len > 2 && !strcmp(argv[1] + len - 2, ".g")))
+            ? tree_text(&u, argv[1]) && tree_load(&u, "src", 1)
+            : tree_load(&u, argv[1], 0);
+    if (!loaded)
+        status = 2;
+    else if (!parse(&u) && (!check_begin(ck, &u) || program))
+        status = export_program(ck, (char*)(ck + 1), output, control, app, program, root);
     free(arena);
     if (control && fclose(control))
         status = 2;

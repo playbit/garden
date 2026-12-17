@@ -238,13 +238,15 @@ fn selectops f ref ssa.Func, l ref Layout = {
   for i in 1..f.nb + 1 {
     let ctrl = f.blocks[i].ctrl
     uses[ctrl] = uses[ctrl] + 1
+    let len = f.lengths[i]
+    uses[len] = uses[len] + 1
   }
   for i in 1..f.nv + 1 {
     let v = f.values[i]
     let b = f.blocks[v.block]
     if v.op == ssa.CALL then continue
     let rhs = f.values[v.b]
-    if v.op != ssa.PHI && v.op >= ssa.LOAD && v.op <= ssa.ADD && uses[v.b] == 1 && rhs.op == ssa.CONST && rhs.imm >= 0 && rhs.imm <= 4095 then l.fold[v.b] = true
+    if v.op != ssa.PHI && v.op >= ssa.LOAD && v.op <= ssa.ADD && (v.op != ssa.ADD || input.width v.ty == 64) && uses[v.b] == 1 && rhs.op == ssa.CONST && rhs.imm >= 0 && rhs.imm <= 4095 then l.fold[v.b] = true
     if b.term == ssa.BRANCH && b.ctrl == i && uses[i] == 1 && i + 1 == b.end && condition v.op >= 0 then l.flags[i] = true
   }
 }
@@ -281,6 +283,10 @@ fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
     call p f l v dst
     return
   }
+  if v.op == ssa.SECOND then {
+    word p (move dst 1)
+    return
+  }
   if v.op == ssa.DATA then {
     relocation p l 0 v.imm dst
     return
@@ -292,6 +298,12 @@ fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
     if !l.fold[i] then constant p dst v.imm
   } else if v.op == ssa.EXTEND then {
     extend p f.values[v.a].ty dst a
+  } else if v.op == ssa.CONVERT then {
+    scalar.convert p v.ty f.values[v.a].ty dst a
+  } else if v.op >= ssa.SUB && v.op <= ssa.REM || v.op == ssa.ADD && input.width v.ty < 64 then {
+    scalar.math p v dst a b
+  } else if v.op >= ssa.BITAND && v.op <= ssa.NOT then {
+    scalar.bitwise p v dst a b
   } else if v.op == ssa.ADD then {
     let checked = i < f.nv && f.values[i + 1].op == ssa.OVERFLOW
     let flags = if checked then u32 0x20000000 else u32 0
@@ -303,12 +315,12 @@ fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
     if l.fold[v.b] then word p (immediate 0x39000000 src a imm) else word p (triple 0x38206800 src a b)
   } else {
     if v.op == ssa.OVERFLOW then {
-      if v.a != i - 1 || f.values[v.a].block != v.block || f.values[v.a].op != ssa.ADD then {
+      if v.a != i - 1 || f.values[v.a].block != v.block || !ssa.checked f.values[v.a] then {
         let _ = fail p BAD_FUNCTION
         return
       }
     } else if l.fold[v.b] then word p (immediate 0xf100001f 0 a imm) else word p (cmp a b)
-    if !l.flags[i] then word p (cset dst (condition v.op))
+    if !l.flags[i] then word p (cset dst (scalar.predicate f i))
   }
 }
 
@@ -324,7 +336,7 @@ fn block p ref Page, f ref ssa.Func, l ref Layout, id int = {
   }
   if p.error != 0 then return
   if b.term == ssa.JUMP then edge p f l id b.yes true else if b.term == ssa.BRANCH then {
-    let cond = condition f.values[b.ctrl].op
+    let cond = scalar.predicate f b.ctrl
     if l.flags[b.ctrl] && f.blocks[b.no].q == 0 then {
       fixup p l b.no (int (u32 cond ^ 1))
       edge p f l id b.yes true
@@ -344,11 +356,17 @@ fn block p ref Page, f ref ssa.Func, l ref Layout, id int = {
     }
   } else if b.term == ssa.RETURN then {
     if b.ctrl != 0 then transfer p l 0 l.plan.loc[b.ctrl]
+    if f.lengths[id] != 0 then transfer p l 1 l.plan.loc[f.lengths[id]]
     if l.app then frame p l true
     word p 0xd65f03c0
   } else if b.term == ssa.TRAP then {
-    if l.app then {
-      constant p 0 b.site
+    if l.app && (f.length == 0 || f.reasons[id] != 0) then {
+      if f.length == 0 then constant p 0 b.site else {
+        relocation p l 0 f.name 0
+        constant p 1 f.length
+        constant p 2 b.site
+        constant p 3 f.reasons[id]
+      }
       relocation p l l.trap 0 0
     }
     word p 0xd4200000
@@ -430,7 +448,16 @@ fn relocation p ref Page, l ref Layout, symbol int, offset int, dst int = {
 }
 
 fn extend p ref Page, ty int, dst int, src int = {
-  if ty == ssa.BYTE then word p (0x53001c00 | u32 src << 5 | u32 dst) else if ty == ssa.I32 then word p (0x93407c00 | u32 src << 5 | u32 dst) else if dst != src then word p (move dst src)
+  let ins = match ty {
+    input.BYTE => u32 0x53001c00
+    input.I8 => u32 0x93401c00
+    input.U16 => u32 0x53003c00
+    input.I16 => u32 0x93403c00
+    input.U32 => u32 0x2a0003e0
+    input.I32 => u32 0x93407c00
+    _ => u32 0
+  }
+  if ty == input.U32 then word p (ins | u32 src << 16 | u32 dst) else if ins != 0 then word p (ins | u32 src << 5 | u32 dst) else if dst != src then word p (move dst src)
 }
 
 fn argument p ref Page, l ref Layout, v ssa.Value, dst int = {

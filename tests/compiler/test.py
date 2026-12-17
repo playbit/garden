@@ -156,7 +156,7 @@ def check(peer, bodies):
     assert request(peer, target, data) == hashlib.sha256(data).digest()
 
 
-def trial(bodies):
+def session(action):
     # Only the parent test cell and init. No Source, build port or persistent disk.
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, tempfile.TemporaryFile() as log:
         path = tmp + "/peer"
@@ -178,22 +178,15 @@ def trial(bodies):
                             raise
                         time.sleep(.02)
                 assert receive(peer, 1) == b"R"
-                check(peer, bodies)
+                action(peer)
                 peer.sendall(bytes(4))
             assert vm.wait(timeout=15) == 0
             log.seek(0)
             output = log.read()
             assert b"compiler: done" in output and b"cc-service:" not in output
             assert b": fault:" not in output
-            arm64.vectors(output)
-            assert output.count(b"passed 77338 cases") == 24
-            allocations = re.findall(rb"app spill slots (\d+) saved mask (\d+)", output)
-            assert len(allocations) == 2 and allocations[0] == allocations[1]
-            assert all(int(n) > 0 for n in allocations[0]), allocations
             assert b"store: 0 commits: 0 blocks written" in output
-            for line in output.splitlines():
-                if line.startswith((b"entry ", b"corpus ", b"app spill slots ")):
-                    print(line.decode())
+            return output
         except BaseException:
             if vm.poll() is None:
                 vm.kill()
@@ -201,6 +194,18 @@ def trial(bodies):
             log.seek(0)
             print(log.read().decode(errors="replace"))
             raise
+
+
+def trial(bodies):
+    output = session(lambda peer: check(peer, bodies))
+    arm64.vectors(output)
+    assert output.count(b"passed 77338 cases") == 24
+    allocations = re.findall(rb"app spill slots (\d+) saved mask (\d+)", output)
+    assert len(allocations) == 2 and allocations[0] == allocations[1]
+    assert all(int(n) > 0 for n in allocations[0]), allocations
+    for line in output.splitlines():
+        if line.startswith((b"entry ", b"corpus ", b"app spill slots ")):
+            print(line.decode())
 
 
 if __name__ == "__main__":

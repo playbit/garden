@@ -24,7 +24,9 @@ Require identical bytes across repeated builds by the **same** compiler.
 **Implemented through N5** in the [experimental compiler](../src/sys/compiler/).
 The [test driver](../tests/compiler/test.py) uses the C checker and
 a private stream of checked functions. G emits a complete runtime page
-or, for [the first app](../tests/compiler/abi.g), a relocatable object.
+or a relocatable object for [the first app](../tests/compiler/abi.g)
+and the integer and string subset of N6. The [suite](../tests/compiler/program.py)
+runs G Hello and counts unsupported programs separately.
 The optimization passes cover the runtime subset. The app path uses
 instruction selection and register allocation directly on verified SSA.
 The test binds one imported function and support for write, exit and

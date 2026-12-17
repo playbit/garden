@@ -1,3 +1,18 @@
+-- Both the internal channel and the peer port have bounded packets.
+-- Announce a successful result only once all bytes have been generated.
+fn publish reply wchan arr byte, bytes str = {
+  var size = arr 4 byte
+  store size 0 (u32 bytes.len)
+  try send reply (copy "")
+  try send reply (copy size[0..4])
+  var pos = 0
+  while pos < bytes.len {
+    let end = if bytes.len - pos > 4000 then pos + 4000 else bytes.len
+    try send reply (copy bytes[pos..end])
+    pos = end
+  }
+}
+
 -- The parent owns the disposable test port. Each compiler cell gets just
 -- a read-only clone of one request and a separate reply channel.
 fn compile request cap Memory, n int, reply wchan arr byte = {
@@ -6,13 +21,22 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
   let mode = int bytes[34]
   let level = int bytes[35]
   let data = bytes[36..n]
-  if level > 4 || mode > 8 || mode >= 7 && level != 0 then {
+  if level > 4 || mode > 9 || mode >= 7 && level != 0 then {
     try send reply (copy "bad compiler test")
     return
   }
   let target = compiler.input.Target { int (load u32 bytes 0), int (load u32 bytes 4), int (load u32 bytes 8), int (load u32 bytes 12), bytes[16..34] }
   if target.header != target.tag.len + 4 + 3 * 15 || target.page <= 0 || target.base % 4 != 0 || target.isa == 0 then {
     try send reply (copy "bad target")
+    return
+  }
+  if mode == 9 then {
+    var obj = compiler.arm64.object.File { }
+    var pool = compiler.ssa.Pool { }
+    let error = compiler.program.encode obj pool data
+    if error.len > 0 then try send reply (copy error) else if !compiler.arm64.object.finish obj pool.bytes[0..pool.n] then try send reply (copy "invalid object") else {
+      publish (clone reply) obj.bytes[0..obj.size]
+    }
     return
   }
   if mode >= 7 then {
@@ -53,8 +77,7 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
       var result = arr 7 byte
       store result 0 (u32 outcome.trap)
       std.blit result[4..7] dst
-      try send reply (copy "")
-      try send reply (copy result[0..7])
+      publish (clone reply) result[0..7]
       return
     }
     if mode == 1 || mode == 2 then {
@@ -74,13 +97,11 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
     }
   }
   if mode == 4 then {
-    try send reply (copy "")
-    try send reply (copy page.bytes[0..page.size])
+    publish (clone reply) page.bytes[0..page.size]
     return
   }
   let digest = sha256 data
-  try send reply (copy "")
-  try send reply (copy digest[0..32])
+  publish (clone reply) digest[0..32]
 }
 
 fn main startup cap Mailbox = {
@@ -106,14 +127,15 @@ fn main startup cap Mailbox = {
     store header 0 (u32 why.len)
     try send tx (copy header[0..4])
     if why.len > 0 then try send tx why else {
-      let data = try recv result
-      store header 0 (u32 data.len)
-      try send tx (copy header[0..4])
-      var pos = 0
-      while pos < data.len {
-        let end = if data.len - pos > 4000 then pos + 4000 else data.len
-        try send tx (copy data[pos..end])
-        pos = end
+      let size = try recv result
+      assert size.len == 4
+      var left = int (load u32 size 0)
+      try send tx size
+      while left > 0 {
+        let chunk = try recv result
+        assert chunk.len > 0 && chunk.len <= left
+        left = left - chunk.len
+        try send tx chunk
       }
     }
     for _ in result { panic "extra compiler reply" }

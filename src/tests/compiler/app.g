@@ -68,7 +68,7 @@ fn compile data str, dump bool, reply wchan arr byte = {
       return
     }
     if dump then {
-      var bytes = arr 24576 byte
+      var bytes = arr 32768 byte
       store bytes 0 f.nb
       store bytes 8 f.nv
       var pos = 16
@@ -80,8 +80,7 @@ fn compile data str, dump bool, reply wchan arr byte = {
         store bytes pos f.values[i]
         pos = pos + 72
       }
-      try send reply (copy "")
-      try send reply (copy bytes[0..pos])
+      publish (clone reply) bytes[0..pos]
       return
     }
     if id == 2 then checkcalls f
@@ -96,6 +95,5 @@ fn compile data str, dump bool, reply wchan arr byte = {
     return
   }
   print "app spill slots " obj.slots " saved mask " obj.saved "\n"
-  try send reply (copy "")
-  try send reply (copy obj.bytes[0..obj.size])
+  publish (clone reply) obj.bytes[0..obj.size]
 }

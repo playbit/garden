@@ -1,0 +1,206 @@
+"""Compare checked language fixtures and Garden programs with the native path.
+
+Each exported program must compile and link. For a runnable program build a
+separate C control only after the native link succeeds. An unsupported case
+never gets a substitute executable. Keep a per-case report in the build tree.
+"""
+from collections import Counter
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import subprocess
+
+import hello
+
+OUT = hello.BUILD / "suite"
+LANG = Path("lang/test")
+EXPORT = hello.BUILD / "export"
+FAULT = "(a fault record)"
+PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
+
+
+@dataclass
+class Case:
+    name: str
+    args: tuple
+    output: tuple = ()
+    error: str = ""
+    code: int = 0
+    check_only: bool = False
+
+
+def markers(path, key):
+    return tuple(re.findall(r"^-- " + key + r": (.*)$", path.read_text(), re.M))
+
+
+def language():
+    for path in sorted(LANG.glob("*.g")):
+        want = markers(path, "expect")
+        if not want:  # formatting only
+            assert markers(path, "fmt"), path
+            continue
+        if want in (("ok",), ("same",)):
+            want = markers(path, "build")
+        only = markers(path, "only")
+        yield Case("lang." + path.stem, (path, *only), markers(path, "run"),
+                   "".join(line + "\n" for line in want), int(bool(want)), bool(only))
+
+    # Include tree compilation commands and negative diagnostics. Successful
+    # tree check/hash/fmt/list commands are frontend tests, not programs.
+    for path in sorted(LANG.glob("*/expect")):
+        for block in re.split(r"^\$ ", path.read_text(), flags=re.M)[1:]:
+            lines = block.splitlines(keepends=True)
+            cmd, *root = lines[0].split()
+            if cmd not in ("check", "build", "cc"):
+                continue
+            code = int(lines[1].split()[1]) if len(lines) > 1 else 0
+            if cmd == "check" and not code:
+                continue
+            name = ".".join(["tree", path.parent.name, cmd, *root])
+            yield Case(name, (path.parent, *root), error="".join(lines[2:]), code=code)
+
+
+def programs():
+    mains = subprocess.check_output(["_build/lang", "mains", "src"], text=True)
+    for main in mains.splitlines():
+        path = Path("src", *main.split(".")[:-1]).with_suffix(".g")
+        yield Case("src." + main, ("src", main), markers(path, "run"))
+
+
+def scalars():
+    path = Path("tests/compiler/scalars.g")
+    yield Case("scalar.widths", (path,), markers(path, "run"))
+    # Keep the first failure in a discarded value, ahead of an observable
+    # write and a second trap. Use parameters to exercise dynamic checks.
+    traps = [
+        ("add", "i8", "127", "x + 1", "overflow"),
+        ("sub", "byte", "0", "x - 1", "overflow"),
+        ("mul", "i16", "256", "x * x", "overflow"),
+        ("mul64", "u64", "4294967296", "x * x", "overflow"),
+        ("neg", "i32", "(-2147483648)", "-x", "overflow"),
+        ("quot", "int", "(-9223372036854775808)", "x / -1", "overflow"),
+        ("rem", "i8", "(-128)", "x % -1", "overflow"),
+        ("zero", "u32", "0", "1 / x", "division by zero"),
+        ("shift", "u16", "16", "1 << x", "shift by the width or more"),
+        ("narrow", "int", "128", "i8 x", "i8 out of range"),
+        ("negative", "int", "(-1)", "u64 x", "u64 out of range"),
+        ("wide", "u64", "9223372036854775808", "int x", "int out of range"),
+    ]
+    for name, ty, value, expr, msg in traps:
+        path = OUT / f"scalar.{name}.g"
+        path.write_text(f'''fn trap x {ty} = {{
+  write "before\\n"
+  let _ = {expr}
+  write "after\\n"
+  assert false
+}}
+fn main = {{ trap {value} }}
+''')
+        yield Case("scalar." + name, (path,), ("before", "trap:2 " + msg, FAULT))
+
+
+def control(case):
+    obj = OUT / (case.name + ".control.o")
+    with obj.with_suffix(".c").open("wb") as f:
+        subprocess.run(["_build/lang", "build", *case.args], stdout=f, check=True)
+    return hello.link(obj)
+
+
+def observe(elf, expected):
+    fault = expected[-1] in (FAULT, PANIC)
+    log = hello.run(elf, fault)
+    elf.with_suffix(".log").write_text(log)
+    bounds = None
+    if expected[-1] == PANIC:
+        symbols = subprocess.check_output([hello.LLVM / "llvm-nm", "-S", elf], text=True)
+        name = "co_main" if elf.stem.endswith(".control") else "cell_main"
+        symbol = re.search(r"^([0-9a-f]+) ([0-9a-f]+) [Tt] " + name + "$", symbols, re.M)
+        assert symbol, name
+        begin, size = (int(s, 16) for s in symbol.groups())
+        bounds = begin, begin + size
+    return output(log, expected, bounds)
+
+
+def output(log, expected, main_bounds=None):
+    fault = expected[-1] in (FAULT, PANIC)
+    start = re.search(r"^bedrock: cell 0: /garden/.* shared\n", log, re.M)
+    assert start, log
+    text, sep, rest = log[start.end():].partition("bedrock: cell 0: ")
+    assert sep and rest.startswith("fault: BRK" if fault else "exit 0:"), rest
+    if expected[-1] == PANIC:
+        pc = int(re.search(r"elr=(0x[0-9a-f]+)", rest)[1], 16)
+        assert main_bounds and main_bounds[0] <= pc < main_bounds[1], (hex(pc), main_bounds)
+    lines = expected[:-1] if fault else expected
+    # Both outputs must match the entire transcript, including newlines.
+    # Only decimal fields explicitly declared variable may differ.
+    pattern = re.escape("".join(line + "\n" for line in lines))
+    for slot in ("<ms>", "<ns>"):
+        pattern = pattern.replace(slot, r"\d+")
+    assert re.fullmatch(pattern, text), (lines, text)
+    return text
+
+
+def test(case, compile, row):
+    if len(case.args) == 1 and case.args[0].is_dir():
+        row["reason"] = "whole-tree diagnostic without a program root"
+        return "unsupported"
+    path = OUT / (case.name + ".in")
+    p = subprocess.run([EXPORT, "--program", *case.args, path], capture_output=True, text=True)
+    if p.returncode == 1 and "unsupported native input" in p.stderr:
+        row["reason"] = p.stderr.rstrip()
+        return "unsupported"
+    assert (p.returncode, p.stderr) == (case.code, case.error), (case.code, case.error, p.returncode, p.stderr)
+    if case.code:
+        assert not path.stat().st_size
+        return "diagnostic"
+    if case.check_only:
+        return "checked"
+    obj = path.with_suffix(".o")
+    obj.write_bytes(compile(path.read_bytes()))
+    elf = hello.link(obj)
+    if not case.output:
+        return "linked"
+    row["control"] = observe(control(case), case.output)
+    row["native"] = observe(elf, case.output)
+    return "ran"
+
+
+def run(compile):
+    OUT.mkdir(parents=True, exist_ok=True)
+    rows = {}
+    for case in [*language(), *programs(), *scalars()]:
+        assert case.name not in rows, case
+        row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output))
+        if case.output:
+            row["expected"] = case.output
+        try:
+            row["status"] = test(case, compile, row)
+        except (AssertionError, subprocess.SubprocessError) as e:
+            row.update(status="failed", reason=str(e))
+            print("FAILED", case.name, str(e)[-900:], flush=True)
+    report = OUT / "results.json"
+    report.write_text(json.dumps(rows, indent=2) + "\n")
+    for group in ("lang", "tree", "src", "scalar"):
+        items = [row for name, row in rows.items() if name.startswith(group + ".")]
+        print(group, len(items), "negative", sum(r["negative"] for r in items),
+              "runnable", sum(r["runnable"] for r in items),
+              dict(Counter(r["status"] for r in items)))
+    print("Native suite report", report)
+    # Freeze the first increment. Report unsupported inputs beyond that
+    # subset explicitly and fail on any regression within it.
+    required = {
+        "lang." + name for name in ("build_bits", "build_monotime", "build_points",
+                                    "comments", "roots_bound_unused", "stacks_literal",
+                                    "build_main_pending", "check_only")
+    }
+    required.update(("tree.hash_units_a.cc.app.main", "tree.hash_units_b.cc.app.main",
+                     "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
+                     "src.tests.entry_empty.main", "src.tests.hello.main", "src.tests.panic.main"))
+    required.update(name for name in rows if name.startswith("scalar."))
+    required.update(name for name, r in rows.items()
+                    if r["negative"] and name.startswith("lang.err_"))
+    assert not [n for n, r in rows.items() if r["status"] == "failed"], report
+    missing = [n for n in sorted(required) if n not in rows or rows[n]["status"] == "unsupported"]
+    assert not missing, missing
+    return rows

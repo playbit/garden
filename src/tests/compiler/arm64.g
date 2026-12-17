@@ -1,6 +1,6 @@
 -- A single corpus shared with the independent assembler check.
 fn run target sys.compiler.input.Target = {
-  use sys.compiler.arm64 sys.compiler sys.compiler.ssa
+  use sys.compiler.arm64 sys.compiler sys.compiler.ssa sys.compiler.arm64.scalar sys.compiler.input
   var p = arm64.Page { }
   assert arm64.begin p target
   arm64.word p (arm64.move 30 0)
@@ -41,6 +41,12 @@ fn run target sys.compiler.input.Target = {
   assert arm64.stack 4 0 true == 0 && arm64.stack 32768 0 true == 0
   arm64.extend p ssa.I32 30 0
   arm64.extend p ssa.BYTE 0 30
+  scalar.math p { op = ssa.REM, ty = ssa.INT } 8 9 10
+  scalar.math p { op = ssa.MUL, ty = ssa.INT } 9 9 10
+  scalar.math p { op = ssa.MUL, ty = input.U64 } 10 9 10
+  scalar.math p { op = ssa.SUB, ty = input.I16 } 8 9 10
+  scalar.convert p input.U32 ssa.INT 8 8
+  scalar.bitwise p { op = ssa.SHL, ty = ssa.BYTE } 10 9 10
   var c = arm64.Copies { }
   arm64.assign c 3 4
   arm64.assign c 4 5

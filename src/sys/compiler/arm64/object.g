@@ -16,7 +16,7 @@ type File = rec
   text int,
   names arr 1024 byte,
   used int,
-  symbols arr 33 Symbol,
+  symbols arr 65 Symbol,
   count int,
   refs arr 256 Relocation,
   nr int,
