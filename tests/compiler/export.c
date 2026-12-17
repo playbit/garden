@@ -652,14 +652,19 @@ static bool release(struct writer* w, const struct node* e, uint32_t mark) {
 /* The resolver numbers a reference by its stack position. Assign permanent
  * numbers even to bindings whose positions are later reused. */
 static bool record_binding(struct writer* w, const struct node* e, enum op op, enum kind type) {
-    if (w->ids == LOCALS || w->depth == LOCALS)
+    const struct node* nodes = w->ck->u->nodes;
+    uint32_t           n = e->kind == N_LET ? e->a : (uint32_t)(e - nodes);
+    /* The resolver reserves an implicit it position at a nameless call
+     * argument, even if it is a value block. Respect those positions. */
+    uint32_t rank = 0;
+    for (uint32_t h = nodes[n].d; h && rank < LOCALS; h = nodes[h].d)
+        rank++;
+    if (w->ids == LOCALS || rank == LOCALS || rank < w->depth)
         return false;
+    while (w->depth < rank)
+        w->local[++w->depth] = 0;
     w->local[++w->depth] = ++w->ids;
-    uint32_t dest = 0;
-    if (op == PARAM || op == LET) {
-        uint32_t n = e->kind == N_LET ? e->a : (uint32_t)(e - w->ck->u->nodes);
-        dest = destination(w, n);
-    }
+    uint32_t dest = op == PARAM || op == LET ? destination(w, n) : 0;
     w->destination[w->ids] = dest;
     w->declared[w->ids] = type;
     return record(w, e, op, type, w->ids, op == PARAM ? dest : 0)
@@ -2044,6 +2049,55 @@ static bool assign_owner(struct writer* w, uint32_t n) {
         && record(w, e, STORE_REF, UNIT, 0, pointer);
 }
 
+/* A tuple of variable-size parts may be split directly into names.
+ * Evaluate left to right, then copy each to its checked binding
+ * slot while the statement still owns its temporaries. */
+static bool split_tuple(struct writer* w, const struct node* e, uint32_t tuple) {
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    uint32_t           src = e->b, mark = w->depth;
+    if (nodes[src].kind == N_BLOCK) {
+        src = nodes[src].b;
+        while (nodes[src].next) {
+            if (!body(w, src, true))
+                return false;
+            src = nodes[src].next;
+        }
+    }
+    if (nodes[src].kind != N_MULTI)
+        return false;
+    uint32_t values[LOCALS], count = 0;
+    uint32_t list = ck->types[tuple].a;
+    for (uint32_t a = nodes[src].a; a; a = nodes[a].next) {
+        if (!list || count == LOCALS)
+            return false;
+        uint32_t t = ck->types[list].a;
+        if (has_handle(w->st, t) || !value(w, a, t, false) || w->ids == LOCALS)
+            return false;
+        values[count++] = ++w->ids;
+        if (!record(w, &nodes[a], LET, wire_type(w, t), w->ids, 0))
+            return false;
+        list = ck->types[list].b;
+    }
+    if (list || !release(w, e, mark))
+        return false;
+    w->depth = mark;
+    list = ck->types[tuple].a;
+    uint32_t i = 0;
+    for (uint32_t p = e->a; p; p = nodes[p].next) {
+        if (!list || i == count)
+            return false;
+        enum kind ty = wire_type(w, ck->types[list].a);
+        uint32_t  slot = destination(w, p);
+        if (!record(w, &nodes[p], LOCAL, ty, values[i++], 0)
+            || (slot && !record(w, &nodes[p], COPY, ty, slot, ty))
+            || !record_binding(w, &nodes[p], LET, ty))
+            return false;
+        list = ck->types[list].b;
+    }
+    return !list;
+}
+
 /* Recursion follows the parsed expression tree, bounded by PARSE_DEPTH_MAX. */
 static bool emit_expression(struct writer* w, uint32_t n) {
     struct checker*    ck = w->ck;
@@ -2125,6 +2179,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 uint32_t tuple = ck->ntype[e->b];
                 if (!w->program || ck->types[tuple].kind != TY_TUPLE)
                     return false;
+                if (tinfo_get(w->st, tuple, 0)->tuple_parts)
+                    return split_tuple(w, e, tuple);
                 uint32_t tmp = temporary(w, e->b), index = 0;
                 uint32_t l = ck->types[tuple].a;
                 for (uint32_t p = e->a; p; p = u->nodes[p].next) {

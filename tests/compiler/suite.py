@@ -383,7 +383,7 @@ def run(compile):
                      "lang.build_in", "lang.build_global_handles", "lang.build_typed_map"))
     required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))
     required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
-    required.update(("lang.build_blank", "lang.suspends", "tree.tree_full.cc.a.b.main",
+    required.update(("lang.build_blank", "lang.suspends", "lang.stacks_sinks", "tree.tree_full.cc.a.b.main",
                      "src.tests.memory.main", "src.tests.slice_bench.main"))
     required.update(("lang.build_select", "lang.build_until"))
     required.update(("lang.build_chan", "lang.build_co", "lang.build_const", "lang.build_global_wait",
