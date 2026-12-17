@@ -887,28 +887,35 @@ static int64_t local_blob(struct cell_asset_entry* entry, const uint8_t** bytes)
     return r;
 }
 
+static const uint8_t* boot_blob(const struct cell_asset_catalog* src, struct cell_asset_entry* e) {
+    const uint8_t* bytes = cell_asset(src, e->blob, &e->length);
+    if (bytes)
+        return bytes;
+    bytes = cell_asset_find(src, e->blob, &e->length, 1);
+    if (bytes)
+        e->length |= CELL_ASSET_DESCRIPTOR;
+    return bytes;
+}
+
 /* A private frozen catalog needs a sole holder at publication and again
  * at independent start. Pack only the slots required by that recipient.
  * Only stage asks for the exact size and may read from the filesystem. */
-static int64_t pack_blobs(
-    struct boot_blobs* set, const struct cell_asset_catalog* src, uint64_t* prepared_size) {
+static int64_t pack_blobs(struct boot_blobs* set, uint64_t* prepared_size) {
     const uint8_t* bodies[SYS_ASSETS_MAX] = { 0 };
     int64_t        handles[SYS_ASSETS_MAX] = { 0 };
     uint64_t       n = cell_asset_table_size(set->count);
     int64_t        r = 0;
     for (uint32_t i = 0; i < set->count; i++) {
         struct cell_asset_entry* e = &set->entries[i];
-        bodies[i] = cell_asset(src, e->blob, &e->length);
+        /* Live stage can reuse the current build without an attached fs. */
+        bodies[i] = boot_blob(&retained, e);
+        if (!bodies[i] && prepared_size)
+            bodies[i] = boot_blob(&catalog, e);
         if (!bodies[i]) {
-            bodies[i] = cell_asset_find(src, e->blob, &e->length, 1);
-            if (bodies[i])
-                e->length |= CELL_ASSET_DESCRIPTOR;
-            else {
-                r = prepared_size ? local_blob(e, &bodies[i]) : INIT_E_ASSETS;
-                if (r < 0)
-                    goto done;
-                handles[i] = r;
-            }
+            r = prepared_size ? local_blob(e, &bodies[i]) : INIT_E_ASSETS;
+            if (r < 0)
+                goto done;
+            handles[i] = r;
         }
         n += (e->length & CELL_ASSET_DESCRIPTOR) ? 64 : e->length;
         if (n > INIT_BINARY_MAX) {
@@ -965,7 +972,7 @@ static int64_t binary_assets(
     if (retained_leaf && cell_public_assets(&retained, &m, descriptors)) {
         struct boot_blobs set = { 0 };
         cell_assert(require_blobs(&set, &m) == 0);
-        return pack_blobs(&set, &retained, NULL);
+        return pack_blobs(&set, NULL);
     }
     private_program_assets |= catalog_entry;
     return blob_table(&m, remote, installed_ok);
@@ -5590,7 +5597,7 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
         if (h->program_count == BOOT_PROGRAMS_MAX)
             return INIT_E_TOOBIG;
         uint64_t size;
-        int64_t  mem = pack_blobs(&blobs, &catalog, &size);
+        int64_t  mem = pack_blobs(&blobs, &size);
         if (mem < 0)
             return mem;
         struct cell_asset_catalog checked;

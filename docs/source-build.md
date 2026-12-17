@@ -445,7 +445,8 @@ descriptors from `tools/system-ranges.txt`, one hex descriptor per line.
 
 For [C-owned source slots](store.md#the-boot-space), staging builds the
 same catalog from the distinct IDs in the verified manifests, in first
-encounter order. An ID outside the image must name a complete local
+encounter order. Live staging reuses verified entries from the current
+build. An ID in neither catalog must name a complete local
 public v1 blob that fits a single filesystem `SHARE_MAP` (2 MiB). Init
 checks each copied body against its ID before storing the frozen bytes.
 An installed range retains its declaration only. Bootstrap access to

@@ -58,3 +58,25 @@ keeping the image catalog for sharing. The [original measurements](boot-assets.m
 of cold time and memory used a different first cell. The separate G
 bootstrap and on-demand provisioning remain work before shrinking the
 default loader.
+
+## Desktop check
+
+At `2d8835f8`, stage the six-second `sys.desktop.root.run` wrapper in
+`tests/boot-source.py` over a copy of `src` without tests, C or `.base`.
+Use the built Bedrock and Source digests in `platform.g`, leaving Home
+unchanged. Collect and halt management. Run the following once with
+the five-entry archive above and once with `_build/loader.cpio`.
+
+```sh
+GARDEN_BUILD_PORT=0 _build/vzrun _build/linux/Image "$archive" \
+  "console=hvc0 driver_async_probe=virtio-pci system=$root" \
+  2048 4 "disk=$disk" gpu=1 timeout=20
+```
+
+Both boots presented Home, composited the first frame, signaled root
+readiness and exited with status zero from init. Both started seven
+cells. The trace showed init, the root, Source, clipboard, GPU relay,
+gateway and Home. The root runs the compositor. This desktop asks for
+Source even without a build service. The build retained the same
+6,696,400-byte catalog after collection. The small archive can therefore
+run a real display workload as well as the headless test.
