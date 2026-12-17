@@ -31,6 +31,12 @@ $(B)/native/context.o: tests/compiler/context.S tests/compiler/hello.mk Makefile
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@
 
+$(B)/native/offer.bin: tests/compiler/offer.c $(APP_OBJS) tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h
+	@mkdir -p $(@D)
+	@$(APP_CC) -c $< -o $(@:.bin=.o)
+	@$(APP_LD) $(APP_OBJS) $(@:.bin=.o) -o $(@:.bin=.elf)
+	@$(OBJCOPY) -O binary $(@:.bin=.elf) $@
+
 # The C control already has the strong definition of cell_stack_count.
 NATIVE_SUPPORT := $(if $(NATIVE_CONTROL),,$(B)/native/support.o $(B)/native/stack.o $(B)/native/codec.o $(B)/native/persist.o $(B)/native/coro.o $(B)/native/context.o)
 .PHONY: native-link

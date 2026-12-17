@@ -193,7 +193,8 @@ enum intrinsic {
     RECORD_RETRY,
     RECORD_DROP,
     RECORD_GRANT,
-    RECORD_MAP
+    RECORD_MAP,
+    MAIL_OFFER
 };
 enum kind {
     UNIT,
@@ -1431,6 +1432,11 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     if (sys_at(b)->special == SB_SOURCEOF)
         return text(w, e, STRING, type, (const uint8_t*)&ck->cfields[e->c], 32);
+    if (!strcmp(name, "std.mailbox.offer")) {
+        uint32_t header = nodes[e->b].next;
+        return read_base(w, e->b) && value(w, header, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
+            && record(w, e, BUILTIN, type, MAIL_OFFER, 2);
+    }
     if (sys_at(b)->special == SB_SPLIT) {
         uint32_t port = e->b;
         while (nodes[port].next)

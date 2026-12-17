@@ -1590,6 +1590,28 @@ static int64_t submit(
     return r;
 }
 
+/* Transfer only the peer end. A failed submit moves neither handle. */
+int64_t app_mail_offer(int64_t control, const void* bytes, uint64_t size) {
+    struct channel* ch = channel_of(control, TX);
+    if (!ch || (!ch->tx && !ch->shared) || size > SYS_MSG_MAX)
+        return SYS_E_INVALID;
+    if (!ch->tx)
+        return SYS_E_CLOSED;
+    const uint32_t duplex = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    static int64_t peer;
+    int64_t        port = cell_channel_create(
+        SYS_CHANNEL_DEPTH, duplex, duplex | SYS_RIGHT_TRANSFER, &peer);
+    if (port < 0)
+        return port;
+    struct sys_attachment gift = { (uint64_t)peer, duplex, SYS_CAP_MOVE };
+    int64_t               r = submit(ch, bytes, size, &gift);
+    if (r >= 0)
+        return port;
+    cell_assert(cell_cap_drop(peer) == 0);
+    cell_assert(cell_cap_drop(port) == 0);
+    return r;
+}
+
 /* how 0 keeps the mapped Memory and sends a read-only clone.
  * how 1 moves the clone supplied by the caller. how 2 consumes
  * a writer, including when Bedrock declines its transfer. */

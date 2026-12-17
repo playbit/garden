@@ -48,6 +48,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
     p.builtin[input.RECORD_DROP] = object.symbol obj "cell_record_drop"
     p.builtin[input.RECORD_GRANT] = object.symbol obj "cell_record_grant"
     p.builtin[input.RECORD_MAP] = object.symbol obj "cell_record_map"
+    p.builtin[input.MAIL_OFFER] = object.symbol obj "app_mail_offer"
   }
   p.builtin[input.WAIT_UNTIL] = object.symbol obj "app_wait_until"
   p.builtin[input.WALLTIME] = object.symbol obj "app_walltime"

@@ -195,6 +195,7 @@ const RECORD_RETRY int = 136
 const RECORD_DROP int = 137
 const RECORD_GRANT int = 138
 const RECORD_MAP int = 139
+const MAIL_OFFER int = 140
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
 const CHANNEL_PAIR int = 66
@@ -303,7 +304,7 @@ type Program = rec
   taskarg int,
   tasks bool,
   records bool,
-  builtin arr 140 int,
+  builtin arr 141 int,
   printers arr 15 int,
   output int,
   quit int,
@@ -423,7 +424,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     return true
   }
   if id == ENCODE || id == DECODE then return codec.check s p.table x
-  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= RECORD_MAP then {
+  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= MAIL_OFFER then {
     if id >= RECORD_MOUNT then {
       if !record.valid s p.table x then return false
       p.records = true

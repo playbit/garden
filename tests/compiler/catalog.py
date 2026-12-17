@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import dependencies
+import hello
 
 ROOT = "tests.prog_spawn.main"
 PEERS = ("src.tests.ask.main", "src.tests.answer.main")
@@ -24,7 +25,8 @@ MESSAGES = "src.tests.compiler.messages.main"
 SENDERS = ("lang.build_bytes", "lang.build_named", "lang.build_order")
 SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair",
           "surface_pointer", "bar_pointer", "image_churn")
-CASES = DEPENDENCIES | {MAILBOX, *FILES, *PEERS, *GRANTS, MESSAGES, *SENDERS}
+OFFER = "lang.build_mailbox"
+CASES = DEPENDENCIES | {OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 
 
@@ -47,6 +49,7 @@ def run(directory, control=False):
     # Cross the compiler boundary in both directions. The same code
     # and boot digests must work for every independently linked child.
     versions = ("", ".control") if control else ("",)
+    offers(directory, versions)
     services(directory, versions)
     scenes(directory, versions)
     for root in versions:
@@ -83,6 +86,19 @@ def run(directory, control=False):
                     lines.append(line)
             assert lines == expected, (paths, lines)
             print("program dependencies and refusals", *paths, flush=True)
+
+
+def offers(directory, versions):
+    # A raw control message carries the peer's new duplex endpoint.
+    observer = hello.BUILD / "offer.bin"
+    subprocess.run(hello.MAKE + [observer], check=True)
+    for variant in versions:
+        client = directory / f"{OFFER}{variant}.bin"
+        log = subprocess.check_output(["./run.sh", "incognito=1", client, observer],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert ": fault:" not in log and log.splitlines().count("offer: header and data") == 1, log[-1600:]
+        assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
+        print("mailbox offer", client, flush=True)
 
 
 def services(directory, versions):

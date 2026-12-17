@@ -3,11 +3,13 @@
 -- SYS_COMMIT_SYNC in cell/sys.h. Publish alone is asynchronous.
 -- Grant writes the size and returns a capability. Map writes a
 -- pointer and returns its length. On error return (code, zero).
+-- A Mailbox offer returns the same optional handle as a grant,
+-- but its first result is zero on success and needs no out pointer.
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
   let fnid = p.builtin[id]
   let n = op.imm
-  if id == input.RECORD_WRITE || id == input.RECORD_EDIT || id == input.RECORD_FINISH || id == input.RECORD_PUBLISH || id == input.RECORD_DROP || id == input.RECORD_GRANT then {
+  if id == input.RECORD_WRITE || id == input.RECORD_EDIT || id == input.RECORD_FINISH || id == input.RECORD_PUBLISH || id == input.RECORD_DROP || id == input.RECORD_GRANT || id == input.MAIL_OFFER then {
     if !holder.unpack f s p (s.count - 1) then return false
   } else if id == input.RECORD_READ || id == input.RECORD_HASH || id == input.RECORD_HASH_STEP then {
     let index = s.count - n + (if id == input.RECORD_HASH_STEP then 1 else 0)
@@ -28,9 +30,10 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     if !invoke f s fnid (n + 1) INT then return false
     aggregate.store_value f s dst (take s)
   } else {
-    let grant = id == input.RECORD_GRANT
-    put s (if grant then dst else out)
-    if !invoke f s fnid (n + 1) INT then return false
+    let offer = id == input.MAIL_OFFER
+    let grant = id == input.RECORD_GRANT || offer
+    if !offer then put s (if grant then dst else out)
+    if !invoke f s fnid (if offer then n else n + 1) INT then return false
     let code = take s
     let zero = aggregate.literal f s 0
     let ok = emit f s { op = (if grant then GT else GE), ty = BOOL, a = code, b = zero }
