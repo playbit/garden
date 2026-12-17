@@ -195,7 +195,7 @@ static const char* const functions[] = {
 };
 enum { FUNCTIONS = sizeof functions / sizeof functions[0], IMPORT = 3 };
 
-enum { RECORDS = 131072, LOCALS = 512, CALLEES = 4096, GLOBALS = 128 };
+enum { RECORDS = 131072, LOCALS = 512, CALLEES = 4096, GLOBALS = 512 };
 /* A block captures the slot map where it is written. It never escapes
  * its enclosing call, and captures IDs, not copies of mutable locals. */
 struct closure {
@@ -580,7 +580,8 @@ static bool layout(struct writer* w) {
             const struct tinfo* elem = tinfo_get(w->st, ty->a, 0);
             if (ty->kind != TY_REF
                 && (elem->shape > SH_HELD
-                    || (elem->has_slice && ty->kind != TY_VEC && ty->kind != TY_FIX)))
+                    || (elem->has_slice && ty->kind != TY_VEC && ty->kind != TY_FIX
+                        && ty->kind != TY_VIEW)))
                 return false;
             if (!put(w, elem->align ? elem->align : 8, PART, wire_type(w, ty->a), 1, ty->b))
                 return false;
@@ -2420,6 +2421,33 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 if (!id)
                     return false;
                 uint32_t t = ck->defs[w->globals[id - 1]].type;
+                if (ck->defs[w->globals[id - 1]].kind == D_PERSIST && is_varsize(w->st, t)
+                    && tinfo_get(w->st, t, 0)->shape >= SH_SIZED)
+                {
+                    uint32_t b = u->nodes[e->b].kind == N_CALL ? builtin_of(ck, e->b) : 0;
+                    if (b && sys_at(b)->special == SB_EMPTY && ck->types[t].kind == TY_VEC)
+                        return read_base(w, e->a)
+                            && record(w, e, TRIM, UNIT, 0, base_type(w, e->a));
+                    /* Constructors write to the stable mapped address.
+                     * The checker's aside takes precedence if the operand
+                     * may read the previous value while constructing it. */
+                    uint32_t dest = SYS_DATA_STACKS_MAX + id;
+                    uint32_t aside = destination(w, n);
+                    if (aside) {
+                        if (!place_value(w, e->b, aside)
+                            || !record(
+                                w, e, COPY, wire_type(w, t), dest, wire_type(w, ck->ntype[e->b])))
+                            return false;
+                    } else if (ck->types[t].kind == TY_PACKED && ck->ntype[e->b] == ck->types[t].a)
+                    {
+                        if (!expression(w, e->b)
+                            || !record(
+                                w, e, COPY, wire_type(w, t), dest, wire_type(w, ck->ntype[e->b])))
+                            return false;
+                    } else if (!place_value(w, e->b, dest))
+                        return false;
+                    return record(w, e, DROP, UNIT, 0, 0);
+                }
                 uint32_t dest = ck->types[t].kind == TY_SLICE ? 0 : global_slot(w, id);
                 return (dest ? place_value(w, e->b, dest) : value(w, e->b, t, false))
                     && record(w, e, SET_GLOBAL, wire_type(w, t), id, 0);
@@ -2658,7 +2686,7 @@ static bool collect_globals(struct writer* w) {
             if (ns && !(ck->gnodes[w->graph[0]].reads & storage_mask(ck, ns)))
                 continue;
             const struct tinfo* info = tinfo_get(w->st, def->type, 0);
-            if (info->shape >= SH_SIZED || info->has_obj)
+            if ((ns && info->shape >= SH_SIZED) || info->has_obj)
                 return false;
         }
         if (w->nglobals == GLOBALS || wire_type(w, def->type) == UNSUPPORTED)
@@ -2675,7 +2703,7 @@ static bool global_layout(struct writer* w) {
         const struct node* e = &ck->u->nodes[def->node];
         uint32_t           tok = def->tok;
         if (def->kind == D_PERSIST) {
-            /* A fixed root keeps the full structural schema alongside
+            /* A root keeps the full structural schema alongside
              * the key, which is relative to the program. */
             char    key[DEF_STR_MAX];
             uint8_t schema[SCHEMA_BYTES_MAX];

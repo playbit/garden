@@ -242,10 +242,13 @@ FAULT_RESTART = "(a fault record; on the next start:)"
 
 
 def restart(expected):
-    return FAULT_RESTART in expected or len(expected) == 2 and expected[1].endswith(", on the next boot")
+    return (FAULT_RESTART in expected or len(expected) == 2 and expected[1].endswith(", on the next boot")
+            or len(expected) == 4 and expected[2].endswith(", on the next boot"))
 
 
 def boots(binaries, expected):
+    if len(expected) == 4 and expected[2].endswith(", on the next boot"):
+        return sequence(binaries, [expected[:2], (expected[2].removesuffix(", on the next boot"), expected[3])])
     if FAULT_RESTART in expected:
         i = expected.index(FAULT_RESTART)
         return sequence(binaries, [(*expected[:i], FAULT), (*expected[i + 1:], FAULT)])
@@ -276,6 +279,20 @@ def sequence(binaries, groups):
 # Each series uses a single binary path and a fresh disk. An older
 # writer must retain fields it cannot name, including after a refusal.
 SCENARIOS = {
+    "chain": [
+        ("chain", ("chain: read back 0 entries of 0 boots, 0 walked back by their links",
+                   "chain: boot 1 committed, 100000 entries")),
+        ("chain", ("chain: read back 100000 entries of 1 boots, 100000 walked back by their links",
+                   "chain: boot 2 committed, 200000 entries")),
+        ("chain_wide", ("persist chain: its object rewritten from an earlier form, 200000 elements, 6400024 bytes, in <n.n> ms",
+                        "chain_wide: read back 200000 entries of 2 boots, 200000 walked back by their links, 0 weighed, 1 start of this form",
+                        "chain_wide: boot 3 committed, 201000 entries")),
+        ("chain", ("persist chain: its object is of a later form than this program's", FAULT)),
+    ],
+    "slice_object": [
+        ("slice_object", ("slice_object: replaced 20 name bytes and 20 score bytes",)),
+        ("slice_object", ("slice_object: reopened Alexandra Richardson de Oliveira",)),
+    ],
     "user": [
         ("user_old", ("user_old: read , age 0", "user_old: committed Ann, age 30")),
         ("user_bad", ("persist user: user has age in its entry where the program has born", FAULT)),
@@ -303,7 +320,11 @@ def upgrade(paths, rows=None):
         expected = [lines for _, lines in seq]
         for order in range(len(paths[names[0]])):
             # Use opposite compilers for old and current definitions.
-            binaries = [paths[n][order if n == names[0] else -1-order] for n in names]
+            # A single-definition reopen still crosses the boundary.
+            if len(set(names)) == 1:
+                binaries = [paths[n][order if i % 2 == 0 else -1-order] for i, n in enumerate(names)]
+            else:
+                binaries = [paths[n][order if n == names[0] else -1-order] for n in names]
             sequence(binaries, expected)
         print(group, len(seq), "boots per order", flush=True)
         if rows is not None:
@@ -311,10 +332,14 @@ def upgrade(paths, rows=None):
                 rows[name].update(status="ran", scenario=group)
 
 
+def root_guard(expected):
+    return expected and expected[0].startswith("root_limit: ") and expected[-1] == FAULT
+
+
 def observe(elf, expected):
     fault = {FAULT: "BRK instruction", PANIC: "BRK instruction",
              WRITE_FAULT: "data abort, lower EL"}.get(expected[-1])
-    log = hello.run(elf, fault)
+    log = hello.run(elf, "data abort, lower EL" if root_guard(expected) else fault)
     elf.with_suffix(".log").write_text(log)
     bounds = None
     if expected[-1] == PANIC:
@@ -374,14 +399,18 @@ def output(log, expected, main_bounds=None, *, control=False):
         # The C and native compilers number intervening functions differently in room.
         assert not live and tuple(seen) == starts, text
         text = "".join(lines)
-    if expected[-1] == WRITE_FAULT:
-        # tests.read_only writes through a clone. Check the write permission
-        # fault and the mapped window even when the store was inlined.
+    if expected[-1] == WRITE_FAULT or root_guard(expected):
+        # Distinguish a write to a read-only clone from a write past a
+        # persistent run. The latter faults on the first guard byte.
         assert sep and rest.startswith("fault: data abort, lower EL\n"), rest
         record = re.search(r"esr=(0x[0-9a-f]+) elr=0x[0-9a-f]+ far=(0x[0-9a-f]+)", rest)
         assert record, rest
         syndrome, address = (int(x, 16) for x in record.groups())
-        assert syndrome == 0x9200004f and 0x8000000000 <= address < 0xc000000000, record
+        if root_guard(expected):
+            assert syndrome == 0x92000046 and 0x810000000000 <= address < 0x810100000000, record
+            assert address % (2 << 20) == 0, record
+        else:
+            assert syndrome == 0x9200004f and 0x8000000000 <= address < 0xc000000000, record
     else:
         assert sep and rest.startswith("fault: BRK" if fault else "exit 0:"), rest
     if expected[-1] == PANIC:
@@ -498,6 +527,9 @@ def run(compile):
                      "src.tests.ride_two.main", "src.tests.room.main"))
     required.update(catalog.CASES)
     required.update(MIGRATIONS)
+    required.update(("lang.build_persist_obj", "lang.stacks_calls", "src.tests.sized.main",
+                     "src.tests.names.main", "src.tests.instances.main"))
+    required.update(("lang.build_persist_shapes", "src.tests.grow_lost.main", "src.tests.root_grow.main", "src.tests.root_limit.main"))
     required.update(("lang.build_persist_link", "lang.build_enum_u32", "lang.persist",
                      "src.tests.slice_user.main", "src.tests.slice_user_old.main"))
     required.update(("lang.build_zero", "lang.stacks_scope"))
@@ -509,6 +541,7 @@ def run(compile):
     required.update(("lang.build_blank", "lang.suspends", "lang.stacks_sinks", "tree.tree_full.cc.a.b.main",
                      "src.tests.memory.main", "src.tests.slice_bench.main"))
     required.add("lang.build_spawn_prog_word")
+    required.add("lang.build_spawn_kinds")
     required.update(("lang.build_prog", "lang.build_prog_pin"))
     required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))

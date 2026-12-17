@@ -18,6 +18,14 @@ fn descriptor f ref Func, s ref Builder, p ref input.Program, ty int = {
 }
 
 fn place f ref Func, s ref Builder, p ref input.Program, ty int, dest int, src int -> bool = {
+  if dest > input.STACKS then {
+    let ptr = aggregate.mapped f s p dest
+    if src == 0 then {
+      if !clear f s p ptr ty then return false
+    } else if !store_part f s p ptr ty src 0 then return false
+    put s ptr
+    return true
+  }
   descriptor f s p ty
   put s (aggregate.literal f s (dest - 1))
   put s (if src == 0 then aggregate.literal f s 0 else src)
@@ -99,10 +107,11 @@ fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   store_part f s p addr op.ty value s.extra[s.count]
 }
 
-fn room f ref Func, s ref Builder, p ref input.Program, n int, stride int -> bool = {
+fn room f ref Func, s ref Builder, p ref input.Program, header int, n int, stride int -> bool = {
+  put s header
   put s n
   put s (aggregate.literal f s stride)
-  if !invoke f s p.split 2 BOOL then return false
+  if !invoke f s p.split 3 BOOL then return false
   let ok = take s
   guard f s ok true 48
   true
@@ -115,7 +124,7 @@ fn push_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     let header = take s
     let n = aggregate.read f s header INT
     let stride = p.table.types[op.ty].size
-    if !room f s p n stride then return false
+    if !room f s p header n stride then return false
     let base = aggregate.address f s header 8
     let slot = emit f s { op = NEXT, ty = PTR, a = base, b = n, imm = stride }
     if !clear f s p slot op.ty then return false

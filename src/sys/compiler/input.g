@@ -231,7 +231,7 @@ type Program = rec
   spaces int,
   space_len int,
   assets int,
-  globals arr 129 Global,
+  globals arr 513 Global,
   ng int,
   last_root int,
   last_bound int,
@@ -465,9 +465,14 @@ fn sequence s ref Check, x Op, t ref layout.Table -> bool = {
   x.ty == elem
 }
 
+-- Slots above the stack range name mapped root destinations.
 fn operation s ref Check, x Op, p ref Program -> bool = {
   let op = x.op
   let ty = x.ty
+  if (op == COPY || op == ZERO || op == BEGIN_MAKE) && x.id > STACKS then {
+    let id = x.id - STACKS
+    if id > p.ng || p.globals[id].slot >= 0 || p.globals[id].ty != ty then return false
+  }
   if op == BREAK || op == CONTINUE then {
     if !p.general || ty != UNIT then return false
     for i in 1..s.depth + 1 {
@@ -488,7 +493,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     } else {
       if ty != g.ty then return false
       if op == INIT_GLOBAL then return !s.started && g.schema == 0 && s.entry == 1 && pop s ty
-      if op == SET_GLOBAL then return pop s ty
+      if op == SET_GLOBAL then return g.slot >= 0 && pop s ty
     }
   } else if p.general && (op >= BEGIN_MAKE && op <= END_PUSH || op == INIT_FIELD && x.imm != 0) then return holder.check s x p.table else if p.general && op == INIT_FIELD then {
     if ty == UNIT || x.id < 1 || x.id > p.table.fields.len || !pop s ty then return false
@@ -499,7 +504,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if layout.dynamic p.table ty || !construct s x p.table then return false
   } else if p.general && op == ZERO then {
     if layout.dynamic p.table ty then {
-      if x.id == 0 || x.id > STACKS then return false
+      if x.id == 0 then return false
     } else if x.id != 0 || !layout.aggregate p.table ty then return false
   } else if p.general && op == ADDR then {
     if x.id == 0 || x.id > LOCALS || s.locals[x.id] != x.imm || !reference p.table ty x.imm then return false
@@ -509,7 +514,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if !reference p.table x.imm ty then return false
   } else if p.general && op == COPY then {
     if layout.dynamic p.table ty then {
-      if x.id == 0 || x.id > STACKS || !pop s (if x.imm == 0 then STR else x.imm) then return false
+      if x.id == 0 || !pop s (if x.imm == 0 then STR else x.imm) then return false
       if !holder.compatible p.table ty x.imm then return false
     } else if x.id != 0 || ty != x.imm || !layout.aggregate p.table ty || !pop s ty then return false
   } else if p.general && (op == EXTEND || op == TRIM) then {
@@ -620,9 +625,12 @@ fn schema ty int -> int = match ty {
 
 -- Place writable roots in a single zero-filled section. A global
 -- with an initialization check has a separate ready byte.
+-- A mapped object keeps its value pointer in the global itself.
+-- No data-stack slot is consumed.
 fn globals data str, p ref Program -> bool = {
   let n = count data
   var i = p.table.end
+  var objects = 0
   while i < n {
     let x = read data i
     if x.op != GLOBAL then break
@@ -631,13 +639,17 @@ fn globals data str, p ref Program -> bool = {
     let dynamic = layout.dynamic p.table x.ty || x.site == 3 && layout.slice p.table x.ty
     if x.imm < 0 || x.imm >= 32 * 65536 || x.imm >= 65536 && x.site != 3 then return false
     let slot = x.imm % 65536
-    if if dynamic then slot <= 0 || slot > STACKS else slot != 0 then return false
     let item = p.table.types[x.ty]
+    let mapped = x.site == 3 && item.shape >= 3
+    if mapped then {
+      objects = objects + 1
+      if objects > 32 || x.imm != 0 then return false
+    } else if if dynamic then slot <= 0 || slot > STACKS else slot != 0 then return false
     p.bss = layout.round p.bss item.alignment
     let g = ref p.globals[x.id]
     g.ty = x.ty
     g.offset = p.bss
-    g.slot = slot
+    g.slot = if mapped then -1 else slot
     g.space = x.imm / 65536
     p.bss = p.bss + (if dynamic then 8 else item.size)
     if x.site == 2 || x.site == 3 then {
@@ -656,7 +668,7 @@ fn globals data str, p ref Program -> bool = {
         i = i + 1
       }
       if x.site == 3 then {
-        if i >= n || item.shape >= 3 || !item.flat && !dynamic then return false
+        if i >= n || !item.flat && !dynamic then return false
         let shape = read data i
         if shape.op != MESSAGE_SCHEMA || shape.ty != STR || shape.id < 1 || shape.id > 4096 then return false
         if g.space == 0 then p.last_root = x.id else p.last_bound = x.id
@@ -671,7 +683,11 @@ fn globals data str, p ref Program -> bool = {
             let tag = int (load byte data (8 + i * 16 + 8))
             if scalar x.ty && (shape.id != 1 || schema x.ty != tag) then return false
             if !scalar x.ty && (tag < 12 || tag > 27) then return false
-            if dynamic && tag != 16 && tag != 18 && tag != 22 && tag != 25 then return false
+            if mapped then {
+              if layout.sequence p.table x.ty then {
+                if tag != (if item.kind == layout.GROW then 21 else 20) then return false
+              } else if tag != 16 && tag != 17 && tag != 22 && tag != 24 && tag != 27 then return false
+            } else if dynamic && tag != 16 && tag != 18 && tag != 22 && tag != 25 then return false
           }
           i = i + 1
         }

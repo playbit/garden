@@ -169,8 +169,10 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
       if item.kind == layout.BUFFER then data = address f s data 8
     }
   }
-  put s (literal f s (dest - 1))
-  if !invoke f s p.stack 1 ty then return false
+  if dest > input.STACKS then put s (mapped f s p dest) else {
+    put s (literal f s (dest - 1))
+    if !invoke f s p.stack 1 ty then return false
+  }
   if source < 0 then {
     store_value f s s.stack[s.count - 1] (literal f s 0)
     return true
@@ -203,7 +205,7 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
     let limit = literal f s elem.offset
     guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = n, b = limit }) true 8
   }
-  if layout.held p.table op.imm && !holder.room f s p n p.table.types[elem.ty].size then return false
+  if layout.held p.table op.imm && !holder.room f s p header n p.table.types[elem.ty].size then return false
   let base = address f s header 8
   let addr = emit f s { op = (if item.kind == layout.BUFFER then ELEMENT else NEXT), ty = PTR, a = base, b = n, imm = p.table.types[elem.ty].size }
   if layout.held p.table op.imm then {
@@ -262,4 +264,10 @@ fn global_value f ref Func, s ref Builder, p ref input.Program, op input.Op -> b
     if flag != 0 && op.op == input.INIT_GLOBAL then store_value f s flag (emit f s { op = CONST, ty = BOOL, imm = 1 })
   } else if dynamic then put s (read f s base PTR) else if op.op == input.GLOBAL_ADDR then put s base else fetch f s p.table base g.ty
   true
+}
+
+fn mapped f ref Func, s ref Builder, p ref input.Program, dest int -> int = {
+  let g = p.globals[dest - input.STACKS]
+  let addr = emit f s { op = GLOBAL, ty = PTR, imm = g.offset }
+  read f s addr PTR
 }

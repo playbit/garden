@@ -590,6 +590,8 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
 -- itself. Keep them on a data stack, separate from the machine stack.
 -- Only allocate snapshots for actual nesting. The checked stream
 -- bounds the depth and guarantees a matching end for each branch.
+-- transfer uses source 0 for a clear. A large fixed global can
+-- exceed the entire task stack, so clear its final address.
 fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, separate bool -> str = {
   if !p.general then {
     let error = input.validate data p
@@ -761,6 +763,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if k == input.INIT_FIELD then {
       if s.count == 0 then return "missing field"
       s.ordinals[s.count - 1] = op.id
+    } else if k == input.ZERO && op.id == 0 && j + 1 < n && (input.read data (j + 1)).op == input.INIT_GLOBAL then {
+      put s 0
     } else if k == input.MAKE || k == input.ZERO then {
       if !aggregate.construct f s p op then return "constructor capacity"
     } else if p.general && op.id == 0 && (k == input.LINK_LOAD || k == input.LINK_STORE) then {

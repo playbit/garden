@@ -247,7 +247,51 @@ def assets(compile):
     assert compile(data) == compile(data)
 
 
+def mapped_root(compile):
+    path = BUILD / "mapped.in"
+    subprocess.run([BUILD / "export", "--program", "src", "tests.grow_lost.main", path], check=True)
+    data = path.read_bytes()
+    root = next(i for i in range(8, len(data), 16) if data[i] == 71)
+    shape = next(i for i in range(root, len(data), 16) if data[i] == 81)
+    # The growable root cannot own a stack slot or be tagged as an array.
+    assert data[shape + 24] == 21
+    for offset, value in ((root + 8, 1), (shape + 24, 20)):
+        bad = bytearray(data)
+        bad[offset] = value
+        compile(bad, "invalid global")
+    assert compile(data) == compile(data)
+
+
+def global_limits(compile):
+    path = BUILD / "many_globals.g"
+    checked = BUILD / "many_globals.in"
+    for n in (512, 513):
+        names = [f"item{i}" for i in range(n)]
+        lines = [f"global {name} int" for name in names]
+        groups = []
+        for i in range(0, n, 32):
+            groups.append(f"(part{i} ())")
+            lines.append(f"fn part{i} -> int = " + " + ".join(names[i:i + 32]))
+        lines.append("fn main = { print (" + " + ".join(groups) + ") }")
+        path.write_text("\n".join(lines) + "\n")
+        result = subprocess.run([BUILD / "export", "--program", path, checked], capture_output=True)
+        if n == 512:
+            assert result.returncode == 0, result.stderr
+            data = checked.read_bytes()
+            assert compile(data) == compile(data)
+            extra = struct.pack("<BBHIq", 71, 1, 1, 513, 0)
+            suffix = next(i for i in range(8, len(data), 16) if data[i] == 1)
+            bad = bytearray(data[:suffix] + extra + data[suffix:])
+            struct.pack_into("<I", bad, 4, (len(bad) - 8) // 16)
+            compile(bad, "invalid global")
+        else:
+            assert result.returncode == 1 and b"global layout or capacity" in result.stderr
+            assert not checked.stat().st_size
+
+
 def greeting(compile):
+    global_limits(compile)
+    mapped_root(compile)
     assets(compile)
     packed(compile)
     digests(compile)

@@ -35,6 +35,10 @@ void* app_stack_copy(int64_t* dst, const void* src, int64_t n, int64_t stride, i
 /* A growable buffer may be the last field of a larger value. Preserve
  * the containing prefix and the length, just as g_trim in lang/emit.c. */
 void app_stack_trim(int64_t* dst) {
+    if ((uintptr_t)dst >= SYS_SPACE_VA) {
+        *dst = 0;
+        return;
+    }
     uint64_t off = (uintptr_t)(dst + 1) - SYS_DATA_STACK_VA;
     uint64_t slot = off / SYS_DATA_STACK_STRIDE;
     uint64_t end = off % SYS_DATA_STACK_STRIDE;
@@ -91,6 +95,9 @@ struct pair app_range(struct pair slice, uint64_t original, uint64_t stride) {
     return result;
 }
 
+uint64_t  app_rows_room(const void* dst);
+uintptr_t app_slice_alloc(const void* dst, uint64_t n);
+
 void app_keep(struct pair* dst, struct pair value, uint64_t stride) {
     if (value.hi & SHORT) {
         value.hi &= ~SHORT;
@@ -105,6 +112,12 @@ void app_keep(struct pair* dst, struct pair value, uint64_t stride) {
             memcpy(&small, (const void*)(uintptr_t)value.lo, n);
         small.hi |= value.hi << 56;
         *dst = small;
+        return;
+    }
+    if ((uintptr_t)dst >= SYS_SPACE_VA) {
+        uintptr_t pos = app_slice_alloc(dst, n);
+        memmove((void*)pos, (const void*)(uintptr_t)value.lo, n);
+        *dst = (struct pair){ pos - (uintptr_t)dst, value.hi | KEPT };
         return;
     }
     uint64_t* top = top_of(dst);
@@ -282,12 +295,15 @@ void* app_place(const struct layout* table, uint32_t type, int64_t slot, const v
     return dst;
 }
 
-int64_t app_split_room(uint64_t n, uint64_t stride) {
-    return stride && n < (SPLIT - 16) / stride;
+int64_t app_split_room(const void* dst, uint64_t n, uint64_t stride) {
+    uint64_t room = (uintptr_t)dst >= SYS_SPACE_VA ? app_rows_room(dst) : SPLIT - 16;
+    return stride && n < room / stride;
 }
 
 void app_split_trim(int64_t* dst) {
     app_stack_trim(dst);
+    if ((uintptr_t)dst >= SYS_SPACE_VA)
+        return;
     uint64_t* top = top_of(dst);
     *top = (uintptr_t)top + SPLIT;
 }

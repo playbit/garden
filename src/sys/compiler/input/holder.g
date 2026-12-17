@@ -25,7 +25,7 @@ fn check s ref Check, op Op, t ref layout.Table -> bool = {
       if marker < BASE then return false
       let parent = t.types[marker % 256]
       if base < 1 || base > parent.count || t.fields[parent.first + base - 1].ty != ty then return false
-    } else if id > STACKS || base != 0 then return false
+    } else if base != 0 then return false
     s.stack[s.height] = (if id == 0 then CHILD else BASE) + ty
     s.height = s.height + 1
     return true
