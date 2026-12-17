@@ -492,9 +492,13 @@ fn layout l ref Link, capacity int, meta Metadata -> int = {
 -- A64 instruction classes. There is no GOT or constant pool.
 -- Reject PC-relative addresses and loads, calls and indirect
 -- control transfers, including tail calls into another export.
-fn runtime target input.Target, r str -> bool = {
+fn descriptor target input.Target -> bool = {
   if target.base != BASE - 0x20000 || target.page != 4096 || target.header != 67 || target.isa <= 0 || target.isa > 0xffffffff then return false
-  if !equal target.tag "garden-runtime-v3\0" || r.len <= 67 || r.len > 67 + target.page || (r.len - 67) % 4 != 0 then return false
+  equal target.tag "garden-runtime-v3\0"
+}
+
+fn runtime target input.Target, r str -> bool = {
+  if !descriptor target || r.len <= 67 || r.len > 67 + target.page || (r.len - 67) % 4 != 0 then return false
   if !equal r[0..18] target.tag || int (load u32 r 18) != target.isa then return false
   if !equal r[22..29] "memcmp\0" || !equal r[37..44] "memcpy\0" || !equal r[52..59] "memset\0" then return false
   var starts = arr 3 int
@@ -538,10 +542,19 @@ fn runtime target input.Target, r str -> bool = {
   true
 }
 
-fn bind l ref Link, page str, digest str -> bool = {
-  if !absolute l "memcmp" (load u64 page 29) then return false
-  if !absolute l "memcpy" (load u64 page 44) then return false
-  if !absolute l "memset" (load u64 page 59) then return false
+fn bind l ref Link, target input.Target, addrs str, digest str -> bool = {
+  if addrs.len != 24 || digest.len != 32 then return false
+  var first = false
+  for i in 0..3 {
+    let a = load int addrs (8 * i)
+    if a < target.base || a >= target.base + target.page || a % 4 != 0 then return false
+    for j in 0..i { if a == load int addrs (8 * j) then return false }
+    if a == target.base then first = true
+  }
+  if !first then return false
+  if !absolute l "memcmp" (load u64 addrs 0) then return false
+  if !absolute l "memcpy" (load u64 addrs 8) then return false
+  if !absolute l "memset" (load u64 addrs 16) then return false
   if !absolute l "garden_digest0" (load u64 digest 0) then return false
   if !absolute l "garden_digest1" (load u64 digest 8) then return false
   if !absolute l "garden_digest2" (load u64 digest 16) then return false
@@ -708,11 +721,20 @@ fn valid l ref Link, b str, target input.Target, digest str, flags int -> bool =
 fn flat l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, target input.Target, page str, meta Metadata -> str = {
   l.size = 0
   if l.n != 0 || !runtime target page then return "bad runtime"
+  var addrs = arr 24 byte
+  for i in 0..3 { store addrs (8 * i) (load u64 page (29 + i * 15)) }
+  linked l dst objects obj literals target addrs (sha256 page) meta
+}
+
+-- Init sends the three addresses and the digest of the verified
+-- runtime. The bytes stay with init and are mapped by Bedrock.
+fn linked l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, target input.Target, addrs str, digest str, meta Metadata -> str = {
+  l.size = 0
+  if l.n != 0 || !descriptor target then return "bad target"
   if !metadata meta || obj.writer && !meta.writer then return "bad metadata"
   let why = inputs l objects obj literals
   if why.len != 0 then return why
-  let digest = sha256 page
-  if !bind l page digest then return "conflicting definitions"
+  if !bind l target addrs digest then return "conflicting definitions"
   if !mark l objects obj then return "unresolved entry or reference"
   let n = layout l dst.len meta
   if n == 0 then return "invalid image size"

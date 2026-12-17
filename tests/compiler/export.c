@@ -5,6 +5,7 @@
  * fixtures use line numbers. Programs count top-level statements, as
  * the ordinary app diagnostics do. Nothing depends on the order
  * of files, names or types in the checker. */
+#include "lang/out.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1652,15 +1653,11 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     return record(w, fn, END_FN, UNIT, 0, 0);
 }
 
-static void stream(void* arg, const char* bytes, uint32_t len) {
-    fwrite(bytes, 1, len, arg);
-}
-
 static int check_app(struct checker* ck, char* passes, uint32_t entries[FUNCTIONS]) {
     for (uint32_t i = 0; i < FUNCTIONS; i++) {
         uint32_t d = names_full(ck, functions[i]);
         if (!d || ck->defs[d].kind != D_FN || !ck->u->nodes[ck->defs[d].node].c) {
-            fprintf(stderr, "expected function %s\n", functions[i]);
+            out_printf(ck->u->err, "expected function %s\n", functions[i]);
             return 1;
         }
         entries[i] = d;
@@ -1693,18 +1690,18 @@ static int check_app(struct checker* ck, char* passes, uint32_t entries[FUNCTION
         }
         if (def->nvars || list || params[i][j] || kind(ck, type_results(ck, sig->b)) != results[i])
         {
-            fprintf(stderr, "wrong ABI fixture signature for %s\n", functions[i]);
+            out_printf(ck->u->err, "wrong ABI fixture signature for %s\n", functions[i]);
             return 1;
         }
     }
     return 0;
 }
 
-static int export_program(
+int export_program(
     struct checker* ck,
     char*           passes,
-    FILE*           file,
-    FILE*           control,
+    struct out*     file,
+    struct out*     control,
     bool            app,
     bool            program,
     const char*     root) {
@@ -1719,14 +1716,14 @@ static int export_program(
         if (native_validate((void*)(co + 1), ck, st, co))
             return 1;
         if (program_arg(ck, ck->root) != TY_UNIT) {
-            fputs("unsupported native input: expected parameterless entry\n", stderr);
+            out_put(ck->u->err, "unsupported native input: expected parameterless entry\n");
             return 1;
         }
         w.st = st;
         w.ntypes = AGGREGATE;
         w.graph[0] = inst_of_def((void*)(co + 1), ck->root);
         if (!collect_globals(&w)) {
-            fputs("unsupported native input: global layout or capacity\n", stderr);
+            out_put(ck->u->err, "unsupported native input: global layout or capacity\n");
             return 1;
         }
         w.entry[w.nentry++] = ck->root;
@@ -1741,8 +1738,8 @@ static int export_program(
             char name[DEF_STR_MAX];
             if (program && w.unsupported) {
                 const struct tok* t = &ck->u->toks[w.unsupported];
-                fprintf(
-                    stderr,
+                out_printf(
+                    ck->u->err,
                     "%s:%u: unsupported native input near %.*s after %u records\n",
                     def_str(ck, w.entry[i], name),
                     w.statement,
@@ -1751,8 +1748,8 @@ static int export_program(
                     w.count);
                 return 1;
             }
-            fprintf(
-                stderr,
+            out_printf(
+                ck->u->err,
                 "%s: unsupported native input or capacity exceeded after %u records\n",
                 def_str(ck, w.entry[i], name),
                 w.count);
@@ -1761,21 +1758,22 @@ static int export_program(
     }
     uint32_t ops = w.count;
     if (program && (!layout(&w) || !global_layout(&w))) {
-        fputs("unsupported native input: layout or capacity\n", stderr);
+        out_put(ck->u->err, "unsupported native input: layout or capacity\n");
         return 1;
     }
     put32(w.bytes + 4, w.count);
-    if (control) {
-        struct out out = { stream, control };
-        if (emit_checked_runtime(ck, passes, w.entry, &out) || ferror(control))
-            return 1;
-    }
-    const uint8_t* body = w.bytes + 8;
-    if (fwrite(w.bytes, 8, 1, file) != 1
-        || fwrite(body + 16 * ops, 16, w.count - ops, file) != w.count - ops
-        || fwrite(body, 16, ops, file) != ops)
-        return 2;
+    if (control && emit_checked_runtime(ck, passes, w.entry, control))
+        return 1;
+    const char* body = (const char*)w.bytes + 8;
+    out_bytes(file, (const char*)w.bytes, 8);
+    out_bytes(file, body + 16 * ops, 16 * (w.count - ops));
+    out_bytes(file, body, 16 * ops);
     return 0;
+}
+
+#ifndef NATIVE_GUEST
+static void stream(void* arg, const char* bytes, uint32_t len) {
+    fwrite(bytes, 1, len, arg);
 }
 
 int main(int argc, char** argv) {
@@ -1824,8 +1822,12 @@ int main(int argc, char** argv) {
                 status = run_program(ck, passes, root, 0, &report);
             else
                 status = check_tree(ck, passes, &report, native_validate);
-        } else if (!errors || program)
-            status = export_program(ck, passes, output, control, app, program, root);
+        } else if (!errors || program) {
+            struct out file = { stream, output }, c = { stream, control };
+            status = export_program(ck, passes, &file, control ? &c : NULL, app, program, root);
+            if (ferror(output) || (control && ferror(control)))
+                status = 2;
+        }
     }
     free(arena);
     if (control && fclose(control))
@@ -1834,3 +1836,4 @@ int main(int argc, char** argv) {
         status = 2;
     return status;
 }
+#endif

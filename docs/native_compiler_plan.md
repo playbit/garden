@@ -21,21 +21,26 @@ Require identical bytes across repeated builds by the **same** compiler.
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can we maintain Garden locally? | N8 rebuilds the system in G and recovers from a failed trial on hardware. |
 
-**Implemented through N5** in the [experimental compiler](../src/sys/compiler/).
-The [test driver](../tests/compiler/test.py) uses the C checker and
-a private stream of checked functions. G emits a complete runtime page
-or a relocatable object for [the first app](../tests/compiler/abi.g)
-and the integer and string subset of N6. The [suite](../tests/compiler/program.py)
-runs G Hello and counts unsupported programs separately.
-The optimization passes cover the runtime subset. The app path uses
-instruction selection and register allocation directly on verified SSA.
-The test binds one imported function and support for write, exit and
-overflow to C. The experimental [flat linker](../src/sys/compiler/linker.g)
-consumes the same G sections and pinned cell objects. Host LLD supplies
-the layout comparison. Installed builds still use the worker. See the
+**Implemented through N5, with parts of N6 and N7 under test.**
+The [test driver](../tests/compiler/test.py) uses the existing C checker
+and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
+optimizes runtime SSA and generates ARM64 code for both runtime and app
+functions. App code goes from verified SSA to instruction selection and
+register allocation. The [program suite](../tests/compiler/program.py)
+compares Hello, layout, data stack, arithmetic, atomic and persistence cases
+against separate controls. Its report lists unsupported programs explicitly.
+The [flat linker](../src/sys/compiler/linker.g) consumes G sections and
+pinned cell objects. Host LLD supplies the byte comparison.
+
+The [disposable Source test](../tests/compiler/source.py) rebuilds a private
+image with a distinct toolchain identity. Source checks the input and
+starts a G compiler child for each miss. The child receives a read-only
+request and a reply channel. The Linux worker still performs its startup
+handshake. The image omits the LLVM tools. The test uses the installed
+admission checks with a separate manifest for the test binaries. Production
+Source continues to send jobs to the existing worker. See the
 [run recipes](running.md#tests-by-subsystem) and
-[measurements](measurements/native-runtime.md). Source still uses the
-existing compiler.
+[measurements](measurements/native-runtime.md).
 
 ## First program
 

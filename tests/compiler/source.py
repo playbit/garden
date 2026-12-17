@@ -1,0 +1,197 @@
+"""Exercise Source's production cache protocol in a disposable test image.
+
+Keep init, Bedrock and the runner's manifest checks. The existing Linux
+worker supplies its normal startup grant and receives no compiler input.
+The test image omits LLVM and its SDK. Source starts a G compiler child for
+each actual job. Only the private test bundle signs this image.
+"""
+import hashlib
+from pathlib import Path
+import re
+import runpy
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / "_build"
+MAC = BUILD / "native/guest"
+WEB = BUILD / "web/native/guest"
+MAKE = ["gmake", "-s", "-f", "Makefile"]
+for script in ("hello", "linker", "source"):
+    MAKE.extend(["-f", f"tests/compiler/{script}.mk"])
+
+
+def sdk(directory):
+    manifest = directory.parent / "linker"
+
+    def read(name):
+        return [Path(p).read_bytes() for p in (manifest / name).read_text().splitlines()]
+
+    files = read("objects") + [b""] + read("support")
+    (directory / "sdk").write_bytes(b"".join(struct.pack("<I", len(b)) + b for b in files))
+    (directory / "sdk.S").write_text(f"""\
+.section .rodata
+.global sdk, sdk_end, page, page_end, target
+sdk: .incbin "{directory}/sdk"
+sdk_end:
+page: .incbin "{manifest}/runtime.bin"
+page_end:
+target: .incbin "{directory.parent}/target.bin"
+""")
+
+
+def digest(blob):
+    return hashlib.sha256(blob).digest()
+
+
+def image(build, sdk, version):
+    """Repack the private image with the exact init and Source test binaries."""
+    init = (BUILD / "apps/init.bin").read_bytes()
+    source = (sdk / (version + ".bin")).read_bytes()
+    (build / "apps/init.bin").write_bytes(init)
+    (build / "apps/source.bin").write_bytes(source)
+    grants = (BUILD / "build-grants").read_bytes()
+    assert len(grants) == 224
+    assert digest(init) == grants[32:64]
+    (build / "grants").write_bytes(grants[:64] + digest(source) + grants[96:])
+    names = {"/build-grants": "grants", "/cc-sdk": "identity",
+             "/apps/init.bin": "apps/init.bin", "/apps/source.bin": "apps/source.bin"}
+    lines = []
+    for row in (BUILD / "initramfs.list").read_text().splitlines():
+        fields = row.split()
+        name = fields[1]
+        if name.startswith("/cc/") and name not in ("/cc/job", "/cc/objects"):
+            continue
+        if name == "/cc-service":
+            service = Path(fields[2]).read_bytes()
+        if name in names:
+            fields[2] = str(build / names[name])
+        lines.append(" ".join(fields))
+    objects = [service, (BUILD / "cc-files.objects").read_bytes(), (sdk / "sdk").read_bytes(),
+               (sdk.parent / "target.bin").read_bytes(), (sdk.parent / "linker/runtime.bin").read_bytes()]
+    identity = digest(b"garden-native-test-v1\0" + b"".join(map(digest, objects)))
+    (build / "identity").write_bytes(identity)
+    listing = build / "image.list"
+    listing.write_text("\n".join(lines) + "\n")
+    with (build / "initramfs.cpio").open("wb") as out:
+        subprocess.run([BUILD / "linux/gen_init_cpio", listing], check=True, stdout=out)
+    # Reuse the built runner and sign only its test copy. Both checks in
+    # compilerboot.swift (runner kernel and initrd) therefore apply.
+    b = build.relative_to(ROOT)
+    c = b / "Garden.app/Contents/MacOS"
+    subprocess.run(["gmake", "-s", "B=" + str(b), "-o", b / "initramfs.cpio",
+                    "-W", b / "initramfs.cpio", "-o", c / "GardenVM", "-o", c / "garden",
+                    b / "Garden.app.ok"], check=True)
+    return digest(b"garden-g2-v1" + digest(source) + identity)
+
+
+def identities(runtime, build, profile):
+    """Same store and source across compiler, target, and runtime changes."""
+    tree = profile / "src"
+    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+    (tree / "probe.g").write_text(r'''fn main = {
+  let t = monotime ()
+  var b = buffer int
+  push b 42
+  print "native result " b[0] " " (monotime () >= t) "\n"
+}
+''')
+    code = first = None
+    tools = set()
+    profiles = {}
+    with runtime["instance"](profile, build) as (_, console, garden):
+        for sdk, version in ((MAC, "normal"), (MAC, "normal"), (MAC, "small"), (WEB, "normal")):
+            toolchain = image(build, sdk, version)
+            hit = toolchain in tools
+            tools.add(toolchain)
+            garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+                   "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+            if code is None:
+                garden("src", "import", tree)
+                garden("src", "open", "main", "trial")
+                garden("src", "put", "trial", "sys.runtime", stdin=runtime["EDIT"])
+            app = "probe.main"
+            program = re.findall(runtime["HASH"], garden("src", "hash", "main", app))[1]
+            code = code or program
+            assert code == program
+
+            def jobs():
+                return re.findall(rb"native: build ([a-f0-9]{64}) ([a-f0-9]{64})", console.read_bytes())
+
+            def job(action, tool, miss):
+                before = jobs()
+                answer = action()
+                after = before + ([(code.encode(), tool.hex().encode())] if miss else [])
+                assert jobs() == after, (jobs(), after)
+                return answer
+
+            def export():
+                return Path(garden("src", "build", app).splitlines()[-1]).read_bytes()
+
+            data = job(export, toolchain, not hit)
+            assert job(export, toolchain, False) == data
+            assert data[-140:-132] == b"GRNPRG4\0" and data[-132:-100].hex() == code
+            assert data[20:24] == (sdk.parent / "target.bin").read_bytes()[:4]
+            assert data[24:56] == digest((sdk.parent / "linker/runtime.bin").read_bytes())
+            first = first or data
+            assert (data == first) == (sdk == MAC)
+            selected = set()
+            for snapshot in ("main", "trial"):
+                assert re.findall(runtime["HASH"], garden("src", "hash", snapshot, app))[1] == code
+                r = garden("src", "runtime", snapshot)
+                selected.add(r)
+                if sdk == WEB:
+                    # Init runs the Mac profile. Reject the cross-compiled
+                    # runtime before handing out addresses or starting a job.
+                    job(lambda: garden("start", app, "check", "runtime=" + r, ok=False),
+                        toolchain, False)
+                    continue
+                linked = digest(b"garden-link-v1" + toolchain + bytes.fromhex(r))
+
+                def run():
+                    at = console.stat().st_size
+                    result = garden("start", app, "check", "runtime=" + r, "at=" + snapshot)
+                    runtime["wait"](lambda: b"native result 42 true" in console.read_bytes()[at:],
+                                    "native probe")
+                    return re.search("linked (" + runtime["HASH"] + ")", result)[1]
+
+                binary = job(run, linked, not hit)
+                assert job(run, linked, False) == binary
+            assert len(selected) == 2 and profiles.setdefault(sdk, selected) == selected
+            garden("halt")
+            assert b"cc-service: build " not in console.read_bytes()
+            print("program", code, "toolchain", toolchain.hex(), "runtime digests", sorted(selected),
+                  "hit" if hit else "miss", flush=True)
+    assert len(tools) == 3 and not profiles[MAC] & profiles[WEB]
+
+
+def main():
+    subprocess.run([*MAKE, "guest-input"], check=True)
+    subprocess.run([*MAKE, "TARGET=web", "guest-input"], check=True)
+    subprocess.run([*MAKE, "guest-compiler"], check=True)
+    sys.path.insert(0, str(ROOT / "tests"))
+    runtime = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
+    with tempfile.TemporaryDirectory(dir=BUILD) as private:
+        build = Path(private) / "_build"
+        (build / "apps").mkdir(parents=True)
+        (build / "linux").mkdir()
+        for name in ("linux/Image", "apps/gateway.g.bin"):
+            shutil.copyfile(BUILD / name, build / name)
+        shutil.copytree(BUILD / "Garden.app", build / "Garden.app", symlinks=True)
+        # The disposable profile must be outside the runner's file share
+        # for the same cache key to authenticate all four boots.
+        with tempfile.TemporaryDirectory(dir=BUILD) as profile:
+            identities(runtime, build, Path(profile))
+        image(build, MAC, "normal")
+        with tempfile.TemporaryDirectory(dir=BUILD) as profile:
+            runtime["exercise"](Path(profile), build, native=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["sdk"]:
+        sdk(Path(sys.argv[2]))
+    else:
+        main()
