@@ -6,14 +6,13 @@ from struct import unpack_from, iter_unpack
 import sys
 
 from run import P, roles, clients, binary, files
-from link import variants, inputs
+from link import variants, read_map, inputs
 
 PAGE = 4096
-BASE = 0x40000000
 systems = roles + ["init"]
 
 
-def relocated(elf, raw):
+def relocated(elf, base, raw):
     # Diagnostic only. Erase whole relocation sites, including opcodes.
     # SHT_RELA and Elf64_Rela in the --emit-relocs sidecar.
     data = elf.read_bytes()
@@ -25,7 +24,7 @@ def relocated(elf, raw):
         _, kind, _, _, start, size = unpack_from("<IIQQQQ", data, shoff + 64 * i)
         if kind == 4:
             for addr, info, _ in iter_unpack("<QQq", data[start:start+size]):
-                off = addr - BASE
+                off = addr - base
                 if 0 <= off < len(raw):
                     t = info & 0xffffffff
                     assert t in (257, 258, 260, 261, 273, 274, 275, 276, 277, 278,
@@ -43,15 +42,15 @@ class Image:
         self.word = unpack_from("<Q", self.flat, 56)[0]
         assert self.word <= len(self.flat)
         self.raw = self.flat[:self.word // PAGE * PAGE]
-        self.masked, self.relocs = relocated(path.with_suffix(".elf"), self.raw)
+        self.base, lines = read_map(path.with_suffix(".map"))
+        self.masked, self.relocs = relocated(path.with_suffix(".elf"), self.base, self.raw)
         self.text = []
         self.zeros = 0
         self.large = []
         # Uncovered bytes are linker gaps. Keep merged strings/constants
         # as payload. AArch64 mapping symbols identify header data in .text.
         tags = bytearray(b"p" * len(self.raw))
-        linkmap = path.with_suffix(".map")
-        for off, n, s in inputs(linkmap):
+        for off, n, s in inputs(self.base, lines):
             if not 0 <= off < len(tags):
                 continue
             n = min(n, len(tags) - off)
@@ -64,13 +63,13 @@ class Image:
                 if n >= PAGE and not any(self.raw[off:off+n]):
                     self.zeros += n
                 elif n >= PAGE and not s.startswith("<"):
-                    self.large.append((hex(BASE + off), n))
+                    self.large.append((hex(self.base + off), n))
         # The entry's two data intervals lie between the three $x markers.
         markers = []
-        for line in linkmap.read_text().splitlines():
+        for line in lines:
             f = line.split()
             if len(f) == 5 and f[-1] in ("$x", "$d"):
-                markers.append((int(f[0], 16) - BASE, f[-1]))
+                markers.append((int(f[0], 16) - self.base, f[-1]))
         for (a, m), (b, _) in zip(markers, markers[1:]):
             if m == "$d" and 0 <= a < len(tags) and tags[a] == ord("x"):
                 tags[a:b] = b"d" * (b - a)
@@ -98,7 +97,7 @@ def pages(images, names, attr="raw", size=PAGE, present=None, same_va=False):
             else:
                 kind = "data" if b"d" in tags else "pad"
             totals[kind] += 1
-            groups[(pos if same_va else None, piece)].append((name, pos, kind))
+            groups[(image.base + pos if same_va else None, piece)].append((name, pos, kind))
     matches = Counter()
     for group in groups.values():
         counts = Counter(name for name, _, _ in group)
@@ -143,6 +142,7 @@ def layout(images, names):
 
 
 def snapshot(path, names, images, times):
+    base, = {images[k].base for k in names}
     ids = {sha256(images[k].flat).digest(): k for k in names}
     unique = [images[k].raw for k in dict.fromkeys(names)]
     duplicate_count = sum(len(x)//PAGE for x in unique) - len({
@@ -171,7 +171,7 @@ def snapshot(path, names, images, times):
             times["compare"].append(cmp/n)
         elif key == "map":
             va, size, ns = map(int, values)
-            times["map" if va == BASE else "runtime"].append(ns)
+            times["map" if va == base else "runtime"].append(ns)
         elif key == "index":
             collisions, elapsed = map(int, values)
             times[path.stem.rsplit("-", 1)[0] + " index"].append(elapsed)

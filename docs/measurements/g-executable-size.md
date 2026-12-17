@@ -99,6 +99,19 @@ cannot tell us which pages became resident.
   resident pages across 16 different programs. Even perfect physical
   sharing would leave each program's staging length unchanged.
 
+## Repeat the sharing check
+
+The [same census](executable-pages.md#reproduce) on this build also
+found **zero duplicate pages across 16 different programs**. In three
+mixed boots all 2,161 immutable backing pages were resident, and 1,879
+were present in task page tables. Two starts of the same Sketch shared
+one 104-page prefix and had 96 common pages present. Three different
+Sketch revisions could save at most 50 pages, 42 present in task page
+tables. Grouping constants still produced 40 duplicate data pages on
+the mixed desktop. These are fresh results for the new binaries. The
+earlier study used a different source revision as well as different
+compiler settings.
+
 ## Workload cost
 
 Six fresh incognito boots per build and benchmark, with all six orders

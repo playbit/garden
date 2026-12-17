@@ -31,11 +31,19 @@ def revision(name):
     sp.check_call([*cc, "-c", P / (name + ".c"), "-o", P / (name + ".o")])
 
 
-def inputs(path):
-    for line in path.read_text().splitlines():
+def read_map(path):
+    lines = path.read_text().splitlines()
+    for line in lines:
+        if line.endswith(" __binary_start = ."):
+            return int(line.split()[0], 16), lines
+    raise ValueError(f"{path}: missing __binary_start")
+
+
+def inputs(base, lines):
+    for line in lines:
         if ":(" in line:
             va, _, size, _, section = line.split(maxsplit=4)
-            yield int(va, 16) - 0x40000000, int(size, 16), section.strip()
+            yield int(va, 16) - base, int(size, 16), section.strip()
 
 
 def link(name):
@@ -56,7 +64,8 @@ def link(name):
             # Keep nonzero, unmerged, large constants together. Order by size
             # so compiler-generated suffixes need not match across programs.
             data = binary(name).read_bytes()
-            large = [(n, s.split(":(")[1][:-1]) for off, n, s in inputs(P / (name + "-base.map"))
+            base, lines = read_map(P / (name + "-base.map"))
+            large = [(n, s.split(":(")[1][:-1]) for off, n, s in inputs(base, lines)
                      if ":(.rodata" in s and not s.startswith("<") and n >= 4096
                      and any(data[off:off+n])]
             if large:
