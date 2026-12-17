@@ -158,6 +158,9 @@ const TRY_MAP int = 41
 const ENCODE int = 48
 const DECODE int = 49
 const SPAWN int = 95
+const SPAWN_CELL int = 96
+const ROOT_START int = 97
+const WAIT_CELL int = 71
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
 const CHANNEL_PAIR int = 66
@@ -201,6 +204,7 @@ type Signature = rec
   result int,
   n int,
   params arr 16 int,
+  child bool,
   imported bool
 
 type Global = rec
@@ -235,6 +239,9 @@ type Program = rec
   trim int,
   rootread int,
   commit int,
+  start int,
+  ready int,
+  forkcell int,
   newtask int,
   tasks bool,
   builtin arr 87 int,
@@ -273,6 +280,7 @@ type Scope = rec
 
 type Check = rec
   entry int,
+  started bool,
   params int,
   last int,
   locals arr BINDINGS int,
@@ -337,7 +345,7 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
+  if id == WAIT_CELL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
     if !tasks.valid s p.table x then return false
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
@@ -452,7 +460,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
       if x.imm != g.ty || !reference p.table ty g.ty then return false
     } else {
       if ty != g.ty then return false
-      if op == INIT_GLOBAL then return g.schema == 0 && s.entry == 1 && pop s ty
+      if op == INIT_GLOBAL then return !s.started && g.schema == 0 && s.entry == 1 && pop s ty
       if op == SET_GLOBAL then return pop s ty
     }
   } else if p.general && (op >= BEGIN_MAKE && op <= END_PUSH || op == INIT_FIELD && x.imm != 0) then return holder.check s x p.table else if p.general && op == INIT_FIELD then {
@@ -536,6 +544,12 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     return ty == UNIT && x.id >= 1 && x.id <= 8 && p.output > 0
   } else if op == EXIT then {
     return ty == UNIT && (p.general || p.quit > 0) && pop s INT
+  } else if p.general && op == ROOT_START then {
+    if s.entry != 1 || s.started || s.depth != 0 || s.height != 0 || ty != UNIT then return false
+    s.started = true
+    return true
+  } else if p.general && op == SPAWN_CELL then {
+    if !tasks.child s p x then return false
   } else if op == CALL || p.general && op == SPAWN then {
     if x.id < 1 || x.id > p.count then return false
     let sig = ref p.functions[x.id]
@@ -711,11 +725,11 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
-    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == SPAWN || op >= GET_GLOBAL && op <= GLOBAL_ADDR || op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == LINK_LOAD || op == LINK_STORE || op == ZERO || op == COPY || op == BEGIN_MAKE || op == END_PUSH)) && id != 0 then return "bad local id"
+    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == SPAWN || op == SPAWN_CELL || op >= GET_GLOBAL && op <= GLOBAL_ADDR || op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == LINK_LOAD || op == LINK_STORE || op == ZERO || op == COPY || op == BEGIN_MAKE || op == END_PUSH)) && id != 0 then return "bad local id"
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
     if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
-    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == SPAWN || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == SPAWN || op == SPAWN_CELL || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }
@@ -727,6 +741,7 @@ fn validate data str, p ref Program -> str = {
       s.locals[id] = x.ty
       s.last = id
     } else if op == ENDFN then {
+      if p.general && s.entry == 1 && !s.started then return "missing root start"
       if s.height != 0 || s.depth != 0 || x.ty != UNIT then return "unbalanced function"
       s.entry = 0
       done = done + 1

@@ -106,6 +106,8 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
+    path = Path("tests/compiler/child.g")
+    yield Case("tasks.child", (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
     yield Case("tasks.choices", (path,), markers(path, "run"))
     path = Path("tests/compiler/tasks.g")
@@ -274,6 +276,16 @@ def output(log, expected, main_bounds=None):
     start = re.search(r"^bedrock: cell 0: /garden/.* shared\n", log, re.M)
     assert start, log
     text, sep, rest = log[start.end():].partition("bedrock: cell 0: ")
+    if expected == ("child: 42",):
+        # Both starts must finish before the parent prints. Keep entry
+        # numbers and exit codes exact, allowing for per-image sizes.
+        starts = re.findall(r"^bedrock: cell (\d+): /garden/.*#(\d+), \d+ bytes at "
+                            r"0x[0-9a-f]+, \d+ shared, spawned by cell 0$", text, re.M)
+        exits = re.findall(r"^bedrock: cell (\d+): exit (\d+): exits=\d+ wall=\d+ ms$", text, re.M)
+        assert [tag for _, tag in starts] == ["2", "3"], text
+        assert exits == [(starts[0][0], "0"), (starts[1][0], "42")], text
+        text = re.sub(r"^bedrock: cell \d+: (?:/garden/.*spawned by cell 0|exit \d+: .* ms)\n",
+                      "", text, flags=re.M)
     if expected[-1] == WRITE_FAULT:
         # tests.read_only writes through a clone. Check the write permission
         # fault and the mapped window even when the store was inlined.
@@ -387,6 +399,7 @@ def run(compile):
     required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
     required.update(("lang.build_blank", "lang.suspends", "lang.stacks_sinks", "tree.tree_full.cc.a.b.main",
                      "src.tests.memory.main", "src.tests.slice_bench.main"))
+    required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
     required.update(("lang.build_select", "lang.build_until"))
     required.update(("lang.build_chan", "lang.build_co", "lang.build_const", "lang.build_global_wait",
                      "lang.build_long_names", "lang.build_print", "lang.build_stride", "tree.tree_builtins.cc.app.main",

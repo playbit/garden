@@ -535,7 +535,7 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
-  if id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
+  if id == input.WAIT_CELL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
   if p.unpack != 0 then {
     let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.BLIT || id == input.SHA || id == input.AES || id == input.READ_BYTES || id == input.ATOMIC_LOAD || id == input.MEM_WRITE
     if read && !holder.unpack f s p (s.count - 1) then return false
@@ -641,7 +641,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     size = emit f s { op = ARG, ty = INT, imm = 2 }
     srcsize = if separate then emit f s { op = ARG, ty = INT, imm = 3 } else size
   }
+  var boot = 0
+  if p.general && entry == 1 then boot = emit f s { op = ARG, ty = PTR, imm = 0 }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  if boot != 0 && !tasks.children f s p boot then return "child dispatch capacity"
   if entry == 1 && p.rootread != 0 then {
     for j in 1..p.ng + 1 {
       if p.globals[j].schema != 0 && !aggregate.root f s p j (-1) then return "root load capacity"
@@ -748,6 +751,11 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         if input.integer op.ty then overflow f s v (4 + 256 * op.ty)
         put s v
       } else put s (emit f s { op = EXTEND, ty = INT, a = a })
+    } else if k == input.ROOT_START then {
+      put s boot
+      if !invoke f s p.ready 1 input.UNIT then return "entry call capacity"
+    } else if k == input.SPAWN_CELL then {
+      if !tasks.forkcell f s p op then return "cell spawn"
     } else if k == input.SPAWN then {
       if !tasks.start f s p op then return "coroutine spawn"
     } else if k == input.CALL then {

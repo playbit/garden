@@ -16,7 +16,21 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   let b = t.fields[item.first + 1].ty
   if x.id == CHANNEL_PAIR then return a == CAP && b == CAP && pop s INT
   if x.id == SELECT_RECEIVED then return a == BOOL && b == INT
-  (x.id == WAIT_TASK || x.id == RECV_WORD) && a == BOOL && b == INT && pop s CAP
+  (x.id == WAIT_CELL || x.id == WAIT_TASK || x.id == RECV_WORD) && a == BOOL && b == INT && pop s CAP
+}
+
+-- Only compiler-discovered child entries may be selected at boot.
+-- This first form accepts four integer arguments and no attachments.
+fn child s ref Check, p ref Program, x Op -> bool = {
+  if x.id <= 1 || x.id > p.count then return false
+  let sig = ref p.functions[x.id]
+  if sig.result != UNIT || sig.n > 4 || x.imm != sig.n then return false
+  let item = p.table.types[x.ty]
+  if item.kind != layout.RECORD || item.size != 16 || item.count != 2 then return false
+  if p.table.fields[item.first].ty != BOOL || p.table.fields[item.first + 1].ty != CAP then return false
+  for i in 0..sig.n { if sig.params[i] != INT || !pop s INT then return false }
+  sig.child = true
+  true
 }
 
 -- Registration is contiguous. Only the optional endpoint projection

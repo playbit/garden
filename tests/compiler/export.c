@@ -95,7 +95,9 @@ enum op {
     BEGIN_PUSH,
     END_PUSH,
     MESSAGE_SCHEMA,
-    SPAWN = 95
+    SPAWN = 95,
+    SPAWN_CELL,
+    ROOT_START
 };
 enum intrinsic {
     PUT = 1,
@@ -148,6 +150,7 @@ enum intrinsic {
     RECV_WORD,
     TRY_SEND,
     TRY_RECV,
+    WAIT_CELL,
     SELECT_START = 80,
     SELECT_RECV,
     SELECT_SEND,
@@ -222,6 +225,7 @@ struct writer {
     uint32_t        ntypes;
     uint32_t        types[256];
     struct stacks*  st;
+    const uint8_t*  named;
 };
 
 static enum kind kind(struct checker* ck, uint32_t t) {
@@ -321,6 +325,8 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
      * precisely the code digest in an array of 32 bytes. */
     if (ck->types[t].kind == TY_PROG)
         t = type_new(ck, TY_FIX, TY_BYTE, 32);
+    if (ck->types[t].kind == TY_CELL)
+        return CAP;
     if (ck->types[t].kind == TY_TASK)
         return ck->types[t].a == TY_UNIT || ck->types[t].a == TY_INT ? CAP : UNSUPPORTED;
     if (ck->types[t].kind == TY_WCHAN || ck->types[t].kind == TY_RCHAN)
@@ -1359,7 +1365,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
 }
 
 static bool direct(
-    struct writer* w, const struct node* e, uint32_t d, uint32_t g, enum kind type, bool spawn) {
+    struct writer* w, const struct node* e, uint32_t d, uint32_t g, enum kind type, enum op op) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     uint32_t           i = 0;
@@ -1383,31 +1389,43 @@ static bool direct(
             return false;
         list = ck->types[list].b;
     }
-    return !list && record(w, e, spawn ? SPAWN : CALL, type, i + 1, count_list(ck, e->b));
+    return !list && record(w, e, op, type, i + 1, count_list(ck, e->b));
 }
 
 static bool spawn_task(struct writer* w, uint32_t n) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
     uint32_t           g = ck->ninst[n];
-    if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO || !g || ck->gnodes[g].nblocks)
+    if (!g || ck->gnodes[g].nblocks)
         return false;
     const struct node* fn = &ck->u->nodes[e->a];
-    if (fn->kind != N_CALL || count_list(ck, fn->b) > 4 || wire_type(w, ck->ntype[n]) != CAP)
+    if ((fn->kind != N_CALL && fn->kind != N_NAME) || count_list(ck, fn->b) > 4)
         return false;
-    const struct co* co = w->st->co;
-    if (co->rneed[g])
+    bool cell = (e->flags & NF_SPAWN_KIND) == NF_SPAWN_CELL;
+    if (cell) {
+        /* Each cell gets its own globals. Until we can repeat their
+         * initializers in a child, accept only roots the child never
+         * reaches and no ordinary globals. */
+        if (w->named[g] || spawn_name_node(ck, n) || e->b || g == w->graph[0])
+            return false;
+        for (uint32_t i = 0; i < w->nglobals; i++)
+            if (ck->defs[w->globals[i]].kind != D_PERSIST)
+                return false;
+    } else if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO || w->st->co->rneed[g])
         return false;
     for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next) {
         enum kind t = wire_type(w, ck->ntype[a]);
-        if (t != CAP && t != INT)
+        if (t != INT && (cell || t != CAP))
             return false;
     }
-    return direct(w, fn, ck->gnodes[g].def, g, CAP, true);
+    return direct(
+        w, fn, ck->gnodes[g].def, g, wire_type(w, ck->ntype[n]), cell ? SPAWN_CELL : SPAWN);
 }
 
 static bool wait_task(struct writer* w, const struct node* e, uint32_t arg, enum kind type) {
     const struct type* task = &w->ck->types[w->ck->ntype[arg]];
+    if (task->kind == TY_CELL)
+        return expression(w, arg) && record(w, e, BUILTIN, type, WAIT_CELL, 1);
     return task->kind == TY_TASK && (task->a == TY_INT || task->a == TY_UNIT) && expression(w, arg)
         && record(w, e, BUILTIN, type, WAIT_TASK, 1);
 }
@@ -1458,7 +1476,7 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
         return false;
     if (g && ck->gnodes[g].nblocks)
         return inline_call(w, n, g, NULL);
-    return direct(w, e, d, g, type, false);
+    return direct(w, e, d, g, type, CALL);
 }
 
 static bool body(struct writer* w, uint32_t n, bool discard) {
@@ -2579,7 +2597,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
         if (!retain(w, fn, w->local[i]))
             return false;
     if (w->program && id == 1) {
-        if (!initialize_globals(w))
+        if (!initialize_globals(w) || !record(w, fn, ROOT_START, UNIT, 0, 0))
             return false;
         w->instance = g;
     }
@@ -2669,6 +2687,7 @@ int export_program(
             return 1;
         }
         w.st = st;
+        w.named = ((struct emitter*)(co + 1))->named;
         w.ntypes = AGGREGATE;
         w.graph[0] = inst_of_def((void*)(co + 1), ck->root);
         if (!collect_globals(&w)) {

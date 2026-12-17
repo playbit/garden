@@ -139,7 +139,24 @@ def codecs(compile):
     assert compile(data) == compile(data)
 
 
+def children(compile):
+    path = BUILD / "child.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/child.g", path], check=True)
+    data = path.read_bytes()
+    start = next(i for i in range(8, len(data), 16) if data[i] == 97)
+    spawn = next(i for i in range(8, len(data), 16) if data[i] == 96)
+    for offset, value in ((spawn + 4, 1), (spawn + 4, 255), (spawn + 8, 1)):
+        bad = bytearray(data)
+        bad[offset] = value
+        compile(bad, "bad checked operation")
+    bad = bytearray(data[:start] + data[start + 16:])
+    struct.pack_into("<I", bad, 4, (len(bad) - 8) // 16)
+    compile(bad, "missing root start")
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
+    children(compile)
     codecs(compile)
     holders(compile)
     choices(compile)

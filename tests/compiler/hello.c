@@ -255,6 +255,7 @@ struct app_view app_mem_map(int64_t handle, uint64_t stride, int64_t mode) {
 /* The cooperative scheduler owns the negative token range.
  * Only positive Bedrock capabilities cross the cell boundary. */
 int64_t app_local_drop(int64_t);
+void    app_forget_cell(uint64_t);
 int64_t app_local_clone(int64_t);
 
 int64_t app_cap_clone(int64_t h) {
@@ -269,5 +270,6 @@ int64_t app_cap_clone(int64_t h) {
 int64_t app_cap_drop(int64_t h) {
     if (h < 0)
         return app_local_drop(h);
+    app_forget_cell((uint64_t)h);
     return h == 0 || cell_cap_drop(h) == 0;
 }

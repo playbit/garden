@@ -8,6 +8,36 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   invoke f s p.newtask 5 input.CAP
 }
 
+-- The boot record contains a tag. Only the code generator supplies
+-- executable addresses, via relocations against the matching symbols.
+fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
+  for id in 2..p.count + 1 {
+    let sig = ref p.functions[id]
+    if !sig.child then continue
+    put s boot
+    put s (aggregate.literal f s id)
+    put s (aggregate.literal f s sig.n)
+    put s (emit f s { op = ENTRY, ty = PTR, imm = id })
+    if !invoke f s p.start 4 input.UNIT then return false
+  }
+  true
+}
+
+fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  var args = arr 4 int
+  for i in 0..op.imm { args[op.imm - i - 1] = take s }
+  put s (aggregate.literal f s op.id)
+  put s (aggregate.literal f s op.imm)
+  for a in args { put s (if a == 0 then aggregate.literal f s 0 else a) }
+  let dst = aggregate.slot f s 16
+  if !invoke f s p.forkcell 6 input.STR then return false
+  let ok = take s
+  aggregate.store_value f s dst ok
+  aggregate.store_value f s (aggregate.address f s dst 8) s.extra[s.count]
+  put s dst
+  true
+}
+
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
   if op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty

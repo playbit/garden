@@ -1,6 +1,6 @@
-/* N6. A local, cooperative scheduler for scalar G programs. Main uses
+/* N6. A cooperative scheduler for scalar G programs. Main uses
  * the fixed native stack. Each other slot keeps one 64 KiB pool run
- * across generations. No handle or queued word goes to Bedrock. */
+ * across generations. Only positive capabilities go to Bedrock. */
 #include "cell/cell.h"
 #include "lang/co.h"
 
@@ -14,7 +14,18 @@ int64_t app_monotime(void);
 void    app_print_uint(uint64_t x);
 void    app_print_flush(void);
 
-enum state { FREE, RUNNING, READY, SENDING, RECEIVING, AWAITING, SELECT, DONE };
+enum state {
+    FREE,
+    RUNNING,
+    READY,
+    SENDING,
+    RECEIVING,
+    AWAITING,
+    SELECT,
+    STARTING,
+    WAIT_CELL,
+    DONE
+};
 struct offer {
     int64_t  h;
     uint64_t word;
@@ -26,6 +37,7 @@ struct task {
     uint32_t       generation, next;
     enum state     state;
     uint32_t       awaiter, waiting;
+    uint64_t       child;
     struct offer   offers[FN_PARAMS_MAX];
     uint32_t       count, filled, chosen, timer;
     bool           fallback;
@@ -54,6 +66,7 @@ static struct queue   runnable;
 static uint32_t       current = 1;
 static struct queue   waiting;
 static uint32_t       sleepers;
+static uint32_t       watchers;
 
 static void write_text(const char* s) {
     size_t len = 0;
@@ -114,6 +127,8 @@ static void ready(uint32_t id) {
             t->deadline = 0;
         }
     }
+    if (t->state == STARTING || t->state == WAIT_CELL)
+        --watchers;
     t->state = READY;
     push(&runnable, id);
 }
@@ -175,11 +190,76 @@ static _Noreturn void deadlock(void) {
     cell_exit(2);
 }
 
+/* Taking a result consumes it in Bedrock, even when an ENDED
+ * notification was dispatched before anyone called await. */
+static int take_cell(uint64_t h, uint64_t* code) {
+    int64_t result = hcall(SYS_OP_CELL_TAKE, h, 0, 0, 0, 0, 0);
+    if (result == SYS_E_AGAIN)
+        return -1;
+    if (result == SYS_E_CLOSED || result == SYS_E_INVALID || result == SYS_E_RIGHTS)
+        return 0;
+    if (result < 0)
+        fail("await: Bedrock refused Cell completion\n");
+    *code = (uint64_t)(result + SYS_EXIT_FAULTED);
+    return 1;
+}
+
+static void cell_end(uint64_t h, bool ended) {
+    for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
+        struct task* t = &tasks[i];
+        if (t->state != WAIT_CELL || t->child != h)
+            continue;
+        int result = ended ? take_cell(h, &t->word) : 0;
+        cell_assert(result >= 0);
+        t->accepted = result != 0;
+        ended = false;
+        ready(i);
+    }
+}
+
+void app_forget_cell(uint64_t h) {
+    if (watchers)
+        cell_end(h, false);
+}
+
+static void notices(void) {
+    const struct sys_event* e;
+    while ((e = cell_event_next())) {
+        if (e->kind == SYS_EVENT_READY || e->kind == SYS_EVENT_ENDED) {
+            struct sys_ended end = { 0 };
+            if (e->kind == SYS_EVENT_ENDED) {
+                cell_assert(e->size == sizeof end);
+                memcpy(&end, e->payload, sizeof end);
+                cell_end(e->endpoint, true);
+            }
+            for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
+                struct task* t = &tasks[i];
+                if (t->state != STARTING || t->child != e->endpoint)
+                    continue;
+                if (e->kind == SYS_EVENT_ENDED && !(end.flags & SYS_ENDED_READY)
+                    && end.code != SYS_EXIT_STOPPED)
+                    fail("spawn: the cell ended in its start\n");
+                ready(i);
+                break;
+            }
+        } else if (e->kind == SYS_EVENT_MESSAGE) {
+            fail("unexpected message in scalar program\n");
+        }
+        cell_event_done();
+    }
+}
+
 static void dispatch(void) {
-    while (!runnable.first) {
-        if (!sleepers)
+    for (;;) {
+        notices();
+        if (runnable.first)
+            break;
+        if (sleepers)
+            wake_due(cell_wait_clock((uint64_t)tasks[earliest()].deadline));
+        else if (watchers)
+            (void)cell_wait();
+        else
             deadlock();
-        wake_due(cell_wait_clock((uint64_t)tasks[earliest()].deadline));
     }
     uint32_t old = current;
     current = pop(&runnable);
@@ -193,6 +273,7 @@ bool app_canceled(void) {
 }
 
 void app_yield(void) {
+    notices();
     if (sleepers)
         wake_due(app_monotime());
     ready(current);
@@ -299,7 +380,7 @@ static void cancel(uint32_t id) {
     if (t->state == AWAITING) {
         tasks[t->waiting].awaiter = 0;
         ready(id);
-    } else if (t->state == SENDING || t->state == RECEIVING) {
+    } else if (t->state == SENDING || t->state == RECEIVING || t->state == WAIT_CELL) {
         ready(id);
     }
 }
@@ -559,4 +640,81 @@ void app_wait_until(int64_t deadline) {
     app_select_start(1, 0);
     app_select_until(1, deadline);
     (void)app_select_wait();
+}
+
+/* Main announces readiness at ROOT_START, after its initializers.
+ * A same-binary child must accept the exact first message for its
+ * checked entry before becoming ready. The address is a relocation
+ * in the parent binary. No address is sent by CELL_FORK. */
+const uint32_t cell_starts_itself = 1;
+void           app_call_child(uint64_t entry, const uint64_t args[4]);
+
+void app_root_ready(const struct sys_boot_info* boot) {
+    if (boot->entry)
+        fail("spawn: no such entry\n");
+    if (boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
+        fail("drop boot\n");
+    cell_ready();
+}
+
+void app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t n, uint64_t entry) {
+    if (boot->entry != tag)
+        return;
+    uint64_t                args[4] = { 0 };
+    const struct sys_event* e = cell_event_next();
+    if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint)
+        fail("spawn: the cell has no first message\n");
+    if (boot->boot_cap || n > 4 || e->size != n * sizeof(*args) || e->ncaps || e->entry_kinds)
+        fail("spawn: the first message is not the entry's arguments\n");
+    memcpy(args, e->payload, e->size);
+    cell_event_done();
+    cell_ready();
+    app_call_child(entry, args);
+    cell_exit(0);
+}
+
+struct optional_cell {
+    uint64_t ok;
+    int64_t  h;
+};
+
+/* CELL_FORK admits an existing child's start even if its Task gets
+ * canceled before READY. No namespace bindings or boot grant here. */
+struct optional_cell app_cell_spawn(
+    uint64_t tag, uint64_t n, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    cell_assert(tag > 1 && n <= 4);
+    static uint64_t args[4];
+    args[0] = a;
+    args[1] = b;
+    args[2] = c;
+    args[3] = d;
+    int64_t h = cell_fork_attached(tag, n ? args : NULL, n * sizeof(*args), NULL, 0, NULL);
+    if (h == SYS_E_BUSY)
+        return (struct optional_cell){ 0 };
+    if (h <= 0)
+        fail(
+            "spawn: refused by Bedrock (no free cell slot, or no room in the machine's "
+            "memory or in the program's share of it for the cell and its binary's .bss)\n");
+    tasks[current].child = (uint64_t)h;
+    tasks[current].state = STARTING;
+    ++watchers;
+    dispatch();
+    return (struct optional_cell){ 1, h };
+}
+
+int64_t app_wait_cell(uint64_t h, uint64_t* code) {
+    int status = take_cell(h, code);
+    if (status >= 0)
+        return status;
+    struct task* me = &tasks[current];
+    if (me->canceled)
+        return 0;
+    me->state = WAIT_CELL;
+    me->child = h;
+    me->accepted = false;
+    ++watchers;
+    dispatch();
+    if (me->accepted)
+        *code = me->word;
+    return me->accepted;
 }
