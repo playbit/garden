@@ -1,0 +1,174 @@
+#include "cell/cell.h"
+
+static const struct sys_program_key wide = WIDE_KEY;
+static const struct sys_program_key leaf = LEAF_KEY;
+static const struct sys_program_key sleeper = SLEEPER_KEY;
+static struct sys_cell_spawn        a;
+static int64_t                      value = 42;
+
+#define SAY(s) cell_write(s, sizeof s - 1)
+
+static uint64_t now(void) {
+    return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+}
+
+static void report(uint64_t start) {
+    uint64_t ns = now() - start;
+    char     buf[21];
+    uint32_t i = 20;
+    buf[i] = '\n';
+    do {
+        buf[--i] = (char)('0' + ns % 10);
+        ns /= 10;
+    } while (ns);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+static void drop(int64_t h) {
+    cell_assert(cell_cap_drop(h) == 0);
+}
+
+static int64_t request(void) {
+    int64_t h = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&a.key, 0, 0, 0, 0, 0);
+    cell_assert(h > 0);
+    return h;
+}
+
+static int64_t get(void) {
+    int64_t h = request();
+    cell_msg_recv(h, 1);
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->endpoint == (uint64_t)h && e->kind == SYS_EVENT_MESSAGE) {
+            cell_assert(e->ncaps == 1);
+            int64_t token = (int64_t)e->caps[0];
+            cell_event_done();
+            drop(h);
+            return token;
+        }
+        cell_event_done();
+    }
+}
+
+static int64_t start(void) {
+    a.index = a.incarnation = 0;
+    return hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
+}
+
+static void finish(int64_t first, int64_t second) {
+    cell_assert(first > 0 && second >= 0);
+    while (first || second) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_ENDED) {
+            struct sys_ended ended;
+            memcpy(&ended, e->payload, sizeof ended);
+            cell_assert(ended.code == 47 && ended.flags == SYS_ENDED_READY);
+            int64_t h = (int64_t)e->endpoint;
+            cell_event_done();
+            if (first == h)
+                first = 0;
+            else {
+                cell_assert(second == h);
+                second = 0;
+            }
+            drop(h);
+        } else
+            cell_event_done();
+    }
+}
+
+void cell_main(const struct sys_boot_info* b) {
+    (void)b;
+    a.key = leaf;
+    a.slot = SYS_CELL_ANY;
+    a.payload = (uintptr_t)&value;
+    a.bytes = 8;
+    for (unsigned i = 0; i < 100; i++) {
+        drop(request());
+        drop(get());
+    }
+    SAY("ABANDONED\n");
+    int64_t token = get();
+    a.binary = (uint64_t)token;
+    cell_assert(hcall(SYS_OP_MEM_MAP, a.binary, 0, 0, 0, 0, 0) == SYS_E_RIGHTS);
+    cell_assert(!cell_mem_copy(token, 0, (uint8_t*)&value, 8, SYS_RIGHT_READ));
+    cell_assert(cell_cap_clone(token, SYS_RIGHT_READ) == SYS_E_RIGHTS);
+    int64_t fake = cell_mem_create(SYS_PAGE_SIZE);
+    cell_assert(fake > 0);
+    a.binary = (uint64_t)fake;
+    cell_assert(start() == SYS_E_RIGHTS);
+    drop(fake);
+    a.binary = (uint64_t)token;
+    a.key.code[0] ^= 1;
+    cell_assert(start() == SYS_E_INVALID);
+    a.key = leaf;
+    a.key.boot[0] ^= 1;
+    cell_assert(start() == SYS_E_INVALID);
+    a.key = leaf;
+    a.assets = (uint64_t)token;
+    cell_assert(start() == SYS_E_RIGHTS);
+    a.assets = 0;
+    drop(token);
+    for (unsigned cached = 0; cached < 2; cached++) {
+        if (cached)
+            a.binary = (uint64_t)get();
+        if (cached)
+            SAY("REUSE NS\n");
+        else
+            SAY("FRESH NS\n");
+        uint64_t before = now();
+        for (unsigned i = 0; i < 100; i++) {
+            if (!cached)
+                a.binary = (uint64_t)get();
+            finish(start(), 0);
+            if (!cached)
+                drop((int64_t)a.binary);
+        }
+        report(before);
+        if (cached)
+            drop((int64_t)a.binary);
+    }
+    for (unsigned pass = 0; pass < 4; pass++) {
+        a.key = (pass == 0 || pass == 3) ? leaf : wide;
+        SAY("PREPARE NS\n");
+        uint64_t before = now();
+        for (unsigned i = 0; i < 25; i++)
+            drop(get());
+        report(before);
+    }
+    a.key = sleeper;
+    for (unsigned i = 0; i < 50; i++)
+        drop(get());
+    for (unsigned i = 0; i < 100; i++) {
+        a.binary = (uint64_t)get();
+        int64_t h = start();
+        cell_assert(h > 0);
+        drop((int64_t)a.binary);
+        for (;;) {
+            const struct sys_event* e = cell_event_wait();
+            bool ours = e->endpoint == (uint64_t)h;
+            if (ours)
+                cell_assert(e->kind == SYS_EVENT_READY);
+            cell_event_done();
+            if (ours)
+                break;
+        }
+        drop(h); /* Last Cell handle. Stop a ready, sleeping task. */
+    }
+    SAY("STOPPED 100\n");
+    int64_t abandoned = get();
+    a.binary = (uint64_t)get();
+    SAY("REFERENCE HELD\n");
+    uint64_t until = now() + 8000000000ull;
+    while (cell_wait_until(until) > 0)
+        cell_event_done();
+    int64_t one = start();
+    int64_t two = start();
+    cell_assert(one > 0 && two > 0);
+    drop((int64_t)a.binary);
+    SAY("EVICTED\n");
+    finish(one, two);
+    cell_assert(abandoned > 0);
+    SAY("REFERENCE 47\n");
+    /* Leave one sealed selection in this cell for exit cleanup. */
+}

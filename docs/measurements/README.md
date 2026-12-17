@@ -40,6 +40,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Live runtime replacement | Restart one label with edited code in 2.07 ms, switch back in 1.48 ms. One extra 4 KiB page per distinct live alternate runtime on this guest. | [Dec 12, per-cell runtimes](per-cell-runtime.md) |
 | G4 checked opener, M5 Max | One cold Sketch walk, zero warm walks and jobs. The approved leaf started without compiling on a second instance. | [Dec 17, checked launch](checked-launch.md) |
 | G4 prepared selection, M5 Max | One flat selection with child indexes took 207 bytes for a small root and 275 for the desktop. Rebuilding the asset catalogs locally saved 32 bytes each. | [Dec 17, prepared programs](prepared-programs.md) |
+| G4 prepared lifetime, M5 Max | 260,790 peak live image bytes across 1,000 revisions, zero after exit. One held reference shared 15 RX pages across two cells. | [Dec 17, executable lifetime](prepared-lifetime.md) |
 | G4 installed foundation, M5 Max | After collection, cold reads through readiness fell from 2,494,464 to 671,744 bytes in a disposable prototype. | [Dec 17, foundation and root](foundation-root.md) |
 | C first cell, previous build after collection | 408,576-byte archive. B retained 144,408 bytes of catalog, reclaimed after confirmation of C. | [Dec 17, retained boot assets](retained-boot-assets.md) |
 | Reusable boot with a new public asset, M5 Max | Two ordinary cells. 408,064-byte archive with a disk catalog prototype. Recovery added 558,080 bytes. | [Dec 17, boot assets and recovery](boot-assets.md) |
