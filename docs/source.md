@@ -1373,7 +1373,8 @@ Decisions 11–53 can be revisited.
     place.
 21. **Trying a root is an incognito instance**, which exists, over forks
     inside one instance, which would be new.
-22. **A9 requires an explicit [`asm` allow-list](source-build.md#the-private-compiler-endpoint).**
+22. **Keep raw code disabled.** Any future support for inline assembly
+    requires an explicit [allow-list](source-build.md#the-private-compiler-endpoint).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
 24. **Commit each binary with its entry.** The [build reply](source-build.md#the-private-compiler-endpoint)

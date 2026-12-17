@@ -7,7 +7,8 @@ The starter already chooses a root's data.
 
 **Next, [model the state behind a clone](#a6-model-the-operation-stream).**
 [Moving policy](#track-b-what-leaves-bedrock) needs measurements.
-[Porting the core to G](#track-c-the-core-in-g) needs a separate decision.
+[Moving Bedrock to G](#track-c-the-core-in-g) starts with agreement on
+the same inputs.
 
 ## Track A. The core under test
 
@@ -100,14 +101,18 @@ the cost.
 
 ## Track C. The core in G
 
-[G is the destination](project.md#7-open-questions). A production port
-needs a target with stacks independent of cell faults, a threading model
-for Bedrock and a way to call the shell. Without a C entry into G, the
-G core would be the program and the shell its runtime, with
-[host calls](../bedrock/host.h) as builtins. The shell also needs
-[raw code](lang_plan.md#a9-the-raw-subset-and-the-runtime-in-the-language).
-Require agreement with C and the model on the same streams and show
-that no cell input can trigger a trap. A trap here ends the instance.
+[A9](lang_plan.md#a9-developing-garden-in-garden) includes both the core
+and the shell. Start with one decision in ordinary G. Replay the same
+streams against C, G and the model. Compare refusals, resulting state,
+bounded memory use and cost. Show that no cell input can trigger a trap.
+A trap here ends the instance.
+
+Before putting G on the live path, demonstrate bounded stacks independent
+of cell faults, Bedrock's threading and synchronization requirements,
+and a way to call the shell without relying on a running cell. Use a
+concrete [host operation](../bedrock/host.h) to establish what the shell
+needs from G. Test recovery from a failed Bedrock revision on the device
+before replacing the working one.
 
 ### C0. A trial of the capability table in G
 
@@ -117,7 +122,7 @@ timings](measurements/sv-c0-cap-pair.md) include ring traffic only for C.
 
 ### C1. Lean from G
 
-Only if the port goes ahead, start with the C0 subset and reject unsupported
+If pursuing a second emitter, start with the C0 subset and reject unsupported
 constructs. A second emitter must follow every compiler change. Emit Lean
 from checked G, returning the updated borrowed table on same-table moves
 and distinguishing traps from refusals. Prove the generated definitions

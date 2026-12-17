@@ -170,6 +170,14 @@ including refusal of conflicting bytes for a bound P. Account for the
 cost of preserving that rule after eviction. Reconsider its duration
 separately if it requires remembering every past launch.
 
+**Correctness test.** Keep a parent alive with a prepared child it
+has yet to start. Run 30 distinct other revisions in succession, collect
+and start the child. Repeat from a fresh profile with 40 revisions to
+cross the 32-entry catalog limit. Check each launch and the delayed
+child's actual result. A cache listing and a successful harness exit can
+both hide a refused start. With sufficient live resources, both runs
+must succeed regardless of how many earlier revisions have exited.
+
 1. **Start from a reference.** Compare reclaiming catalog entries with
    passing a verified reference directly from preparation to child
    admission. Reuse independent start's immutable image checks where
@@ -304,8 +312,10 @@ Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
    compatibility checks cover the existing profile. Refuse an unsupported
    combination without replacing the disk. Preserve a custom boot choice.
    Change a child, stage and try the merged root, activate it, then boot
-   the previous compatible desktop offline. Verify a note saved under
-   the new desktop remains. Exercise existing version 2 and 3 slots with
+   the previous compatible desktop offline. [Confirmation](system.md#two-handoffs-and-one-confirmation)
+   makes current and good identical. Check whether returning requires
+   restaging and what happens with another trial pending. Verify a note
+   saved under the new desktop remains. Exercise existing version 2 and 3 slots with
    their pinned binaries. Check Mac and web launches and bare tests.
 8. **Delete C init.** Remove `apps/init.c`, role-line production and
    parsing for new boots, special desktop boot exchanges and obsolete
@@ -321,5 +331,7 @@ interface at stage time and at boot. Reuse the destination's
 
 ## Not in this plan
 
-Defer in-place replacement that preserves live capabilities and native
-code generation in Garden. [Source design](source.md)
+Defer in-place replacement that preserves live capabilities. G4 tests
+replacement of the root under a working Bedrock. [A9](lang_plan.md#a9-developing-garden-in-garden)
+covers rebuilding the compiler and Bedrock on the device and recovering
+when Bedrock itself fails. [Source design](source.md)

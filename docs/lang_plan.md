@@ -1,7 +1,7 @@
 # Implementing G
 
-The remaining language milestone is A9, porting the cell runtime one file
-at a time. The [G specification](lang.md) defines shipped behavior and the
+[A9](#a9-developing-garden-in-garden) covers the path to building the
+whole system in G. The [G specification](lang.md) defines shipped behavior and the
 [G primer](lang-primer.md) covers building and running an app.
 The [syntax comparisons](historical/lang_research.md) record the original token counts.
 
@@ -105,28 +105,92 @@ opaque request context echoed on the completion. Check stale events
 after slot reuse, batching, cancellation, close and moves. Count lookup
 work, bytes per cell and doorbells. Keep the scan if it wins overall.
 
-### A9 The raw subset and the runtime in the language
+### A9 Developing Garden in Garden
 
-- **Builds:** `raw fn`, `asm` with named operands as the C compiler's
-  inline assembly, `at`, `align`, `section`; the refusal of `raw` outside
-  the runtime package; C symbol names for entry points and for `memcpy`
-  and `memset`, which the compiler emits calls to. Port the runtime one
-  file per measured change, beginning with `cell/window.c`. Keep the
-  assembly entry and the syscall stubs in `cell/start.S` and `cell/task.S`.
-- **Observable:** every Garden app still runs with the new runtime.
-- **Measured:** hello after each file, within noise of before, since the
-  ring code is the path.
-- **Deletes:** each C file as it is replaced; `cell/cell.h` with the last
-  C app.
+Implement Garden in ordinary G wherever possible. Keep the native substrate
+small enough to understand completely. Each program should depend only
+on the implementation it uses. Share code when the saving is measurable
+and sharing is invisible to the program.
 
-The parser accepts the raw forms. Emission currently reports
-`E031`. [Raw code](lang.md#raw-code)
+I want to change how my window manager arranges windows. I edit its
+source in Garden, build it and replace it while two clients keep running.
+I can also extend the scene protocol by changing the G definitions its
+participants use. Neither edit should require a new SDK or invalidate
+the build of an unrelated filesystem. The same freedom should extend
+to building my own filesystem, database, network protocol or editor.
 
-## 5) Not in this plan
+#### Move the behavior to its owner
 
-A self-hosted compiler, a rewrite of Bedrock in G and the Pi are separate
-project decisions. The existing source cell embeds the C front end, and
-Garden already runs cells as isolated EL0 processes. [Project milestones](project.md#6-milestones-after-m0)
+- First ask what can disappear. [G4](source_plan.md#g4-the-root-function-in-the-language)
+  replaces the C starter's special cases with ordinary composition.
+  Keep policy in the program that chooses it. For example, try enforcing
+  vault quotas in G against the proposed merge before publication.
+  Check refusal, retry after a budget increase and all-or-nothing visibility.
+- Put reusable protocols and algorithms in `std`. Compile what each entry
+  reaches from its pinned source. Remove redundant C definitions, generated
+  glue, builtins and tests for superseded paths with their last callers.
+  Preserve the actual Bedrock ABI in [sys.h](../cell/sys.h).
+- For each remaining native operation, exhibit the smallest real program
+  G cannot express. Compare changing the algorithm, a checked primitive
+  and a language change. Entry, context switches, faults, memory ordering
+  and exact layout each need their own evidence. Keep the existing
+  [raw forms](lang.md#raw-code) at `E031`. Leave the choice of how to
+  express machine operations open. Measure changes to the runtime
+  with Hello and the affected workload.
 
-Other deferred language work includes read-only references and explicit
-`move` on send.
+#### Three independent demonstrations
+
+1. **Local development.** On physical hardware, edit, build, try and
+   boot a system revision without another machine. Start with the
+   [installed root](system.md#booting-a-staged-system-offline) and the
+   existing Linux image and guest toolchain. Extend this to rebuilding
+   the toolchain, runtime and Bedrock on the device. Test a failed boot
+   and recovery with a saved document and uncommitted work intact.
+   Separately, return to the previous compatible build after confirming
+   an update. Record what had to be retained to do so offline.
+2. **Compiler written in G.** Use the previous compiler to build the G
+   compiler. Have the result rebuild itself twice from identical inputs.
+   Compare outputs, diagnostics and guest behavior across the language
+   suite. The [C backend](source-build.md) can serve during this work.
+   Evaluate direct machine code generation separately.
+3. **System written in G.** Replace the remaining native implementations,
+   including the [Bedrock core and shell](bedrock_plan.md#track-c-the-core-in-g).
+   Establish the execution environment and failure behavior for each
+   target. Compare against the existing models and measurements before
+   retiring each implementation. The end goal includes the code that
+   boots and builds Garden.
+
+```mermaid
+flowchart LR
+  A["Working Garden"] -->|edit system source| B["Local build"]
+  B -->|candidate revision| C["Isolated trial"]
+  C -->|explicit approval| D["Boot candidate locally"]
+  C -->|failure| A
+  D -->|failed boot| A
+  D -->|confirmed| E["New working Garden"]
+```
+
+The [current compiler grant](source-build.md#the-private-compiler-endpoint)
+depends on verified binaries. Editing their source grants no authority.
+A Bedrock trial needs a recovery path that works even if the candidate
+cannot start a cell. Prove that path separately from root rollback.
+
+#### Share physical pages where it pays
+
+Keep the [fixed runtime page](../cell/runtime/runtime.ld.S) small. Moving
+code into `std` need not put it in every cell. Preserve the selected
+[runtime and executable identities](source-build.md#where-a8g-and-g2-meet)
+when different revisions run together.
+
+First count resident immutable pages already shared by starts of one
+binary. Then count additional identical pages across different binaries
+in a running desktop. Separate padding and zeros. Measure the effects of
+addresses, layout and relocations, the cost of finding and mapping matches,
+and reclamation when one user exits. Require byte equality and compatible
+permissions. Keep sharing independent of source resolution, authority and
+lifetime. Defer a shared-library ABI until measurements justify one.
+
+## Other deferred work
+
+Read-only references and explicit `move` on send remain separate language
+questions.
