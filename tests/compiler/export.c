@@ -169,7 +169,9 @@ enum intrinsic {
     SEND_RECORD = 90,
     RECV_RECORD,
     SPLIT_MAILBOX,
-    RECV_FLAT
+    RECV_FLAT,
+    RECV_TYPED,
+    SEND_PACKED
 };
 enum kind {
     UNIT,
@@ -361,8 +363,8 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
     if (ck->types[t].kind == TY_WCHAN || ck->types[t].kind == TY_RCHAN)
         return CAP;
     if (ck->types[t].kind == TY_CAP)
-        return ck->types[t].a == CAP_MEMORY || ck->types[t].a == CAP_MAILBOX
-                    || ck->types[t].a == CAP_ANY
+        return ck->types[t].a == CAP_MEMORY || ck->types[t].a == CAP_SPACE
+                    || ck->types[t].a == CAP_MAILBOX || ck->types[t].a == CAP_ANY
                  ? CAP
                  : UNSUPPORTED;
     /* Passing opt cap Memory to opt cap Any preserves tag and payload. */
@@ -1190,40 +1192,92 @@ static bool byte_access(struct writer* w, const struct node* e, enum intrinsic o
         && record(w, e, BUILTIN, type, op, imm);
 }
 
-/* A fixed record can carry one direction per channel field. The
- * importer checks that every capability position is supplied by the
- * actual field layout. Never use a payload word as a capability. */
+/* Wire capability fields are zero words. Write the shape for the
+ * surrounding data, preserving optional tags and using those words
+ * in place of handles. No schema or payload can mint a handle. */
+static uint32_t message_schema(struct checker* ck, uint32_t type, uint8_t* bytes) {
+    uint8_t            child[SCHEMA_BYTES_MAX];
+    const struct node* nodes = ck->u->nodes;
+    uint32_t           n = 3, count = 0;
+    for (uint32_t f = fields(ck, type); f; f = nodes[f].next) {
+        const struct tok* name = &ck->u->toks[nodes[f].tok];
+        if (!name->len || name->len > 255 || n + 1 + name->len > SCHEMA_BYTES_MAX)
+            return 0;
+        bytes[n++] = (uint8_t)name->len;
+        memcpy(bytes + n, ck->u->src + name->off, name->len);
+        n += name->len;
+        uint32_t t = field_type(ck, f);
+        bool     opt = ck->types[t].kind == TY_OPT;
+        uint32_t kind = ck->types[opt ? ck->types[t].a : t].kind;
+        if (kind == TY_WCHAN || kind == TY_RCHAN || kind == TY_CAP)
+            t = opt ? type_new(ck, TY_OPT, TY_U64, 0) : TY_U64;
+        uint32_t len = shape_write(ck, t, child);
+        if (!len || n + len > SCHEMA_BYTES_MAX)
+            return 0;
+        memcpy(bytes + n, child, len);
+        n += len;
+        ++count;
+    }
+    bytes[0] = SCHEMA_REC;
+    bytes[1] = (uint8_t)count;
+    bytes[2] = (uint8_t)(count >> 8);
+    return n;
+}
+
+/* Fixed records can carry single handles and optional handles.
+ * Their two-bit roles are in declaration order. No shape information
+ * from the message selects a position to import into. */
 static bool record_message(
     struct writer* w, const struct node* e, uint32_t type, enum kind result, bool send) {
     struct checker*     ck = w->ck;
     const struct tinfo* info = tinfo_get(w->st, type, 0);
-    if (info->shape != SH_FIXED || info->size > SYS_MSG_MAX || info->any_link || info->has_ref
-        || info->has_slice)
+    bool                packed = send && slice_message(w->st, type);
+    if (info->size > SYS_MSG_MAX || info->any_link
+        || (!packed && (info->shape != SH_FIXED || info->has_ref || info->has_slice)))
         return false;
-    if (!info->has_handle && (ck->types[type].kind == TY_ENUM || ck->types[type].kind == TY_REC)) {
+    enum kind ty = wire_type(w, type);
+    uint8_t   schema[SCHEMA_BYTES_MAX];
+    if (!packed && !info->has_handle
+        && (ck->types[type].kind == TY_ENUM || ck->types[type].kind == TY_REC))
+    {
         if (send)
-            return record(w, e, BUILTIN, result, SEND_RECORD, wire_type(w, type));
-        uint8_t  schema[SCHEMA_BYTES_MAX];
+            return record(w, e, BUILTIN, result, SEND_RECORD, ty);
         uint32_t len = shape_write(ck, type, schema);
         return len && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
-            && record(w, e, BUILTIN, result, RECV_FLAT, wire_type(w, type));
+            && record(w, e, BUILTIN, result, RECV_FLAT, ty);
     }
     if (ck->types[type].kind != TY_REC)
         return false;
     uint32_t shape = 0, count = 0;
+    bool     checked = false;
     for (uint32_t f = fields(ck, type); f; f = ck->u->nodes[f].next) {
         uint32_t           t = field_type(ck, f);
         const struct type* field = &ck->types[t];
-        uint32_t           role = field->kind == TY_WCHAN ? 1 : field->kind == TY_RCHAN ? 2 : 0;
+        if (field->kind == TY_OPT)
+            field = &ck->types[field->a];
+        uint32_t role =
+            field->kind == TY_WCHAN   ? 1
+            : field->kind == TY_RCHAN ? 2
+            : field->kind == TY_CAP && (field->a == CAP_MEMORY || field->a == CAP_SPACE)
+                ? 3
+                : 0;
         if (role) {
             if (count == SYS_MSG_CAPS)
                 return false;
             shape |= role << (2 * count++);
-        } else if (!tinfo_get(w->st, t, 0)->plain)
+        } else if (has_handle(w->st, t))
             return false;
+        else if (!tinfo_get(w->st, t, 0)->plain)
+            checked = true;
     }
-    return record(
-        w, e, BUILTIN, result, send ? SEND_RECORD : RECV_RECORD, shape * 256 + wire_type(w, type));
+    enum intrinsic op = send ? (packed ? SEND_PACKED : SEND_RECORD) : RECV_RECORD;
+    if (!send && checked) {
+        uint32_t len = message_schema(ck, type, schema);
+        if (!len || !text(w, e, MESSAGE_SCHEMA, STR, schema, len))
+            return false;
+        op = RECV_TYPED;
+    }
+    return record(w, e, BUILTIN, result, op, shape * 256 + ty);
 }
 
 static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
@@ -1250,7 +1304,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t t = ck->ntype[e - nodes];
         uint32_t tx = ck->types[ck->types[t].a].a;
         bool     shared = !place_private(w->st, e - nodes) && depth <= SYS_CHANNEL_DEPTH;
-        return (ck->types[tx].a == TY_INT || ck->types[tx].a == TY_U64)
+        return (shared || ck->types[tx].a == TY_INT || ck->types[tx].a == TY_U64)
             && depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
             && record(w, e, BUILTIN, type, shared ? WIRE_CHANNEL : CHANNEL_PAIR, 1);
     }
@@ -2757,6 +2811,10 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
         return stack_record(w, n, dest, 0, false);
     if (e->kind == N_CALL) {
         uint32_t b = builtin_of(ck, n);
+        /* A send of a holder reserves space for the packed message.
+         * Its own result is scalar and has no destination. */
+        if (b && !strcmp(sys_at(b)->name, "send"))
+            return emit_expression(w, n);
         if (b && (sys_at(b)->special == SB_DECODE || !strcmp(sys_at(b)->name, "encode")))
             return codec(w, e, t, dest, sys_at(b)->special == SB_DECODE);
         if (b && sys_at(b)->special == SB_EMPTY)

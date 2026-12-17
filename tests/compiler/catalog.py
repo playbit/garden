@@ -1,4 +1,4 @@
-"""Exercise an ordinary root with its independently compiled dependencies."""
+"""Start program dependencies, typed peers and a filesystem client."""
 import re
 import subprocess
 from pathlib import Path
@@ -8,12 +8,15 @@ import dependencies
 ROOT = "tests.prog_spawn.main"
 PEERS = ("src.tests.ask.main", "src.tests.answer.main")
 MAILBOX = "lang.build_peer"
-CASES = {MAILBOX, *PEERS} | {"src." + name for name in (ROOT, "tests.prog_writer.main", "tests.prog_reader.main")}
+GRANTS = ("src.tests.compiler.grants.main", "src.tests.llm_probe.main")
+SESSION = "src.tests.compiler.session.main"
+DEPENDENCIES = {"src." + name for name in (ROOT, "tests.prog_writer.main", "tests.prog_reader.main")}
+CASES = DEPENDENCIES | {MAILBOX, SESSION, *PEERS, *GRANTS}
 
 
 def run(directory, control=False):
     programs = dependencies.closure(ROOT)
-    assert {"src." + p.name for p in programs} == CASES - {MAILBOX, *PEERS}
+    assert {"src." + p.name for p in programs} == DEPENDENCIES
     expected = [
         "start writer",
         "exit",
@@ -30,8 +33,7 @@ def run(directory, control=False):
     # Cross the compiler boundary in both directions. The same code
     # and boot digests must work for every independently linked child.
     versions = ("", ".control") if control else ("",)
-    peers(directory, versions)
-    mailbox(directory, versions)
+    services(directory, versions)
     for root in versions:
         for children in versions:
             paths = []
@@ -68,37 +70,38 @@ def run(directory, control=False):
             print("program dependencies and refusals", *paths, flush=True)
 
 
-def peers(directory, versions):
-    # The boot Channel carries requests in one direction. Every
-    # answer travels on a fresh channel attached to its request.
-    expected = []
-    for name in PEERS:
-        src = Path(*name.split(".")[:-1]).with_suffix(".g").read_text()
-        expected.extend(re.findall(r"^-- run: (.*)$", src, re.M))
-    for sender in versions:
-        for receiver in versions:
-            paths = [directory / f"{name}{variant}.bin"
-                     for name, variant in zip(PEERS, (sender, receiver))]
-            log = subprocess.check_output(
-                ["./run.sh", "incognito=1", *paths],
-                text=True, stderr=subprocess.STDOUT, timeout=90)
-            assert ": fault:" not in log and "bedrock: boot channel:" in log, log[-1600:]
-            assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
-            lines = re.findall(r"^(?:ask|answer): .*$", log, re.M)
-            assert lines == expected, (paths, lines)
-            print("typed boot peers", *paths, flush=True)
+def services(directory, versions):
+    # Every answer arrives on a fresh channel attached to its request.
+    # The grant probe instead receives both ends in optional fields.
+    # The symmetric Mailbox test splits one duplex cap per cell.
+    for names in (PEERS, GRANTS, (MAILBOX, MAILBOX)):
+        expected = []
+        if names[0] == MAILBOX:
+            expected = ["ack 1", "ack 1"]
+        else:
+            for name in names:
+                src = Path(__file__).resolve().parents[2].joinpath(*name.split(".")[:-1]).with_suffix(".g").read_text()
+                expected.extend(re.findall(r"^-- run: (.*)$", src, re.M))
+        for left in versions:
+            for right in versions:
+                paths = [directory / f"{name}{variant}.bin"
+                         for name, variant in zip(names, (left, right))]
+                log = subprocess.check_output(
+                    ["./run.sh", "incognito=1", *paths],
+                    text=True, stderr=subprocess.STDOUT, timeout=90)
+                assert ": fault:" not in log and "bedrock: boot channel:" in log, log[-1600:]
+                assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
+                lines = re.findall(r"^(?:(?:ask|answer|llm_probe): .*|ack .*|nack|closed)$", log, re.M)
+                assert lines == expected, (paths, lines)
+                print("typed boot peers", *paths, flush=True)
 
-
-def mailbox(directory, versions):
-    # Each side splits its one Mailbox grant, sends Ack 1 and checks
-    # the other side's enum. Both records must survive either ABI.
-    for left in versions:
-        for right in versions:
-            paths = [directory / f"{MAILBOX}{variant}.bin" for variant in (left, right)]
-            log = subprocess.check_output(
-                ["./run.sh", "incognito=1", *paths],
-                text=True, stderr=subprocess.STDOUT, timeout=90)
-            assert ": fault:" not in log and "bedrock: boot channel:" in log, log[-1600:]
-            assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
-            assert log.splitlines().count("ack 1") == 2, log[-1600:]
-            print("duplex boot peers", *paths, flush=True)
+    # The normal service supplies the real grant and validates the
+    # packed request, including the private session's path bytes.
+    for variant in versions:
+        client = directory / f"{SESSION}{variant}.bin"
+        log = subprocess.check_output(
+            ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "_build/apps/fs.g.bin", client],
+            text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
+        assert log.splitlines().count("session: missing") == 1, log[-1800:]
+        print("filesystem session", client, flush=True)

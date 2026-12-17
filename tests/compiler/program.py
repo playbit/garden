@@ -213,7 +213,7 @@ def program_arguments(compile):
     subprocess.run([BUILD / "export", "--program", "src", "tests.ask.main", path], check=True)
     data = path.read_bytes()
     pos = next(i for i in range(8, len(data), 16) if data[i] == 37 and data[i + 4] == 90)
-    for malformed in (0, 3, 5):
+    for malformed in (0, 5, 17):
         bad = bytearray(data)
         bad[pos + 9] = malformed
         compile(bad, "bad builtin")

@@ -111,26 +111,31 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
 fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   var slots = arr 8 int
   let flat = op.id == input.RECV_FLAT
+  let typed = op.id == input.RECV_TYPED
   var schema = 0
   var length = 0
-  if flat then {
+  if flat || typed then {
     schema = take s
     length = s.extra[s.count]
-  } else if !p.table.types[op.imm % 256].flat && !input.tasks.fields p.table op.imm slots then return false
+  }
+  if !p.table.types[op.imm % 256].flat && !input.tasks.fields p.table op slots then return false
   var dst = 0
-  if flat || op.id == input.RECV_RECORD then {
+  if flat || typed || op.id == input.RECV_RECORD then {
     let result = p.table.types[op.ty]
     dst = aggregate.slot f s result.size
     if !aggregate.transfer f s p op.ty dst 0 then return false
     put s (aggregate.address f s dst p.table.fields[result.first + 1].offset)
   }
   put s (aggregate.literal f s p.table.types[op.imm % 256].size)
-  if flat then putwide s schema length else for i in 0..2 {
+  if !flat then for i in 0..2 {
     var word = 0
     for j in 0..4 { word = word * 65536 + slots[i * 4 + 3 - j] }
     put s (aggregate.literal f s word)
   }
-  if !invoke f s p.builtin[op.id] (if flat then 4 else 5) BOOL then return false
+  if flat || typed then putwide s schema length
+  if op.id == input.SEND_PACKED then holder.descriptor f s p (op.imm % 256)
+  let count = if flat then 4 else if typed then 6 else if op.id == input.SEND_PACKED then 7 else 5
+  if !invoke f s p.builtin[op.id] count BOOL then return false
   if dst != 0 then {
     aggregate.store_value f s dst (take s)
     put s dst

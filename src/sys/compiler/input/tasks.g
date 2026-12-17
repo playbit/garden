@@ -4,45 +4,58 @@ fn pair t ref layout.Table, id int -> bool = {
 }
 
 -- Derive every attachment position from a validated record layout.
--- Each direction takes two bits in declaration order.
-fn fields t ref layout.Table, key int, slots ref arr 8 int -> bool = {
-  if key <= 0 || key >= 16777216 then return false
-  let ty = key % 256
+-- Each role takes two bits, writer, reader or opaque capability.
+-- Add a third bit only for an optional handle after its tag.
+fn fields t ref layout.Table, x Op, slots ref arr 8 int -> bool = {
+  if x.imm <= 0 || x.imm >= 16777216 then return false
+  let ty = x.imm % 256
   if !layout.valid t ty then return false
   let item = t.types[ty]
-  if item.kind != layout.RECORD || layout.dynamic t ty || item.size <= 0 || item.size > 4000 then return false
-  var shape = key / 256
+  if item.kind != layout.RECORD || item.size <= 0 || item.size > 4000 then return false
+  if x.id == SEND_PACKED then {
+    if item.shape != 2 then return false
+  } else if layout.dynamic t ty then return false
+  var shape = x.imm / 256
   var n = 0
   for i in item.first..item.first + item.count {
     let f = t.fields[i]
     let child = t.types[f.ty]
     if child.plain then continue
-    if n == slots.len then return false
-    let kind = shape % 4
-    if f.ty != CAP || kind == 0 || kind > 2 then return false
+    var offset = f.offset
+    var kind = shape % 4
+    if f.ty != CAP then {
+      if child.kind == layout.RECORD && child.count == 2 && child.size == 16 && t.fields[child.first].ty == BOOL && t.fields[child.first + 1].ty == CAP then {
+        offset = offset + 8
+        kind = kind + 4
+      } else {
+        if x.id == RECV_RECORD || !child.flat && x.id != SEND_PACKED then return false
+        continue
+      }
+    }
+    if n == slots.len || shape % 4 == 0 then return false
     shape = shape / 4
-    slots[n] = f.offset * 4 + kind
+    slots[n] = offset * 8 + kind
     n = n + 1
   }
   shape == 0
 }
 
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
-  if x.id == SEND_RECORD || x.id == RECV_RECORD || x.id == RECV_FLAT then {
+  if x.id == SEND_RECORD || x.id == RECV_RECORD || x.id >= RECV_FLAT && x.id <= SEND_PACKED then {
     let ty = x.imm % 256
     if !layout.valid t ty then return false
     let payload = t.types[ty]
-    if payload.flat && x.id != RECV_RECORD then {
+    if payload.flat && (x.id == SEND_RECORD || x.id == RECV_FLAT) then {
       if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty || payload.size < 1 || payload.size > 4000 then return false
-      if x.id == RECV_FLAT then {
-        if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
-        s.height = s.height - 1
-      }
     } else {
       var slots = arr 8 int
-      if x.id == RECV_FLAT || !fields t x.imm slots then return false
+      if x.id == RECV_FLAT || !fields t x slots then return false
     }
-    if x.id == SEND_RECORD then return x.ty == BOOL && pop s ty && pop s CAP
+    if x.id == SEND_RECORD || x.id == SEND_PACKED then return x.ty == BOOL && pop s ty && pop s CAP
+    if x.id == RECV_FLAT || x.id == RECV_TYPED then {
+      if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
+      s.height = s.height - 1
+    }
     let result = t.types[x.ty]
     return result.kind == layout.RECORD && result.count == 2 && t.fields[result.first].ty == BOOL && t.fields[result.first + 1].ty == ty && pop s CAP
   }

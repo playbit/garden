@@ -1296,9 +1296,15 @@ static int record_fields(
         uint16_t f = (uint16_t)((i < 4 ? lo : hi) >> (16 * (i % 4)));
         if (!f)
             break;
-        uint32_t off = f / 4;
+        uint32_t off = f / 8;
         if (off + 8 > size || (off & 7))
             return -1;
+        if (f & 4) {
+            if (off < 8 || bytes[off - 8] > 1)
+                return -1;
+            if (!bytes[off - 8])
+                continue;
+        }
         uint64_t value;
         memcpy(&value, bytes + off, sizeof value);
         if (incoming && value)
@@ -1308,7 +1314,17 @@ static int record_fields(
     return (int)n;
 }
 
-int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
+struct layout;
+uint64_t app_pack(const struct layout*, uint32_t, void*, const void*);
+
+int64_t app_send_packed(
+    int64_t              h,
+    const uint8_t*       src,
+    uint32_t             size,
+    uint64_t             lo,
+    uint64_t             hi,
+    const struct layout* table,
+    uint32_t             type) {
     static uint8_t               bytes[SYS_MSG_MAX];
     static struct sys_attachment caps[SYS_MSG_CAPS];
     struct sys_attachment        staged[SYS_MSG_CAPS];
@@ -1322,23 +1338,31 @@ int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t l
     bool ok = true;
     for (int i = 0; i < count; ++i) {
         int64_t value;
-        memcpy(&value, src + fields[i] / 4, sizeof value);
-        int64_t cap = stage(value, fields[i] & 3, &moved[i]);
+        memcpy(&value, src + fields[i] / 8, sizeof value);
+        uint32_t role = fields[i] & 3;
+        int64_t  cap = role == 3 ? value : stage(value, role, &moved[i]);
         if (cap <= 0)
             ok = false;
         staged[i] = (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
-        generation[i] = moved[i]->generation;
+        if (moved[i])
+            generation[i] = moved[i]->generation;
     }
     struct task* me = &tasks[current];
     while (ok) {
-        memcpy(bytes, src, size);
+        uint64_t n = size;
+        if (table) {
+            n = app_pack(table, type, bytes, src);
+            if (n > SYS_MSG_MAX)
+                break;
+        } else
+            memcpy(bytes, src, size);
         for (int i = 0; i < count; ++i)
-            memset(bytes + fields[i] / 4, 0, 8);
+            memset(bytes + fields[i] / 8, 0, 8);
         memcpy(caps, staged, count * sizeof(*staged));
         int64_t r = cell_msg_send_attached(
             ch->tx,
             bytes,
-            size,
+            (uint32_t)n,
             count ? caps : NULL,
             count,
             me->canceled ? SYS_MSG_NOW : SYS_MSG_ROOM | SYS_MSG_OFFER);
@@ -1361,6 +1385,10 @@ int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t l
         if ((int64_t)staged[i].handle > 0 && cell_cap_drop((int64_t)staged[i].handle) < 0)
             fail("send: cannot retire refused attachment\n");
     return 0;
+}
+
+int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
+    return app_send_packed(h, src, size, lo, hi, NULL, 0);
 }
 
 static bool receive(int64_t h, struct sys_event* event) {
@@ -1389,31 +1417,6 @@ static bool receive(int64_t h, struct sys_event* event) {
     return ok;
 }
 
-int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uint64_t hi) {
-    struct sys_event e;
-    uint16_t         fields[SYS_MSG_CAPS];
-    cell_assert(size <= SYS_MSG_MAX);
-    while (receive(h, &e)) {
-        int count = e.size == size ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
-        for (uint32_t i = 0; i < e.ncaps; ++i)
-            if ((int64_t)e.caps[i] <= 0)
-                count = -1;
-        if (count < 0 || (uint32_t)count != e.ncaps) {
-            retire(&e);
-            continue;
-        }
-        for (int i = 0; i < count; ++i) {
-            uint32_t k = fields[i] & 3;
-            int64_t  value = import_end(e.caps[i], k == 1 ? TX : RX);
-            memcpy(e.payload + fields[i] / 4, &value, sizeof value);
-        }
-        memcpy(dst, e.payload, size);
-        return 1;
-    }
-    return 0;
-}
-
-struct layout;
 int64_t app_decode(
     const uint8_t*,
     uint32_t,
@@ -1424,17 +1427,46 @@ int64_t app_decode(
     const struct layout*,
     uint32_t);
 
-/* Ordinary records and variants have no attachments. Apply the
- * same tag and boolean validation as decode before returning Some. */
-int64_t app_recv_flat(int64_t h, uint8_t* dst, uint32_t size, const uint8_t* schema, uint32_t len) {
+int64_t app_recv_typed(
+    int64_t        h,
+    uint8_t*       dst,
+    uint32_t       size,
+    uint64_t       lo,
+    uint64_t       hi,
+    const uint8_t* schema,
+    uint32_t       len) {
     struct sys_event e;
+    uint16_t         fields[SYS_MSG_CAPS];
     cell_assert(size <= SYS_MSG_MAX);
     while (receive(h, &e)) {
-        if (e.ncaps)
+        int count = e.size == size ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
+        for (uint32_t i = 0; i < e.ncaps; ++i)
+            if ((int64_t)e.caps[i] <= 0)
+                count = -1;
+        if (count < 0 || (uint32_t)count != e.ncaps
+            || (schema && !app_decode(schema, len, e.payload, e.size, dst, size, NULL, 0)))
+        {
             retire(&e);
-        else if (app_decode(schema, len, e.payload, e.size, dst, size, NULL, 0))
-            return 1;
+            continue;
+        }
+        for (int i = 0; i < count; ++i) {
+            uint32_t k = fields[i] & 3;
+            int64_t  value = k == 3 ? (int64_t)e.caps[i] : import_end(e.caps[i], k == 1 ? TX : RX);
+            memcpy(e.payload + fields[i] / 8, &value, sizeof value);
+        }
+        memcpy(dst, e.payload, size);
+        return 1;
     }
     memset(dst, 0, size);
     return 0;
+}
+
+int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uint64_t hi) {
+    return app_recv_typed(h, dst, size, lo, hi, NULL, 0);
+}
+
+/* Ordinary records and variants have no attachments. Apply the
+ * same tag and boolean validation as decode before returning Some. */
+int64_t app_recv_flat(int64_t h, uint8_t* dst, uint32_t size, const uint8_t* schema, uint32_t len) {
+    return app_recv_typed(h, dst, size, 0, 0, schema, len);
 }
