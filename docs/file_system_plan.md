@@ -26,6 +26,9 @@ the closure after the filesystem retains every exported blob.
 
 ## Immutable executable storage
 
+[Cold boot, lifetime and storage comparison](measurements/immutable-executables.md)
+· [Disposable replay](../tools/immutable-study/README.md)
+
 **Experiment alongside [portable builds](sharing_plan.md#two-installation-experiment).**
 Compare today's [private binary Spaces](store.md#the-binary-cache) with
 keeping the same bytes in local immutable blob storage. Can a verified
