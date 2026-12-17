@@ -669,7 +669,8 @@ beyond the clone rights decision remains open.
   Bedrock and the launcher are static arm64 Linux executables.
 - **Raspberry Pi 5, later:** the Linux kernel + initramfs on the SD card, named
   in `config.txt` (`kernel=` and `initramfs ... followkernel`), built from
-  the Raspberry Pi kernel tree with a Pi-specific config.
+  the Raspberry Pi kernel tree with a Pi-specific config. Keep this
+  [foundation reusable](system.md#reusable-boot-media) across root changes.
 - **Toolchain:** clang, lld, llvm-objcopy. See the [build dependencies](running.md#build-dependencies)
   for the other tools used on the Mac.
 

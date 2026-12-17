@@ -149,7 +149,7 @@ Each demonstration should leave the current system usable.
 | D2 | Debug and restart a [desktop inside a window](scene.md#a-desktop-in-a-window) from the surrounding desktop. |
 | D3 | [Replace Home](scene.md#who-manages-windows) while the same two clients keep running. |
 | D4 | [Update and recover a desktop](source_plan.md#choosing-a-system-build) from a running instance. |
-| D5 | Do D1–D4 on physical hardware. Bring up a [single-purpose root](machines_plan.md#single-purpose-hardware) in parallel. |
+| D5 | Do D1–D4 on physical hardware. In parallel, [switch single-purpose roots](machines_plan.md#single-purpose-hardware) on the same installation without requiring a resident compiler. |
 | D6 | Rebuild the compiler and Bedrock locally, then recover without either candidate working. |
 
 #### What D5 and D6 must prove
