@@ -710,7 +710,9 @@ static bool retain(struct writer* w, const struct node* e, uint32_t id) {
 /* Use the roots pass's move target through try and Some, including
  * the binding narrowed by a branch. Borrowing builtins never consume. */
 static bool transfer(struct writer* w, uint32_t n) {
-    if (!w->program || !n || !has_handle(w->st, w->ck->ntype[n]))
+    /* In-place choices borrow their selected arm. Its binding still
+     * owns the value and must release it when its scope ends. */
+    if (!w->program || !n || !has_handle(w->st, w->ck->ntype[n]) || is_lent(w->st, n))
         return true;
     uint32_t m = consumed_name(w->st, n);
     if (!m)
@@ -2626,6 +2628,22 @@ static bool assign_owner(struct writer* w, uint32_t n) {
     uint32_t           t = type_through(ck, ck->ntype[e->a]);
     enum kind          type = wire_type(w, t);
     uint32_t           aside = destination(w, n);
+    if (ck->types[t].kind == TY_VEC && ck->u->nodes[e->b].kind == N_CALL) {
+        uint32_t b = builtin_of(ck, e->b);
+        if (b && sys_at(b)->special == SB_EMPTY) {
+            uint32_t slot = ck->u->tok_local[a->tok];
+            if (!through && a->kind == N_NAME && slot) {
+                if (slot > w->depth)
+                    return false;
+                uint32_t id = w->local[slot];
+                return w->held[id] && release_binding(w, e, id) && local(w, a, LOCAL, type)
+                    && record(w, e, TRIM, UNIT, 0, type) && retain(w, e, id);
+            }
+            uint32_t old = temporary(w, e->a);
+            return old && release_value(w, e, old, type) && record(w, e, LOCAL, type, old, 0)
+                && record(w, e, TRIM, UNIT, 0, type);
+        }
+    }
     if (is_varsize(w->st, t) && !aside)
         return false;
     if (!(aside ? place_value(w, e->b, aside) : value(w, e->b, t, true)) || !transfer(w, e->b))
