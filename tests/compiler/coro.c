@@ -32,6 +32,7 @@ enum state {
 struct offer {
     int64_t  h;
     uint64_t word;
+    int64_t  gift;
 };
 enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
 struct task {
@@ -88,6 +89,7 @@ static struct queue   waiting;
 static uint32_t       sleepers;
 static uint32_t       watchers;
 static uint64_t       rooms;
+static const char*    child_name;
 
 static void write_text(const char* s) {
     size_t len = 0;
@@ -188,7 +190,8 @@ static _Noreturn void deadlock(void) {
         if (t->state != SENDING && t->state != RECEIVING && t->state != AWAITING
             && t->state != SELECT)
             continue;
-        write_text(i == 1 ? "  main" : "  coro");
+        write_text("  ");
+        write_text(i == 1 ? (child_name ? child_name : "main") : "coro");
         if (t->state == AWAITING)
             write_text(": await of coro\n");
         else if (t->state == SELECT) {
@@ -229,6 +232,16 @@ static int take_cell(uint64_t h, uint64_t* code) {
 static void cell_end(uint64_t h, bool ended) {
     for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
         struct task* t = &tasks[i];
+        if (t->state == SELECT) {
+            /* An await is a borrow. Wake each interested select to
+             * repoll in source order, including when ownership moved. */
+            for (uint32_t j = 0; j < t->count; ++j) {
+                if (t->offers[j].h > UNTIL && (uint64_t)t->offers[j].h == h) {
+                    ready(i);
+                    break;
+                }
+            }
+        }
         if (t->state != WAIT_CELL || t->child != h)
             continue;
         int result = ended ? take_cell(h, &t->word) : 0;
@@ -262,7 +275,7 @@ static void loan_end(uint64_t h) {
 
 void app_forget_cell(uint64_t h) {
     loan_end(h);
-    if (watchers)
+    if (watchers || waiting.first)
         cell_end(h, false);
 }
 
@@ -447,7 +460,7 @@ int64_t app_coro_spawn(
     uint32_t    width) {
     cell_assert(
         stride < 0 ? width && width <= 64 && !(width % 8) && owners < (1u << (width / 8))
-                   : !owners && !width);
+                   : !width && (!owners || (!stride && owners == 1)));
     uint32_t id = 2;
     while (id <= CO_FRAMES_MAX && tasks[id].state != FREE)
         ++id;
@@ -542,6 +555,8 @@ _Noreturn void app_coro_done(uint64_t word) {
         }
     }
     t->word = word;
+    if (!t->result_stride && t->owners)
+        t->header[0] = word;
     if (t->dropped)
         finish_task(t);
     else
@@ -956,7 +971,7 @@ int64_t app_local_drop(int64_t h) {
                     &value,
                     arena + ch->start + (ch->head + ch->count) % ch->capacity * ch->stride,
                     8);
-                if (!app_local_drop((int64_t)value))
+                if (!app_cap_drop((int64_t)value))
                     fail("drop: invalid queued endpoint\n");
             }
         }
@@ -1000,6 +1015,8 @@ static bool pulls(void) {
         const struct task* t = &tasks[id];
         for (uint32_t j = 0; j < t->count; ++j) {
             int64_t h = t->offers[j].h;
+            if (h > UNTIL)
+                external = true;
             if (h >= 0)
                 continue;
             uint32_t i = index_of(h);
@@ -1221,7 +1238,7 @@ static bool park(int64_t h, enum state state, uint64_t word) {
     me->deadline = 0;
     me->state = state;
     me->count = 1;
-    me->offers[0] = (struct offer){ h, word };
+    me->offers[0] = (struct offer){ h, word, 0 };
     push(&waiting, current);
     dispatch();
     return me->accepted;
@@ -1301,7 +1318,7 @@ void app_select_start(int64_t count, int64_t fallback) {
 static void offer(int64_t h, uint64_t word) {
     struct task* me = &tasks[current];
     cell_assert(me->filled < me->count);
-    me->offers[me->filled++] = (struct offer){ h, word };
+    me->offers[me->filled++] = (struct offer){ h, word, 0 };
 }
 
 void app_select_send(int64_t h, uint64_t word) {
@@ -1328,11 +1345,67 @@ void app_select_typed(int64_t h) {
     offer(h, (uintptr_t)selected[current]);
 }
 
+/* A private channel of handles stores the handle itself. A wire
+ * channel delivers the handle through the message's attachments. */
+void app_select_cap(int64_t h) {
+    struct channel* ch = channel_of(h, RX);
+    if (ch && !ch->rx) {
+        cell_assert(!ch->size);
+        offer(h, 1);
+    } else
+        app_select_typed(h);
+}
+
 void app_select_until(int64_t enabled, int64_t deadline) {
     offer(enabled ? UNTIL : DISABLED, (uint64_t)deadline);
 }
 
-int64_t app_select_wait(void) {
+void app_select_cell(int64_t h) {
+    cell_assert(!h || h > UNTIL);
+    offer(h, 0);
+}
+
+static int64_t stage(int64_t h, uint32_t k, struct channel** moved);
+
+/* Every offered end is consumed, even on default or a losing arm.
+ * Stage it once and keep ownership through all ROOM retries. */
+void app_select_end(int64_t h, int64_t end, uint32_t role) {
+    struct channel* ch = channel_of(h, TX);
+    cell_assert(ch && !ch->size);
+    struct channel* moved;
+    int64_t         gift = end;
+    if (ch->tx) {
+        gift = stage(end, role, &moved);
+        if (gift <= 0)
+            gift = -1; /* Terminal refusal. No ownership remains. */
+    } else
+        ch->endpoints = true;
+    offer(h, (uint64_t)end);
+    struct task* me = &tasks[current];
+    me->offers[me->filled - 1].gift = gift;
+}
+
+static int try_end(struct offer a) {
+    struct channel* ch = channel_of(a.h, TX);
+    if (!ch || !ch->tx)
+        return 0;
+    static uint64_t              payload;
+    static struct sys_attachment cap;
+    cap = (struct sys_attachment){ (uint64_t)a.gift, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    int64_t r = cell_msg_send_attached(ch->tx, &payload, 8, &cap, 1, SYS_MSG_NOW | SYS_MSG_ROOM);
+    if (r == SYS_E_AGAIN || r == SYS_E_FULL)
+        return -1;
+    if (r < 0)
+        return 0;
+    cell_assert(!r);
+    int64_t         end = (int64_t)a.word;
+    struct channel* moved = &channels[index_of(end)];
+    if (end == handle(kind_of(end), index_of(end), moved->generation))
+        moved->shared = true;
+    return 1;
+}
+
+static int64_t choose(void) {
     struct task* me = &tasks[current];
     cell_assert(me->filled == me->count);
     if (me->recorded)
@@ -1347,15 +1420,24 @@ int64_t app_select_wait(void) {
             if (a.h == UNTIL) {
                 if (app_monotime() >= (int64_t)a.word)
                     return j + 1;
-                me->deadline = (int64_t)a.word;
-                me->timer = j + 1;
+                if (!me->deadline || (int64_t)a.word < me->deadline) {
+                    me->deadline = (int64_t)a.word;
+                    me->timer = j + 1;
+                }
                 continue;
             }
-            bool typed = kind_of(a.h) == RX && a.word;
-            int  status =
-                kind_of(a.h) == TX
-                    ? try_send(a.h, a.word, true)
-                    : try_recv(a.h, typed ? &a.word : &me->word);
+            bool typed = a.h < 0 && kind_of(a.h) == RX && a.word;
+            int  status;
+            if (a.h > UNTIL)
+                status = take_cell((uint64_t)a.h, &me->word);
+            else if (a.gift > 0)
+                status = try_end(a);
+            else if (a.gift == -1)
+                status = 0;
+            else if (kind_of(a.h) == TX)
+                status = try_send(a.h, a.word, true);
+            else
+                status = try_recv(a.h, typed && a.word != 1 ? &a.word : &me->word);
             if (status >= 0) {
                 me->accepted = status == 1;
                 if (typed)
@@ -1379,6 +1461,17 @@ int64_t app_select_wait(void) {
     return me->chosen;
 }
 
+int64_t app_select_wait(void) {
+    int64_t      chosen = choose();
+    struct task* me = &tasks[current];
+    if (!me->recorded)
+        for (uint32_t j = 0; j < me->count; ++j)
+            if (me->offers[j].gift && me->offers[j].gift != -1
+                && !(chosen == j + 1 && me->accepted))
+                cell_assert(app_cap_drop(me->offers[j].gift));
+    return chosen;
+}
+
 int64_t app_select_result(uint64_t* word) {
     struct task* me = &tasks[current];
     if (me->accepted && word)
@@ -1399,10 +1492,9 @@ void app_wait_until(int64_t deadline) {
 const uint32_t cell_starts_itself = 1;
 void           app_call_child(uint64_t entry, const uint64_t args[8]);
 
-static uint64_t    child_args[8];
-static uint64_t    child_entry;
-static uint32_t    child_plan;
-static const char* child_name;
+static uint64_t child_args[8];
+static uint64_t child_entry;
+static uint32_t child_plan;
 
 int64_t app_is_root(const struct sys_boot_info* boot) {
     if (boot->entry && !child_entry)
@@ -1691,6 +1783,8 @@ static int64_t fork_child(
             caps[i] = stage_end(h, k == SYS_ENTRY_WRITER ? 1 : 2, &moved[i]);
         else {
             cell_assert(h > 0 && (k == SYS_OBJ_MEMORY || k == SYS_OBJ_CELL || k == SYS_OBJ_SPACE));
+            if (k == SYS_OBJ_CELL)
+                app_forget_cell((uint64_t)h);
             caps[i] = (struct sys_attachment){ (uint64_t)h, SYS_RIGHT_SAME, SYS_CAP_MOVE };
         }
     }
@@ -1920,13 +2014,15 @@ static int64_t send_record(
     uint32_t                     generation[SYS_MSG_CAPS] = { 0 };
     uint16_t                     fields[MESSAGE_FIELDS];
     struct channel*              ch = channel_of(h, TX);
-    if (ch && !ch->tx && !ch->size && size == 8 && (lo == 1 || lo == 2) && !hi) {
+    if (ch && !ch->tx && !ch->size && size == 8 && lo >= 1 && lo <= 3 && !hi) {
         uint64_t value;
         memcpy(&value, src, sizeof value);
+        if (lo == 3 && (int64_t)value <= 0)
+            return 0; /* A private queue cannot admit a Memory loan. */
         ch->endpoints = true;
         if (app_send(h, value))
             return 1;
-        if (!app_local_drop((int64_t)value))
+        if (!app_cap_drop((int64_t)value))
             fail("send: invalid queued endpoint\n");
         return 0;
     }
@@ -1968,6 +2064,8 @@ static int64_t send_record(
         }
         if (cap <= 0)
             ok = false;
+        else if (role == 3)
+            app_forget_cell((uint64_t)cap);
         staged[i] = (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
         if (moved[i])
             generation[i] = moved[i]->generation;
@@ -2139,8 +2237,16 @@ int64_t app_recv_typed(
 
 int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uint64_t hi) {
     struct channel* ch = channel_of(h, RX);
-    if (ch && !ch->rx && !ch->size && size == 8 && (lo == 1 || lo == 2) && !hi)
-        return app_recv(h, (uint64_t*)dst);
+    if (ch && !ch->rx && !ch->size && size == 8 && lo >= 1 && lo <= 3 && !hi) {
+        struct task* me = &tasks[current];
+        if (!me->selected)
+            return app_recv(h, (uint64_t*)dst);
+        cell_assert(me->selected == h);
+        me->selected = 0;
+        if (me->accepted)
+            memcpy(dst, &me->word, 8);
+        return me->accepted;
+    }
     return app_recv_typed(h, dst, size, lo, hi, NULL, 0);
 }
 

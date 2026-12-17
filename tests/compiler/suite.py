@@ -117,7 +117,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "task_arrays", "task_owners", "task_tuples", "messages", "single", "link_arg", "child_args", "receivers"):
+    for name in ("child", "words", "task_arrays", "task_owners", "task_tuples", "messages", "single", "link_arg", "child_args", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -364,7 +364,9 @@ def root_guard(expected):
 def observe(elf, expected):
     fault = {FAULT: "BRK instruction", PANIC: "BRK instruction",
              WRITE_FAULT: "data abort, lower EL"}.get(expected[-1])
-    log = hello.run(elf, "data abort, lower EL" if root_guard(expected) else fault, faults=max(1, expected.count(FAULT)))
+    log = hello.run(elf, "data abort, lower EL" if root_guard(expected) else fault,
+                    faults=expected.count(FAULT) + int(expected[0] == "cell_wait: ok"),
+                    status=2 if expected[0] == "timer: slept" else 0)
     elf.with_suffix(".log").write_text(log)
     bounds = None
     if expected[-1] == PANIC:
@@ -397,6 +399,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "words: 42": (2,),
         "single: ok": (2,),
         "select receivers: 19 23": (2,),
+        "selected ends: 19 23": (3,),
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
         "typed_memory: ok": (2,),
@@ -409,6 +412,20 @@ def output(log, expected, main_bounds=None, *, control=False):
             (3, 5, 6, 7) if control else (3, 5, 7, 8),
     }.get(expected[0])
     nested = {}
+    child_ends = ()
+    if expected[0] == "selected ends: 19 23":
+        child_ends = ("23",)
+    if expected[0] == "timer: slept":
+        starts = (3, 3, 4, 6) if control else (16, 16, 17, 19)
+        child_ends = ("0", None, "0", "0")
+        expected = [s for s in expected if s != "bedrock: cell <n>: stopped"]
+    if expected[0] == "cell_wait: ok":
+        starts = ((2, 3, 4, 3, 3, 3, 6, 7, 6, 8, 3, 3, 3, 11) if control else
+                  (2, 7, 11, 7, 7, 7, 3, 15, 3, 16, 7, 7, 7, 10))
+        child_ends = ("2", None, None, "23", None, "71", "0", "37", "0", "0", "255", "17", "41", "fault")
+        expected = ["fatal: every coroutine is asleep", "  stranded: recv on channel 1", *expected]
+        assert text.count("cell_wait: deliberate child faultbedrock: cell ") == 1, text
+        text = text.replace("cell_wait: deliberate child faultbedrock: cell ", "bedrock: cell ")
     if expected[0].startswith("cells: buffered"):
         starts = (3, 4, 5, 6, 7, 8, 19, 10, 10, 12, 13, 14, 10, 15, 16, 13, 17, 18)
         nested = {19: 8}
@@ -419,6 +436,7 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("start_fail:"):
         starts = (2,) + (4,) * 20 + (3,)
         nested = {4: 2}
+    if expected[0].startswith("start_fail:") or child_ends and "fault" in child_ends:
         text, n = re.subn(r"^bedrock: cell (\d+): fault: BRK instruction\n  esr=0x[0-9a-f]+ .*\n"
                           r"(?:  x\d+=0x[0-9a-f]+ .*\n){8}  sp=0x[0-9a-f]+\n",
                           r"bedrock: cell \1: trapped\n", text, flags=re.M)
@@ -445,11 +463,17 @@ def output(log, expected, main_bounds=None, *, control=False):
                 assert (0 if child[4] == "0" else seen[live[child[4]]]) == nested.get(tag, 0), text
                 seen.append(tag)
             elif trap := re.fullmatch(r"bedrock: cell (\d+): trapped\n", line):
-                assert expected[0].startswith("start_fail:") and seen[live.pop(trap[1])] == 3, text
+                i = live.pop(trap[1])
+                if child_ends:
+                    assert child_ends[i] == "fault", text
+                    continue
+                assert expected[0].startswith("start_fail:") and seen[i] == 3, text
                 lines.append(FAULT + "\n")
             elif end:
                 i = live.pop(end[1])
-                if expected[0].startswith("cells: buffered") and seen[i] == 6:
+                if child_ends:
+                    assert end[2] == child_ends[i], text
+                elif expected[0].startswith("cells: buffered") and seen[i] == 6:
                     assert end[2] is None, text
                 elif expected[0].startswith(("raw_reply:", "lend ok")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
@@ -488,7 +512,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         else:
             assert syndrome == 0x9200004f and 0x8000000000 <= address < 0xc000000000, record
     else:
-        assert sep and rest.startswith("fault: BRK" if fault else "exit 0:"), rest
+        normal = "exit 2:" if expected[0] == "timer: slept" else "exit 0:"
+        assert sep and rest.startswith("fault: BRK" if fault else normal), rest
     if expected[-1] == PANIC:
         pc = int(re.search(r"elr=(0x[0-9a-f]+)", rest)[1], 16)
         assert main_bounds and main_bounds[0] <= pc < main_bounds[1], (hex(pc), main_bounds)
@@ -654,6 +679,7 @@ def run(compile):
     required.update(("lang.build_prog", "lang.build_prog_pin"))
     required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
+    required.update(("src.tests.cell_wait.main", "src.tests.timer.main", "src.tests.lend_bench.main"))
     required.update(("lang.build_select", "lang.build_until"))
     required.update(("src.tests.compiler.owned_blocks.main", "src.tests.compiler.sized.main"))
     required.update(("lang.build_generic_types", "lang.build_letter", "lang.build_take"))

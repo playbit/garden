@@ -29,7 +29,7 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
   if !layout.valid t ty then return false
   if ty == CAP then {
     slots[0] = x.imm / TYPE_RADIX
-    return (x.id == SEND_RECORD || x.id == RECV_RECORD) && (slots[0] == 1 || slots[0] == 2)
+    return (x.id == SEND_RECORD || x.id == RECV_RECORD) && slots[0] >= 1 && slots[0] <= 3
   }
   let item = t.types[ty]
   if item.kind != layout.RECORD || item.size <= 0 || item.size > 4000 then return false
@@ -174,7 +174,8 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == YIELD_TASK then return x.ty == UNIT && x.imm == 0
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
-  if x.id == SELECT_RECV || x.id == SELECT_TYPED then return x.ty == UNIT && x.imm == 1 && pop s CAP
+  if x.id == SELECT_END then return x.ty == UNIT && (x.imm == 1 || x.imm == 2) && pop s CAP && pop s CAP
+  if x.id == SELECT_RECV || x.id == SELECT_TYPED || x.id == SELECT_CELL || x.id == SELECT_CAP then return x.ty == UNIT && x.imm == 1 && pop s CAP
   if x.id == SELECT_SEND then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_UNTIL then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s BOOL
   if x.id == SELECT_WAIT then return x.ty == INT && x.imm == 0
@@ -190,6 +191,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == SPLIT_MAILBOX then return a == CAP && b == CAP && pop s CAP
   if x.id == CHANNEL_PAIR || x.id == WIRE_CHANNEL then return a == CAP && b == CAP && pop s INT
   if x.id == SELECT_RECEIVED then return a == BOOL && b == INT
+  if x.id == WAIT_TASK && a == BOOL && b == CAP then return pop s CAP
   (x.id == WAIT_CELL || x.id == WAIT_TASK || x.id == RECV_WORD) && a == BOOL && b == INT && pop s CAP
 }
 
@@ -252,7 +254,7 @@ fn sequence s ref Check, data str, i int, x Op -> bool = {
   } else if id == SELECT_RECORD then {
     if !s.single || s.offers != 2 || s.level != s.depth then return false
     s.offers = 1
-  } else if id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {
+  } else if id >= SELECT_CELL && id <= SELECT_CAP || id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {
     if s.offers == 0 || s.level != s.depth || id == SELECT_WAIT != (s.offers == 1) then return false
     s.offers = s.offers - 1
     s.selected = s.offers == 0

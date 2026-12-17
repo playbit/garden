@@ -8,7 +8,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let result = sig.result
   var slots = sig.n
   for i in 0..sig.n { if sig.params[i] == input.STR then slots = slots + 1 }
-  var owners = 0
+  var owners = if result == input.CAP then 1 else 0
   var stride = 0
   if p.table.types[result].kind == layout.SIZED then stride = p.table.types[layout.element p.table result].size
   if layout.aggregate p.table result then {
@@ -65,7 +65,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
 
 fn plan f ref Func, s ref Builder, sig ref input.Signature = {
   put s (aggregate.literal f s sig.stacks)
-  put s (if sig.stacks == 0 then aggregate.literal f s 0 else emit f s { op = DATA, ty = PTR, imm = sig.task_name })
+  put s (if sig.stacks == 0 && sig.child == 0 then aggregate.literal f s 0 else emit f s { op = DATA, ty = PTR, imm = sig.task_name })
 }
 
 -- Read the cell's own table first, then just the namespaces named by
@@ -291,7 +291,11 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s dst
     return true
   }
-  if op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT || op.id == input.SELECT_TYPED then return invoke f s symbol op.imm op.ty
+  if op.id == input.SELECT_END then {
+    put s (aggregate.literal f s op.imm)
+    return invoke f s symbol 3 input.UNIT
+  }
+  if op.id == input.SELECT_CELL || op.id == input.SELECT_CAP || op.id == input.SELECT_TYPED || op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
   if op.id == input.YIELD_TASK || op.id == input.SEND_WORD then return invoke f s symbol op.imm op.ty
   if op.ty == BOOL then {
     put s (aggregate.literal f s 0)
