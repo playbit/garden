@@ -206,6 +206,7 @@ sequenceDiagram
   participant M as Map
   E->>R: Advance from reviewed base to selected revision
   R-->>B: Desired root and revision
+  Note over B: Use the supplied result reference if available
   B->>B: Verify and retain exact boot dependencies locally
   B->>B: Recheck desired revision and commit next boot
   B-->>E: Selected locally
@@ -231,10 +232,11 @@ or an explicitly supplied service. An entirely disconnected installation
 continues locally and can take an update on reconnection or by local
 transfer. Use [authorized management](#managing-an-instance) and
 [local selection](source_plan.md#choosing-a-system-build). On a
-compiler-free target, demonstrate [preparation on an authorized Mac](lang_plan.md#where-to-compile),
-then [fetch and admit the result](sharing_plan.md#reusing-a-build-from-another-machine)
-on the Pi with the Mac offline. The ref
-alone cannot authorize executable bytes or expand the installed grants.
+compiler-free target, publish a [prepared result](sharing_plan.md#reusing-a-build-from-another-machine)
+with the desired revision. Deliver it even if the Mac disconnects.
+Check that it covers the selected entry and the actual target. A late
+result cannot rewind the desired ref. A ref update alone cannot authorize
+executable bytes or expand the installed grants.
 
 **Show what actually runs.** Distinguish the desired revision, locally
 selected next boot, running build and confirmed build. A ref update
@@ -650,13 +652,14 @@ placement and hosted management.
    thread in Home on a laptop is answered by the model on pbmini2, with
    tokens per second beside the local figure.
 5. **A start on another instance.** The destination's authorized starter
-   admits the worker as a root. The start names the program
-   by its code hash and brings its source hash, which the spawner's
-   instance looks up among the source it holds, as a build by code hash
-   does. The far instance fetches that source when it lacks it, builds
-   it, and refuses the start unless the build has the code hash asked
-   for. The boot Channel is linked, dropping the `cell` handle ends the
-   cell, and so does the lease (2.4). G gets its spelling for the place
+   admits the worker as a root. Pass the requested code hash and any
+   [prepared result](system.md#prepared-programs) already selected for
+   that target. Preserve the caller's exact source choice when supplied.
+   A code hash alone cannot reconstruct it. If only code is specified,
+   use the destination's authorized resolution policy or refuse. Check
+   the code and argument type on every path. Link the boot Channel.
+   Dropping the `cell` handle or losing the lease (2.4) ends the cell.
+   G gets its spelling for the place
    and the compiler its rule for types that may cross machines.
    Acceptance: `spawn prog` starts an unnamed worker on the other Mac,
    which did not hold the program. It ends when its handle drops. When

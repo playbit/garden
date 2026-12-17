@@ -112,7 +112,10 @@ route. The caller verifies that the endpoint speaks for Playbit's build
 service. The service checks the caller's right to submit. The caller
 sends the selected source hash and a grant limited to the job's inputs.
 A worker receives no general access to the laptop. Data a hosted worker
-can read is also within the host's trust boundary.
+can read is also within the host's trust boundary. The service can
+return an [exact build result](sharing_plan.md#reusing-a-build-from-another-machine).
+A recipient holding that reference needs no live service to use retained
+content. Trust in a builder and permission to deploy remain separate.
 
 The same FileRef works after a provider restart. A boot ID, network
 address, live cell, Channel endpoint or pending request has its own

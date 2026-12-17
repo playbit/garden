@@ -115,50 +115,76 @@ Source** and **Open** must still select the same function. Repeat warm.
 
 ## Reusing a build from another machine
 
-**Target.** My Mac [prepares the map ahead of time](lang_plan.md#where-to-compile)
-and publishes the result to storage I authorize. I close the laptop.
-RPi5-a starts that revision without a local compiler or a call to the Mac.
+**Target.** I choose **Deploy to Lobby** on my Mac. It has
+[prepared the map](lang_plan.md#where-to-compile) for the Pi. I close
+the laptop. Lobby can receive the exact result without a compiler, a
+build service or a search for the right binary.
 
 ```mermaid
 flowchart LR
-    M[Authorized Mac] -->|Upload missing content| S[Retained storage]
-    M -->|Publish checked result last| S
-    P[RPi5-a] -->|Entry H, target and recipe| S
-    S -->|Build evidence and missing bytes| P
-    P -->|Verify, admit and retain locally| R[Available offline]
+    M[Mac] -->|Retain missing content first| S[Authorized storage]
+    M -->|Publish entry H and exact result reference| D[Deployment]
+    D -->|Reviewed revision and result| P[Lobby]
+    S -->|Result and missing bytes| P
+    P -->|Verify and retain locally| R[Offline start and return]
 ```
 
-1. **Find a candidate.** A device that knows only the entry source
-   hash H need not compute P first. Look up H for the requested target
-   and build recipe. A caller already holding an approved exact result
-   can skip discovery. The result names the [same prepared program](system.md#prepared-programs)
-   used locally. Retain the result and all promised content somewhere
-   reachable while the builder sleeps.
-2. **Check the association.** Require local approval of the exact
-   result or verifiable evidence from a builder authorized for this job.
-   Cover H, the checked declaration and P, target ABI, toolchain, runtime
-   and the complete selection. Check against the actual request. A
-   payload hash verifies bytes. It cannot establish what source was built.
-   Keep the [private cache](store.md#the-binary-cache), its authentication
-   key, grants and boot choice local.
-3. **Fetch only what is missing.** Try the [source transfer](source-pack.md)
-   inventory pattern. Today's source protocol does not distribute builds.
-   For content approved for public storage, B and length determine the
-   [public Blob ID](../tools/blobid.py) by hashing the v1 descriptor with
-   zero times. B itself hashes the payload. Keep private content within
-   its authorized storage and access policy.
-4. **Admit locally.** Verify received bytes and bindings, check the
-   installed foundation and use ordinary typed admission. Retain the
-   complete result before promising offline use without a compiler.
-   Keep source for inspection and rebuilding. An interrupted transfer,
-   stale answer, missing worker or incompatible runtime leaves the
-   working selection alone. Retry or build from approved inputs.
+**Send the choice you already have.** A deployment, a remote start
+and prefilled media can all carry a reference to an immutable
+[build result](system.md#prepared-programs). Publish it after the
+promised dependencies are reachable. The receiving machine makes
+its own live references. Keep serving source links by H so someone
+receiving a game can inspect it or build it for another target.
 
-Compare local build, remote build on demand and a prebuilt hit. Stop
-the Mac before the first hit, then disconnect storage before reboot.
-Start a delayed worker. Change just that worker and count transfers of
-unchanged dependencies. Refuse an unapproved result even with valid
-content hashes.
+**Discover only when necessary.** Given H alone, try local preparation
+or ask an approved builder's optional collection for results matching
+H, target and recipe. A compiler-free reader need not derive P first.
+Several builders can offer different valid results. There is no global
+winner. Dropping a listing must leave running, installed and rollback
+choices intact. Once a particular result is approved, an unavailable
+copy calls for retry or a new decision. Never silently substitute a
+different build of H.
+
+**Check who vouches for the build.** Check H, entry declaration, P,
+target ABI, toolchain, recipe, runtime and exact dependencies against
+the request. The owner can retain approval of an exact result received
+through an authenticated operation. For later independent recipients,
+try evidence from an authorized builder using [Space authority](spaces.md#membership-and-removal).
+A byte digest alone cannot establish the source association. Permission
+to read inputs, vouch for a result, deploy and start are independent.
+Keep the [local cache key](store.md#the-binary-cache) on its installation.
+
+**Fetch missing content.** Apply the [inventory idea](source-pack.md#inventory-limits)
+to the selected dependencies. Transfer missing executable bytes as [blobs](blobs.md)
+outside the source pack. Reuse installed runtimes and assets by verified
+identity. For public content, B and length determine the [v1 Blob ID](../tools/blobid.py)
+using zero times. Private builds inherit the inputs' restrictions.
+The current public provider exposes the bytes. Keep drafts local by
+default and use [private storage](file_system.md#what-leaves-an-endpoint)
+or an authorized direct transfer for private work.
+
+**Start locally.** Verify the actual bytes, bindings, platform and
+argument contract. Apply ordinary admission and local grants. Retain
+the complete selection before promising offline use. Inspecting and
+rebuilding source require their own retention. Only the [installed
+owner](source_plan.md#choosing-a-system-build) can change the boot choice.
+
+### Two installation experiment
+
+1. Use independent stores. A prepares Music Box and its export worker.
+   B has neither the program nor a compiler. Supply the approved
+   result directly. Stop A before B's first fetch from retained storage.
+2. Start on B. Collect, disconnect storage, reboot and export for the
+   first time. Check the worker's actual result. Replace one dependency
+   on A and measure cold and incremental bytes, round trips and time
+   to first use. Count changed callers and unchanged content separately.
+3. Interrupt and resume transfer. Try a missing worker, incompatible
+   runtime, stale request and unapproved result with valid byte hashes.
+   Keep the working selection. Compare against a local build.
+4. Run [storage reuse](file_system_plan.md#immutable-executable-storage)
+   and [background compilation](lang_plan.md#where-to-compile) studies
+   independently. Defer a shared index, new wire format and hosted
+   compiler until a measured need remains.
 
 ## Two people drawing together
 
