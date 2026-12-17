@@ -271,10 +271,10 @@ drops its initial grant reader. The last drop lets Bedrock
 release queued exit reports and stop sending
 instance-wide exits. [Worker churn measurements](measurements/g4-worker-churn.md)
 
-A managed system must keep servicing that endpoint while it needs
-program requests or global lifecycle reports. Keep building, staging,
-collection and label management separately callable by authorized code.
-The offline boot path needs none of those services running.
+Today the managed system services that endpoint for program requests
+and global lifecycle reports. [Explicit preparation](#preparing-and-starting-software)
+removes the first dependency. [Targeted completion](cells_plan.md#23-retire-global-exit-reporting)
+retires the second independently. Offline boot needs neither service.
 
 ## Two ways to start a program
 
@@ -351,6 +351,39 @@ use the same selection. Only a local owner can hold a live reference.
 The [representation study](measurements/prepared-programs.md) measures
 the table. The stored encoding remains open.
 
+### Preparing and starting software
+
+**G4 target. Preparing software is a service. Starting software is a
+primitive.** A running program has everything it needs to start its
+declared dependencies. Obtaining additional software is an explicit
+operation through resources the caller supplies.
+
+Music Box can start its encoder for the first time offline, after the
+compiler and launcher have exited. Home can open a drawing made by an
+editor written after Home shipped. Only Home needs to ask for software.
+
+```mermaid
+flowchart LR
+    H[Home] -->|Entry H and expected OpenFile declaration| P[Preparation service]
+    P -->|Exact local entry reference or diagnostic| H
+    H -->|Prepared opener and scoped OpenFile| A[Cell admission]
+    M[Music Box] -->|Encoder P and recording| A
+    A -->|Start with chosen dependencies| C[Child]
+```
+
+When the system builder chooses an implementation, pass the prepared
+entry directly, for example an optional model with separately retained
+weights. When the running program chooses, give it a preparation service
+over an ordinary Channel. A fixed appliance can omit both the service
+and the compiler. A child inherits no implicit resolver.
+
+Preparation can reuse an approved build, compile locally or obtain a
+result elsewhere. Verify the complete choice before returning a local
+reference. Missing required dependencies fail preparation. Report the
+reason to the caller, which can keep the previous program running.
+Cancellation and abandoned replies follow ordinary Channel and resource
+ownership. Preparation starts no cell of the selected program.
+
 ## Executable lifetime
 
 **G4 target.** A live reference owns the resources reachable from one
@@ -397,18 +430,20 @@ start uses its exact reference even when the caller knows another
 binding for P. The reference alone supplies no grants, data, label,
 independent budget or right to replace a cell.
 
-**Miss.** Only an absent bare P can go to a supplied resolver over
-an ordinary Channel. A fixed system can omit it. Refuse an unavailable
-program, a mismatch or an unauthorized start. Never search other live
-selections or retry a refused admission with another build.
+**Absence is final.** A bare P outside that set gives `None`, even if
+another cell is running it or a build is cached. Receiving P cannot
+extend the set. To convey a particular choice, transfer its live
+reference with the required rights. That permits starting just the
+selected entry. The child receives its reachable dependencies.
+Losing a promised dependency is an invariant failure. Spawn never
+searches beyond the selection, compiles, fetches a new build or retries.
 
 **Admission.** Frozen Memory alone cannot authorize execution.
 Verify the actual bytes and bindings at preparation. Check the exact
 program, structural argument type, names, rights and budget at start.
-Evaluate the argument once before any wait. Take the child's holds
-before releasing the pending reference. On cancellation, refusal or
-abandonment release temporary resources and preserve the two
-[argument ownership rules](#two-ways-to-start-a-program).
+Evaluate the argument once. Take the child's holds before releasing
+the pending reference. Preserve the [two ownership rules](#two-ways-to-start-a-program)
+on refusal and the normal wait for child startup after admission.
 
 ## Who owns the argument
 

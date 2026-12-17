@@ -202,7 +202,18 @@ store. Keep its approved identity and grants with the foundation.
 Share identical bytes across versions. Compare boot reads, memory,
 retained bytes and cold build cost against the bundled toolkit.
 
-**Prepare ahead or on demand.** Let a G program on Studio watch selected
+**Measure local compilation first.** Have each backend produce executable
+content and checked direct dependencies for the same preparation path.
+Keep build discovery and placement out of generated starts. Compare
+the native G backend with loading and verifying a local build and with
+fetching and verifying a shared one. Measure time to first use, peak
+memory, stored and transferred bytes for a small edit, a desktop and
+an appliance on the target hardware. Include cold and warm runs.
+If rebuilding locally wins, skip shared cache lookup. Keep exact
+[deployment and rollback choices](sharing_plan.md#reusing-a-build-from-another-machine)
+regardless of how quickly the compiler runs.
+
+**Optional preparation ahead of use.** A G program on Studio can watch selected
 refs for RPi5-a and use [ordinary preparation](source_plan.md#preparing-the-selected-function)
 after commit. An [on-demand request](spaces.md#follow-one-build) yields
 the same [portable result](sharing_plan.md#reusing-a-build-from-another-machine).
@@ -221,13 +232,24 @@ automatic preparation.
 
 #### Starting a prepared child
 
-Keep `prog T` and `spawn prog` unchanged. In the [G4 transition](source_plan.md#retiring-the-executable-catalog),
-lower a reachable start to one admission. Test literal and received
-values, a program naming itself and two programs starting each other
-with a decreasing count. A cycle of program references is legal even
-though function calls cannot recurse. If a missing program requires a
-wait, evaluate its argument once, preserve moved handles across the
-wait and release them exactly once on refusal or cancellation.
+Keep `prog T` as copyable identity bytes. For an [explicitly prepared
+entry](system.md#preparing-and-starting-software), try an ordinary capability
+and a typed G wrapper first. Prove argument checking, transfer, release
+and exact selection with a real caller before adding syntax or a builtin
+type. A live reference cannot be reconstructed by decoding P.
+
+Lower `spawn prog` to one admission. Evaluate the argument once, pack
+and submit without a resolution wait. An absent P gives `None` and drops
+the moved argument once. Retain the wait for child startup. Delete the
+[generated resolution call](../lang/cco.c), `g_resolve_program`,
+`G_WAIT_PROGRAM` and the [reply scan](../lang/crtbedrock/events.c)
+with the [last implicit lookup](source_plan.md#retiring-the-executable-catalog).
+
+Test literal and received values, self references and two programs
+starting each other with a decreasing count. Replace the [build cache
+test's](../tests/build-cache.py) timing assumption about compilation
+during spawn with independent checks for progress during explicit
+preparation and single evaluation of a variable-sized argument.
 
 #### Share physical pages where it pays
 

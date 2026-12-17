@@ -102,16 +102,17 @@ Refuse an unsupported contract.
 ### Preparing the selected function
 
 **G4 and milestone 13.** Open [Sunday Morning](sharing_plan.md#opening-software-received-from-another-garden)
-in an unchanged Home. Resolve the source once and keep the
-[prepared program](system.md#prepared-programs) through ordinary typed
-spawn. Retain the same result longer to boot it or start it offline.
+in an unchanged Home. [Prepare explicitly](system.md#preparing-and-starting-software)
+before acquiring the file grant. Carry the exact choice from the checked
+source through typed spawn. Retain the same result to boot or reopen offline.
 
 ```mermaid
 flowchart LR
     H["Entry H and expected declaration"] --> S["Check selected source or reuse verified evidence"]
     S -->|"Code P and toolchain T"| K["Reuse or build from this snapshot"]
     K -->|"Exact bindings and dependencies"| A["Hold prepared program"]
-    A -->|"For an opener"| M["Start Music Box with scoped OpenFile"]
+    A -->|"For an opener"| F["Recheck file, revision and opening hash"]
+    F -->|"Fresh scoped OpenFile"| M["Start Music Box"]
     A -->|"For a root"| B["Retain for boot on this instance"]
 ```
 
@@ -193,26 +194,38 @@ independent of how many programs have run since boot.
    owner remains. Move managed starts and their descendants together.
    Replace [init's publication copy](../apps/init.c) and the second
    global lookup with admission from the reference.
-3. **Start a known child in one operation.** Resolve bare P within
-   the caller's selection in [child admission](../bedrock/cell.c).
-   Skip [unconditional pre-resolution](../lang/cco.c). Report an
-   absent binding before consuming attachments. Only that miss may
-   suspend for dynamic preparation. Preserve the evaluated value and
-   rebuild any [runtime scratch](../lang/crtbedrock/spawn.c) after a
-   wait. Never retry a refused admission.
-4. **Move boot and bare tests.** Have [G bootstrap](../src/sys/bootstrap.g)
+3. **Start a child in one operation.** In [child admission](../bedrock/cell.c)
+   use the caller's reachable selection for bare P or the exact entry
+   supplied by reference. Absence is a final refusal. No lookup in
+   other selections, implicit service, compilation or retry. Preserve
+   the [argument and startup rules](lang_plan.md#starting-a-prepared-child).
+4. **Move dynamic callers to explicit preparation.** Start with
+   [Home's opener](../src/sys/home/drawings.g). Return a live entry
+   from checked preparation instead of converting H to P and searching
+   again. Keep the service out of the transfer of the file grant.
+   Open two unfamiliar editors, cancel during preparation and exercise
+   a changed file. For the optional desktop model, supply its separately
+   prepared entry to the supervisor. A configured hash alone cannot
+   start a worker outside the supervisor's selection. Test with and
+   without a model. Stop preparation before starting a declared child.
+   Preserve explicit CLI starts by code hash as caller-requested lookups.
+5. **Move boot and bare tests.** Have [G bootstrap](../src/sys/bootstrap.g)
    and managed startup open the same selection and start the root once.
    Drop the starter's temporary hold. No child should need a serving
    first cell, network or compiler to start a prepared dependency.
    Replace boot-line enrollment and asset setup by catalog index.
    Delete the global program array, lookup, masks, retries,
    `PROGRAM_PUBLISH` and `PROGRAM_ASSETS` with their last users.
-   Preserve the [public blob catalog](source-build.md#executables-with-blob-constants).
-5. **Retire privileged resolution.** Move remaining dynamic misses
-   to an explicitly supplied service. Remove `PROGRAM_RESOLVE`,
-   the boot request, [queue reservation](cells_plan.md#23-retire-global-exit-reporting)
-   and dedicated runtime wait state when ordinary Channel waits cover
-   their callers. A fixed installation can omit the resolver.
+   Supply the [native store fixture](../tests/fixtures/ap-store/ap_store_guest.g)
+   explicitly in its test selection. Preserve the
+   [public blob catalog](source-build.md#executables-with-blob-constants).
+6. **Delete privileged resolution with its last caller.** Remove
+   `PROGRAM_RESOLVE`, `SYS_BOOT_PROGRAM_REQUEST`, Bedrock's reply
+   allocation and queue reservation, init's `target_request` handlers
+   and the [compiler and runtime wait](lang_plan.md#starting-a-prepared-child)
+   together. Drop any miss status used only for retry. Keep explicit
+   staging and build requests. [Global exits](cells_plan.md#23-retire-global-exit-reporting)
+   can retire independently.
 
 **Collection.** Trace retained selections by exact content, including
 runtime and asset edges. Live resident holds can survive eviction of
