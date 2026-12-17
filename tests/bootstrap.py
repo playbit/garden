@@ -268,6 +268,8 @@ def exercise(tmp):
         log = activate(good)
         check(log, 2)
         assert log.count("current copied to good") == 1, log
+        refused = boot("system=previous")
+        assert "no retained build" in refused and "offline: visit" not in refused, refused
         verify(good, 0)
 
         # Same source and programs, a different inline first cell. Only

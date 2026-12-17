@@ -59,8 +59,8 @@ void boot_root_say(void);
  * system= did not choose, good holding another root to fall back to
  * when the slot was chosen. With no root in good a restart would reach
  * nothing else. */
-int boot_root_restarts(void);
-int boot_root_promote(void);
+int      boot_root_restarts(void);
+uint32_t boot_root_flags(void);
 /* Check a role prefix on a word boundary before granting the selected root
  * its GPU ring or UDP port. Init parses and validates the whole line. */
 int boot_root_role(const char* word, uint32_t len);

@@ -682,8 +682,7 @@ static void give_line(uint32_t flags) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.flags = flags | SYS_BOOT_WORDS_ROOT | (cell_program_asset_mask() << SYS_BOOT_PROGRAM_SHIFT);
-    if (boot_root_promote())
-        m.flags |= SYS_BOOT_WORDS_PROMOTE;
+    m.flags |= boot_root_flags();
     m.cell = (uint32_t)boot_root_slot();
     bedrock_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }

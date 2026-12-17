@@ -1609,7 +1609,7 @@ Init's default store (docs/kv.md 5) holds the binary cache of
 docs/source.md 9 in root 0, a plain map of the pages above and not a
 tree, so that the replicator leaves it alone (docs/kvr.md 3). A binary's
 bytes are not in the map: each binary has a private Space of its own,
-owned by this store, which its entry names. Three kinds of entry, told
+owned by this store, which its entry names. The cache and boot entries are told
 apart by the key:
 
 | key | value |
@@ -1617,6 +1617,17 @@ apart by the key:
 | `0x69` (`i`) and the binary's byte hash B, 33 bytes | a binary's entry, version 3, below |
 | `0x69` (`i`), program code hash P and toolchain T, 65 bytes | a compiled row, version 2, below |
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
+| `0x72` (`r`) and the confirmed successor's 32-byte build binding | the previous confirmed [version 3 slot header](#the-boot-space), 1,280 bytes |
+
+Only the boot owner writes the optional `r` entry. No PIN or PUSH
+can supply it. A store without it has no retained choice. Older
+collectors ignore the key and can reclaim the executables it names.
+A return always checks the retained bytes before writing current.
+Confirmation by the C owner of a source system clears any stale key
+when good held an incompatible predecessor. This includes a packaged
+system whose own init predates retention. At the index block cap,
+an offline confirmation compacts the KV pages without a sweep and
+refuses to add an entry if the index remains at the cap.
 
 The `i` is the letter of a binary's earlier name, image; the byte is
 stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. PIN sets
@@ -1718,8 +1729,8 @@ cache's. Init takes it from the source cell in pieces of a megabyte, as
 a push comes, and stores it in one commit.
 [Build identity and key delivery](source-build.md)
 
-Collection starts from pins, boot slots, running and waiting cells, and the
-request being served. Published program targets stay live for their
+Collection starts from pins, boot slots, the previous header indexed by
+good's exact binding, running and waiting cells, and the request being served. Published program targets stay live for their
 catalog's lifetime. Code edges carry their parent's T through the traversal.
 
 Each reachable flat binary names a runtime R at `SYS_BINARY_RUNTIME`.
@@ -2510,13 +2521,21 @@ the root again as version 2, with the hash it had, since the root's
 hash does not cover the slot's version. Version 1's shape is in this
 file's history, not here.
 
-**Who writes what.** C init writes a slot whole: `STAGE` the trial from
+**Who writes what.** C init normally writes a slot whole: `STAGE` the trial from
 binaries in the cache, after hashing them; `ACTIVATE` a copy of trial,
 good or current into current with attempts 0; `GOOD` current into good,
 both with attempts 0 (cell/init.h). Init prepares every destination
 before changing any slot. On refusal after admission it restores the
 old bytes and commits the boot space alone to release the reservations.
 C init commits the boot space together with its store with `SYNC`.
+On confirmation between distinct source builds with identical Bedrock
+and C init binaries, this commit replaces the previous entry with the
+old good header under the new binding. Until that commit the earlier
+good and its own previous choice stand. A [return](source.md#staging-and-boot)
+writes only current's header after comparing both full blocks. Good
+and trial stay intact through activation. Only readiness rotates good
+and the previous choice again.
+
 The [offline G first cell](system.md#two-handoffs-and-one-confirmation)
 only confirms. It commits current and good together with `SYNC` on the
 boot Space alone. It never edits the cache. On refusal it ends with

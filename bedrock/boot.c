@@ -34,6 +34,7 @@ static struct sys_boot_slot
                          selected; /* header of the running root, independent of later slot reads */
 static int64_t           root_slot = -1; /* -1: a test run */
 static int               root_by_system; /* system= chose it */
+static int               root_previous;  /* system=previous asks the installed owner */
 static int               root_on_trial;  /* current, and not the root good holds */
 static int               root_fallback;  /* on trial, and good holds a root to fall back to */
 static const char* const slot_names[SYS_BOOT_SLOTS] = { "current", "good", "trial" };
@@ -367,6 +368,18 @@ static void parse_hash(const char* w, uint8_t out[SHA256_SIZE]) {
 static uint32_t choose_system(uint32_t space, const char* w) {
     uint8_t  want[SHA256_SIZE];
     uint32_t source = SYS_BOOT_SLOTS;
+    /* This request must reach the confirmed owner without spending an
+     * attempt or running an unconfirmed selection. No build comes from
+     * the command line. The owner alone can read its retained choice. */
+    if (has_key(w, "previous") && !w[8]) {
+        if (slot_load(space, SYS_BOOT_SLOT_GOOD))
+            power_off("system=previous: no confirmed system");
+        const struct sys_boot_slot* good = (const struct sys_boot_slot*)slot_buf;
+        if (good->version != SYS_BOOT_SLOT_SOURCE || memcmp(good->bedrock_hash, self_hash, 32))
+            power_off("system=previous: requires a source system on this Bedrock");
+        root_previous = 1;
+        return SYS_BOOT_SLOT_GOOD;
+    }
     parse_hash(w, want);
     for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
         if (slot_load(space, k) != NULL)
@@ -604,9 +617,13 @@ int boot_root_source(void) {
     return selected.version == SYS_BOOT_SLOT_SOURCE;
 }
 
-int boot_root_promote(void) {
-    return selected.version == SYS_BOOT_SLOT_SOURCE && root_slot == SYS_BOOT_SLOT_CURRENT
-        && !root_by_system && root_on_trial;
+uint32_t boot_root_flags(void) {
+    if (root_previous)
+        return SYS_BOOT_WORDS_PREVIOUS;
+    if (selected.version == SYS_BOOT_SLOT_SOURCE && root_slot == SYS_BOOT_SLOT_CURRENT
+        && !root_by_system && root_on_trial)
+        return SYS_BOOT_WORDS_PROMOTE;
+    return 0;
 }
 
 int boot_root_restarts(void) {
