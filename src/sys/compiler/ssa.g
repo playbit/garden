@@ -620,6 +620,11 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     srcsize = if separate then emit f s { op = ARG, ty = INT, imm = 3 } else size
   }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  if entry == 1 && p.rootread != 0 then {
+    for j in 1..p.ng + 1 {
+      if p.globals[j].schema != 0 && !aggregate.root f s p j (-1) then return "root load capacity"
+    }
+  }
   if p.general then {
     let sig = ref p.functions[entry]
     for j in 0..sig.n {
@@ -685,6 +690,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       put s dstaddr
     } else if k == input.BREAK || k == input.CONTINUE then {
       if !escape f s (k == input.BREAK) then return "missing loop"
+    } else if k == input.COMMIT then {
+      if !aggregate.root f s p op.id op.imm then return "root commit capacity"
     } else if k >= input.GET_GLOBAL && k <= input.GLOBAL_ADDR then {
       if !aggregate.global_value f s p op then return "global capacity"
     } else if k == input.NULL then {

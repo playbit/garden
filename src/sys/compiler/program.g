@@ -32,6 +32,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
       }
     }
   }
+  p.builtin[input.WAIT_UNTIL] = object.symbol obj "app_wait_until"
   p.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
   p.builtin[input.RANDOM] = object.symbol obj "app_random"
   p.builtin[input.ERASE] = object.symbol obj "cell_erase"
@@ -68,8 +69,13 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   for i in 1..p.ng + 1 {
     let g = ref p.globals[i]
     if g.name == 0 then continue
+    if g.schema != 0 && p.rootread == 0 then {
+      p.rootread = arm64.object.symbol obj "app_root_read"
+      p.commit = arm64.object.symbol obj "app_commit"
+      obj.writer = true
+    }
     let index = g.name
-    let n = (input.read data index).id
+    let n = g.length
     if n > pool.bytes.len - pool.n - 8 then return "global name capacity"
     g.name = pool.n
     for j in 0..(n + 7) / 8 {

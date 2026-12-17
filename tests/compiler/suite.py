@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 import hello
 
@@ -188,6 +189,31 @@ def control(case):
     return hello.link(obj, control=True)
 
 
+def restart(expected):
+    return len(expected) == 2 and expected[1].endswith(", on the next boot")
+
+
+def boots(binaries, expected):
+    # Cross the compiler boundary on a fresh disk, then reverse it.
+    # The guest must have committed before the first VM exits.
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        disk = Path(tmp) / "store"
+        # A boot program's path identifies its default store.
+        app = Path(tmp).resolve().relative_to(Path.cwd()) / "app.bin"
+        with disk.open("wb") as f:
+            f.truncate(1 << 40)
+        lines = []
+        for path, line in zip(binaries, expected, strict=True):
+            app.write_bytes(path.read_bytes())
+            cmd = "console=hvc0 share=garden driver_async_probe=virtio-pci cellshare=2 -- /garden/" + str(app)
+            log = subprocess.check_output(["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio",
+                                           cmd, "2048", "4", f"share={Path.cwd()}", f"disk={disk}"],
+                                          stderr=subprocess.STDOUT, text=True, timeout=90)
+            assert ": fault:" not in log and "cc-service:" not in log, log
+            lines.append(output(log, (line.removesuffix(", on the next boot"),)))
+        return "".join(lines)
+
+
 def observe(elf, expected):
     fault = expected[-1] in (FAULT, PANIC)
     log = hello.run(elf, fault)
@@ -243,6 +269,16 @@ def test(case, compile, row):
     elf = hello.link(obj)
     if not case.output:
         return "linked"
+    if restart(case.output):
+        pair = []
+        for compiled in [control(case), elf]:
+            binary = compiled.with_suffix(".bin")
+            subprocess.run([hello.LLVM / "llvm-objcopy", "-O", "binary", compiled, binary], check=True)
+            assert binary.read_bytes()[4:8] == b"\1\0\0\0"
+            pair.append(binary)
+        row["control_first"] = boots(pair, case.output)
+        row["native_first"] = boots(pair[::-1], case.output)
+        return "ran"
     row["control"] = observe(control(case), case.output)
     row["native"] = observe(elf, case.output)
     return "ran"
@@ -286,6 +322,8 @@ def run(compile):
                      "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
                      "src.tests.entry_empty.main", "src.tests.grow.main", "src.tests.tree.main", "src.tests.hello.main", "src.tests.panic.main"))
     required.update(("src.tests.compiler.bytes.main", "lang.build_units", "lang.check_match", "lang.check_refs", "tree.tree_unitzero.cc.main"))
+    required.update(("src.tests.settings.main", "src.tests.counter.main", "src.tests.uncommitted.main",
+                     "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
     required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "layout.")))
     required.update(name for name, r in rows.items() if r["negative"])
     assert not [n for n, r in rows.items() if r["status"] == "failed"], report

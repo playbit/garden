@@ -708,7 +708,7 @@ fn valid l ref Link, b str, target input.Target, digest str, flags int -> bool =
 fn flat l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, target input.Target, page str, meta Metadata -> str = {
   l.size = 0
   if l.n != 0 || !runtime target page then return "bad runtime"
-  if !metadata meta then return "bad metadata"
+  if !metadata meta || obj.writer && !meta.writer then return "bad metadata"
   let why = inputs l objects obj literals
   if why.len != 0 then return why
   let digest = sha256 page

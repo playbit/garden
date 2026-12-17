@@ -106,6 +106,7 @@ const GET_GLOBAL int = 72
 const SET_GLOBAL int = 73
 const INIT_GLOBAL int = 74
 const GLOBAL_ADDR int = 75
+const COMMIT int = 76
 const OUT int = 1
 const PANIC int = 2
 const ASSERT int = 3
@@ -120,6 +121,7 @@ const APPEND int = 11
 const ENDPRINT int = 12
 const PUSHWRITE int = 13
 const TRY int = 14
+const WAIT_UNTIL int = 15
 const WALLTIME int = 16
 const RANDOM int = 17
 const ERASE int = 18
@@ -169,6 +171,8 @@ type Global = rec
   offset int,
   ready int,
   name int,
+  length int,
+  schema int,
   slot int
 
 type Program = rec
@@ -184,6 +188,8 @@ type Program = rec
   stack int,
   stackcopy int,
   trim int,
+  rootread int,
+  commit int,
   builtin arr 23 int,
   printers arr 15 int,
   output int,
@@ -294,6 +300,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     return true
   }
   if x.ty != UNIT then return false
+  if id == WAIT_UNTIL then return x.imm == 1 && pop s INT
   if id == ASSERT || id == TRY then return x.imm == 1 && pop s BOOL
   if id == OUT || id == PANIC || id == PUSHWRITE then return x.imm == 1 && pop s STR
   if id == PUSH || id == FLUSH then return x.imm == 0
@@ -380,7 +387,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
       if x.imm != g.ty || !reference p.table ty g.ty then return false
     } else {
       if ty != g.ty then return false
-      if op == INIT_GLOBAL then return s.entry == 1 && pop s ty
+      if op == INIT_GLOBAL then return g.schema == 0 && s.entry == 1 && pop s ty
       if op == SET_GLOBAL then return pop s ty
     }
   } else if p.general && op == INIT_FIELD then {
@@ -476,6 +483,23 @@ fn check data str -> str = {
   validate data p
 }
 
+-- lib/schema.h defines the stored kind independently of the
+-- checked stream. Reject a mismatch before reserving storage.
+fn schema ty int -> int = match ty {
+  INT => 1
+  BYTE => 2
+  F64 => 3
+  BOOL => 4
+  I8 => 5
+  I16 => 6
+  I32 => 7
+  U16 => 8
+  U32 => 9
+  U64 => 10
+  F32 => 11
+  _ => 0
+}
+
 -- Place writable roots in a single zero-filled section. A global
 -- with an initialization check has a separate ready byte.
 fn globals data str, p ref Program -> bool = {
@@ -487,21 +511,26 @@ fn globals data str, p ref Program -> bool = {
     i = i + 1
     if x.id != p.ng + 1 || x.id >= p.globals.len || !layout.valid p.table x.ty then return false
     let dynamic = layout.dynamic p.table x.ty
-    if if dynamic then x.imm <= 0 || x.imm > STACKS else x.imm != 0 then return false
+    if x.site == 3 then {
+      if x.imm == 0 || schema x.ty != x.imm then return false
+    } else if if dynamic then x.imm <= 0 || x.imm > STACKS else x.imm != 0 then return false
     let item = p.table.types[x.ty]
     p.bss = layout.round p.bss item.alignment
     let g = ref p.globals[x.id]
     g.ty = x.ty
     g.offset = p.bss
-    g.slot = x.imm
+    if x.site == 3 then g.schema = x.imm else g.slot = x.imm
     p.bss = p.bss + (if dynamic then 8 else item.size)
-    if x.site == 2 then {
+    if x.site == 2 || x.site == 3 then {
       if i == n then return false
       let name = read data i
       if name.op != NAME || name.ty != STR || name.id < 1 || name.id > 255 then return false
       g.name = i
-      g.ready = p.bss
-      p.bss = p.bss + 1
+      g.length = name.id
+      if x.site == 2 then {
+        g.ready = p.bss
+        p.bss = p.bss + 1
+      }
       i = i + 1
       for _ in 0..(name.id + 7) / 8 {
         if i == n || (read data i).op != CHUNK then return false
@@ -582,6 +611,15 @@ fn validate data str, p ref Program -> str = {
         s.height = s.height + 1
       }
       chunks = (id + 7) / 8
+      continue
+    }
+    if p.general && op == COMMIT then {
+      if s.entry == 0 || s.params != p.functions[s.entry].n || x.site == 0 || x.ty != UNIT || id < 1 || id > p.ng || p.globals[id].schema == 0 then return "bad commit root"
+      if x.imm < 0 || x.imm >= p.ng || x.imm >= n - i then return "bad commit group"
+      for j in 1..x.imm + 1 {
+        let next = read data (i + j)
+        if next.op != COMMIT || next.site != x.site || next.imm != x.imm - j || next.id == id then return "bad commit group"
+      }
       continue
     }
     if p.general && op == BUILTIN then {

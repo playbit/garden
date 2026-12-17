@@ -15,10 +15,17 @@ void* app_stack(int64_t slot) {
 
 /* Array and buffer parameters and results are private copies. The source
  * can also be a borrowed range, including an empty or overlapping one. */
-void* app_stack_copy(int64_t* dst, const void* src, int64_t n, int64_t stride) {
+void* app_stack_copy(int64_t* dst, const void* src, int64_t n, int64_t stride, int64_t header) {
     cell_assert(
         n >= 0 && stride > 0
         && (uint64_t)n <= (SYS_DATA_STACK_SIZE - sizeof *dst) / (uint64_t)stride);
+    /* The selected runtime sees the complete array assignment, including
+     * its length. A slice or a fixed array supplies only elements. */
+    if (header) {
+        if (dst != src)
+            memmove(dst, src, sizeof *dst + (size_t)n * (size_t)stride);
+        return dst;
+    }
     if (n && dst + 1 != src)
         memmove(dst + 1, src, (size_t)n * (size_t)stride);
     *dst = n;

@@ -86,10 +86,10 @@ def control(files, page, web):
     return (directory / "control.bin").read_bytes(), table
 
 
-def verify(image, table, target, page):
+def verify(image, table, target, page, writer=False):
     entry, flags, blocks, fault, isa, digest, shared = struct.unpack_from("<IIQII32sQ", image)
     assert table["_start"][0] == table["__binary_start"][0] == BASE
-    assert entry == 0x14000010 and not flags
+    assert entry == 0x14000010 and flags == writer
     assert fault >> 26 == 5 and BASE + 16 + 4 * (fault & 0x3ffffff) == table["cell_handle_fault"][0]
     assert isa == struct.unpack_from("<I", target)[0] and digest == hashlib.sha256(page).digest()
     assert 68 <= shared == table["__binary_shared"][0] <= len(image)
@@ -102,13 +102,14 @@ def verify(image, table, target, page):
 
 def compare(peer, target, path, objects, page, abi=False, *, web=False):
     source = path.read_bytes()
-    image = link(peer, target, source, bundle(objects), page, abi=abi)
+    writer = any(source[i] == 71 and source[i+2:i+4] == b"\3\0" for i in range(8, len(source), 16))
+    image = link(peer, target, source, bundle(objects), page, abi=abi, writer=writer)
     obj = test.request(peer, target, source, mode=7 if abi else 9)
     control_input = [d or obj for d in objects]
     expected, table = control(control_input, page, web)
     assert image == expected, (path, len(image), len(expected),
                                next((i for i, (a, b) in enumerate(zip(image, expected)) if a != b), None))
-    verify(image, table, target, page)
+    verify(image, table, target, page, writer)
     return image, table
 
 
@@ -318,7 +319,11 @@ def check(peer):
         image, table = compare(peer, target, path, files, page)
         other, _ = compare(peer, web, path, web_files, web_page, web=True)
         assert image[20:56] != other[20:56]
-        if row["status"] == "ran":
+        if row["status"] == "ran" and suite.restart(row["expected"]):
+            binary = DIR / f"{name}.bin"
+            binary.write_bytes(image)
+            suite.boots([binary, binary], row["expected"])
+        elif row["status"] == "ran":
             addr, size = table["cell_main"]
             suite.output(run(name, image), row["expected"], (addr, addr + size))
     print("N6 flat links per profile", counts["linked"] + counts["ran"], "ran on Mac", counts["ran"],

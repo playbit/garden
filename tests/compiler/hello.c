@@ -49,6 +49,13 @@ int64_t app_monotime(void) {
     return hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
 
+/* A select with a single deadline and no other runnable task. */
+void app_wait_until(int64_t deadline) {
+    int64_t now = app_monotime();
+    while (now < deadline)
+        now = cell_wait_clock((uint64_t)deadline);
+}
+
 int64_t app_nop(void) {
     return hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
 }

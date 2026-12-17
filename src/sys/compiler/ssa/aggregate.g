@@ -137,7 +137,7 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
     if item.kind == layout.ARRAY then n = literal f s p.table.fields[item.first].offset
     if item.kind == layout.BUFFER || layout.dynamic p.table source then {
       n = read f s data INT
-      data = address f s data 8
+      if item.kind == layout.BUFFER then data = address f s data 8
     }
   }
   put s (literal f s (dest - 1))
@@ -149,7 +149,8 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
   put s data
   put s n
   put s (literal f s p.table.types[layout.element p.table ty].size)
-  invoke f s p.stackcopy 4 ty
+  put s (literal f s (if layout.dynamic p.table source then 1 else 0))
+  invoke f s p.stackcopy 5 ty
 }
 
 -- Append evaluates the value first. A nested push can change the length.
@@ -179,6 +180,19 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   store_value f s header end
   put s addr
   true
+}
+
+-- A negative count loads one root before the first initializer.
+-- On commit only the last name publishes the transaction.
+fn root f ref Func, s ref Builder, p ref input.Program, id int, remaining int -> bool = {
+  let g = p.globals[id]
+  put s (emit f s { op = GLOBAL, ty = PTR, imm = g.offset })
+  put s (emit f s { op = DATA, ty = PTR, imm = g.name })
+  put s (literal f s g.length)
+  put s (literal f s g.schema)
+  if remaining < 0 then return invoke f s p.rootread 4 input.UNIT
+  put s (literal f s remaining)
+  invoke f s p.commit 5 input.UNIT
 }
 
 fn global_value f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {

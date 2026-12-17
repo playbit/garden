@@ -37,6 +37,7 @@ type File = rec
   size int,
   text int,
   bss int,
+  writer bool,
   strings cap Memory,
   names view byte in strings,
   used int,
@@ -132,8 +133,12 @@ fn header obj ref File, i int, name int, kind int, flags int, pos int, size int,
 -- AAELF64, Mapping symbols. Mark the A64 instructions and optional
 -- literal pool with STB_LOCAL/STT_NOTYPE before the globals. Literal
 -- ADRP/ADD pairs refer to the local STT_SECTION symbol for .text.
+-- The startup object's weak absolute symbol carries the compact
+-- writer declaration. The direct linker binds it from Metadata.
 fn finish obj ref File, literals str -> bool = {
   if obj.failed || obj.text == 0 || obj.size > 0 || literals.len > CODE - obj.text then return reject obj
+  let flags = if obj.writer then symbol obj "cell_binary_flags" else 0
+  if obj.failed then return false
   let pool = TEXT + obj.text
   std.blit obj.bytes[pool..pool + literals.len] literals
   let local = if literals.len == 0 then 1 else 3
@@ -181,6 +186,12 @@ fn finish obj ref File, literals str -> bool = {
     let s = obj.symbols[i]
     let pos = sym + (i + maps) * 24
     store obj.bytes pos (u32 s.name)
+    if i == flags then {
+      obj.bytes[pos + 4] = 0x10
+      store obj.bytes (pos + 6) (u16 0xfff1)
+      store obj.bytes (pos + 8) (u64 1)
+      continue
+    }
     obj.bytes[pos + 4] = 0x12
     if s.size > 0 then obj.bytes[pos + 6] = 1
     store obj.bytes (pos + 8) (u64 s.offset)

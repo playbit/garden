@@ -10,6 +10,7 @@
 #include <string.h>
 #include "lang/run.h"
 #include "lang/num.h"
+#include "lib/schema.h"
 
 program_validator native_validate;
 
@@ -86,7 +87,8 @@ enum op {
     GET_GLOBAL,
     SET_GLOBAL,
     INIT_GLOBAL,
-    GLOBAL_ADDR
+    GLOBAL_ADDR,
+    COMMIT
 };
 enum intrinsic {
     PUT = 1,
@@ -103,6 +105,7 @@ enum intrinsic {
     PRINT_END,
     PUSH_WRITE,
     TRY,
+    WAIT_UNTIL,
     WALLTIME = 16,
     RANDOM_BYTES,
     ERASE_BYTES,
@@ -725,6 +728,18 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     const char*        name = sys_at(b)->name;
+    if (sys_at(b)->special == SB_COMMIT) {
+        uint32_t left = count_list(ck, e->b);
+        if (!left)
+            return false;
+        for (uint32_t p = e->b; p; p = nodes[p].next) {
+            uint32_t id = global_id(w, nodes[p].tok);
+            if (!id || ck->defs[w->globals[id - 1]].kind != D_PERSIST
+                || !record(w, e, COMMIT, UNIT, id, --left))
+                return false;
+        }
+        return true;
+    }
     if (sys_at(b)->special == SB_EMPTY)
         return type >= AGGREGATE && type != UNSUPPORTED
             && tinfo_get(w->st, w->types[type], 0)->shape == SH_FIXED
@@ -1269,6 +1284,12 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 && (e->kind == N_ASSERT ? condition(w, e->a)
                                         : value(w, e->a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
                 && record(w, e, BUILTIN, UNIT, e->kind == N_ASSERT ? ASSERT : PANIC, 1);
+        case N_SELECT:
+            /* The only case is a deadline. With no other coroutine
+             * runnable, waiting for that deadline suspends the cell. */
+            return w->program && !a->next && a->a && tok_is(ck, a->tok, "until")
+                && expression(w, a->a) && record(w, e, BUILTIN, UNIT, WAIT_UNTIL, 1)
+                && branch_value(w, a->c, ck->ntype[n]);
         case N_MATCH: return w->program && match(w, e, type);
         case N_IFLET:
         case N_IF:
@@ -1429,7 +1450,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                     0,
                     0);
             uint32_t d = names_lookup(ck, e->tok);
-            if (d && ck->defs[d].kind == D_GLOBAL) {
+            if (d && (ck->defs[d].kind == D_GLOBAL || ck->defs[d].kind == D_PERSIST)) {
                 uint32_t id = global_id(w, e->tok);
                 return id && record(w, e, GET_GLOBAL, type, id, 0);
             }
@@ -1505,9 +1526,21 @@ static bool expression(struct writer* w, uint32_t n) {
 static bool collect_globals(struct writer* w) {
     struct checker* ck = w->ck;
     for (uint32_t i = 0; i < ck->prog_count; i++) {
-        uint32_t d = ck->prog[i];
-        if (ck->defs[d].kind != D_GLOBAL || def_is_prelude(ck, d))
+        uint32_t          d = ck->prog[i];
+        const struct def* def = &ck->defs[d];
+        if ((def->kind != D_GLOBAL && def->kind != D_PERSIST) || def_is_prelude(ck, d))
             continue;
+        if (def->kind == D_PERSIST) {
+            /* roots_named has accumulated the entry's namespace reads,
+             * including initializers. Unlike its own table, the cell
+             * opens a bound table only when it reads that namespace. */
+            uint32_t ns = ck->u->nodes[def->node].b;
+            if (ns && !(ck->gnodes[w->graph[0]].reads & storage_mask(ck, ns)))
+                continue;
+            uint32_t scalar = type_scalar(ck, def->type);
+            if (ns || (!type_is_numeric(scalar) && scalar != TY_BOOL))
+                return false;
+        }
         if (w->nglobals == RECORDS || wire_type(w, ck->defs[d].type) == UNSUPPORTED)
             return false;
         w->globals[w->nglobals++] = d;
@@ -1521,6 +1554,19 @@ static bool global_layout(struct writer* w) {
         const struct def*  def = &ck->defs[w->globals[i - 1]];
         const struct node* e = &ck->u->nodes[def->node];
         uint32_t           tok = def->tok;
+        if (def->kind == D_PERSIST) {
+            /* Scalar roots in this program's own namespace have a
+             * one-byte schema. The key is relative to the program. */
+            char    key[DEF_STR_MAX];
+            uint8_t schema[SCHEMA_BYTES_MAX];
+            root_key(ck, w->globals[i - 1], key);
+            w->statement = 3;
+            if (shape_write(ck, def->type, schema) != 1
+                || !record(w, e, GLOBAL, wire_type(w, def->type), i, schema[0])
+                || !text(w, e, NAME, (const uint8_t*)key, (uint32_t)strlen(key)))
+                return false;
+            continue;
+        }
         w->statement = def->needs_init ? 2 : 1;
         if (!record(w, e, GLOBAL, wire_type(w, def->type), i, global_slot(w, i)))
             return false;
@@ -1537,8 +1583,10 @@ static bool initialize_globals(struct writer* w) {
     for (uint32_t i = 1; i <= w->nglobals; i++) {
         const struct def*  def = &ck->defs[w->globals[i - 1]];
         const struct node* e = &ck->u->nodes[def->node];
-        uint32_t           slot = global_slot(w, i);
-        enum kind          t = wire_type(w, def->type);
+        if (def->kind == D_PERSIST)
+            continue;
+        uint32_t  slot = global_slot(w, i);
+        enum kind t = wire_type(w, def->type);
         if (!e->b && !slot && !def->needs_init)
             continue;
         if (e->b) {
@@ -1676,11 +1724,11 @@ static int export_program(
         }
         w.st = st;
         w.ntypes = AGGREGATE;
+        w.graph[0] = inst_of_def((void*)(co + 1), ck->root);
         if (!collect_globals(&w)) {
             fputs("unsupported native input: global layout or capacity\n", stderr);
             return 1;
         }
-        w.graph[0] = inst_of_def((void*)(co + 1), ck->root);
         w.entry[w.nentry++] = ck->root;
     } else {
         status = app ? check_app(ck, passes, w.entry) : check_runtime(ck, passes, w.entry);

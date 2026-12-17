@@ -42,7 +42,27 @@ def floats(compile):
     assert compile(data) == compile(data)
 
 
+def roots(compile):
+    path = BUILD / "roots.in"
+    subprocess.run([BUILD / "export", "--program", "src", "tests.settings.main", path], check=True)
+    data = path.read_bytes()
+    # A scalar schema must match its destination. A commit of two roots
+    # cannot refer to an unknown root, repeat one or split the transaction.
+    assert struct.unpack_from("<BBHIq", data, 8) == (71, 1, 3, 1, 1)
+    first = next(i for i in range(8, len(data), 16) if data[i] == 76)
+    assert data[first + 16] == 76
+    for offset, value, reason in ((16, 2, "invalid global"),
+                                  (first + 4, 3, "bad commit root"),
+                                  (first + 20, 1, "bad commit group"),
+                                  (first + 24, 1, "bad commit group")):
+        bad = bytearray(data)
+        bad[offset] = value
+        compile(bad, reason)
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
+    roots(compile)
     layouts(compile)
     floats(compile)
     path = BUILD / "hello.in"
