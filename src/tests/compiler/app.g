@@ -74,7 +74,7 @@ fn encode data str, obj ref sys.compiler.arm64.object.File, pool ref sys.compile
 
 fn compile data str, dump bool, reply wchan arr byte = {
   use sys.compiler.ssa sys.compiler.arm64.object
-  var obj = object.File { }
+  var obj = object.create (!dump)
   var pool = ssa.Pool { }
   if dump then {
     var p = setup obj

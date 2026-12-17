@@ -1,12 +1,12 @@
--- The experimental compiler packs a descriptor followed by one RX page.
--- Check these storage limits against the target supplied by the test driver.
+-- A runtime has a descriptor followed by at most one RX page.
+-- Ordinary functions instead borrow the remaining object text buffer.
 const HEADER int = 67
 
 const CAPACITY int = 4096
 const LIMIT int = HEADER + CAPACITY
 
-type Page = rec
-  bytes arr LIMIT byte,
+type Buffer = rec
+  bytes view byte,
   size int,
   base int,
   entries int,
@@ -18,15 +18,15 @@ const BAD_OPERAND int = 3
 const BAD_FUNCTION int = 4
 const PRESSURE int = 5
 
-fn fail p ref Page, reason int -> bool = {
+fn fail p ref Buffer, reason int -> bool = {
   if p.error == 0 then p.error = reason
   p.size = 0
   false
 }
 
-fn begin p ref Page, t input.Target -> bool = {
+fn begin p ref Buffer, t input.Target -> bool = {
   p.error = 0
-  if t.header != HEADER || t.page != CAPACITY || t.tag.len != 18 || t.tag[17] != 0 then return fail p BAD_TARGET
+  if p.bytes.len != LIMIT || t.header != HEADER || t.page != CAPACITY || t.tag.len != 18 || t.tag[17] != 0 then return fail p BAD_TARGET
   if t.isa <= 0 || t.isa > 0xffffffff || t.base < 0 || t.base > 0x7fffffffffffffff - CAPACITY || t.base % CAPACITY != 0 then return fail p BAD_TARGET
   std.blit p.bytes[0..18] t.tag
   store p.bytes 18 (u32 t.isa)
@@ -37,13 +37,13 @@ fn begin p ref Page, t input.Target -> bool = {
 }
 
 -- Zero is outside the encoder's instruction subset and signals a bad operand.
-fn word p ref Page, ins u32 = {
+fn word p ref Buffer, ins u32 = {
   if p.error != 0 then return
   if ins == 0 then {
     let _ = fail p BAD_OPERAND
     return
   }
-  if p.size > LIMIT - 4 then {
+  if p.size > p.bytes.len - 4 then {
     let _ = fail p TOO_BIG
     return
   }
@@ -67,7 +67,7 @@ fn move dst int, src int -> u32 = {
 
 -- MOVN initializes all other lanes to ones. Taking the one's
 -- complement this way handles the smallest signed integer too.
-fn constant p ref Page, dst int, n int = {
+fn constant p ref Buffer, dst int, n int = {
   if !valid dst then {
     let _ = fail p BAD_OPERAND
     return
@@ -133,13 +133,13 @@ fn stack offset int, r int, loadop bool -> u32 = {
   op | u32 (offset / 8) << 10 | u32 r
 }
 
-fn reload p ref Page, l ref Layout, loc int, scratch int -> int = {
+fn reload p ref Buffer, l ref Layout, loc int, scratch int -> int = {
   if loc < reg.FIRST_SLOT then return loc
   word p (stack (l.outgoing + 8 * (loc - reg.FIRST_SLOT)) scratch true)
   scratch
 }
 
-fn transfer p ref Page, l ref Layout, dst int, src int = {
+fn transfer p ref Buffer, l ref Layout, dst int, src int = {
   if dst == src then return
   if dst >= reg.FIRST_SLOT then {
     let r = reload p l src 17
@@ -161,7 +161,7 @@ fn assign c ref Copies, dst int, src int = {
   c.count = c.count + 1
 }
 
-fn moves p ref Page, l ref Layout, c ref Copies = {
+fn moves p ref Buffer, l ref Layout, c ref Copies = {
   while c.count > 0 {
     var needed = arr reg.LOCATIONS bool
     for i in 0..c.count { needed[c.src[i]] = true }
@@ -252,13 +252,13 @@ fn selectops f ref ssa.Func, l ref Layout = {
   }
 }
 
-fn fixup p ref Page, l ref Layout, target int, cond int = {
+fn fixup p ref Buffer, l ref Layout, target int, cond int = {
   l.fix[l.count] = Fix { p.size, target, cond }
   l.count = l.count + 1
   word p (branch 0)
 }
 
-fn edge p ref Page, f ref ssa.Func, l ref Layout, pred int, target int, fall bool = {
+fn edge p ref Buffer, f ref ssa.Func, l ref Layout, pred int, target int, fall bool = {
   let block = f.blocks[target]
   var c = Copies { }
   for i in block.first..block.end {
@@ -281,7 +281,7 @@ fn access ty int, loadop bool -> u32 = {
   if !loadop then 0x39000000 else if input.signed ty then 0x39800000 else 0x39400000
 }
 
-fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
+fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   let v = f.values[i]
   if v.op == ssa.INIT || v.op == ssa.PHI || v.op == ssa.MEMRESULT then return
   let dst = if l.plan.loc[i] >= reg.FIRST_SLOT then 14 else l.plan.loc[i]
@@ -350,7 +350,7 @@ fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
 -- SSA order also schedules memory operations before any later aliasing store.
 -- A single predecessor excludes phi copies on that edge. Branch
 -- directly to it and place the opposite edge's copies inline.
-fn block p ref Page, f ref ssa.Func, l ref Layout, id int = {
+fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
   let b = f.blocks[id]
   l.label[id] = p.size
   for i in b.first..b.end {
@@ -401,7 +401,7 @@ fn block p ref Page, f ref ssa.Func, l ref Layout, id int = {
 -- Append a verified function. Bind x0, x1 and x2 at entry and leave
 -- them alone for the whole leaf. Reserve x16 for parallel copies.
 -- The C memset takes a full int. G receives its low byte.
-fn emit p ref Page, f ref ssa.Func, optimize bool -> bool = {
+fn emit p ref Buffer, f ref ssa.Func, optimize bool -> bool = {
   if p.error != 0 then return false
   if p.size < HEADER || f.entry != p.entries + 1 || f.entry > 3 || f.nb == 0 then return fail p BAD_FUNCTION
   var l = Layout { optimize = optimize }
@@ -425,7 +425,7 @@ fn emit p ref Page, f ref ssa.Func, optimize bool -> bool = {
   true
 }
 
-fn body p ref Page, f ref ssa.Func, l ref Layout -> bool = {
+fn body p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
   for id in 1..f.nb + 1 {
     block p f l id
     if p.error != 0 then return false
@@ -454,23 +454,26 @@ type Relocation = rec
   offset int,
   dst int
 
-fn adr dst int, delta int -> u32 = {
-  if !valid dst || delta < -1048576 || delta > 1048575 then return 0
-  let n = u32 (delta + 2097152) & 0x1fffff
-  0x10000000 | (n & 3) << 29 | n >> 2 << 5 | u32 dst
+fn adrp dst int, pages int -> u32 = {
+  if !valid dst || pages < -1048576 || pages > 1048575 then return 0
+  let n = u32 (pages + 2097152) & 0x1fffff
+  0x90000000 | (n & 3) << 29 | n >> 2 << 5 | u32 dst
 }
 
-fn relocation p ref Page, l ref Layout, symbol int, offset int, dst int = {
+fn relocation p ref Buffer, l ref Layout, symbol int, offset int, dst int = {
   if !l.app || l.nr == l.refs.len then {
     let _ = fail p BAD_FUNCTION
     return
   }
   l.refs[l.nr] = Relocation { p.size, symbol, offset, dst }
   l.nr = l.nr + 1
-  word p (if symbol == 0 then adr dst 0 else u32 0x94000000)
+  if symbol == 0 then {
+    word p (adrp dst 0)
+    word p (immediate 0x91000000 dst dst 0)
+  } else word p 0x94000000
 }
 
-fn extend p ref Page, ty int, dst int, src int = {
+fn extend p ref Buffer, ty int, dst int, src int = {
   let ins = match ty {
     input.BYTE => u32 0x53001c00
     input.I8 => u32 0x93401c00
@@ -483,14 +486,14 @@ fn extend p ref Page, ty int, dst int, src int = {
   if ty == input.U32 then word p (ins | u32 src << 16 | u32 dst) else if ins != 0 then word p (ins | u32 src << 5 | u32 dst) else if dst != src then word p (move dst src)
 }
 
-fn argument p ref Page, l ref Layout, v ssa.Value, dst int = {
+fn argument p ref Buffer, l ref Layout, v ssa.Value, dst int = {
   if v.imm < 8 then extend p v.ty dst v.imm else {
     word p (stack (l.frame + 8 * (v.imm - 8)) dst true)
     extend p v.ty dst dst
   }
 }
 
-fn call p ref Page, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
+fn call p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
   for j in 0..v.b {
     let src = l.plan.loc[f.args[v.a + j]]
     if j < 8 then transfer p l j src else {
@@ -504,7 +507,7 @@ fn call p ref Page, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
 
 -- Outgoing arguments, spills, saved registers, padding and frame record.
 -- The record at x29 holds the caller's FP and LR in that order.
-fn frame p ref Page, l ref Layout, leave bool = {
+fn frame p ref Buffer, l ref Layout, leave bool = {
   let amount = u32 l.frame << 10
   if !leave then word p (0xd10003ff | amount)
   var offset = l.outgoing + 8 * l.plan.slots + l.storage
@@ -519,7 +522,7 @@ fn frame p ref Page, l ref Layout, leave bool = {
   if leave then word p (0x910003ff | amount) else word p (0x910003fd | u32 (l.frame - 16) << 10)
 }
 
-fn app p ref Page, f ref ssa.Func, l ref Layout -> bool = {
+fn app p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
   if f.entry != 0 || f.nb == 0 then return fail p BAD_FUNCTION
   l.app = true
   l.optimize = true

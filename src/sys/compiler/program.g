@@ -11,7 +11,9 @@ fn symbol obj ref arm64.object.File, id int -> int = {
     n = n / 10
   }
   name[i - 1] = 103
-  arm64.object.symbol obj name[i - 1..name.len]
+  let index = arm64.object.symbol obj name[i - 1..name.len]
+  if index > 0 then obj.symbols[index].binding = -1
+  index
 }
 
 fn support obj ref arm64.object.File, p ref input.Program = {

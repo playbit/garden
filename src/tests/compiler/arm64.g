@@ -1,7 +1,8 @@
 -- A single corpus shared with the independent assembler check.
 fn run target sys.compiler.input.Target = {
   use sys.compiler.arm64 sys.compiler sys.compiler.ssa sys.compiler.arm64.scalar sys.compiler.input
-  var p = arm64.Page { }
+  var backing = arr arm64.LIMIT byte
+  var p = arm64.Buffer { bytes = backing[0..backing.len] }
   assert arm64.begin p target
   arm64.word p (arm64.move 30 0)
   arm64.constant p 0 0
@@ -33,9 +34,9 @@ fn run target sys.compiler.input.Target = {
   arm64.word p (arm64.conditional 13 1048572)
   assert arm64.immediate 0x91000000 3 4 (-1) == 0 && arm64.immediate 0x91000000 3 4 4096 == 0
   assert arm64.conditional 14 0 == 0 && arm64.conditional 0 2 == 0
-  arm64.word p (arm64.adr 0 (-1048576))
-  arm64.word p (arm64.adr 30 1048575)
-  assert arm64.adr 0 (-1048577) == 0 && arm64.adr 30 1048576 == 0
+  arm64.word p (arm64.adrp 0 (-1048576))
+  arm64.word p (arm64.adrp 30 1048575)
+  assert arm64.adrp 0 (-1048577) == 0 && arm64.adrp 30 1048576 == 0
   arm64.word p (arm64.stack 32760 30 true)
   arm64.word p (arm64.stack 0 0 false)
   assert arm64.stack 4 0 true == 0 && arm64.stack 32768 0 true == 0
@@ -99,7 +100,7 @@ fn constraints = {
 -- A literal reference past the pool must never publish an object.
 fn badliteral = {
   use sys.compiler.ssa sys.compiler.arm64.object
-  var obj = object.File { }
+  var obj = object.create true
   let sym = object.symbol obj "bad_offset"
   var f = ssa.Func { nb = 1, nv = 1 }
   f.blocks[1] = ssa.Block { first = 1, end = 2, term = ssa.RETURN, ctrl = 1 }

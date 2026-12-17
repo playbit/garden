@@ -75,7 +75,8 @@ def request(peer, target, data, error=None, mode=0, level=0):
         return
     assert not diagnostic, diagnostic
     n, = struct.unpack("<I", receive(peer, 4))
-    assert 0 < n <= (0x200000 if mode >= 10 else 65536)
+    limit = 9 << 20 if mode in (7, 9, 13) else 2 << 20 if mode >= 10 else 65536
+    assert 0 < n <= limit
     return receive(peer, n)
 
 

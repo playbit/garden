@@ -1,29 +1,69 @@
--- ELF64 little-endian AArch64 relocatable object for the first app.
+-- Shared code and relocation tables for flat linking and ELF64 output.
 -- One text section, its relocations, global symbols and a shared string
 -- table. Reserve the five section headers before writing the text so
 -- no instruction moves. Publish size only after every reference resolves.
 const TEXT int = 64 + 5 * 64
 
 const NAMES str = "\0.text\0.rela.text\0.symtab\0.strtab\0$x\0$d\0"
-const LIMIT int = 16384
+
+-- The image cap applies to code and data. The host ELF comparison
+-- also needs room for two RELA entries per address, symbols and names.
+const CODE int = 2097152
+
+const REFS int = 131072
+const SYMBOLS int = 8192
+const STRINGS int = 131072
+const ADR_PREL_PG_HI21 u64 = 275
+const ADD_ABS_LO12_NC u64 = 277
 const CALL26 u64 = 283
 
-type Symbol = rec name int, offset int, size int
+-- A negative binding is private to this unit. The linker interns
+-- only the public definitions and imports shared with the SDK.
+type Symbol = rec
+  name int,
+  offset int,
+  size int,
+  binding int
+
+type Reference = rec
+  pos u32,
+  symbol u32,
+  offset u32,
+  dst u32
 
 type File = rec
-  bytes arr LIMIT byte,
+  code cap Memory,
+  bytes view byte in code,
   size int,
   text int,
-  names arr 1024 byte,
+  strings cap Memory,
+  names view byte in strings,
   used int,
-  symbols arr 65 Symbol,
+  table cap Memory,
+  symbols view Symbol in table,
   count int,
-  refs arr 256 Relocation,
+  fixups cap Memory,
+  refs view Reference in fixups,
   nr int,
   trap int,
   slots int,
   saved u64,
   failed bool
+
+-- Typed mappings keep the whole-program tables off the native stack.
+-- One extra page covers headers, alignment and the mapping symbols.
+fn create elf bool -> File = {
+  let n = CODE + 4096 + (if elf then 2 * 24 * REFS + 24 * SYMBOLS + STRINGS else 0)
+  let code = try memcreate n
+  let bytes = try map code
+  let strings = try memcreate STRINGS
+  let names = try map strings
+  let table = try memcreate (32 * SYMBOLS)
+  let symbols = try map Symbol table
+  let fixups = try memcreate (16 * REFS)
+  let refs = try map Reference fixups
+  File { code = code, bytes = bytes, strings = strings, names = names, table = table, symbols = symbols, fixups = fixups, refs = refs }
+}
 
 fn reject obj ref File -> bool = {
   obj.size = 0
@@ -54,23 +94,22 @@ fn symbol obj ref File, name str -> int = {
 }
 
 fn add obj ref File, f ref ssa.Func, id int -> bool = {
-  if obj.failed || obj.size > 0 || id <= 0 || id > obj.count || obj.symbols[id].size != 0 then return reject obj
-  var p = Page { }
+  if obj.failed || obj.size > 0 || obj.text < 0 || obj.text >= CODE || id <= 0 || id > obj.count || obj.symbols[id].size != 0 then return reject obj
+  let offset = TEXT + obj.text
+  var p = Buffer { bytes = obj.bytes[offset..TEXT + CODE] }
   var l = Layout { trap = obj.trap }
-  if !app p f l || p.size > LIMIT - TEXT - obj.text || l.nr > obj.refs.len - obj.nr then return reject obj
+  if !app p f l || l.nr > obj.refs.len - obj.nr then return reject obj
   if l.plan.slots > obj.slots then obj.slots = l.plan.slots
   obj.saved = obj.saved | l.saved
   for i in 0..l.nr {
     let r = l.refs[i]
     if r.symbol < 0 || r.symbol > obj.count then return reject obj
-    obj.refs[obj.nr] = r
-    obj.refs[obj.nr].pos = obj.text + r.pos
+    if r.pos < 0 || r.pos > p.size - 4 || r.offset < 0 || r.offset > CODE || r.dst < 0 || r.dst > 30 then return reject obj
+    obj.refs[obj.nr] = Reference { u32 (obj.text + r.pos), u32 r.symbol, u32 r.offset, u32 r.dst }
     obj.nr = obj.nr + 1
   }
   obj.symbols[id].offset = obj.text
   obj.symbols[id].size = p.size
-  let offset = TEXT + obj.text
-  std.blit obj.bytes[offset..offset + p.size] p.bytes[0..p.size]
   obj.text = obj.text + p.size
   true
 }
@@ -90,36 +129,44 @@ fn header obj ref File, i int, name int, kind int, flags int, pos int, size int,
 }
 
 -- AAELF64, Mapping symbols. Mark the A64 instructions and optional
--- literal pool with STB_LOCAL/STT_NOTYPE symbols before the globals.
+-- literal pool with STB_LOCAL/STT_NOTYPE before the globals. Literal
+-- ADRP/ADD pairs refer to the local STT_SECTION symbol for .text.
 fn finish obj ref File, literals str -> bool = {
-  if obj.failed || obj.text == 0 || obj.size > 0 || literals.len > LIMIT - TEXT - obj.text then return reject obj
+  if obj.failed || obj.text == 0 || obj.size > 0 || literals.len > CODE - obj.text then return reject obj
   let pool = TEXT + obj.text
   std.blit obj.bytes[pool..pool + literals.len] literals
-  let maps = if literals.len == 0 then 1 else 2
+  let maps = if literals.len == 0 then 1 else 3
   let rel = (pool + literals.len + 7) / 8 * 8
   var sym = rel
   for i in 0..obj.nr {
     let r = obj.refs[i]
     if r.symbol == 0 then {
-      if r.offset < 0 || r.offset >= literals.len then return reject obj
-      let ins = adr r.dst (obj.text + r.offset - r.pos)
-      if ins == 0 then return reject obj
-      store obj.bytes (TEXT + r.pos) ins
-    } else {
-      if sym > LIMIT - 24 then return reject obj
+      if int r.offset >= literals.len || sym > obj.bytes.len - 48 then return reject obj
+      let addend = u64 (obj.text + int r.offset)
       store obj.bytes sym (u64 r.pos)
-      store obj.bytes (sym + 8) (u64 (r.symbol + maps) << 32 | CALL26)
+      store obj.bytes (sym + 8) (u64 maps << 32 | ADR_PREL_PG_HI21)
+      store obj.bytes (sym + 16) addend
+      store obj.bytes (sym + 24) (u64 r.pos + 4)
+      store obj.bytes (sym + 32) (u64 maps << 32 | ADD_ABS_LO12_NC)
+      store obj.bytes (sym + 40) addend
+      sym = sym + 48
+    } else {
+      if sym > obj.bytes.len - 24 then return reject obj
+      store obj.bytes sym (u64 r.pos)
+      store obj.bytes (sym + 8) (u64 (int r.symbol + maps) << 32 | CALL26)
       sym = sym + 24
     }
   }
   let strings = sym + (obj.count + maps + 1) * 24
-  if strings > LIMIT - obj.used then return reject obj
+  if strings > obj.bytes.len - obj.used then return reject obj
   store obj.bytes (sym + 24) (u32 34)
   obj.bytes[sym + 24 + 6] = 1
-  if maps == 2 then {
+  if maps == 3 then {
     store obj.bytes (sym + 48) (u32 37)
     obj.bytes[sym + 48 + 6] = 1
     store obj.bytes (sym + 48 + 8) (u64 obj.text)
+    obj.bytes[sym + 72 + 4] = 3
+    obj.bytes[sym + 72 + 6] = 1
   }
   for i in 1..obj.count + 1 {
     let s = obj.symbols[i]

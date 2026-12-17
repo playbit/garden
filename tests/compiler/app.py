@@ -40,14 +40,22 @@ def llvm(tool, *args):
 
 
 def relocations(obj):
-    calls = {}
+    calls, pages, adds = {}, {}, {}
     for line in llvm("readelf", "-r", obj).splitlines():
         if "R_AARCH64_" in line:
             offset, _, kind, _, name, sign, addend = line.split()
             pc = int(offset, 16)
-            assert kind == "R_AARCH64_CALL26" and (sign, addend) == ("+", "0")
-            assert pc not in calls
-            calls[pc] = name
+            if kind == "R_AARCH64_CALL26":
+                assert (sign, addend) == ("+", "0") and pc not in calls
+                calls[pc] = name
+            else:
+                assert (name, sign) == (".text", "+")
+                if kind == "R_AARCH64_ADR_PREL_PG_HI21":
+                    pages[pc] = addend
+                else:
+                    assert kind == "R_AARCH64_ADD_ABS_LO12_NC"
+                    adds[pc - 4] = addend
+    assert pages and pages == adds
     assert set(calls.values()) == {"app_write", "app_exit", "app_overflow", "abi_foreign"}
     assert list(calls.values()).count("abi_foreign") == 2
     return calls

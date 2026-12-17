@@ -51,11 +51,11 @@ def bundle(files):
     return b"".join(struct.pack("<I", len(d)) + d for d in files)
 
 
-def link(peer, target, source, objects, page, *, abi=False, spaces=b"", assets=b"", program=b"", writer=0,
+def link(peer, target, source, objects, page, *, abi=False, stress=0, spaces=b"", assets=b"", program=b"", writer=0,
          capacity=0x200000, error=None):
     header = struct.pack("<IIIIIIB", capacity, len(source), len(page), len(spaces), len(assets), len(program), writer)
     payload = header + source + page + spaces + assets + program + objects
-    return test.request(peer, target, payload, mode=10 if abi else 11, error=error)
+    return test.request(peer, target, payload, mode=stress or (10 if abi else 11), error=error)
 
 
 def control(files, page, web):
@@ -253,6 +253,19 @@ def selected_hello(programs):
                 print(name, "selected runtime", image[24:56].hex(), flush=True)
 
 
+def pressure(peer, target, files, page):
+    data = (BUILD / "app.in").read_bytes()
+    image = link(peer, target, data, bundle(files), page, stress=12)
+    obj = link(peer, target, data, b"", page, stress=13)
+    expected, table = control([d or obj for d in files], page, False)
+    assert image == expected and len(image) > 1 << 20
+    assert len([name for name in table if name.startswith("g") and name[1:].isdigit()]) >= 7000
+    verify(image, table, target, page)
+    log = run("pressure", image)
+    assert "\nhello\n" in log and "bedrock: cell 0: exit 0:" in log and ": fault:" not in log
+    print("large object", len(obj), "bytes, flat", len(image), "bytes")
+
+
 def check(peer):
     target = (BUILD / "target.bin").read_bytes()
     page = (DIR / "runtime.bin").read_bytes()
@@ -264,6 +277,7 @@ def check(peer):
     main, _ = compare(peer, target, BUILD / "app.in", abi, page, True)
     log = run("main", main)
     assert "\nhello\n" in log and "bedrock: cell 0: exit 0:" in log and ": fault:" not in log
+    pressure(peer, target, abi, page)
     abi[paths.index(DIR / "start.o")] = (DIR / "checked.o").read_bytes()
     checked, _ = compare(peer, target, BUILD / "app.in", abi, page, True)
     log = run("checked", checked)

@@ -1,7 +1,37 @@
+-- Exceed one runtime page in a single function and one MiB across
+-- the object. Put the ABI test's live literal pool after all the
+-- private calls so a short PC-relative address cannot reach it.
+fn stress obj ref sys.compiler.arm64.object.File = {
+  use sys.compiler.ssa sys.compiler sys.compiler.arm64.object
+  var f = ssa.Func { nb = 1, nv = 1 }
+  f.blocks[1] = ssa.Block { term = ssa.RETURN, first = 1, end = 2, mem = 1, site = 1 }
+  f.values[1] = ssa.Value { op = ssa.INIT, ty = ssa.MEM, block = 1, site = 1 }
+  let first = compiler.program.symbol obj (obj.count + 1)
+  assert (ssa.verify f).len == 0 && object.add obj f first
+  f.values[2] = ssa.Value { op = ssa.CONST, ty = ssa.INT, block = 1, site = 1, imm = 23 }
+  for i in 0..16 { f.args[i] = 2 }
+  for i in 0..7000 {
+    let id = compiler.program.symbol obj (obj.count + 1)
+    let count = if i == 0 then 96 else 14
+    f.na = if i == 0 then 16 else 2
+    f.nv = 2 + count
+    f.blocks[1].end = f.nv + 1
+    f.blocks[1].mem = f.nv
+    for j in 3..f.nv + 1 {
+      let prev = if j == 3 then 1 else j - 1
+      f.values[j] = ssa.Value { op = ssa.CALL, ty = ssa.MEM, b = f.na, c = id - 1, d = prev, block = 1, site = 1 }
+    }
+    if i < 2 then assert (ssa.verify f).len == 0
+    assert object.add obj f id
+    if i == 0 then assert obj.symbols[id].size > 4096
+  }
+  assert obj.text > 1048576 && obj.nr > 98000
+}
+
 -- Lengths of the checked stream, selected runtime, namespaces, assets
 -- and program interface. The remaining bytes are the object list.
-fn compile b str, target sys.compiler.input.Target, abi bool, reply wchan arr byte = {
-  use sys.compiler.linker
+fn compile b str, target sys.compiler.input.Target, mode int, reply wchan arr byte = {
+  use sys.compiler.linker sys.compiler.arm64.object
   if b.len < 25 then {
     try send reply (copy "short linker request")
     return
@@ -16,11 +46,17 @@ fn compile b str, target sys.compiler.input.Target, abi bool, reply wchan arr by
     try send reply (copy "bad linker request")
     return
   }
-  var obj = sys.compiler.arm64.object.File { }
+  var obj = object.create (mode == 13)
   var pool = sys.compiler.ssa.Pool { }
-  let err = if abi then app.encode b[25..a] obj pool else sys.compiler.program.encode obj pool b[25..a]
+  let err = if mode != 11 then app.encode b[25..a] obj pool else sys.compiler.program.encode obj pool b[25..a]
   if err.len > 0 then {
     try send reply (copy err)
+    return
+  }
+  if mode >= 12 then stress obj
+  if mode == 13 then {
+    assert object.finish obj pool.bytes[0..pool.n]
+    publish (clone reply) obj.bytes[0..obj.size]
     return
   }
   var l = linker.Link { }

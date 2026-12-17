@@ -20,7 +20,7 @@ fn predicate f ref ssa.Func, id int -> int = {
 -- Values of narrow types are kept sign- or zero-extended in registers.
 -- Compare a narrowed result with the wide one. For conversions across
 -- signedness the high bit of the source must also be zero.
-fn convert p ref Page, ty int, source int, dst int, a int = {
+fn convert p ref Buffer, ty int, source int, dst int, a int = {
   extend p ty 16 a
   word p (triple 0xca000000 17 16 a)
   if input.signed ty != input.signed source then word p (triple 0xaa40fc00 17 17 a)
@@ -28,7 +28,7 @@ fn convert p ref Page, ty int, source int, dst int, a int = {
   word p (move dst 16)
 }
 
-fn math p ref Page, v ssa.Value, dst int, a int, b int = {
+fn math p ref Buffer, v ssa.Value, dst int, a int, b int = {
   let narrow = input.width v.ty < 64
   let signed = input.signed v.ty
   if v.op == ssa.DIV || v.op == ssa.REM then {
@@ -55,7 +55,7 @@ fn math p ref Page, v ssa.Value, dst int, a int, b int = {
   } else word p (triple 0xeb000000 dst a b)
 }
 
-fn bitwise p ref Page, v ssa.Value, dst int, a int, b int = {
+fn bitwise p ref Buffer, v ssa.Value, dst int, a int, b int = {
   let ins = match v.op {
     ssa.BITAND => u32 0x8a000000
     ssa.BITOR => u32 0xaa000000

@@ -347,31 +347,35 @@ fn read l ref Link, start int, b str -> str = {
 }
 
 -- No ELF round trip for G. The encoder produces one text section
--- with optional ADR-addressed literals, and direct calls by symbol ID.
+-- with optional ADRP/ADD-addressed literals, and direct calls by symbol ID.
 fn native l ref Link, obj ref arm64.object.File, literals str -> bool = {
   if obj.failed || obj.size != 0 || obj.text <= 0 || obj.text % 4 != 0 || obj.text > obj.bytes.len - arm64.object.TEXT then return false
-  if obj.count <= 0 || obj.count >= obj.symbols.len || obj.count >= SYMBOLS - l.count || obj.used <= 0 || obj.used > obj.names.len then return false
+  if obj.count <= 0 || obj.count >= obj.symbols.len || obj.used <= 0 || obj.used > obj.names.len then return false
   if obj.nr < 0 || obj.nr > obj.refs.len || l.n >= SECTIONS - 1 || l.app != 0 || literals.len > MAX - obj.text then return false
   l.n = l.n + 1
   l.app = l.n
-  l.sections[l.n] = Section { kind = TEXT, size = obj.text + literals.len, alignment = 4, first = l.count, count = obj.nr }
+  l.sections[l.n] = Section { kind = TEXT, size = obj.text + literals.len, alignment = 4, count = obj.nr }
   for i in 1..obj.count + 1 {
     let sym = obj.symbols[i]
-    let name = cstr obj.names[0..obj.used] sym.name
-    let id = intern l name
-    if id == 0 || sym.size < 0 || sym.offset < 0 || sym.size % 4 != 0 || sym.offset % 4 != 0 || sym.size > obj.text - sym.offset then return false
-    if sym.size > 0 && !define l id l.app (u64 sym.offset) false then return false
-    l.ids[l.count + i] = id
+    if sym.size < 0 || sym.offset < 0 || sym.size % 4 != 0 || sym.offset % 4 != 0 || sym.size > obj.text - sym.offset then return false
+    if sym.binding < 0 then {
+      if sym.size == 0 then return false
+      continue
+    }
+    let id = intern l (cstr obj.names[0..obj.used] sym.name)
+    if id == 0 || sym.size > 0 && !define l id l.app (u64 sym.offset) false then return false
+    obj.symbols[i].binding = id
   }
-  l.count = l.count + obj.count + 1
-  var last = -1
+  var end = 0
   for i in 0..obj.nr {
     let r = obj.refs[i]
-    if r.pos <= last || r.pos > obj.text - 4 || r.pos % 4 != 0 || r.symbol < 0 || r.symbol > obj.count then return false
-    last = r.pos
-    let word = load u32 obj.bytes (arm64.object.TEXT + r.pos)
+    if int r.pos < end || int r.pos > obj.text - 4 || r.pos % 4 != 0 || int r.symbol > obj.count then return false
+    end = int r.pos + 4
+    let word = load u32 obj.bytes (arm64.object.TEXT + int r.pos)
     if r.symbol == 0 then {
-      if !arm64.valid r.dst || r.offset < 0 || r.offset >= literals.len || word != arm64.adr r.dst 0 then return false
+      if !arm64.valid (int r.dst) || int r.offset >= literals.len || word != arm64.adrp (int r.dst) 0 then return false
+      end = end + 4
+      if end > obj.text || load u32 obj.bytes (arm64.object.TEXT + end - 4) != arm64.immediate 0x91000000 (int r.dst) (int r.dst) 0 then return false
     } else if !template CALL word || r.offset != 0 then return false
   }
   true
@@ -399,9 +403,10 @@ fn inputs l ref Link, objects str, obj ref arm64.object.File, literals str -> st
 }
 
 fn targetid l ref Link, s Section, objects str, obj ref arm64.object.File, i int -> int = {
-  let id = if s.rel == 0 then obj.refs[i].symbol else int (load u32 objects (s.rel + i * 24 + 12))
-  if id == 0 then return 0
-  l.ids[s.first + id]
+  if s.rel != 0 then return l.ids[s.first + int (load u32 objects (s.rel + i * 24 + 12))]
+  let id = int obj.refs[i].symbol
+  if id == 0 || obj.symbols[id].binding < 0 then return 0
+  obj.symbols[id].binding
 }
 
 fn enqueue l ref Link, i int = {
@@ -545,12 +550,7 @@ fn instruction word u32, kind int, addr int, pc int -> u32 = {
     if b == 0 then return 0
     return word | b
   }
-  if kind == PAGE then {
-    let pages = addr / 4096 - pc / 4096
-    if pages < -1048576 || pages > 1048575 then return 0
-    let n = u32 (pages + 2097152) & 0x1fffff
-    return word | (n & 3) << 29 | n >> 2 << 5
-  }
+  if kind == PAGE then { return arm64.adrp (int (word & 31)) (addr / 4096 - pc / 4096) }
   let factor = if kind == ADD then 1 else scale kind word
   if factor == 0 || addr % factor != 0 then return 0
   word | u32 (addr % 4096 / factor) << 10
@@ -563,9 +563,19 @@ fn fix l ref Link, dst view byte, objects str, obj ref arm64.object.File, s Sect
     var addend = 0
     if s.rel == 0 then {
       let r = obj.refs[i]
-      pos = pos + r.pos
+      pos = pos + int r.pos
       if r.symbol == 0 then {
-        let w = arm64.adr r.dst (obj.text + r.offset - r.pos)
+        let addr = BASE + s.output + obj.text + int r.offset
+        let hi = instruction (load u32 dst pos) PAGE addr (BASE + pos)
+        let lo = instruction (load u32 dst (pos + 4)) ADD addr (BASE + pos + 4)
+        if hi == 0 || lo == 0 then return false
+        store dst pos hi
+        store dst (pos + 4) lo
+        continue
+      }
+      let callee = obj.symbols[int r.symbol]
+      if callee.binding < 0 then {
+        let w = instruction (load u32 dst pos) CALL (BASE + s.output + callee.offset) (BASE + pos)
         if w == 0 then return false
         store dst pos w
         continue

@@ -21,7 +21,7 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
   let mode = int bytes[34]
   let level = int bytes[35]
   let data = bytes[36..n]
-  if level > 4 || mode > 11 || mode >= 7 && level != 0 then {
+  if level > 4 || mode > 13 || mode >= 7 && level != 0 then {
     try send reply (copy "bad compiler test")
     return
   }
@@ -31,11 +31,11 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
     return
   }
   if mode >= 10 then {
-    linker.compile data target (mode == 10) (clone reply)
+    linker.compile data target mode (clone reply)
     return
   }
   if mode == 9 then {
-    var obj = compiler.arm64.object.File { }
+    var obj = compiler.arm64.object.create true
     var pool = compiler.ssa.Pool { }
     let error = compiler.program.encode obj pool data
     if error.len > 0 then try send reply (copy error) else if !compiler.arm64.object.finish obj pool.bytes[0..pool.n] then try send reply (copy "invalid object") else {
@@ -56,7 +56,8 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
     ssa.check data
     arm64.run target
   }
-  var page = compiler.arm64.Page { }
+  var backing = arr compiler.arm64.LIMIT byte
+  var page = compiler.arm64.Buffer { bytes = backing[0..backing.len] }
   if mode == 4 && !compiler.arm64.begin page target then {
     try send reply (copy "bad ARM64 target")
     return
