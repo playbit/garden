@@ -101,6 +101,10 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
     }
   }
   if mode == 4 then {
+    if !compiler.linker.runtime target page.bytes[0..page.size] then {
+      try send reply (copy "invalid standalone runtime")
+      return
+    }
     publish (clone reply) page.bytes[0..page.size]
     return
   }

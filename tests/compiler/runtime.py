@@ -1,4 +1,5 @@
 """N3. Compare the two compiled pages of each revision, then edit and roll back."""
+from contextlib import contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -40,8 +41,10 @@ def callers(directory, page):
     return apps
 
 
-def exercise(profile, variants):
-    name = "n3" + uuid.uuid4().hex[:8]
+@contextmanager
+def instance(profile):
+    """Disposable Garden with no Source service, worker port or network."""
+    name = "native" + uuid.uuid4().hex[:8]
     console = BUILD / (name + ".console")
 
     def garden(op, *args, ok=True):
@@ -64,6 +67,23 @@ def exercise(profile, variants):
         assert digest in garden("push", path)
         return digest
 
+    disk = profile / "disk.img"
+    with disk.open("xb") as f:
+        f.truncate(512 << 20)
+    link = BUILD / (name + ".store.img")
+    link.symlink_to(disk)
+    try:
+        boot()
+        yield name, console, garden, boot, push
+    finally:
+        try:
+            if (BUILD / (name + ".pid")).exists():
+                garden("halt")
+        finally:
+            link.unlink(missing_ok=True)
+
+
+def exercise(profile, variants):
     def observe(byte, witness=True):
         start = console.stat().st_size
 
@@ -75,13 +95,7 @@ def exercise(profile, variants):
         wait(seen, f"edited byte {byte}")
         return cell_records(name)
 
-    disk = profile / "disk.img"
-    with disk.open("xb") as f:
-        f.truncate(512 << 20)
-    link = BUILD / (name + ".store.img")
-    link.symlink_to(disk)
-    try:
-        boot()
+    with instance(profile) as (name, console, garden, boot, push):
         for (revision, compiler), (page, apps) in variants.items():
             push(page)
             for app, expected in (("runtime", b"runtime: shared code intact after the writer faulted"),
@@ -128,12 +142,6 @@ def exercise(profile, variants):
         garden("start", second, "edit")
         observe(71, witness=False)
         print("Witness 103, edit 103 → 71 → 103 → 71, invalid pairs refused, offline 71", flush=True)
-    finally:
-        try:
-            if (BUILD / (name + ".pid")).exists():
-                garden("halt")
-        finally:
-            link.unlink(missing_ok=True)
 
 
 def main():

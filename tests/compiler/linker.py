@@ -5,13 +5,16 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+import tempfile
 
 import hello
+import runtime
 import suite
 import test
 
 BUILD = test.BUILD
 DIR = BUILD / "linker"
+WEB = Path("_build/web/native")
 MAKE = hello.MAKE + ["-f", "tests/compiler/linker.mk"]
 BASE = 0x40000000
 
@@ -55,7 +58,9 @@ def link(peer, target, source, objects, page, *, abi=False, assets=b"", program=
     return test.request(peer, target, payload, mode=10 if abi else 11, error=error)
 
 
-def control(files, page):
+def control(files, page, web):
+    directory = WEB / "linker" if web else DIR
+    make = MAKE + ["TARGET=web"] if web else MAKE
     # Host-only reference. Disable SHF_MERGE and SHF_STRINGS in private
     # copies so the two linkers lay out the same bytes in the same order.
     args = []
@@ -65,20 +70,20 @@ def control(files, page):
             if flags in (18, 50):
                 struct.pack_into("<Q", copy, p + 8, 2)
                 struct.pack_into("<Q", copy, p + 56, 0)
-        path = DIR / f"{i}.o"
+        path = directory / f"{i}.o"
         path.write_bytes(copy)
         args.append(str(path))
     symbols = {page[p:p + 6].decode(): struct.unpack_from("<Q", page, p + 7)[0] for p in (22, 37, 52)}
     digest = hashlib.sha256(page).digest()
     symbols.update({f"garden_digest{i}": n for i, n in enumerate(struct.unpack("<4Q", digest))})
     args.extend(f"--defsym={name}=0x{value:x}" for name, value in symbols.items())
-    (DIR / "control.args").write_text("\n".join(args) + "\n")
-    subprocess.run(MAKE + ["linker-control"], check=True)
+    (directory / "control.args").write_text("\n".join(args) + "\n")
+    subprocess.run(make + ["linker-control"], check=True)
     table = {}
-    for line in (DIR / "control.nm").read_text().splitlines():
+    for line in (directory / "control.nm").read_text().splitlines():
         addr, size, _, name = line.split()
         table[name] = int(addr, 16), int(size, 16)
-    return (DIR / "control.bin").read_bytes(), table
+    return (directory / "control.bin").read_bytes(), table
 
 
 def verify(image, table, target, page):
@@ -95,12 +100,12 @@ def verify(image, table, target, page):
     assert blocks == (bss + 0x80000 - BASE + 0x1fffff) // 0x200000
 
 
-def compare(peer, target, path, objects, page, abi=False):
+def compare(peer, target, path, objects, page, abi=False, *, web=False):
     source = path.read_bytes()
     image = link(peer, target, source, bundle(objects), page, abi=abi)
     obj = test.request(peer, target, source, mode=7 if abi else 9)
     control_input = [d or obj for d in objects]
-    expected, table = control(control_input, page)
+    expected, table = control(control_input, page, web)
     assert image == expected, (path, len(image), len(expected),
                                next((i for i, (a, b) in enumerate(zip(image, expected)) if a != b), None))
     verify(image, table, target, page)
@@ -141,7 +146,10 @@ def invalid(peer, target, files, page):
     for broken in (page[:67], page[:-1], page + bytes(4096), changed(page, 0, "I", 0),
                    changed(page, 18, "I", 0), changed(page, 29, "Q", BASE),
                    changed(page, 29, "Q", BASE - 0x1ffff), changed(page, 67, "I", 0x94000000),
-                   changed(page, 67, "I", 0x14004000)):
+                   changed(page, 67, "I", 0x14004000), changed(page, 67, "I", 0x14000000),
+                   changed(page, 67, "I", 0xd61f0000), changed(page, 67, "I", 0x90000000),
+                   changed(page, 67, "I", 0x58000000), changed(page, 67, "I", 0xd4000001),
+                   changed(page, 67, "I", 0), changed(page, len(page) - 4, "I", 0x91000400)):
         reject("bad runtime", runtime=broken)
 
     # The selectable SDK entry has relocations for the header words.
@@ -187,6 +195,22 @@ def invalid(peer, target, files, page):
     print(rejected, "malformed inputs rejected and ordered assets + interface preserved")
 
 
+def selected_hello(programs):
+    # Both instruction sets run on the Mac. This tests web profile
+    # selection in Garden separately from execution in a browser.
+    with tempfile.TemporaryDirectory(dir=runtime.NATIVE) as tmp:
+        with runtime.instance(Path(tmp)) as (_, console, garden, _, push):
+            for name, page, image in programs:
+                push(page)
+                start = console.stat().st_size
+                result = garden("start", "-w", "60", push(image), name)
+                trace = console.read_text(errors="replace")
+                output = console.read_bytes()[start:].replace(b"\r", b"").decode()
+                assert "exited with 0" in result and hello.HELLO.search(output), (result, output)
+                assert "cc-service:" not in trace
+                print(name, "selected runtime", image[24:56].hex(), flush=True)
+
+
 def check(peer):
     target = (BUILD / "target.bin").read_bytes()
     page = (DIR / "runtime.bin").read_bytes()
@@ -210,11 +234,21 @@ def check(peer):
     log = run("hello", image)
     assert hello.HELLO.search(log) and "bedrock: cell 0: exit 0:" in log and ": fault:" not in log
     print("G Hello", len(image), "bytes", hashlib.sha256(image).hexdigest())
-    for revision in ("stock", "edited"):
-        selected = (BUILD / revision / "native.bin").read_bytes()
-        other, _ = compare(peer, target, BUILD / "hello.in", files, selected)
-        assert other[24:56] != image[24:56]
-        print("selected", revision, other[24:56].hex())
+    web = (WEB / "target.bin").read_bytes()
+    paths = (WEB / "linker" / "objects").read_text().splitlines()
+    web_files = [Path(p).read_bytes() for p in paths] + [b"", (WEB / "support.o").read_bytes()]
+    web_page = (WEB / "linker" / "runtime.bin").read_bytes()
+    assert web[:4] != target[:4] and web_page != page
+    programs = []
+    for profile, descriptor, objects in (("native", target, files), ("web", web, web_files)):
+        for revision in ("stock", "edited"):
+            selected = (BUILD / revision / (profile + ".bin")).read_bytes()
+            other, _ = compare(peer, descriptor, BUILD / "hello.in", objects, selected,
+                               web=profile == "web")
+            assert other[24:56] != image[24:56]
+            programs.append((profile + revision, selected, other))
+    assert len({program[2][24:56] for program in programs}) == len(programs)
+    selected_hello(programs)
 
     rows = json.loads((suite.OUT / "results.json").read_text())
     counts = Counter(r["status"] for r in rows.values())
@@ -224,13 +258,16 @@ def check(peer):
             continue
         path = suite.OUT / (name + ".in")
         image, table = compare(peer, target, path, files, page)
+        other, _ = compare(peer, web, path, web_files, web_page, web=True)
+        assert image[20:56] != other[20:56]
         if row["status"] == "ran":
             addr, size = table["cell_main"]
             suite.output(run(name, image), row["expected"], (addr, addr + size))
-    print("N6 flat links", counts["linked"] + counts["ran"], "ran", counts["ran"],
+    print("N6 flat links per profile", counts["linked"] + counts["ran"], "ran on Mac", counts["ran"],
           "outside the accepted subset", counts["unsupported"])
 
 
 if __name__ == "__main__":
     subprocess.run(MAKE + ["linker-input"], check=True)
+    subprocess.run(MAKE + ["TARGET=web", "linker-input"], check=True)
     test.session(check)

@@ -464,6 +464,9 @@ fn layout l ref Link, capacity int, assets str, program str -> int = {
 -- Keep the runtime separate as in linux/compiler/guest.ld.S. The
 -- packed input has no external relocation or data sections. A leaf
 -- can branch locally but cannot call the SDK or a memory primitive.
+-- A64 instruction classes. There is no GOT or constant pool.
+-- Reject PC-relative addresses and loads, calls and indirect
+-- control transfers, including tail calls into another export.
 fn runtime target input.Target, r str -> bool = {
   if target.base != BASE - 0x20000 || target.page != 4096 || target.header != 67 || target.isa <= 0 || target.isa > 0xffffffff then return false
   if !equal target.tag "garden-runtime-v3\0" || r.len <= 67 || r.len > 67 + target.page || (r.len - 67) % 4 != 0 then return false
@@ -481,24 +484,48 @@ fn runtime target input.Target, r str -> bool = {
   for i in 0..n {
     let w = load u32 r (67 + 4 * i)
     if w == 0xd65f03c0 || w & 0xffe0001f == 0xd4200000 then continue
-    if w & 0xfc000000 == 0x94000000 || w & 0xfe000000 == 0xd6000000 then return false
+    let group = w >> 25 & 15
+    let jump = w & 0xfc000000 == 0x14000000
+    let cond = w & 0xff000010 == 0x54000000 || w & 0x7e000000 == 0x34000000
+    let bit = w & 0x7e000000 == 0x36000000
+    if group == 10 || group == 11 then {
+      if !jump && !cond && !bit then return false
+    } else if group != 4 && group != 5 && group != 8 && group != 9 && group != 12 && group != 13 then return false
+    if w & 0x1f000000 == 0x10000000 || w & 0x3b000000 == 0x18000000 then return false
     var lo = 0
     var hi = n
     for start in starts {
       if start <= i && start > lo then lo = start
       if start > i && start < hi then hi = start
     }
-    let jump = w & 0xfc000000 == 0x14000000
     if !jump && i + 1 == hi then return false
     var offset = 0
-    if jump then offset = int (w + 0x02000000 & 0x03ffffff) - 0x02000000 else if w & 0xff000000 == 0x54000000 || w & 0x7e000000 == 0x34000000 then offset = (int (w >> 5) + 0x40000) % 0x80000 - 0x40000 else if w & 0x7e000000 == 0x36000000 then offset = (int (w >> 5) + 0x2000) % 0x4000 - 0x2000
+    if jump then {
+      offset = int (w + 0x02000000 & 0x03ffffff) - 0x02000000
+      if i + offset == lo then return false
+    } else if cond then {
+      offset = (int (w >> 5) + 0x40000) % 0x80000 - 0x40000
+    } else if bit then {
+      offset = (int (w >> 5) + 0x2000) % 0x4000 - 0x2000
+    }
     if i + offset < lo || i + offset >= hi then return false
   }
   true
 }
 
 fn bind l ref Link, page str, digest str, flags int -> bool = {
-  absolute l "memcmp" (load u64 page 29) && absolute l "memcpy" (load u64 page 44) && absolute l "memset" (load u64 page 59) && absolute l "garden_digest0" (load u64 digest 0) && absolute l "garden_digest1" (load u64 digest 8) && absolute l "garden_digest2" (load u64 digest 16) && absolute l "garden_digest3" (load u64 digest 24) && absolute l "cell_binary_flags" (u64 flags) && absolute l "__binary_start" (u64 BASE) && absolute l "__binary_shared" 0 && absolute l "__bss_end" 0 && absolute l "__ram_blocks" 0
+  if !absolute l "memcmp" (load u64 page 29) then return false
+  if !absolute l "memcpy" (load u64 page 44) then return false
+  if !absolute l "memset" (load u64 page 59) then return false
+  if !absolute l "garden_digest0" (load u64 digest 0) then return false
+  if !absolute l "garden_digest1" (load u64 digest 8) then return false
+  if !absolute l "garden_digest2" (load u64 digest 16) then return false
+  if !absolute l "garden_digest3" (load u64 digest 24) then return false
+  if !absolute l "cell_binary_flags" (u64 flags) then return false
+  if !absolute l "__binary_start" (u64 BASE) then return false
+  if !absolute l "__binary_shared" 0 then return false
+  if !absolute l "__bss_end" 0 then return false
+  absolute l "__ram_blocks" 0
 }
 
 fn instruction word u32, kind int, addr int, pc int -> u32 = {
