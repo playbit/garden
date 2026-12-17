@@ -563,10 +563,14 @@ From the repository root on an Apple silicon Mac:
 
 ```sh
 gmake
+./run.sh incognito=1 _build/tests/selection.bin
 python3 tests/boot-source.py
 ```
 
-The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
+The selection test checks incomplete, conflicting and oversized choices.
+The boot test stages two programs that start each other and share a
+self-referencing worker, collects the cache and runs them offline.
+It uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 It checks that a child over 2 MiB leaves trial intact. It also boots a
 root naming Home, the gateway, Source, vault, clipboard and GPU relay, collects the binary

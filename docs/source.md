@@ -1009,8 +1009,11 @@ the running Bedrock.
    source closure, independent of the author's current ref. The root must
    run without external namespace bindings. Its checked startup type
    selects one of the first cells pinned by the image manifest.
-   [C init](../apps/init.c) follows checked build edges, verifies G
-   executables and trailers and checks public asset coverage for each
+   [C init](../apps/init.c) prepares a [root-first selection](system.md#prepared-programs)
+   in memory. Each checked edge names the index of a G program or a
+   content leaf. Repeated edges, including cycles, reuse the first index.
+   Init verifies each selected executable, runtime and G trailer once
+   and checks public asset coverage for each
    [blob manifest](source-build.md#executables-with-blob-constants).
    For a `wchan int` root, init retains the union of those public
    assets in one [catalog](source-build.md#executables-with-blob-constants)
@@ -1019,7 +1022,9 @@ the running Bedrock.
    A content edge from the compiler must name the manifest's serving Source binary.
    Init rehashes the bytes already in the cache on a live source boot.
    A management boot can install them from its supplied image.
-   Commit trial only with durable dependencies.
+   Init copies the completed choices to the slot in discovery order.
+   The dependency indexes stay in memory. Commit trial only with durable
+   dependencies.
    On a [running verified desktop](running.md#boot-a-local-g-system),
    bind approval to the store identity, reviewed source hash and observed
    current and trial headers. Init checks these before preparation and serializes
