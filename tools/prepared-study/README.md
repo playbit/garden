@@ -2,7 +2,7 @@
 
 See the [measurement entry](../../docs/measurements/prepared-programs.md) for results.
 This follows [#408](https://github.com/playbit/garden/pull/408), [#411](https://github.com/playbit/garden/pull/411) and the
-[G4 persistence question](../../docs/source_plan.md#three-parallel-experiments).
+[G4 production plan](../../docs/source_plan.md#retiring-the-executable-catalog).
 Use the [foundation experiment](../foundation-study/README.md) as the VM
 control. Neither script installs a new reader. The encodings below are
 disposable comparison inputs.

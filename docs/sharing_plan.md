@@ -176,20 +176,19 @@ on independent Garden disks using ordinary public blobs and an operator
 standing in for the approved handoff. [Measurements](measurements/shared-prepared.md)
 cover the cost of a changed leaf and two exact results for one source.
 
-1. Use independent stores. A prepares Music Box and its export worker.
-   B has neither the program nor a compiler. Supply the approved
-   result directly. Stop A before B's first fetch from retained storage.
-2. Start on B. Collect, disconnect storage, reboot and export for the
-   first time. Check the worker's actual result. Replace one dependency
-   on A and measure cold and incremental bytes, round trips and time
-   to first use. Count changed callers and unchanged content separately.
-3. Interrupt and resume transfer. Try a missing worker, incompatible
-   runtime, stale request and unapproved result with valid byte hashes.
-   Keep the working selection. Compare against a local build.
-4. Run [storage reuse](file_system_plan.md#immutable-executable-storage)
-   and [background compilation](lang_plan.md#where-to-compile) studies
-   independently. Defer a shared index, new wire format and hosted
-   compiler until a measured need remains.
+**Next check.** Open both results concurrently on one receiver using
+[selection-local admission](source_plan.md#retiring-the-executable-catalog).
+The entry bytes, all P values and toolchain agree. Verify each worker's
+actual digest since both can return the same answer. Collect, stop the
+sender and storage, then start a delayed export. Release one choice and
+repeat on the survivor. Interrupt an update and refuse an incomplete
+or stale choice without disturbing either running version.
+
+Bind approval to the checked direct indexes as well as the images.
+Keep [transfer hints](measurements/prepared-programs.md) such as lengths
+separate from that decision. Check required range chunks before claiming
+full offline availability. Reaching Home with descriptors alone proves
+only that the desktop started.
 
 ## Two people drawing together
 
