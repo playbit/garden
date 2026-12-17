@@ -165,6 +165,9 @@ const SPAWN int = 95
 const SPAWN_CELL int = 96
 const ROOT_START int = 97
 const SPAWN_PROG int = 98
+const INLINE int = 99
+const LEAVE int = 100
+const ENDINLINE int = 101
 const WAIT_CELL int = 71
 const WIRE_CHANNEL int = 74
 const SEND_RECORD int = 90
@@ -247,7 +250,7 @@ type Program = rec
   spaces int,
   space_len int,
   assets int,
-  globals arr 513 Global,
+  globals arr 1025 Global,
   ng int,
   objects int,
   last_root int,
@@ -342,9 +345,9 @@ fn pop s ref Check, ty int -> bool = {
 
 fn boundary s ref Check, op Op -> bool = {
   let top = s.scopes[s.depth]
-  if op.op == LOOP then {
+  if op.op == LOOP || op.op == INLINE then {
     s.depth = s.depth + 1
-    s.scopes[s.depth] = Scope { LOOP, UNIT, s.height, s.last }
+    s.scopes[s.depth] = Scope { op.op, UNIT, s.height, s.last }
     return true
   }
   if op.op == TEST then {
@@ -361,7 +364,9 @@ fn boundary s ref Check, op Op -> bool = {
     return true
   }
   if s.depth == 0 then return false
-  if op.op == ENDLOOP then {
+  if op.op == ENDINLINE then {
+    if top.kind != INLINE || s.height != top.height then return false
+  } else if op.op == ENDLOOP then {
     if top.kind != TEST || s.height != top.height then return false
   } else if op.op == ENDFOR then {
     if top.kind != FOR || s.height != top.height then return false
@@ -491,6 +496,11 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
   if (op == COPY || op == ZERO || op == BEGIN_MAKE) && x.id > STACKS then {
     let id = x.id - STACKS
     if id > p.ng || p.globals[id].slot >= 0 || p.globals[id].ty != ty then return false
+  }
+  if op == LEAVE then {
+    if !p.general || ty != UNIT then return false
+    for i in 1..s.depth + 1 { if s.scopes[i].kind == INLINE then return true }
+    return false
   }
   if op == BREAK || op == CONTINUE then {
     if !p.general || ty != UNIT then return false
@@ -897,7 +907,7 @@ fn validate data str, p ref Program -> str = {
       if s.height != 0 || s.depth != 0 || x.ty != UNIT then return "unbalanced function"
       s.entry = 0
       done = done + 1
-    } else if p.functions[s.entry].imported then return "import with body" else if op >= IF && op <= ENDFOR || p.general && op >= LOOP && op <= ENDLOOP then {
+    } else if p.functions[s.entry].imported then return "import with body" else if op >= IF && op <= ENDFOR || p.general && (op >= LOOP && op <= ENDLOOP || op == INLINE || op == ENDINLINE) then {
       if op != IF && op != FOR && x.ty != UNIT then return "bad end type"
       if !boundary s x then return "bad control structure"
       if op == FOR then {

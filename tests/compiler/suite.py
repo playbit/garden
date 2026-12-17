@@ -197,7 +197,7 @@ def scale():
 
 
 def layouts():
-    for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
+    for name in ("layouts", "inline_returns", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
                  "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
                  "codec", "codec_limit", "codec_link", "extents", "document", "digests"):
@@ -581,6 +581,7 @@ def run(compile):
     required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))
     required.add("src.tests.snap_roots.main")
+    required.update(("src.tests.text.main", "src.tests.weight.main"))
     required.update(MIGRATIONS)
     required.update(("lang.stacks_spawn", "lang.build_names", "src.tests.stacks_out.main", "src.tests.co_grow.main"))
     required.update(("lang.build_persist_obj", "lang.stacks_calls", "src.tests.sized.main",

@@ -125,6 +125,7 @@ type Frame = rec
   left Path,
   breaks Path,
   continues Path,
+  inlined bool,
   depth int,
   result int,
   second int,
@@ -344,10 +345,13 @@ fn incomingpath f ref Func, s ref Builder, saved ref Path, other ref Path = {
   }
 }
 
-fn escape f ref Func, s ref Builder, leave bool -> bool = {
+fn escape f ref Func, s ref Builder, op int -> bool = {
+  let leave = op != input.CONTINUE
   for i in 0..s.top {
     let frame = ref s.frames[s.top - 1 - i]
-    if frame.header == 0 then continue
+    if op == input.LEAVE then {
+      if !frame.inlined then continue
+    } else if frame.header == 0 then continue
     if leave then incomingpath f s frame.saved frame.breaks else incomingpath f s frame.saved frame.continues
     finish f s JUMP 0 0 0
     if leave then frame.breaks = s.path else frame.continues = s.path
@@ -640,11 +644,11 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     let op = input.read data j
     if op.op == input.ENDFN then break
     if op.op == input.ADDR then addressed[op.id] = true
-    if op.op == input.IF || op.op == input.FOR || op.op == input.LOOP then {
+    if op.op == input.IF || op.op == input.FOR || op.op == input.LOOP || op.op == input.INLINE then {
       depth = depth + 1
       if depth > frames.len then push frames Frame { }
     }
-    if op.op == input.ENDIF || op.op == input.ENDFOR || op.op == input.ENDLOOP then depth = depth - 1
+    if op.op == input.ENDIF || op.op == input.ENDFOR || op.op == input.ENDLOOP || op.op == input.ENDINLINE then depth = depth - 1
   }
   var s = Builder { frames = frames[0..frames.len] }
   if p.functions[entry].stacks > 0 then s.private_base = input.STACKS
@@ -730,11 +734,14 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       continue
     }
     if k == input.CHUNK then continue
-    if k == input.IF || k == input.FOR || k == input.LOOP then {
+    if k == input.IF || k == input.FOR || k == input.LOOP || k == input.INLINE then {
       if !descend s then return "control capacity"
       let frame = ref s.frames[s.top - 1]
       if s.path.current != 0 then {
-        if k == input.IF then branch f s frame op.ty else if k == input.LOOP then loophead f s frame 0 else {
+        if k == input.INLINE then {
+          frame.inlined = true
+          frame.saved = s.path
+        } else if k == input.IF then branch f s frame op.ty else if k == input.LOOP then loophead f s frame 0 else {
           let hi = take s
           s.path.slots[op.id] = take s
           loophead f s frame op.id
@@ -744,11 +751,11 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       }
     } else if k == input.TEST then {
       if s.path.current != 0 then looptest f s s.frames[s.top - 1] (take s)
-    } else if k == input.ELSE || k == input.ENDIF || k == input.ENDFOR || k == input.ENDLOOP then {
+    } else if k == input.ELSE || k == input.ENDIF || k == input.ENDFOR || k == input.ENDLOOP || k == input.ENDINLINE then {
       if s.top == 0 then return "control underflow"
       let frame = ref s.frames[s.top - 1]
       if frame.saved.current != 0 then {
-        if k == input.ELSE then other f s frame else if k == input.ENDIF then join f s frame else endfor f s frame
+        if k == input.ENDINLINE then incomingpath f s frame.saved frame.breaks else if k == input.ELSE then other f s frame else if k == input.ENDIF then join f s frame else endfor f s frame
       }
       if k != input.ELSE then s.top = s.top - 1
     } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then {
@@ -767,8 +774,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let dstaddr = aggregate.slot f s p.table.types[op.ty].size
       if !aggregate.transfer f s p op.ty dstaddr value then return "copy capacity"
       put s dstaddr
-    } else if k == input.BREAK || k == input.CONTINUE then {
-      if !escape f s (k == input.BREAK) then return "missing loop"
+    } else if k == input.BREAK || k == input.CONTINUE || k == input.LEAVE then {
+      if !escape f s k then return "missing loop"
     } else if k == input.COMMIT then {
       if !aggregate.root f s p op.id false op.imm then return "root commit capacity"
     } else if k >= input.GET_GLOBAL && k <= input.GLOBAL_ADDR then {

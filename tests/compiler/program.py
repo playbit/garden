@@ -320,10 +320,23 @@ def mapped_root(compile):
     assert compile(data) == compile(data)
 
 
+def inline_limits(compile):
+    path = BUILD / "inline_returns.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/inline_returns.g", path], check=True)
+    data = path.read_bytes()
+    scope = next(i for i in range(8, len(data), 16) if data[i] == 99)
+    # An early return may not branch outside its inlined callback.
+    bad = bytearray(data)
+    bad[scope] = 100
+    compile(bad, "bad checked operation")
+    bad[scope] = 101
+    compile(bad, "bad control structure")
+
+
 def global_limits(compile):
     path = BUILD / "many_globals.g"
     checked = BUILD / "many_globals.in"
-    for n in (512, 513):
+    for n in (1024, 1025):
         names = [f"item{i}" for i in range(n)]
         lines = [f"global {name} int" for name in names]
         groups = []
@@ -333,11 +346,11 @@ def global_limits(compile):
         lines.append("fn main = { print (" + " + ".join(groups) + ") }")
         path.write_text("\n".join(lines) + "\n")
         result = subprocess.run([BUILD / "export", "--program", path, checked], capture_output=True)
-        if n == 512:
+        if n == 1024:
             assert result.returncode == 0, result.stderr
             data = checked.read_bytes()
             assert compile(data) == compile(data)
-            extra = struct.pack("<BBHIq", 71, 1, 1, 513, 0)
+            extra = struct.pack("<BBHIq", 71, 1, 1, 1025, 0)
             suffix = next(i for i in range(8, len(data), 16) if data[i] == 1)
             bad = bytearray(data[:suffix] + extra + data[suffix:])
             struct.pack_into("<I", bad, 4, (len(bad) - 8) // 16)
@@ -375,6 +388,7 @@ def scrub(compile):
 
 def greeting(compile):
     scrub(compile)
+    inline_limits(compile)
     global_limits(compile)
     mapped_root(compile)
     assets(compile)

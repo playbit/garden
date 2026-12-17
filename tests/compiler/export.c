@@ -103,7 +103,10 @@ enum op {
     SPAWN = 95,
     SPAWN_CELL,
     ROOT_START,
-    SPAWN_PROG
+    SPAWN_PROG,
+    INLINE_SCOPE,
+    LEAVE_INLINE,
+    END_INLINE
 };
 enum intrinsic {
     PUT = 1,
@@ -205,7 +208,7 @@ static const char* const functions[] = {
 };
 enum { FUNCTIONS = sizeof functions / sizeof functions[0], IMPORT = 3 };
 
-enum { RECORDS = 131072, LOCALS = 512, CALLEES = 4096, GLOBALS = 512 };
+enum { RECORDS = 131072, LOCALS = 512, CALLEES = 4096, GLOBALS = 1024 };
 /* A block captures the slot map where it is written. It never escapes
  * its enclosing call, and captures IDs, not copies of mutable locals. */
 struct closure {
@@ -228,6 +231,8 @@ struct writer {
     struct closure  blocks[LOCALS + 1];
     uint32_t        inline_depth;
     bool            return_from;
+    bool            inline_unit;
+    uint32_t        inline_floor;
     uint32_t        held[LOCALS + 1];
     uint32_t        loop_mark;
     bool            app;
@@ -1604,8 +1609,17 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     if (!captured)
         result = type_subst(ck, result, gn->bindings);
     uint32_t code = captured ? source : nodes[source].c;
-    if (!(nodes[code].kind == N_BLOCK ? block(w, code, result, 0) : branch_value(w, code, result)))
+    bool     unit = w->inline_unit;
+    uint32_t floor = w->inline_floor;
+    w->inline_unit = result == TY_UNIT;
+    w->inline_floor = w->depth;
+    if ((w->inline_unit && !record(w, &nodes[n], INLINE_SCOPE, UNIT, 0, 0))
+        || !(
+            nodes[code].kind == N_BLOCK ? block(w, code, result, 0) : branch_value(w, code, result))
+        || (w->inline_unit && !record(w, &nodes[n], END_INLINE, UNIT, 0, 0)))
         return false;
+    w->inline_unit = unit;
+    w->inline_floor = floor;
     w->instance = saved;
     w->inline_depth--;
     w->top = saved_top;
@@ -1972,6 +1986,13 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
 /* For a sized iterable remember the starting upper bound, but read
  * each element at its turn. A trim can end the loop early. Keep an
  * address into a fixed array rather than copying the whole array. */
+static bool read_iterable(
+    struct writer* w, const struct node* e, enum kind t, uint32_t base, enum kind ptr) {
+    if (ptr == UNIT)
+        return record(w, e, LOCAL, t, base, 0);
+    return record(w, e, LOCAL, ptr, base, 0) && record(w, e, DEREF, t, 0, ptr);
+}
+
 static bool iterate(struct writer* w, const struct node* e) {
     struct checker*    ck = w->ck;
     const struct node* iterable = &ck->u->nodes[e->a];
@@ -1984,8 +2005,23 @@ static bool iterate(struct writer* w, const struct node* e) {
     if (iterable->kind == N_NAME && slot && slot <= w->depth && ck->ntype[e->a] == t
         && ck->types[t].kind != TY_VIEW)
         base = w->local[slot];
+    /* A bounded buffer embedded in a record is mutable in place. Hold
+     * the address once, then read the current length and item at every
+     * turn, as for a local buffer. */
+    enum kind ptr = UNIT;
+    if (!base && ck->types[t].kind == TY_BOUND
+        && (iterable->kind == N_NAME || iterable->kind == N_FIELD || iterable->kind == N_INDEX))
+    {
+        uint32_t ref = type_new(ck, TY_REF, t, 0);
+        ptr = wire_type(w, ref);
+        if (!address(w, e->a, ref) || w->ids + 2 > LOCALS)
+            return false;
+        base = ++w->ids;
+        if (!record(w, e, LET, ptr, base, 0))
+            return false;
+    }
     if (!base) {
-        if (ck->types[t].kind == TY_BOUND || !read_base(w, e->a))
+        if (!read_base(w, e->a))
             return false;
         if (ck->types[t].kind == TY_FIX) {
             uint32_t view = type_new(ck, TY_VIEW, elem, 0);
@@ -2002,17 +2038,17 @@ static bool iterate(struct writer* w, const struct node* e) {
     enum kind type = wire_type(w, t);
     uint32_t  index = ++w->ids;
     uint32_t  imm = type == STR ? 0 : type;
-    if (!record(w, e, LITERAL, INT, 0, 0) || !record(w, e, LOCAL, type, base, 0)
+    if (!record(w, e, LITERAL, INT, 0, 0) || !read_iterable(w, e, type, base, ptr)
         || !record(w, e, LEN, INT, 0, imm) || !record(w, e, FOR, INT, index, 0))
         return false;
     if (ck->types[t].kind != TY_VIEW && ck->types[t].kind != TY_FIX
-        && (!record(w, e, LOCAL, INT, index, 0) || !record(w, e, LOCAL, type, base, 0)
+        && (!record(w, e, LOCAL, INT, index, 0) || !read_iterable(w, e, type, base, ptr)
             || !record(w, e, LEN, INT, 0, imm) || !record(w, e, GE, BOOL, 0, 0)
             || !record(w, e, IF, UNIT, 0, 0) || !record(w, e, BREAK, UNIT, 0, 0)
             || !record(w, e, ELSE, UNIT, 0, 0) || !record(w, e, END_IF, UNIT, 0, 0)))
         return false;
     uint32_t dest = destination(w, (uint32_t)(e - ck->u->nodes));
-    return record(w, e, LOCAL, INT, index, 0) && record(w, e, LOCAL, type, base, 0)
+    return record(w, e, LOCAL, INT, index, 0) && read_iterable(w, e, type, base, ptr)
         && record(w, e, LOAD, wire_type(w, elem), 0, imm)
         && (!dest || record(w, e, COPY, wire_type(w, elem), dest, wire_type(w, elem)))
         && record_binding(w, e, LET, wire_type(w, elem));
@@ -2562,6 +2598,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             w->depth = mark;
             return record(w, e, END_IF, UNIT, 0, 0);
         case N_RETURN:
+            if (w->inline_depth && w->inline_unit && !e->a && !e->b)
+                return release(w, e, w->inline_floor) && record(w, e, LEAVE_INLINE, UNIT, 0, 0);
             if (w->inline_depth && (!e->b || !w->return_from))
                 return false;
             return (!e->a || (value(w, e->a, w->result, false) && transfer(w, e->a)))
