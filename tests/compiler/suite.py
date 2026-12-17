@@ -224,7 +224,17 @@ def control(case):
     obj = OUT / (case.name + ".control.o")
     with obj.with_suffix(".c").open("wb") as f:
         subprocess.run(["_build/lang", "build", *case.args], stdout=f, check=True)
-    return hello.link(obj, control=True)
+    elf = hello.link(obj, control=True)
+    if Path(case.args[0]).is_dir():
+        trailers = []
+        for source in (obj, OUT / (case.name + ".o")):
+            trailer = source.with_suffix(".trailer")
+            trailer.unlink(missing_ok=True)
+            subprocess.run([hello.LLVM / "llvm-objcopy", "--dump-section=.garden.program=" + str(trailer),
+                            source, "/dev/null"], check=True)
+            trailers.append(trailer.read_bytes())
+        assert len(trailers[0]) == 140 and trailers[0] == trailers[1], case.name
+    return elf
 
 
 FAULT_RESTART = "(a fault record; on the next start:)"
@@ -414,6 +424,8 @@ def test(case, compile, row):
             subprocess.run([hello.LLVM / "llvm-objcopy", "-O", "binary", compiled, compiled.with_suffix(".bin")], check=True)
         return "linked"
     if not case.output:
+        if Path(case.args[0]).is_dir():
+            control(case)
         return "linked"
     if restart(case.output):
         pair = []

@@ -735,6 +735,11 @@ fn linked l ref Link, dst view byte, objects str, obj ref arm64.object.File, lit
   l.size = 0
   if l.n != 0 || !descriptor target then return "bad target"
   var meta = supplied
+  if obj.catalog[0] != 0 then {
+    let entry = obj.catalog[0..140]
+    if supplied.program.len != 0 && !equal entry supplied.program then return "program mismatch"
+    meta.program = entry
+  }
   if obj.assets != 0 then {
     if obj.assets < 0 || obj.assets > literals.len || supplied.assets.len != 0 then return "bad asset manifest"
     meta.assets = literals[0..obj.assets]

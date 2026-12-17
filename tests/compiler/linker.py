@@ -110,10 +110,15 @@ def compare(peer, target, path, objects, page, abi=False, *, web=False):
     assert image == expected, (path, len(image), len(expected),
                                next((i for i, (a, b) in enumerate(zip(image, expected)) if a != b), None))
     assets = next((i for i in range(8, len(source), 16) if source[i] == 86), 0)
+    catalog = next((i for i in range(8, len(source), 16) if source[i] == 87), 0)
+    trailer = b""
+    if catalog:
+        trailer = b"".join(source[j + 8:j + 16] for j in range(catalog + 16, catalog + 304, 16))[:140]
+        assert trailer.startswith(b"GRNPRG4\0") and image.endswith(trailer)
     if assets:
         size, = struct.unpack_from("<I", source, assets + 4)
         ids = b"".join(source[j + 8:j + 16] for j in range(assets + 16, assets + 16 + 2 * size, 16))
-        assert image.endswith(ids + b"GRNAS02\0" + struct.pack("<II", size // 32, 0))
+        assert image.endswith(ids + b"GRNAS02\0" + struct.pack("<II", size // 32, 0) + trailer)
     verify(image, table, target, page, writer + (2 if assets else 0))
     return image, table
 
@@ -152,6 +157,15 @@ def grow_text(files, extra):
 
 def invalid(peer, target, files, page):
     source = (BUILD / "hello.in").read_bytes()
+    # Test the checked catalog first. Remove it for the synthetic
+    # metadata below, which supplies its own programs and grants.
+    pos = next(i for i in range(8, len(source), 16) if source[i] == 87)
+    bad = changed(source, pos + 24, "B", 0)
+    link(peer, target, bad, bundle(files), page, error="bad metadata")
+    bad = changed(source, pos + 300, "I", 1)
+    link(peer, target, bad, bundle(files), page, error="bad program padding")
+    link(peer, target, source, bundle(files), page, program=b"GRNPRG4\0" + bytes(132), error="program mismatch")
+    source = changed(source[:pos] + source[pos + 304:], 4, "I", (len(source) - 8) // 16 - 19)
     objects = bundle(files)
     rejected = 0
 

@@ -98,6 +98,10 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   if error.len != 0 then return error
   for i in 1..p.count + 1 { if symbol obj i != i then return "function symbol capacity" }
   obj.bss = p.bss
+  if p.catalog > 0 then {
+    for i in 0..18 { store obj.catalog (8 * i) (input.read data (p.catalog + i)).imm }
+    if !linker.metadata { program = obj.catalog[0..140] } then return "bad metadata"
+  }
   if p.assets > 0 then {
     let bytes = 32 * p.assets
     if pool.n != 0 then return "nonempty literal pool"

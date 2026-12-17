@@ -98,6 +98,7 @@ enum op {
     MESSAGE_SCHEMA,
     VARIANT_TAG = 82,
     ASSETS = 86,
+    PROGRAM = 87,
     SPAWN = 95,
     SPAWN_CELL,
     ROOT_START
@@ -2778,6 +2779,38 @@ static int check_app(struct checker* ck, char* passes, uint32_t entries[FUNCTION
     return 0;
 }
 
+/* Tree roots carry the same catalog key and default spawn word as
+ * lang/emit.c. Whole-text fixtures have no catalog identity. The only
+ * admitted entry signature here is () -> (), without a raw peer. */
+static int catalog(struct writer* w, char* passes) {
+    struct checker*    ck = w->ck;
+    uint32_t           d = ck->root;
+    struct sys_program info = {
+        .magic = SYS_PROGRAM_MAGIC, .named = w->named[w->graph[0]] || ck->storage_count > 1
+    };
+    struct hasher* hs = (void*)(passes + run_pass_bytes(RUN_BUILD) - sizeof *hs);
+    if ((!ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
+        || hash_boot_type(hs, ck, TY_UNIT, info.key.boot) != HASH_OK)
+        return 2;
+    memcpy(info.key.code, ck->program_hash[d], 32);
+    char full[DEF_STR_MAX];
+    def_str(ck, d, full);
+    char* end = strrchr(full, '.');
+    if (end) {
+        *end = 0;
+        char*       parent = strrchr(full, '.');
+        const char* word = parent ? parent + 1 : full;
+        if (strlen(word) < sizeof info.word)
+            strcpy(info.word, word);
+    }
+    if (!text(w, &ck->u->nodes[ck->defs[d].node], PROGRAM, STR, (const uint8_t*)&info, sizeof info))
+    {
+        out_put(ck->u->err, "unsupported native input: program trailer capacity\n");
+        return 1;
+    }
+    return 0;
+}
+
 int export_program(
     struct checker* ck,
     char*           passes,
@@ -2854,6 +2887,11 @@ int export_program(
     if (program && (!layout(&w) || !global_layout(&w))) {
         out_put(ck->u->err, "unsupported native input: layout or capacity\n");
         return 1;
+    }
+    if (program && !ck->whole_text) {
+        status = catalog(&w, passes);
+        if (status)
+            return status;
     }
     if (w.blob_count
         && !text(

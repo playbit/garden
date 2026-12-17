@@ -2,9 +2,9 @@
 -- One text section, its relocations, global symbols and a shared string
 -- table. Reserve space for section headers before writing the text so
 -- no instruction moves. Publish size only after every reference resolves.
-const TEXT int = 64 + 7 * 64
+const TEXT int = 64 + 8 * 64
 
-const NAMES str = "\0.text\0.rela.text\0.symtab\0.strtab\0$x\0$d\0.bss\0.garden.assets\0"
+const NAMES str = "\0.text\0.rela.text\0.symtab\0.strtab\0$x\0$d\0.bss\0.garden.assets\0.garden.program\0"
 
 -- The image cap applies to code and data. The host ELF comparison
 -- also needs room for two RELA entries per address, symbols and names.
@@ -39,6 +39,7 @@ type File = rec
   bss int,
   frames int,
   writer bool,
+  catalog arr 144 byte,
   assets int,
   strings cap Memory,
   names view byte in strings,
@@ -229,6 +230,14 @@ fn finish obj ref File, literals str -> bool = {
     sections = sections + 1
     obj.size = start + obj.assets
     std.blit obj.bytes[start..obj.size] literals[0..obj.assets]
+  }
+  if obj.catalog[0] != 0 then {
+    let start = (obj.size + 1) / 2 * 2
+    if start > obj.bytes.len - 140 then return reject obj
+    header obj sections 60 1 2 start 140 0 0 0 2
+    sections = sections + 1
+    obj.size = start + 140
+    std.blit obj.bytes[start..obj.size] obj.catalog[0..140]
   }
   store obj.bytes 60 (u16 sections)
   true

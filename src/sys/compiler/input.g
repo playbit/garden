@@ -159,6 +159,7 @@ const TRY_MAP int = 41
 const ENCODE int = 48
 const DECODE int = 49
 const ASSETS int = 86
+const PROGRAM int = 87
 const SPAWN int = 95
 const SPAWN_CELL int = 96
 const ROOT_START int = 97
@@ -223,6 +224,7 @@ type Global = rec
   slot int
 
 type Program = rec
+  catalog int,
   assets int,
   globals arr 129 Global,
   ng int,
@@ -676,6 +678,21 @@ fn discover data str, p ref Program -> str = {
   push p.functions Signature { }
   if !layout.read p.table data then return "invalid layout"
   if !globals data p then return "invalid global"
+  if p.table.end < n then {
+    let entry = read data p.table.end
+    if entry.op == PROGRAM then {
+      if entry.ty != STR || entry.id != 140 || entry.imm != 0 then return "bad program trailer"
+      p.catalog = p.table.end + 1
+      let end = p.catalog + 18
+      if end > n then return "short program trailer"
+      for j in p.catalog..end {
+        let piece = read data j
+        if piece.op != CHUNK || piece.ty != STR || piece.id != 0 then return "bad program trailer"
+        if j == end - 1 && u64 piece.imm > 0xffffffff then return "bad program padding"
+      }
+      p.table.end = end
+    }
+  }
   if p.table.end < n then {
     let slots = read data p.table.end
     if slots.op == ASSETS then {
