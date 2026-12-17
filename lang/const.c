@@ -722,7 +722,8 @@ static void check_const_rec(struct checker* ck, uint32_t d, uint32_t t) {
         return;
     }
     if (nf > CFIELDS_MAX - ck->cfield_count) {
-        check_error(ck, 4, "Limit", "more than %u fields in the constants of records", CFIELDS_MAX);
+        check_error(
+            ck, 4, "Limit", "more than %u slots for record constants and sourceof", CFIELDS_MAX);
         return;
     }
     uint64_t* fields = &ck->cfields[ck->cfield_count];

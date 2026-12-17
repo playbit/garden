@@ -1110,7 +1110,10 @@ static uint32_t begin(struct checker* ck, struct unit* u, int executable) {
     ck->depth = 0;
     ck->var_def = 0;
     ck->conflict = 0;
-    ck->cfield_count = 0;
+    ck->source_calls = 0;
+    if (!executable)
+        ck->source_fields = 0;
+    ck->cfield_count = ck->source_fields;
     memset(ck->ntype, 0, sizeof ck->ntype[0] * u->node_count);
     memset(ck->ninst, 0, sizeof ck->ninst[0] * u->node_count);
     if (!executable) {
@@ -1152,7 +1155,7 @@ uint32_t check_executable(struct checker* ck, uint32_t root, int whole_text) {
     } else {
         program_add(ck, root);
     }
-    if (program_reach(ck))
+    if (program_reach(ck, NULL))
         return ck->errors;
     return check_program_types(ck);
 }

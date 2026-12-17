@@ -31,7 +31,7 @@
 #define FN_BLOCKS_MAX  4u                    /* block parameters of one function */
 #define VARIANTS_MAX   256u                  /* variants of one enum, and arms of one match */
 #define FIELDS_MAX     256u                  /* fields of one rec or variant */
-#define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
+#define CFIELDS_MAX    (1u << 16)            /* record constants and sourceof digests */
 #define SYS_MAX        131u                  /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
 /* How deep one instance of a generic type may make another as its fields
@@ -328,6 +328,8 @@ struct checker {
      * its def.value (lang/const.c) */
     uint64_t cfields[CFIELDS_MAX];
     uint32_t cfield_count;
+    uint32_t source_calls;  /* sourceof sites in this program */
+    uint32_t source_fields; /* prefix of cfields kept across executable checks */
     uint32_t errors;
 };
 
@@ -596,11 +598,14 @@ void program_add(struct checker* ck, uint32_t d);
 /* Resolves every definition of the program, adding what each refers to,
  * until nothing is added: the program is its roots and what they reach.
  * Reports unresolved qualified names (E007) and declarations without
- * implementations (E032). Returns the number of errors. */
-uint32_t program_reach(struct checker* ck);
+ * implementations (E032). Fold sourceof in the following pass arena,
+ * unused on an executable recheck. Returns nonzero on failure. */
+uint32_t program_reach(struct checker* ck, char* passes);
 /* Resolves every definition of the unit, for the renderers. */
 typedef void (*resolve_edge_fn)(void* arg, uint32_t from, uint32_t to);
 void resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg);
+void resolve_source(struct checker* ck, uint32_t d, resolve_edge_fn edge, void* arg);
+int  source_fold(struct checker* ck, char* passes);
 /* Resolves d, a builtin's declaration or the type MonoTime, for the
  * builtins' signatures (lang/sys.c sys_init), and adds nothing to the
  * program: no program reaches these by it, and a later walk of d is a
@@ -713,7 +718,8 @@ enum sys_special {
     SB_INPUTS,      /* std.input.events T -> rchan T: the cell's input events, typed */
     SB_BEDROCK,
     SB_BINARY,
-    SB_PROG /* prog f: the program rooted at f, its code hash (docs/source.md 8, 11) */
+    SB_PROG,    /* prog f: the program rooted at f, its code hash (docs/source.md 8, 11) */
+    SB_SOURCEOF /* sourceof f: the exact bound source of a named function */
 };
 
 struct builtin {

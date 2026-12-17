@@ -71,6 +71,22 @@ static int name_order(const void* left, const void* right) {
     return def_order(a->ck, a->id, b->id);
 }
 
+static void sort_edges(struct graph* g, uint32_t d) {
+    struct source_work* w = g->source;
+    struct hnode*       node = &w->nodes[d];
+    if (node->edge_count < 2) {
+        return;
+    }
+    struct hedge* edges = w->edges + node->edge_first;
+    for (uint32_t i = 0; i < node->edge_count; i++) {
+        w->order[i] = (struct named_def){ g->ck, edges[i].to };
+    }
+    qsort(w->order, node->edge_count, sizeof w->order[0], name_order);
+    for (uint32_t i = 0; i < node->edge_count; i++) {
+        edges[i].to = w->order[i].id;
+    }
+}
+
 int graph_source_resolve(struct graph* g) {
     struct source_work* w = g->source;
     memset(w->nodes, 0, g->ck->def_count * sizeof w->nodes[0]);
@@ -82,20 +98,8 @@ int graph_source_resolve(struct graph* g) {
         out_put(g->err, "lang: too many direct source references\n");
         return 0;
     }
-    for (uint32_t d = 1; d < g->ck->def_count; d++) {
-        struct hnode* node = &w->nodes[d];
-        if (node->edge_count < 2) {
-            continue;
-        }
-        struct hedge* edges = w->edges + node->edge_first;
-        for (uint32_t i = 0; i < node->edge_count; i++) {
-            w->order[i] = (struct named_def){ g->ck, edges[i].to };
-        }
-        qsort(w->order, node->edge_count, sizeof w->order[0], name_order);
-        for (uint32_t i = 0; i < node->edge_count; i++) {
-            edges[i].to = w->order[i].id;
-        }
-    }
+    for (uint32_t d = 1; d < g->ck->def_count; d++)
+        sort_edges(g, d);
     return 1;
 }
 
@@ -120,11 +124,16 @@ static int source_object(struct graph* g, uint8_t* obj, uint32_t size, uint8_t h
 }
 
 static int source_text(struct graph* g, uint32_t d, uint8_t hash[32]) {
-    fmt_one(&g->u, g->ck->defs[d].node, FMT_STORED);
+    if (g->source->write)
+        fmt_one(&g->u, g->ck->defs[d].node, FMT_STORED);
+    else
+        hash_text(&g->u, g->ck->defs[d].node, hash);
     if (g->u.out_overflow || g->u.out_len > GRAPH_OBJECT_MAX) {
         out_put(g->err, "lang: a definition's full form is larger than a graph object\n");
         return 0;
     }
+    if (!g->source->write)
+        return 1;
     g->def[0] = KIND_DEF;
     memcpy(g->def + 1, g->u.out, g->u.out_len);
     return source_object(g, g->def, 1 + g->u.out_len, hash);
@@ -209,6 +218,93 @@ int graph_source_store(struct graph* g, enum source_format format, int write) {
             return 0;
         }
     }
+    return 1;
+}
+
+/* A directory has no graph model. Borrow the next pass's arena to
+ * resolve just the requested closures. The component stack is free
+ * until all their edges have been collected. */
+struct source_scratch {
+    struct graph       graph;
+    struct source_work work;
+    uint8_t            object[GRAPH_OBJECT_MAX + 1];
+};
+_Static_assert(
+    sizeof(struct source_scratch) <= sizeof(struct stacks) + sizeof(struct co)
+        && sizeof(struct source_scratch) <= sizeof(struct hasher),
+    "source walk fits every pass arena");
+
+static int directory_source(struct graph* g, uint32_t root) {
+    struct source_work* w = g->source;
+    if (w->nodes[root].index)
+        return 1;
+    uint32_t count = 1;
+    w->stack[0] = root;
+    w->nodes[root].queued = 1;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t d = w->stack[i];
+        resolve_source(g->ck, d, source_edge, w);
+        if (g->ck->errors)
+            return 0;
+        if (w->edge_count > HASH_EDGES_MAX) {
+            out_put(g->err, "lang: too many direct source references\n");
+            return 0;
+        }
+        sort_edges(g, d);
+        struct hnode* node = &w->nodes[d];
+        for (uint32_t j = 0; j < node->edge_count; j++) {
+            uint32_t to = w->edges[node->edge_first + j].to;
+            if (!w->nodes[to].queued) {
+                w->nodes[to].queued = 1;
+                w->stack[count++] = to;
+            }
+        }
+    }
+    return hash_components(w->nodes, w->edges, w->path, w->stack, root, store_group, g);
+}
+
+int source_fold(struct checker* ck, char* passes) {
+    struct unit*  u = ck->u;
+    struct graph* g = u->bound;
+    if (!g) {
+        struct source_scratch* scratch = (void*)passes;
+        g = &scratch->graph;
+        g->u = *u;
+        g->ck = ck;
+        g->err = u->err;
+        g->obj = scratch->object;
+        g->source = &scratch->work;
+        g->source->write = 0;
+        g->source->edge_count = 0;
+        memset(g->source->nodes, 0, ck->def_count * sizeof(struct hnode));
+    }
+    for (uint32_t n = ck->source_calls; n; n = u->nodes[n].d) {
+        struct node*       call = &u->nodes[n];
+        const struct node* a = &u->nodes[call->b];
+        call->c = UINT32_MAX; /* leave an invalid operand for the checker to diagnose */
+        if (!call->b || a->next || a->kind != N_NAME || u->tok_local[a->tok])
+            continue; /* diagnosed by the checker */
+        uint32_t d = names_lookup(ck, a->tok);
+        if (!d || ck->defs[d].kind != D_FN || !u->nodes[ck->defs[d].node].c)
+            continue;
+        char name[DEF_STR_MAX];
+        if (!u->bound && !directory_source(g, d))
+            return 0;
+        const uint8_t* hash =
+            u->bound ? graph_model_source(g, def_str(ck, d, name)) : graph_source_id(g, d);
+        if (!hash) {
+            out_put3(g->err, "lang: missing bound source for ", name, "\n");
+            return 0;
+        }
+        if (ck->cfield_count > CFIELDS_MAX - 4) {
+            out_put(g->err, "lang: sourceof exceeds shared constant field space\n");
+            return 0;
+        }
+        call->c = ck->cfield_count;
+        memcpy(&ck->cfields[call->c], hash, 32);
+        ck->cfield_count += 4;
+    }
+    ck->source_fields = ck->cfield_count;
     return 1;
 }
 

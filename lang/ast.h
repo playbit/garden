@@ -69,7 +69,8 @@ enum node_kind {
     N_FIELD,  /* a = base, tok = field name */
     N_INDEX,  /* a = base, b = index, an N_RANGE for a slice */
     N_RANGE,  /* a = low, b = high */
-    N_CALL,   /* a = head, b = arguments; no arguments is the call "f ()" */
+    N_CALL,   /* a = head, b = arguments; sourceof uses c for the folded digest and d for the next
+                 site */
     N_CONS,   /* tok = type name, or its "{" (NF_CONS_BARE), a = fields: expressions or
                  N_NAMED, b = its qualifier; d = with NF_CONS_BARE, once resolved,
                  the type's name token in its definition, which the full form writes */
@@ -236,11 +237,12 @@ struct unit {
     /* The first node a check made, the fields of an instance of a generic
      * type (lang/check.c type_instance), or 0 for none: the nodes from it
      * on are no file's, and the next check begins without them. */
-    uint32_t     made_nodes;
-    struct file* files;
-    uint32_t     file_count;
-    int          has_text;     /* files[0] is the text of the command line */
-    bool         graph_source; /* stored declarations can outlive their implementations */
+    uint32_t      made_nodes;
+    struct file*  files;
+    uint32_t      file_count;
+    int           has_text;     /* files[0] is the text of the command line */
+    struct graph* bound;        /* verified source model, until the next parse */
+    bool          graph_source; /* stored declarations can outlive their implementations */
     /* A cursor query (cursor_viable, lang/parse.c): the first token that a
      * continuation of the text can change, as its index plus 1, or 0
      * outside a query; whether the parser has read that token or one after

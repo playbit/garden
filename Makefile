@@ -231,10 +231,11 @@ _build/lang: $(LANG_SOURCES) Makefile
 # Standalone compiler tests load the prelude, the device bindings and
 # std.atomic.
 G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/instance.g src/std/clipboard/device.g
-$(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
+$(B)/lang.ok: _build/lang lang/test.sh tests/sourceof.py $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
     $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
 	@HOST_CC="$(HOST_CC)" CELL_CC="$(APP_CC)" lang/test.sh
+	@python3 tests/sourceof.py
 	@touch $@
 
 # The source graph's model test (lang/test/graph_test.c, docs/source_plan.md

@@ -166,6 +166,7 @@ enum {
     X_UNIT = 47,          /* a number with a unit: its type and the folded value's bits,
                              u64; an int that is not negative is the X_INT of its value */
     X_FOR_VAR = 48,       /* writable receive binding, the channel and the block */
+    X_SOURCEOF = 49,      /* exact bound source digest, 32 bytes */
 };
 
 /* ---- the hasher's tables ------------------------------------------------ */
@@ -596,6 +597,11 @@ static void put_call(struct hasher* h, uint32_t n) {
             put_u8(h, X_PRINT);
             put_list(h, e->b);
             put_printers(h);
+            return;
+        }
+        if (s != 0 && sys_at(s)->special == SB_SOURCEOF) {
+            put_u8(h, X_SOURCEOF);
+            put(h, &ck->cfields[e->c], 32);
             return;
         }
         if (s != 0 && sys_at(s)->special == SB_PROG) {
