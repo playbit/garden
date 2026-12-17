@@ -580,17 +580,13 @@ static uint32_t unit_lowest(int small) {
 /* Linux shmem can allocate a page for a read-only as well as a writable
  * mapping (mm/shmem.c, shmem_fault). Admit all missing pages before the
  * unit is filled or granted, plus the private pages needed for its node. */
-static uint64_t unit_cost(uint32_t u) {
+static int unit_room(uint32_t u) {
     uint64_t page = room_page();
     uint64_t at = (uint64_t)(uintptr_t)&nodes[u];
     uint64_t from = at & ~(page - 1);
     uint64_t to = align_up(at + sizeof nodes[u], page);
     uint64_t bytes = room_absent((const uint8_t*)(uintptr_t)from, to - from);
-    return bytes + room_shared_absent(unit_pages(u), SYS_BLOCK_SIZE);
-}
-
-static int unit_room(uint32_t u) {
-    return room_has(unit_cost(u), ROOM_UNIT);
+    return room_has(bytes + room_shared_absent(unit_pages(u), SYS_BLOCK_SIZE), ROOM_UNIT);
 }
 
 /* Prefer the lowest free unit. After reclamation its pages can be
@@ -611,20 +607,12 @@ static uint32_t unit_free(int small) {
         return u;
     if (small)
         return NONE;
-    /* A former shadow can still need pages for its node. Pick the
-     * cheapest candidate before asking for a second global recount. */
-    uint32_t best = NONE;
-    uint64_t cost = UINT64_MAX;
-    for (uint32_t v = u + 1; v < units_huge && cost; v++) {
-        if (!units[v].cached || unit_marked(v))
-            continue;
-        uint64_t bytes = unit_cost(v);
-        if (bytes < cost) {
-            best = v;
-            cost = bytes;
-        }
+    /* Every cached huge unit also has backing for its node. */
+    for (uint32_t v = u + 1; v < units_huge; v++) {
+        if (units[v].cached && !unit_marked(v))
+            return unit_room(v) ? v : NONE;
     }
-    return best != NONE && room_has(cost, ROOM_UNIT) ? best : NONE;
+    return NONE;
 }
 
 static void unit_detach(uint32_t u) {
@@ -973,9 +961,13 @@ static uint32_t unit_read(
         return NONE;
     struct store_edit* edit = pending_live ? store_edit(space, index) : NULL;
     if (pending_live && !edit) {
-        if (!small)
+        if (!small) {
             memset(unit_pages(u), 0, SYS_BLOCK_SIZE);
-        return u; /* The old node is needed only if this block is written. */
+            /* Back the admitted node as in unit_shadow. A later write
+             * still reads the old node from the store (unit_stage). */
+            memset(&nodes[u], 0, sizeof nodes[u]);
+        }
+        return u;
     }
     uint8_t* data = small ? staged : unit_pages(u);
     int64_t  r = pin  ? store_pin_read(&pin->saved, data, &nodes[u])
@@ -1015,6 +1007,10 @@ static void unit_shadow(uint32_t u) {
         unit_fill(s, unit_pages(u), pages);
     } else {
         memcpy(unit_pages(s), unit_pages(u), SYS_BLOCK_SIZE);
+        /* A shadow skips the store read that normally backs its node.
+         * Take the pages unit_room admitted now, so reusing this frame
+         * under pressure needs no additional memory. */
+        memset(&nodes[s], 0, sizeof nodes[s]);
     }
     unit_set(s, units[u].space, units[u].index);
     units[s].shadow_of = u;

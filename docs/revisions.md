@@ -88,9 +88,11 @@ delta extents are in this file's history.
   no data. Bedrock punches holes in its backing after revocation. A huge
   unit normally keeps its pages for the next block. If the lowest
   free huge unit needs more backing than Linux can supply, Bedrock
-  chooses the free cached unit that needs the fewest new pages and
-  checks whether it fits. A failed direct read releases its backing
-  even if verification fails after the copy.
+  tries a free unit that kept its pages. Even a huge shadow or
+  discarded block takes the node pages admitted with its data, so
+  the next load can reuse the unit without allocating a node under
+  pressure. A failed direct read releases its backing even if
+  verification fails after the copy.
 
   When memory runs short outside the store and the pool, Bedrock can
   return this backing to Linux. It tries free huge units first, then

@@ -30,8 +30,8 @@ in nanoseconds per operation.
 
 | Operation | Baseline | With reclamation |
 |---|---:|---:|
-| Synchronous | 1,080.5 (1,072–1,088) | 1,076.5 (1,073–1,090) |
-| Batched | 5 (5–5) | 5 (5–5) |
+| Synchronous | 1,129 (1,120–1,139) | 1,126.5 (1,121–1,136) |
+| Batched | 5 (5–5) | 5 (5–6) |
 
 Hello exercises the ordinary path. These timings do not bound the
 time spent reclaiming memory under pressure.
