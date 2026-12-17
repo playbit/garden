@@ -719,7 +719,7 @@ enum sys_special {
     SB_BEDROCK,
     SB_BINARY,
     SB_PROG,    /* prog f: the program rooted at f, its code hash (docs/source.md 8, 11) */
-    SB_SOURCEOF /* sourceof f: the exact bound source of a named function */
+    SB_SOURCEOF /* sourceof f: the bound source of a named function or type */
 };
 
 struct builtin {

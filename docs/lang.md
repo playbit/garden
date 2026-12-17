@@ -387,7 +387,9 @@ Programs may receive, store, encode and spawn these values. Compiling
 
 `sourceof f` yields an ordinary `arr 32 byte` containing the exact
 [bound source hash](source.md#sharing-source-by-hash) of a statically
-named G function with a body. For example, a session creator can save
+named G function with a body or a named type declaration. For a type,
+the bytes identify its declaration and dependencies. Two records with
+identical layout can have distinct source hashes. A session creator can save
 `sourceof open_file` in the file's header. A variable holding a program
 value cannot identify the source revision.
 

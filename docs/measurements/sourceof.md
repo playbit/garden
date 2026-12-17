@@ -125,6 +125,20 @@ edit took one. The samples do not establish a speed difference.
   reopens the store. It checks the target bytes and emitted digests
   without a separate launch pin, then releases the creator.
 
+## Production compiler on c0bfe238
+
+The functions-only change added 209 implementation lines and removed 53.
+Admitting a named type changed the guard, diagnostic and comment, adding
+five lines and removing three. The shared closure test now also selects
+a declaration. The host test checks that a comment on the declaration
+changes the consumer's code hash while preserving layout.
+
+With both changes, the creator still emitted 61,644 bytes. On a fresh VM
+its first build took 789.90 ms, with a 159.06 ms median for seven warm
+exports. An unrelated edit took 156.35 ms and no backend job. An attached
+comment edit took 797.97 ms and one job. Subsequent exports in both cases
+took zero jobs.
+
 ## New Drawing
 
 Built isolated copies of [PR #374](https://github.com/playbit/garden/pull/374)

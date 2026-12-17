@@ -285,7 +285,9 @@ int source_fold(struct checker* ck, char* passes) {
         if (!call->b || a->next || a->kind != N_NAME || u->tok_local[a->tok])
             continue; /* diagnosed by the checker */
         uint32_t d = names_lookup(ck, a->tok);
-        if (!d || ck->defs[d].kind != D_FN || !u->nodes[ck->defs[d].node].c)
+        if (!d
+            || (ck->defs[d].kind != D_TYPE
+                && (ck->defs[d].kind != D_FN || !u->nodes[ck->defs[d].node].c)))
             continue;
         char name[DEF_STR_MAX];
         if (!u->bound && !directory_source(g, d))

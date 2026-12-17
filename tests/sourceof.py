@@ -112,7 +112,33 @@ fn main = {
         assert (c[0][1] != b[0][1]) == rename
         assert (c[2][1] != b[2][1]) == rename
         b = c
-    for expr in ["p", "(prog paint.start)", "exit", "1", "paint.start paint.start"]:
+    # Equal layout is insufficient for an exact declaration check.
+    protocol = tree / "protocol.g"
+    protocol.write_text("""-- Original
+type OpenFile = rec id int
+type Other = rec id int
+fn main = {
+  let a = sourceof OpenFile
+  let b = sourceof Other
+  exit (int (a[0] ^ b[0]))
+}
+""")
+    def declarations():
+        graph("import", "edit", tree)
+        a, b, main = (graph("hash", "edit", "protocol." + name).split()
+                      for name in ("OpenFile", "Other", "main"))
+        assert a[0] != b[0] and a[1] == b[1]
+        assert main[1] == lang("hash", tree, "protocol.main").split()[1]
+        emitted = lang("build", tree, "protocol.main")
+        for target in (a, b):
+            assert "".join("0x" + x + "," for x in re.findall("..", target[0])) in emitted
+        return a[0], b[0], main[1]
+
+    first, other, code = declarations()
+    protocol.write_text(protocol.read_text().replace("Original", "Revised"))
+    revised, same, new_code = declarations()
+    assert first != revised and other == same and code != new_code
+    for expr in ["int", "p", "(prog paint.start)", "exit", "1", "paint.start paint.start"]:
         (tree / "bad.g").write_text(f"fn bad p prog0 -> arr 32 byte = sourceof {expr}\n")
         r = subprocess.run([LANG, "check", tree, "bad.bad"], capture_output=True, text=True)
         assert r.returncode == 1 and "sourceof takes" in r.stderr, r

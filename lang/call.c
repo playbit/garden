@@ -960,7 +960,7 @@ static uint32_t call_builtin(
         }
         case SB_SOURCEOF:
             if (at(ck, n)->c == UINT32_MAX) {
-                check_error(ck, 8, "Type", "sourceof takes the name of a function");
+                check_error(ck, 8, "Type", "sourceof takes the name of a function or type");
                 return TY_ERR;
             }
             return type_new(ck, TY_FIX, TY_BYTE, 32);
