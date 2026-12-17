@@ -10,12 +10,20 @@ PEERS = ("src.tests.ask.main", "src.tests.answer.main")
 MAILBOX = "lang.build_peer"
 GRANTS = ("src.tests.compiler.grants.main", "src.tests.llm_probe.main")
 SESSION = "src.tests.compiler.session.main"
+FILES = {
+    SESSION: ("session: missing",),
+    "src.tests.fs_founder.main": ("founder: encrypted note saved",),
+    "src.tests.fs_aliases.main": ("fs: alias chains, target writes, pinned views and physical deletes verified",
+                                  "fs: scoped, dangling and looping aliases verified"),
+    "src.tests.fs_copy.main": ("fs: deep and shallow copies, snapshot, grants, aliases and backlinks verified",),
+    "src.tests.fs_refs.main": ("fs: scoped backlink chains, detach and pinned names verified",),
+}
 DEPENDENCIES = {"src." + name for name in (ROOT, "tests.prog_writer.main", "tests.prog_reader.main")}
 MESSAGES = "src.tests.compiler.messages.main"
 SENDERS = ("lang.build_bytes", "lang.build_named", "lang.build_order")
 SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair",
           "surface_pointer", "bar_pointer", "image_churn")
-CASES = DEPENDENCIES | {MAILBOX, SESSION, *PEERS, *GRANTS, MESSAGES, *SENDERS}
+CASES = DEPENDENCIES | {MAILBOX, *FILES, *PEERS, *GRANTS, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 
 
@@ -113,16 +121,22 @@ def services(directory, versions):
                 assert lines == expected, (paths, lines)
                 print("typed boot peers", *paths, flush=True)
 
-    # The normal service supplies the real grant and validates the
-    # packed request, including the private session's path bytes.
-    for variant in versions:
-        client = directory / f"{SESSION}{variant}.bin"
-        log = subprocess.check_output(
-            ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "_build/apps/fs.g.bin", client],
-            text=True, stderr=subprocess.STDOUT, timeout=90)
-        assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
-        assert log.splitlines().count("session: missing") == 1, log[-1800:]
-        print("filesystem session", client, flush=True)
+    files(directory, versions)
+
+
+def files(directory, versions):
+    # Give each run an independent disposable volume and ID range.
+    # The normal service validates the actual packed requests.
+    for name, expected in FILES.items():
+        for variant in versions:
+            client = directory / f"{name}{variant}.bin"
+            log = subprocess.check_output(
+                ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "fsids=1000-1099", "_build/apps/fs.g.bin", client],
+                text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
+            lines = tuple(re.findall(r"^(?:session|founder|fs): .*", log, re.M))
+            assert lines == expected, (client, lines)
+            print("filesystem", client, flush=True)
 
 
 def byte_output(log, expected, fault):

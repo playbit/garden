@@ -541,8 +541,6 @@ static bool layout(struct writer* w) {
         /* tinfo stores tuple escape information. The private return ABI
          * packs only fixed elements, in source order as a record. */
         if (ty->kind == TY_TUPLE) {
-            if (info->has_handle && ck->types[ck->types[ty->a].a].kind != TY_WCHAN)
-                return false;
             uint64_t size = 0;
             uint32_t align = 1;
             for (uint32_t l = ty->a; l; l = ck->types[l].b) {
@@ -908,6 +906,7 @@ static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot) {
         for (uint32_t p = e->a; p; p = ck->u->nodes[p].next) {
             uint32_t ft = ck->types[list].a;
             if (!list || !value(w, p, ft, ck->u->nodes[p].next != 0)
+                || (!type_is_reference(ck, ft) && !transfer(w, p))
                 || !record(w, e, INIT_FIELD, wire_type(w, ft), ++count, 0))
                 return false;
             list = ck->types[list].b;
@@ -1441,8 +1440,13 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return expression(w, h) && record(w, e, BUILTIN, type, op, 1);
     }
     if (sys_at(b)->special == SB_DROP || sys_at(b)->special == SB_CLONE) {
-        bool drop = sys_at(b)->special == SB_DROP;
-        return wire_type(w, ck->ntype[e->b]) == CAP && expression(w, e->b)
+        bool      drop = sys_at(b)->special == SB_DROP;
+        enum kind arg = wire_type(w, ck->ntype[e->b]);
+        if (drop && arg != CAP) {
+            uint32_t tmp = temporary(w, e->b);
+            return tmp && transfer(w, e->b) && release_value(w, e, tmp, arg);
+        }
+        return arg == CAP && expression(w, e->b)
             && record(w, e, BUILTIN, type, drop ? MEM_DROP : MEM_CLONE, 1)
             && (!drop || transfer(w, e->b));
     }

@@ -1,4 +1,12 @@
 -- run: memory 4096 1024 512 42
+type Pair = rec a opt cap Memory, b cap Memory
+
+-- Returning an owner inside Some transfers it before local cleanup.
+fn pair -> int, opt Pair = {
+  let item = Pair { memcreate 4096, try memcreate 8192 }
+  return 42, Some item
+}
+
 -- A read-only clone maps to a slice. A typed writable map needs
 -- both rights and a whole number of elements.
 fn main = {
@@ -20,5 +28,9 @@ fn main = {
   print "memory " n " " words.len " " read.len " " read[0] "\n"
   let transient = try memcreate 4096
   drop transient
+  let answer, next = pair ()
+  let p = try next
+  assert answer == 42 && memsize p.b == 8192
+  drop p
   exit 0
 }
