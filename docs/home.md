@@ -894,7 +894,8 @@ filesystem's normal fault rules. Home and its clients send positioned
 glyphs with the face's content hash. [Mapped font faces](scene.md#33-shape-coverage-paint)
 
 The kit hashes a line’s UTF-8 bytes and normalized weight, then checks the
-weight and compares the bytes before sharing the run. The same line can move
+weight, letter spacing and bytes before sharing the run. Window titles
+use `cutspaced` with 0.02 em between shaped clusters. The same line can move
 under another key or be shown by two elements without shaping again.
 A wrapped line keeps the end of each row and the start of the next at its
 last width. Height and drawing read those same boundaries. Changing the
