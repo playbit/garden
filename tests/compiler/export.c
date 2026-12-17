@@ -1859,7 +1859,7 @@ static bool direct(
     uint32_t           g,
     enum kind          type,
     enum op            op,
-    uint32_t           shape) {
+    uint64_t           shape) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     uint32_t           id = callee(w, d, g, op);
@@ -1879,11 +1879,11 @@ static bool direct(
             pt = type_subst(ck, pt, ck->gnodes[g].bindings);
         if (!value(w, arg, pt, nodes[arg].next != 0)
             || (!type_is_reference(ck, pt) && !transfer(w, arg))
-            || (op == SPAWN_CELL && (shape & 3) == 3 && !outgoing(w, e, pt, id)))
+            || (op == SPAWN_CELL && (shape & 15) == 15 && !outgoing(w, e, pt, id)))
             return false;
         list = ck->types[list].b;
     }
-    return !list && record(w, e, op, type, id, count_list(ck, e->b) + 8 * shape);
+    return !list && record(w, e, op, type, id, count_list(ck, e->b) + 16 * shape);
 }
 
 /* The target may be a dynamic prog value. Supply the expected
@@ -1937,7 +1937,8 @@ static bool spawn_task(struct writer* w, uint32_t n) {
     if (call.kind != N_CALL && call.kind != N_NAME)
         return false;
     bool     cell = (e->flags & NF_SPAWN_KIND) == NF_SPAWN_CELL;
-    uint32_t shape = 0, shift = 0;
+    uint64_t shape = 0;
+    uint32_t shift = 0;
     if (cell) {
         if (g == w->graph[0])
             return false;
@@ -1949,7 +1950,7 @@ static bool spawn_task(struct writer* w, uint32_t n) {
             uint32_t given = spawn_name_node(ck, n);
             if (given)
                 call.b = ck->u->nodes[given].next;
-            shape = 256; /* bit 11 after the argument count */
+            shape = UINT64_C(1) << 32; /* name after eight argument kinds */
         }
     } else if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO)
         return false;
@@ -1957,9 +1958,9 @@ static bool spawn_task(struct writer* w, uint32_t n) {
     uint32_t           result = ck->types[ck->ntype[n]].a;
     bool hidden = !cell && (ck->types[result].kind == TY_REC || ck->types[result].kind == TY_OPT);
     uint32_t slots = count_list(ck, fn->b);
-    if (slots > (cell ? 4u : hidden ? 7u : 8u))
+    if (slots > (hidden ? 7u : 8u))
         return false;
-    for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next, shift += 2) {
+    for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next, shift += 4) {
         uint32_t t = ck->ntype[a];
         if (wire_type(w, t) == INT)
             continue;
@@ -1973,14 +1974,28 @@ static bool spawn_task(struct writer* w, uint32_t n) {
             if (arg != CAP && arg != BOOL && arg != BYTE && arg != I32 && !(arg >= I8 && arg <= U64)
                 && ck->types[t].kind != TY_ARR)
                 return false;
-        } else if (ck->types[t].kind == TY_WCHAN)
-            shape |= 1u << shift;
-        else if (ck->types[t].kind == TY_RCHAN)
-            shape |= 2u << shift;
-        else if (slots == 1 && ck->types[t].kind == TY_REC && fixed_message(w, t))
-            shape |= 3;
+            continue;
+        }
+        /* Capability nibbles match Bedrock's first event. */
+        const struct type* item = &ck->types[t];
+        uint64_t           kind;
+        if (item->kind == TY_WCHAN)
+            kind = SYS_ENTRY_WRITER;
+        else if (item->kind == TY_RCHAN)
+            kind = SYS_ENTRY_READER;
+        else if (item->kind == TY_CAP && item->a == CAP_MEMORY)
+            kind = SYS_OBJ_MEMORY;
+        else if (item->kind == TY_CAP && item->a == CAP_SPACE)
+            kind = SYS_OBJ_SPACE;
+        else if (item->kind == TY_CELL)
+            kind = SYS_OBJ_CELL;
+        else if (wire_type(w, t) == BOOL)
+            kind = 14;
+        else if (slots == 1 && item->kind == TY_REC && fixed_message(w, t))
+            kind = 15;
         else
             return false;
+        shape |= kind << shift;
     }
     return direct(
         w, fn, ck->gnodes[g].def, g, wire_type(w, ck->ntype[n]), cell ? SPAWN_CELL : SPAWN, shape);

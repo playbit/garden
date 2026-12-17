@@ -177,7 +177,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
     for i in 1..entries {
       let row = load u32 spec (8 + i * 8)
       let writes = load u32 spec (12 + i * 8)
-      if p.functions[i].child > 2048 then {
+      if p.functions[i].child > input.CHILD_NAMED then {
         if row & 1 == 0 || writes != 1 then return "bad child access"
         p.functions[i].reads = row
         reads = reads | row

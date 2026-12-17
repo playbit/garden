@@ -103,7 +103,7 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
       put s (aggregate.literal f s p.table.types[sig.params[0]].size)
     }
     if !invoke f s p.start 8 input.BOOL then return false
-    if sig.child > 2048 && p.rootread != 0 then {
+    if sig.child > input.CHILD_NAMED && p.rootread != 0 then {
       var frame = Frame { }
       branch f s (ref frame) input.UNIT
       if !roots f s p boot id then return false
@@ -130,20 +130,24 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     put s (aggregate.literal f s op.imm)
     if !invoke f s p.spawnprog 4 input.STR then return false
   } else {
-    var args = arr 4 int
-    let n = op.imm % 8
-    for i in 0..n { args[n - i - 1] = take s }
-    let word = if op.imm >= 2048 then take s else aggregate.literal f s 0
-    let size = if op.imm >= 2048 then s.extra[s.count] else aggregate.literal f s 0
+    let n = op.imm % 16
+    let args = aggregate.slot f s 64
+    for i in 0..n {
+      let arg = take s
+      aggregate.store_value f s (aggregate.address f s args ((n - i - 1) * 8)) arg
+    }
+    let word = if op.imm >= input.CHILD_NAMED then take s else aggregate.literal f s 0
+    let size = if op.imm >= input.CHILD_NAMED then s.extra[s.count] else aggregate.literal f s 0
     put s (aggregate.literal f s op.id)
     let mask = int (p.functions[op.id].reads & 0xfffffffe)
-    put s (aggregate.literal f s (op.imm + mask * 65536))
-    for a in args { put s (if a == 0 then aggregate.literal f s 0 else a) }
+    put s (aggregate.literal f s op.imm)
+    put s (aggregate.literal f s mask)
+    put s args
     putwide s word size
     put s (emit f s { op = DATA, ty = PTR, imm = p.functions[op.id].task_name })
     let sig = ref p.functions[op.id]
     put s (aggregate.literal f s (if sig.arg_len == 0 then 0 else p.table.types[sig.params[0]].size))
-    if !invoke f s p.forkcell 9 input.STR then return false
+    if !invoke f s p.forkcell 7 input.STR then return false
   }
   let ok = take s
   aggregate.store_value f s dst ok

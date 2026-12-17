@@ -136,9 +136,9 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
 }
 
 -- Only compiler-discovered child entries may be selected at boot.
--- The low three bits count arguments. Each remaining pair describes
--- an integer (0), wchan (1) or rchan (2), in parameter order.
--- A single fixed record (3) carries the child's whole message.
+-- The low nibble counts argument words. Successive nibbles encode
+-- int (0), bool (14), or Bedrock's entry kind for each attachment.
+-- A single fixed record (15) carries the child's whole message.
 -- Store the shape plus one so a zero-argument entry is still marked.
 fn child s ref Check, p ref Program, x Op -> bool = {
   let item = p.table.types[x.ty]
@@ -151,19 +151,24 @@ fn child s ref Check, p ref Program, x Op -> bool = {
   }
   if x.id <= 1 || x.id > p.count then return false
   let sig = ref p.functions[x.id]
-  if sig.result != UNIT || sig.n > 4 || x.imm < 0 || x.imm >= 4096 || x.imm % 8 != sig.n then return false
+  if sig.result != UNIT || sig.n > 8 || x.imm < 0 || x.imm >= 2 * CHILD_NAMED || x.imm % 16 != sig.n then return false
   if sig.child != 0 && sig.child != x.imm + 1 then return false
-  var shape = x.imm % 2048 / 8
+  var shape = x.imm % CHILD_NAMED / 16
   for i in 0..sig.n {
-    let kind = shape % 4
-    if kind == 3 then {
+    let kind = shape % 16
+    if kind == 15 then {
       let member = p.table.types[sig.params[i]]
       if sig.n != 1 || sig.arg_shape == 0 || member.kind != layout.RECORD || !member.flat || member.size <= 0 || member.size > 4000 then return false
-    } else if sig.params[i] != (if kind == 0 then INT else CAP) then return false
+    } else if kind == 0 || kind == 14 then {
+      if sig.params[i] != (if kind == 0 then INT else BOOL) then return false
+    } else {
+      if kind != 1 && kind != 3 && kind != 7 && kind != 9 && kind != 10 then return false
+      if sig.params[i] != CAP then return false
+    }
     if !pop s sig.params[sig.n - 1 - i] then return false
-    shape = shape / 4
+    shape = shape / 16
   }
-  if shape != 0 || x.imm >= 2048 && !pop s STR then return false
+  if shape != 0 || x.imm >= CHILD_NAMED && !pop s STR then return false
   sig.child = x.imm + 1
   true
 }

@@ -163,6 +163,8 @@ const PROGRAM int = 87
 const SPACES int = 88
 const SPAWN int = 95
 const SPAWN_CELL int = 96
+const CHILD_NAMED int = 0x1000000000
+const CHILD_RECORD int = 15 * 16 + 1
 const ROOT_START int = 97
 const SPAWN_PROG int = 98
 const INLINE int = 99
@@ -926,7 +928,7 @@ fn validate data str, p ref Program -> str = {
           if check.id == CHECK_LINKS && check.imm > 1 then {
             if check.imm > p.count || next + 1 >= n then return "bad child schema"
             let start = read data (next + 1)
-            if start.op != SPAWN_CELL || start.id != check.imm || start.imm % 2048 != 25 then return "bad child schema"
+            if start.op != SPAWN_CELL || start.id != check.imm || start.imm % CHILD_NAMED != CHILD_RECORD then return "bad child schema"
             p.functions[check.imm].arg_shape = i
           }
           s.stack[s.height] = codec.MARKER

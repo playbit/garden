@@ -54,13 +54,15 @@ app_coro_begin:
     b app_coro_done
 .size app_coro_begin, .-app_coro_begin
 
-/* Tail-call a checked child with up to four integer argument slots. */
+/* Tail-call a checked child with up to eight register arguments. */
 .section .text.app_call_child,"ax",%progbits
 .p2align 2
 .globl app_call_child
 .type app_call_child,%function
 app_call_child:
     mov x16, x0
+    ldp x6, x7, [x1, #48]
+    ldp x4, x5, [x1, #32]
     ldp x2, x3, [x1, #16]
     ldp x0, x1, [x1]
     br x16

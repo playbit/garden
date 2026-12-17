@@ -1109,9 +1109,9 @@ void app_wait_until(int64_t deadline) {
  * checked entry before becoming ready. The address is a relocation
  * in the parent binary. No address is sent by CELL_FORK. */
 const uint32_t cell_starts_itself = 1;
-void           app_call_child(uint64_t entry, const uint64_t args[4]);
+void           app_call_child(uint64_t entry, const uint64_t args[8]);
 
-static uint64_t    child_args[4];
+static uint64_t    child_args[8];
 static uint64_t    child_entry;
 static uint32_t    child_plan;
 static const char* child_name;
@@ -1197,6 +1197,12 @@ int64_t app_argument(const struct sys_boot_info* boot, uint64_t direction) {
 
 int64_t app_check_links(const uint8_t*, const uint8_t*, uint32_t, uint32_t);
 
+/* The low nibble is the number of argument words. Following
+ * nibbles give zero for int, a first-event attachment kind, or
+ * one of the two non-handle argument representations below. */
+enum { CHILD_BOOL = 14, CHILD_RECORD = 15 };
+static const uint64_t named = UINT64_C(1) << 36;
+
 /* The first event is consumed before opening any persistent root.
  * Imported handles remain local until the entry's snapshot is ready. */
 int64_t app_child(
@@ -1215,12 +1221,12 @@ int64_t app_child(
     const struct sys_event* e = cell_event_next();
     if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint)
         fail("spawn: the cell has no first message\n");
-    uint64_t n = shape & 7;
-    if (boot->boot_cap || n > 4 || e->size != (size ? size : n * sizeof(*args)))
+    uint64_t n = shape & 15;
+    if (boot->boot_cap || n > 8 || e->size != (size ? size : n * sizeof(*args)))
         fail("spawn: the first message is not the entry's arguments\n");
     if (size) {
         static _Alignas(8) uint8_t record[SYS_MSG_MAX];
-        cell_assert((shape & 2047) == 25 && size <= sizeof record);
+        cell_assert((shape & (named - 1)) == CHILD_RECORD * 16 + 1 && size <= sizeof record);
         memcpy(record, e->payload, size);
         if (!app_check_links(record, schema, length, size))
             fail("spawn: invalid record argument\n");
@@ -1230,13 +1236,20 @@ int64_t app_child(
         memcpy(args, e->payload, e->size);
     uint32_t count = 0, kinds = e->entry_kinds;
     for (uint32_t i = 0; i < n; ++i) {
-        uint32_t k = (shape >> (3 + 2 * i)) & 3;
+        uint32_t k = (shape >> (4 + 4 * i)) & 15;
         if (!k)
             continue;
-        if (args[i] || count >= e->ncaps || (int64_t)e->caps[count] <= 0
-            || (kinds & 15) != (k == 1 ? SYS_ENTRY_WRITER : SYS_ENTRY_READER))
-            fail("spawn: wrong channel argument\n");
-        args[i] = import_end(e->caps[count++], k == 1 ? TX : RX);
+        if (k == CHILD_BOOL) {
+            if (args[i] > 1)
+                fail("spawn: invalid bool\n");
+            continue;
+        }
+        if (args[i] || count >= e->ncaps || (int64_t)e->caps[count] <= 0 || (kinds & 15) != k)
+            fail("spawn: wrong capability argument\n");
+        uint64_t cap = e->caps[count++];
+        args[i] = k == SYS_ENTRY_WRITER || k == SYS_ENTRY_READER
+                    ? (uint64_t)import_end(cap, k == SYS_ENTRY_WRITER ? TX : RX)
+                    : cap;
         kinds >>= 4;
     }
     if (count != e->ncaps || kinds)
@@ -1282,22 +1295,32 @@ static struct sys_attachment stage_end(int64_t h, uint32_t k, struct channel** m
     return (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
 }
 
-static int64_t fork_child(uint64_t tag, uint64_t shape, uint64_t args[4], const uint8_t* word) {
-    static struct sys_attachment caps[4];
-    uint32_t                     n = shape & 7, count = 0;
-    struct channel*              moved[4];
+static int64_t fork_child(
+    uint64_t tag, uint64_t shape, uint32_t mask, uint64_t args[8], const uint8_t* word) {
+    static struct sys_attachment caps[SYS_MSG_CAPS];
+    uint32_t                     n = shape & 15, count = 0;
+    struct channel*              moved[SYS_MSG_CAPS] = { 0 };
     for (uint32_t i = 0; i < n; ++i) {
-        uint32_t k = (shape >> (3 + 2 * i)) & 3;
+        uint32_t k = (shape >> (4 + 4 * i)) & 15;
         if (!k)
             continue;
+        if (k == CHILD_BOOL) {
+            args[i] &= 1;
+            continue;
+        }
         int64_t h = (int64_t)args[i];
         args[i] = 0;
-        caps[count] = stage_end(h, k, &moved[count]);
+        if (k == SYS_ENTRY_WRITER || k == SYS_ENTRY_READER)
+            caps[count] = stage_end(h, k == SYS_ENTRY_WRITER ? 1 : 2, &moved[count]);
+        else {
+            cell_assert(h > 0 && (k == SYS_OBJ_MEMORY || k == SYS_OBJ_CELL || k == SYS_OBJ_SPACE));
+            caps[count] = (struct sys_attachment){ (uint64_t)h, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+        }
         ++count;
     }
     int64_t h = hcall_flags(
         SYS_OP_CELL_FORK,
-        (uint32_t)(shape >> 16),
+        mask,
         tag,
         n ? (uintptr_t)args : 0,
         n * sizeof(*args),
@@ -1306,11 +1329,12 @@ static int64_t fork_child(uint64_t tag, uint64_t shape, uint64_t args[4], const 
         (uintptr_t)word);
     if (h > 0) {
         for (uint32_t i = 0; i < count; ++i)
-            moved[i]->shared = true;
+            if (moved[i])
+                moved[i]->shared = true;
     } else {
         for (uint32_t i = 0; i < count; ++i)
             if (cell_cap_drop((int64_t)caps[i].handle) < 0)
-                fail("spawn: drop refused channel\n");
+                fail("spawn: drop refused capability\n");
     }
     return h;
 }
@@ -1337,44 +1361,32 @@ static struct optional_cell start_result(int64_t h, const char* name) {
 }
 
 struct optional_cell app_cell_spawn(
-    uint64_t       tag,
-    uint64_t       shape,
-    uint64_t       a,
-    uint64_t       b,
-    uint64_t       c,
-    uint64_t       d,
-    const uint8_t* word,
-    uint64_t       size,
-    const char*    name,
-    uint32_t       record_size) {
-    cell_assert(tag > 1 && (shape & 7) <= 4);
-    if (shape & 2048) {
+    uint64_t        tag,
+    uint64_t        shape,
+    uint32_t        mask,
+    const uint64_t* source,
+    const uint8_t*  word,
+    uint64_t        size,
+    const char*     name,
+    uint32_t        record_size) {
+    cell_assert(tag > 1 && (shape & 15) <= 8);
+    if (shape & named) {
         if (size != SYS_SPAWN_WORD_MAX || !word[0] || word[size - 1])
             fail("spawn: invalid child name\n");
-    } else if (word || size || shape >> 16)
+    } else if (word || size || mask)
         fail("spawn: unexpected child name\n");
     if (record_size) {
         static uint8_t record[SYS_MSG_MAX];
-        cell_assert((shape & 2047) == 25 && record_size <= sizeof record);
-        memcpy(record, (const void*)(uintptr_t)a, record_size);
+        cell_assert((shape & (named - 1)) == CHILD_RECORD * 16 + 1 && record_size <= sizeof record);
+        memcpy(record, (const void*)(uintptr_t)source[0], record_size);
         return start_result(
             hcall_flags(
-                SYS_OP_CELL_FORK,
-                (uint32_t)(shape >> 16),
-                tag,
-                (uintptr_t)record,
-                record_size,
-                0,
-                0,
-                (uintptr_t)word),
+                SYS_OP_CELL_FORK, mask, tag, (uintptr_t)record, record_size, 0, 0, (uintptr_t)word),
             name);
     }
-    static uint64_t args[4];
-    args[0] = a;
-    args[1] = b;
-    args[2] = c;
-    args[3] = d;
-    return start_result(fork_child(tag, shape, args, word), name);
+    static uint64_t args[8];
+    memcpy(args, source, (shape & 15) * sizeof(*args));
+    return start_result(fork_child(tag, shape, mask, args, word), name);
 }
 
 /* A hit returns immediately. On a miss, resolution can give us a
@@ -1437,7 +1449,7 @@ struct optional_cell app_program(
     if (h > 0)
         moved->shared = true;
     else if (cell_cap_drop((int64_t)attachment.handle) < 0)
-        fail("spawn: drop refused channel\n");
+        fail("spawn: drop refused capability\n");
     if (h == SYS_E_INVALID || h == SYS_E_RIGHTS || h == SYS_E_FULL)
         return (struct optional_cell){ 0 };
     return start_result(h, NULL);
