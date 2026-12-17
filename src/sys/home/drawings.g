@@ -35,6 +35,15 @@ fn main boot rchan std.gateway.Boot = {
   let ready = first.ready
   let control = try input
   let display = try recv control
+  workspace boot control (try ready) display
+}
+
+fn session start rchan Attempt = {
+  let boot, control, ready, display = receive start
+  workspace boot control ready display
+}
+
+fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot = {
   let out, messages = channel std.scene.host.Boot 17
   let _ = spawn coro forward control (clone out)
   let requests, actions = channel files.Action 1
@@ -49,7 +58,7 @@ fn main boot rchan std.gateway.Boot = {
   files.answers = Some answers
   files.source = sourceof sketch.window.main
   let _ = spawn coro work actions notify out
-  local boot messages (try ready) display
+  local boot messages ready display
 }
 
 fn forward input rchan std.scene.host.Boot, out wchan std.scene.host.Boot = {

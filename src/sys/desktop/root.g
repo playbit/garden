@@ -9,10 +9,16 @@ type Services = rec
 -- a shown frame on the current owner's private control Channel.
 type Reply = rec display opt cap Display, scene opt cap Memory
 
--- Preserve the named child table across attempts. The service
--- reader goes straight from init to the holder of the Display.
+-- The installation supplies the data. The selected desktop supplies
+-- the program. Keep ownership of its Cell and both device loans.
+type Data = enum#u32 Home#1 | Drawings#2
+
+type Start = rec program prog rchan home.Attempt, data Data
+type Started = rec owner opt cell, launch opt wchan home.Loans
+
+-- The grant reader goes straight from init to the holder of the Display.
 -- The gateway retains its read mapping between attempts.
-fn run ready wchan int, source arr 32 byte = {
+fn run ready wchan int, source arr 32 byte, request Start = {
   let reply, inbox = channel Reply 1
   let services = Services { source, prog gateway.main, prog vault.main, prog clipboard.main, prog sys.gpu.main }
   try sendraw ready (encode services) reply
@@ -21,25 +27,29 @@ fn run ready wchan int, source arr 32 byte = {
   let display = try output
   let writable = devices.scene
   let scene = try writable
-  supervise display scene { start =>
-    try spawn prog home.session start
-  } { owner offer first =>
-    if sendraw ready (encode (int 2)) offer then watch owner (clone ready) (clone inbox) first else std.cell.STOPPED
+  supervise display scene {
+    let result, started = channel Started 1
+    try sendraw ready (encode request) result
+    try recv started
+  } { owner first =>
+    if send ready 2 then watch owner (clone ready) (clone inbox) first else std.cell.STOPPED
   }
 }
 
 -- Only the delivery of the two loans and the decision to try again
 -- belong to the device. The caller connects and watches this attempt.
-fn supervise display cap Display, scene cap Memory, start (fn rchan home.Attempt -> cell), connected (fn cell, wchan rchan std.gateway.Boot, bool -> int) = {
+fn supervise display cap Display, scene cap Memory, start (fn -> Started), connected (fn cell, bool -> int) = {
   var first = true
   loop {
-    let launch, grants = channel home.Attempt
-    let owner = start grants
-    let offer, boot = channel rchan std.gateway.Boot
-    let sent = send launch home.Attempt { Some (lend display), Some (lend scene), boot }
+    var started = start ()
+    let sender = started.launch
+    let launch = try sender
+    let running = started.owner
+    let owner = try running
+    let sent = send launch home.Loans { Some (lend display), Some (lend scene) }
     drop launch
     var status = std.cell.STOPPED
-    if sent then { status = connected owner offer first } else drop owner
+    if sent then { status = connected owner first } else drop owner
     await display
     await scene
     if status == 0 then return

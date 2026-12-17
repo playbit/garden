@@ -1,8 +1,10 @@
 -- The compositor gets the same two loans as Home. A private test
 -- writer can fault this cell while both mappings are live.
 fn main start rchan sys.home.Attempt = {
-  var grant = try recv start
-  let boot = try recv grant.handoff
+  var attempt = try recv start
+  var grant = try recv attempt.loans
+  let reader = attempt.boot
+  let boot = try reader
   var message = try recv boot
   let input = message.control
   let reply = message.ready

@@ -436,7 +436,7 @@ fn finish = {
         images = re.findall(r"binary (" + HEX + r"): (\d+) bytes", listing)
         # The cache also holds the reachable wallpaper and font catalog.
         # Match Home to the size of the actual cell from the cold boot.
-        home_size = int(re.search(r"#system\.home, (\d+) bytes", cold)[1])
+        home_size = int(re.search(r"#display, (\d+) bytes", cold)[1])
         homes = [h for h, size in images if int(size) == home_size]
         assert len(homes) == 1 and home_size <= 2 << 20, listing
         assert source in listing, listing
@@ -461,7 +461,7 @@ fn finish = {
                         raise RuntimeError(console.read_text()[-3000:])
                     time.sleep(.05)
                 cells = garden("cells")
-                home = re.search(r"cell (\d+): #system.home, .*holds the Display", cells)
+                home = re.search(r"cell (\d+): /garden/_build/apps/home\.g\.bin, .*holds the Display", cells)
                 gateway = re.search(r"cell (\d+): #gateway,", cells)
                 assert home and gateway, cells
                 grants = garden("caps", gateway[1])

@@ -47,8 +47,12 @@ def exercise(private):
     # The notebook appears to the right, then alone at the origin.
     ink = first(100, 128)
     assert ink != first(225, 256) == (255, 255, 255)
-    assert first(700, 40) == recovered(760, 40) == closed(220, 40) == ink
-    assert first(760, 40) != ink and closed(100, 128) == (0, 0, 0)
+    # Solid scene boxes and Sketch's texture can round blue differently
+    # by one level. Compare each rendering path exactly across visits.
+    box = first(700, 40)
+    assert box == recovered(760, 40) == closed(220, 40)
+    assert all(abs(a - b) <= 1 for a, b in zip(box, ink))
+    assert first(760, 40) == closed(100, 128) == (0, 0, 0)
     assert recovered(100, 128) == ink and recovered(225, 256) not in (ink, (255, 255, 255))
 
     assert replay(344, 256) == (255, 255, 255) and recovered(344, 256) == recovered(225, 256)
