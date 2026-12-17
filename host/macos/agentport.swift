@@ -36,9 +36,10 @@
 // What a client waits for its own request is the turns before it, which may
 // be many and long, so vzrun tells it: while a record of a client's waits
 // in its queue behind another client's turn or a blob reader release,
-// the client is sent a WAITING each second, which vzrun
-// sends and the gateway never does, with the milliseconds it waited since
-// the last; garden counts its own wait for an answer from its turn on
+// vzrun sends WAITING each second with the milliseconds waited. An empty
+// WAITING from the gateway means Home still has the turn. Then vzrun
+// also tells the client whose request it already sent. Garden counts
+// its own wait for an answer from its turn on
 // (host/macos/cli/port.swift, portNow). Behind a resync PING nobody is
 // told: a guest that answers nothing is not waited for without end.
 //
@@ -57,10 +58,10 @@ fileprivate let AGENT_STOP: UInt32 = 4, AGENT_CELLS: UInt32 = 5
 fileprivate let AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
 fileprivate let AGENT_STAGE_SOURCE: UInt32 = 35
 fileprivate let AGENT_PONG: UInt32 = 101, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
-// vzrun's own record to a client, never the gateway's: a u32, the
+// Empty from the gateway. To a client it carries a u32, the
 // milliseconds its request waited for its turn since the last one
 // (host/macos/cli/port.swift has the same number).
-fileprivate let AGENT_WAITING: UInt32 = 200 // cell/agent.h keeps the number from the gateway
+fileprivate let AGENT_WAITING: UInt32 = 200
 fileprivate let AGENT_E_SIZE: UInt32 = 2, AGENT_E_LATE: UInt32 = 5
 fileprivate let AGENT_E_CLOSED: UInt32 = 6
 fileprivate let SYS_E_BUSY: Int64 = -7
@@ -183,6 +184,8 @@ struct AgentTurn {
     var blobReadAfterProbe: QueuedRequest?
     var blobReadProbeAnswered = false
     var building = false
+    let submitted = now()
+    var waited: UInt64 = 0
 }
 
 // A Unix stream socket of the agent port holds a record's payload each way,
@@ -676,6 +679,20 @@ final class AgentPort {
         }
         guard var t = turn else {
             dropped += bytes.count
+            return
+        }
+        // Home holds the gateway turn. Credit only elapsed time on this
+        // request and bound the total even if the service never replies.
+        if type == AGENT_WAITING {
+            guard bytes.count == 8, let c = t.client else { return }
+            let elapsed = min(now() - t.submitted, 2 * AgentPort.sourceSeconds * 1_000_000_000)
+            let ms = UInt32((elapsed - t.waited) / 1_000_000)
+            if ms == 0 { return }
+            t.waited += UInt64(ms) * 1_000_000
+            t.deadline += UInt64(ms) * 1_000_000
+            turn = t
+            if !c.gone && !c.give(record(AGENT_WAITING, le32(ms))) { cutOff(c) }
+            lock.broadcast()
             return
         }
         // A PONG ends the PING it carries back, a client's or a resync's;

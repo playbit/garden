@@ -1003,7 +1003,9 @@ static int64_t cell_start(
             .handle = (uint64_t)boot,
             .rights = private_display_boot ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME
         };
-    a.flags = flags & ~(uint32_t)(INIT_START_CLIPBOARD | INIT_START_VAULT);
+    if (flags & INIT_START_PREVIEW)
+        store_kind = SYS_SPACE_OPEN_TEMPORARY;
+    a.flags = flags & ~(uint32_t)(INIT_START_CLIPBOARD | INIT_START_VAULT | INIT_START_PREVIEW);
     a.slot = slot;
     if (start_share == 0)
         fail("bug: a start before init knew its own share (self_look)");
@@ -6277,8 +6279,11 @@ static int64_t start_prepare(const struct init_request* q) {
     if (n == 0 || n >= SYS_BOOT_PATH_MAX
         || (q->flags
             & ~(uint32_t)(SYS_CELL_CLIENT | SYS_CELL_DISCARD | INIT_START_CLIPBOARD
-                          | INIT_START_VAULT))
+                          | INIT_START_VAULT | INIT_START_PREVIEW))
                != 0
+        || ((q->flags & INIT_START_PREVIEW)
+            && (q->flags != (SYS_CELL_CLIENT | INIT_START_PREVIEW) || q->size
+                || live_label(q->name)))
         || hash_sign || system_label(q->name))
     {
         return SYS_E_INVALID;

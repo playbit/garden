@@ -8,7 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
-| Home draft Run, M5 Max | One run with a competing commit took 4.537 s, a repeat of the repaired program 178 ms and reopening after restart 188 ms. Neither warm launch compiled. | [Dec 17, Home Run](home-run.md) |
+| Home draft Run, M5 Max | One run with a competing commit took 3.821 s, a repeat of the repaired program 187 ms and reopening after restart 183 ms. Neither warm launch compiled. | [Dec 17, Home Run](home-run.md) |
 | Home drawings, M5 Max | Cold creation to first presentation 13.03–13.80 s. Median warm reopen 59.69–60.60 ms. Two builds on a cold boot, zero after a profile restart. | [Dec 17, retained launch](retained-launch.md) |
 | Source collection, 16 Sketch pins | Median guest round trips of 1.05–1.39 ms, down from 348–379 ms in two pairs. | [Dec 16, Source collection](source-collection.md) |
 | G session creator, M5 Max | Median directory build 48.57 ms with `sourceof`, 47.99 ms with a zero array. The executable grew by 32 bytes. | [Dec 16, bound source](sourceof.md) |

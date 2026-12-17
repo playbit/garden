@@ -184,7 +184,9 @@ namespace after restarting with the same store.
 
 The fixture also queues a competing branch commit during compilation,
 edits the same draft before inspecting the first preview, rejects a stale
-Run and checks the original data through MCP and the Source page.
+Run and checks the original data through MCP and the Source page. It
+queries the scene during the second cold build and reuses the first
+preview label after restart to check that the committed count is gone.
 [Measurements](measurements/home-run.md)
 
 ## Replace one cell's runtime

@@ -1499,9 +1499,10 @@ In Source, open a program namespace and choose **Edit namespace...**.
 Save the draft, then press **Run**. Home asks Source to build the saved
 `main` in that namespace, even with `service=0`. If the draft changed,
 reopen it before trying again. A failed build leaves the editor open
-with its diagnostic. Use **Window** to switch between the original and a preview. Each successful preview
-gets a fresh application data identity. Writes to that identity can
-persist, but later previews never reopen them.
+with its diagnostic. Use **Window** to switch between the original and a
+preview. Each preview gets an empty heap and default store. A preview
+can commit writes during its run. The last close or disk recovery
+discards that data.
 
 Select **Show Source** on a preview to read its namespace and tree hash
 as launched. Home remembers the association for that cell incarnation

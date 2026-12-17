@@ -56,10 +56,6 @@ def exercise(profile, shots):
     def garden(op, *args, stdin=None):
         r = subprocess.run([BUILD / "garden", op, "-n", name, *args], cwd=ROOT,
                            input=stdin, text=True, capture_output=True, timeout=150)
-        # A full-tree commit occupies the gateway and may outlast the
-        # command's initial ping. Only retry read-only observations.
-        if (op == "tree" or op == "src" and args[0] == "log") and "does not answer" in r.stderr:
-            return ""
         assert r.returncode == 0, (op, args, r.stdout, r.stderr)
         return r.stdout
 
@@ -158,6 +154,10 @@ def exercise(profile, shots):
                 wait(lambda: b"cc-service: build" in console.read_bytes()[offset:], "compiler job")
                 assert b"cc-service: link" not in console.read_bytes()[offset:]
                 race()
+            elif jobs:
+                wait(lambda: b"cc-service: build" in console.read_bytes()[offset:], "compiler job")
+                # A normal CLI probe queues behind the cold build.
+                garden("tree")
             if jobs is not None:
                 wait(lambda: b"banner visits 1" in console.read_bytes()[offset:], "fresh client")
                 wait(lambda: locate(expect), expect)
@@ -175,6 +175,7 @@ def exercise(profile, shots):
                 added, = after.keys() - before.keys()
                 assert added.startswith("preview-")
                 assert "pin app/" + added not in garden("binaries")
+                return added
 
         print(garden("run", "banner.main", "main", "client"), flush=True)
         wait(lambda: locate("Morning sky"), "original")
@@ -186,7 +187,7 @@ def exercise(profile, shots):
         sunset = APP.replace("Morning sky", "Sunset").replace("3BF039803680", "360038003BF0")
         save(sunset)
         shot("saved")
-        launch("Sunset", 1, competing=True)
+        first_preview = launch("Sunset", 1, competing=True)
         assert "Other branch" in garden("src", "show", "main", "banner.main")
         assert "Sunset" in garden("src", "show", "home-main", "banner.main")
         assert "pin app/banner.main@main:" in garden("binaries")
@@ -247,6 +248,13 @@ def exercise(profile, shots):
         click("Run")
         wait(lambda: b"banner visits 3" in console.read_bytes(), "program-page Run")
         assert cell_records(name)["banner.main@main"] != previous
+        # Reuse the exact preview label as an ordinary named start.
+        # Its committed visit must have disappeared on last close.
+        offset = console.stat().st_size
+        code = garden("src", "hash", "main", "banner.main").split()[1]
+        garden("start", code, first_preview, "client")
+        wait(lambda: b"banner visits 1" in console.read_bytes()[offset:], "disposable preview data")
+        print("The preview label reopened with empty data", flush=True)
 
     link.symlink_to(disk)
     try:

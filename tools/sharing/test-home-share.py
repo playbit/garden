@@ -70,9 +70,7 @@ def run(host, native, first_action):
         while time.monotonic() < end:
             snapshot = pong.garden("tree", instance, check=False)
             # The compositor can present during all three snapshot attempts.
-            # A cold guest START can hold the gateway past a CLI ping.
-            if snapshot.returncode and not any(reason in snapshot.stderr for reason in
-                                               ("Bedrock refused: -5", "does not answer")):
+            if snapshot.returncode and "Bedrock refused: -5" not in snapshot.stderr:
                 raise RuntimeError(snapshot.stderr)
             matches = re.findall(pattern, snapshot.stdout) if snapshot.returncode == 0 else []
             if matches:

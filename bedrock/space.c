@@ -2746,17 +2746,29 @@ static int64_t label_space(struct cell* init, const char* name, int kind) {
 /* Only the booted init selects ownerless records by label. Check the full
  * index before creation: anonymous forks and pending roots occupy ids. */
 static int64_t open_root(struct cell* c, const struct sys_slot* s) {
-    uint64_t kind = s->d & ~(uint64_t)SYS_SPACE_OPEN_RETIRE;
-    if (c != bedrock_init_cell
-        || (kind != SYS_SPACE_OPEN_HEAP && kind != SYS_SPACE_OPEN_DEFAULT_STORE
-            && s->d != SYS_SPACE_OPEN_PRIVATE_STORE)
-        || !s->c || s->c >= SYS_BOOT_PATH_MAX)
+    if (c != bedrock_init_cell)
         return SYS_E_INVALID;
     struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
     if (!instance)
         return SYS_E_INVALID;
     if (!(instance->rights & SYS_RIGHT_WRITE))
         return SYS_E_RIGHTS;
+    if (s->d == SYS_SPACE_OPEN_TEMPORARY) {
+        if (s->b || s->c)
+            return SYS_E_INVALID;
+        if (!objects_room(NULL, 1) || cell_cap_reserve(c, 1) < 0)
+            return SYS_E_FULL;
+        uint64_t id[2];
+        store_random_id(id);
+        int64_t space = store_space_create(id, 1, SYS_SPACE_NEW, STORE_NO_OWNER);
+        /* No start_root bit. Admission leaves this root on the dying list. */
+        return space < 0 ? space : new_handle(c, (uint32_t)space, root_rights, PAYER_BEDROCK);
+    }
+    uint64_t kind = s->d & ~(uint64_t)SYS_SPACE_OPEN_RETIRE;
+    if ((kind != SYS_SPACE_OPEN_HEAP && kind != SYS_SPACE_OPEN_DEFAULT_STORE
+         && s->d != SYS_SPACE_OPEN_PRIVATE_STORE)
+        || !s->c || s->c >= SYS_BOOT_PATH_MAX)
+        return SYS_E_INVALID;
     if (!cell_in_ram(c, s->b, s->c))
         return SYS_E_BOUNDS;
     char name[SYS_BOOT_PATH_MAX];

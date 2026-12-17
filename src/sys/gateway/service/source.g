@@ -82,6 +82,7 @@ fn link state ref gateway.State, out ref Output, payload str, q ref Request -> i
       if draft then {
         var nonce = arr 32 byte
         if q.name[0] != 0 || !randombytes nonce then return INVALID
+        q.flags = q.flags | INIT_START_PREVIEW
         let id = std.base58.encode nonce
         std.blit q.name[0..8] "preview-"
         std.blit q.name[8..8 + id.len] id

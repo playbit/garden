@@ -8,7 +8,7 @@
 -- Of a thread's notes, what an agent does shimmers and so does the
 -- note that it waits while an agent is named in a live Home; no other.
 fn main = {
-  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing sys.home.sign_in std.ui.latin
+  use sys.home.data sys.home std.ui sys.home.panel sys.home.editor sys.home.sharing sys.home.sign_in
   use std.scene
   var name = arr 32 byte
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name
@@ -25,7 +25,7 @@ fn main = {
     var chip = false
     for i in 0..ui.count {
       let e = ref ui.els[i]
-      if e.kind == ui.TextElement && data.same latin.lines[e.off].run.source "replacement on here" then chip = true
+      if e.kind == ui.TextElement && data.same ui.latin.lines[e.off].run.source "replacement on here" then chip = true
     }
     assert chip == (inc == 2)
   }
@@ -47,7 +47,7 @@ fn main = {
   for i in 0..ui.count {
     let e = ref ui.els[i]
     if e.kind != ui.TextElement then continue
-    let label = latin.lines[e.off].run.source
+    let label = ui.latin.lines[e.off].run.source
     if data.same label "Cancel" then cancel = true
     if data.same label "Sign in" then submit = true
   }
@@ -67,6 +67,22 @@ fn main = {
   assert ui.lost == 0
   print "home_panel: full history preserved all 32 installed-program rows\n"
   sharing.phase = sharing.Closed
+  editor.viewing = true
+  editor.length = 2000
+  for i in 0..1000 {
+    editor.document[i * 2] = 120
+    editor.document[i * 2 + 1] = 10
+  }
+  editor.loaded ()
+  ui.describe {
+    panel.view 280
+    editor.view ()
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0
+  print "home_panel: full history preserved the source page and actions\n"
+  editor.close ()
+  editor.viewing = false
   assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245).nodes == 1
   push data.threads data.Thread { state = data.Open }
   assert data.post 1 data.Agent 0 "Agent" message[0..1900]
@@ -115,7 +131,7 @@ fn main = {
     }
   }
   ui.changes { _ _ _ _ => }
-  let a = u32 (std.text.shape "a" (latin.medium ())).glyphs[0].id
+  let a = u32 (std.text.shape "a" (ui.latin.medium ())).glyphs[0].id
   var packets = 0
   var glyphs = 0
   for i in 0..ui.nout {
@@ -124,7 +140,7 @@ fn main = {
     var draft = true
     let placed = (out.len - int out.n.saidsize) / scene.PLACEMENT
     for p in 0..placed {
-      if load u32 latin.placements (out.off + p * scene.PLACEMENT) != a then draft = false
+      if load u32 ui.latin.placements (out.off + p * scene.PLACEMENT) != a then draft = false
     }
     if draft then {
       packets = packets + 1
@@ -157,11 +173,11 @@ fn main = {
     }
   }
   ui.changes { _ _ _ _ => }
-  let x = u32 (std.text.shape "x" (latin.medium ())).glyphs[0].id
+  let x = u32 (std.text.shape "x" (ui.latin.medium ())).glyphs[0].id
   var lines = 0
   for i in 0..ui.nout {
     let out = ref ui.outs[i]
-    if out.n.kind == scene.GlyphRun && out.len - int out.n.saidsize == scene.PLACEMENT && load u32 latin.placements out.off == x then lines = lines + 1
+    if out.n.kind == scene.GlyphRun && out.len - int out.n.saidsize == scene.PLACEMENT && load u32 ui.latin.placements out.off == x then lines = lines + 1
   }
   assert lines == 3560 && ui.dropped == 0 && ui.lost == 0
   print "home_panel: 100 fitting signatures and all four 890-line notes fit in " ui.nout " nodes\n"

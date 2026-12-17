@@ -141,10 +141,11 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- (messagecost). The sharing dialog's installed list needs three elements
 -- per pin line.
 fn shownfrom t int, panelwidth int -> int = {
+  use std.ui
   let width = look.max 1 (panelwidth * 8 / 9 - 24)
   let remaining = 42 + frame.remaining ()
-  var elements = std.ui.ELEMENTS - std.ui.count - remaining
-  var nodes = std.ui.NODES - chromenodes () - remaining
+  var elements = ui.ELEMENTS - ui.count - remaining
+  var nodes = ui.NODES - chromenodes () - remaining
   if !data.concluded t then {
     let c = draftcost (panelwidth - 24)
     elements = elements - c.elements
@@ -152,6 +153,12 @@ fn shownfrom t int, panelwidth int -> int = {
   }
   if data.activity[t].len > 0 then nodes = nodes - (textcost data.activity[t] panelwidth).nodes - (textcost data.agent panelwidth).nodes
   if data.refusal.len > 0 then nodes = nodes - (textcost data.refusal panelwidth).nodes
+  if editor.phase == editor.Viewing then {
+    let page = editor.document[editor.offsets[editor.page]..editor.offsets[editor.page + 1]]
+    let cost = textcost page (look.max 1 (look.min 800 ui.winw - 40))
+    elements = elements - cost.elements - 16
+    nodes = nodes - cost.nodes - 16
+  }
   if sharing.phase == sharing.Entry then {
     var i = 0
     while i < sharing.pins.len {

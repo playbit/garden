@@ -11,16 +11,17 @@ observing the fresh client's first visit and its text in the scene, or
 the diagnostic in the scene. Count `cc-service: build` lines in the guest
 console. Each job ran one compiler and one linker process. The measurements
 include input, CLI startup and polling. They exclude saving and booting.
-The first preview also includes waiting for the competing commit.
+The first preview also includes waiting for the competing commit. The
+repaired run includes a CLI scene query during guest compilation.
 
 | Action | Elapsed | Jobs |
 |---|---:|---:|
-| Run Sunset with a concurrent update to main | 4.537 s | 1 |
-| Run with an integer where ui.text takes a string | 199 ms | 0 |
-| Fix the argument and run Afterglow | 4.050 s | 1 |
-| Run Afterglow again in the same instance | 178 ms | 0 |
-| Reopen the draft and run Afterglow after restart | 188 ms | 0 |
-| Change the session outside Home and run the stale selection | 109 ms | 0 |
+| Run Sunset with a concurrent update to main | 3.821 s | 1 |
+| Run with an integer where ui.text takes a string | 204 ms | 0 |
+| Fix the argument and run Afterglow | 3.785 s | 1 |
+| Run Afterglow again in the same instance | 187 ms | 0 |
+| Reopen the draft and run Afterglow after restart | 183 ms | 0 |
+| Change the session outside Home and run the stale selection | 112 ms | 0 |
 
 The original, Morning sky, had already compiled in its own job. During
 Sunset's compilation the test queued a commit changing the same function
@@ -36,8 +37,15 @@ for a matching code hash. A warm launch still reads the graph. The
 authenticate the cached build. A volatile key cannot provide that reuse
 across restarts. Collection may evict an unused preview build.
 
-Each preview committed a visit count of one. Its generated data label
-never named a previous client. The gateway released its own temporary
+Each preview committed a visit count of one to its anonymous heap.
+The first preview's exact label, reused in an ordinary start after
+restart, opened empty and recorded visit one. The gateway released its own temporary
 app pin after admission. The original kept its pin and data. After restart
 MCP and the program page reopened the original label with counts two
 and three. The fixture removes the whole profile at the end.
+
+On the same host, one incognito Hello boot before adding temporary
+roots (37ff6687) measured 1,126 ns synchronous and 5 ns batched.
+The revised image measured 1,054 ns and 5 ns for the same million
+operations each. These single samples check the launch path. They
+do not establish a performance change.

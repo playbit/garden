@@ -179,12 +179,9 @@ struct agent_target {
                                  /* the port wrote the graph and ended with status 0 or 3 */
 #define AGENT_STARTED       126  /* struct agent_target: START returned this exact cell */
 #define AGENT_SHARE_CHANGED 125  /* no payload: re-read the active source sharing status */
-/* Not the gateway's: vzrun's own record to a client of its agent port
- * whose request waits for its turn behind another client's, a u32 of the
- * milliseconds waited, sent each second (host/macos/agentport.swift,
- * which defines it for the Mac's side, as host/macos/cli/port.swift does
- * for a client). It is named here so that no record of the gateway's is
- * ever given its number. */
+/* The gateway sends an empty WAITING while Home holds a service turn.
+ * vzrun reports waiting behind Home or another client to the affected
+ * client as a u32 of milliseconds waited on the Mac. */
 #define AGENT_WAITING 200
 
 /* The ref or the session a source operation wrote: a MERGE's ref, an

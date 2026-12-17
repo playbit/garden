@@ -371,7 +371,9 @@ program heap beneath it. A queued grant keeps it live. Once its last
 capability closes, its owner can no longer reopen it and descendants
 can no longer inherit it, even if its record awaits metadata room for unlink.
 
-A temporary heap or store made by `fork=` is a new, ownerless clone. The
+A temporary heap or store made by `fork=` is a new, ownerless clone.
+Init can also open an empty temporary root with `SYS_SPACE_OPEN_TEMPORARY`.
+It has no label and stays NEW even after admission. In both cases the
 run can use its handle and commit its contents. Its id cannot be opened.
 It stays on the dying list until the last capability closes or recovery
 runs. The walk also retires its children.

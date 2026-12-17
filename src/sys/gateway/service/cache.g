@@ -143,7 +143,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     return true
   }
   var q = request kind b[0..size]
-  if q.kind == 0 then {
+  if q.kind == 0 || start && q.flags & INIT_START_PREVIEW != 0 then {
     done out kind INVALID
     return true
   }

@@ -37,12 +37,12 @@ let AGENT_RECORD_MAX = 0x100000
 let clientsMax = 32
 let othersMs = 12_000
 
-// WAITING, vzrun's and never the gateway's (agentport.swift): a u32, the
-// milliseconds this connection's request waited for its turn behind other
-// clients' since the last. A wait for an answer is counted on the port's
+// WAITING from vzrun carries the milliseconds this request has waited
+// behind Home or another client since the last report, as a u32.
+// A wait for an answer is counted on the port's
 // clock, portNow, which stands still while the request waits its turn, so
 // that a request that only waits is not taken for one with no answer.
-let AGENT_WAITING: UInt32 = 200 // cell/agent.h keeps the number from the gateway
+let AGENT_WAITING: UInt32 = 200
 var portWaitedNs: UInt64 = 0
 func portNow() -> UInt64 { DispatchTime.now().uptimeNanoseconds - portWaitedNs }
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
