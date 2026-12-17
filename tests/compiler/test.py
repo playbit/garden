@@ -148,7 +148,7 @@ def check(peer, bodies):
     request(peer, target[:8] + bytes(4) + target[12:], data, error="target", mode=4)
     request(peer, target, data[:-1], error="length")
     bad = bytearray(data)
-    struct.pack_into("<I", bad, 8 + 16 + 4, 33)
+    struct.pack_into("<I", bad, 8 + 16 + 4, 65)
     request(peer, target, bad, error="local id")
     bad = bytearray(data)
     bad[8 + 3 * 16] = 255

@@ -103,6 +103,12 @@ fn main = {{ trap {value} }}
         yield Case("scalar." + name, (path,), ("before", "trap:2 " + msg, FAULT))
 
 
+def layouts():
+    for name in ("layouts", "fixed_arr", "fixed_index", "generic"):
+        path = Path("tests/compiler") / (name + ".g")
+        yield Case("layout." + name, (path,), markers(path, "run"))
+
+
 def control(case):
     obj = OUT / (case.name + ".control.o")
     with obj.with_suffix(".c").open("wb") as f:
@@ -172,7 +178,7 @@ def test(case, compile, row):
 def run(compile):
     OUT.mkdir(parents=True, exist_ok=True)
     rows = {}
-    for case in [*language(), *programs(), *scalars()]:
+    for case in [*language(), *programs(), *scalars(), *layouts()]:
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output))
         if case.output:
@@ -184,13 +190,13 @@ def run(compile):
             print("FAILED", case.name, str(e)[-900:], flush=True)
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    for group in ("lang", "tree", "src", "scalar"):
+    for group in ("lang", "tree", "src", "scalar", "layout"):
         items = [row for name, row in rows.items() if name.startswith(group + ".")]
         print(group, len(items), "negative", sum(r["negative"] for r in items),
               "runnable", sum(r["runnable"] for r in items),
               dict(Counter(r["status"] for r in items)))
     print("Native suite report", report)
-    # Freeze the first increment. Report unsupported inputs beyond that
+    # Freeze the accepted increments. Report unsupported inputs beyond that
     # subset explicitly and fail on any regression within it.
     required = {
         "lang." + name for name in ("build_bits", "build_monotime", "build_points",
@@ -198,9 +204,10 @@ def run(compile):
                                     "build_main_pending", "check_only")
     }
     required.update(("tree.hash_units_a.cc.app.main", "tree.hash_units_b.cc.app.main",
+                     "tree.short_cons.cc.app.main", "tree.tree_units.cc.main",
                      "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
                      "src.tests.entry_empty.main", "src.tests.hello.main", "src.tests.panic.main"))
-    required.update(name for name in rows if name.startswith("scalar."))
+    required.update(name for name in rows if name.startswith(("scalar.", "layout.")))
     required.update(name for name, r in rows.items() if r["negative"])
     assert not [n for n, r in rows.items() if r["status"] == "failed"], report
     missing = [n for n in sorted(required) if n not in rows or rows[n]["status"] == "unsupported"]

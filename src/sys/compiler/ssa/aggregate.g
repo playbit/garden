@@ -1,0 +1,94 @@
+-- An inline aggregate lives at a stable address. A binding owns its
+-- bytes, a field or index can borrow them, and a call returning a record
+-- takes its destination as the last argument. No callee frame escapes.
+fn slot f ref Func, s ref Builder, size int -> int = {
+  let offset = f.storage
+  f.storage = offset + layout.round size 8
+  emit f s { op = FRAME, ty = PTR, imm = offset }
+}
+
+fn literal f ref Func, s ref Builder, value int -> int = emit f s { op = CONST, ty = INT, imm = value }
+
+fn address f ref Func, s ref Builder, base int, offset int -> int = {
+  if offset == 0 then return base
+  emit f s { op = OFFSET, ty = PTR, a = base, imm = offset }
+}
+
+fn read f ref Func, s ref Builder, base int, ty int -> int = emit f s { op = READ, ty = ty, a = base, c = s.path.slots[0] }
+
+fn store_value f ref Func, s ref Builder, base int, value int = {
+  s.path.slots[0] = emit f s { op = UPDATE, ty = MEM, a = base, b = value, d = s.path.slots[0] }
+}
+
+fn transfer f ref Func, s ref Builder, p ref input.Program, ty int, dst int, src int -> bool = {
+  put s dst
+  put s (if src == 0 then literal f s 0 else src)
+  put s (literal f s p.table.types[ty].size)
+  invoke f s (if src == 0 then p.clear else p.move) 3 input.UNIT
+}
+
+fn fetch f ref Func, s ref Builder, t ref layout.Table, base int, ty int = {
+  if layout.aggregate t ty then put s base else if layout.wide t ty then {
+    let ptr = read f s base PTR
+    putwide s ptr (read f s (address f s base 8) INT)
+  } else put s (read f s base (if ty >= layout.FIRST then PTR else ty))
+}
+
+fn assign f ref Func, s ref Builder, p ref input.Program, dst int, ty int, first int, second int -> bool = {
+  if layout.aggregate p.table ty then return transfer f s p ty dst first
+  store_value f s dst first
+  if layout.wide p.table ty then store_value f s (address f s dst 8) second
+  true
+}
+
+fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let item = p.table.types[op.ty]
+  let dst = slot f s item.size
+  if !transfer f s p op.ty dst 0 then return false
+  let first = s.count - op.id
+  if first < 0 then return false
+  for i in first..s.count {
+    let field = p.table.fields[item.first + s.ordinals[i] - 1]
+    let addr = address f s dst field.offset
+    if !assign f s p addr field.ty s.stack[i] s.extra[i] then return false
+  }
+  s.count = first
+  put s dst
+  true
+}
+
+fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let member = p.table.fields[p.table.types[op.imm].first + op.id - 1]
+  let dst = address f s (take s) member.offset
+  if op.op == input.SET_FIELD then {
+    let value = take s
+    return assign f s p dst member.ty value s.extra[s.count]
+  }
+  fetch f s p.table dst member.ty
+  true
+}
+
+fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let item = p.table.types[op.imm]
+  let elem = p.table.fields[item.first]
+  let idx = if op.op == input.LEN then 0 else take s
+  var base = take s
+  var n = s.extra[s.count]
+  if item.kind == layout.ARRAY then n = literal f s elem.offset
+  if item.kind == layout.BUFFER then {
+    n = read f s base INT
+    base = address f s base 8
+  }
+  if op.op == input.LEN then {
+    put s n
+    return true
+  }
+  guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = idx, b = n }) true 6
+  let dst = emit f s { op = ELEMENT, ty = PTR, a = base, b = idx, imm = p.table.types[elem.ty].size }
+  if op.op == input.STORE then {
+    let value = take s
+    return assign f s p dst elem.ty value s.extra[s.count]
+  }
+  fetch f s p.table dst elem.ty
+  true
+}

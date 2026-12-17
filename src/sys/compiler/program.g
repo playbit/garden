@@ -18,6 +18,10 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   use arm64.object
   obj.trap = object.symbol obj "app_failure"
   p.quit = object.symbol obj "app_exit"
+  if p.table.end > 0 then {
+    p.move = object.symbol obj "memmove"
+    p.clear = object.symbol obj "memset"
+  }
   p.builtin[input.OUT] = object.symbol obj "app_write"
   p.builtin[input.HZ] = object.symbol obj "app_hz"
   p.builtin[input.TICKS] = object.symbol obj "app_ticks"

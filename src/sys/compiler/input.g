@@ -15,7 +15,8 @@ type Op = rec
   imm int
 
 const MAX int = 1024
-const LOCALS int = 32
+const LOCALS int = 64
+const BINDINGS int = LOCALS + 1
 const UNIT int = 0
 const INT int = 1
 const BYTE int = 2
@@ -78,6 +79,12 @@ const TEST int = 47
 const ENDLOOP int = 48
 const BREAK int = 49
 const CONTINUE int = 50
+const TYPE int = 51
+const PART int = 52
+const INIT_FIELD int = 53
+const MAKE int = 54
+const ZERO int = 55
+const SET_FIELD int = 56
 const OUT int = 1
 const PANIC int = 2
 const ASSERT int = 3
@@ -121,6 +128,9 @@ type Program = rec
   count int,
   functions arr 33 Signature,
   general bool,
+  table layout.Table,
+  move int,
+  clear int,
   builtin arr 14 int,
   printers arr 13 int,
   output int,
@@ -157,7 +167,7 @@ type Check = rec
   entry int,
   params int,
   last int,
-  locals arr 33 int,
+  locals arr BINDINGS int,
   height int,
   stack arr 1024 int,
   depth int,
@@ -168,7 +178,7 @@ type Check = rec
 fn pop s ref Check, ty int -> bool = {
   if s.height <= s.scopes[s.depth].height then return false
   s.height = s.height - 1
-  ty == UNIT || s.stack[s.height] == ty
+  s.stack[s.height] < 256 && (ty == UNIT || s.stack[s.height] == ty)
 }
 
 fn boundary s ref Check, op Op -> bool = {
@@ -231,7 +241,7 @@ fn builtin s ref Check, x Op -> bool = {
     s.remaining = x.imm
     s.printing = true
   } else if id == APPEND then {
-    if !s.printing || s.remaining <= 0 || s.stack[s.height - s.remaining] != x.imm then return false
+    if x.imm != STR && !scalar x.imm || !s.printing || s.remaining <= 0 || s.stack[s.height - s.remaining] != x.imm then return false
     s.remaining = s.remaining - 1
     s.height = s.height - 1
     for i in s.height - s.remaining..s.height { s.stack[i] = s.stack[i + 1] }
@@ -239,6 +249,21 @@ fn builtin s ref Check, x Op -> bool = {
     if !s.printing || s.remaining != 0 || x.imm != 0 then return false
     s.printing = false
   } else return false
+  true
+}
+
+-- Mark each evaluated operand with its field ordinal until the
+-- constructor consumes it. Nested literals have independent operands.
+fn construct s ref Check, x Op, t ref layout.Table -> bool = {
+  let item = t.types[x.ty]
+  if item.kind != layout.RECORD || x.id > item.count || x.id > s.height - s.scopes[s.depth].height then return false
+  let first = s.height - x.id
+  for i in first..s.height {
+    let field = s.stack[i] / 256
+    if field < 1 || field > item.count || t.fields[item.first + field - 1].ty != s.stack[i] % 256 then return false
+    for j in first..i { if s.stack[j] / 256 == field then return false }
+  }
+  s.height = first
   true
 }
 
@@ -257,6 +282,29 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if !fits ty x.imm then return false
   } else if op == LOCAL then {
     if ty == UNIT || s.locals[x.id] != ty then return false
+  } else if p.general && op == INIT_FIELD then {
+    if ty == UNIT || x.id < 1 || x.id > p.table.fields.len || !pop s ty then return false
+    s.stack[s.height] = x.id * 256 + ty
+    s.height = s.height + 1
+    return true
+  } else if p.general && op == MAKE then {
+    if !construct s x p.table then return false
+  } else if p.general && op == ZERO then {
+    if !layout.aggregate p.table ty then return false
+  } else if p.general && (op == FIELD || op == SET_FIELD) then {
+    if !layout.valid p.table x.imm || !pop s x.imm then return false
+    let item = p.table.types[x.imm]
+    if item.kind != layout.RECORD || x.id < 1 || x.id > item.count then return false
+    let field = p.table.fields[item.first + x.id - 1]
+    if op == SET_FIELD then return ty == UNIT && pop s field.ty
+    if ty != field.ty then return false
+  } else if p.general && x.imm != 0 && (op == LEN || op == LOAD || op == STORE) then {
+    if !layout.valid p.table x.imm || op != LEN && !pop s INT || !pop s x.imm then return false
+    let item = p.table.types[x.imm]
+    if item.kind != layout.ARRAY && item.kind != layout.BUFFER && item.kind != layout.VIEW && item.kind != layout.SLICE then return false
+    let elem = p.table.fields[item.first].ty
+    if op == STORE then return item.kind != layout.SLICE && ty == UNIT && pop s elem
+    if ty != (if op == LEN then INT else elem) then return false
   } else if op == LEN || op == LOAD then {
     if op == LOAD && (!pop s INT || ty != BYTE) then return false
     if op == LEN && ty != INT then return false
@@ -307,11 +355,12 @@ fn discover data str, p ref Program -> str = {
   let n = count data
   if n > MAX || data.len != 8 + 16 * n then return "bad checked input length"
   p.general = true
-  for i in 0..n {
+  if !layout.read p.table data then return "invalid layout"
+  for i in p.table.end..n {
     let x = read data i
     if x.op != FN then continue
     if x.id != p.count + 1 || x.id >= p.functions.len || i + 1 >= n then return "bad function id"
-    if x.ty != UNIT && x.ty != STR && !scalar x.ty then return "unsupported result"
+    if x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported result"
     let name = read data (i + 1)
     if name.op != NAME || name.id == 0 || name.id > 255 then return "bad function name"
     p.count = x.id
@@ -322,7 +371,7 @@ fn discover data str, p ref Program -> str = {
     while j < n {
       let param = read data j
       if param.op != PARAM then break
-      if sig.n == sig.params.len || !scalar param.ty && param.ty != STR then return "unsupported parameter"
+      if sig.n == sig.params.len || !layout.valid p.table param.ty then return "unsupported parameter"
       sig.params[sig.n] = param.ty
       sig.n = sig.n + 1
       j = j + 1
@@ -345,7 +394,7 @@ fn validate data str, p ref Program -> str = {
   var s = Check { }
   var done = 0
   var chunks = 0
-  for i in 0..n {
+  for i in p.table.end..n {
     let x = read data i
     let op = x.op
     let id = x.id
@@ -372,11 +421,11 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
-    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && id != 0 then return "bad local id"
+    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == INIT_FIELD || op == SET_FIELD || op == MAKE)) && id != 0 then return "bad local id"
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
-    if p.general && x.ty != UNIT && x.ty != STR && !scalar x.ty then return "unsupported program type"
+    if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
-    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && x.imm != 0 then return "bad operation metadata"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE)) && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }

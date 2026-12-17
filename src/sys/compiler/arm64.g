@@ -197,6 +197,7 @@ type Layout = rec
   app bool,
   trap int,
   frame int,
+  storage int,
   outgoing int,
   saved u64,
   refs arr reg.SLOTS Relocation,
@@ -271,6 +272,15 @@ fn edge p ref Page, f ref ssa.Func, l ref Layout, pred int, target int, fall boo
   if !fall || !l.optimize || target != pred + 1 then fixup p l target (-1)
 }
 
+-- Fixed fields use an address already checked by the layout pass.
+-- Signed narrow loads extend into the full register.
+fn access ty int, loadop bool -> u32 = {
+  if ty == ssa.PTR || input.width ty == 64 then return if loadop then 0xf9400000 else 0xf9000000
+  if input.width ty == 32 then return if !loadop then 0xb9000000 else if input.signed ty then 0xb9800000 else 0xb9400000
+  if input.width ty == 16 then return if !loadop then 0x79000000 else if input.signed ty then 0x79800000 else 0x79400000
+  if !loadop then 0x39000000 else if input.signed ty then 0x39800000 else 0x39400000
+}
+
 fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
   let v = f.values[i]
   if v.op == ssa.INIT || v.op == ssa.PHI || v.op == ssa.MEMRESULT then return
@@ -294,7 +304,20 @@ fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
   let a = if v.op == ssa.OVERFLOW then 0 else reload p l l.plan.loc[v.a] 14
   let b = if l.fold[v.b] then 0 else reload p l l.plan.loc[v.b] 15
   let imm = f.values[v.b].imm
-  if v.op == ssa.CONST then {
+  if v.op == ssa.FRAME then {
+    let offset = l.outgoing + 8 * l.plan.slots + v.imm
+    word p (0x910003e0 | u32 offset << 10 | u32 dst)
+  } else if v.op == ssa.OFFSET then {
+    if v.imm <= 4095 then word p (immediate 0x91000000 dst a v.imm) else {
+      constant p 16 v.imm
+      word p (triple 0x8b000000 dst a 16)
+    }
+  } else if v.op == ssa.ELEMENT then {
+    if v.imm == 1 then word p (triple 0x8b000000 dst a b) else {
+      constant p 16 v.imm
+      word p (triple (0x9b000000 | u32 a << 10) dst b 16)
+    }
+  } else if v.op == ssa.READ then word p (access v.ty true | u32 a << 5 | u32 dst) else if v.op == ssa.UPDATE then word p (access f.values[v.b].ty false | u32 a << 5 | u32 b) else if v.op == ssa.CONST then {
     if !l.fold[i] then constant p dst v.imm
   } else if v.op == ssa.EXTEND then {
     extend p f.values[v.a].ty dst a
@@ -484,7 +507,7 @@ fn call p ref Page, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
 fn frame p ref Page, l ref Layout, leave bool = {
   let amount = u32 l.frame << 10
   if !leave then word p (0xd10003ff | amount)
-  var offset = l.outgoing + 8 * l.plan.slots
+  var offset = l.outgoing + 8 * l.plan.slots + l.storage
   for r in 19..29 {
     if l.saved & reg.bit r != 0 then {
       word p (stack offset r leave)
@@ -515,7 +538,8 @@ fn app p ref Page, f ref ssa.Func, l ref Layout -> bool = {
   selectops f l
   l.plan = reg.Plan { available = VOLATILE | PRESERVED, clobber = VOLATILE, spill = true }
   if !reg.allocate f l.plan then return fail p PRESSURE
-  var used = l.outgoing + 8 * l.plan.slots
+  l.storage = f.storage
+  var used = l.outgoing + 8 * l.plan.slots + f.storage
   for i in 1..f.nv + 1 {
     let r = l.plan.loc[i]
     if r >= 19 && r < 29 && l.saved & reg.bit r == 0 then {

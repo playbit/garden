@@ -11,6 +11,7 @@ type Func = rec
   entry int,
   separate bool,
   result int,
+  storage int,
   name int,
   length int,
   reasons arr LABELS int,
@@ -89,11 +90,17 @@ const SHR int = 28
 const NOT int = 29
 const CONVERT int = 30
 const SECOND int = 31
+const FRAME int = 32
+const OFFSET int = 33
+const ELEMENT int = 34
+const READ int = 35
+const UPDATE int = 36
+const PATHS int = 2 * input.LOCALS + 1
 
 -- Slot zero is the current memory definition. Bindings that survive
 -- a branch are the slots that were in scope before it.
 -- A second component follows the scalar slots for each pair or string.
-type Path = rec current int, slots arr 65 int
+type Path = rec current int, slots arr PATHS int
 
 type Frame = rec
   saved Path,
@@ -115,6 +122,7 @@ type Builder = rec
   count int,
   stack arr 256 int,
   extra arr 256 int,
+  ordinals arr 256 int,
   top int,
   frames arr 32 Frame
 
@@ -445,7 +453,7 @@ fn invoke f ref Func, s ref Builder, callee int, n int, ty int -> bool = {
     }
   }
   s.count = s.count - n
-  let id = emit f s { op = CALL, ty = (if ty == input.UNIT then MEM else ty), a = start, b = f.na - start, c = callee, d = s.path.slots[0] }
+  let id = emit f s { op = CALL, ty = (if ty == input.UNIT then MEM else if ty >= layout.FIRST then PTR else ty), a = start, b = f.na - start, c = callee, d = s.path.slots[0] }
   if ty == input.UNIT then s.path.slots[0] = id else {
     s.path.slots[0] = emit f s { op = MEMRESULT, ty = MEM, a = id }
     if ty == input.STR then {
@@ -539,19 +547,22 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   enter f s first
   var dst = 0
   var size = 0
+  var resultaddr = 0
   var srcsize = 0
   if app then {
     let sig = ref p.functions[entry]
     var slot = 0
     for j in 0..sig.n {
       let ty = sig.params[j]
-      s.path.slots[j + 1] = emit f s { op = ARG, ty = (if ty == input.PAIR then INT else if ty == input.STR then PTR else ty), imm = slot }
+      s.path.slots[j + 1] = emit f s { op = ARG, ty = (if ty == input.PAIR then INT else if ty == input.STR || ty >= layout.FIRST then PTR else ty), imm = slot }
       slot = slot + 1
-      if ty == input.PAIR || ty == input.STR then {
+      if ty == input.PAIR || layout.wide p.table ty then {
         s.path.slots[j + 1 + input.LOCALS] = emit f s { op = ARG, ty = INT, imm = slot }
         slot = slot + 1
       }
     }
+    if layout.aggregate p.table sig.result then resultaddr = emit f s { op = ARG, ty = PTR, imm = slot }
+    if layout.wide p.table sig.result then f.result = input.STR
   } else {
     dst = emit f s { op = ARG, ty = PTR, imm = 0 }
     s.path.slots[1] = dst
@@ -591,6 +602,15 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       putwide s s.path.slots[op.id] s.path.slots[op.id + input.LOCALS]
     } else if k == input.BREAK || k == input.CONTINUE then {
       if !escape f s (k == input.BREAK) then return "missing loop"
+    } else if k == input.INIT_FIELD then {
+      if s.count == 0 then return "missing field"
+      s.ordinals[s.count - 1] = op.id
+    } else if k == input.MAKE || k == input.ZERO then {
+      if !aggregate.construct f s p op then return "constructor capacity"
+    } else if p.general && (k == input.FIELD || k == input.SET_FIELD) then {
+      if !aggregate.field f s p op then return "field capacity"
+    } else if p.general && op.imm != 0 && (k == input.LEN || k == input.LOAD || k == input.STORE) then {
+      if !aggregate.sequence f s p op then return "sequence capacity"
     } else if k == input.FIELD then {
       let x = take s
       put s (if op.id == 1 then x else s.extra[s.count])
@@ -602,7 +622,12 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         put s v
       } else put s (emit f s { op = EXTEND, ty = INT, a = a })
     } else if k == input.CALL then {
-      if !invoke f s op.id op.imm op.ty then return "call capacity"
+      var args = op.imm
+      if layout.aggregate p.table op.ty then {
+        put s (aggregate.slot f s p.table.types[op.ty].size)
+        args = args + 1
+      }
+      if !invoke f s op.id args (if layout.wide p.table op.ty then input.STR else op.ty) then return "call capacity"
     } else if k == input.BUILTIN then {
       if !builtin f s p op then return "unsupported builtin or call capacity"
     } else if k == input.NAME || k == input.STRING then {
@@ -633,8 +658,14 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let base = take s
       put s (if app then s.extra[s.count] else length f base size srcsize)
     } else if k == input.LET || k == input.SET then {
-      s.path.slots[op.id] = take s
-      s.path.slots[op.id + input.LOCALS] = s.extra[s.count]
+      let value = take s
+      if layout.aggregate p.table op.ty then {
+        if k == input.LET then s.path.slots[op.id] = aggregate.slot f s p.table.types[op.ty].size
+        if !aggregate.transfer f s p op.ty s.path.slots[op.id] value then return "assignment capacity"
+      } else {
+        s.path.slots[op.id] = value
+        s.path.slots[op.id + input.LOCALS] = s.extra[s.count]
+      }
     } else if k == input.DROP then {
       let _ = take s
     } else if k >= input.SUB && k <= input.REM || k >= input.BITAND && k <= input.NEG || k == input.ADD && op.ty != INT then {
@@ -655,8 +686,12 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         s.path.slots[0] = emit f s { op = STORE, ty = MEM, a = base, b = idx, c = v, d = s.path.slots[0] }
       }
     } else if k == input.RETURN then {
-      let result = if op.ty != input.UNIT then take s else dst
-      if op.ty == input.STR then f.lengths[s.path.current] = s.extra[s.count]
+      var result = if op.ty != input.UNIT then take s else dst
+      if resultaddr != 0 then {
+        if !aggregate.transfer f s p op.ty resultaddr result then return "return capacity"
+        result = resultaddr
+      }
+      if layout.wide p.table op.ty then f.lengths[s.path.current] = s.extra[s.count]
       finish f s RETURN result 0 0
       s.path.current = 0
     } else return "unsupported SSA operation"
@@ -761,6 +796,11 @@ fn validtype f ref Func, v Value -> bool = {
   let y = f.values[v.b].ty
   let t = v.ty
   let k = v.op
+  if k == FRAME then return f.entry == 0 && t == PTR && v.imm >= 0 && v.imm < f.storage && v.imm % 8 == 0
+  if k == OFFSET then return f.entry == 0 && t == PTR && x == PTR && v.imm >= 0
+  if k == ELEMENT then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0
+  if k == READ then return f.entry == 0 && x == PTR && f.values[v.c].ty == MEM && (input.scalar t || t == PTR)
+  if k == UPDATE then return f.entry == 0 && x == PTR && (input.scalar y || y == PTR) && f.values[v.d].ty == MEM && t == MEM
   if k == DATA then return f.entry == 0 && t == PTR && v.imm >= 0
   if k == EXTEND then return t == INT && (x == I32 || x == BYTE)
   if k == SECOND then return t == INT && x == PTR && f.values[v.a].op == CALL
@@ -803,7 +843,7 @@ fn validguard f ref Func, dom ref Dom, b Block, id int -> bool = {
     if check.op != (if div then NE else LT) || check.a != v.b || limit.op != CONST || limit.imm != (if div then 0 else input.width v.ty) then return false
   }
   if checked v then return v.op == ADD && induction f dom v.a v.block 0 id || id + 1 < b.end && f.values[id + 1].op == OVERFLOW && f.values[id + 1].a == id
-  if v.op != LOAD && v.op != STORE then return true
+  if v.op != LOAD && v.op != STORE && v.op != ELEMENT then return true
   let p = f.blocks[b.p]
   let cond = f.values[p.ctrl]
   let base = f.values[v.a]
@@ -858,7 +898,7 @@ fn verify f ref Func -> str = {
       if v.op == INIT then {
         if mem != 0 then return "duplicate initial memory"
         mem = id
-      } else if v.op == LOAD && v.c != mem then return "stale load" else if v.op == STORE then {
+      } else if (v.op == LOAD || v.op == READ) && v.c != mem then return "stale load" else if v.op == STORE || v.op == UPDATE then {
         if v.d != mem then return "stale store"
         mem = id
       }
@@ -871,7 +911,7 @@ fn verify f ref Func -> str = {
     } else if len != 0 then return "unexpected return length"
     let ty = f.values[b.ctrl].ty
     if b.term == BRANCH && ty != BOOL then return "branch type"
-    if b.term == RETURN && ty != (if f.entry == 0 then f.result else if f.entry == 1 then INT else PTR) then return "return type"
+    if b.term == RETURN && ty != (if f.entry == 0 then if f.result >= layout.FIRST then PTR else f.result else if f.entry == 1 then INT else PTR) then return "return type"
   }
   ""
 }
