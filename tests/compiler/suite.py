@@ -28,6 +28,7 @@ class Case:
     error: str = ""
     code: int = 0
     check_only: bool = False
+    report: str = ""
 
 
 def markers(path, key):
@@ -46,19 +47,21 @@ def language():
         yield Case("lang." + path.stem, (path, *only), markers(path, "run"),
                    "".join(line + "\n" for line in want), int(bool(want)), bool(only))
 
-    # Include tree compilation commands and negative diagnostics. Successful
-    # tree check/hash/fmt/list commands are frontend tests, not programs.
+    # Tree checks include the exact stack/definition reports. Negative
+    # assets commands exercise the same root checks as program builds.
     for path in sorted(LANG.glob("*/expect")):
         for block in re.split(r"^\$ ", path.read_text(), flags=re.M)[1:]:
             lines = block.splitlines(keepends=True)
             cmd, *root = lines[0].split()
-            if cmd not in ("check", "build", "cc"):
+            if cmd not in ("check", "build", "cc", "assets"):
                 continue
-            code = int(lines[1].split()[1]) if len(lines) > 1 else 0
-            if cmd == "check" and not code:
+            code = int(lines[1].split()[1]) if len(lines) > 1 and lines[1].startswith("= ") else 0
+            if cmd == "assets" and not code:
                 continue
             name = ".".join(["tree", path.parent.name, cmd, *root])
-            yield Case(name, (path.parent, *root), error="".join(lines[2:]), code=code)
+            text = "".join(lines[2:])
+            yield Case(name, (path.parent, *root), code=code, check_only=cmd == "check",
+                       error=text if code else "", report="" if code else text)
 
 
 def programs():
@@ -142,19 +145,19 @@ def output(log, expected, main_bounds=None):
 
 
 def test(case, compile, row):
-    if len(case.args) == 1 and case.args[0].is_dir():
-        row["reason"] = "whole-tree diagnostic without a program root"
-        return "unsupported"
     path = OUT / (case.name + ".in")
-    p = subprocess.run([EXPORT, "--program", *case.args, path], capture_output=True, text=True)
-    if p.returncode == 1 and "unsupported native input" in p.stderr:
+    args = ["--check", *case.args] if case.check_only else ["--program", *case.args, path]
+    p = subprocess.run([EXPORT, *args], capture_output=True, text=True)
+    if not case.check_only and p.returncode == 1 and "unsupported native input" in p.stderr:
         row["reason"] = p.stderr.rstrip()
         return "unsupported"
     assert (p.returncode, p.stderr) == (case.code, case.error), (case.code, case.error, p.returncode, p.stderr)
     if case.code:
-        assert not path.stat().st_size
+        assert case.check_only or not path.stat().st_size
         return "diagnostic"
     if case.check_only:
+        if case.report:
+            assert p.stdout == case.report, (case.report, p.stdout)
         return "checked"
     obj = path.with_suffix(".o")
     obj.write_bytes(compile(path.read_bytes()))
@@ -198,8 +201,7 @@ def run(compile):
                      "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
                      "src.tests.entry_empty.main", "src.tests.hello.main", "src.tests.panic.main"))
     required.update(name for name in rows if name.startswith("scalar."))
-    required.update(name for name, r in rows.items()
-                    if r["negative"] and name.startswith("lang.err_"))
+    required.update(name for name, r in rows.items() if r["negative"])
     assert not [n for n, r in rows.items() if r["status"] == "failed"], report
     missing = [n for n in sorted(required) if n not in rows or rows[n]["status"] == "unsupported"]
     assert not missing, missing

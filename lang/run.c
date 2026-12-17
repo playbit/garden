@@ -248,11 +248,12 @@ static uint32_t program_check(
     return check_executable(ck, root, whole_text);
 }
 
-/* The program's checks, then its reports or, with bld, its C. */
-int run_program(struct checker* ck, char* after, const char* name, int bld, struct out* out) {
-    const struct unit* u = ck->u;
-    struct stacks*     st = (struct stacks*)(void*)after;
-    struct co*         co = (struct co*)(void*)(st + 1);
+/* A check can stop with the reports. A build also needs the dependencies
+ * and storage bindings of every program named by a spawn. */
+static int program_passes(
+    struct checker* ck, char* after, const char* name, int bld, struct out* out) {
+    struct stacks* st = (struct stacks*)(void*)after;
+    struct co*     co = (struct co*)(void*)(st + 1);
     if (!roots(ck, name)) {
         return 2;
     }
@@ -270,19 +271,34 @@ int run_program(struct checker* ck, char* after, const char* name, int bld, stru
     if (errors == 0) {
         errors = coroutines(co, ck, st, bld ? NULL : out);
     }
-    if (errors == 0 && bld) {
-        struct emitter* em = (struct emitter*)(void*)(co + 1);
-        ck->whole_text = name == NULL;
-        errors = emit(
-            em,
-            ck,
-            st,
-            co,
-            emit_hasher(em),
-            name != NULL ? name : u->paths + u->files[0].path,
-            NULL,
-            out);
-    }
+    return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
+}
+
+int prepare_program(struct checker* ck, char* after, const char* name) {
+    int status = program_passes(ck, after, name, 1, NULL);
+    ck->whole_text = name == NULL;
+    return status;
+}
+
+int run_program(struct checker* ck, char* after, const char* name, int bld, struct out* out) {
+    if (!bld)
+        return program_passes(ck, after, name, 0, out);
+    int status = prepare_program(ck, after, name);
+    if (status)
+        return status;
+    const struct unit* u = ck->u;
+    struct stacks*     st = (void*)after;
+    struct co*         co = (void*)(st + 1);
+    struct emitter*    em = (struct emitter*)(void*)(co + 1);
+    uint32_t           errors = emit(
+        em,
+        ck,
+        st,
+        co,
+        emit_hasher(em),
+        name != NULL ? name : u->paths + u->files[0].path,
+        NULL,
+        out);
     return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
 }
 
@@ -358,7 +374,13 @@ int run_runtime(struct checker* ck, char* after, struct out* out) {
  * of the unit. Marks what the root reached in covered. Returns the
  * errors, each said, or UINT32_MAX for a fault of the compiler's, said. */
 static uint32_t root_checks(
-    struct checker* ck, char* after, uint32_t d, uint32_t count, int program, uint8_t* covered) {
+    struct checker*    ck,
+    char*              after,
+    uint32_t           d,
+    uint32_t           count,
+    int                program,
+    uint8_t*           covered,
+    program_validator* validate) {
     struct stacks*  st = (struct stacks*)(void*)after;
     struct co*      co = (struct co*)(void*)(st + 1);
     struct emitter* em = (struct emitter*)(void*)(co + 1);
@@ -382,7 +404,8 @@ static uint32_t root_checks(
         errors = coroutines(co, ck, st, NULL);
     }
     if (errors == 0 && program) {
-        errors = emit(em, ck, st, co, emit_hasher(em), def_str(ck, d, name), NULL, NULL);
+        errors = validate ? validate(em, ck, st, co)
+                          : emit(em, ck, st, co, emit_hasher(em), def_str(ck, d, name), NULL, NULL);
     }
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         covered[ck->prog[i]] = 1;
@@ -508,7 +531,7 @@ int run_find_program(
  * reaches, 0.7 s for that tree, under the sanitizers. One run for all of
  * them would count their stacks together, which is no program's count.
  * Print one summary for the tree. */
-int run_tree(struct checker* ck, char* after, struct out* out) {
+int check_tree(struct checker* ck, char* after, struct out* out, program_validator* validate) {
     static uint8_t covered[DEFS_MAX];
     static uint8_t named[DEFS_MAX];
     uint32_t       count = ck->def_count;
@@ -528,7 +551,7 @@ int run_tree(struct checker* ck, char* after, struct out* out) {
         if (ck->defs[d].kind != D_FN || !(named[d] || tok_is(ck, ck->defs[d].tok, "main"))) {
             continue;
         }
-        uint32_t errors = root_checks(ck, after, d, count, 1, covered);
+        uint32_t errors = root_checks(ck, after, d, count, 1, covered, validate);
         if (errors != 0) {
             return errors == UINT32_MAX ? 2 : 1;
         }
@@ -538,11 +561,15 @@ int run_tree(struct checker* ck, char* after, struct out* out) {
         if (ck->defs[d].kind == D_VARIANT || covered[d]) {
             continue;
         }
-        uint32_t errors = root_checks(ck, after, d, count, 0, covered);
+        uint32_t errors = root_checks(ck, after, d, count, 0, covered, validate);
         if (errors != 0) {
             return errors == UINT32_MAX ? 2 : 1;
         }
     }
     out_printf(out, "%u definitions, %u programs\n", defs, programs);
     return 0;
+}
+
+int run_tree(struct checker* ck, char* after, struct out* out) {
+    return check_tree(ck, after, out, NULL);
 }

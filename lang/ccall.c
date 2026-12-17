@@ -181,19 +181,14 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
 /* A call of a function of the program: a C call of its instance, or the
  * instance inlined when it takes blocks. */
 static void xcall_fn(struct emitter* em, uint32_t n, uint32_t d, char* out) {
-    struct checker*    ck = em->ck;
-    const struct node* fn = at(em, ck->defs[d].node);
-    uint32_t           g = ck->ninst[n];
-    int                len = tok_len(ck, ck->defs[d].tok);
-    const char*        name = tok_text(ck, ck->defs[d].tok);
-    char               cname[CX_MAX];
-    char               args[FN_PARAMS_MAX][CX_MAX];
-    char               call[FN_PARAMS_MAX * CX_MAX + CX_MAX];
+    struct checker* ck = em->ck;
+    uint32_t        g = ck->ninst[n];
+    char            cname[CX_MAX];
+    char            args[FN_PARAMS_MAX][CX_MAX];
+    char            call[FN_PARAMS_MAX * CX_MAX + CX_MAX];
     out[0] = 0;
-    if (fn->flags & NF_RAW) {
-        refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", len, name);
+    if (!build_function(em, d))
         return;
-    }
     if (g == 0) {
         return; /* reported by the checker */
     }

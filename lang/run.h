@@ -37,6 +37,11 @@ int    asset_manifest(struct checker* ck, struct out* out);
  * run_tree: the tree's check (RUN_BUILD), one line on out when clean.
  * run_hash: a definition's two hashes (RUN_HASH), one line on out. */
 int run_program(struct checker* ck, char* passes, const char* name, int build, struct out* out);
+/* Check through stack placement and suspension, including dependencies of
+ * program values. The caller can then lower the typed program directly. */
+int              prepare_program(struct checker* ck, char* passes, const char* name);
+typedef uint32_t program_validator(struct emitter*, struct checker*, struct stacks*, struct co*);
+int check_tree(struct checker* ck, char* after, struct out* out, program_validator* validate);
 /* Build the three sys.runtime functions together, without an app entry. */
 int run_runtime(struct checker* ck, char* passes, struct out* out);
 /* The native compiler experiment consumes the same checked definitions

@@ -237,6 +237,17 @@ struct emitter {
     uint32_t long_names[LONG_NAMES_SLOTS];
 };
 
+/* Late diagnostics used by both build paths. These checks never produce
+ * code. They run on a typed instance after stack and coroutine analysis. */
+bool build_entry(struct checker* ck);
+bool build_global(struct emitter* em, const struct node* node);
+bool build_function(struct emitter* em, uint32_t d);
+bool build_constant(struct emitter* em, uint32_t d);
+void value_conversion(struct emitter* em, uint32_t from, uint32_t to);
+bool decode_type(struct emitter* em, uint32_t elem);
+bool event_type(struct emitter* em, uint32_t n);
+int  transferable(struct emitter* em, uint32_t t, int report);
+
 /* ---- lang/emit.c ------------------------------------------------------- */
 
 /* Emits the C of a checked, clean unit whose stacks pass ran, to out, or

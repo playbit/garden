@@ -1,5 +1,5 @@
 # Only the host test driver exports checked input to the experimental G cell.
-_build/native/export: tests/compiler/export.c $(filter-out lang/main.c,$(LANG_SOURCES)) tests/compiler/export.mk Makefile
+_build/native/export: tests/compiler/export.c tests/compiler/late.c $(filter-out lang/main.c,$(LANG_SOURCES)) tests/compiler/export.mk Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@
 

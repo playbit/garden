@@ -10,6 +10,8 @@
 #include <string.h>
 #include "lang/run.h"
 
+program_validator native_validate;
+
 enum op {
     FN = 1,
     PARAM,
@@ -632,16 +634,14 @@ static int export_program(
     struct writer w = { .ck = ck, .bytes = "N0G1", .app = app, .program = program };
     int           status;
     if (program) {
-        status = run_program(ck, passes, root, 0, NULL);
+        status = prepare_program(ck, passes, root);
         if (status)
             return status;
-        if (!ck->root) {
-            ck->def = 0;
-            ck->stmt = 0;
-            check_unresolved(ck, true, "fn main");
+        struct stacks* st = (void*)passes;
+        struct co*     co = (void*)(st + 1);
+        if (native_validate((void*)(co + 1), ck, st, co))
             return 1;
-        }
-        if (ck->defs[ck->root].kind != D_FN || (!root && program_arg(ck, ck->root) != TY_UNIT)) {
+        if (program_arg(ck, ck->root) != TY_UNIT) {
             fputs("unsupported native input: expected parameterless entry\n", stderr);
             return 1;
         }
@@ -693,21 +693,22 @@ static int export_program(
 }
 
 int main(int argc, char** argv) {
+    bool check = argc > 1 && !strcmp(argv[1], "--check");
     bool app = argc > 1 && !strcmp(argv[1], "--app");
     bool program = argc > 1 && !strcmp(argv[1], "--program");
-    if (app || program) {
+    if (app || program || check) {
         argv++;
         argc--;
     }
-    if (argc != 3 && (app || argc != 4)) {
+    if (check ? (argc != 2 && argc != 3) : (argc != 3 && (app || argc != 4))) {
         fputs(
             "usage: export src output [control.c] | export --app src output | export --program src "
-            "root output | export --program file.g output\n",
+            "root output | export --program file.g output | export --check dir-or-file [name]\n",
             stderr);
         return 2;
     }
-    const char* root = program && argc == 4 ? argv[2] : NULL;
-    FILE*       output = fopen(root ? argv[3] : argv[2], "wb");
+    const char* root = (program && argc == 4) || (check && argc == 3) ? argv[2] : NULL;
+    FILE*       output = check ? stdout : fopen(root ? argv[3] : argv[2], "wb");
     FILE*       control = !program && argc == 4 ? fopen(argv[3], "wb") : NULL;
     size_t      unit = run_unit_bytes();
     char*       arena = malloc(unit + sizeof(struct checker) + run_pass_bytes(RUN_BUILD));
@@ -721,14 +722,25 @@ int main(int argc, char** argv) {
     struct checker* ck = (void*)(arena + unit);
     int             status = 1;
     size_t          len = strlen(argv[1]);
+    bool            single = len > 2 && !strcmp(argv[1] + len - 2, ".g");
     bool            loaded =
-        program && (!root || (len > 2 && !strcmp(argv[1] + len - 2, ".g")))
+        (program || check) && single
             ? tree_text(&u, argv[1]) && tree_load(&u, "src", 1)
             : tree_load(&u, argv[1], 0);
     if (!loaded)
         status = 2;
-    else if (!parse(&u) && (!check_begin(ck, &u) || program))
-        status = export_program(ck, (char*)(ck + 1), output, control, app, program, root);
+    else if (!parse(&u)) {
+        char*    passes = (void*)(ck + 1);
+        uint32_t errors = check_begin(ck, &u);
+        if (check) {
+            struct out report = { stream, stdout };
+            if (single || root)
+                status = run_program(ck, passes, root, 0, &report);
+            else
+                status = check_tree(ck, passes, &report, native_validate);
+        } else if (!errors || program)
+            status = export_program(ck, passes, output, control, app, program, root);
+    }
     free(arena);
     if (control && fclose(control))
         status = 2;
