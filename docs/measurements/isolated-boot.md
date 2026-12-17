@@ -10,11 +10,11 @@ Garden `ce071c76`, Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB host
 pages. Virtualization.framework for preparation. QEMU 11.0.3 TCG,
 EDK II stable202408, 2 CPUs, 512 MiB, Linux 7.3.3 arm64 with 4 KiB
 pages, EL0 cells, no nesting. All disks and firmware variables were
-disposable files.
+disposable files. [Replay the experiment](../../tools/boot-study/README.md).
 
 ## One boot file per foundation
 
-Use the [firmware trial setup](uefi-trials.md) with each load option
+Use the [firmware trial setup](uefi-trials.md) with each boot entry
 naming a GPT partition by unique GUID and extent, followed by the same
 file path `\EFI\BOOT\BOOTAA64.EFI`. The entries carried **no load
 options**. The disk provided Linux and its initramfs in a single EFI
@@ -43,10 +43,10 @@ bounded copy and the handoff to Bedrock. Linux had no FAT driver.
 | Zstandard with the 88,194-byte trusted first cell also present | 2,134,528 |
 
 The last row is a capacity test. The probe booted. I did not switch
-the running system to the added copy of the first cell. The other
-agent's bootstrap transition and the representation of
-[prepared programs](../system.md#prepared-programs) are independent
-of this measurement.
+the running system to the added copy of the first cell. The separate
+[installed bootstrap experiment](foundation-root.md) measured the
+actual Bedrock at readiness with a different first cell. Its archive
+sizes and store I/O belong to that experiment.
 
 A 2 MiB FAT volume ran out of room for the 2,089,472-byte file.
 With mtools 4.0.50, 512-byte sectors, one sector per cluster and
@@ -157,10 +157,11 @@ A resumed at 4. After a second trial with test approval, B ran visit
 the reverse approval A ran visit 8 as default. As in the earlier
 trial, a console action simulated the owner's approval.
 
-On independent copies I stopped after invalidation, halfway through
-the body and immediately before publishing the header. For each point I booted with
-the saved variables and with fresh ones. While replacing B all six
-copies ran A. While replacing A all six ran the confirmed B replacement.
+I constructed three interrupted states on stopped disk copies from the
+old and new bytes. I left the header invalid with none, half or all of
+the body written. I booted each with saved variables and again with
+fresh ones. While replacing B all six copies ran A. While replacing A
+all six ran the confirmed B replacement.
 The installed counters reached visits 3 and 6 respectively.
 
 The first write matters on this firmware. With blank variables and
@@ -179,14 +180,34 @@ A device needing that guarantee must check a trusted local decision
 before ordinary launch or use independent recovery. Keep a reset
 source outside the candidate.
 
-## Recommendation
+## First production step to consider
 
-Prefer two prebuilt boot volumes and one raw Garden store for this
-target. They used the same reserved bytes as the shared-volume test,
-isolated updates in both directions, and let the guest copy a bounded
-image without a FAT writer or custom loader. Start with 3 MiB per
-volume for this fixture and remeasure with real target drivers. Keep
-the smaller geometry as a measurement. Use the firmware's partition
-paths, BootNext and BootOrder. Verify the candidate's identity,
-approval and compatible selected root separately. Hardware durability,
-lost approval and automatic confirmation remain open.
+Start with a disk boot test for arm64 virt. Build one compressed Linux
+EFI file with its own initramfs per foundation. Use two prebuilt EFI
+System Partitions (ESPs) and one raw Garden store. Budget 3 MiB per ESP
+for this fixture and remeasure on each target. Keep the Mac runner's
+direct boot and keep the console and store location target-specific.
+
+* **Firmware selects a foundation.** A single file retires the earlier
+  [separate kernel and archive](uefi-boot.md#repeat-the-disk-boot),
+  their pairing by filename and the per-entry `initrd=` arguments on
+  this path. A whole inactive partition can be replaced without fixed
+  file extents, guest FAT code, GPT edits or a custom loader.
+* **The installation selects the root.** Use the
+  [installed bootstrap](foundation-root.md) and a local selection for
+  each foundation. A [prepared result](../system.md#prepared-programs)
+  can arrive with an application or come from a local or remote builder.
+  Verify compatibility and approval locally. Retain the exact program,
+  dependencies and return choices in Garden storage. Changing those
+  choices, distributing an application or provisioning a compiler needs
+  no ESP or firmware edit. Ordinary disk boot can omit the loader's
+  [preparation programs, compiler files and asset bundle](../../Makefile#L992-L1006).
+  Retain setup and recovery. Retire [slot-driven Bedrock replacement](../../bedrock/boot.c)
+  only when every supported installation boots its own verified bootstrap.
+
+Defer unattended replacement. Before arming `BootNext`, verify the
+inactive copy and its retained selection. Change `BootOrder` only after
+the owner confirms the actual running pair and useful work. First test
+lost variables, independent reset and device flushes on the target.
+The experiment provides neither authenticated confirmation nor a
+hardware power-loss guarantee.
