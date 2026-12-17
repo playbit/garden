@@ -1509,6 +1509,23 @@ as launched. Home remembers the association for that cell incarnation
 while Home runs. The draft itself survives restart in Source.
 [Walkthrough](running.md#running-a-draft-in-home)
 
+### Trying Home in a window
+
+In a Garden with the system source, open **Source → sys → home → frame**.
+Choose **Edit namespace...**, change `const BAR int = 24` to `36`,
+then **Save draft** and **Run**. The new menu bar and title bars belong
+to the inner desktop. Open **Window** there to try moving and resizing
+sample windows. To try changes to other Home namespaces, save them in
+the same draft and run `sys.home.frame` again.
+
+The [window manager](../src/sys/home/frame.g) runs as an ordinary client
+in a disposable Cell. Home supplies a window. The inner desktop uses
+Home's sample data, including stand-ins for application windows. The
+outer desktop keeps the compositor, device input and live services.
+In the outer app menu choose **Inspect Cell**, then **Pause** and
+**Terminate**. Closing a window only hides it. Run the saved draft
+again to start fresh.
+
 ### Editing the shared runtime
 
 Open **Edit runtime...** on a running app’s card, or select `sys.runtime`

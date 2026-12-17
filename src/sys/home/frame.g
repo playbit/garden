@@ -8,6 +8,15 @@ const SHEET int = -3
 const NONE int = -4
 const BAR int = 24
 
+-- Run the draft window manager as an ordinary scene client. Without
+-- a gateway it uses Home's sample data and controls only its own windows.
+fn main startup std.start.Grants = {
+  var grants = startup
+  let out = grants.sceneout
+  let inbox = grants.scenein
+  client { out = try out, inbox = try inbox }
+}
+
 type Rect = rec
   x int,
   y int,

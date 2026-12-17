@@ -43,7 +43,7 @@ fn main startup std.start.Grants = {
 """
 
 
-def exercise(profile, shots):
+def exercise(profile, shots, home):
     name = "ed" + uuid.uuid4().hex[:8]
     os.environ["GARDEN_PROFILE"] = str(profile)
     disk = profile / "disk.img"
@@ -59,16 +59,18 @@ def exercise(profile, shots):
         assert r.returncode == 0, (op, args, r.stdout, r.stderr)
         return r.stdout
 
-    def locate(label, first=False):
+    def locate(label, first=False, column=None):
         pattern = (r' visible (-?[\d.]+),(-?[\d.]+) ([\d.]+)x([\d.]+) color \w+ "'
                    + re.escape(label) + '"')
         hits = re.findall(pattern, garden("tree"))
+        if column:
+            hits = [h for h in hits if column[0] <= float(h[0]) < column[1]]
         if hits:
             x, y, w, h = map(float, hits[0 if first else -1])
             return round(x + w / 2), round(y + h / 2)
 
-    def click(label, first=False):
-        x, y = wait(lambda: locate(label, first), label)
+    def click(label, first=False, column=None):
+        x, y = wait(lambda: locate(label, first, column), label)
         garden("input", f"move {x} {y}", "down left", "up left")
         time.sleep(.12)
 
@@ -80,7 +82,9 @@ def exercise(profile, shots):
         wait(lambda: locate("Save draft"), "an edited field")
 
     tree = profile / "src"
-    if shots:
+    if home:
+        shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+    elif shots:
         tree.mkdir()
         for file in ("prelude.g", "sys.g", "std.g"):
             shutil.copy(ROOT / "src" / file, tree)
@@ -100,6 +104,45 @@ def exercise(profile, shots):
                "_build/apps/compositor.g.bin", "_build/apps/gateway.g.bin",
                "_build/apps/source.bin", "_build/apps/home.g.bin",
                "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin")
+
+    def manager():
+        home.mkdir(parents=True, exist_ok=True)
+        garden("src", "import", tree)
+        garden("load", "_build/tests/ui_demo.g.bin", "client")
+        wait(lambda: locate("Name"), "outer demo")
+        garden("input", "move 26 12", "down left", "up left")
+        click("Show Home")
+        # The demo also says Source. Pick Home's sidebar, then the source
+        # column to the right of the instance list and definition pane.
+        click("Source", column=(0, 280))
+        click("sys")
+        click("home", column=(700, 920))
+        click("frame", column=(700, 920))
+        click("Edit namespace...")
+        click("const BAR int = 24")
+        garden("shot", "-f", home / "before.png")
+        for key in (107, 14, 14, 4, 7):  # End, delete 24, type 36.
+            garden("input", f"key {key} down", f"key {key} up")
+        click("Save draft")
+        wait(lambda: locate("Draft saved."), "saved manager")
+        assert garden("src", "diff", "main", "home-main").strip() == "~ sys.home.frame.BAR"
+        before = cell_records(name)
+        click("Run")
+        wait(lambda: locate("Anne's Garden"), "inner Home")
+        after = cell_records(name)
+        added, = after.keys() - before.keys()
+        assert added.startswith("preview-") and before.items() <= after.items()
+        slot, incarnation = after[added]
+        # Check the rendered bar in this Cell, not just the edited source.
+        assert re.search(rf"cell/{slot}/node/\d+ box at .*x36 visible .*x36 color 3c00000000000000", garden("tree"))
+        click("Window", first=True)
+        click("Notes")
+        wait(lambda: locate("The picture of Notes"), "sample window")
+        garden("shot", "-f", home / "after.png")
+        garden("stop", str(slot), str(incarnation))
+        wait(lambda: cell_records(name) == before and not locate("Anne's Garden"), "preview retirement")
+        click("Source", column=(0, 280))
+        wait(lambda: locate("Edit prelude..."), "outer Source browser")
 
     def preview():
         shots.mkdir(parents=True, exist_ok=True)
@@ -269,6 +312,9 @@ def exercise(profile, shots):
     link.symlink_to(disk)
     try:
         boot()
+        if home:
+            manager()
+            return
         if shots:
             garden("src", "import", tree)
             preview()
@@ -368,7 +414,9 @@ def exercise(profile, shots):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--preview", type=Path, help="run the desktop draft walkthrough and save screenshots here")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--preview", type=Path, help="run the desktop draft walkthrough and save screenshots here")
+    mode.add_argument("--home", type=Path, help="edit and run Home in a window and save screenshots here")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        exercise(Path(temp), args.preview)
+        exercise(Path(temp), args.preview, args.home)
