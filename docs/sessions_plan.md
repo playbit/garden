@@ -17,8 +17,8 @@ session](source.md#4-the-graph) holds a draft of code independently.
 
 [Sketch](../src/sketch.g) already commits its buffer of ordered segments
 on lift or when full. [Run it again](running.md#sketch) under the same
-application label and it replays the drawing. Today two drawings made
-with the same entry and ref need a way to select different data. The
+application label and it replays the drawing. [Named drawings](#local-sketch-interface)
+select separate files for the same entry and ref. The
 [two-view fixture](../src/tests/sketch_demo.g) already lets a client
 leave and rejoin a shared history, held there in disposable memory.
 
@@ -30,12 +30,60 @@ Use ordinary G and [file operations](file_system.md#1-identities-sharing-and-aut
 Keep standalone starts and existing drawings at their current labels.
 No account or invitation service is needed.
 
+## Opening a session file
+
+**Design target.** I open Cypress Cove in Sketch. Later I write Music
+Box and save a composition called Sunday Morning. The same Home binary
+can open both. It reads one common prefix. Only the selected program
+needs to understand the rest.
+
+| File kind | Version 1 body | On explicit open |
+| --- | --- | --- |
+| [`garden.program`](../src/sys/saved_program.g) | Exactly 33 bytes | Start the selected function. |
+| `garden.session` | The same 33-byte prefix followed by zero or more program-owned bytes | Continue this file's work. |
+
+Byte 0 is 1. Bytes 1 through 32 hold the raw **function source hash**.
+For a session this selects the function that opens the file. Reject
+a short prefix, an unknown version or an invalid entry. Keep rejecting
+trailing bytes on a program file. An empty session still has identity.
+The program decides whether empty state is valid and versions its own
+payload independently.
+
+Keep the hash with the state. The filesystem [merges type and content
+independently](file_system.md#5-offline-facts-and-the-visible-namespace).
+Storing the hash in the type could pair one writer's new program with
+another writer's old encoding. One body replacement keeps them together.
+
+```mermaid
+flowchart LR
+    F["Cypress Cove · revision R"] -->|"Kind and prefix"| L["G launcher"]
+    L -->|"Exact source hash"| S["Source"]
+    S -->|"Checked opening entry"| L
+    L -->|"Scoped access to R and scene"| P["Sketch opener"]
+    F -->|"Drawing bytes at R"| P
+    P -->|"Start owner and subscribe view"| V["Sketch window"]
+```
+
+1. Resolve aliases under the caller's grants. Serialize local opens by
+   resolved FileRef. Reuse an authorized live owner when present.
+   Focusing its window suffices for the first local case.
+2. Otherwise read the prefix from a pinned revision. [Prepare the
+   selected function](system.md#bind-a-shared-program) and supply an
+   ordinary file-opening argument. Pass the pinned read or recheck
+   the same target and revision on handoff. If they changed, stop and
+   repeat selection before interpreting any state.
+3. The program validates its payload and arranges an owner and view.
+   For **New Drawing**, retain the chosen opening function, create
+   a header-only session and take this same path. Sketch treats empty
+   state as a blank sheet. Missing source, an unsupported argument or
+   invalid state leaves the file intact.
+
 ## Identity and state
 
 | Question | Proposed answer for Sketch |
 | --- | --- |
 | Which session? | The [FileRef](file_system.md#1-identities-sharing-and-authority) of the resolved session file. Use the filesystem and file ID together. Renaming or moving within the filesystem preserves it. |
-| Which program? | The file pins the exact entry source hash and names the drawing format. Resolve any branch once. Retain the source closure for offline reopening before promising offline use. |
+| Which program? | Resolve a name once at creation. Retain the opening function's exact source closure for offline use. Copying a hash alone cannot do this. |
 | What survives? | A versioned file body holds the hash and a committed drawing checkpoint. Start with the ordered segments in the body. One publication selects a coherent pair. |
 | What is live? | The owner tracks participants, permissions in use, connections, in-progress gestures and current execution. Inspect these through an authorized connection. Expire stale presence. |
 | What belongs to me? | My pen, zoom, selection and window placement belong to my view. My Garden decides what private resources I supply. |
@@ -48,7 +96,7 @@ full sheets before adding storage machinery. Any later cache must
 match both the resolved FileRef and the published revision. Never
 take a storage label, raw pointer, live handle or grant from the file.
 The G launcher supplies scoped file access to the owner. A view needs
-only its window and drawing connection. Keep the format in Sketch.
+only its window and drawing connection. Keep the stroke format in Sketch.
 
 For Sketch, publish the entry hash and segments together on lift or
 when full. Use the revision the owner opened as the expected revision,
@@ -68,14 +116,45 @@ flowchart LR
     L["Alias"] -->|"resolve target under caller's grant"| F
 ```
 
+## Local Sketch interface
+
+[Sketch](../src/sketch/file.g) stores a `garden.sketch` file. Version 1
+starts with byte 1 and 32 bytes of entry source hash. The remaining bytes
+are up to 65,536 ordered ten-byte segments. Each holds four little-endian
+16-bit coordinates (x, y, x1, y1), then one byte each for radius and ink.
+The file length determines the count. The [test caller](running.md#named-sketch-drawings)
+exercises this interface independently of Home.
+
+1. Retain the exact source closure of `sketch.named` before creating
+   a drawing. Use `sketch.file.create (ref s) path hash id` for exclusive
+   creation or `sketch.file.open (ref s) path` to resolve a name.
+   Keep a fresh `std.fs.RequestId` from `sketch.file.request ()` for creation.
+   If its reply is lost, use `std.fs.recover` with that ID under the same grant.
+   Both return a filesystem status and a `sketch.file.Record`.
+   On success use `record.target` for identity and `record.entry` to prepare the view.
+   Stop if the pinned program is unavailable or incompatible.
+2. Pass a dedicated session rooted at the resolved file to
+   `sketch.file.start session record`. It returns a status and optional
+   owner after rechecking the selection and validating every segment.
+   Serialize opens by the full target in the launcher. Concurrent writers
+   can conflict. A rename changes the expected revision.
+3. Give the view `sketch.View { out, inbox, subscription }`, using
+   the scene endpoints and `sketch.drawing.open (ref owner.book) false`.
+   Keep the owner in the launcher. The same ordered stream serves both
+   replay and edits.
+4. After lift and before closing, `sketch.file.check (ref owner) None`
+   waits for accepted saves. Compare `live` with `saved.count` and check
+   `status`. Keep the owner alive on failure. Supply `Some freshSession`
+   for the same grant to retry the last lift or full page. A lost close
+   reply first triggers receipt recovery. A conflict leaves the working
+   strokes available through the stream and keeps the old base revision.
+   Dropping the book ends the owner and discards any unsaved edits.
+
 ## File operations in Home
 
-- **Open.** Resolve aliases under the caller's grants. Validate the
-  record and prepare the pinned source. Reuse the authorized owner or
-  start it once, serializing simultaneous opens on this instance. A
-  fresh view gets a scene connection and a subscription that delivers
-  history then live edits in order. Missing code, incompatible state
-  or insufficient access leaves the file intact.
+- **Open.** [Select or resume the owner](#opening-a-session-file).
+  A fresh view gets a scene connection and a subscription that delivers
+  history then live edits in order.
 - **Inspect.** Show a preview, window status and execution separately.
   Expand People, Source, Memory, Running on and Activity as views over
   available data. A Sessions list collects active and recent items

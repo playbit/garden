@@ -101,6 +101,13 @@ Refuse an unsupported contract.
 5. Exercise an empty entry, a live byte stream and a known request
    containing optional endpoints. Distinguish absence from a required
    empty message. Refuse unsupported transfer shapes explicitly.
+6. Open [Cypress Cove and Sunday Morning](sessions_plan.md#opening-a-session-file)
+   with one unchanged launcher. Write the second opener after building
+   the launcher. Reopen offline after moving the ref. Check that **Show
+   Source** and **Open** select the same exact function even on a code
+   cache hit. Change the file during preparation and refuse a mixed
+   revision. A compiled `prog` value alone cannot recover the original
+   source. Start creation with a source hash selected by the caller.
 
 **Scope.** Keep application-specific assembly in authored G. A generated
 intermediate program can add a build, change the data identity of the

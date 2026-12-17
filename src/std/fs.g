@@ -243,6 +243,10 @@ fn transfer readsession ref Session, source Result, writesession ref Session, pa
 fn delete s ref Session, file Token, request RequestId -> Result = result (call s { op = DELETE, file = file, request = request })
 fn open s ref Session, path str, mode int, expected Token -> Result = openat s (any ()) path mode expected
 fn lookup s ref Session, id int -> Result = result (call s { op = LOOKUP, offset = id })
+
+-- Stage a replacement of the resolved identity, even at the grant root.
+fn replace s ref Session, target FileRef, expected Token -> Result = result (call s { op = LOOKUP, mode = WRITE, filesystem = target.filesystem, offset = target.file, expected = expected })
+
 fn list s ref Session, parent Token -> Result = result (call s { op = LIST, file = parent })
 
 -- Reverse lookup pins the physical entries representing this blob within the

@@ -612,6 +612,7 @@ fn writable owner int, q ref std.fs.Request -> bool = {
   use std.fs
   let op = q.op
   if op == fs.OPEN then return q.mode != fs.READ
+  if op == fs.LOOKUP then return q.mode != 0
   if op == fs.CLOSE then {
     if q.mode == fs.DISCARD then return false
     if q.mode != 0 then return true
@@ -620,14 +621,14 @@ fn writable owner int, q ref std.fs.Request -> bool = {
     let mode = files[i].mode
     return mode != fs.READ && mode != fs.REFS && mode != fs.LIST
   }
-  if op == fs.RECOVER || op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LOOKUP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.COPY_EXPORT then return false
+  if op == fs.RECOVER || op == fs.GET || op == fs.INFO || op == fs.MAP || op == fs.LIST || op == fs.NEXT || op == fs.PATH_PREFIX || op == fs.HEAD || op == fs.REFS || op == fs.COPY_EXPORT then return false
   true
 }
 
 fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix str, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs
   if epoch_archive.fence != fs.Ok then {
-    if q.op == fs.LOOKUP then return fs.Reply { status = (if q.offset <= 0 || q.mode != 0 then fs.Invalid else epoch_archive.fence) }
+    if q.op == fs.LOOKUP then return fs.Reply { status = (if q.mode == fs.WRITE then fs.Conflict else if q.offset <= 0 || q.mode != 0 then fs.Invalid else epoch_archive.fence) }
     if q.op == fs.OPEN then return fs.Reply { status = (if q.mode == fs.WRITE || q.mode == fs.EDIT_INFO || q.mode == fs.WRITE + fs.EXCLUSIVE then fs.Conflict else epoch_archive.fence) }
     if q.op == fs.PUT || q.op == fs.SETINFO || q.op == fs.MOVE || q.op == fs.DELETE || q.op == fs.COPY || q.op == fs.COPY_PREPARE || q.op == fs.COPY_IMPORT then return fs.Reply { status = fs.Conflict }
     if q.op == fs.LIST || q.op == fs.REFS || q.op == fs.COPY_EXPORT then return fs.Reply { status = epoch_archive.fence }
@@ -670,11 +671,19 @@ fn handle owner int, root int, resolved ref int, q ref std.fs.Request, prefix st
     return fs.Reply { file = files[i].token }
   }
   if q.op == fs.LOOKUP then {
-    if q.offset <= 0 || q.mode != 0 then return fs.Reply { status = fs.Invalid }
+    if q.offset <= 0 || q.mode != 0 && q.mode != fs.WRITE then return fs.Reply { status = fs.Invalid }
+    if q.mode == fs.WRITE then {
+      if q.offset == 1 || fs.same q.expected (fs.any ()) then return fs.Reply { status = fs.Invalid }
+      if !blobs.same q.filesystem filesystem then return fs.Reply { status = fs.CrossFilesystem }
+    }
     let node = tree.byid q.offset
     if tree.access scope node != fs.Ok then return fs.Reply { status = fs.Missing }
     var trace = tree.emptytrace ()
-    return opened owner scope node fs.READ (fs.any ()) trace gate
+    if q.mode == 0 then return opened owner scope node fs.READ (fs.any ()) trace gate
+    if let _ = (tree.infoat node history.len).alias then return fs.Reply { status = fs.Conflict }
+    let r = opened owner scope node fs.WRITE q.expected trace gate
+    if r.status == fs.Ok then files[slot owner r.file].fields = archive.BODY
+    return r
   }
   let grant = tree.nodes[scope].id
   let closing = q.op == fs.CLOSE

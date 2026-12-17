@@ -594,11 +594,13 @@ private Memory. Each nonfinal piece returns `SOURCE_CONTINUE` and leaves
 the graph untouched. Verify the final digest before import.
 A new transfer can replace an abandoned one. A writer whose offset or
 digest no longer matches must restart its transfer. The 16 MiB framed limit
-covers the canonical tree, editable backticks, namespace paths, binary
-digests and framing. The short form fits the stored form's source and
-token limits. Reading back the canonical tree therefore bounds the
-mirror without rendering it. For text-only history that can grow when
-formatted, Source measures the rendered files. A blob put is
+covers the canonical tree, namespace paths, binary digests and framing.
+For bound definitions the compiler budgets two extra bytes per token.
+That covers backticks on an identifier or a space after `--` in an old
+comment. Source can bound the framed size without rendering the mirror.
+For text-only history it measures the rendered files. Import still
+checks the source, token and nesting limits on the editable spelling.
+A blob put is
 always pieces, each with its offset, the blob's length and a number its
 sender picked for the put, and the source
 cell holds none of them: it hands each to the file system and answers

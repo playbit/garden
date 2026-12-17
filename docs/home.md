@@ -1351,8 +1351,8 @@ have an alias. I can rename the alias without editing Sketch.
 | What I choose | What Home opens |
 |---|---|
 | A function in Source | The selected definition. Offer `main` as a namespace's default. |
-| A program file | A reference to a function. A name can follow a chosen ref, or a source hash can fix the version. |
-| A session file | Work with its own identity, committed state and exact program revision. |
+| A program file | Start its exact function. Opening Sketch again can start another drawing. |
+| A session file | Continue the resolved file's work, even when the sheet is empty. |
 | An invitation | The operations the owner offers on that work, subject to my Garden's choices. |
 
 Organize collections in ordinary directories and use filesystem aliases
@@ -1361,9 +1361,13 @@ Home can add titles and icons without changing program identity.
 Installed programs come from retained pins. The desktop shows what
 I choose to put there.
 
-Start with named drawings. Defer a general program file format until
-a second use needs it. [Selecting a function](source_plan.md#finding-programs)
-confers no authority over a file or a device.
+For [programs and sessions](sessions_plan.md#opening-a-session-file),
+Home can offer **Show Source** from the common prefix. Listing files,
+showing icons and inspecting source never run the entry. On **Open**,
+the caller checks which argument it can supply and which resources
+the person approves. Keep application formats out of Home. For ordinary
+data like a JPEG, offer **Open With**. A filename alone never selects
+executable code.
 
 ### When Home cannot run a function
 
