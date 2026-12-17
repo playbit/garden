@@ -16,7 +16,7 @@ type Op = rec
 
 const MAX int = 131072
 const FUNCTIONS int = 4096
-const LOCALS int = 64
+const LOCALS int = 512
 const BINDINGS int = LOCALS + 1
 const UNIT int = 0
 const INT int = 1

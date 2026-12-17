@@ -1,11 +1,11 @@
 -- IDs begin at 1. A block owns values[first..end] in evaluation order,
 -- starting with its phis. Each phi pairs values a,b with edges p,q
 -- using predecessor IDs c,d. A loop's second predecessor is its latch.
-const BLOCKS int = 512
+const BLOCKS int = 1536
 
 const LABELS int = BLOCKS + 1
 const WORDS int = (BLOCKS + 63) / 64
-const VALUES int = 2048
+const VALUES int = 8192
 const SLOTS int = VALUES + 1
 const BOUNDS int = SLOTS + 1
 
@@ -584,6 +584,8 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
 
 -- Control-flow snapshots can be much larger than the function
 -- itself. Keep them on a data stack, separate from the machine stack.
+-- Only allocate snapshots for actual nesting. The checked stream
+-- bounds the depth and guarantees a matching end for each branch.
 fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, separate bool -> str = {
   if !p.general then {
     let error = input.validate data p
@@ -593,31 +595,32 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   let app = p.general || p.output != 0
   f = Func { entry = (if app then 0 else entry), separate = separate, result = p.functions[entry].result }
   push f.values Value { }
-  var frames = buffer Frame
-  for _ in 0..32 { push frames Frame { } }
-  var s = Builder { frames = frames[0..frames.len] }
   let n = input.count data
   var i = p.functions[entry].start
   while i < n {
     let op = input.read data i
     i = i + 1
-    if op.op == input.FN && op.id == entry then {
-      s.site = op.site
-      break
-    }
+    if op.op == input.FN && op.id == entry then break
   }
+  var frames = buffer Frame
+  var depth = 0
+  var addressed = arr input.BINDINGS bool
+  for j in i..n {
+    let op = input.read data j
+    if op.op == input.ENDFN then break
+    if op.op == input.ADDR then addressed[op.id] = true
+    if op.op == input.IF || op.op == input.FOR || op.op == input.LOOP then {
+      depth = depth + 1
+      if depth > frames.len then push frames Frame { }
+    }
+    if op.op == input.ENDIF || op.op == input.ENDFOR || op.op == input.ENDLOOP then depth = depth - 1
+  }
+  var s = Builder { frames = frames[0..frames.len] }
+  s.site = (input.read data (i - 1)).site
   let first = reserve f s 0 0
   enter f s first
   var dst = 0
   var size = 0
-  var addressed = arr input.BINDINGS bool
-  if p.general then {
-    for j in i..n {
-      let op = input.read data j
-      if op.op == input.ENDFN then break
-      if op.op == input.ADDR then addressed[op.id] = true
-    }
-  }
   var resultaddr = 0
   var srcsize = 0
   if app then {
@@ -887,7 +890,7 @@ fn shape f ref Func -> str = {
   ""
 }
 
-type Dom = rec mask arr LABELS arr WORDS u64
+type Dom = rec mask buffer arr WORDS u64
 
 fn dominates dom ref Dom, owner int, block int -> bool = {
   let id = owner - 1
@@ -897,6 +900,7 @@ fn dominates dom ref Dom, owner int, block int -> bool = {
 -- Every reachable block is dominated by entry. Propagate the intersection
 -- of reachable predecessors, and add each block to its own set.
 fn dominators f ref Func, dom ref Dom -> bool = {
+  for _ in 0..f.nb + 1 { push dom.mask (arr WORDS u64) }
   dom.mask[1][0] = 1
   for _ in 0..f.nb {
     var change = false
@@ -1104,8 +1108,11 @@ fn eval f ref Func, dst view byte, src str, fill byte -> Outcome = {
   assert f.entry >= 1 && f.entry <= 3
   assert f.separate || f.entry == 3 || dst.len == src.len
   var result = Outcome { }
-  var values = arr SLOTS int
-  var inputs = arr SLOTS int
+  var scratch = buffer int
+  let n = f.nv + 1
+  for _ in 0..2 * n { push scratch 0 }
+  let values = scratch[0..n]
+  let inputs = scratch[n..2 * n]
   var i = 1
   var prev = 0
   loop {

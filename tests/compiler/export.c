@@ -187,7 +187,7 @@ static const char* const functions[] = {
 };
 enum { FUNCTIONS = sizeof functions / sizeof functions[0], IMPORT = 3 };
 
-enum { RECORDS = 131072, LOCALS = 64, CALLEES = 4096, GLOBALS = 128 };
+enum { RECORDS = 131072, LOCALS = 512, CALLEES = 4096, GLOBALS = 128 };
 /* A block captures the slot map where it is written. It never escapes
  * its enclosing call, and captures IDs, not copies of mutable locals. */
 struct closure {

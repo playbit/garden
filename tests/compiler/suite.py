@@ -463,7 +463,7 @@ def run(compile):
     required.update(("lang.build_prog", "lang.build_prog_pin"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
     required.update(("lang.build_select", "lang.build_until"))
-    required.update(("lang.build_chan", "lang.build_co", "lang.build_const", "lang.build_global_wait",
+    required.update(("lang.build_chan", "lang.build_co", "lang.build_co_tags", "lang.build_const", "lang.build_global_wait",
                      "lang.build_long_names", "lang.build_print", "lang.build_stride", "tree.tree_builtins.cc.app.main",
                      "src.tests.closed.main", "src.tests.ping_pong.main"))
     required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "memory.", "tasks.", "layout.", "scale.")))
