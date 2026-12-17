@@ -66,6 +66,7 @@ static uint32_t          width; /* the display's, for the scaling */
 static uint32_t          height;
 static int32_t           pointer_x; /* the pointer, in pixels */
 static int32_t           pointer_y;
+static uint32_t          fraction_x, fraction_y;
 static int               moved; /* an axis changed since the last report */
 static int               said_no_holder;
 static struct input_keys held_keys; /* updated under the input lock */
@@ -291,6 +292,7 @@ void input_open(const struct display_mode* mode) {
 void input_pointer_set(int32_t x, int32_t y) {
     pointer_x = x;
     pointer_y = y;
+    fraction_x = fraction_y = 0;
 }
 
 void input_pointer(int32_t* x, int32_t* y) {
@@ -347,6 +349,10 @@ void input_inject(struct sys_input* r) {
         bedrock_die("bug: an injected record without the lock");
     }
     input_key_resolve(r, &held_keys);
+    if (r->kind != SYS_INPUT_COMPOSITION) {
+        r->x_fraction = fraction_x;
+        r->y_fraction = fraction_y;
+    }
     if (bedrock_input_holder == NULL) {
         say_record(r);
         return;
@@ -373,15 +379,24 @@ void input_report(void) {
     }
 }
 
-/* An axis value scaled from the device's range to 0..size - 1. */
-static int32_t scaled(int32_t v, const struct input_absinfo* a, uint32_t size) {
-    if (v < a->minimum) {
+/* The port normalizes against the full view extent. Preserve the
+ * remainder for surfaces larger than the memory Display. An evdev
+ * axis instead maps its two endpoints to the first and last pixels. */
+static int32_t scaled(
+    int32_t v, const struct input_absinfo* a, uint32_t size, int port, uint32_t* fraction) {
+    if (v < a->minimum)
         v = a->minimum;
-    }
-    if (v > a->maximum) {
+    if (v > a->maximum)
         v = a->maximum;
+    uint64_t range = (uint64_t)((int64_t)a->maximum - a->minimum);
+    uint64_t offset = (uint64_t)((int64_t)v - a->minimum);
+    uint64_t n = offset * (port ? size : size - 1);
+    if (port && offset == range) {
+        *fraction = 65535;
+        return (int32_t)(size - 1);
     }
-    return (int32_t)((int64_t)(v - a->minimum) * (int64_t)(size - 1) / (a->maximum - a->minimum));
+    *fraction = (uint32_t)(((n % range) << 16) / range);
+    return (int32_t)(n / range);
 }
 
 static void event(struct device* d, const struct input_event* e, uint64_t now) {
@@ -393,10 +408,10 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
     switch (e->type) {
         case EV_ABS:
             if (d->has_abs && e->code == ABS_X) {
-                pointer_x = scaled(e->value, &d->x, width);
+                pointer_x = scaled(e->value, &d->x, width, d->port, &fraction_x);
                 moved = 1;
             } else if (d->has_abs && e->code == ABS_Y) {
-                pointer_y = scaled(e->value, &d->y, height);
+                pointer_y = scaled(e->value, &d->y, height, d->port, &fraction_y);
                 moved = 1;
             }
             return;

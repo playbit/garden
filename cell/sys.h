@@ -1960,7 +1960,16 @@ struct sys_input {                     /* 240 bytes */
         uint8_t text[SYS_KEY_TEXT_MAX]; /* key text retains its 32-byte limit */
         uint8_t mark[SYS_MARK_TEXT_MAX];
     };
-    uint32_t start, end; /* selected byte boundaries inside the mark, zero on other input */
+    union {
+        struct {
+            uint32_t start, end;
+        }; /* composition: selected byte boundaries in the mark */
+        /* Other input: fractions of a Display pixel in 1/65536 units, added
+         * to x,y. Output only: INPUT_WRITE must supply zero for both. */
+        struct {
+            uint32_t x_fraction, y_fraction;
+        };
+    };
 };
 
 /* Native candidate placement. The four IEEE 754 values range from 0 to 1,
