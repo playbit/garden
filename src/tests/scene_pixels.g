@@ -246,6 +246,7 @@ fn canvases g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.pain
 -- text retain the exact supplied coordinate, including intermediate
 -- values that do not correspond to an integral design weight.
 -- The right tip of the circumflex crosses the packet edge at weight 617.
+-- The dollar descends farther at 400 than at either 350 or 494.
 fn weights = {
   use std.text.variation std.text std.scene.list std.ui.latin
   var accent = text.shape "Î" (latin.medium ())
@@ -253,6 +254,10 @@ fn weights = {
   let left, _, width, _ = latin.boundsat (ref accent) 0 0 1 latin.LINE (13 * 64)
   latin.placed = 0
   assert left + width >= 5
+  var dollar = text.shape "$" (variation.coord 350)
+  let _, top, _, height = latin.boundsat (ref dollar) 0 0 1 latin.LINE (19 * 64)
+  latin.placed = 0
+  assert top + height >= 18
   let medium = u32 (variation.coord 500 + variation.ONE)
   assert list.inkweight text.Inter medium 26 0x3800000000000000 == u32 (variation.coord 617 + variation.ONE)
   assert list.inkweight text.Inter medium 39 BLACK == u32 (variation.coord 558 + variation.ONE)

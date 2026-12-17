@@ -499,14 +499,17 @@ fn outlinebounds id int, coord int -> GlyphBounds = {
 
 -- Full darkening is a function of coord alone. Cache the union for all
 -- display scales, offsetting the key so an empty slot never hits.
+-- The two interpolation segments meet at the default outline.
 fn bounds id int, coord int, dark int -> int, int, int, int = {
   let key = coord + variation.ONE + 1
   let b = ref boundsbyid[id]
   if b.coord != key then {
     b = outlinebounds id coord
     b.coord = key
-    if dark != coord then {
-      let d = outlinebounds id dark
+    var edge = coord
+    while edge < dark {
+      edge = if edge < 0 && dark > 0 then 0 else dark
+      let d = outlinebounds id edge
       if d.xmin < b.xmin then b.xmin = d.xmin
       if d.ymin < b.ymin then b.ymin = d.ymin
       if d.xmax > b.xmax then b.xmax = d.xmax

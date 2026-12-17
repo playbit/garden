@@ -353,10 +353,17 @@ fn glyphbounds id int, coord int, dark int, font std.text.FontKind -> int, int, 
   use std.text
   if font == text.ColorEmoji then return -256, -832, 2752, 2048
   if font == text.Inter then return text.bounds id coord dark
-  let l, t, r, b = text.cjk.bounds id coord
-  if coord == dark then return l, t, r, b
-  let x, y, u, v = text.cjk.bounds id dark
-  min l x, min t y, max r u, max b v
+  var l, t, r, b = text.cjk.bounds id coord
+  var edge = coord
+  while edge < dark {
+    edge = if edge < 0 && dark > 0 then 0 else dark
+    let x, y, u, v = text.cjk.bounds id edge
+    l = min l x
+    t = min t y
+    r = max r u
+    b = max b v
+  }
+  l, t, r, b
 }
 
 -- Glyphs start to end of run r as a glyph run's placements, written
