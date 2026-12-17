@@ -2763,8 +2763,12 @@ int graph_find(struct graph* g, const char* where, const char* name, bool refs) 
 
 /* The same editable text as a mirror export, for one namespace. A
  * directory with only child namespaces starts with an empty file. */
-int graph_namespace(struct graph* g, const char* where, const char* path) {
-    int status = read_begin(g, where, 1);
+int graph_namespace(struct graph* g, const char* where, const char* path, const uint8_t* tree) {
+    int status =
+        tree == NULL ? read_begin(g, where, 1)
+        : graph_begin(g)
+            ? graph_tree_read(g, tree, 1)
+            : 2;
     if (status != 0)
         return graph_end(g, status);
     uint32_t n = model_ns_path(g, path, 0);

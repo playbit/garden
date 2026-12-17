@@ -208,7 +208,7 @@ int graph_meet(struct graph* g);
  * base, ours and theirs as 64 digits or "none". */
 int graph_conflicts(struct graph* g, const char* session);
 int graph_show(struct graph* g, const char* where, const char* name, uint32_t columns);
-int graph_namespace(struct graph* g, const char* where, const char* path);
+int graph_namespace(struct graph* g, const char* where, const char* path, const uint8_t* tree);
 int graph_list(struct graph* g, const char* where, const char* ns);
 int graph_find(struct graph* g, const char* where, const char* name, bool refs);
 int graph_check(struct graph* g, const char* where);

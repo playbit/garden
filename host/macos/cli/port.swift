@@ -24,7 +24,7 @@ let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103,
 let AGENT_STARTED: UInt32 = 126
 let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 let AGENT_SPACE: UInt32 = 109, AGENT_BINARY: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
-let AGENT_RUN: UInt32 = 27, AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_RUN_ASKED: UInt32 = 123
+
 let AGENT_PAUSE: UInt32 = 30, AGENT_RESUME: UInt32 = 31
 let AGENT_E_SIZE: UInt32 = 2, AGENT_E_LATE: UInt32 = 5
 let AGENT_E_CLOSED: UInt32 = 6
@@ -339,9 +339,7 @@ func readExactly(_ fd: Int32, _ n: Int, timeoutMs: Int, until: UInt64) -> [UInt8
     return out
 }
 
-// A record from the gateway, nil when none comes in time. A RUN_ASKED, which
-// vzrun sends only to the connection that said RUNNER (garden agent), is
-// kept in runsAsked for its loop, whatever the caller waits for; a WAITING
+// A record from the gateway, nil when none comes in time. A WAITING
 // moves the port's clock back and the wait goes on.
 func recvRecord(_ c: Connection, timeoutMs: Int, until: UInt64 = .max) throws -> (type: UInt32, payload: [UInt8])? {
     while true { // Bound: the gateway's records, each read in the time
@@ -353,10 +351,6 @@ func recvRecord(_ c: Connection, timeoutMs: Int, until: UInt64 = .max) throws ->
             guard let got = readExactly(c.fd, size, timeoutMs: timeoutMs, until: until) else { return nil }
             p = got
         }
-        if type == AGENT_RUN_ASKED {
-            runsAsked.append(p)
-            continue
-        }
         if type == AGENT_WAITING { // the request waits for its turn: the wait starts again
             if p.count == 4 { portWaitedNs += UInt64(u32(p[0..<4])) * 1_000_000 }
             continue
@@ -364,8 +358,6 @@ func recvRecord(_ c: Connection, timeoutMs: Int, until: UInt64 = .max) throws ->
         return (type, p)
     }
 }
-
-var runsAsked: [[UInt8]] = []
 
 // A cell's end, as the gateway reports it unasked (docs/m6.md 5), and
 // whether it came in the cell's start, before its program's entry ran

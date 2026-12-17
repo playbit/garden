@@ -964,64 +964,19 @@ fn answer m int, yes bool = {
   retext m t
 }
 
--- One outstanding Run builds on the Mac and starts a compositor client.
--- Track the gateway id through build and launch. Show service refusals and
--- compiler diagnostics on the program's page (docs/home.md 7).
-type RunState = enum#u32 RunIdle#0 | RunAsked#1 | RunBuilding#2 | RunFailed#3 | RunNoService#4 | RunBusy#5
+-- The last failed Source run. Outstanding starts live in the request queue.
+global runprogram buffer 128 byte
 
-global runstate RunState = RunIdle
-global runprogram buffer 128 byte = buffer 128 byte
-global runwhere buffer 64 byte = buffer 64 byte
-global runid int = 0
-global runtext buffer 4096 byte = buffer 4096 byte
+global runwhere buffer 64 byte
+global runtext buffer 4096 byte
 
--- Program full, "tests.clicker.main", run at where. A name the request
--- has no room for (std.gateway.run) is not asked for: the queue would offer
--- it to the gateway for ever.
-fn run full str, where str = {
-  runprogram = buffer 128 byte
+fn runerror full str, where str, reason str = {
+  trim runprogram
+  trim runwhere
+  trim runtext
   add128 (ref runprogram) full
-  runwhere = buffer 64 byte
   add (ref runwhere) where
-  runtext = buffer 4096 byte
-  if !live then {
-    runstate = RunNoService
-    return
-  }
-  if full.len >= 128 then {
-    runstate = RunFailed
-    for c in "The program's name is longer than a request to run it holds, 127 bytes." {
-      push runtext c
-    }
-    return
-  }
-  runstate = RunAsked
-  if !real.queue real.AskRun 0 full where "" then runstate = RunIdle
-}
-
--- How far the run of program full is: RunIdle when the last run was of
--- another program.
-fn runof full str -> RunState = if same runprogram full then runstate else RunIdle
-
--- Whether a run is asked or being built, of any program: no other is
--- asked for meanwhile.
-fn runout -> bool = runstate == RunAsked || runstate == RunBuilding
-
--- What became of run id, as the gateway told (sys.home.real, ran): started
--- as cell, and the cells asked again, which brings its row, and with it
--- its page and the keys (fresh); failed, its lines kept; no service.
-fn ran id int, status u32, cell int, inc u64, text str = {
-  if id != runid || runstate != RunBuilding then return
-  std.ui.again ()
-  if status == u32 std.gateway.RunStarted then {
-    runstate = RunIdle
-    runcell = cell
-    runinc = inc
-    cellsagain ()
-  } else if status == u32 std.gateway.RunFailed then {
-    runstate = RunFailed
-    for c in text { if runtext.len < 4096 then push runtext c }
-  } else runstate = RunNoService
+  for b in reason { if runtext.len < 4096 then push runtext b }
 }
 
 -- The cell the last run Home asked for started as, until the cells'

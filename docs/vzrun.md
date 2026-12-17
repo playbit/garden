@@ -682,8 +682,7 @@ none, whatever the Finder shows for it.
   start the `garden` beside it in the bundle, `garden agent`, with its
   lines in `<profile>/garden.agent.log`, and end it at its exit. It
   answers Garden Home's threads with Claude Code, found by the person's
-  login shell's PATH, and runs what Home's Run asks for, building through
-  Source; with no Claude Code, Home says that no agent is connected,
+  login shell's PATH. With no Claude Code, Home says that no agent is connected,
   and a thread that waits gets a note that says why. Nothing is set up
   by the person.
 - **A skill for agents outside**: the bundle holds one, a directory of

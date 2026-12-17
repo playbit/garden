@@ -160,6 +160,33 @@ alone gives the runner status zero. If the runner exits 3 before Bedrock asks
 for the time, check the Mac log using the command in the [early boot
 diagnosis](vzrun.md#8-the-time-port).
 
+## Running a draft in Home
+
+After `gmake`, run the offscreen walkthrough from the repository root.
+
+```sh
+python3 tests/home-editor.py --preview /tmp/home-run
+```
+
+The fixture boots Home, Source, the gateway, compositor, GPU and clipboard
+with `service=0 network=0`, a new disk and the guest compiler. It imports a
+small graphical program and starts the original with `garden run`. The
+Mac supplies test input, reads the scene and saves screenshots. The test
+removes its profile at the end.
+
+To follow along on your own program, use **Source** to select a namespace
+with a graphical `main`. Choose **Edit namespace...**, change the text
+and click **Save draft**, then **Run**. Use **Window** to raise either
+client. In the preview's app menu choose **Inspect Cell**, then **Show
+Source**. Change the type of a text argument, save and run again. Check
+the diagnostic in the editor. Fix it, save and run. Reopen the same
+namespace after restarting with the same store.
+
+The fixture also queues a competing branch commit during compilation,
+edits the same draft before inspecting the first preview, rejects a stale
+Run and checks the original data through MCP and the Source page.
+[Measurements](measurements/home-run.md)
+
 ## Replace one cell's runtime
 
 ### Edit and build in Garden

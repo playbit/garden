@@ -102,31 +102,6 @@ struct agent_header {
                                    /* to the thread, DONE with its sequence number */
 #define AGENT_THREAD_SET 26        /* a struct agent_thread_set, then the text: the thread's name */
                                    /* or summary, the agent, a thread's activity, DONE 0 */
-/* Home's Run (docs/home.md 7): a program built in the instance and
- * started as the compositor's client. The
- * home asks the gateway with RUN; the gateway passes it to the port, unasked,
- * as RUN_ASKED with an id, and answers the home at once; the Mac's agent
- * service (host/macos/cli/agent.swift) requests a checked START
- * through the port as any agent does, and says what became of it with RAN,
- * which the gateway tells the home, unasked, as RUN_OUTCOME. On the Mac,
- * vzrun's bridge (host/macos/agentport.swift) gives RUN_ASKED to the client
- * that said RUNNER, and with none answers it itself with a RAN of
- * AGENT_RAN_NOSERVICE, and with AGENT_RAN_FAILED when the runner leaves
- * before it answered. One run is out at a time: the gateway refuses a RUN
- * while the one before has had no RAN. */
-#define AGENT_RUN 27 /* from the home: a struct agent_run, its id 0: DONE with the id the */
-                     /* gateway gave it, SYS_E_INVALID with no agent port, or SYS_E_FULL */
-                     /* while the run given before has had no RAN: one is out at a time; */
-                     /* from the port, an ERROR of AGENT_E_TYPE */
-#define AGENT_RAN                                                                   \
-    28 /* from the port: a struct agent_ran, then its text, 0 to AGENT_RAN_TEXT_MAX \
-        */
-       /* bytes: told to the home, DONE 0; from the home, an ERROR of AGENT_E_HOME */
-#define AGENT_RUNNER                                                            \
-    29 /* no payload, from a client of vzrun's bridge, which answers it and the \
-        */
-       /* gateway never sees it: RUN_ASKED goes to this connection from now on; */
-       /* DONE 0, or SYS_E_BUSY while another connection is the runner */
 /* Pausing a cell (cell/sys.h, "Pausing a cell"), asked of init as STOP is, from
  * the port and from the home. */
 #define AGENT_PAUSE 30  /* a uint32_t, the cell, or a struct agent_target: INIT_PAUSE of it */
@@ -204,14 +179,6 @@ struct agent_target {
                                  /* the port wrote the graph and ended with status 0 or 3 */
 #define AGENT_STARTED       126  /* struct agent_target: START returned this exact cell */
 #define AGENT_SHARE_CHANGED 125  /* no payload: re-read the active source sharing status */
-#define AGENT_RUN_OUTCOME   124  /* a RAN as the port sent it, struct agent_ran and its text: */
-                                 /* what became of the run of that id; one owed at most, the */
-                                 /* latest */
-
-/* What the gateway sends the port unasked beside EXITED: a RUN of the
- * home's, its id set (above, AGENT_RUN). */
-#define AGENT_RUN_ASKED 123 /* a struct agent_run */
-
 /* Not the gateway's: vzrun's own record to a client of its agent port
  * whose request waits for its turn behind another client's, a u32 of the
  * milliseconds waited, sent each second (host/macos/agentport.swift,
@@ -219,33 +186,6 @@ struct agent_target {
  * for a client). It is named here so that no record of the gateway's is
  * ever given its number. */
 #define AGENT_WAITING 200
-
-/* A run: the program as lang names it, "tests.clicker.main", and where,
- * a ref or a session of the source graph, each NUL-terminated. */
-struct agent_run {
-    uint32_t id; /* the gateway's, from 1; 0 in the home's RUN */
-    uint32_t reserved;
-    char     program[128];
-    char     where[72];
-};
-
-/* What became of a run, its text after it. */
-struct agent_ran {
-    uint32_t id;          /* the RUN_ASKED's */
-    uint32_t status;      /* AGENT_RAN_* */
-    uint32_t cell;        /* the cell started, for AGENT_RAN_STARTED */
-    uint32_t reserved;    /* 0 */
-    uint64_t incarnation; /* exact start, zero on failure */
-};
-#define AGENT_RAN_STARTED 0 /* the cell runs; the text is the start's line */
-#define AGENT_RAN_FAILED \
-    1 /* the text is why: the build's lines, or the push's or the start's refusal */
-#define AGENT_RAN_NOSERVICE 2 /* no agent service on the Mac runs programs: vzrun's answer */
-
-/* A RAN's text at most: what one message to the home holds beside the
- * record's header and the struct. */
-#define AGENT_RAN_TEXT_MAX \
-    (SYS_MSG_MAX - (uint32_t)sizeof(struct agent_header) - (uint32_t)sizeof(struct agent_ran))
 
 /* The ref or the session a source operation wrote: a MERGE's ref, an
  * OPEN's new session, the session of the rest (cell/source.h); empty for
@@ -450,9 +390,6 @@ _Static_assert(sizeof(struct agent_thread_say) == 40, "a THREAD_SAY is 40 bytes 
 _Static_assert(sizeof(struct agent_thread_set) == 8, "a THREAD_SET is 8 bytes and its text");
 _Static_assert(AGENT_THREAD_TEXT_MAX == 3944, "a thread's text is at most 3,944 bytes");
 _Static_assert(sizeof(struct agent_source_changed) == 72, "a SOURCE_CHANGED is 72 bytes");
-_Static_assert(sizeof(struct agent_run) == 208, "a RUN is 208 bytes");
-_Static_assert(sizeof(struct agent_ran) == 24, "a RAN is 24 bytes and its text");
-_Static_assert(AGENT_RAN_TEXT_MAX == 3968, "a RAN's text is at most 3,968 bytes");
 _Static_assert(
     sizeof(struct agent_thread_say) <= sizeof(struct agent_thread_message)
         && sizeof(struct agent_thread_set) <= sizeof(struct agent_thread_message),

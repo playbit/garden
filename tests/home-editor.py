@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Exercise the Home namespace editor, guest builds and a targeted restart."""
+"""Exercise Home guest builds, draft previews and targeted runtime restarts."""
 from pathlib import Path
+import argparse
+import json
 import os
 import re
 import runpy
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
 
+from portbench import DONE, record, send
 from desktop.recovery import cell_records, wait
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +24,26 @@ sys.path.insert(0, str(ROOT / "tools/sharing"))
 from home_clipboard import Clipboard
 
 
-def exercise(profile):
+APP = """persist visits int
+
+fn main startup std.start.Grants = {
+  use std.ui
+  visits = visits + 1
+  commit visits
+  print "banner visits " visits "\\n"
+  var grants = startup
+  var w = ui.window (ref grants)
+  ui.frame (ref w) {
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 24, color = 0x3C003BF039803680 } {
+      ui.text "Morning sky" 0x3C00000000000000
+    }
+  }
+  loop { ui.handle (try recv w.inbox) }
+}
+"""
+
+
+def exercise(profile, shots):
     name = "ed" + uuid.uuid4().hex[:8]
     os.environ["GARDEN_PROFILE"] = str(profile)
     disk = profile / "disk.img"
@@ -59,20 +83,178 @@ def exercise(profile):
             time.sleep(.2)
         wait(lambda: locate("Save draft"), "an edited field")
 
-    fixture = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
     tree = profile / "src"
-    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
-    (tree / "probe.g").write_text(fixture["APP"])
-    (tree / "witness.g").write_text(fixture["APP"].replace("runtime visit", "peer visit"))
-    runtime = (tree / "sys/runtime.g").read_text()
-    edited = runtime[:runtime.index("fn memcpy")] + fixture["EDIT"] + runtime[runtime.index("fn memset"):]
-    link.symlink_to(disk)
-    try:
+    if shots:
+        tree.mkdir()
+        for file in ("prelude.g", "sys.g", "std.g"):
+            shutil.copy(ROOT / "src" / file, tree)
+        shutil.copytree(ROOT / "src/std", tree / "std")
+        (tree / "banner.g").write_text(APP)
+    else:
+        fixture = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
+        shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+        (tree / "probe.g").write_text(fixture["APP"])
+        (tree / "witness.g").write_text(fixture["APP"].replace("runtime visit", "peer visit"))
+        runtime = (tree / "sys/runtime.g").read_text()
+        edited = runtime[:runtime.index("fn memcpy")] + fixture["EDIT"] + runtime[runtime.index("fn memset"):]
+
+    def boot():
         garden("boot", "offscreen=1", "service=0", "network=0", "compositor=0",
                "gateway=1", "source=2", "home=3", "gpu=4", "clipboard=5",
                "_build/apps/compositor.g.bin", "_build/apps/gateway.g.bin",
                "_build/apps/source.bin", "_build/apps/home.g.bin",
                "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin")
+
+    def preview():
+        shots.mkdir(parents=True, exist_ok=True)
+
+        def shot(label):
+            garden("shot", "-f", shots / (label + ".png"))
+
+        def front_home():
+            garden("input", "move 26 12", "down left", "up left")
+            click("Show Home")
+
+        def select_banner():
+            click("Source", first=True)
+            # The instance list, window title and Running also say banner.
+            # Pick its namespace in the 1280x800 offscreen Source browser.
+            wait(lambda: locate("Edit prelude..."), "Source browser")
+            garden("input", "move 610 156", "down left", "up left")
+
+        def edit():
+            select_banner()
+            click("Edit namespace...")
+            wait(lambda: locate("Commit draft..."), "saved namespace")
+
+        def save(text):
+            replace(text)
+            click("Save draft")
+            wait(lambda: locate("Draft saved."), "namespace save")
+
+        def race():
+            # Queue a second writer during guest compilation. The CLI's
+            # preliminary ping cannot take a turn inside a selected START.
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(120)
+                sock.connect(str(BUILD / (name + ".sock")))
+                msg = b"Move main"
+                commit = struct.pack("<III36x72s1256x", 10, 0, len(msg), b"peer")
+                send(sock, 22, commit + msg)  # AGENT_SOURCE, SOURCE_COMMIT
+                while True:
+                    kind, body = record(sock)
+                    if kind == DONE:
+                        assert struct.unpack("<IIq", body) == (22, 0, 0)
+                        break
+                    assert kind == 115, (kind, body)
+
+        def launch(expect, jobs, competing=False):
+            before = cell_records(name)
+            offset = console.stat().st_size
+            x, y = wait(lambda: locate("Run"), "Run")
+            start = time.monotonic()
+            garden("input", f"move {x} {y}", "down left", "up left")
+            if competing:
+                wait(lambda: b"cc-service: build" in console.read_bytes()[offset:], "compiler job")
+                assert b"cc-service: link" not in console.read_bytes()[offset:]
+                race()
+            if jobs is not None:
+                wait(lambda: b"banner visits 1" in console.read_bytes()[offset:], "fresh client")
+                wait(lambda: locate(expect), expect)
+            else:
+                wait(lambda: expect in garden("tree"), "Home diagnostic")
+            seconds = time.monotonic() - start
+            count = console.read_bytes()[offset:].count(b"cc-service: build")
+            print(f"{expect} in {seconds:.3f} s, compiler jobs {count}", flush=True)
+            assert count == (jobs or 0)
+            after = cell_records(name)
+            assert before.items() <= after.items()
+            if jobs is None:
+                assert after == before
+            else:
+                added, = after.keys() - before.keys()
+                assert added.startswith("preview-")
+                assert "pin app/" + added not in garden("binaries")
+
+        print(garden("run", "banner.main", "main", "client"), flush=True)
+        wait(lambda: locate("Morning sky"), "original")
+        garden("input", "move 850 55", "down left", "move 405 55", "up left")
+        front_home()
+        garden("src", "open", "main", "peer")
+        garden("src", "put", "peer", "banner", stdin=APP.replace("Morning sky", "Other branch"))
+        edit()
+        sunset = APP.replace("Morning sky", "Sunset").replace("3BF039803680", "360038003BF0")
+        save(sunset)
+        shot("saved")
+        launch("Sunset", 1, competing=True)
+        assert "Other branch" in garden("src", "show", "main", "banner.main")
+        assert "Sunset" in garden("src", "show", "home-main", "banner.main")
+        assert "pin app/banner.main@main:" in garden("binaries")
+        # Raise the original, then the preview. Both are managed windows.
+        click("Window")
+        click("banner")
+        garden("input", "move 945 62", "down left", "up left")
+        wait(lambda: locate("Sunset") and locate("Morning sky"), "both windows")
+        shot("alongside")
+        garden("input", "move 26 12", "down left", "up left")
+        click("Inspect Cell")
+        wait(lambda: locate("Show Source"), "preview inspector")
+        edit()
+        save(sunset.replace('"Sunset"', "77"))
+        launch("E008 banner.main", None)
+        shot("diagnostic")
+        # The running preview still refers to the tree before this edit.
+        click("Close")
+        label = re.search(r'visible 148,\d+ [^\n]*"(banner preview [^"]+)"', garden("tree"))[1]
+        # Select the preview in the instance sidebar, behind the title bar.
+        garden("input", "move 175 380", "down left", "up left")
+        click("Show Source")
+        wait(lambda: locate("Close"), "read-only namespace")
+        source = garden("tree")
+        assert r'ui.text \"Sunset\"' in source and "ui.text 77" not in source
+        assert re.search('"' + label.split()[-1][:6] + '[a-zA-Z0-9]{37,38}"', source)
+        shot("source")
+        click("Close")
+        edit()
+        save(sunset.replace("Sunset", "Afterglow"))
+        launch("Afterglow", 1)
+        shot("fixed")
+        front_home()
+        edit()
+        launch("Afterglow", 0)
+        garden("halt")
+        boot()
+        edit()
+        assert "Afterglow" in garden("tree")
+        shot("restart")
+        launch("Afterglow", 0)
+        front_home()
+        edit()
+        garden("src", "put", "home-main", "banner", stdin="const NEW int = 1\n")
+        launch("no longer matches", None)
+        assert "Other branch" in garden("src", "show", "main", "banner.main")
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "garden_run", "arguments": {"program": "banner.main", "client": True}}}
+        result = json.loads(garden("mcp", "graph", stdin=json.dumps(request) + "\n"))
+        assert result["result"]["structuredContent"]["label"] == "banner.main@main", result
+        wait(lambda: locate("Other branch"), "MCP run at the moved ref")
+        wait(lambda: b"banner visits 2" in console.read_bytes(), "original data after restart")
+        # The ordinary program-page Run still replaces that named client.
+        previous = cell_records(name)["banner.main@main"]
+        click("Close")
+        front_home()
+        select_banner()
+        click("Run")
+        wait(lambda: b"banner visits 3" in console.read_bytes(), "program-page Run")
+        assert cell_records(name)["banner.main@main"] != previous
+
+    link.symlink_to(disk)
+    try:
+        boot()
+        if shots:
+            garden("src", "import", tree)
+            preview()
+            return
         # A draft opened before the first import has no base commit.
         garden("src", "open", "main", "home-main")
         garden("src", "import", tree)
@@ -167,5 +349,8 @@ def exercise(profile):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir=BUILD) as temp:
-        exercise(Path(temp))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--preview", type=Path, help="run the desktop draft walkthrough and save screenshots here")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as temp:
+        exercise(Path(temp), args.preview)

@@ -107,7 +107,6 @@ fn main = {
   data.entries[0] = data.Entry { parent = data.ROOT, kind = data.Program }
   data.add (ref data.entries[0].name) "app"
   data.add128 (ref data.runprogram) "app.main"
-  data.runstate = data.RunFailed
   for _ in 0..100 { for b in "error\n" { push data.runtext b } }
   ui.describe {
     ui.box { row = true, w = ui.FILL, h = ui.FILL } {

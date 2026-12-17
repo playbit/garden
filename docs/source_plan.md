@@ -78,10 +78,9 @@ diagnostic in Home, fix it, run again and reopen the draft after restart.
 Reuse [checked preparation](#preparing-the-selected-function) and the
 caller's typed launch. Preserve existing funding, permissions, data
 identity and completion for managed clients. A preview gets separate
-data. Keep external CLI and MCP starts working. Retire the
-[Home Run relay](../src/sys/gateway/home.g), Mac
-[runner registration and replies](../host/macos/cli/agent.swift),
-single outstanding run and label parsing as their last users move.
+data. Keep external CLI and MCP starts working. [Home’s Run](m6.md#3-the-gateway)
+now uses a checked guest START. Keep the exact tree for a draft preview.
+Named starts still use labels for navigation and targeted runtime restarts.
 Compare the [runtime editor](home.md#editing-the-shared-runtime) with
 the same selection and targeted restart before keeping a separate workflow.
 

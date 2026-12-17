@@ -9,6 +9,7 @@ const BASE u32 = 118
 const HEADER int = 1376
 const BUILD u32 = 30
 const LINK u32 = 0x800
+const DRAFT u32 = LINK | std.gateway.SOURCE_IF_SESSION
 
 -- Check each record from the reply object before using its header. The
 -- payload belongs to Source until the requester takes it and we send TAKEN.
@@ -65,12 +66,28 @@ fn serve state ref gateway.State, out ref Output, payload str = {
 
 -- A selected START owns the gateway turn through both operations. No
 -- COLLECT can reach init between publishing the pair and starting it.
--- Home can only replace an exact target with a selected runtime (other).
+-- A selected runtime belongs only to an exact restart. New Home runs
+-- are ordinary clients without service grants or a custom RAM share.
+-- Never let a preview reuse the writer or data of an ordinary start.
 fn link state ref gateway.State, out ref Output, payload str, q ref Request -> int = {
   if payload.len != HEADER || load u32 payload 0 != BUILD || load u32 payload 8 != 0 then return INVALID
   let flags = load u32 payload 4
-  if flags != LINK && flags != LINK | std.gateway.SOURCE_BUILD_PINNED then return INVALID
-  if out.homeGeneration != 0 && (flags != LINK || payload[784] == 0) then return INVALID
+  let draft = flags == DRAFT
+  if flags != LINK && flags != LINK | std.gateway.SOURCE_BUILD_PINNED && !draft then return INVALID
+  if out.homeGeneration != 0 then {
+    if q.incarnation != 0 then {
+      if flags != LINK || payload[784] == 0 then return INVALID
+    } else {
+      if q.flags != std.gateway.CLIENT || q.size != 0 || payload[784] != 0 then return INVALID
+      if draft then {
+        var nonce = arr 32 byte
+        if q.name[0] != 0 || !randombytes nonce then return INVALID
+        let id = std.base58.encode nonce
+        std.blit q.name[0..8] "preview-"
+        std.blit q.name[8..8 + id.len] id
+      }
+    }
+  } else if draft then return INVALID
   for i in 0..32 { if q.hash[i] != 0 then return INVALID }
   let r = call state out payload
   if r.status != 0 then return if r.status < 0 then r.status else INIT_E_BUILD

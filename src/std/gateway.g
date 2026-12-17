@@ -97,7 +97,7 @@ fn ends first ref Boot, second ref Boot -> opt Home = {
 -- The records of cell/agent.h: a header, then size bytes.
 type Header = rec kind MessageKind, size u32
 
-type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgRun#27 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgRunOutcome#124 | MsgShareChanged#125 | MsgStarted#126
+type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgShareChanged#125 | MsgStarted#126
 
 -- A MsgError's reasons: a type the gateway does not know, a size not the
 -- type's, a request the gateway serves the port and not a home, a thread
@@ -220,6 +220,31 @@ fn start g ref Gateway, hash arr 32 byte, label str, client bool -> bool = {
   send g.out (encode a)
 }
 
+-- Select and start a graphical client in one gateway turn. An empty
+-- program selects the retained source hash in where. A draft includes
+-- its session, branch and the digest of its base and working tree.
+fn launch g ref Gateway, program str, where str, session str, revision arr 32 byte -> bool = {
+  var a = AskSource { kind = MsgSource, op = SourceBuild, flags = SOURCE_LINK, base = revision }
+  if !address (ref a) session where program "" then return false
+  var q = AskStart { kind = MsgStart, size = 272 + 1376, flags = CLIENT }
+  if session.len > 0 then a.flags = a.flags | SOURCE_IF_SESSION else if program.len == 0 then {
+    if where.len != 64 then return false
+    a.flags = a.flags | SOURCE_BUILD_PINNED
+    blit q.label[0..7] "source-"
+    blit q.label[7..71] where
+  } else {
+    let n = program.len
+    if n + 1 + where.len >= 191 then return false
+    blit q.label[0..n] program
+    q.label[n] = 64
+    blit q.label[n + 1..n + 1 + where.len] where
+  }
+  var packet = arr 1656 byte
+  blit packet[0..280] (encode q)
+  blit packet[280..1656] (encode a)[8..1384]
+  send g.out (encode packet)
+}
+
 -- Home's targeted START. Init supplies the original label and launch
 -- options only while this exact incarnation is still running.
 type AskRestart = rec
@@ -271,6 +296,7 @@ type SourceOp = enum#u32 SourceOpen#1 | SourceSessions#2 | SourceAbort#3 | Sourc
 const SOURCE_AFTER u32 = 1
 const SOURCE_SESSION u32 = 4
 const SOURCE_NAMESPACE u32 = 128
+const SOURCE_TREE u32 = 16384
 const SOURCE_REFS u32 = 8192
 const SOURCE_RESUME u32 = 4096
 const SOURCE_IF_ROOT u32 = 16
@@ -396,13 +422,8 @@ fn asked m str -> opt Asked = {
 -- requests (cell/agent.h, AGENT_CELLS_CHANGED): the cells changed, a cell
 -- started through the gateway or one ended; or a source operation of the
 -- agent port's wrote the graph at where, a ref or a session, empty when it
--- wrote at more than one before the home took the news; or what became of
--- a run the home asked for (run, below), its id, its RunStatus, the
--- cell it started and the text the Mac said, the build's lines when it
--- failed. Never an answer: a home reads it beside them and asks again for
--- what it shows.
---   told m str -> opt Told                     Cells, Source where, or Ran q text
-type Told = enum Cells | Source where arr byte | Ran q Outcome, text arr byte | ShareChanged
+-- wrote at more than one before the home took the news.
+type Told = enum Cells | Source where arr byte | ShareChanged
 
 fn told m str -> opt Told = {
   let k = kind m
@@ -414,57 +435,8 @@ fn told m str -> opt Told = {
     while n < 72 && p[n] != 0 { n = n + 1 }
     return Some Source { copy p[0..n] }
   }
-  if k == u32 MsgRunOutcome && p.len >= 24 && p.len <= 24 + RAN_TEXT_MAX then if let q = decode Outcome p[0..24] then return Some Ran { q, copy p[24..p.len] }
   None
 }
-
--- Home's Run (cell/agent.h, AGENT_RUN; docs/home.md 7): a program of the
--- source graph, as lang names it, tests.clicker.main, built at where, a
--- ref or a session, on the Mac, which has the compiler, and started as the
--- compositor's client under <program>@<where>. The gateway passes it to
--- the Mac's agent service and answers at once; what became of it comes
--- later, unasked, as told's Ran with the id the MsgDone gave.
---   run g ref Gateway, program str, where str -> bool
---                                              MsgDone, the run's id, or SYS_E_INVALID,
---                                              -1, when the gateway has no agent port,
---                                              or RUN_OUT while the run asked before
---                                              has had no outcome: one at a time;
---                                              false for a field too long
-type AskRun = rec
-  kind MessageKind,
-  size u32,
-  id u32,
-  reserved u32,
-  program arr 128 byte,
-  where arr 72 byte
-
--- SYS_E_FULL (cell/sys.h), as a MsgRun's MsgDone: a run is out already.
-const RUN_OUT int = -5
-
-fn run g ref Gateway, program str, where str -> bool = {
-  if program.len >= 128 || where.len >= 72 then return false
-  var a = AskRun { kind = MsgRun, size = 208 }
-  blit a.program[0..program.len] program
-  blit a.where[0..where.len] where
-  send g.out (encode a)
-}
-
--- struct agent_ran: what became of the run of id; status RunStarted with
--- the cell, RunFailed with the reason in the text, RunNoService when no
--- agent service on the Mac runs programs. Keep the status word so a new
--- runner status can still complete the matching run in Home.
-type Outcome = rec
-  id u32,
-  status u32,
-  cell u32,
-  reserved u32,
-  incarnation u64
-
-type RunStatus = enum#u32 RunStarted#0 | RunFailed#1 | RunNoService#2
-
--- A Ran's text at most: one message, 4000 bytes, less a record's header and
--- the struct (cell/agent.h, AGENT_RAN_TEXT_MAX).
-const RAN_TEXT_MAX int = 3968
 
 -- A Say's author, to its NUL.
 fn authorname q ThreadSay -> arr byte = {

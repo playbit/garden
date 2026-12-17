@@ -153,7 +153,10 @@ fn toolbar c int = {
     }
     ui.box { w = ui.FILL, padx = 8 } { ui.cut (tipname tip) look.GREY ui.End }
     if paused && controls && tool 3 ui.icons.Stop (ref over) && !busy then data.stop cell.id
-    if cell.program.len > 0 && tool 1 ui.icons.BookOpen (ref over) then showsource c
+    let preview = editor.preview cell.id cell.incarnation
+    if preview >= 0 then {
+      if look.button 814 "Show Source" false then editor.inspect preview
+    } else if cell.program.len > 0 && tool 1 ui.icons.BookOpen (ref over) then showsource c
     if controls && cell.state != data.Stopped then {
       if paused then {
         if tool 4 ui.icons.Play (ref over) && !busy then data.resume cell.id

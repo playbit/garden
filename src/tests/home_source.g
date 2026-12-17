@@ -65,7 +65,32 @@ fn main = {
   fragmented ()
   reusedslot ()
   runtimebuilt ()
+  launches ()
   print "home_source: old and current AP source links resolved\n"
+}
+
+-- Independent runs queue together. A late shared start cannot finish
+-- a newly opened dialog. Slot reuse never transfers a preview's source.
+fn launches = {
+  use sys.home sys.home.real sys.home.sharing sys.home.editor
+  real.nasks = 0
+  assert real.queue real.AskRun 0 "a.main" "main" ""
+  assert real.queue real.AskRun 0 "b.main" "main" ""
+  assert real.nasks == 2
+  let old = real.Ask { kind = real.AskRun, cell = sharing.generation }
+  sharing.close ()
+  sharing.phase = sharing.Building
+  sharing.answer old (-1) "" "late failure"
+  sharing.answer old 7 "" ""
+  assert sharing.phase == sharing.Building
+  push editor.previews editor.Preview { cell = 7, incarnation = 11 }
+  real.nfresh = 1
+  real.fresh[0] = home.data.Cell { id = 7, incarnation = 11 }
+  editor.refresh ()
+  assert editor.preview 7 11 == 0
+  real.fresh[0].incarnation = 12
+  editor.refresh ()
+  assert editor.preview 7 12 == -1 && editor.previews.len == 0
 }
 
 -- An exit queued for a former occupant must leave Source connected.
@@ -243,7 +268,7 @@ fn continuedheader first str = {
 fn fragmented = {
   use sys.gateway.home std.gateway
   home.attach false
-  assert !home.allowed (u32 gateway.MsgStart) "" && !home.allowed (u32 gateway.MsgRun) ""
+  assert !home.allowed (u32 gateway.MsgStart) ""
   var port = sys.gateway.Output { homeGeneration = home.generation }
   var out = sys.gateway.Output { homeGeneration = home.generation }
   var part = arr 4000 byte

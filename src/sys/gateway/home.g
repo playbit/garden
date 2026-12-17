@@ -10,8 +10,6 @@ const LONG_MAX int = 8 + 1376 + std.gateway.NAMESPACE_MAX
 
 const STASH int = 16
 const ANSWER_MAX u32 = 4096
-const RAN u32 = 28
-const RUN_ASKED u32 = 123
 
 global active bool
 global management bool
@@ -40,18 +38,13 @@ global relaykind u32
 global relaysize u32
 global left u32
 global owed int
-global nextid u32
-global running u32
-global runGeneration int
 global changed bool
 global shared bool
 global wrote bool
 global where arr 72 byte
-global outcome arr 3992 byte
-global resultsize int
 
 -- Only init can name a trusted Home. A root-supplied link cannot
--- launch through init or forward a run to the operator.
+-- launch through init.
 fn attach trusted bool = {
   assert !active
   management = trusted
@@ -127,11 +120,9 @@ fn tell = {
   if changed then append (u32 std.gateway.MsgCellsChanged) ""
   if shared then append (u32 std.gateway.MsgShareChanged) ""
   if wrote then append (u32 std.gateway.MsgSourceChanged) where
-  if resultsize > 0 then append (u32 std.gateway.MsgRunOutcome) outcome[0..resultsize]
   changed = false
   shared = false
   wrote = false
-  resultsize = 0
 }
 
 fn cancel = {
@@ -156,18 +147,17 @@ fn close port ref Output = {
   changed = false
   shared = false
   wrote = false
-  resultsize = 0
 }
 
 -- Source operations that transfer files, blobs, executable bytes or
 -- export a published closure belong to the operator port.
--- Home may build a runtime by hash. Linking is part of a targeted START.
+-- Home may build a runtime by hash. Linking is part of a checked START.
 fn allowed kind u32, p str -> bool = {
   use std.gateway
   let op = if let k = decode gateway.MessageKind (encode kind) then k else return false
   match op {
     gateway.MsgPing | gateway.MsgCells | gateway.MsgCaps | gateway.MsgTree | gateway.MsgSpaces | gateway.MsgLog => true
-    gateway.MsgStop | gateway.MsgStart | gateway.MsgBinaries | gateway.MsgRun | gateway.MsgPause | gateway.MsgResume => management
+    gateway.MsgStop | gateway.MsgStart | gateway.MsgBinaries | gateway.MsgPause | gateway.MsgResume => management
     gateway.MsgSource => {
       if p.len < 4 then return true
       match load u32 p 0 {
@@ -181,65 +171,16 @@ fn allowed kind u32, p str -> bool = {
   }
 }
 
-fn terminated text str -> bool = {
-  for b in text { if b == 0 then return true }
-  false
-}
-
-fn run port ref Output, homeout ref Output, payload str = {
-  let kind = u32 std.gateway.MsgRun
-  if payload.len != 208 then {
-    bad homeout kind (u32 payload.len) std.gateway.ErrorSize
-    return
-  }
-  if load u32 payload 4 != 0 || !terminated payload[8..136] || !terminated payload[136..208] then {
-    done homeout kind (-1)
-    return
-  }
-  if port.channel then { } else {
-    done homeout kind (-1)
-    return
-  }
-  if running != 0 then {
-    done homeout kind (-5)
-    return
-  }
-  nextid = nextid + 1
-  if nextid == 0 then nextid = 1
-  running = nextid
-  runGeneration = generation
-  var request = arr 208 byte
-  std.blit request payload
-  store request 0 running
-  emit port RUN_ASKED request
-  done homeout kind (int running)
-}
-
 fn port out ref Output, kind u32, payload str -> bool = {
-  use std.gateway
   let n = u32 payload.len
-  if kind == RAN then {
-    if payload.len < 24 || payload.len > 24 + gateway.RAN_TEXT_MAX then {
-      bad out kind n gateway.ErrorSize
-    } else {
-      let matched = running != 0 && load u32 payload 0 == running
-      if matched then running = 0
-      if active && (!matched || runGeneration == generation) then {
-        std.blit outcome[0..payload.len] payload
-        resultsize = payload.len
-      }
-      done out kind 0
-    }
-    return true
-  }
   if kind < 23 || kind > 26 then return false
   let valid = match kind {
     23 => payload.len == 0
     24 => payload.len == 16
-    25 => payload.len > 40 && payload.len <= 40 + gateway.THREAD_TEXT_MAX
-    _ => payload.len >= 8 && payload.len <= 8 + gateway.THREAD_TEXT_MAX
+    25 => payload.len > 40 && payload.len <= 40 + std.gateway.THREAD_TEXT_MAX
+    _ => payload.len >= 8 && payload.len <= 8 + std.gateway.THREAD_TEXT_MAX
   }
-  if !valid then bad out kind n gateway.ErrorSize else if !active || requests == STASH || count == SLOTS then bad out kind n gateway.ErrorNoHome else if 8 + payload.len > OUT_SIZE - tail then done out kind (-5) else {
+  if !valid then bad out kind n std.gateway.ErrorSize else if !active || requests == STASH || count == SLOTS then bad out kind n std.gateway.ErrorNoHome else if 8 + payload.len > OUT_SIZE - tail then done out kind (-5) else {
     append kind payload
     relaykind = kind
     relaysize = n
@@ -297,16 +238,12 @@ fn stashed -> opt arr byte = {
   Some (copy saved[idx].bytes[0..saved[idx].size])
 }
 
-fn record port ref Output, homeout ref Output, msg str -> opt arr byte = {
+fn record homeout ref Output, msg str -> opt arr byte = {
   let kind = load u32 msg 0
   let p = msg[8..msg.len]
   if !allowed kind p then {
-    let reason = if kind == 0 || kind > RAN then std.gateway.ErrorType else std.gateway.ErrorHome
+    let reason = if kind == 0 || kind > u32 std.gateway.MsgLog then std.gateway.ErrorType else std.gateway.ErrorHome
     bad homeout kind (u32 p.len) reason
-    return None
-  }
-  if kind == u32 std.gateway.MsgRun then {
-    run port homeout p
     return None
   }
   Some (copy msg)
@@ -342,7 +279,7 @@ fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
       return None
     }
     let n = int (load u32 msg 4) + 8
-    if n == msg.len then return record port homeout msg
+    if n == msg.len then return record homeout msg
     let namespace = msg.len >= 12 && load u32 msg 0 == u32 gateway.MsgSource && load u32 msg 8 == u32 gateway.SourceReplaceAll
     let limit = if namespace then LONG_MAX else 8 + 1376 + gateway.LONG_TEXT_MAX
     if n < msg.len || n > limit then {
@@ -361,5 +298,5 @@ fn request msg str, port ref Output, homeout ref Output -> opt arr byte = {
   have = have + msg.len
   if have < want then return None
   want = 0
-  record port homeout assembly[0..have]
+  record homeout assembly[0..have]
 }

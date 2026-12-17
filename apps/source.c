@@ -933,7 +933,7 @@ static int export_cached(
     return INIT_E_NOBINARY;
 }
 
-static int source_build(struct graph* g, const struct source_request* q) {
+static int source_build(struct graph* g, const struct source_request* q, const uint8_t* draft) {
     if (!compiler && !info_ready) {
         out_put(g->err, "source: build port unavailable\n");
         return 2;
@@ -952,6 +952,7 @@ static int source_build(struct graph* g, const struct source_request* q) {
                        && share_walk(g, pinned_root, &closure, found) == SHARE_OK
                    ? 0
                    : 2)
+        : draft ? graph_tree_read(g, draft, 0)
         : graph_where_get(g, q->where, &snapshot)
             ? graph_tree_read(g, snapshot.root, 0)
             : 2;
@@ -1578,7 +1579,9 @@ static int request_fields(const struct source_request* q) {
         u = F_WHERE | F_NAME;
     }
     if (q->kind == SOURCE_BUILD) {
-        if (q->flags & SOURCE_RUNTIME) {
+        if (q->flags == (SOURCE_LINK | SOURCE_IF_SESSION)) {
+            flags = SOURCE_LINK | SOURCE_IF_SESSION;
+        } else if (q->flags & SOURCE_RUNTIME) {
             flags = SOURCE_RUNTIME | SOURCE_IF_ROOT;
             u = F_WHERE;
         } else if (q->flags & SOURCE_BUILD_PINNED) {
@@ -1593,6 +1596,10 @@ static int request_fields(const struct source_request* q) {
             return 0;
         flags |= SOURCE_NAMESPACE;
         u = F_WHERE | F_NAME0;
+        if (q->flags == (SOURCE_NAMESPACE | SOURCE_TREE)) {
+            flags = SOURCE_NAMESPACE | SOURCE_TREE;
+            u = F_NAME0;
+        }
     }
     if (q->kind == SOURCE_OPEN)
         flags = SOURCE_RESUME;
@@ -1616,7 +1623,7 @@ static int request_fields(const struct source_request* q) {
                    || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
     return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
         && q->text <= SOURCE_TEXT_MAX
-        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT | SOURCE_IF_SESSION)) != 0)
+        && ((q->flags & (SOURCE_BASE | SOURCE_IF_ROOT | SOURCE_IF_SESSION | SOURCE_TREE)) != 0)
                == !zero(q->base, sizeof q->base)
         && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
         && (has_session || q->session[0] == 0)
@@ -2098,6 +2105,8 @@ static int64_t run(const struct source_request* q) {
                 "The source session no longer matches the expected ref, base and draft tree.\n");
             return SOURCE_CHANGED;
         }
+        if (q->kind == SOURCE_BUILD)
+            return source_build(g, q, s.root);
         if (q->kind == SOURCE_DIFF) {
             /* A concurrent commit can move the ref without changing the draft. */
             char base[65];
@@ -2149,11 +2158,12 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_CONFLICTS: return graph_conflicts(g, q->session);
         case SOURCE_SHOW:
             return (q->flags & SOURCE_NAMESPACE)
-                     ? graph_namespace(g, read_at, q->name)
+                     ? graph_namespace(
+                           g, read_at, q->name, (q->flags & SOURCE_TREE) ? q->base : NULL)
                      : graph_show(g, read_at, q->name, q->columns);
         case SOURCE_LIST:  return graph_list(g, read_at, q->name[0] != 0 ? q->name : NULL);
         case SOURCE_FIND:  return graph_find(g, q->where, q->name, q->flags & SOURCE_REFS);
-        case SOURCE_BUILD: return source_build(g, q);
+        case SOURCE_BUILD: return source_build(g, q, NULL);
         case SOURCE_CHECK: return graph_check(g, read_at);
         case SOURCE_HASH:
             if (q->flags == SOURCE_BUILD_PINNED)
@@ -2416,7 +2426,7 @@ void cell_main(const struct sys_boot_info* boot) {
                 if (failure)
                     out_printf(&sink_err, "source: %s\n", failure);
                 else
-                    status = source_build(&graph, NULL);
+                    status = source_build(&graph, NULL, NULL);
             }
             /* A failed private build can also have tried to pin a root. */
             if (store_settle(&before) != 0)
