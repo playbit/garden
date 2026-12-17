@@ -61,11 +61,30 @@ fn fetch q ref std.quic.Service, ip arr 4 byte, origin ref std.http3.Origin, ca 
     if n == 0 then break
     offset = offset + n
   }
+  if offset != size || !std.ap.equal (sha256 bytes[0..offset]) key then return false
+  if mode == Ordinary then {
+    -- Keep SETTINGS and the critical streams across the key update.
+    if !http3.peer.check done then return false
+    var second = try http3.peer.next done
+    if !http3.get second origin key then return false
+    var response = http3.Body { reader = std.ap.Reader { deadline = monotime () + 15sec, idle = 5sec }, expected = size }
+    var used = 0
+    loop {
+      let n = http3.read response second bytes[used..bytes.len]
+      if n < 0 then return false
+      if n == 0 then break
+      used = used + n
+    }
+    if used != size || !std.ap.equal (sha256 bytes[0..used]) key then return false
+    print "h3_client: verified second GET on the same connection\n"
+  }
   let start = monotime ()
-  http3.peer.finish done 0x100
+  if mode == Ordinary then {
+    assert !http3.peer.check done
+  } else http3.peer.finish done 0x100
   if !try await peer then return false
   print "h3_client: completion " ((monotime () - start) / 1us) " us\n"
-  offset == size && std.ap.equal (sha256 bytes[0..offset]) key
+  true
 }
 
 fn run startup wchan std.quic.Request, ip arr 4 byte, url str, ca str, id arr 32 byte = {

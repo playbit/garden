@@ -33,7 +33,7 @@ enum quic_op {
     QUIC_ACCEPT_UNI,  /* waits up to 200 ms for a peer unidirectional stream */
     QUIC_SEND_STATUS, /* observe the send direction without writing bytes */
     QUIC_DRAIN,       /* one-way: finish outstanding and future input waits on queued input */
-    QUIC_INTERRUPT    /* one-way: wake this stream's outstanding WAIT_READ with AGAIN */
+    QUIC_INTERRUPT    /* one-way: wake an outstanding WAIT_READ or ACCEPT_UNI */
 };
 
 enum quic_status {

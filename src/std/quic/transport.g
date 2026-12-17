@@ -116,7 +116,9 @@ fn idletimeout peer int -> int = (if peer > 0 && peer < IDLE_MS then peer else I
 fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int, cached ref handshake.Ticket, prefix str -> Status = {
   if prefix.len > s.prefix.len then return Invalid
   if name.len == 0 || name.len > 253 || alpn.len == 0 || alpn.len > 63 || ca.len == 0 || ca.len > 3972 || entropy.len != (if tls.requireshybrid alpn then 152 else 120) || now < 0 then return Invalid
+  let bank = s.stream.bank
   s = State { result = Again, peersize = 12, begun = now, lastrecv = now, idle = idletimeout 0, probe = -1, prefixid = -1 }
+  s.stream.bank = bank
   blit s.original entropy[64..76]
   blit s.peer[0..s.peersize] s.original
   blit s.local entropy[76..88]
@@ -124,11 +126,11 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
   var p = 0
   param b p 1 IDLE_MS
   param b p 3 1452
-  param b p 4 65536
-  param b p 5 8192
-  param b p 6 8192
+  param b p 4 streams.RXDATA
+  param b p 5 streams.RXWINDOW
+  param b p 6 streams.RXWINDOW
   if same alpn "h3" then {
-    param b p 7 8192
+    param b p 7 streams.RXWINDOW
     param b p 9 4
   } else param b p 8 4
   packet.put b p 12

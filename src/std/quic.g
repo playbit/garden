@@ -2,7 +2,7 @@
 
 -- Authenticated QUIC connections and ordered streams. A
 -- connection and each stream allow one outstanding reply. The one-way
--- Drain ends connection input. Interrupt wakes a stream read.
+-- Drain ends connection input. Interrupt wakes a stream read or connection accept.
 -- Separate streams can use separate coroutines.
 type Op = enum#u32 Connect#1 | Open#2 | Accept#3 | Write#4 | Read#5 | Fin#6 | Reset#7 | WaitRead#8 | ConnectOpen#9 | Close#10 | WaitRetry#11 | OpenUni#12 | AcceptUni#13 | SendStatus#14 | Drain#15 | Interrupt#16
 

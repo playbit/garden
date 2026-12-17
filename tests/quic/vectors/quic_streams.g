@@ -91,26 +91,33 @@ fn flow = {
   assert control 16 2000 0 0 && control 16 1 0 0
   let third = std.quic.streams.next st
   assert third.len <= std.quic.streams.FRAME_MAX && st.sentbytes == 1724
-  assert payload 0 8191 "x" false
-  assert !payload 0 8192 "y" false
+  let window = std.quic.streams.RXWINDOW
+  let limit = std.quic.streams.RXDATA
+  let advanced = window + 16384
+  assert payload 0 (window - 1) "x" false
+  assert !payload 0 window "y" false
   assert payload 0 0 data false
   assert same (std.quic.streams.read st 0).bytes data
   let more = std.quic.streams.next st
-  assert more[0] == 14 && st.recvlimit == 65536 && st.slots[0].rxlimit == 8192
-  assert payload 0 2048 data false
-  assert same (std.quic.streams.read st 0).bytes data
+  assert more[0] == 14 && st.recvlimit == limit && st.slots[0].rxlimit == window
+  for i in 1..8 {
+    assert payload 0 (2048 * i) data false
+    assert same (std.quic.streams.read st 0).bytes data
+  }
+  assert (std.quic.streams.next st)[0] == 16
   let maxstream = std.quic.streams.next st
   assert maxstream[0] == 17
-  assert st.recvlimit == 65536 && st.slots[0].rxlimit == 12288
-  assert payload 0 12287 "z" false
-  assert st.recvbytes == 12288
-  assert payload 0 12287 "z" false && st.recvbytes == 12288
-  assert control 4 0 55 12288 && st.recvcredit == 77824
+  assert st.recvlimit == limit + 16384 && st.slots[0].rxlimit == advanced
+  assert payload 0 (advanced - 1) "z" false
+  assert st.recvbytes == advanced
+  assert payload 0 (advanced - 1) "z" false && st.recvbytes == advanced
+  assert control 4 0 55 advanced && st.recvcredit == limit + advanced
   assert (std.quic.streams.read st 0).status == std.quic.StreamReset
-  assert control 4 0 55 12288 && st.recvcredit == 77824
-  assert !control 4 0 55 12287
+  assert control 4 0 55 advanced && st.recvcredit == limit + advanced
+  assert !control 4 0 55 (advanced - 1)
   assert control 5 0 81 0 && !std.quic.streams.needed st third
   assert std.quic.streams.finish st 0 == std.quic.StreamReset
+  assert (std.quic.streams.next st)[0] == 16 && st.recvlimit == limit + advanced
   let r = std.quic.streams.next st
   assert r[0] == 4 && std.quic.streams.needed st r
   std.quic.streams.release st 0
@@ -123,18 +130,19 @@ fn flow = {
 fn credit = {
   use std.quic
   start ()
+  let limit = quic.streams.RXDATA
   st.recvcredit = st.recvlimit + 16383
   assert (quic.streams.next st).len == 0
   st.recvcredit = st.recvcredit + 1
-  assert (quic.streams.next st)[0] == 16 && st.recvlimit == 81920
-  st.recvbytes = st.recvlimit - 8193
+  assert (quic.streams.next st)[0] == 16 && st.recvlimit == limit + 16384
+  st.recvbytes = st.recvlimit - quic.streams.RXWINDOW - 1
   st.recvcredit = st.recvcredit + 1
   assert (quic.streams.next st).len == 0
   st.recvbytes = st.recvbytes + 1
-  assert (quic.streams.next st)[0] == 16 && st.recvlimit == 81921
+  assert (quic.streams.next st)[0] == 16 && st.recvlimit == limit + 16385
   st.recvbytes = st.recvlimit
   st.recvcredit = st.recvcredit + 1
-  assert (quic.streams.next st)[0] == 16 && st.recvlimit == 81922
+  assert (quic.streams.next st)[0] == 16 && st.recvlimit == limit + 16386
   assert (quic.streams.next st).len == 0
 }
 
@@ -218,8 +226,8 @@ fn concurrency = {
   let r = std.quic.streams.next st
   let stop = std.quic.streams.next st
   assert r[0] == 4 && stop[0] == 5
-  assert !payload 17 8192 "x" false
-  assert control 4 17 0 8192 && !std.quic.streams.needed st stop
+  assert !payload 17 std.quic.streams.RXWINDOW "x" false
+  assert control 4 17 0 std.quic.streams.RXWINDOW && !std.quic.streams.needed st stop
   assert !control 18 0x1000000000000001 0 0
   var cursor = 0
   var malformed = arr 4 byte
@@ -257,7 +265,27 @@ fn unidirectional = {
   assert quic.streams.sendstatus st 0 == quic.StreamReset
 }
 
+-- Two connections can use the same stream slot. Neither the other
+-- connection nor a later occupant can supply a missing byte.
+fn isolation = {
+  use std.quic
+  start ()
+  assert quic.streams.open st == 0 && payload 0 0 "a" false
+  var other = quic.streams.State { bank = 1 }
+  quic.streams.init other
+  quic.streams.configure other 100 100 100 1
+  assert quic.streams.open other == 0
+  assert quic.streams.incoming other 0 0 "b" false false == 0
+  assert same (quic.streams.read st 0).bytes "a"
+  quic.streams.init other
+  quic.streams.configure other 100 100 100 1
+  assert quic.streams.open other == 0
+  assert quic.streams.incoming other 0 1 "c" false false == 0
+  assert (quic.streams.read other 0).status == quic.Again
+}
+
 fn main = {
+  isolation ()
   unidirectional ()
   delivery ()
   flow ()

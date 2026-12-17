@@ -43,7 +43,8 @@ fn setup id int = {
   s.loss.confirmed = true
   s.loss.validated = true
   quic.streams.init s.stream
-  quic.streams.configure s.stream 65536 8192 8192 1
+  s.stream.bank = id
+  quic.streams.configure s.stream quic.streams.RXDATA quic.streams.RXWINDOW quic.streams.RXWINDOW 1
   assert quic.streams.open s.stream == 0
 }
 
@@ -116,7 +117,7 @@ fn schedule initial int = {
     if got.status == quic.StreamReset || got.status == quic.Eof then {
       let final = if cancel then tx.sentbytes else model.len
       check (if cancel then reset && got.status == quic.StreamReset else got.status == quic.Eof && read == model.len) tick
-      check (rx.slots[0].final == final && rx.recvbytes == final && rx.recvcredit == 65536 + final) tick
+      check (rx.slots[0].final == final && rx.recvbytes == final && rx.recvcredit == quic.streams.RXDATA + final) tick
       if cancel && !tx.slots[0].resetacked || !cancel && (!tx.slots[0].finacked || tx.slots[0].acked != model.len) then continue
       -- A second terminal frame that agrees is harmless. A different
       -- final size is FINAL_SIZE_ERROR even after EOF or remote reset.
@@ -133,7 +134,7 @@ fn schedule initial int = {
       return
     }
     check (got.status == quic.Again || got.status == quic.Ok) tick
-    check (rx.recvcredit == 65536 + read) tick
+    check (rx.recvcredit == quic.streams.RXDATA + read) tick
   }
   check false 2048
 }

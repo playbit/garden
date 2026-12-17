@@ -613,68 +613,82 @@ fn providerid p ref Profile -> std.fs.Digest = {
   sha256 identity
 }
 
-fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open -> bool = {
+-- Public GETs are serialized by the filesystem. Keep one connection
+-- for this boot's read origin and trust anchor (see sameendpoint).
+type ReadSession = rec owner std.http3.peer.Completion, worker task bool
+
+type Reads = rec session opt ReadSession
+
+-- A stale connection can fail between GETs. Retry once on a fresh
+-- connection only before offering a body to the filesystem.
+fn readobject q ref std.quic.Service, p ref Profile, open ref fs.transfer.Open, reads ref Reads -> bool = {
+  use std.http3 std.quic
   let url = p.readbase
-  if open.size < 0 || url.len == 0 || open.base.len > 0 && !std.ap.equal open.base url then return false
-  if let origin = std.http3.base url then {
-    var o = origin
-    var ip = arr 4 byte
-    if std.quic.x509.matches p.name[0..p.namesize] o.host then ip = p.ip
-    let ca = if p.readcasize > 0 then p.ca[p.casize..p.casize + p.readcasize] else p.ca[0..p.casize]
-    let _, connection = std.quic.connect q ip o.port o.host "h3" ca
-    if let c = connection then {
-      var conn = c
-      if let control = std.http3.control conn then {
-        let _, stream = std.quic.firststream conn
-        if let selected = stream then {
-          var s = selected
-          if std.http3.get s o open.digest then {
-            let done, peer = std.http3.peer.start conn control
-            return sendbody open s url done peer
-          }
-        }
-      }
+  if open.size < 0 || url.len == 0 || open.base.len != 0 && !std.ap.equal open.base url then return false
+  var origin = if let value = http3.base url then value else return false
+  if let cached = reads.session then {
+    var session = cached
+    if let opened = http3.peer.next session.owner then {
+      var s = opened
+      if http3.get s origin open.digest && sendbody open s url session reads then return true
     }
   }
-  false
+  var ip = arr 4 byte
+  if quic.x509.matches p.name[0..p.namesize] origin.host then ip = p.ip
+  let ca = if p.readcasize > 0 then p.ca[p.casize..p.casize + p.readcasize] else p.ca[0..p.casize]
+  let _, connection = quic.connect q ip origin.port origin.host "h3" ca
+  var conn = if let value = connection then value else return false
+  let control = if let value = http3.control conn then value else return false
+  let _, stream = quic.firststream conn
+  var s = if let value = stream then value else return false
+  if !http3.get s origin open.digest then return false
+  let owner, worker = http3.peer.start conn control
+  sendbody open s url ReadSession { owner, worker } reads
 }
 
 -- One channel message fits the cross-cell inline limit. A dropped reader
 -- terminates the request and releases its QUIC connection on scope exit.
 -- Check the response before handing this origin to the filesystem. A
 -- retired HTTP endpoint may still serve a non-success status.
-fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte, outcome std.http3.peer.Completion, peer task bool -> bool = {
-  var body = std.http3.Body { reader = std.ap.Reader { deadline = monotime () + fs.transfer.TIMEOUT, idle = fs.transfer.TIMEOUT }, expected = open.size }
+-- A non-success HTTP status is a response, not a stale connection.
+fn sendbody open ref fs.transfer.Open, s ref std.quic.Stream, url buffer 1024 byte, current ReadSession, reads ref Reads -> bool = {
+  use fs.transfer std.http3.peer
+  var body = std.http3.Body { reader = std.ap.Reader { deadline = monotime () + transfer.TIMEOUT, idle = transfer.TIMEOUT }, expected = open.size }
   var bytes = arr 3844 byte
   let out, input = channel arr byte
-  var pending = fs.transfer.Offer { body = Some input }
+  var pending = transfer.Offer { body = Some input }
   var terminal = -1
   var offered = false
   var served = true
   loop {
     let n = std.http3.read body s bytes[4..bytes.len]
     if let reader = pending.body then {
-      if n < 0 && n != -2 then {
+      if n == -3 then {
+        let _ = send open.reply transfer.Offer { status = fs.blobs.Unavailable }
+        break
+      }
+      if n == -1 then {
         served = false
         break
       }
-      if !send open.reply fs.transfer.Offer { base = url, body = Some reader } then break
+      if !send open.reply transfer.Offer { base = url, body = Some reader } then break
       offered = true
     }
     if n <= 0 then {
       terminal = n
       break
     }
-    if !send out (fs.transfer.chunk n bytes) then break
+    if !send out (transfer.chunk n bytes) then break
   }
-  var done = outcome
-  std.http3.peer.finish done (if body.wireerror == 0 then u64 0x100 else body.wireerror)
-  var healthy = false
-  if let result = await peer then healthy = result
-  if offered then {
+  var session = current
+  if terminal == 0 && peer.check session.owner then {
+    reads.session = Some session
+  } else {
+    peer.finish session.owner (if body.wireerror == 0 then u64 0x100 else body.wireerror)
+    let healthy = if let result = await session.worker then result else false
     if terminal == 0 && !healthy then terminal = -1
-    let _ = send out (fs.transfer.chunk terminal bytes)
   }
+  if offered then { let _ = send out (transfer.chunk terminal bytes) }
   served
 }
 
@@ -710,17 +724,19 @@ fn uploadstream p ref Profile, open ref fs.transfer.Open -> bool = {
 
 -- HTTP/3 decoding owns its data stacks only while there is a read.
 -- The filesystem serializes transfer requests on this endpoint.
-fn fetchobject service std.quic.Service, profile Profile, request fs.transfer.Open -> int = {
+fn fetchobject service std.quic.Service, profile Profile, request fs.transfer.Open, previous Reads -> Reads = {
+  var reads = previous
   var q = service
   var p = profile
   var open = request
-  if !readobject q p open then {
+  if !readobject q p open reads then {
     let _ = send open.reply fs.transfer.Offer { status = fs.blobs.Unavailable }
   }
-  0
+  reads
 }
 
 fn blobstreams q std.quic.Service, requests rchan fs.transfer.Open -> int = {
+  var reads = Reads { }
   for request in requests {
     var open = request
     if open.upload then {
@@ -729,8 +745,10 @@ fn blobstreams q std.quic.Service, requests rchan fs.transfer.Open -> int = {
         let _ = send open.reply fs.transfer.Offer { status = fs.blobs.Unavailable }
       }
     } else {
-      let read = spawn coro fetchobject std.quic.Service { clone q.out } active open
-      let _ = await read
+      var prior = Reads { }
+      if let session = reads.session then prior.session = Some session
+      let read = spawn coro fetchobject std.quic.Service { clone q.out } active open prior
+      if let retained = await read then reads = retained else return 0
     }
   }
   0

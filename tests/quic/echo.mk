@@ -14,7 +14,7 @@ quic-echo-client quic-h3-client: $(APP_OBJS) cell/cell.ld $(APP_LANG)
 	  $(APP_LANG) build "$(QUIC_TEST_DIR)/src" fixture.main > "$(QUIC_TEST_DIR)/caller.c"; \
 	elif test -f "$(QUIC_TEST_DIR)/fixture.g"; then \
 	  mkdir -p "$(QUIC_TEST_DIR)/src/tests" "$(QUIC_TEST_DIR)/src/std" && \
-	  cp "$(QUIC_TEST_DIR)/fixture.g" src/prelude.g "$(QUIC_TEST_DIR)/src/" && \
+	  cp "$(QUIC_TEST_DIR)/fixture.g" src/prelude.g src/std.g "$(QUIC_TEST_DIR)/src/" && \
 	  cp src/std/quic.g "$(QUIC_TEST_DIR)/src/std/" && \
 	  cp src/tests/quic_echo.g "$(QUIC_TEST_DIR)/src/tests/" && \
 	  $(APP_LANG) build "$(QUIC_TEST_DIR)/src" fixture.main > "$(QUIC_TEST_DIR)/caller.c"; \
