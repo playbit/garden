@@ -48,6 +48,7 @@ fn start boot rchan std.gateway.Boot, first ref std.gateway.Boot = {
   } else {
     var h = try std.gateway.remote boot first
     var w = std.ui.windowon (clone h.out) (clone h.inbox)
+    let _ = std.ui.sendasset (clone w.out) (art.asset ())
     let app = spawn coro desktop h w None
     assert await app
   }
@@ -67,13 +68,17 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let icons = ui.icons.asset ()
   let iconname = icons.desc.hash
   let selected, copies = channel bool 1
-  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, icons, selected }) (Some commands)
+  let picked, picks = channel u32 16
+  activations = Some picks
+  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, icons, art.asset (), selected, picked }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }
   let app = spawn coro desktop h w (Some copies)
   assert await app
 }
+
+global activations opt rchan u32
 
 type Services = rec
   copies opt rchan bool,
@@ -102,7 +107,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   if let held = h.gateway then {
     var g = held
     data.live = true
-    if files.visible then files.prepare ()
+    if files.requests then files.prepare ()
     data.begin ()
     members { }
     serve w (ref g) (ref h) services
@@ -119,6 +124,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
       if frames == 1 then print "home: on screen\n"
     } else select {
       recv w.inbox m => std.ui.handle (try m)
+      recv activations picked => if let id = picked then frame.activate id else activations = None
       recv services.copies event => selection h services event
       recv services.clipboard packet => received h services packet
     }
@@ -216,7 +222,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv w.inbox m => std.ui.handle (try m)
         recv files.answers result => files.done result
         recv files.queries query => if let hash = query then files.resolve hash else files.queries = None
-        recv files.activated _ => files.activate ()
+        recv activations picked => if let id = picked then frame.activate id else activations = None
         recv g.inbox a => real.take g (try a)
         recv services.model m => if let packet = m then llm.take packet else {
           services.model = None
@@ -262,10 +268,6 @@ fn draw w ref std.ui.Window = {
 -- described before it is the one a Shift-Tab in its first goes to.
 fn screen = {
   use std.ui
-  if files.visible then {
-    files.view ()
-    return
-  }
   let modal = sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
   let buffered = ui.keyn
   let grabbed = ui.grabbing
@@ -274,42 +276,20 @@ fn screen = {
     ui.grabbing = false
   }
   data.wantthreads ()
+  data.wantcells ()
   data.landings ()
   reread ()
   pursue ()
   arrive ()
   remember ()
-  cell.showing = -1
-  let wantp = if panelopen then look.max 280 (look.min 320 (ui.winw / 6)) else 0
-  let wants = if sideopen then look.max 240 (look.min 320 (ui.winw / 6)) else 0
-  panelfits = look.max 280 (look.min 320 (ui.winw / 6)) + MAINMIN <= ui.winw
-  let pw = if panelfits then wantp else 0
-  sidefits = pw == wantp && look.max 240 (look.min 320 (ui.winw / 6)) + pw + MAINMIN <= ui.winw
-  let sw = if sidefits then wants else 0
-  let mw = look.max 0 (ui.winw - sw - pw)
-  panelshown = pw > 0
-  if !panelshown then {
-    if !modal then ui.letgo ()
-    menu = false
-  }
-  ui.box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
-    topbar sw mw pw
-    if sw == 0 then sidebar.drawings ()
-    ui.box { row = true, w = ui.FILL, h = ui.FILL } {
-      if sw > 0 then sidebar.view sw
-      ui.box { w = mw, h = ui.FILL, clip = true } {
-        if selected == PageSource || selected == PageNode then source.view mw else if selected == PageCell then cell.view selcell mw else nothing ()
-      }
-      if pw > 0 then panel.view pw
-    }
-  }
+  frame.desktop ()
   if modal then {
     ui.keyn = buffered
     ui.grabbing = grabbed
     ui.fieldbefore = 0
     keywish = HOMEKEYS
     if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else sharing.view ()
-  } else keys ()
+  }
 }
 
 -- The compositor directs pointer focus. Home explicitly focuses a client
@@ -321,45 +301,13 @@ const HOMEKEYS int = -1
 
 global keywish int = NOWISH
 
--- The cell whose picture the last description showed, and the cell Home
--- gave the keys to, -1 for none.
-global lastshown int = -1
-
-global keysat int = -1
-
--- The page of a cell that came selected (data.showcell), with the keys
--- when it is a run's of Home's.
+-- A Run still selects the inspector. Its client has its own window.
 fn arrive = {
   if data.showcell < 0 then return
   opencell data.showcell data.showinc
-  if data.givekeys then {
-    keywish = data.showcell
-    keysat = data.showcell
-  }
+  let c = data.cellindex data.showcell
+  if c >= 0 && data.cells[c].incarnation == data.showinc && data.cells[c].client && !data.cells[c].home then frame.open data.showcell
   data.showcell = -1
-  data.givekeys = false
-}
-
--- Give keys only to a visible client. Clear the composer caret on handoff
--- and reclaim focus when the client or its picture is gone.
-fn keys = {
-  if keywish >= 0 && cell.showing != keywish then {
-    keywish = NOWISH
-    keysat = -1
-  }
-  if keywish >= 0 && std.ui.focus != 0 then {
-    std.ui.letgo ()
-    std.ui.again ()
-  }
-  if keysat >= 0 && data.cellindex keysat < 0 then {
-    keysat = -1
-    if keywish == NOWISH then keywish = HOMEKEYS
-  }
-  if lastshown >= 0 && cell.showing != lastshown && keywish == NOWISH then {
-    keywish = HOMEKEYS
-    keysat = -1
-  }
-  lastshown = cell.showing
 }
 
 fn carry w ref std.ui.Window = {
@@ -367,11 +315,60 @@ fn carry w ref std.ui.Window = {
   keywish = NOWISH
 }
 
--- The main area when what is selected has no page yet: Data, Instances, a
--- machine.
-fn nothing = {
-  std.ui.box { w = std.ui.FILL, h = std.ui.FILL, pady = 24, color = look.WHITE, radius = look.CARDROUND } {
-    look.note "Nothing to show here yet."
+fn browser width int = {
+  use std.ui
+  let panelw = 1 + look.max 280 (look.min 320 (width / 5))
+  let sidew = look.max 212 (look.min 272 (width / 5))
+  panelfits = panelw + MAINMIN <= width
+  let pw = if panelfits && panelopen then panelw else 0
+  sidefits = sidew + pw + MAINMIN <= width
+  let sw = if sidefits && sideopen then sidew else 0
+  let mw = width - sw - pw
+  panelshown = pw > 0
+  if !panelshown then {
+    if ui.focus != 0 && frame.front () == frame.HOME && !sign_in.dialog && editor.phase == editor.Closed && sharing.phase == sharing.Closed then ui.letgo ()
+    menu = false
+  }
+  ui.box { w = ui.FILL, h = ui.FILL, color = look.CHROME } {
+    topbar sw mw pw
+    ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
+    ui.box { row = true, w = ui.FILL, h = ui.FILL } {
+      if sw > 0 then {
+        sidebar.view (sw - 1)
+        ui.rect { w = 1, h = ui.FILL, color = look.MENURULE }
+      }
+      ui.box { w = mw, h = ui.FILL, clip = true, color = look.WHITE } {
+        if selected == PageSource || selected == PageNode then source.view mw else if selected == PageCell then cell.view selcell else overview ()
+      }
+      if pw > 0 then {
+        ui.rect { w = 1, h = ui.FILL, color = look.MENURULE }
+        panel.view (pw - 1)
+      }
+    }
+  }
+}
+
+fn overview = {
+  use std.ui
+  ui.box { w = ui.FILL, h = ui.FILL, scroll = true, pad = 16, gap = 8 } {
+    if selected == PageData then {
+      ui.title "Data" look.BLACK
+      if files.requests then {
+        if look.button 109 "Open Drawings" false then frame.open frame.FILES
+      } else ui.para "No files are available here." look.DARKGREY
+    } else if selected == PageMachine then {
+      ui.title data.machines[selmachine].name look.BLACK
+      if !data.live || data.machines[selmachine].here then {
+        for i in 0..data.ncells {
+          if data.cells[i].machine == selmachine && look.link (200 + i) data.cells[i].label look.BLACK then selectcell data.cells[i].id
+        }
+      }
+    } else {
+      ui.title "Instances" look.BLACK
+      for i in 0..data.nmachines {
+        if look.link (100 + i) data.machines[i].name look.BLACK then selectmachine i
+      }
+    }
   }
 }
 
@@ -390,7 +387,7 @@ global panelshown bool = true
 
 -- ---- The top bar ----
 
--- Left to right, white on the ground: the sidebar's toggle, the Garden's
+-- Left to right: the sidebar's toggle, the Garden's
 -- name and back and forward, at the right end of the sidebar's width, or
 -- the arrows right after the toggle while the sidebar is collapsed; the
 -- breadcrumb from the main area's left edge; the thread slot from the
@@ -404,23 +401,17 @@ fn topbar sw int, mw int, pw int = {
       left = sw
       ui.box { row = true, w = sw, h = ui.FILL, across = ui.Center } {
         if toggler 1 false then flipside ()
-        ui.box { w = ui.FILL } {
-          if data.live then sign_in.control () else ui.cuttitle "Anne's Garden" look.ONCHROME ui.Start
-        }
+        ui.box { w = ui.FILL } { ui.cuttitle "My Garden" look.ONCHROME ui.Start }
         arrows ()
         ui.rect { w = 24 }
       }
     } else {
       if toggler 1 true then flipside ()
-      if data.live then {
-        left = left + sign_in.width ()
-        sign_in.control ()
-      }
       arrows ()
       ui.rect { w = 5 }
     }
-    let right = if pw > 0 then pw else look.min (slotw () + TOGGLEW) (look.max TOGGLEW (ui.winw - left))
-    crumbs (look.max 0 (ui.winw - left - right))
+    let right = if pw > 0 then pw else look.min (slotw () + TOGGLEW) (look.max TOGGLEW (sw + mw + pw - left))
+    crumbs (look.max 0 (sw + mw + pw - left - right))
     threadslot pw (right - TOGGLEW)
   }
 }
@@ -431,7 +422,7 @@ const TOGGLEW int = 32
 const ARROWW int = 32
 
 -- A toggle keyed k, a small upright rectangle outlined a unit wide in
--- white, filled while what it toggles is collapsed. True when pressed.
+-- black, filled while what it toggles is collapsed. True when pressed.
 fn toggler k int, filled bool -> bool = {
   use std.ui
   let p = ui.press k { w = TOGGLEW, h = look.TOPBAR, along = ui.Center, across = ui.Center } {
@@ -468,7 +459,7 @@ fn arrow k int, icon std.ui.icons.Icon, can bool -> bool = {
     return false
   }
   let p = ui.press k { w = ARROWW, h = ARROWW, along = ui.Center, across = ui.Center } {
-    ui.icon icon true
+    ui.icon icon false
   }
   p.clicked
 }
@@ -658,10 +649,10 @@ fn slot w int = {
       ui.again ()
     }
     first {
-      ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) true
+      ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.ThingsFilled) false
     }
     ui.box { w = ui.FILL } { ui.cuttitle th.name look.ONCHROME ui.Start }
-    if open then ui.icon ui.icons.Minus true
+    if open then ui.icon ui.icons.Minus false
     if panelshown then {
       ui.menu 1 (ref menu) { w = ui.FILL } {
         ui.rect { h = 2 }
@@ -711,7 +702,7 @@ fn threads = {
         ui.rect { w = ui.FILL, h = 2, color = look.MENURULE }
       }
     }
-    ui.press 9999 { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
+    ui.press 9999 { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.HOVER } { p =>
       if p.clicked then {
         menu = false
         choose PageSource
@@ -727,12 +718,12 @@ fn threads = {
 -- fit, and a dot when it has changes. A press makes it current.
 fn threadrow t int = {
   use std.ui
-  ui.press (t + 1) { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.DARKGREY } { p =>
+  ui.press (t + 1) { row = true, w = ui.FILL, h = MENUROW, padx = 6, gap = MENUGAP, across = ui.Center, radius = look.ROUND, hover = look.HOVER } { p =>
     if p.clicked then pickthread t
-    first { if t == current then ui.icon ui.icons.Checkmark true else look.blank () }
-    ui.icon ui.icons.ThingsFilled true
+    first { if t == current then ui.icon ui.icons.Checkmark false else look.blank () }
+    ui.icon ui.icons.ThingsFilled false
     ui.cuttitle data.threads[t].name (if t == current then look.ONCHROME else look.FAINTCHROME) ui.Start
-    if data.changecount t > 0 then look.dot true
+    if data.changecount t > 0 then look.dot false
   }
 }
 

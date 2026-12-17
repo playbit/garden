@@ -1184,13 +1184,12 @@ row to switch. **Rename** changes the selected name, including when it
 is an alias. **Make Desktop Alias** puts a shortcut in Desktop.
 **Duplicate** opens an independent copy in Drawings.
 
-The right square rolls a window up to its title bar. Click the bar to
-restore it with the same pen. On a narrow display, click the other
-title to switch between the list and the drawing. The left square on
-a drawing saves and closes its view. On My Garden the left square,
-like **Home**, returns to the regular browser. Choose **Drawings** in
-the sidebar to come back. When the sidebar is hidden, **Drawings**
-appears under the top bar. Use `drawings halt` to shut down.
+The square zooms the window. Click it again to restore its size.
+Drag the title to move or the lower right corner to resize. The cross
+on a drawing saves and closes its view. The cross on My Garden closes
+the file list. Choose **Drawings** in Home's sidebar to reopen it.
+Use **Window** to switch between Home, My Garden and the open drawing,
+including when one covers the others. Use `drawings halt` to shut down.
 
 ### Sketch with two local views
 

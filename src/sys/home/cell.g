@@ -1,19 +1,5 @@
--- sys.home.cell: the main area while a cell is selected (docs/home.md
--- 2): at its left the cell's picture, as wide as the main area leaves,
--- and at its right edge the inspector card: its toolbar, the cell's
--- state and Show Source, Pause, Resume and Terminate; its id, its label
--- and its program's memory; and its capabilities.
-
--- The card's width, and the ground between it and the picture; the card
--- the whole main area mw where that has no room for both, the picture
--- then left out. The page of a cell a Terminate or a Stop ended goes back
--- to the place before it once its row is gone, or to Instances.
-const CARDW int = 362
-
-const SPACE int = 8
-
-fn view id int, mw int = {
-  use std.ui
+-- The inspector belongs to Home. A client's picture belongs in its own window.
+fn view id int = {
   data.wantcell id
   let c = selectedrow ()
   if c < 0 && data.ended == id then {
@@ -23,38 +9,24 @@ fn view id int, mw int = {
       visit places[placeat]
     } else choose PageInstances
   }
-  ui.box { row = true, w = ui.FILL, h = ui.FILL } {
-    if mw > CARDW + SPACE then {
-      picture c
-      ui.rect { w = SPACE }
-    } else ui.rect { w = ui.FILL }
-    ui.box { w = look.min CARDW mw, h = ui.FILL, scroll = true, color = look.WHITE, radius = look.CARDROUND } {
-      if c < 0 then gone id else card c
-      if data.live then {
-        divider ()
-        logview ()
-      }
+  std.ui.box { w = std.ui.FILL, h = std.ui.FILL, scroll = true, color = look.WHITE } {
+    if c >= 0 && data.cells[c].client && !data.cells[c].home then look.pane 0 {
+      if look.button 815 "Show Window" false then frame.open id
+    }
+    if c < 0 then gone id else card c
+    if data.live then {
+      divider ()
+      logview ()
     }
   }
 }
 
--- The picture of cell c, at the size the card leaves: a client's, which
--- the compositor draws in the box and gives the pointer over it, in grey
--- at half its opacity while the cell is paused; on the sample, whose
--- cells are none of the system's, a stand-in for it. A cell that is no
--- client, a white card that says so; this Home, whose picture is the
--- window, the same with its words; a cell gone, the white card alone.
 fn picture c int = {
   use std.ui
-  if c < 0 then {
-    ui.rect { w = ui.FILL, h = ui.FILL, color = look.WHITE, radius = look.CARDROUND }
-    return
-  }
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
-  if cell.home then placeholder "Garden Home: its picture is this window." else if !cell.client then placeholder "No display output" else if data.live then {
-    ui.show (u32 cell.id) paused { w = ui.FILL, h = ui.FILL, radius = look.CARDROUND }
-    if !paused then showing = cell.id
+  if data.live then {
+    ui.show (u32 cell.id) paused { w = ui.FILL, h = ui.FILL }
   } else {
     ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = (if paused then STANDINPAUSED else STANDIN), radius = look.CARDROUND } {
       var t = look.words "The picture of "
@@ -64,22 +36,10 @@ fn picture c int = {
   }
 }
 
--- A white card in the picture's place with s centred in it, dim.
-fn placeholder s str = {
-  use std.ui
-  ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = look.WHITE, radius = look.CARDROUND } {
-    ui.text s look.GREY
-  }
-}
-
 -- The sample's stand-in for a client's picture, and for a paused one's.
 const STANDIN u64 = 0x3C0031F02E912AFB
 
 const STANDINPAUSED u64 = 0x3C00341134113411
-
--- The cell whose picture, not dimmed, this description shows, -1 for
--- none: sys.home, keys, reads it.
-global showing int = -1
 
 -- The card of a cell that is no row: it ended, or was stopped.
 fn gone id int = {

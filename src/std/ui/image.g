@@ -43,12 +43,18 @@ fn release ch wchan scene.Msg, p Image = try sendraw ch (encode scene.Up { kind 
 -- described now. p is one that was sent and not let go since: the
 -- compositor refuses a node that names any other, which ends the
 -- program.
-fn draw p Image, w int, h int = {
+fn draw p Image, w int, h int = region p 0 0 p.w p.h w h
+
+-- A rectangle of p in source pixels, into w by h scene units.
+fn region p Image, x int, y int, sw int, sh int, w int, h int = {
+  assert x >= 0 && y >= 0 && sw > 0 && sh > 0 && x <= p.w - sw && y <= p.h - sh
   let i = add ImageElement
   if i < 0 then return
   els[i].resource = p.name
-  els[i].srcw = p.w
-  els[i].srch = p.h
+  els[i].srcx = x
+  els[i].srcy = y
+  els[i].srcw = sw
+  els[i].srch = sh
   els[i].b.w = max 0 w
   els[i].b.h = max 0 h
 }

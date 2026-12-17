@@ -5,7 +5,12 @@ fn run startup cap Mailbox = {
   drive boot out None None
 }
 
-type Local = rec replies wchan std.scene.Msg, icons std.ui.Asset, copies wchan bool
+type Local = rec
+  replies wchan std.scene.Msg,
+  icons std.ui.Asset,
+  image std.ui.Asset,
+  copies wchan bool,
+  picked wchan u32
 
 fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands opt rchan std.scene.Msg = {
   own (try recv boot) boot ready local commands
@@ -29,6 +34,7 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
     if let grants = local then {
       var ui = grants
       caps.copies = Some (clone ui.copies)
+      caps.picked = Some (clone ui.picked)
       host.home = 0
       host.own = 0
       host.seen = 1
@@ -37,6 +43,7 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
       scene.store.make 0
       caps.peers.txs[0] = Some (clone ui.replies)
       install caps.peers ui.icons
+      install caps.peers ui.image
     }
     if first.flags & BOOT_DISPLAY_CLIPBOARD != 0 then {
       let _ = sendraw caps.ready (encode (u32 0x80000000)) None
@@ -437,6 +444,7 @@ type Caps = rec
   records rchan InputRecord,
   commands opt rchan std.scene.Msg,
   copies opt wchan bool,
+  picked opt wchan u32,
   clipworker opt task int,
   fwd rchan std.scene.host.Fwd
 
@@ -1188,6 +1196,7 @@ fn oninput c ref Caps, r InputRecord = {
 -- oninput's record, but for telling a client of a scroll.
 -- An unmodified selection owns the copy chord from its Meta down through
 -- release. Other chords still carry the physical modifier state on the key.
+-- Let the local shell follow presses inside embedded scenes.
 fn input c ref Caps, r InputRecord = {
   use std.scene.host std.scene std.scene.selection
   lastinput = r.time
@@ -1241,6 +1250,10 @@ fn input c ref Caps, r InputRecord = {
       }
       if grab.slot >= 0 && grab.bar == 0 then {
         focus = grab
+        if grab.slot != host.home then select {
+          send c.picked (host.cellof grab) _ => { }
+          default => { }
+        }
         grantafter = -1
         keyswanted = false
       }

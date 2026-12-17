@@ -785,7 +785,7 @@ bedrock-reachable: $(RUNTIME).h
 # one, and so are tests.llm_tok's corpus, tests.llm_engine's prompts and q4's
 # answers to them, and tests.wgpu_limits's shader, so that the tests boot
 # beside the model's store, or by run.sh, without a source cell.
-SYSTEM_ASSETS := src/std/text/inter.ttf src/sys/ap/amazon-root-ca-4.der \
+SYSTEM_ASSETS := src/sys/home/desktop.rgba src/std/text/inter.ttf src/sys/ap/amazon-root-ca-4.der \
     src/std/paint.wgsl src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl \
     src/std/paint/emoji-resolve.wgsl src/std/outline/gpu.wgsl \
     src/std/fx/shimmer.wgsl src/std/paint/backdrop.wgsl src/sys/ui_gallery.wgsl src/sys/ui_gallery/italic.ttf \

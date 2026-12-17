@@ -26,7 +26,6 @@ PARAGRAPH = "A narrow paragraph: office -> x́ with several words and visible in
 RUN = re.compile(r"glyph-run at (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) ([\d.]+)x([\d.]+) visible \S+ \S+ color (\w+) (.*)$")
 PLACED = re.compile(r"(\d+)@(-?\d+),(-?\d+)")
 BLACK = "3c00000000000000"
-WHITE = "3c003c003c003c00"
 # std.ui.latin: a line 16 units high, its baseline 13 under its top, text Medium.
 LINE, BASE, MEDIUM = 16, 13, 500
 # The composer's field: its text starts at x 1028 on the line whose top is
@@ -103,11 +102,11 @@ def runs(tree):
             yield Run(m)
 
 
-def rows(tree, ink=None):
+def rows(tree):
     """The runs of the tree by the baseline of their row, in its order."""
     found = {}
     for n in runs(tree):
-        if ink is None or n.ink == ink:
+        if n.x > FIELDX - 20 and n.ink == BLACK:
             found.setdefault(n.base, []).append(n)
     return found
 
@@ -339,6 +338,9 @@ def exercise(home, name, out):
 
     font = out / "Garden.ttf"
     font.write_bytes(font_bytes())
+    # Zoom Home so a scale change resizes the conversation with the display.
+    wait(tree, lambda t: "Let's make something" in t)
+    cli("input", "move 1224 56", "down left", "up left")
     wait(tree, lambda t: composer(t) and composer(t)[0].said == "Let's make something")
     mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot)
 
@@ -415,7 +417,7 @@ def exercise(home, name, out):
         said = [PARAGRAPH.encode()[glyphs[a][1]:(glyphs[b][1] if b < len(glyphs) else len(PARAGRAPH.encode()))].decode()
                 for a, b in lines]
         shown = wait(tree, lambda t: f": {width}x" in t and all(f'"{s}"' in t for s in said))
-        found = rows(shown, WHITE)
+        found = rows(shown)
         # The newest bubble's rows: the last that say the lines.
         ys = [max(y for y, row in found.items() if row[0].said == s) for s in said]
         assert all(b == a + LINE for a, b in zip(ys, ys[1:])), ys
@@ -427,7 +429,7 @@ def exercise(home, name, out):
             x, top = verify(glyphs[a:b], row)
             right = max(n.x + n.w for n in row)
             ink = [(p, q) for p in range(x - 4, min(x + limit + 4, width)) for q in range(top, top + LINE)
-                   if min(pixel_at(p, q)) > 130]
+                   if max(pixel_at(p, q)) < 130]
             assert ink and all(min(n.x for n in row) <= p < right for p, q in ink)
             print(f"{stem} {text!r}: bounds [{x},{right}) at y={top}, ink {min(ink)[0]}..{max(ink)[0]}")
 
@@ -444,12 +446,12 @@ def exercise(home, name, out):
     ids = [g[0] for g in glyphs[count:]]
 
     def marked_row(t):
-        return next((row for row in rows(t, WHITE).values() if [g for n in row for g in n.ids] == ids), None)
+        return next((row for row in rows(t).values() if [g for n in row for g in n.ids] == ids), None)
 
     shown = wait(tree, marked_row)
     marked = marked_row(shown)
     _, top = verify(glyphs[count:], marked)
-    before = rows(shown, WHITE)[top + BASE - LINE]
+    before = rows(shown)[top + BASE - LINE]
     verify(glyphs[:count], before)
     print(f"Home: x, non-joiner and combining arrow moved to the next row together after {count} W")
 
@@ -495,7 +497,7 @@ def exercise(home, name, out):
         cli("thread", "say", "3", "A⌚" * 900 + ending)
     tail = [g[0] for g in reference(font, "END")[0]]
     def latest_visible(t):
-        visible = [gid for n in runs(t) if n.ink == WHITE for gid in n.ids]
+        visible = [gid for n in runs(t) if n.ink == BLACK and n.x >= FIELDX - 20 for gid in n.ids]
         return (earlier.search(t) and hint(t) and
                 any(visible[i:i + len(tail)] == tail for i in range(len(visible))))
     wait(tree, latest_visible)

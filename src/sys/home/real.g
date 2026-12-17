@@ -478,35 +478,24 @@ fn cells result int = {
   if data.acting >= 0 && !data.actout then data.acting = -1
 }
 
--- The cell whose page the cells that came bring (data.showcell): the
--- run's when it is among them, with the keys when it is a client, else
--- a client no row of the table had, by its id and its incarnation, so
--- that a slot used again, by another program or the same, is new; none
--- from the first record, at Home's start.
+-- Carry the presentation decision across snapshots, including a
+-- deliberate close. One reply may contain several newly arrived clients.
+-- Only one of these selects the inspector. An explicit Run wins.
 fn arrived first bool = {
+  for i in 0..nfresh {
+    if !fresh[i].client || fresh[i].home then continue
+    let old = data.cellindex fresh[i].id
+    if old >= 0 && data.cells[old].incarnation == fresh[i].incarnation && data.cells[old].client then {
+      fresh[i].presented = data.cells[old].presented
+    } else if !first then {
+      data.showcell = fresh[i].id
+      data.showinc = fresh[i].incarnation
+    }
+  }
   if data.runcell >= 0 then {
     data.showcell = data.runcell
     data.showinc = data.runinc
-    data.givekeys = false
-    for i in 0..nfresh {
-      if fresh[i].id == data.runcell && fresh[i].incarnation == data.runinc then data.givekeys = fresh[i].client
-    }
     data.runcell = -1
-    return
-  }
-  if first then return
-  for i in 0..nfresh {
-    if fresh[i].client && !fresh[i].home then {
-      var known = false
-      for o in 0..data.ncells {
-        if data.cells[o].id == fresh[i].id && data.cells[o].incarnation == fresh[i].incarnation then known = true
-      }
-      if !known then {
-        data.showcell = fresh[i].id
-        data.showinc = fresh[i].incarnation
-        data.givekeys = false
-      }
-    }
   }
 }
 

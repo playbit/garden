@@ -16,7 +16,7 @@ fn view mw int = {
   data.wantcolumn data.ROOT
   data.wantchanges current
   data.wantchanges data.STABLE
-  keys ()
+  if frame.front () == frame.HOME then keys ()
   ui.box { w = ui.FILL, h = ui.FILL, color = look.WHITE, radius = look.CARDROUND } {
     columns mw
     ui.rect { w = ui.FILL, h = 1, color = look.RULE }

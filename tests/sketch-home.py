@@ -83,12 +83,21 @@ def main(out):
     assert blank == b"\xff" * len(blank)
     stroke((38, 190), (122, 93), (180, 166), (218, 117), (305, 190))
     stroke((95, 124), (117, 133), (126, 121), (138, 133), (147, 125))
-    stroke((108, 395))  # Leave the gold pen selected across shutdown.
+    stroke((167, h + 57))  # Leave the gold pen selected across shutdown.
     stroke((259, 53), (275, 59), (282, 76), (275, 92), (259, 99),
            (243, 92), (236, 76), (243, 59), (259, 53))
     first = capture("first")
     r, g, b = color(first, 259, 53)
     assert r > g > b
+    # Close the presentation, then reopen it from the inspector. Only
+    # the window disappeared. The same client still owns the gold pen.
+    garden("input", "move 494 56", "down left", "up left")
+    time.sleep(.25)
+    assert "sketch.main@main," in garden("cells")
+    assert "512x512 image" not in garden("tree")
+    click("Show Window")
+    locate(r'cell/\d+/node/\d+ glyph-run at [^\n]*"Sketch"')
+    assert capture("reattached") == first
     garden("halt")
     home()
     assert capture("returned") == first

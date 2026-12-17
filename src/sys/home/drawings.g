@@ -39,9 +39,6 @@ fn main boot rchan std.gateway.Boot = {
   let _ = spawn coro forward control (clone out)
   let requests, actions = channel files.Action 1
   let notify, answers = channel std.fs.Status 1
-  let activate, activated = channel bool 1
-  clicks = Some activate
-  files.activated = Some activated
   let ask, queries = channel arr 32 byte 1
   let replies, answer = channel files.Binding 1
   query = Some ask
@@ -50,7 +47,6 @@ fn main boot rchan std.gateway.Boot = {
   files.replies = Some replies
   files.requests = Some requests
   files.answers = Some answers
-  files.visible = true
   files.code = try decode arr 32 byte (encode (prog sketch.window.main))
   if std.ap.equal pin.code files.code then files.source = pin.source
   let _ = spawn coro work actions notify out
@@ -131,7 +127,6 @@ fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.s
 global window opt cell
 global feeding opt wchan bool
 global relay opt task int
-global clicks opt wchan bool
 
 type Active = rec
   views opt wchan std.open_file.View,
@@ -149,16 +144,7 @@ fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> 
   if let info = recv feed then { if !send down info then return 0 } else return 0
   loop {
     select {
-      recv feed message => if let m = message then {
-        if files.browsing && try std.scene.kind m == std.scene.MsgPointer then {
-          let p = try decode std.scene.Pointer m
-          if p.what == std.scene.PointerDown then select {
-            send clicks true _ => { }
-            default => { }
-          }
-        }
-        if !send down m then return 0
-      } else return 0
+      recv feed message => if let m = message then { if !send down m then return 0 } else return 0
       recv stop _ => return 0
     }
   }
