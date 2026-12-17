@@ -736,19 +736,17 @@ fn inspector e int = {
   }
 }
 
--- Inside the inspector, for a program, a namespace with a main, or its
--- main: the cells that run it, which a run started under
--- <program>@<where>, each with Stop; then Run, which builds it on the
--- Mac at where the source is read and starts it beside Home (data.run;
--- docs/home.md 7), "Building..." in its place while the Mac builds, and
--- no button while it builds another program, since one run is out at a
--- time; the Mac's lines under it when that failed, or a line when no
--- service runs programs.
+-- Each request owns its place in the gateway queue. Only the selected
+-- program at this revision shows a pending start.
 fn running e int = {
   use std.ui
   var full = data.fullname (programof e)
   data.add128 (ref full) ".main"
-  let state = data.runof full
+  var pending = false
+  for i in 0..real.nasks {
+    let a = real.asks[i]
+    if a.kind == real.AskRun && data.same a.name full && data.same a.where data.listedat then pending = true
+  }
   var n = 0
   for c in 0..data.ncells { if data.same data.cells[c].program full then n = n + 1 }
   ui.box { w = ui.FILL } {
@@ -765,13 +763,11 @@ fn running e int = {
       }
     }
     if !data.inspectonly then ui.box { w = ui.FILL, padx = 8, pady = 8, gap = 4 } {
-      if state == data.RunAsked || state == data.RunBuilding then ui.text "Building..." look.GREY else if data.runout () then ui.text "Another program is being built..." look.GREY else if look.button 7001 "Run" true then {
-        data.run full data.listedat
+      if pending then ui.text "Building..." look.GREY else if look.button 7001 "Run" true then {
+        if !data.live then data.runerror full data.listedat "Source is offline." else if full.len >= 128 || full.len + 1 + data.listedat.len >= 191 then data.runerror full data.listedat "The program and branch name are too long." else if !real.queue real.AskRun 0 full data.listedat "" then data.runerror full data.listedat "Home is busy. Try again."
         ui.again ()
       }
-      if state == data.RunFailed then ui.para data.runtext look.GREY
-      if state == data.RunBusy then ui.para "A run asked for earlier is still being built: press Run again once it has started or failed." look.GREY
-      if state == data.RunNoService then ui.para "The local program launcher is offline. On the Mac, run garden agent -n <instance>, then press Run again." look.GREY
+      if !pending && data.same data.runprogram full && data.same data.runwhere data.listedat && data.runtext.len > 0 then ui.para data.runtext look.GREY
     }
   }
 }

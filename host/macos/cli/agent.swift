@@ -36,13 +36,6 @@
 // that says nothing for ten minutes, or runs for an hour, is ended, with
 // a note in the thread (runLimits).
 //
-// And it runs programs for Home (docs/home.md 7): it tells vzrun it is the
-// runner (RUNNER), so that a RUN_ASKED, which the gateway sends unasked when
-// Home's Run is pressed, comes to it. It requests a checked START
-// in the instance as the compositor's client under
-// <program>@<where>, as garden run does (mcp.swift, runAt), and says what
-// became of it in a RAN: the cell, or the build's or the start's lines.
-//
 // Its files are under the instance's directory, the repository's _build or
 // the profile: <name>.agent.log, its lines, which vzrun opens for it, and
 // <name>.agent/, the harness's configuration, each thread's session id and
@@ -636,63 +629,9 @@ final class AgentService {
         }
         return true
     }
-
-    // ---- Runs ----
-
-    // A RUN_ASKED: struct agent_run, its id, the program and where. Started
-    // as garden run does, and what became of it said in
-    // a RAN (cell/agent.h). A connection lost on the way is thrown: vzrun
-    // then says the run failed, the service gone.
-    func runAsked(_ p: [UInt8]) throws {
-        if p.count != 208 {
-            agentSay("a RUN_ASKED of \(p.count) bytes, passed over")
-            return
-        }
-        let id = u32(p[0..<4])
-        let program = cstring(p[8..<136]), at = cstring(p[136..<208])
-        agentSay("run \(id): \(program) at \(at)")
-        var status: UInt32 = 0, cell: UInt32 = 0, incarnation: UInt64 = 0, text = ""
-        do {
-            switch u32(p[4..<8]) {
-            case 0:
-                let r = try runAt(c, program: program, at: at, client: true)
-                cell = r.cell
-                incarnation = r.incarnation
-                text = r.line
-                agentSay("run \(id): cell \(cell)")
-            default:
-                throw Failure("Unknown Home request.")
-            }
-        } catch let e as Failure {
-            if e.lost { throw e }
-            status = 1
-            text = e.message
-            agentSay("run \(id): " + (text.split(separator: "\n").first.map(String.init) ?? ""))
-        } catch {
-            status = 1
-            text = "\(error)"
-        }
-        var t = Array(text.utf8)
-        if t.count > RAN_TEXT_MAX { t = Array(t[0..<RAN_TEXT_MAX]) }
-        do {
-            _ = try request(c, AGENT_RAN, le32(id) + le32(status) + le32(cell) + le32(0) + le64(incarnation) + t)
-        } catch let e as Failure where !e.lost {
-            agentSay("run \(id): the outcome did not reach Home: \(e.message)")
-        }
-    }
 }
 
-// A RAN's text at most: what one message to the home holds beside the
-// record's header and struct agent_ran (cell/agent.h, AGENT_RAN_TEXT_MAX).
-let RAN_TEXT_MAX = 4000 - 8 - 24
-
-// A connection to the instance's gateway that vzrun took as the runner
-// (RUNNER), once the gateway answers; nil once vzrun is gone or a signal
-// came. The first, as the guest boots, uses the CLI's boot deadline; one made
-// again, after a connection was lost, for as long as vzrun runs, a second
-// apart. A runner already there is another service, and this one ends,
-// but for the ten seconds after a loss, in which it is the connection this
-// service had, which vzrun lets go of once it reads its end.
+// Reconnect while the VM is alive. Bound the first attempt by the boot deadline.
 func attach(_ instance: Instance, again: Bool) -> Connection? {
     let start = DispatchTime.now().uptimeNanoseconds
     while agentEnding == 0 { // Bound: vzrun's life, or the boot deadline
@@ -705,20 +644,7 @@ func attach(_ instance: Instance, again: Bool) -> Connection? {
         }
         if let fd = try? connectSocket(instance) {
             let c = Connection(instance: instance, fd: fd)
-            if let pong = try? ping(c, timeoutMs: 1000), pong > 0 {
-                do {
-                    try sendRecord(c, AGENT_RUNNER, [])
-                    let r = try recvDone(c, timeoutMs: 5000)
-                    if r == 0 { return c }
-                    if r == SYS_E_BUSY && (!again || elapsed > 10_000_000_000) {
-                        agentSay("another agent service runs programs for \(instance.name): this one ends")
-                        exit(1)
-                    }
-                    if r != SYS_E_BUSY { agentSay("vzrun did not take this connection as the runner: \(String(describing: r))") }
-                } catch let e as Failure {
-                    agentSay("the runner was not said: \(e.message)")
-                } catch {}
-            }
+            if let pong = try? ping(c, timeoutMs: 1000), pong > 0 { return c }
             close(fd)
         }
         usleep(again ? 1_000_000 : 250_000)
@@ -737,6 +663,13 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     sigemptyset(&action.sa_mask)
     action.sa_flags = 0
     for sig in [SIGTERM, SIGHUP, SIGINT] { sigaction(sig, &action, nil) }
+    // Only one service may answer a thread or update its harness state.
+    // Keep the lock for this process's life, including gateway reconnects.
+    let lock = open(home + "/" + instance.name + ".agent.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    guard lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+        agentSay("cannot take the agent lock for \(instance.name): \(String(cString: strerror(errno)))")
+        exit(1)
+    }
     if standalone { linkSkill() }
     let state = home + "/" + instance.name + ".agent" + (throwaway ? ".\(getpid())" : "")
     // A throwaway run's directory starts empty: one of this name is a run's
@@ -776,7 +709,6 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     var lastPass: UInt64 = 0
     while agentEnding == 0 { // Bound: the instance's life
         do {
-            while !runsAsked.isEmpty { try service.runAsked(runsAsked.removeFirst()) }
             try service.watch()
             let now = DispatchTime.now().uptimeNanoseconds
             if now - lastPass >= 2_000_000_000 {
@@ -802,12 +734,7 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
         } catch let e as Failure where e.lost {
             // A request with no answer in its time, or the connection's end:
             // a pass that failed. The service connects anew while vzrun runs.
-            // A run asked for on the connection that ended is not run: vzrun
-            // told the home it failed when its runner went (agentport.swift),
-            // and the home may have asked again since.
             agentSay(e.message + ": connecting anew")
-            if !runsAsked.isEmpty { agentSay("\(runsAsked.count) run asked for before the connection ended is dropped: the home was told it failed") }
-            runsAsked.removeAll()
             close(c.fd)
             guard let again = attach(instance, again: true) else { break }
             c = again

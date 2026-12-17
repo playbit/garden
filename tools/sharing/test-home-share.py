@@ -2,13 +2,11 @@
 """Exercise Clicker sharing in two disposable Home profiles using the guest compiler and test AP."""
 import argparse
 from home_clipboard import Clipboard
-from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
 import re
 import secrets
-import signal
 import shutil
 import struct
 import subprocess
@@ -46,7 +44,7 @@ def run(host, native, first_action):
         return pong.garden(op, instance, *args).stdout
 
     def boot(instance, online):
-        roles = ["compositor=0", "gateway=1", "source=2", "home=3", "gpu=4"]
+        roles = ["service=0", "compositor=0", "gateway=1", "source=2", "home=3", "gpu=4"]
         cells = ["compositor.g", "gateway.g", "source", "home.g", "gpu.g"]
         if online:
             mac = bytes.fromhex("024a" + tag + ("01" if instance == author else "02"))
@@ -60,17 +58,6 @@ def run(host, native, first_action):
     def halt(instance):
         cli(instance, "halt")
         live.remove(instance)
-
-    @contextmanager
-    def paused_runner():
-        # Hold RUN_ASKED at the recipient's agent while Home stays interactive.
-        parent = (pong.BUILD / (friend + ".pid")).read_text().strip()
-        pid = int(subprocess.check_output(["pgrep", "-P", parent, "-f", f"/garden agent -n {friend}$"]))
-        os.kill(pid, signal.SIGSTOP)
-        try:
-            yield
-        finally:
-            os.kill(pid, signal.SIGCONT)
 
     def profile(instance, actor):
         args = ["node", "host/macos/profile.mjs", pong.BUILD / (instance + ".sock"),
@@ -251,16 +238,7 @@ def run(host, native, first_action):
         label(friend, "tests.clicker.main")
         label(friend, "Add installs this revision for offline use, then opens it.")
         cli(friend, "shot", "-f", str(private / "add-offline.png"))
-        # Keep the build pending while the person dismisses it and uses Home again.
-        with paused_runner():
-            click(friend, "Add")
-            label(friend, "Building and opening the program...")
-            cli(friend, "shot", "-f", str(private / "building.png"))
-            click(friend, "Close")
-            click(friend, "Add by hash...")
-            # Loading the installed pin moves the dialog's buttons.
-            label(friend, "tests.clicker.main")
-            click(friend, "Cancel")
+        click(friend, "Add")
         play("added.png")
         assert pong.src(friend, "status", root).startswith("installed ")
         # Retired ordinary-account fixtures make the publisher exhaust admission.
@@ -286,20 +264,7 @@ def run(host, native, first_action):
         click(friend, "Add by hash...")
         label(friend, raw)
         assert cli(friend, "tree").count('"tests.clicker.main"') == 1
-        with paused_runner():
-            click(friend, "tests.clicker.main")
-            label(friend, "Building and opening the program...")
-            cli(friend, "input", "key 1 down", "key 1 up")
-            # The underlying Add button is in the tree even while the
-            # dialog still owns input. Wait for Escape to dismiss it.
-            deadline = time.monotonic() + 5
-            while '"Building and opening the program..."' in cli(friend, "tree"):
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("Escape did not dismiss the build dialog")
-                time.sleep(.05)
-            click(friend, "Add by hash...")
-            label(friend, "tests.clicker.main")
-            click(friend, "Cancel")
+        click(friend, "tests.clicker.main")
         play("offline.png")
         assert pong.src(friend, "log", "main") == original
         print("Synthetic screenshots:", private)

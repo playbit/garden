@@ -121,10 +121,12 @@ fn request kind u32, b str -> Request = {
   q
 }
 
+-- Only the gateway may set init's preview bit, after checking a Home
+-- draft request. A preview takes no application pin.
 fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   use std.gateway
   let start = kind == u32 gateway.MsgStart
-  let prefix = if out.homeGeneration == 0 then 272 else 48
+  let prefix = if out.homeGeneration != 0 && b.len == 48 + source.HEADER then 48 else 272
   let link = start && b.len == prefix + source.HEADER
   let size = if link then prefix else b.len
   let ok = if start then link || size == 272 else if kind == u32 gateway.MsgBinaries then size == 0 else match kind {
@@ -145,7 +147,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     return true
   }
   var q = request kind b[0..size]
-  if q.kind == 0 then {
+  if q.kind == 0 || start && q.flags & INIT_START_PREVIEW != 0 then {
     done out kind INVALID
     return true
   }

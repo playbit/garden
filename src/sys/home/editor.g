@@ -2,7 +2,7 @@
 -- and working tree before loading, replacing or committing a draft.
 const LIMIT int = 65536
 
-type Phase = enum#u32 Closed#0 | Reading#1 | Opening#2 | Loading#3 | Editing#4 | Saving#5 | Building#6 | Choosing#7 | Starting#8 | Failed#9 | Reviewing#10 | Confirm#11 | Committing#12
+type Phase = enum#u32 Closed#0 | Reading#1 | Opening#2 | Loading#3 | Editing#4 | Saving#5 | Building#6 | Choosing#7 | Starting#8 | Failed#9 | Reviewing#10 | Confirm#11 | Committing#12 | Running#13 | Viewing#14
 
 global phase Phase = Closed
 global draft real.Draft
@@ -19,8 +19,49 @@ global message buffer 512 byte
 global noted int
 global digest buffer 64 byte
 global target data.Cell
-global newcell int
-global newinc u64
+global viewing bool
+
+-- STARTED supplies the identity. Never infer the tree from a client
+-- label, nor transfer it to a subsequent occupant of the same slot.
+type Preview = rec
+  cell int,
+  incarnation u64,
+  name buffer 592 byte,
+  root arr 32 byte
+
+global previews buffer 64 Preview
+
+fn preview cell int, inc u64 -> int = {
+  for i in 0..previews.len {
+    if previews[i].cell == cell && previews[i].incarnation == inc then return i
+  }
+  -1
+}
+
+fn refresh = {
+  var kept = buffer 64 Preview
+  for p in previews {
+    for i in 0..real.nfresh {
+      if real.fresh[i].id != p.cell || real.fresh[i].incarnation != p.incarnation then continue
+      push kept p
+      trim real.fresh[i].label
+      data.add (ref real.fresh[i].label) p.name
+      data.add (ref real.fresh[i].label) " preview "
+      data.add (ref real.fresh[i].label) (look.short (std.base58.encode p.root))
+      break
+    }
+  }
+  previews = kept
+}
+
+fn inspect i int = {
+  let p = previews[i]
+  viewing = true
+  namespace = p.name
+  draft.root = p.root
+  length = 0
+  ask Loading
+}
 
 fn eligible c int -> bool = {
   let row = data.cells[c]
@@ -39,7 +80,7 @@ fn note text str = {
 
 fn fail reason str = {
   note reason
-  if phase == Saving || phase == Building || phase == Reviewing || phase == Committing then {
+  if phase == Saving || phase == Running || phase == Building || phase == Reviewing || phase == Committing then {
     phase = Editing
     wantkeys = true
   } else if phase == Starting then phase = Choosing else phase = Failed
@@ -54,6 +95,7 @@ fn ask step Phase = {
 }
 
 fn open c int, name str, t int = {
+  viewing = false
   target = if c >= 0 then data.cells[c] else data.Cell { id = -1 }
   trim namespace
   for b in name { push namespace b }
@@ -74,6 +116,7 @@ fn close = {
 
 fn sendone g ref std.gateway.Gateway -> bool = {
   use std.gateway
+  if viewing then return gateway.sourceat g gateway.SourceShow (gateway.SOURCE_NAMESPACE | gateway.SOURCE_TREE) "" "" namespace "" "" 0 draft.root
   let check = sha256 (encode draft)
   match phase {
     Reading => gateway.source g gateway.SourceSessions 0 session "" "" "" ""
@@ -83,14 +126,15 @@ fn sendone g ref std.gateway.Gateway -> bool = {
     Reviewing => gateway.sourceat g gateway.SourceDiff gateway.SOURCE_IF_SESSION session branch "" "" "" 0 check
     Committing => gateway.sourceat g gateway.SourceCommit gateway.SOURCE_IF_SESSION session branch "" "" "Edit source in Home" 0 check
     Building => gateway.sourceat g gateway.SourceBuild (gateway.SOURCE_RUNTIME | gateway.SOURCE_IF_ROOT) "" session "" "" "" 0 draft.root
+    Running => {
+      var full = buffer 592 byte
+      for b in namespace { push full b }
+      for b in ".main" { push full b }
+      gateway.launch g full branch session check
+    }
     Starting => gateway.restart g target.program target.follows digest (u64 target.id) target.incarnation
     _ => false
   }
-}
-
-fn started id int, inc u64 = if phase == Starting then {
-  newcell = id
-  newinc = inc
 }
 
 -- A conflicting commit has already saved a merge session. It no
@@ -108,7 +152,11 @@ fn answer result int, text str, err str = {
     pending ()
     return
   }
-  if result < 0 || phase != Starting && result != 0 then {
+  if result < 0 || phase != Starting && phase != Running && result != 0 then {
+    if viewing then {
+      fail "The source for this preview is unavailable."
+      return
+    }
     if err.len > 0 then fail err else if phase == Starting && result == -8 then fail "That cell ended or was replaced. Choose a running cell." else if phase == Starting && result == std.gateway.ROLE then fail "System cells and apps with service grants cannot be replaced here." else fail (look.num "Request refused with status " result)
     return
   }
@@ -137,13 +185,16 @@ fn answer result int, text str, err str = {
   } else if phase == Committing then {
     data.touched ""
     close ()
-  } else if phase == Starting then {
-    if newcell != result || newinc == 0 then {
+  } else if phase == Starting || phase == Running then {
+    if real.started != result || real.incarnation == 0 then {
       fail "Could not confirm which cell started."
       return
     }
-    data.runcell = newcell
-    data.runinc = newinc
+    if phase == Running && previews.len < 64 then {
+      push previews Preview { result, real.incarnation, namespace, draft.root }
+    }
+    data.runcell = result
+    data.runinc = real.incarnation
     data.cellsagain ()
     close ()
   } else {
@@ -181,6 +232,10 @@ fn edit = {
     data.add (ref count) (look.num " of " pages)
     ui.text count look.BLACK
     if page + 1 < pages && look.button 812 "Next" false && flush () then show (page + 1)
+  }
+  if viewing then {
+    ui.para document[offsets[page]..offsets[page + 1]] look.BLACK
+    return
   }
   if wantkeys then {
     ui.grab ()
@@ -226,7 +281,11 @@ fn choose = {
 global document arr std.gateway.NAMESPACE_MAX byte
 
 global length int
-global offsets arr 66 int
+
+-- Read-only pages also bound the number of paragraphs drawn per
+-- frame. Even a page of empty lines fits the kit's element limit.
+global offsets arr 1025 int
+
 global pages int
 global page int
 
@@ -244,6 +303,10 @@ fn receive part str = {
 
 fn show n int = {
   page = n
+  if viewing then {
+    phase = Viewing
+    return
+  }
   assert std.ui.set (ref field) code document[offsets[n]..offsets[n + 1]]
   field.anchor = 0
   field.caret = 0
@@ -257,14 +320,15 @@ fn loaded = {
     return
   }
   pages = 0
+  let limit = if viewing then 2048 else 32768
   var pos = 0
   loop {
     var end = length
-    if end - pos > 32768 then {
-      end = pos + 32768
-      while end > pos + 16384 && document[end - 1] != 10 { end = end - 1 }
-      if end == pos + 16384 then {
-        end = pos + 32768
+    if end - pos > limit then {
+      end = pos + limit
+      while end > pos + limit / 2 && document[end - 1] != 10 { end = end - 1 }
+      if end == pos + limit / 2 then {
+        end = pos + limit
         while end > pos && document[end] & 192 == 128 { end = end - 1 }
       }
     }
@@ -278,6 +342,7 @@ fn loaded = {
 }
 
 fn flush -> bool = {
+  if viewing then return true
   let start = offsets[page]
   let end = offsets[page + 1]
   let change = field.len - (end - start)
@@ -312,6 +377,9 @@ fn actions = {
           ask Saving
         }
       } else if look.button 806 "Commit draft..." false then ask Reviewing
+      if !dirty () && !data.inspectonly && namespace.len > 0 && namespace.len + 5 < 592 && !runtime () && look.button 808 "Run" true then {
+        ask Running
+      }
       if runtime () && look.button 803 "Build runtime" true then {
         build = true
         if !dirty () then ask Building else if flush () then ask Saving
@@ -327,7 +395,6 @@ fn actions = {
       if phase == Confirm && look.button 807 "Commit" true then ask Committing
       let c = data.cellindex target.id
       if phase == Choosing && c >= 0 && data.cells[c].incarnation == target.incarnation && look.button 805 "Restart cell" true then {
-        newinc = 0
         ask Starting
       }
     }
@@ -336,7 +403,7 @@ fn actions = {
 
 fn view = {
   use std.ui
-  let idle = phase == Editing || phase == Choosing || phase == Failed || phase == Confirm
+  let idle = phase == Viewing || phase == Editing || phase == Choosing || phase == Failed || phase == Confirm
   if idle && !(phase == Editing && dirty ()) then for i in 0..ui.keyn {
     if ui.keyevents[i].logical == ui.KEY_ESC then {
       ui.used (i + 1)
@@ -350,15 +417,16 @@ fn view = {
         ui.box { w = ui.FILL } {
           ui.cut (if namespace.len == 0 then "prelude" else namespace[0..namespace.len]) look.BLACK ui.Start
         }
-        if digest.len > 0 then ui.text (look.short (look.sourcehash digest)) source.PROSE else ui.text session source.PROSE
+        if viewing then ui.text (std.base58.encode draft.root) source.PROSE else if digest.len > 0 then ui.text (look.short (look.sourcehash digest)) source.PROSE else ui.text session source.PROSE
       }
-      if phase == Editing then edit () else if phase == Choosing then choose () else if phase == Confirm then {
+      if phase == Editing || phase == Viewing then edit () else if phase == Choosing then choose () else if phase == Confirm then {
         ui.text "Commit all saved changes in this draft?" look.BLACK
         look.kv "Branch" branch 60 source.PROSE
         if truncated then ui.text "Only the first changes are shown." source.PROSE
       } else if phase != Failed then {
         let status = match phase {
           Building => "Building runtime..."
+          Running => "Building and opening the draft..."
           Starting => "Linking and restarting cell..."
           Saving => "Saving draft..."
           Committing => "Committing draft..."

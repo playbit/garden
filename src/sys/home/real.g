@@ -169,7 +169,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   if kind == AskStatus then return gateway.source g gateway.SourceStatus 0 "" where "" "" ""
   if kind == AskPreview then return gateway.source g gateway.SourcePreview 0 "" where "" "" ""
   if kind == AskInstalled then return gateway.source g gateway.SourceInstalled 0 "" "" "" "" ""
-  if kind == AskRun then return gateway.run g name where
+  if kind == AskRun then return gateway.launch g name where "" (arr 32 byte)
   if kind == AskPause then return gateway.pause g (u32 asks[i].cell) asks[i].inc
   if kind == AskResume then return gateway.resume g (u32 asks[i].cell) asks[i].inc
   if kind == AskEditor then return editor.sendone g
@@ -225,8 +225,11 @@ fn take g ref std.gateway.Gateway, m str = {
     if sized p 256 then { if let c = decode gateway.Cell p then cell c }
   } else if kind == u32 gateway.MsgCap && asks[0].kind == AskCaps then {
     if sized p 48 then { if let c = decode gateway.Cap p then capability c }
-  } else if kind == u32 gateway.MsgStarted && asks[0].kind == AskEditor then {
-    if sized p 16 then editor.started (int (load u32 p 0)) (load u64 p 8)
+  } else if kind == u32 gateway.MsgStarted then {
+    if sized p 16 then {
+      started = int (load u32 p 0)
+      incarnation = load u64 p 8
+    }
   } else if kind == u32 gateway.MsgSourceOut || kind == u32 gateway.MsgLogData && asks[0].kind == AskLog then {
     if asks[0].kind == AskEditor && editor.phase == editor.Loading then editor.receive p else if asks[0].kind == AskMains then mainbytes p else {
       for c in p { if text.len < 65536 then push text c else cut = true }
@@ -240,22 +243,10 @@ fn told t std.gateway.Told = match t {
   std.gateway.Cells => data.cellsagain ()
   std.gateway.ShareChanged => sharing.statusowed = true
   std.gateway.Source where => data.touched where
-  std.gateway.Ran q text => {
-    sharing.outcome (int q.id) q.status
-    data.ran (int q.id) q.status (int q.cell) q.incarnation text
-  }
 }
 
--- An AskRun's answer: the run's id, the Mac builds it now; or the gateway
--- still has a run out; or it has no agent port, so no service runs
--- programs.
-fn running full str, result int = {
-  if !data.same data.runprogram full || data.runstate != data.RunAsked then return
-  if result > 0 then {
-    data.runid = result
-    data.runstate = data.RunBuilding
-  } else if result == std.gateway.RUN_OUT then data.runstate = data.RunBusy else data.runstate = data.RunNoService
-}
+global started int
+global incarnation u64
 
 -- Whether a record's payload is the size its type's struct is; if not, a
 -- line on the log, and the record is dropped.
@@ -298,10 +289,22 @@ fn finish result int = {
   if a.kind == AskDiff then diffed a.cell a.other result
   if a.kind == AskCompare then compared a.cell result
   if a.kind == AskMerge then merged a.cell result
-  if a.kind == AskRun then running name result
+  var outcome = result
+  if a.kind == AskRun then {
+    if result >= 0 && (incarnation == 0 || result != started) then outcome = -1
+    if outcome >= 0 then {
+      data.runcell = result
+      data.runinc = incarnation
+      data.cellsagain ()
+      if data.same data.runprogram name && data.same data.runwhere a.where then trim data.runtext
+    } else {
+      if err.len == 0 then data.addtext (ref err) (look.num "Could not start the program. Status " result)
+      if name.len > 0 then data.runerror name a.where err
+    }
+  }
   if a.kind == AskOp then llm.finished a.cell result text[0..text.len] err[0..err.len]
   if a.kind == AskEditor then editor.answer result text err
-  sharing.answer a result text err
+  sharing.answer a outcome text err
   if a.kind == AskPause || a.kind == AskResume then paused a.cell result
   if cut then print "home: a source operation's output past 65536 bytes was cut\n"
   if result != 0 && err.len > 0 && !((a.kind == AskDiff || a.kind == AskCompare) && noref ()) then {
@@ -313,6 +316,7 @@ fn finish result int = {
   nsent = nsent - 1
   nfresh = 0
   nfreshcaps = 0
+  incarnation = 0
   text = buffer 65536 byte
   cut = false
   err = buffer 512 byte
@@ -394,7 +398,7 @@ const ROLEFLAGS u64 = 1 | 2 | 4 | 16
 -- Whether whole is the label of a role a root starts.
 fn rootrole whole str -> bool = data.same whole "#system" || starts whole "#system#" || starts whole "#system." || data.same whole "compositor" || data.same whole "gateway" || data.same whole "replicator" || data.same whole "source" || data.same whole "gpu"
 
--- A run's cell, started under <program>@<where> (data.run, garden run):
+-- A run's cell, started under <program>@<where> (Source page or garden run):
 -- its row reads as the program, its namespace, and what it follows, the
 -- ref or the session it was built at, which the sidebar shows beside it.
 -- A name that fills the record's field (std.gateway.Cell) may be cut, and
@@ -471,6 +475,7 @@ fn ends s str, tail str -> bool = s.len >= tail.len && data.same s[s.len - tail.
 -- machine's.
 fn cells result int = {
   if result < 0 then return
+  editor.refresh ()
   arrived (data.cellsstate != data.Filled)
   for i in 0..nfresh { data.cells[i] = fresh[i] }
   data.ncells = nfresh

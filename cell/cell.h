@@ -191,7 +191,7 @@ int64_t cell_spawn(
     uint32_t                      rights);
 /* Independent CELL_SPAWN. The label seeds descendants' table identities.
  * Only the first cell can open the corresponding heap and store by label.
- * On failure neither handle is returned. */
+ * TEMPORARY opens two anonymous roots. On failure neither handle is returned. */
 int64_t cell_start_label(struct sys_cell_spawn* a, const void* label, uint64_t len);
 int64_t cell_start_spaces(
     int64_t     instance,

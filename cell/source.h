@@ -109,11 +109,12 @@ enum source_ap_op {
 /* SHOW: return the namespace's own editable G text, including comments.
  * Empty name selects the root. Child namespaces have their own text. */
 #define SOURCE_NAMESPACE 0x80
+#define SOURCE_TREE      0x4000 /* SHOW with NAMESPACE: read the exact tree in base */
 #define SOURCE_REFS      0x2000 /* FIND: include places that refer to each match */
 #define SOURCE_RESUME    0x1000 /* OPEN: resume a draft, following its ref only if clean */
-/* SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF, COMMIT: require an ordinary draft on ref
- * where with base = SHA-256(base commit || working tree), each 32 bytes, zero for an unborn base.
- * Reads use that session. A mismatch returns SOURCE_CHANGED. */
+/* SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF, COMMIT, BUILD with LINK: require an ordinary
+ * draft on ref where with base = SHA-256(base commit || working tree), each 32 bytes, zero for an
+ * unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
 #define SOURCE_IF_SESSION 0x40
 /* PUBLISH: export reachable bytes to the public blob provider. */
 #define SOURCE_EXPORT_PUBLIC 0x100

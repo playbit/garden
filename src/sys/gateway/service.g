@@ -40,6 +40,7 @@ type Target = rec cell u32, reserved u32, incarnation u64
 -- The root service operations on the private Channel (cell/init.h).
 const INIT_START u32 = 1
 
+const INIT_START_PREVIEW u32 = 32
 const INIT_STOP u32 = 2
 const INIT_HALT u32 = 3
 const INIT_PUSH u32 = 4
@@ -103,11 +104,16 @@ fn submit state ref State, source bool, writer wchan arr byte, request str, data
   FULL
 }
 
+fn waiting home bool -> opt MonoTime = if home then Some (monotime () + 500ms) else None
+
 -- Init can report a cell exit while either service is still working.
 -- Drain these notices in the same coroutine that writes complete port
 -- records, including when the request being served came from Home.
+-- AGENT_WAITING tells the host when a port request may be queued behind
+-- this Home turn. Keep its timeout for the time it actually gets to run.
 fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, source bool -> opt std.mailbox.Packet = {
   var port = Output { channel = operator out }
+  var notice = waiting (out.homeGeneration != 0)
   loop {
     select {
       recv state.boots message => {
@@ -116,6 +122,10 @@ fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packe
         if source && state.sourceCell < 0 then return None
       }
       recv rx reply => return reply
+      until notice => {
+        emit port 200 ""
+        notice = Some (monotime () + 500ms)
+      }
     }
   }
 }

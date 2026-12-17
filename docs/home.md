@@ -1185,8 +1185,8 @@ that. Init now gives the home a Channel to the gateway, and the gateway
 serves on it the records it serves the agent port (docs/m6.md 3): the
 cells, a cell's capabilities, the spaces, the compositor's tree, the
 binary cache, a start, a stop, a pause and a resume, the source graph's operations but
-export, and a run of a program, which the gateway passes to the Mac's
-agent service to build and start (section 7). What moves bytes between Garden and the Mac (a push, a
+export, and [checked starts](m6.md#3-the-gateway) through Source and init.
+What moves bytes between Garden and the Mac (a push, a
 screenshot) and what changes the boot space it refuses with an answer.
 Home is then nearly as capable as an agent outside, and no more: this
 is a change to what a cell may touch, decided by Rasmus (section 9),
@@ -1332,7 +1332,7 @@ shows what the system answers and leaves the rest out:
 | when a thread was last written to | "Just now" within a run, nothing after a restart: Home does not persist the thread timestamp |
 | whether a thread's source checks, and its source's hash | neither: no operation asked of the graph says so of a ref |
 | the cells that run a thread | none: a cell follows no ref |
-| a thread's change built and run before it lands | Run on a program's page and its `main`'s, or the agent's `garden_run`: the program built in Garden at the thread's session, ref or `main`, as Home reads it, and started under `<program>@<where>`, which Home shows as the program and what it follows, its page selected and, for Home's Run, the keys given to it; "Building..." meanwhile, one run at a time, so that no other program's page offers Run until it started or failed, the compiler's lines on the page when it failed, and the page's Running lists its cells, each with Stop. The local service requests a checked start without calling an AI model (docs/m6.md 3, "Home's Run"). If the service was disabled at boot, attach it with `garden agent -n <instance>` |
+| a thread's change built and run before it lands | Run on a program's page or its `main` builds the program in Garden at the selected session, ref or `main` and starts it under `<program>@<where>`. The page shows "Building..." while its request is queued, compiler diagnostics on failure and its running cells with Stop. |
 | an agent's question as a card with the action and Not now | the message alone: an agent asks in words |
 | what was selected, kept with a message as its context | the message's first words: "About `<full name>`: ", or "About cell `<n>`, `<label>`: ", which is what an agent reads |
 | a definition 8 namespaces deep, or a full name past 128 bytes | not selectable, or cut: the language allows both (`lang/ast.h`), Home's tables hold less |
@@ -1493,6 +1493,22 @@ with `garden src conflicts <session>` and finish the merge before
 reopening the editor. Closing the editor leaves saved work in the session.
 **Discard edits** discards just the changes since the last save.
 
+### Running an uncommitted draft
+
+In Source, open a program namespace and choose **Edit namespace...**.
+Save the draft, then press **Run**. Home asks Source to build the saved
+`main` in that namespace, even with `service=0`. If the draft changed,
+reopen it before trying again. A failed build leaves the editor open
+with its diagnostic. Use **Window** to switch between the original and a
+preview. Each preview gets an empty heap and default store. A preview
+can commit writes during its run. The last close or disk recovery
+discards that data.
+
+Select **Show Source** on a preview to read its namespace and tree hash
+as launched. Home remembers the association for that cell incarnation
+while Home runs. The draft itself survives restart in Source.
+[Walkthrough](running.md#running-a-draft-in-home)
+
 ### Editing the shared runtime
 
 Open **Edit runtime...** on a running app’s card, or select `sys.runtime`
@@ -1564,7 +1580,7 @@ node supplies the rectangle and ink for each draw.
 the kit, including the 2,000-element frame. [Kit measurements](measurements/home-kit.md)
 
 `./run.sh` with no arguments opens Home with the agent service, which
-answers the threads and runs what Run asks for, and with the llm cell,
+answers the threads, and with the llm cell,
 whose G model answers the threads instead when the store holds it
 ([Trying it](llm_plan.md#trying-it)).
 

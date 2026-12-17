@@ -96,7 +96,7 @@ inspect the slot result to detect that error.
 | op | name | needs | does | more |
 |---|---|---|---|---|
 | 11 | `SPACE_CREATE` | owner Space, WRITE | a new space, born at the first `COMMIT` that names it | [Operations](m2.md#5-operations) |
-| 12 | `SPACE_OPEN` | owner Space; init's Instance WRITE by label; none for the replicator | a handle to an existing space by id or label | [Operations](m2.md#5-operations) |
+| 12 | `SPACE_OPEN` | owner Space; init's Instance WRITE for roots; none for the replicator | a space by id or label, or a fresh temporary root for init | [Operations](m2.md#5-operations) |
 | 13 | `SPACE_MAP` | Space | maps blocks live, or read-only at the committed revision | [Operations](m2.md#5-operations) |
 | 37 | `SPACE_PREPARE` | a mapped window, writable for a write | prepares its block for a write or read and returns any fill error | [Operations](m2.md#5-operations) |
 | 14 | `SPACE_GROW` | Space, WRITE | adds blocks | [Operations](m2.md#5-operations) |

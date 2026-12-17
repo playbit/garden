@@ -8,6 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
+| Home draft Run, M5 Max | One run with a competing commit took 3.868 s, a repeat of the repaired program 181 ms and reopening after restart 186 ms. Neither warm launch compiled. | [Dec 17, Home Run](home-run.md) |
 | G executables, M5 Max | Guest-built desktop fixture 2,148,892 → 1,860,364 bytes, 236,788 spare. Home main grows by 404,224 bytes. | [Dec 17, coroutine size](g-executable-size.md) |
 | Home drawings, M5 Max | Cold creation to first presentation 13.03–13.80 s. Median warm reopen 59.69–60.60 ms. Two builds on a cold boot, zero after a profile restart. | [Dec 17, retained launch](retained-launch.md) |
 | Immutable RX pages, mixed desktop, M5 Max | Two Sketch starts use one 104-page prefix. No identical pages across 16 different programs. Aligning large constants exposes 40 redundant data pages. | [Dec 17, after code size change](g-executable-size.md#repeat-the-sharing-check) · [original census](executable-pages.md) |

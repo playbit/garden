@@ -11,13 +11,7 @@
 // a time to the guest, from each client in turn, and every record the guest
 // sends belongs to the request in the guest, whose client gets it, until
 // the record that ends the answer: a DONE or an ERROR, or for a PING its
-// PONG. What the gateway sends unasked goes elsewhere: an EXITED to every
-// client, a RUN_ASKED to the client that said it runs programs (RUNNER)
-// and, when none did, back to the guest as a RAN that says no service runs
-// them (cell/agent.h). The runner holds one run at most, as the gateway
-// passes one at a time: when it leaves before its RAN for it, vzrun sends
-// the guest a RAN of its own that says the run failed, the service gone,
-// and a second RUN_ASKED while one is out it answers the same way. A
+// PONG. The gateway broadcasts EXITED to every client. A
 // client that goes away in the middle of its turn
 // loses the rest of its answer: the records are dropped and counted, and
 // the turn ends with the answer's end as any other.
@@ -41,10 +35,11 @@
 // run restarted under it, is sent again with a new number, until one is.
 // What a client waits for its own request is the turns before it, which may
 // be many and long, so vzrun tells it: while a record of a client's waits
-// in its queue behind another client's turn or vzrun's own RAN,
-// the client is sent a WAITING each second, which vzrun
-// sends and the gateway never does, with the milliseconds it waited since
-// the last; garden counts its own wait for an answer from its turn on
+// in its queue behind another client's turn or a blob reader release,
+// vzrun sends WAITING each second with the milliseconds waited. An empty
+// WAITING from the gateway means Home still has the turn. Then vzrun
+// also tells the client whose request it already sent. Garden counts
+// its own wait for an answer from its turn on
 // (host/macos/cli/port.swift, portNow). Behind a resync PING nobody is
 // told: a guest that answers nothing is not waited for without end.
 //
@@ -61,16 +56,14 @@ fileprivate let AGENT_RECORD_MAX = 0x100000
 fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17
 fileprivate let AGENT_STOP: UInt32 = 4, AGENT_CELLS: UInt32 = 5
 fileprivate let AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26
-fileprivate let AGENT_RAN: UInt32 = 28, AGENT_RUNNER: UInt32 = 29, AGENT_STAGE_SOURCE: UInt32 = 35
+fileprivate let AGENT_STAGE_SOURCE: UInt32 = 35
 fileprivate let AGENT_PONG: UInt32 = 101, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
-fileprivate let AGENT_RUN_ASKED: UInt32 = 123
-// vzrun's own record to a client, never the gateway's: a u32, the
+// Empty from the gateway. To a client it carries a u32, the
 // milliseconds its request waited for its turn since the last one
 // (host/macos/cli/port.swift has the same number).
-fileprivate let AGENT_WAITING: UInt32 = 200 // cell/agent.h keeps the number from the gateway
+fileprivate let AGENT_WAITING: UInt32 = 200
 fileprivate let AGENT_E_SIZE: UInt32 = 2, AGENT_E_LATE: UInt32 = 5
 fileprivate let AGENT_E_CLOSED: UInt32 = 6
-fileprivate let AGENT_RAN_FAILED: Int32 = 1, AGENT_RAN_NOSERVICE: Int32 = 2
 fileprivate let SYS_E_BUSY: Int64 = -7
 fileprivate let SYS_E_CLOSED: Int64 = -8
 
@@ -191,6 +184,8 @@ struct AgentTurn {
     var blobReadAfterProbe: QueuedRequest?
     var blobReadProbeAnswered = false
     var building = false
+    let submitted = now()
+    var waited: UInt64 = 0
 }
 
 // A Unix stream socket of the agent port holds a record's payload each way,
@@ -232,9 +227,7 @@ final class AgentPort {
     var numbered = 0
     var nextClient = 0 // where the round of turns goes on
     var turn: AgentTurn? = nil
-    var runner: AgentClient? = nil // said RUNNER: RUN_ASKED goes to it
-    var runOut: [UInt8]? = nil // the id of the RUN_ASKED the runner was given and has sent no RAN for
-    var own: [[UInt8]] = [] // vzrun's own records for the guest, a RAN, first in the round
+    var own: [[UInt8]] = [] // blob reader releases go first in the round
     var markers: UInt64 = 0
     var pendingMarker: UInt64 = 0 // only the latest resync PING needs sending
     private var guestOpen = false
@@ -350,10 +343,6 @@ final class AgentPort {
             }
             var payload = [UInt8](repeating: 0, count: size)
             if size > 0 && !readAll(c.fd, &payload, size) { break }
-            if type == AGENT_RUNNER && size == 0 {
-                runnerAsked(c)
-                continue
-            }
             lock.lock()
             // A receipt ends the active turn and never enters the inbox.
             // That turn must finish before the scheduler can free a slot.
@@ -395,11 +384,6 @@ final class AgentPort {
         c.inbox = []
         clients.removeAll { $0 === c }
         if c.blobReadWithOwner { own.append(blobReadRelease(UInt64(c.number))) }
-        if runner === c {
-            runner = nil
-            if let id = runOut { ownRan(id, AGENT_RAN_FAILED, "the agent service went away before it said what became of the run") }
-            runOut = nil
-        }
         lock.broadcast()
         lock.unlock()
         c.ended() // the writer writes what waits, and ends
@@ -450,18 +434,6 @@ final class AgentPort {
         if !c.give(record(AGENT_DONE, le32(type) + le32(0) + le64(UInt64(bitPattern: status)))) {
             cutOff(c)
         }
-    }
-
-    // RUNNER, which vzrun answers and the gateway never sees: the client is
-    // the one RUN_ASKED goes to, DONE 0, unless another holds that, DONE
-    // SYS_E_BUSY.
-    func runnerAsked(_ c: AgentClient) {
-        lock.lock()
-        let taken = runner != nil && runner !== c
-        if !taken { runner = c }
-        lock.unlock()
-        let result: Int64 = taken ? SYS_E_BUSY : 0
-        _ = c.give(record(AGENT_DONE, le32(AGENT_RUNNER) + le32(0) + le64(UInt64(bitPattern: result))))
     }
 
     func readAll(_ fd: Int32, _ buf: inout [UInt8], _ n: Int) -> Bool {
@@ -596,11 +568,6 @@ final class AgentPort {
             turn!.building = building
             if type == AGENT_PING { turn!.ping = Array(bytes[8...]) }
             if next!.client != nil && type == AGENT_HALT && bytes.count == 8 { haltPassed = true }
-            // The gateway accepts a 24-byte agent_ran plus up to AGENT_RAN_TEXT_MAX
-            // bytes (cell/agent.h). A refused record leaves disconnect recovery armed.
-            if type == AGENT_RAN && (8 + 24...4000).contains(bytes.count) && runOut == Array(bytes[8..<12]) {
-                runOut = nil
-            }
             lock.broadcast() // a reader that waited for room in its queue
             let current = stream
             lock.unlock()
@@ -706,32 +673,26 @@ final class AgentPort {
             dropped += bytes.count
             return
         }
-        switch type {
-        case AGENT_EXITED:
+        if type == AGENT_EXITED {
             for c in clients where !c.gone { if !c.give(bytes) { cutOff(c) } }
             return
-        case AGENT_RUN_ASKED:
-            if bytes.count < 12 {
-                dropped += bytes.count
-                return
-            }
-            let id = Array(bytes[8..<12])
-            if let r = runner, !r.gone, runOut == nil {
-                runOut = id
-                if !r.give(bytes) { cutOff(r) }
-            } else if runner != nil && runOut != nil {
-                // The gateway passes one run at a time; a second is answered here
-                // all the same, so that the runner never holds more than one.
-                ownRan(id, AGENT_RAN_FAILED, "a run is out already: the agent service runs one at a time")
-            } else {
-                // No service runs programs: said back to the gateway, which tells the home.
-                ownRan(id, AGENT_RAN_NOSERVICE, "")
-            }
-            return
-        default: break
         }
         guard var t = turn else {
             dropped += bytes.count
+            return
+        }
+        // Home holds the gateway turn. Credit only elapsed time on this
+        // request and bound the total even if the service never replies.
+        if type == AGENT_WAITING {
+            guard bytes.count == 8, let c = t.client else { return }
+            let elapsed = min(now() - t.submitted, 2 * AgentPort.sourceSeconds * 1_000_000_000)
+            let ms = UInt32((elapsed - t.waited) / 1_000_000)
+            if ms == 0 { return }
+            t.waited += UInt64(ms) * 1_000_000
+            t.deadline += UInt64(ms) * 1_000_000
+            turn = t
+            if !c.gone && !c.give(record(AGENT_WAITING, le32(ms))) { cutOff(c) }
+            lock.broadcast()
             return
         }
         // A PONG ends the PING it carries back, a client's or a resync's;
@@ -753,7 +714,7 @@ final class AgentPort {
         let ends = type == AGENT_DONE || type == AGENT_ERROR
         guard let c = t.client else {
             // vzrun's own: during a resync what comes is a given-up answer's;
-            // a RAN's DONE or ERROR ends it.
+            // a release's DONE or ERROR ends it.
             dropped += bytes.count
             if t.marker == 0 && ends {
                 turn = nil
@@ -802,12 +763,6 @@ final class AgentPort {
         }
         lock.broadcast()
     }
-    // A RAN of vzrun's own for the run of id, first in the round, under the lock.
-    func ownRan(_ id: [UInt8], _ status: Int32, _ text: String) {
-        own.append(record(AGENT_RAN, id + le32(UInt32(bitPattern: status)) + le32(0) + le32(0) + le64(0) + Array(text.utf8)))
-        lock.broadcast()
-    }
-
     // A client with more answers waiting than it reads: cut off, under the lock.
     func cutOff(_ c: AgentClient) {
         if c.gone { return }

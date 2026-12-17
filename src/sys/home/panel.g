@@ -139,12 +139,20 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- same history. Count the draft's additional rows separately (draftcost).
 -- What a message costs is its text's, shaped and wrapped as it is drawn
 -- (messagecost). The sharing dialog's installed list needs three elements
--- per pin line.
+-- per pin line. Reserve space for the editor's visible rows, selection,
+-- controls and diagnostic, or the whole read-only page.
+-- Bound the 440-point field's row boxes, selections and two partial
+-- packets per row, plus controls. Allow a placement and a source byte
+-- per ASCII glyph across packets. Count the entire field so scrolling
+-- cannot bring unbudgeted rows into view.
+-- A change of face starts another packet. Each non-ASCII scalar
+-- has at least two bytes, enough for a switch and a switch back.
 fn shownfrom t int, panelwidth int -> int = {
+  use std.ui
   let width = look.max 1 (panelwidth * 8 / 9 - 24)
   let remaining = 42 + frame.remaining ()
-  var elements = std.ui.ELEMENTS - std.ui.count - remaining
-  var nodes = std.ui.NODES - chromenodes () - remaining
+  var elements = ui.ELEMENTS - ui.count - remaining
+  var nodes = ui.NODES - chromenodes () - remaining
   if !data.concluded t then {
     let c = draftcost (panelwidth - 24)
     elements = elements - c.elements
@@ -152,6 +160,22 @@ fn shownfrom t int, panelwidth int -> int = {
   }
   if data.activity[t].len > 0 then nodes = nodes - (textcost data.activity[t] panelwidth).nodes - (textcost data.agent panelwidth).nodes
   if data.refusal.len > 0 then nodes = nodes - (textcost data.refusal panelwidth).nodes
+  if editor.phase == editor.Editing then {
+    let cost = textcost editor.message (look.max 1 (look.min 800 ui.winw - 40))
+    let rows = 440 / ui.latin.LINE + 2 + 2 * ui.OVERSCAN
+    let perpacket = std.scene.store.TEXT_MAX / (std.scene.PLACEMENT + 1)
+    elements = elements - cost.elements - 2 * rows - 32
+    nodes = nodes - cost.nodes - 4 * rows - 32 - editor.field.len / perpacket
+    for b in editor.code[0..editor.field.len] {
+      if b >= 128 then nodes = nodes - 1
+      if nodes <= 0 then return data.messages.len
+    }
+  } else if editor.phase == editor.Viewing then {
+    let page = editor.document[editor.offsets[editor.page]..editor.offsets[editor.page + 1]]
+    let cost = textcost page (look.max 1 (look.min 800 ui.winw - 40))
+    elements = elements - cost.elements - 16
+    nodes = nodes - cost.nodes - 16
+  }
   if sharing.phase == sharing.Entry then {
     var i = 0
     while i < sharing.pins.len {

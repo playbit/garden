@@ -366,11 +366,18 @@ int64_t cell_start_spaces(
     static char name[SYS_BOOT_PATH_MAX]; /* A G slice may be outside cell RAM. */
     if (!len || len >= sizeof name)
         return SYS_E_INVALID;
-    memcpy(name, label, len);
-    int64_t h = hcall(SYS_OP_SPACE_OPEN, instance, (uintptr_t)name, len, SYS_SPACE_OPEN_HEAP, 0, 0);
+    uint64_t address = (uintptr_t)name;
+    uint32_t heap_kind = SYS_SPACE_OPEN_HEAP;
+    if (kind == SYS_SPACE_OPEN_TEMPORARY) {
+        heap_kind = kind;
+        address = len = 0;
+    } else {
+        memcpy(name, label, len);
+    }
+    int64_t h = hcall(SYS_OP_SPACE_OPEN, instance, address, len, heap_kind, 0, 0);
     if (h < 0)
         return h;
-    int64_t s = hcall(SYS_OP_SPACE_OPEN, instance, (uintptr_t)name, len, kind, 0, 0);
+    int64_t s = hcall(SYS_OP_SPACE_OPEN, instance, address, len, kind, 0, 0);
     if (s < 0) {
         cell_assert(cell_cap_drop(h) == 0);
         return s;

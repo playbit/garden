@@ -5642,6 +5642,31 @@ static void family_full(void) {
     ostore_return_work(s, NULL, 0, hold);
 }
 
+/* Init's temporary roots are usable only by capability. They keep the
+ * lifetime of a temporary fork even when prepared for a cell start. */
+static void temporary_root(void) {
+    struct cell*    c = bedrock_cell(0);
+    struct sys_slot open = {
+        .op = SYS_OP_SPACE_OPEN, .a = instance_of(c), .d = SYS_SPACE_OPEN_TEMPORARY
+    };
+    bedrock_init_cell = NULL;
+    CHECK(mail_op(0, open) == SYS_E_INVALID);
+    bedrock_init_cell = c;
+    open.b = 1;
+    CHECK(mail_op(0, open) == SYS_E_INVALID);
+    open.b = 0;
+    int64_t h = mail_op(0, open);
+    CHECK(h > 0);
+    struct object* root = object_at(cap_lookup(&c->caps, (uint64_t)h, SYS_OBJ_SPACE)->object);
+    uint64_t       id[2], blocks, generation, flags;
+    store_space_info(root->space, id, &blocks, &generation, &flags);
+    CHECK(!root->start_root && flags == SYS_SPACE_NEW && blocks == 1);
+    CHECK(store_space_lookup(id) == root->space && store_space_find(id) < 0);
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h }));
+    CHECK(store_space_lookup(id) < 0);
+    bedrock_init_cell = NULL;
+}
+
 /* A flush delivers COMMITTED and can in turn release a Space and
  * advance the walk. At last close, defer the unlink to that walk
  * before delivery can invalidate the unheld record number. */
@@ -7432,6 +7457,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         world_end();
         run_start(bytes, size, seed);
         family_full();
+        world_end();
+        run_start(bytes, size, seed);
+        temporary_root();
         world_end();
         run_start(bytes, size, seed);
         deferred_unlink();

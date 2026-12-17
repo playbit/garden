@@ -8,8 +8,8 @@
 -- Of a thread's notes, what an agent does shimmers and so does the
 -- note that it waits while an agent is named in a live Home; no other.
 fn main = {
-  use sys.home.data sys.home std.ui sys.home.panel sys.home.sharing sys.home.sign_in std.ui.latin
-  use std.scene
+  use sys.home.data sys.home std.ui sys.home.editor sys.home.panel sys.home.sharing std.ui.latin
+  use sys.home.sign_in std.scene
   var name = arr 32 byte
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name
   data.begin ()
@@ -67,11 +67,85 @@ fn main = {
   assert ui.lost == 0
   print "home_panel: full history preserved all 32 installed-program rows\n"
   sharing.phase = sharing.Closed
+  editor.viewing = true
+  editor.length = 2000
+  for i in 0..1000 {
+    editor.document[i * 2] = 120
+    editor.document[i * 2 + 1] = 10
+  }
+  editor.loaded ()
+  ui.describe {
+    panel.view 280
+    editor.view ()
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0
+  print "home_panel: full history preserved the source page and actions\n"
+  editor.close ()
+  editor.viewing = false
+  for b in "app" { push editor.namespace b }
+  editor.loaded ()
+  editor.note "E008 app.main"
+  ui.describe {
+    panel.view 280
+    editor.view ()
+  }
+  ui.changes { _ _ _ _ => }
+  var run = false
+  var diagnostic = false
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind != ui.TextElement then continue
+    let label = latin.lines[e.off].run.source
+    if data.same label "Run" then run = true
+    if data.same label "E008 app.main" then diagnostic = true
+  }
+  assert run && diagnostic && ui.lost == 0 && ui.dropped == 0
+  print "home_panel: full history preserved Run and the diagnostic\n"
+  editor.close ()
+  var mixed = buffer byte
+  for _ in 0..950 { for b in "A⌚" { push mixed b } }
+  data.retext 1 mixed
+  data.retext 2 mixed
+  editor.length = 0
+  for _ in 0..20 {
+    for b in "-- A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚\n" {
+      editor.document[editor.length] = b
+      editor.length = editor.length + 1
+    }
+  }
+  editor.loaded ()
+  editor.note "E008 app.main"
+  ui.describe {
+    panel.view 280
+    editor.view ()
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 2400
+  print "home_panel: a mixed-font draft and history fit with the diagnostic\n"
+  editor.close ()
+  var wide = buffer byte
+  for b in "-- ⌚\n" { push wide b }
+  for _ in 0..34 {
+    for b in "-- " { push wide b }
+    for _ in 0..170 { push wide 32 }
+    for b in "x\n" { push wide b }
+  }
+  editor.length = wide.len
+  std.blit editor.document[0..wide.len] wide
+  editor.loaded ()
+  editor.note "E008 app.main"
+  ui.describe {
+    panel.view 280
+    editor.view ()
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 2100
+  print "home_panel: long ASCII rows fit beside mixed-font history\n"
+  editor.close ()
   assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245).nodes == 1
   push data.threads data.Thread { state = data.Open }
   assert data.post 1 data.Agent 0 "Agent" message[0..1900]
-  var mixed = buffer byte
-  for _ in 0..950 { for b in "A⌚" { push mixed b } }
   assert data.post 1 data.Agent 0 "Agent" mixed
   assert data.post 1 data.Agent 0 "Agent" mixed[0..2000]
   home.current = 1
@@ -107,7 +181,6 @@ fn main = {
   data.entries[0] = data.Entry { parent = data.ROOT, kind = data.Program }
   data.add (ref data.entries[0].name) "app"
   data.add128 (ref data.runprogram) "app.main"
-  data.runstate = data.RunFailed
   for _ in 0..100 { for b in "error\n" { push data.runtext b } }
   ui.describe {
     ui.box { row = true, w = ui.FILL, h = ui.FILL } {

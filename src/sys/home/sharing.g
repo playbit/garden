@@ -166,12 +166,8 @@ fn build = {
     files.dispatch files.Open
     return
   }
-  if data.runout () then {
-    fail "A build is already running. Try again when it finishes."
-    return
-  }
   phase = Building
-  data.run root "main"
+  if !ask real.AskRun then return
   std.ui.again ()
 }
 
@@ -187,19 +183,14 @@ fn advance = {
     statusowed = false
     polling = ask real.AskStatus
   }
-  if phase == Building then {
-    let state = data.runof root
-    match state {
-      data.RunFailed => fail data.runtext
-      data.RunBusy | data.RunNoService => fail "The build service is unavailable. Try again."
-      data.RunIdle => fail "The build request could not be queued."
-      _ => { }
-    }
-  }
 }
 
 fn answer a real.Ask, result int, text str, err str = {
   if a.cell != generation then return
+  if a.kind == real.AskRun && a.name.len == 0 && phase == Building then {
+    if result >= 0 then close () else fail err
+    return
+  }
   if a.kind == real.AskInstalled && phase == Entry then {
     if result == 0 then {
       for b in text { if pins.len < 12288 then push pins b }
@@ -257,10 +248,6 @@ fn answer a real.Ask, result int, text str, err str = {
       if !real.starts text "fetching 0 objects " then note text[0..real.lineend text 0]
     } else fail (if err.len > 0 then err else "Transfer stopped. Check that the author is online and try again.")
   }
-}
-
-fn outcome id int, status u32 = {
-  if phase == Building && id == data.runid && data.runstate == data.RunBuilding && status == u32 std.gateway.RunStarted then close ()
 }
 
 fn installed = {

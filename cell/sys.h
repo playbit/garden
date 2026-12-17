@@ -458,6 +458,9 @@
 /* PRIVATE_STORE selects an ownerless PRIVATE store in its own ID domain.
  * Only init can open one by label; a raw replicator cannot open it through
  * either an ID or an owner. */
+/* TEMPORARY takes b=c=0. A fresh anonymous root, as for a temporary
+ * fork, survives commits but ends on last close or recovery. */
+#define SYS_SPACE_OPEN_TEMPORARY     16
 #define SYS_SPACE_OPEN_PRIVATE_STORE 8
 #define SYS_SPACE_OPEN_RETIRE        4
 #define SYS_SPACE_OPEN_HEAP          1
