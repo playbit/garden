@@ -115,7 +115,7 @@ flowchart LR
   P -->|window and disposable data| T["Try alongside the original"]
   P -->|approved resources| R["Replace an app or a view"]
   P -->|retain complete boot dependencies| B["Candidate system"]
-  B -->|authorized choice on one machine| A["Activate and check readiness"]
+  B -->|authorized choice on one machine| A["Selected for next boot"]
 ```
 
 Show the running source, editable draft and branch head separately.
@@ -139,9 +139,9 @@ Choose the smallest replacement that serves the edit.
 - **Program.** Prepare before retiring the old writer. Start the
   replacement on [compatible committed data](source.md#replacing-an-app)
   with fresh grants. A failed start after retirement can leave it stopped.
-- **System.** Keep an exact build for offline startup. The machine's
-  boot owner controls [selection and recovery](source_plan.md#choosing-a-system-build).
-  Returning to an earlier build leaves source and data where they are.
+- **System.** [Choose the next boot](source_plan.md#choosing-a-system-build)
+  and keep working. Restart now or later. Only the installed owner can
+  confirm the running build. Returning leaves source and data in place.
 
 None requires moving a live stack, patching instructions or transferring
 arbitrary capabilities between revisions.

@@ -1027,8 +1027,8 @@ flowchart LR
     B --> D["Review and merge"]
     C --> D
     D --> E["Merged source · main"]
-    E -->|"Resolve my root function"| F["Stage its source hash on the laptop"]
-    F --> G["Try, activate and confirm there"]
+    E -->|"Resolve my root function"| F["Prepare and try on the laptop"]
+    F -->|choose next boot| G["Restart when ready"]
 ```
 
 **Obtain a revision.** On first use, start the personal ref and the
@@ -1055,7 +1055,7 @@ usual merge rules.
 **Run a revision.** A merge changes what a future build sees. It
 neither replaces a live program nor selects a boot root. I can
 [replace Sketch at its label](#replacing-an-app) to reopen the same
-data, or [stage my desktop](#staging-and-boot) from the merged commit
+data, or [choose my desktop](source_plan.md#choosing-a-system-build) from the merged commit
 on one machine. Keep the existing grant checks. In Home, distinguish
 the source used for the running build, my editable revision and an
 available release. If the running revision is unknown, say so.
@@ -1377,9 +1377,9 @@ Decisions 11–53 can be revisited.
     prints it.
 19. **Pin C dependencies by content** so rollback restores the
     original bytes. [Generated leaves](#c-content-leaves)
-20. **A new root restarts the instance; a changed app restarts the
-    app.** Replacing only the changed cells waits for replacement in
-    place.
+20. **Replace the smallest affected part.** A [view, program or
+    system](system.md#developing-garden-in-garden) has its own lifetime.
+    Choosing the next system can precede the restart.
 21. **Try a whole boot in a disposable instance.** To test a
     [desktop in a window](scene.md#a-desktop-in-a-window), ordinary
     cells can use explicitly supplied test resources in one instance.
@@ -1392,9 +1392,8 @@ Decisions 11–53 can be revisited.
 25. **Route events by capability.** Keep the replicator exception until
     [writer exclusion](source_plan.md#g4-the-root-function-in-the-language)
     can be enforced another way.
-26. **Three slots** keep a trial separate from the active system and
-    its [automatic fallback](#staging-and-boot). They do not guarantee
-    [return after confirmation](source_plan.md#choosing-a-system-build).
+26. **Keep the prepared trial separate** from [automatic fallback](#staging-and-boot)
+    and [intentional return](source_plan.md#choosing-a-system-build).
 27. **The words are `first=` and `system=`.** The Linux kernel consumes
     `init=` and `root=` and never shows them to its init.
 28. **Presentation belongs to the caller.** Naming or arranging
