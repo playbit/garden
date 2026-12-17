@@ -39,6 +39,11 @@ int    asset_manifest(struct checker* ck, struct out* out);
 int run_program(struct checker* ck, char* passes, const char* name, int build, struct out* out);
 /* Build the three sys.runtime functions together, without an app entry. */
 int run_runtime(struct checker* ck, char* passes, struct out* out);
+/* The native compiler experiment consumes the same checked definitions
+ * (memcmp, memcpy, memset in that order) before emitting the C control. */
+int check_runtime(struct checker* ck, char* passes, uint32_t exports[3]);
+int emit_checked_runtime(
+    struct checker* ck, char* passes, const uint32_t exports[3], struct out* out);
 int run_find_program(
     struct checker* ck,
     char*           after,

@@ -288,11 +288,10 @@ int run_program(struct checker* ck, char* after, const char* name, int bld, stru
 
 /* Same checked G as an app, with three fixed entry signatures. No raw
  * syntax, storage, scheduler or program dependencies on this page. */
-int run_runtime(struct checker* ck, char* after, struct out* out) {
+int check_runtime(struct checker* ck, char* after, uint32_t exports[3]) {
     static const char* const names[] = {
         "sys.runtime.memcmp", "sys.runtime.memcpy", "sys.runtime.memset"
     };
-    uint32_t exports[3];
     for (uint32_t i = 0; i < 3; i++) {
         if (!roots(ck, names[i]))
             return 2;
@@ -323,9 +322,8 @@ int run_runtime(struct checker* ck, char* after, struct out* out) {
             return 1;
         }
     }
-    struct stacks*  st = (struct stacks*)(void*)after;
-    struct co*      co = (struct co*)(void*)(st + 1);
-    struct emitter* em = (struct emitter*)(void*)(co + 1);
+    struct stacks* st = (struct stacks*)(void*)after;
+    struct co*     co = (struct co*)(void*)(st + 1);
     if (co_mark(co, ck) || stacks(st, ck, co, NULL) || coroutines(co, ck, st, NULL))
         return 1;
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
@@ -336,7 +334,21 @@ int run_runtime(struct checker* ck, char* after, struct out* out) {
     }
     /* Handle types in prelude signatures alone do not need the scheduler. */
     co->conc = 0;
+    return 0;
+}
+
+int emit_checked_runtime(
+    struct checker* ck, char* after, const uint32_t exports[3], struct out* out) {
+    struct stacks*  st = (struct stacks*)(void*)after;
+    struct co*      co = (struct co*)(void*)(st + 1);
+    struct emitter* em = (struct emitter*)(void*)(co + 1);
     return emit(em, ck, st, co, emit_hasher(em), "sys.runtime", exports, out) != 0;
+}
+
+int run_runtime(struct checker* ck, char* after, struct out* out) {
+    uint32_t exports[3];
+    int      status = check_runtime(ck, after, exports);
+    return status ? status : emit_checked_runtime(ck, after, exports, out);
 }
 
 /* One root's checks from a fresh check_begin: it and what it reaches
