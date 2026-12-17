@@ -78,6 +78,14 @@ and again at launch. A smaller selection still writes a page, trees
 and flush metadata. Existing live CHOOSE already edits a header only.
 These measurements do not estimate a 2 MiB device write per choice.
 
+A fresh export repeated the cold start after collection at 40 reads
+and 2,486,272 bytes for the control and 33 reads and 667,648 bytes for
+the prototype. The activation, attempt and confirmation flush sizes
+matched the table. The meter counted 40,960 additional bytes between the
+prototype confirmation flush and observing the readiness line. The
+report counts this interval separately. Request totals through readiness
+can vary with store layout and when the console drains.
+
 Store usage is total pages less free pages at the next open, times 4,096.
 It includes graph, cache, indexes and allocator state. Both runs had
 second confirmed, first previous, pending prepared and an unsuccessful

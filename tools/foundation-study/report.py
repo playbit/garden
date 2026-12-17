@@ -25,9 +25,13 @@ for name in ("baseline", "prototype"):
               "bytes", size, "written", writes)
     management, launch = log(3).split("bedrock: halt: restarting")
     writes = [row[2] for row in samples(management, "sync")]
-    counted = samples(launch, "sync")[0][2]
+    # The readiness line can drain while shutdown is already writing.
+    # Bound confirmation by the completed flush in the launch life.
+    before_ready = launch.split("study ready ", 1)[0]
+    counted, confirmed = [row[2] for row in samples(before_ready, "sync")[:2]]
     print("second activation", writes[-1] - writes[-2], "attempt", counted,
-          "confirmation", samples(launch, "ready")[0][2] - counted)
+          "confirmation", confirmed - counted,
+          "after confirmation through ready", samples(launch, "ready")[0][2] - confirmed)
     for n in (5, 8):
         owner = samples(log(n), "end")[0]
         attempt = samples(log(n), "ready")[0]
