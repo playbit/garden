@@ -229,10 +229,10 @@ _build/lang: $(LANG_SOURCES) Makefile
 	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@
 
 # Standalone compiler tests load the prelude, the device bindings and
-# std.atomic.
+# std.atomic. The round-trip test also snapshots the files in src/.
 G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/instance.g src/std/clipboard/device.g
 $(B)/lang.ok: _build/lang lang/test.sh tests/sourceof.py $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
-    $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
+    $(wildcard cell/*.h lib/*.h) Makefile | src/sys/platform.g $(FORMAT_G)
 	@echo "test _build/lang"
 	@HOST_CC="$(HOST_CC)" CELL_CC="$(APP_CC)" lang/test.sh
 	@python3 tests/sourceof.py
@@ -396,10 +396,8 @@ $(B)/c-entries.ok: $(C_APPS:%=$(B)/%.bin) tools/c-entries.py check-c-entries
 
 # Only the native inputs to sys.garden.main follow the build target.
 # Recheck even when switching back to an older, already built target.
-src/sys/platform.g: $(B)/bedrock $(B)/apps/source.bin check-c-entries
-	@shasum -a 256 $(wordlist 1,2,$^) | \
-	  awk '{ printf "const %s str = \"%s\"\n", (NR == 1 ? "BEDROCK" : "SOURCE"), $$1 } END { exit (NR != 2) }' > $(B)/platform.tmp
-	@if ! cmp -s $(B)/platform.tmp $@; then mv $(B)/platform.tmp $@; fi
+src/sys/platform.g: $(B)/bedrock $(B)/apps/source.bin tools/platform-inputs.py check-c-entries
+	@python3 tools/platform-inputs.py $@ $(wordlist 1,2,$^)
 
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.

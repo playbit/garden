@@ -931,7 +931,8 @@ only when the bytes match the expected digest. Conflicting contents
 refuse publication.
 
 The build also writes the active target's Bedrock and native Source
-SHA-256 digests to the ignored `src/sys/platform.g`. The [editable
+SHA-256 digests to the ignored `src/sys/platform.g`. It refuses to replace
+other contents or a symlink there. The [editable
 entry](../src/sys/garden.g) requires `sys.platform.BEDROCK` and pins
 Source's bytes with [`binary platform.SOURCE`](lang.md#cells).
 Each imported revision keeps its own constants. A checkout rebuild
