@@ -181,7 +181,9 @@ fn sheet = {
   ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = 0x3C003B3D3BCA3C00 } {
     ui.rect { h = mat }
     paperbox ()
-    ui.box { row = true, w = side, h = 55, across = ui.Center } {
+    if lines == drawing.LIMIT then ui.box { h = 55, along = ui.Center } {
+      ui.label "Page full" INK 11 true
+    } else ui.box { row = true, w = side, h = 55, across = ui.Center } {
       let width = ui.min 32 (ui.max 12 ((side - 12) / TOOLS))
       ui.box { row = true, radius = 4, pad = 2, color = 0x3C003A063A853AB6 } {
         for i in 0..3 {
@@ -198,8 +200,6 @@ fn sheet = {
       }
       swatchbutton drawing.ERASER width
       for i in 0..drawing.ERASER { swatchbutton i width }
-      ui.rect { w = ui.FILL }
-      if lines == drawing.LIMIT then ui.label "Page full" INK 11 true
     }
   }
 }
