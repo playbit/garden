@@ -112,6 +112,7 @@ const AADD int = 107
 const ASWAP int = 108
 const ACAS int = 109
 const GLOBAL int = 41
+const ENTRY int = 110
 const PATHS int = 2 * input.LOCALS + 1
 
 -- Slot zero is the current memory definition. Bindings that survive
@@ -531,8 +532,13 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
+  if id >= input.YIELD_TASK && id <= input.RECV_WORD then return tasks.lower f s p op
   if id >= input.MEM_CREATE && id <= input.TRY_MAP then return memory.lower f s p op
   if id >= input.BLIT && id <= input.FENCE then return bytes.lower f s p op
+  if id == input.TRY_SEND || id == input.TRY_RECV then {
+    guard f s (take s) true id
+    return true
+  }
   if id == input.ASSERT || id == input.TRY then {
     let cond = take s
     guard f s cond true (if id == input.ASSERT then 3 else 10)
@@ -727,6 +733,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         if input.integer op.ty then overflow f s v (4 + 256 * op.ty)
         put s v
       } else put s (emit f s { op = EXTEND, ty = INT, a = a })
+    } else if k == input.SPAWN then {
+      if !tasks.start f s p op then return "coroutine spawn"
     } else if k == input.CALL then {
       var args = op.imm
       if layout.aggregate p.table op.ty then {
@@ -908,6 +916,7 @@ fn validtype f ref Func, v Value -> bool = {
   if k == ELEMENT || k == SPAN then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0
   if k == READ then return f.entry == 0 && x == PTR && f.values[v.c].ty == MEM && (input.wordvalue t || t == PTR)
   if k == UPDATE then return f.entry == 0 && x == PTR && (input.wordvalue y || y == PTR) && f.values[v.d].ty == MEM && t == MEM
+  if k == ENTRY then return f.entry == 0 && t == PTR && v.imm > 1
   if k == GLOBAL then return f.entry == 0 && t == PTR && v.imm >= 0
   if k == DATA then return f.entry == 0 && t == PTR && v.imm >= 0
   if k == EXTEND then return t == INT && (x == I32 || x == BYTE)

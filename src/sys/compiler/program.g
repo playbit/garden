@@ -46,6 +46,12 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
   p.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
   p.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+  p.newtask = object.symbol obj "app_coro_spawn"
+  p.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
+  p.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
+  p.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
+  p.builtin[input.SEND_WORD] = object.symbol obj "app_send"
+  p.builtin[input.RECV_WORD] = object.symbol obj "app_recv"
   p.builtin[input.OUT] = object.symbol obj "app_write"
   p.builtin[input.HZ] = object.symbol obj "app_hz"
   p.builtin[input.TICKS] = object.symbol obj "app_ticks"
@@ -67,6 +73,8 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   }
 }
 
+-- G forbids recursion. The sum bounds every direct call chain.
+-- Reserve 16 KiB of each 64 KiB task stack for the pinned helpers.
 fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   var p = input.Program { }
   let error = input.discover data p
@@ -105,5 +113,6 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
       return "app encoding failed"
     }
   }
+  if p.tasks && obj.frames > 49152 then return "coroutine stack capacity"
   ""
 }

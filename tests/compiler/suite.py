@@ -105,6 +105,11 @@ fn main = {{ trap {value} }}
         yield Case("scalar." + name, (path,), ("before", "trap:2 " + msg, FAULT))
 
 
+def tasks():
+    path = Path("tests/compiler/tasks.g")
+    yield Case("tasks.fifo", (path,), markers(path, "run"))
+
+
 def memory():
     for name in ("memory", "releases", "moves"):
         path = Path(f"tests/compiler/{name}.g")
@@ -258,6 +263,10 @@ def observe(elf, expected):
 
 
 def output(log, expected, main_bounds=None):
+    # A print fixture specifies both the expanded data and total VM exits.
+    if expected[-1] == "bedrock: cell 0: exit 0: exits=14 wall=<ms> ms":
+        assert re.search(r"^bedrock: cell 0: exit 0: exits=14 wall=\d+ ms$", log, re.M), log[-1600:]
+        expected = expected[:-1]
     fault = expected[-1] in (FAULT, PANIC, WRITE_FAULT)
     start = re.search(r"^bedrock: cell 0: /garden/.* shared\n", log, re.M)
     assert start, log
@@ -278,6 +287,9 @@ def output(log, expected, main_bounds=None):
     lines = expected[:-1] if fault else expected
     # Both outputs must match the entire transcript, including newlines.
     # Only decimal fields explicitly declared variable may differ.
+    long_line = ("long: 0123456789 (the ten digits 420 times, 4,200 bytes, "
+                 "then the newline: 4,207 bytes in two WRITEs of 4,096 and 111)")
+    lines = ["long: " + "0123456789" * 420 if line == long_line else line for line in lines]
     pattern = re.escape("".join(line + "\n" for line in lines))
     for slot in ("<ms>", "<ns>", "<ticks>"):
         pattern = pattern.replace(slot, r"\d+")
@@ -324,7 +336,7 @@ def test(case, compile, row):
 def run(compile):
     OUT.mkdir(parents=True, exist_ok=True)
     rows = {}
-    for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *memory(), *layouts(), *scale()]:
+    for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *memory(), *tasks(), *layouts(), *scale()]:
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output))
         if case.output:
@@ -336,7 +348,7 @@ def run(compile):
             print("FAILED", case.name, str(e)[-900:], flush=True)
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "layout", "scale"):
+    for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "tasks", "layout", "scale"):
         items = [row for name, row in rows.items() if name.startswith(group + ".")]
         print(group, len(items), "negative", sum(r["negative"] for r in items),
               "runnable", sum(r["runnable"] for r in items),
@@ -366,7 +378,10 @@ def run(compile):
                      "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
     required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))
     required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
-    required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "memory.", "layout.", "scale.")))
+    required.update(("lang.build_chan", "lang.build_co", "lang.build_const", "lang.build_global_wait",
+                     "lang.build_long_names", "lang.build_print", "lang.build_stride", "tree.tree_builtins.cc.app.main",
+                     "src.tests.closed.main", "src.tests.ping_pong.main"))
+    required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "memory.", "tasks.", "layout.", "scale.")))
     required.update(name for name, r in rows.items() if r["negative"])
     assert not [n for n, r in rows.items() if r["status"] == "failed"], report
     missing = [n for n in sorted(required) if n not in rows or rows[n]["status"] == "unsupported"]

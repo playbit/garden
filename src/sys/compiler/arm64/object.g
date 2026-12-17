@@ -37,6 +37,7 @@ type File = rec
   size int,
   text int,
   bss int,
+  frames int,
   writer bool,
   strings cap Memory,
   names view byte in strings,
@@ -103,8 +104,9 @@ fn add obj ref File, f ref ssa.Func, id int -> bool = {
   if !app p f l || l.refs.len > obj.refs.len - obj.nr then return reject obj
   if l.plan.slots > obj.slots then obj.slots = l.plan.slots
   obj.saved = obj.saved | l.saved
+  obj.frames = obj.frames + l.frame
   for r in l.refs {
-    if r.symbol < 0 || r.symbol > obj.count && r.symbol != GLOBALS then return reject obj
+    if r.symbol < 0 || r.symbol > obj.count && r.symbol != GLOBALS && r.symbol != FUNCTION then return reject obj
     if r.pos < 0 || r.pos > p.size - 4 || r.offset < 0 || r.symbol != GLOBALS && r.offset > CODE || r.symbol == GLOBALS && r.offset >= obj.bss || r.dst < 0 || r.dst > 30 then return reject obj
     obj.refs[obj.nr] = Reference { u32 (obj.text + r.pos), u32 r.symbol, u32 r.offset, u32 r.dst }
     obj.nr = obj.nr + 1
@@ -146,11 +148,15 @@ fn finish obj ref File, literals str -> bool = {
   var sym = rel
   for i in 0..obj.nr {
     let r = obj.refs[i]
-    if r.symbol == 0 || r.symbol == u32 GLOBALS then {
-      let data = r.symbol != 0
-      if int r.offset >= (if data then obj.bss else literals.len) || sym > obj.bytes.len - 48 then return reject obj
-      let sectionid = if data then maps else local
-      let addend = u64 ((if data then 0 else obj.text) + int r.offset)
+    if r.symbol == 0 || r.symbol == u32 GLOBALS || r.symbol == u32 FUNCTION then {
+      let data = r.symbol == u32 GLOBALS
+      let entry = r.symbol == u32 FUNCTION
+      if sym > obj.bytes.len - 48 then return reject obj
+      if entry then {
+        if r.offset < 2 || int r.offset > obj.count || obj.symbols[int r.offset].size == 0 then return reject obj
+      } else if int r.offset >= (if data then obj.bss else literals.len) then return reject obj
+      let sectionid = if entry then int r.offset + maps else if data then maps else local
+      let addend = if entry then u64 0 else u64 ((if data then 0 else obj.text) + int r.offset)
       store obj.bytes sym (u64 r.pos)
       store obj.bytes (sym + 8) (u64 sectionid << 32 | ADR_PREL_PG_HI21)
       store obj.bytes (sym + 16) addend

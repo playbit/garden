@@ -78,7 +78,21 @@ def handles(compile):
     assert compile(data) == compile(data)
 
 
+def tasks(compile):
+    path = BUILD / "tasks.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/tasks.g", path], check=True)
+    data = path.read_bytes()
+    # A task may only start a private function with a matching signature.
+    i = next(i for i in range(8, len(data), 16) if data[i] == 95)
+    for offset, value in ((1, 1), (4, 1), (4, 255), (8, 5)):
+        bad = bytearray(data)
+        bad[i + offset] = value
+        compile(bad, "bad checked operation")
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
+    tasks(compile)
     handles(compile)
     roots(compile)
     layouts(compile)

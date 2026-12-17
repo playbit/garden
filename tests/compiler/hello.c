@@ -49,13 +49,6 @@ int64_t app_monotime(void) {
     return hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
 
-/* A select with a single deadline and no other runnable task. */
-void app_wait_until(int64_t deadline) {
-    int64_t now = app_monotime();
-    while (now < deadline)
-        now = cell_wait_clock((uint64_t)deadline);
-}
-
 int64_t app_nop(void) {
     return hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
 }
@@ -114,6 +107,8 @@ void app_print_bool(int64_t value) {
     text(value ? "true" : "false");
 }
 
+bool app_canceled(void);
+
 /* As in fail_line in lang/emit.c. Return to the generated BRK so the
  * fault's ELR names the check. A conversion carries the destination type. */
 void app_failure(
@@ -141,24 +136,34 @@ void app_failure(
             text(" used before initialization\n");
             break;
         }
-        case 19:           text(" std.blit: different lengths\n"); break;
-        case 21:           text(" std.crypto.aes: invalid schedule or block size\n"); break;
-        case 23:           text(" load out of bounds\n"); break;
-        case 24:           text(" store out of bounds\n"); break;
-        case 25:           text(" std.atomic.load out of bounds\n"); break;
-        case 26:           text(" std.atomic.store out of bounds\n"); break;
-        case 27:           text(" std.atomic.add out of bounds\n"); break;
-        case 28:           text(" std.atomic.swap out of bounds\n"); break;
-        case 29:           text(" std.atomic.cas out of bounds\n"); break;
-        case 38:           text(" clone failed\n"); break;
-        case 39:           text(" drop failed\n"); break;
-        case 40:           text(" memcreate failed\n"); break;
-        case 41:           text(" std.atomic.load misaligned\n"); break;
-        case 42:           text(" std.atomic.store misaligned\n"); break;
-        case 43:           text(" std.atomic.add misaligned\n"); break;
-        case 44:           text(" std.atomic.swap misaligned\n"); break;
-        case 45:           text(" std.atomic.cas misaligned\n"); break;
-        case 46:           text(" map failed\n"); break;
+        case 19: text(" std.blit: different lengths\n"); break;
+        case 21: text(" std.crypto.aes: invalid schedule or block size\n"); break;
+        case 23: text(" load out of bounds\n"); break;
+        case 24: text(" store out of bounds\n"); break;
+        case 25: text(" std.atomic.load out of bounds\n"); break;
+        case 26: text(" std.atomic.store out of bounds\n"); break;
+        case 27: text(" std.atomic.add out of bounds\n"); break;
+        case 28: text(" std.atomic.swap out of bounds\n"); break;
+        case 29: text(" std.atomic.cas out of bounds\n"); break;
+        case 38: text(" clone failed\n"); break;
+        case 39: text(" drop failed\n"); break;
+        case 40: text(" memcreate failed\n"); break;
+        case 41: text(" std.atomic.load misaligned\n"); break;
+        case 42: text(" std.atomic.store misaligned\n"); break;
+        case 43: text(" std.atomic.add misaligned\n"); break;
+        case 44: text(" std.atomic.swap misaligned\n"); break;
+        case 45: text(" std.atomic.cas misaligned\n"); break;
+        case 46: text(" map failed\n"); break;
+        case 69:
+            text(
+                app_canceled() ? " try send failed: the coroutine is canceled\n"
+                               : " send on a closed channel\n");
+            break;
+        case 70:
+            text(
+                app_canceled() ? " try recv failed: the coroutine is canceled\n"
+                               : " recv on a closed channel\n");
+            break;
         case 4 + 256 * 1:  text(" int out of range\n"); break;
         case 4 + 256 * 2:  text(" byte out of range\n"); break;
         case 4 + 256 * 6:  text(" i32 out of range\n"); break;
@@ -243,7 +248,14 @@ struct app_view app_mem_map(int64_t handle, uint64_t stride, int64_t mode) {
     return (struct app_view){ p, (int64_t)(info.size / stride) };
 }
 
+/* The cooperative scheduler owns the negative token range.
+ * Only positive Bedrock capabilities cross the cell boundary. */
+int64_t app_local_drop(int64_t);
+int64_t app_local_clone(int64_t);
+
 int64_t app_cap_clone(int64_t h) {
+    if (h < 0)
+        return app_local_clone(h);
     int64_t copy = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     if (copy == SYS_E_RIGHTS)
         copy = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
@@ -251,5 +263,7 @@ int64_t app_cap_clone(int64_t h) {
 }
 
 int64_t app_cap_drop(int64_t h) {
-    return h <= 0 || cell_cap_drop(h) == 0;
+    if (h < 0)
+        return app_local_drop(h);
+    return h == 0 || cell_cap_drop(h) == 0;
 }

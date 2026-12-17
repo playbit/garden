@@ -377,11 +377,14 @@ fn native l ref Link, obj ref arm64.object.File, literals str -> bool = {
   var end = 0
   for i in 0..obj.nr {
     let r = obj.refs[i]
-    if int r.pos < end || int r.pos > obj.text - 4 || r.pos % 4 != 0 || int r.symbol > obj.count && int r.symbol != arm64.GLOBALS then return false
+    if int r.pos < end || int r.pos > obj.text - 4 || r.pos % 4 != 0 || int r.symbol > obj.count && int r.symbol != arm64.GLOBALS && int r.symbol != arm64.FUNCTION then return false
     end = int r.pos + 4
     let word = load u32 obj.bytes (arm64.object.TEXT + int r.pos)
-    if r.symbol == 0 || int r.symbol == arm64.GLOBALS then {
-      if !arm64.valid (int r.dst) || int r.offset >= (if r.symbol == 0 then literals.len else obj.bss) || word != arm64.adrp (int r.dst) 0 then return false
+    if r.symbol == 0 || int r.symbol == arm64.GLOBALS || int r.symbol == arm64.FUNCTION then {
+      if int r.symbol == arm64.FUNCTION then {
+        if r.offset < 2 || int r.offset > obj.count || obj.symbols[int r.offset].size == 0 then return false
+      } else if int r.offset >= (if r.symbol == 0 then literals.len else obj.bss) then return false
+      if !arm64.valid (int r.dst) || word != arm64.adrp (int r.dst) 0 then return false
       end = end + 4
       if end > obj.text || load u32 obj.bytes (arm64.object.TEXT + end - 4) != arm64.immediate 0x91000000 (int r.dst) (int r.dst) 0 then return false
     } else if !template CALL word || r.offset != 0 then return false
@@ -413,7 +416,7 @@ fn inputs l ref Link, objects str, obj ref arm64.object.File, literals str -> st
 fn targetid l ref Link, s Section, objects str, obj ref arm64.object.File, i int -> int = {
   if s.rel != 0 then return l.ids[s.first + int (load u32 objects (s.rel + i * 24 + 12))]
   let id = int obj.refs[i].symbol
-  if id == 0 || id == arm64.GLOBALS || obj.symbols[id].binding < 0 then return 0
+  if id == 0 || id == arm64.GLOBALS || id == arm64.FUNCTION || obj.symbols[id].binding < 0 then return 0
   obj.symbols[id].binding
 }
 
@@ -586,8 +589,8 @@ fn fix l ref Link, dst view byte, objects str, obj ref arm64.object.File, s Sect
     if s.rel == 0 then {
       let r = obj.refs[i]
       pos = pos + int r.pos
-      if r.symbol == 0 || int r.symbol == arm64.GLOBALS then {
-        let addr = BASE + (if r.symbol == 0 then s.output + obj.text else l.sections[l.globals].output) + int r.offset
+      if r.symbol == 0 || int r.symbol == arm64.GLOBALS || int r.symbol == arm64.FUNCTION then {
+        let addr = if int r.symbol == arm64.FUNCTION then BASE + s.output + obj.symbols[int r.offset].offset else BASE + (if r.symbol == 0 then s.output + obj.text else l.sections[l.globals].output) + int r.offset
         let hi = instruction (load u32 dst pos) PAGE addr (BASE + pos)
         let lo = instruction (load u32 dst (pos + 4)) ADD addr (BASE + pos + 4)
         if hi == 0 || lo == 0 then return false

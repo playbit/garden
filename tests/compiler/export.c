@@ -89,7 +89,8 @@ enum op {
     SET_GLOBAL,
     INIT_GLOBAL,
     GLOBAL_ADDR,
-    COMMIT
+    COMMIT,
+    SPAWN = 95
 };
 enum intrinsic {
     PUT = 1,
@@ -132,7 +133,14 @@ enum intrinsic {
     MEM_CLONE,
     MEM_DROP,
     TRY_CREATE,
-    TRY_MAP
+    TRY_MAP,
+    YIELD_TASK = 64,
+    WAIT_TASK,
+    CHANNEL_PAIR,
+    SEND_WORD,
+    RECV_WORD,
+    TRY_SEND,
+    TRY_RECV
 };
 enum kind {
     UNIT,
@@ -295,6 +303,10 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
         t = ck->types[t].a;
     if (link_type(ck, t))
         return I32;
+    if (ck->types[t].kind == TY_TASK)
+        return ck->types[t].a == TY_UNIT || ck->types[t].a == TY_INT ? CAP : UNSUPPORTED;
+    if (ck->types[t].kind == TY_WCHAN || ck->types[t].kind == TY_RCHAN)
+        return ck->types[t].a == TY_INT ? CAP : UNSUPPORTED;
     if (ck->types[t].kind == TY_CAP)
         return ck->types[t].a == CAP_MEMORY || ck->types[t].a == CAP_ANY ? CAP : UNSUPPORTED;
     /* Passing opt cap Memory to opt cap Any preserves tag and payload. */
@@ -406,7 +418,7 @@ static bool layout(struct writer* w) {
         /* tinfo stores tuple escape information. The private return ABI
          * packs only fixed elements, in source order as a record. */
         if (ty->kind == TY_TUPLE) {
-            if (info->has_handle)
+            if (info->has_handle && ck->types[ck->types[ty->a].a].kind != TY_WCHAN)
                 return false;
             uint64_t size = 0;
             uint32_t align = 1;
@@ -869,6 +881,22 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     const char*        name = sys_at(b)->name;
+    if (sys_at(b)->special == SB_CHANNEL) {
+        uint32_t depth = channel_depth(ck, e - nodes);
+        uint32_t t = ck->ntype[e - nodes];
+        uint32_t tx = ck->types[ck->types[t].a].a;
+        return ck->types[tx].a == TY_INT && depth <= CO_CHANNEL_BYTES_MAX / 8
+            && record(w, e, LITERAL, INT, 0, depth) && record(w, e, BUILTIN, type, CHANNEL_PAIR, 1);
+    }
+    if (!strcmp(name, "yield"))
+        return record(w, e, BUILTIN, UNIT, YIELD_TASK, 0);
+    if (!strcmp(name, "send") || !strcmp(name, "recv")) {
+        uint32_t t = ck->ntype[e->b];
+        bool     send = !strcmp(name, "send");
+        return ck->types[t].kind == (send ? TY_WCHAN : TY_RCHAN) && ck->types[t].a == TY_INT
+            && expression(w, e->b) && (!send || expression(w, nodes[e->b].next))
+            && record(w, e, BUILTIN, type, send ? SEND_WORD : RECV_WORD, send ? 2 : 1);
+    }
     if (sys_at(b)->special == SB_COMMIT) {
         uint32_t left = count_list(ck, e->b);
         if (!left)
@@ -1102,6 +1130,59 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     return true;
 }
 
+static bool direct(
+    struct writer* w, const struct node* e, uint32_t d, uint32_t g, enum kind type, bool spawn) {
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    uint32_t           i = 0;
+    while (i < w->nentry && (w->entry[i] != d || w->graph[i] != g))
+        i++;
+    if (i == w->nentry) {
+        if (!w->program || i == CALLEES)
+            return false;
+        w->graph[i] = g;
+        w->entry[w->nentry++] = d;
+    }
+    uint32_t list = ck->types[ck->defs[d].type].a;
+    for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
+        if (!list)
+            return false;
+        uint32_t pt = ck->types[list].a;
+        if (!value(
+                w, arg, g ? type_subst(ck, pt, ck->gnodes[g].bindings) : pt, nodes[arg].next != 0)
+            || !transfer(w, arg))
+            return false;
+        list = ck->types[list].b;
+    }
+    return !list && record(w, e, spawn ? SPAWN : CALL, type, i + 1, count_list(ck, e->b));
+}
+
+static bool spawn_task(struct writer* w, uint32_t n) {
+    struct checker*    ck = w->ck;
+    const struct node* e = &ck->u->nodes[n];
+    uint32_t           g = ck->ninst[n];
+    if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO || !g || ck->gnodes[g].nblocks)
+        return false;
+    const struct node* fn = &ck->u->nodes[e->a];
+    if (fn->kind != N_CALL || count_list(ck, fn->b) > 4 || wire_type(w, ck->ntype[n]) != CAP)
+        return false;
+    const struct co* co = (void*)(w->st + 1);
+    if (co->rneed[g])
+        return false;
+    for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next) {
+        enum kind t = wire_type(w, ck->ntype[a]);
+        if (t != CAP && t != INT)
+            return false;
+    }
+    return direct(w, fn, ck->gnodes[g].def, g, CAP, true);
+}
+
+static bool wait_task(struct writer* w, const struct node* e, uint32_t arg, enum kind type) {
+    const struct type* task = &w->ck->types[w->ck->ntype[arg]];
+    return task->kind == TY_TASK && (task->a == TY_INT || task->a == TY_UNIT) && expression(w, arg)
+        && record(w, e, BUILTIN, type, WAIT_TASK, 1);
+}
+
 static bool call(struct writer* w, uint32_t n, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -1148,27 +1229,7 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
         return false;
     if (g && ck->gnodes[g].nblocks)
         return inline_call(w, n, g, NULL);
-    uint32_t i = 0;
-    while (i < w->nentry && (w->entry[i] != d || w->graph[i] != g))
-        i++;
-    if (i == w->nentry) {
-        if (!w->program || i == CALLEES)
-            return false;
-        w->graph[i] = g;
-        w->entry[w->nentry++] = d;
-    }
-    uint32_t list = ck->types[ck->defs[d].type].a;
-    for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
-        if (!list)
-            return false;
-        uint32_t pt = ck->types[list].a;
-        if (!value(
-                w, arg, g ? type_subst(ck, pt, ck->gnodes[g].bindings) : pt, nodes[arg].next != 0)
-            || !transfer(w, arg))
-            return false;
-        list = ck->types[list].b;
-    }
-    return !list && record(w, e, CALL, type, i + 1, count_list(ck, e->b));
+    return direct(w, e, d, g, type, false);
 }
 
 static bool body(struct writer* w, uint32_t n, bool discard) {
@@ -1366,7 +1427,20 @@ static bool loop(struct writer* w, const struct node* e) {
     uint32_t           mark = w->depth;
     uint32_t           block = e->kind == N_LOOP ? e->a : e->b;
     bool               counted = e->kind == N_FOR;
-    if (counted) {
+    if (counted && w->program && w->ck->types[w->ck->ntype[e->a]].kind == TY_RCHAN) {
+        uint32_t  opt = type_new(w->ck, TY_OPT, TY_INT, 0);
+        enum kind t = wire_type(w, opt);
+        if (w->ck->types[w->ck->ntype[e->a]].a != TY_INT || w->ids + 2 > LOCALS)
+            return false;
+        uint32_t tmp = ++w->ids;
+        counted = false;
+        if (!record(w, e, LOOP, UNIT, 0, 0) || !expression(w, e->a)
+            || !record(w, e, BUILTIN, t, RECV_WORD, 1) || !record(w, e, LET, t, tmp, 0)
+            || !record(w, e, LOCAL, t, tmp, 0) || !record(w, e, FIELD, BOOL, 1, t)
+            || !record(w, e, LOOP_COND, UNIT, 0, 0) || !record(w, e, LOCAL, t, tmp, 0)
+            || !record(w, e, FIELD, INT, 2, t) || !record_binding(w, e, LET, INT))
+            return false;
+    } else if (counted) {
         const struct node* range = &nodes[e->a];
         if (range->kind != N_RANGE) {
             if (!w->program || !iterate(w, e))
@@ -1424,15 +1498,17 @@ static bool condition(struct writer* w, uint32_t n) {
 }
 
 static bool checked_try(struct writer* w, const struct node* e, enum kind type) {
-    uint32_t t = w->ck->ntype[e->a];
+    uint32_t    t = w->ck->ntype[e->a];
+    uint32_t    b = w->ck->u->nodes[e->a].kind == N_CALL ? builtin_of(w->ck, e->a) : 0;
+    const char* name = b ? sys_at(b)->name : "";
     if (t == TY_BOOL)
-        return expression(w, e->a) && record(w, e, BUILTIN, UNIT, TRY, 1);
+        return expression(w, e->a)
+            && record(w, e, BUILTIN, UNIT, !strcmp(name, "send") ? TRY_SEND : TRY, 1);
     if (w->ck->types[t].kind != TY_OPT)
         return false;
-    uint32_t       b = w->ck->u->nodes[e->a].kind == N_CALL ? builtin_of(w->ck, e->a) : 0;
-    const char*    name = b ? sys_at(b)->name : "";
     enum intrinsic op =
-        !strcmp(name, "memcreate") ? TRY_CREATE
+        !strcmp(name, "recv")        ? TRY_RECV
+        : !strcmp(name, "memcreate") ? TRY_CREATE
         : !strcmp(name, "map")
             ? TRY_MAP
             : TRY;
@@ -1641,6 +1717,24 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             return (!e->a || (value(w, e->a, w->result, false) && transfer(w, e->a)))
                 && release(w, e, 0)
                 && record(w, e, RETURN, e->a ? wire_type(w, w->result) : UNIT, 0, 0);
+        case N_AWAIT: {
+            if (!w->program)
+                return false;
+            if (!a->next)
+                return wait_task(w, e, e->a, type);
+            if (ck->types[ck->ntype[n]].kind != TY_TUPLE)
+                return false;
+            uint32_t field = ck->types[ck->ntype[n]].a;
+            uint32_t count = 0;
+            for (uint32_t p = e->a; p; p = u->nodes[p].next) {
+                if (!field || !wait_task(w, e, p, wire_type(w, ck->types[field].a))
+                    || !record(w, e, INIT_FIELD, wire_type(w, ck->types[field].a), count + 1, 0))
+                    return false;
+                field = ck->types[field].b;
+                count++;
+            }
+            return !field && record(w, e, MAKE, type, count, 0);
+        }
         case N_MULTI:
             return w->program && ck->types[ck->ntype[n]].kind == TY_TUPLE
                 && value(w, n, ck->ntype[n], false);
@@ -1748,6 +1842,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_PREFIX:
             if (!w->program)
                 return false;
+            if (u->toks[e->tok].kind == T_SPAWN)
+                return spawn_task(w, n);
             if (u->toks[e->tok].kind == T_TRY)
                 return checked_try(w, e, type);
             if (u->toks[e->tok].kind == T_REF)

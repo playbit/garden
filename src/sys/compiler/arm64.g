@@ -16,6 +16,7 @@ type Buffer = rec
 -- the private symbol table for this object's zero-filled storage.
 const GLOBALS int = 8192
 
+const FUNCTION int = GLOBALS + 1
 const BAD_TARGET int = 1
 const TOO_BIG int = 2
 const BAD_OPERAND int = 3
@@ -301,6 +302,10 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
     word p (move dst 1)
     return
   }
+  if v.op == ssa.ENTRY then {
+    relocation p l FUNCTION v.imm dst
+    return
+  }
   if v.op == ssa.DATA || v.op == ssa.GLOBAL then {
     relocation p l (if v.op == ssa.GLOBAL then GLOBALS else 0) v.imm dst
     return
@@ -487,7 +492,7 @@ fn relocation p ref Buffer, l ref Layout, symbol int, offset int, dst int = {
     return
   }
   push l.refs Relocation { p.size, symbol, offset, dst }
-  if symbol == 0 || symbol == GLOBALS then {
+  if symbol == 0 || symbol == GLOBALS || symbol == FUNCTION then {
     word p (adrp dst 0)
     word p (immediate 0x91000000 dst dst 0)
   } else word p 0x94000000
