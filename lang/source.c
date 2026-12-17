@@ -295,11 +295,11 @@ int source_fold(struct checker* ck, char* passes) {
         const uint8_t* hash =
             u->bound ? graph_model_source(g, def_str(ck, d, name)) : graph_source_id(g, d);
         if (!hash) {
-            out_put3(g->err, "lang: missing bound source for ", name, "\n");
+            out_put3(u->err, "lang: missing bound source for ", name, "\n");
             return 0;
         }
         if (ck->cfield_count > CFIELDS_MAX - 4) {
-            out_put(g->err, "lang: sourceof exceeds shared constant field space\n");
+            out_put(u->err, "lang: sourceof exceeds shared constant field space\n");
             return 0;
         }
         call->c = ck->cfield_count;
