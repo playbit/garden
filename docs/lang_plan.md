@@ -148,7 +148,7 @@ Each demonstration should leave the current system usable.
 | D1 | [Run an edited draft](source_plan.md#run-a-draft-locally) inside Garden with the Mac agent disabled. |
 | D2 | Debug and restart a [desktop inside a window](scene.md#a-desktop-in-a-window) from the surrounding desktop. |
 | D3 | [Replace Home](scene.md#who-manages-windows) while the same two clients keep running. |
-| D4 | [Update and recover a desktop](source_plan.md#choosing-a-system-build) from a running instance. |
+| D4 | Complete the [G4 desktop update and return](source_plan.md#g4-the-root-function-in-the-language) inside the installed Garden. |
 | D5 | Do D1–D4 on physical hardware. In parallel, [switch single-purpose roots](machines_plan.md#single-purpose-hardware) on the same installation without requiring a resident compiler. |
 | D6 | Rebuild the compiler and Bedrock locally, then recover without either candidate working. |
 
@@ -179,7 +179,8 @@ Each demonstration should leave the current system usable.
 flowchart LR
   A["Working Garden"] -->|edit system source| B["Local build"]
   B -->|candidate revision| C["Isolated trial"]
-  C -->|explicit approval| D["Boot candidate locally"]
+  C -->|explicit approval| S["Choose next boot"]
+  S -->|restart| D["Boot candidate locally"]
   C -->|failure| A
   D -->|failed boot| A
   D -->|confirmed| E["New working Garden"]

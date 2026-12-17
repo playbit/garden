@@ -117,7 +117,7 @@ The name grants no authority and creates no account namespace.
 | Who answers | Operations | Lifetime |
 |---|---|---|
 | Host | List, boot, halt, read console, connect and explicitly destroy | The name, boot configuration and store can survive many runs. |
-| Running instance | Start and stop apps, inspect cells, build, stage and activate | Each boot has its own agent stream and Cell identities. |
+| Running instance | Start and stop apps, inspect cells, prepare and choose the next boot | Each boot has its own agent stream and Cell identities. |
 | G program placing a worker | `spawn prog` with a place, then Channel operations | The owning handle and the link lease bound the worker's lifetime (2.4). |
 
 Keep host operations usable when a root omits the gateway or fails
@@ -149,7 +149,7 @@ sequenceDiagram
 
 The studio instance owns the application. Disconnecting the laptop ends
 observation and leaves the application running. If the client loses the
-reply to a start, replacement or activation, the outcome is unknown.
+reply to a start, replacement, boot choice or restart, the outcome is unknown.
 Reconnect to inspect before deciding what to do. Never replay the
 request automatically on a new stream.
 
@@ -161,11 +161,10 @@ request automatically on a new stream.
 The CLI can prepare a missing closure by source hash before that turn.
 Use explicit build or push to export or upload a binary.
 
-For a server, stage the system by source hash, activate it and let the
-root confirm after its first useful result. Use the same
-[pinned boot and fallback](system.md#two-handoffs-and-one-confirmation)
-as a desktop. A host reporting a running VM cannot confirm a build.
-Explicit selection by hash never promotes a slot.
+For a server use the desktop's [next boot choice](source_plan.md#choosing-a-system-build).
+Restart when ready. The root reports its first useful result to the
+[boot owner](system.md#two-handoffs-and-one-confirmation). Starting the
+VM or trying a build by hash cannot confirm it.
 
 ### Deploy a facility map
 
@@ -197,7 +196,9 @@ sequenceDiagram
   E->>R: Advance from reviewed base to selected revision
   R-->>B: Desired root and revision
   B->>B: Verify and retain exact boot dependencies locally
-  B->>B: Check still selected and activate
+  B->>B: Recheck desired revision and commit next boot
+  B-->>E: Selected locally
+  B->>B: Restart when ready
   B->>M: Display, touch and read-only map session
   M-->>B: Map shown and input ready
   B-->>E: Confirmed build on Lobby
@@ -218,17 +219,17 @@ Remote updates and live data sync still need a reachable machine owner
 or an explicitly supplied service. An entirely disconnected installation
 continues locally and can take an update on reconnection or by local
 transfer. Use [authorized management](#managing-an-instance) and
-[checked activation](source_plan.md#choosing-a-system-build). On a
+[local selection](source_plan.md#choosing-a-system-build). On a
 compiler-free target, demonstrate admission of a compatible build from
 an authorized builder before relying on remote preparation. The ref
 alone cannot authorize executable bytes or expand the installed grants.
 
-**Show what actually runs.** Distinguish requested revision from
-running and confirmed build. A ref update can succeed while Lobby is
-offline. Recheck the selection before activation. Ignore stale deliveries
+**Show what actually runs.** Distinguish the desired revision, locally
+selected next boot, running build and confirmed build. A ref update
+can succeed while Lobby is offline. Ignore stale deliveries
 and repeated notifications. On missing dependencies or incompatible
 grants keep the working build. On failed startup fall back and report
-the failed selection. Avoid repeatedly activating it on reconnect.
+the failed selection. Never reselect it merely on reconnect.
 Retry explicitly or on a new selection. A return updates the desired
 choice too, so a later sync cannot quietly undo it.
 
@@ -492,7 +493,7 @@ hosted instances until the host is available.
    the other four retain the data.
 3. **Update one desktop.** [Merge a release](source.md#updating-garden)
    on the laptop and sync. Verify both machines see the same personal
-   commit. Try and activate its desktop on the laptop. Check the studio
+   commit. Choose its desktop and restart the laptop. Check the studio
    machine keeps its running work and boots its own selection offline.
    Returning the laptop to a compatible earlier root must leave the
    shared ref and subsequent edits intact.

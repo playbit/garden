@@ -1,8 +1,8 @@
 # Implementing the source graph and boot by hash
 
-**Next in G4** — [move the remaining desktop launches to their callers](#remaining-work)
-(step 5c). Keep the packaged desktop runnable until the switch in step 7.
-[Source and boot contracts](source.md) · [Composition in G](system.md)
+**Next in G4** — [develop the installed desktop from inside Garden](#g4-the-root-function-in-the-language).
+Let its owner [choose the next boot](#choosing-a-system-build) while
+the desktop runs. [Shipped boot contract](source.md#staging-and-boot)
 
 ## Where it stands
 
@@ -39,8 +39,8 @@ recovery with compatible source.
 Check the saved revision to find the missing target. The guest test also
 covers a draft that the new head fixes and a resolution across restart.
 
-1. **Try the customized desktop.** Use the [G4 package checks](#remaining-work)
-   below. Test a host upgrade separately from a ref change. A store can
+1. **Try the customized desktop.** Use the [G4 acceptance test](#g4-the-root-function-in-the-language).
+   Test a host upgrade separately from a ref change. A store can
    open even when the new compiler rejects old source. Do not assume a
    previous build can read data after an incompatible write.
 2. **Obtain published history.** Replace checkout import with an owned
@@ -178,7 +178,7 @@ provider registry or protocol identifier scheme is needed for this trial.
 ## Retiring the executable catalog
 
 Implement [executable lifetime](system.md#executable-lifetime) alongside
-G4 steps 5c and 6. The first received file can open on today's path.
+[G4 desktop launches](#remaining-work).
 Keep the [current binding rules](source-build.md#where-a8g-and-g2-meet),
 including refusal of conflicting bytes for a bound P. Account for the
 cost of preserving that rule after eviction. Reconsider its duration
@@ -231,62 +231,6 @@ bytes, charges, handles, copies, lock time, cold and repeated start cost,
 retirement and compiler jobs. Explain any growth with launch history.
 Compare against the existing 32-entry limit and [offline baseline](measurements/g4-install.md).
 
-## Choosing a system build
-
-**G4 design experiment.** Separate preparing an offline build from
-choosing the next boot. Today [staging](source.md#staging-and-boot)
-writes trial, activation copies into current and confirmation copies
-into good. A confirmed build can occupy all three slots.
-
-Try retaining each [exact build binding](store.md#the-boot-space) and
-its boot dependencies once. A prepared system must survive collection,
-cache eviction and loss of the compiler and network. Its bootstrap
-bytes must be readable before any cell runs. A source hash alone cannot
-identify the build to recover.
-
-Use this same preparation for [initial media](system.md#reusable-boot-media)
-and later deployments. Resolve the configured entry once. Check the
-installed Bedrock binding and available grants before switching. Try
-a second program with an asset absent from the original image. Retain
-that asset with the build and exercise a cold start without the original
-asset bundle. Show that a missing dependency leaves the confirmed
-system bootable. Keep device configuration and file initialization
-out of the executable cache.
-
-| Action | Confirmed | Previous | Requested for next boot | Also prepared |
-|---|---|---|---|---|
-| Prepare B while running A | A | — | — | B |
-| Activate B | A | — | B | — |
-| B becomes ready | B | A | — | — |
-| Prepare C | B | A | — | C |
-| Request A again | B | A | A | C |
-| A becomes ready | A | B | — | C |
-
-The table describes logical choices. Test first with today's
-three slots. Compare retaining the previous build through ordinary pins
-with keeping it independently bootable. Measure bytes rewritten, retained
-space and recovery work before considering a format change. Preserve
-existing slots, attempt accounting, atomic confirmation and offline fallback.
-
-First let an authorized G caller stage one reviewed root from a live
-desktop. Require approval to replace the observed trial. Use verified
-Source content when staging. A running cell number can differ from
-the index of its binary. Keep the boot writer with its trusted owner.
-Then bind activation to the reviewed build and expected running system.
-A changed selection invalidates approval, even for two builds of the
-same source. Only the boot owner confirms after readiness. Retire the
-extra management boot for routine updates once this works. Recovery
-must remain possible without Home or a working gateway.
-
-Interrupt preparation, activation and confirmation separately. Try a
-failed start and an unconfirmed hang followed by a reboot. Return to A
-with C still prepared after forced collection, with the compiler
-endpoint and network absent. The installed boot owner must recognize
-and restore the approved build without a host supplying a replacement
-installer or the expected digest. Preserve a newer note, source edits
-and an unfinished draft. Test incompatible data separately. Reuse this
-transition for [remote deployment](machines_plan.md#deploy-a-facility-map).
-
 ## Finding programs
 
 **Milestones 12–13.** [Open a program or a drawing](home.md#opening-work-and-programs)
@@ -322,87 +266,93 @@ Shipped. [Label replacement](source.md#replacing-an-app) ·
 
 ### G4 The root function in the language
 
-Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
+**Milestone 12, toward milestone 14.** From my installed Garden I
+edit Home, [try the change in a window](scene.md#a-desktop-in-a-window)
+and choose **Use this system**. I keep working until I restart. The
+new Home appears. I can return to the previous compatible desktop
+offline and reopen a newer document, my source edits and an unfinished
+draft. Run this on one store without host commands between steps,
+a management boot or a disk restore.
 
-| Step | Check before extending it |
-|---|---|
-| 1. Observe completion | [Await and select](lang.md#cells), [exit, fault, stop, startup, cancellation, moves and full queues](running.md#tests-by-subsystem) |
-| 2. Lend Display and scene Memory | [Loan rules](lang.md#lending-memory-and-display), [isolated supervisor](../src/tests/display_lend.g) |
-| 3. Fund an independent start | [Data and refusal rules](system.md#two-ways-to-start-a-program), [queued gift and distinct tables](../src/tests/funded.g) |
-| 4a. Receive typed grants | [Order and rights](source.md#initial-grants-and-tests), [both configurations](../tests/funded/run.sh) |
-| 4b–4d. [Offline G boot](system.md#booting-a-staged-system-offline) | [Reader and installation](running.md#read-a-staged-binary-from-g), [offline recovery](running.md#confirm-and-recover-offline), [reader costs](measurements/g4-cache-reader.md) |
-| 5a. [Supervise Home and lend Display and scene Memory](source.md#desktop-recovery) | [Presentation, stale replies, replacement, data and exits](../tests/desktop-start.py), [refusal and cancellation](../src/tests/display_lend.g) |
-| 5b. [Keep a shared drawing alive](sharing_plan.md#two-people-drawing-together) | [Two local views](running.md#sketch-with-two-local-views), [join, pause, replace, close and resume](../tests/sketch.py) |
-| 5c. [Reopen wanted views](running.md#sketch-on-independent-displays) | [Independent displays, drawing, committed data, counter and clipboard](../tests/reopen.py) |
+**Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
+boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
+on confirmed current can already [stage a reviewed root](../tests/live-stage.py)
+while applications run. Only the verified operator can do this.
+Activation still needs a separate management boot.
+
+#### Choosing a system build
+
+Use the existing [boot Space](store.md#the-boot-space). In this
+example A is running and confirmed. After the choice, `current`
+names B for the next boot while `good` still protects A. Report the
+running build from the launch itself, even after `current` changes.
+
+```mermaid
+flowchart LR
+  A[Running A] -->|Prepare B| P[A running, B retained]
+  P -->|Choose B and commit| N[A running, B next]
+  N -->|Restart now or later| T[Boot B with A as fallback]
+  T -->|First useful result| B[B confirmed, A retained]
+  T -->|Attempts spent| F[Boot A]
+```
+
+1. **Prepare.** Resolve the reviewed entry once. Use [ordinary preparation](#preparing-the-selected-function)
+   and retain the exact build, first cell, children and assets through
+   collection. Verify the Source bytes and keep the first cell readable
+   before any service starts. Require approval to replace the observed trial.
+   A ref move cannot change the candidate. Leave the next boot alone.
+2. **Choose.** Only the installed boot owner writes the selection.
+   Check authority and compare the running build, next selection and
+   prepared candidate with what the caller reviewed. Refuse stale
+   approval even for two builds of the same source. Check completeness,
+   Bedrock compatibility and grants before atomically writing `current`. Keep `good`
+   intact. Acknowledge the durable choice while A still runs. Never let A
+   confirm B. Home can present the choice without holding the boot writer.
+3. **Restart separately.** Use the existing restart or the next power-on.
+   After a lost reply inspect running, requested and confirmed builds
+   before acting. Never replay a selection or restart automatically.
+4. **Confirm or recover.** The owner confirms only the eligible running
+   build after [readiness](system.md#two-handoffs-and-one-confirmation).
+   Preserve atomic confirmation, bounded attempts, offline fallback and
+   non-promoting explicit trials. Keep the previous compatible build for
+   intentional return after confirmation. [Returning leaves data in place](source.md#updating-garden).
+
+Interrupt each transition. Lose the reply after commit, keep using A,
+then verify the next power-on boots B. Try a missing dependency, a
+failed start and a hang followed by reboot. With B confirmed and C prepared, collect,
+disconnect the network and compiler endpoint and return to A. Preserve
+C and the newer work. Exercise recovery without Home, a gateway or
+a host-supplied installer. Test incompatible data on an isolated copy.
 
 #### Remaining work
 
-[Local recipe](running.md#boot-a-local-g-system),
-[boot costs](measurements/g4-local-boot.md),
-[gateway costs](measurements/g4-desktop-gateway.md)
+Remove each path with its last caller. Keep the [packaged desktop](vzrun.md#9-gardenapp-by-itself)
+working during the switch. Freeze the desktop `Services` record.
 
-5. **Recover a custom desktop.** Preserve the live counter, clipboard
-   and client data through [display recovery](source.md#desktop-recovery).
-   Boot a game directly with the same primitives. Keep restricted grants
-   direct and remove C handoffs only with their last caller.
+| When this works | Delete |
+|---|---|
+| The running owner chooses the reviewed build and acknowledges it before restart | Routine activation boots, activation-specific receipt and retry logic, and gateway polling for confirmation as each caller moves |
+| The installed Garden can [prepare a missing root](system.md#reusable-boot-media) on demand and cold boot with an asset absent from the image | [Mac composition of preparation VMs](../host/macos/cli/sourceboot.swift) and the requirement to ship the full compiler and asset bundle in ordinary boot. Keep first setup and independent recovery reachable. |
+| G callers [launch and reopen](system.md#replace-a-view) packaged clients and `garden start … client` across display loss | C init's desktop snapshot, stop-all loop, client replay and dependence on [global exits](cells_plan.md#23-retire-global-exit-reporting) for these clients. Keep shared filesystem recovery. |
+| Managed and offline starts hold [verified program references](#retiring-the-executable-catalog) | Publication copies, privileged resolution and the boot-wide executable table |
+| The installed G first cell delivers restricted grants directly and the desktop wires its own services | Special desktop handoffs, role lines for new boots, obsolete fixtures and finally [C init](../apps/init.c) |
 
-   - **5c. Finish moving desktop launches to their callers.** The
-     [local draft run](#run-a-draft-locally) exercises a new program.
-     The [two-display test](running.md#sketch-on-independent-displays) uses
-     ordinary G launches. Apply [the same preparation](#preparing-the-selected-function)
-     to clients supplied with the image and those received later.
-     Packaged clients and `garden start … client`
-     still depend on init for recovery. As those launches move, reuse
-     each caller's [typed function](system.md#replace-a-view). Preserve
-     independent budgets, data identities and writer exclusion.
-     Delete the desktop snapshot, stop-all loop and per-client replay in
-     [init](../apps/init.c) with their last callers. Keep shared filesystem
-     recovery. Retire only this consumer of
-     [global exits](cells_plan.md#23-retire-global-exit-reporting).
-   - **5d. Try a [replaceable window manager](scene.md#who-manages-windows).**
-     Compare Home inside the display owner with Home as a client of
-     the standalone compositor. In the latter, replace only the shell.
-     Preserve two clients and their rings. Measure before choosing a
-     default. Try the [nested desktop](scene.md#a-desktop-in-a-window)
-     independently of replacing the active shell.
-6. **Move the remaining starter work to G.** Reuse the authenticated
-   [cache](store.md#the-binary-cache) and existing data identities.
-   [Retire executable publication](#retiring-the-executable-catalog)
-   for managed and staged systems.
-   Exercise a miss, a hit, replacement and retirement. Deliver restricted
-   grants only to verified recipients. Preserve the replicator's writer
-   exclusion until equivalent enforcement exists. When composing a
-   [raw link](kvr.md#bind-an-owner-to-one-store), associate the actual
-   store granted at launch with the owner's APPLY Channel. Exercise a
-   replacement with an old reply outstanding. Keep cell enumeration
-   and exit forwarding out of the G starter. Move session wiring into
-   the desktop. Remove each superseded exchange with its last caller.
-7. **Switch the package.** Pass the desktop, build, launch and recovery
-   transcripts. Use the starter disk only for first installation. Retire
-   the Mac [backup-and-replace prompt](vzrun.md#9-gardenapp-by-itself)
-   for updates once the runner, loader, Bedrock, Source and stored data
-   compatibility checks cover the existing profile. Refuse an unsupported
-   combination without replacing the disk. Preserve a custom boot choice.
-   Change a child, stage and try the merged root, activate it, then boot
-   the previous compatible desktop offline. Exercise the
-   [return with another build prepared](#choosing-a-system-build)
-   and existing version 2 and 3 slots with their pinned binaries.
-   Check Mac and web launches and bare tests.
-8. **Delete C init.** Remove `apps/init.c`, role-line production and
-   parsing for new boots, special desktop boot exchanges and obsolete
-   fixtures. Keep the [stored data contract](store.md#the-boot-space).
-   Move remaining facts into permanent docs and retire this plan.
+- **Desktop.** Repeat [draft launch](#run-a-draft-locally) and
+  [display recovery](source.md#desktop-recovery). Keep the counter,
+  clipboard and client data. [Replace Home](scene.md#who-manages-windows)
+  with two clients alive. Boot a game or [map](machines_plan.md#deploy-a-facility-map)
+  directly with only the grants it needs.
+- **Ownership.** Verify [typed arguments](system.md#desktop-grants) at
+  preparation and boot. Preserve independent funding, labels, the grant
+  ceiling and writer retirement. Keep [raw APPLY](kvr.md#bind-an-owner-to-one-store)
+  bound to the granted store through replacement with a reply outstanding.
+  Keep cell enumeration and exit forwarding out of the G starter.
+- **Package.** Start the installed selection on reopen. Seed only on
+  first use. Test version 2 and 3 slots with pinned binaries, custom
+  choices, Mac and web launches and bare tests. Retire the Mac profile
+  replacement prompt once runner, loader, Bedrock, Source and store
+  compatibility are checked. Refuse unsupported combinations without
+  replacing the disk.
 
-Across steps 5 and 6 preserve the
-[typed desktop argument](system.md#desktop-grants), the caller's
-[constructor](system.md#what-a-program-needs), independent funding,
-writer retirement and the installed grant ceiling. Check the root
-interface at stage time and at boot. Reuse the destination's
-[checked start](source-build.md#selecting-a-runtime) and cache for shared hashes.
-
-## Not in this plan
-
-Defer in-place replacement that preserves live capabilities. G4 tests
-replacement of the root under a working Bedrock. [A9](lang_plan.md#a9-developing-garden-in-garden)
-covers rebuilding the compiler and Bedrock on the device and recovering
-when Bedrock itself fails. [Source design](source.md)
+G4 uses a working Bedrock. [A9](lang_plan.md#a9-developing-garden-in-garden)
+covers rebuilding and recovering the foundation itself.
