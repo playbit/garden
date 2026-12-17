@@ -302,7 +302,7 @@ fn tile g ref wgpu.Gpu, u Draw, glyph wgpu.BindGroup, target wgpu.TextureView = 
 const COMPUTE str = blob "79zHFX8dbQ2VugAE5CNyvQrvFinBjAE4f1ASc8ZjzPEd"
 
 -- The WGSL is src/std/paint/emoji-resolve.wgsl.
-const RESOLVE str = blob "6CcVaqCjkHus4ED9NUSqLNiWKZjqEnqieXhSi3Mq7AN"
+const RESOLVE str = blob "HJMZ1NiEMHPtYJkvRuhRnuzji3zM4beeD8vMPumSBXr1"
 
 -- The first eight bytes of a font's name in hexadecimal, as a scene's
 -- host says a resource's.

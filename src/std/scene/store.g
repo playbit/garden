@@ -543,7 +543,8 @@ fn plain r scene.Node -> bool = {
   let image = box && r.paint == ImagePaint
   let shaded = (box || r.kind == GlyphRun) && r.paint == EffectPaint
   let glass = box && r.paint == BackdropPaint
-  if r.reserved != 0 || r.kind != GlyphRun && r.rowfirst != 0 then return false
+  if r.blend != Normal && (r.kind != Group || u32 r.blend > u32 Luminosity) then return false
+  if r.kind != GlyphRun && r.rowfirst != 0 then return false
   if !shaded && (r.effect != 0 || r.seed != 0) then return false
   if r.blur != 0 && (!box || image || shaded || glass || r.border != 0 || r.bordercolor != 0) then return false
   if r.kind != GlyphRun && r.saidsize != 0 then return false
@@ -2006,6 +2007,7 @@ type Scope = rec
   outer paint.Clip,
   inner paint.Clip,
   fade f32,
+  blend Blend,
   forced bool,
   used bool,
   px int,
@@ -2054,7 +2056,7 @@ const GROUP_ROUNDS int = 16
 -- an effect is drawn at: a frame drawn again after a later one was
 -- placed is the pixels it was. backdrops is how many of its rows are
 -- boxes of a backdrop paint with a blur, shown or not: a frame with
--- none is drawn straight onto its target (draw).
+-- none and no top-level blend is drawn straight onto its target (draw).
 type Frame = rec
   id int,
   rows buffer 28720 Placed,
@@ -2305,12 +2307,13 @@ fn walk f ref Frame, region u32 = {
       let gone = if tr.node.flags & NODE_OPACITY != 0 then f32 (1.0 - unhalf (clampalpha tr.node.color >> 48)) else 0
       let third = own != 0 && e.k.round >= 256
       let room = f.scopen < f.scopes.len
-      if (gone > 0 || third) && !room then unserved 4 "a group's scope"
+      let picture = gone > 0 || third || tr.node.blend != Normal
+      if picture && !room then unserved 4 "a group's scope"
       if own != 0 && (room || !third) then cl.round = roundsof e.k.round own
       dc.round = cl.round
       f.rows[f.rows.len - 1].clip.round = cl.round
-      if (gone > 0 || third) && room then {
-        f.scopes[f.scopen] = Scope { first = f.rows.len - 1, outer = e.drawclip, inner = dc, fade = gone, forced = third }
+      if picture && room then {
+        f.scopes[f.scopen] = Scope { first = f.rows.len - 1, outer = e.drawclip, inner = dc, fade = gone, blend = tr.node.blend, forced = third }
         f.scopen = f.scopen + 1
         walks[sp] = Walk { close = f.scopen }
         sp = sp + 1
@@ -2436,16 +2439,19 @@ fn reads r ref Placed, f ref Frame -> bool = {
   d.x0 < d.x1 && d.y0 < d.y1
 }
 
--- Whether a row frame f draws reads what is under it: one in no scope,
--- a scope that is still one when the frame is drawn having none (it
--- has a picture, which nothing that reads is on, or nothing of it is
--- drawn; closescope).
+-- A top-level blend or backdrop blur needs a readable destination.
+-- Skip each picture's contents. Nested blends read that picture.
 fn reading f ref Frame -> bool = {
-  if f.backdrops == 0 then return false
+  if f.backdrops == 0 then {
+    var blend = false
+    for q in 0..f.scopen { if f.scopes[q].blend != Normal then blend = true }
+    if !blend then return false
+  }
   var t = 0
   var j = 0
   while j < f.drawn {
     if t < f.scopen && f.scopes[t].first == j then {
+      if f.scopes[t].used && f.scopes[t].blend != Normal then return true
       j = f.scopes[t].end
       while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
       continue
@@ -2459,6 +2465,7 @@ fn reading f ref Frame -> bool = {
 -- How much is taken away by a and then by b.
 fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
 
+-- A visible blend needs the entire group as its source even for one draw.
 -- The walk has left the group of scope s of frame f: what the rows in
 -- it draw says whether the group needs a picture. One whose rounded
 -- clip is inside two others does. One with an opacity does when two of
@@ -2509,7 +2516,7 @@ fn closescope f ref Frame, s int = {
   var b = paint.Clip { }
   var t = s + 1
   var j = sc.first
-  while j < sc.end && !(used == TARGETS && n != 0 && (sc.forced || overlap)) {
+  while j < sc.end && !(used == TARGETS && n != 0 && (sc.forced || sc.blend != Normal || overlap)) {
     var d = paint.Clip { }
     var gone = f32 0
     var many = false
@@ -2542,7 +2549,8 @@ fn closescope f ref Frame, s int = {
     f.scopes[s] = sc
     return
   }
-  var pictured = shows && b.x1 > b.x0 && b.y1 > b.y0 && (sc.forced || overlap) && !glass
+  var pictured = shows && b.x1 > b.x0 && b.y1 > b.y0 && (sc.forced || sc.blend != Normal || overlap) && !glass
+  if shows && sc.blend != Normal && glass then unserved 64 "blending a group containing a backdrop blur"
   if shows && sc.forced && glass then unserved 16 "the corners of a group inside two rounded clips that a backdrop is in"
   if pictured then {
     sc.px = under (float (b.x0 * f.scale))
@@ -2601,13 +2609,6 @@ fn side p int -> int = (p + TARGET_SIDE - 1) / TARGET_SIDE * TARGET_SIDE
 type Target = rec t paint.Texture, w int, h int
 
 global targets arr 8 Target = arr 8 Target
-
--- The frame's own picture while a box in it reads what is under it
--- (draw): a texture of the target's size, w by h pixels, that the frame
--- is drawn onto and the box's picture made from.
-type Ground = rec t paint.Texture, w int, h int
-
-global ground Ground = Ground { }
 
 -- How many boxes of a frame are drawn from what is under them: each is
 -- a part of the frame drawn and three passes for its picture, or
@@ -2856,21 +2857,14 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- as its color. An effect that changes with time and draws inside its
 -- clip is one more of stillmoving, so that whoever draws draws the next
 -- tick too.
--- A frame in which a box reads what is under it (reading) is drawn
--- onto a texture of the store's, the ground, of the target's size, and
--- not onto view, which may be a drawable that nothing reads: the box is
--- drawn by std.paint.backdrop from what the ground has by then, in
--- std.paint.TURNS turns of this loop, each of whose parts is drawn
--- where the loop draws one for want of room, and when the rows are
--- through the ground is one draw onto view, a texel a pixel, the first
--- of the last part. BACKDROPS boxes of a frame are drawn so, in the
--- order they are drawn; one past them is a box of its color, and the
--- log says so. A frame with no such box has no ground and no pass
--- more, and the ground and what the painter made the pictures on are
--- given back by the first such frame after one that had them.
+-- All destinations are readable encoded textures. Finish the pending
+-- draws before a blur or blend samples the current target. The caller
+-- submits the final part and resolves to linear only at an output.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
   let selected = selection.anchor != selection.head && selection.index f
   let glass = reading f
+  var ground = paint.Texture { view = view }
+  if glass then ground.group = paint.viewgroup g view
   var read = 0
   var turn = 0
   var wet = wgpu.TextureView { }
@@ -2886,15 +2880,6 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     var py = 0
     var outer = 0
     var pictured = false
-    if pass < 0 && glass then {
-      let w = int s.w
-      let h = int s.h
-      if ground.w != w || ground.h != h then {
-        if ground.w != 0 then paint.release g ground.t
-        ground = Ground { paint.target g (u32 w) (u32 h), w, h }
-      }
-      onto = ground.t.view
-    }
     if pass >= 0 then {
       let sc = f.scopes[pass]
       outer = sc.outer.round
@@ -2925,7 +2910,13 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           paint.fade sc.fade
           var k = sc.outer
           k.round = roundsin k.round outer
-          paint.image k { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale } paint.Source { 0, 0, f32 sc.pw, f32 sc.ph } targets[targetof f inner].t.group paint.FLAG_PREMULTIPLIED
+          let box = paint.Box { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale }
+          let source = paint.Source { 0, 0, f32 sc.pw, f32 sc.ph }
+          let group = targets[targetof f inner].t.group
+          if sc.blend == Normal then paint.image k box source group paint.FLAG_ENCODED else {
+            let under = if pass < 0 then ground else targets[targetof f pass].t
+            paint.blend g under k box source group (u32 sc.blend) f.drawrounds[0..f.roundn]
+          }
         }
         i = sc.end
         while inner < f.scopen && f.scopes[inner].first < i { inner = inner + 1 }
@@ -2978,7 +2969,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         var b = snapbox n worldx worldy f.scale screen.scale
         b.border = edge
         b.blur = 0
-        wet = paint.backdrop g ground.t k b n.source[0] tint turn
+        wet = paint.backdrop g ground k b n.source[0] tint turn
         turn = (turn + 1) % paint.TURNS
         if turn == 0 then read = read + 1
         continue
@@ -3023,23 +3014,16 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if lit then paint.shade { } (arr 4 f32)
     }
     paint.fade 0
-    if pass >= 0 || glass then paint.part g onto
+    if pass >= 0 then paint.part g onto
   }
-  if glass then {
-    paint.turn ()
-    paint.image paint.Clip { 0, 0, s.w / s.scale, s.h / s.scale, 0 } { x = 0, y = 0, w = s.w / s.scale, h = s.h / s.scale } paint.Source { 0, 0, s.w, s.h } ground.t.group paint.FLAG_PREMULTIPLIED
-  }
+  if glass then wgpu.bind_group.release g ground.group
   for t in targetof f f.scopen..TARGETS {
     if targets[t].w != 0 then {
       paint.release g targets[t].t
       targets[t] = Target { }
     }
   }
-  if !glass && ground.w != 0 then {
-    paint.release g ground.t
-    ground = Ground { }
-    paint.rest g
-  }
+  if read == 0 then paint.rest g
 }
 
 -- Which of targets is that of frame f's scope s: how many scopes

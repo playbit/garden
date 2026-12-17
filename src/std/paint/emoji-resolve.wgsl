@@ -9,5 +9,11 @@ struct Draw { clip: vec4f, origin: vec2f, pixel: f32, alpha: u32, screen: vec2f,
 }
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let xy = vec2u(p.xy)-u.tile.xy;
-    return pixels[xy.x+xy.y*u.tile.z];
+    // Glyph rasterization and the gamut matrix are linear. Convert the
+    // completed glyph to encoded Display P3 before source-over.
+    let c = pixels[xy.x+xy.y*u.tile.z];
+    if (c.a == 0.) { return vec4f(0); }
+    let x = c.rgb / c.a;
+    let rgb = select(1.055 * pow(max(x, vec3f(0)), vec3f(1./2.4)) - .055, 12.92*x, x <= vec3f(.0031308));
+    return vec4f(rgb*c.a, c.a);
 }

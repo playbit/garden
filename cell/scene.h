@@ -198,6 +198,32 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * descendants; an input target, nested selectable group or cell is separate. A program
  * says of a secret what it shows of it. */
 
+/* A group may blend its picture once with the destination beneath it.
+ * NORMAL is ordinary source-over. Compositing uses premultiplied,
+ * transfer-encoded extended Display P3. Blend functions use straight
+ * components in that space. Opacity applies to the source
+ * before compositing. A non-normal group needs a picture even for a
+ * single draw. The picture limits below apply. Without a picture, or
+ * with a backdrop blur inside, it draws normally and logs the fallback. */
+#define SCENE_BLEND_NORMAL       0
+#define SCENE_BLEND_DARKEN       1
+#define SCENE_BLEND_MULTIPLY     2
+#define SCENE_BLEND_PLUS_DARKER  3
+#define SCENE_BLEND_COLOR_BURN   4
+#define SCENE_BLEND_LIGHTEN      5
+#define SCENE_BLEND_SCREEN       6
+#define SCENE_BLEND_PLUS_LIGHTER 7
+#define SCENE_BLEND_COLOR_DODGE  8
+#define SCENE_BLEND_OVERLAY      9
+#define SCENE_BLEND_SOFT_LIGHT   10
+#define SCENE_BLEND_HARD_LIGHT   11
+#define SCENE_BLEND_DIFFERENCE   12
+#define SCENE_BLEND_EXCLUSION    13
+#define SCENE_BLEND_HUE          14
+#define SCENE_BLEND_SATURATION   15
+#define SCENE_BLEND_COLOR        16
+#define SCENE_BLEND_LUMINOSITY   17
+
 /* A box's or a glyph run's paint: what fills it. */
 #define SCENE_PAINT_COLOR 0 /* color */
 /* A box's. The part of an image resource that source names, drawn over
@@ -327,9 +353,10 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * taken to, what is under a group at 0 there being none of them, nor
  * a group in which nothing shows; and for a group whose rounded
  * clip is inside two others, as it does what a CELL node with radii
- * shows inside two. Any other group's opacity is multiplied into each
+ * shows inside two. A visible group with a non-normal blend also
+ * gets a picture. Any other group's opacity is multiplied into each
  * thing under it and its rounded clip into each thing's coverage, and
- * a frame with no group of the first two kinds has no such texture and
+ * a frame with none of these groups has no such texture and
  * no pass for one.
  *
  * The limits are a frame's, for every scene it shows, taken in the
@@ -463,7 +490,7 @@ struct scene_node {        /* 192 bytes, then text_size bytes: glyph run payload
     uint32_t effect;       /* EFFECT paint: SCENE_EFFECT_*; else zero */
     uint32_t seed;         /* EFFECT paint: what its effect makes of it; else zero */
     uint32_t row_first; /* glyph run: first node id, or first list draw offset + 1; 0 for itself */
-    uint32_t reserved;  /* zero */
+    uint32_t blend;     /* group: SCENE_BLEND_*, else zero */
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------

@@ -27,7 +27,7 @@ and what is open.
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
 | Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
 | Renderer | One pipeline of the painter's own, 128-byte float instances: a box with radii, fill and border, an outline. An effect has a pipeline of its own, built when it is first drawn (3.7). Glyph runs and emoji have their own paths | `std.paint`, `std.fx` |
-| Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
+| Target | Premultiplied extended Display P3, encoded for composition and linear for output, `RGBA16Float` | m7.md 7 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
 | Structure | Three layers (3.1): the painter, the scenes with their resources and walk, and the host with its clients and protocol. A cell's scenes are named by index and share one table of resources | `std.paint`, `std.scene.store`, `std.scene.host` |
@@ -203,9 +203,9 @@ flowchart LR
     packet["Packet position and shaped placement"] --> glyph
 ```
 
-A node is 192 bytes under the ring magic `RIN3`, with one spare word
-of zero. A group's opacity has no word of its own: it is its
-color's alpha. A field a node's kind does not name is refused unless it
+A node is 192 bytes under the ring magic `RIN3`. The last word holds
+a group's blend mode. Its color's alpha gives the group opacity.
+A field a node's kind does not name is refused unless it
 is zero, so a client that never knew a field never set it.
 
 An instance is 128 bytes, so a part of `std.paint`'s 393,216 staged
@@ -239,7 +239,7 @@ when choosing a variable font outline. It estimates the ink’s brightness
 from its Display P3 channels after applying the transfer curve. Dark
 ink gets more weight through 26 physical pixels per em. The adjustment
 tapers to zero at 52 pixels. White ink keeps its weight. Only the
-estimate clips channels to SDR. Compositing stays in extended linear
+estimate clips channels to SDR. Compositing stays in extended encoded
 P3. The frame’s scale and the adjusted weight determine which outline
 is drawn, even in the inspector picture. The shaper’s advances, line
 breaks and the weight in the scene stay unchanged.
@@ -323,12 +323,14 @@ corners' radii, and shows them at its opacity as one thing
 
 ```mermaid
 flowchart TB
-  G["group with an opacity or a rounded clip"] --> Q{"needs a target?"}
-  Q -- "opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
+  G["group with opacity, clipping or blending"] --> Q{"needs a target?"}
+  Q -- "visible non-normal blend" --> T
+  Q -- "normal at opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
   Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
   Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws that show<br/>overlap or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]
   Q -- "rounded clip inside<br/>two others" --> T
   T --> K["one texture paint in its place,<br/>at the group's opacity"]
+  K -->|non-normal| B["combine with the current target once"]
 ```
 
 The decision is made on the frame's rows before anything is sent
@@ -350,8 +352,51 @@ a group in its scene, each once, over what cut that group's things on
 it. A target whose group's rounded clip is inside two others is as
 large as what shows on it, and such a group in which nothing shows has
 none: its corners cut the pointer all the same. A frame with no
-isolated scope makes no target and no extra pass.
+isolated scope needs no group target or group pass.
 [What a frame with scopes costs](measurements/ui-scopes.md)
+
+#### Blending a group
+
+Set `std.ui.Box.blend` to a `std.scene.Blend` such as `Multiply`. The box,
+its shadow and its contents form one source. The compositor draws that
+source in isolation and applies its opacity and outer clips once. The
+backdrop is what the current target already holds under the group.
+Inside another isolated group that means the earlier children of that
+group. A blend mode changes neither input nor layout.
+
+Normal uses premultiplied source-over. A visible group with any other
+mode requires a picture even for one draw. A top-level blend uses the
+same readable frame texture as backdrop blur. At the group's place in
+the draw order the painter finishes earlier draws, copies the affected
+rectangle to a temporary texture, and replaces those destination pixels
+with the result. No pixel comes back to the CPU. A group beyond the
+picture limits or with a visible backdrop blur falls back to Normal
+and logs the limitation.
+
+The painter encodes straight linear Display P3 colors before applying
+alpha and coverage. The transfer curve mirrors around zero and extends
+above white. Source-over, group opacity and backdrop blur all operate on
+premultiplied encoded components. Alpha stays linear. Half white over
+black gives encoded 0.5 (linear 0.214). Image filtering still averages
+premultiplied linear texels before encoding. A final pass converts the
+frame back to premultiplied linear P3 for display and capture.
+
+[W3C blend functions](https://www.w3.org/TR/compositing-1/#blending)
+operate on straight encoded components in the overlap. Soft Light follows
+Figma's choice of branches. For backdrop `b` and source `s`, it adds
+`(2s − 1) × (D(b) − b)` to `b` below half source intensity, and
+`(2s − 1) × b × (1 − b)` above it. Chrome uses the opposite branches. Color Dodge treats a source at
+or above white as white unless the backdrop is at or below black.
+Color Burn treats a source at or below black as black unless the
+backdrop is at or above white. Plus Lighter adds premultiplied
+values and saturates alpha, retaining color above one. Plus Darker
+subtracts the product of the alphas from the sum of the premultiplied
+colors, then floors at zero. Over an opaque backdrop that gives
+`max(0, b + opacity × (s − 1))`. Coverage scales the subtraction too.
+
+The gallery's **Blending** page compares the 18 modes six at a time.
+Set the group to half opacity or swap the layers to see how order
+affects each result. `tests.scene_scopes` checks the encoded group pixels.
 
 ### 3.6 The canvas
 
@@ -481,10 +526,9 @@ node's color over it (cell/scene.h, `SCENE_PAINT_BACKDROP`). What is
 under a box can be another cell's picture, so the pixels stay in the
 scene's cell.
 
-- A frame with a reader is drawn onto a texture of the scene's own, the
-  ground, and that onto the target, since a drawable cannot be read.
+- A reader samples the same encoded frame texture as a blend group.
 - A reader cuts the frame's draws at the seam `std.paint.part` makes
-  when its buffer fills. What is staged goes onto the ground. A picture
+  when its buffer fills. Staged draws go onto that texture. A picture
   of what is under the box is made on two textures of the painter's, a
   texel for 1 to 16 pixels a side: the mean, then a pass of the
   Gaussian along each axis. The box is one draw of the frame, which
@@ -858,7 +902,7 @@ gallery is the one caller of each.
 - **Gradients.** Playbit Engine's linear, radial, conic and mesh
   gradients are the model. They are paints and fit 3.3 when the design
   asks.
-- **Blend modes, scale and rotation** of a group.
+- **Scale and rotation** of a group.
 - **Group blur and masks by arbitrary content.** A shape masks a texture
   paint already. A mask drawn by other nodes is a second target.
 - **Damage.** Whole frames and rest are the rule until a measurement

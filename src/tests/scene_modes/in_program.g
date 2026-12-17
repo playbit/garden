@@ -18,6 +18,7 @@ fn main startup cap Mailbox = {
     let device = try wgpu.adapter.requestdevice g adapter
     paint.start g device (wgpu.device.getqueue g device) wgpu.FORMAT_RGBA16FLOAT
     let target = sdr.target g (u32 W) (u32 H)
+    let ink = paint.target g target.w target.h
     sdr.start g target
     store.make 0
     records { n said =>
@@ -30,8 +31,9 @@ fn main startup cap Mailbox = {
     store.advance 0 1
     store.place frame 0 paint.Clip { 0, 0, f32 W, f32 H, 0 } 0
     frame.drawn = frame.rows.len
-    store.draw g fonts frame paint.Screen { f32 W, f32 H, 1 } target.view
-    paint.part g target.view
+    store.draw g fonts frame paint.Screen { f32 W, f32 H, 1 } ink.view
+    paint.part g ink.view
+    paint.present g ink target.view
     if !sdr.show g shown[0..W * H * 4] then panic "scene_modes: FAILED: the frame was not read back\n"
     say "in_program" shown[0..W * H * 4]
     print "scene_modes: shown\n"

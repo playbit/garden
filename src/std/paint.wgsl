@@ -170,6 +170,30 @@ fn weight(s: Axis, i: u32) -> f32 {
     let t = f32(s.first + i32(i));
     return max(min(s.b, t + 1.0) - max(s.a, t), 0.0);
 }
+// Extended Display P3. Mirror the transfer curve about zero.
+fn encodeP3(x: vec3f) -> vec3f {
+    let a = abs(x);
+    let encoded = select(sign(x) * (1.055 * pow(a, vec3f(1.0 / 2.4)) - 0.055),
+                         12.92 * x, a <= vec3f(0.0031308));
+    // The subtraction can round white down and miss Burn's white case.
+    return select(encoded, x, a == vec3f(1));
+}
+fn decodeP3(x: vec3f) -> vec3f {
+    let a = abs(x);
+    return select(sign(x) * pow((a + 0.055) / 1.055, vec3f(2.4)),
+                  x / 12.92, a <= vec3f(0.04045));
+}
+
+// Wire colors and filtered image samples are linear. Encode the
+// straight color before applying coverage or any opacity.
+fn encoded(p: vec4f) -> vec4f {
+    if (p.a == 0.0) { return vec4f(0); }
+    return vec4f(encodeP3(p.rgb / p.a) * p.a, p.a);
+}
+fn linear(p: vec4f) -> vec4f {
+    if (p.a == 0.0) { return vec4f(0); }
+    return vec4f(clamp(decodeP3(p.rgb / p.a) * p.a, vec3f(-65504), vec3f(65504)), p.a);
+}
 fn premultiply(c: vec4f) -> vec4f {
     return vec4f(c.rgb * c.a, c.a);
 }
@@ -206,6 +230,8 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
             }
             if (wx * wy <= 0.0) { discard; }
             paint = sum / (wx * wy);
+            // Pictures made by this painter are already encoded.
+            if ((q.kind.x & 16u) == 0u) { paint = encoded(paint); }
         }
         let edges = q.box - pos.xyxy;
         let cov = cover(edges, q.radii * scale);
@@ -214,7 +240,7 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
         if (width > 0.0) {
             inner = min(cov, cover(edges + vec4f(width, width, -width, -width), max(q.radii * scale - vec4f(width), vec4f(0.0))));
         }
-        let edge = premultiply(vec4f(unpack2x16float(q.colors.z), unpack2x16float(q.colors.w)));
+        let edge = unpackInk(q.colors.zw);
         v = (edge + paint * (1.0 - edge.a)) * (cov - inner) + paint * inner;
     }
     var inside = q.kind.y;
@@ -226,15 +252,27 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
     v *= 1.0 - q.params.z;
     if (v.a == 0.0) { discard; }
     if ((q.kind.x & 4u) != 0u) {
-        let grey = dot(v.rgb, vec3f(0.22897456, 0.69173852, 0.07928691)) * 0.5;
-        v = vec4f(vec3f(grey), v.a);
+        let grey = dot(linear(v).rgb, vec3f(0.22897456, 0.69173852, 0.07928691)) * 0.5;
+        v = encoded(vec4f(vec3f(grey), v.a));
     }
     return v;
 }
+fn unpackInk(words: vec2u) -> vec4f {
+    let c = vec4f(unpack2x16float(words.x), unpack2x16float(words.y));
+    return vec4f(encodeP3(c.rgb) * c.a, c.a);
+}
 fn ink(q: Quad) -> vec4f {
-    return premultiply(vec4f(unpack2x16float(q.colors.x), unpack2x16float(q.colors.y)));
+    return unpackInk(q.colors.xy);
 }
 @fragment
 fn fs(q: Quad) -> @location(0) vec4f {
     return shaded(q, ink(q));
+}
+// The EDR drawable and the inspector consume premultiplied linear P3.
+@fragment
+fn present(q: Quad) -> @location(0) vec4f {
+    let p = linear(textureLoad(image, vec2i(q.position.xy), 0));
+    // Round before the attachment store. Truncation there can lose the
+    // smallest binary16 sample on the trip through the transfer curve.
+    return vec4f(unpack2x16float(pack2x16float(p.xy)), unpack2x16float(pack2x16float(p.zw)));
 }

@@ -796,7 +796,7 @@ $(B)/wallpaper.rgba: src/sys/home/wallpaper.png tools/ui-assets/wallpaper.py
 SYSTEM_ASSETS := $(B)/wallpaper.rgba src/std/text/inter.ttf src/sys/ap/amazon-root-ca-4.der \
     src/std/paint.wgsl src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl \
     src/std/paint/emoji-resolve.wgsl src/std/outline/gpu.wgsl \
-    src/std/fx/shimmer.wgsl src/std/paint/backdrop.wgsl src/sys/ui_gallery.wgsl src/sys/ui_gallery/italic.ttf \
+    src/std/fx/shimmer.wgsl src/std/paint/backdrop.wgsl src/std/paint/blend.wgsl src/sys/ui_gallery.wgsl src/sys/ui_gallery/italic.ttf \
     src/sys/llm/qwen4.wgsl src/tests/llm_engine.ids src/tests/llm_tok/corpus.txt \
     src/tests/wgpu_limits.wgsl
 ifeq ($(TARGET),web)

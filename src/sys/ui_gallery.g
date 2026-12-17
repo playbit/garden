@@ -77,7 +77,7 @@ global page int = 0
 global moved bool = false
 
 -- The pages, and the name of each.
-const PAGES int = 16
+const PAGES int = 17
 
 global menuview int = 0
 
@@ -102,7 +102,8 @@ fn pagename i int -> str = match i {
   12 => "Effects"
   13 => "Images"
   14 => "Backdrop"
-  _ => "Live"
+  15 => "Live"
+  _ => "Blending"
 }
 
 -- The Presence page: its chips, each by its number, the number the next
@@ -179,7 +180,7 @@ fn screen ch wchan std.scene.Msg = {
     let viewport = ui.count
     ui.box { row = true, w = ui.FILL, h = ui.FILL, color = CARD, radius = 6, clip = true } {
       let content = ui.count
-      ui.box { w = ui.FILL, h = ui.FILL, pad = pad, gap = 24, scroll = page == 0 || page == 6 } {
+      ui.box { w = ui.FILL, h = ui.FILL, pad = pad, gap = 24, scroll = page == 0 || page == 6 || page == 16 } {
         match page {
           0 => boxes ()
           1 => textpage (clone ch) pagewidth
@@ -197,6 +198,7 @@ fn screen ch wchan std.scene.Msg = {
           13 => images ()
           14 => backdrops ()
           15 => lives ()
+          16 => blending ()
           _ => wrapping ()
         }
       }
@@ -1502,5 +1504,112 @@ fn scriptline width int, label str, sample str = {
   ui.box { row = width >= 240, w = ui.FILL, gap = (if width >= 240 then 12 else 2) } {
     ui.box { w = ui.min 68 width } { ui.text label TEXT_LABEL }
     ui.selectable sample INK
+  }
+}
+
+-- Six group pictures at a time leave room for the gallery's ancestors.
+global family int
+
+global halfink bool
+global reversed bool
+
+fn blending = {
+  use std.ui
+  let caption = u64 0x3C002E002E002E00
+  ui.box { gap = 8 } {
+    ui.title "Blending" INK
+    ui.para "Compare two overlapping discs against the same eight colors. Swap layers to put the stripes in front." caption
+  }
+  ui.box { row = true, gap = 12, across = ui.Center } {
+    ui.box { row = true, gap = 2, pad = 3, color = STRIPE, radius = 6 } {
+      for i in 0..3 {
+        let choice = ui.press (730 + i) { row = true, h = 28, padx = 12, across = ui.Center, color = (if family == i then CARD else 0), radius = 4 } {
+          let title = if i == 0 then "Base & arithmetic" else if i == 1 then "Light & contrast" else "Difference & color"
+          ui.text title (if family == i then INK else caption)
+        }
+        if choice.clicked then {
+          family = i
+          ui.again ()
+        }
+      }
+    }
+    if button 733 (if halfink then "Opacity 50%" else "Opacity 100%") then {
+      halfink = !halfink
+      ui.again ()
+    }
+    if button 734 "Swap layers" then {
+      reversed = !reversed
+      ui.again ()
+    }
+  }
+  for row in 0..2 {
+    ui.key (740 + row)
+    ui.box { row = true, gap = 20 } {
+      for col in 0..3 {
+        use std.scene
+        let i = family * 6 + row * 3 + col
+        ui.key (750 + i)
+        match i {
+          0 => blendswatch scene.Normal "Normal"
+          1 => blendswatch scene.Darken "Darken"
+          2 => blendswatch scene.Multiply "Multiply"
+          3 => blendswatch scene.ColorBurn "Color Burn"
+          4 => blendswatch scene.PlusDarker "Plus Darker"
+          5 => blendswatch scene.PlusLighter "Plus Lighter"
+          6 => blendswatch scene.Lighten "Lighten"
+          7 => blendswatch scene.Screen "Screen"
+          8 => blendswatch scene.ColorDodge "Color Dodge"
+          9 => blendswatch scene.Overlay "Overlay"
+          10 => blendswatch scene.SoftLight "Soft Light"
+          11 => blendswatch scene.HardLight "Hard Light"
+          12 => blendswatch scene.Difference "Difference"
+          13 => blendswatch scene.Exclusion "Exclusion"
+          14 => blendswatch scene.Hue "Hue"
+          15 => blendswatch scene.Saturation "Saturation"
+          16 => blendswatch scene.Color "Color"
+          _ => blendswatch scene.Luminosity "Luminosity"
+        }
+      }
+    }
+  }
+  ui.para "All modes blend in extended Display P3. Opacity fades the front layer as a group." caption
+}
+
+fn blendswatch mode std.scene.Blend, label str = {
+  use std.ui
+  let w = 288
+  let h = 164
+  ui.box { gap = 9 } {
+    ui.box { w = w, h = h, gap = -h, clip = true, radius = 6, color = CARD } {
+      for layer in 0..2 {
+        ui.key layer
+        let front = layer == 1
+        let blend = if front then mode else std.scene.Normal
+        let fade = if front && halfink then f32 0.5 else 0
+        if front != reversed then {
+          ui.box { row = true, w = w, h = h, along = ui.Center, across = ui.Center, gap = -38, blend = blend, fade = fade } {
+            ui.rect { w = 124, h = 124, radius = 62, color = 0x3C00256F2CC03C00 }
+            ui.rect { w = 92, h = 92, radius = 46, color = 0x3C00253238063C00 }
+          }
+        } else {
+          ui.box { row = true, w = w, h = h, blend = blend, fade = fade } {
+            for j in 0..8 {
+              let ink = match j {
+                0 => u64 0x3C002AC423C9224A
+                1 => u64 0x3C0036DC2CA02A90
+                2 => u64 0x3C00396135192AC4
+                3 => u64 0x3C0036C638442791
+                4 => u64 0x3C0037DB39C934E1
+                5 => u64 0x3C0039613AE83B82
+                6 => u64 0x3C0037F33794386B
+                _ => u64 0x3C00309D2EB23040
+              }
+              ui.rect { w = w / 8, h = h, color = ink }
+            }
+          }
+        }
+      }
+    }
+    ui.text label INK
   }
 }

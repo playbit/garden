@@ -56,6 +56,7 @@ fn serveon tx wchan wgpu.Note, rx rchan wgpu.Note, down wchan Msg, up rchan host
     let device = try wgpu.adapter.requestdevice g adapter
     paint.start g device (wgpu.device.getqueue g device) wgpu.FORMAT_RGBA16FLOAT
     let target = paint.sdr.target g w h
+    let ink = paint.target g target.w target.h
     paint.sdr.start g target
     var fonts = paint.emoji.Fonts { }
     loop {
@@ -67,8 +68,9 @@ fn serveon tx wchan wgpu.Note, rx rchan wgpu.Note, down wchan Msg, up rchan host
         store.sync g peers.res fonts (next % 2)
         host.compose next (u64 (monotime ()) / PERIOD) 0 0 false 1 1 1 false
         let f = ref host.snapshots[next % 2]
-        store.draw g fonts f.frame paint.Screen { f32 w, f32 h, 1 } target.view
-        paint.part g target.view
+        store.draw g fonts f.frame paint.Screen { f32 w, f32 h, 1 } ink.view
+        paint.part g ink.view
+        paint.present g ink target.view
         if !paint.sdr.show g px[0..int w * int h * 4] then fail "the frame was not read back"
         said g
         store.composited = next
