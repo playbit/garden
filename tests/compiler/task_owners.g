@@ -1,6 +1,6 @@
 -- run: task owners: ok
 type Holder = rec id int, h wchan int
-fn sink h wchan int -> Holder = Holder { 7, h }
+fn sink label str, h wchan int -> Holder = Holder { label.len, h }
 fn wide a int, b byte, c bool, d i16, e int, f int, g int, h int -> int = {
   assert c
   a + int b + int d + e + f + g + h
@@ -8,12 +8,12 @@ fn wide a int, b byte, c bool, d i16, e int, f int, g int, h int -> int = {
 
 fn main = {
   let tx, rx = channel int
-  let early = spawn coro sink (clone tx)
+  let early = spawn coro sink "borrow!" (clone tx)
   drop early
-  let late = spawn coro sink (clone tx)
+  let late = spawn coro sink "borrow!" (clone tx)
   yield ()
   drop late
-  let consumed = spawn coro sink (clone tx)
+  let consumed = spawn coro sink "borrow!" (clone tx)
   let v = try await consumed
   assert v.id == 7
   drop v

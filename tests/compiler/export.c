@@ -1923,7 +1923,8 @@ static bool spawn_task(struct writer* w, uint32_t n) {
     const struct node* fn = &call;
     uint32_t           result = ck->types[ck->ntype[n]].a;
     bool hidden = !cell && (ck->types[result].kind == TY_REC || ck->types[result].kind == TY_OPT);
-    if (count_list(ck, fn->b) > (cell ? 4u : hidden ? 7u : 8u))
+    uint32_t slots = count_list(ck, fn->b);
+    if (slots > (cell ? 4u : hidden ? 7u : 8u))
         return false;
     for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next, shift += 2) {
         uint32_t t = ck->ntype[a];
@@ -1931,6 +1932,11 @@ static bool spawn_task(struct writer* w, uint32_t n) {
             continue;
         if (!cell) {
             enum kind arg = wire_type(w, t);
+            if (arg == STR && ck->u->nodes[a].kind == N_STR) {
+                if (++slots > (hidden ? 7u : 8u))
+                    return false;
+                continue;
+            }
             if (arg != CAP && arg != BOOL && arg != BYTE && arg != I32 && !(arg >= I8 && arg <= U64)
                 && ck->types[t].kind != TY_ARR)
                 return false;

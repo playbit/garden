@@ -2,14 +2,17 @@
 -- entry address is a relocation against the actual private function.
 -- A fixed pair has a hidden result pointer in the next free argument
 -- register. A positive stride identifies a variable-size result.
+-- Only literals can outlive the spawning task without a copy.
 fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let sig = ref p.functions[op.id]
   let result = sig.result
+  var slots = sig.n
+  for i in 0..sig.n { if sig.params[i] == input.STR then slots = slots + 1 }
   var owners = 0
   var stride = 0
   if p.table.types[result].kind == layout.SIZED then stride = p.table.types[layout.element p.table result].size
   if layout.aggregate p.table result then {
-    stride = -(sig.n + 1)
+    stride = -(slots + 1)
     let first = p.table.types[result].first
     if p.table.fields[first].ty == input.CAP then owners = 1
     if p.table.fields[first + 1].ty == input.CAP then owners = owners + 2
@@ -25,8 +28,20 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     let value = take s
     let ty = sig.params[j]
     let array = p.table.types[ty].kind == layout.SIZED
+    if ty == input.STR then {
+      if f.values[value].op != DATA then return false
+      let length = s.extra[s.count]
+      slots = slots - 1
+      put s task
+      put s (aggregate.literal f s slots)
+      put s length
+      put s (aggregate.literal f s 0)
+      put s (aggregate.literal f s 0)
+      if !invoke f s p.taskarg 5 input.UNIT then return false
+    }
+    slots = slots - 1
     put s task
-    put s (aggregate.literal f s j)
+    put s (aggregate.literal f s slots)
     put s value
     put s (aggregate.literal f s (if array then sig.destinations[j] - 1 else 0))
     put s (aggregate.literal f s (if array then p.table.types[layout.element p.table ty].size else 0))

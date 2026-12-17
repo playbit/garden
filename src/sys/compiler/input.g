@@ -650,13 +650,18 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if x.imm != sig.n then return false
     if op == SPAWN then {
       if x.id == 1 || ty != CAP || sig.n > sig.destinations.len then return false
-      if layout.aggregate p.table sig.result && sig.n == sig.destinations.len then return false
+      var slots = sig.n + (if layout.aggregate p.table sig.result then 1 else 0)
       if sig.result != INT && sig.result != UNIT && !tasks.pair p.table sig.result && (sig.stacks == 0 || p.table.types[sig.result].kind != layout.SIZED) then return false
       for i in 0..sig.n {
         let arg = sig.params[i]
+        if arg == STR then {
+          slots = slots + 1
+          continue
+        }
         if integer arg || arg == BOOL || arg == CAP then continue
         if p.table.types[arg].kind != layout.SIZED || sig.destinations[i] < 1 || sig.destinations[i] > sig.stacks / 256 then return false
       }
+      if slots > sig.destinations.len then return false
       p.tasks = true
     } else if ty != sig.result || sig.stacks != 0 && sig.stacks != p.functions[s.entry].stacks then return false
     for i in 0..sig.n { if !pop s sig.params[sig.n - i - 1] then return false }
