@@ -134,6 +134,7 @@ page permissions that Bedrock grants.
 ```mermaid
 flowchart TB
   subgraph host["Linux host"]
+    CC["Compiler service<br/>Clang and LLD"]
     BEDROCK["Bedrock — Garden's kernel, running in userspace<br/>capability tables, memory objects, channels, spaces, the Display, the input devices, the inspector's tables"]
     STORE["the store: persistent spaces on a block device"]
     GPU["GPU service: Dawn, behind its wire<br/>in vzrun on the Mac, a process beside Bedrock on the Pi (M7)"]
@@ -143,12 +144,13 @@ flowchart TB
     B["app B"]
     C["compositor<br/>holds the Display and the Input, keeps the scene graph, draws it with the GPU"]
     G["gpu cell (M7)"]
-    T["toolchain cell (later)"]
+    T["Source cell<br/>G front end and C emitter"]
   end
   A -- "rings + doorbell" --> BEDROCK
   B -- "rings + doorbell" --> BEDROCK
   C -- "rings + doorbell" --> BEDROCK
-  T -- "rings + doorbell" --> BEDROCK
+  T -- "private compiler endpoint" --> BEDROCK
+  BEDROCK -- "compiler jobs" --> CC
   A -- "scene records: a ring in a Memory object" --> C
   B -- "scene records" --> C
   A -. "WebGPU's wire" .-> G
@@ -594,8 +596,12 @@ beyond the clone rights decision remains open.
     The [post-quantum migration plan](pqc_plan.md) starts with Garden-to-AP
     key exchange and covers the keys shared filesystems retain.
 
-14. **Later, maybe:** a code generator of our own in the toolchain cell,
-    so that nothing is compiled outside Garden.
+14. **Develop Garden in Garden.** On physical hardware, change the
+    compiler and Bedrock in G, build and boot the changed system locally,
+    then recover a working system after a failed trial without losing
+    personal work. Do this without a Mac, a VM host or a remote builder.
+    [A9](lang_plan.md#a9-developing-garden-in-garden) separates the hardware,
+    compiler and system work so each can advance independently.
 
 ## 7) Open questions
 
@@ -623,19 +629,14 @@ beyond the clone rights decision remains open.
     someone holds cannot be taken back. Work not yet committed stays in
     its instance today (docs/source.md 4, sessions). Which edits stay
     private and which become public remains open.
-- **App language.** The OS fixes only the contract: a flat aarch64 binary,
-  the cell runtime's C API, and `cell/sys.h`. Any language that can emit
-  freestanding aarch64 code against a C ABI qualifies, and apps are
-  compiled on another computer (macOS) for now. New apps are written in
-  the app language designed for this OS ([docs/lang.md](lang.md), its
-  plan [docs/lang_plan.md](lang_plan.md)), which compiles to C; the C
-  apps stay beside their twins until it is stable. Open: when the
-  language is stable enough for the C apps to go.
-- **Guest implementation in G.** The intended destination for Garden's C
-  code running in the guest, including Bedrock and the cell library, is G.
-  Which language and tooling milestones make each conversion practical is
-  open. The [QUIC release qualification](sharing_plan.md#quic-release-qualification)
-  exercises one such conversion against an independent peer.
+- **What does G still need?** New apps use [G](lang.md). Garden already
+  [builds them locally](source-build.md) through C. A language that can
+  produce a flat freestanding aarch64 binary against the cell ABI can
+  also target Garden. Which operations need new language support to
+  implement the whole system in G? The
+  [QUIC release qualification](sharing_plan.md#quic-release-qualification)
+  exercises a move to G against an independent peer. When G should
+  emit machine code directly is a separate question.
 - **Placement and movement.** Each cell runs in one single-threaded Linux
   task. Moving running cells between hosts requires a portable snapshot and
   a placement lease. [Movement invariants](concurrency.md) ·

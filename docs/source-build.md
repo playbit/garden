@@ -147,8 +147,9 @@ single-user kernel has no UID transition. The filter therefore denies changes
 to process limits after setup, including changes targeting another process.
 [Service](../linux/compiler/service.c) · [Filter](../linux/compiler/confine.c)
 
-At A9 the checker must parse `asm` in the restricted runtime package
-against an explicit allow-list of instructions, operands and directives.
+G rejects [raw code](lang.md#raw-code) during emission.
+If a future language change admits inline assembly, the checker must
+parse it against an explicit allow-list of instructions, operands and directives.
 The emitter serializes the checked forms and writes only its fixed C
 includes. File-reading directives such as `.incbin` and `.include`,
 unknown directives, and text that could introduce another statement
