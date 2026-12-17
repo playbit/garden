@@ -394,9 +394,17 @@ C_APPS := $(patsubst %.c,%,$(sort $(wildcard apps/*.c tests/*.c)))
 $(B)/c-entries.ok: $(C_APPS:%=$(B)/%.bin) tools/c-entries.py check-c-entries
 	@python3 tools/c-entries.py $@ $(filter %.bin,$^)
 
+# Only the native inputs to sys.garden.main follow the build target.
+# Recheck even when switching back to an older, already built target.
+src/sys/platform.g: $(B)/bedrock $(B)/apps/source.bin check-c-entries
+	@shasum -a 256 $(wordlist 1,2,$^) | \
+	  awk '{ printf "const %s str = \"%s\"\n", (NR == 1 ? "BEDROCK" : "SOURCE"), $$1 } END { exit (NR != 2) }' > $(B)/platform.tmp
+	@if ! cmp -s $(B)/platform.tmp $@; then mv $(B)/platform.tmp $@; fi
+
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
+SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 ifneq ($(filter build test test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif

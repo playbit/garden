@@ -5,7 +5,7 @@ fn main ready wchan int = {
   let _ = try spawn prog files "files" rx
   checkfile (clone tx)
   print "revision " (revision ()) " " (studio.machines ()) "\n"
-  sys.desktop.root.run ready (binary platform.SOURCE)
+  stock.main ready
   drop tx
 }
 

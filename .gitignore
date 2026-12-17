@@ -7,3 +7,4 @@
 .base
 
 /src/c/
+/src/sys/platform.g

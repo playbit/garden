@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-**First in G4.** Put [the desktop root](#the-installed-development-garden)
-in the ordinary source graph and boot a fresh installation from it.
+**G4.** [Install the editable desktop](running.md#boot-home-from-a-local-g-root)
+on a disposable profile. [Next steps](#the-installed-development-garden)
 [Shipped boot contract](source.md#staging-and-boot)
 
 ## Where it stands
@@ -285,14 +285,13 @@ needs a way to request approval. First installation uses management.
 
 #### The installed development Garden
 
-1. **Ship a real root.** Put the [local recipe](running.md#boot-home-from-a-local-g-root)
-   in the distributed graph as the ordinary entry `sys.garden.main`.
-   Keep Bedrock and native Source digests as generated inputs. Share this
-   definition with fixtures. Let the person edit, copy or replace it.
-2. **Seed once.** On a disposable empty profile import the graph, preserve
-   the common base of `main` and `upstream`, prepare the root and confirm
-   the first frame. Reopen from the installed selection. Rebuilding the
-   checkout must leave personal refs, drafts and custom boot choices alone.
+1. **Ship a real root.** [`sys.garden.main`](../src/sys/garden.g) is editable
+   source in the distributed graph. The build supplies [two native
+   identities](source.md#c-content-leaves). Desktop fixtures call the same entry.
+2. **Seed once.** [The installation test](../tests/installed-garden.py)
+   imports the full graph, starts `main` and `upstream` together and confirms
+   Home. It reopens a personal choice after a compatible rebuild and checks
+   that personal source and drafts survive.
    Keep the foundation and [compiler grants](source-build.md#the-private-compiler-endpoint)
    compatible for this test. Retain the reviewed source revision for Show Source.
 3. **Run from that desktop.** Today's source-selected Home cannot issue

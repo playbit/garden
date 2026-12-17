@@ -25,12 +25,11 @@ def exercise(profile):
     disk = BUILD / (name + ".store.img")
     tree = profile / "src"
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns("tests", "c", ".base"))
-    bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
-    source = sha256((BUILD / "apps/source.bin").read_bytes()).hexdigest()
-    (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
     # Occupy cell 1 before init starts Source. Its live index differs from
     # the Source binary's position in the service table.
-    shutil.copyfile(ROOT / "tests/fixtures/live-stage.g", tree / "system.g")
+    # Keep the entry at sys.garden.main and call the shipped body from it.
+    (tree / "sys/garden.g").rename(tree / "sys/stock.g")
+    shutil.copyfile(ROOT / "tests/fixtures/live-stage.g", tree / "sys/garden.g")
     (tree / "studio.g").write_text('fn machines -> str = "Studio"\n')
     # Keep Home named through its persistent visits. Its connection
     # must refuse both operator records before it presents.
@@ -81,9 +80,9 @@ def exercise(profile):
     def revision(n):
         session = f"edit{n}"
         garden("src", "open", "main", session)
-        garden("src", "put", session, "system", stdin=f"fn revision -> int = {n}\n")
+        garden("src", "put", session, "sys.garden", stdin=f"fn revision -> int = {n}\n")
         garden("src", "commit", session, f"System {n}")
-        return garden("src", "hash", "main", "system.main").split()[0]
+        return garden("src", "hash", "main", "sys.garden.main").split()[0]
 
     def condition(selection):
         return re.search(r"if=[0-9a-f]{64}", garden("roots", selection))[0]
@@ -144,7 +143,7 @@ def exercise(profile):
         panel = profile / "panel"
         panel.write_bytes(b"iris")
         blob = garden("blob", "put", panel).strip()
-        with (tree / "platform.g").open("a") as platform:
+        with (tree / "sys/platform.g").open("a") as platform:
             platform.write(f'const PANEL str = blob "{blob}"\n')
         garden("src", "import", tree)
         garden("src", "open", "main", "personal")
@@ -152,7 +151,7 @@ def exercise(profile):
         garden("src", "commit", "personal", "Personal name")
         garden("src", "open", "main", "scratch")
         garden("src", "put", "scratch", "iris", stdin="fn idea -> int = 70\n")
-        a = garden("src", "hash", "main", "system.main").split()[0]
+        a = garden("src", "hash", "main", "sys.garden.main").split()[0]
         assert a in garden("stage", a)
         garden("collect")
         garden("activate", a)
@@ -406,7 +405,7 @@ def exercise(profile):
         assert "revision 1 Iris Studio" in log() and "reopened garden.txt 2 irises and poppies" in log()
         assert "71" in garden("src", "show", "scratch", "iris.idea")
         assert "Iris Studio" in garden("src", "show", "main", "studio.machines")
-        assert garden("src", "hash", "main", "system.main").split()[0] == c
+        assert garden("src", "hash", "main", "sys.garden.main").split()[0] == c
         garden("halt")
         manage()
         assert headers() == [original, original, trial]
