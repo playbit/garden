@@ -136,7 +136,7 @@ def logblk(name, tag, trace):
     )
 
 
-def vm(label, tag, act="x", timeout=50, allow=False):
+def vm(label, tag, act="x", expect_timeout=False):
     nv = tag + ".fd"
     if not P(nv).exists():
         shutil.copyfile(fw / "edk2-arm-vars.fd", nv)
@@ -187,14 +187,15 @@ def vm(label, tag, act="x", timeout=50, allow=False):
             "virtio-blk-pci,drive=src",
         ]
     log = P(label + ".log")
-    t = time.monotonic()
+    deadline = time.monotonic() + 50
+    timed_out = False
     with log.open("xb") as f:
         p = sp.Popen(args, stdin=sp.PIPE, stdout=f, stderr=sp.STDOUT)
         sent = False
         try:
             while p.poll() is None:
-                elapsed = time.monotonic() - t
-                if elapsed > timeout:
+                if time.monotonic() > deadline:
+                    timed_out = True
                     p.kill()
                     p.wait()
                     break
@@ -219,12 +220,14 @@ def vm(label, tag, act="x", timeout=50, allow=False):
         ],
         flush=True,
     )
-    if not allow and (
-        "FAIL" in text
-        or p.returncode != 0
-        or ("DONE" not in text and "bootstrap: G root ready" not in text)
+    if (
+        timed_out != expect_timeout
+        or (not timed_out and p.returncode != 0)
+        or "FAIL" in text
     ):
-        raise RuntimeError(label + " " + text[-550:])
+        raise RuntimeError(
+            f"{label} exit {p.returncode}, timeout {timed_out} {text[-550:]}"
+        )
     return text
 
 
@@ -260,4 +263,6 @@ def expect(label, disk, probe, visit=None, action="g", revision=None):
             and "bootstrap: G root ready" in t
             and "cell 11: exit 0:" in t
         ), (label, t[-1000:])
+    else:
+        assert "DONE" in t, (label, t[-500:])
     return t

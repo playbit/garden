@@ -166,8 +166,11 @@ The installed counters reached visits 3 and 6 respectively.
 
 The first write matters on this firmware. With blank variables and
 a half-overwritten but recognizable first volume, EDK II tried the
-mixed EFI file and ended in its shell. Clearing the first 4 KiB let
-it reach the second volume. This is a FAT16 observation on this VM.
+mixed EFI file and ended in its shell. With freshly rebuilt files
+at `0c631bb4` the same half-copy instead stalled at a synchronous
+exception after exiting boot services. Neither reached a probe.
+Clearing the first 4 KiB let it reach the second volume.
+This is a FAT16 observation on this VM.
 It assumes the underlying device respects completed flushes. It does
 not prove atomic publication on hardware or cover recovery of a
 header from a backup.

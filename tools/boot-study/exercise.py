@@ -134,7 +134,7 @@ def roots():
         expect(tag + "arm", tag, "A", action="b")
     expect("stale", "absent", "B", 2, revision="A")
     expect("abback", "absent", "A", 3)
-    t = vm("unprepared", "missing", "g", allow=True)
+    t = vm("unprepared", "missing", "g")
     assert (
         "PROBE B\n" in t and "bootstrap: G root ready" not in t and "no root now" in t
     )
@@ -152,8 +152,13 @@ def mixed():
                 f.write(bytes(4096))
             f.flush()
             os.fsync(f.fileno())
-    vm("blind", "blind", "x", allow=True, timeout=30)
-    assert "UEFI Interactive Shell" in P("blind.uart").read_text(errors="replace")
+    t = vm("blind", "blind", expect_timeout=True)
+    uart = P("blind.uart").read_text(errors="replace")
+    assert "PROBE " not in t
+    outcomes = ["UEFI Interactive Shell", "Synchronous Exception"]
+    observed = [s for s in outcomes if s in uart]
+    assert observed, uart[-500:]
+    print("Mixed file", observed)
     expect("gated", "gated", "B2", action="x")
 
 

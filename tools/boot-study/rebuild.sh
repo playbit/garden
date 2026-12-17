@@ -37,4 +37,6 @@ do
     cp "$tree/arch/arm64/boot/vmlinuz.efi" "$name.efi"
     wc -c "$name.efi" "$tree/arch/arm64/boot/Image" "$name.cpio"
 done
-hdiutil detach "$PWD/_build/linux-build/src"
+if ! diskutil eject "$PWD/_build/linux-build/src"; then
+    echo "Build complete. Eject the busy scratch image at $PWD/_build/linux-build/src before cleanup." >&2
+fi

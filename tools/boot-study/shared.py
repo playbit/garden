@@ -90,7 +90,7 @@ def config():
         [m / "mcopy", "-i", "config.fat", "startup.nsh", "::/startup.nsh"], check=True
     )
     disk("config", mb=4.125, single="config.fat", store="blank.img")
-    vm("cfg", "config", allow=True)
+    vm("cfg", "config")
     assert "Reset with" in P("cfg.uart").read_text(errors="replace")
 
 

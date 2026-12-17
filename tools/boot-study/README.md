@@ -32,7 +32,7 @@ python3 -u exercise.py
   its pinned tarball and a case-sensitive scratch image. It prints file
   sizes for both compression choices. [options.py](options.py) builds
   [probe.c](probe.c) into each test archive with the two EFI paths.
-  If interrupted, eject the scratch mount at
+  If interrupted or macOS reports the image busy, eject the scratch mount at
   `_build/boot-study/_build/linux-build/src` before discarding the run.
 * [prepare.py](prepare.py) confirms revision A and stages B using a
   temporary Mac VM profile. A later management boot gets only the raw
@@ -46,7 +46,9 @@ python3 -u exercise.py
 * [exercise.py](exercise.py) checks logged writes, surrounding bytes,
   the running probe, root hashes and committed visits. It constructs
   the twelve interrupted copies and two post-publication controls
-  separately. A shell timeout is expected for the mixed-file control.
+  separately. Only the mixed-file control expects a timeout, with
+  either a firmware shell or a synchronous exception and no probe.
+  The empty store must refuse launch and power off normally.
   Look for `All checks passed`. Inspect `.uart` for firmware, `.log` for
   guest output and `.fs` for QEMU block writes. Sizes, hashes, timings
   and firmware fallback behavior can vary with the build and platform.
