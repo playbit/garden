@@ -1838,7 +1838,7 @@ export class WireServer {
     // A size no texture of the device can have is one of those:
     // createTexture does not throw for it, it gives an invalid texture.
     // The format is one of the two presentation modes the surface says
-    // (cell/gpu.h, GPU_MODE_*), as on the Mac. The present mode is Fifo or
+    // (cell/gpu.h, GPU_MODE_*). The present mode is Fifo or
     // left to the host: a canvas is shown at the screen's refresh by the
     // browser's compositor, so a frame at once, torn or not, and a
     // mailbox are not to be had, and are refused rather than given Fifo.
