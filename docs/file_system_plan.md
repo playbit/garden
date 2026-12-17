@@ -24,6 +24,23 @@ the closure after the filesystem retains every exported blob.
 [Launch tests](running.md#programs-with-blob-constants) ·
 [Offline installation](running.md#install-a-program-with-blob-constants-offline)
 
+## Immutable executable storage
+
+**Experiment alongside [portable builds](sharing_plan.md#two-installation-experiment).**
+Compare today's [private binary Spaces](store.md#the-binary-cache) with
+keeping the same bytes in local immutable blob storage. Can a verified
+executable view reuse the payload, retention and collection machinery?
+Keep executable admission and page permissions with their existing
+owners. Possessing a blob grants no right to run it. Preserve the
+privacy of unpublished builds.
+
+Start the filesystem itself from retained content with no running file
+or network service. Measure allocated bytes, copies, hashing, cold boot,
+launch and shared pages. Interrupt publication, collect while a reader
+and a running cell share bytes, then release each independently. Count
+the paths that could be deleted. Preserve existing installations and
+keep this comparison independent of any new disk format.
+
 ## 7. Share an encrypted filesystem between accounts
 
 The mounted storage slice accepts verified membership evidence, persists

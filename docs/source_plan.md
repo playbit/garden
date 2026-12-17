@@ -288,6 +288,10 @@ Drive the UI on one store without host commands between steps.
 
 Choosing **RPi5-a** instead changes only [that installation](machines_plan.md#managing-an-instance).
 Sharing source or advancing my personal branch leaves every boot choice alone.
+If I already prepared the reviewed root for RPi5-a, send its
+[exact result](sharing_plan.md#reusing-a-build-from-another-machine)
+with the request. The Pi must be able to return to it offline after
+the builder and all its cache entries disappear.
 
 **Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
 boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
@@ -348,8 +352,9 @@ flowchart LR
 
 1. **Prepare.** Resolve the reviewed entry once. Use [ordinary preparation](#preparing-the-selected-function)
    and retain the exact root and dependencies through collection.
-   Verify the Source bytes and keep the foundation's first cell readable
-   before any service starts. Require approval to replace the observed trial.
+   Verify any native Source dependency independently. Keep the
+   foundation's first cell and boot content readable before any
+   service starts. Require approval to replace the observed trial.
    A ref move cannot change the candidate. Leave the next boot alone.
 2. **Choose.** Only the installed boot owner writes the selection.
    Check authority and compare the running build, next selection and
@@ -411,6 +416,7 @@ working during the switch. Freeze the desktop `Services` record.
 |---|---|
 | Both foundations start their own verified bootstrap and the same G source | Ordinary roots' `bedrock` declarations and generated Bedrock constants, inline foundation copies and [slot-driven Bedrock replacement](../bedrock/boot.c) as their last callers retire |
 | Retained builds cover preparation, selection, confirmation and return | Whole-slot copies, special header-only writes, the separate previous-header index and fixed trial storage |
+| A second installation [starts the exact result offline](sharing_plan.md#two-installation-experiment) | Rediscovery and recompilation of an already approved build on the destination. Keep explicit binary export for its own callers. |
 | The running owner chooses the reviewed build and acknowledges it before restart | Routine activation boots, activation-specific receipt and retry logic, and gateway polling for confirmation as each caller moves |
 | The installed Garden can [prepare a missing root](system.md#reusable-boot-media) on demand and cold boot with an asset absent from the image | [Mac composition of preparation VMs](../host/macos/cli/sourceboot.swift) and the requirement to ship the full compiler and asset bundle in ordinary boot. Keep first setup and independent recovery reachable. |
 | G callers [launch and reopen](system.md#replace-a-view) packaged clients and `garden start … client` across display loss | C init's desktop snapshot, stop-all loop, client replay and dependence on [global exits](cells_plan.md#23-retire-global-exit-reporting) for these clients. Keep shared filesystem recovery. |

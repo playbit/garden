@@ -202,23 +202,24 @@ store. Keep its approved identity and grants with the foundation.
 Share identical bytes across versions. Compare boot reads, memory,
 retained bytes and cold build cost against the bundled toolkit.
 
-**Prepare ahead or on demand.** I can ask my Mac to prepare every new
-[eligible entry](lang.md#definitions) in the source I know for RPi5-a.
-This can include ordinary helpers. Start with selected refs and targets,
-then measure the whole visible graph. After commit, check affected entries
-from an immutable snapshot, including callers of a changed dependency.
-Keep this optional work off the commit path. One broken entry cannot
-block the others. Bound CPU and storage, allow cancellation and serve
-interactive requests first.
+**Prepare ahead or on demand.** Let a G program on Studio watch selected
+refs for RPi5-a and use [ordinary preparation](source_plan.md#preparing-the-selected-function)
+after commit. An [on-demand request](spaces.md#follow-one-build) yields
+the same [portable result](sharing_plan.md#reusing-a-build-from-another-machine).
+Keep scheduling in the program. Bound CPU and storage, allow cancellation
+and serve interactive requests first. Warming a cache grants no
+permission to publish, install or run anything.
 
-Use [ordinary preparation](source_plan.md#preparing-the-selected-function)
-for both. Coalesce compatible builds by code and toolchain under the
-requested target and recipe. A comment edit can reuse code while still
-requiring a new checked source association. Warming a cache grants no
-permission to publish, install or run anything. Compare work, bytes
-retained, time saved on later opens and builds never used. Try
-[reuse with the Mac offline](sharing_plan.md#reusing-a-build-from-another-machine)
-before adding a remote compiler service or a persistent entry index.
+**Experiment.** Replay the same edits and launches on a fixed source
+snapshot. Compare demand alone, previously used entries and deployed
+roots with their dependencies, and every [eligible entry](lang.md#definitions)
+including ordinary helpers. Count entries, distinct P, compiler jobs,
+CPU time, retained bytes per target, unused builds and time to first
+use. Coalesce compatible work by code and toolchain for each target
+and recipe. Include a changed dependency and its callers, a broken
+unrelated entry and a comment edit. The last can reuse code while
+requiring a new checked source association. Keep commits independent
+of background work and serve unaffected entries even if one fails.
 
 #### Share physical pages where it pays
 

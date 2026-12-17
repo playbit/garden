@@ -314,12 +314,20 @@ binary to use.
 | What can I reuse? | The [default build cache](source-build.md#selecting-a-runtime) looks up P and toolchain T. A hit is a candidate for preparation. |
 | What will run? | The selected binding of each P to B, the SHA-256 of its executable bytes. [Equal P can yield different bytes](lang.md#the-two-hashes). Rebuilding or evicting a cache row cannot change a retained choice. |
 
-Keep evidence of who checked the source, target, toolchain and result
-separate from the reusable content. Bind approval to the exact choice,
-including dependencies. Arguments, grants, data names, placement and
-boot attempts belong to the caller or installation. Use one result for
-an ordinary launch, [offline boot](#booting-a-staged-system-offline) and
-[transfer](sharing_plan.md#reusing-a-build-from-another-machine).
+**A build result** associates the checked entry H, declaration and P
+with the target, recipe, toolchain and exact prepared program. A single
+prepared program can serve several source revisions or compatible
+foundations. Bind approval to the exact result, including dependencies.
+Keep the evidence of who vouches for it separate from reusable bytes.
+Arguments, grants, data names, placement and boot attempts belong to
+the caller or installation.
+
+Prepare wherever the tools are available, retain wherever the owner
+permits and start wherever the requirements can be satisfied. Sharing
+the result grants no right to start it. An ordinary launch,
+[offline boot](#booting-a-staged-system-offline) and
+[transfer](sharing_plan.md#reusing-a-build-from-another-machine)
+use the same selection. Only a local owner can hold a live reference.
 [Compare representations](source_plan.md#three-parallel-experiments)
 before choosing a stored encoding.
 
