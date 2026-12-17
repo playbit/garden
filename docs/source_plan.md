@@ -80,6 +80,63 @@ identity while an opcode defined elsewhere can change without affecting
 it. Support a reviewed equivalent explicitly or write an adapter in G.
 Refuse an unsupported contract.
 
+### Preparing the selected function
+
+**Target for G4 and milestone 13.** Open [Sunday Morning](sharing_plan.md#opening-software-received-from-another-garden)
+in an unchanged Home. Preparation makes the exact opener available to
+an ordinary typed `spawn prog`. Keep the source selection alongside the
+program value for inspection and saving. The value alone identifies code.
+
+```mermaid
+flowchart LR
+    H["G launcher"] -->|"Entry source hash H and expected contract"| S["Source"]
+    S -->|"Check declaration against H even on hits"| K["Build cache · code P and toolchain T"]
+    K -->|"Miss"| C["Compile from the selected closure"]
+    C -->|"Verified executable B"| A["Make available to spawn"]
+    K -->|"Verified hit"| A
+    A -->|"Ready for typed spawn by P"| H
+    H -->|"OpenFile with selected revision and scoped access"| M["Music Box"]
+```
+
+1. **Measure today's path first.** Remove just the Sketch opener preload
+   from the [Home test](../tests/home-drawings.py) as a control. Check
+   that the compiler is actually available. The [Mac runner](../host/macos/compilerboot.swift)
+   excludes even the volume helper's `prog0` option from compiler boots.
+   Exercise a normal compiler boot with the same storage and no preloads.
+   With retained source and an empty executable cache, try cold open,
+   then repeat in the same boot. Restart offline with a persistent
+   profile and separately with a [volatile cache key](source-build.md#from-clicker-to-an-executable).
+   Count compiler jobs, closure walks, candidate functions examined
+   and time to first presentation. Distinguish an already admitted
+   program, a verified disk hit and a rebuild.
+2. **Keep the exact selection through a miss.** Today's [pinned hash
+   query](source.md#sharing-source-by-hash) returns the argument
+   declaration's source hash and the function's code hash P. A later
+   [spawn miss](source-build.md#where-a8g-and-g2-meet)
+   can ask for P alone. [Source](../apps/source.c) may then search pins,
+   main, drafts and old commits. Compare reusing the [pinned build](source-build.md#selecting-a-runtime)
+   while the closure is selected. Check the exact declaration the caller
+   expects even when two revisions share P. Reuse the authenticated
+   cache and keep executable bytes out of Home.
+   A warm open should run no compiler jobs. Preserve callers that only know P.
+3. **Prove the handoff.** Exercise collection between preparation and
+   spawn. Keep the selected executable available or retry from H.
+   Check executable admission separately from declaration identity.
+   Preserve the current view on preparation failure. Try this in the
+   ordinary desktop startup path without a special application boot list.
+
+Preparation describes a result. First try composing existing operations
+without adding a public API, a second executable store or a session-only
+build path.
+
+**Independent lifetime experiment.** The [catalog](source-build.md#where-a8g-and-g2-meet)
+keeps up to 32 programs until shutdown. Launch more than 32 distinct
+revisions, retaining some cells and starting a child late. Compare
+reclaiming idle entries with holding verified executable objects through
+ordinary references. Measure memory, admission cost and which bookkeeping
+each removes. Preserve live dependencies, asset holds and the active
+toolchain binding. This need not block opening the first received file.
+
 ### Acceptance
 
 1. Open a photo from Home and from Files with the same editor. Test a
@@ -101,13 +158,8 @@ Refuse an unsupported contract.
 5. Exercise an empty entry, a live byte stream and a known request
    containing optional endpoints. Distinguish absence from a required
    empty message. Refuse unsupported transfer shapes explicitly.
-6. Open [Cypress Cove and Sunday Morning](sessions_plan.md#opening-a-session-file)
-   with one unchanged launcher. Write the second opener after building
-   the launcher. Reopen offline after moving the ref. Check that **Show
-   Source** and **Open** select the same exact function even on a code
-   cache hit. Change the file during preparation and refuse a mixed
-   revision. A compiled `prog` value alone cannot recover the original
-   source. Start creation with a source hash selected by the caller.
+6. Run the [two-Garden opening test](sharing_plan.md#opening-software-received-from-another-garden).
+   Change the file during preparation and refuse a mixed revision.
 
 **Scope.** Keep application-specific assembly in authored G. A generated
 intermediate program can add a build, change the data identity of the
@@ -201,7 +253,9 @@ Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
 
    - **5c. Finish moving desktop launches to their callers.** The
      [two-display test](running.md#sketch-on-independent-displays) uses
-     ordinary G launches. Packaged clients and `garden start … client`
+     ordinary G launches. Apply [the same preparation](#preparing-the-selected-function)
+     to clients supplied with the image and those received later.
+     Packaged clients and `garden start … client`
      still depend on init for recovery. As those launches move, reuse
      each caller's [typed function](system.md#replace-a-view). Preserve
      independent budgets, data identities and writer exclusion.
