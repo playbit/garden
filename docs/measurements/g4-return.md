@@ -29,14 +29,14 @@ used eleven manual pins in this configuration. The owner uses none.
 
 The owner reads and checks all eight executable images. With identical
 inline regions, restoring A replaces 1,280 bytes in current. The existing
-404,672-byte Bedrock and 163,488-byte C init remain in place. The
+404,672-byte Bedrock and 163,696-byte C init remain in place. The
 2 MiB block is the unit of preparation. The header size alone does
 not measure physical writes. Counting an attempt and confirming A are
 separate synchronous commits.
 
 For the C image comparison, compile `apps/init.c` at `124cd49d` and
 at this change with the same `_build/app.env` flags and cell objects.
-The flat binary grew from 157,856 to 163,488 bytes. The latter matches
+The flat binary grew from 157,856 to 163,696 bytes. The latter matches
 `_build/apps/init.bin` byte for byte. The separate G-only first cell
 is 88,146 bytes, 492,818 including Bedrock. It declines an explicit
 return. It continues to confirm and fall back using only the boot Space.

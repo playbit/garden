@@ -1621,6 +1621,11 @@ Only the boot owner writes the optional `r` entry. No PIN or PUSH
 can supply it. A store without it has no retained choice. Older
 collectors ignore the key and can reclaim the executables it names.
 A return always checks the retained bytes before writing current.
+Confirmation by the C owner of a source system clears any stale key
+when good held an incompatible predecessor. This includes a packaged
+system whose own init predates retention. At the index block cap,
+an offline confirmation compacts the KV pages without a sweep and
+refuses to add an entry if the index remains at the cap.
 
 The `i` is the letter of a binary's earlier name, image; the byte is
 stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. PIN sets a named pin. A successful START sets

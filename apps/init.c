@@ -2977,7 +2977,8 @@ static void wire_session(void) {
  * it alone (docs/kvr.md 3). Its keys and values are docs/store.md, "The
  * binary cache": 'i' and a binary's SHA-256 to a struct binary_entry, which
  * names the private Space of this store that holds the binary's bytes; 'p'
- * and a name to a pinned hash. An entry and its Space are committed
+ * and a name to a pinned hash; 'r' and a build binding to the previous
+ * source header. An entry and its Space are committed
  * together where a binary is stored (draft_commit), and what else changed
  * at a COLLECT and a HALT (cache_commit). */
 
@@ -5578,28 +5579,55 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
     return write_current(slot_at((uint32_t)k), SYS_BLOCK_SIZE);
 }
 
-/* Rotate the single previous header in the same SYNC as good. As for
- * entries_delete, save the index meta page in case that commit fails. */
+/* Rotate the single previous header in the same SYNC as good. Return
+ * one when the index needs rollback on refusal, zero for no change.
+ * Even a packaged predecessor may have left a stale key for current. */
 static int64_t remember_previous(
     const struct sys_boot_slot* current, const struct sys_boot_slot* good) {
-    int64_t r = cache_open();
-    if (r < 0)
+    if (current->version != SYS_BOOT_SLOT_SOURCE
+        || (good->version == SYS_BOOT_SLOT_SOURCE && !memcmp(current->binding, good->binding, 32)))
+        return 0;
+
+    int64_t t = cache_read();
+    if (t < 0)
+        return t;
+    struct kv_cursor c;
+    uint8_t          key[33] = { 'r' };
+    int64_t          r = kv_seek(cache, t, &c, key, 1);
+    bool             replace = !r && c.key[0] == 'r';
+    if (replace) {
+        if (c.key_len == sizeof key)
+            memcpy(key, c.key, sizeof key);
+        else
+            r = KV_E_FORMAT;
+    }
+    cell_assert(kv_end_read(cache, t) == 0);
+    if (r < 0 && r != KV_E_NOTFOUND)
         return r;
+    bool keep = same_owner(current, good) && root_header(good) && !good->attempts;
+    if (!keep && !replace)
+        return 0;
+
+    /* Repeated offline confirmations generate obsolete KV pages. At
+     * the cap compact the index alone. Sweeping needs a compiler grant. */
+    if (keep && cache_full(cache, 0)) {
+        r = kv_compact(cache);
+        int64_t settled = cache_commit();
+        if (r < 0 || settled < 0)
+            return r < 0 ? store_error(r) : settled;
+        if (cache_full(cache, 0))
+            return SYS_E_FULL;
+    }
+
     int64_t w = cache_writer();
     if (w < 0)
         return w;
-    struct kv_cursor c;
-    uint8_t          key[33] = { 'r' };
-    r = kv_seek(cache, w, &c, key, 1);
-    if (!r && c.key[0] == 'r') {
-        if (c.key_len != sizeof key)
-            return cache_abort(w, KV_E_FORMAT);
-        memcpy(key, c.key, sizeof key);
+    if (replace) {
         r = kv_del(cache, w, key, sizeof key);
+        if (r < 0)
+            return cache_abort(w, r);
     }
-    if (r < 0 && r != KV_E_NOTFOUND)
-        return cache_abort(w, r);
-    if (same_owner(current, good) && root_header(good) && !good->attempts) {
+    if (keep) {
         memcpy(key + 1, current->binding, 32);
         r = kv_put(cache, w, key, sizeof key, (const uint8_t*)good, sizeof *good);
         if (r < 0)
@@ -5607,7 +5635,7 @@ static int64_t remember_previous(
     }
     memcpy(meta_before, cache->base, sizeof meta_before);
     cell_assert(kv_commit(cache, w) >= 0);
-    return 0;
+    return 1;
 }
 
 /* GOOD: current copied to good, both with no attempts, committed: 0, or
@@ -5631,15 +5659,9 @@ static int64_t good(void) {
     res = cell_space_prepare(g);
     if (res < 0)
         return slots_restored(res);
-    const struct sys_boot_slot* old = slot_at(SYS_BOOT_SLOT_GOOD);
-    bool                        rotate =
-        old->version == SYS_BOOT_SLOT_SOURCE
-        && (current->version != SYS_BOOT_SLOT_SOURCE || memcmp(old->binding, current->binding, 32));
-    if (rotate) {
-        res = remember_previous(current, old);
-        if (res < 0)
-            return slots_restored(res);
-    }
+    int64_t rotated = remember_previous(current, slot_at(SYS_BOOT_SLOT_GOOD));
+    if (rotated < 0)
+        return slots_restored(rotated);
     uint32_t attempts = current->attempts;
     memcpy(slot_save, g, SYS_BLOCK_SIZE);
     memcpy(g, current, SYS_BLOCK_SIZE);
@@ -5649,7 +5671,7 @@ static int64_t good(void) {
     if (res < 0) {
         memcpy(g, slot_save, SYS_BLOCK_SIZE);
         current->attempts = attempts;
-        if (rotate)
+        if (rotated)
             res = entries_restore(cache, res);
         return slots_restored(res);
     }

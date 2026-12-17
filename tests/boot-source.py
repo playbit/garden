@@ -201,9 +201,24 @@ def exercise(tmp, name, packaged):
         assert f"{first} in slot current, attempt 1" in returned, returned
         assert "G4 child: first edition" in returned and "current copied to good" in returned
         assert "cc-service:" not in returned
+        # A packaged owner can leave the old first -> second entry.
+        # Reconfirming exactly first must forget that stale choice.
+        manage()
+        assert old in garden("stage", *parts)
+        garden("halt")
+        garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",
+               "gateway=0", "_build/apps/gateway.g.bin")
+        garden("activate", old)
+        assert f"good: root {old}" in garden("roots")
+        garden("halt")
         manage()
         # Name now points at the second source. Stage the first closure again by S.
         assert first in garden("stage", first)
+        assert f"committed {first} to current" in garden("activate", first)
+        assert "current copied to good" in wait_off()
+        refused = garden("boot", "console=1", "network=0", "buildport=0", "system=previous", ok=False)
+        assert "no previous build for good" in refused and "G4 child:" not in refused, refused
+        manage()
         # All three slots now carry S. A trial must exercise the staged build.
         report(select(first, "trial", "first"))
         # Neither executable identity is a source selector.
