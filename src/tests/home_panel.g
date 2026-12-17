@@ -103,11 +103,30 @@ fn main = {
   assert run && diagnostic && ui.lost == 0 && ui.dropped == 0
   print "home_panel: full history preserved Run and the diagnostic\n"
   editor.close ()
+  var mixed = buffer byte
+  for _ in 0..950 { for b in "A⌚" { push mixed b } }
+  data.retext 1 mixed
+  data.retext 2 mixed
+  editor.length = 0
+  for _ in 0..20 {
+    for b in "-- A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚A⌚\n" {
+      editor.document[editor.length] = b
+      editor.length = editor.length + 1
+    }
+  }
+  editor.loaded ()
+  editor.note "E008 app.main"
+  ui.describe {
+    panel.view 280
+    editor.view ()
+  }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 2400
+  print "home_panel: a mixed-font draft and history fit with the diagnostic\n"
+  editor.close ()
   assert (panel.textcost "😀😀😀😀😀😀😀😀😀" 245).nodes == 1
   push data.threads data.Thread { state = data.Open }
   assert data.post 1 data.Agent 0 "Agent" message[0..1900]
-  var mixed = buffer byte
-  for _ in 0..950 { for b in "A⌚" { push mixed b } }
   assert data.post 1 data.Agent 0 "Agent" mixed
   assert data.post 1 data.Agent 0 "Agent" mixed[0..2000]
   home.current = 1

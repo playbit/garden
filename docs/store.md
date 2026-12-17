@@ -1619,8 +1619,10 @@ apart by the key:
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
 
 The `i` is the letter of a binary's earlier name, image; the byte is
-stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. PIN sets a named pin. A successful START sets
-`app/<label>` to the requested code or byte hash. UNPIN removes either kind.
+stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. PIN sets
+a named pin. A successful named START sets `app/<label>` to the
+requested code or byte hash. A disposable preview skips this step.
+UNPIN removes either kind of pin.
 A cell exiting leaves its label pin in place. A store holds 64 pins at most: init refuses a 65th, and a store
 with more is not one init wrote, which init's collection and listing
 refuse. A pin may name a hash the cache does not hold. A binary's entry,
@@ -1667,8 +1669,9 @@ bytes, or init holds a binary object it filled from that Space, whose
 bytes it hashed then. A value that is not as the table says is not an entry of this
 version: init skips it when listing, refuses to start it, and a
 collection deletes it. Collection follows the roots and edges below for
-valid entries. After an app exits, its last successful start is still
-reachable through its label pin until the pin changes or is removed.
+valid entries. After a named app exits, its last successful start is
+still reachable through its label pin until the pin changes or is
+removed. The running cell protects a preview's binary until it exits.
 
 Init admits at most 511 initial RAM blocks less the 512 KiB minimum
 page pool, 1,071,120,384 bytes. [The loader](../bedrock/cell.c) also

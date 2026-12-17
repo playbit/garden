@@ -141,6 +141,8 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- (messagecost). The sharing dialog's installed list needs three elements
 -- per pin line. Reserve space for the editor's visible rows, selection,
 -- controls and diagnostic, or the whole read-only page.
+-- A change of face starts another packet. Each non-ASCII scalar
+-- has at least two bytes, enough for a switch and a switch back.
 fn shownfrom t int, panelwidth int -> int = {
   use std.ui
   let width = look.max 1 (panelwidth * 8 / 9 - 24)
@@ -158,6 +160,10 @@ fn shownfrom t int, panelwidth int -> int = {
     let cost = textcost editor.message (look.max 1 (look.min 800 ui.winw - 40))
     elements = elements - cost.elements - 128
     nodes = nodes - cost.nodes - 128
+    for b in editor.code[0..editor.field.len] {
+      if b >= 128 then nodes = nodes - 1
+      if nodes <= 0 then return data.messages.len
+    }
   } else if editor.phase == editor.Viewing then {
     let page = editor.document[editor.offsets[editor.page]..editor.offsets[editor.page + 1]]
     let cost = textcost page (look.max 1 (look.min 800 ui.winw - 40))

@@ -116,9 +116,8 @@ fn request kind u32, b str -> Request = {
   q
 }
 
--- START pins app/<label>. A fresh preview has no subsequent start
--- under that label. Release only our own pin in the same turn.
--- Init already holds the running client as a collection root.
+-- Only the gateway may set init's preview bit, after checking a Home
+-- draft request. A preview takes no application pin.
 fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   use std.gateway
   let start = kind == u32 gateway.MsgStart
