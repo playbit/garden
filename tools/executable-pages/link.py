@@ -26,7 +26,7 @@ def revision(name):
         assert text.count(before) == 1
         client.write_text(text.replace(before, after))
         with (P / (name + ".c")).open("wb") as out:
-            sp.run(["tools/build-app.sh", "--emit", B / "lang", tree, "sketch.main"],
+            sp.run([B / "lang", "build", tree, "sketch.main"],
                    stdout=out, check=True)
     sp.check_call([*cc, "-c", P / (name + ".c"), "-o", P / (name + ".o")])
 

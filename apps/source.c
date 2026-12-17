@@ -777,14 +777,7 @@ static int compile_program(
     }
     if (link)
         emit_link(&sink, x->runtime, link);
-    /* build-app.sh's Home size preference belongs to both emitters. */
-    int home = !strcmp(name, "sys.home.main");
-    if (home)
-        out_put(
-            &sink, "#pragma clang attribute push(__attribute__((minsize)), apply_to=function)\n");
     status = run_program(g->ck, g->passes, name, 1, &sink);
-    if (home)
-        out_put(&sink, "#pragma clang attribute pop\n");
     if (status)
         return status;
     uint8_t  actual[32];

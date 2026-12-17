@@ -27,7 +27,7 @@ def build_references(directory, helper, objects):
         source = directory / (case + ".c")
         obj = source.with_suffix(".o")
         with source.open("wb") as f:
-            subprocess.run([ROOT / "tools/build-app.sh", "--emit", BUILD / "lang", ROOT / "src", program],
+            subprocess.run([BUILD / "lang", "build", ROOT / "src", program],
                            cwd=ROOT, stdout=f, check=True)
         subprocess.run([helper, "cc", "-c", source, "-o", obj], cwd=directory, env={}, check=True)
         subprocess.run([helper, "link", *objects, obj, "-o", source.with_suffix(".bin")],

@@ -111,7 +111,7 @@ def main():
                 fixture.write(f"  store dst {4*i} (u32 {word})\n")
             fixture.write("}\n")
         with (work/"cell.c").open("wb") as generated:
-            subprocess.run([ROOT/"tools/build-app.sh", "--emit", ROOT/"_build/lang", src, "tests.colorcache.main"],
+            subprocess.run([ROOT/"_build/lang", "build", src, "tests.colorcache.main"],
                            cwd=ROOT, stdout=generated, check=True)
         subprocess.run([ROOT/"_build/app-backend", "--direct", ROOT/"_build/app.env", work/"cell.c", work],
                        cwd=ROOT, check=True)
