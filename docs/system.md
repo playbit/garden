@@ -294,6 +294,9 @@ a different entry into the same application. Init supplies the original
 independent start's heap, default store and descendant key. The drawings
 launcher has its own label. Its two entries also keep the same namespace
 so the persisted `disk` key and the named child `files` both reopen.
+The program selects an executable in the installed build. A workspace
+request names a grant on this installation. Moving a source ref changes
+neither choice. A copy of the build carries no access to either store.
 
 ```mermaid
 flowchart LR

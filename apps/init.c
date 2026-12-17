@@ -3649,11 +3649,11 @@ static int64_t fs_boot(void) {
             m.web_recv.tag = 1;
         }
     }
-    /* A paired mount consumes the two remaining capability slots for its
-     * externally configured peer. The regular filesystem gets a compartment
-     * keyed by its role, including on each service restart. */
+    /* The source desktop mounts the archive without vault access, even
+     * on recovery after the vault starts. A paired mount uses its remaining
+     * slots for its externally configured peer. */
     int64_t server = 0, client = 0, notice = 0;
-    if (r >= 0 && vault != NONE && !fs_pair[0].scope) {
+    if (r >= 0 && !system_root.ready && vault != NONE && !fs_pair[0].scope) {
         /* One notice channel carries the initial RPC grant, then selection
          * invalidations. Even a mount with web and source fits SYS_MSG_CAPS. */
         cell_assert(n < SYS_MSG_CAPS);

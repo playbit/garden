@@ -852,7 +852,8 @@ Source. Use a disposable profile for experiments.
 - Before requesting services, the root may send `prog fs.main`. Init
   checks the selected image's `rchan sys.fs.Mount` argument before
   mounting its existing archive with a fresh epoch. Source gets a
-  session for public blobs. Mount and session recovery use the checkout path.
+  session for public blobs. Mount and session recovery use the checkout
+  path without a [vault compartment](vault.md), even after a restart.
 - [Start](../src/sys/desktop/root.g) carries two independent choices.
   The program selects a checked executable within the slot. The data
   request selects the Home or Drawings workspace. Init checks the

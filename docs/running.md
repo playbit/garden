@@ -655,7 +655,7 @@ compiler grant and profile key throughout this exercise.
 |---|---|
 | Conversations | Write in Home on each boot and read both threads back on the checkout. |
 | Source | Preserve commits, `upstream` and drafts from both boots. The selected build stays independent of edits. |
-| Independent program | The counter started under `visits` reports 1, 2 and 3. |
+| Independent program | The same counter reports 1, 2 and 3 under `visits` and independently 1 and 2 under `other`. |
 | Files | Read a checkout blob outside the retained catalog and return with a second blob written on the installed desktop. |
 | [Drawings](#drawings-in-home) | A separate test selects `prog home.drawings.session` in the same root and compares the canvas pixels in both directions. |
 
@@ -725,8 +725,11 @@ the same profile and name. Keep the foundation and compiler grants
 compatible. To [update source](#update-development-source) separately,
 use `garden src` for this instance in place of `devsrc`.
 
-For a one-off trial, halt first and use `garden boot offscreen=1 service=0
-network=0 system="$desktop"`. A foreground `garden boot background=1
+For a one-off trial, check `garden roots` before halting. Only use
+`garden boot offscreen=1 service=0 network=0 system="$desktop"` for this
+purpose when **trial** holds that exact root. The hash selects the first
+match in trial, good, current order. A match in good or current opens
+personal data. A foreground `garden boot background=1
 network=0 "$desktop"` stages a missing hash and streams the console.
 Add `buildport=0` to require the stored build. A bare hash runs headless.
 

@@ -61,8 +61,8 @@ def exercise(profile):
         wait(lambda: "home: on screen" in log(), "checkout Home")
         print("checkout", sorted(cell_records(name)), flush=True)
 
-    def counter(code, n):
-        assert "exited with 0" in garden("start", "-w", "100", code, "visits")
+    def counter(code, label, n):
+        assert "exited with 0" in garden("start", "-w", "100", code, label)
         assert f"counter: {n}\n" in log()
 
     shutil.copytree(ROOT / "src", profile / "src", ignore=shutil.ignore_patterns(".base"))
@@ -87,7 +87,7 @@ def exercise(profile):
         unfinished = src("hash", "work")
         assert unfinished != src("hash", first_work)
         code = src("hash", base, "tests.counter.main").split()[1]
-        counter(code, 1)
+        counter(code, "visits", 1)
         garden("input", "move 1096 744", "down left", "up left", "key 30 down", "key 30 up",
                "key 28 down", "key 28 up")
         wait(lambda: "thread 2:" in garden("thread", "list"), "checkout conversation")
@@ -115,7 +115,8 @@ def exercise(profile):
         assert "70" in src("show", first_work, "studio.idea")
         assert src("hash", "work") == unfinished
         assert "71" in src("show", "work", "studio.idea")
-        counter(code, 2)
+        counter(code, "visits", 2)
+        counter(code, "other", 1)
         assert "Person: a" in garden("thread", "read", "2")
         assert garden("blob", "read", blob) == "iris"
         another = garden("blob", "put", "-", text="crocus")
@@ -136,6 +137,16 @@ def exercise(profile):
         src("open", "main", "editor")
         edit("chosen")
         src("put", "editor", "sys.home.frame", text="const BAR int = 32\n")
+        # Exercise the same archive with a changed filesystem. Recovery
+        # after the vault starts must not add a vault compartment.
+        src("put", "editor", "sys.fs", text='''fn main boot rchan Mount = {
+  var m = try recv boot
+  if m.notices then panic "unexpected vault grant"
+  let mounted = mount (ref m)
+  print "test: mounted without vault\\n"
+  sessions m mounted
+}
+''')
         reviewed = src("commit", "editor", "My desktop")
         custom = src("hash", reviewed, ENTRY).split()[0]
         assert custom != shipped
@@ -163,6 +174,11 @@ def exercise(profile):
             assert "Person: a" in garden("thread", "read", "2")
             assert "Person: b" in garden("thread", "read", "3")
             assert garden("blob", "read", another) == "crocus"
+            if first:
+                index, _ = cell_records(name)["/garden/_build/apps/fs.g.bin"]
+                garden("stop", "-w", "5", str(index))
+                wait(lambda: log().count("test: mounted without vault") == 2, "filesystem restart")
+                assert garden("blob", "read", blob) == "iris"
             assert head("upstream") == base and head("main") == personal
             assert src("hash", "editor") == draft
             assert src("hash", reviewed, ENTRY).split()[0] == custom
@@ -180,7 +196,8 @@ def exercise(profile):
         assert head("main") == personal and head("upstream") == base
         assert src("hash", "editor") == draft and src("hash", "work") == unfinished
         assert "70" in src("show", first_work, "studio.idea")
-        counter(code, 3)
+        counter(code, "visits", 3)
+        counter(code, "other", 2)
         print("checkout conversation and blob intact, independent app shared", flush=True)
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, env=env,
