@@ -107,6 +107,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
     pool.n = pool.n + n + 1
   }
   support obj p
+  if !holders.prepare obj p pool then return "holder layout capacity"
   if obj.failed then return "support symbol capacity"
   var f = ssa.Func { }
   for i in 1..p.count + 1 {

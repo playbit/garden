@@ -141,6 +141,8 @@ type Builder = rec
   stack arr 256 int,
   extra arr 256 int,
   ordinals arr 256 int,
+  pending arr 256 int,
+  origin arr 256 int,
   top int,
   frames view Frame
 
@@ -187,6 +189,7 @@ fn put s ref Builder, id int = {
     s.failed = 3
     return
   }
+  s.origin[s.count] = 0
   s.stack[s.count] = id
   s.extra[s.count] = 0
   s.count = s.count + 1
@@ -533,6 +536,11 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
   if id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
+  if p.unpack != 0 then {
+    let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.BLIT || id == input.SHA || id == input.AES || id == input.READ_BYTES || id == input.ATOMIC_LOAD || id == input.MEM_WRITE
+    if read && !holder.unpack f s p (s.count - 1) then return false
+    if id == input.AES && !holder.unpack f s p (s.count - 2) then return false
+  }
   if id >= input.MEM_CREATE && id <= input.TRY_MAP then return memory.lower f s p op
   if id >= input.BLIT && id <= input.FENCE then return bytes.lower f s p op
   if id == input.TRY_SEND || id == input.TRY_RECV then {
@@ -691,7 +699,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let dstaddr = take s
       let value = take s
       let ty = p.table.fields[p.table.types[op.imm].first].ty
-      if !aggregate.assign f s p dstaddr ty value s.extra[s.count] then return "reference assignment"
+      if !holder.store_part f s p dstaddr ty value s.extra[s.count] then return "reference assignment"
     } else if (k == input.COPY || k == input.ZERO) && layout.dynamic p.table op.ty then {
       if !aggregate.stack f s p op.ty op.id (if k == input.ZERO then -1 else op.imm) then return "stack placement"
     } else if k == input.EXTEND || k == input.TRIM then {
@@ -714,6 +722,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let ptr = take s
       let null = emit f s { op = CONST, ty = PTR }
       put s (emit f s { op = NE, ty = BOOL, a = ptr, b = null })
+    } else if k == input.BEGIN_MAKE || k == input.END_MAKE || k == input.INIT_FIELD && op.imm != 0 then {
+      if !holder.construct f s p op then return "holder capacity"
+    } else if k == input.BEGIN_PUSH || k == input.END_PUSH then {
+      if !holder.push_op f s p op then return "push capacity"
     } else if k == input.INIT_FIELD then {
       if s.count == 0 then return "missing field"
       s.ordinals[s.count - 1] = op.id

@@ -1,6 +1,6 @@
 /* N6.2. The checker assigns one slot per simultaneously live value and
- * places ordinary callees above their callers. A stack has no separate
- * top. Its length lives in the first eight bytes. Growth maps on touch,
+ * places ordinary callees above their callers. Plain buffers keep their
+ * length in the first eight bytes. Growth maps on touch,
  * and reusing a slot only requires writing the new value at its base. */
 #include "cell/cell.h"
 
@@ -41,4 +41,181 @@ void app_stack_trim(int64_t* dst) {
     cell_assert(slot < cell_stack_count && end >= sizeof *dst && end <= SYS_DATA_STACK_SIZE);
     *dst = 0;
     cell_stack_trim((uint32_t)slot, end);
+}
+
+/* A holder's first stack word is its next free byte. A fixed record
+ * keeps a tail behind it. A growable buffer uses half of the stack for
+ * inline elements and the other half for slice data, as in lang/emit.c. */
+#define SPLIT (SYS_DATA_STACK_SIZE / 2)
+#define KEPT  (UINT64_C(0x40) << 56)
+#define SHORT (UINT64_C(0x80) << 56)
+#define COUNT (SHORT / 128 - 1)
+
+struct pair {
+    uint64_t lo;
+    uint64_t hi;
+};
+
+static uint64_t* top_of(const void* dst) {
+    uint64_t offset = (uintptr_t)dst - SYS_DATA_STACK_VA;
+    uint64_t slot = offset / SYS_DATA_STACK_STRIDE;
+    cell_assert(slot < cell_stack_count && offset % SYS_DATA_STACK_STRIDE < SYS_DATA_STACK_SIZE);
+    return cell_stack_base((uint32_t)slot);
+}
+
+/* The private register pair is a pointer and a length except for a short
+ * snapshot. Mark its high bit so both words can pass through ordinary
+ * calls and returns without leaving a pointer to a retired frame. */
+struct pair app_borrow(const struct pair* field) {
+    if (field->hi < (UINT64_C(16) << 56))
+        return (struct pair){ field->lo, field->hi | SHORT };
+    cell_assert((field->hi & ~COUNT) == KEPT);
+    return (struct pair){ (uintptr_t)field + field->lo, field->hi & COUNT };
+}
+
+struct pair app_unpack(struct pair value, struct pair* scratch) {
+    if (!(value.hi & SHORT))
+        return value;
+    *scratch = value;
+    return (struct pair){ (uintptr_t)scratch, (value.hi & ~SHORT) >> 56 };
+}
+
+struct pair app_range(struct pair slice, uint64_t original, uint64_t stride) {
+    if (!(original & SHORT))
+        return slice;
+    struct pair result = { 0 };
+    cell_assert(stride && slice.hi <= 15 / stride);
+    if (slice.hi)
+        memcpy(&result, (const void*)(uintptr_t)slice.lo, slice.hi * stride);
+    result.hi |= SHORT | (slice.hi << 56);
+    return result;
+}
+
+void app_keep(struct pair* dst, struct pair value, uint64_t stride) {
+    if (value.hi & SHORT) {
+        value.hi &= ~SHORT;
+        *dst = value;
+        return;
+    }
+    cell_assert(stride && value.hi <= UINT64_MAX / stride);
+    uint64_t n = value.hi * stride;
+    if (n <= 15) {
+        struct pair small = { 0 };
+        if (n)
+            memcpy(&small, (const void*)(uintptr_t)value.lo, n);
+        small.hi |= value.hi << 56;
+        *dst = small;
+        return;
+    }
+    uint64_t* top = top_of(dst);
+    uint64_t  at = *top;
+    uint64_t  end = (uintptr_t)top + SYS_DATA_STACK_SIZE;
+    cell_assert(at > (uintptr_t)top && at <= end);
+    if (n > end - at) {
+        static const char msg[] = "slices past their stack\n";
+        cell_write(msg, sizeof msg - 1);
+        __asm__ volatile("brk #0");
+        __builtin_unreachable();
+    }
+    *top = (at + n + 7) & ~UINT64_C(7);
+    memmove((void*)(uintptr_t)at, (const void*)(uintptr_t)value.lo, n);
+    *dst = (struct pair){ at - (uintptr_t)dst, value.hi | KEPT };
+}
+
+/* The generated table contains only layout constants. A record has
+ * count pairs of (type, offset) at first, an array has count elements
+ * of type first. A slice uses first for its element size. */
+enum shape { PLAIN, RECORD, ARRAY, SLICE, VECTOR, TAIL };
+struct layout {
+    uint32_t size, first, count, shape;
+};
+
+struct cursor {
+    uint8_t*       dst;
+    const uint8_t* src;
+    uint32_t       type, index;
+};
+
+static void keep_fields(const struct layout* table, uint32_t type, void* dst, const void* src) {
+    struct cursor path[256];
+    size_t        depth = 1;
+    path[0] = (struct cursor){ dst, src, type, 0 };
+    while (depth) {
+        struct cursor* c = &path[depth - 1];
+        struct layout  t = table[c->type];
+        uint64_t       count = t.shape == VECTOR ? *(const uint64_t*)c->src : t.count;
+        if (c->index == count) {
+            depth--;
+            continue;
+        }
+        uint32_t i = c->index++;
+        uint32_t child = t.first;
+        uint64_t off;
+        if (t.shape == RECORD) {
+            const uint32_t* field = (const uint32_t*)table + t.first + 2 * i;
+            child = field[0];
+            off = field[1];
+        } else {
+            off = (t.shape == VECTOR ? 8 : 0) + (uint64_t)i * table[child].size;
+        }
+        struct layout elem = table[child];
+        if (elem.shape == SLICE) {
+            struct pair value = app_borrow((const struct pair*)(c->src + off));
+            app_keep((struct pair*)(c->dst + off), value, elem.first);
+        } else if (elem.shape == RECORD || elem.shape == ARRAY) {
+            cell_assert(depth < 256);
+            path[depth++] = (struct cursor){ c->dst + off, c->src + off, child, 0 };
+        }
+    }
+}
+
+void app_assign(const struct layout* table, uint32_t type, void* dst, const void* src) {
+    if (dst == src)
+        return;
+    struct layout t = table[type];
+    uint64_t      n = t.size;
+    if (t.shape == VECTOR || t.shape == TAIL) {
+        uint64_t count = *(const uint64_t*)((const uint8_t*)src + n);
+        uint64_t stride = t.shape == VECTOR ? table[t.first].size : t.first;
+        uint64_t room = t.shape == VECTOR ? SPLIT - 16 : SYS_DATA_STACK_SIZE - 8;
+        cell_assert(stride && n <= room && count <= (room - n) / stride);
+        n += 8 + count * stride;
+    }
+    memmove(dst, src, n);
+    if (t.shape != TAIL)
+        keep_fields(table, type, dst, src);
+}
+
+void* app_place(const struct layout* table, uint32_t type, int64_t slot, const void* src) {
+    uint64_t*     base = app_stack(slot);
+    struct layout t = table[type];
+    uint64_t      n = t.size;
+    void*         dst = base;
+    if (t.shape == TAIL) {
+        n += 8;
+    } else {
+        dst = base + 1;
+        if (t.shape == VECTOR)
+            n = 8;
+    }
+    if (dst == src)
+        return dst;
+    cell_assert(n <= SYS_DATA_STACK_SIZE - ((uintptr_t)dst - (uintptr_t)base));
+    if (dst != base)
+        *base = (uintptr_t)base + (t.shape == VECTOR ? SPLIT : (n + 15) & ~UINT64_C(7));
+    if (src)
+        app_assign(table, type, dst, src);
+    else
+        memset(dst, 0, n);
+    return dst;
+}
+
+int64_t app_split_room(uint64_t n, uint64_t stride) {
+    return stride && n < (SPLIT - 16) / stride;
+}
+
+void app_split_trim(int64_t* dst) {
+    app_stack_trim(dst);
+    uint64_t* top = top_of(dst);
+    *top = (uintptr_t)top + SPLIT;
 }

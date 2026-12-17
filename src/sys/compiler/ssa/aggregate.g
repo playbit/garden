@@ -61,6 +61,8 @@ fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
 -- from the field itself. Check both failure cases before the write.
 fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let member = p.table.fields[p.table.types[op.imm].first + op.id - 1]
+  if s.count == 0 then return false
+  let original = s.origin[s.count - 1]
   let dst = address f s (take s) member.offset
   if op.op == input.LINK_LOAD then {
     let delta = read f s dst input.I32
@@ -78,20 +80,32 @@ fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   }
   if op.op == input.SET_FIELD then {
     let value = take s
+    if layout.dynamic p.table op.imm then return holder.store_part f s p dst member.ty value s.extra[s.count]
     return assign f s p dst member.ty value s.extra[s.count]
   }
-  if op.op == input.FIELD_ADDR then put s dst else fetch f s p.table dst member.ty
+  if op.op == input.FIELD_ADDR then put s dst else if layout.held p.table op.imm then return holder.load_part f s p dst member.ty else fetch f s p.table dst member.ty
+  if original != 0 && layout.aggregate p.table member.ty then s.origin[s.count - 1] = original
   true
 }
 
+-- A borrowed inline subarray may become a slice again. Keep its
+-- packing marker through field and index projections so a return
+-- never exports the temporary frame backing of a short slice.
+-- The checked loop iterator uses a local view that never escapes.
 fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let item = p.table.types[op.imm]
   let elem = if op.imm == 0 then input.BYTE else p.table.fields[item.first].ty
   let stride = p.table.types[elem].size
+  if s.count == 0 then return false
+  var original = s.origin[s.count - 1]
+  if p.unpack != 0 && (op.imm == 0 || layout.slice p.table op.imm) && !(op.op == input.SLICE && op.id == 1) then {
+    original = s.extra[s.count - 1]
+    if !holder.unpack f s p (s.count - 1) then return false
+  }
   var base = take s
   var n = s.extra[s.count]
   if item.kind == layout.ARRAY then n = literal f s p.table.fields[item.first].offset
-  if item.kind == layout.BUFFER || layout.dynamic p.table op.imm then {
+  if item.kind == layout.BUFFER || layout.sequence p.table op.imm then {
     n = read f s base INT
     base = address f s base 8
   }
@@ -112,6 +126,11 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
       overflow f s size 1
       putwide s start size
     }
+    if original != 0 && layout.slice p.table op.ty then {
+      put s original
+      put s (literal f s stride)
+      return invoke f s p.range 3 input.STR
+    }
     return true
   }
   let idx = take s
@@ -119,15 +138,22 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   let dst = emit f s { op = ELEMENT, ty = PTR, a = base, b = idx, imm = stride }
   if op.op == input.STORE then {
     let value = take s
+    if layout.held p.table op.imm then return holder.store_part f s p dst elem value s.extra[s.count]
     return assign f s p dst elem value s.extra[s.count]
   }
-  if op.op == input.INDEX_ADDR then put s dst else fetch f s p.table dst elem
+  if op.op == input.INDEX_ADDR then put s dst else if layout.held p.table op.imm then return holder.load_part f s p dst elem else fetch f s p.table dst elem
+  if original != 0 && layout.aggregate p.table elem then s.origin[s.count - 1] = original
   true
 }
 
 -- Callee slots may be used again at the next call. Materialize the
 -- value at its checked destination as soon as its expression finishes.
 fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, source int -> bool = {
+  if layout.held p.table ty || p.table.types[ty].kind == layout.RECORD then {
+    let src = if source < 0 then 0 else take s
+    return holder.place f s p ty dest src
+  }
+  if source >= 0 && (source == 0 || layout.slice p.table source) && !holder.unpack f s p (s.count - 1) then return false
   var data = 0
   var n = 0
   if source >= 0 then {
@@ -135,7 +161,7 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
     n = s.extra[s.count]
     let item = p.table.types[source]
     if item.kind == layout.ARRAY then n = literal f s p.table.fields[item.first].offset
-    if item.kind == layout.BUFFER || layout.dynamic p.table source then {
+    if item.kind == layout.BUFFER || layout.sequence p.table source then {
       n = read f s data INT
       if item.kind == layout.BUFFER then data = address f s data 8
     }
@@ -149,7 +175,7 @@ fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, sourc
   put s data
   put s n
   put s (literal f s p.table.types[layout.element p.table ty].size)
-  put s (literal f s (if layout.dynamic p.table source then 1 else 0))
+  put s (literal f s (if layout.sequence p.table source then 1 else 0))
   invoke f s p.stackcopy 5 ty
 }
 
@@ -160,6 +186,7 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   let item = p.table.types[op.imm]
   let elem = p.table.fields[item.first]
   if op.op == input.TRIM then {
+    if layout.held p.table op.imm then return invoke f s p.reset 1 input.UNIT
     if item.kind == layout.GROW then return invoke f s p.trim 1 input.UNIT
     let dst = take s
     store_value f s dst (literal f s 0)
@@ -173,11 +200,15 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
     let limit = literal f s elem.offset
     guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = n, b = limit }) true 8
   }
+  if layout.held p.table op.imm && !holder.room f s p n p.table.types[elem.ty].size then return false
   let base = address f s header 8
   let addr = emit f s { op = (if item.kind == layout.BUFFER then ELEMENT else NEXT), ty = PTR, a = base, b = n, imm = p.table.types[elem.ty].size }
-  if !assign f s p addr elem.ty value second then return false
+  if layout.held p.table op.imm then {
+    if !holder.store_part f s p addr elem.ty value second then return false
+  } else if !assign f s p addr elem.ty value second then return false
   let end = sum f s n (literal f s 1)
   store_value f s header end
+  if layout.slice p.table elem.ty then return holder.load_part f s p addr elem.ty
   put s addr
   true
 }

@@ -153,6 +153,8 @@ void app_failure(
         case 43: text(" std.atomic.add misaligned\n"); break;
         case 44: text(" std.atomic.swap misaligned\n"); break;
         case 45: text(" std.atomic.cas misaligned\n"); break;
+        case 47: text(" buffer grown while its element was built\n"); break;
+        case 48: text(" buffer past half its stack\n"); break;
         case 46: text(" map failed\n"); break;
         case 69:
             text(

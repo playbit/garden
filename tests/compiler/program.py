@@ -104,7 +104,26 @@ def tasks(compile):
     assert compile(data) == compile(data)
 
 
+def holders(compile):
+    path = BUILD / "held.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/held.g", path], check=True)
+    data = path.read_bytes()
+    # A fixed record containing a string must own its backing. A push
+    # must close with its own buffer and a field must match its parent.
+    assert struct.unpack_from("<BBHIq", data, 8) == (51, 16, 2, 1, 48)
+    for op, pos, value, reason in ((51, 2, 1, "invalid layout"),
+                                   (77, 4, 65, "bad checked operation"),
+                                   (53, 4, 2, "bad checked operation"),
+                                   (80, 8, 16, "bad checked operation")):
+        bad = bytearray(data)
+        i = next(i for i in range(8, len(data), 16) if data[i] == op)
+        bad[i + pos] = value
+        compile(bad, reason)
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
+    holders(compile)
     choices(compile)
     tasks(compile)
     handles(compile)

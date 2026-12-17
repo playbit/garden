@@ -1,0 +1,61 @@
+-- A pending destination cannot be consumed as an ordinary operand.
+-- The push marker also records the buffer type until its length is
+-- checked again and the element is published.
+const BASE int = 1048576
+
+const CHILD int = BASE * 2
+const PUSHING int = BASE * 3
+
+fn compatible t ref layout.Table, dst int, src int -> bool = {
+  if dst == src then return true
+  if t.types[dst].kind != layout.SIZED then return false
+  let elem = layout.element t dst
+  elem > 0 && elem == layout.element t src
+}
+
+fn check s ref Check, op Op, t ref layout.Table -> bool = {
+  let id = op.id
+  let ty = op.ty
+  let base = op.imm
+  if op.op == BEGIN_MAKE then {
+    if !layout.dynamic t ty || t.types[ty].kind != layout.RECORD then return false
+    if id == 0 then {
+      if s.height <= s.scopes[s.depth].height then return false
+      let marker = s.stack[s.height - 1]
+      if marker < BASE then return false
+      let parent = t.types[marker % 256]
+      if base < 1 || base > parent.count || t.fields[parent.first + base - 1].ty != ty then return false
+    } else if id > STACKS || base != 0 then return false
+    s.stack[s.height] = (if id == 0 then CHILD else BASE) + ty
+    s.height = s.height + 1
+    return true
+  }
+  if op.op == END_MAKE then {
+    if base != 0 || s.height <= s.scopes[s.depth].height then return false
+    let marker = s.stack[s.height - 1]
+    if marker == CHILD + ty then s.height = s.height - 1 else if marker == BASE + ty then s.stack[s.height - 1] = ty else return false
+    return true
+  }
+  if !layout.valid t base then return false
+  let item = t.types[base]
+  if op.op == INIT_FIELD then {
+    if ty == UNIT || id == 0 || id > item.count || !pop s ty || s.height <= s.scopes[s.depth].height then return false
+    let marker = s.stack[s.height - 1]
+    let dst = t.fields[item.first + id - 1].ty
+    if dst != ty && !layout.wide t ty then return false
+    return marker >= BASE && marker % 256 == base && compatible t dst ty
+  }
+  if item.kind != layout.GROW || !layout.held t base then return false
+  let elem = t.fields[item.first].ty
+  let marker = PUSHING + 256 * base + elem
+  if op.op == BEGIN_PUSH then {
+    if elem != ty || !pop s base then return false
+    s.stack[s.height] = marker
+    s.height = s.height + 1
+    return true
+  }
+  if id > 1 || id == 1 && !pop s elem || !reference t ty elem then return false
+  if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != marker then return false
+  s.stack[s.height - 1] = ty
+  true
+}

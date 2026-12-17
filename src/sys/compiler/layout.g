@@ -21,7 +21,9 @@ type Type = rec
   size int,
   alignment int,
   plain bool,
-  flat bool
+  flat bool,
+  shape int,
+  stride int
 
 type Table = rec
   types arr 256 Type,
@@ -40,7 +42,18 @@ fn element t ref Table, id int -> int = {
 }
 
 fn wide t ref Table, id int -> bool = id == input.STR || t.types[id].kind == VIEW || t.types[id].kind == SLICE
-fn dynamic t ref Table, id int -> bool = t.types[id].kind == SIZED || t.types[id].kind == GROW
+fn dynamic t ref Table, id int -> bool = t.types[id].shape >= 2
+fn sequence t ref Table, id int -> bool = t.types[id].kind == SIZED || t.types[id].kind == GROW
+fn slice t ref Table, id int -> bool = id == input.STR || t.types[id].kind == SLICE
+
+fn held t ref Table, id int -> bool = {
+  let item = t.types[id]
+  if item.shape == 2 then return true
+  if item.kind != GROW || item.count != 1 then return false
+  let elem = t.fields[item.first].ty
+  slice t elem || t.types[elem].shape == 2
+}
+
 fn aggregate t ref Table, id int -> bool = id >= FIRST && !dynamic t id && !wide t id && t.types[id].kind != REF
 fn round n int, a int -> int = (n + a - 1) / a * a
 
@@ -52,8 +65,10 @@ fn round n int, a int -> int = (n + a - 1) / a * a
 -- may never be manufactured from bytes or exported as a number.
 fn resolve t ref Table, id int -> int = {
   let item = ref t.types[id]
-  if dynamic t id then {
-    if item.count != 1 || item.size != 0 || t.fields[item.first].offset != 0 || dynamic t t.fields[item.first].ty then return -1
+  if sequence t id then {
+    if item.count != 1 || item.size != 0 || t.fields[item.first].offset != 0 || t.types[t.fields[item.first].ty].shape >= 3 then return -1
+    let elem = t.fields[item.first].ty
+    if item.kind == SIZED && (slice t elem || t.types[elem].shape == 2) then return -1
     item.alignment = 8
     return 1
   }
@@ -70,7 +85,7 @@ fn resolve t ref Table, id int -> int = {
       let field = t.fields[i]
       let ty = t.types[field.ty]
       if ty.alignment == 0 then return 0
-      if dynamic t field.ty || field.offset < width || field.offset > item.size - ty.size || field.offset % ty.alignment != 0 then return -1
+      if dynamic t field.ty || slice t field.ty || field.offset < width || field.offset > item.size - ty.size || field.offset % ty.alignment != 0 then return -1
       if ty.alignment > a then a = ty.alignment
       if field.offset + ty.size > n then n = field.offset + ty.size
     }
@@ -79,7 +94,8 @@ fn resolve t ref Table, id int -> int = {
     for i in item.first..item.first + item.count {
       let field = t.fields[i]
       let ty = t.types[field.ty]
-      if dynamic t field.ty then return -1
+      if ty.shape >= 3 && held t field.ty then return -1
+      if ty.shape >= 3 && (i + 1 != item.first + item.count || ty.shape != item.shape) then return -1
       if ty.alignment == 0 then return 0
       n = round n ty.alignment
       if field.offset != n then return -1
@@ -91,7 +107,7 @@ fn resolve t ref Table, id int -> int = {
     let field = t.fields[item.first]
     let elem = t.types[field.ty]
     if item.kind == ARRAY || item.kind == BUFFER then {
-      if dynamic t field.ty then return -1
+      if elem.shape >= 3 || item.kind == BUFFER && (slice t field.ty || elem.shape == 2) then return -1
       if elem.alignment == 0 then return 0
       if field.offset < 0 || field.offset > 4294967295 || elem.size != 0 && field.offset > 4294967295 / elem.size then return -1
       n = field.offset * elem.size
@@ -107,13 +123,32 @@ fn resolve t ref Table, id int -> int = {
     }
   }
   if item.size != round n a then return -1
+  if item.shape >= 3 then {
+    if item.kind != RECORD || item.count == 0 then return -1
+    let last = t.fields[item.first + item.count - 1].ty
+    let tail = t.types[last]
+    if tail.shape != item.shape then return -1
+    if sequence t last then {
+      let elem = t.types[t.fields[tail.first].ty]
+      if elem.alignment == 0 then return 0
+      item.stride = elem.size
+    } else item.stride = tail.stride
+    if item.stride <= 0 then return -1
+  }
   item.alignment = a
   item.plain = item.size > 0 && (item.kind == RECORD && item.count > 0 || item.kind == ARRAY)
+  var owned = false
   item.flat = item.plain || item.kind == VARIANT || item.kind == BUFFER || item.kind == RECORD
   for i in item.first..item.first + item.count {
     let child = t.types[t.fields[i].ty]
+    if (item.kind == RECORD || item.kind == ARRAY) && (slice t t.fields[i].ty || child.shape == 2) then owned = true
     if !child.plain then item.plain = false
     if !child.flat then item.flat = false
+  }
+  if owned != (item.shape == 2) then return -1
+  if item.shape >= 2 then {
+    item.plain = false
+    item.flat = false
   }
   1
 }
@@ -132,10 +167,11 @@ fn read t ref Table, data str -> bool = {
     let x = input.read data i
     if x.op == input.TYPE then {
       let k = x.id
-      if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site != (if k == GROW then 4 else if k == SIZED then 3 else 1) || x.imm < 0 || x.imm > 4294967295 then return false
+      if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site < 1 || x.site > 4 || x.imm < 0 || x.imm > 4294967295 then return false
       if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF && k != VARIANT then return false
       last = x.ty
-      t.types[last] = Type { kind = k, first = t.used, size = x.imm }
+      if k != RECORD && x.site != (if k == GROW then 4 else if k == SIZED then 3 else if k == ARRAY && x.site == 2 then 2 else 1) then return false
+      t.types[last] = Type { kind = k, first = t.used, size = x.imm, shape = x.site }
       left = left + 1
     } else if x.op == input.PART then {
       if last == 0 || x.ty == 0 || t.used == t.fields.len || x.id != t.types[last].count + 1 then return false

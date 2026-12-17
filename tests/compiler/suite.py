@@ -186,7 +186,7 @@ def scale():
 def layouts():
     for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
-                 "heads", "tuples", "large_frame", "opt_ref"):
+                 "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth"):
         path = Path("tests/compiler") / (name + ".g")
         yield Case("layout." + name, (path,), markers(path, "run"))
 
@@ -295,6 +295,7 @@ def output(log, expected, main_bounds=None):
     pattern = re.escape("".join(line + "\n" for line in lines))
     for slot in ("<ms>", "<ns>", "<ticks>"):
         pattern = pattern.replace(slot, r"\d+")
+    pattern = pattern.replace(re.escape("<n.n>"), r"\d+\.\d")
     pattern = pattern.replace(re.escape("<n.nn>"), r"\d+\.\d{2}")
     assert re.fullmatch(pattern, text), (lines, text)
     return text
@@ -378,8 +379,12 @@ def run(compile):
                      "tree.hash_bare_a.cc.app.main", "tree.hash_bare_b.cc.app.main"))
     required.update(("src.tests.settings.main", "src.tests.counter.main", "src.tests.uncommitted.main",
                      "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
+    required.update(("lang.build_bare_cons", "lang.build_opt_cons", "lang.build_holders", "lang.build_optfield",
+                     "lang.build_in", "lang.build_global_handles", "lang.build_typed_map"))
     required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))
     required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
+    required.update(("lang.build_blank", "lang.suspends", "tree.tree_full.cc.a.b.main",
+                     "src.tests.memory.main", "src.tests.slice_bench.main"))
     required.update(("lang.build_select", "lang.build_until"))
     required.update(("lang.build_chan", "lang.build_co", "lang.build_const", "lang.build_global_wait",
                      "lang.build_long_names", "lang.build_print", "lang.build_stride", "tree.tree_builtins.cc.app.main",
