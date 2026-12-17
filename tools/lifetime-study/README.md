@@ -46,7 +46,9 @@ a working checkout.
   ready sleepers, holds two unused preparations across collection, starts
   two cells from one, drops that handle before they finish, and leaves the
   other for exit cleanup. The two-slot fixture deliberately routes public
-  font and shader content through init's private table path.
+  font and shader content through init's private table path. After the
+  caller drops the reference, both sleepers sum every byte of both assets
+  and compare with sums computed on the host.
 * Guest sleeps provide windows for the host probes. The assertions check
   the order and live populations. A slow machine can miss a window. Treat
   that as a failed trial. Inspect the console in the case directory.

@@ -123,21 +123,21 @@ share returns to zero.
 
 ## Ownership under overlap and termination
 
-Six boots from the 17-revision fixture gave the same executable counts.
-The last three also emitted the dependency trace below. These totals
-cover every sealed executable in the guest, including two held references
-for the separate native caller. The table shows the final run. On one
-boot init still held extra objects at the first two samples. Its charges
-matched the other five runs from the live parent onward.
+Three boots from the 17-revision fixture used a sleeper that reads both
+asset payloads. These totals cover every sealed executable in the guest,
+including two held references for the separate native caller. Six earlier
+boots checked only lengths. Reading the bytes added 208 bytes of code
+per sleeper image. The two pending images grew by 416 bytes together,
+with the same rounded charge.
 
 | Checkpoint | Sealed / freed | Live bytes | Memory charge | Init handles | Init held bytes |
 |---|---:|---:|---:|---:|---:|
 | Before native load | 0 / 0 | 0 | 0 | 14 | 6,780,175 |
-| Two pending | 954 / 952 | 128,904 | 131,072 | 17 | 7,111,824 |
-| Parent live | 959 / 953 | 392,062 | 524,288 | 19 | 7,639,640 |
-| Parent exited | 959 / 955 | 258,558 | 327,680 | 19 | 7,441,268 |
-| 18 concurrent starts | 977 / 955 | 1,447,110 | 2,686,976 | 19 | 9,816,440 |
-| After collection and two more starts | 977 / 955 | 1,447,110 | 2,686,976 | 20 | 10,865,457 |
+| Two pending | 954 / 952 | 129,320 | 131,072 | 17 | 7,111,824 |
+| Parent live | 959 / 953 | 392,478 | 524,288 | 19 | 7,639,640 |
+| Parent exited | 959 / 955 | 258,974 | 327,680 | 19 | 7,441,268 |
+| 18 concurrent starts | 977 / 955 | 1,447,526 | 2,686,976 | 19 | 9,816,440 |
+| After collection and two more starts | 977 / 955 | 1,447,526 | 2,686,976 | 20 | 10,865,457 |
 | Both callers exited | 977 / 977 | 0 | 0 | 18 | 8,026,682 |
 
 The last row is fully accounted for by the baseline plus the listing
@@ -158,12 +158,14 @@ There were 17 different revisions despite the normal 16-slot pool.
   Every stop precedes the sleeper's natural return. The native caller
   later starts two more sleepers from one pending token after collection,
   drops it immediately and observes both results.
-* **Assets.** Each revision uses Inter from the public catalogue. For
-  the two-asset sleeper the fixture forces init to build a private table
-  binding one public catalogue object for the font and shader. It drops
+* **Assets.** Each revision checks the length of Inter from the public
+  catalogue. For the two-asset sleeper init builds a private table
+  binding one public catalogue object for the font and shader. The caller drops
   50 unused preparations, stops 100 and holds two. All 152 tables use
-  this path. The two running sleepers share one table, and both read
-  the assets after eviction. Relative to final idle, the last busy sample
+  this path. The two running sleepers share one table. After collection
+  and release of the caller's reference, each sums all 78,776 font
+  bytes and 10,515 shader bytes. The sums must match the source files
+  (4,809,454 and 734,814). Relative to final idle, the last busy sample
   holds 2,686,976 image bytes plus 131,072 private table bytes and 47
   charged objects at 441 bytes each. Those are 22 images, 3 code edges,
   20 asset edges, 2 tables and 2 bound catalogue references. No table
@@ -180,7 +182,7 @@ revision. The second used one selection of the two-asset sleeper twice.
 | Pair | RX pages per cell | Unique backing frames | Shared frames | Bytes copied per writable tail |
 |---|---:|---:|---:|---:|
 | Independently prepared | 16 | 32 | 0 | 452 |
-| Reuse one reference | 15 | 15 | 15 | 3,012 |
+| Reuse one reference | 15 | 15 | 15 | 3,220 |
 
 The runtime page was common to both pairs. Separate preparation did
 not intern equal binaries. Each independent load could take a new
@@ -190,9 +192,10 @@ made 100 frozen reads and zero copies from busy pool objects.
 
 The native test times request through exit and drop for 100 fresh starts,
 then 100 from a single retained token, excluding its initial lookup.
-Across six boots the batch means were **616–1,258 µs** fresh and
-**298–2,027 µs** reused. Reuse took less time in five runs. In the
-fifth boot fresh took 1,151 µs and reuse took 2,027 µs.
+Across the three payload checks the means were **615–948 µs** fresh
+and **300–481 µs** reused. Across all nine boots the ranges were
+615–1,258 µs and 298–2,027 µs. Reuse took less time in eight runs.
+In the fifth boot fresh took 1,151 µs and reuse took 2,027 µs.
 This is a one-entry caller cache. Releasing
 its reference during running starts does not revoke their holdings.
 The tests have fixed order, console output and varying host load. The
@@ -202,7 +205,9 @@ lookup, loading, scheduler lock waits, admission and release.
 
 For preparation alone, request and drop a leaf, a root with eight
 unused children twice, then the leaf again, 25 times per batch.
-Leaf means ranged from **228–1,379 µs** and wide means from **1.83–3.11 ms**.
+For the three payload runs leaf means ranged from **236–363 µs** and wide
+means from **1.83–2.13 ms**. Across all nine boots the ranges were
+228–1,379 µs and 1.83–3.11 ms.
 The 69,676-byte root and eight 60,148-byte children held 550,860 bytes
 and cost 655,360 bytes of Memory. The children alone added 524,288
 charged bytes and eight object entries plus eight bound holds.

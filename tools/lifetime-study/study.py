@@ -188,12 +188,19 @@ def sharing(tag, size, same):
 def concurrent(keys):
     leaf = build('leaf', 'fn main n int = exit (n + 5)\n')
     other = build('other', 'fn main n int = exit (n + 6)\n')
-    sleeper = build('sleeper', '''fn main n int = {
+    font = Path('src/std/text/inter.ttf').read_bytes()
+    shader = Path('src/std/paint.wgsl').read_bytes()
+    sleeper = build('sleeper', f'''fn total data str -> int = {{
+  var sum = 0
+  for c in data {{ sum = sum + int c }}
+  sum
+}}
+fn main n int = {{
   std.time.sleep 4sec
-  assert std.text.inter.FONT.len == 78776
-  assert std.paint.SHADER.len > 100
+  assert total std.text.inter.FONT == {sum(font)}
+  assert total std.paint.SHADER == {sum(shader)}
   exit (n + 5)
-}
+}}
 ''')
     branches = []
     for i in range(8):
