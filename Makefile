@@ -229,10 +229,10 @@ _build/lang: $(LANG_SOURCES) Makefile
 	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@
 
 # Standalone compiler tests load the prelude, the device bindings and
-# std.atomic. The round-trip test also snapshots the files in src/.
+# std.atomic.
 G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/instance.g src/std/clipboard/device.g
 $(B)/lang.ok: _build/lang lang/test.sh tests/sourceof.py $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
-    $(wildcard cell/*.h lib/*.h) Makefile | src/sys/platform.g $(FORMAT_G)
+    $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
 	@HOST_CC="$(HOST_CC)" CELL_CC="$(APP_CC)" lang/test.sh
 	@python3 tests/sourceof.py
@@ -403,7 +403,9 @@ src/sys/platform.g: $(B)/bedrock $(B)/apps/source.bin tools/platform-inputs.py c
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
 SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
-ifneq ($(filter build test test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+# Publish the graph before parallel host tests snapshot src/. Keep the
+# standalone app.env repair independent of all application binaries.
+ifneq ($(filter build test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
