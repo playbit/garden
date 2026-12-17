@@ -10,6 +10,10 @@ fn fields t ref layout.Table, x Op, slots ref arr 8 int -> bool = {
   if x.imm <= 0 || x.imm >= TYPE_RADIX * TYPE_RADIX then return false
   let ty = x.imm % TYPE_RADIX
   if !layout.valid t ty then return false
+  if ty == CAP then {
+    slots[0] = x.imm / TYPE_RADIX
+    return (x.id == SEND_RECORD || x.id == RECV_RECORD) && (slots[0] == 1 || slots[0] == 2)
+  }
   let item = t.types[ty]
   if item.kind != layout.RECORD || item.size <= 0 || item.size > 4000 then return false
   if x.id == SEND_PACKED then {

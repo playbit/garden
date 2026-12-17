@@ -363,7 +363,7 @@ def root_guard(expected):
 def observe(elf, expected):
     fault = {FAULT: "BRK instruction", PANIC: "BRK instruction",
              WRITE_FAULT: "data abort, lower EL"}.get(expected[-1])
-    log = hello.run(elf, "data abort, lower EL" if root_guard(expected) else fault)
+    log = hello.run(elf, "data abort, lower EL" if root_guard(expected) else fault, faults=max(1, expected.count(FAULT)))
     elf.with_suffix(".log").write_text(log)
     bounds = None
     if expected[-1] == PANIC:
@@ -400,6 +400,21 @@ def output(log, expected, main_bounds=None, *, control=False):
         "room: 40 senders on a queue of 16 slots in this cell, 21 more in another":
             (3, 5, 6, 7) if control else (3, 5, 7, 8),
     }.get(expected[0])
+    nested = {}
+    if expected[0].startswith("cells: buffered"):
+        starts = (3, 4, 5, 6, 7, 8, 19, 10, 10, 12, 13, 14, 10, 15, 16, 13, 17, 18)
+        nested = {19: 8}
+    if expected[0].startswith("raw_reply:"):
+        starts = (2, 3, 4, 5)
+        counts = re.search(r"(\d+) went and were answered and (\d+) were refused", text)
+        assert counts and int(counts[1]) > 0 and int(counts[1]) + int(counts[2]) == 24, text
+    if expected[0].startswith("start_fail:"):
+        starts = (2,) + (4,) * 20 + (3,)
+        nested = {4: 2}
+        text, n = re.subn(r"^bedrock: cell (\d+): fault: BRK instruction\n  esr=0x[0-9a-f]+ .*\n"
+                          r"(?:  x\d+=0x[0-9a-f]+ .*\n){8}  sp=0x[0-9a-f]+\n",
+                          r"bedrock: cell \1: trapped\n", text, flags=re.M)
+        assert n == 1, text
     if expected[0].startswith("spawn_bench:"):
         starts = (2,) * 20 + ("fred",) * 62
         expected = [*expected, "spawn_bench: 20 pairs through CELL_READY, named <us> us, bound <us> us"]
@@ -413,27 +428,39 @@ def output(log, expected, main_bounds=None, *, control=False):
         lines = []
         for line in text.splitlines(keepends=True):
             child = re.fullmatch(r"bedrock: cell (\d+): /garden/.*(?:#(\d+)|\.([a-z_0-9]+)), \d+ bytes at "
-                                 r"0x[0-9a-f]+, \d+ shared, spawned by cell 0\n", line)
+                                 r"0x[0-9a-f]+, \d+ shared, spawned by cell (\d+)\n", line)
             end = re.fullmatch(r"bedrock: cell (\d+): (?:exit (\d+): exits=\d+ wall=\d+ ms|stopped)\n", line)
             if child:
                 assert child[1] not in live, text
                 live[child[1]] = len(seen)
-                seen.append(int(child[2]) if child[2] else child[3])
+                tag = int(child[2]) if child[2] else child[3]
+                assert (0 if child[4] == "0" else seen[live[child[4]]]) == nested.get(tag, 0), text
+                seen.append(tag)
+            elif trap := re.fullmatch(r"bedrock: cell (\d+): trapped\n", line):
+                assert expected[0].startswith("start_fail:") and seen[live.pop(trap[1])] == 3, text
+                lines.append(FAULT + "\n")
             elif end:
                 i = live.pop(end[1])
-                if starts == ("chess", "chess2"):
+                if expected[0].startswith("cells: buffered") and seen[i] == 6:
+                    assert end[2] is None, text
+                elif expected[0].startswith("raw_reply:") or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18)):
+                    assert end[2] in (None, "0"), text
+                elif starts == ("chess", "chess2"):
                     assert end[2] is None, text
                 elif starts == (2, 2, 3) and i == 2:
                     assert end[2] is None, text
-                    lines.append("bedrock: cell <n>: stopped ...\n")
+                    lines.append(f"bedrock: cell {end[1]}: stopped ...\n")
                 else:
                     assert end[2] == ("42" if starts == (2, 3) and i == 1 else "0"), text
             else:
                 lines.append(line)
         # The C and native compilers number intervening functions differently in room.
-        if starts == ("chess", "chess2"):
-            # Both readers are blocked when the parent exits. Either
-            # stop can be logged before or after the parent's exit.
+        # hoard and spender are released just before main returns.
+        # Either can finish first or be stopped by the parent exit.
+        if expected[0].startswith("cells: buffered"):
+            assert all(seen[i] in (17, 18) for i in live.values()), text
+        if starts == ("chess", "chess2") or expected[0].startswith(("raw_reply:", "cells: buffered")):
+            # Stops can be logged before or after the parent's exit.
             stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
             assert sorted(live) == sorted(stopped), rest
         else:
@@ -578,6 +605,8 @@ def run(compile):
     required.update(("lang.build_const_rec", "lang.build_decode_link", "src.tests.math.main"))
     required.update(("src.tests.actors.main", "src.tests.ride_share.main",
                      "src.tests.ride_two.main", "src.tests.room.main"))
+    required.update(("lang.build_cells", "lang.build_send_then", "lang.persist_init",
+                     "src.tests.start_fail.main", "src.tests.raw_reply.main"))
     required.update(catalog.CASES)
     required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))

@@ -75,7 +75,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.ready = object.symbol obj "app_root_ready"
   p.argument = object.symbol obj "app_argument"
   p.start = object.symbol obj "app_child"
-  p.child_run = object.symbol obj "app_child_run"
+  p.is_root = object.symbol obj "app_is_root"
   p.forkcell = object.symbol obj "app_cell_spawn"
   p.spawnprog = object.symbol obj "app_program"
   p.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
@@ -216,7 +216,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   }
   for i in 1..p.count + 1 {
     let sig = ref p.functions[i]
-    if sig.stacks == 0 then continue
+    if sig.stacks == 0 && sig.child == 0 then continue
     let marker = sig.start + 1
     let n = (input.read data marker).id
     ssa.extend pool n

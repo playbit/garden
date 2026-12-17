@@ -298,7 +298,7 @@ type Program = rec
   argument int,
   direction int,
   forkcell int,
-  child_run int,
+  is_root int,
   spawnprog int,
   newtask int,
   taskarg int,
@@ -713,7 +713,7 @@ fn globals data str, p ref Program -> bool = {
     g.slot = if mapped then -1 else slot
     g.space = x.imm / 65536
     p.bss = p.bss + (if dynamic then 8 else item.size)
-    if x.site == 2 || x.site == 3 then {
+    if x.site == 2 || x.site == 3 || x.site == 4 then {
       if i == n then return false
       let name = read data i
       if name.op != NAME || name.ty != STR || name.id < 1 || name.id > 255 then return false

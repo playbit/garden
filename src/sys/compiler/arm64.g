@@ -407,8 +407,9 @@ fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
   } else if b.term == ssa.TRAP then {
     if l.app && (f.length == 0 || f.reasons[id] != 0) then {
       if f.length == 0 then constant p 0 b.site else {
-        relocation p l 0 f.name 0
-        constant p 1 f.length
+        let origin = f.origins[id]
+        relocation p l 0 (if origin == 0 then f.name else origin / 256) 0
+        constant p 1 (if origin == 0 then f.length else origin % 256)
         constant p 2 b.site
         let reason = f.reasons[id]
         if reason % 256 == 13 then {

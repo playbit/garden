@@ -35,6 +35,7 @@ enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
 struct task {
     struct context    regs;
     uintptr_t         top;
+    const char*       child_name;
     uint32_t          generation, next;
     uint32_t          base, need;
     int64_t           result_stride;
@@ -59,7 +60,7 @@ struct channel {
     uint32_t generation, writers, readers;
     uint32_t start, capacity, head, count, stride, size;
     int64_t  tx, rx;
-    bool     shared, credit, closed, stored, record, narrow, duplex;
+    bool     shared, credit, closed, stored, record, narrow, duplex, endpoints;
     uint64_t saved;
 };
 struct ends {
@@ -251,6 +252,21 @@ static bool program_reply(const struct sys_event* e) {
     return false;
 }
 
+static _Noreturn void start_failure(const char* name, int64_t code) {
+    write_text(name ? "spawn cell " : "spawn prog");
+    if (name)
+        write_text(name);
+    write_text(": the cell ended in its start (");
+    if (code == SYS_EXIT_FAULTED) {
+        write_text("faulted");
+    } else {
+        write_text(code < 0 ? "exit -" : "exit ");
+        app_print_uint(code < 0 ? 0 - (uint64_t)code : (uint64_t)code);
+        app_print_flush();
+    }
+    fail("); Bedrock's lines above say how\n");
+}
+
 static void notices(void) {
     const struct sys_event* e;
     while ((e = cell_event_next())) {
@@ -267,7 +283,7 @@ static void notices(void) {
                     continue;
                 if (e->kind == SYS_EVENT_ENDED && !(end.flags & SYS_ENDED_READY)
                     && end.code != SYS_EXIT_STOPPED)
-                    fail("spawn: the cell ended in its start\n");
+                    start_failure(t->child_name, end.code);
                 ready(i);
                 break;
             }
@@ -661,6 +677,18 @@ int64_t app_local_drop(int64_t h) {
             return 1;
         if (ch->record && ch->stored)
             retire(saved[index_of(h)]);
+        if (ch->endpoints) {
+            while (ch->count) {
+                --ch->count;
+                uint64_t value;
+                memcpy(
+                    &value,
+                    arena + ch->start + (ch->head + ch->count) % ch->capacity * ch->stride,
+                    8);
+                if (!app_local_drop((int64_t)value))
+                    fail("drop: invalid queued endpoint\n");
+            }
+        }
         ch->count = 0;
     }
     int64_t* own = kind == TX ? &ch->tx : &ch->rx;
@@ -1047,9 +1075,24 @@ void app_wait_until(int64_t deadline) {
 const uint32_t cell_starts_itself = 1;
 void           app_call_child(uint64_t entry, const uint64_t args[4]);
 
-void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
-    if (boot->entry)
+static uint64_t    child_args[4];
+static uint64_t    child_entry;
+static uint32_t    child_plan;
+static const char* child_name;
+
+int64_t app_is_root(const struct sys_boot_info* boot) {
+    if (boot->entry && !child_entry)
         fail("spawn: no such entry\n");
+    return !boot->entry;
+}
+
+void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
+    if (!app_is_root(boot)) {
+        reserve_stacks(&tasks[current], child_plan, child_name);
+        cell_ready();
+        app_call_child(child_entry, child_args);
+        cell_exit(0);
+    }
     if (!direction && boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
         fail("drop boot\n");
     cell_ready();
@@ -1088,7 +1131,9 @@ struct ends app_split(int64_t cap) {
 int64_t app_argument(const struct sys_boot_info* boot, uint64_t direction) {
     enum kind kind = direction == 1 ? TX : RX;
     uint64_t  cap = boot->boot_cap;
-    if (boot->entry || (direction < 1 || direction > 3))
+    if (!app_is_root(boot))
+        return 0;
+    if (direction < 1 || direction > 3)
         fail("entry: unexpected program argument\n");
     if (cap) {
         if (!(boot->boot_rights & (direction * SYS_RIGHT_SEND)))
@@ -1116,9 +1161,13 @@ int64_t app_argument(const struct sys_boot_info* boot, uint64_t direction) {
 
 /* The first event is consumed before opening any persistent root.
  * Imported handles remain local until the entry's snapshot is ready. */
-static uint64_t child_args[4];
-
-int64_t app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t shape) {
+int64_t app_child(
+    const struct sys_boot_info* boot,
+    uint64_t                    tag,
+    uint64_t                    shape,
+    uint64_t                    entry,
+    uint32_t                    plan,
+    const char*                 name) {
     if (boot->entry != tag)
         return 0;
     uint64_t*               args = child_args;
@@ -1143,14 +1192,10 @@ int64_t app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t shape
     if (count != e->ncaps || kinds)
         fail("spawn: extra arguments\n");
     cell_event_done();
+    child_entry = entry;
+    child_plan = plan;
+    child_name = name;
     return 1;
-}
-
-void app_child_run(uint64_t entry, uint32_t plan, const char* name) {
-    reserve_stacks(&tasks[current], plan, name);
-    cell_ready();
-    app_call_child(entry, child_args);
-    cell_exit(0);
 }
 
 /* Consume one reference, producing a handle to move or a refusal.
@@ -1226,7 +1271,7 @@ struct optional_cell {
 };
 
 /* Cancellation cannot withdraw an admitted start before READY. */
-static struct optional_cell start_result(int64_t h) {
+static struct optional_cell start_result(int64_t h, const char* name) {
     if (h == SYS_E_BUSY)
         return (struct optional_cell){ 0 };
     if (h <= 0)
@@ -1234,6 +1279,7 @@ static struct optional_cell start_result(int64_t h) {
             "spawn: refused by Bedrock (no free cell slot, or no room in the machine's "
             "memory or in the program's share of it for the cell and its binary's .bss)\n");
     tasks[current].child = (uint64_t)h;
+    tasks[current].child_name = name;
     tasks[current].state = STARTING;
     ++watchers;
     dispatch();
@@ -1248,7 +1294,8 @@ struct optional_cell app_cell_spawn(
     uint64_t       c,
     uint64_t       d,
     const uint8_t* word,
-    uint64_t       size) {
+    uint64_t       size,
+    const char*    name) {
     cell_assert(tag > 1 && (shape & 7) <= 4);
     if (shape & 2048) {
         if (size != SYS_SPAWN_WORD_MAX || !word[0] || word[size - 1])
@@ -1260,7 +1307,7 @@ struct optional_cell app_cell_spawn(
     args[1] = b;
     args[2] = c;
     args[3] = d;
-    return start_result(fork_child(tag, shape, args, word));
+    return start_result(fork_child(tag, shape, args, word), name);
 }
 
 /* A hit returns immediately. On a miss, resolution can give us a
@@ -1326,7 +1373,7 @@ struct optional_cell app_program(
         fail("spawn: drop refused channel\n");
     if (h == SYS_E_INVALID || h == SYS_E_RIGHTS || h == SYS_E_FULL)
         return (struct optional_cell){ 0 };
-    return start_result(h);
+    return start_result(h, NULL);
 }
 
 int64_t app_wait_cell(uint64_t h, uint64_t* code) {
@@ -1396,6 +1443,16 @@ int64_t app_send_packed(
     uint32_t                     generation[SYS_MSG_CAPS] = { 0 };
     uint16_t                     fields[SYS_MSG_CAPS];
     struct channel*              ch = channel_of(h, TX);
+    if (ch && !ch->tx && !ch->size && size == 8 && (lo == 1 || lo == 2) && !hi) {
+        uint64_t value;
+        memcpy(&value, src, sizeof value);
+        ch->endpoints = true;
+        if (app_send(h, value))
+            return 1;
+        if (!app_local_drop((int64_t)value))
+            fail("send: invalid queued endpoint\n");
+        return 0;
+    }
     if (ch && ch->size) {
         cell_assert(!lo && !hi && !table);
         return app_fixed_send(h, src, size);
@@ -1530,6 +1587,9 @@ int64_t app_recv_typed(
 }
 
 int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uint64_t hi) {
+    struct channel* ch = channel_of(h, RX);
+    if (ch && !ch->rx && !ch->size && size == 8 && (lo == 1 || lo == 2) && !hi)
+        return app_recv(h, (uint64_t*)dst);
     return app_recv_typed(h, dst, size, lo, hi, NULL, 0);
 }
 

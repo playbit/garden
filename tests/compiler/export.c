@@ -1296,6 +1296,10 @@ static bool record_message(
         return false;
     enum kind ty = wire_type(w, type);
     uint8_t   schema[SCHEMA_BYTES_MAX];
+    if (ck->types[type].kind == TY_WCHAN || ck->types[type].kind == TY_RCHAN) {
+        uint32_t role = ck->types[type].kind == TY_WCHAN ? 1 : 2;
+        return record(w, e, BUILTIN, result, send ? SEND_RECORD : RECV_RECORD, role * 65536u + CAP);
+    }
     if (fixed_message(w, type)) {
         if (send)
             return record(w, e, BUILTIN, result, SEND_RECORD, ty);
@@ -1315,7 +1319,8 @@ static bool record_message(
         uint32_t role =
             field->kind == TY_WCHAN   ? 1
             : field->kind == TY_RCHAN ? 2
-            : field->kind == TY_CAP && (field->a == CAP_MEMORY || field->a == CAP_SPACE)
+            : field->kind == TY_CELL
+                    || (field->kind == TY_CAP && (field->a == CAP_MEMORY || field->a == CAP_SPACE))
                 ? 3
                 : 0;
         if (role) {
@@ -1468,6 +1473,9 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t tx = ck->types[ck->types[t].a].a;
         bool     shared = !place_private(w->st, e - nodes) && depth <= SYS_CHANNEL_DEPTH;
         uint32_t elem = ck->types[tx].a;
+        if (!shared && (ck->types[elem].kind == TY_WCHAN || ck->types[elem].kind == TY_RCHAN))
+            return depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
+                && record(w, e, BUILTIN, type, CHANNEL_PAIR, 1);
         if (!shared && elem != TY_INT) {
             if (!fixed_message(w, elem))
                 return false;
@@ -1882,11 +1890,6 @@ static bool spawn_task(struct writer* w, uint32_t n) {
     if (cell) {
         if (g == w->graph[0])
             return false;
-        /* A child loads the roots of its own entry before READY.
-         * Ordinary global initializers still require main. */
-        for (uint32_t i = 0; i < w->nglobals; i++)
-            if (ck->defs[w->globals[i]].kind != D_PERSIST)
-                return false;
         if (w->named[g]) {
             char word[SYS_SPAWN_WORD_MAX] = { 0 };
             if (roots_spawn_word(w->em, n, g, word) != 1
@@ -1909,9 +1912,9 @@ static bool spawn_task(struct writer* w, uint32_t n) {
         if (!cell) {
             if (wire_type(w, t) != CAP && ck->types[t].kind != TY_ARR)
                 return false;
-        } else if (ck->types[t].kind == TY_WCHAN && ck->types[t].a == TY_INT)
+        } else if (ck->types[t].kind == TY_WCHAN)
             shape |= 1u << shift;
-        else if (ck->types[t].kind == TY_RCHAN && ck->types[t].a == TY_INT)
+        else if (ck->types[t].kind == TY_RCHAN)
             shape |= 2u << shift;
         else
             return false;
@@ -3146,10 +3149,10 @@ static bool global_layout(struct writer* w) {
                 return false;
             continue;
         }
-        w->statement = def->needs_init ? 2 : 1;
+        w->statement = def->needs_init ? 2 : e->b ? 4 : 1;
         if (!record(w, e, GLOBAL, wire_type(w, def->type), i, global_slot(w, i)))
             return false;
-        if (def->needs_init
+        if ((def->needs_init || e->b)
             && !text(w, e, NAME, STR, (const uint8_t*)tok_text(ck, tok), tok_len(ck, tok)))
             return false;
     }

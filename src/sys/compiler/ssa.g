@@ -17,6 +17,7 @@ type Func = rec
   name int,
   length int,
   reasons arr LABELS int,
+  origins arr LABELS int,
   lengths arr LABELS int,
   na int,
   args arr VALUES int,
@@ -622,6 +623,8 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
 -- bounds the depth and guarantees a matching end for each branch.
 -- transfer uses source 0 for a clear. A large fixed global can
 -- exceed the entire task stack, so clear its final address.
+-- The expression preceding INIT_GLOBAL executes before main.
+-- Attribute its fault edges to the declaration that owns it.
 fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, separate bool -> str = {
   if !p.general then {
     let error = input.validate data p
@@ -708,7 +711,6 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if !invoke f s p.argument 2 input.CAP then return "program argument capacity"
     s.path.slots[1] = take s
   }
-  if boot != 0 && !tasks.roots f s p boot 1 then return "root load capacity"
   if p.general then {
     let sig = ref p.functions[entry]
     for j in 0..sig.n {
@@ -721,6 +723,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       }
     }
   }
+  var first_initializer = f.nb
   for j in i..n {
     let op = input.read data j
     s.site = op.site
@@ -781,6 +784,13 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if !aggregate.root f s p op.id false op.imm then return "root commit capacity"
     } else if k >= input.GET_GLOBAL && k <= input.GLOBAL_ADDR then {
       if !aggregate.global_value f s p op then return "global capacity"
+      if k == input.INIT_GLOBAL then {
+        let g = p.globals[op.id]
+        for block in first_initializer..f.nb + 1 {
+          if f.reasons[block] != 0 then f.origins[block] = g.name * 256 + g.length
+        }
+        first_initializer = f.nb + 1
+      }
     } else if k == input.NULL then {
       let ptr = emit f s { op = CONST, ty = PTR }
       if layout.wide p.table op.ty then putwide s ptr (aggregate.literal f s 0) else put s ptr

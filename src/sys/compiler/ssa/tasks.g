@@ -58,8 +58,9 @@ fn roots f ref Func, s ref Builder, p ref input.Program, boot int, id int -> boo
   invoke f s p.release_snapshot 0 input.UNIT
 }
 
--- The boot record contains a tag. Only the code generator supplies
--- executable addresses, via relocations against the matching symbols.
+-- Select only an entry supplied by a relocation. A matching child
+-- loads its own roots, then takes the ordinary global initializer path.
+-- READY invokes the selected function instead of entering main.
 fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   for id in 2..p.count + 1 {
     let sig = ref p.functions[id]
@@ -67,17 +68,27 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
     put s boot
     put s (aggregate.literal f s id)
     put s (aggregate.literal f s (sig.child - 1))
-    if !invoke f s p.start 3 input.BOOL then return false
-    var frame = Frame { }
-    branch f s (ref frame) input.UNIT
-    if sig.child > 2048 && !roots f s p boot id then return false
     put s (emit f s { op = ENTRY, ty = PTR, imm = id })
     plan f s sig
-    if !invoke f s p.child_run 3 input.UNIT then return false
-    finish f s RETURN 0 0 0
-    other f s (ref frame)
-    join f s (ref frame)
+    if !invoke f s p.start 6 input.BOOL then return false
+    if sig.child > 2048 && p.rootread != 0 then {
+      var frame = Frame { }
+      branch f s (ref frame) input.UNIT
+      if !roots f s p boot id then return false
+      other f s (ref frame)
+      join f s (ref frame)
+    } else {
+      let _ = take s
+    }
   }
+  if p.rootread == 0 then return true
+  put s boot
+  if !invoke f s p.is_root 1 input.BOOL then return false
+  var outer = Frame { }
+  branch f s (ref outer) input.UNIT
+  if !roots f s p boot 1 then return false
+  other f s (ref outer)
+  join f s (ref outer)
   true
 }
 
@@ -97,7 +108,8 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     put s (aggregate.literal f s (op.imm + mask * 65536))
     for a in args { put s (if a == 0 then aggregate.literal f s 0 else a) }
     putwide s word size
-    if !invoke f s p.forkcell 7 input.STR then return false
+    put s (emit f s { op = DATA, ty = PTR, imm = p.functions[op.id].task_name })
+    if !invoke f s p.forkcell 8 input.STR then return false
   }
   let ok = take s
   aggregate.store_value f s dst ok
@@ -120,9 +132,9 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   }
   if !p.table.types[op.imm % input.TYPE_RADIX].flat && !input.tasks.fields p.table op slots then return false
   var dst = 0
-  if op.id == input.SEND_RECORD && input.scalar (op.imm % input.TYPE_RADIX) then {
+  if op.id == input.SEND_RECORD && input.wordvalue (op.imm % input.TYPE_RADIX) then {
     let value = take s
-    let tmp = aggregate.slot f s p.table.types[op.imm].size
+    let tmp = aggregate.slot f s p.table.types[op.imm % input.TYPE_RADIX].size
     aggregate.store_value f s tmp value
     put s tmp
   }
