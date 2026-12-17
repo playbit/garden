@@ -9,6 +9,7 @@ import tempfile
 
 import catalog
 import hello
+import models
 import runtime
 import suite
 import test
@@ -346,7 +347,11 @@ def check(peer):
         image, table = compare(peer, target, path, files, page)
         other, _ = compare(peer, web, path, web_files, web_page, web=True)
         assert image[20:56] != other[20:56]
-        if name in suite.MIGRATIONS or name in catalog.CASES:
+        if name.startswith("model.") or name.removeprefix("src.") in models.MAINS:
+            binary = DIR / f"{name}.bin"
+            binary.write_bytes(image)
+            assert models.run(name, binary, suite.OUT) == row["control"]
+        elif name in suite.MIGRATIONS or name in catalog.CASES:
             (DIR / f"{name}.bin").write_bytes(image)
         elif row["status"] == "ran" and suite.restart(row["expected"]):
             binary = DIR / f"{name}.bin"

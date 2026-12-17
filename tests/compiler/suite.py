@@ -6,6 +6,7 @@ never gets a substitute executable. Keep a per-case report in the build tree.
 """
 from collections import Counter
 from dataclasses import dataclass
+from itertools import chain
 import json
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ import tempfile
 
 import catalog
 import hello
+import models
 
 OUT = hello.BUILD / "suite"
 LANG = Path("lang/test")
@@ -72,6 +74,13 @@ def programs():
     for main in mains.splitlines():
         path = Path("src", *main.split(".")[:-1]).with_suffix(".g")
         yield Case("src." + main, ("src", main), markers(path, "run"))
+
+
+def model_cases():
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        tree = models.prepare(Path(tmp), OUT)
+        for main in models.MAINS:
+            yield Case("model." + main, (tree, main), markers(Path("src/tests") / (main.split(".")[1] + ".g"), "run"))
 
 
 def scalars():
@@ -449,6 +458,17 @@ def test(case, compile, row):
     obj = path.with_suffix(".o")
     obj.write_bytes(compile(path.read_bytes()))
     elf = hello.link(obj)
+    if case.name.startswith("model.") or case.name.removeprefix("src.") in models.MAINS:
+        for key, compiled in (("control", control(case)), ("native", elf)):
+            binary = compiled.with_suffix(".bin")
+            subprocess.run([hello.LLVM / "llvm-objcopy", "-O", "binary", compiled, binary], check=True)
+            row[key] = models.run(case.name, binary, OUT)
+        assert row["control"] == row["native"], row
+        if case.name.startswith("model."):
+            return "ran"
+        row["runnable"] = False
+        row["admission"] = "refused without model"
+        return "linked"
     if case.name in MIGRATIONS or case.name in catalog.CASES:
         for compiled in [control(case), elf]:
             subprocess.run([hello.LLVM / "llvm-objcopy", "-O", "binary", compiled, compiled.with_suffix(".bin")], check=True)
@@ -475,7 +495,7 @@ def test(case, compile, row):
 def run(compile):
     OUT.mkdir(parents=True, exist_ok=True)
     rows = {}
-    for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *memory(), *tasks(), *layouts(), *scale()]:
+    for case in chain(language(), programs(), scalars(), floats(), byte_ops(), memory(), tasks(), layouts(), scale(), model_cases()):
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output) or case.name in MIGRATIONS or case.name in catalog.CASES)
         if case.output:
@@ -526,6 +546,7 @@ def run(compile):
     required.update(("src.tests.actors.main", "src.tests.ride_share.main",
                      "src.tests.ride_two.main", "src.tests.room.main"))
     required.update(catalog.CASES)
+    required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))
     required.update(MIGRATIONS)
     required.update(("lang.build_persist_obj", "lang.stacks_calls", "src.tests.sized.main",
                      "src.tests.names.main", "src.tests.instances.main"))
