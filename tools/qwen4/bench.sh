@@ -4,7 +4,7 @@
 # label prefix in $SKIPS (comma lists, space-separated) the speed with those ops left out, which
 # says what they cost. Waits up to 30 min for a CI job to end first. Run on pbmini2 from ~/glm-work/wg.
 cd "$(dirname "$0")"
-M=${M:-~/glm-work/gguf/qwen4-g-v6-Q4_K_M-gi-t4/qwen4-g-v6-Q4_K_M-gi-t4-00001-of-00001.gguf}
+M=${M:-~/glm-work/gguf/qwen4-g-v8b-Q4_K_M-gi-t4/qwen4-g-v8b-Q4_K_M-gi-t4-00001-of-00001.gguf}
 N=${1:-128}
 t0=$(date +%s); while pgrep -x Runner.Worker >/dev/null && [ $(( $(date +%s) - t0 )) -lt 1800 ]; do sleep 20; done
 P=$'<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n<|im_start|>user\nWrite a function that sums a list.<|im_end|>\n<|im_start|>assistant\n<think></think>'
