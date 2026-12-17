@@ -1348,6 +1348,7 @@ the ref name from the thread number (section 3).
 The G entry [sys.home.drawings.main](../src/sys/home/drawings.g)
 opens the file browser. Home uses one of the seven scene slots. Up to
 six drawings can each have a window, an input stream and an owner.
+Other scene clients share those six slots.
 A window keeps its position, size, zoom and pen as focus moves.
 The browser and Home window can move independently of the drawings.
 It mounts a private, persistent `sys.fs` child under its own named store.

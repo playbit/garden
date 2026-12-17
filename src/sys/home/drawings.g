@@ -185,11 +185,22 @@ fn stop active ref Active, i int = {
   files.sheets[i] = files.Sheet { }
 }
 
+-- A regular desktop client also takes a scene. The compositor drains
+-- departing clients before it admits the next one in boot order.
+fn room -> bool = {
+  for i in 0..std.scene.host.CLIENTS {
+    let c = ref std.scene.host.clients[i]
+    if !c.used || c.gone || c.leaving then return true
+  }
+  false
+}
+
 -- The wire protocol has a byte sender (std.ui.windowon) and a
 -- checked host.Up receiver. Transfer the sender through a Mailbox
 -- slot exactly as a packaged client receives it.
 fn present active ref Active, i int, views wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
   use std.fs std.scene
+  if !room () then return fs.Full
   let down, inbox = channel scene.Msg 16
   let out, up = channel scene.host.Up 16
   let put, take = channel opt wchan scene.Msg 1
@@ -201,6 +212,7 @@ fn present active ref Active, i int, views wchan std.open_file.View, control wch
   if !send views std.open_file.View { try output, inbox, reply } then return fs.Offline
   var response = if let r = recv result then r else return fs.Offline
   if response.status != fs.Ok then return response.status
+  if !room () then return fs.Full
   if let child = response.child then {
     let deliver, feed = channel scene.Msg 16
     let keep, stop = channel bool
@@ -242,6 +254,7 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, control wchan s
     }
     return reattach active i (clone control)
   }
+  if !room () then return fs.Full
   let binding = if let b = resolve selected.entry then b else return fs.Offline
   if binding.missing then files.offer = Some selected
   if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
@@ -370,7 +383,7 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
   var revision = fs.any ()
   var target = fs.FileRef { }
   if action == files.Create || action == files.Duplicate then {
-    if files.vacant () < 0 then return fs.Full
+    if files.vacant () < 0 || !room () then return fs.Full
   }
   if action != files.Browse && action != files.Create && action != files.Open then {
     if i < 0 || files.sheets[i].original == 0 then return fs.Offline
