@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lang/run.h"
+#include "lang/num.h"
 
 program_validator native_validate;
 
@@ -117,6 +118,8 @@ enum kind {
     U16,
     U32,
     U64,
+    F32,
+    F64,
     AGGREGATE = 16,
     UNSUPPORTED = 256
 };
@@ -171,6 +174,8 @@ static enum kind kind(struct checker* ck, uint32_t t) {
         case TY_U16:   return U16;
         case TY_U32:   return U32;
         case TY_U64:   return U64;
+        case TY_F32:   return F32;
+        case TY_FLOAT: return F64;
         case TY_REC:   {
             const struct node* nodes = ck->u->nodes;
             uint32_t           d = ck->defs[ck->types[t].a].node;
@@ -1121,6 +1126,51 @@ static bool match(struct writer* w, const struct node* e, enum kind type) {
     return true;
 }
 
+/* Folded floating constants and units carry binary64 bits. The checked
+ * input instead carries the expression's own width, including signed zero. */
+static uint64_t floating_bits(enum kind type, double v) {
+    if (type == F32) {
+        float    f = (float)v;
+        uint32_t bits;
+        memcpy(&bits, &f, sizeof bits);
+        return bits;
+    }
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof bits);
+    return bits;
+}
+
+static uint64_t folded_bits(enum kind type, uint64_t bits) {
+    if (type != F32)
+        return bits;
+    double f;
+    memcpy(&f, &bits, sizeof bits);
+    return floating_bits(type, f);
+}
+
+static bool floating(struct writer* w, const struct node* e, enum kind type) {
+    const struct unit* u = w->ck->u;
+    const struct node* v = e;
+    bool               neg = false;
+    while (v->kind == N_UNARY && u->toks[v->tok].kind == T_MINUS) {
+        neg = !neg;
+        v = &u->nodes[v->a];
+    }
+    double f;
+    if (v->kind == N_INT) {
+        uint64_t n;
+        if (!tok_u64(u, v->tok, &n))
+            return false;
+        f = (double)n;
+    } else if (v->kind == N_DEC) {
+        const struct tok* tok = &u->toks[v->tok];
+        const char*       src = u->src + tok->off;
+        f = type == F32 ? num_parse32(src, tok->len) : num_parse(src, tok->len);
+    } else
+        return false;
+    return record(w, e, LITERAL, type, 0, floating_bits(type, neg ? -f : f));
+}
+
 /* Recursion follows the parsed expression tree, bounded by PARSE_DEPTH_MAX. */
 static bool emit_expression(struct writer* w, uint32_t n) {
     struct checker*    ck = w->ck;
@@ -1312,12 +1362,14 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 return false;
             if (type == STR)
                 return string_literal(w, e, n, false);
-            return (type == BOOL || type_is_integer(type_scalar(ck, ck->ntype[n])))
-                && record(w, e, LITERAL, type, 0, ck->defs[d].value);
+            return (type == BOOL || type_is_numeric(type_scalar(ck, ck->ntype[n])))
+                && record(w, e, LITERAL, type, 0, folded_bits(type, ck->defs[d].value));
         }
         case N_BINARY: return binary(w, e, type);
         case N_BOOL:   return record(w, e, LITERAL, type, 0, u->toks[e->tok].kind == T_TRUE);
         case N_UNARY:
+            if ((type == F32 || type == F64) && (a->kind == N_INT || a->kind == N_DEC) && !a->a)
+                return floating(w, e, type);
             if (w->program && (a->kind != N_INT || a->a))
                 return expression(w, e->a)
                     && record(w, e, u->toks[e->tok].kind == T_MINUS ? NEG : NOT, type, 0, 0);
@@ -1325,7 +1377,9 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_DEC:
         case N_INT: {
             if (w->program && e->kind != N_UNARY && e->a)
-                return record(w, e, LITERAL, type, 0, unit_bits(ck, n));
+                return record(w, e, LITERAL, type, 0, folded_bits(type, unit_bits(ck, n)));
+            if (type == F32 || type == F64)
+                return floating(w, e, type);
             uint64_t           value;
             const struct node* num = e->kind == N_UNARY ? a : e;
             if (num->kind != N_INT || num->a || !tok_u64(u, num->tok, &value))

@@ -43,6 +43,8 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
   p.printers[input.BOOL] = object.symbol obj "app_print_bool"
   p.printers[input.STR] = object.symbol obj "app_print_bytes"
+  p.printers[input.F64] = object.symbol obj "app_print_float"
+  p.printers[input.F32] = p.printers[input.F64]
   let signed = object.symbol obj "app_print_int"
   let unsigned = object.symbol obj "app_print_uint"
   for i in 1..p.printers.len {

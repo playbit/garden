@@ -28,8 +28,23 @@ def layouts(compile):
     assert compile(data) == compile(data)
 
 
+def floats(compile):
+    path = BUILD / "floats.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/floats.g", path], check=True)
+    data = path.read_bytes()
+    # A binary32 literal must have no bits outside its low word.
+    # Remainder and bitwise complement are invalid on either precision.
+    for ty, op, pos, value in ((13, 4, 12, 1), (13, 33, 0, 34), (14, 45, 0, 44)):
+        bad = bytearray(data)
+        i = next(i for i in range(8, len(data), 16) if data[i:i + 2] == bytes((op, ty)))
+        bad[i + pos] = value
+        compile(bad, "bad checked operation")
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
     layouts(compile)
+    floats(compile)
     path = BUILD / "hello.in"
     subprocess.run([BUILD / "export", "--program", "src", "tests.hello.main", path], check=True)
     data = path.read_bytes()

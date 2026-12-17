@@ -101,6 +101,7 @@ const SPAN int = 37
 const NEXT int = 38
 const RESOLVE int = 39
 const DISTANCE int = 40
+const FNEG int = 100
 const GLOBAL int = 41
 const PATHS int = 2 * input.LOCALS + 1
 
@@ -482,10 +483,19 @@ fn overflow f ref Func, s ref Builder, value int, reason int = {
   guard f s check false reason
 }
 
+-- Floating negation flips the sign bit, even for zero. A subtraction
+-- from zero would lose the sign on positive zero.
 fn arithmetic f ref Func, s ref Builder, op input.Op = {
   let b = take s
   if op.op == input.NOT then {
     put s (emit f s { op = NOT, ty = op.ty, a = b })
+    return
+  }
+  if input.floating op.ty then {
+    if op.op == input.NEG then put s (emit f s { op = FNEG, ty = op.ty, a = b }) else {
+      let k = if op.op == input.ADD then ADD else SUB + op.op - input.SUB
+      put s (emit f s { op = k, ty = op.ty, a = take s, b = b })
+    }
     return
   }
   let neg = op.op == input.NEG
@@ -533,6 +543,10 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     return true
   }
   let append = id == input.APPEND
+  if append && op.imm == input.F32 then {
+    let bits = take s
+    put s (emit f s { op = CONVERT, ty = input.F64, a = bits })
+  }
   let symbol = if append then p.printers[op.imm] else p.builtin[id]
   symbol > 0 && invoke f s symbol (if append then 1 else op.imm) op.ty
 }
@@ -686,7 +700,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let a = take s
       if p.general then {
         let v = emit f s { op = CONVERT, ty = op.ty, a = a }
-        overflow f s v (4 + 256 * op.ty)
+        if input.integer op.ty then overflow f s v (4 + 256 * op.ty)
         put s v
       } else put s (emit f s { op = EXTEND, ty = INT, a = a })
     } else if k == input.CALL then {
@@ -856,7 +870,7 @@ fn available f ref Func, dom ref Dom, id int, block int, limit int -> bool = {
   if owner == block then id < limit else dominates dom owner block
 }
 
-fn checked v Value -> bool = v.op == ADD || v.op == SUB || v.op == MUL || v.op == CONVERT || (v.op == DIV || v.op == REM) && input.signed v.ty
+fn checked v Value -> bool = input.integer v.ty && (v.op == ADD || v.op == SUB || v.op == MUL || v.op == CONVERT || (v.op == DIV || v.op == REM) && input.signed v.ty)
 
 fn validtype f ref Func, v Value -> bool = {
   if v.op == CALL then return (input.scalar v.ty || v.ty == MEM || v.ty == PTR) && f.values[v.d].ty == MEM
@@ -889,11 +903,12 @@ fn validtype f ref Func, v Value -> bool = {
   if k == PHI then return x == t && y == t && (input.scalar t || t == PTR || t == MEM)
   if k == LOAD then return x == PTR && y == INT && f.values[v.c].ty == MEM && t == BYTE
   if k == STORE then return x == PTR && y == INT && f.values[v.c].ty == BYTE && f.values[v.d].ty == MEM && t == MEM
-  if k >= EQ && k <= GE then return x == y && (input.integer x || (x == BOOL || f.entry == 0 && x == PTR) && k <= NE) && t == BOOL
-  if k == ADD || k >= SUB && k <= REM then return x == t && y == t && input.integer t
+  if k >= EQ && k <= GE then return x == y && (input.numeric x || (x == BOOL || f.entry == 0 && x == PTR) && k <= NE) && t == BOOL
+  if k == FNEG then return x == t && y == 0 && input.floating t
+  if k == ADD || k >= SUB && k <= REM then return x == t && y == t && input.numeric t && (k != REM || input.integer t)
   if k >= BITAND && k <= SHR then return x == t && y == t && input.unsigned t
   if k == NOT then return x == t && (input.unsigned t || t == BOOL)
-  if k == CONVERT then return input.integer x && input.integer t
+  if k == CONVERT then return input.numeric x && input.numeric t
   if k == INBOUNDS then return x == INT && y == INT && t == BOOL
   k == OVERFLOW && checked f.values[v.a] && t == BOOL
 }
@@ -906,7 +921,7 @@ fn validguard f ref Func, dom ref Dom, b Block, id int -> bool = {
     let trap = f.blocks[fail]
     return trap.term == TRAP && trap.site == v.site && trap.first == trap.end && trap.q == 0
   }
-  if v.op == DIV || v.op == REM || v.op == SHL || v.op == SHR then {
+  if v.op == DIV && input.integer v.ty || v.op == REM || v.op == SHL || v.op == SHR then {
     let pred = f.blocks[b.p]
     let check = f.values[pred.ctrl]
     let limit = f.values[check.b]
@@ -1209,7 +1224,7 @@ fn fold f ref Func, alias ref arr SLOTS int, id int = {
       alias[id] = if x.op == CONST then v.b else v.a
       literal f.values[id + 1] 0
     }
-  } else if v.op >= EQ && v.op <= GE && x.op == CONST && y.op == CONST then {
+  } else if v.op >= EQ && v.op <= GE && !input.floating x.ty && x.op == CONST && y.op == CONST then {
     literal v (if compare v.op x.imm y.imm then 1 else 0)
   }
 }

@@ -251,7 +251,7 @@ fn selectops f ref ssa.Func, l ref Layout = {
     let b = f.blocks[v.block]
     if v.op == ssa.CALL then continue
     let rhs = f.values[v.b]
-    if v.op != ssa.PHI && v.op >= ssa.LOAD && v.op <= ssa.ADD && (v.op != ssa.ADD || input.width v.ty == 64) && uses[v.b] == 1 && rhs.op == ssa.CONST && rhs.imm >= 0 && rhs.imm <= 4095 then l.fold[v.b] = true
+    if !input.floating rhs.ty && v.op != ssa.PHI && v.op >= ssa.LOAD && v.op <= ssa.ADD && (v.op != ssa.ADD || input.width v.ty == 64) && uses[v.b] == 1 && rhs.op == ssa.CONST && rhs.imm >= 0 && rhs.imm <= 4095 then l.fold[v.b] = true
     if b.term == ssa.BRANCH && b.ctrl == i && uses[i] == 1 && i + 1 == b.end && condition v.op >= 0 then l.flags[i] = true
   }
 }
@@ -331,7 +331,10 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   } else if v.op == ssa.EXTEND then {
     extend p f.values[v.a].ty dst a
   } else if v.op == ssa.CONVERT then {
-    scalar.convert p v.ty f.values[v.a].ty dst a
+    let source = f.values[v.a].ty
+    if input.floating source || input.floating v.ty then fp.convert p v.ty source dst a else scalar.convert p v.ty source dst a
+  } else if input.floating v.ty then {
+    fp.math p v dst a b
   } else if v.op >= ssa.SUB && v.op <= ssa.REM || v.op == ssa.ADD && input.width v.ty < 64 then {
     scalar.math p v dst a b
   } else if v.op >= ssa.BITAND && v.op <= ssa.NOT then {
@@ -351,7 +354,7 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
         let _ = fail p BAD_FUNCTION
         return
       }
-    } else if l.fold[v.b] then word p (immediate 0xf100001f 0 a imm) else word p (cmp a b)
+    } else if input.floating f.values[v.a].ty then fp.compare p f.values[v.a].ty a b else if l.fold[v.b] then word p (immediate 0xf100001f 0 a imm) else word p (cmp a b)
     if !l.flags[i] then word p (cset dst (scalar.predicate f i))
   }
 }

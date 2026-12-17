@@ -30,6 +30,8 @@ const I16 int = 9
 const U16 int = 10
 const U32 int = 11
 const U64 int = 12
+const F32 int = 13
+const F64 int = 14
 const FN int = 1
 const PARAM int = 2
 const ENDFN int = 3
@@ -122,12 +124,15 @@ const TRY int = 14
 fn signed t int -> bool = t == INT || t == I32 || t == I16 || t == I8
 fn unsigned t int -> bool = t == BYTE || t >= U16 && t <= U64
 fn integer t int -> bool = signed t || unsigned t
-fn scalar t int -> bool = integer t || t == BOOL
-fn width t int -> int = if t == INT || t == U64 then 64 else if t == I32 || t == U32 then 32 else if t == I16 || t == U16 then 16 else 8
+fn floating t int -> bool = t == F32 || t == F64
+fn numeric t int -> bool = integer t || floating t
+fn scalar t int -> bool = numeric t || t == BOOL
+fn width t int -> int = if t == INT || t == U64 || t == F64 then 64 else if t == I32 || t == U32 || t == F32 then 32 else if t == I16 || t == U16 then 16 else 8
 
 -- Imm is the bit pattern for a u64. Narrow integers are canonical.
 fn fits t int, x int -> bool = {
   if t == BOOL then return x == 0 || x == 1
+  if floating t then return t == F64 || x >= 0 && x <= 0xffffffff
   if !integer t then return false
   if width t == 64 then return true
   let bits = width t - (if signed t then 1 else 0)
@@ -165,7 +170,7 @@ type Program = rec
   stackcopy int,
   trim int,
   builtin arr 14 int,
-  printers arr 13 int,
+  printers arr 15 int,
   output int,
   quit int
 
@@ -412,21 +417,21 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
   } else if op == STORE then {
     return ty == UNIT && pop s INT && pop s VIEW && pop s BYTE
   } else if op == ADD || op >= SUB && op <= REM then {
-    if !integer ty || !pop s ty || !pop s ty then return false
+    if !numeric ty || op == REM && floating ty || !pop s ty || !pop s ty then return false
   } else if op >= BITAND && op <= SHR then {
     if !unsigned ty || !pop s ty || !pop s ty then return false
   } else if op == NEG || op == NOT then {
-    if !(if op == NEG then signed ty else ty == BOOL || unsigned ty) || !pop s ty then return false
+    if !(if op == NEG then signed ty || floating ty else ty == BOOL || unsigned ty) || !pop s ty then return false
   } else if op >= EQ && op <= GE then {
     if ty != BOOL || !pop s UNIT then return false
     let a = s.stack[s.height]
-    if !integer a && !(a == BOOL && op <= NE) || !pop s a then return false
+    if !numeric a && !(a == BOOL && op <= NE) || !pop s a then return false
   } else if op == RETURN then {
     return ty == p.functions[s.entry].result && (ty == UNIT || pop s ty)
   } else if op == FIELD then {
     if ty != INT || x.id < 1 || x.id > 2 || !pop s PAIR then return false
   } else if op == INTEXT then {
-    if !integer ty || !integer x.imm || !pop s x.imm then return false
+    if !numeric ty || !numeric x.imm || !pop s x.imm then return false
   } else if op == WRITE then {
     return ty == UNIT && x.id >= 1 && x.id <= 8 && p.output > 0
   } else if op == EXIT then {

@@ -220,7 +220,7 @@ fn classify l ref Link, f File, b str, strings str -> bool = {
         if flags != 6 || stride != 0 || a != 4 || s.size % 4 != 0 then return false
         s.kind = if equal name ".text._start" then START else TEXT
       } else if prefix name ".rodata." || equal name ".rodata" then {
-        if !(flags == 2 && stride == 0 || flags == 50 && stride == 1 && a == 1 || flags == 18 && stride == 16 && a == 16 && s.size % 16 == 0) then return false
+        if !(flags == 2 && stride == 0 || flags == 50 && stride == 1 && a == 1 || flags == 18 && (stride == 16 || stride == 8 && equal name ".rodata.cst8") && a == stride && s.size % stride == 0) then return false
         if flags == 50 && (s.size == 0 || b[s.pos - f.start + s.size - 1] != 0) then return false
         s.kind = RODATA
       } else if prefix name ".data." || equal name ".data" then {
@@ -291,12 +291,13 @@ const ADD int = 277
 const JUMP int = 282
 const CALL int = 283
 
+-- The print helper loads binary64 constants with LDR Dt.
 fn scale kind int, word u32 -> int = {
   let op = word >> 22
   if word & 0x003ffc00 != 0 then return 0
   if kind == 278 && (op == 0xe4 || op == 0xe5) then return 1
   if kind == 285 && op >= 0x2e4 && op <= 0x2e6 then return 4
-  if kind == 286 && (op == 0x3e4 || op == 0x3e5) then return 8
+  if kind == 286 && (op == 0x3e4 || op == 0x3e5 || op == 0x3f5) then return 8
   if kind == 299 && op == 0xf7 then return 16
   0
 }

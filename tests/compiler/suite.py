@@ -103,6 +103,32 @@ fn main = {{ trap {value} }}
         yield Case("scalar." + name, (path,), ("before", "trap:2 " + msg, FAULT))
 
 
+def floats():
+    path = Path("tests/compiler/floats.g")
+    yield Case("float.values", (path,), markers(path, "run"))
+    # The range check is on the truncated value. No numeric class can
+    # silently take a hardware saturating or NaN-to-zero conversion.
+    for name, ty, value, dst in [
+        ("nan", "float", "(0.0 / 0.0)", "int"),
+        ("inf", "f32", "(1.0 / 0.0)", "u32"),
+        ("minus_inf", "float", "(-1.0 / 0.0)", "i16"),
+        ("negative", "f32", "(-1.0)", "u64"),
+        ("narrow", "float", "(-129.0)", "i8"),
+        ("signed", "float", "9223372036854775808.0", "int"),
+        ("unsigned", "float", "18446744073709551616.0", "u64"),
+        ("rounded", "f32", "2147483647.0", "i32"),
+    ]:
+        path = OUT / f"float.{name}.g"
+        path.write_text(f"""fn trap x {ty} = {{
+  write "before\\n"
+  let _ = {dst} x
+  write "after\\n"
+}}
+fn main = {{ trap {value} }}
+""")
+        yield Case("float." + name, (path,), ("before", f"trap:2 {dst} out of range", FAULT))
+
+
 def layouts():
     for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
@@ -206,7 +232,7 @@ def test(case, compile, row):
 def run(compile):
     OUT.mkdir(parents=True, exist_ok=True)
     rows = {}
-    for case in [*language(), *programs(), *scalars(), *layouts()]:
+    for case in [*language(), *programs(), *scalars(), *floats(), *layouts()]:
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output))
         if case.output:
@@ -218,7 +244,7 @@ def run(compile):
             print("FAILED", case.name, str(e)[-900:], flush=True)
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    for group in ("lang", "tree", "src", "scalar", "layout"):
+    for group in ("lang", "tree", "src", "scalar", "float", "layout"):
         items = [row for name, row in rows.items() if name.startswith(group + ".")]
         print(group, len(items), "negative", sum(r["negative"] for r in items),
               "runnable", sum(r["runnable"] for r in items),
@@ -227,7 +253,8 @@ def run(compile):
     # Freeze the accepted increments. Report unsupported inputs beyond that
     # subset explicitly and fail on any regression within it.
     required = {
-        "lang." + name for name in ("build_bits", "build_monotime", "build_points",
+        "lang." + name for name in ("build_bits", "build_buffer", "build_fixed", "build_refs",
+                                    "build_float_integer", "build_monotime", "build_points",
                                     "comments", "roots_bound_unused", "stacks_literal", "build_trim", "stacks_two",
                                     "tree", "build_link", "build_arr", "build_slices", "build_move", "build_literal_arms",
                                     "build_match_values", "build_global_empty", "build_enum_u32_init",
@@ -239,7 +266,8 @@ def run(compile):
                      "tree.tree_counts.cc.app.main", "tree.tree_typewords.cc.lib.main",
                      "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
                      "src.tests.entry_empty.main", "src.tests.grow.main", "src.tests.tree.main", "src.tests.hello.main", "src.tests.panic.main"))
-    required.update(name for name in rows if name.startswith(("scalar.", "layout.")))
+    required.update(("lang.build_units", "lang.check_match", "lang.check_refs", "tree.tree_unitzero.cc.main"))
+    required.update(name for name in rows if name.startswith(("scalar.", "float.", "layout.")))
     required.update(name for name, r in rows.items() if r["negative"])
     assert not [n for n, r in rows.items() if r["status"] == "failed"], report
     missing = [n for n in sorted(required) if n not in rows or rows[n]["status"] == "unsupported"]

@@ -1,9 +1,16 @@
 -- An overflow predicate follows its one producer in the same block.
 -- Flags survive spill transfers and the predicate feeds the trap edge.
+-- FCMP reports unordered as C=V=1, Z=N=0. EQ, NE, GT and GE
+-- already have the required truth values. MI and LS exclude unordered.
 fn predicate f ref ssa.Func, id int -> int = {
   let v = f.values[id]
   let a = f.values[v.a]
+  if input.floating a.ty then {
+    if v.op == ssa.LT then return 4
+    if v.op == ssa.LE then return 9
+  }
   if v.op == ssa.OVERFLOW then {
+    if a.op == ssa.CONVERT && input.floating f.values[a.a].ty then return 5
     if a.op == ssa.DIV || a.op == ssa.REM then return 0
     if a.op == ssa.CONVERT || a.op == ssa.MUL || input.width a.ty < 64 then return 1
     if input.unsigned a.ty then return if a.op == ssa.SUB then 3 else 2

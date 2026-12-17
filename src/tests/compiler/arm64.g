@@ -1,6 +1,7 @@
 -- A single corpus shared with the independent assembler check.
 fn run target sys.compiler.input.Target = {
-  use sys.compiler.arm64 sys.compiler sys.compiler.ssa sys.compiler.arm64.scalar sys.compiler.input
+  use sys.compiler.arm64 sys.compiler sys.compiler.input sys.compiler.ssa sys.compiler.arm64.fp
+  use sys.compiler.arm64.scalar
   var backing = arr arm64.LIMIT byte
   var p = arm64.Buffer { bytes = backing[0..backing.len] }
   assert arm64.begin p target
@@ -48,6 +49,18 @@ fn run target sys.compiler.input.Target = {
   scalar.math p { op = ssa.SUB, ty = input.I16 } 8 9 10
   scalar.convert p input.U32 ssa.INT 8 8
   scalar.bitwise p { op = ssa.SHL, ty = ssa.BYTE } 10 9 10
+  fp.math p { op = ssa.ADD, ty = input.F32 } 8 9 10
+  fp.math p { op = ssa.SUB, ty = input.F64 } 8 9 10
+  fp.math p { op = ssa.MUL, ty = input.F32 } 8 9 10
+  fp.math p { op = ssa.DIV, ty = input.F64 } 8 9 10
+  fp.math p { op = ssa.FNEG, ty = input.F32 } 8 9 0
+  fp.compare p input.F32 9 10
+  fp.compare p input.F64 9 10
+  fp.convert p input.F32 input.INT 8 9
+  fp.convert p input.F64 input.U64 8 9
+  fp.convert p input.F32 input.F64 8 9
+  fp.convert p input.INT input.F32 8 9
+  fp.convert p input.U64 input.F64 8 9
   var c = arm64.Copies { }
   arm64.assign c 3 4
   arm64.assign c 4 5

@@ -93,21 +93,22 @@ void app_print_bool(int64_t value) {
 
 /* As in fail_line in lang/emit.c. Return to the generated BRK so the
  * fault's ELR names the check. A conversion carries the destination type. */
-void app_failure(const uint8_t* name, int64_t length, int64_t statement, int64_t kind, const uint8_t* global) {
+void app_failure(
+    const uint8_t* name, int64_t length, int64_t statement, int64_t kind, const uint8_t* global) {
     app_print_bytes(name, length);
     text(":");
     app_print_int(statement);
     switch (kind) {
-        case 1:            text(" overflow\n"); break;
-        case 2:            text(" division by zero\n"); break;
-        case 3:            text(" assert failed\n"); break;
-        case 5:            text(" shift by the width or more\n"); break;
-        case 6:            text(" index out of bounds\n"); break;
-        case 7:            text(" slice out of bounds\n"); break;
-        case 8:            text(" buffer full\n"); break;
-        case 10:           text(" try failed\n"); break;
-        case 11:           text(" link to its own field\n"); break;
-        case 12:           text(" link out of range\n"); break;
+        case 1:  text(" overflow\n"); break;
+        case 2:  text(" division by zero\n"); break;
+        case 3:  text(" assert failed\n"); break;
+        case 5:  text(" shift by the width or more\n"); break;
+        case 6:  text(" index out of bounds\n"); break;
+        case 7:  text(" slice out of bounds\n"); break;
+        case 8:  text(" buffer full\n"); break;
+        case 10: text(" try failed\n"); break;
+        case 11: text(" link to its own field\n"); break;
+        case 12: text(" link out of range\n"); break;
         case 13: {
             text(" global ");
             size_t n = 0;
@@ -128,4 +129,39 @@ void app_failure(const uint8_t* name, int64_t length, int64_t statement, int64_t
         default:           cell_assert(0);
     }
     app_print_flush();
+}
+
+/* Same limits and six truncated decimals as src/prelude.g printfloat.
+ * A private call passes raw bits, with f32 widened before the call. */
+void app_print_float(uint64_t bits) {
+    double x;
+    memcpy(&x, &bits, sizeof x);
+    if (x != x) {
+        text("nan");
+        return;
+    }
+    if (x < 0) {
+        text("-");
+        x = -x;
+    }
+    if (x >= 9000000000000000000.0) {
+        text("big");
+        return;
+    }
+    if (x >= 9000000000000.0) {
+        app_print_uint((uint64_t)x);
+        return;
+    }
+    uint64_t scaled = (uint64_t)(x * 1000000.0);
+    app_print_uint(scaled / 1000000);
+    text(".");
+    uint8_t digits[6];
+    for (size_t i = sizeof digits; i > 0; i--) {
+        digits[i - 1] = (uint8_t)('0' + scaled % 10);
+        scaled /= 10;
+    }
+    size_t n = sizeof digits;
+    while (n > 1 && digits[n - 1] == '0')
+        n--;
+    app_print_bytes(digits, n);
 }
