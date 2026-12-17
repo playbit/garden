@@ -263,6 +263,7 @@ fn main = {
   filenames "i⌚" 7 1600
   filenames "a" 248 3200
   filenames "i⌚" 2 3200
+  filenames "i⌚" 2 1200
   pixels ()
 }
 

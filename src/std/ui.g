@@ -786,6 +786,8 @@ fn rowto i int = { wantrow = i }
 -- described: which rows to describe, from where the scene has the list
 -- scrolled to and how tall it last was, the window's height before it
 -- was ever laid out.
+-- Even the first layout and the previous viewport after a resize
+-- must respect the current box constraints when estimating rows.
 fn rows k int, b Box, asked int, rowh int -> int, int = {
   let shift = rowshift
   let height = rowview
@@ -810,6 +812,7 @@ fn rows k int, b Box, asked int, rowh int -> int, int = {
     off = int (-sent[g].n.scrolly)
     if height < 0 then view = int sent[g].n.h
   }
+  if height < 0 then view = bound view bb.minh bb.maxh
   off = max 0 (off + shift)
   if wantrow >= 0 then {
     rowkey = els[current].key

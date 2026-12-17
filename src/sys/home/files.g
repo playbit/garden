@@ -273,18 +273,19 @@ fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
 }
 
 -- Across three windows, reserve up to 48 outline rows and 24 directory
--- rows per viewport, plus overscan on both sides of each. A new list
--- uses the whole display height until its own geometry is available.
+-- rows per viewport, plus overscan on both sides of each. Use the window
+-- height as an upper bound even before the first layout or after resize.
 -- Short catalogs fit at the standard spacing even on a tall display.
-fn rowheight -> int = if rows.len <= 32 then 26 else look.max 26 ((std.ui.winh + 47) / 48)
+fn rowheight height int -> int = if rows.len <= 32 then 26 else look.max 26 ((height + 47) / 48)
 
 -- Reserve room for the outline and the longest simultaneous detail list.
 global most int = 1
 
 fn listcost pane ref Browser -> int = {
-  let n = std.ui.winh / rowheight () + 2 + 2 * std.ui.OVERSCAN
+  use std.ui
+  let n = ui.winh / rowheight ui.winh + 2 + 2 * ui.OVERSCAN
   let list = pane.place.id == DRAWINGS || pane.place.id == DESKTOP || pane.place.id == SESSIONS
-  let extra = if list then look.min rows.len (n / 2 + std.ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 7 else 2 * most + 48
+  let extra = if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 7 else 2 * most + 48
   look.min (rows.len + 13) n * (most + 5) + extra
 }
 
@@ -320,7 +321,7 @@ global choice Entry
 
 fn browser pane ref Browser, w int, h int = {
   use std.ui
-  pane.compact = h < 540
+  pane.height = h
   let width = if w >= 720 then 247 else if w >= 620 then 216 else if w >= 560 then 202 else 166
   let show = !pane.hidden && w >= 480
   if frame.front () == pane.window && pane.editing == Browse && !busy && !dialog () then keyboard pane
@@ -450,7 +451,7 @@ type Browser = rec
   field std.ui.Field,
   editing Action,
   focus bool,
-  compact bool,
+  height int,
   full bool
 
 global windows arr BROWSERS Browser
@@ -722,7 +723,7 @@ fn sidebar pane ref Browser, width int = {
       ui.rowto selected
       pane.scrollto = false
     }
-    ui.list 15 { w = ui.FILL, h = ui.FILL, padx = 6, pady = 6 } outline.len (rowheight ()) { i =>
+    ui.list 15 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 6, pady = 6 } outline.len (rowheight pane.height) { i =>
       let id = outline[i]
       let marked = id == pane.place.id
       let active = marked && frame.front () == pane.window
@@ -859,7 +860,7 @@ fn session pane ref Browser, i int, w int = {
   let id = if row.desktop then row.target else row.id
   let view = attached id
   let program = if view >= 0 then sheets[view].entry else if t >= 0 then rows[t].program else arr 32 byte
-  let compact = pane.compact && pane.window != frame.FILES
+  let compact = pane.height < 540 && pane.window != frame.FILES
   ui.box { row = true, w = ui.FILL, h = (if compact then 46 else 40), padx = (if compact then 18 else 20), across = ui.Center } {
     caption (if row.desktop then "Personal  /  Desktop" else "Personal  /  Drawings") look.GREY
     if pane.editing == Browse && view >= 0 && button 3 "Rename..." icons.Rename false then edit pane Rename row.name
@@ -934,7 +935,7 @@ fn directory pane ref Browser, id int = {
     ui.label (look.num2 n (if n == 1 then " item" else " items")) look.GREY 11 false
   }
   rule ()
-  if n == 0 then empty pane desktop else ui.list 30 { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6 } n (2 * rowheight ()) { j =>
+  if n == 0 then empty pane desktop else ui.list 30 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 12, pady = 6 } n (2 * rowheight pane.height) { j =>
     let r = rows[start + j]
     link pane r.id (if desktop then "Alias" else "Session") (info (if desktop then r.target else r.id))
   }
