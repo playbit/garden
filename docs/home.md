@@ -72,6 +72,9 @@ zooms or restores the window and toggles Home's panes. **Window**
 brings a window forward, including Home after its last window closes.
 
 Drag a title bar to move a window and its lower right corner to resize.
+Both follow the physical pixel grid. At 2× each step is half a unit.
+Home rounds the inner layout up to whole units and clips the window
+at its exact bounds. The shadows and resize grip follow those edges.
 Double-click the title or click its square to zoom and restore. The cross
 closes the presentation. An ordinary client keeps running. **Show Window**
 in the inspector or its name in **Window** brings it back. Terminate
@@ -1350,8 +1353,16 @@ Drawings and Desktop are directories on that volume, with room in this
 browser for 128 entries together. This entry can be replaced by a G
 launcher with a grant to an existing volume when one is available.
 
+The outline and inspector share a selection, separate from the window
+root and the open drawing. The browser keeps 32 visits as pairs of root
+and selection. Directory entries are identified by file ID across
+renames and listing changes. An alias has its own row and points to
+the original session. Sessions lists the originals once. Running Cells
+and Sources lead to the existing cell inspector and source browser.
+
 Home reads only the common prefix of a [session](sessions_plan.md#opening-a-session-file).
-It looks up the selected directory entry by ID, following aliases under
+The list obtains the opener hash from each pinned read handle. On Open,
+Home looks up the selected directory entry by ID, following aliases under
 the current grant. The same handle supplies the kind, the full target
 FileRef, the revision and the source hash. Only an explicit open requests
 the program.

@@ -1327,17 +1327,30 @@ drawings boot background=1 network=0 service=0 home=0 gateway=1 source=2 gpu=3 c
   _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin
 ```
 
-Wait for the drawing list or **Choose New Drawing**. Home starts its
-private filesystem as the named child `files`. The first drawing starts
-Sketch. Both can take [seconds to compile](measurements/retained-launch.md)
+Wait for the browser to show **Your first drawing** or your saved work.
+Home starts its private filesystem as the named child `files`. The first
+drawing starts Sketch. Both can take [seconds to compile](measurements/retained-launch.md)
 offline. This named development disk gets a fresh build key on each
 boot, so it rebuilds both programs after restart. The automated test
 uses a temporary profile that keeps its key across boots.
 
-Choose **New Drawing**, enter a name and press Return. Choose another
-row to switch. **Rename** changes the selected name, including when it
-is an alias. **Make Desktop Alias** puts a shortcut in Desktop.
-**Duplicate** opens an independent copy in Drawings.
+Choose **New Drawing...**, enter a name and press Return. The File menu
+also has this command. Select a name in the outline to see its program
+revision and view state. Click **Open**, press Return or double-click
+the name to switch drawings. Selecting a name alone leaves the current
+drawing open.
+
+Use the arrow keys to move through the outline and expand or collapse
+folders. Double-click a folder or press Return on it to make it the
+window root. Click the title to choose an ancestor. **Up** goes to the
+parent. **Go** offers Back, Forward and shortcuts to My Garden, Drawings
+and Desktop. **View** can hide the sidebar or refresh the listing.
+
+With an open drawing selected, **Rename...** changes its name, including
+when it is an alias. **Make Alias...** puts a shortcut in Desktop.
+**Duplicate...** opens an independent copy in Drawings. **Show Source**
+navigates to the Sketch entry in the current source browser. The revision
+printed in the inspector is the one saved with the drawing.
 
 The square zooms the window. Click it again to restore its size.
 Drag the title to move or the lower right corner to resize. The cross

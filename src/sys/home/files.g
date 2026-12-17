@@ -3,7 +3,12 @@
 -- coroutines exchange ownership of the request and list at each turn.
 type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7
 
-type Entry = rec name buffer 255 byte, id int, desktop bool
+type Entry = rec
+  name buffer 255 byte,
+  id int,
+  desktop bool,
+  target int,
+  program arr 32 byte
 
 const LIMIT int = 128
 
@@ -123,15 +128,24 @@ fn done result opt std.fs.Status = {
     answers = None
     requests = None
   }
-  if status != fs.Ok || scene == 0 || pending == Alias then frame.open frame.FILES else frame.open frame.SHEET
   if status == fs.Ok || committed || unsaved then {
     editing = Browse
     if frame.front () == frame.FILES then ui.letgo ()
   }
+  if status == fs.Ok then {
+    if pending == Alias then {
+      expand DESKTOP
+      if depth DESKTOP place.root < 0 then visit GARDEN place.id
+    }
+    if selected.id != 0 && (pending == Open || pending == Create || pending == Rename || pending == Duplicate) then reveal selected.id
+    if place.id > 0 && findfile place.id < 0 then reveal DRAWINGS
+  }
+  if status != fs.Ok || scene == 0 || pending == Alias || pending == Browse then frame.open frame.FILES else frame.open frame.SHEET
   ui.again ()
 }
 
 fn edit action Action, name str = {
+  if busy || editing != Browse then return
   frame.open frame.FILES
   offer = None
   editing = action
@@ -165,103 +179,74 @@ fn error -> str = {
   }
 }
 
-const HOME int = 1
-
 fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
   use std.ui
   let p = ui.press key { row = true, across = ui.Center, h = 24, padx = 8, gap = 5, color = (if primary then look.DARKGREY else look.BUTTON), hover = (if primary then look.BLACK else look.SELCHROME), radius = 6 } { _ =>
     ui.icon icon primary
-    ui.label text (look.ink primary) 11 false
+    ui.label text (look.ink primary) 12 false
   }
-  p.clicked && (!busy || key == HOME)
+  p.clicked && !busy
 }
 
--- The list describes only visible rows and the kit's overscan. Count
--- one box, an icon and a possible ellipsis in addition to the largest
--- number of font packets in a name, measured when the listing arrived.
+-- Reserve room for the outline and the longest simultaneous detail list.
 global most int = 1
 
-fn listcost -> int = look.min rows.len (std.ui.winh / 32 + 2 + 2 * std.ui.OVERSCAN) * (most + 3)
-
-fn folder desktop bool = {
-  use std.ui
-  ui.box { row = true, w = ui.FILL, h = 32, padx = 10, gap = 7, across = ui.Center, color = look.LIGHTGREY } {
-    ui.icon (if desktop then ui.icons.Display else ui.icons.Folder) false
-    ui.title (if desktop then "Desktop" else "Drawings") look.BLACK
-  }
+fn listcost -> int = {
+  let n = std.ui.winh / 26 + 2 + 2 * std.ui.OVERSCAN
+  let list = place.id == DRAWINGS || place.id == DESKTOP || place.id == SESSIONS
+  let extra = if list then look.min rows.len (n / 2 + std.ui.OVERSCAN + 1) * (most + 6) else if place.id == CELLS then data.ncells * 7 else 2 * most + 48
+  look.min (rows.len + 13) n * (most + 5) + extra
 }
 
 -- Alternating fonts can take one scene node per character. Leave room
--- for the other windows even with 68 rows including overscan at 1600 units.
+-- for the other windows even with two visible lists and their overscan.
 -- Keep both ends of such names, including any distinguishing number.
 -- Only the label changes. Opening and renaming use the complete entry.
 const NAMEPACKETS int = 16
 
 global shorten arr LIMIT bool
 
-fn filename i int = {
-  use std.ui
+fn caption name str, ink u64 = std.ui.cutat name ink std.ui.Start (std.ui.latin.medium ()) (12 * 64)
+
+fn filename i int, ink u64 = {
   let name = rows[i].name
   if !shorten[i] then {
-    ui.cut name look.BLACK ui.Start
+    caption name ink
     return
   }
   var label = buffer 18 byte
-  let first = ui.latin.prefix name 8
+  let first = std.ui.latin.prefix name 8
   var last = look.max first (name.len - 7)
   while last < name.len && name[last] & 192 == 128 { last = last + 1 }
   for b in name[0..first] { push label b }
-  for b in "…" { push label b }
+  for b in "..." { push label b }
   for b in name[last..name.len] { push label b }
-  ui.cut label look.BLACK ui.Start
-}
-
-fn file i int = {
-  use std.ui
-  let r = rows[i]
-  let active = r.id == selected.id
-  let p = ui.press (100 + i) { row = true, h = 32, w = ui.FILL, across = ui.Center, padx = 12, gap = 7, color = (if active then look.SELCHROME else look.WHITE), hover = (if active then look.SELCHROME else look.HOVER) } { _ =>
-    ui.icon (if r.desktop then ui.icons.ArrowNorthEast else ui.icons.File) false
-    filename i
-  }
-  if p.clicked && !busy then {
-    editing = Browse
-    choice = r
-    ask Open
-  }
-}
-
--- The volume enumerates Drawings followed by Desktop. Each gets a
--- heading and, when empty, a single explanatory row.
-fn listing = {
-  use std.ui
-  var split = 0
-  while split < rows.len && !rows[split].desktop { split = split + 1 }
-  let second = 1 + look.max 1 split
-  let total = second + 1 + look.max 1 (rows.len - split)
-  ui.list 15 { w = ui.FILL, h = ui.FILL, color = look.WHITE } total 32 { i =>
-    if i == 0 || i == second then folder (i == second) else {
-      let desktop = i > second
-      if if desktop then split == rows.len else split == 0 then ui.box { padx = 12, along = ui.Center } {
-        if !busy then ui.text (if desktop then "No aliases" else "No drawings yet") look.DARKGREY
-      } else file (if desktop then split + i - second - 1 else i - 1)
-    }
-  }
+  caption label ink
 }
 
 global choice Entry
 
 fn browser w int = {
-  use std.ui std.ui.icons std.fs
-  ui.box { row = true, w = ui.FILL, h = 42, padx = 8, gap = 8, across = ui.Center } {
-    if button HOME "Home" icons.ChevronLeft false then frame.open frame.HOME
-    ui.rect { w = ui.FILL }
-    if button 2 "New Drawing" icons.Plus true then edit Create ""
+  use std.ui
+  let width = if w >= 720 then 247 else if w >= 560 then 202 else 166
+  let show = !hidden && w >= 480
+  if editing == Browse && !busy && !dialog () then keyboard ()
+  ui.box { row = true, w = ui.FILL, h = ui.FILL } {
+    if show then {
+      sidebar width
+      ui.rect { w = 1, h = ui.FILL, color = look.MENURULE }
+    }
+    ui.box { w = ui.FILL, h = ui.FILL, clip = true } {
+      if !show then navigation ()
+      detail (if show then w - width - 1 else w)
+      if editing != Browse && !busy then editor ()
+      feedback ()
+    }
   }
-  ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
-  listing ()
-  ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
-  if editing != Browse && !busy then editor ()
+}
+
+fn feedback = {
+  use std.ui std.fs
   if !busy && !unsaved && status == fs.Unavailable then if let record = offer then {
     ui.box { w = ui.FILL, pad = 12, gap = 7, color = look.WHITE } {
       ui.cuttitle choice.name look.BLACK ui.Start
@@ -269,37 +254,22 @@ fn browser w int = {
       ui.para "Get this version from a publisher and keep it for offline use? It can read and edit this file." look.BLACK
       ui.para (std.base58.encode record.entry) look.GREY
       ui.box { w = ui.FILL, row = true, gap = 8, along = ui.End } {
-        if button 12 "Cancel" icons.Cross false then {
+        if button 12 "Cancel" ui.icons.Cross false then {
           offer = None
           status = fs.Ok
           ui.again ()
         }
-        if button 13 "Get and Keep" icons.Plus true then sharing.keep record.entry
+        if button 13 "Get and Keep" ui.icons.Plus true then sharing.keep record.entry
       }
     }
     return
   }
   if status != fs.Ok || unsaved then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
     ui.para (error ()) look.BLACK
-    if unsaved && button 11 "Retry Save" icons.Reload false then ask Retry
+    if unsaved && button 11 "Retry Save" ui.icons.Reload false then ask Retry
   }
   if busy then ui.box { padx = 10, pady = 12 } {
-    ui.text "Opening…" look.BLACK
-  } else if selected.id == 0 then ui.box { w = ui.FILL, padx = 10, pady = 12, gap = 6 } {
-    ui.text (if rows.len == 0 then "Choose New Drawing to begin." else "Choose a drawing or start a new one.") look.BLACK
-  } else if editing == Browse then {
-    if selected.desktop then for item in rows {
-      if item.id == original then ui.box { row = true, w = ui.FILL, padx = 10, pady = 5, gap = 6 } {
-        ui.text "Alias of" look.DARKGREY
-        ui.cut item.name look.BLACK ui.Start
-      }
-    }
-    let narrow = w < 422
-    ui.box { row = !narrow, w = ui.FILL, padx = 8, pady = 8, gap = 7, across = (if narrow then ui.Start else ui.Center) } {
-      if button 3 "Rename" icons.Rename false then edit Rename selected.name
-      if !selected.desktop && button 4 "Make Desktop Alias" icons.ArrowNorthEast false then edit Alias selected.name
-      if button 5 "Duplicate" icons.Copy false then edit Duplicate (copyname ())
-    }
+    ui.text (if pending == Browse then "Reading files..." else if pending == Close || pending == Retry then "Saving..." else if pending == Create then "Creating drawing..." else "Opening...") look.BLACK
   }
 }
 
@@ -309,6 +279,7 @@ fn copyname -> buffer 255 byte = {
   name
 }
 
+-- The footer disappears when editing starts. Keep the same field key.
 fn editor = {
   use std.ui
   let prompt = match editing {
@@ -318,6 +289,7 @@ fn editor = {
     _ => "Rename"
   }
   ui.box { w = ui.FILL, padx = 10, pady = 8, color = look.WHITE } { ui.title prompt look.BLACK }
+  ui.key 80
   ui.box { row = true, w = ui.FILL, h = 44, padx = 10, gap = 6, across = ui.Center, color = look.WHITE } {
     if focus then {
       ui.grab ()
@@ -335,4 +307,544 @@ fn editor = {
       ui.again ()
     } else if button 10 (if editing == Create then "Create" else if editing == Duplicate then "Duplicate" else if editing == Alias then "Make Alias" else "Rename") ui.icons.Checkmark true || submit then ask editing
   }
+}
+
+-- Positive keys belong to the volume. A location is independent of both
+-- the attached view and the order in which a directory was enumerated.
+const GARDEN int = -1
+
+const SESSIONS int = -2
+const SYSTEMS int = -3
+const PERSONAL int = -4
+const DRAWINGS int = -5
+const DESKTOP int = -6
+const INSTANCES int = -7
+const LOCAL int = -8
+const CELLS int = -9
+const PROGRAMS int = -10
+const SKETCH int = -11
+const SOURCES int = -12
+const SETTINGS int = -13
+
+type Place = rec root int, id int
+
+global place Place = Place { GARDEN, GARDEN }
+global history arr 32 Place
+global cursor int
+global last int
+global hidden bool
+global toggled arr 14 bool
+global scrollto bool
+
+const NODES int = LIMIT + 13
+
+global outline buffer NODES int
+
+fn itemkey id int -> int = if id < 0 then -id else 100 + findfile id
+
+fn findfile id int -> int = {
+  for i in 0..rows.len { if rows[i].id == id then return i }
+  -1
+}
+
+fn parent id int -> int = {
+  if id > 0 then {
+    let i = findfile id
+    return if i >= 0 && rows[i].desktop then DESKTOP else DRAWINGS
+  }
+  if id == PERSONAL then return SYSTEMS
+  if id == DRAWINGS || id == DESKTOP then return PERSONAL
+  if id == LOCAL then return INSTANCES
+  if id == CELLS then return LOCAL
+  if id == SKETCH then return PROGRAMS
+  if id == GARDEN then return 0
+  GARDEN
+}
+
+fn title id int -> str = {
+  if id == SESSIONS then return "Sessions"
+  if id == SYSTEMS then return "File Systems"
+  if id == PERSONAL then return "Personal"
+  if id == DRAWINGS then return "Drawings"
+  if id == DESKTOP then return "Desktop"
+  if id == INSTANCES then return "Instances"
+  if id == LOCAL then return "This computer"
+  if id == CELLS then return "Running Cells"
+  if id == PROGRAMS then return "Programs"
+  if id == SKETCH then return "Sketch"
+  if id == SOURCES then return "Sources"
+  if id == SETTINGS then return "Settings"
+  "My Garden"
+}
+
+fn symbol id int -> std.ui.icons.Icon = {
+  use std.ui.icons
+  if id > 0 then return if parent id == DESKTOP then icons.ArrowNorthEast else icons.File
+  if id == SESSIONS then return icons.Session
+  if id == SYSTEMS then return icons.DiskDrive
+  if id == PERSONAL then return icons.Volume
+  if id == DRAWINGS then return if expanded id then icons.FolderOpen else icons.Folder
+  if id == DESKTOP then return icons.Display
+  if id == INSTANCES || id == CELLS then return icons.Window
+  if id == LOCAL then return icons.Display
+  if id == PROGRAMS then return icons.Things
+  if id == SKETCH then return icons.PencilLine
+  if id == SOURCES then return icons.Binary
+  if id == SETTINGS then return icons.Table1d
+  icons.Finder
+}
+
+fn folder id int -> bool = id == GARDEN || id == SYSTEMS || id == PERSONAL || id == DRAWINGS || id == DESKTOP || id == INSTANCES || id == LOCAL || id == PROGRAMS
+fn expanded id int -> bool = folder id && toggled[-id] != (id >= DRAWINGS)
+fn expand id int = { if folder id then toggled[-id] = id < DRAWINGS }
+
+fn depth id int, root int -> int = {
+  var n = id
+  for d in 0..5 {
+    if n == root then return d
+    if n == 0 then break
+    n = parent n
+  }
+  -1
+}
+
+fn showplace target Place = {
+  place = target
+  if place.id > 0 && findfile place.id < 0 then place.id = DRAWINGS
+  if depth place.id place.root < 0 then place.root = GARDEN
+  var p = place.id
+  while p != place.root {
+    p = parent p
+    expand p
+  }
+  scrollto = true
+  if !unsaved then {
+    offer = None
+    status = std.fs.Ok
+  }
+  std.ui.again ()
+}
+
+fn visit root int, id int = {
+  if busy || editing != Browse || root == place.root && id == place.id then return
+  history[cursor] = place
+  if cursor == history.len - 1 then {
+    for i in 1..history.len { history[i - 1] = history[i] }
+  } else cursor = cursor + 1
+  last = cursor
+  showplace Place { root, id }
+}
+
+fn travel step int = {
+  if busy || editing != Browse || cursor + step < 0 || cursor + step > last then return
+  history[cursor] = place
+  cursor = cursor + step
+  showplace history[cursor]
+}
+
+fn reveal id int = visit (if depth id place.root >= 0 then place.root else GARDEN) id
+
+fn up = {
+  if place.id == GARDEN then return
+  let p = parent place.id
+  visit (if place.id == place.root then p else place.root) p
+}
+
+fn activate = {
+  if busy || editing != Browse then return
+  let id = place.id
+  if folder id then {
+    expand id
+    visit id id
+    std.ui.again ()
+  } else if id > 0 then {
+    let i = findfile id
+    if i < 0 then return
+    choice = rows[i]
+    ask Open
+  } else if id == SOURCES then {
+    choose PageSource
+    frame.open frame.HOME
+  } else if id == SKETCH then edit Create ""
+}
+
+fn disclose id int = {
+  if !folder id || busy || editing != Browse then return
+  if expanded id && depth place.id id > 0 then reveal id
+  toggled[-id] = !toggled[-id]
+  std.ui.again ()
+}
+
+fn makeoutline -> int = {
+  trim outline
+  var current = 0
+  for n in 1..14 {
+    let id = -n
+    if depth id place.root < 0 then continue
+    var p = id
+    while p != place.root && expanded (parent p) { p = parent p }
+    if p != place.root then continue
+    if id == place.id then current = outline.len
+    push outline id
+    if (id == DRAWINGS || id == DESKTOP) && expanded id then for r in rows {
+      if r.desktop != (id == DESKTOP) then continue
+      if r.id == place.id then current = outline.len
+      push outline r.id
+    }
+  }
+  current
+}
+
+fn keyboard = {
+  use std.ui
+  let n = ui.keys ()
+  for k in 0..n {
+    let key = ui.keyevents[k]
+    let i = makeoutline ()
+    let id = place.id
+    if key.modifiers & std.scene.MOD_META != 0 then {
+      if key.code == 26 then travel (-1)
+      if key.code == 27 then travel 1
+      if key.logical == ui.KEY_UP then up ()
+    } else if key.logical == ui.KEY_ENTER then activate () else if key.logical == ui.KEY_LEFT then {
+      if expanded id then disclose id else up ()
+    } else if key.logical == ui.KEY_RIGHT then {
+      if folder id && !expanded id then disclose id else if i + 1 < outline.len && parent outline[i + 1] == id then reveal outline[i + 1]
+    } else if key.logical == ui.KEY_UP && i > 0 then reveal outline[i - 1] else if key.logical == ui.KEY_DOWN && i + 1 < outline.len then reveal outline[i + 1]
+  }
+  ui.used n
+}
+
+fn navbutton key int, icon std.ui.icons.Icon, enabled bool -> bool = {
+  use std.ui
+  let p = ui.press key { w = 26, h = 24, gap = -16, across = ui.Center, along = ui.Center, radius = 4, hover = (if enabled then look.BUTTON else look.PAPER) } {
+    ui.icon icon false
+    if !enabled then ui.rect { w = 16, h = 16, color = 0x39403AB63AB63AB6 }
+  }
+  p.clicked && enabled
+}
+
+fn navigation = {
+  use std.ui
+  ui.box { w = ui.FILL, row = true, h = 40, padx = 7, across = ui.Center } {
+    if navbutton 21 ui.icons.ChevronLeft (cursor > 0) then travel (-1)
+    if navbutton 22 ui.icons.ChevronRight (cursor < last) then travel 1
+    let enabled = place.id != GARDEN
+    let p = ui.press 23 { row = true, h = 24, padx = 9, gap = 6, across = ui.Center, border = 0.5, bordercolor = look.OUTLINE, radius = 5, hover = (if enabled then look.BUTTON else look.PAPER) } {
+      ui.box { gap = -16 } {
+        ui.icon ui.icons.ChevronUp false
+        if !enabled then ui.rect { w = 16, h = 16, color = 0x39403AB63AB63AB6 }
+      }
+      ui.label "Up" (if enabled then look.BLACK else look.MUTED) 12 false
+    }
+    if enabled && p.clicked then up ()
+    ui.rect { w = ui.FILL }
+    if navbutton 24 ui.icons.Table2d true then {
+      hidden = !hidden
+      scrollto = true
+      ui.again ()
+    }
+  }
+}
+
+fn split -> int = {
+  var n = 0
+  while n < rows.len && !rows[n].desktop { n = n + 1 }
+  n
+}
+
+fn sidebar width int = {
+  use std.ui
+  ui.box { w = width, h = ui.FILL } {
+    navigation ()
+    let current = makeoutline ()
+    if scrollto then {
+      ui.rowto current
+      scrollto = false
+    }
+    ui.list 15 { w = ui.FILL, h = ui.FILL, padx = 6, pady = 6 } outline.len 26 { i =>
+      let id = outline[i]
+      let marked = id == place.id
+      let active = marked && frame.front () == frame.FILES
+      let ink = look.ink active
+      let selectedcolor = if active then look.DARKGREY else if marked then look.SELCHROME else look.PAPER
+      let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 26, across = ui.Center, radius = 4, color = selectedcolor, hover = (if marked then selectedcolor else look.BUTTON) } { _ =>
+        if ui.pressin.owner == ui.els[ui.current].key && ui.pressin.clicks == 2 && marked then activate ()
+        ui.rect { w = 2 + 14 * look.max 0 (depth id place.root) }
+        if folder id then {
+          let arrow = ui.press 7 { w = 18, h = 26, along = ui.Center, across = ui.Center } {
+            ui.icon (if expanded id then ui.icons.ChevronDown else ui.icons.ChevronRight) active
+          }
+          if arrow.clicked then disclose id
+        } else ui.rect { w = 18 }
+        ui.icon (symbol id) active
+        ui.rect { w = 6 }
+        if id > 0 then filename (findfile id) ink else caption (title id) ink
+        if id == SESSIONS then ui.label (look.num "" (split ())) (if active then look.WHITE else look.GREY) 11 false
+        ui.rect { w = 9 }
+      }
+      if p.clicked then reveal id
+    }
+  }
+}
+
+fn rule = std.ui.rect { w = std.ui.FILL, h = 1, color = look.RULE }
+fn heading text str = std.ui.label text look.BLACK 16 true
+
+fn largeicon icon std.ui.icons.Icon = {
+  use std.ui.icons std.ui
+  let atlas = ui.image.Image { ui.iconname, icons.COLS * icons.PX, 2 * icons.ROWS * icons.PX }
+  ui.image.region atlas (icons.srcx (int (u32 icon))) (icons.srcy (int (u32 icon)) false) icons.PX icons.PX 32 32
+}
+
+fn newdrawing = if button 2 "New Drawing..." std.ui.icons.Plus true then edit Create ""
+
+fn link id int, note str, value str = {
+  use std.ui
+  let p = ui.press (itemkey id) { row = true, w = ui.FILL, h = 52, padx = 8, gap = 9, across = ui.Center, radius = 4, hover = look.HOVER } {
+    ui.icon (symbol id) false
+    ui.box { w = ui.FILL, gap = 2 } {
+      if id > 0 then filename (findfile id) look.BLACK else ui.cuttitle (title id) look.BLACK ui.Start
+      if note.len > 0 then ui.cutat note look.GREY ui.Start (ui.latin.medium ()) (11 * 64)
+    }
+    if value.len > 0 then ui.label value look.GREY 11 false
+    ui.icon ui.icons.ChevronRight false
+  }
+  if p.clicked then reveal id
+}
+
+fn empty desktop bool = {
+  use std.ui
+  ui.box { w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, gap = 16, clip = true } {
+    if !busy && desktop then {
+      largeicon ui.icons.Display
+      heading "No aliases yet"
+      ui.label "Make an alias from an open drawing." look.GREY 12 false
+    } else if !busy then {
+      largeicon ui.icons.PencilLine
+      heading "Your first drawing"
+      ui.label "Sketch saves your work in this folder as you draw." look.GREY 12 false
+      ui.rect { h = 1 }
+      newdrawing ()
+    }
+  }
+}
+
+fn info id int -> str = {
+  if selected.id != 0 && original == id then return if scene != 0 then "Open" else "Running"
+  "Closed"
+}
+
+fn gallery w int = {
+  use std.ui
+  let n = split ()
+  ui.box { w = ui.FILL, padx = 20, pady = 20, gap = 18 } {
+    ui.box { row = true, w = ui.FILL, across = ui.Center } {
+      heading "Drawings"
+      ui.rect { w = ui.FILL }
+      ui.label "Personal  /  Drawings" look.GREY 11 false
+    }
+    let side = ui.min 228 ((w - 56) / 2)
+    ui.box { w = ui.FILL, row = true, gap = 16 } {
+      for i in 0..ui.min 2 n {
+        let r = rows[i]
+        let p = ui.press r.id { w = side, gap = 8 } { p =>
+          ui.box { w = side, h = ui.min 144 side, pad = 9, border = 0.5, bordercolor = look.OUTLINE, color = (if p.hovered then look.PAPER else look.WHITE) } {
+            ui.box { w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.LIGHTGREY } {
+              largeicon (if std.ap.equal r.program source then ui.icons.PencilLine else ui.icons.File)
+            }
+          }
+          filename i look.BLACK
+          ui.label (info r.id) look.GREY 11 false
+        }
+        if p.clicked then reveal r.id
+      }
+    }
+    if n > 2 then link DRAWINGS "" (look.num2 n " drawings")
+  }
+  rule ()
+  ui.box { w = ui.FILL, padx = 12, pady = 12 } {
+    link PERSONAL "File Systems" "Local"
+    link DESKTOP "Aliases" (look.num "" (rows.len - n))
+  }
+  rule ()
+  ui.box { w = ui.FILL, padx = 12, pady = 12 } {
+    ui.box { pad = 8 } { ui.title "Instances" look.BLACK }
+    link LOCAL "Local instance" "Online"
+  }
+}
+
+fn property key str, value str = {
+  use std.ui
+  ui.box { row = true, w = ui.FILL, h = 22, across = ui.Center } {
+    ui.box { w = 104 } { ui.label key look.GREY 12 false }
+    caption value look.BLACK
+  }
+}
+
+fn session i int, w int = {
+  use std.ui std.ap
+  let row = rows[i]
+  let t = if row.desktop then findfile row.target else i
+  let id = if row.desktop then row.target else row.id
+  let same = selected.id != 0 && original == id
+  let program = if same then entry else if t >= 0 then rows[t].program else arr 32 byte
+  ui.box { row = true, w = ui.FILL, h = 40, padx = 20, across = ui.Center } {
+    caption (if row.desktop then "Personal  /  Desktop" else "Personal  /  Drawings") look.GREY
+    if editing == Browse && selected.id == row.id && button 3 "Rename..." ui.icons.Rename false then edit Rename selected.name
+  }
+  rule ()
+  ui.box { w = ui.FILL, h = (if ui.winh > 850 then 226 else 150), along = ui.Center, across = ui.Center, color = look.LIGHTGREY } {
+    ui.box { w = 88, h = 106, along = ui.Center, across = ui.Center, border = 0.5, bordercolor = look.OUTLINE, color = look.WHITE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER } {
+      largeicon (if ap.equal program source then ui.icons.PencilLine else ui.icons.File)
+    }
+  }
+  rule ()
+  ui.box { w = ui.FILL, padx = 20, pady = 16, gap = 4 } {
+    ui.box { row = true, w = ui.FILL, h = 30, across = ui.Center } {
+      ui.label "Session" look.BLACK 13 true
+      ui.rect { w = ui.FILL }
+      if id > 0 then ui.label (look.num "File " id) look.GREY 11 false
+    }
+    if row.desktop then {
+      ui.box { row = true, w = ui.FILL, h = 24, across = ui.Center } {
+        ui.box { w = 104 } { ui.text "Alias of" look.GREY }
+        if t >= 0 then filename t look.BLACK else ui.text "Unavailable" look.BLACK
+      }
+    }
+    if !ap.equal program (arr 32 byte) then {
+      if ap.equal program source then property "Program" "sketch.window.main"
+      ui.box { row = w >= 500, w = ui.FILL, gap = 4, pady = 4 } {
+        ui.box { w = 100 } { ui.label "Revision" look.GREY 12 false }
+        let hash = std.base58.encode program
+        if w >= 500 then ui.label hash look.BLACK 11 false else ui.para hash look.BLACK
+      }
+    }
+    property "Location" "This computer"
+    property "My view" (if t < 0 then "Unavailable" else info id)
+  }
+  rule ()
+  ui.box { w = ui.FILL, padx = 20, pady = 16, gap = 10 } {
+    ui.title "Access" look.BLACK
+    property "You" "Owner"
+    if row.desktop then ui.para "This shortcut opens the same drawing and shares its saves." look.GREY else if same then ui.para "A duplicate starts with the last save and keeps its own changes." look.GREY
+  }
+}
+
+fn directory id int = {
+  use std.ui
+  let desktop = id == DESKTOP
+  let start = if desktop then split () else 0
+  let n = if desktop then rows.len - start else split ()
+  ui.box { row = true, w = ui.FILL, h = 46, padx = 20, across = ui.Center } {
+    caption (if desktop then "Personal   /   Desktop" else "Personal   /   Drawings") look.BLACK
+    ui.label (look.num2 n (if n == 1 then " item" else " items")) look.GREY 11 false
+  }
+  rule ()
+  if n == 0 then empty desktop else ui.list 30 { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6 } n 52 { j =>
+    let r = rows[start + j]
+    link r.id (if desktop then "Alias" else "Session") (info (if desktop then r.target else r.id))
+  }
+}
+
+fn livecells = {
+  use std.ui
+  data.wantcells ()
+  ui.list 31 { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6 } data.ncells 42 { i =>
+    let c = data.cells[i]
+    let p = ui.press c.id { row = true, w = ui.FILL, h = 42, padx = 8, gap = 8, across = ui.Center, hover = look.HOVER, radius = 4 } {
+      ui.icon ui.icons.Window false
+      ui.cut c.label look.BLACK ui.Start
+      ui.label (cell.state c.state false) look.GREY 11 false
+      ui.icon ui.icons.ChevronRight false
+    }
+    if p.clicked then {
+      opencell c.id c.incarnation
+      frame.open frame.HOME
+    }
+  }
+}
+
+fn category id int = {
+  use std.ui
+  ui.box { w = ui.FILL, padx = 12, pady = 12 } {
+    if id == SYSTEMS then link PERSONAL "Local volume" "Available offline" else if id == PERSONAL then {
+      link DRAWINGS "Sessions" (look.num "" (split ()))
+      link DESKTOP "Aliases" (look.num "" (rows.len - split ()))
+    } else if id == INSTANCES then link LOCAL "Local instance" "Online" else if id == LOCAL then {
+      data.wantcells ()
+      link CELLS "Inspect a cell" (look.num "" data.ncells)
+    } else if id == PROGRAMS then link SKETCH "New drawings" "" else ui.box { w = ui.FILL, pad = 8, gap = 14 } {
+      if id == SKETCH then {
+        heading "Sketch"
+        look.kv "Program" "sketch.window.main" 100 look.GREY
+        ui.para (std.base58.encode source) look.GREY
+        link DRAWINGS "Personal" ""
+      } else if id == SOURCES then {
+        heading "Source and Agent"
+        ui.para "Browse definitions, edit a branch or work with the agent in Home." look.GREY
+        if button 41 "Open Source" ui.icons.Binary true then activate ()
+      } else if id == SETTINGS then {
+        heading "Browser"
+        if button 42 (if hidden then "Show Sidebar" else "Hide Sidebar") ui.icons.Table2d false then {
+          hidden = !hidden
+          ui.again ()
+        }
+        rule ()
+        ui.title "Storage" look.BLACK
+        look.kv "Volume" "Personal" 100 look.GREY
+        look.kv "Instance" "This computer" 100 look.GREY
+        if button 43 "Refresh Files" ui.icons.Reload false then ask Browse
+      }
+    }
+  }
+}
+
+-- A working definition in Source may have moved since the save.
+-- The inspector always shows the immutable revision separately.
+fn footer id int, i int, w int = {
+  use std.ui
+  ui.box { row = true, w = ui.FILL, h = 48, padx = 12, gap = 6, across = ui.Center, color = look.PAPER } {
+    use std.ui.icons
+    if i >= 0 then {
+      if rows[i].id == selected.id then {
+        if button 5 "Duplicate..." icons.Copy false then edit Duplicate (copyname ())
+        if !selected.desktop && w >= 346 && button 4 "Make Alias..." icons.ArrowNorthEast false then edit Alias selected.name
+      } else if rows[i].desktop && findfile rows[i].target >= 0 then {
+        if button 6 "Show Original" icons.File false then reveal rows[i].target
+      }
+      ui.rect { w = ui.FILL }
+      if w >= 475 && std.ap.equal rows[i].program source && button 46 "Show Source" icons.Binary false then {
+        choose PageSource
+        gonode "sketch.window.main"
+        frame.open frame.HOME
+      }
+      if button 7 "Open" icons.Window true then activate ()
+    } else {
+      ui.icon icons.DiskDrive false
+      caption (if w >= 360 then "Personal   ·   Available offline" else "Personal") look.GREY
+      if id == GARDEN then {
+        if button 44 "Settings..." icons.Table1d false then reveal SETTINGS
+      } else if button 45 "Home" icons.Window false then frame.open frame.HOME
+    }
+  }
+}
+
+fn detail w int = {
+  use std.ui
+  let id = place.id
+  let i = findfile id
+  ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
+    ui.icon (symbol id) false
+    if i >= 0 then filename i look.BLACK else ui.cuttitle (title id) look.BLACK ui.Start
+    if editing == Browse && !busy && (id == SKETCH || (id == DRAWINGS || id == SESSIONS || id == GARDEN) && split () > 0) then newdrawing ()
+  }
+  ui.key (itemkey id)
+  ui.box { w = ui.FILL, h = ui.FILL, color = look.WHITE, clip = true } {
+    if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory id else if id == GARDEN && split () == 0 then empty false else if id == CELLS then livecells () else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
+      if id == GARDEN then gallery w else if i >= 0 then session i w else category id
+    }
+  }
+  if offer then return
+  if editing == Browse && !busy && !unsaved then footer id i w
 }

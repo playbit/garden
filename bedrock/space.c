@@ -59,6 +59,7 @@ struct unit {
     uint32_t          index;  /* the block in that space */
     uint32_t          maps;   /* windows onto it, over every cell */
     uint16_t          busy;   /* scratch during victim selection under the lock */
+    bool              cached; /* free huge unit with backing left for reuse */
     struct space_pin* pin;    /* reload from this leaf when set */
     uint32_t          shadow; /* the unit holding this one's committed content, taken while it
                                  was clean (docs/revisions.md 3); NONE when none */
@@ -165,7 +166,7 @@ static struct {
     uint64_t fill_ns;      /* the time of the fills under the lock, together */
     uint64_t publish_most; /* longest publication under lock, including verification */
     uint64_t fill_most;    /* and of the longest */
-    uint64_t evictions;    /* live units taken from their windows for another block */
+    uint64_t evictions;    /* live units taken from their windows */
     uint64_t discards;     /* edits whose writes went with their space's last capability */
     uint64_t watched;      /* and with only snapshot readers or the replicator left */
     uint64_t settled;      /* windows whose grant waited for their cell's VM, busy in a
@@ -297,13 +298,9 @@ void space_init(void) {
      * no share a half of it (apps/init.c, START_SHARE_PART), in whole words of the free map
      * and never fewer than the least pool's: 512 on a machine of
      * 2,048 MiB, which holds about 1,780 MiB then, 1,920 on 8,192 MiB,
-     * and about 32,700 on one of 128 GiB. Fixed for the run, and given
-     * to blocks whether cells want
-     * the memory or not: a clean block read once stays until a load
-     * evicts it, and a start, a unit of RAM or an object that finds no
-     * room does not evict it, since an eviction deletes grants under
-     * Bedrock's lock; a free huge unit keeps its pages, so the pool holds what
-     * it held at its fullest (docs/project.md 10). */
+     * and about 32,700 on one of 128 GiB. The number of slots is fixed.
+     * A huge unit keeps its pages for reuse until another user needs
+     * the memory (space_reclaim, docs/project.md 10). */
     pending = objects_side_table(sizeof pending[0]);
     if (pending == NULL) {
         bedrock_die("the host refused the spaces' table of pending blocks");
@@ -511,6 +508,7 @@ static void unit_release(uint32_t u) {
     units[u].space = NONE;
     free_map[u / 64] |= SYS_U64(1) << (u % 64);
     if (!unit_small(u)) {
+        units[u].cached = true;
         return;
     }
     uint32_t k = u - units_huge;
@@ -533,6 +531,17 @@ static void unit_release(uint32_t u) {
         }
     }
     fills.cleared++;
+}
+
+/* Only after the last grant is gone (linux/task-map.inc, garden_unmap).
+ * Linux UAPI linux/falloc.h, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE
+ * (bedrock/task_mem.c, task_discard). */
+static void unit_discard_pages(uint32_t u) {
+    if (unit_small(u) || unit_marked(u) || units[u].space != NONE)
+        bedrock_die("bug: giving back a block still in use");
+    if (task_discard(unit_pages(u), SYS_BLOCK_SIZE) < 0)
+        bedrock_die("cannot give a huge unit's pages back to the host");
+    units[u].cached = false;
 }
 
 uint64_t space_owed(void) {
@@ -580,9 +589,9 @@ static int unit_room(uint32_t u) {
     return room_has(bytes + room_shared_absent(unit_pages(u), SYS_BLOCK_SIZE), ROOM_UNIT);
 }
 
-/* A free unit of the kind, or NONE: the lowest, when the machine has the
- * memory for it and its node (unit_room). The units ever taken are the
- * lowest, so the lowest free one costs the least. */
+/* Prefer the lowest free unit. After reclamation its pages can be
+ * missing while a later free unit still has backing. Try those before
+ * evicting a live block or refusing the fault. */
 static uint32_t unit_free(int small) {
 #ifdef BEDROCK_RING_TEST
     if (space_test_limit) {
@@ -594,10 +603,16 @@ static uint32_t unit_free(int small) {
     }
 #endif
     uint32_t u = unit_lowest(small);
-    if (u == NONE) {
+    if (u == NONE || unit_room(u))
+        return u;
+    if (small)
         return NONE;
+    /* Every cached huge unit also has backing for its node. */
+    for (uint32_t v = u + 1; v < units_huge; v++) {
+        if (units[v].cached && !unit_marked(v))
+            return unit_room(v) ? v : NONE;
     }
-    return unit_room(u) ? u : NONE;
+    return NONE;
 }
 
 static void unit_detach(uint32_t u) {
@@ -946,15 +961,23 @@ static uint32_t unit_read(
         return NONE;
     struct store_edit* edit = pending_live ? store_edit(space, index) : NULL;
     if (pending_live && !edit) {
-        if (!small)
+        if (!small) {
             memset(unit_pages(u), 0, SYS_BLOCK_SIZE);
-        return u; /* The old node is needed only if this block is written. */
+            /* Back the admitted node as in unit_shadow. A later write
+             * still reads the old node from the store (unit_stage). */
+            memset(&nodes[u], 0, sizeof nodes[u]);
+        }
+        return u;
     }
     uint8_t* data = small ? staged : unit_pages(u);
     int64_t  r = pin  ? store_pin_read(&pin->saved, data, &nodes[u])
                : edit ? edit_read(space, edit, data, &nodes[u])
                       : store_block_read(space, index, data, &nodes[u]);
     if (r < 0) {
+        /* Verification can fail after a direct read filled the frame.
+         * It is still free, so no unit_release will account for it. */
+        if (!small)
+            unit_discard_pages(u);
         *err = SYS_E_IO;
         return NONE;
     }
@@ -984,6 +1007,10 @@ static void unit_shadow(uint32_t u) {
         unit_fill(s, unit_pages(u), pages);
     } else {
         memcpy(unit_pages(s), unit_pages(u), SYS_BLOCK_SIZE);
+        /* A shadow skips the store read that normally backs its node.
+         * Take the pages unit_room admitted now, so reusing this frame
+         * under pressure needs no additional memory. */
+        memset(&nodes[s], 0, sizeof nodes[s]);
     }
     unit_set(s, units[u].space, units[u].index);
     units[s].shadow_of = u;
@@ -1123,6 +1150,49 @@ static void window_detach(struct cell* c, uint32_t w) {
     win->unit = NONE;
     win->flags &= (uint16_t)~WINDOW_OPEN;
     window_update(c, w);
+}
+
+/* A scan of a large blob can leave almost the whole pool resident.
+ * Prefer unused backing, then disposable shadows. Walk the windows
+ * once for clean blocks with a single grant so the work under the lock
+ * is linear. Skip deferred revokes and the last fill of a crossing
+ * instruction. Never spill or change a snapshot's saved leaf. */
+bool space_reclaim(uint64_t shortfall) {
+    locked();
+    if (!shortfall || shortfall > (uint64_t)units_huge * SYS_BLOCK_SIZE)
+        return false;
+    uint64_t freed = 0;
+    for (uint32_t u = 0; u < units_huge && freed < shortfall; u++) {
+        if (units[u].cached && !unit_marked(u)) {
+            unit_discard_pages(u);
+            freed += SYS_BLOCK_SIZE;
+        }
+    }
+    for (uint32_t n = shadows_list[0].length; n && freed < shortfall; n--) {
+        uint32_t s = shadows_list[0].oldest;
+        unit_detach(units[s].shadow_of);
+        if (unit_marked(s)) /* idle_count can wrap onto an old mark */
+            continue;
+        unit_discard_pages(s);
+        freed += SYS_BLOCK_SIZE;
+    }
+    for (uint32_t k = 0; k < bedrock_cell_count && freed < shortfall; k++) {
+        struct cell* c = bedrock_cell(k);
+        if (c->vm_busy)
+            continue;
+        for (uint32_t w = 0; w < c->space_window_top && freed < shortfall; w++) {
+            uint32_t u = c->windows[w].unit;
+            if (u >= units_huge || units[u].maps != 1 || units[u].list != LIST_BLOCKS
+                || c->space_keep == w + 1 || unit_marked(u))
+                continue;
+            window_detach(c, w);
+            unit_release(u);
+            unit_discard_pages(u);
+            fills.evictions++;
+            freed += SYS_BLOCK_SIZE;
+        }
+    }
+    return freed != 0;
 }
 
 /* Map verifies eagerly, even if no frame is available. Every later
@@ -3125,7 +3195,7 @@ void space_report(void) {
         }
     }
     /* What the pool holds of the host's memory, in use or not: a huge
-     * unit's pages are kept once written, a small one's given back when
+     * unit keeps its backing until pressure, a small one gives it back when
      * it is freed. */
     uint64_t absent = room_shared_absent(pool_huge, (uint64_t)units_huge * SYS_BLOCK_SIZE)
                     + room_shared_absent(pool_small, (uint64_t)UNITS_SMALL * SYS_BLOCK_SIZE);

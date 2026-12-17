@@ -51,6 +51,9 @@ void space_init(void);
 /* Held sparse units' missing backing, cached or counted again from Linux. */
 uint64_t space_owed(void);
 uint64_t space_recount(void);
+/* Under pressure, give back up to the shortfall in whole huge units.
+ * Returns whether to ask the host about available memory again. */
+bool space_reclaim(uint64_t shortfall);
 /* The SYS_SPACE_WINDOWS windows of a slot that is being made, every one
  * free: before a cell of the slot maps a space or another's op walks the
  * slots. */

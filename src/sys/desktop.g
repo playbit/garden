@@ -223,7 +223,7 @@ fn rungpu c ref Caps, g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
         let scale = f32 halves / 2
         let ux = f32 pixelw / f32 displayw / scale
         let uy = f32 pixelh / f32 displayh / scale
-        host.compose (store.composited + 1) (if window then windowtick g.lasttick.count else displaytick ()) (f32 rawx * ux) (f32 rawy * uy) cursorshown scale ux uy treeheld
+        host.compose (store.composited + 1) (if window then windowtick g.lasttick.count else displaytick ()) (coordinate rawx ux scale displayw) (coordinate rawy uy scale displayh) cursorshown scale ux uy treeheld
         if treeheld then {
           let next = (store.composited + 1) % 2
           headers[next] = routingheader host.snapshots[next]
@@ -472,9 +472,9 @@ global pointery f32 = 0
 
 -- The pointer as Bedrock last said it, in the Display's pixels: pointerx and
 -- pointery are it in units, anew when the scale changes.
-global rawx int = 0
+global rawx f32 = 0
 
-global rawy int = 0
+global rawy f32 = 0
 
 -- The scale step owned by each held physical key, through repeats and release.
 global scaledown arr 768 i32 = arr 768 i32
@@ -1046,14 +1046,24 @@ fn rescale c ref Caps, to int = {
 
 -- The pointer in units of the frame on screen: Bedrock says it in the
 -- Display's pixels, and a frame says how many of its units one is.
-fn mapinput = {
-  let f = ref std.scene.host.snapshots[std.scene.host.visible]
-  pointerx = f32 rawx * f.frame.ux
-  pointery = f32 rawy * f.frame.uy
+-- Snap once in raster space. The arrow, the hit test and a captured
+-- control all use the scale of the frame they refer to. At the far
+-- edge the last reachable hotspot is the final pixel, never past it.
+fn coordinate pos f32, units f32, scale f32, extent int -> f32 = {
+  if !(scale > 0) then return 0
+  let last = int (f32 extent * units * scale + 0.5) - 1
+  let px = int (pos * units * scale + 0.5)
+  f32 (if px > last then last else px) / scale
 }
 
-fn localx h std.scene.host.Hit -> f32 = f32 rawx * h.ux - h.ox
-fn localy h std.scene.host.Hit -> f32 = f32 rawy * h.uy - h.oy
+fn mapinput = {
+  let f = ref std.scene.host.snapshots[std.scene.host.visible]
+  pointerx = coordinate rawx f.frame.ux f.frame.scale displayw
+  pointery = coordinate rawy f.frame.uy f.frame.scale displayh
+}
+
+fn localx h std.scene.host.Hit -> f32 = coordinate rawx h.ux h.scale displayw - h.ox
+fn localy h std.scene.host.Hit -> f32 = coordinate rawy h.uy h.scale displayh - h.oy
 
 fn pointer c ref Caps, h std.scene.host.Hit, what std.scene.PointerAction, button u32, value f32, time u64 = {
   if h.slot < 0 || h.bar != 0 then return
@@ -1206,10 +1216,12 @@ fn input c ref Caps, r InputRecord = {
     sendcomposition c r.gesture { kind = scene.MsgComposition, action = action, start = r.start, end = r.end, before = r.logical, textsize = r.textsize, text = compositiontext r }
     return
   }
-  if !cursorshown || rawx != int r.x || rawy != int r.y then host.dirty = true
+  let x = f32 r.x + f32 r.start / 65536
+  let y = f32 r.y + f32 r.end / 65536
+  if !cursorshown || rawx != x || rawy != y then host.dirty = true
   cursorshown = true
-  rawx = int r.x
-  rawy = int r.y
+  rawx = x
+  rawy = y
   mapinput ()
   if r.kind == Move then {
     host.dirty = true
