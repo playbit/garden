@@ -44,7 +44,7 @@ if [ "$TREE" = src ]; then
   graph a.store apps main tests.clicker.APP | grep -q "^tests.clicker.main $hash " ||
     fail "Clicker's selection differs from its program"
 fi
-graph a.store export main "$OUT/export" --source
+graph a.store export main "$OUT/export"
 
 list "$TREE" >"$OUT/tree.list"
 list "$OUT/export" >"$OUT/export.list"
@@ -125,7 +125,7 @@ graph leaves.store commit v theirs >/dev/null
 status=0
 "$lang" graph "$OUT/leaves.store" merge main other resolve >"$OUT/conflict" || status=$?
 [ "$status" = 3 ] && grep -q '^both binary c.tool ' "$OUT/conflict" || fail "missing binary conflict"
-graph leaves.store export resolve "$OUT/resolve" --source
+graph leaves.store export resolve "$OUT/resolve"
 [ "$(cat "$OUT/resolve/c/tool.binary.g")" = "$(printf '%064d' 2)" ] || fail "merge lost our leaf"
 cp "$leaf" "$OUT/resolve/c/tool.binary.g"
 graph leaves.store import resolve "$OUT/resolve" >/dev/null

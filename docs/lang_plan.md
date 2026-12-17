@@ -70,16 +70,6 @@ identical input. The [host driver](../lang/main.c) and the
 
 ## 3) Remaining work
 
-### Scope of checking
-
-**Decision for [structural commits](source.md#structural-commits).**
-Keep `run_tree` for explicit checks and release qualification. Remove
-it from ref advancement after [discovery is independent](source_plan.md#structural-commits).
-Reuse the existing reachable checks for code hashes and the full
-program checks for builds. Keep stack, coroutine and emitter checks
-where required. Avoid reverse dependencies, persisted validity flags
-and compiler-specific commit identities. [Comparison](measurements/source-commit.md)
-
 ### Stored syntax
 
 Preserve canonical stored spellings when editable G changes.

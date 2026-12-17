@@ -451,9 +451,8 @@ int run_find_program(
     return found;
 }
 
-/* The tree's check, lang check dir: what docs/source.md 6 asks of a
- * namespace before a commit of it may advance a ref. Three steps, each
- * run only when the one before is clean:
+/* Explicit whole-tree check for a directory or graph revision
+ * (docs/source.md 6). Stop at the first step that fails.
  *
  * 1. Every definition of the tree is a root: each resolves, and each is
  *    checked, a function without type variables or block parameters as
@@ -495,8 +494,7 @@ int run_find_program(
  * again: 180 microseconds a root with 4,000 definitions no program
  * reaches, 0.7 s for that tree, under the sanitizers. One run for all of
  * them would count their stacks together, which is no program's count.
- * The reports of a program are not printed: one line on out says what
- * was checked, nothing for none, which is how a commit checks a tree. */
+ * Print one summary for the tree. */
 int run_tree(struct checker* ck, char* after, struct out* out) {
     static uint8_t covered[DEFS_MAX];
     static uint8_t named[DEFS_MAX];
@@ -532,8 +530,6 @@ int run_tree(struct checker* ck, char* after, struct out* out) {
             return errors == UINT32_MAX ? 2 : 1;
         }
     }
-    if (out != NULL) {
-        out_printf(out, "%u definitions, %u programs\n", defs, programs);
-    }
+    out_printf(out, "%u definitions, %u programs\n", defs, programs);
     return 0;
 }

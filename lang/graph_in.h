@@ -273,24 +273,17 @@ int graph_model_load(struct graph* g, uint32_t n, const uint8_t hash[32]);
  * what every operation that reads does first. With resolve, resolved for
  * the renderers. 0, or the status said. */
 int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve);
-/* Whether the resolved canonical unit can be published or exported as one mirror. */
-int graph_mirror_valid(struct graph* g);
-/* A tree ready for a commit check, with its mirror limits validated. */
-int graph_tree_for_commit(struct graph* g, const uint8_t root[32]);
+/* Verify a stored tree and its mirror limits before advancing a ref. */
+int graph_tree_valid(struct graph* g, const uint8_t root[32]);
 /* After graph_tree_read, a read-only build needs just the unit, checker and
  * passes. It may overwrite the model and object buffers until graph_end. */
 uint8_t* graph_emit_buffer(struct graph* g, size_t bytes);
-/* g->m, edited, read as a tree: refused, with nothing changed, when its
- * text does not parse or its names are not a table, which the parser and
- * the checker said; then, with resolve, resolved for the renderers, which
- * a check that follows does not want (resolve_all resolves without
- * reporting). 0, or the status. */
-int graph_edit_read(struct graph* g, int resolve);
+/* Parse and resolve the edited model. 0, or the status said. */
+int graph_edit_read(struct graph* g);
 /* The parsed and resolved unit's objects, from its definitions to its
  * root, whose hash is set. The writer is open. 1, or 0 said. */
 int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32]);
 int graph_session_store(struct graph* g, struct session* s, int base_changed);
-int graph_merge_edit(struct graph* g, const uint8_t roots[3][32]);
 
 /* ---- the merge: lang/merge.c ------------------------------------------------------- */
 
@@ -320,18 +313,10 @@ int graph_merge_base(
 #define SUBJECT_COMMENT  2u /* a namespace's comment */
 #define SUBJECT_BINARY   3u /* a binary leaf, resolved by mirror import or deletion */
 
-/* The trees of the root namespaces roots[0], the base's (zero for the empty
- * namespace), roots[1], the head's of the lower commit hash, and roots[2],
- * the higher's, merged into g->m, read as a tree and resolved, with the
- * conflicts listed: a conflicted name holds the text of roots[ours], 1 or
- * 2. 0; or the status said, 1 for a merged tree that does not parse or
- * whose names are not a table, which no session can hold. */
-int graph_merge_tree(struct graph* g, const uint8_t roots[3][32], int ours);
-
 /* The merge of the commit o into the ref, whose head is head (zero for
  * none), with the outcomes of docs/source.md 5: nothing to do; the
- * fast-forward, once o's tree checks; the automatic commit of a clean
- * merge that checks, the ref moved to it; else the merge session s, with
+ * fast-forward to a verified tree; the automatic commit of a clean
+ * merge, the ref moved to it; else the merge session s, with
  * base the head, other o, the merged root and the conflicts, which hold
  * o's side when ours_o is set and the head's otherwise. s is NULL for none,
  * which refuses a merge that is not clean; fresh for a session the merge

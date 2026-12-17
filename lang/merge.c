@@ -33,12 +33,8 @@ struct walk_slot {
     uint8_t  used;
 };
 
-/* The walk's tables, and the tree merge's after them (struct
- * merge_tables), lie in the graph's passes, which only the compiler's runs
- * use: a merge runs one only after its walk and its tree merge, the check
- * of a fast-forward or of a clean merge's tree, and with no conflict to
- * keep reads none of the tables after it. Each entry to the merge finds
- * them in the graph it is given, one of the several a process may hold. */
+/* The walk and the tree merge use the compiler's pass memory.
+ * A merge runs no semantic checks or emitter passes. */
 struct walk_tables {
     struct walk_slot slots[WALK_SLOTS];
     uint32_t         heap[GRAPH_LOG_MAX]; /* slots, the next to pop first */
@@ -873,7 +869,9 @@ static int rebound(struct graph* g, const uint8_t roots[3][32]) {
     return 1;
 }
 
-int graph_merge_tree(struct graph* g, const uint8_t roots[3][32], int ours) {
+/* Merge the base and the two heads in hash order. Keep our side of
+ * conflicts in the editable result. A clean result is ready to store. */
+static int merge_tree(struct graph* g, const uint8_t roots[3][32], int ours) {
     struct graph_model* m = g->m;
     uint32_t            count = 0;
     merge_tables_at(g);
@@ -911,15 +909,11 @@ int graph_merge_tree(struct graph* g, const uint8_t roots[3][32], int ours) {
         }
     }
     vanish_empty(m);
-    int status = graph_edit_read(g, 1);
+    int status = graph_edit_read(g);
     if (status != 0) {
         return status;
     }
     return rebound(g, roots) ? 0 : 2;
-}
-
-int graph_merge_edit(struct graph* g, const uint8_t roots[3][32]) {
-    return graph_merge_tree(g, roots, SIDE_LO) == 0 && !conflict_count;
 }
 
 /* ---- the conflict entries ----------------------------------------------------------- */
@@ -1062,11 +1056,6 @@ static void conflict_line(
 
 /* ---- the outcomes ------------------------------------------------------------------- */
 
-static int tree_checks(struct graph* g, const uint8_t root[32]) {
-    int status = graph_tree_for_commit(g, root);
-    return status != 0 ? status : run_tree(g->ck, g->passes, NULL);
-}
-
 /* A session that is not new, moved on to the commit and its root, its
  * conflicts gone. 1, or 0 said. */
 static int session_on(
@@ -1078,7 +1067,7 @@ static int session_on(
     return graph_session_put(g, s) && conflicts_store(g, s->name);
 }
 
-/* The fast-forward: the ref moved to o, whose tree must check. */
+/* Verify the incoming tree before moving the ref to o. */
 static int forward(
     struct graph* g, const char* ref, const uint8_t o[32], struct session* s, int fresh) {
     struct commit c;
@@ -1087,10 +1076,8 @@ static int forward(
         return 2;
     }
     memcpy(root, c.root, 32);
-    int status = tree_checks(g, root);
-    if (status != 0) {
-        return status;
-    }
+    if (!graph_tree_valid(g, root))
+        return 2;
     int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
     if (w < 0 || !graph_ref_move(g, w, ref, o) || kvt_commit(&g->t, w) < 0) {
         if (w >= 0) {
@@ -1108,8 +1095,7 @@ static int forward(
 }
 
 /* The merged tree's objects written and, for a clean merge, the automatic
- * commit of the two heads and the ref moved to it: the root in root, the commit in
- * commit. 1, or 0 said. */
+ * commit of the two heads and the ref moved to it. 1, or 0 said. */
 static int merged_store(
     struct graph*      g,
     const char*        ref,
@@ -1211,32 +1197,16 @@ int graph_merge_into(
         }
     }
     int ours = (ours_o != 0) == o_lo ? SIDE_LO : SIDE_HI;
-    int status = graph_merge_tree(g, roots, ours);
+    int status = merge_tree(g, roots, ours);
     if (status != 0) {
         return status;
     }
     int clean = conflict_count == 0;
-    if (clean) {
-        /* the check reads the tree unresolved, and the store wants it
-         * resolved.
-         * Decision: a check that fails with status 2, a fault said,
-         * refuses the merge: a merge session would hold nothing to
-         * resolve, and its commit would fail the same way. */
-        int checked = 0;
-        if ((status = graph_edit_read(g, 0)) == 0) {
-            checked = run_tree(g->ck, g->passes, NULL);
-        }
-        if (status != 0 || checked == 2 || (status = graph_edit_read(g, 1)) != 0) {
-            return status != 0 ? status : 2;
-        }
-        clean = checked == 0;
-    }
     if (!clean && s == NULL) {
         conflicts_print(g->out);
         out_printf(
             g->err,
-            "lang: the merge is not clean (%u conflicts, or a tree that does not check): name a "
-            "session to make for it\n",
+            "lang: the merge has %u conflicts: name a session to resolve them\n",
             conflict_count);
         return 1;
     }

@@ -523,13 +523,8 @@ $(G_APPS:%=$(B)/obj/%.c.stamp): $(B)/obj/%.g.c.stamp: $(APP_LANG) tools/build-ap
 
 $(G_APPS:%=$(B)/obj/%.c): %: %.stamp ;
 
-# The tree's check (lang/run.c, run_tree): every definition of src/
-# resolves and is checked, the ones no program reaches too, and every
-# function named main is one a build would not refuse, under src/sys,
-# src/tests or neither. It is what
-# docs/source.md 4 asks of the commit a ref points at, and until the graph
-# holds the source, src/ is that commit. After the binaries among build's
-# prerequisites: a program that does not check is said by its own build.
+# Qualify the whole source tree for release, including definitions no
+# program reaches. Build the binaries first for program-specific diagnostics.
 $(B)/src.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) | $(B)/lang.ok $(FORMAT_G)
 	@echo "lang check $(APP_SRC)"
 	@$(APP_LANG) check $(APP_SRC)

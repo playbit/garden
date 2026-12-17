@@ -26,9 +26,8 @@ launch by published name see the [plan](source_plan.md).
 Source stores G definitions. A mutable ref such as `main`
 selects an immutable tree. A function's source hash identifies it
 and its dependencies even after the ref moves. [App discovery](#11-apps-what-a-person-or-an-agent-can-pick)
-shows declarations. Selecting one checks its program. Sections 4–7
-and 11 describe today's checked commits. [Structural commits](#structural-commits)
-are the next design for personal history.
+shows declarations. Selecting one checks its program. [Structural commits](#structural-commits)
+let unfinished programs coexist with working ones.
 
 For example, after editing Clicker, run the new revision at its old
 label. On a managed native boot `garden run tests.clicker.main main client`
@@ -336,8 +335,8 @@ store from boot to boot and the same tree in every Garden.
   own. Last-writer-wins, which is all the replicator does, is then
   always right: two Gardens never write one key. Section 5 says how the
   heads meet.
-- **Current invariant.** Advancing a local ref requires its namespace
-  to check (section 6) with the compiler doing the advance.
+- **Ref advancement** requires a [structurally valid tree](#structural-commits).
+  A ref can name a revision that fails an explicit `check` (section 6).
 - **Sessions** are uncommitted work: a base commit and a working root
   namespace, in root 1 of the same store, a plain map. The replicator
   syncs root 0 alone (docs/kvr.md), so a session stays in its Garden. A
@@ -428,9 +427,9 @@ flowchart LR
 - **What a write refuses** is a text that does not parse, and a tree
   whose names are not a table: a name defined twice in a namespace, a
   constructor of two enums of one namespace, a namespace and a
-  definition of one name, a limit passed. Then nothing is changed. A
-  reference to nothing, a type that does not fit and every other error
-  are a session's to have (section 6) and a commit's to refuse.
+  definition of one name, a limit passed. Then nothing is changed.
+  Sessions and commits can both contain missing references and type
+  errors. Use `check` for diagnostics (section 6).
 - **Move resolves references in the original session tree.** Moving a
   definition rewrites its references and those to its enum constructors.
   Moving a namespace carries its ordered entries, comments, child namespaces
@@ -485,8 +484,8 @@ flowchart LR
   the one of the lowest hash; with none, two trees imported apart, it is
   the empty namespace. When the commit merged in is the ref's head or
   below it there is nothing to do; when the ref's head is below it, or
-  the ref has no commit, the ref moves to it once its tree checks: a
-  fast-forward, which is how a ref is branched from another.
+  the ref has no commit, verify the incoming tree and fast-forward.
+  This is how a ref is branched from another.
 - **Merge is three-way over names.** The two sides' namespaces are
   compared with the base's by descending only where hashes differ: a
   namespace both heads hold alike, or that only one changed, is taken
@@ -523,24 +522,22 @@ flowchart LR
   one side `c1 c2 q p` and the other `p q c1 c2`, p would follow q and
   q p. A wrong order costs a reader a heading a line off and the
   checker nothing, so a merge does not stop for it.
-- **Then the result is read and checked.** Text hashes say who edited
-  what; only the checker says whether the two sets of edits still fit
-  together. A merged tree that does not parse or whose names are not a
-  table, a definition and a namespace of one name or a limit passed, is
-  refused and changes nothing, since no session can hold it. A
+- **Verify the resulting source.** Refuse a tree that does not parse,
+  contains a definition and a namespace of one name or exceeds a
+  representation limit. No session can hold it. A
   definition whose full form in the merged tree is not the text the
   merge took reads a bare name otherwise than its side did (decision
   37), a function `push` from one side beside a caller of the builtin
   from the other: a **rebound** conflict, which the session holds as the
   merged tree reads it.
-- **A clean merge that checks makes an automatic commit:** the merged
+- **A clean merge makes an automatic commit** with the merged
   root, the two parents, a zero clock, no author and no message. It is a
   function of its parents alone, so two Gardens that merge the same two
   heads make the same commit and need no third. When the base and both
   heads use text-only definitions, the automatic merge writes text-only
   definitions too. A Garden upgraded to bound definitions therefore
   agrees with an older Garden on the exact commit for that history.
-- **Anything else becomes a session** holding the merged namespace, with
+- **Source conflicts need a session** holding the merged namespace, with
   each conflict listed with its name and the hashes from the base and both
   heads (docs/store.md, "A conflict entry"). When both sides changed a
   name, or one changed it and the other deleted it, the session keeps our
@@ -566,7 +563,7 @@ flowchart LR
   refs (`graph_meet`, lang/merge.c): each ref another replica holds is
   merged into this Garden's ref of its name as `merge` does. Equal, or
   ours a descendant of theirs, nothing; theirs a descendant of ours, or
-  no ref of ours, ours moves to it after a check, which is how a new
+  no ref of ours, ours moves to it after structural verification, which is how a new
   Garden gets `main`; otherwise the merge above, whose automatic commit
   both Gardens make alike. A merge that is not clean makes the session
   `merge-<ref>` when one of the 16 is free, and is left for the next
@@ -597,7 +594,13 @@ private Memory. Each nonfinal piece returns `SOURCE_CONTINUE` and leaves
 the graph untouched. Verify the final digest before import.
 A new transfer can replace an abandoned one. A writer whose offset or
 digest no longer matches must restart its transfer. The 16 MiB framed limit
-covers the compiler’s full source and all namespace paths. A blob put is
+covers the canonical tree, namespace paths, binary digests and framing.
+For bound definitions the compiler budgets two extra bytes per token.
+That covers backticks on an identifier or a space after `--` in an old
+comment. Source can bound the framed size without rendering the mirror.
+For text-only history it measures the rendered files. Import still
+checks the source, token and nesting limits on the editable spelling.
+A blob put is
 always pieces, each with its offset, the blob's length and a number its
 sender picked for the put, and the source
 cell holds none of them: it hands each to the file system and answers
@@ -620,7 +623,7 @@ reply object, waiting for each `PART` to be taken before reuse. See
 | `delete name`, `move name name` | the entry removed or renamed; a move carries a definition or namespace subtree and rewrites its references throughout the session. A single definition moved across namespaces goes at the end. A persistent root's move makes another root, since a root's key is its name (docs/lang.md 3): what was kept under the old name stays there. A delete of a namespace's name removes a namespace that holds nothing |
 | `place name [after name]` | the definition moved within its namespace: after another, or to the top |
 | `check` | the session's namespace checked; the diagnostics of docs/lang.md 5 |
-| `commit message` | a commit of the session, refused unless it checks or while it holds conflicts; the ref advanced, or, when the ref moved on, the commit merged into it as `merge` does, the session the merge session if that is not clean |
+| `commit message` | Save the session on its base, then advance the ref or merge into its newer head. Source conflicts stay in the session. |
 | `merge ref where [session]` | the commit at where, a ref or a commit, merged into the ref (section 5), refused when the ref's name is a session's: nothing to do, a fast-forward, the automatic commit, or the merge session named, which without a name is a refusal |
 | `conflicts session` | a merge session's conflicts, each its kind, its name and its three text hashes |
 | `abort` | the session dropped |
@@ -629,22 +632,19 @@ reply object, waiting for each `PART` to be taken before reuse. See
 | `apps where [record]` | Browse declarations or select one program at a ref, commit or session (section 11). |
 | `build name` | the program's binary made and cached (section 10), or the diagnostics |
 
-- **A namespace checks** when every definition in it resolves and
-  types, and every function named `main` or named by a `prog` (section 11) passes the
-  whole-program checks as a program. Section 12
-  asks what to demand of what no program reaches.
-- **A put may leave a session that does not check.** An edit of several
-  definitions passes through states that do not; only the commit is
-  held to the invariant.
+- **An explicit check** verifies resolution and types across the tree.
+  Each `main` and each function named by a `prog` must pass whole-program
+  checks. Section 12 covers definitions no program reaches.
 - **Where an operation reads** is a session by its name, a ref by its
   name, which is its head, or a commit by the 64 digits of its hash. A
   session never has a ref's name, so a name is one or the other.
-- **A commit is refused** when the session does not check, with the
-  diagnostics; while it holds conflicts; and when its root is its
-  base's and it is not a merge session, since there is nothing to
-  commit. Nothing is changed by a refusal. When the ref no longer holds
-  the session's base, the commit is written beside it and merged into
-  the ref.
+- **Commit** verifies the tree and refuses unresolved source conflicts
+  or an unchanged root outside a merge. If the ref moved, commit the
+  draft on its original base and merge that commit into the new head.
+  For example, a draft may return `sheet.COLOR` as a string while its
+  base still declares an integer. If the head changed the constant to
+  a string, the merged revision can pass `check` even though the draft
+  commit fails it. Competing edits to the constant require resolution.
 - **On the Mac** the operations are `lang graph <store> <operation>`,
   the store a file that holds a key-value store's bytes
   (docs/store.md), read whole, written back whole through a rename
@@ -697,7 +697,7 @@ A successful PUT returns the tree hash for the next request.
   commits it, so an import is an ordinary commit and a directory edited
   while the graph moved on is an ordinary merge. On success it exports
   the resulting commit into the directory and records that revision in `.base`.
-  The commit checks the imported root in the same graph operation. If another
+  Commit verifies the expected session root in the same graph operation. If another
   writer replaced it, the command asks for a retry and leaves the local files
   intact. A later ref advance cannot change the export. Before writing the
   accepted revision back, Garden takes the directory's exclusive lock and
@@ -1054,7 +1054,7 @@ state flags.
 | Question | What establishes it |
 |---|---|
 | Are the objects intact? | Verify their encoding, hashes and references. Retain the originals even if the current compiler cannot interpret them. |
-| Can I edit this revision? | Parse the stored definitions, reconstruct their names and verify their canonical forms and bindings. An unresolved reference can remain in a draft. |
+| Can I edit this revision? | Parse the stored definitions, reconstruct their names and verify their canonical forms and bindings. An unresolved reference can remain in history. |
 | Can this compiler build the program? | Check the program and the definitions it reaches, including required builtin implementations. Executable admission and grants still apply separately. |
 
 A [namespaced declaration](lang.md#the-abi-generated) remains readable
@@ -1065,15 +1065,15 @@ reports `E032`. An independent program can still build. If a merge
 removes the declaration and leaves a personal call, the check reports
 `E007` at that call.
 
-Today a failed semantic check can leave a repair session with **zero
-name conflicts**. Show its diagnostics too. The [commit change](source_plan.md#structural-commits)
-below removes this case.
+The merge advances the ref even when that call remains. Repair the
+caller in a new edit based on the merged revision.
+
 If the reader cannot verify the old syntax, keep the original objects
 and use a [compatible reader](lang_plan.md#stored-syntax) for recovery.
 
 ### Structural commits
 
-**Milestone 12 design.** Source records what people write. The compiler
+**Milestone 12.** Source records what people write. The compiler
 determines what they can run. I can save an unfinished game, merge a
 Garden update and keep drawing in Sketch. I can open the same game
 on another machine after sync and fix it there.
@@ -1206,10 +1206,11 @@ are cited by the build and tests. [Remaining work](source_plan.md)
    stay fixed. Two functions differing only in local names share a code hash.
    Changing a function's behavior changes exactly the programs that reach it.
 3. [Merge tests](../lang/test/graph_test.c) cover disjoint definitions,
-   same-name conflicts and refusal to commit a clean but ill-typed
-   merge. Two concurrent three-definition appends stay grouped in the
-   same order on both peers. Moving a definition preserves the other
-   side's edit at the new location. [L4](measurements/l4-merge.md)
+   same-name conflicts and clean merges with missing targets.
+   Check those targets at the saved revision. Two concurrent
+   three-definition appends stay grouped in the same order on both peers.
+   Moving a definition preserves the other side's edit at the new location.
+   [L4](measurements/l4-merge.md)
 4. Concurrent `main` commits on two linked Gardens converge on the
    same merge commit. [G1](measurements/g1-source-cell.md)
 5. Preserve role recipes through init, including cell output, exit
@@ -1356,7 +1357,7 @@ Decisions 11–53 can be revisited.
     of its parents**, so that last-writer-wins never drops a commit and
     two Gardens converge without a coordinator.
 15. **C init owns the binary cache.** [Offline G boot](system.md#use-the-existing-storage) only reads it.
-16. **The source cell is the compiler.** A put must parse and check, so
+16. **The source cell is the compiler.** A put must parse and resolve names, so
     the graph's holder needs the front end; one cell then holds the
     build port.
 17. **Separate the installed first cell from the selected root.**

@@ -1426,6 +1426,16 @@ big:
     return 0;
 }
 
+/* Reading back the canonical unit below bounds its mirror. Short names
+ * remove text, choose_aliases budgets both bytes and tokens against the
+ * stored form, and EDIT_BYTES_MAX includes the backticks. Charge every
+ * namespace for the longest path, a binary digest and the frame padding. */
+_Static_assert(
+    EDIT_BYTES_MAX
+            + NS_MAX * (sizeof(struct source_file) + PATH_BYTES + sizeof ".binary.g" + 65 + 7)
+        <= SOURCE_IMPORT_MAX,
+    "the framed files of a canonical tree fit an import");
+
 /* Store the resolved definitions and their namespaces, children before parents. */
 int graph_tree_store(struct graph* g, enum source_format format, uint8_t root[32]) {
     struct unit* u = &g->u;
@@ -1466,6 +1476,8 @@ int graph_read_loaded(struct graph* g, int resolve) {
     if (!g->m->bound_defs) {
         if (resolve) {
             resolve_all(g->ck, NULL, NULL);
+            if (g->ck->errors)
+                return 2;
         }
         return 0;
     }
@@ -1502,11 +1514,9 @@ int graph_tree_read(struct graph* g, const uint8_t root[32], int resolve) {
     return model_load(g, root) ? graph_read_loaded(g, resolve) : 2;
 }
 
-/* The edited model read as a tree: refused, with nothing changed, when its
- * text does not parse or its names are not a table, which the parser and
- * the checker said; then, with resolve, resolved for the renderers. 0, or
- * the status. */
-int graph_edit_read(struct graph* g, int resolve) {
+/* Parse the edited model, check its names and resolve its references
+ * for storage. Leave missing names in the text for a later check. */
+int graph_edit_read(struct graph* g) {
     if (!unit_make(g)) {
         return 2;
     }
@@ -1519,7 +1529,7 @@ int graph_edit_read(struct graph* g, int resolve) {
     if (check_begin(g->ck, &g->u) != 0) {
         return 1;
     }
-    if (resolve && !graph_source_resolve(g)) {
+    if (!graph_source_resolve(g)) {
         return g->ck->errors ? 1 : 2;
     }
     return 0;
@@ -1544,9 +1554,11 @@ static void binary_path(
     strcat(path, ".binary.g");
 }
 
-/* A mirror is every namespace's file and a .binary.g file a binary
- * namespace, each framed within one import. */
-int graph_mirror_valid(struct graph* g) {
+/* graph_read_loaded verified the canonical form of bound definitions.
+ * Text-only history can grow when formatted, so measure its actual files. */
+static int mirror_fits(struct graph* g) {
+    if (g->m->bound_defs)
+        return 1;
     struct unit* u = &g->u;
     uint64_t     bytes = 0;
     for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
@@ -1570,19 +1582,10 @@ large:
     return 0;
 }
 
-/* A commit or fast-forward must admit the actual export of an older tree.
- * Restore the fresh checker so run_tree can report unresolved names. */
-int graph_tree_for_commit(struct graph* g, const uint8_t root[32]) {
-    int status = graph_tree_read(g, root, 0);
-    if (status)
-        return status;
-    uint32_t n = NS_ROOT + 1;
-    while (n < g->u.ns_count && !g->u.nss[n].is_binary)
-        n++;
-    if (n == g->u.ns_count)
-        return 0;
-    resolve_all(g->ck, NULL, NULL);
-    return !g->ck->errors && graph_mirror_valid(g) && check_begin(g->ck, &g->u) == 0 ? 0 : 2;
+/* An existing root, including one received from another Garden, must
+ * pass the same binding and mirror checks as a newly written tree. */
+int graph_tree_valid(struct graph* g, const uint8_t root[32]) {
+    return graph_tree_read(g, root, 1) == 0 && mirror_fits(g);
 }
 
 /* The objects of the unit, parsed and resolved, into the store, those it
@@ -1623,14 +1626,8 @@ int graph_session_store(struct graph* g, struct session* s, int base_changed) {
 
 /* The work memory, aligned as malloc aligns: the checker and
  * after it the passes, model, object buffers, closure walk, recursive
- * member cache and unit. Each part is
- * rounded to 16 bytes. The passes are the compiler's, for the tree's
- * check (a commit, a merge, check) and a hash, and they hold too the
- * merge's tables (graph_merge_bytes) and the text a put or a replace-all
- * brings (g->text), neither live while a pass runs: a put or a replace-all
- * runs none, and a merge runs one only after its walk and its tree
- * merge, and then only with no conflict to keep, so that nothing reads
- * its tables after it. */
+ * member cache and unit. Each part is rounded to 16 bytes. Merges reuse
+ * the pass memory for their tables, puts and replacements for text. */
 struct work_layout {
     size_t source, m, def, obj, walk, cache, unit;
 };
@@ -1641,7 +1638,7 @@ static struct work_layout work_layout(void) {
         passes = run_pass_bytes(RUN_HASH);
     }
     /* A source walk may run beside an edit or merge. Compiler passes run
-     * after that walk, and a merge resolves the tree again before storing it.
+     * after that walk. A merge stores the tree it has already resolved.
      * The recursive-member read cache lives for the full transaction. */
     size_t editing = graph_merge_bytes();
     if (sizeof(struct graph_model) > editing)
@@ -2037,7 +2034,7 @@ static int session_tree(struct graph* g, const char* session, struct session* s)
 
 /* The edited model as the session's tree. */
 static int write_model(struct graph* g, struct session* s) {
-    int status = graph_edit_read(g, 1);
+    int status = graph_edit_read(g);
     return status != 0 ? status : graph_session_store(g, s, 0);
 }
 
@@ -2589,13 +2586,10 @@ static int commit(
     }
     memcpy(parents, s.base, 32);
     memcpy(parents + 32 * has_base, s.other, 32);
-    int status = graph_tree_for_commit(g, s.root);
-    if (status != 0) {
-        return status;
-    }
-    if ((status = run_tree(g->ck, g->passes, NULL)) != 0) {
-        return status;
-    }
+    /* If the head moved, preserve the draft as a child of its actual
+     * base and merge that commit into the new head. */
+    if (!graph_tree_valid(g, s.root))
+        return 2;
     int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
     if (w < 0) {
         out_printf(g->err, "lang: the store has no writer (%lld)\n", (long long)w);
@@ -2880,7 +2874,7 @@ int graph_export(
     if (status != 0) {
         return graph_end(g, status);
     }
-    if (kind == GRAPH_EXPORT_MIRROR && !graph_mirror_valid(g))
+    if (kind == GRAPH_EXPORT_MIRROR && !mirror_fits(g))
         return graph_end(g, 2);
     memcpy(base, w.commit, 32);
     struct unit* u = &g->u;
