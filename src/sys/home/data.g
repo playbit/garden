@@ -11,9 +11,11 @@
 -- the sample.
 global live bool = false
 
--- A root-supplied Home link has inspection and Source, without cell
--- management. The gateway enforces this independently of the UI.
-global inspectonly bool
+-- The packaged Home can manage cells. A source-selected Home can
+-- preview drafts with a verified gateway. The gateway checks each request.
+global management bool
+
+global preview bool
 
 -- What a part of the tables is while it comes from the gateway: not asked
 -- for yet, asked for, filled, or refused (its answer said why).

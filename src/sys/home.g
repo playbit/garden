@@ -10,6 +10,7 @@
 -- UI and display can send simultaneously when a pointer crosses into Home
 -- while its next presentation is queued. Each drains its own inbox.
 fn main boot rchan std.gateway.Boot = {
+  data.management = true
   var first = select {
     recv boot m => try m
     default => panic "home: FAILED: select the Home role with home=<cell>\n"
@@ -57,7 +58,7 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   var h = std.gateway.Home { out = clone out, inbox = clone inbox }
   var gateway = try recv boot
   if let tx = gateway.send then if let rx = gateway.recv then {
-    data.inspectonly = gateway.cell == 0xFFFFFFFF
+    data.preview = gateway.cell != 0xFFFFFFFF
     h.gateway = Some std.gateway.Gateway { tx, rx }
   }
   if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"

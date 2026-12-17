@@ -12,6 +12,7 @@ fn main = {
   use sys.home.sign_in std.scene
   var name = arr 32 byte
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name
+  data.management = true
   data.begin ()
   push data.threads data.Thread { state = data.Open }
   home.selected = home.PageCell

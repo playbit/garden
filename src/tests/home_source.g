@@ -111,11 +111,11 @@ fn reusedslot = {
 fn runtimebuilt = {
   use sys.home.editor sys.home sys.home.data
   let result = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
-  data.inspectonly = true
+  data.management = false
   editor.phase = editor.Building
   editor.answer 0 result ""
   assert editor.phase == editor.Editing && home.real.ends editor.message result[0..64]
-  data.inspectonly = false
+  data.management = true
   editor.phase = editor.Building
   editor.answer 0 result ""
   assert editor.phase == editor.Choosing && data.same editor.digest result[0..64]
@@ -263,12 +263,33 @@ fn continuedheader first str = {
   assert wrapped.code && seen == 2
 }
 
+-- A source-selected Home can only start a draft. Exercise all four
+-- linked START shapes through the public encoders.
+fn permissions = {
+  use sys.gateway.home std.gateway
+  let tx, rx = channel std.scene.Msg 4
+  var g = gateway.Gateway { out = tx, inbox = rx }
+  let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  let start = u32 gateway.MsgStart
+  assert !home.allowed start (encode (arr 272 byte))
+  assert gateway.launch (ref g) "notes.main" "main" "" (arr 32 byte)
+  assert !home.allowed start (gateway.payload (try recv g.inbox))
+  assert gateway.launch (ref g) "" hash "" (arr 32 byte)
+  assert !home.allowed start (gateway.payload (try recv g.inbox))
+  assert gateway.restart (ref g) "notes.main" "main" hash 7 11
+  assert !home.allowed start (gateway.payload (try recv g.inbox))
+  assert gateway.launch (ref g) "notes.main" "main" "home-main" (arr 32 byte)
+  assert home.allowed start (gateway.payload (try recv g.inbox))
+  assert !home.allowed (u32 gateway.MsgStop) "" && !home.allowed (u32 gateway.MsgPause) ""
+  assert !home.allowed (u32 gateway.MsgResume) "" && !home.allowed (u32 gateway.MsgBinaries) ""
+}
+
 -- A thread query arrives after the first fragment of a namespace
 -- replacement. Home finishes sending the text before it can reply.
 fn fragmented = {
   use sys.gateway.home std.gateway
   home.attach false
-  assert !home.allowed (u32 gateway.MsgStart) ""
+  permissions ()
   var port = sys.gateway.Output { homeGeneration = home.generation }
   var out = sys.gateway.Output { homeGeneration = home.generation }
   var part = arr 4000 byte

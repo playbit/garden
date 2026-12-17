@@ -846,7 +846,10 @@ Init delivers restricted grants directly to the recipient.
 
 - The gateway gets Instance READ, a read clone of scene inspection Memory
   and a channel to Source when present. An agent port adds Input WRITE.
-  Home can inspect and edit through its link without operator controls.
+  Home can inspect and edit through its link. After confirmation, a
+  verified gateway can also start a [disposable draft](m6.md#3-the-gateway)
+  for Home. Init names that gateway to Home while withholding a management
+  identity from Home on the other end.
 - On the source desktop, application management requires the
   [verified compiler grant](source-build.md#the-private-compiler-endpoint)
   and an authenticated build of the image's gateway. Otherwise HALT is
