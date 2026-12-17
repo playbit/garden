@@ -163,6 +163,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   if op.id == input.YIELD_TASK || op.id == input.SEND_WORD then return invoke f s symbol op.imm op.ty
   if op.ty == BOOL then {
     put s (aggregate.literal f s 0)
+    if op.id == input.SELECT_SENT then return invoke f s symbol 1 BOOL
     put s (aggregate.literal f s 0)
     return invoke f s symbol 3 BOOL
   }
