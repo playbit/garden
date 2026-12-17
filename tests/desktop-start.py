@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """G4 checked launch, label ownership and clipboard lifetime on a Mac desktop."""
 import argparse
-from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -62,9 +61,6 @@ def exercise(profile, native=False):
     }
     panic "test: replacement failed"
   }""") + "\npersist fail_next int\n")
-    bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
-    source = (ROOT / "src/c/source.binary.g").read_text().strip()
-    (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
     # Seed an actual conversation in the named child table used before G4
     # session recovery. A direct start with the same printed path misses it.
     home = tree / "sys/home.g"
@@ -79,7 +75,7 @@ fn seed tx wchan int = {
     (tree / "system.g").write_text("""persist seeded bool
 
 fn main ready wchan int = {
-  bedrock platform.BEDROCK
+  bedrock sys.platform.BEDROCK
   let tx, rx = channel int
   let _ = try spawn prog helper tx
   assert try recv rx == 1
@@ -91,7 +87,7 @@ fn main ready wchan int = {
     seeded = true
     commit seeded
   }
-  sys.desktop.root.run ready (binary platform.SOURCE)
+  sys.garden.main ready
 }
 
 fn helper tx wchan int = {

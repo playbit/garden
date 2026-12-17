@@ -146,8 +146,7 @@ def exercise(tmp):
         shutil.copy("src/std/text/inter.g", tree / "std/text")
         source = sha256((BUILD / "apps/source.bin").read_bytes()).hexdigest()
         bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
-        (tree / "platform.g").write_text(
-            f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
+        shutil.copyfile("src/sys/platform.g", tree / "platform.g")
         garden("src", "import", tree)
         root, code = re.findall(r"[0-9a-f]{64}", garden("src", "hash", "main", "system.main"))
         stage = garden("stage", root)

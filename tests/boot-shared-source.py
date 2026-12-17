@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Boot an unpublished-to-this-disk G4 revision by one hash, after gmake."""
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
 import argparse
 import os
 from pathlib import Path
@@ -85,8 +84,7 @@ def exercise(tmp, package):
     env = dict(os.environ, GARDEN_PROFILE=str(tmp), GARDEN_SOURCE_PEER=str(publisher))
     tree = tmp / "src"
     shutil.copytree(ROOT / "tests/fixtures/g4", tree)
-    bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
-    (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
+    shutil.copyfile(ROOT / "src/sys/platform.g", tree / "platform.g")
     child = tree / "child.g"
     root = tree / "system.g"
 
@@ -273,7 +271,7 @@ def exercise(tmp, package):
         assert garden(b, "roots") == after
         garden(b, "halt")
 
-        (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
+        shutil.copyfile(ROOT / "src/sys/platform.g", tree / "platform.g")
         root.write_text(root.read_text().replace("  try send ready 1",
                         '  write "init: G root ready\\n"\n  if cpuTicks () > 0 then panic "unready"\n  try send ready 1'))
         edition = tree / "edition.g"

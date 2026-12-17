@@ -394,10 +394,18 @@ C_APPS := $(patsubst %.c,%,$(sort $(wildcard apps/*.c tests/*.c)))
 $(B)/c-entries.ok: $(C_APPS:%=$(B)/%.bin) tools/c-entries.py check-c-entries
 	@python3 tools/c-entries.py $@ $(filter %.bin,$^)
 
+# Only the native inputs to sys.garden.main follow the build target.
+# Recheck even when switching back to an older, already built target.
+src/sys/platform.g: $(B)/bedrock $(B)/apps/source.bin tools/platform-inputs.py check-c-entries
+	@python3 tools/platform-inputs.py $@ $(wordlist 1,2,$^)
+
 # The compiler discovers main functions in unformatted source too. GNU make
 # remakes this include before it selects the binaries for an image or program.
 SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( -type f -o -type d \) -not -path '*[ %]*' -print)
-ifneq ($(filter build test test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
+# Publish the graph before parallel host tests snapshot src/. Keep the
+# standalone app.env repair independent of all application binaries.
+ifneq ($(filter build test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok

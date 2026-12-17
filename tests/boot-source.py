@@ -130,8 +130,7 @@ def exercise(tmp, name, packaged):
         hash_only_activation(name + "-legacy", env)
         tree = tmp / "src"
         shutil.copytree(ROOT / "tests/fixtures/g4", tree)
-        bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
-        (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
+        shutil.copyfile(ROOT / "src/sys/platform.g", tree / "platform.g")
         manage()
         gateway = packaged / "apps/gateway.g.bin"
         if not gateway.exists():
@@ -274,7 +273,7 @@ def exercise(tmp, name, packaged):
         garden("src", "build", "system.main")  # Export for another Bedrock is still valid.
         assert "Bedrock" in garden("stage", wrong_bedrock, ok=False)
         assert garden("roots") == slots
-        (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
+        shutil.copyfile(ROOT / "src/sys/platform.g", tree / "platform.g")
         root_text = (ROOT / "tests/fixtures/g4/system.g").read_text()
         root.write_text("persist witness int in shared\n" + root_text.replace(
             "  try send ready 1", "  try send ready witness"))
@@ -395,9 +394,9 @@ fn app = {
         shutil.copytree(ROOT / "src", tree, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("tests", "c", ".base"))
         root.write_text("""fn main ready wchan int = {
-  bedrock platform.BEDROCK
+  bedrock sys.platform.BEDROCK
   let _ = spawn coro finish ()
-  sys.desktop.root.run ready (binary platform.SOURCE)
+  sys.garden.main ready
 }
 
 fn finish = {
@@ -407,8 +406,7 @@ fn finish = {
         child.write_text(child_text)
         source = (ROOT / "src/c/source.binary.g").read_text().strip()
         assert source == sha256((BUILD / "apps/source.bin").read_bytes()).hexdigest()
-        platform = tree / "platform.g"
-        platform.write_text(platform.read_text() + f'const SOURCE str = "{source}"\n')
+        platform = tree / "sys/platform.g"
         # Ask for the tree at Home's selected ref alongside the namespace.
         # Record the full hashes behind Home's abbreviated inspector values.
         real = tree / "sys/home/real.g"

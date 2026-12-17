@@ -388,6 +388,10 @@ and a thread query during a 35-message namespace save.
 
 ## Keep a development Garden on this Mac
 
+For a disposable installation that boots the editable desktop, follow
+[Boot Home from a local G root](#boot-home-from-a-local-g-root).
+Keep existing development profiles on the binary boot.
+
 After `gmake`, run `./run.sh dev`. Open Source in Home to edit a program.
 The first launch imports a copy of this checkout's `src/` before opening
 Home. Personal `main` and `upstream` start at the same commit. Reopening
@@ -587,8 +591,7 @@ name=g4-local-$(date +%s)
 export GARDEN_PROFILE=$(mktemp -d)
 tree=$(mktemp -d)
 cp tests/fixtures/g4/*.g "$tree/"
-bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
-printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
+cp src/sys/platform.g "$tree/platform.g"
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
 garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
 garden src import "$tree"
@@ -625,79 +628,98 @@ disk boots current twice, then boots good and prints the first edition.
 
 ### Boot Home from a local G root
 
-After `gmake`, put the Bedrock and Source digests and a root function
-beside a copy of the libraries. A management boot imports them. The hash
-names the whole desktop, including Home, Source, the gateway, vault, clipboard and GPU relay.
-Use the profile's `disk.img` outside the guest share so the runner can
-[authenticate the staged builds](source-build.md#the-private-compiler-endpoint)
-on the next boot.
+Run `gmake` for the Mac target. The distributed graph contains
+[`sys.garden.main`](../src/sys/garden.g). Only the [native digests](source.md#c-content-leaves)
+come from the build. Edit the entry in Source like any other function.
+
+Run `python3 tests/installed-garden.py` on its own in this checkout.
+The test rebuilds the image and runner manifest. Another VM starting
+during that rebuild can lose access to the compiler.
+It selects an edited entry, moves `main` again, saves a draft and checks
+the selected build and all three revisions across two boots.
+
+**Keep existing profiles on `./run.sh dev`.** The test also boots the
+checkout roles on this same test disk with networking and the host agent
+off. These differences prevent a transparent switch.
+
+| What you open | Checkout roles | Installed desktop |
+|---|---|---|
+| Home conversations | Independent Home under its binary path | [Named child](system.md#two-ways-to-start-a-program) under `#system`. The checkout thread reappears on a checkout boot. |
+| Source and independently started programs | Source uses `source`. The test starts a counter under `visits`. | The same Source graph and counter reopen under the same labels. |
+| Blobs and local model | The filesystem serves uploaded blobs. The model can start when its weights are available. | Neither role is wired. A checkout blob outside the retained catalog is unavailable here. |
+| Operator and Home | Home can request program starts. | The verified operator can start programs and choose a build. Home has inspection and Source access. The managed desktop also starts the vault. |
+
+[Drawings in Home](#drawings-in-home) uses a separate entry and named
+filesystem. Neither boot above verifies that workspace.
+
+Start with an **empty disposable profile** outside the guest share. Keep
+its `disk.img` and [build-cache key](source-build.md#the-private-compiler-endpoint)
+together. Stop on any error. Import a copy because the mirror writes
+`.base` and exports the committed files back into its directory.
 
 ```sh
 name=g4-home-$(date +%s)
 export GARDEN_PROFILE=$(mktemp -d)
-mkfile -n 512m "$GARDEN_PROFILE/disk.img"
+mkfile -n 1g "$GARDEN_PROFILE/disk.img"
 ln -s "$GARDEN_PROFILE/disk.img" "_build/$name.store.img"
-tree=$(mktemp -d)
-cp -R src/prelude.g src/std.g src/std src/sys.g src/sys "$tree/"
-bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
-printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
-printf 'const SOURCE str = "%s"\n' "$(cat src/c/source.binary.g)" >> "$tree/platform.g"
-cat > "$tree/system.g" <<'G'
-fn main ready wchan int = {
-  bedrock platform.BEDROCK
-  sys.desktop.root.run ready (binary platform.SOURCE)
-}
-G
+cp -R src "$GARDEN_PROFILE/src"
+rm -f "$GARDEN_PROFILE/src/.base"
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
 garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
-garden src import "$tree"
-desktop=$(garden src hash main system.main | cut -d' ' -f1)
-garden halt
-garden boot background=1 network=0 "$desktop"
+garden src import "$GARDEN_PROFILE/src"
+revision=$(cat "$GARDEN_PROFILE/src/.base")
+garden src merge upstream "$revision"
+garden src abort mirror
+garden src show "$revision" sys.garden.main
+desktop=$(garden src hash "$revision" sys.garden.main | cut -d' ' -f1)
+garden stage "$desktop"
+garden activate "$desktop"
 ```
 
-The CLI stages a missing selection on this disk and streams the console
-until interrupted. Under This instance, open `#gateway` to see
-the gateway’s read-only Instance. The GPU relay is `#gpu` and the session
-clipboard is `#clipboard`.
-For unnamed children the number in parentheses is the slot in `garden cells`.
-Open Source and select `sys.desktop.root.run` to read its stored definition.
-Close the window or interrupt the foreground command.
-Repeat with `garden boot background=1 network=0 buildport=0 "$desktop"`
-to require the stored build. A bare hash runs headless.
-
-For a managed boot of the staged hash, use the same profile and name.
-The gateway can answer ping before Home starts, so wait for the root to
-confirm presentation before inspecting the desktop.
+This first installation starts `main` and `upstream` at the same commit.
+Activation restarts the instance. A gateway ping can precede Home's
+first frame. Wait for confirmation, then reopen the same disk with
+no binaries or hash. The running `current` and `good` should name the
+selected desktop with zero attempts.
 
 ```sh
-garden boot offscreen=1 service=0 network=0 system="$desktop"
 console="_build/$name.console"
 tries=100
-while ! grep -q 'init: G root ready' "$console" && [ "$tries" -gt 0 ]; do
+while ! grep -q 'init: G root ready, current copied to good' "$console" && [ "$tries" -gt 0 ]; do
   sleep 0.1
   tries=$((tries - 1))
 done
-if grep -q 'init: G root ready' "$console"; then
+if grep -q 'init: G root ready, current copied to good' "$console"; then
+  garden roots
+  garden halt
+  garden boot background=1 service=0 network=0
   garden cells
-  garden tree
-  garden shot -f "_build/$name.png"
 else
   tail "$console" >&2
 fi
-garden halt
 ```
 
-The gateway also serves a managed VM after `garden activate "$desktop"`.
-A ping can succeed while the display sleeps. Confirmation still waits
-for Home's frame. With the matching local gateway, use `garden src build`
-and `garden start HASH LABEL [client]` on this boot. With `buildport=0`,
-an edited gateway or a different build-cache key, the desktop keeps
-inspection, Source and halt without application management.
+In Home, open Source and select `sys.garden.main`. Inspect `#gateway`
+under This instance to see its read-only Instance. Use `garden tree`
+or `garden shot -f "_build/$name.png"` after presentation. On a later
+launch use just `garden boot background=1 service=0 network=0` with
+the same profile and name. Keep the foundation and compiler grants
+compatible. To [update source](#update-development-source) separately,
+use `garden src` for this instance in place of `devsrc`.
+
+For a one-off trial, halt first and use `garden boot offscreen=1 service=0
+network=0 system="$desktop"`. A foreground `garden boot background=1
+network=0 "$desktop"` stages a missing hash and streams the console.
+Add `buildport=0` to require the stored build. A bare hash runs headless.
+
+With the verified gateway, use `garden src build` and
+`garden start HASH LABEL [client]`. With `buildport=0`, an edited gateway
+or a different build-cache key, the desktop keeps inspection, Source
+and halt without application management.
 
 After the activated desktop confirms, an operator can stage the next
 system without stopping it. Resolve the entry at the reviewed commit with
-`garden src hash COMMIT system.main`. Use the first hash from that output.
+`garden src hash COMMIT sys.garden.main`. Use the first hash from that output.
 Inspect current and trial before approving the replacement with the
 `if=` value printed by `roots`.
 
