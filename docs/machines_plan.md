@@ -231,8 +231,9 @@ or an explicitly supplied service. An entirely disconnected installation
 continues locally and can take an update on reconnection or by local
 transfer. Use [authorized management](#managing-an-instance) and
 [local selection](source_plan.md#choosing-a-system-build). On a
-compiler-free target, demonstrate [preparation on an authorized Mac](lang_plan.md#where-to-compile)
-and admission of the result on the Pi. The ref
+compiler-free target, demonstrate [preparation on an authorized Mac](lang_plan.md#where-to-compile),
+then [fetch and admit the result](sharing_plan.md#reusing-a-build-from-another-machine)
+on the Pi with the Mac offline. The ref
 alone cannot authorize executable bytes or expand the installed grants.
 
 **Show what actually runs.** Distinguish the desired revision, locally

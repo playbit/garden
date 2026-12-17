@@ -202,15 +202,23 @@ store. Keep its approved identity and grants with the foundation.
 Share identical bytes across versions. Compare boot reads, memory,
 retained bytes and cold build cost against the bundled toolkit.
 
-**Experiment.** Let RPi5-a ask an authorized Mac to compile the same
-immutable source for the Pi. Use the ordinary preparation path. Supply
-only approved inputs and bind the result to the request, target,
-toolchain, runtime and output digest. The Pi must verify who built it,
-check compatibility and admit it locally. A digest alone cannot show
-that a binary implements the reviewed source. Keep cache keys, grants
-and boot choice local. Compare local and remote results and costs.
-Disconnect mid-build and reject a stale or mismatched reply. Once
-installed, start the result with the Mac offline.
+**Prepare ahead or on demand.** I can ask my Mac to prepare every new
+[eligible entry](lang.md#definitions) in the source I know for RPi5-a.
+This can include ordinary helpers. Start with selected refs and targets,
+then measure the whole visible graph. After commit, check affected entries
+from an immutable snapshot, including callers of a changed dependency.
+Keep this optional work off the commit path. One broken entry cannot
+block the others. Bound CPU and storage, allow cancellation and serve
+interactive requests first.
+
+Use [ordinary preparation](source_plan.md#preparing-the-selected-function)
+for both. Coalesce compatible builds by code and toolchain under the
+requested target and recipe. A comment edit can reuse code while still
+requiring a new checked source association. Warming a cache grants no
+permission to publish, install or run anything. Compare work, bytes
+retained, time saved on later opens and builds never used. Try
+[reuse with the Mac offline](sharing_plan.md#reusing-a-build-from-another-machine)
+before adding a remote compiler service or a persistent entry index.
 
 #### Share physical pages where it pays
 
