@@ -147,6 +147,7 @@ static uint8_t gateway_code[32], vault_code[32], clipboard_code[32];
 static struct {
     int64_t  ready, replies, halt, home_writer, handoff;
     bool     confirmed, managed;
+    uint8_t  running[32]; /* launch binding, independent of the next selection */
     uint32_t home_index;
     uint64_t home_incarnation;
 } system_root;
@@ -5448,15 +5449,32 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     return 0;
 }
 
-/* Only a verified gateway on the confirmed current system can replace
- * trial. Never overwrite the slot running an explicit trial or recovery. */
-static bool live_stage(void) {
+/* A stays in good even after the operator chooses B. Only a verified
+ * gateway on a confirmed current boot may manage the next selection. */
+static bool live_boot_owner(void) {
     return system_root.managed && system_root.confirmed && root_slot == SYS_BOOT_SLOT_CURRENT
-        && slot_root(SYS_BOOT_SLOT_CURRENT) && slot_root(SYS_BOOT_SLOT_GOOD)
+        && slot_root(SYS_BOOT_SLOT_GOOD)
+        && !memcmp(system_root.running, slot_at(SYS_BOOT_SLOT_GOOD)->binding, 32);
+}
+
+/* The sole writer holds this request through commit. A stage reviews a
+ * Source hash. A choice additionally binds the actual launch and names
+ * the exact build, even for a rebuild of the same Source hash. */
+static bool reviewed(const struct init_request* q) {
+    struct sha256 review;
+    uint8_t       digest[32];
+    sha256_init(&review);
+    if (q->kind == INIT_CHOOSE)
+        sha256_update(&review, system_root.running, 32);
+    sha256_update(&review, q->hash, 32);
+    sha256_update(&review, slot_at(SYS_BOOT_SLOT_CURRENT), sizeof(struct sys_boot_slot));
+    sha256_update(&review, slot_at(SYS_BOOT_SLOT_TRIAL), sizeof(struct sys_boot_slot));
+    sha256_final(&review, digest);
+    return !memcmp(q->expected, digest, sizeof digest)
         && !memcmp(
-               slot_at(SYS_BOOT_SLOT_CURRENT),
-               slot_at(SYS_BOOT_SLOT_GOOD),
-               sizeof(struct sys_boot_slot));
+            slot_at(SYS_BOOT_SLOT_CURRENT),
+            slot_at(SYS_BOOT_SLOT_GOOD),
+            sizeof(struct sys_boot_slot));
 }
 
 static int64_t stage(const struct init_request* q, uint8_t root[32]) {
@@ -5465,19 +5483,8 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
     if (made < 0 || !slots_map())
         return made < 0 ? made : SYS_E_FULL;
     if (q->kind == INIT_STAGE_SOURCE) {
-        if (q->flags == INIT_STAGE_IF) {
-            /* The sole writer holds this request through stage_write.
-             * Nested requests during a build cannot change the slots. */
-            struct sha256 review;
-            uint8_t       digest[32];
-            sha256_init(&review);
-            sha256_update(&review, q->hash, sizeof q->hash);
-            sha256_update(&review, slot_at(SYS_BOOT_SLOT_CURRENT), sizeof h);
-            sha256_update(&review, slot_at(SYS_BOOT_SLOT_TRIAL), sizeof h);
-            sha256_final(&review, digest);
-            if (memcmp(q->expected, digest, sizeof digest))
-                return INIT_E_CHANGED;
-        }
+        if (q->flags == INIT_STAGE_IF && !reviewed(q))
+            return INIT_E_CHANGED;
         h.version = SYS_BOOT_SLOT_SOURCE;
         memcpy(h.root, q->hash, 32);
         staging = &h;
@@ -5530,9 +5537,50 @@ static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes)
     return res;
 }
 
-/* The boot request reaches good before any selected program, with the
- * only boot writer. Check the whole closure from committed snapshots.
- * A failed read must not repair or retire anything in the cache. */
+/* Check the whole closure from committed snapshots. A failed read
+ * must not repair or retire anything in the cache. */
+static int64_t check_build(const struct sys_boot_slot* target) {
+    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
+    for (uint32_t i = 0; i < target->program_count; i++) {
+        const struct sys_boot_program* p = &target->programs[i];
+        int64_t                        size;
+        int64_t                        mem = cell_cached_program(p->binary, &size);
+        if (mem < 0)
+            return INIT_E_NOBINARY;
+        const uint8_t* image = cell_mem_map(mem, NULL);
+        int64_t        r = 0;
+        if (!image || size < SYS_BINARY_RUNTIME + SHA256_SIZE
+            || memcmp(image + SYS_BINARY_RUNTIME, boot + SYS_BINARY_RUNTIME, SHA256_SIZE))
+            r = SYS_E_UNSUPPORTED;
+        else if (!i || memcmp(p->code, p->binary, 32))
+            r = stage_program_image(mem, (uint64_t)size, p->code, i == 0);
+        if (!i && !r) {
+            /* This owner supplies a readiness writer in source_boot. */
+            struct sys_program trailer;
+            memcpy(&trailer, image + size - sizeof trailer, sizeof trailer);
+            if (trailer.direction != SYS_RIGHT_SEND)
+                r = SYS_E_RIGHTS;
+        }
+        drop(mem);
+        if (r < 0)
+            return r;
+    }
+    return 0;
+}
+
+/* Keep the checked inline bytes of the running system. Selection spends
+ * no attempt and does not authorize a restart or confirmation. */
+static int64_t choose(const struct init_request* q) {
+    const struct sys_boot_slot* trial = slot_at(SYS_BOOT_SLOT_TRIAL);
+    if (!reviewed(q) || memcmp(q->hash, trial->binding, 32))
+        return INIT_E_CHANGED;
+    if (!root_header(trial) || !same_owner(trial, slot_at(SYS_BOOT_SLOT_GOOD))
+        || !memcmp(trial->binding, system_root.running, 32))
+        return SYS_E_INVALID;
+    int64_t r = check_build(trial);
+    return r < 0 ? r : write_current(trial, sizeof *trial);
+}
+
 static void restore_previous(void) {
     struct sys_boot_slot target;
     if (!root_boot || root_slot != SYS_BOOT_SLOT_GOOD || !slots_map()
@@ -5540,22 +5588,11 @@ static void restore_previous(void) {
         fail("previous requires confirmed current");
     if (previous_read(&target) < 0)
         fail("no previous build for good");
-    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
-    for (uint32_t i = 0; i < target.program_count; i++) {
-        const struct sys_boot_program* p = &target.programs[i];
-        int64_t                        size;
-        int64_t                        mem = cell_cached_program(p->binary, &size);
-        if (mem < 0)
-            fail("previous executable missing or corrupt");
-        const uint8_t* image = cell_mem_map(mem, NULL);
-        if (!image || size < SYS_BINARY_RUNTIME + SHA256_SIZE
-            || memcmp(image + SYS_BINARY_RUNTIME, boot + SYS_BINARY_RUNTIME, SHA256_SIZE))
-            fail("previous runtime unavailable");
-        if ((!i || memcmp(p->code, p->binary, 32))
-            && stage_program_image(mem, (uint64_t)size, p->code, i == 0) < 0)
-            fail("previous program or assets unavailable");
-        drop(mem);
-    }
+    int64_t r = check_build(&target);
+    if (r == INIT_E_NOBINARY)
+        fail("previous executable missing or corrupt");
+    if (r < 0)
+        fail("previous program or assets unavailable");
     if (write_current(&target, sizeof target) < 0)
         fail("cannot commit previous build");
     SAY("init: previous build installed in current\n");
@@ -5660,8 +5697,10 @@ static int64_t good(void) {
         return SYS_E_INVALID;
     }
     struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
-    uint8_t*              g = (uint8_t*)slot_at(SYS_BOOT_SLOT_GOOD);
-    int64_t               res = cell_space_prepare(current);
+    if (system_root.ready && memcmp(system_root.running, current->binding, 32))
+        return SYS_E_INVALID;
+    uint8_t* g = (uint8_t*)slot_at(SYS_BOOT_SLOT_GOOD);
+    int64_t  res = cell_space_prepare(current);
     if (res < 0)
         return res;
     res = cell_space_prepare(g);
@@ -5686,8 +5725,7 @@ static int64_t good(void) {
     return res;
 }
 
-/* ROOTS: the slots' headers into the listing, with the slot this run was
- * booted from: SYS_BOOT_SLOTS, or the error. */
+/* ROOTS marks the slot holding the running build. */
 static int64_t roots_request(void) {
     int64_t made = listing_make();
     if (made < 0 || slots_map() == NULL) {
@@ -5696,6 +5734,8 @@ static int64_t roots_request(void) {
     struct init_roots l;
     memset(&l, 0, sizeof l);
     l.booted = root_boot ? root_slot : INIT_ROOTS_TEST;
+    if (system_root.ready && memcmp(system_root.running, slot_at(root_slot)->binding, 32))
+        l.booted = SYS_BOOT_SLOT_GOOD;
     for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
         memcpy(&l.slots[k], slot_at(k), sizeof l.slots[k]);
     }
@@ -6602,7 +6642,7 @@ static int request_fields(const struct init_request* q) {
     int                  uses_name =
         k == INIT_START || k == INIT_PIN || k == INIT_UNPIN || k == INIT_RETIRE || k == INIT_STAGE;
     int uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_STAGE_SOURCE
-                 || k == INIT_ACTIVATE;
+                 || k == INIT_ACTIVATE || k == INIT_CHOOSE;
     uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
     bool     conditional = k == INIT_STAGE_SOURCE && q->flags == INIT_STAGE_IF;
     return (conditional || k == INIT_START || q->flags == 0
@@ -6612,7 +6652,8 @@ static int request_fields(const struct init_request* q) {
             || (k == INIT_START && q->incarnation) || (q->cell | q->incarnation) == 0)
         && (k == INIT_PUSH || k == INIT_START || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
-        && (conditional || k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
+        && (conditional || k == INIT_STAGE || k == INIT_CHOOSE
+            || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
         && (n == sizeof q->name || memcmp(q->name + n, zero, sizeof q->name - n) == 0);
 }
 
@@ -6642,14 +6683,15 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     cell_event_remove(index);
     cell_msg_recv(requests, 1);
     uint32_t kind = request_fields(&q) ? q.kind : 0;
-    /* A live operator may inspect and conditionally replace trial.
-     * No activation or GOOD here, even after first presentation. */
+    /* After choosing, the operator can inspect the result but cannot
+     * prepare another trial or mark the replacement good from this run. */
     if (system_root.ready) {
         if (kind == INIT_STAGE || kind == INIT_ACTIVATE || kind == INIT_GOOD
-            || (kind == INIT_STAGE_SOURCE && q.flags != INIT_STAGE_IF)
-            || ((kind == INIT_ROOTS || kind == INIT_STAGE_SOURCE) && !live_stage()))
+            || ((kind == INIT_ROOTS || kind == INIT_STAGE_SOURCE || kind == INIT_CHOOSE)
+                && !live_boot_owner())
+            || (kind == INIT_STAGE_SOURCE && q.flags != INIT_STAGE_IF))
             kind = 0;
-    } else if (kind == INIT_STAGE_SOURCE && q.flags)
+    } else if (kind == INIT_CHOOSE || (kind == INIT_STAGE_SOURCE && q.flags))
         kind = 0;
     if (kind == INIT_HALT) {
         if (q.flags && !activated) {
@@ -6712,6 +6754,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
         case INIT_COLLECT:      result = collect(); break;
         case INIT_STAGE_SOURCE:
         case INIT_STAGE:        result = stage(&q, hash); break;
+        case INIT_CHOOSE:       result = choose(&q); break;
         case INIT_ACTIVATE:
             result = activate(q.hash);
             if (result == 0)
@@ -7363,6 +7406,7 @@ static bool source_event(const struct sys_event* e) {
 
 /* The slot's build closure is a catalog, not a list of starts. */
 static void source_boot(const struct sys_boot_slot* s) {
+    memcpy(system_root.running, s->binding, 32);
     for (uint32_t i = s->program_count; i-- > 0;) {
         const struct sys_boot_program* p = &s->programs[i];
         if (i && !memcmp(p->code, p->binary, 32))

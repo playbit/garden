@@ -139,6 +139,10 @@ _Static_assert(
 #define INIT_STAGE_SOURCE 16 /* stage the verified local G closure named by hash */
 #define INIT_STAGE_IF     1  /* STAGE_SOURCE from a live system: require the observed headers */
 
+/* CHOOSE: trial binding in hash, SHA-256 of running binding, hash,
+ * current and trial headers in expected. Commit current without restart. */
+#define INIT_CHOOSE 17
+
 /* ROOTS: the run was booted from no slot, a line of binaries. */
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
@@ -230,7 +234,7 @@ struct init_start_error {
 
 /* The listing of ROOTS and of a STAGE that succeeded. */
 struct init_roots {
-    uint32_t             booted; /* the slot this run was booted from, or INIT_ROOTS_TEST */
+    uint32_t             booted; /* slot holding the running build, or INIT_ROOTS_TEST */
     uint32_t             reserved;
     struct sys_boot_slot slots[SYS_BOOT_SLOTS]; /* as the boot space holds them */
 };

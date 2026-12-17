@@ -27,6 +27,7 @@
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import [<session>] <directory> | export [<where>] <directory>
 //   garden try [-n <name>] [offscreen=1|background=1] <root>
+//   garden choose [-n <name>] <trial-binding> if=<review-hash>
 //   garden activate [-n <name>] <root>
 //   garden cells|spaces [-n <name>]
 //   garden tree [-n <name>] [glyphs]
@@ -58,7 +59,7 @@
 // repository, the binaries and options of a boot's line, is refused; a
 // program is built from the instance's source graph (mcp.swift). A boot with no binary boots a root out of
 // the instance's boot space (docs/store.md, "The boot space"), which
-// stage, roots, try, activate and good work on. src is an operation on
+// stage, roots, try, choose, activate and good work on. src is an operation on
 // the instance's source graph, which its source cell holds: the
 // operations of lang graph <store> (lang/cmdgraph.c), its words, its
 // output and its exit status, and the mirror's import and export of a
@@ -66,7 +67,7 @@
 import Foundation
 import CryptoKit
 
-let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|activate|good|src|blob|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|choose|activate|good|src|blob|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
 
 // A direct boot can report that it never handed the instance to macOS.
 // Once open is running, the VM can outlive both open and this command.
@@ -656,18 +657,45 @@ do {
         try withConnection(instance) { c in
             let list = try roots(c)
             for r in list { for line in r.lines { say(line) } }
-            if let selected {
-                guard let current = list.first(where: { $0.slot == 0 && $0.sourceRoot && $0.booted }),
-                      let trial = list.first(where: { $0.slot == 2 }) else {
-                    throw Failure("live staging requires a confirmed current system")
-                }
+            if let current = list.first(where: { $0.slot == 0 && $0.sourceRoot && $0.booted }),
+               let trial = list.first(where: { $0.slot == 2 }) {
                 var review = SHA256()
-                review.update(data: Data(selected))
+                let command: String
+                if let selected {
+                    review.update(data: Data(selected))
+                    command = "stage " + hashHex(selected[...])
+                } else {
+                    guard trial.isRoot, trial.sourceRoot, trial.binding != current.binding else { return }
+                    review.update(data: Data(current.binding))
+                    review.update(data: Data(trial.binding))
+                    command = "choose " + hashHex(trial.binding)
+                }
                 review.update(data: Data(current.header))
                 review.update(data: Data(trial.header))
-                say("garden: stage " + hashHex(selected[...]) + " if=" + hashHex(Array(review.finalize())[...]))
+                say("garden: " + command + " if=" + hashHex(Array(review.finalize())[...]))
+            } else if selected != nil {
+                throw Failure("live staging requires a confirmed current system")
             }
             if !list.contains(where: { $0.booted }) { say("garden: \(name) was booted from a line of binaries, a test run") }
+        }
+    case "choose":
+        guard rest.count == 2, rest[1].hasPrefix("if=") else { throw Failure("garden choose <trial-binding> if=<review-hash>") }
+        let build = try parseHash(rest[0]), review = try parseHash(String(rest[1].dropFirst(3)))
+        try withConnection(instance) { c in
+            let result: Int64?
+            do {
+                try sendRecord(c, AGENT_CHOOSE, build + review)
+                result = try recvDone(c, for: AGENT_CHOOSE, timeoutMs: 30000)
+            } catch let failure as Failure {
+                throw Failure("\(failure.message). Inspect garden roots before taking further action")
+            }
+            guard let result else { throw Failure("choice unconfirmed. Inspect garden roots before taking further action") }
+            switch result {
+            case 0: say("garden: committed \(hashHex(build[...])) for next boot")
+            case -42: throw Failure("running build, selection or trial changed since review. Inspect garden roots again")
+            case INIT_E_NOBINARY: throw Failure("prepared executable missing or corrupt")
+            default: throw Failure("next boot choice refused (\(result))")
+            }
         }
     case "try": try tryCommand(instance)
     case "activate": try activateCommand(instance)

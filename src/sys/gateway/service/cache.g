@@ -10,6 +10,7 @@ const GOOD u32 = 18
 const ROOTS u32 = 19
 const RETIRE u32 = 32
 const STAGE_SOURCE u32 = 35
+const CHOOSE u32 = 37
 const INIT_STAGE_IF u32 = 1
 const ROOT u32 = 112
 
@@ -103,11 +104,11 @@ fn request kind u32, b str -> Request = {
       q.flags = load u32 b 32
       if q.flags != 1 then return Request { }
     }
-  } else if kind == STAGE_SOURCE then {
-    q.kind = INIT_STAGE_SOURCE
+  } else if kind == STAGE_SOURCE || kind == CHOOSE then {
+    q.kind = if kind == CHOOSE then INIT_CHOOSE else INIT_STAGE_SOURCE
     std.blit q.hash b[0..32]
     if b.len == 64 then {
-      q.flags = INIT_STAGE_IF
+      if kind == STAGE_SOURCE then q.flags = INIT_STAGE_IF
       std.blit q.secondHash b[32..64]
     }
   } else {
@@ -140,6 +141,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     ROOTS => size == 0
     RETIRE => size > 0 && size < 232
     STAGE_SOURCE => size == 32 || size == 64
+    CHOOSE => size == 64
     _ => return false
   }
   if !ok then {

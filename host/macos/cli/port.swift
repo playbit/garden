@@ -18,7 +18,7 @@ let AGENT_CELLS: UInt32 = 5, AGENT_CAPS: UInt32 = 6, AGENT_TREE: UInt32 = 7, AGE
 let AGENT_RETIRE: UInt32 = 32
 let AGENT_PUSH: UInt32 = 10, AGENT_START: UInt32 = 11, AGENT_PIN: UInt32 = 12, AGENT_UNPIN: UInt32 = 13
 let AGENT_BINARIES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
-let AGENT_STAGE_SOURCE: UInt32 = 35
+let AGENT_STAGE_SOURCE: UInt32 = 35, AGENT_CHOOSE: UInt32 = 37
 let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 18, AGENT_ROOTS: UInt32 = 19
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
 let AGENT_STARTED: UInt32 = 126
@@ -1478,7 +1478,7 @@ let slotNames = ["current", "good", "trial"]
 
 struct RootInfo { // struct agent_root: a slot without its binaries
     let slot: Int
-    let booted: Bool // this run was booted from it
+    let booted: Bool // marks the running build
     let isRoot: Bool // its header says it holds a root
     let otherVersion: UInt32? // a slot of another version than this Bedrock's, which it does not boot
     let attempts: UInt32
@@ -1488,13 +1488,14 @@ struct RootInfo { // struct agent_root: a slot without its binaries
     let header: ArraySlice<UInt8>
     let words: String // the line
     var name: String { slot < slotNames.count ? slotNames[slot] : "slot \(slot)" }
+    var binding: ArraySlice<UInt8> { header.dropFirst(140).prefix(32) }
     var lines: [String] {
-        let mark = booted ? " (booted from it)" : ""
+        let mark = booted ? (sourceRoot ? " (running)" : " (booted from it)") : ""
         if let v = otherVersion { return ["\(name): version \(v), not a root" + mark] }
         if !isRoot { return ["\(name): empty" + mark] }
         return ["\(name): root \(root), attempts \(attempts)" + mark,
                 "  bedrock \(bedrock), \(bedrockSize) bytes; init \(initBinary), \(initSize) bytes",
-                sourceRoot ? "  G root code and binary: \(words)" : "  line: \(words)"]
+                sourceRoot ? "  G root code and binary: \(words)\n  build \(hashHex(binding))" : "  line: \(words)"]
     }
 }
 

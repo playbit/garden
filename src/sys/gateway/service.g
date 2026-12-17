@@ -24,7 +24,7 @@ type State = rec
   sentInit bool,
   sentSource bool
 
--- secondHash names the STAGE init image or the STAGE_SOURCE precondition.
+-- secondHash names the STAGE init image or the STAGE_SOURCE or CHOOSE precondition.
 type Request = rec
   kind u32,
   flags u32,
@@ -56,6 +56,7 @@ const INIT_PAUSE u32 = 13
 const INIT_RESUME u32 = 14
 const INIT_RETIRE u32 = 15
 const INIT_STAGE_SOURCE u32 = 16
+const INIT_CHOOSE u32 = 17
 const HALT u32 = 8
 const STATUS_CHANGED u32 = 102
 const TRANSFER_SIZE int = 0x100000
