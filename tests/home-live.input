@@ -1,10 +1,10 @@
-300 move 100 52
+300 move 144 115
 450 down left
 550 up left
-2300 move 600 92
+2300 move 644 155
 2450 down left
 2550 up left
-4300 move 850 84
+4300 move 894 147
 4450 down left
 4550 up left
 6300 key 106 down
@@ -27,39 +27,39 @@
 8750 key 108 up
 9000 key 108 down
 9050 key 108 up
-10300 move 345 392
+10300 move 389 455
 10450 down left
 10550 up left
-12300 move 168 20
+12300 move 212 85
 12450 down left
 12550 up left
-14300 move 90 100
+14300 move 134 163
 14450 down left
 14550 up left
-16300 move 150 172
+16300 move 194 235
 16450 down left
 16550 up left
-18300 move 980 60
+18300 move 1024 123
 18450 down left
 18550 up left
-20300 move 150 220
+20300 move 194 283
 20450 down left
 20550 up left
-22300 move 980 60
+22300 move 1024 123
 22450 down left
 22550 up left
-24300 move 1100 20
+24300 move 1056 85
 24450 down left
 24550 up left
-26300 move 1264 20
+26300 move 1220 85
 26450 down left
 26550 up left
-28300 move 1264 20
+28300 move 1220 85
 28450 down left
 28550 up left
-30300 move 16 20
+30300 move 60 85
 30450 down left
 30550 up left
-32300 move 48 20
+32300 move 92 85
 32450 down left
 32550 up left

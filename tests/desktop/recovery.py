@@ -110,10 +110,8 @@ def exercise(private, name, direct, mode):
                           tree)
 
     def show_demo(home, client):
-        # The initial cell list selects no client. Use Home's Running row
-        # on both desktops to embed the app and drive its display clock.
-        x, y = wait(lambda: visible_text(home, "ui_demo"), "Home's UI demo row")[0]
-        cli("input", f"move {round(float(x))+2} {round(float(y))+2}", "down left", "up left")
+        # Boot clients get a window on the first snapshot, including after recovery.
+        wait(lambda: visible_text(home, "ui_demo"), "Home's UI demo row")
         return wait(lambda: visible_text(client, "apps"), "UI demo sidebar")
 
     owner = str(private.relative_to(ROOT) / ("home.bin" if direct else "compositor.bin"))

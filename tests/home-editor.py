@@ -103,7 +103,7 @@ def exercise(profile):
         # std.ui has children and is larger than a single field or a gateway message.
         click("Source", first=True)
         click("std")
-        garden("input", "move 354 582", "wheel 0 -450")
+        garden("input", "move 376 590", "wheel 0 -800")
         click("ui")
         click("Edit namespace...")
         wait(lambda: locate("Next"), "paged editor")

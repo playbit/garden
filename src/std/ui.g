@@ -61,6 +61,7 @@
 --     std.ui.text s str, color u64       a line of text, as wide as it is long
 --     std.ui.title s str, color u64      the same in the weight of a title
 --     std.ui.para s str, color u64       text wrapped to the width it is given (FILL)
+--     std.ui.label s str, color u64, size int, bold bool   a single line at a whole-unit size
 --     std.ui.paraheight s str, color u64, lineheight int   the same with a given line height
 --     std.ui.cut s str, color u64, along Alignment   a line of text as wide as its parent leaves
 --                                    (FILL), cut with "..." when longer, placed
@@ -161,8 +162,9 @@
 -- pointer comes and goes, so that its Press says hovered: for a
 -- program that does something of its own then; shadow, the box's shape
 -- in shadowcolor behind it, blurred by a Gaussian of that standard
--- deviation in units and shadowy units lower, which the box's own clip
--- does not cut; backdrop, glass: the box is filled with what the
+-- deviation in units. spread grows the shadow on each edge before
+-- blurring. shadowx and shadowy move it right and down. The box's
+-- own clip does not cut it; backdrop, glass: the box is filled with what the
 -- display shows under it, blurred by a Gaussian of that standard
 -- deviation in units, with the box's color over it.
 -- std.ui.Press says hovered, for a press that watches, held and clicked; std.ui.Field is the program's
@@ -321,7 +323,7 @@ type Box = rec
   across Alignment,
   color u64,
   radius int,
-  border int,
+  border f32,
   bordercolor u64,
   minw int,
   maxw int,
@@ -342,8 +344,10 @@ type Box = rec
   scroll bool,
   tail bool,
   overlay bool,
-  shadow int,
-  shadowy int,
+  shadow f32,
+  shadowx f32,
+  shadowy f32,
+  spread f32,
   shadowcolor u64,
   square u32,
   fade f32,
@@ -420,6 +424,7 @@ type El = rec
   off int,
   wrap bool,
   lineheight int,
+  em64 int,
   cut bool,
   markx int,
   markw int,
@@ -438,6 +443,8 @@ type El = rec
   icon icons.Icon,
   white bool,
   resource arr 32 byte,
+  srcx int,
+  srcy int,
   srcw int,
   srch int,
   texture u32,
@@ -1219,6 +1226,14 @@ fn retain version u64 = {
 }
 
 -- A line of text in color, as wide as it is long.
+fn label s str, color u64, size int, bold bool = {
+  let i = latin.line s color NOWRAP (if bold then latin.semibold () else latin.medium ())
+  if i >= 0 then {
+    els[i].em64 = size * 64
+    els[i].lineheight = max size latin.LINE
+  }
+}
+
 fn text s str, color u64 = { let _ = latin.line s color NOWRAP (latin.medium ()) }
 
 -- A line of text in color in the weight of a title.
@@ -1291,15 +1306,16 @@ fn pararows s str, color u64, lineheight int, selectable bool = {
 -- A line of text in color as wide as its parent leaves it, FILL, cut with
 -- "..." where it is longer, and placed along that width at Start, Center
 -- or End where it is not.
-fn cut s str, color u64, along Alignment = cutat s color along (latin.medium ())
+fn cut s str, color u64, along Alignment = cutat s color along (latin.medium ()) latin.SIZE64
 
 -- A cut line (cut) in the weight of a title.
-fn cuttitle s str, color u64, along Alignment = cutat s color along (latin.semibold ())
+fn cuttitle s str, color u64, along Alignment = cutat s color along (latin.semibold ()) latin.SIZE64
 
 -- A cut line (cut) at the weight coord.
-fn cutat s str, color u64, along Alignment, coord int = {
+fn cutat s str, color u64, along Alignment, coord int, em64 int = {
   let i = latin.line s color NOWRAP coord
   if i < 0 then return
+  els[i].em64 = em64
   els[i].cut = true
   els[i].b.w = FILL
   els[i].b.along = along
@@ -2250,6 +2266,8 @@ fn emit i int = {
   }
   if kind == ImageElement then {
     var n = scene.Node { kind = scene.Box, paint = scene.ImagePaint, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, resource = els[i].resource }
+    n.source[0] = f32 els[i].srcx
+    n.source[1] = f32 els[i].srcy
     n.source[2] = f32 els[i].srcw
     n.source[3] = f32 els[i].srch
     let _ = queue (claim (mix me 1) me) n 0 0
@@ -2311,7 +2329,7 @@ fn emit i int = {
   let empty = grouped && (ww == 0 || hh == 0)
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   let own = moves || (els[i].scoped || els[i].b.fade > 0) && !empty
-  let shadowed = els[i].b.shadow > 0 && els[i].b.shadowcolor != 0
+  let shadowed = els[i].b.shadowcolor != 0
   let boxed = els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0 || els[i].b.backdrop > 0
   var under = parent
   var ox = f32 x
@@ -2328,7 +2346,11 @@ fn emit i int = {
     oy = 0
   }
   if shadowed then {
-    var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy + f32 els[i].b.shadowy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.shadowcolor, blur = f32 els[i].b.shadow }
+    let b = ref els[i].b
+    let d = b.spread
+    var edges = radii
+    for j in 0..4 { if edges[j] > 0 then edges[j] = edges[j] + d }
+    var n = scene.Node { kind = scene.Box, parent = under, x = ox + b.shadowx - d, y = oy + b.shadowy - d, w = f32 ww + 2 * d, h = f32 hh + 2 * d, radii = edges, color = b.shadowcolor, blur = b.shadow }
     if moves then motion i (ref n)
     let _ = queue (claim (mix me 6) me) n 0 0
   }
@@ -2343,7 +2365,7 @@ fn emit i int = {
       n.source[0] = if f32 els[i].b.backdrop < scene.BACKDROP_BLUR_MAX then f32 els[i].b.backdrop else scene.BACKDROP_BLUR_MAX
     }
     if bordered then {
-      n.border = f32 els[i].b.border
+      n.border = els[i].b.border
       n.bordercolor = els[i].b.bordercolor
     }
     if moves then motion i (ref n)

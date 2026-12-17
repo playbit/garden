@@ -6,50 +6,36 @@
 const WHITE u64 = 0x3C003C003C003C00
 const BLACK u64 = 0x3C00000000000000
 
--- Black at 40% opacity: grey text on any ground.
-const GREY u64 = 0x3666000000000000
+-- Secondary text on light surfaces.
+const GREY u64 = DIMCHROME
 
 -- A row on the path to what is selected, and the rules.
 const PATH u64 = 0x3C0039C939C939C9
 
 const RULE u64 = 0x3C0039C939C939C9
 
--- The dark chrome (docs/home.md 2): the window's ground, which the top
--- bar, the sidebar and the thread panel are on, in white; the main area's
--- pages are white cards on it.
-const CHROME u64 = 0x3C00000000000000
+-- Light Home desktop, window chrome and Archipelago controls.
+const ONCHROME u64 = BLACK
 
-const ONCHROME u64 = 0x3C003C003C003C00
-
--- White at 40% opacity: grey text on the chrome.
-const DIMCHROME u64 = 0x36663C003C003C00
-
--- A selected row on the chrome, and the thread menu's ground.
-const SELCHROME u64 = 0x3C002DD02DD02DD0
-
--- White at 80% opacity: a thread of the menu that is not the current
--- one.
-const FAINTCHROME u64 = 0x3A663C003C003C00
-
--- The line between the thread menu's threads and what is under them.
-const MENURULE u64 = 0x3C001DBD1DBD1DBD
-
--- A person's bubble and the composer's box; an agent's bubble, its card
--- and the composer's chip.
-const LIGHTGREY u64 = 0x3C00362F362F362F
-
-const DARKGREY u64 = 0x3C00283D283D283D
-
--- The top bar's height.
-const TOPBAR int = 40
-
--- The design's corners: a row's and a button's, a card's and a cell's
--- picture's, a bubble's and the composer's, and the composer's chip's.
-const ROUND int = 3
-
-const CARDROUND int = 6
-const BUBBLEROUND int = 16
-const CHIPROUND int = 12
+const HOVER u64 = 0x2E66000000000000
+const PRESS u64 = 0x34CD000000000000
+const MUTED u64 = 0x3666000000000000
+const OUTLINE u64 = PRESS
+const TITLE u64 = 0x3c0038e238e238e2
+const PAPER u64 = 0x3c003ab63ab63ab6
+const DIMCHROME u64 = 0x3c00305730573057
+const FAINTCHROME u64 = 0x3c002ac42ac42ac4
+const SELCHROME u64 = 0x3c0038ac38ac38ac
+const MENURULE u64 = 0x3c0038ac38ac38ac
+const LIGHTGREY u64 = 0x3c003b1a3b1a3b1a
+const DARKGREY u64 = 0x3c0029c929c929c9
+const BUTTON u64 = 0x3c00398d398d398d
+const CHROME u64 = PAPER
+const TOPBAR int = 34
+const ROUND int = 4
+const CARDROUND int = 0
+const BUBBLEROUND int = 6
+const CHIPROUND int = 4
 
 -- Rows, icons, a level of indent and what parts an icon from its text.
 const ROW int = 24
@@ -128,33 +114,22 @@ fn link k int, s str, color u64 -> bool = {
   p.clicked
 }
 
--- A button keyed k: black with white text when filled, else white with a
--- black border a unit wide. True when clicked.
+-- Primary and secondary actions share the same hit rectangle.
 fn button k int, s str, filled bool -> bool = {
-  let p = std.ui.press k { row = true, h = ROW, padx = 8, across = std.ui.Center, color = (if filled then BLACK else WHITE), radius = ROUND, border = 1, bordercolor = BLACK } {
-    std.ui.text s (if filled then WHITE else BLACK)
-  }
-  p.clicked
-}
-
--- A button on the chrome keyed k, 24 high: white with black text when
--- filled, else a white border a unit wide around white text. True when
--- clicked.
-fn darkbutton k int, s str, filled bool -> bool = {
-  let p = std.ui.press k { row = true, h = ROW, padx = 8, across = std.ui.Center, color = (if filled then WHITE else DARKGREY), radius = ROUND, border = 1, bordercolor = WHITE } {
-    std.ui.text s (if filled then BLACK else WHITE)
+  let p = std.ui.press k { row = true, h = ROW, padx = 8, across = std.ui.Center, color = (if filled then DARKGREY else BUTTON), radius = 6, hover = (if filled then BLACK else SELCHROME), pressed = (if filled then BLACK else TITLE) } {
+    std.ui.label s (if filled then WHITE else BLACK) 11 false
   }
   p.clicked
 }
 
 -- A bubble of the conversation, at most widest wide: a person's (mine)
 -- at the right, light grey with black text; an agent's at the left, dark
--- grey with white text.
+-- grey with black text.
 fn bubble s str, mine bool, widest int = {
   use std.ui
   ui.box { row = true, w = ui.FILL, along = (if mine then ui.End else ui.Start) } {
-    ui.box { padx = 12, pady = 8, color = (if mine then LIGHTGREY else DARKGREY), radius = BUBBLEROUND } {
-      ui.latin.paragraph s (if mine then BLACK else WHITE) (max 1 (widest - 24)) (ui.latin.medium ())
+    ui.box { padx = 12, pady = 8, color = (if mine then BUTTON else WHITE), radius = BUBBLEROUND } {
+      ui.latin.paragraph s BLACK (max 1 (widest - 24)) (ui.latin.medium ())
     }
   }
 }

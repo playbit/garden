@@ -1,10 +1,9 @@
--- sys.home.sidebar: the sidebar (docs/home.md 2), white on the chrome:
+-- sys.home.sidebar: the sidebar (docs/home.md 2), on the left:
 -- Source, which opens into main, stable and the threads, Data, and
 -- Instances, each machine of this Garden and the tree of its cells.
 
 fn view w int = {
   use std.ui
-  data.wantcells ()
   for t in 0..data.threads.len { if data.threads[t].state == data.Open then data.wantchanges t }
   ui.box { w = w, h = ui.FILL, padx = 4 } {
     ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
@@ -18,18 +17,12 @@ fn view w int = {
   }
 }
 
--- Also reachable under the top bar when the sidebar is hidden.
+-- The Window menu also opens Drawings.
 fn drawings = {
   if files.requests then row 9 0 false { p =>
-    use std.ui
-    ui.icon ui.icons.PencilLine true
-    ui.text "Drawings" look.ONCHROME
-    if p.clicked then {
-      files.visible = true
-      keywish = HOMEKEYS
-      ui.letgo ()
-      ui.again ()
-    }
+    std.ui.icon std.ui.icons.PencilLine false
+    std.ui.text "Drawings" look.ONCHROME
+    if p.clicked then { frame.open frame.FILES }
   }
 }
 
@@ -38,7 +31,7 @@ fn drawings = {
 -- happened to the row. SELCHROME when focused.
 fn row k int, level int, focused bool, body (fn std.ui.Press) -> std.ui.Press = {
   use std.ui
-  ui.press k { row = true, w = ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = ui.Center, radius = look.ROUND } { p =>
+  ui.press k { row = true, w = ui.FILL, h = look.ROW, padx = 4, gap = look.GAP, across = ui.Center, radius = look.ROUND, hover = look.HOVER } { p =>
     if level > 0 then ui.rect { w = level * look.INDENT - look.GAP }
     if focused then ui.paint look.SELCHROME
     body p
@@ -61,14 +54,14 @@ fn sourcerow = {
       choose PageSource
     }
     chevron SOURCEROW
-    ui.icon ui.icons.BookOpen true
+    ui.icon ui.icons.BookOpen false
     ui.text "Source" look.ONCHROME
     ui.rect { w = ui.FILL }
     var changes = false
     for t in 0..data.threads.len {
       if data.threads[t].state == data.Open && data.changecount t > 0 then changes = true
     }
-    if changes then look.dot true
+    if changes then look.dot false
   }
 }
 
@@ -91,7 +84,7 @@ fn threads = {
     use std.ui
     if p.clicked then pickconcluded ()
     look.blank ()
-    ui.icon ui.icons.Checkmark true
+    ui.icon ui.icons.Checkmark false
     ui.text "Concluded Threads" look.ONCHROME
     ui.cut (look.num "" n) look.DIMCHROME ui.End
   }
@@ -106,9 +99,9 @@ fn threadrow t int = {
       choose PageSource
     }
     look.blank ()
-    ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.Things) true
+    ui.icon (if th.state == data.Branch then ui.icons.Branch else ui.icons.Things) false
     ui.cut th.name look.ONCHROME ui.Start
-    if th.state == data.Open && data.changecount t > 0 then look.dot true
+    if th.state == data.Open && data.changecount t > 0 then look.dot false
   }
 }
 
@@ -121,7 +114,7 @@ fn branch k int, level int, shut int, icon std.ui.icons.Icon, label str, kind Pa
       choose kind
     }
     chevron shut
-    std.ui.icon icon true
+    std.ui.icon icon false
     std.ui.text label look.ONCHROME
   }
 }
@@ -131,7 +124,7 @@ fn chevron shut int = {
   use std.ui
   ui.press 1 { w = look.ICON, h = look.ICON } { p =>
     if p.clicked then toggle shut
-    ui.icon (if isclosed shut then ui.icons.ChevronRight else ui.icons.ChevronDown) true
+    ui.icon (if isclosed shut then ui.icons.ChevronRight else ui.icons.ChevronDown) false
   }
 }
 
@@ -142,9 +135,9 @@ fn machine m int = {
     use std.ui
     if p.clicked then selectmachine m
     if data.live && m != 0 then look.blank () else chevron (machinerow m)
-    ui.icon ui.icons.Volume true
+    ui.icon ui.icons.Volume false
     ui.cut data.machines[m].name look.ONCHROME ui.Start
-    if data.machines[m].here then ui.icon ui.icons.PowerOff true
+    if data.machines[m].here then ui.icon ui.icons.PowerOff false
   }
   if (!data.live || m == 0) && !isclosed (machinerow m) then cells m
 }
@@ -197,7 +190,7 @@ fn cellrow c int, level int -> bool = {
     if p.clicked then selectcell id
     if kids then chevron id else look.blank ()
     let screen = data.cells[c].screen
-    ui.icon (if screen == data.HoldsScreen then ui.icons.DisplayFilled else if screen == data.ScreenClient then ui.icons.Display else if data.cells[c].state == data.Paused then ui.icons.CircleFilled else ui.icons.Circle) true
+    ui.icon (if screen == data.HoldsScreen then ui.icons.DisplayFilled else if screen == data.ScreenClient then ui.icons.Display else if data.cells[c].state == data.Paused then ui.icons.CircleFilled else ui.icons.Circle) false
     ui.text data.cells[c].label look.ONCHROME
     let follows = data.cells[c].follows
     ui.cut (if data.same follows "main" then "" else follows) look.DIMCHROME ui.End

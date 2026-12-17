@@ -39,9 +39,6 @@ fn main boot rchan std.gateway.Boot = {
   let _ = spawn coro forward control (clone out)
   let requests, actions = channel files.Action 1
   let notify, answers = channel std.fs.Status 1
-  let activate, activated = channel bool 1
-  clicks = Some activate
-  files.activated = Some activated
   let ask, queries = channel arr 32 byte 1
   let replies, answer = channel files.Binding 1
   query = Some ask
@@ -50,7 +47,6 @@ fn main boot rchan std.gateway.Boot = {
   files.replies = Some replies
   files.requests = Some requests
   files.answers = Some answers
-  files.visible = true
   files.code = try decode arr 32 byte (encode (prog sketch.window.main))
   if std.ap.equal pin.code files.code then files.source = pin.source
   let _ = spawn coro work actions notify out
@@ -131,7 +127,6 @@ fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.s
 global window opt cell
 global feeding opt wchan bool
 global relay opt task int
-global clicks opt wchan bool
 
 type Active = rec
   views opt wchan std.open_file.View,
@@ -149,16 +144,7 @@ fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> 
   if let info = recv feed then { if !send down info then return 0 } else return 0
   loop {
     select {
-      recv feed message => if let m = message then {
-        if files.browsing && try std.scene.kind m == std.scene.MsgPointer then {
-          let p = try decode std.scene.Pointer m
-          if p.what == std.scene.PointerDown then select {
-            send clicks true _ => { }
-            default => { }
-          }
-        }
-        if !send down m then return 0
-      } else return 0
+      recv feed message => if let m = message then { if !send down m then return 0 } else return 0
       recv stop _ => return 0
     }
   }
@@ -325,20 +311,20 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
       status = closed.status
       break
     }
-    if files.rows.len == files.LIMIT then {
+    if files.catalog.len == files.LIMIT then {
       status = fs.Full
       break
     }
     var e = files.Entry { id = row.info.file, desktop = desktop }
     for b in row.data[0..row.count] { push e.name b }
-    push files.rows e
+    push files.catalog e
   }
   let _ = fs.close s it.file 0 { }
   status
 }
 
 fn refresh s ref std.fs.Session -> std.fs.Status = {
-  trim files.rows
+  trim files.catalog
   let status = list s false
   if status != std.fs.Ok then return status
   list s true
@@ -407,7 +393,7 @@ fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, contro
   var changedat = fs.any ()
   if action != files.Open then {
     let name = files.name
-    if action != files.Rename && files.rows.len == files.LIMIT then return fs.Full
+    if action != files.Rename && files.catalog.len == files.LIMIT then return fs.Full
     let request = std.session.request ()
     if request.client == 0 then return fs.Unavailable
     let result, changed = change s action name request active.revision

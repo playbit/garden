@@ -7,6 +7,10 @@ type Entry = rec name buffer 255 byte, id int, desktop bool
 
 const LIMIT int = 128
 
+-- Enumeration yields between files. Present only the last complete
+-- reply so every visible entry has its measured label.
+global catalog buffer LIMIT Entry
+
 global rows buffer LIMIT Entry
 global original int
 global name buffer 255 byte
@@ -20,7 +24,6 @@ global queries opt rchan arr 32 byte
 global replies opt wchan Binding
 global selected Entry
 global scene u32
-global visible bool
 global requests opt wchan Action
 global answers opt rchan std.fs.Status
 global busy bool
@@ -37,6 +40,7 @@ global code arr 32 byte
 -- Ask for an exact local source closure before creating the first file.
 -- Once pinned, reopening never consults a moving name.
 fn prepare = {
+  pending = Browse
   busy = true
   if std.ap.equal source (arr 32 byte) then {
     if real.queue real.AskDrawing 0 "sketch.window.main" "main" "" then return
@@ -79,10 +83,7 @@ fn dispatch action Action = {
 
 fn ask action Action = {
   if busy then return
-  if action == Open || action == Create || action == Duplicate || action == Rename then {
-    rolled = false
-    browsing = false
-  }
+  pending = action
   committed = false
   lost = false
   busy = true
@@ -103,7 +104,6 @@ fn ask action Action = {
     }
   }
   if action == Create || action == Duplicate then {
-    pending = action
     let hash = if action == Duplicate then entry else source
     if std.ap.equal hash (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex hash) "" then done (Some std.fs.Unavailable)
   } else dispatch action
@@ -112,25 +112,31 @@ fn ask action Action = {
 -- Show the failure first, but let the person return to the live
 -- drawing to finish a stroke before retrying.
 fn done result opt std.fs.Status = {
+  use std.ui std.fs
   busy = false
+  rows = catalog
+  most = 1
+  for i in 0..rows.len {
+    var r = ui.latin.shaperun rows[i].name (ui.latin.medium ())
+    let cost = panel.packets r 0 r.glyphs.len
+    shorten[i] = cost > NAMEPACKETS
+    most = look.max most (look.min cost NAMEPACKETS)
+  }
   if let r = result then status = r else {
-    status = std.fs.Offline
+    status = fs.Offline
     answers = None
     requests = None
   }
-  if status != std.fs.Ok || selected.id == 0 then {
-    browsing = true
-    listrolled = false
-  }
-  if status == std.fs.Ok || committed || unsaved then {
+  if status != fs.Ok || scene == 0 || pending == Alias then frame.open frame.FILES else frame.open frame.SHEET
+  if status == fs.Ok || committed || unsaved then {
     editing = Browse
-    if visible then std.ui.letgo ()
+    if frame.front () == frame.FILES then ui.letgo ()
   }
-  std.ui.again ()
+  ui.again ()
 }
 
 fn edit action Action, name str = {
-  browsing = true
+  frame.open frame.FILES
   editing = action
   status = std.fs.Ok
   let _ = std.ui.set (ref field) input name
@@ -162,19 +168,23 @@ fn error -> str = {
   }
 }
 
-const BLUE u64 = 0x3C00366C2F600000
-const GREY u64 = 0x3C003A003A003A00
-const RULE u64 = 0x3C00320032003200
 const HOME int = 1
 
 fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
   use std.ui
-  let p = ui.press key { row = true, across = ui.Center, h = 28, padx = 9, gap = 6, border = 1, bordercolor = RULE, color = (if primary then BLUE else look.WHITE), hover = (if primary then look.BLACK else look.PATH), radius = 3 } { _ =>
+  let p = ui.press key { row = true, across = ui.Center, h = 24, padx = 8, gap = 5, color = (if primary then look.DARKGREY else look.BUTTON), hover = (if primary then look.BLACK else look.SELCHROME), radius = 6 } { _ =>
     ui.icon icon primary
-    ui.text text (look.ink primary)
+    ui.label text (look.ink primary) 11 false
   }
   p.clicked && (!busy || key == HOME)
 }
+
+-- The list describes only visible rows and the kit's overscan. Count
+-- one box, an icon and a possible ellipsis in addition to the largest
+-- number of font packets in a name, measured when the listing arrived.
+global most int = 1
+
+fn listcost -> int = look.min rows.len (std.ui.winh / 32 + 2 + 2 * std.ui.OVERSCAN) * (most + 3)
 
 fn folder desktop bool = {
   use std.ui
@@ -182,61 +192,78 @@ fn folder desktop bool = {
     ui.icon (if desktop then ui.icons.Display else ui.icons.Folder) false
     ui.title (if desktop then "Desktop" else "Drawings") look.BLACK
   }
-  var count = 0
-  for i in 0..rows.len {
-    let r = rows[i]
-    if r.desktop != desktop then continue
-    count = count + 1
-    let active = r.id == selected.id
-    let p = ui.press (100 + i) { row = true, h = 34, w = ui.FILL, across = ui.Center, padx = 12, gap = 7, color = (if active then BLUE else look.WHITE), hover = (if active then BLUE else GREY) } { _ =>
-      ui.icon (if desktop then ui.icons.ArrowNorthEast else ui.icons.File) active
-      ui.cut r.name (look.ink active) ui.Start
-    }
-    if p.clicked && !busy then {
-      editing = Browse
-      choice = r
-      ask Open
-    }
+}
+
+-- Alternating fonts can take one scene node per character. Leave room
+-- for the other windows even with 68 rows including overscan at 1600 units.
+-- Keep both ends of such names, including any distinguishing number.
+-- Only the label changes. Opening and renaming use the complete entry.
+const NAMEPACKETS int = 16
+
+global shorten arr LIMIT bool
+
+fn filename i int = {
+  use std.ui
+  let name = rows[i].name
+  if !shorten[i] then {
+    ui.cut name look.BLACK ui.Start
+    return
   }
-  if count == 0 && !busy then ui.box { padx = 12, pady = 10 } {
-    ui.text (if desktop then "No aliases" else "No drawings yet") look.DARKGREY
+  var label = buffer 18 byte
+  let first = ui.latin.prefix name 8
+  var last = look.max first (name.len - 7)
+  while last < name.len && name[last] & 192 == 128 { last = last + 1 }
+  for b in name[0..first] { push label b }
+  for b in "…" { push label b }
+  for b in name[last..name.len] { push label b }
+  ui.cut label look.BLACK ui.Start
+}
+
+fn file i int = {
+  use std.ui
+  let r = rows[i]
+  let active = r.id == selected.id
+  let p = ui.press (100 + i) { row = true, h = 32, w = ui.FILL, across = ui.Center, padx = 12, gap = 7, color = (if active then look.SELCHROME else look.WHITE), hover = (if active then look.SELCHROME else look.HOVER) } { _ =>
+    ui.icon (if r.desktop then ui.icons.ArrowNorthEast else ui.icons.File) false
+    filename i
+  }
+  if p.clicked && !busy then {
+    editing = Browse
+    choice = r
+    ask Open
+  }
+}
+
+-- The volume enumerates Drawings followed by Desktop. Each gets a
+-- heading and, when empty, a single explanatory row.
+fn listing = {
+  use std.ui
+  var split = 0
+  while split < rows.len && !rows[split].desktop { split = split + 1 }
+  let second = 1 + look.max 1 split
+  let total = second + 1 + look.max 1 (rows.len - split)
+  ui.list 15 { w = ui.FILL, h = ui.FILL, color = look.WHITE } total 32 { i =>
+    if i == 0 || i == second then folder (i == second) else {
+      let desktop = i > second
+      if if desktop then split == rows.len else split == 0 then ui.box { padx = 12, along = ui.Center } {
+        if !busy then ui.text (if desktop then "No aliases" else "No drawings yet") look.DARKGREY
+      } else file (if desktop then split + i - second - 1 else i - 1)
+    }
   }
 }
 
 global choice Entry
-global listrolled bool
-global rolled bool
-global browsing bool
-global activated opt rchan bool
 
-fn activate = {
-  if visible && !busy && !rolled && editing == Browse && browsing then {
-    browsing = false
-    std.ui.again ()
-  }
-}
-
-fn leave = {
-  visible = false
-  editing = Browse
-  listrolled = false
-  std.ui.letgo ()
-  std.ui.again ()
-}
-
-fn browser = {
+fn browser w int = {
   use std.ui std.ui.icons std.ap
   ui.box { row = true, w = ui.FILL, h = 42, padx = 8, gap = 8, across = ui.Center } {
-    if button HOME "Home" icons.ChevronLeft false then leave ()
+    if button HOME "Home" icons.ChevronLeft false then frame.open frame.HOME
     ui.rect { w = ui.FILL }
     if !ap.equal source (arr 32 byte) && button 2 "New Drawing" icons.Plus true then edit Create ""
   }
-  ui.rect { w = ui.FILL, h = 1, color = RULE }
-  ui.box { w = ui.FILL, h = ui.FILL, scroll = true, color = look.WHITE } {
-    folder false
-    folder true
-  }
-  ui.rect { w = ui.FILL, h = 1, color = RULE }
+  ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
+  listing ()
+  ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
   if editing != Browse && !busy then editor ()
   if status != std.fs.Ok || unsaved then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
     ui.para (error ()) look.BLACK
@@ -256,51 +283,11 @@ fn browser = {
         ui.cut item.name look.BLACK ui.Start
       }
     }
-    let narrow = ui.winw < 422
+    let narrow = w < 422
     ui.box { row = !narrow, w = ui.FILL, padx = 8, pady = 8, gap = 7, across = (if narrow then ui.Start else ui.Center) } {
       if button 3 "Rename" icons.Rename false then edit Rename selected.name
       if !selected.desktop && button 4 "Make Desktop Alias" icons.ArrowNorthEast false then edit Alias selected.name
       if button 5 "Duplicate" icons.Copy false then edit Duplicate (copyname ())
-    }
-  }
-}
-
--- Keep room for the full sheet and its tools beside the browser.
-fn view = {
-  use std.ui
-  let compact = ui.winw < 1092
-  let paper = scene != 0 && !busy
-  let pad = if compact then 6 else 20
-  let height = ui.min 789 (ui.winh - 2 * pad)
-  let width = ui.min 456 (ui.winw - 2 * pad)
-  let sheet = ui.min 760 (ui.winw - 2 * pad - (if compact then 0 else width + 24))
-  let filesonly = !paper || editing != Browse
-  let canroll = editing == Browse && !busy
-  let listup = canroll && (if compact && paper then !browsing && !rolled else listrolled)
-  let sheetup = rolled || compact && !listup
-  ui.box { w = ui.FILL, h = ui.FILL, row = !compact, pad = pad, gap = (if compact then 6 else 24), across = (if compact then ui.Center else ui.Start), along = (if compact then ui.Start else ui.Center), color = 0x3C00387536AE32D0 } {
-    let title = if unsaved && listup then "My Garden (Save pending)" else "My Garden"
-    let a = frame.window 21 title width (ui.min 552 (height - (if compact && paper then 28 else 0))) (filesonly || browsing || sheetup) listup {
-      browser ()
-    }
-    if a == frame.Close then leave ()
-    if a == frame.Select || a == frame.Roll && canroll then {
-      browsing = a == frame.Select || listup
-      listrolled = !browsing
-      if listrolled then rolled = false
-      ui.again ()
-    }
-    if paper then {
-      let b = frame.window 22 selected.name sheet (height - (if compact then 28 else 0)) (!filesonly && (!browsing || listup)) sheetup {
-        ui.show scene false { w = ui.FILL, h = ui.FILL }
-      }
-      if b == frame.Close then ask Close
-      if b == frame.Select || b == frame.Roll then {
-        rolled = b == frame.Roll && !sheetup
-        browsing = rolled
-        if rolled then listrolled = false
-        ui.again ()
-      }
     }
   }
 }
@@ -326,8 +313,10 @@ fn editor = {
       focus = false
     }
     var cancel = false
-    for i in 0..ui.keyn { if ui.keyevents[i].logical == ui.KEY_ESC then cancel = true }
-    let submit = ui.hinted 8 (ref field) input { w = ui.FILL, pad = 7, color = look.WHITE, border = 1, bordercolor = BLUE } look.BLACK "Name" look.GREY
+    if frame.front () == frame.FILES then for i in 0..ui.keyn {
+      if ui.keyevents[i].logical == ui.KEY_ESC then cancel = true
+    }
+    let submit = ui.hinted 8 (ref field) input { w = ui.FILL, pad = 7, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, radius = 2 } look.BLACK "Name" look.GREY
     if button 9 "Cancel" ui.icons.Cross false || cancel then {
       editing = Browse
       status = std.fs.Ok

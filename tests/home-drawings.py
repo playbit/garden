@@ -46,9 +46,11 @@ def tap(x, y, *before):
 
 
 def click(label, *before):
-    box = wait(r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ "'
+    # The same name can also appear behind the foreground window.
+    pattern = (r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ "'
                + re.escape(label) + '"')
-    x, y, w, h = map(float, box.groups())
+    match = wait(pattern)
+    x, y, w, h = map(float, re.findall(pattern, match.string)[-1])
     tap(round(x+w/2), round(y+h/2), *before)
 
 
@@ -184,6 +186,17 @@ def run(out, tree):
     garden("halt")
     boot()
     wait("Choose New Drawing")
+    # Leave a name field open under Home. Typing must go to the
+    # foreground composer, even with two windows in the same cell.
+    click("New Drawing")
+    wait('"Cancel"')
+    tap(75, 89)
+    wait("Let's make something")
+    garden("input", "key 16 down", "key 16 up")
+    wait(r'glyph-run at [^\n]* visible 98[0-9],\d+ [^\n]*"q"')
+    garden("input", "key 14 down", "key 14 up")
+    click("Drawings")
+    click("Cancel")
     name("New Drawing", "Cypress Cove")
     wait('"Cypress Cove"')
     blank = capture("blank")
@@ -192,16 +205,13 @@ def run(out, tree):
     stroke((30, 250), (143, 127), (226, 195), (301, 149), (468, 245))
     cove = capture("first")
     assert cove != blank
-    # In the 1280 x 800 guest the drawing starts at (500, 20).
-    # The left square closes, the right rolls up without detaching.
-    pixel = png(out / "first.png")
-    assert [pixel(x, 25)[0] for x in (505, 523, 1243)] == [0, 255, 0]
+    # Zoom and restore the same client without detaching its scene.
     live = canvas()
-    tap(1249, 31)
-    garden("shot", "-f", out / "rolled.png")
-    assert png(out / "rolled.png")(523, 25) == (204, 204, 204)
-    assert "512x512 image" not in garden("tree")
-    tap(880, 31)
+    tap(1248, 56)
+    zoomed = canvas()
+    assert zoomed[0] == live[0] and zoomed[1] < live[1]
+    assert capture("zoomed") == cove
+    tap(1268, 36)
     assert canvas() == live and capture("restored") == cove
     # Retain again even if the earlier on-demand pin was dropped elsewhere.
     garden("src", "drop", pin)
@@ -238,12 +248,16 @@ def run(out, tree):
     stroke((292, 55), (345, 89), (403, 48))
     private = capture("experiment")
     assert private != saved
-    tap(511, 31)
+    tap(512, 56)
     wait("Choose a drawing")
     click("Summer House")
     assert capture("reopened") == summer
-    click("Home")
+    reopened = canvas()[0]
+    tap(75, 89)  # Home in the file browser
     click("Drawings")
+    click("Window")
+    click("Summer House")
+    assert canvas()[0] == reopened
     assert capture("returned") == summer
     client = tree / "sketch/client.g"
     client.write_text(client.read_text().replace('ui.title "Sketch"', 'ui.title "Sketch 2"'))
@@ -270,7 +284,7 @@ def run(out, tree):
     # Send the last lift and Close in the same batch, without waiting
     # for Sketch to echo the mark or acknowledging a save in between.
     _, x, y = canvas()
-    tap(511, 31, f"move {x+60} {y+420}", "down left", f"move {x+155} {y+420}", "up left")
+    tap(512, 56, f"move {x+60} {y+420}", "down left", f"move {x+155} {y+420}", "up left")
     wait("Choose a drawing")
     click("Private Study")
     after = capture("last-lift")

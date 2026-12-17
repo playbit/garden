@@ -50,6 +50,7 @@ type Cell = rec
   program buffer 128 byte,
   named bool,
   client bool,
+  presented bool,
   role bool,
   home bool
 
@@ -1029,9 +1030,7 @@ global runcell int = -1
 
 global runinc u64
 
--- Select newly arrived compositor clients, skipping the initial snapshot. A
--- client started by Home's Run also gets the keys (real.arrived).
+-- Select newly arrived compositor clients, skipping the initial snapshot. See real.arrived.
 global showcell int = -1
 
 global showinc u64
-global givekeys bool = false

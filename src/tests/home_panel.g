@@ -185,6 +185,27 @@ fn main = {
   print "home_panel: in a shimmer's block a text's runs of Inter shimmered and its run of the color font, which the scene takes no effect on, did not\n"
   waits ()
   separators ()
+  filenames ()
+}
+
+-- At full height these names would take more than the entire scene
+-- if each change of face were drawn in every row.
+fn filenames = {
+  use sys.home.files std.ui
+  ui.winw = 2560
+  ui.winh = 1600
+  for i in 0..60 {
+    var row = files.Entry { id = i + 1 }
+    for _ in 0..50 { for b in "A⌚" { push row.name b } }
+    for b in sys.home.look.num " " i { push row.name b }
+    push files.catalog row
+  }
+  files.done (Some std.fs.Ok)
+  ui.describe { files.listing () }
+  ui.changes { _ _ _ _ => }
+  assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 60
+  assert files.shorten[0] && files.rows[0].name.len == 202
+  print "home_panel: 60 mixed-font names fit without changing their entries\n"
 }
 
 -- Which of a thread's lines shimmer (sys.home.panel, doing and

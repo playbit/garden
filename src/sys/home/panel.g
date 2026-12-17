@@ -142,7 +142,7 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- per pin line.
 fn shownfrom t int, panelwidth int -> int = {
   let width = look.max 1 (panelwidth * 8 / 9 - 24)
-  let remaining = 42
+  let remaining = 42 + frame.remaining ()
   var elements = std.ui.ELEMENTS - std.ui.count - remaining
   var nodes = std.ui.NODES - chromenodes () - remaining
   if !data.concluded t then {
@@ -372,14 +372,14 @@ fn noted s str, color u64, room int = {
 -- now.
 fn card m int, wide int = {
   use std.ui
-  ui.box { w = wide, padx = 12, pady = 10, gap = 10, color = look.DARKGREY, radius = look.BUBBLEROUND } {
+  ui.box { w = wide, padx = 12, pady = 10, gap = 10, color = look.BUTTON, radius = look.BUBBLEROUND } {
     ui.para (data.text m) look.ONCHROME
     ui.box { row = true, gap = look.GAP } {
-      if look.darkbutton 1 "Reload" true then {
+      if look.button 1 "Reload" true then {
         data.answer m true
         ui.again ()
       }
-      if look.darkbutton 2 "Not now" false then {
+      if look.button 2 "Not now" false then {
         data.answer m false
         ui.again ()
       }
@@ -414,7 +414,7 @@ fn refused = if data.refusal.len > 0 then {
 fn composer = {
   use std.ui
   if data.concluded current then {
-    if ui.focus != 0 && !sign_in.dialog && sharing.phase == sharing.Closed && editor.phase == editor.Closed then ui.letgo ()
+    if frame.front () == frame.HOME && ui.focus != 0 && !sign_in.dialog && sharing.phase == sharing.Closed && editor.phase == editor.Closed then ui.letgo ()
     ui.box { w = ui.FILL, padx = 16, pady = 8 } {
       ui.para (if data.threads[current].state == data.Landed then "This thread landed on main and is concluded: no agent answers it here. Write on main to start another." else "This thread was discarded and is kept to be read: no agent answers it here. Write on main to start another.") look.DIMCHROME
     }
@@ -422,7 +422,7 @@ fn composer = {
     return
   }
   ui.box { w = ui.FILL, padx = 16 } {
-    ui.box { w = ui.FILL, pad = 4, color = look.LIGHTGREY, radius = look.BUBBLEROUND } {
+    ui.box { w = ui.FILL, pad = 4, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, radius = look.BUBBLEROUND } {
       let row = if selected == PageCell then cell.selectedrow () else -1
       if !nochip && (selected == PageNode || row >= 0) then chip row
       let submit = ui.latin.field 1 (ref draft) drafttext { w = ui.FILL, minh = 40, maxh = 118, padx = 8, pady = 11 } look.BLACK "Let's make something" look.GREY (ui.latin.medium ()) { what gesture text =>
@@ -464,14 +464,14 @@ fn composer = {
 -- right end takes it off the composer.
 fn chip row int = {
   use std.ui
-  ui.box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.DARKGREY, radius = look.CHIPROUND } {
+  ui.box { row = true, w = ui.FILL, h = look.ROW, padx = 7, gap = 6, across = ui.Center, color = look.BUTTON, radius = look.CHIPROUND } {
     var name = buffer 64 byte
     if selected == PageNode then {
       let e = path[depth - 1]
-      ui.icon (look.kindicon data.entries[e].kind) true
+      ui.icon (look.kindicon data.entries[e].kind) false
       name = look.path (data.fullname e)
     } else {
-      ui.icon ui.icons.Circle true
+      ui.icon ui.icons.Circle false
       data.add (ref name) data.cells[row].label
       data.add (ref name) " on "
       data.add (ref name) data.machines[data.cells[row].machine].name
@@ -482,7 +482,7 @@ fn chip row int = {
         nochip = true
         ui.again ()
       }
-      ui.icon ui.icons.Cross true
+      ui.icon ui.icons.Cross false
     }
   }
 }

@@ -1,162 +1,406 @@
--- Garden 91:27305 and 91:41513. These measures belong to Home.
--- All positions are whole scene units except the centered title.
-const FACE u64 = 0x3C0038D538D538D5
+-- Garden Home v2. The order here is also the order of the scene.
+-- A normal client is identified by its slot and incarnation. Negative
+-- numbers are Home's own views, never sent as cell identifiers.
+const HOME int = -1
 
-const SHADE u64 = 0x3C00351935193519
-const PAPER u64 = 0x3C00397039703970
-const BAR int = 22
+const FILES int = -2
+const SHEET int = -3
+const NONE int = -4
+const BAR int = 24
 
-type Hit = enum#u32 NoneHit#0 | Close#1 | Roll#2 | Select#3
+type Rect = rec
+  x int,
+  y int,
+  w int,
+  h int
 
--- The design's greys are encoded. The scene takes linear half floats.
-fn grey n int -> u64 = {
-  let c = f32 n / 255
-  let v = std.ui.half (c * (c * (0.305306 * c + 0.682171) + 0.012523))
-  look.BLACK | v << 32 | v << 16 | v
+type Window = rec
+  id int,
+  inc u64,
+  area Rect,
+  zoom bool
+
+global stack arr 67 Window
+global count int
+global started bool
+global opening int = NONE
+global clickedfield u64
+global clientpress bool
+global closing int = NONE
+global zooming int = NONE
+global anchorx int
+global anchory int
+
+fn front -> int = if count == 0 then NONE else stack[count - 1].id
+
+fn index id int -> int = {
+  for i in 0..count { if stack[i].id == id then return i }
+  -1
 }
 
-fn control key int, roll bool, active bool -> bool = {
-  let p = std.ui.press key { w = 18, h = 18, watch = true } { b =>
-    let lit = active || b.held
-    let version = if b.held then 3 else if active then 2 else 1
-    std.ui.canvas 1 18 18 (u64 version) {
-      use std.ui.draw
-      if lit then {
-        draw.box 2 2 13 13 0 (grey 136)
-        draw.box 3 3 13 13 0 look.WHITE
-      }
-      draw.box 3 3 12 12 0 (if lit then look.BLACK else grey 143)
-      draw.box 4 4 10 10 0 FACE
-      if lit then {
-        draw.box 4 4 1 (if roll then 2 else 1) 0 look.WHITE
-        draw.box 5 13 9 1 0 (grey 136)
-        draw.box 13 5 1 9 0 (grey 136)
-        for y in 0..8 {
-          for x in 0..8 {
-            let d = if b.held then 14 - x - y else x + y
-            draw.box (f32 (5 + x)) (f32 (5 + y)) 1 1 0 (grey (157 + (94 * d + 7) / 14))
-          }
-        }
-        if roll then draw.box 4 6 10 1 0 look.BLACK
-      }
+fn remove i int = {
+  if i < 0 then return
+  count = count - 1
+  for j in i..count { stack[j] = stack[j + 1] }
+}
+
+fn open id int = {
+  opening = id
+  clientpress = false
+  clickedfield = 0
+  std.ui.again ()
+}
+
+fn close id int = {
+  if id == SHEET then {
+    if !files.busy then files.ask files.Close
+  } else {
+    closing = id
+    std.ui.again ()
+  }
+}
+
+fn zoom id int = {
+  zooming = id
+  open id
+}
+
+fn label id int -> buffer 64 byte = {
+  if id == FILES then return look.words "My Garden"
+  if id >= 0 then {
+    let c = data.cellindex id
+    if c >= 0 then return data.cells[c].label
+  }
+  look.words "Home"
+}
+
+fn bounds id int -> Rect = {
+  use std.ui
+  let width = ui.winw
+  let height = ui.max 1 (ui.winh - BAR)
+  let gap = if width < 760 || height < 500 then 0 else 20
+  let available = ui.max 1 (height - 2 * gap)
+  if id == HOME then {
+    let w = ui.min 1192 (width - gap * 2)
+    let h = ui.min 796 available
+    return Rect { (width - w) / 2, BAR + (height - h) / 2, w, h }
+  }
+  let h = ui.min 750 available
+  if id == FILES then return Rect { gap, BAR + gap, ui.min 456 (width - gap * 2), h }
+  let w = ui.min 760 (width - gap * 2)
+  let step = if id == SHEET then 0 else count % 5 * 18
+  Rect { width - w - gap - step, BAR + gap + ui.min step (available - h), w, h }
+}
+
+fn fit a Rect -> Rect = {
+  use std.ui
+  let w = ui.max 1 (ui.min a.w ui.winw)
+  let h = ui.max 1 (ui.min a.h (ui.winh - BAR))
+  Rect { ui.max 0 (ui.min a.x (ui.winw - w)), ui.max BAR (ui.min a.y (ui.winh - h)), w, h }
+}
+
+fn bring id int = {
+  var next = Window { id = id, area = bounds id }
+  let i = index id
+  if i >= 0 then {
+    next = stack[i]
+    remove i
+  }
+  if id >= 0 then {
+    let c = data.cellindex id
+    if c < 0 || !data.cells[c].client || data.cells[c].home then return
+    next.inc = data.cells[c].incarnation
+  }
+  if count == stack.len then return
+  if zooming == id then next.zoom = !next.zoom
+  stack[count] = next
+  count = count + 1
+}
+
+-- The display owner already focused the exact node under the pointer.
+-- Several presses can arrive while the last frame is in flight.
+fn activate scene u32 = {
+  let id = if scene == files.scene && scene != 0 then SHEET else int scene
+  if index id >= 0 && (front () != id || opening != NONE) then {
+    open id
+    clientpress = true
+  }
+}
+
+-- Change the stacking order between descriptions. Never reorder or
+-- insert clients while walking the scene. Forget a recycled slot.
+fn sync = {
+  if !started then {
+    started = true
+    bring (if files.requests then FILES else HOME)
+  }
+  let before = front ()
+  let previous = if count > 0 then stack[count - 1].inc else 0
+  var i = count
+  while i > 0 {
+    i = i - 1
+    let w = stack[i]
+    if w.id >= 0 then {
+      let c = data.cellindex w.id
+      if c < 0 || data.cells[c].incarnation != w.inc || !data.cells[c].client then remove i
     }
+    if w.id == SHEET && files.scene == 0 then remove i
+  }
+  if data.live then for c in 0..data.ncells {
+    let cell = data.cells[c]
+    if cell.client && !cell.home && !cell.presented then {
+      bring cell.id
+      data.cells[c].presented = true
+    }
+  }
+  if closing != NONE then remove (index closing)
+  if opening != NONE then bring opening
+  let id = front ()
+  let changed = id != before || count > 0 && stack[count - 1].inc != previous
+  if changed || opening != NONE then {
+    if !clientpress then focus id
+    if id != HOME then menu = false
+    if changed && !dialog () then {
+      std.ui.letgo ()
+      std.ui.focus = clickedfield
+    }
+  }
+  opening = NONE
+  clickedfield = 0
+  clientpress = false
+  closing = NONE
+  zooming = NONE
+}
+
+fn focus id int = {
+  keywish = HOMEKEYS
+  if id >= 0 then {
+    let c = data.cellindex id
+    if c >= 0 && data.cells[c].state != data.Paused then keywish = id
+  }
+  if id == SHEET then keywish = int files.scene
+}
+
+-- The conversation budgets the remaining description before the
+-- foreground scenes are visited. Include the bar and a possible menu,
+-- each later frame and its picture, and the file list if it comes later.
+fn remaining -> int = {
+  let here = index HOME
+  if here < 0 then return 0
+  var room = 32 + (count - here - 1) * 28
+  if index FILES > here then room = room + 64 + files.listcost ()
+  if menus[0] || menus[1] || menus[2] then room = room + 12 + 3 * data.ncells
+  room
+}
+
+-- The compositor reports points relative to the captured control.
+-- Subtracting the original grab point gives the remaining motion,
+-- even after the title bar itself has moved.
+fn handle i int, resize bool, b std.ui.Box, body (fn) = {
+  use std.ui
+  let _ = ui.pressed (if resize then 842 else 841) b
+  if ui.sunk == 0 then {
+    ui.els[ui.current].drags = true
+    let key = ui.els[ui.current].key
+    if ui.pressin.owner == key then {
+      anchorx = int ui.pressin.x
+      anchory = int ui.pressin.y
+      if !resize && ui.pressin.clicks == 2 then zoom stack[i].id
+    }
+    if ui.dragin.owner == key && !stack[i].zoom then {
+      let dx = int ui.dragin.x - anchorx
+      let dy = int ui.dragin.y - anchory
+      var a = stack[i].area
+      if resize then {
+        let minimum = if stack[i].id == FILES then 330 else if stack[i].id == HOME then 300 else 96
+        a.w = ui.min (ui.winw - a.x) (ui.max minimum (a.w + dx))
+        a.h = ui.min (ui.winh - a.y) (ui.max (if stack[i].id < 0 && stack[i].id != SHEET then 224 else 80) (a.h + dy))
+      } else {
+        a.x = a.x + dx
+        a.y = a.y + dy
+      }
+      stack[i].area = fit a
+      ui.dragin.owner = 0
+      ui.again ()
+    }
+  }
+  body ()
+  ui.leave ()
+}
+
+fn control right bool -> bool = {
+  let p = std.ui.press (if right then 3 else 1) { w = BAR, h = BAR, hover = look.HOVER, pressed = look.PRESS } {
+    art.icon (if right then 24 else 0) 24
   }
   p.clicked
 }
 
--- A 2 by 2 embossed triangle every five pixels. An odd remainder
--- puts the second pattern halfway between two columns.
-fn grip key int, w int, offset int, half bool = {
-  std.ui.canvas key w 18 (u64 (2 * w + (if half then 1 else 0))) {
-    for i in 0..(w - offset + 2) / 5 {
-      let x = f32 (offset + 5 * i)
-      for row in 0..3 {
-        use std.ui.draw
-        let y = f32 (3 + 5 * row)
-        if half then {
-          draw.box x y 1 1 0 (grey 230)
-          draw.box (x + 1) y 1 1 0 (grey 240)
-          draw.box (x + 2) y 1 1 0 (grey 185)
-          draw.box x (y + 1) 1 1 0 (grey 215)
-          draw.box (x + 1) (y + 1) 1 1 0 (grey 151)
-          draw.box (x + 2) (y + 1) 1 1 0 (grey 170)
-        } else {
-          draw.box x y 2 2 0 (grey 195)
-          draw.box x y 1 1 0 look.WHITE
-          draw.box (x + 1) (y + 1) 1 1 0 (grey 136)
+fn titlebar i int, title str, active bool = {
+  use std.ui
+  let id = stack[i].id
+  ui.box { w = ui.FILL, h = BAR, color = (if active then look.TITLE else look.PAPER), radius = 4, square = ui.BOTTOM } {
+    ui.box { row = true, w = ui.FILL, h = BAR - 1, gap = 4 } {
+      if control false then close id
+      handle i false { w = ui.FILL, h = BAR, along = ui.Center } {
+        ui.cutat title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64)
+      }
+      if control true then zoom id
+    }
+    ui.rect { w = ui.FILL, h = 1, color = (if active then look.PRESS else look.HOVER) }
+  }
+}
+
+fn contents id int, w int = {
+  if id == HOME then browser w else if id == FILES then files.browser w else if id == SHEET then {
+    if files.scene != 0 then std.ui.show files.scene false { w = std.ui.FILL, h = std.ui.FILL }
+  } else {
+    let c = data.cellindex id
+    if c >= 0 then cell.picture c
+  }
+}
+
+-- A title or resize handle is Home input, even when the window
+-- belongs to a client. Return the keys to that client as well.
+-- Only the front window participates in key handling and Tab order.
+-- A click on a background field can still focus it as we raise it.
+-- Back to front: soft shadow, hard offset and outside outline.
+-- At 2x the hard shadow peeks out one pixel to the right.
+fn window i int = {
+  use std.ui
+  let id = stack[i].id
+  let active = i == count - 1
+  let a = if stack[i].zoom then Rect { 0, BAR, ui.winw, ui.winh - BAR } else fit stack[i].area
+  if a.h < BAR || a.w < BAR * 2 then return
+  if !stack[i].zoom then stack[i].area = a
+  let first = ui.count
+  let press = ui.pressin.owner
+  let keys = ui.keyn
+  let grab = ui.grabbing
+  let field = ui.focus
+  let previous = ui.fieldbefore
+  if !active then {
+    ui.keyn = 0
+    ui.grabbing = false
+    ui.focus = 0
+    ui.fieldbefore = 0
+  }
+  ui.key (3000 + id)
+  ui.box { overlay = true, w = ui.FILL } {
+    ui.rect { h = a.y }
+    ui.box { row = true, w = ui.FILL, h = a.h } {
+      ui.rect { w = a.x }
+      ui.box { w = a.w, h = a.h, gap = -a.h } {
+        ui.rect { w = a.w, h = a.h, radius = 4, shadow = (if active then 27.0 else 10.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = (if active then look.OUTLINE else 0x3266000000000000) }
+        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadowcolor = (if active then 0x3266000000000000 else look.HOVER) }
+        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowcolor = look.OUTLINE }
+        ui.press 2 { w = a.w, h = a.h, clip = true, color = look.PAPER, radius = 4 } {
+          if id == SHEET then titlebar i files.selected.name active else titlebar i (label id) active
+          ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id a.w }
         }
+        if !stack[i].zoom then ui.box { w = a.w, h = a.h, along = ui.End, across = ui.End } {
+          handle i true { w = 12, h = 12 } { }
+        }
+      }
+    }
+  }
+  let clicked = ui.focus
+  if !active then {
+    ui.keyn = keys
+    ui.grabbing = grab
+    ui.focus = field
+    ui.fieldbefore = previous
+    if opening == id then clickedfield = clicked
+  }
+  if (!active || id >= 0 || id == SHEET) && press != 0 && opening == NONE && closing == NONE then {
+    for j in first..ui.count {
+      if ui.els[j].key == press then {
+        open id
+        clickedfield = clicked
+        break
       }
     }
   }
 }
 
--- Inter Semibold metrics at 12 px with 2 percent tracking. Increase
--- the ink weight to match the darker edges of the reference on the
--- scene's linear-light renderer. Keep the kit's
--- normal truncation and fallback fonts for long or multilingual names.
-fn caption name str, w int, active bool = {
-  use std.ui std.text
-  let ink = if active then look.BLACK else grey 102
-  let weight = ui.latin.semibold ()
-  let run = text.shape name weight
-  let em = text.face.units
-  let n = run.glyphs.len
-  let width = (run.advance * 768 + em / 2) / em + 15 * n
-  let span = (width + 63) / 64 + 12
-  var plain = span <= w - 10
-  for c in name { if c >= 128 then plain = false }
-  if !plain then {
-    ui.cuttitle name ink ui.Center
-    return
+global menus arr 3 bool
+
+fn command k int, name str -> bool = {
+  use std.ui
+  let p = ui.press k { w = ui.FILL, h = BAR, padx = 10, along = ui.Center, hover = look.BUTTON, radius = 4 } {
+    ui.cut name look.BLACK ui.Start
   }
-  let left = (w - span + 1) / 2
-  let right = w - span - left
-  let half = (w - span) % 2 == 0
-  if active then grip 1 left 3 false else ui.rect { w = left }
-  let stamp = u64 (ui.latin.fingerprint name weight) * 4 + (if active then 2 else 0) + (if half then 1 else 0)
-  ui.canvas 2 span 18 stamp {
-    var bytes = arr 240 byte
-    let start = (span * 64 - width) / 2 + (if half then 32 else 0)
-    var first = 0
-    while first < n {
-      let end = ui.min n (first + ui.draw.RUN)
-      for j in first..end {
-        let g = run.glyphs[j]
-        let x = start + (g.pen + g.dx) * 768 / em + 15 * j
-        store bytes ((j - first) * std.scene.PLACEMENT) std.scene.Placement { u32 g.id, i32 x, i32 (832 - g.dy * 768 / em) }
+  if p.clicked then {
+    menus = arr 3 bool
+    ui.again ()
+  }
+  p.clicked
+}
+
+fn commands which int, id int = {
+  if which == 0 then {
+    if command 1 "Show Home" then open HOME
+    if files.requests then if command 2 "Drawings" then open FILES
+    if id >= 0 && command 3 "Inspect Cell" then {
+      selectcell id
+      open HOME
+    }
+    if id != NONE && command 4 "Close Window" then close id
+  } else if which == 1 then {
+    if id == HOME then {
+      if sidefits && command 1 (if sideopen then "Hide Sidebar" else "Show Sidebar") then flipside ()
+      if panelfits && command 2 (if panelopen then "Hide Conversation" else "Show Conversation") then panelopen = !panelopen
+    }
+    if id != NONE && command 3 (if stack[count - 1].zoom then "Restore Size" else "Zoom") then zoom id
+  } else {
+    if command 1 "Home" then open HOME
+    if files.requests then if command 2 "My Garden" then open FILES
+    if files.scene != 0 && command 3 files.selected.name then open SHEET
+    for i in 0..data.ncells {
+      let c = data.cells[i]
+      if c.client && !c.home && command (100 + i) c.label then open c.id
+    }
+  }
+}
+
+fn heading which int, name str, id int = {
+  use std.ui
+  ui.press (80 + which) { h = BAR, padx = 8, along = ui.Center, hover = look.DARKGREY, color = (if menus[which] then look.DARKGREY else look.BLACK) } { p =>
+    if p.clicked then {
+      menus[which] = true
+      ui.again ()
+    }
+    if which == 0 then ui.box { maxw = ui.min 240 (ui.winw / 3) } {
+      ui.cutat name look.WHITE ui.Start (ui.latin.semibold ()) (12 * 64)
+    } else ui.label name look.WHITE 12 false
+    ui.menu 1 (ref menus[which]) { w = 222, pad = 4, maxh = ui.winh - BAR, scroll = true, color = look.PAPER, radius = 4, shadow = 10, shadowy = 5, shadowcolor = look.PRESS } {
+      commands which id
+    }
+  }
+}
+
+fn desktop = {
+  use std.ui
+  sync ()
+  ui.box { w = ui.FILL, h = ui.FILL, color = look.BLACK } {
+    ui.rect { h = BAR }
+    ui.box { w = ui.FILL, h = ui.FILL, clip = true, radius = 6 } {
+      art.wallpaper ui.winw (ui.winh - BAR)
+    }
+  }
+  for i in 0..count { window i }
+  let id = front ()
+  let hadmenu = menus[0] || menus[1] || menus[2]
+  ui.key 2900
+  ui.box { overlay = true, w = ui.FILL } {
+    ui.box { row = true, w = ui.FILL, h = BAR, across = ui.Center, color = look.BLACK } {
+      if id >= 0 then heading 0 (label id) id else heading 0 (if id == SHEET then "Drawing" else "Home") id
+      if id != NONE then heading 1 "View" id
+      heading 2 "Window" id
+      ui.rect { w = ui.FILL }
+      if data.live then sign_in.control () else ui.box { padx = 8 } {
+        ui.label "Anne's Garden" look.WHITE 12 true
       }
-      ui.draw.put { kind = std.scene.GlyphRun, w = f32 span, h = 18, em = 12, weight = u32 (text.variation.coord 745 + text.variation.ONE), color = ink, resource = text.fontname } bytes[0..(end - first) * std.scene.PLACEMENT]
-      first = end
     }
   }
-  if active then grip 3 right 0 half
-}
-
-fn bevel w int, h int, top u64, bottom u64, body (fn) = {
-  use std.ui
-  ui.rect { w = w - 1, h = 1, color = top }
-  ui.box { row = true, w = w, h = h - 2 } {
-    ui.rect { w = 1, h = ui.FILL, color = top }
-    ui.box { w = w - 2, h = h - 2, color = FACE } { body () }
-    ui.rect { w = 1, h = ui.FILL, color = bottom }
-  }
-  ui.box { w = w, h = 1, row = true } {
-    ui.rect { w = 1 }
-    ui.rect { w = w - 1, h = 1, color = bottom }
-  }
-}
-
-fn window key int, name str, w int, height int, front bool, rolled bool, body (fn) -> Hit = {
-  use std.ui
-  let active = front && !rolled
-  let h = if rolled then BAR else height
-  let dx = if rolled then 1 else 3
-  var hit = NoneHit
-  ui.key key
-  ui.box { w = w, h = h, gap = -h } {
-    ui.box { row = true, w = w + dx, h = h } {
-      ui.rect { w = dx }
-      ui.rect { w = w, h = h, radius = 2, shadow = 1, shadowy = (if rolled then 2 else 8), shadowcolor = (if rolled then 0x3266000000000000 else 0x33AE000000000000) }
-    }
-    ui.box { w = w, h = h, pad = 1, radius = 2, color = look.BLACK } {
-      bevel (w - 2) (h - 2) look.WHITE SHADE ({
-        ui.box { w = w - 4, h = 18, row = true } {
-          if control 1 false active then hit = Close
-          let p = ui.press 2 { row = true, w = w - 40, h = 18, across = ui.Center } { _ =>
-            caption name (w - 40) active
-          }
-          if p.clicked then hit = Select
-          if control 3 true active then hit = Roll
-        }
-        if !rolled then ui.box { w = w - 4, h = h - 22, padx = 2 } {
-          bevel (w - 8) (h - 24) SHADE look.WHITE ({
-            ui.box { w = w - 10, h = h - 26, pad = 1, color = look.BLACK } {
-              ui.box { w = w - 12, h = h - 28, color = PAPER, clip = true } { body () }
-            }
-          })
-        }
-      })
-    }
-  }
-  hit
+  if hadmenu && !menus[0] && !menus[1] && !menus[2] && opening == NONE && closing == NONE && (id >= 0 || id == SHEET) then focus id
 }

@@ -1,2 +1,3 @@
 *.g linguist-language=Haskell
 src/tests/llm_tok/corpus.txt -text
+*.rgba binary

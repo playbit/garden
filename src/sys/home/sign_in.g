@@ -321,24 +321,16 @@ fn submit = {
 }
 
 fn title -> str = if needsupdate then "Update Garden" else name[0..name.len]
-fn width -> int = if name.len == 0 then 16 + look.wide (label ()) else look.min 96 (look.widetitle (title ()))
-
--- The control's button while no one is signed in.
 fn label -> str = if error == Unconfirmed then "Account" else "Sign in"
 
--- The top bar's left end: the button to sign in, or the account's
--- name, a title as the bar's others are, at most 96 wide. A press on
--- either opens the dialog.
 fn control = {
   use std.ui
-  var pressed = false
-  if name.len == 0 then pressed = look.darkbutton 740 (label ()) false else {
-    let p = ui.press 740 { w = width (), h = look.ROW, along = ui.Center } {
-      ui.cuttitle (title ()) look.WHITE ui.Start
+  let p = ui.press 740 { h = look.ROW, padx = 8, along = ui.Center, hover = look.DARKGREY } {
+    if name.len == 0 then ui.label (label ()) look.WHITE 12 true else ui.box { maxw = ui.min 192 (ui.winw / 4) } {
+      ui.cutat (title ()) look.WHITE ui.End (ui.latin.semibold ()) (12 * 64)
     }
-    pressed = p.clicked
   }
-  if pressed then {
+  if p.clicked then {
     dialog = true
     wish = 1
     ui.letgo ()

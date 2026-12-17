@@ -4,8 +4,9 @@ Garden Home ships in Garden.app and opens with `./run.sh`. Sections 1
 and 2 describe the design. Section 7 identifies what the running Home
 can show and which parts still need support from the system.
 
-The window layout is the second sketch in the Figma file's Main section.
-[Window design](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/?node-id=53-41414)
+[Home v2, light desktop](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-120609)
+provides the desktop and controls. The browser, inspector and conversation
+share one Home window. Applications have their own windows.
 
 ## 1) What Home is
 
@@ -64,19 +65,38 @@ flowchart TB
 
 ## 2) The window
 
-**An alternative to try.** Home can be an ordinary application in a
-window. I could put a Source browser beside Sketch on a desktop with
-overlapping windows. If the desktop also asks Home to [manage windows](scene.md#who-manages-windows),
-Home draws the frames and decides which window comes forward. Someone
-else can supply that policy without changing Sketch or the compositor.
-Compare both with the integrated desktop described below.
+Home [manages windows](scene.md#who-manages-windows) in G. The black
+menu bar stays above the windows. The first menu belongs to the front
+window. It can show Home, inspect an app or close the window. **View**
+zooms or restores the window and toggles Home's panes. **Window**
+brings a window forward, including Home after its last window closes.
 
-White on a black ground, which parts the window's regions with no rule
-between them: a top bar across the window, 40 high, and under it the
-sidebar, the main area and the thread panel. The sidebar and the panel
-are each a sixth of the window, the sidebar 240 to 320 wide and the
-panel 280 to 320, and each collapses to nothing by its toggle in the top
-bar, its width going to the main area. A side the window has no room for
+Drag a title bar to move a window and its lower right corner to resize.
+Double-click the title or click its square to zoom and restore. The cross
+closes the presentation. An ordinary client keeps running. **Show Window**
+in the inspector or its name in **Window** brings it back. Terminate
+is a separate inspector action. A named drawing follows its program's
+save and close protocol.
+
+```mermaid
+flowchart LR
+  List["Cells snapshot"] -->|"slot and incarnation"| Stack["Home window order and bounds"]
+  Stack -->|"frame and client rectangle"| Scene["Scene host"]
+  Scene -->|"pointer in canvas"| Sketch
+  Scene -->|"client pressed on local display"| Stack
+  Stack -->|"front client"| Keys["Existing keyboard focus request"]
+```
+
+The scene host still hit-tests, captures drags and routes events.
+Home keeps the window order in its own scene. It discards a stale
+window when a slot is reused. A display owner that runs Home as a
+separate client can use the same frames and menus. Only the local
+display owner reports a press inside a client back to Home.
+
+Under the 24-unit title, a 34-unit toolbar spans the three panes.
+The sidebar takes a fifth of the width, bounded to 212–272 units,
+and the conversation 280–320 units plus a divider. Each collapses
+by its toggle, giving its space to the middle. A side the window has no room for
 beside 272 of main area, a column of the browser, is not shown: the
 sidebar goes first, and the panel only once the sidebar is gone, and a
 toggle does nothing while the window has no room for its side. While
@@ -86,7 +106,7 @@ window has no room for one. All text is the kit's one font (section 5):
 the compositor draws no other face.
 
 - **The top bar**, left to right: the sidebar's toggle, an upright
-  rectangle outlined in white and filled while the sidebar is
+  rectangle outlined in black and filled while the sidebar is
   collapsed; the Garden's name; back and forward, at the right end of
   the sidebar's width or after the toggle while it is collapsed; the
   breadcrumb, from the main area's left edge, of where the main area
@@ -154,15 +174,10 @@ the compositor draws no other face.
     function) and its edges, Refers to and Referred to by, and for a
     program and its `main` the cells that run it, each with Stop, and
     Run (section 7).
-  - A cell selected: the **cell's page**. At its left the cell's
-    picture, as wide as the card leaves, 8 apart from it: a client of
-    the compositor's, which the compositor draws there and gives the
-    pointer over it, in grey at half its brightness while the cell is
-    paused; for a cell that is no client a white card that says "No
-    display output", and for Home itself, whose picture is the window,
-    one that says so. At the right edge the **cell's card**, 362 wide,
-    the whole main area where that is narrower and the picture then
-    left out. Its toolbar, 40 high, says the cell's state at its left,
+  - Selecting a cell opens its **inspector** across the main area.
+    **Show Window** is available for an app with a scene. A paused
+    client's window stays in place, dimmed and without input.
+    Its toolbar, 40 high, says the cell's state at its left,
     Running, or Paused on yellow, or Pausing..., Resuming... or
     Terminating... while that is asked, and has icon buttons at its
     right, the name of the one under the pointer dim beside them: Show
@@ -188,12 +203,10 @@ the compositor draws no other face.
     with UTC timestamps. The selected page refreshes while the cell runs.
     After a natural exit or a fault it keeps the output and shows the outcome.
     The trash button clears the current view.
-  - An app that starts is shown: a client of the compositor that the
-    cells did not have, whoever started it, Run, a thread's agent or a
-    `garden load`, has its page selected, since with a home no client is
-    on screen but where Home shows it; one that Home's Run started is
-    also given the keys, when its picture is shown (section 5).
-- **The thread panel**, on the dark chrome at the window's right. The
+  - The first cell list opens each existing client. New clients also
+    open when started from Run, an agent or `garden load`. Run selects
+    the inspector behind the new window.
+- **The thread panel** stays at the window's right. The
   thread slot of the top bar opens the menu, a list under the slot and
   over the panel (`std.ui.menu`): the open threads, the current one
   checked and one with changes dotted, then Review changes, which
@@ -699,10 +712,11 @@ scene's count of surfaces: a fifth is not shown, and the log says so. A
 menu whose anchor scrolls stays at the anchor's edge, and one whose
 anchor leaves by a motion goes at once, as does a menu that closes:
 its own box's exit is not played. A box's `shadow` is its shape in
-`shadowcolor` behind it, spread by a Gaussian of that standard
-deviation in units and `shadowy` units lower: a second box with a
-blur, which the compositor draws from the Gaussian's integral with no
-texture. `square`, `TOP` or `BOTTOM`, keeps those corners of a box
+`shadowcolor` behind it. `spread` extends each edge outwards and
+`shadowx` and `shadowy` offset the result. Like `border`, these
+dimensions allow fractional units. The compositor blurs the second
+box using `shadow` as the Gaussian standard deviation in units.
+Zero gives a hard edge. `square`, `TOP` or `BOTTOM`, keeps those corners of a box
 square, as where a menu meets the button it hangs from.
 
 **A frame.** The program's loop is two lines: while `std.ui.due ()` says
@@ -824,23 +838,12 @@ character typed while the browser has the keys goes into the composer,
 which takes them from it, so that a person just types; Escape in the
 composer gives them back. Other keys, and keys while the main area
 shows no source, do nothing.
-The compositor says when the display changed size, and the next
-description is laid out to it. As the home it has the whole display
-whatever other clients there are. Over a picture it shows the pointer
-is the shown client's: Home hears nothing there, and a press there
-gives that client the keys, as a press in Home's own parts gives them
-back. Home asks for them where no press says it: an app its Run started
-is given them as its page is shown, so that a game hears the keyboard
-without a click, unless the main area has no room for its picture
-beside the card, where the compositor would give it no key, and no
-field of Home's has them then, so the composer shows no caret (after a
-press in the picture it still does: Home is not told of that press);
-and they are taken back when the picture shown is
-shown no more, the main area gone elsewhere or the cell paused or
-ended, and when the cell given them is gone, since the compositor then
-gives them to no one, or to the next client in that cell's slot.
+When the display changes size, Home fits the frames to it. A zoomed
+window fills the area under the menu bar. A press in a client gives it
+the keys. Home also requests the keys for the front client on launch
+and when switching windows. A dialog takes the keys while it is open.
 
-**Text.** The kit sets upright text at the design's one size: an em of 13.75 units on a line 16 high, the baseline
+**Text.** The kit defaults to an em of 13.75 units on a line 16 high, the baseline
 5 under the line's middle, Medium (500) for text (`std.ui.text`, `para`,
 `cut`) and SemiBold (600) for a title (`std.ui.title`, `cuttitle`):
 the names in Home's top bar and in its thread menu are titles, and a
@@ -1167,9 +1170,9 @@ lines stop while the panel has room, by the count of elements so far
 each message, reserving room for the composer. It shows the
 newest messages that fit and reports how many earlier messages it omitted.
 
-**Corners.** The design's: a row and a button 3 units round, a card and
-a cell's picture 6, a bubble and the composer 16, the composer's chip 12
-(`sys.home.look`). A button's outline is its box's border.
+**Corners.** Windows, rows and chips have a 4-unit radius. The
+primary and secondary buttons, bubbles and composer use 6 units.
+The browser and inspector meet the pane dividers squarely.
 
 [The scene](scene.md) · [The gallery](../src/sys/ui_gallery.g)
 
@@ -1313,7 +1316,7 @@ shows what the system answers and leaves the rest out:
 |---|---|
 | the cells as a tree of ownership | one level: the inspector's record of a cell names no parent |
 | at a cell's right, what it follows | nothing: a cell does not know a ref |
-| the cell's picture beside its card | the picture of a client of the compositor; without a gateway a stand-in, since the sample's cells are none of the system's |
+| an application's presentation | a separate window for a scene client, with a stand-in for sample clients |
 | a play button over a paused cell's picture | the picture dimmed alone: the compositor draws a client's picture under no node of the home's |
 | a button's name in a chip under it, over the card | the name in the toolbar's row: the kit lays boxes out in flow and draws none over another |
 | when a cell started, its CPU and memory | neither, without a gateway too |
@@ -1344,7 +1347,8 @@ the ref name from the thread number (section 3).
 
 [Drawings in Home](running.md#drawings-in-home) is a local first step.
 The G entry [sys.home.drawings.main](../src/sys/home/drawings.g)
-opens the regular Home with a file list and space for one Sketch view.
+opens the file browser and supports one attached drawing at a time.
+The browser, the Home window and the drawing move independently.
 It mounts a private, persistent `sys.fs` child under its own named store.
 Drawings and Desktop are directories on that volume, with room in this
 browser for 128 entries together. This entry can be replaced by a G
@@ -1386,10 +1390,9 @@ recipe. A retained source alone does not supply a compiler.
 
 A duplicate copies the saved revision into an independent file. An alias
 can reuse the live view of its target. This launcher can release an idle
-owner after a successful close. Rolling up the window just omits the view
-from Home's scene. It keeps the same view, subscription and pen. Home
-draws the two fixed [frames](../src/sys/home/frame.g) and chooses which
-to show in full when they no longer fit side by side.
+owner after a successful close. Zooming and restoring the [window](../src/sys/home/frame.g)
+keep its view, subscription and pen. Both the browser and the drawing
+remain available from the Window menu even when fully covered.
 
 **Proposed experience.** People organize their work as files. Programs
 give it behavior, cells perform the work and views present it.
@@ -1556,7 +1559,7 @@ whose G model answers the threads instead when the store holds it
 6. Share shows and copies the complete base58 source hash. Run and Add show
    that hash before confirmation. Add lists revisions installed for offline use.
 7. Home reaches the system through the gateway, by a Channel from init.
-8. All text is Inter outlines, shaped in the program at the design's one size.
+8. Home shapes Inter in the program. Buttons use 11 units, menu headings 12, window titles 13 and body text 13.75.
 9. The conversation is Garden's data. An existing harness answers it,
    or with `llm=` the G model in Garden.
 10. Home describes its window by calls each time it changes, and the

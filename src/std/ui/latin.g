@@ -1,4 +1,4 @@
--- The kit's text: Inter Variable at EM units, the design's one size,
+-- The kit's text: Inter Variable at EM units, the default size,
 -- shaped here and sent as glyph runs. Shaping stays in font units
 -- through wrapping. Only the scene boundary quantizes to 26.6.
 const EM f32 = 13.75
@@ -18,7 +18,9 @@ const MEDIUM int = 500
 
 const SEMIBOLD int = 600
 
-fn fixed v int -> int = (v * SIZE64 + (if v < 0 then -std.text.face.units / 2 else std.text.face.units / 2)) / std.text.face.units
+fn fixed v int -> int = scaled SIZE64 v
+fn size i int -> int = if els[i].em64 == 0 then SIZE64 else els[i].em64
+fn scaled em int, v int -> int = (v * em + (if v < 0 then -std.text.face.units / 2 else std.text.face.units / 2)) / std.text.face.units
 fn pixel v int -> int = (fixed v + 32) / 64
 
 -- A width of font units in whole units, rounded up.
@@ -204,7 +206,7 @@ fn line all str, ink u64, limit int, coord int -> int = {
 
 -- How wide text element i is before it is laid out: what its box says,
 -- else its line's own width.
-fn wide i int -> int = if els[i].b.w > 0 then els[i].b.w else across lines[els[i].off].run.advance
+fn wide i int -> int = if els[i].b.w > 0 then els[i].b.w else (scaled (size i) lines[els[i].off].run.advance + 63) / 64
 
 -- Where the line that had slot off at the last description is now. A
 -- line an element of that description had is one begin kept.
@@ -338,28 +340,30 @@ fn glyphbounds id int, coord int, font std.text.FontKind -> int, int, int, int =
 -- at placed, which moves past them, each from the run's own bounds:
 -- those bounds' left and top from the pen and the line's top, and
 -- their width and height, in units, the line lineheight high.
-fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> int, int, int, int = {
+fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> int, int, int, int = boundsat r pen start end lineheight SIZE64
+
+fn boundsat r ref std.text.Run, pen int, start int, end int, lineheight int, em int -> int, int, int, int = {
   let first = r.glyphs[start]
   let coord = if first.font == std.text.Cjk then std.text.cjk.coordinate r.coord else r.coord
-  let base = lineheight / 2 + RISE
-  var left = fixed (first.pen - pen)
-  var right = fixed (r.glyphs[end - 1].pen + r.glyphs[end - 1].advance - pen)
+  let base = lineheight / 2 + (RISE * em + SIZE64 / 2) / SIZE64
+  var left = scaled em (first.pen - pen)
+  var right = scaled em (r.glyphs[end - 1].pen + r.glyphs[end - 1].advance - pen)
   var top = 0
   var bottom = lineheight * 64
   for j in start..end {
     let g = r.glyphs[j]
     let xmin, ymin, xmax, ymax = glyphbounds g.id coord first.font
     let origin = g.pen + g.dx - pen
-    left = min left (fixed (origin + xmin))
-    right = max right (fixed (origin + xmax))
-    top = min top (base * 64 - fixed (g.dy + ymax))
-    bottom = max bottom (base * 64 - fixed (g.dy + ymin))
+    left = min left (scaled em (origin + xmin))
+    right = max right (scaled em (origin + xmax))
+    top = min top (base * 64 - scaled em (g.dy + ymax))
+    bottom = max bottom (base * 64 - scaled em (g.dy + ymin))
   }
   let l = floor64 left
   let t = floor64 top
   for j in start..end {
     let g = r.glyphs[j]
-    let p = scene.Placement { u32 g.id, i32 (fixed (g.pen + g.dx - pen) - l * 64), i32 ((base - t) * 64 - fixed g.dy) }
+    let p = scene.Placement { u32 g.id, i32 (scaled em (g.pen + g.dx - pen) - l * 64), i32 ((base - t) * 64 - scaled em g.dy) }
     store placements placed p
     placed = placed + scene.PLACEMENT
   }
@@ -380,7 +384,7 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   let row = if rowfirst == 0 then id else rowfirst
   let first = r.glyphs[start]
   let off = placed
-  let l, t, w, h = bounded r pen start end els[i].lineheight
+  let l, t, w, h = boundsat r pen start end els[i].lineheight (size i)
   let shown = clusterat r told
   var said = clusterat r upto - shown
   if said < 0 || placed - off + said > scene.store.TEXT_MAX then said = 0
@@ -388,7 +392,7 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   placed = placed + said
   let coord = if first.font == text.Cjk then text.cjk.coordinate r.coord else r.coord
   let resource = if first.font == text.ColorEmoji then text.noto.name () else if first.font == text.Cjk then text.cjk.name () else text.fontname
-  var node = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = EM, weight = (if first.font == text.ColorEmoji then 0 else u32 (coord + text.variation.ONE)), color = els[i].color, resource = resource, saidsize = u32 said }
+  var node = scene.Node { kind = scene.GlyphRun, parent = parent, rowfirst = row, x = f32 (x + i32 l), y = f32 (y + i32 t), w = f32 w, h = f32 h, em = f32 (size i) / 64.0, weight = (if first.font == text.ColorEmoji then 0 else u32 (coord + text.variation.ONE)), color = els[i].color, resource = resource, saidsize = u32 said }
   if els[i].lit && first.font != text.ColorEmoji then node = shimmered node
   if queue id node off (placed - off) then want i
   row
@@ -410,13 +414,14 @@ fn dotsat coord int = {
 -- dots, and the dots after them.
 fn emitcut i int, parent u32, x i32, y i32 = {
   let r = ref lines[els[i].off].run
+  let em = size i
   let room = els[i].w * 64
   var n = r.glyphs.len
   var shift = 0
-  if fixed r.advance <= room then shift = (els[i].w - across r.advance) * int (u32 els[i].b.along) / 2 else {
+  if scaled em r.advance <= room then shift = (els[i].w - (scaled em r.advance + 63) / 64) * int (u32 els[i].b.along) / 2 else {
     dotsat r.coord
     n = 0
-    while n < r.glyphs.len && fixed (r.glyphs[n].pen + r.glyphs[n].advance) + fixed dots.advance <= room {
+    while n < r.glyphs.len && scaled em (r.glyphs[n].pen + r.glyphs[n].advance) + scaled em dots.advance <= room {
       n = n + 1
     }
   }
@@ -429,7 +434,7 @@ fn emitcut i int, parent u32, x i32, y i32 = {
     j = last
     told = upto
   }
-  if n == r.glyphs.len || fixed dots.advance > room then return
+  if n == r.glyphs.len || scaled em dots.advance > room then return
   let end = if n == 0 then 0 else r.glyphs[n - 1].pen + r.glyphs[n - 1].advance
   let _ = packet i parent x y (ref dots) (-end) 0 dots.glyphs.len 8 0 dots.glyphs.len rowfirst
 }
