@@ -442,8 +442,20 @@ v2 descriptor and the other bits give the final payload length. At boot,
 init checks each Blob ID, descriptor form and length. The image builder
 takes complete payloads from `SYSTEM_ASSETS` and up to eight installed
 descriptors from `tools/system-ranges.txt`, one hex descriptor per line.
-Programs with only complete catalog payloads share the catalog’s frozen Memory.
-Otherwise init makes a blob table: one frozen page of Memory holding the
+
+For [C-owned source slots](store.md#the-boot-space), staging builds the
+same catalog from the distinct IDs in the verified manifests, in first
+encounter order. Live staging reuses verified entries from the current
+build. An ID in neither catalog must name a complete local
+public v1 blob that fits a single filesystem `SHARE_MAP` (2 MiB). Init
+checks each copied body against its ID before storing the frozen bytes.
+An installed range retains its declaration only. Bootstrap access to
+such a range still yields an empty slice. At most 60 distinct IDs fit.
+
+Programs with only complete image payloads share the image's frozen Memory.
+If the image lacks coverage, init can copy the program's entries from
+the retained catalog. Publication and independent start each need a sole
+holder. Otherwise init makes a blob table: one frozen page of Memory holding the
 eight-byte magic `GRNBLT1\0` and a u64 slot count, then for each slot in
 slot order an i64 record size and a u64 object index. For an untagged
 index and a nonzero record size, the size is the signed value from the
@@ -463,7 +475,7 @@ An unavailable first chunk leaves that cell’s slice empty. Without filesystem 
 these particular declarations yield empty slices. [Remote paging](file_system.md#first-touch-of-a-public-range)
 A table has at most 60 objects. Init then freezes
 the table, and Bedrock holds the objects while the table lives.
-Init reads no byte of a store blob.
+Building a blob table needs no read of a store blob by init.
 [Who vouches for the bytes](file_system.md#blob-constants-in-g)
 Bedrock checks only
 that the Memory is the image's catalog or frozen, and at least as large as

@@ -94,8 +94,9 @@ def exercise(profile):
     disk.symlink_to(profile / "disk.img")
 
     def manage(compiler=False):
-        garden("boot", *opts, "gateway=0", "source=1", *([] if compiler else ["buildport=0"]),
-               "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        garden("boot", *opts, "gateway=0", "source=1", *(["fs=2"] if compiler else ["buildport=0"]),
+               "_build/apps/gateway.g.bin", "_build/apps/source.bin",
+               *(["_build/apps/fs.g.bin"] if compiler else []))
 
     def headers():
         # Compare every byte, including the bindings and ordered closure.
@@ -138,6 +139,13 @@ def exercise(profile):
 
     try:
         manage(True)
+        # Only management supplies this blob. Live stages of B and C
+        # must reuse it without a filesystem session in the first cell.
+        panel = profile / "panel"
+        panel.write_bytes(b"iris")
+        blob = garden("blob", "put", panel).strip()
+        with (tree / "platform.g").open("a") as platform:
+            platform.write(f'const PANEL str = blob "{blob}"\n')
         garden("src", "import", tree)
         garden("src", "open", "main", "personal")
         garden("src", "put", "personal", "studio", stdin='fn machines -> str = "Iris Studio"\n')

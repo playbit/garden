@@ -2428,22 +2428,29 @@ bytes and line of version 2.
 | 136 | 4 | Program count, 1–16 |
 | 140 | 32 | Build binding checksum |
 | 172 | 84 | Zero |
-| 256 | 1,024 | Counted pairs of 32-byte code hash and 32-byte executable SHA-256, root first, then its reachable programs. Unused pairs are zero. |
+| 256 | 1,024 | Counted pairs of 32-byte code hash and 32-byte artifact SHA-256, root first, then its dependencies. Unused pairs are zero. |
 
 The checksum is SHA-256 of the nine bytes `GRDNBOOT3`, source hash,
 Bedrock digest, inline first-cell digest, little-endian program count and the
 counted pairs in order. Source and the local SDK establish provenance
 at staging. The boot space protects the resulting record. Bedrock
 checks the checksum and both inline binaries before executing the slot.
-For a G program init checks the cached executable's code trailer. A C
-leaf uses the executable SHA-256 for both hashes. Only a non-root pair
-can have this form. The staging init admits the verified Source binary
-and the slot's own init checks its bytes before the service starts.
-Earlier source slots contain only G pairs and keep their original init.
+For a G program init checks the cached executable's code trailer.
+Only a non-root content leaf uses the artifact SHA-256 for both hashes.
+A service leaf must be the verified Source binary. The slot's own init
+checks its bytes before the service starts.
+
+For a C first cell with reachable blob constants the final pair names
+the [public catalog](source-build.md#executables-with-blob-constants)
+by its digest in both fields. This consumes one of the 16 entries.
+Init recognizes the catalog by its magic after checking the digest.
+It cannot serve as Source. Earlier slots keep their original inline
+first cells and image requirements. The collector already marks each
+pair's second digest, including those in the previous confirmed header.
 Current inherits confirmation only when good holds the same build binding.
 A rebuild under the same source hash can therefore use the ordinary attempt
 budget and fall back to the earlier build.
-Collection keeps all listed executable digests. Version 2 slots keep
+Version 2 slots keep
 their existing hash, checks and bootstrap binaries. An older Bedrock
 refuses a version 3 slot. Boot a disk containing a source current with a
 version 3-capable image.

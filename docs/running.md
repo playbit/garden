@@ -190,6 +190,12 @@ pins for a warm Run and reuses the first
 preview label after restart to check that the committed count is gone.
 [Measurements](measurements/home-run.md)
 
+To [try Home itself](home.md#trying-home-in-a-window), run
+`python3 tests/home-editor.py --home /tmp/home-frame`. It changes the
+bar height in Home, opens a sample window in the preview and checks
+that the original Cells survive stopping it.
+[Measurements](measurements/home-frame.md)
+
 ## Replace one cell's runtime
 
 ### Edit and build in Garden
@@ -744,7 +750,10 @@ child and a paste across Home replacement. It also checks intentional
 exit, a stale reply, failed replacement and exit before boot readiness. Add
 `--native` to [verify the clipboard device](clipboard.md) with an isolated
 pasteboard. `python3 tests/boot-source.py` exercises
-compiler-free restart and fallback to good.
+compiler-free restart and fallback to good. Run `python3 tests/boot-assets.py`
+to stage a root whose child needs a new public blob. It builds a disposable
+archive without the compiler or system catalog, forces collection, returns
+offline and removes the retained catalog on a copy to check refusal.
 
 ### Boot a shared G system
 
