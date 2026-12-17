@@ -1,5 +1,5 @@
 -- tests.bar_pointer: what a client hears of the pointer around its
--- scroll groups' bars (cell/scene.h, "Scrollbars"), which the
+-- scroll groups' bars (docs/scene.md 3.9), which the
 -- compositor routes. A client of the compositor with a list, a list
 -- with a list in it that reaches under its bar and a thin row that
 -- scrolls both ways, a list a little over 40 units high that scrolls

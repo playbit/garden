@@ -1,31 +1,24 @@
--- std.scene: the compositor's protocol in the language (cell/scene.h, docs/m4.md
--- 3), a client's side of it. A client's boot channel to the compositor
--- carries Msg both ways. The protocol tags are u32 enums, and its
--- messages are recs whose layout is the C
--- structs', built by naming the fields that matter (the rest are zero, as
--- the C memsets them), sent as their bytes on the boot channel (encode, send, and sendraw where a capability goes with the
--- message) and received as bytes that decode verifies per kind after the
--- leading word is read. The ring of node records is a Memory object
--- written with store at the ring's head, by put, one ring to a program.
+-- std.scene defines the scene protocol (docs/m4.md 5.2). Clients publish
+-- node records in a shared Memory ring and exchange messages on a Channel.
+-- The host reads the ring and checks each record with std.scene.store.
+-- Up encodes the slots for sendraw. The receiver's host.Up takes the same
+-- bytes with typed attachments. Replies are decoded by their leading tag.
 
 -- A client sends and receives encoded scene messages on this channel.
 type Msg = arr byte
-
--- The messages of cell/scene.h, as they cross the boot channel: the
--- leading word says which.
 
 type MessageKind = enum#u32 MsgRing#1 | MsgResource#2 | MsgPresent#3 | MsgInfo#4 | MsgFrame#5 | MsgRefused#6 | MsgPointer#7 | MsgKey#8 | MsgScrolled#9 | MsgKeys#10 | MsgNext#11 | MsgEnded#12 | MsgRelease#13 | MsgGpu#14 | MsgComposition#15 | MsgCaret#16
 
 fn kind m Msg -> opt MessageKind = if m.len < 4 then None else decode MessageKind m[0..4]
 
--- The home's alone (cell/scene.h, SCENE_CLIENT_HOME): the keys to the
+-- The home's alone (host.BOOT_CLIENT_HOME): the keys to the
 -- client of a cell, or back to the home with KEYS_HOME.
 
 const KEYS_HOME u32 = 0xFFFFFFFF
 
--- A message to the compositor, struct scene_msg_client: every kind in one
--- layout, the cell of a KEYS, the resource's fields for a RESOURCE, the
--- slot of the object a RING or a RESOURCE brings, whose tag is 1 then,
+-- All client requests use one layout. It holds the cell of a KEYS,
+-- the resource's fields for a RESOURCE, the slot of the object a RING
+-- or a RESOURCE brings, whose tag is 1 then,
 -- and the slot of the channel a GPU's answer goes on, replytag 1 then.
 -- The object or the channel's sending handle goes beside the bytes, by
 -- sendraw.
@@ -61,7 +54,7 @@ type PointerAction = enum#u32 PointerEnter#1 | PointerLeave#2 | PointerMove#3 | 
 
 const BUTTON_LEFT u32 = 1
 
--- The pointer over a node of the client's, struct scene_msg_pointer: x
+-- The pointer over a node of the client's: x
 -- and y from the node's origin and a wheel's value, in units.
 type Pointer = rec
   kind MessageKind,
@@ -87,7 +80,7 @@ const MOD_CTRL u32 = 2
 const MOD_ALT u32 = 4
 const MOD_META u32 = 8
 
--- A key, struct scene_msg_key, sent to the focus: the client and node a
+-- A key, sent to the focus: the client and node a
 -- button last went down on where a NODE_INPUT node took the pointer, or
 -- the client a home gave the keys (docs/m5.md 4). A client with no
 -- NODE_INPUT node hears no key unless a home gives it the keys.
@@ -134,22 +127,21 @@ type Caret = rec
   h f32
 
 -- The wheel moved a scroll group of the client's: where the compositor
--- put it, clamped to the content, struct scene_msg_scrolled.
+-- put it, clamped to the content.
 type Scrolled = rec
   kind MessageKind,
   node u32,
   scrollx f32,
   scrolly f32
 
--- The compositor ended a surface of the client's (cell/scene.h, "Surfaces"),
--- struct scene_msg_ended: it shows nothing of the node from now on.
+-- The compositor ended a surface of the client's (docs/scene.md 3.9),
+-- so it shows nothing of the node from now on.
 type Ended = rec kind MessageKind, node u32
 
 type RefusalReason = enum#u32 NoReason#0 | BadId#1 | BadParent#2 | BadKind#3 | BadResource#4 | BadText#5 | BadHash#6 | BadFull#7 | BadSource#8 | BadCell#9 | BadColor#10 | BadNumber#11
 type RefusalKind = enum#u32 RefusedRecord#1 | RefusedResource#2 | RefusedRing#3 | RefusedKeys#4
 
--- A record or a resource the compositor did not take, struct
--- scene_msg_refused: what, the record's seq, and the SCENE_REASON_ why.
+-- A record or a resource the compositor refused and why.
 type Refused = rec
   kind MessageKind,
   what RefusalKind,
@@ -164,8 +156,8 @@ const RING_MAGIC u32 = 0x334E4952
 const RING_SIZE int = 1048576
 const RING_HEADER int = 64
 
--- How deep the scene is at most, a node under the root being 1 deep
--- (cell/scene.h, SCENE_DEPTH_MAX): the compositor refuses a node deeper.
+-- A direct child of the root has depth 1. The compositor refuses a
+-- node whose depth exceeds DEPTH_MAX.
 const DEPTH_MAX int = 32
 
 type Ring = rec
@@ -177,17 +169,17 @@ type Ring = rec
 type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4 | NodeList#5 | NodeTexture#6
 type Record = rec size u32, kind RecordKind, seq u64
 
--- The node kinds of cell/scene.h. A Box is a rectangle with four corner
+-- A Box is a rectangle with four corner
 -- radii, a fill, which is its paint, and a border. Cell embeds the named
 -- client's tree at the node's size and is available only to the home.
 -- A Surface's children are drawn over everything, from where it is in
--- its parent, kept on the display: a menu (cell/scene.h, "Surfaces").
+-- its parent, kept on the display: a menu (docs/scene.md 3.9).
 -- A Canvas shows the draws of its display list, clipped to its
 -- rectangle (std.scene.list).
 type NodeKind = enum#u32 Group#1 | Box#2 | Cell#4 | Outline#5 | GlyphRun#6 | Surface#7 | Canvas#8
 
 -- How many surfaces a scene holds, and how near a display's edge the
--- compositor leaves one (cell/scene.h).
+-- compositor leaves one.
 const SURFACES int = 4
 
 const SURFACE_EDGE f32 = 4
@@ -197,7 +189,7 @@ const SURFACE_EDGE f32 = 4
 -- font. x/y place the baseline in signed 26.6 units from the node's top
 -- left. The node's rectangle encloses logical advance and ink. After
 -- the placements an indexed run has one cluster offset per glyph. The
--- payload's last saidsize bytes give the run’s source (cell/scene.h).
+-- payload's last saidsize bytes give the run’s source.
 type Placement = rec id u32, x i32, y i32
 
 const PLACEMENT int = 12
@@ -214,14 +206,13 @@ fn glyphcount n Node -> int = int (n.textsize - n.saidsize) / (if n.flags & NODE
 -- with an effect.
 type Paint = enum#u32 ColorPaint#0 | ImagePaint#1 | EffectPaint#2 | BackdropPaint#3
 
--- How a group picture combines with its backdrop (cell/scene.h).
+-- How a group picture combines with its backdrop.
 type Blend = enum#u32 Normal#0 | Darken#1 | Multiply#2 | PlusDarker#3 | ColorBurn#4 | Lighten#5 | Screen#6 | PlusLighter#7 | ColorDodge#8 | Overlay#9 | SoftLight#10 | HardLight#11 | Difference#12 | Exclusion#13 | Hue#14 | Saturation#15 | Color#16 | Luminosity#17
 
--- The widest Gaussian a backdrop paint may ask for, in units
--- (cell/scene.h, SCENE_BACKDROP_BLUR_MAX).
+-- The widest Gaussian a backdrop paint may ask for, in units.
 const BACKDROP_BLUR_MAX f32 = 64
 
--- The catalog of effects (cell/scene.h, SCENE_EFFECT_*; std.fx). A
+-- The catalog of effects (std.fx). A
 -- shimmer's numbers are the seconds a length of its wave takes to pass,
 -- which it does in the nearest whole number of the display's ticks,
 -- that length in units, and the part of its alpha the color is drawn
@@ -247,7 +238,7 @@ const NODE_STATES u32 = 32
 const NODE_OPACITY u32 = 64
 const NODE_SELECTABLE u32 = 128
 
--- How a node looks in a state (cell/scene.h, "States"): hovered, while
+-- How a node looks in a state (docs/scene.md 3.9): hovered, while
 -- the pointer is on the node that takes input, or pressed, while a
 -- button that went down on it is held. fields says which of color and
 -- source the state has in place of the node's own.
@@ -266,7 +257,7 @@ const STATE_SOURCE u32 = 2
 const STATE_BYTES int = 40
 
 -- How what a put changes of a node that is already there reaches the
--- put's value (cell/scene.h, "Motion"): at once; over duration
+-- put's value (docs/scene.md 3.4): at once; over duration
 -- milliseconds, evenly or by one of CSS's four cubic curves; or as a
 -- spring of that duration and the record's bounce, which is within
 -- BOUNCE_MAX of zero.
@@ -274,11 +265,11 @@ type Curve = enum#u32 NoCurve#0 | Linear#1 | Ease#2 | EaseIn#3 | EaseOut#4 | Eas
 
 const BOUNCE_MAX f32 = 0.9
 
--- struct scene_node: positions and sizes in units, y down, each finite.
+-- Positions and sizes in units, y down, each finite.
 -- A color is straight RGBA binary16 in memory order, linear extended
 -- Display P3: RGB is finite, 1.0 (0x3C00) is SDR white, and alpha clamps
 -- to [0, 1], with NaN transparent. A field the node's kind does not name
--- is zero (cell/scene.h).
+-- is zero.
 const NODE_BYTES int = 192
 
 type Node = rec
@@ -327,7 +318,7 @@ global seq u64
 global tail int
 
 -- A record of the node and its payload into the ring, padded to 16 behind a
--- padding record when it would cross the end (cell/scene.h): the head is
+-- padding record when it would cross the end: the head is
 -- the free-running count of bytes written, the tail the compositor's of
 -- bytes read, told in its last Frame, and the store of the head is what
 -- publishes the record. put ends the cell when the ring has no room, for a
@@ -361,13 +352,12 @@ fn trydelete ring view byte, id u32 -> bool = {
   true
 }
 
--- The largest position or size a node may carry, each way (cell/scene.h,
--- SCENE_UNIT_MAX): past it a binary32 no longer tells one unit from the
+-- The largest position or size a node may carry, each way.
+-- Past it a binary32 no longer tells one unit from the
 -- next, and within it no sum of a walk leaves what a float holds exactly.
 const UNIT_MAX f32 = 16777216
 
--- A canvas's display list at most, and its header in a record
--- (cell/scene.h, SCENE_LIST_MAX, struct scene_list).
+-- A canvas's display list at most, and its header in a record.
 const LIST_MAX int = 262144
 
 const LIST_BYTES int = 8
@@ -391,14 +381,13 @@ fn trylist ring view byte, id u32, draws str -> bool = {
 }
 
 -- A client's canvases that show a texture at once, the bytes of their
--- pixels in all at 8 a pixel, and a side of one at most (cell/scene.h,
--- SCENE_TEXTURES_MAX, SCENE_TEXTURE_SIZE_MAX, SCENE_IMAGE_SIDE_MAX).
+-- pixels in all at 8 a pixel, and a side of one at most.
 const TEXTURES int = 4
 
 const TEXTURE_SIZE_MAX int = 67108864
 const TEXTURE_SIDE_MAX u32 = 8192
 
--- cell/scene.h, struct scene_texture: canvas id shows the texture the
+-- Canvas id shows the texture the
 -- client shares under the handle texture, gen, of w by h pixels.
 type CanvasTexture = rec
   id u32,
@@ -476,7 +465,6 @@ type ResourceKind = enum#u32 NoResource#0 | ImageResource#1 | OutlineResource#3 
 const FORMAT_RGBA8 u32 = 1
 const FORMAT_RGBA16F u32 = 2
 
--- struct scene_resource.
 type Resource = rec
   kind ResourceKind,
   w u32,

@@ -24,6 +24,7 @@ type State = rec
   sentInit bool,
   sentSource bool
 
+-- secondHash names the STAGE init image or the STAGE_SOURCE precondition.
 type Request = rec
   kind u32,
   flags u32,
@@ -31,7 +32,7 @@ type Request = rec
   incarnation u64,
   size u64,
   hash arr 32 byte,
-  initHash arr 32 byte,
+  secondHash arr 32 byte,
   name arr 1024 byte
 
 type Target = rec cell u32, reserved u32, incarnation u64

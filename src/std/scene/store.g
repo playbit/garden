@@ -22,8 +22,7 @@
 --     std.scene.store.sync g objects fonts next       the resources' textures, before a frame
 --     std.scene.store.draw g fonts f screen view      f's rows onto view, its last part not drawn
 
--- The numbers of cell/scene.h, under the header's names: the scenes,
--- the nodes of each, a node's text, and the resources.
+-- Scene and resource limits. NODES is per scene and TEXT_MAX is per node.
 const SCENES int = 7
 
 const NODES int = 4096
@@ -236,7 +235,7 @@ fn freesubtree k int, id u32 = {
   }
 }
 
--- ---- Surfaces (cell/scene.h, "Surfaces") ----
+-- ---- Surfaces (docs/scene.md 3.9) ----
 
 -- A surface the store ended, for whoever tells its scene's program: the
 -- scene and the node's id.
@@ -530,8 +529,8 @@ fn numbers r scene.Node -> bool = {
   true
 }
 
--- Whether every field the node's kind does not name is zero (cell/scene.h,
--- struct scene_node), a duration without a curve, a bounce without a
+-- Whether every field the node's kind does not name is zero (scene.Node), a
+-- duration without a curve, a bounce without a
 -- spring, a resource's name on a node that draws none, and an effect,
 -- a seed or a source on a node whose paint is none that reads them
 -- among them: what a later kind or flag gives a meaning to was never
@@ -566,10 +565,9 @@ fn plain r scene.Node -> bool = {
   r.kind == Cell || r.cell == 0
 }
 
--- ---- Display lists (cell/scene.h, "Display lists") ----
+-- ---- Display lists (docs/scene.md 3.6) ----
 
--- The bytes of a scene's lists in all (cell/scene.h,
--- SCENE_LISTS_SIZE).
+-- The bytes of a scene's lists in all.
 const LISTS int = 1048576
 
 -- The lists of a scene's canvases, one after another in bytes up to
@@ -681,7 +679,7 @@ fn list k int, id u32, v slice byte, start int, size int -> RefusalReason = {
   NoReason
 }
 
--- ---- Shown textures (cell/scene.h, SCENE_RECORD_NODE_TEXTURE) ----
+-- ---- Shown textures (std.scene.NodeTexture) ----
 
 -- A canvas's texture, one of TEXTURES of its scene, which the canvas's
 -- node names by its place: the name the compositor gave the client's
@@ -745,7 +743,7 @@ fn sourcefits ri int, s arr 4 f32 -> bool = s[0] >= 0 && s[1] >= 0 && s[2] > 0 &
 
 -- ---- Resources ----
 
--- struct scene_resource: an image, outline or color font, named by the
+-- An image, outline or color font, named by the
 -- SHA-256 of its bytes.
 type Resource = rec
   kind u32,
@@ -825,7 +823,7 @@ type Admit = rec how Admission, i int, ticks int
 -- Resource r scene k sent, its bytes o: hashed and the hash checked
 -- against the name before any node may use it, then one entry however
 -- many scenes send it. room is a host's say on its budget for the scene
--- (cell/scene.h): without it the resource is NoRoom. A table that is
+-- (host.hold). Without it the resource is NoRoom. A table that is
 -- full where room was said ends the cell: a host counts what the table
 -- holds. A colour font's bases are noted and a half-float texel's alpha
 -- clamped in o.
@@ -882,8 +880,8 @@ fn admit k int, r Resource, o view byte, room bool -> Admit = {
   Admit { Entered, i, ticks }
 }
 
--- Scene k lets the resource of that hash go (cell/scene.h,
--- SCENE_MSG_RELEASE): no record of its may name it from here
+-- Scene k lets the resource of that hash go (std.scene.MsgRelease): no
+-- record of its may name it from here
 -- (resourceof), and it is the scene's again if the scene sends it again
 -- (admit). Its entry, which stays the scene's for the nodes that name it
 -- until a host finds none (unnamed) and takes it out (unsend); or -1
@@ -913,7 +911,7 @@ fn unsend i int, k int = {
   if !any then resources[i] = Res { }
 }
 
--- ---- Motion (cell/scene.h, "Motion") ----
+-- ---- Motion (docs/scene.md 3.4) ----
 
 -- What moves of a node is 18 numbers: its position, its size, its
 -- scroll, its four radii, and its color and its border's, each
@@ -960,7 +958,7 @@ type Track = rec
   start float,
   settle float
 
--- Color v as a dimmed scene shows it (cell/scene.h, SCENE_NODE_DIM):
+-- Color v as a dimmed scene shows it (std.scene.NODE_DIM):
 -- grey at half its brightness, its alpha kept, which is what
 -- std/paint.wgsl makes of a quad with FLAG_DIM. For glass in a dimmed
 -- scene, whose tint and border are the scene's and are dimmed here,
@@ -1280,7 +1278,7 @@ fn move i int, was arr 18 f32, to arr 18 f32, curve Curve, duration u32, bounce 
 
 -- ---- States ----
 
--- How a node looks in a state (cell/scene.h, struct scene_state): which
+-- How a node looks in a state (scene.State): which
 -- of its color and its image's source the state has in place of the
 -- node's own. A node has two, at twice its index and one more: hovered
 -- and pressed.
@@ -1638,8 +1636,8 @@ fn scrollto i int, axis int, v f32 = {
 
 -- ---- Scrollbars ----
 
--- A scroll group's bars are the scene's own (cell/scene.h,
--- "Scrollbars"): a thumb over the content along the far edge of each
+-- A scroll group's bars are the scene's own (docs/scene.md 3.9): a thumb
+-- over the content along the far edge of each
 -- axis the content is longer than the clip on. The numbers are units.
 -- The thumb's middle line is BAR_CENTER in from the edge, and it is
 -- BAR_THIN thick, BAR_WIDE while the pointer is on the bar or drags it,
@@ -1950,7 +1948,7 @@ fn barrow f ref Frame, e Walk, axis int, across f32, along f32, thick f32, long 
 
 -- ---- The frame ----
 
--- The tree for the inspector (docs/m6.md 6): struct scene_tree_node,
+-- The tree for the inspector (docs/m6.md 6),
 -- region the number place was given for the row, which a host makes the
 -- record's tile.
 type TreeNode = rec
@@ -1990,8 +1988,8 @@ type Placed = rec
   embed bool,
   fade f32
 
--- A group whose content a frame draws as one picture (cell/scene.h,
--- "Scopes"): its rows, the group's own and those of what is in it,
+-- A group whose content a frame draws as one picture (docs/scene.md 3.5):
+-- its rows, the group's own and those of what is in it,
 -- first up to end; the clip its picture is drawn inside, the group's
 -- parent's, and the clip of what is in it; how much of it the group's
 -- opacity takes away; whether it is one because its rounded clip, or
@@ -2430,7 +2428,7 @@ fn drawnof r ref Placed, f ref Frame -> paint.Clip = {
 }
 
 -- Whether row r of a frame is a box that reads what the frame has
--- under it (cell/scene.h, SCENE_PAINT_BACKDROP) and shows: a backdrop
+-- under it (std.scene.BackdropPaint) and shows: a backdrop
 -- paint with a blur, not faded to nothing, some of it inside its clip.
 fn reads r ref Placed, f ref Frame -> bool = {
   let n = ref r.tree.node

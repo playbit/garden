@@ -47,6 +47,56 @@ Keep the desktop's [service list](../src/sys/desktop/root.g) local to
 that desktop. A smaller system should require less code, without a
 parallel set of feature flags or a second edition of Garden.
 
+## Reusable boot media
+
+**Design.** Write an SD card once. Power on [Lobby](machines_plan.md#deploy-a-facility-map)
+and the facility map appears. Later, turn that same Pi into a ticket
+display by selecting a different G root. Keep the machine identity
+and files across boots. Give the ticket display only its own inputs.
+
+| What goes on the medium | What changes it |
+|---|---|
+| **Foundation** for the hardware target. Include the board boot files, kernel and supported drivers, Bedrock, the cell launcher and a way to prepare and recover a system. | A platform update. Keep the same foundation for all compatible roots on that board. |
+| **Boot configuration** for this installation. Choose a root by source or follow an authorized ref and entry. Specify which resources the owner can supply. | The owner selects another root or changes the grants. Advancing the ref can change the program within those grants. |
+| **Optional initial content.** Seed source, checked builds, assets, prefetched blobs and an initial filesystem. | Preparation fills any gaps. Later edits and synchronization update the live files independently of the boot selection. |
+
+```mermaid
+flowchart LR
+  F[Board foundation] -->|Boot and recovery| B[Local boot owner]
+  C[Boot configuration] -->|Selected source and entry| P[Prepare]
+  S[Optional seed] -->|Reusable content| P
+  S -->|Initialize once| D[Instance files]
+  P -->|Retain exact build and dependencies| B
+  B -->|Start with approved grants| M[Map root]
+  D -->|Read-only map subtree| M
+  M -->|Visible and accepting touch| B
+```
+
+These are logical parts. Use the existing store and boot slots. The
+medium must suffice to set up the instance. With an empty cache,
+include a working way to obtain and check the chosen software during
+setup. For an offline first start, prepare everything locally before
+shipping, including the first cell, root, children, assets and required
+file contents. Reject incomplete media before promising offline use.
+Once selected, [boot from retained bytes](#resolve-at-stage-time).
+Keep recovery reachable even when the selected program fails or
+provides no management service. Preparation and recovery tools can
+run on demand. The map needs neither in its running cell tree.
+
+Only replaceable content is cache. Retain boot dependencies through
+collection. Initialize files once, resume interrupted setup safely and
+never replay the seed over a person's changes. Give each installation
+its own machine identity. Reusing a card template must never copy a
+machine's private credentials.
+
+**Today.** The [packaged loader](../Makefile) also carries preparation
+tools and system assets. The [offline G path](#booting-a-staged-system-offline)
+already starts a prepared headless root with just a readiness writer.
+[Two roots and a return](measurements/reusable-boot.md) used the same
+408,064-byte boot archive on a Mac VM after separate management boots.
+Supplying display, touch and file access to a staged G root remains
+work for [G4](source_plan.md#g4-the-root-function-in-the-language).
+
 ## Developing Garden in Garden
 
 **Design for milestones 12–14.** To try a change, run another revision

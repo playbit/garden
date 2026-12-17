@@ -1,5 +1,5 @@
 -- tests.embed: a small home that shows other clients' pictures inside its
--- window (cell/scene.h, SCENE_NODE_CELL; docs/m5.md 4; docs/home.md 5). Run
+-- window (std.scene.Cell; docs/m5.md 4; docs/home.md 5). Run
 -- as the home, home=, beside tests/clicker as cell 2 and tests.clicker as
 -- cell 3, which the home has the whole display beside and which are drawn
 -- only where it shows them: a box of 680 by 480 at 280, 40 shows cell 2

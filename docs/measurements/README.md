@@ -9,7 +9,9 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Quantity | Measured result | Entry |
 |---|---|---|
 | Home draft Run, M5 Max | One run with a competing commit took 3.868 s, a repeat of the repaired program 181 ms and reopening after restart 186 ms. Neither warm launch compiled. | [Dec 17, Home Run](home-run.md) |
+| G executables, M5 Max | Guest-built desktop fixture 2,148,892 → 1,860,364 bytes, 236,788 spare. Home main grows by 404,224 bytes. | [Dec 17, coroutine size](g-executable-size.md) |
 | Home drawings, M5 Max | Cold creation to first presentation 13.03–13.80 s. Median warm reopen 59.69–60.60 ms. Two builds on a cold boot, zero after a profile restart. | [Dec 17, retained launch](retained-launch.md) |
+| Immutable RX pages, mixed desktop, M5 Max | Two Sketch starts use one 104-page prefix. No identical pages across 16 different programs. Aligning large constants exposes 40 redundant data pages. | [Dec 17, after code size change](g-executable-size.md#repeat-the-sharing-check) · [original census](executable-pages.md) |
 | Source collection, 16 Sketch pins | Median guest round trips of 1.05–1.39 ms, down from 348–379 ms in two pairs. | [Dec 16, Source collection](source-collection.md) |
 | G session creator, M5 Max | Median directory build 48.57 ms with `sourceof`, 47.99 ms with a zero array. The executable grew by 32 bytes. | [Dec 16, bound source](sourceof.md) |
 | Named Sketch file, M5 Max, 65,296–65,408 segments | 652,994–654,114 body bytes per lift. Median synchronous save 12.54 ms, down from 21.16 ms in four pairs. | [Dec 16, local CLOSE](file-close-sync.md) · [Dec 16, session prefix](sketch-sessions.md) · [Dec 16, named Sketch files](sketch-files.md) |
@@ -35,6 +37,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | G pixel worker, 4 MiB round trip | 505.20 µs lending, 574.43 µs moving back, 1,220.23 µs copying. Medians of seven boots on M5 Max. | [Dec 14, G scheduler](queued-wait.md#channels-and-lending) · [Dec 12, G Memory loans](memory-lending.md) |
 | G pixel tile | 4.093 ns/pixel with byte offsets, 0.313 through a shared u32 view and 0.101 in a private array. Seven boots on M5 Max. Only the byte store has a release barrier. | [Dec 12, typed Memory](typed-memory.md) |
 | Live runtime replacement | Restart one label with edited code in 2.07 ms, switch back in 1.48 ms. One extra 4 KiB page per distinct live alternate runtime on this guest. | [Dec 12, per-cell runtimes](per-cell-runtime.md) |
+| G4 headless boot archive, prepared VM store | Same 408,064 bytes for two roots and the return. Separate management boots for staging and activation. | [Dec 17, reusable boot media](reusable-boot.md) |
 | Offline G4 confirmation | 91,564 bytes for the trusted G first cell, 492,572 bytes including pinned Bedrock. | [Dec 14, G4 confirmation](g4-confirm.md) |
 | Offline G4 workers without an exit listener | 3,612 workers/s, median of three M5 Max boots. One worker slot, 3,303,955 bytes charged at every idle checkpoint. | [Dec 14, G4 workers](g4-worker-churn.md) |
 | Offline G catalog and independent start | One upload per image and 143,360 bytes of retained executable Memory for two G programs. Same counts on three M5 Max boots. | [Dec 14, G installation](g4-install.md) |

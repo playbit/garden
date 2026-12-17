@@ -20,9 +20,10 @@
 //   garden pause|resume [-n <name>] <cell>
 //   garden build [-n <name>] <app> [<where>]
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
-//   garden stage [-n <name>] <source-hash>
+//   garden stage [-n <name>] <source-hash> [if=<review-hash>]
 //   garden stage [-n <name>] bedrock=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
-//   garden roots|good [-n <name>]
+//   garden roots [-n <name>] [<source-hash>]
+//   garden good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import [<session>] <directory> | export [<where>] <directory>
 //   garden try [-n <name>] [offscreen=1|background=1] <root>
@@ -63,6 +64,7 @@
 // output and its exit status, and the mirror's import and export of a
 // directory (docs/source.md 6 and 7; source.swift).
 import Foundation
+import CryptoKit
 
 let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|activate|good|src|blob|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
 
@@ -345,20 +347,27 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 
 // ---- The boot space (docs/store.md, "The boot space") ------------------------
 
-func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
+func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) throws -> Bool {
     let hash = try parseHash(digest)
     let bootstrap = standalone ? bundle + "/Contents/Resources/bootstrap" : "_build"
-    _ = try push(c, binary: bootstrap + "/bedrock")
+    let condition = try expected.map(parseHash) ?? []
+    if expected == nil { _ = try push(c, binary: bootstrap + "/bedrock") }
     var trial: RootInfo?
     func stage() throws -> Int64? {
-        try sendRecord(c, AGENT_STAGE_SOURCE, hash)
+        try sendRecord(c, AGENT_STAGE_SOURCE, hash + condition)
         return try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000) { type, p in
             if type == AGENT_ROOT { trial = try parseRoot(p) }
         }
     }
     // The checked root selects exactly one first cell before building.
     var result = try stage()
-    if result == INIT_E_NOBINARY || result == INIT_E_NOGBOOT {
+    if expected != nil {
+        if result == -42 { throw Failure("selection, current or trial changed since review. Inspect garden roots again") }
+        if result == SYS_E_INVALID { throw Failure("conditional stage requires a verified, confirmed current system") }
+        if result == INIT_E_NOBINARY || result == INIT_E_NOGBOOT {
+            throw Failure("source stage failed: required boot content unavailable locally")
+        }
+    } else if result == INIT_E_NOBINARY || result == INIT_E_NOGBOOT {
         let image = result == INIT_E_NOGBOOT ? "bootstrap.g.bin" : "init.bin"
         _ = try push(c, binary: bootstrap + "/apps/" + image)
         // The push can collect Bedrock between staging requests.
@@ -391,9 +400,10 @@ func stageSource(_ c: Connection, _ digest: String) throws -> Bool {
 // file, pushed first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
-    if rest.count == 1 && !rest[0].contains("=") {
+    if (rest.count == 1 || rest.count == 2 && rest[1].hasPrefix("if=")) && !rest[0].contains("=") {
+        let expected = rest.count == 2 ? String(rest[1].dropFirst(3)) : nil
         try withConnection(instance) { c in
-            guard try stageSource(c, rest[0]) else { throw Failure("source stage failed: incomplete local source closure") }
+            guard try stageSource(c, rest[0], expected: expected) else { throw Failure("source stage failed: incomplete local source closure") }
         }
         return
     }
@@ -641,9 +651,22 @@ do {
         }
     case "thread": try threadCommand(instance, author: author)
     case "roots":
+        guard rest.count <= 1 else { throw Failure("garden roots [<source-hash>]") }
+        let selected = try rest.first.map(parseHash)
         try withConnection(instance) { c in
             let list = try roots(c)
             for r in list { for line in r.lines { say(line) } }
+            if let selected {
+                guard let current = list.first(where: { $0.slot == 0 && $0.sourceRoot && $0.booted }),
+                      let trial = list.first(where: { $0.slot == 2 }) else {
+                    throw Failure("live staging requires a confirmed current system")
+                }
+                var review = SHA256()
+                review.update(data: Data(selected))
+                review.update(data: Data(current.header))
+                review.update(data: Data(trial.header))
+                say("garden: stage " + hashHex(selected[...]) + " if=" + hashHex(Array(review.finalize())[...]))
+            }
             if !list.contains(where: { $0.booted }) { say("garden: \(name) was booted from a line of binaries, a test run") }
         }
     case "try": try tryCommand(instance)

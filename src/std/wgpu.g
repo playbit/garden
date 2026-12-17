@@ -226,7 +226,7 @@ type Window = rec
 -- Each bit in Window.modes is a complete presentation mode. Headroom is
 -- the current screen maximum relative to SDR white. Both are zero without
 -- a surface. A headroom change updates g.window even with no tick requested.
-type PresentationMode = enum#u32 SdrSrgb#1 | EdrLinearP3#2
+type PresentationMode = enum#u32 SdrSrgb#1 | EdrLinearP3#2 | EdrP3#4
 
 -- A tick of the screen, as tick gives it (cell/gpu.h, struct gpu_vsync):
 -- count, the screen's refreshes so far, so that two ticks say how many

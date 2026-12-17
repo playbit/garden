@@ -901,12 +901,13 @@ final class SurfaceLayer: CAMetalLayer {
 
 // Runs on the ring's thread before a drawable is requested.
 @_cdecl("garden_surface_color")
-func gardenSurfaceColor(_ layer: UnsafeMutableRawPointer, _ afterConfigure: Int32) -> Int32 {
+func gardenSurfaceColor(_ layer: UnsafeMutableRawPointer, _ afterConfigure: Int32, _ encoded: Int32) -> Int32 {
     let metal = Unmanaged<SurfaceLayer>.fromOpaque(layer).takeUnretainedValue()
     let configured = afterConfigure != 0 && metal.installedFormat
     metal.installedFormat = false
     let edr = configured && metal.pixelFormat == .rgba16Float
-    metal.colorspace = CGColorSpace(name: edr ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)!
+    let p3 = encoded != 0 ? CGColorSpace.extendedDisplayP3 : CGColorSpace.extendedLinearDisplayP3
+    metal.colorspace = CGColorSpace(name: edr ? p3 : CGColorSpace.sRGB)!
     metal.wantsExtendedDynamicRangeContent = edr
     // The ring thread has no run loop to commit these layer changes.
     CATransaction.flush()

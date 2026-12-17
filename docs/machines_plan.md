@@ -170,10 +170,15 @@ Explicit selection by hash never promotes a slot.
 ### Deploy a facility map
 
 **Proposed experience.** The company's Garden lists **Lobby** beside
-its workstations. Lobby is a Raspberry Pi 5 driving a large touchscreen.
+its workstations. I insert a [prepared SD card](system.md#reusable-boot-media)
+in a Raspberry Pi 5 and turn it on. The map fills the touchscreen,
+even with the network unplugged. No sign-in or desktop intervenes.
+Lobby reports its state when it connects.
+
 I fix a bug in the map, try the change in a window and click **Deploy
 to Lobby**. The map updates on that screen. Editing the same source
-again leaves Lobby alone.
+again leaves Lobby alone. Later I can deploy a different program to
+that Pi without reimaging the card or reinstalling Bedrock.
 
 Use a dedicated Source ref in the company's Garden for Lobby's
 desired root. The installation follows that ref and a chosen entry
@@ -449,14 +454,20 @@ building and `tests/hello` running.
 
 ### Single-purpose hardware
 
-In parallel with the [headless boot](#management-first), compare two
-[ordinary G roots](system.md#who-chooses-what-runs). Boot a local
-worker with no networking, graphics or compiler, then the map with
-only its required devices and data. Compare the actual cell tree,
-image and resident bytes, reserved memory, idle wakeups, cost of
-updates and time to first useful output. Check power on real hardware.
-Use the same roots on a development host first. Report Pi boot,
-scanout and touch separately.
+Start on a development host alongside [headless management](#management-first).
+Use one foundation and one store throughout.
+
+1. Set up from both a populated card and an empty cache with a working
+   preparation path. Interrupt and resume setup. Disconnect before the
+   first ordinary boot. Check that later boots preserve edited files.
+2. Boot a worker with no networking, graphics or compiler. Install a
+   second root absent from the original medium. Boot it offline and
+   return to the worker. Check the foundation digests, machine identity
+   and worker data. Repeat with the map and only its required grants.
+3. Compare the running cells, foundation and retained bytes, resident
+   and reserved memory, idle wakeups, update cost and time to useful
+   output. On the Pi repeat the switch and measure power. Report board
+   boot, scanout and touch separately.
 
 Exercise [Lobby](#deploy-a-facility-map) with a second authorized editor,
 a stale update, interrupted transfer, offline reboot, a failed build

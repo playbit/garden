@@ -1,5 +1,5 @@
--- tests.list_record: list records that are no list record (cell/scene.h,
--- "Display lists"), from a client beside the compositor, which refuses
+-- tests.list_record: list records that are no list record (docs/scene.md
+-- 3.6), from a client beside the compositor, which refuses
 -- each and stays. The library writes none of the last two, so those
 -- records are written here by hand: a list for a node the scene has
 -- not, a list for a box, a list that says more bytes than its record

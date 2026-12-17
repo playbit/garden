@@ -156,7 +156,7 @@ extern "C" void wgpuSurfaceGetCurrentTextureWithMtlDrawable(WGPUSurface surface,
 // In main.swift: is the drawable one of the layer as it is configured now?
 extern "C" int garden_drawable_fits(void* layer, void* drawable);
 // Match Core Animation's interpretation to the pixel format installed by Dawn.
-extern "C" int garden_surface_color(void* layer, int after_configure);
+extern "C" int garden_surface_color(void* layer, int after_configure, int encoded);
 // In main.swift: Dawn has presented the drawable, now, for the time it
 // takes from here to the glass.
 extern "C" void garden_drawable_presented(void* drawable);
@@ -337,15 +337,22 @@ void surface_configure(WGPUSurface surface, const WGPUSurfaceConfiguration* conf
         return;
     }
     bool previous = cancel_drawables();
-    bool supported = config->format == WGPUTextureFormat_BGRA8Unorm
-        || config->format == WGPUTextureFormat_RGBA16Float;
+    // Both P3 modes use the same Metal format. Only the wire tag and
+    // the layer color space differ. Dawn validates the actual descriptor.
+    WGPUSurfaceConfiguration native = *config;
+    bool encoded = config->format == GPU_SURFACE_FORMAT_EDR_P3;
+    if (encoded) {
+        native.format = WGPUTextureFormat_RGBA16Float;
+    }
+    bool supported = native.format == WGPUTextureFormat_BGRA8Unorm
+        || native.format == WGPUTextureFormat_RGBA16Float;
     if (supported) {
-        procs.surfaceConfigure(surface, config);
+        procs.surfaceConfigure(surface, &native);
     } else {
         procs.deviceInjectError(config->device, WGPUErrorType_Validation,
             {"format has no advertised Garden presentation mode", WGPU_STRLEN});
     }
-    if (garden_surface_color(gLayer, supported)) {
+    if (garden_surface_color(gLayer, supported, encoded)) {
         __atomic_store_n(&gConfigured, ++gLastConfiguration, __ATOMIC_SEQ_CST);
         want_drawable();
     } else if (previous) {
@@ -360,7 +367,7 @@ void surface_unconfigure(WGPUSurface surface) {
     }
     dawn::native::GetProcs().surfaceUnconfigure(surface);
     if (surface == gSurface) {
-        garden_surface_color(gLayer, 0);
+        garden_surface_color(gLayer, 0, 0);
     }
 }
 
@@ -1040,7 +1047,7 @@ void garden_gpu_display(void* layer,
     gLayer = layer;
     gSaid.period_ns = period_ns; // before the ring is served: nobody reads yet
     // The pinned Metal backend supports both drawable formats on every screen.
-    gSaid.modes = GPU_MODE_SDR_SRGB | GPU_MODE_EDR_LINEAR_P3;
+    gSaid.modes = GPU_MODE_SDR_SRGB | GPU_MODE_EDR_LINEAR_P3 | GPU_MODE_EDR_P3;
     gSaid.headroom = headroom;
     garden_gpu_surface_size(width, height, scale);
     gShown = shown;

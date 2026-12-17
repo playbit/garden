@@ -124,7 +124,9 @@ struct agent_header {
 #define AGENT_AP_SELECT  34
 #define AGENT_AP_RESTART (-200)
 
-#define AGENT_STAGE_SOURCE 35 /* full G root source hash, 32 bytes; trial ROOT then DONE */
+/* G root source hash (32 bytes). On a live system append the SHA-256 of
+ * that hash, the current header and the trial header. Trial ROOT then DONE. */
+#define AGENT_STAGE_SOURCE 35
 
 /* The cell a STOP, a PAUSE or a RESUME acts on as a record showed it: its
  * index and its incarnation, the CELL's (struct sys_inspect_cell), so that
@@ -144,8 +146,8 @@ struct agent_target {
 #define AGENT_PONG        101 /* the ping's 8 bytes */
 #define AGENT_CELL        102 /* a struct sys_inspect_cell */
 #define AGENT_CAP         103 /* a struct sys_inspect_cap */
-#define AGENT_TREE_HEADER 104 /* a struct scene_tree_header (cell/scene.h) */
-#define AGENT_NODE        105 /* a struct scene_tree_node */
+#define AGENT_TREE_HEADER 104 /* std.scene.host.TreeHeader */
+#define AGENT_NODE        105 /* std.scene.store.TreeNode */
 #define AGENT_EXITED      106 /* a struct agent_exited, unasked: a cell ended (docs/m6.md 5) */
 #define AGENT_DONE        107 /* a struct agent_done: a request is done */
 #define AGENT_ERROR       108 /* a struct agent_error: a request was not taken */

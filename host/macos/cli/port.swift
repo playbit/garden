@@ -1246,7 +1246,7 @@ func spaces(_ c: Connection) throws -> [SpaceInfo] {
     return out
 }
 
-struct TreeHeader { // struct scene_tree_header (cell/scene.h); all zero before the compositor's first frame
+struct TreeHeader { // std.scene.host.TreeHeader; all zero before the compositor's first frame
     let frame: UInt64
     let count: UInt32
     let truncated: Bool
@@ -1281,10 +1281,10 @@ func units(_ v: Float) -> String {
 
 let nodeKinds = ["?", "group", "box", "?", "cell", "outline", "glyph-run", "surface", "canvas"]
 
-struct TreeNode { // struct scene_tree_node: the compositor's fields, then the client's struct scene_node
+struct TreeNode { // std.scene.store.TreeNode: the compositor's fields, then the client's std.scene.Node
     let cell: UInt32
     let incarnation: UInt64
-    let tile: UInt32 // SCENE_TREE_NO_TILE for a node of a client that a home does not show
+    let tile: UInt32 // std.scene.host.TREE_NO_TILE for a node of a client that a home does not show
     var shown: Bool { tile != 0xFFFF_FFFF }
     let id: UInt32
     let kind: UInt32
@@ -1299,8 +1299,8 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
     let borderColor: UInt64
     let border: Float
     let blur: Float // box: its Gaussian's standard deviation, a shadow's; 0 for a box with an edge
-    let paint: UInt32 // box, glyph run: SCENE_PAINT_*: 0 color, 1 image, 2 effect, 3 backdrop
-    let effect: UInt32 // the effect paint's SCENE_EFFECT_*: 1 shimmer; else 0
+    let paint: UInt32 // box, glyph run: std.scene.Paint: 0 color, 1 image, 2 effect, 3 backdrop
+    let effect: UInt32 // the effect paint's std.scene.EFFECT_SHIMMER: 1 shimmer; else 0
     let backdrop: Float // the backdrop paint's blur, its Gaussian's standard deviation: source[0]
     let flags: UInt32
     let shows: UInt32 // a cell node's: the cell whose client's picture the home shows there
@@ -1319,7 +1319,7 @@ struct TreeNode { // struct scene_tree_node: the compositor's fields, then the c
         if kind == 2 && flags & 0x80 != 0 { f.append("field-selection") }
         return f
     }
-    // A group's opacity, the alpha of its color, where it says it has one (SCENE_NODE_OPACITY), as the
+    // A group's opacity, the alpha of its color, where it says it has one (std.scene.NODE_OPACITY), as the
     // compositor takes it: above 1, an infinity too, is 1, and under 0 or no number is 0.
     var opacityText: String {
         if kind != 1 || flags & 0x40 == 0 { return "" }
@@ -1398,11 +1398,11 @@ struct Tree {
     }
 }
 
-// One struct scene_tree_node record of 504 bytes: the compositor's fields,
-// the client's 192-byte struct scene_node at 48 and its payload at 240.
+// One std.scene.store.TreeNode record of 504 bytes: the compositor's fields,
+// the client's 192-byte std.scene.Node at 48 and its payload at 240.
 func treeNode(_ p: [UInt8]) throws -> TreeNode {
     guard p.count == 504 else { throw Failure("unsupported tree node of \(p.count) bytes (expected 504)") }
-    // struct scene_node at 48: id 0, kind 8, x 16, y 20, w 24, h 28, radii 32, color 48, border_color 56,
+    // std.scene.Node at 48: id 0, kind 8, x 16, y 20, w 24, h 28, radii 32, color 48, border_color 56,
     // border 64, paint 68, flags 112, text_size 124, cell 128, said_size 168, blur 172
     let n = 48
     let kind = u32(p[(n + 8)..<(n + 12)])
@@ -1416,7 +1416,7 @@ func treeNode(_ p: [UInt8]) throws -> TreeNode {
         guard textSize <= 256, textSize > 0, saidSize <= textSize, indexed || saidSize < textSize,
               (textSize - saidSize) % strideSize == 0 else { throw Failure("invalid glyph-run size") }
         let count = (textSize - saidSize) / strideSize
-        // The placements, then the said_size bytes the run says (cell/scene.h).
+        // The placements, then the said_size bytes the run says (std.scene).
         glyphs = stride(from: 240, to: 240 + count * 12, by: 12).map { i in
             "\(u32(p[i..<i+4]))@\(i32(p[i+4..<i+8])),\(i32(p[i+8..<i+12]))"
         }
@@ -1479,6 +1479,7 @@ struct RootInfo { // struct agent_root: a slot without its binaries
     let root: String, bedrock: String, initBinary: String // hashes
     let bedrockSize: UInt64, initSize: UInt64
     let sourceRoot: Bool
+    let header: ArraySlice<UInt8>
     let words: String // the line
     var name: String { slot < slotNames.count ? slotNames[slot] : "slot \(slot)" }
     var lines: [String] {
@@ -1504,7 +1505,7 @@ func parseRoot(_ p: [UInt8]) throws -> RootInfo {
                     attempts: u32(h[24..<28]),
                     root: hashHex(h[48..<80]), bedrock: hashHex(h[80..<112]), initBinary: hashHex(h[112..<144]),
                     bedrockSize: u64(h[32..<40]), initSize: u64(h[40..<48]),
-                    sourceRoot: sourceRoot,
+                    sourceRoot: sourceRoot, header: h,
                     words: sourceRoot ? hashHex(h[264..<296]) + " " + hashHex(h[296..<328]) : String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
 }
 
@@ -2031,7 +2032,7 @@ func load(_ c: Connection, binary: String, client: Bool, discard: Bool, clipboar
 // shown in it or the seconds pass; the frame that drew it, and the time
 // from the load's DONE, which is acceptance 6's "load to its first frame":
 // the first in which a node of its is on the
-// display. With a home (cell/scene.h, SCENE_NODE_CELL) a client is on the
+// display. With a home (std.scene.Cell) a client is on the
 // display only where the home's tree shows it: one whose nodes are there
 // and not shown when the seconds are over is said so, shown false.
 struct FirstFrame {

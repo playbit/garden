@@ -62,7 +62,7 @@ struct Shot {
     // was in motion while it was waited for, or its display sleeps, when
     // nothing is drawn and no picture taken. A picture later than the
     // tree is not behind: it is one of an effect's frames, which the
-    // tree is not written for (cell/scene.h, "The picture").
+    // tree is not written for (std.scene.host.Picture).
     var behind: String {
         latest != 0 && latest <= frame ? "" : "; the desktop has drawn frame \(latest == 0 ? "?" : String(latest)) since, and no picture of it came in the half second waited: it is in motion, or its display sleeps"
     }
@@ -120,7 +120,7 @@ func shot(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?) throws -> 
             usleep(10_000)
             continue
         }
-        if result == -1 { throw Failure("the rectangle \(r.w)x\(r.h) at \(r.x),\(r.y) is not within the display, or the picture is not cell/scene.h's") }
+        if result == -1 { throw Failure("the rectangle \(r.w)x\(r.h) at \(r.x),\(r.y) is not within the display, or the compositor picture is invalid") }
         if result == -5 { throw Failure("the rectangle is more than a shot holds, 4 Mi pixels: take a part of it") }
         if result == SYS_E_BUSY { throw Failure("the picture was being written, or did not hold the rectangle and was behind the desktop, whenever it was asked for, for half a second") }
         if result < 0 { throw Failure("Bedrock refused: \(result)") }

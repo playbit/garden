@@ -1,5 +1,5 @@
--- tests.gpu_ask: a GPU stream of a compositor's client (cell/scene.h,
--- SCENE_MSG_GPU; cell/gpu.h, GPU_NOTE_MINT; std.ui.image.gpu), from a
+-- tests.gpu_ask: a GPU stream of a compositor's client (std.scene.MsgGpu;
+-- cell/gpu.h, GPU_NOTE_MINT; std.ui.image.gpu), from a
 -- client beside the compositor. Once the compositor has answered an
 -- INFO, so that the ask waits for none of its start, it asks and is
 -- given the two ends of a Channel to the gpu cell, whose client it is

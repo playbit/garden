@@ -243,6 +243,15 @@ cache eviction and loss of the compiler and network. Its bootstrap
 bytes must be readable before any cell runs. A source hash alone cannot
 identify the build to recover.
 
+Use this same preparation for [initial media](system.md#reusable-boot-media)
+and later deployments. Resolve the configured entry once. Check the
+installed Bedrock binding and available grants before switching. Try
+a second program with an asset absent from the original image. Retain
+that asset with the build and exercise a cold start without the original
+asset bundle. Show that a missing dependency leaves the confirmed
+system bootable. Keep device configuration and file initialization
+out of the executable cache.
+
 | Action | Confirmed | Previous | Requested for next boot | Also prepared |
 |---|---|---|---|---|
 | Prepare B while running A | A | — | — | B |
@@ -271,9 +280,10 @@ must remain possible without Home or a working gateway.
 Interrupt preparation, activation and confirmation separately. Try a
 failed start and an unconfirmed hang followed by a reboot. Return to A
 with C still prepared after forced collection, with the compiler
-endpoint and network absent. Zero compiler jobs with the endpoint
-present is a weaker test. Preserve a newer note, source edits and
-an unfinished draft. Test incompatible data separately. Reuse this
+endpoint and network absent. The installed boot owner must recognize
+and restore the approved build without a host supplying a replacement
+installer or the expected digest. Preserve a newer note, source edits
+and an unfinished draft. Test incompatible data separately. Reuse this
 transition for [remote deployment](machines_plan.md#deploy-a-facility-map).
 
 ## Finding programs

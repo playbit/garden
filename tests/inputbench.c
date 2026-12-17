@@ -7,7 +7,7 @@
  * ends a phase. With tests/hello beside it, the same under load.
  *   ./run.sh compositor=0 gpu=2 input=tests/inputbench.input _build/apps/compositor.g.bin
  * _build/tests/inputbench.bin _build/apps/gpu.g.bin */
-#include "cell/cell.h"
+#include "tests/scene_client.h"
 #include "tests/bench_color.h"
 
 #define SAY(s)  cell_write(s, sizeof s - 1)
@@ -108,7 +108,7 @@ static void box(uint32_t i) {
 }
 
 /* The background, the size of the tile: put at the start, and again when
- * the compositor says the tile's new size, unasked (cell/scene.h, INFO). */
+ * the compositor says the tile's new size, unasked (std.scene.Info). */
 static void background(uint32_t w, uint32_t h) {
     struct scene_node bg;
     memset(&bg, 0, sizeof bg);

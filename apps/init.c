@@ -58,6 +58,17 @@
 #include "cell/build_cache.h"
 #include "apps/fs_wire.h"
 
+/* Init names Home in std.scene.host.Boot. On desktop recovery it clears
+ * only TreeHeader and Picture in the shared inspection object. The gateway
+ * uses zero widths to distinguish an unwritten tree and a memory Display. */
+#define BOOT_CLIENT_HOME     1u
+#define TREE_HEADER_BYTES    128u
+#define PICTURE_OFFSET       0x400000u
+#define PICTURE_HEADER_BYTES 32u
+_Static_assert(
+    TREE_HEADER_BYTES <= PICTURE_OFFSET && PICTURE_OFFSET + PICTURE_HEADER_BYTES <= SYS_TREE_SIZE,
+    "inspection headers fit the tree loan");
+
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
 
@@ -1697,7 +1708,7 @@ static int plain(int64_t k) {
 
 /* The compositor, and every plain binary as its client: the CLIENT
  * messages before the clients start, so that it knows them all at once,
- * the home's with SCENE_CLIENT_HOME (cell/scene.h), the one client that
+ * the home's with BOOT_CLIENT_HOME, the one client that
  * has the whole display.
  * On a line with a GPU's cell its DISPLAY says so and its end of the
  * Channel to that cell follows the Input and the tree, before the first
@@ -1799,7 +1810,7 @@ static void start_display(void) {
         if (plain(k)) {
             int64_t e0;
             pair_or_fail(&e0, &client_boot[k]);
-            uint32_t flags = k == home_cell ? SCENE_CLIENT_HOME : 0;
+            uint32_t flags = k == home_cell ? BOOT_CLIENT_HOME : 0;
             tell_or_fail(to_display, SYS_BOOT_CLIENT, k, flags, binaries[k].path, e0);
         }
     }
@@ -5372,13 +5383,22 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
                  * Never let a pushed image claim its data label. */
                 if (source_cell == NONE || memcmp(edge->hash, source_digest, 32))
                     return SYS_E_UNSUPPORTED;
+                memcpy(target->binary, edge->hash, 32);
+                /* The live cell index need not be the binary index. A
+                 * source boot already holds this content in its slot.
+                 * Check the retained bytes without making another draft. */
+                if (system_root.ready) {
+                    r = stage_binary(source_digest, SYS_PROGRAM_SIZE_MAX, NULL, &corrupt);
+                    if (r < 0)
+                        return r;
+                    continue;
+                }
                 const struct binary* source = &binaries[source_cell];
                 if (source->size > SYS_PROGRAM_SIZE_MAX)
                     return INIT_E_TOOBIG;
                 const uint8_t* bytes = cell_mem_map(source->mem, NULL);
                 if (!bytes)
                     return SYS_E_FULL;
-                memcpy(target->binary, edge->hash, 32);
                 r = store_artifact(bytes, source->size, target->binary);
                 if (r < 0)
                     return r;
@@ -5389,12 +5409,36 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     return 0;
 }
 
+/* Only a verified gateway on the confirmed current system can replace
+ * trial. Never overwrite the slot running an explicit trial or recovery. */
+static bool live_stage(void) {
+    return system_root.managed && system_root.confirmed && root_slot == SYS_BOOT_SLOT_CURRENT
+        && slot_root(SYS_BOOT_SLOT_CURRENT) && slot_root(SYS_BOOT_SLOT_GOOD)
+        && !memcmp(
+               slot_at(SYS_BOOT_SLOT_CURRENT),
+               slot_at(SYS_BOOT_SLOT_GOOD),
+               sizeof(struct sys_boot_slot));
+}
+
 static int64_t stage(const struct init_request* q, uint8_t root[32]) {
     struct sys_boot_slot h = { .magic = SYS_BOOT_SLOT_MAGIC, .state = SYS_BOOT_SLOT_ROOT };
     int64_t              made = listing_make();
     if (made < 0 || !slots_map())
         return made < 0 ? made : SYS_E_FULL;
     if (q->kind == INIT_STAGE_SOURCE) {
+        if (q->flags == INIT_STAGE_IF) {
+            /* The sole writer holds this request through stage_write.
+             * Nested requests during a build cannot change the slots. */
+            struct sha256 review;
+            uint8_t       digest[32];
+            sha256_init(&review);
+            sha256_update(&review, q->hash, sizeof q->hash);
+            sha256_update(&review, slot_at(SYS_BOOT_SLOT_CURRENT), sizeof h);
+            sha256_update(&review, slot_at(SYS_BOOT_SLOT_TRIAL), sizeof h);
+            sha256_final(&review, digest);
+            if (memcmp(q->expected, digest, sizeof digest))
+                return INIT_E_CHANGED;
+        }
         h.version = SYS_BOOT_SLOT_SOURCE;
         memcpy(h.root, q->hash, 32);
         staging = &h;
@@ -5945,8 +5989,8 @@ static void prepare_restart(struct restart* r) {
             uint8_t* bytes = cell_mem_map(tree, NULL);
             if (!bytes)
                 fail("clear the old inspection tree");
-            memset(bytes, 0, sizeof(struct scene_tree_header));
-            memset(bytes + SCENE_PICTURE, 0, sizeof(struct scene_picture));
+            memset(bytes, 0, TREE_HEADER_BYTES);
+            memset(bytes + PICTURE_OFFSET, 0, PICTURE_HEADER_BYTES);
             /* The new loan removes this writable mapping. */
         }
         if (!system_root.replies)
@@ -6038,7 +6082,7 @@ static void restore_desktop(void) {
                 to_display,
                 SYS_BOOT_CLIENT,
                 k,
-                r->home ? SCENE_CLIENT_HOME : 0,
+                r->home ? BOOT_CLIENT_HOME : 0,
                 r->launch.name,
                 restarting.scene);
         }
@@ -6420,13 +6464,15 @@ static int request_fields(const struct init_request* q) {
     int uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_STAGE_SOURCE
                  || k == INIT_ACTIVATE;
     uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
-    return (k == INIT_START || q->flags == 0 || (k == INIT_HALT && q->flags == SYS_HALT_RESTART)
+    bool     conditional = k == INIT_STAGE_SOURCE && q->flags == INIT_STAGE_IF;
+    return (conditional || k == INIT_START || q->flags == 0
+            || (k == INIT_HALT && q->flags == SYS_HALT_RESTART)
             || (k == INIT_ACTIVATE && q->flags == INIT_ACTIVATE_ACK))
         && (k == INIT_STOP || k == INIT_PAUSE || k == INIT_RESUME
             || (k == INIT_START && q->incarnation) || (q->cell | q->incarnation) == 0)
         && (k == INIT_PUSH || k == INIT_START || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
-        && (k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
+        && (conditional || k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
         && (n == sizeof q->name || memcmp(q->name + n, zero, sizeof q->name - n) == 0);
 }
 
@@ -6456,11 +6502,14 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     cell_event_remove(index);
     cell_msg_recv(requests, 1);
     uint32_t kind = request_fields(&q) ? q.kind : 0;
-    /* A desktop manages applications. Only the staging boot manages
-     * slots. In particular GOOD must never bypass first presentation. */
-    if (system_root.ready
-        && (kind == INIT_STAGE || kind == INIT_STAGE_SOURCE || kind == INIT_ACTIVATE
-            || kind == INIT_GOOD || kind == INIT_ROOTS))
+    /* A live operator may inspect and conditionally replace trial.
+     * No activation or GOOD here, even after first presentation. */
+    if (system_root.ready) {
+        if (kind == INIT_STAGE || kind == INIT_ACTIVATE || kind == INIT_GOOD
+            || (kind == INIT_STAGE_SOURCE && q.flags != INIT_STAGE_IF)
+            || ((kind == INIT_ROOTS || kind == INIT_STAGE_SOURCE) && !live_stage()))
+            kind = 0;
+    } else if (kind == INIT_STAGE_SOURCE && q.flags)
         kind = 0;
     if (kind == INIT_HALT) {
         if (q.flags && !activated) {

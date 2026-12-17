@@ -21,8 +21,8 @@ type Image = rec name arr 32 byte, w int, h int
 
 -- The w by h pixels at the start of px, the bytes of object: rows top
 -- down with nothing between them, four bytes a pixel, red, green, blue
--- and alpha, straight Display P3 by the sRGB curve (cell/scene.h,
--- SCENE_FORMAT_RGBA8). The compositor has the object from here and
+-- and alpha, straight Display P3 by the sRGB curve
+-- (std.scene.FORMAT_RGBA8). The compositor has the object from here and
 -- reads it when it next draws, so the bytes stay as they are until
 -- the image is let go and the frame of a present after that has
 -- come.
@@ -33,7 +33,7 @@ fn send ch wchan scene.Msg, object cap Memory, px view byte, w int, h int -> Ima
 }
 
 -- The compositor keeps image p no longer than the nodes that show it
--- now (cell/scene.h, SCENE_MSG_RELEASE). No description from here may
+-- now (std.scene.MsgRelease). No description from here may
 -- draw it: a kept block that does is to be described again first. An
 -- image let go twice, or one never sent, is refused, which ends the
 -- program.
@@ -63,7 +63,7 @@ fn region p Image, x int, y int, sw int, sh int, w int, h int = {
 -- draws what it sends as an image (drawn) or shows as it draws it
 -- (show). The compositor vouches for the
 -- program to the gpu cell, which makes the stream and answers on a
--- channel this message brings (cell/scene.h, SCENE_MSG_GPU): the
+-- channel this message brings (std.scene.MsgGpu): the
 -- answer's two ends go to std.wgpu.connect, and the program is the gpu
 -- cell's client from then on. With no stream the answer has neither
 -- end and the reason: the compositor has no gpu cell to ask, the
@@ -87,7 +87,7 @@ fn gpu ch wchan scene.Msg -> wgpu.Grant = {
 -- and a new one is shown without a description. The box is one of the
 -- description's own, with the key of an element as any, and shows
 -- nothing until a picture was presented. A description shows four
--- such textures (cell/scene.h, SCENE_TEXTURES_MAX), of 64 MiB together
+-- such textures (std.scene.TEXTURES), of 64 MiB together
 -- at 8 bytes a pixel; the compositor refuses a texture past that, or
 -- one of a program with no stream, which ends the program. A texture
 -- let go (std.wgpu.texture.release) while a canvas shows it stays there

@@ -1,5 +1,5 @@
 -- std.scene.host: a scene of std.scene.store for each client of a display
--- owner, and the protocol of cell/scene.h with them: their rings and
+-- owner, and the std.scene protocol with them: their rings and
 -- messages, which CELL node of the home's shows which client, the
 -- resources a client sends admitted against its budget, refusals, the
 -- bounded snapshots of frames, and which client the pointer and the keys
@@ -27,7 +27,7 @@ fn hidden k int -> bool = home >= 0 && k != home && store.mounts[k].node == 0
 -- The tiles may have changed, a client having come or gone, or the
 -- display's size, scale or period: every client that has asked for its
 -- tile's size and was told one that is no longer true is told the new
--- one in an INFO it did not ask for (cell/scene.h). One that has not
+-- one in an INFO it did not ask for. One that has not
 -- asked yet gets it as its reply, and one whose cell is gone none.
 fn retile c ref PeerCaps = {
   for k in 0..CLIENTS {
@@ -162,14 +162,20 @@ type Mode = rec
 -- A frame event: the frame, when it was shown, the period.
 type Shown = rec frame u64, when u64, period u64
 
--- The protocol of cell/scene.h, its numbers under the header's names: a
--- client has a scene of the store's.
+-- Each client has one scene in the store.
 const CLIENTS int = store.SCENES
 
+-- The desktop writes TreeHeader, one store.TreeNode per row, then the
+-- frame number again. The gateway copies these bytes for the Mac inspector.
+-- Init clears TreeHeader and Picture before lending the object again.
+const TREE_HEADER_BYTES int = 128
+
+const TREE_NODE_BYTES int = 504
+const PICTURE_HEADER_BYTES int = 32
 const TREE_NODES_MAX int = 8192
 const TREE_SIZE int = 37748736
 
--- The picture in the tree object (cell/scene.h, "The picture"): its
+-- The picture in the tree object: its
 -- header, where its rows start and how many bytes of them it holds.
 type Picture = rec
   frame u64,
@@ -183,10 +189,10 @@ const PICTURE int = 4194304
 const PICTURE_ROWS int = 4198400
 const PICTURE_MAX int = TREE_SIZE - PICTURE_ROWS
 
--- A ring's record header, struct scene_record.
+-- A ring's record header. The host reads the kind as a raw word to refuse unknown tags.
 type RecordHead = rec size u32, kind u32, seq u64
 
--- What a client sends, struct scene_msg_client: every kind in one layout,
+-- What a client sends (the receiving side of scene.Up): every kind in one layout,
 -- the object of a RING or a RESOURCE in the slot, the cell of a KEYS,
 -- the channel a GPU's answer goes on in the reply slot.
 type Up = rec
@@ -207,7 +213,7 @@ type Fwd = rec
   m Up,
   end bool
 
--- The tree for the inspector (docs/m6.md 6): struct scene_tree_header,
+-- The tree for the inspector (docs/m6.md 6),
 -- before a store.TreeNode for each row.
 type TreeHeader = rec
   frame u64,
@@ -306,7 +312,7 @@ type Hit = rec
 global mode Mode = Mode { }
 
 -- The home's slot, -1 for none: the client init named the home
--- (cell/scene.h, SCENE_CLIENT_HOME), which has the whole display.
+-- (BOOT_CLIENT_HOME), which has the whole display.
 global home int = -1
 
 -- The slot whose channel is one of this cell's and no other cell's: the
@@ -603,8 +609,8 @@ fn receive c ref PeerCaps, w ref Fwd = {
   print "compositor: cell " clients[k].cell ": a message of an unknown kind, dropped\n"
 }
 
--- A client asks for a GPU stream of its own (cell/scene.h,
--- SCENE_MSG_GPU): its message brought the channel the answer goes on.
+-- A client asks for a GPU stream of its own (std.scene.MsgGpu): its message
+-- brought the channel the answer goes on.
 -- The host vouches for it to the gpu cell on c.mint, a handle of the
 -- compositor's own Channel to that cell, and the gpu cell makes the
 -- stream and answers the client (cell/gpu.h, GPU_NOTE_MINT): the host
@@ -745,7 +751,7 @@ fn hitnode h Hit -> int = {
 -- A CELL node put by client k: NoReason or its refusal reason, which
 -- store.put returns where its checks reach a CELL node. Only the home's,
 -- and of a cell that is not the home's own nor another of its CELL
--- nodes' (cell/scene.h). NoReason for a node of another kind, or of an
+-- nodes'. NoReason for a node of another kind, or of an
 -- id the put refuses before.
 fn cellcheck k int, r Node -> RefusalReason = {
   if r.kind != Cell || r.id == 0 || int r.id > store.NODES then return NoReason
@@ -795,7 +801,7 @@ fn resource c ref PeerCaps, k int, w ref Fwd = {
 -- A resource's object o, mapped, into the store's table
 -- (store.admit), each sender's object held, for as long as one of them
 -- is there (gone). A client's resources hold RESOURCE_SIZE_MAX bytes in
--- all, at most (cell/scene.h): one more is refused as no room.
+-- all, at most: one more is refused as no room.
 fn hold c ref PeerCaps, k int, r store.Resource, o paint.Mapped = {
   print "compositor: cell " clients[k].cell " resource " (hex16 r.hash)
   let a = store.admit k r o.bytes (resourcecaps != store.RESOURCES && clients[k].held + r.size <= store.RESOURCE_SIZE_MAX)
@@ -856,7 +862,7 @@ fn left k int -> int = {
   n
 }
 
--- A RELEASE message (cell/scene.h): the client lets the resource of
+-- A RELEASE message: the client lets the resource of
 -- that hash go, and one it did not send or has let go is refused. The
 -- client's object of it and its room go when no node of the client's
 -- names it (shed): now, or at a PRESENT of the client's after.
@@ -929,7 +935,7 @@ fn chainin f ref Snapshot -> bool = {
 }
 
 -- Whether the frame on screen shows an open surface: a chain is open,
--- and the pointer and the keys are its (cell/scene.h, "Surfaces").
+-- and the pointer and the keys are its (docs/scene.md 3.9).
 fn chain -> bool = chainin snapshots[visible]
 
 -- The programs whose surfaces the store ended are told, once each

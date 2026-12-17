@@ -234,7 +234,8 @@ fn helper tx wchan int = {
 
         def focus():
             shown("Let's make something")
-            garden("input", "move 1140 764", "down left", "up left")
+            # Click inside the field. Typing can focus it implicitly, pasting cannot.
+            garden("input", "move 1096 744", "down left", "up left")
 
         def chord(code):
             garden("input", "key 125 down", f"key {code} down", f"key {code} up", "key 125 up")
