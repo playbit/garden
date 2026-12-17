@@ -451,6 +451,22 @@ uint32_t app_task_slot(uint32_t relative) {
     return t->base + relative;
 }
 
+enum { TASK_STACK_BYTES = 64 * 1024 };
+
+uint8_t app_private_scrub(uint8_t (*body)(void*), void* args, uintptr_t bottom, uintptr_t top);
+
+/* A scrubbed function can be reached by both main and a coroutine.
+ * The scheduler owns the stack and supplies both ends. The language
+ * checker guarantees the call tree cannot suspend. */
+uint8_t app_scrub_call(uint8_t (*body)(void*), void* args) {
+    if (current == 1)
+        return cell_scrub_call(body, args);
+    cell_assert(current > 1 && current <= CO_FRAMES_MAX);
+    uintptr_t top = tasks[current].top;
+    cell_assert(top >= TASK_STACK_BYTES);
+    return app_private_scrub(body, args, top - TASK_STACK_BYTES, top);
+}
+
 int64_t app_coro_spawn(
     uint64_t    entry,
     uint32_t    plan,
@@ -469,7 +485,7 @@ int64_t app_coro_spawn(
     struct task* t = &tasks[id];
     uintptr_t    top = t->top;
     if (!top) {
-        const uint32_t bytes = 64 * 1024;
+        const uint32_t bytes = TASK_STACK_BYTES;
         void*          base = cell_pool_run(bytes / SYS_PAGE_SIZE);
         if (!base)
             fail("coroutines: no RAM for a frame of coro\n");

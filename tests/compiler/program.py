@@ -408,15 +408,9 @@ def scrub(compile):
     code = compile(data)
     assert b"cell_scrub_call\0" in code and b"cell_erase\0" in code
 
-    # An ordinary call nested under spawn coro uses a private stack.
-    private = BUILD / "scrub_task.g"
-    private.write_text('scrub fn secret text str -> bool = text.len > 0\n'
-                       'fn indirect = { assert secret "a" }\n'
-                       'fn worker = indirect ()\n'
-                       'fn main = { let t = spawn coro worker (); try await t }\n')
-    result = subprocess.run([BUILD / "export", "--program", private, path], capture_output=True)
-    assert result.returncode == 1 and b"scrub requires fixed stack" in result.stderr
-    assert not path.stat().st_size
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/scrub_task.g", path], check=True)
+    code = compile(path.read_bytes())
+    assert b"app_scrub_call\0" in code and b"cell_erase\0" in code
 
 
 def records(compile):

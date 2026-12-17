@@ -64,7 +64,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.ERASE] = object.symbol obj "cell_erase"
   for id in 1..p.count + 1 {
     if p.functions[id].scrub then {
-      p.scrub_call = object.symbol obj "cell_scrub_call"
+      p.scrub_call = object.symbol obj (if p.tasks then "app_scrub_call" else "cell_scrub_call")
       break
     }
   }

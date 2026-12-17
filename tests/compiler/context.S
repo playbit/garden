@@ -35,6 +35,40 @@ app_switch:
     ret
 .size app_switch, .-app_switch
 
+/* Like cell/start.S cell_scrub_call, erase every retired frame,
+ * including spills in transitive callees. Here x2..x3 delimit the
+ * current task's private stack. Keep its lower bound in saved x19. */
+.section .text.app_private_scrub,"ax",%progbits
+.p2align 2
+.globl app_private_scrub
+.type app_private_scrub,%function
+app_private_scrub:
+    mov x4, sp
+    orr x5, x4, x2
+    tst x5, #15
+    b.ne .Lbad_private_stack
+    cmp x4, x2
+    b.ls .Lbad_private_stack
+    cmp x4, x3
+    b.hi .Lbad_private_stack
+    stp x19, x30, [sp, #-16]!
+    mov x19, x2
+    mov x16, x0
+    mov x0, x1
+    blr x16
+    mov x3, x19
+    ldp x19, x30, [sp], #16
+    mov x2, sp
+.Lprivate_frames:
+    stp xzr, xzr, [sp, #-16]!
+    cmp sp, x3
+    b.hi .Lprivate_frames
+    mov sp, x2
+    ret
+.Lbad_private_stack:
+    brk #0
+.size app_private_scrub, .-app_private_scrub
+
 /* A new context returns here once, on an aligned empty stack. The
  * entry uses the compiler's integer argument slots and result in x0. */
 .section .text.app_coro_begin,"ax",%progbits
