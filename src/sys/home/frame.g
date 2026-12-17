@@ -118,9 +118,10 @@ fn bring id int = {
 }
 
 -- The display owner already focused the exact node under the pointer.
+-- Several presses can arrive while the last frame is in flight.
 fn activate scene u32 = {
   let id = if scene == files.scene && scene != 0 then SHEET else int scene
-  if index id >= 0 && front () != id then {
+  if index id >= 0 && (front () != id || opening != NONE) then {
     open id
     clientpress = true
   }
@@ -159,7 +160,7 @@ fn sync = {
   if changed || opening != NONE then {
     if !clientpress then focus id
     if id != HOME then menu = false
-    if changed then {
+    if changed && !dialog () then {
       std.ui.letgo ()
       std.ui.focus = clickedfield
     }
@@ -187,7 +188,7 @@ fn remaining -> int = {
   let here = index HOME
   if here < 0 then return 0
   var room = 32 + (count - here - 1) * 28
-  if index FILES > here then room = room + 64 + 4 * files.rows.len
+  if index FILES > here then room = room + 64 + files.listcost ()
   if menus[0] || menus[1] || menus[2] then room = room + 12 + 3 * data.ncells
   room
 }

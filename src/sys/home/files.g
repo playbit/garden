@@ -108,18 +108,24 @@ fn ask action Action = {
 -- Show the failure first, but let the person return to the live
 -- drawing to finish a stroke before retrying.
 fn done result opt std.fs.Status = {
+  use std.ui std.fs
   busy = false
+  most = 1
+  for row in rows {
+    var r = ui.latin.shaperun row.name (ui.latin.medium ())
+    most = look.max most (panel.packets r 0 r.glyphs.len)
+  }
   if let r = result then status = r else {
-    status = std.fs.Offline
+    status = fs.Offline
     answers = None
     requests = None
   }
-  if status != std.fs.Ok || scene == 0 || pending == Alias then frame.open frame.FILES else frame.open frame.SHEET
-  if status == std.fs.Ok || committed || unsaved then {
+  if status != fs.Ok || scene == 0 || pending == Alias then frame.open frame.FILES else frame.open frame.SHEET
+  if status == fs.Ok || committed || unsaved then {
     editing = Browse
-    if frame.front () == frame.FILES then std.ui.letgo ()
+    if frame.front () == frame.FILES then ui.letgo ()
   }
-  std.ui.again ()
+  ui.again ()
 }
 
 fn edit action Action, name str = {
@@ -166,30 +172,51 @@ fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
   p.clicked && (!busy || key == HOME)
 }
 
+-- The list describes only visible rows and the kit's overscan. Count
+-- one box, an icon and a possible ellipsis in addition to the largest
+-- number of font packets in a name, measured when the listing arrived.
+global most int = 1
+
+fn listcost -> int = look.min rows.len (std.ui.winh / 32 + 2 + 2 * std.ui.OVERSCAN) * (most + 3)
+
 fn folder desktop bool = {
   use std.ui
   ui.box { row = true, w = ui.FILL, h = 32, padx = 10, gap = 7, across = ui.Center, color = look.LIGHTGREY } {
     ui.icon (if desktop then ui.icons.Display else ui.icons.Folder) false
     ui.title (if desktop then "Desktop" else "Drawings") look.BLACK
   }
-  var count = 0
-  for i in 0..rows.len {
-    let r = rows[i]
-    if r.desktop != desktop then continue
-    count = count + 1
-    let active = r.id == selected.id
-    let p = ui.press (100 + i) { row = true, h = 32, w = ui.FILL, across = ui.Center, padx = 12, gap = 7, color = (if active then look.SELCHROME else look.WHITE), hover = (if active then look.SELCHROME else look.HOVER) } { _ =>
-      ui.icon (if desktop then ui.icons.ArrowNorthEast else ui.icons.File) false
-      ui.cut r.name look.BLACK ui.Start
-    }
-    if p.clicked && !busy then {
-      editing = Browse
-      choice = r
-      ask Open
-    }
+}
+
+fn file i int = {
+  use std.ui
+  let r = rows[i]
+  let active = r.id == selected.id
+  let p = ui.press (100 + i) { row = true, h = 32, w = ui.FILL, across = ui.Center, padx = 12, gap = 7, color = (if active then look.SELCHROME else look.WHITE), hover = (if active then look.SELCHROME else look.HOVER) } { _ =>
+    ui.icon (if r.desktop then ui.icons.ArrowNorthEast else ui.icons.File) false
+    ui.cut r.name look.BLACK ui.Start
   }
-  if count == 0 && !busy then ui.box { padx = 12, pady = 10 } {
-    ui.text (if desktop then "No aliases" else "No drawings yet") look.DARKGREY
+  if p.clicked && !busy then {
+    editing = Browse
+    choice = r
+    ask Open
+  }
+}
+
+-- The volume enumerates Drawings followed by Desktop. Each gets a
+-- heading and, when empty, a single explanatory row.
+fn listing = {
+  use std.ui
+  var split = 0
+  while split < rows.len && !rows[split].desktop { split = split + 1 }
+  let second = 1 + look.max 1 split
+  let total = second + 1 + look.max 1 (rows.len - split)
+  ui.list 15 { w = ui.FILL, h = ui.FILL, color = look.WHITE } total 32 { i =>
+    if i == 0 || i == second then folder (i == second) else {
+      let desktop = i > second
+      if if desktop then split == rows.len else split == 0 then ui.box { padx = 12, along = ui.Center } {
+        if !busy then ui.text (if desktop then "No aliases" else "No drawings yet") look.DARKGREY
+      } else file (if desktop then split + i - second - 1 else i - 1)
+    }
   }
 }
 
@@ -203,10 +230,7 @@ fn browser w int = {
     if !ap.equal source (arr 32 byte) && button 2 "New Drawing" icons.Plus true then edit Create ""
   }
   ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
-  ui.box { w = ui.FILL, h = ui.FILL, scroll = true, color = look.WHITE } {
-    folder false
-    folder true
-  }
+  listing ()
   ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
   if editing != Browse && !busy then editor ()
   if status != std.fs.Ok || unsaved then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {

@@ -259,6 +259,10 @@ fn draw w ref std.ui.Window = {
 
 -- ---- The window ----
 
+fn dialog -> bool = sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
+
+global hadmodal bool
+
 -- Keep MAINMIN available for the main area. Hide the sidebar first, then the
 -- thread panel. A side that cannot fit ignores its toggle. With no panel,
 -- the browser takes the keys.
@@ -266,9 +270,10 @@ fn draw w ref std.ui.Window = {
 -- and the keys a Tab in its last field gives the field described next,
 -- are kept from what is under it and handed to it, and no field
 -- described before it is the one a Shift-Tab in its first goes to.
+-- A dialog may end in this description or between frames on a reply.
 fn screen = {
   use std.ui
-  let modal = sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
+  let modal = dialog ()
   let buffered = ui.keyn
   let grabbed = ui.grabbing
   if modal then {
@@ -290,6 +295,8 @@ fn screen = {
     keywish = HOMEKEYS
     if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else sharing.view ()
   }
+  if (modal || hadmodal) && !dialog () then frame.focus (frame.front ())
+  hadmodal = dialog ()
 }
 
 -- The compositor directs pointer focus. Home explicitly focuses a client

@@ -79,7 +79,6 @@ fn close = {
   pending = false
   committing = false
   pasting = false
-  if dialog then frame.focus (frame.front ())
   dialog = false
   if error != Unconfirmed then error = Clear
   ui.letgo ()
