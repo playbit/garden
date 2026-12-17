@@ -72,8 +72,9 @@ flowchart LR
   M -->|Visible and accepting touch| B
 ```
 
-These are logical parts. Use the existing store and boot slots. The
-medium must suffice to set up the instance. With an empty cache,
+These are logical parts. [Tailor the medium to the hardware](machines_plan.md#boot-media-by-target).
+Use the existing store and boot slots. The medium must suffice to
+set up the instance. With an empty cache,
 include a working way to obtain and check the chosen software during
 setup. For an offline first start, prepare everything locally before
 shipping, including the first cell, root, children, assets and required
@@ -87,7 +88,8 @@ Only replaceable content is cache. Retain boot dependencies through
 collection. Initialize files once, resume interrupted setup safely and
 never replay the seed over a person's changes. Give each installation
 its own machine identity. Reusing a card template must never copy a
-machine's private credentials.
+machine's private credentials. [Set up hardware unlock](vault_plan.md#4-unlock-with-a-password-on-hardware)
+on the installation.
 
 **Today.** The [packaged loader](../Makefile) also carries preparation
 tools and system assets. A [prepared C first cell](source.md#staging-and-boot)

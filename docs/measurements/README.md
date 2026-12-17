@@ -40,6 +40,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | C first cell, previous build after collection | 408,576-byte archive. B retained 144,408 bytes of catalog, reclaimed after confirmation of C. | [Dec 17, retained boot assets](retained-boot-assets.md) |
 | Reusable boot with a new public asset, M5 Max | Two ordinary cells. 408,064-byte archive with a disk catalog prototype. Recovery added 558,080 bytes. | [Dec 17, boot assets and recovery](boot-assets.md) |
 | G4 headless boot archive, prepared VM store | Same 408,064 bytes for two roots and the return. Separate management boots for staging and activation. | [Dec 17, reusable boot media](reusable-boot.md) |
+| G4 on QEMU virt, direct kernel boot | A G root confirmed on a Mac VM resumed at visits 2 and 3 from the second GPT partition. | [Dec 17, partitioned boot disk](qemu-boot.md) |
 | Offline G4 confirmation | 88,146 bytes for the trusted G first cell, 492,818 bytes including pinned Bedrock. | [Dec 17, G4 boot images](g4-return.md#recovery-work) · [Dec 14, G4 confirmation](g4-confirm.md) |
 | G4 return after confirmation | One previous desktop with only its root changed retained 114,757 additional logical bytes. | [Dec 17, G4 return](g4-return.md) |
 | Offline G4 workers without an exit listener | 3,612 workers/s, median of three M5 Max boots. One worker slot, 3,303,955 bytes charged at every idle checkpoint. | [Dec 14, G4 workers](g4-worker-churn.md) |
