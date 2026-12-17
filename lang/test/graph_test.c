@@ -2683,7 +2683,7 @@ static void pong_case(void) {
                 && kv_put(gb.s, KV_WRITER, pin_key, sizeof pin_key, &invalid_flags[i], 1) == 0
                 && kv_commit(gb.s, KV_WRITER) >= 0,
             "set invalid pin flags");
-        expect(share_list_installed(&gb, &closure), 2, "refuse invalid installed-pin flags");
+        expect(share_list_installed(&gb), 2, "refuse invalid installed-pin flags");
     }
     dprintf(err_fd, "graphtest: both Pong roots built offline from their reachable source\n");
 }
@@ -2751,6 +2751,56 @@ static void inventory_case(void) {
     need(
         share_collect(&gb, &closure, &removed) && !removed && share_drop(&recipient, root),
         "collect and cancel a full pending inventory");
+}
+
+/* A prior installation can outlive both a compiler and cached objects.
+ * Keep the pin's identity even when its name cannot be recovered. */
+static void installed_case(void) {
+    branch("fn play = exit 0\n");
+    put_x("sx", "fn a = z ()\nfn z = a ()\n");
+    uint8_t root[32], good[32], cycle[32];
+    source_hash("sx", "x.play", good);
+    need(share_pin(&ga, good, SHARE_INSTALLED, &closure) == SHARE_OK, "install play");
+    need(graph_tree(&ga, "sx", root) == 0, "read the recursive pair");
+    memcpy(cycle, graph_source_id(&ga, names_full(ga.ck, "x.z")), 32);
+    need(
+        share_pin(&ga, cycle, SHARE_INSTALLED, &closure) == SHARE_ERROR,
+        "cannot install a cycle of calls");
+
+    const uint8_t* member = NULL;
+    uint8_t        bad[37], flags = SHARE_INSTALLED, key[33] = { 'p' };
+    need(
+        graph_begin(&ga) && share_lookup(&ga, cycle, &member) == 37 && member[0] == KIND_MEMBER
+            && get32(member + 33) == 1,
+        "second member of the group");
+    memcpy(bad, member, sizeof bad);
+    graph_end(&ga, 0);
+    put32(bad + 33, 2);
+    uint8_t invalid[32];
+    sha256(bad, sizeof bad, invalid);
+    need(
+        share_cache(&ga, invalid, bad, sizeof bad) && kv_begin_write(ga.s, 1) >= 0,
+        "cache out-of-range selector");
+    const uint8_t* pins[] = { cycle, invalid, graph_zero_hash };
+    for (unsigned i = 0; i < 3; i++) {
+        memcpy(key + 1, pins[i], 32);
+        need(kv_put(ga.s, KV_WRITER, key, sizeof key, &flags, 1) == 0, "restore pin");
+    }
+    need(kv_commit(ga.s, KV_WRITER) >= 0, "save pins");
+
+    struct into buf = { serial_a, 0 };
+    struct out  sink = { into_write, &buf };
+    ga.out = &sink;
+    expect(share_list_installed(&ga), 0, "list beside missing and broken programs");
+    ga.out = &log_out;
+    const uint8_t* ids[] = { good, cycle, invalid, graph_zero_hash };
+    const char*    names[] = { "x.play", "x.z", "<unavailable>", "<unavailable>" };
+    for (unsigned i = 0; i < 4; i++) {
+        char hex[65], line[96];
+        graph_hex(ids[i], hex);
+        snprintf(line, sizeof line, "%s %s\n", hex, names[i]);
+        need(strstr(serial_a, line) != NULL, "installed line %s", line);
+    }
 }
 
 /* A recursive pair uses one group. Its member identities are stable across
@@ -3085,6 +3135,7 @@ int main(void) {
     meet_case();
     pong_case();
     inventory_case();
+    installed_case();
     recursive_source_case();
     declaration_case();
     nearer_name_case();

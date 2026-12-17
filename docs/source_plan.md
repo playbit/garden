@@ -139,8 +139,9 @@ and [supply the argument in G](system.md#what-a-program-needs).
    attachment and compare entry source hashes, code hashes and emitted C.
 3. **Inspect without building.** List installed pins by stored identity
    and name without checking every program in [the list](../lang/share.c).
-   Keep object validation and full checks at use. A broken pin must not
-   hide the others. For running cells prefer the entry source hash
+   [Installed browsing](source.md#sharing-source-by-hash) now does this
+   even beside a broken pin. [Measurements](measurements/source-installed.md)
+   For running cells prefer the entry source hash
    captured at launch. Retire path guesses and Home's global list of
    program names as their last consumers move. Show unknown provenance
    honestly.
