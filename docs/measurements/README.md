@@ -9,6 +9,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | Quantity | Measured result | Entry |
 |---|---|---|
 | Prepared Music Box, two installations | 337,836 bytes in five reads cold, 274,696 in four after a gain edit, 106,076 in two for another worker build of the same source. | [Dec 17, prepared program](shared-prepared.md) |
+| G4 background compilation, one AArch64 target | 974 eligible entries. On the replay, demand needed 25 jobs, selected preparation 29 and a sweep 2,036. | [Dec 17, preparation policies](background-compilation.md) |
 | Home draft Run, M5 Max | One run with a competing commit took 3.868 s, a repeat of the repaired program 181 ms and reopening after restart 186 ms. Neither warm launch compiled. | [Dec 17, Home Run](home-run.md) |
 | G executables, M5 Max | Guest-built desktop fixture 2,148,892 → 1,860,364 bytes, 236,788 spare. Home main grows by 404,224 bytes. | [Dec 17, coroutine size](g-executable-size.md) |
 | Home drawings, M5 Max | Cold creation to first presentation 13.03–13.80 s. Median warm reopen 59.69–60.60 ms. Two builds on a cold boot, zero after a profile restart. | [Dec 17, retained launch](retained-launch.md) |
@@ -38,10 +39,13 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | G pixel worker, 4 MiB round trip | 505.20 µs lending, 574.43 µs moving back, 1,220.23 µs copying. Medians of seven boots on M5 Max. | [Dec 14, G scheduler](queued-wait.md#channels-and-lending) · [Dec 12, G Memory loans](memory-lending.md) |
 | G pixel tile | 4.093 ns/pixel with byte offsets, 0.313 through a shared u32 view and 0.101 in a private array. Seven boots on M5 Max. Only the byte store has a release barrier. | [Dec 12, typed Memory](typed-memory.md) |
 | Live runtime replacement | Restart one label with edited code in 2.07 ms, switch back in 1.48 ms. One extra 4 KiB page per distinct live alternate runtime on this guest. | [Dec 12, per-cell runtimes](per-cell-runtime.md) |
+| G4 checked opener, M5 Max | One cold Sketch walk, zero warm walks and jobs. The approved leaf started without compiling on a second instance. | [Dec 17, checked launch](checked-launch.md) |
+| G4 prepared selection, M5 Max | One flat selection with child indexes took 207 bytes for a small root and 275 for the desktop. Rebuilding the asset catalogs locally saved 32 bytes each. | [Dec 17, prepared programs](prepared-programs.md) |
 | G4 installed foundation, M5 Max | After collection, cold reads through readiness fell from 2,494,464 to 671,744 bytes in a disposable prototype. | [Dec 17, foundation and root](foundation-root.md) |
 | C first cell, previous build after collection | 408,576-byte archive. B retained 144,408 bytes of catalog, reclaimed after confirmation of C. | [Dec 17, retained boot assets](retained-boot-assets.md) |
 | Reusable boot with a new public asset, M5 Max | Two ordinary cells. 408,064-byte archive with a disk catalog prototype. Recovery added 558,080 bytes. | [Dec 17, boot assets and recovery](boot-assets.md) |
 | G4 headless boot archive, prepared VM store | Same 408,064 bytes for two roots and the return. Separate management boots for staging and activation. | [Dec 17, reusable boot media](reusable-boot.md) |
+| QEMU virt, isolated boot volumes | Two 2,112 KiB FAT16 volumes and a raw store. A 2,089,472-byte compressed EFI file per foundation. A guest replacement touched only the inactive volume. | [Dec 17, isolated replacement](isolated-boot.md) |
 | QEMU virt, firmware trials | Guest changed the default. 18 boots at firmware write boundaries passed. Two 6 MiB boot volumes isolated a whole-volume replacement. | [Dec 17, UEFI trials and interrupted writes](uefi-trials.md) |
 | QEMU virt, UEFI disk boot | Two ESP files, 5,389,824 bytes. Both foundations 10,732,544 bytes. Reset after a pre-init panic returned to A. | [Dec 17, UEFI and recovery](uefi-boot.md) |
 | G4 on QEMU virt, direct kernel boot | A G root confirmed on a Mac VM resumed at visits 2 and 3 from the second GPT partition. | [Dec 17, partitioned boot disk](qemu-boot.md) |

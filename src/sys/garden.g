@@ -1,4 +1,6 @@
 fn main ready wchan int = {
+  use desktop.root
   bedrock platform.BEDROCK
-  desktop.root.run ready (binary platform.SOURCE)
+  try sendraw ready (encode (prog fs.main)) None
+  root.run ready (binary platform.SOURCE) root.Start { prog home.session, root.Home }
 }

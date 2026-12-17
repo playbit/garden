@@ -284,10 +284,28 @@ The offline boot path needs none of those services running.
 | [Independent start](lang.md#independent-starts) | An authorized starter supplies the checked binary, budget, heap, default store and descendant key. | The starter retains all supplied optionals. |
 
 Both support typed arguments, prefilled Channels and sending after spawn.
-Spawning `home` beneath `#system` and independently starting
-`#system.home` can print the same name but open different data. Preserve
-the chain across [replacement](source.md#replacing-an-app), recovery and
-rollback. Never reconstruct it from the printed name.
+A named child of `#system` uses its parent's key even if an independent
+start prints the same name. Preserve the original start and grants across
+[replacement](source.md#replacing-an-app), recovery and rollback.
+
+For example, the checkout starts Home under `/garden/_build/apps/home.g.bin`.
+The [installed desktop](source.md#desktop-services-and-authority) selects
+a different entry into the same application. Init supplies the original
+independent start's heap, default store and descendant key. The drawings
+launcher has its own label. Its two entries also keep the same namespace
+so the persisted `disk` key and the named child `files` both reopen.
+The program selects an executable in the installed build. A workspace
+request names a grant on this installation. Moving a source ref changes
+neither choice. A copy of the build carries no access to either store.
+
+```mermaid
+flowchart LR
+  C[Checkout] -->|Original label| I[Independent start]
+  G[Installed desktop] -->|Selected program and data grant| I
+  I -->|Home store| H[Conversations]
+  I -->|Drawings launcher store| D[Drawing mount]
+  D -->|files child| F[Drawing contents]
+```
 
 ## Prepared programs
 
