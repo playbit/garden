@@ -1559,6 +1559,7 @@ static int request_fields(const struct source_request* q) {
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE     ? SOURCE_AFTER
         : q->kind == SOURCE_FIND                             ? SOURCE_REFS
+        : q->kind == SOURCE_LOG                              ? SOURCE_HEAD
         : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
         : q->kind == SOURCE_BUILD                            ? SOURCE_IF_ROOT | SOURCE_LINK
@@ -2162,7 +2163,16 @@ static int64_t run(const struct source_request* q) {
             if (q->flags == SOURCE_BUILD_PINNED)
                 return shared_source(q);
             return graph_hash(g, q->where, q->name);
-        case SOURCE_LOG:    return graph_log(g, q->where);
+        case SOURCE_LOG: {
+            if (!(q->flags & SOURCE_HEAD))
+                return graph_log(g, q->where);
+            struct where w;
+            if (!graph_begin(g) || !graph_where_get(g, q->where, &w))
+                return graph_end(g, 2);
+            if (!zero(w.commit, 32))
+                graph_print_hash(g, w.commit);
+            return graph_end(g, 0);
+        }
         case SOURCE_DIFF:   return graph_diff(g, q->where, q->other);
         case SOURCE_EXPORT: {
             uint8_t                base[32];

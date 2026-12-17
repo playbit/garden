@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "_build"
 
 
-def wait(probe, what):
-    until = time.monotonic() + 30
+def wait(probe, what, timeout=30):
+    until = time.monotonic() + timeout
     while time.monotonic() < until:
         value = probe()
         if value:

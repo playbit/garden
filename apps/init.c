@@ -236,9 +236,10 @@ static int64_t     to_display, to_gateway, to_replicator; /* init's ends, SEND *
 static int64_t     to_gpu;                                /* the same, to the GPU's cell */
 static int64_t     requests;                              /* init's end of INIT, SEND and RECV */
 static int64_t     tree, tree_read;
-static int64_t     boot_space; /* with WORDS: the boot space, READ and WRITE */
-static int         root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
-static uint32_t    root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
+static int64_t     boot_space;      /* with WORDS: the boot space, READ and WRITE */
+static int         root_boot;       /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
+static uint32_t    root_slot;       /* the slot it booted, SYS_BOOT_SLOT_* */
+static uint64_t    installation[2]; /* store identity, independent of the selected build */
 static uint8_t     launch_build[32]; /* packaged root or Source binding at launch */
 static int64_t     client_boot[SYS_BOOT_BINARIES_MAX]; /* a boot client's end, until it starts */
 static struct cell cells[INIT_CELLS_MAX];
@@ -5648,6 +5649,7 @@ static bool reviewed(const struct init_request* q) {
     struct sha256 review;
     uint8_t       digest[32];
     sha256_init(&review);
+    sha256_update(&review, installation, sizeof installation);
     if (q->kind == INIT_CHOOSE)
         sha256_update(&review, launch_build, 32);
     sha256_update(&review, q->hash, 32);
@@ -7669,6 +7671,7 @@ static void source_boot(const struct sys_boot_slot* s) {
 }
 
 void cell_main(const struct sys_boot_info* boot) {
+    memcpy(installation, boot->identity, sizeof installation);
     boot_cap = (int64_t)boot->boot_cap;
     if (boot_cap == 0) {
         fail("no boot endpoint: run with first=<this cell>");

@@ -856,7 +856,8 @@ Init delivers restricted grants directly to the recipient.
   and an authenticated build of the image's gateway. Otherwise HALT is
   the only init request over the agent port. On confirmed current the
   verified operator can inspect slots, [stage a Source root and choose
-  a prepared build](#staging-and-boot). Home cannot exercise these requests.
+  a prepared build](#staging-and-boot). Home can suggest a commit for
+  review. It cannot read the slot listing, stage or choose.
   Only init can confirm this desktop after presentation.
 - Init verifies the vault before granting its port and preserves its
   [label and retirement protocol](vault.md#retiring-a-programs-stored-data).
@@ -994,8 +995,8 @@ the running Bedrock.
    A management boot can install them from its supplied image.
    Commit trial only with durable dependencies.
    On a [running verified desktop](running.md#boot-a-local-g-system),
-   supply the reviewed source hash and the expected current and trial
-   headers. Init checks both headers before preparation and serializes
+   bind approval to the store identity, reviewed source hash and observed
+   current and trial headers. Init checks these before preparation and serializes
    changes through commit. Refusal leaves the prior selection in place.
    Builds and Source pins may remain in their respective stores.
    [Slot limits and build identity](store.md#the-boot-space)
@@ -1007,7 +1008,7 @@ the running Bedrock.
    explicit boot. [Two-Garden recipe](running.md#boot-a-shared-g-system)
 3. **Choose and restart separately.** On confirmed current the installed
    owner accepts a [choice](running.md#boot-a-local-g-system) bound to the
-   running build, the prepared build and both observed headers. It checks
+   store identity, running build, prepared build and both observed headers. It checks
    the same foundation and retained programs as for return, then commits
    trial's header into current. The reply leaves the session running.
    The launch binding still identifies A in good. Only a later boot

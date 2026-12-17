@@ -22,7 +22,7 @@
 //   garden run [-n <name>] [-w <seconds>] <program> [<where>] [client]
 //   garden stage [-n <name>] <source-hash> [if=<review-hash>]
 //   garden stage [-n <name>] bedrock=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]]
-//   garden roots [-n <name>] [<source-hash>]
+//   garden roots [-n <name>] [home|<source-hash>]
 //   garden good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import [<session>] <directory> | export [<where>] <directory>
@@ -363,7 +363,7 @@ func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) thr
     // The checked root selects exactly one first cell before building.
     var result = try stage()
     if expected != nil {
-        if result == -42 { throw Failure("selection, current or trial changed since review. Inspect garden roots again") }
+        if result == -42 { throw Failure("installation, selection, current or trial changed since review. Inspect garden roots again") }
         if result == SYS_E_INVALID { throw Failure("conditional stage requires a verified, confirmed current system") }
         if result == INIT_E_NOBINARY || result == INIT_E_NOGBOOT {
             throw Failure("source stage failed: required boot content unavailable locally")
@@ -652,16 +652,30 @@ do {
         }
     case "thread": try threadCommand(instance, author: author)
     case "roots":
-        guard rest.count <= 1 else { throw Failure("garden roots [<source-hash>]") }
-        let selected = try rest.first.map(parseHash)
+        guard rest.count <= 1 else { throw Failure("garden roots [home|<source-hash>]") }
         try withConnection(instance) { c in
-            let list = try roots(c)
+            let (list, installation, proposal) = try bootState(c)
+            if !installation.isEmpty { say("installation " + hashHex(installation[...])) }
             for r in list { for line in r.lines { say(line) } }
-            if let current = list.first(where: { $0.slot == 0 && $0.sourceRoot && $0.booted }),
+            if !installation.isEmpty, let current = list.first(where: { $0.slot == 0 && $0.sourceRoot && $0.booted }),
                let trial = list.first(where: { $0.slot == 2 }) {
                 var review = SHA256()
+                review.update(data: Data(installation))
                 let command: String
-                if let selected {
+                if let selection = rest.first {
+                    let selected: [UInt8]
+                    if selection == "home" {
+                        guard let proposal else { throw Failure("Home has no pending request") }
+                        say("Home requests sys.garden.main at commit " + proposal)
+                        let entry = try entryHashes(c, "sys.garden.main", at: proposal)
+                        // Source reports a binary leaf's content digest in both fields.
+                        guard entry.source != entry.code else {
+                            throw Failure("sys.garden.main is a binary leaf. Review a G system entry.")
+                        }
+                        selected = entry.source
+                    } else {
+                        selected = try parseHash(selection)
+                    }
                     review.update(data: Data(selected))
                     command = "stage " + hashHex(selected[...])
                 } else {
@@ -673,7 +687,7 @@ do {
                 review.update(data: Data(current.header))
                 review.update(data: Data(trial.header))
                 say("garden: " + command + " if=" + hashHex(Array(review.finalize())[...]))
-            } else if selected != nil {
+            } else if !rest.isEmpty {
                 throw Failure("live staging requires a confirmed current system")
             }
             if !list.contains(where: { $0.booted }) { say("garden: \(name) has no slot holding the running build") }
@@ -692,7 +706,7 @@ do {
             guard let result else { throw Failure("choice unconfirmed. Inspect garden roots before taking further action") }
             switch result {
             case 0: say("garden: committed \(hashHex(build[...])) for next boot")
-            case -42: throw Failure("running build, selection or trial changed since review. Inspect garden roots again")
+            case -42: throw Failure("installation, running build, selection or trial changed since review. Inspect garden roots again")
             case INIT_E_NOBINARY: throw Failure("prepared executable missing or corrupt")
             case SYS_E_FULL: throw Failure("insufficient resources to verify or commit the choice")
             default: throw Failure("next boot choice refused (\(result))")

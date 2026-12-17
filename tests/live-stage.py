@@ -36,9 +36,8 @@ def exercise(profile):
     home = tree / "sys/home.g"
     text = home.read_text()
     start = text.index("fn desktop connection")
-    end = text.index("\n}", start)
     home.write_text(text[:text.index("{", start)] + """{
-  use std.ui std.gateway
+  use std.gateway
   visits = visits + 1
   commit visits
   print "Home visit " visits "\\n"
@@ -61,11 +60,9 @@ def exercise(profile):
         assert gateway.told m
       }
     }
+    h.gateway = Some g
   } else panic "missing gateway"
-  ui.describe { ui.text "Live staging" look.ONCHROME }
-  ui.present (ref w)
-  loop { ui.handle (try recv w.inbox) }
-""" + text[end:] + "\npersist visits int\n")
+""" + text[text.index("  toggle SOURCEROW", start):] + "\npersist visits int\n")
 
     def garden(op, *args, stdin=None, ok=True):
         r = subprocess.run([BUILD / "garden", op, "-n", name, *args], cwd=ROOT, env=env,
@@ -76,6 +73,14 @@ def exercise(profile):
 
     def log():
         return console.read_text(errors="replace")
+
+    def click(label):
+        def locate():
+            hits = re.findall(r' visible (\d+),(\d+) (\d+)x(\d+) color \w+ "' + re.escape(label) + '"', garden("tree"))
+            # The sidebar also says This instance.
+            return hits and hits[-1]
+        x, y, w, h = map(int, wait(locate, label))
+        garden("input", f"move {x+w//2} {y+h//2}", "down left", "up left")
 
     def revision(n):
         session = f"edit{n}"
@@ -108,6 +113,9 @@ def exercise(profile):
                 for i in range(3):
                     assert struct.unpack("<III", f.read(12)) == (112, 1288, i)
                     rows.append(f.read(1284)[4:])
+                assert struct.unpack("<II", f.read(8)) == (128, 48)  # AGENT_INSTALLATION
+                info = f.read(48)
+                assert any(info[:16])
                 assert struct.unpack("<IIIIq", f.read(24)) == (107, 16, 19, 0, 3)
                 return rows
 
@@ -166,12 +174,28 @@ def exercise(profile):
 
         # The editable ref moves before approval. Only the reviewed hash may run.
         b = revision(2)
-        approval = condition(b)
+        commit = garden("src", "log", "main").split()[0]
+        garden("roots", "home", ok=False)
+        click("Source")
+        click("Use this system on…")
+        wait(lambda: commit in garden("tree"), "pinned commit")
         c = revision(3)
+        click("This instance")
+        wait(lambda: "Requested local review" in garden("tree"), "proposal")
+        review = garden("roots", "home")
+        assert "Home requests sys.garden.main at commit " + commit in review
+        installation = bytes.fromhex(re.search(r"installation ([0-9a-f]{32})", review)[1])
+        another = bytes([installation[0] ^ 1]) + installation[1:]
+        selection = bytes.fromhex(b) + original + original
+        approval = "if=" + sha256(installation + selection).hexdigest()
+        assert f"stage {b} {approval}" in review
+        foreign = "if=" + sha256(another + selection).hexdigest()
+        assert "changed since review" in garden("stage", b, foreign, ok=False)
+        assert headers() == [original] * 3
         other = condition(c)
         assert len({a, b, c}) == 3
         garden("stage", b, ok=False)
-        assert garden("roots") == first
+        assert headers() == [original] * 3
         assert "changed since review" in garden("stage", c, approval, ok=False)
         assert b in garden("stage", b, approval)
         staged = garden("roots", c)
@@ -185,7 +209,7 @@ def exercise(profile):
         garden("good", ok=False)
         assert garden("roots", c) == staged
         assert cell_records(name) == before
-        assert '"Live staging"' in garden("tree")
+        assert "Requested local review" in garden("tree")
         print("staged", b, "while main moved to", c, flush=True)
 
         garden("collect")
@@ -195,7 +219,9 @@ def exercise(profile):
         running = original[140:172]
         candidate = prepared[140:172]
         assert build == candidate.hex()
-        assert approval == "if=" + sha256(running + candidate + current + prepared).hexdigest()
+        assert approval == "if=" + sha256(installation + running + candidate + current + prepared).hexdigest()
+        foreign = "if=" + sha256(another + running + candidate + current + prepared).hexdigest()
+        assert "changed since review" in garden("choose", build, foreign, ok=False)
         # One stale observation at a time, including a different build
         # with the same Source hash and a trial that still names B.
         rebuilt = bytearray(prepared)
@@ -205,18 +231,18 @@ def exercise(profile):
         for observation in (candidate + candidate + current + prepared,
                             running + candidate + prepared + prepared,
                             running + candidate + current + rebuilt):
-            stale = "if=" + sha256(observation).hexdigest()
+            stale = "if=" + sha256(installation + observation).hexdigest()
             assert "changed since review" in garden("choose", build, stale, ok=False)
         assert "changed since review" in garden("choose", b, approval, ok=False)
         wrong = rebuilt[140:172]
-        stale = "if=" + sha256(running + wrong + current + prepared).hexdigest()
+        stale = "if=" + sha256(installation + running + wrong + current + prepared).hexdigest()
         assert "changed since review" in garden("choose", wrong.hex(), stale, ok=False)
         assert headers() == [original, original, prepared]
         assert f"committed {build} for next boot" in garden("choose", build, approval)
         assert "changed since review" in garden("choose", build, approval, ok=False)
         assert "-7" in garden("good", ok=False)
         garden("activate", b, ok=False)
-        garden("stage", c, "if=" + sha256(bytes.fromhex(c) + prepared + prepared).hexdigest(), ok=False)
+        garden("stage", c, "if=" + sha256(installation + bytes.fromhex(c) + prepared + prepared).hexdigest(), ok=False)
         pending = garden("roots")
         assert f"good: root {a}, attempts 0 (running)" in pending and pending.count("(running)") == 1
         assert f"current: root {b}, attempts 0" in pending
@@ -224,7 +250,7 @@ def exercise(profile):
         garden("src", "put", "scratch", "iris", stdin="fn idea -> int = 71\n")
         garden("collect")
         assert cell_records(name) == before
-        assert '"Live staging"' in garden("tree")
+        assert "Requested local review" in garden("tree")
         assert headers() == [prepared, original, prepared]
         assert jobs == log().count("cc-service: build ")
         print("committed", build, "A still running, saved draft after choice")
@@ -238,9 +264,8 @@ def exercise(profile):
 
         garden("boot", *opts)
         wait(lambda: "init: G root ready" in log(), "B")
+        garden("roots", "home", ok=False)
         assert c in garden("stage", c, condition(c))
-        garden("halt")
-        manage(True)
         current, good, trial = headers()
         assert current == good and current[40:72].hex() == b and trial[40:72].hex() == c
         unused = profile / "unused"
@@ -293,6 +318,26 @@ def exercise(profile):
         garden("halt")
         garden("boot", *opts)
         wait(lambda: "init: G root ready" in log(), "B after explicit trial")
+
+        # On this copy only, a binary leaf claims A's retained Source
+        # digest. The operator must not offer to stage A for this commit.
+        leaf = profile / "leaf"
+        (leaf / "sys/garden").mkdir(parents=True)
+        shutil.copyfile(ROOT / "src/prelude.g", leaf / "prelude.g")
+        (leaf / "sys/garden/main.binary.g").write_text(a + "\n")
+        garden("src", "open", "main", "leaf")
+        garden("src", "import", "leaf", leaf)
+        garden("src", "commit", "leaf", "Substitute binary leaf")
+        assert garden("src", "hash", "main", "sys.garden.main").split() == [a, a, "sys.garden.main"]
+        click("Source")
+        click("Use this system on…")
+        wait(lambda: "sys.garden.main at commit" in garden("tree"), "leaf commit")
+        click("This instance")
+        wait(lambda: "Requested local review" in garden("tree"), "leaf proposal")
+        assert "binary leaf" in garden("roots", "home", ok=False)
+        assert headers() == [current, good, trial]
+        print("binary leaf cannot substitute a stored root", flush=True)
+
         build, approval = choice()
         record = struct.pack("<II", 37, 64) + bytes.fromhex(build + approval[3:])
         for message in (record[:-1], record):

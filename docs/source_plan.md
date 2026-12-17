@@ -292,8 +292,10 @@ Sharing source or advancing my personal branch leaves every boot choice alone.
 **Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
 boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
 on confirmed current can [stage and choose a reviewed build](../tests/live-stage.py)
-while applications run. The verified operator uses the CLI. Home still
-needs a way to request approval. First installation uses management.
+while applications run. Home can [request local review](running.md#boot-a-local-g-system)
+of a commit on main. Today the operator approves preparation and selection
+through the CLI. An independent on-device approval surface is still needed
+for the whole interaction without host commands. First installation uses management.
 
 #### The installed development Garden
 
@@ -307,7 +309,10 @@ needs a way to request approval. First installation uses management.
    Keep the foundation and [compiler grants](source-build.md#the-private-compiler-endpoint)
    compatible for this test. Retain the reviewed source revision for Show Source.
 3. **Run from that desktop.** [The Home walkthrough](running.md#running-a-draft-in-home)
-   changes `sys.home.frame.BAR` on a confirmed G desktop. Its
+   changes `sys.home.frame.BAR` on a confirmed G desktop. Home commits
+   the edit and requests local review. After the operator approves and
+   restarts, the test checks the taller bar and returns offline with a
+   newer conversation and unfinished draft on the same store. The
    [checked draft preview](m6.md#3-the-gateway) has a window, a budget
    and fresh data. The operator retains named starts and boot selection.
 4. **Make `./run.sh dev` reopen the installed choice.** [The installation

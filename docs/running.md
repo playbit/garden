@@ -196,7 +196,14 @@ it stages the [local G desktop](#boot-home-from-a-local-g-root) and
 waits for confirmation with `service=0 network=0`. It changes
 `sys.home.frame.BAR` from 24 to 36 in Home and opens Notes inside
 the preview. It checks the boot selection and the original cells,
-then uses the operator port to stop only the preview.
+then uses the operator port to stop only the preview. In Home it commits
+the draft and chooses **Use this system on…** and **This instance**.
+The operator [approves preparation and selection](#boot-home-from-a-local-g-root)
+separately. Save a new draft at 37 while the original desktop runs.
+The next boot shows the 36-pixel bar and reopens the draft at 37.
+Returning offline to the 24-pixel bar keeps a new conversation, the
+commit and an unfinished edit to 38. Both boots run with the compiler
+port disabled.
 [Window manager measurements](measurements/home-frame.md) · [Installed Run](measurements/installed-home-preview.md)
 
 ## Replace one cell's runtime
@@ -647,7 +654,7 @@ off. These differences prevent a transparent switch.
 | Home conversations | Independent Home under its binary path | [Named child](system.md#two-ways-to-start-a-program) under `#system`. The checkout thread reappears on a checkout boot. |
 | Source and independently started programs | Source uses `source`. The test starts a counter under `visits`. | The same Source graph and counter reopen under the same labels. |
 | Blobs and local model | The filesystem serves uploaded blobs. The model can start when its weights are available. | Neither role is wired. A checkout blob outside the retained catalog is unavailable here. |
-| Operator and Home | Home can request program starts. | The verified operator can start programs and choose a build. Home has inspection and Source access. The managed desktop also starts the vault. |
+| Operator and Home | Home can request program starts. | The verified operator can start programs and choose a build. Home can inspect, edit Source, preview drafts and suggest a commit. The managed desktop also starts the vault. |
 
 [Drawings in Home](#drawings-in-home) uses a separate entry and named
 filesystem. Neither boot above verifies that workspace.
@@ -717,18 +724,31 @@ With the verified gateway, use `garden src build` and
 or a different build-cache key, the desktop keeps inspection, Source
 and halt without application management.
 
-After the activated desktop confirms, an operator can stage the next
-system without stopping it. Resolve the entry at the reviewed commit with
-`garden src hash COMMIT sys.garden.main`. Use the first hash from that output.
-Inspect current and trial before approving the replacement with the
-`if=` value printed by `roots`.
+After the installed desktop confirms, open **Source** on **main** in Home.
+Choose **Use this system on…**, check the commit and select **This instance**.
+The gateway keeps the latest suggestion until Home disconnects. Main may
+advance without changing the request.
+
+On the operator port, run `garden roots home`. Check the installation ID,
+current and trial, and compare the full commit with the one you reviewed.
+The operator resolves `sys.garden.main` at that commit through Source.
+Use the printed source hash and `if=` value to approve replacing trial.
+The port carries the authority. The review hash alone grants none.
+
+```sh
+garden roots home
+garden stage SOURCE_HASH if=REVIEW_HASH
+```
+
+To review a source hash directly, use the first hash from
+`garden src hash COMMIT sys.garden.main` instead.
 
 ```sh
 garden roots SOURCE_HASH
 garden stage SOURCE_HASH if=REVIEW_HASH
 ```
 
-This replaces trial only. If the selection or either header changed, review both again.
+This replaces trial only. A different store identity, source hash or slot header invalidates approval.
 The running system needs the verified compiler grant and local bootstrap
 bytes. Explicit trials and recovery boots cannot replace themselves.
 
@@ -749,7 +769,7 @@ Another stage or choice waits for a confirmed current. When ready,
 use `garden halt` and power on normally, without a system override.
 First installation, a different first cell and packaged activation
 still use the management path. Run `python3 tests/live-stage.py` for
-stale approval, continued work, power loss, offline boot and return.
+Home's request, installation mismatch, stale approval, continued work, power loss, offline boot and return.
 
 On a stopped development instance, return to the previous confirmed
 source build on the same Bedrock and C init with

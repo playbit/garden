@@ -68,7 +68,7 @@ enum source_ap_op {
 #define SOURCE_FIND        15 /* where; name */
 #define SOURCE_CHECK       16 /* where */
 #define SOURCE_HASH        17 /* where; name, empty for the tree root */
-#define SOURCE_LOG         18 /* where */
+#define SOURCE_LOG         18 /* where, optionally HEAD */
 #define SOURCE_DIFF        19 /* where; other: the second where; IF_SESSION: session vs its base */
 #define SOURCE_EXPORT      20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
 #define SOURCE_PUBLISH     22 /* where: source hash, enable serving its verified closure */
@@ -110,6 +110,7 @@ enum source_ap_op {
  * Empty name selects the root. Child namespaces have their own text. */
 #define SOURCE_NAMESPACE 0x80
 #define SOURCE_TREE      0x4000 /* SHOW with NAMESPACE: read the exact tree in base */
+#define SOURCE_HEAD      0x8000 /* LOG: only the first commit hash, empty if none */
 #define SOURCE_REFS      0x2000 /* FIND: include places that refer to each match */
 #define SOURCE_RESUME    0x1000 /* OPEN: resume a draft, following its ref only if clean */
 /* SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF, COMMIT, BUILD with LINK: require an ordinary

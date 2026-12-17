@@ -21,7 +21,7 @@ let AGENT_BINARIES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
 let AGENT_STAGE_SOURCE: UInt32 = 35, AGENT_CHOOSE: UInt32 = 37
 let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 18, AGENT_ROOTS: UInt32 = 19
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
-let AGENT_STARTED: UInt32 = 126
+let AGENT_STARTED: UInt32 = 126, AGENT_INSTALLATION: UInt32 = 128
 let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 let AGENT_SPACE: UInt32 = 109, AGENT_BINARY: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
 
@@ -1554,10 +1554,16 @@ func stage(_ c: Connection, bedrock: String, initBinary: String, roles: [(key: S
     return StageResult(trial: try parseRoot(p), us: us)
 }
 
-func roots(_ c: Connection) throws -> [RootInfo] {
+func roots(_ c: Connection) throws -> [RootInfo] { try bootState(c).slots }
+
+func bootState(_ c: Connection) throws -> (slots: [RootInfo], installation: [UInt8], proposal: String?) {
     let (records, result) = try request(c, AGENT_ROOTS, [])
     if result < 0 { throw Failure("the roots were refused: \(result)") }
-    return try records.filter { $0.type == AGENT_ROOT }.map { try parseRoot($0.payload) }
+    let slots = try records.filter { $0.type == AGENT_ROOT }.map { try parseRoot($0.payload) }
+    let info = records.first { $0.type == AGENT_INSTALLATION }?.payload ?? []
+    guard info.isEmpty || info.count == 48 else { throw Failure("invalid installation record") }
+    let commit = info.dropFirst(16)
+    return (slots, Array(info.prefix(16)), commit.allSatisfy { $0 == 0 } ? nil : hashHex(commit))
 }
 
 // ROOTS within the time, or nil: a request whose answer may never come,
@@ -1859,18 +1865,22 @@ func ramShareValid(_ mib: UInt32) -> Bool { mib >= 2 && mib % 2 == 0 && mib <= 5
 // hash at main, or the content hash of a C binary leaf.
 func startHash(_ c: Connection, _ program: String) throws -> [UInt8] {
     if let digest = try? parseHash(program) { return digest }
+    return try entryHashes(c, program, at: "main").code
+}
+
+func entryHashes(_ c: Connection, _ program: String, at revision: String) throws -> (source: [UInt8], code: [UInt8]) {
     var out: [UInt8] = [], err: [UInt8] = []
-    let status = try sourceRequest(c, SourceRequest(kind: SOURCE_HASH, at: "main", name: program),
+    let status = try sourceRequest(c, SourceRequest(kind: SOURCE_HASH, at: revision, name: program),
                                    out: { out += $0 }, err: { err += $0 })
     if status != 0 {
         let reason = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        throw Failure("\(program) at main: " + (reason.isEmpty ? sourceRefusal(c, status) : reason))
+        throw Failure("\(program) at \(revision): " + (reason.isEmpty ? sourceRefusal(c, status) : reason))
     }
     let fields = String(decoding: out, as: UTF8.self).split(whereSeparator: { $0.isWhitespace })
     guard fields.count == 3, fields[2] == program, let hash = try? parseHash(String(fields[1])) else {
-        throw Failure("\(program) at main has no program hash")
+        throw Failure("\(program) at \(revision) has no program hash")
     }
-    return hash
+    return (try parseHash(String(fields[0])), hash)
 }
 
 // Init replaces the cell at label and pins the requested identity after wiring.
