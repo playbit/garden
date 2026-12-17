@@ -114,6 +114,17 @@ fail explicitly even if a local configuration has the same name.
 Authenticate the caller and check access to the target before acting.
 The name grants no authority and creates no account namespace.
 
+In [Home](source_plan.md#the-installed-development-garden), the
+**Use this system on…** menu lists **This instance** and authorized
+targets. Choosing **RPi5-a** requests one exact build for that installation.
+Resolve the reviewed entry once. Prepare for the target's foundation and
+grants. Reject incompatible platform inputs without rewriting the source.
+Bind approval to the installation identity and observed boot state. Refuse
+a reused name or stale choice. Only the target's boot owner commits it.
+Leave the editor's instance running its own system. Report success after
+durable selection there. Following a [deployment ref](#deploy-a-facility-map)
+across updates is a separate, explicit choice.
+
 | Who answers | Operations | Lifetime |
 |---|---|---|
 | Host | List, boot, halt, read console, connect and explicitly destroy | The name, boot configuration and store can survive many runs. |
@@ -452,6 +463,48 @@ building and `tests/hello` running.
    exclusive boot, resize across halt, persistence, disposal and host
    accounting. Check the previous good system still boots offline
    after a failed update.
+
+### Boot media by target
+
+Distribute [boot and installation media](system.md#reusable-boot-media)
+by hardware interface. For example, `garden-arm64-virt-macos` carries
+the Mac VM kernel and virtual drivers. `garden-raspberry-pi-5` carries
+the Pi boot files, kernel and board drivers. A future
+`garden-x86_64-nvidia` would require an architecture port. Keep one
+source graph, store contract and root selection protocol. A media
+target chooses how to boot. It says nothing about which desktop, map
+or worker to run. Reuse bytes only when their compatibility checks pass.
+
+First test on [QEMU virt](measurements/qemu-boot.md). Direct kernel boot
+already finds the second partition. Next boot from disk alone. Try GPT
+with a firmware-readable boot partition (an EFI System Partition on
+UEFI) and a raw Garden partition. Keep the kernel and initramfs with
+Bedrock and the launcher together. Try a separately loadable LLVM
+toolkit on that boot volume for local builds. Measure size, update cost
+and recovery before adding a third partition. Allow board-specific
+layouts and direct VM loading. Keep partition details out of G roots.
+
+```mermaid
+flowchart LR
+  F[Target firmware or VM] --> L[Platform selection]
+  L -->|One trial| T[New kernel and Bedrock]
+  L -->|Confirmed or recovery| G[Working kernel and Bedrock]
+  T -->|Compatible build| S[Installed Garden store]
+  G -->|Known working build| S
+  S -->|Local root and grants| A[RPi5-a runs the map]
+```
+
+Prove [platform recovery](lang_plan.md#what-d5-and-d6-must-prove)
+before depending on the new Bedrock. Let the installed Bedrock stage
+an authorized, verified set for this target without exposing raw disks
+to programs. Write, flush and verify the inactive files. Keep the last
+working set and its compatible root intact. A loader outside the trial
+must be able to try it once and return on the next boot even if the
+new kernel never reaches init. Confirm after the selected root works
+and, on a development installation, a local build succeeds. Cut power
+during the writes, selection and confirmation. Refuse incompatible
+store changes before trial. Keep ordinary G4 root switches independent
+of platform updates.
 
 ### Single-purpose hardware
 

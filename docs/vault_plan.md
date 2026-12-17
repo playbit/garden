@@ -82,7 +82,7 @@ flowchart TB
 | --- | --- | --- |
 | Garden.app on a Mac | A device-only Keychain item in the signed app’s private access group | Built |
 | Development instance on a Mac | A mode-0600 file, as today. A rebuilt tool is a new code identity to the Keychain. | — |
-| Hardware | None at first. A password protects the vault, or nothing does. | 4 |
+| Hardware | None at first. A password unlocks the vault. A public display can run while locked. | 4 |
 | Browser tab | Not designed. The web host keeps no store between loads. | — |
 
 [Argon2 specification](https://www.rfc-editor.org/rfc/rfc9106.html) ·
@@ -112,12 +112,20 @@ prompt. An updated, notarized Garden.app still unlocks the profile.
 
 ## 4. Unlock with a password on hardware
 
-Add Argon2id and BLAKE2b in G with the RFC 9106 vectors. Measure the hash
-on a Pi 5 and record the chosen cost in the slot. Home sets, changes and
-removes the password over its control Channel, and asks for it at boot
-when a password slot exists. Until then the vault is locked and Home is
-signed out. The vault delays repeated wrong attempts. A person who has
-forgotten the password resets the vault.
+At interactive hardware setup ask for an installation password through
+trusted setup UI. Generate a fresh [instance key](vault.md#keys) and a
+separate random signing key pair for machine identity. Keep the private
+key in the vault. Two installations from the same medium with the same
+password must have different identities. A password change leaves the
+public key unchanged. Keep credentials off distributable media.
+
+Add Argon2id and BLAKE2b in G with the [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html)
+vectors. Measure on a Pi 5 and record the salt and cost in the slot.
+Keep password entry under the trusted owner's control across root changes.
+Delay repeated wrong attempts. A forgotten password may require vault
+reset and reenrollment. An unattended [map](machines_plan.md#deploy-a-facility-map)
+can display public local data while locked. Require a separate protected
+unlock method for unattended access to secrets.
 
 The hashed password wraps the instance key, so a change rewrites one slot
 and keeps the key. An old password therefore still opens an earlier copy
@@ -125,12 +133,9 @@ of the header, and with it every item kept since. This is debt. The cure
 is an operation that makes a new instance key and reseals every local
 item.
 
-Without a password, hardware has no device secret in this step, and the
-slot key is stored beside the vault, so a restart needs no one at the
-keyboard. That protects nothing at rest. The disk of such a board yields
-the account key. Home says so when the person signs in, which is when the
-key reaches the disk. This is debt. The cure is a device secret the disk
-does not hold. On a Pi 5 that is a device key in OTP, a one-time write to
+Without a password or device secret, leave protected items locked.
+Never write an unlock key beside the vault to make a restart unattended.
+One option on a Pi 5 is a device key in OTP, a one-time write to
 the person's board that needs their consent. Without secure boot any
 system booted on the board can read it, so it stops a stolen disk and not
 a stolen board. On a board with a TPM 2.0 the kernel's trusted keys can
@@ -141,9 +146,9 @@ seal it. Confirm the firmware interface on a Pi and cite it in the code.
 **Accept** on a Pi 5 a wrong password that leaves the vault locked and a
 right one that signs Home in offline. Changing the password leaves every
 item's bytes as they were. Cut power during the change and unlock with the
-old password or the new one. Remove the password and boot without a
-prompt. Sign in with no password set and find Home's notice that the disk
-holds the account key unprotected.
+old password or the new one. Require another working unlock method
+before removing the last password slot on a populated vault. Boot a
+public display without a prompt and verify protected items stay locked.
 
 ## 5. Add the account tier and sync
 
@@ -190,7 +195,7 @@ would require resealing these rows or introducing a wrapped random tier key.
 [What the vault does not protect today](vault.md#what-the-vault-does-not-protect)
 stays true. The steps add these.
 
-- Hardware without a password, until a device secret exists (step 4).
+- Data outside the vault, including files used by a locked public display.
 - An offline guess at a weak password by someone holding the disk.
 - Items kept after a password change, from someone who has the old
   password and an earlier copy of the disk (step 4).

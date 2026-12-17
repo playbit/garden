@@ -1,8 +1,8 @@
 # Implementing the source graph and boot by hash
 
-**Next in G4** — [develop the installed desktop from inside Garden](#g4-the-root-function-in-the-language).
-Let its owner [choose the next boot](#choosing-a-system-build) while
-the desktop runs. [Shipped boot contract](source.md#staging-and-boot)
+**First in G4.** Put [the desktop root](#the-installed-development-garden)
+in the ordinary source graph and boot a fresh installation from it.
+[Shipped boot contract](source.md#staging-and-boot)
 
 ## Where it stands
 
@@ -265,19 +265,49 @@ Shipped. [Label replacement](source.md#replacing-an-app) ·
 
 ### G4 The root function in the language
 
-**Milestone 12, toward milestone 14.** From my installed Garden I
-edit Home, [try the change in a window](scene.md#a-desktop-in-a-window)
-and choose **Use this system**. I keep working until I restart. The
-new Home appears. I can return to the previous compatible desktop
-offline and reopen a newer document, my source edits and an unfinished
-draft. Run this on one store without host commands between steps,
-a management boot or a disk restore.
+**Milestone 12, toward milestone 14.** In Home I change
+`sys.home.frame.BAR` from 24 to 36 and [run the draft](#run-a-draft-locally).
+Only the preview changes. I commit, choose **Use this system on…**
+and select **This instance**. I keep working. After restart the real
+desktop has the taller bar. I can return offline to the previous
+compatible desktop and reopen my newer document, source edits and
+unfinished draft.
+Drive the UI on one store without host commands between steps.
+
+Choosing **RPi5-a** instead changes only [that installation](machines_plan.md#managing-an-instance).
+Sharing source or advancing my personal branch leaves every boot choice alone.
 
 **Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
 boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
 on confirmed current can already [stage a reviewed root](../tests/live-stage.py)
 while applications run. Only the verified operator can do this.
 Activation still needs a separate management boot.
+
+#### The installed development Garden
+
+1. **Ship a real root.** Put the [local recipe](running.md#boot-home-from-a-local-g-root)
+   in the distributed graph as the ordinary entry `sys.garden.main`.
+   Keep Bedrock and native Source digests as generated inputs. Share this
+   definition with fixtures. Let the person edit, copy or replace it.
+2. **Seed once.** On a disposable empty profile import the graph, preserve
+   the common base of `main` and `upstream`, prepare the root and confirm
+   the first frame. Reopen from the installed selection. Rebuilding the
+   checkout must leave personal refs, drafts and custom boot choices alone.
+   Keep the foundation and [compiler grants](source-build.md#the-private-compiler-endpoint)
+   compatible for this test. Retain the reviewed source revision for Show Source.
+3. **Run from that desktop.** Today's source-selected Home cannot issue
+   [START](../src/sys/gateway/home.g). Supply just checked draft launch,
+   a window, a budget and fresh data. Verify a preview cannot replace a
+   named writer or choose a boot. Use the real Home for the full test.
+4. **Make `./run.sh dev` reopen the installed choice.** First, on a disposable
+   copy of a populated profile verify conversations, drawings, files,
+   Source sessions and configured services. A [named child](system.md#two-ways-to-start-a-program)
+   can open different data from an independent start. Refuse an incompatible
+   switch before mutation. Retire the checkout's desktop role list and
+   separate packaging recipe as each adopts the installed root. Keep
+   explicit binary boots for tests and platform development. Test
+   [target-specific media](machines_plan.md#boot-media-by-target)
+   independently of switching the development profile.
 
 #### Choosing a system build
 
