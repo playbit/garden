@@ -21,10 +21,11 @@ def garden(op, *args):
                                    cwd=ROOT, text=True, timeout=120)
 
 
-def boot():
+def boot(launcher="_build/programs/sys/home/drawings.g.bin", *extra):
     garden("boot", "offscreen=1", "network=0", "home=0", "gateway=1", "source=2", "gpu=3",
            "clipboard=4", "fs=5", "prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin",
-           "_build/programs/sys/home/drawings.g.bin", "_build/apps/gateway.g.bin",
+           "prog1=/garden/_build/programs/sketch/window.g.bin",
+           *extra, launcher, "_build/apps/gateway.g.bin",
            "_build/apps/source.bin", "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin",
            "_build/apps/fs.g.bin")
 
@@ -81,6 +82,89 @@ def stroke(*points):
     time.sleep(.1)
 
 
+def program(tree, name, destination):
+    compiled = subprocess.check_output(["gmake", "-s", "runtime-app", f"APP_SRC={tree.relative_to(ROOT)}",
+                                        f"APP={name}.main"], cwd=ROOT, text=True)
+    path = ROOT / compiled.strip().splitlines()[-1]
+    assert path.parent == BUILD and path.name.startswith("runtime-app.")
+    try:
+        shutil.copyfile(path / "app.bin", destination)
+    finally:
+        shutil.rmtree(path)
+
+
+def other_opener(tree):
+    # Same executable, two different declarations. Use a distinctive
+    # refusal as the second program's observable reply to a valid open.
+    probe = tree.parent / "probe.bin"
+    home = tree.parent / "home.bin"
+    (tree / "probe.g").write_text("""fn main request std.open_file.OpenFile = {
+  var q = request
+  var s = std.fs.Session { q.grant.tx, q.grant.rx, false }
+  let file = std.fs.lookup s q.selected.target.file
+  let status, r = std.session.inspect (ref s) file
+  assert status == std.fs.Ok && std.fs.same r.revision q.selected.revision
+  assert std.ap.equal r.entry q.selected.entry
+  try send q.ready std.fs.Denied
+}
+""")
+    program(tree, "probe", probe)
+    library = tree / "std/open_file.g"
+    original = library.read_text()
+    pins = []
+    for text in (original, "-- Same layout, different declaration.\n" + original):
+        library.write_text(text)
+        garden("src", "import", tree)
+        entry, code = garden("src", "hash", "main", "probe.main").split()[:2]
+        assert "installed" in garden("src", "add", entry)
+        pins.append((entry, code))
+    valid, other = pins
+    assert valid[0] != other[0] and valid[1] == other[1]
+    garden("halt")
+
+    # Seed the private volume under the same launcher label. Leave main
+    # pointing at the lookalike for the first open in the real Home.
+    (tree / "seed.g").write_text(f"""-- Both launchers use the entry-relative key "disk".
+persist disk sys.home.drawings.Disk
+
+fn main = {{
+  use std.fs std.session sys.home.look
+  var root = try sys.home.drawings.mount ()
+  disk = sys.home.drawings.disk
+  commit disk
+  let status, grant = fs.session (ref root)
+  assert status == fs.Ok
+  var s = try grant
+  let a, _ = session.create (ref s) "Drawings/Original" (look.unhex "{valid[0]}") (session.request ())
+  let b, _ = session.create (ref s) "Drawings/Other" (look.unhex "{other[0]}") (session.request ())
+  assert a == fs.Ok && b == fs.Ok
+  print "seeded sessions\\n"
+  std.time.sleep 60sec
+}}
+""")
+    program(tree, "seed", home)
+    label = str(home.relative_to(ROOT))
+    garden("boot", "offscreen=1", "network=0", "service=0", "gateway=0", "source=1",
+           "prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin",
+           "_build/apps/gateway.g.bin", "_build/apps/source.bin", label)
+    deadline = time.monotonic() + 15
+    while "seeded sessions" not in (BUILD / (NAME + ".console")).read_text(errors="replace"):
+        assert time.monotonic() < deadline
+        time.sleep(.1)
+    garden("halt")
+    shutil.copyfile(BUILD / "programs/sys/home/drawings.g.bin", home)
+    boot(label, "prog2=/garden/" + str(probe.relative_to(ROOT)))
+    click("Other")
+    wait("The saved program is unavailable")
+    click("Original")
+    wait("No permission to change this file")
+    assert ": fault:" not in (BUILD / (NAME + ".console")).read_text(errors="replace")
+    print("Home selected the second opener and refused its same-code lookalike")
+    library.write_text(original)
+    (tree / "seed.g").unlink()
+    (tree / "probe.g").unlink()
+
+
 def run(out, tree):
     def capture(label):
         _, x, y = canvas()
@@ -94,8 +178,9 @@ def run(out, tree):
     garden("boot", "offscreen=1", "network=0", "service=0", "gateway=0", "source=1",
            "_build/apps/gateway.g.bin", "_build/apps/source.bin")
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns("c", "tests", ".base"))
+    other_opener(tree)
     garden("src", "import", tree)
-    pin = garden("src", "hash", "main", "sketch.named").split()[0]
+    pin = garden("src", "hash", "main", "sketch.window.main").split()[0]
     garden("halt")
     boot()
     wait("Choose New Drawing")
@@ -163,11 +248,20 @@ def run(out, tree):
     client = tree / "sketch/client.g"
     client.write_text(client.read_text().replace('ui.title "Sketch"', 'ui.title "Sketch 2"'))
     garden("src", "import", tree)
-    assert garden("src", "hash", "main", "sketch.named").split()[0] != pin
+    assert garden("src", "hash", "main", "sketch.window.main").split()[0] != pin
     assert ": fault:" not in (BUILD / (NAME + ".console")).read_text(errors="replace")
     garden("halt")
     boot()
     wait("Choose a drawing")
+    # The packaged executable is still present. It must not substitute for
+    # missing source or redirect the alias to the new main.
+    garden("src", "drop", pin)
+    click("Cove shortcut")
+    wait("The saved program is unavailable")
+    assert garden("src", "status", pin).startswith("absent ")
+    name("New Drawing", "Autumn")
+    canvas()
+    assert garden("src", "status", pin).startswith("on-demand ")
     for label, sheet in [("Cypress Bay", saved), ("Summer House", summer),
                          ("Cove shortcut", saved), ("Private Study", private)]:
         click(label)

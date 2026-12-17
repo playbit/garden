@@ -1144,12 +1144,13 @@ pin in Home after restarting without the publisher, origin or network.
 
 Build the [offline origin](#installed-ranges-with-an-offline-origin)
 without `--reader` after `gmake`. Run `python3 tests/sketch-files.py`.
-The [G caller](../src/tests/sketch_files.g) installs `sketch.named`,
+The [G caller](../src/tests/sketch_files.g) installs `sketch.open_file`,
 creates two drawings, edits through an alias and edits a private copy.
-It checks conditional saves, a lost reply and retry on a full page.
+It checks prefix discovery independently of private drawing validation,
+conditional saves, a lost reply and retry on a full page.
 The harness changes the source ref and removes the origin. It boots
 offline, cuts power during a save, then checks the pin and every replayed
-segment. [Save measurements](measurements/sketch-files.md)
+segment. [Save measurements](measurements/sketch-sessions.md)
 
 ### Drawings in Home
 
@@ -1173,6 +1174,7 @@ Start Home with the following command each time.
 ```sh
 drawings boot background=1 network=0 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 \
   prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin \
+  prog1=/garden/_build/programs/sketch/window.g.bin \
   _build/programs/sys/home/drawings.g.bin _build/apps/gateway.g.bin \
   _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin
 ```

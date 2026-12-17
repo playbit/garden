@@ -12,7 +12,12 @@ global original int
 global name buffer 255 byte
 global unsaved bool
 global committed bool
-global pinned bool
+global entry arr 32 byte
+
+type Binding = rec code arr 32 byte, argument arr 32 byte
+
+global queries opt rchan arr 32 byte
+global replies opt wchan Binding
 global selected Entry
 global scene u32
 global visible bool
@@ -34,8 +39,11 @@ global code arr 32 byte
 fn prepare = {
   busy = true
   if std.ap.equal source (arr 32 byte) then {
-    if real.queue real.AskDrawing 0 "sketch.named" "main" "" then return
-  } else if real.queue real.AskStatus (-1) "" (fs.shared.hex source) "" then return
+    if real.queue real.AskDrawing 0 "sketch.window.main" "main" "" then return
+  } else {
+    dispatch Browse
+    return
+  }
   done (Some std.fs.Busy)
 }
 
@@ -44,9 +52,22 @@ fn resolved result int, text str = {
   dispatch Browse
 }
 
-fn retained creating bool, result int, text str = {
-  pinned = result == 0 && (if creating then real.starts text "ready locally" else real.starts text "on-demand " || real.starts text "installed ")
-  if !creating then dispatch Browse else if pinned then dispatch pending else done (Some std.fs.Unavailable)
+fn retained result int, text str = {
+  if result == 0 && real.starts text "ready locally" then dispatch pending else done (Some std.fs.Unavailable)
+}
+
+-- Source reads the immutable closure. The declaration is checked before
+-- supplying a grant even when a binary with this code hash is cached.
+fn resolve hash arr 32 byte = {
+  if !real.queue real.AskOpener 0 "std.open_file.OpenFile" (fs.shared.hex hash) "" then resolvedentry (-1) ""
+}
+
+fn resolvedentry result int, text str = {
+  var answer = Binding { }
+  if result == 0 && text.len == 130 && text[64] == 32 && look.ishex text[0..64] && look.ishex text[65..129] then {
+    answer = Binding { look.unhex text[0..64], look.unhex text[65..129] }
+  }
+  select { send replies answer _ => { } }
 }
 
 fn dispatch action Action = {
@@ -83,7 +104,8 @@ fn ask action Action = {
   }
   if action == Create || action == Duplicate then {
     pending = action
-    if std.ap.equal source (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex source) "" then done (Some std.fs.Unavailable)
+    let hash = if action == Duplicate then entry else source
+    if std.ap.equal hash (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex hash) "" then done (Some std.fs.Unavailable)
   } else dispatch action
 }
 
@@ -120,7 +142,7 @@ fn edit action Action, name str = {
 
 fn error -> str = {
   use std.fs
-  if lost then return "Sketch stopped. Reopen the drawing from its last save."
+  if lost then return "The program stopped. Reopen the last save."
   if unsaved && status == fs.Busy then return "Finish a stroke to save before switching."
   if unsaved && status != fs.Stale then return "Changes are still in memory. Save before switching."
   if committed then return "File saved. Could not open the drawing."
@@ -128,11 +150,11 @@ fn error -> str = {
     fs.Stale => "The view closed unexpectedly. Select the drawing to reopen it."
     fs.Busy => "Home is busy. Try again."
     fs.Occupied => "That name is already taken."
-    fs.Invalid => "Use one name without a slash."
+    fs.Invalid => if editing == Browse then "This session could not be opened." else "Use one name without a slash."
     fs.DanglingAlias => "This alias has lost its drawing."
     fs.Full => "No room for another file or view."
     fs.Conflict => "The drawing changed. Reopen it to continue."
-    fs.Unavailable => "This Sketch revision is unavailable."
+    fs.Unavailable => "The saved program is unavailable."
     fs.Denied => "No permission to change this file."
     fs.Missing => "The file could not be found."
     fs.Damaged => "This drawing could not be read."

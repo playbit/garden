@@ -294,6 +294,16 @@ row keeps the pin's hash and shows `<unavailable>`. A readable name says
 nothing about the availability of the program's dependencies. Installation,
 publication and execution still require their program checks.
 
+For a typed launch, `SOURCE_HASH` with `SOURCE_BUILD_PINNED` accepts
+an installed or on-demand **function source hash** in `where` and the
+expected argument declaration's full name in `name`. Source checks the
+immutable closure and requires a single named, non-generic argument.
+It returns the entry's code hash and the declaration's source hash as
+two hexadecimal words. [Home](home.md) checks the second against the
+declaration hash it was built with before using the first with
+`spawn prog`. A structurally compatible executable alone cannot identify
+the declaration.
+
 A local G system is selected by the source hash of its root function.
 Changing a child named by `prog` changes that hash. The packaged desktop
 still uses the identity of its Bedrock, init and role line. Published
