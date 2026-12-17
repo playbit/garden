@@ -98,17 +98,11 @@ flowchart LR
     H -->|"OpenFile with selected revision and scoped access"| M["Music Box"]
 ```
 
-1. **Exercise ordinary startup.** Remove both executable preloads from
-   the normal [Home walkthrough](../tests/home-drawings.py). The
-   [Mac runner](../host/macos/compilerboot.swift) excludes even the
-   volume helper's `prog0` option from compiler boots. Wait for the same
-   named volume to start. Keep declaration probes in their own boot.
-   With retained source and an empty executable cache, try cold open,
-   then repeat in the same boot. Restart offline with a persistent
-   profile and separately with a [volatile cache key](source-build.md#from-clicker-to-an-executable).
-   Count compiler jobs, closure walks, candidate functions examined
-   and time to first presentation. Distinguish an already admitted
-   program, a verified disk hit and a rebuild.
+1. **Ordinary startup works.** The [Home walkthrough](../tests/home-drawings.py)
+   starts the named volume and the opener without preloads. Declaration
+   probes have their own boot. [Measurements](measurements/retained-launch.md)
+   separate a cold build, a repeat spawn and offline restarts with
+   persistent and volatile cache keys.
 2. **Keep the exact selection through a miss.** Today's [pinned hash
    query](source.md#sharing-source-by-hash) returns the argument
    declaration's source hash and the function's code hash P. A later
@@ -169,6 +163,14 @@ Keep the [current binding rules](source-build.md#where-a8g-and-g2-meet),
 including refusal of conflicting bytes for a bound P. Account for the
 cost of preserving that rule after eviction. Reconsider its duration
 separately if it requires remembering every past launch.
+
+**Correctness test.** Keep a parent alive with a prepared child it
+has yet to start. Run 30 distinct other revisions in succession, collect
+and start the child. Repeat from a fresh profile with 40 revisions to
+cross the 32-entry catalog limit. Check each launch and the delayed
+child's actual result. A cache listing and a successful harness exit can
+both hide a refused start. With sufficient live resources, both runs
+must succeed regardless of how many earlier revisions have exited.
 
 1. **Start from a reference.** Compare reclaiming catalog entries with
    passing a verified reference directly from preparation to child
@@ -304,8 +306,10 @@ Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
    compatibility checks cover the existing profile. Refuse an unsupported
    combination without replacing the disk. Preserve a custom boot choice.
    Change a child, stage and try the merged root, activate it, then boot
-   the previous compatible desktop offline. Verify a note saved under
-   the new desktop remains. Exercise existing version 2 and 3 slots with
+   the previous compatible desktop offline. [Confirmation](system.md#two-handoffs-and-one-confirmation)
+   makes current and good identical. Check whether returning requires
+   restaging and what happens with another trial pending. Verify a note
+   saved under the new desktop remains. Exercise existing version 2 and 3 slots with
    their pinned binaries. Check Mac and web launches and bare tests.
 8. **Delete C init.** Remove `apps/init.c`, role-line production and
    parsing for new boots, special desktop boot exchanges and obsolete
@@ -321,5 +325,7 @@ interface at stage time and at boot. Reuse the destination's
 
 ## Not in this plan
 
-Defer in-place replacement that preserves live capabilities and native
-code generation in Garden. [Source design](source.md)
+Defer in-place replacement that preserves live capabilities. G4 tests
+replacement of the root under a working Bedrock. [A9](lang_plan.md#a9-developing-garden-in-garden)
+covers rebuilding the compiler and Bedrock on the device and recovering
+when Bedrock itself fails. [Source design](source.md)

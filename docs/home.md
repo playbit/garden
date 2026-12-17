@@ -1402,6 +1402,11 @@ the opener again. An unsupported declaration or unavailable executable
 still fails the open. The current view stays attached while Home waits
 for the new program to accept the file and supply a view.
 
+The [drawing walkthrough](running.md#drawings-in-home)
+uses ordinary `spawn prog` for both the named volume and the opener.
+Init can [reuse a verified build or request one](source-build.md#where-a8g-and-g2-meet)
+from local Source with the network off.
+
 A duplicate copies the saved revision into an independent file. An alias
 can reuse the live view of its target. This launcher can release an idle
 owner after a successful close. Zooming and restoring the [window](../src/sys/home/frame.g)

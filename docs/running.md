@@ -1172,15 +1172,22 @@ drawings src import "$tree"
 drawings halt
 ```
 
-Start Home with the following command each time.
+Start Home with the following command each time. Leave out all `progN=`
+words so the [Mac runner](../host/macos/compilerboot.swift) can supply the
+guest compiler.
 
 ```sh
-drawings boot background=1 network=0 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 \
-  prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin \
-  prog1=/garden/_build/programs/sketch/window.g.bin \
+drawings boot background=1 network=0 service=0 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 \
   _build/programs/sys/home/drawings.g.bin _build/apps/gateway.g.bin \
   _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin
 ```
+
+Wait for the drawing list or **Choose New Drawing**. Home starts its
+private filesystem as the named child `files`. The first drawing starts
+Sketch. Both can take [seconds to compile](measurements/retained-launch.md)
+offline. This named development disk gets a fresh build key on each
+boot, so it rebuilds both programs after restart. The automated test
+uses a temporary profile that keeps its key across boots.
 
 Choose **New Drawing**, enter a name and press Return. Choose another
 row to switch. **Rename** changes the selected name, including when it
