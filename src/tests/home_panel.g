@@ -260,6 +260,7 @@ fn main = {
   waits ()
   separators ()
   filenames ()
+  pixels ()
 }
 
 -- At full height these names would take more than the entire scene
@@ -275,7 +276,8 @@ fn filenames = {
     push files.catalog row
   }
   files.done (Some std.fs.Ok)
-  ui.describe { files.listing () }
+  files.reveal files.DRAWINGS
+  ui.describe { files.browser ui.winw }
   ui.changes { _ _ _ _ => }
   assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 60
   assert files.shorten[0] && files.rows[0].name.len == 202
@@ -413,4 +415,50 @@ fn separators = {
     if e.kind == ui.TextElement && ui.latin.identical ui.latin.lines[e.off].run.source "composer" then found = true
   }
   assert found && ui.lost == 0
+}
+
+-- The Mac's 0..32767 axes cover the surface, even when the Display is
+-- smaller. Neighbouring pixels must remain distinct in both directions.
+fn pixels = {
+  use sys.home.frame sys.home std.scene std.ui sys.home.art
+  for pixel in 0..3072 {
+    let axis = (pixel * 32767 + 1536) / 3072
+    let pos = f32 (axis * 1280 * 65536 / 32767) / 65536
+    assert sys.desktop.coordinate pos 1.2 2 1280 == f32 pixel / 2
+  }
+  assert sys.desktop.coordinate 1279.99998 1.2 2 1280 == 1535.5
+  art.sheet = ui.image.Image { w = art.W, h = art.H + 48 }
+  frame.count = 1
+  frame.stack[0] = frame.Window { id = frame.SHEET, area = frame.Rect { 31, 44, 760, 750 } }
+  describeview ()
+  for k in 0..2 {
+    let height = if k == 0 then 24 else 12
+    var node = u32 0
+    for i in 1..ui.sent.len {
+      let s = ref ui.sent[i]
+      if s.live && s.drags && s.n.h == f32 height then node = u32 i
+    }
+    assert node != 0
+    ui.pointer { kind = scene.MsgPointer, node = node, what = scene.PointerDown, button = scene.BUTTON_LEFT, x = 5, y = 5.5 }
+    describeview ()
+    ui.pointer { kind = scene.MsgPointer, node = node, what = scene.PointerMove, x = 5.5, y = 5 }
+    describeview ()
+    ui.pointer { kind = scene.MsgPointer, node = node, what = scene.PointerUp, button = scene.BUTTON_LEFT, x = 5, y = 5.5 }
+    describeview ()
+  }
+  let a = frame.stack[0].area
+  assert a.x == 31.5 && a.y == 43.5 && a.w == 760.5 && a.h == 749.5
+  var clipped = false
+  for s in ui.sent {
+    if !s.live || s.n.kind != scene.Group || s.n.w != a.w || s.n.h != a.h then continue
+    let parent = ui.sent[int s.n.parent].n
+    clipped = parent.x == a.x && parent.y == a.y
+  }
+  assert clipped
+  print "home_panel: every 2x cursor pixel reached, one-pixel drag and resize in the scene\n"
+}
+
+fn describeview = {
+  std.ui.describe { sys.home.frame.window 0 }
+  std.ui.changes { _ _ _ _ => }
 }

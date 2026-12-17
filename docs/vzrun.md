@@ -79,10 +79,10 @@ or for USB.
   code and its up, down or repeat value. Its tail is three little-endian
   32-bit words (paste ticket, logical key and UTF-8 byte count) and 32
   bytes of text storage. Each report ends with `EV_SYN`. `bedrock/input.c` reads the port
-  as it reads an event device, through the same conversion to
-  `struct sys_input`, with the pointer's axes scaled from that range as
-  a USB pointer's are; the port is found by its node at boot, so the
-  look for devices ends at once.
+  into `struct sys_input`. A port axis spans the full view extent. A USB
+  axis maps its endpoints to the first and last pixels. Both retain
+  fractions of a Display pixel until the compositor snaps the pointer
+  to a surface pixel. Finding the port at boot ends the device search.
 - **The input method.** The window implements `NSTextInputClient`. It
   keeps only text the Mac supplied. A native mark, decision or cancellation
   uses port type `0x8002`, with the action in the code and a host generation

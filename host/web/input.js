@@ -159,7 +159,7 @@ export class InputHost {
 	// The pointer on the axis, 0 to 32767 across the canvas.
 	#at(e) {
 		const box = this.#canvas.getBoundingClientRect();
-		const axis = (v, size) => Math.max(0, Math.min(AXIS_MAX, Math.round((v / Math.max(1, size - 1)) * AXIS_MAX)));
+		const axis = (v, size) => Math.max(0, Math.min(AXIS_MAX, Math.round((v / Math.max(1, size)) * AXIS_MAX)));
 		return [
 			[EV_ABS, ABS_X, axis(e.clientX - box.left, box.width)],
 			[EV_ABS, ABS_Y, axis(e.clientY - box.top, box.height)],

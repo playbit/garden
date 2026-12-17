@@ -80,7 +80,7 @@ def boot(stage, gap=False):
 
 def close():
     h["tap"](512, 56)
-    h["wait"]("Choose a drawing")
+    h["wait"]('"Closed"')
 
 
 def show():
@@ -113,7 +113,7 @@ def launch(phase, row="Cypress Cove", gap=False):
     if phase == "cold":
         h["name"]("New Drawing", row)
     else:
-        h["click"](row)
+        h["open_drawing"](row)
     if gap:
         waitnew(start, "TRACE before spawn")
         client.write_text(changed.replace("Sketch 2", "Sketch 3"))
@@ -162,7 +162,7 @@ def receive(entry):
 
     def check(phase, row, marker, accepted=False):
         start = len(read())
-        h["click"](row)
+        h["open_drawing"](row)
         waitnew(start, marker, 20)
         if accepted:
             waitnew(start, "/garden/" + label + "#", 20)
@@ -296,7 +296,7 @@ try:
     pixels = show()
     for row in ("Other", "Original", "Other"):
         start = len(read())
-        h["click"](row)
+        h["open_drawing"](row)
         if row == "Original":
             waitnew(start, "/garden/" + label + "#")
         h["wait"](
@@ -307,7 +307,7 @@ try:
         refusal = log(row + str(start), start)
         if row == "Other":
             assert "/garden/" + label + "#" not in refusal
-        h["click"]("Comment")
+        h["open_drawing"]("Comment")
         assert h["canvas"]() == live and show() == pixels
         print("kept original", row)
     launch("changed", "Changed")
@@ -315,22 +315,22 @@ try:
     pixels = show()
     if variant == "after":
         start = len(read())
-        h["click"]("Cypress Cove")
+        h["open_drawing"]("Cypress Cove")
         waitnew(start, "TRACE before spawn")
     else:
         start = len(read())
     print(garden("src", "drop", H))
     assert garden("src", "status", H).startswith("absent ")
     if variant == "before":
-        h["click"]("Cypress Cove")
+        h["open_drawing"]("Cypress Cove")
     h["wait"]("The saved program is unavailable")
     text = log("drop", start)
     assert "/garden/" + label + "#" not in text
-    h["click"]("Changed")
+    h["open_drawing"]("Changed")
     assert h["canvas"]() == live and show() == pixels
     print("kept original on drop")
     start = len(read())
-    h["click"]("Cypress Cove")
+    h["open_drawing"]("Cypress Cove")
     h["wait"]("The saved program is unavailable")
     assert "/garden/" + label + "#" not in log("absent", start)
     if run == "p1":
@@ -342,7 +342,7 @@ try:
         log("gap-full")
         boot("retained")
         start = len(read())
-        h["click"]("Original")
+        h["open_drawing"]("Original")
         waitnew(start, "/garden/" + label + "#")
         h["wait"]("No permission to change this file")
         text = log("retained", start)
