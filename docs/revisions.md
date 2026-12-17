@@ -86,7 +86,21 @@ delta extents are in this file's history.
   held until the VM settles.
   A free small unit holds
   no data. Bedrock punches holes in its backing after revocation. A huge
-  unit keeps its pages for the next block.
+  unit normally keeps its pages for the next block. If the lowest
+  free huge unit needs more backing than Linux can supply, Bedrock
+  tries a free unit that kept its pages. Even a huge shadow or
+  discarded block takes the node pages admitted with its data, so
+  the next load can reuse the unit without allocating a node under
+  pressure. A failed direct read releases its backing even if
+  verification fails after the copy.
+
+  When memory runs short outside the store and the pool, Bedrock can
+  return this backing to Linux. It tries free huge units first, then
+  disposable shadows, then clean blocks mapped by one window. It skips
+  deferred revokes, busy cells and each cell's last fill. On a later
+  access Bedrock reloads the block from its Space or snapshot pin.
+  [Memory admission](m6.md#5-cells-at-run-time) checks what Linux reports
+  after each pass.
 - **Pending blocks.** One 256-byte bitmap per Space object names both
   dirty blocks and staged discards. A set bit with a working descriptor
   selects either resident bytes or a verified private leaf. Commit

@@ -18,10 +18,10 @@ fn main startup std.start.Grants = {
 }
 
 type Rect = rec
-  x int,
-  y int,
-  w int,
-  h int
+  x f32,
+  y f32,
+  w f32,
+  h f32
 
 type Window = rec
   id int,
@@ -37,8 +37,8 @@ global clickedfield u64
 global clientpress bool
 global closing int = NONE
 global zooming int = NONE
-global anchorx int
-global anchory int
+global anchorx f32
+global anchory f32
 
 fn front -> int = if count == 0 then NONE else stack[count - 1].id
 
@@ -75,13 +75,15 @@ fn zoom id int = {
 }
 
 fn label id int -> buffer 64 byte = {
-  if id == FILES then return look.words "My Garden"
+  if id == FILES then return look.words (files.title files.place.root)
   if id >= 0 then {
     let c = data.cellindex id
     if c >= 0 then return data.cells[c].label
   }
   look.words "Home"
 }
+
+fn area x int, y int, w int, h int -> Rect = Rect { f32 x, f32 y, f32 w, f32 h }
 
 fn bounds id int -> Rect = {
   use std.ui
@@ -92,20 +94,23 @@ fn bounds id int -> Rect = {
   if id == HOME then {
     let w = ui.min 1192 (width - gap * 2)
     let h = ui.min 796 available
-    return Rect { (width - w) / 2, BAR + (height - h) / 2, w, h }
+    return area ((width - w) / 2) (BAR + (height - h) / 2) w h
   }
   let h = ui.min 750 available
-  if id == FILES then return Rect { gap, BAR + gap, ui.min 456 (width - gap * 2), h }
+  if id == FILES then {
+    let inset = if width >= 900 then 31 else gap
+    return area inset (BAR + gap) (ui.min 763 (width - inset * 2)) (ui.min 934 available)
+  }
   let w = ui.min 760 (width - gap * 2)
   let step = if id == SHEET then 0 else count % 5 * 18
-  Rect { width - w - gap - step, BAR + gap + ui.min step (available - h), w, h }
+  area (width - w - gap - step) (BAR + gap + ui.min step (available - h)) w h
 }
 
 fn fit a Rect -> Rect = {
   use std.ui
-  let w = ui.max 1 (ui.min a.w ui.winw)
-  let h = ui.max 1 (ui.min a.h (ui.winh - BAR))
-  Rect { ui.max 0 (ui.min a.x (ui.winw - w)), ui.max BAR (ui.min a.y (ui.winh - h)), w, h }
+  let w = ui.clampf a.w 1 (f32 ui.winw)
+  let h = ui.clampf a.h 1 (f32 (ui.winh - BAR))
+  Rect { ui.clampf a.x 0 (f32 ui.winw - w), ui.clampf a.y (f32 BAR) (f32 ui.winh - h), w, h }
 }
 
 fn bring id int = {
@@ -198,7 +203,7 @@ fn remaining -> int = {
   if here < 0 then return 0
   var room = 32 + (count - here - 1) * 28
   if index FILES > here then room = room + 64 + files.listcost ()
-  if menus[0] || menus[1] || menus[2] then room = room + 12 + 3 * data.ncells
+  if menuopen () then room = room + 12 + 3 * data.ncells
   room
 }
 
@@ -212,18 +217,19 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
     ui.els[ui.current].drags = true
     let key = ui.els[ui.current].key
     if ui.pressin.owner == key then {
-      anchorx = int ui.pressin.x
-      anchory = int ui.pressin.y
+      anchorx = ui.pressin.x
+      anchory = ui.pressin.y
       if !resize && ui.pressin.clicks == 2 then zoom stack[i].id
     }
     if ui.dragin.owner == key && !stack[i].zoom then {
-      let dx = int ui.dragin.x - anchorx
-      let dy = int ui.dragin.y - anchory
+      let dx = ui.dragin.x - anchorx
+      let dy = ui.dragin.y - anchory
       var a = stack[i].area
       if resize then {
-        let minimum = if stack[i].id == FILES then 330 else if stack[i].id == HOME then 300 else 96
-        a.w = ui.min (ui.winw - a.x) (ui.max minimum (a.w + dx))
-        a.h = ui.min (ui.winh - a.y) (ui.max (if stack[i].id < 0 && stack[i].id != SHEET then 224 else 80) (a.h + dy))
+        let minimum = if stack[i].id == FILES then 500 else if stack[i].id == HOME then 300 else 96
+        a.w = ui.clampf (a.w + dx) (f32 minimum) (f32 ui.winw - a.x)
+        let minheight = if stack[i].id == FILES then 400 else if stack[i].id < 0 && stack[i].id != SHEET then 224 else 80
+        a.h = ui.clampf (a.h + dy) (f32 minheight) (f32 ui.winh - a.y)
       } else {
         a.x = a.x + dx
         a.y = a.y + dy
@@ -250,11 +256,39 @@ fn titlebar i int, title str, active bool = {
   ui.box { row = true, w = ui.FILL, h = BAR, gap = 4, color = (if active then look.TITLE else look.PAPER), radius = 4, square = ui.BOTTOM } {
     if control false active then close id
     handle i false { w = ui.FILL, h = BAR, along = ui.Center } {
-      ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
+      if id == FILES && active then roottitle title else ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
     }
     if control true active then zoom id
   }
   ui.rect { w = ui.FILL, h = 1, color = (if active then 0x3C00361A361A361A else 0x3C00392839283928) }
+}
+
+-- Only the name itself opens the location menu. The rest of the
+-- title bar still drags or, on a double click, zooms the window.
+fn roottitle title str = {
+  use std.ui
+  ui.box { row = true, w = ui.FILL, h = BAR, along = ui.Center, across = ui.Center } {
+    ui.press 85 { row = true, h = BAR, gap = 2, padx = 6, across = ui.Center, hover = look.HOVER, radius = 4 } { p =>
+      ui.label title look.BLACK 13 false
+      ui.icon ui.icons.DropDown false
+      if p.clicked then {
+        menus[5] = true
+        ui.again ()
+      }
+      ui.menu 1 (ref menus[5]) { w = 182, pad = 4, color = look.PAPER, radius = 4, shadow = 10, shadowy = 5, shadowcolor = look.PRESS } {
+        var root = files.place.root
+        while root != 0 {
+          if command (-root) (files.title root) then files.visit root root
+          root = files.parent root
+        }
+        if files.place.root == files.GARDEN then {
+          ui.rect { h = 1, w = ui.FILL, color = look.MENURULE }
+          if command 21 "Drawings" then files.visit files.DRAWINGS files.DRAWINGS
+          if command 22 "Desktop" then files.visit files.DESKTOP files.DESKTOP
+        }
+      }
+    }
+  }
 }
 
 fn contents id int, w int = {
@@ -275,12 +309,14 @@ fn contents id int, w int = {
 -- light desktop's contrast in linear light. The soft edge is tuned
 -- for partial coverage on the wallpaper, the two hard edges for full
 -- coverage. These are Home colors, independent of the blur geometry.
+-- Lay out the client to cover the last pixel, then clip it to the
+-- exact frame. Keep the resize grip anchored to the same outer edge.
 fn window i int = {
   use std.ui
   let id = stack[i].id
   let active = i == count - 1
-  let a = if stack[i].zoom then Rect { 0, BAR, ui.winw, ui.winh - BAR } else fit stack[i].area
-  if a.h < BAR || a.w < BAR * 2 then return
+  let a = if stack[i].zoom then area 0 BAR ui.winw (ui.winh - BAR) else fit stack[i].area
+  if a.h < f32 BAR || a.w < f32 (BAR * 2) then return
   if !stack[i].zoom then stack[i].area = a
   let first = ui.count
   let press = ui.pressin.owner
@@ -294,23 +330,21 @@ fn window i int = {
     ui.focus = 0
     ui.fieldbefore = 0
   }
+  let w = -std.text.floorunit (-a.w)
+  let h = -std.text.floorunit (-a.h)
+  let dw = f32 w - a.w
+  let dh = f32 h - a.h
   ui.key (3000 + id)
-  ui.box { overlay = true, w = ui.FILL } {
-    ui.rect { h = a.y }
-    ui.box { row = true, w = ui.FILL, h = a.h } {
-      ui.rect { w = a.x }
-      ui.box { w = a.w, h = a.h, gap = -a.h } {
-        ui.rect { w = a.w, h = a.h, radius = 4, shadow = (if active then 27.0 else 10.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = (if active then 0x38CD000000000000 else 0x368F000000000000) }
-        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadowcolor = (if active then 0x3666000000000000 else 0x32B8000000000000) }
-        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowcolor = 0x3852000000000000 }
-        ui.press 2 { w = a.w, h = a.h, clip = true, color = look.PAPER, radius = 4 } {
-          if id == SHEET then titlebar i files.selected.name active else titlebar i (label id) active
-          ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id a.w }
-        }
-        if !stack[i].zoom then ui.box { w = a.w, h = a.h, along = ui.End, across = ui.End } {
-          handle i true { w = 12, h = 12 } { }
-        }
-      }
+  ui.box { overlay = true, w = w, h = h, gap = -h, offsetx = a.x, offsety = a.y } {
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, shadow = (if active then 27.0 else 10.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = (if active then 0x38CD000000000000 else 0x368F000000000000) }
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadowcolor = (if active then 0x3666000000000000 else 0x32B8000000000000) }
+    ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, spread = 1, shadowcolor = 0x3852000000000000 }
+    ui.press 2 { w = w, h = h, trimw = dw, trimh = dh, clip = true, color = look.PAPER, radius = 4 } {
+      if id == SHEET then titlebar i files.selected.name active else titlebar i (label id) active
+      ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id w }
+    }
+    if !stack[i].zoom then ui.box { w = w, h = h, along = ui.End, across = ui.End } {
+      handle i true { w = 12, h = 12, offsetx = -dw, offsety = -dh } { }
     }
   }
   let clicked = ui.focus
@@ -332,7 +366,9 @@ fn window i int = {
   }
 }
 
-global menus arr 3 bool
+global menus arr 6 bool
+
+fn menuopen -> bool = menus[0] || menus[1] || menus[2] || menus[3] || menus[4] || menus[5]
 
 fn command k int, name str -> bool = {
   use std.ui
@@ -340,7 +376,7 @@ fn command k int, name str -> bool = {
     ui.cut name look.BLACK ui.Start
   }
   if p.clicked then {
-    menus = arr 3 bool
+    menus = arr 6 bool
     ui.again ()
   }
   p.clicked
@@ -355,7 +391,29 @@ fn commands which int, id int = {
       open HOME
     }
     if id != NONE && command 4 "Close Window" then close id
+  } else if which == 3 then {
+    if !files.busy && files.editing == files.Browse && command 1 "New Drawing..." then files.edit files.Create ""
+    if !files.busy && files.editing == files.Browse && files.place.id > 0 then {
+      if command 2 "Open" then files.activate ()
+      if files.place.id == files.selected.id then {
+        if command 4 "Rename..." then files.edit files.Rename files.selected.name
+        if command 5 "Duplicate..." then files.edit files.Duplicate (files.copyname ())
+        if !files.selected.desktop && command 6 "Make Alias..." then files.edit files.Alias files.selected.name
+      }
+    }
+    if command 3 "Close Window" then close FILES
+  } else if which == 4 then {
+    if files.cursor > 0 && command 1 "Back" then files.travel (-1)
+    if files.cursor < files.last && command 2 "Forward" then files.travel 1
+    if files.place.id != files.GARDEN && command 3 "Up" then files.up ()
+    if command 4 "My Garden" then files.reveal files.GARDEN
+    if command 5 "Drawings" then files.reveal files.DRAWINGS
+    if command 6 "Desktop" then files.reveal files.DESKTOP
   } else if which == 1 then {
+    if id == FILES then {
+      if command 1 (if files.hidden then "Show Sidebar" else "Hide Sidebar") then files.hidden = !files.hidden
+      if files.editing == files.Browse && command 2 "Refresh" then files.ask files.Browse
+    }
     if id == HOME then {
       if sidefits && command 1 (if sideopen then "Hide Sidebar" else "Show Sidebar") then flipside ()
       if panelfits && command 2 (if panelopen then "Hide Conversation" else "Show Conversation") then panelopen = !panelopen
@@ -399,12 +457,14 @@ fn desktop = {
   }
   for i in 0..count { window i }
   let id = front ()
-  let hadmenu = menus[0] || menus[1] || menus[2]
+  let hadmenu = menuopen ()
   ui.key 2900
   ui.box { overlay = true, w = ui.FILL } {
     ui.box { row = true, w = ui.FILL, h = BAR, across = ui.Center, color = look.BLACK } {
       if id >= 0 then heading 0 (label id) id else heading 0 (if id == SHEET then "Drawing" else "Home") id
+      if id == FILES then heading 3 "File" id
       if id != NONE then heading 1 "View" id
+      if id == FILES then heading 4 "Go" id
       heading 2 "Window" id
       ui.rect { w = ui.FILL }
       if data.live then sign_in.control () else ui.box { padx = 8 } {
@@ -412,5 +472,5 @@ fn desktop = {
       }
     }
   }
-  if hadmenu && !menus[0] && !menus[1] && !menus[2] && opening == NONE && closing == NONE && (id >= 0 || id == SHEET) then focus id
+  if hadmenu && !menuopen () && opening == NONE && closing == NONE && (id >= 0 || id == SHEET) then focus id
 }

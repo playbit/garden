@@ -1,0 +1,744 @@
+--- a/apps/init.c
++++ b/apps/init.c
+@@ -958,6 +958,9 @@
+ /* The blob Memory an image is started with, or zero when it names no blob:
+  * borrow the image's public catalog, copy the selected build's retained
+  * slots or bind a blob table with the filesystem. */
++/* Exercise a separately charged table over the same public bytes. */
++static bool study_selection;
++
+ static int64_t binary_assets(
+     int64_t mem, uint64_t size, uint32_t catalog_entry, bool remote, bool installed_ok) {
+     struct sys_mem_info        info;
+@@ -969,6 +972,8 @@
+         return 0;
+     /* With a pager, a descriptor alone cannot satisfy a range. */
+     bool descriptors = fs == NONE || !installed_ok;
++    if (study_selection && m.count == 2)
++        return blob_table(&m, remote, installed_ok);
+     if (cell_public_assets(&catalog, &m, descriptors))
+         return cell_cap_clone(system_catalog, SYS_RIGHT_READ);
+     if (retained_leaf && cell_public_assets(&retained, &m, descriptors)) {
+@@ -4378,12 +4383,14 @@
+  * object of its size filled from the entry's Space, its bytes hashed on
+  * the way (cell_binary_read), and a READ capability kept while the one that
+  * writes is dropped. The capability, or the error. */
+-static int64_t frozen_copy(
++static uint64_t study_loads, study_copies;
++static int64_t  frozen_copy(
+     const uint8_t hash[SHA256_SIZE], const struct binary_entry* e, int64_t keep) {
+     int64_t writer = binary_memory(e->size, keep);
+     if (writer < 0) {
+         return writer;
+     }
++    study_loads++;
+     int64_t r = cell_binary_read(e, hash, writer, NULL);
+     int64_t frozen = r < 0 ? r : cell_cap_clone(writer, SYS_RIGHT_READ);
+     drop(writer);
+@@ -7072,10 +7079,161 @@
+     return 0;
+ }
+
+-static int64_t publish_target(const struct sys_program_key* key) {
+-    struct build_result result;
+-    int64_t             o = resolve_code(key->code, &result);
+-    return o < 0 ? o : publish_object(o, key);
++/* Scratch only. Capture already authenticated, acyclic closures bottom up.
++ * The init event loop does not serve another lookup during this walk. */
++struct choice {
++    uint8_t  id[32], digest[32];
++    uint8_t  count, child[SYS_ASSET_OBJECTS_MAX];
++    int64_t  mem, token;
++    uint64_t size;
++    bool     content;
++};
++static struct choice picks[SYS_ASSET_OBJECTS_MAX];
++
++/* Export the four-image survivor fixture's selected digests and direct
++ * indexes. No credentials, handles or image bytes leave the guest. */
++static void trace_choice(uint32_t count) {
++    for (uint32_t i = 0; i < count; i++) {
++        static const char    hex[] = "0123456789abcdef";
++        const struct choice* p = &picks[i];
++        char                 row[2 * (32 + 1 + SYS_ASSET_OBJECTS_MAX) + 1];
++        for (uint32_t j = 0; j < 32u + 1 + p->count; j++) {
++            uint8_t v = j < 32 ? p->digest[j] : j == 32 ? p->count : p->child[j - 33];
++            row[j * 2] = hex[v >> 4];
++            row[j * 2 + 1] = hex[v & 15];
++        }
++        uint32_t len = 2u * (33u + p->count);
++        row[len] = '\n';
++        SAY("CHOICE ");
++        cell_write(row, len + 1);
++    }
++}
++
++/* Direct child ordinals are local to this selection. A pending cycle
++ * cannot acquire a token, so releasing the partial DAG always terminates. */
++static int64_t select_target(const struct sys_program_key* key) {
++    memset(picks, 0, sizeof picks);
++    memcpy(picks[0].id, key->code, 32);
++    uint32_t count = 1;
++    int64_t  r = SYS_E_INVALID;
++    for (uint32_t i = 0; i < count; i++) {
++        struct choice*      p = &picks[i];
++        struct build_result result = { 0 };
++        uint8_t             row[COMPILED_KEY];
++        compiled_key(row, p->id, active_toolchain);
++        int64_t o = p->content ? object_for(p->id) : compiled_object(row, &result);
++        if (o < 0) {
++            r = o;
++            goto done;
++        }
++        if (!compatible_build(&result.meta))
++            goto done;
++        p->size = objects[o].size;
++        memcpy(p->digest, objects[o].hash, 32);
++        if (objects_held() < 0)
++            goto done;
++        if (object_free((uint32_t)o)) {
++            p->mem = objects[o].mem;
++            memset(&objects[o], 0, sizeof objects[o]);
++        } else {
++            study_copies++;
++            p->mem = object_copy(o, SYS_RIGHT_READ);
++            if (p->mem < 0) {
++                r = p->mem;
++                goto done;
++            }
++        }
++        if (p->content) {
++            p->token = p->mem;
++            p->mem = 0;
++            continue;
++        }
++        for (uint32_t j = 0; j < result.meta.count; j++) {
++            struct build_edge* e = &result.edges[j];
++            if (e->kind != BUILD_CODE && e->kind != BUILD_CONTENT)
++                goto done;
++            uint32_t k = 0;
++            while (k < count && memcmp(picks[k].id, e->hash, 32))
++                k++;
++            if (k == count) {
++                if (count == SYS_ASSET_OBJECTS_MAX) {
++                    r = SYS_E_FULL;
++                    goto done;
++                }
++                memcpy(picks[k].id, e->hash, 32);
++                picks[k].content = e->kind == BUILD_CONTENT;
++                count++;
++            } else if (picks[k].content != (e->kind == BUILD_CONTENT))
++                goto done;
++            if (p->count >= SYS_ASSET_OBJECTS_MAX - 1)
++                goto done;
++            p->child[p->count++] = (uint8_t)k;
++        }
++    }
++    for (uint32_t pass = 0; pass < count && !picks[0].token; pass++) {
++        for (uint32_t i = count; i-- > 0;) {
++            struct choice* p = &picks[i];
++            if (p->token)
++                continue;
++            uint64_t refs[SYS_ASSET_OBJECTS_MAX] = { 0 };
++            bool     ready = true;
++            for (uint32_t j = 0; j < p->count; j++) {
++                uint32_t k = p->child[j];
++                if (!picks[k].token) {
++                    ready = false;
++                    break;
++                }
++                refs[++refs[0]] = (uint64_t)picks[k].token;
++            }
++            if (!ready)
++                continue;
++            struct sys_program t;
++            if (p->size < sizeof t
++                || !cell_mem_copy(
++                    p->mem, (int64_t)(p->size - sizeof t), (uint8_t*)&t, sizeof t, SYS_RIGHT_READ)
++                || memcmp(t.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(t.key.code, p->id, 32)
++                || (!i && memcmp(&t.key, key, sizeof *key)))
++                goto done;
++            struct sys_program_identity want = { .key = t.key };
++            memcpy(want.binary, p->digest, 32);
++            int64_t assets = binary_assets(p->mem, p->size, 0, false, true);
++            if (assets < 0) {
++                r = assets;
++                goto done;
++            }
++            int64_t token = hcall(
++                SYS_OP_PROGRAM_PUBLISH,
++                (uint64_t)instance_,
++                (uint64_t)p->mem,
++                p->size,
++                (uintptr_t)&want,
++                (uint64_t)assets,
++                (uintptr_t)refs);
++            if (assets > 0)
++                drop(assets);
++            if (token < 0) {
++                r = token;
++                goto done;
++            }
++            p->token = token;
++            drop(p->mem);
++            p->mem = 0;
++        }
++    }
++    if (picks[0].token) {
++        if (count == 4)
++            trace_choice(count);
++        r = picks[0].token;
++        picks[0].token = 0;
++    }
++done:
++    for (uint32_t i = 0; i < count; i++) {
++        if (picks[i].mem > 0)
++            drop(picks[i].mem);
++        if (picks[i].token > 0)
++            drop(picks[i].token);
++    }
++    return r;
+ }
+
+ static int target_request(const struct sys_event* e, uint32_t index, int available) {
+@@ -7095,10 +7253,27 @@
+     int64_t r = SYS_E_BUSY;
+     if (available) {
+         held = key.code;
+-        r = publish_target(&key);
++        study_selection = true;
++        r = select_target(&key);
++        study_selection = false;
++        static uint32_t requests;
++        if (++requests % 100 == 0 || requests == 1) {
++            SAY("LOADS ");
++            put_u64(requests);
++            SAY(" ");
++            put_u64(study_loads);
++            SAY(" ");
++            put_u64(study_copies);
++            SAY("\n");
++        }
+         held = NULL;
+     }
+-    int64_t sent = cell_msg_send(reply, &r, sizeof r, NULL, 0, SYS_MSG_NOW);
++    struct sys_attachment a = { (uint64_t)r, 128, SYS_CAP_MOVE };
++    int64_t               status = r > 0 ? 0 : r;
++    int64_t               sent = cell_msg_send_attached(
++        reply, &status, sizeof status, r > 0 ? &a : NULL, r > 0, SYS_MSG_NOW);
++    if (sent < 0 && r > 0)
++        drop(r);
+     if (sent < 0 && sent != SYS_E_CLOSED)
+         fail("program publication status");
+     drop(reply);
+--- a/bedrock/cap.h
++++ b/bedrock/cap.h
+@@ -195,6 +195,12 @@
+     uint32_t room_last_slot;
+ };
+
++#define EXEC_ONLY 128u
++struct lifetime_counts {
++    uint64_t made, freed, bytes, peak, charge, peak_charge, edges, tables, private_tables;
++    uint64_t seal_ns, max_ns;
++};
++extern struct lifetime_counts life;
+ struct object {
+     uint32_t kind;           /* SYS_OBJ_*; 0: the entry is free, zero */
+     uint32_t holds;          /* the capabilities naming it: in every table, in transit inside
+@@ -248,8 +254,11 @@
+             bool     start_root; /* Space: ownerless NEW record awaiting a successful CELL_SPAWN */
+             bool     retiring_root;  /* Space: init opened this inactive label root to retire it */
+             bool     labelled_store; /* the default-store derivation below was checked by Bedrock */
+-            uint32_t freeze;         /* Space preparation, including waiters (space.c) */
+-            uint64_t table_root[2];  /* key for named tables on disks written before owners */
++            union {
++                uint32_t sealed_size;
++                uint32_t freeze;
++            };                      /* Space preparation, including waiters (space.c) */
++            uint64_t table_root[2]; /* key for named tables on disks written before owners */
+             /* A Cell (docs/mailbox.md 6): the slot and the incarnation that ran in
+              * it when the object was made, so that a drop after the slot was
+              * reused is a no-op. */
+--- a/bedrock/cap.c
++++ b/bedrock/cap.c
+@@ -1049,6 +1049,8 @@
+     return first;
+ }
+
++struct lifetime_counts life;
++
+ uint64_t object_memory_charge(const struct object* o) {
+     return memory_taken(memory_span(o));
+ }
+--- a/bedrock/cell.c
++++ b/bedrock/cell.c
+@@ -1084,6 +1084,8 @@
+         return SYS_E_INVALID;
+     }
+     struct object* o = object_at(cap->object);
++    if (!(cap->rights & SYS_RIGHT_READ))
++        return SYS_E_RIGHTS;
+     if (s->c == SYS_MAP_FROZEN && o->writers)
+         return SYS_E_RIGHTS;
+     if (s->b == 0) {
+@@ -1476,12 +1478,50 @@
+ }
+
+ static int64_t op_program_resolve(struct cell* c, const struct sys_slot* s) {
+-    if (s->b || s->c || s->d || s->e || s->f)
++    if (s->c || s->d || s->e || s->f)
+         return SYS_E_INVALID;
+     if (!cell_in_ram(c, s->a, sizeof(struct sys_program_key)))
+         return SYS_E_BOUNDS;
+     struct sys_program_key key;
+     memcpy(&key, cell_ram_at(c, s->a), sizeof key);
++    if (object_at(c->binary_object)->sealed_size) {
++        /* The receiver's own selection, including itself. No global fallback. */
++        if (!cell_ram_writable(c, s->b, sizeof(int64_t)))
++            return SYS_E_BOUNDS;
++        uint32_t todo[SYS_ASSET_OBJECTS_MAX] = { c->binary_object }, n = 1;
++        for (uint32_t i = 0; i < n; i++) {
++            uint32_t             b = todo[i];
++            const struct object* o = object_at(b);
++            for (uint32_t j = 0; j < SYS_ASSET_OBJECTS_MAX; j++) {
++                int64_t v = object_bound(b, j);
++                if (v < 0)
++                    break;
++                uint32_t child = (uint32_t)v;
++                if (!object_at(child)->sealed_size)
++                    continue;
++                uint32_t k = 0;
++                while (k < n && todo[k] != child)
++                    k++;
++                if (k < n)
++                    continue;
++                if (n == SYS_ASSET_OBJECTS_MAX)
++                    return SYS_E_FULL;
++                todo[n++] = child;
++            }
++            struct sys_program t;
++            memcpy(&t, o->host + o->sealed_size - sizeof t, sizeof t);
++            if (memcmp(t.key.code, key.code, 32))
++                continue;
++            if (memcmp(t.key.boot, key.boot, 32))
++                return SYS_E_INVALID;
++            if (cell_cap_reserve(c, 1) < 0)
++                return SYS_E_FULL;
++            int64_t h = cell_cap_give(c, (uint32_t)b, EXEC_ONLY);
++            memcpy(cell_ram_at(c, s->b), &h, sizeof h);
++            return 0;
++        }
++        return SYS_E_INVALID;
++    }
+     const struct program_binary* p = program_find(key.code);
+     if (p)
+         return memcmp(p->interface.key.boot, key.boot, sizeof key.boot) ? SYS_E_INVALID : 0;
+@@ -1967,11 +2007,21 @@
+     struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
+     if (!instance || !(instance->rights & SYS_RIGHT_WRITE) || c != bedrock_init_cell)
+         return SYS_E_RIGHTS;
+-    if (s->f || !cell_in_ram(c, s->d, sizeof(struct sys_program_identity)))
++    if (!cell_in_ram(c, s->d, sizeof(struct sys_program_identity)))
+         return SYS_E_INVALID;
+     struct sys_program_identity want;
+     memcpy(&want, cell_ram_at(c, s->d), sizeof want);
+-    int64_t frozen = frozen_asset(c, s->b);
++    int64_t frozen;
++    if (s->f) {
++        struct cap* k = cap_lookup(&c->caps, s->b, SYS_OBJ_MEMORY);
++        if (!k || !(k->rights & SYS_RIGHT_READ))
++            return SYS_E_RIGHTS;
++        struct object* o = object_at(k->object);
++        if (o->writers || o->holds != 1 || o->bound || o->sealed_size)
++            return SYS_E_RIGHTS;
++        frozen = (int64_t)k->object + 1;
++    } else
++        frozen = frozen_asset(c, s->b);
+     if (frozen < 0)
+         return frozen;
+     struct program_binary p = { .object = (uint32_t)frozen - 1, .size = s->c };
+@@ -1982,6 +2032,51 @@
+     sha256(object_at(p.object)->host, p.size, digest);
+     if (memcmp(&want.key, &p.interface.key, sizeof want.key) || memcmp(digest, want.binary, 32))
+         return SYS_E_INVALID;
++    if (s->f) {
++        uint64_t refs[SYS_ASSET_OBJECTS_MAX];
++        if (!cell_in_ram(c, s->f, sizeof refs) || !!s->e != !!p.asset_table)
++            return SYS_E_INVALID;
++        memcpy(refs, cell_ram_at(c, s->f), sizeof refs);
++        uint32_t list[SYS_ASSET_OBJECTS_MAX], n = 0;
++        if (refs[0] >= SYS_ASSET_OBJECTS_MAX)
++            return SYS_E_INVALID;
++        for (uint32_t j = 1; j <= refs[0]; j++) {
++            struct cap* k = cap_lookup(&c->caps, refs[j], SYS_OBJ_MEMORY);
++            if (!k || object_at(k->object)->writers
++                || !(k->rights & (object_at(k->object)->sealed_size ? EXEC_ONLY : SYS_RIGHT_READ)))
++                return SYS_E_RIGHTS;
++            list[n++] = k->object;
++        }
++        if (cell_cap_reserve(c, 1) < 0)
++            return SYS_E_FULL;
++        if (s->e) {
++            int64_t r = program_asset_install(c, &p, s->e);
++            if (r < 0)
++                return r;
++            list[n++] = p.assets - 1;
++            (void)object_release(p.assets - 1, SYS_RIGHT_READ); /* binder still owns it */
++        }
++        if (n) {
++            if (!share_room(cell_share(c), n))
++                return SYS_E_FULL;
++            int64_t r = object_bind(p.object, list, n);
++            if (r < 0)
++                return r;
++            object_bound_adopt(p.object, NULL, c->charged, cell_share(c));
++        }
++        object_at(p.object)->sealed_size = (uint32_t)p.size;
++        life.made++;
++        life.bytes += p.size;
++        life.charge += object_memory_charge(object_at(p.object));
++        if (life.bytes > life.peak)
++            life.peak = life.bytes;
++        if (life.charge > life.peak_charge)
++            life.peak_charge = life.charge;
++        life.edges += refs[0];
++        life.tables += p.assets != 0;
++        life.private_tables += cell_asset_charged(p.assets) != NULL;
++        return cell_cap_give(c, p.object, EXEC_ONLY | SYS_RIGHT_TRANSFER);
++    }
+     const struct program_binary* old = program_find(want.key.code);
+     if (old) {
+         if (memcmp(&old->interface.key, &want.key, sizeof want.key) || old->size != p.size
+@@ -2044,13 +2139,39 @@
+ /* Validate the catalog key, bindings, name and presence of an argument.
+  * op_cell_spawn checks the actual value for children and roots alike. */
+ static int64_t child_read(
+-    struct cell* c, const struct sys_cell_spawn* a, char* word, struct cell_spawn* d) {
+-    if (a->flags || a->binary || a->size || a->assets || a->sync.handle || a->heap || a->store
++    struct cell*                 c,
++    const struct sys_cell_spawn* a,
++    char*                        word,
++    struct cell_spawn*           d,
++    struct program_binary*       selected) {
++    if (a->flags || a->size || a->assets || a->sync.handle || a->heap || a->store
+         || a->spawn_root[0] || a->spawn_root[1] || a->slot != SYS_CELL_ANY || a->ram_share)
+     {
+         return SYS_E_RIGHTS;
+     }
+-    const struct program_binary* p = program_find(a->key.code);
++    const struct program_binary* p;
++    if (a->binary) {
++        struct cap* k = cap_lookup(&c->caps, a->binary, SYS_OBJ_MEMORY);
++        if (!k || k->rights != EXEC_ONLY)
++            return SYS_E_RIGHTS;
++        *selected = (struct program_binary){
++            .object = k->object, .size = object_at(k->object)->sealed_size
++        };
++        if (!selected->size || !program_read(selected)
++            || memcmp(selected->interface.key.code, a->key.code, 32))
++            return SYS_E_INVALID;
++        if (selected->asset_table) {
++            uint32_t payer, count = object_bound_count(k->object, &payer);
++            if (!count)
++                return SYS_E_INVALID;
++            selected->assets = (uint32_t)object_bound(k->object, count - 1) + 1;
++        }
++        p = selected;
++    } else {
++        if (object_at(c->binary_object)->sealed_size)
++            return SYS_E_INVALID;
++        p = program_find(a->key.code);
++    }
+     if (!p || memcmp(p->interface.key.boot, a->key.boot, sizeof a->key.boot))
+         return SYS_E_INVALID;
+     if (p->asset_table && !p->assets)
+@@ -2268,7 +2389,9 @@
+     struct msg_cap    caps[SYS_MSG_CAPS + 1];
+     struct cell_spawn d;
+     memset(&d, 0, sizeof d);
+-    int64_t n = a.instance == 0 ? child_read(c, &a, word, &d) : root_read(c, &a, sent, caps, &d);
++    struct program_binary selected;
++    int64_t               n =
++        a.instance == 0 ? child_read(c, &a, word, &d, &selected) : root_read(c, &a, sent, caps, &d);
+     if (n < 0) {
+         return n;
+     }
+@@ -2766,38 +2889,48 @@
+                 return SYS_E_INVALID;
+             }
+             return op_panic(c, s);
+-        case SYS_OP_MEM_CREATE:       return op_mem_create(c, s);
+-        case SYS_OP_MEM_COPY:         return op_mem_copy(c, s);
+-        case SYS_OP_MEM_MAP:          return op_mem_map(c, s);
+-        case SYS_OP_CLIPBOARD_OPEN:   return clipboard_open(c, s);
+-        case SYS_OP_CHANNEL_CREATE:   return op_channel_create(c, s);
+-        case SYS_OP_MSG_SEND:         return maps_large(c) ? op_leaving(c, s) : op_msg_send(c, s);
+-        case SYS_OP_MSG_RECV:         return op_msg_recv(c, s);
+-        case SYS_OP_MSG_WITHDRAW:     return op_msg_withdraw(c, s);
+-        case SYS_OP_CAP_CLONE:        return op_cap_clone(c, s);
+-        case SYS_OP_CELL_SPAWN:       return op_cell_spawn(c, s);
+-        case SYS_OP_CELL_FORK:        return maps_large(c) ? op_leaving(c, s) : op_cell_fork(c, s);
+-        case SYS_OP_CELL_READY:       return op_cell_ready(c, s);
+-        case SYS_OP_CELL_TAKE:        return op_cell_take(c, s);
+-        case SYS_OP_CAP_DROP:         return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
++        case SYS_OP_MEM_CREATE:      return op_mem_create(c, s);
++        case SYS_OP_MEM_COPY:        return op_mem_copy(c, s);
++        case SYS_OP_MEM_MAP:         return op_mem_map(c, s);
++        case SYS_OP_CLIPBOARD_OPEN:  return clipboard_open(c, s);
++        case SYS_OP_CHANNEL_CREATE:  return op_channel_create(c, s);
++        case SYS_OP_MSG_SEND:        return maps_large(c) ? op_leaving(c, s) : op_msg_send(c, s);
++        case SYS_OP_MSG_RECV:        return op_msg_recv(c, s);
++        case SYS_OP_MSG_WITHDRAW:    return op_msg_withdraw(c, s);
++        case SYS_OP_CAP_CLONE:       return op_cap_clone(c, s);
++        case SYS_OP_CELL_SPAWN:      return op_cell_spawn(c, s);
++        case SYS_OP_CELL_FORK:       return maps_large(c) ? op_leaving(c, s) : op_cell_fork(c, s);
++        case SYS_OP_CELL_READY:      return op_cell_ready(c, s);
++        case SYS_OP_CELL_TAKE:       return op_cell_take(c, s);
++        case SYS_OP_CAP_DROP:        return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
+         case SYS_OP_SPACE_CREATE:
+         case SYS_OP_SPACE_GROW:
+-        case SYS_OP_SPACE_DISCARD:    return disk_admission(c, s);
+-        case SYS_OP_COMMIT:           return space_op_commit(c, s);
+-        case SYS_OP_SPACE_OPEN:       return space_op_open(c, s);
++        case SYS_OP_SPACE_DISCARD:   return disk_admission(c, s);
++        case SYS_OP_COMMIT:          return space_op_commit(c, s);
++        case SYS_OP_SPACE_OPEN:      return space_op_open(c, s);
+         case SYS_OP_STACK_MAP:
+-        case SYS_OP_STACK_UNMAP:      return stack_mapping(c, s);
+-        case SYS_OP_SPACE_UNMAP:      return space_unmap_handle(c, s);
+-        case SYS_OP_SPACE_MAP:        return space_op_map(c, s);
+-        case SYS_OP_SPACE_PREPARE:    return space_op_prepare(c, s);
+-        case SYS_OP_DISPLAY_INFO:     return op_display_info(c, s);
+-        case SYS_OP_DISPLAY_MAP:      return op_display_map(c, s);
+-        case SYS_OP_DISPLAY_PRESENT:  return op_display_present(c, s);
+-        case SYS_OP_INSTANCE_HALT:    return op_instance_halt(c, s);
+-        case SYS_OP_INPUT_CARET:      return op_input_caret(c, s);
+-        case SYS_OP_INPUT_WRITE:      return op_input_write(c, s);
+-        case SYS_OP_PROGRAM_RESOLVE:  return op_program_resolve(c, s);
+-        case SYS_OP_PROGRAM_PUBLISH:  return op_program_publish(c, s);
++        case SYS_OP_STACK_UNMAP:     return stack_mapping(c, s);
++        case SYS_OP_SPACE_UNMAP:     return space_unmap_handle(c, s);
++        case SYS_OP_SPACE_MAP:       return space_op_map(c, s);
++        case SYS_OP_SPACE_PREPARE:   return space_op_prepare(c, s);
++        case SYS_OP_DISPLAY_INFO:    return op_display_info(c, s);
++        case SYS_OP_DISPLAY_MAP:     return op_display_map(c, s);
++        case SYS_OP_DISPLAY_PRESENT: return op_display_present(c, s);
++        case SYS_OP_INSTANCE_HALT:   return op_instance_halt(c, s);
++        case SYS_OP_INPUT_CARET:     return op_input_caret(c, s);
++        case SYS_OP_INPUT_WRITE:     return op_input_write(c, s);
++        case SYS_OP_PROGRAM_RESOLVE: return op_program_resolve(c, s);
++        case SYS_OP_PROGRAM_PUBLISH: {
++            uint64_t start = bedrock_now_ns();
++            int64_t  result = op_program_publish(c, s);
++            uint64_t ns = bedrock_now_ns() - start;
++            if (s->f) {
++                life.seal_ns += ns;
++                if (ns > life.max_ns)
++                    life.max_ns = ns;
++            }
++            return result;
++        }
+         case SYS_OP_PROGRAM_ASSETS:   return op_program_assets(c, s);
+         case SYS_OP_ASSETS_BIND:      return op_assets_bind(c, s);
+         case SYS_OP_ASSET_OPEN:       return op_asset_open(c, s);
+--- a/bedrock/inspect.c
++++ b/bedrock/inspect.c
+@@ -14,6 +14,121 @@
+ #include "bedrock/mem.h"
+ #include "bedrock/store.h"
+ #include "bedrock/bedrock.h"
++
++#include "bedrock/linux.h"
++#include "bedrock/room.h"
++
++static void field(uint64_t n) {
++    print_str(BEDROCK_STDERR, " ");
++    print_u64(BEDROCK_STDERR, n);
++}
++
++static void end(void) {
++    print_str(BEDROCK_STDERR, "\n");
++}
++
++static int64_t pagemap(unsigned pid) {
++    char     path[32] = "/proc/";
++    unsigned n = 6;
++    if (pid) {
++        unsigned scale = 1000000000;
++        while (scale > pid)
++            scale /= 10;
++        for (; scale; scale /= 10)
++            path[n++] = '0' + (pid / scale) % 10;
++    } else {
++        memcpy(path + n, "self", 4);
++        n += 4;
++    }
++    memcpy(path + n, "/pagemap", 9);
++    int64_t fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
++    if (fd < 0)
++        bedrock_die("A9 open pagemap");
++    return fd;
++}
++
++/* Same Linux pagemap format as bedrock/gpu.c. A dash means no present PTE.
++ * Read both views before hashing, without touching a byte of the task. */
++static void frames(const char* name, int64_t fd, uintptr_t va, uint64_t bytes) {
++    uint64_t entries[128];
++    for (uint64_t off = 0; off < bytes; off += room_page() * 128) {
++        uint64_t n = (bytes - off) / room_page();
++        if (n > 128)
++            n = 128;
++        uint64_t pos = (va + off) / room_page() * 8;
++        if (linux_pread64(fd, entries, 8 * n, pos) != (int64_t)(8 * n))
++            bedrock_die("A9 read pagemap");
++        print_str(BEDROCK_STDERR, name);
++        for (unsigned i = 0; i < n; i++) {
++            if (entries[i] >> 63)
++                field(entries[i] & ((UINT64_C(1) << 55) - 1));
++            else
++                print_str(BEDROCK_STDERR, " -");
++        }
++        end();
++    }
++}
++
++static void snapshot(struct cell* c, int64_t self) {
++    const struct object* o = object_at(c->binary_object);
++    int64_t              fd = pagemap(c->vm.pid);
++    print_str(BEDROCK_STDERR, "A9 cell");
++    field(c->index);
++    field(c->binary_object);
++    field(c->binary_size);
++    field(c->ram_shared);
++    field(o->writers);
++    print_str(BEDROCK_STDERR, " ");
++    print_str(BEDROCK_STDERR, c->path);
++    end();
++    frames("A9 runtime", fd, SYS_RUNTIME_IPA, room_page());
++    frames("A9 task", fd, SYS_CELL_RAM_IPA, c->ram_shared);
++    frames("A9 object", self, (uintptr_t)o->host, c->ram_shared);
++    if (linux_close(fd) < 0)
++        bedrock_die("A9 close pagemap");
++}
++
++static void lifetime(void) {
++    struct cell* init = bedrock_init_cell;
++    if (!init)
++        return;
++    struct share* share = cell_share(init);
++    print_str(BEDROCK_STDERR, "LIFE");
++    field(life.made);
++    field(life.freed);
++    field(life.bytes);
++    field(life.peak);
++    field(life.charge);
++    field(life.peak_charge);
++    field(life.edges);
++    field(life.tables);
++    field(life.private_tables);
++    field(life.seal_ns);
++    field(life.max_ns);
++    field(share->bytes);
++    field(share->objects);
++    field(init->caps.top - 1 - init->caps.free);
++    field(share_held(share));
++    field(objects_charge(1));
++    end();
++    if (life.made == life.freed)
++        return;
++    int64_t self = pagemap(0);
++    for (uint32_t i = 0; i < bedrock_cell_count; i++) {
++        struct cell* c = bedrock_cell(i);
++        if (!c->vm_made || !object_at(c->binary_object)->sealed_size)
++            continue;
++        print_str(BEDROCK_STDERR, "LIVE");
++        field(c->index);
++        field(c->assets);
++        field(c->caps.top - 1 - c->caps.free);
++        field(share_held(cell_share(c)));
++        end();
++        snapshot(c, self);
++    }
++    if (linux_close(self) < 0)
++        bedrock_die("life close");
++}
+
+ static uint32_t state_of(const struct cell* c) {
+     if (c->paused && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
+@@ -60,6 +175,8 @@
+     if (!bedrock_locked()) {
+         bedrock_die("bug: an inspection without the lock");
+     }
++    if (!start)
++        lifetime();
+     if (size < sizeof(struct sys_inspect_cell)) {
+         return SYS_E_INVALID;
+     }
+--- a/bedrock/mailbox.c
++++ b/bedrock/mailbox.c
+@@ -373,6 +373,11 @@
+         }
+         unheld_list[unheld_count++] = object;
+     } else {
++        if (o->kind == SYS_OBJ_MEMORY && o->sealed_size) {
++            life.freed++;
++            life.bytes -= o->sealed_size;
++            life.charge -= object_memory_charge(o);
++        }
+         uint32_t kind = o->kind;
+         uint32_t space = o->space;
+         if (kind == SYS_OBJ_SPACE) {
+@@ -1506,7 +1511,11 @@
+             return SYS_E_RIGHTS;
+         }
+         uint32_t kind = object_at(k->object)->kind;
+-        if (kind == SYS_OBJ_SPACE && (k->rights & SYS_RIGHT_SNAPSHOT)) {
++        if (kind == SYS_OBJ_MEMORY && rights == EXEC_ONLY && c == bedrock_init_cell
++            && handles[i].disposition == SYS_CAP_MOVE && object_at(k->object)->sealed_size)
++        {
++            /* Only init can move a sealed, opaque reference into its private reply. */
++        } else if (kind == SYS_OBJ_SPACE && (k->rights & SYS_RIGHT_SNAPSHOT)) {
+             if ((rights & ~SYS_RIGHT_DELEGATE) != SYS_RIGHT_SNAPSHOT)
+                 return SYS_E_RIGHTS;
+         } else if (
+--- a/lang/crtbedrock/events.c
++++ b/lang/crtbedrock/events.c
+@@ -349,8 +349,10 @@
+         if (co->status != G_WAIT_PROGRAM || (uint64_t)co->task != e->endpoint)
+             continue;
+         int64_t status = SYS_E_INVALID;
+-        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status && !e->ncaps)
+-            memcpy(&status, e->payload, sizeof status);
++        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status) {
++            memcpy(&status,e->payload,sizeof status);
++            if (status==0) status=e->ncaps==1 ? (int64_t)e->caps[0] : SYS_E_INVALID;
++        }
+         g_bedrock_drop(e->endpoint);
+         co->task = status;
+         g_spawns--;
+--- a/lang/crtbedrock/spawn.c
++++ b/lang/crtbedrock/spawn.c
+@@ -55,7 +55,10 @@
+     static struct sys_program_key key;
+     memcpy(key.code, code, sizeof key.code);
+     memcpy(key.boot, type, sizeof key.boot);
+-    int64_t reply = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&key, 0, 0, 0, 0, 0);
++    static int64_t local;
++    local=0;
++    int64_t reply = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&key, (uintptr_t)&local, 0, 0, 0, 0);
++    if (!reply) return local;
+     if (reply <= 0)
+         return reply;
+     struct g_co* co = &g_cos[g_current];
+@@ -154,7 +157,9 @@
+     a.names = (uintptr_t)names;
+     a.names_count = count;
+     int64_t r = SYS_E_INVALID;
+-    if ((!resolved || resolved == SYS_E_UNSUPPORTED) && g_prepare(&a, &x, p, tag, packed))
++    if (resolved>0) a.binary=(uint64_t)resolved;
++    if ((resolved>=0 || resolved == SYS_E_UNSUPPORTED) && g_prepare(&a, &x, p, tag, packed))
+         r = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
++    if (resolved>0) g_bedrock_drop((uint64_t)resolved);
+     return g_spawn_result(r, 0, word, &x);
+ }

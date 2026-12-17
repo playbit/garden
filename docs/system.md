@@ -284,71 +284,131 @@ The offline boot path needs none of those services running.
 | [Independent start](lang.md#independent-starts) | An authorized starter supplies the checked binary, budget, heap, default store and descendant key. | The starter retains all supplied optionals. |
 
 Both support typed arguments, prefilled Channels and sending after spawn.
-Spawning `home` beneath `#system` and independently starting
-`#system.home` can print the same name but open different data. Preserve
-the chain across [replacement](source.md#replacing-an-app), recovery and
-rollback. Never reconstruct it from the printed name.
+A named child of `#system` uses its parent's key even if an independent
+start prints the same name. Preserve the original start and grants across
+[replacement](source.md#replacing-an-app), recovery and rollback.
+
+For example, the checkout starts Home under `/garden/_build/apps/home.g.bin`.
+The [installed desktop](source.md#desktop-services-and-authority) selects
+a different entry into the same application. Init supplies the original
+independent start's heap, default store and descendant key. The drawings
+launcher has its own label. Its two entries also keep the same namespace
+so the persisted `disk` key and the named child `files` both reopen.
+The program selects an executable in the installed build. A workspace
+request names a grant on this installation. Moving a source ref changes
+neither choice. A copy of the build carries no access to either store.
+
+```mermaid
+flowchart LR
+  C[Checkout] -->|Original label| I[Independent start]
+  G[Installed desktop] -->|Selected program and data grant| I
+  I -->|Home store| H[Conversations]
+  I -->|Drawings launcher store| D[Drawing mount]
+  D -->|files child| F[Drawing contents]
+```
+
+## Prepared programs
+
+**G4 design.** I prepare Music Box today. Tomorrow its author changes
+the export worker and my compiler changes. When I open the saved build
+and export for the first time, I get the worker I prepared yesterday.
+The same rule applies to a root chosen for the next boot.
+
+A **prepared program** is a selection and an entry within it. Store
+the exact executable digests in one immutable table, root first. Record
+the compiler's checked direct dependencies as indexes within it. Keep
+content leaves distinct from startable programs. Follow verified image
+headers to runtimes and manifests to assets. Keep the packed asset
+catalog digest where the installation needs it.
+
+Each reachable code identity P has exactly one executable B in the
+selection. Two approved selections may share an identical entry image
+and choose different worker images. The [Music Box study](measurements/shared-prepared.md)
+produced this case with the same H, P and toolchain. Keep child bindings
+on the selection so both versions can share the entry's immutable bytes.
+
+| Question | Answer |
+|---|---|
+| What did I choose? | Keep the exact entry source hash H alongside the prepared result for **Show Source**, declaration checks and repeat selection. |
+| What can G pass around? | A typed `prog` carries the 32-byte code hash P. Two source revisions may share P. |
+| What can I reuse? | The [default build cache](source-build.md#selecting-a-runtime) looks up P and toolchain T. A hit is a candidate for preparation. |
+| What will run? | The selected binding of each P to B, the SHA-256 of its executable bytes. [Equal P can yield different bytes](lang.md#the-two-hashes). Rebuilding or evicting a cache row cannot change a retained choice. |
+
+**A build result** associates the checked entry H, declaration and P
+with the target, recipe, toolchain and exact prepared program. A single
+prepared program can serve several source revisions or compatible
+foundations. Bind approval to the exact result, including dependencies.
+Keep the evidence of who vouches for it separate from reusable bytes.
+Arguments, grants, data names, placement and boot attempts belong to
+the caller or installation.
+
+Prepare wherever the tools are available, retain wherever the owner
+permits and start wherever the requirements can be satisfied. Sharing
+the result grants no right to start it. An ordinary launch,
+[offline boot](#booting-a-staged-system-offline) and
+[transfer](sharing_plan.md#reusing-a-build-from-another-machine)
+use the same selection. Only a local owner can hold a live reference.
+The [representation study](measurements/prepared-programs.md) measures
+the table. The stored encoding remains open.
 
 ## Executable lifetime
 
-**Design target for G4.** A program is a value. Its executable is a
-resource. Running it creates a cell. The number of different programs
-run since boot should have no bearing on whether the next one can run.
-Today's [program catalog](source-build.md#where-a8g-and-g2-meet) keeps
-every published image until shutdown. [Removal plan](source_plan.md#retiring-the-executable-catalog)
+**G4 target.** A live reference owns the resources reachable from one
+entry, including the entry itself. Today's [catalog](source-build.md#where-a8g-and-g2-meet)
+retains every published image until shutdown. [Removal plan](source_plan.md#retiring-the-executable-catalog)
 
-I edit Music Box fifty times while a friend keeps the first version
-running. After collection that version can still start its original
-export worker. Stopping a test cell releases its references even if
-my editor remains open. Keeping Sunday Morning for tomorrow retains the
-[opening function and assets](sharing_plan.md#opening-software-received-from-another-garden)
-even if every disposable build is evicted.
-
-| What I have | What it keeps |
-|---|---|
-| Source hash H or typed `prog` value P | An identity. Copying either creates no pin, grant or allocation for executable bytes. |
-| A prepared launch | The verified image B selected for this start, its runtime, asset bindings and access to required dependencies until admission or abandonment. |
-| A running cell | Its own references for as long as it runs. A child can outlive its parent. |
-| A resident cache entry | An optional reference for reuse. Eviction drops only that reference. |
+Music Box starts Export and hands its Cell to another owner. Music Box
+exits. Export can still start Encoder after collection. Synthesizer is
+outside Export's selection even while another user keeps the whole
+build available.
 
 ```mermaid
-sequenceDiagram
-    participant L as Home
-    participant R as Trusted preparation
-    participant B as Bedrock
-    participant M as Music Box
-    L->>R: Entry H and expected OpenFile declaration
-    R->>R: Check H, reuse or build B for code P and toolchain T
-    R-->>L: Authorized reference to the selected executable
-    L->>B: Reference, expected argument type and scoped OpenFile
-    B->>M: Retain image and assets, deliver argument
-    B-->>L: Cell
-    L->>L: Release temporary reference
+flowchart LR
+    A[Music Box cell] -->|Entry 0| M
+    B[Surviving export cell] -->|Entry 1| E
+    subgraph S[One immutable selection]
+        M[Music Box] -->|Index 1| E[Export]
+        M -->|Index 2| Y[Synthesizer]
+        E -->|Index 3| C[Encoder]
+        Y -->|Index 3| C
+    end
 ```
 
-Keep ordinary `spawn prog` syntax and the 32-byte code identity. A
-system that supports dynamic lookup can supply a resolver over an
-ordinary Channel. A fixed system can supply its verified dependencies
-at startup and close the initial reader. Neither requires publishing
-images into a machine-wide table. A caller with H keeps that selection
-for inspection and saving. Two source revisions can share P.
+| What I hold | What it keeps |
+|---|---|
+| Source hash H or typed `prog` value P | Identity only. Copying either creates no pin, executable hold or grant. |
+| Pending start | An opaque reference to the exact choice until admission or abandonment. |
+| Running cell | Its own entry and reachable resources, independent of the parent's lifetime. A same-image fork keeps the same entry. |
+| Retained choice | Exact backing content through collection and restart, even after the last cell exits. |
+| Optional cache | Its own disposable reference. Eviction leaves all other owners alone. |
 
-**Preparation** binds a trusted result to the exact immutable bytes.
-Freezing caller-written Memory alone cannot authorize execution under a
-claimed P. Keep image bytes and private asset grants out of the launcher.
-**Admission** checks that result against the requested program, structural
-argument type, bindings, rights and budget before moving anything. Keep
-the two [refusal rules](#two-ways-to-start-a-program) and the argument
-evaluated before any wait. Abandoned replies and refused starts release
-temporary references through ordinary ownership.
+Indexes describe reachability. Only owners hold references. On a change
+to the set of live entry points, walk their union with a bounded worklist
+and visited set. Release resources that left the union. Shared workers,
+self references and cycles need no recursive destruction or owning
+links between rows. Keep the small table unchanged. A live owner of
+one branch cannot start an unrelated sibling by guessing its P.
 
-**Collection** preserves access to the build dependencies of live and
-prepared programs, including a child first started after its parent's
-source session is gone. Follow the existing authenticated edges under
-the parent's toolchain. A staged system has its own exact local closure.
-An available child need not occupy RAM before use. A program received as
-data can still fail to resolve. The mere presence of a hash in a file
-or message makes no promise of availability.
+**Start.** Keep `prog T` as the 32-byte code identity and preserve
+`spawn prog`. For a bare P, even one received as data, Bedrock checks
+the caller's reachable entries during `CELL_SPAWN`. A hit needs one
+operation and no temporary program handle. An explicitly prepared
+start uses its exact reference even when the caller knows another
+binding for P. The reference alone supplies no grants, data, label,
+independent budget or right to replace a cell.
+
+**Miss.** Only an absent bare P can go to a supplied resolver over
+an ordinary Channel. A fixed system can omit it. Refuse an unavailable
+program, a mismatch or an unauthorized start. Never search other live
+selections or retry a refused admission with another build.
+
+**Admission.** Frozen Memory alone cannot authorize execution.
+Verify the actual bytes and bindings at preparation. Check the exact
+program, structural argument type, names, rights and budget at start.
+Evaluate the argument once before any wait. Take the child's holds
+before releasing the pending reference. On cancellation, refusal or
+abandonment release temporary resources and preserve the two
+[argument ownership rules](#two-ways-to-start-a-program).
 
 ## Who owns the argument
 

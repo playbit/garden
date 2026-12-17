@@ -196,7 +196,14 @@ it stages the [local G desktop](#boot-home-from-a-local-g-root) and
 waits for confirmation with `service=0 network=0`. It changes
 `sys.home.frame.BAR` from 24 to 36 in Home and opens Notes inside
 the preview. It checks the boot selection and the original cells,
-then uses the operator port to stop only the preview.
+then uses the operator port to stop only the preview. In Home it commits
+the draft and chooses **Use this system on…** and **This instance**.
+The operator [approves preparation and selection](#boot-home-from-a-local-g-root)
+separately. Save a new draft at 37 while the original desktop runs.
+The next boot shows the 36-pixel bar and reopens the draft at 37.
+Returning offline to the 24-pixel bar keeps a new conversation, the
+commit and an unfinished edit to 38. Both boots run with the compiler
+port disabled.
 [Window manager measurements](measurements/home-frame.md) · [Installed Run](measurements/installed-home-preview.md)
 
 ## Replace one cell's runtime
@@ -635,22 +642,33 @@ come from the build. Edit the entry in Source like any other function.
 Run `python3 tests/installed-garden.py` on its own in this checkout.
 The test rebuilds the image and runner manifest. Another VM starting
 during that rebuild can lose access to the compiler.
-It selects an edited entry, moves `main` again, saves a draft and checks
-the selected build and all three revisions across two boots.
+It populates a disposable profile on the checkout boot before staging the
+desktop. A trial slot runs without the personal display or filesystem
+grants. Activation opens the original data. The test then selects an edited
+entry, moves `main` again, saves a draft and checks two installed boots
+and a return to the checkout.
 
-**Keep existing profiles on `./run.sh dev`.** The test also boots the
-checkout roles on this same test disk with networking and the host agent
-off. These differences prevent a transparent switch.
+**Keep existing profiles on `./run.sh dev`.** Use a compatible foundation,
+compiler grant and profile key throughout this exercise.
 
-| What you open | Checkout roles | Installed desktop |
-|---|---|---|
-| Home conversations | Independent Home under its binary path | [Named child](system.md#two-ways-to-start-a-program) under `#system`. The checkout thread reappears on a checkout boot. |
-| Source and independently started programs | Source uses `source`. The test starts a counter under `visits`. | The same Source graph and counter reopen under the same labels. |
-| Blobs and local model | The filesystem serves uploaded blobs. The model can start when its weights are available. | Neither role is wired. A checkout blob outside the retained catalog is unavailable here. |
-| Operator and Home | Home can request program starts. | The verified operator can start programs and choose a build. Home has inspection and Source access. The managed desktop also starts the vault. |
+| What you open | What the test checks |
+|---|---|
+| Conversations | Write in Home on each boot and read both threads back on the checkout. |
+| Source | Preserve commits, `upstream` and drafts from both boots. The selected build stays independent of edits. |
+| Independent program | The same counter reports 1, 2 and 3 under `visits` and independently 1 and 2 under `other`. |
+| Files | Read a checkout blob outside the retained catalog and return with a second blob written on the installed desktop. |
+| [Drawings](#drawings-in-home) | A separate test selects `prog home.drawings.session` in the same root and compares the canvas pixels in both directions. |
 
-[Drawings in Home](#drawings-in-home) uses a separate entry and named
-filesystem. Neither boot above verifies that workspace.
+The installed desktop starts the vault and lets Home request disposable
+previews and suggest a commit. The verified operator retains named starts.
+The local model is still available only on the checkout boot.
+
+Review the whole desktop before activation. Installed programs can read
+and write the [granted data](source.md#desktop-services-and-authority),
+including during a first boot before confirmation. Returning to a previous
+program leaves those writes in place. A trial slot opens `#display`
+separately. Earlier named-child data also stays separate. There is no
+migration between stores.
 
 Start with an **empty disposable profile** outside the guest share. Keep
 its `disk.img` and [build-cache key](source-build.md#the-private-compiler-endpoint)
@@ -707,8 +725,11 @@ the same profile and name. Keep the foundation and compiler grants
 compatible. To [update source](#update-development-source) separately,
 use `garden src` for this instance in place of `devsrc`.
 
-For a one-off trial, halt first and use `garden boot offscreen=1 service=0
-network=0 system="$desktop"`. A foreground `garden boot background=1
+For a one-off trial, check `garden roots` before halting. Only use
+`garden boot offscreen=1 service=0 network=0 system="$desktop"` for this
+purpose when **trial** holds that exact root. The hash selects the first
+match in trial, good, current order. A match in good or current opens
+personal data. A foreground `garden boot background=1
 network=0 "$desktop"` stages a missing hash and streams the console.
 Add `buildport=0` to require the stored build. A bare hash runs headless.
 
@@ -717,18 +738,31 @@ With the verified gateway, use `garden src build` and
 or a different build-cache key, the desktop keeps inspection, Source
 and halt without application management.
 
-After the activated desktop confirms, an operator can stage the next
-system without stopping it. Resolve the entry at the reviewed commit with
-`garden src hash COMMIT sys.garden.main`. Use the first hash from that output.
-Inspect current and trial before approving the replacement with the
-`if=` value printed by `roots`.
+After the installed desktop confirms, open **Source** on **main** in Home.
+Choose **Use this system on…**, check the commit and select **This instance**.
+The gateway keeps the latest suggestion until Home disconnects. Main may
+advance without changing the request.
+
+On the operator port, run `garden roots home`. Check the installation ID,
+current and trial, and compare the full commit with the one you reviewed.
+The operator resolves `sys.garden.main` at that commit through Source.
+Use the printed source hash and `if=` value to approve replacing trial.
+The port carries the authority. The review hash alone grants none.
+
+```sh
+garden roots home
+garden stage SOURCE_HASH if=REVIEW_HASH
+```
+
+To review a source hash directly, use the first hash from
+`garden src hash COMMIT sys.garden.main` instead.
 
 ```sh
 garden roots SOURCE_HASH
 garden stage SOURCE_HASH if=REVIEW_HASH
 ```
 
-This replaces trial only. If the selection or either header changed, review both again.
+This replaces trial only. A different store identity, source hash or slot header invalidates approval.
 The running system needs the verified compiler grant and local bootstrap
 bytes. Explicit trials and recovery boots cannot replace themselves.
 
@@ -749,7 +783,7 @@ Another stage or choice waits for a confirmed current. When ready,
 use `garden halt` and power on normally, without a system override.
 First installation, a different first cell and packaged activation
 still use the management path. Run `python3 tests/live-stage.py` for
-stale approval, continued work, power loss, offline boot and return.
+Home's request, installation mismatch, stale approval, continued work, power loss, offline boot and return.
 
 On a stopped development instance, return to the previous confirmed
 source build on the same Bedrock and C init with
@@ -1294,17 +1328,30 @@ drawings boot background=1 network=0 service=0 home=0 gateway=1 source=2 gpu=3 c
   _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin
 ```
 
-Wait for the drawing list or **Choose New Drawing**. Home starts its
-private filesystem as the named child `files`. The first drawing starts
-Sketch. Both can take [seconds to compile](measurements/retained-launch.md)
+Wait for the browser to show **Your first drawing** or your saved work.
+Home starts its private filesystem as the named child `files`. The first
+drawing starts Sketch. Both can take [seconds to compile](measurements/retained-launch.md)
 offline. This named development disk gets a fresh build key on each
 boot, so it rebuilds both programs after restart. The automated test
 uses a temporary profile that keeps its key across boots.
 
-Choose **New Drawing**, enter a name and press Return. Choose another
-row to switch. **Rename** changes the selected name, including when it
-is an alias. **Make Desktop Alias** puts a shortcut in Desktop.
-**Duplicate** opens an independent copy in Drawings.
+Choose **New Drawing...**, enter a name and press Return. The File menu
+also has this command. Select a name in the outline to see its program
+revision and view state. Click **Open**, press Return or double-click
+the name to switch drawings. Selecting a name alone leaves the current
+drawing open.
+
+Use the arrow keys to move through the outline and expand or collapse
+folders. Double-click a folder or press Return on it to make it the
+window root. Click the title to choose an ancestor. **Up** goes to the
+parent. **Go** offers Back, Forward and shortcuts to My Garden, Drawings
+and Desktop. **View** can hide the sidebar or refresh the listing.
+
+With an open drawing selected, **Rename...** changes its name, including
+when it is an alias. **Make Alias...** puts a shortcut in Desktop.
+**Duplicate...** opens an independent copy in Drawings. **Show Source**
+navigates to the Sketch entry in the current source browser. The revision
+printed in the inspector is the one saved with the drawing.
 
 The square zooms the window. Click it again to restore its size.
 Drag the title to move or the lower right corner to resize. The cross

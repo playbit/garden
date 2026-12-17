@@ -11,8 +11,11 @@ ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
 def blob_id(data: bytes) -> bytes:
-    digest = hashlib.sha256(data).digest()
-    return hashlib.sha256(struct.pack("<8sQqq32s", b"GRDNBLB1", len(data), 0, 0, digest)).digest()
+    return public_id(len(data), hashlib.sha256(data).digest())
+
+
+def public_id(size: int, digest: bytes) -> bytes:
+    return hashlib.sha256(struct.pack("<8sQqq32s", b"GRDNBLB1", size, 0, 0, digest)).digest()
 
 
 def base58(raw: bytes) -> str:

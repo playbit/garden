@@ -139,7 +139,7 @@ _Static_assert(
 #define INIT_STAGE_SOURCE 16 /* stage the verified local G closure named by hash */
 #define INIT_STAGE_IF     1  /* STAGE_SOURCE from a live system: require the observed headers */
 
-/* CHOOSE: trial binding in hash, SHA-256 of running binding, hash,
+/* CHOOSE: trial binding in hash, SHA-256 of installation, running binding, hash,
  * current and trial headers in expected. Commit current without restart. */
 #define INIT_CHOOSE 17
 
@@ -201,7 +201,8 @@ struct init_request {
     uint8_t hash[SHA256_SIZE]; /* START, PIN; STAGE: Bedrock's; ACTIVATE: the root's */
     union {
         uint8_t init_hash[SHA256_SIZE]; /* STAGE: init's binary */
-        uint8_t expected[SHA256_SIZE];  /* STAGE_IF: SHA-256 of hash, current and trial headers */
+        uint8_t expected[SHA256_SIZE]; /* STAGE_IF: SHA-256 of installation, hash, current and trial
+                                          headers */
     };
     char name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
                                   /* bytes; PIN, UNPIN: the pin's, INIT_PIN_NAME_MAX */

@@ -323,6 +323,21 @@ uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
     bedrock_unmap_now();
     uint64_t owe = owed_recount();
     have = available();
+    /* The store and the pool can be in the middle of a fill or a spill.
+     * Only reclaim for other users. Huge units carry no missing-page
+     * promise. Count only what Linux actually gave back. */
+    if (use != ROOM_UNIT && use != ROOM_STORE) {
+        /* MemAvailable need not rise by the bytes discarded. A single
+         * block per pass can leave even a start short after three walks.
+         * Raise the minimum batch from one to four to sixteen blocks. */
+        for (unsigned pass = 0; pass < 3 && !holds(have, owe, least); pass++) {
+            uint64_t need = owe + ROOM_KEPT + least - have;
+            uint64_t batch = SYS_BLOCK_SIZE << (2 * pass);
+            if (!space_reclaim(need > batch ? need : batch))
+                break;
+            have = available();
+        }
+    }
     if (holds(have, owe, least)) {
         uint64_t fit = have - owe - ROOM_KEPT;
         return bytes < fit ? bytes : fit;

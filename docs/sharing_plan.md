@@ -113,6 +113,83 @@ copy, move the author's ref, disconnect the author and restart the
 recipient with a cold executable cache. Reopen the saved edit. **Show
 Source** and **Open** must still select the same function. Repeat warm.
 
+## Reusing a build from another machine
+
+**Target.** I choose **Deploy to Lobby** on my Mac. It has
+[prepared the map](lang_plan.md#where-to-compile) for the Pi. I close
+the laptop. Lobby can receive the exact result without a compiler, a
+build service or a search for the right binary.
+
+```mermaid
+flowchart LR
+    M[Mac] -->|Retain missing content first| S[Authorized storage]
+    M -->|Publish entry H and exact result reference| D[Deployment]
+    D -->|Reviewed revision and result| P[Lobby]
+    S -->|Result and missing bytes| P
+    P -->|Verify and retain locally| R[Offline start and return]
+```
+
+**Send the choice you already have.** A deployment, a remote start
+and prefilled media can all carry a reference to an immutable
+[build result](system.md#prepared-programs). Publish it after the
+promised dependencies are reachable. The receiving machine makes
+its own live references. Keep serving source links by H so someone
+receiving a game can inspect it or build it for another target.
+
+**Discover only when necessary.** Given H alone, try local preparation
+or ask an approved builder's optional collection for results matching
+H, target and recipe. A compiler-free reader need not derive P first.
+Several builders can offer different valid results. There is no global
+winner. Dropping a listing must leave running, installed and rollback
+choices intact. Once a particular result is approved, an unavailable
+copy calls for retry or a new decision. Never silently substitute a
+different build of H.
+
+**Check who vouches for the build.** Check H, entry declaration, P,
+target ABI, toolchain, recipe, runtime and exact dependencies against
+the request. The owner can retain approval of an exact result received
+through an authenticated operation. For later independent recipients,
+try evidence from an authorized builder using [Space authority](spaces.md#membership-and-removal).
+A byte digest alone cannot establish the source association. Permission
+to read inputs, vouch for a result, deploy and start are independent.
+Keep the [local cache key](store.md#the-binary-cache) on its installation.
+
+**Fetch missing content.** Apply the [inventory idea](source-pack.md#inventory-limits)
+to the selected dependencies. Transfer missing executable bytes as [blobs](blobs.md)
+outside the source pack. Reuse installed runtimes and assets by verified
+identity. For public content, B and length determine the [v1 Blob ID](../tools/blobid.py)
+using zero times. Private builds inherit the inputs' restrictions.
+The current public provider exposes the bytes. Keep drafts local by
+default and use [private storage](file_system.md#what-leaves-an-endpoint)
+or an authorized direct transfer for private work.
+
+**Start locally.** Verify the actual bytes, bindings, platform and
+argument contract. Apply ordinary admission and local grants. Retain
+the complete selection before promising offline use. Inspecting and
+rebuilding source require their own retention. Only the [installed
+owner](source_plan.md#choosing-a-system-build) can change the boot choice.
+
+### Two installation experiment
+
+The [offscreen fixture](../tools/share-study/README.md) runs this sequence
+on independent Garden disks using ordinary public blobs and an operator
+standing in for the approved handoff. [Measurements](measurements/shared-prepared.md)
+cover the cost of a changed leaf and two exact results for one source.
+
+**Next check.** Open both results concurrently on one receiver using
+[selection-local admission](source_plan.md#retiring-the-executable-catalog).
+The entry bytes, all P values and toolchain agree. Verify each worker's
+actual digest since both can return the same answer. Collect, stop the
+sender and storage, then start a delayed export. Release one choice and
+repeat on the survivor. Interrupt an update and refuse an incomplete
+or stale choice without disturbing either running version.
+
+Bind approval to the checked direct indexes as well as the images.
+Keep [transfer hints](measurements/prepared-programs.md) such as lengths
+separate from that decision. Check required range chunks before claiming
+full offline availability. Reaching Home with descriptors alone proves
+only that the desktop started.
+
 ## Two people drawing together
 
 The first [shared session](project.md#the-vision) should let a friend

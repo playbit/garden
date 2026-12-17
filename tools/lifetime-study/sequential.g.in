@@ -1,0 +1,43 @@
+fn once p prog rchan int, i int, phase int = {
+  let w, r = channel int
+  let a = monotime ()
+  if let c = spawn prog p r then {
+    let b = monotime ()
+    let input = if i < 249 then 7 else 123 - i
+    try send w input
+    assert try await c == input + i
+    let end = monotime ()
+    print "SAMPLE " phase " " i " " (int (b - a)) " " (int (end - b)) "\n"
+  } else {
+    assert !send w 7
+    print "REFUSED " phase " " i "\n"
+  }
+}
+
+fn main = {
+  let trigger, gate = channel int
+  let parent = try decode prog rchan int (encode (sys.home.look.unhex "@later@"))
+  let delayed = try spawn prog parent gate
+  let keys = "@keys@"
+  let first = try decode prog rchan int (encode (sys.home.look.unhex keys[0..64]))
+  let release, wait = channel int
+  let kept = try spawn prog first wait
+  let wrong = try decode prog wchan int (encode first)
+  let bad, empty = channel int
+  if let _ = spawn prog wrong bad then panic "wrong type"
+  if let _ = recv empty then panic "held sender"
+  print "HOLDING\n"
+  std.time.sleep 2sec
+  for i in 1..@count@ {
+    let p = try decode prog rchan int (encode (sys.home.look.unhex keys[64 * i..64 * i + 64]))
+    once p i 1
+  }
+  for _ in 0..100 { once first 0 2 }
+  print "PRESSURE\n"
+  std.time.sleep 6sec
+  try send trigger 42
+  assert try await delayed == 0
+  try send release 19
+  assert try await kept == 19
+  print "DONE LIFE\n"
+}

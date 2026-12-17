@@ -205,15 +205,32 @@ store. Keep its approved identity and grants with the foundation.
 Share identical bytes across versions. Compare boot reads, memory,
 retained bytes and cold build cost against the bundled toolkit.
 
-**Experiment.** Let RPi5-a ask an authorized Mac to compile the same
-immutable source for the Pi. Use the ordinary preparation path. Supply
-only approved inputs and bind the result to the request, target,
-toolchain, runtime and output digest. The Pi must verify who built it,
-check compatibility and admit it locally. A digest alone cannot show
-that a binary implements the reviewed source. Keep cache keys, grants
-and boot choice local. Compare local and remote results and costs.
-Disconnect mid-build and reject a stale or mismatched reply. Once
-installed, start the result with the Mac offline.
+**Prepare ahead or on demand.** Let a G program on Studio watch selected
+refs for RPi5-a and use [ordinary preparation](source_plan.md#preparing-the-selected-function)
+after commit. An [on-demand request](spaces.md#follow-one-build) yields
+the same [portable result](sharing_plan.md#reusing-a-build-from-another-machine).
+Keep scheduling in the program. Bound CPU and storage, allow cancellation
+and serve interactive requests first. Warming a cache grants no
+permission to publish, install or run anything.
+
+The [known-graph replay](measurements/background-compilation.md) found
+974 eligible entries. Preparing deployed and previously used roots with
+their static dependencies left five of 25 jobs on the launch path.
+Preparing every entry saved those five at the cost of 2,007 additional
+unused builds. Keep the source association for the selected revision
+even on a code hit. A comment can change code through `sourceof`.
+Measure contention and actual reuse on paired machines before enabling
+automatic preparation.
+
+#### Starting a prepared child
+
+Keep `prog T` and `spawn prog` unchanged. In the [G4 transition](source_plan.md#retiring-the-executable-catalog),
+lower a reachable start to one admission. Test literal and received
+values, a program naming itself and two programs starting each other
+with a decreasing count. A cycle of program references is legal even
+though function calls cannot recurse. If a missing program requires a
+wait, evaluate its argument once, preserve moved handles across the
+wait and release them exactly once on refusal or cancellation.
 
 #### Share physical pages where it pays
 

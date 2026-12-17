@@ -24,6 +24,24 @@ the closure after the filesystem retains every exported blob.
 [Launch tests](running.md#programs-with-blob-constants) ·
 [Offline installation](running.md#install-a-program-with-blob-constants-offline)
 
+## Immutable executable storage
+
+[Cold boot, lifetime and storage comparison](measurements/immutable-executables.md)
+· [Disposable replay](../tools/immutable-study/README.md)
+
+Keep [private binary Spaces](store.md#the-binary-cache) and file bodies
+under their own collectors and preserve both durable layouts. The
+filesystem can start from a private record before any service runs.
+Its 64-byte descriptor shifts the payload off the executable page
+boundary. Sharing record implementation where useful does not require
+aliasing a body between owners or converting installations.
+
+Share verified immutable image bytes across [live starts](system.md#executable-lifetime).
+Keep each selection's child bindings and private asset grants separate.
+[Transfer](sharing_plan.md#two-installation-experiment) can use ordinary
+blobs. Possession alone cannot authorize a start. Preserve filesystem
+recovery without a running file or network service.
+
 ## 7. Share an encrypted filesystem between accounts
 
 The mounted storage slice accepts verified membership evidence, persists

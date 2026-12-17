@@ -61,32 +61,19 @@ def exercise(profile, native=False):
     }
     panic "test: replacement failed"
   }""") + "\npersist fail_next int\n")
-    # Seed an actual conversation in the named child table used before G4
-    # session recovery. A direct start with the same printed path misses it.
+    # Seed once in the edited display program's own default store.
     home = tree / "sys/home.g"
-    home.write_text(home.read_text() + """
-fn seed tx wchan int = {
-  data.live = true
-  data.begin ()
-  assert data.say data.MAIN "prior conversation" "" == 2
-  try send tx 1
-}
-""")
-    (tree / "system.g").write_text("""persist seeded bool
-
-fn main ready wchan int = {
+    home.write_text(home.read_text().replace("    data.begin ()", """    data.begin ()
+    if !seeded then {
+      assert data.say data.MAIN "prior conversation" "" == 2
+      seeded = true
+      commit seeded
+    }""") + "\npersist seeded bool\n")
+    (tree / "system.g").write_text("""fn main ready wchan int = {
   bedrock sys.platform.BEDROCK
   let tx, rx = channel int
   let _ = try spawn prog helper tx
   assert try recv rx == 1
-  if !seeded then {
-    let seed, done = channel int
-    let _ = try spawn prog sys.home.seed "home" seed
-    assert try recv done == 1
-    if let _ = recv done then panic "unexpected seed message"
-    seeded = true
-    commit seeded
-  }
   sys.garden.main ready
 }
 
@@ -169,7 +156,7 @@ fn helper tx wchan int = {
     def loans(records):
         held = garden("caps", str(records["#system"][0]))
         gateway = garden("caps", str(records["#gateway"][0]))
-        home = garden("caps", str(records["#system.home"][0]))
+        home = garden("caps", str(records["#display"][0]))
         assert "Input READ," in home and "Input WRITE," in gateway, (home, gateway)
         assert "Input " not in held and "Input WRITE" not in home, (held, home)
         result = {}
@@ -198,12 +185,12 @@ fn helper tx wchan int = {
         after = cell_records(name)
         assert loans(after) == lent
         for label, identity in before.items():
-            if label in ("#system.home", "notes"):
+            if label in ("#display", "notes"):
                 assert after[label] != identity, (label, before, after)
             else:
                 assert after[label] == identity, (label, before, after)
         check_counter(before)
-        print("Home replaced", before["#system.home"], after["#system.home"],
+        print("Home replaced", before["#display"], after["#display"],
               "clipboard", after["#clipboard"], "loans", lent, flush=True)
         return after
 
@@ -311,7 +298,7 @@ fn helper tx wchan int = {
         # A child started before the desktop holds the former gateway slot.
         assert "cell 1: #system#0," in cells, cells
         assert "refuses to pause" in garden("pause", "1", ok=False)
-        for role in ("#system", "#gateway", "#clipboard", "#gpu", "source", "vault", "#system.home"):
+        for role in ("#system", "#gateway", "#clipboard", "#gpu", "source", "vault", "#display"):
             slot = re.search(r"cell (\d+): " + re.escape(role) + ",", cells)
             assert slot, cells
             caps = garden("caps", slot[1])
@@ -321,7 +308,8 @@ fn helper tx wchan int = {
                 assert "Instance" not in caps, (role, caps)
             assert "refuses to pause" in garden("pause", slot[1], ok=False)
         for reserved in ("source", "#system", "#gateway", "gateway", "#clipboard", "clipboard",
-                         "#gpu", "vault", "/garden/_build/apps/init.bin"):
+                         "#gpu", "vault", "/garden/_build/apps/init.bin", "/garden/_build/apps/home.g.bin",
+                         "/garden/_build/programs/sys/home/drawings.g.bin", "/garden/_build/apps/fs.g.bin"):
             garden("start", one, reserved, ok=False)
             garden("retire", reserved, ok=False)
         garden("good", ok=False)
@@ -342,7 +330,7 @@ fn helper tx wchan int = {
         cell = launch(two, 2, 3)
         after = cell_records(name)
         assert before["notes"] != after["notes"]
-        for label in ("#system.home", "#clipboard", "#system#0"):
+        for label in ("#display", "#clipboard", "#system#0"):
             assert before[label] == after[label]
         check_counter(before)
         assert "is paused" in garden("pause", cell)

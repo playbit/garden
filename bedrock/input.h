@@ -36,14 +36,11 @@ void input_holder_gone(const struct cell* c);
  * events left. The deadlock rule asks before it ends a run of waiters. */
 int input_pending(void);
 
-/* The pointer, in pixels, shared by the devices and the script: a move
- * sets it, every other record carries it. */
+/* Under the Bedrock lock, a move sets the pointer, every other
+ * record carries it. Script and INPUT_WRITE moves set whole pixels. */
 void input_pointer_set(int32_t x, int32_t y);
 void input_pointer(int32_t* x, int32_t* y);
-/* A record for the Input's holder, from a device or the script: coalesced
- * and queued by cell_input; printed when there is no holder. */
-void input_record(struct sys_input* r);
-/* The same from a cell's thread, INPUT_WRITE (docs/m6.md 4): under the lock. */
+/* Deliver to the Input's holder under the same lock (docs/m6.md 4). */
 void input_inject(struct sys_input* r);
 /* Validate key metadata before accepting a batch. Resolve layout-less keys
  * under the input lock, in delivery order, after the whole batch is valid. */

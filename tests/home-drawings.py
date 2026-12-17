@@ -21,7 +21,7 @@ HOME = "_build/programs/sys/home/drawings.g.bin"
 
 def garden(op, *args):
     return subprocess.check_output([BUILD / "garden", op, "-n", NAME, *args],
-                                   cwd=ROOT, text=True, timeout=120)
+                                   cwd=ROOT, text=True, timeout=600 if op == "stage" else 120)
 
 
 def wait_console(marker, timeout=155):
@@ -60,17 +60,36 @@ def tap(x, y, *before):
     time.sleep(.15)
 
 
-def click(label, *before):
+def click(label, *before, first=False):
     # The same name can also appear behind the foreground window.
     pattern = (r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ "'
                + re.escape(label) + '"')
     match = wait(pattern)
-    x, y, w, h = map(float, re.findall(pattern, match.string)[-1])
+    x, y, w, h = map(float, re.findall(pattern, match.string)[0 if first else -1])
     tap(round(x+w/2), round(y+h/2), *before)
 
 
+def inspect(label):
+    click(label, first=True)
+    wait('"Session"')
+    wait('"Open"')
+
+
+def open_drawing(label):
+    inspect(label)
+    garden("input", "key 28 down", "key 28 up")
+    time.sleep(.2)
+
+
+def tools():
+    tap(22, 12)
+    click("Show Home")
+
+
 def name(action, text):
-    click(action)
+    if action == "New Drawing":
+        click("File")
+    click(action + "...")
     wait('"Cancel"')
     codes = {c: n for n, c in enumerate("qwertyuiop", 16)}
     codes.update({c: n for n, c in enumerate("asdfghjkl", 30)})
@@ -168,9 +187,9 @@ fn main = {{
     garden("halt")
     shutil.copyfile(ROOT / HOME, home)
     boot(label, volume, "prog1=/garden/" + str(probe.relative_to(ROOT)))
-    click("Other")
+    open_drawing("Other")
     wait("The saved program is unavailable")
-    click("Original")
+    open_drawing("Original")
     wait("No permission to change this file")
     assert ": fault:" not in CONSOLE.read_text(errors="replace")
     print("Home selected the second opener and refused its same-code lookalike")
@@ -204,12 +223,31 @@ def run(out, tree):
     assert newer != pin and same == code
     garden("halt")
     boot()
-    wait("Choose New Drawing")
+    wait("Your first drawing")
+    # Make Drawings the root, go to an ancestor through the title,
+    # then walk both visits without opening a drawing.
+    click("Drawings")
+    wait('"0 items"')
+    garden("input", "key 28 down", "key 28 up")
+    time.sleep(.2)
+    assert '"File Systems"' not in garden("tree")
+    click("Drawings", first=True)
+    click("Personal")
+    wait('"Aliases"')
+    click("Go")
+    click("Back")
+    wait('"0 items"')
+    click("Go")
+    click("Forward")
+    wait('"Aliases"')
+    click("Go")
+    click("My Garden")
+    wait('"Your first drawing"')
     # Leave a name field open under Home. Typing must go to the
     # foreground composer, even with two windows in the same cell.
-    click("New Drawing")
+    click("New Drawing...")
     wait('"Cancel"')
-    tap(75, 89)
+    tools()
     wait("Let's make something")
     garden("input", "key 16 down", "key 16 up")
     wait(r'glyph-run at [^\n]* visible 98[0-9],\d+ [^\n]*"q"')
@@ -237,6 +275,7 @@ def run(out, tree):
     # Retain again even if the earlier on-demand pin was dropped elsewhere.
     garden("src", "drop", pin)
     assert garden("src", "status", pin).startswith("absent ")
+    tap(150, 56)  # Raise the browser over Sketch.
     name("New Drawing", "Summer House")
     wait('"Summer House"')
     assert garden("src", "status", pin).startswith("on-demand ")
@@ -244,9 +283,16 @@ def run(out, tree):
     stroke((60, 215), (250, 90), (440, 215), (440, 420), (60, 420), (60, 215))
     summer = capture("summer")
     assert summer not in (blank, cove)
-    click("Cypress Cove")
+    # Selecting a file must leave the active drawing attached.
+    live = canvas()[0]
+    inspect("Cypress Cove")
+    assert canvas()[0] == live
+    wait('"Revision"')
+    garden("shot", "-f", out / "inspect.png")
+    click("Open")
     assert capture("back") == cove
-    name("Make Desktop Alias", "Cove shortcut")
+    tap(150, 56)
+    name("Make Alias", "Cove shortcut")
     wait('"Cove shortcut"')
     name("Rename", "Summer House")
     wait("That name is already taken")
@@ -254,7 +300,7 @@ def run(out, tree):
     name("Rename", "Cypress Bay")
     wait('"Cypress Bay"')
     scene = canvas()[0]
-    click("Cove shortcut")
+    open_drawing("Cove shortcut")
     wait('"Alias of"')
     assert canvas()[0] == scene
     stroke((100, 310), (306, 310))
@@ -262,6 +308,7 @@ def run(out, tree):
     assert saved != cove
     garden("src", "drop", pin)
     assert garden("src", "status", pin).startswith("absent ")
+    tap(150, 56)
     name("Duplicate", "Private Study")
     wait('"Private Study"')
     assert capture("copy") == saved
@@ -270,11 +317,12 @@ def run(out, tree):
     private = capture("experiment")
     assert private != saved
     tap(512, 56)
-    wait("Choose a drawing")
-    click("Summer House")
+    wait('"Closed"')
+    open_drawing("Summer House")
     assert capture("reopened") == summer
     reopened = canvas()[0]
-    tap(75, 89)  # Home in the file browser
+    tap(150, 56)
+    tools()
     click("Drawings")
     click("Window")
     click("Summer House")
@@ -290,17 +338,18 @@ def run(out, tree):
     assert log.count("cc-service: build ") == 2  # Volume and Sketch once each.
     garden("halt")
     boot()
-    wait("Choose a drawing")
+    wait('"My Garden"')
     assert garden("src", "status", pin).startswith("on-demand ")
-    click("Cypress Bay")
+    open_drawing("Cypress Bay")
     assert capture("restart") == saved
     wait('"Sketch"')
     tap(512, 56)
-    wait("Choose a drawing")
+    wait('"Closed"')
     # The cached executable is still present. It must not substitute for
     # missing source or redirect the alias to the new main.
     garden("src", "drop", pin)
-    click("Cove shortcut")
+    click("Desktop", first=True)
+    open_drawing("Cove shortcut")
     wait("The saved program is unavailable")
     assert garden("src", "status", pin).startswith("absent ")
     name("New Drawing", "Autumn")
@@ -308,21 +357,47 @@ def run(out, tree):
     assert garden("src", "status", pin).startswith("on-demand ")
     for label, sheet in [("Cypress Bay", saved), ("Summer House", summer),
                          ("Cove shortcut", saved), ("Private Study", private)]:
-        click(label)
+        open_drawing(label)
         assert capture("again-" + label) == sheet
         wait('"Sketch"')
     # Send the last lift and Close in the same batch, without waiting
     # for Sketch to echo the mark or acknowledging a save in between.
     _, x, y = canvas()
     tap(512, 56, f"move {x+60} {y+420}", "down left", f"move {x+155} {y+420}", "up left")
-    wait("Choose a drawing")
-    click("Private Study")
+    wait('"Closed"')
+    open_drawing("Private Study")
     after = capture("last-lift")
     k = 3 * (420 * 512 + 105)
     assert after[k:k+3] != private[k:k+3]
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
     assert "cc-service: build " not in log
+    # The installed launcher now has a different default opener. The
+    # existing drawing still selects its saved program on the same volume.
+    entry = tree / "sys/garden.g"
+    original = entry.read_text()
+    assert original.count("prog home.session, root.Home") == 1
+    entry.write_text(original.replace("prog home.session, root.Home",
+                                      "prog home.drawings.session, root.Drawings"))
+    garden("src", "import", tree)
+    root = garden("src", "hash", "main", "sys.garden.main").split()[0]
+    assert root in garden("stage", root)
+    garden("activate", root)
+    wait_console("current copied to good")
+    wait_console(f"/garden/{HOME}.files,")
+    open_drawing("Private Study")
+    assert capture("installed") == after
+    wait('"Sketch"')
+    stroke((124, 357), (360, 357))
+    added = capture("added")
+    assert added != after
+    tap(512, 56)
+    wait('"Closed"')
+    garden("halt")
+    boot()
+    open_drawing("Private Study")
+    assert capture("checkout") == added
+    print("Drawings crossed checkout to installed and back, including the last stroke")
     print("Home reopened both drawings, the alias and the independent copy after main moved")
 
 
