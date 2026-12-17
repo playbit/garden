@@ -383,6 +383,30 @@ Programs may receive, store, encode and spawn these values. Compiling
 `prog f` embeds the 32-byte hash. Only a function call, `spawn coro` or
 `spawn cell` makes the target's implementation part of the caller's executable.
 
+### Source identity
+
+`sourceof f` yields an ordinary `arr 32 byte` containing the exact
+[bound source hash](source.md#sharing-source-by-hash) of a statically
+named G function with a body or a named type declaration. For a type,
+the bytes identify its declaration and dependencies. Two records with
+identical layout can have distinct source hashes. A session creator can save
+`sourceof open_file` in the file's header. A variable holding a program
+value cannot identify the source revision.
+
+The name binds as an ordinary source dependency. The compiler computes
+the source group and any recursive member selectors with the expression
+still in the source. A function can name itself, and two functions can
+name each other. The compiler then includes the same 32 bytes in the
+consumer's code hash and executable. Editing an attached comment anywhere
+in the target's source closure changes those bytes. Unrelated edits leave
+them alone.
+
+The expression alone neither checks the target's body nor builds it.
+Reading the array needs no service or allocation. It grants no authority
+and installs no pin. Each reached expression takes four of the 65,536
+compiler slots shared with record constant fields. Exceeding the limit
+fails compilation. Existing declarations named `sourceof` take precedence.
+
 ### Blobs
 
 A blob constant gives a program the bytes of a blob, such as a font, a
@@ -2459,6 +2483,7 @@ In the graph it also preserves the bound source hash and tree root.
 | Definition reference | Referenced code hash. Calls, `spawn coro` and `spawn cell` refer to the specialized function instance. `spawn` hashes its kind word. `print` refers to the printers it uses. |
 | Named type | Underlying structure. Distinct names with identical structure can share a code hash. |
 | `prog T`, `prog f` | Type kind alone for `prog T`. The expression `prog f` includes the referenced program instance. |
+| `sourceof f` | The 32 bytes of the bound source hash. |
 | Constant | Its type and folded value. Record constants use field order and referenced program instances. Counts use their numeric value. |
 | Blob constant | Its type, kind 10 and the 32-byte Blob ID. |
 | Function | Bare name and body, including the placement of runtime checks. A template has no standalone code hash (`-`). |

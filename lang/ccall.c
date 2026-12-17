@@ -678,11 +678,10 @@ static void xconv(struct emitter* em, uint32_t n, char* out) {
 /* ---- builtins ------------------------------------------------------------- */
 
 /* The check of the complete graph folded this target, including cycles. */
-static void xprog(struct emitter* em, uint32_t n, char* out) {
-    uint32_t d = names_lookup(em->ck, at(em, at(em, n)->b)->tok);
+static void xdigest(struct emitter* em, uint32_t n, const uint8_t* digest, char* out) {
     temp_new(em, ntype(em, n), out);
     char bytes[32 * 5 + 1];
-    hash_literal(em->ck->program_hash[d], bytes);
+    hash_literal(digest, bytes);
     eline(em, "memcpy(&%s, (const uint8_t[32]){%s}, 32);", out, bytes);
 }
 
@@ -787,9 +786,16 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_CONV:        xconv(em, n, out); return;
         case SB_EMPTY:       xempty(em, n, out); return;
         case SB_BEDROCK:     return; /* consumed when the system is staged */
+        case SB_SOURCEOF:
+            xdigest(em, n, (const uint8_t*)&em->ck->cfields[at(em, n)->c], out);
+            return;
         case SB_BINARY:
-        case SB_PROG:        xprog(em, n, out); return;
-        default:             break;
+        case SB_PROG:   {
+            uint32_t d = names_lookup(em->ck, at(em, at(em, n)->b)->tok);
+            xdigest(em, n, em->ck->program_hash[d], out);
+            return;
+        }
+        default: break;
     }
     if (sys_op_name(bi->name) != NULL) {
         xsys(em, bi->name, n, out);

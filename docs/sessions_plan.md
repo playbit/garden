@@ -79,7 +79,7 @@ flowchart LR
    state as a blank sheet. Missing source, an unsupported argument or
    invalid state leaves the file intact.
 
-For **New Drawing**, try [`sourceof`](lang_plan.md#source-identity-in-g)
+For **New Drawing**, try [`sourceof`](lang.md#source-identity)
 in the G caller that chooses the default opener. Test removing the
 moving-name lookup, code comparison and saved source/code pair used
 to rediscover that choice. Still retain the closure and check the
