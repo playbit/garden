@@ -1,5 +1,46 @@
--- Only fixed word messages and task results in this increment.
+-- Derive every attachment position from a validated record layout.
+-- Each direction takes two bits in declaration order.
+fn fields t ref layout.Table, key int, slots ref arr 8 int -> bool = {
+  if key <= 0 || key >= 16777216 then return false
+  let ty = key % 256
+  if !layout.valid t ty then return false
+  let item = t.types[ty]
+  if item.kind != layout.RECORD || layout.dynamic t ty || item.size <= 0 || item.size > 4000 then return false
+  var shape = key / 256
+  var n = 0
+  for i in item.first..item.first + item.count {
+    let f = t.fields[i]
+    let child = t.types[f.ty]
+    if child.plain then continue
+    if n == slots.len then return false
+    let kind = shape % 4
+    if f.ty != CAP || kind == 0 || kind > 2 then return false
+    shape = shape / 4
+    slots[n] = f.offset * 4 + kind
+    n = n + 1
+  }
+  shape == 0
+}
+
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
+  if x.id == SEND_RECORD || x.id == RECV_RECORD || x.id == RECV_FLAT then {
+    let ty = x.imm % 256
+    if !layout.valid t ty then return false
+    let payload = t.types[ty]
+    if payload.flat && x.id != RECV_RECORD then {
+      if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty || payload.size < 1 || payload.size > 4000 then return false
+      if x.id == RECV_FLAT then {
+        if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
+        s.height = s.height - 1
+      }
+    } else {
+      var slots = arr 8 int
+      if x.id == RECV_FLAT || !fields t x.imm slots then return false
+    }
+    if x.id == SEND_RECORD then return x.ty == BOOL && pop s ty && pop s CAP
+    let result = t.types[x.ty]
+    return result.kind == layout.RECORD && result.count == 2 && t.fields[result.first].ty == BOOL && t.fields[result.first + 1].ty == ty && pop s CAP
+  }
   if x.id == YIELD_TASK then return x.ty == UNIT && x.imm == 0
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
@@ -14,6 +55,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if item.kind != layout.RECORD || item.size != 16 || item.count != 2 then return false
   let a = t.fields[item.first].ty
   let b = t.fields[item.first + 1].ty
+  if x.id == SPLIT_MAILBOX then return a == CAP && b == CAP && pop s CAP
   if x.id == CHANNEL_PAIR || x.id == WIRE_CHANNEL then return a == CAP && b == CAP && pop s INT
   if x.id == SELECT_RECEIVED then return a == BOOL && b == INT
   (x.id == WAIT_CELL || x.id == WAIT_TASK || x.id == RECV_WORD) && a == BOOL && b == INT && pop s CAP

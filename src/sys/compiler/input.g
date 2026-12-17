@@ -167,6 +167,10 @@ const ROOT_START int = 97
 const SPAWN_PROG int = 98
 const WAIT_CELL int = 71
 const WIRE_CHANNEL int = 74
+const SEND_RECORD int = 90
+const RECV_RECORD int = 91
+const SPLIT_MAILBOX int = 92
+const RECV_FLAT int = 93
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
 const CHANNEL_PAIR int = 66
@@ -268,7 +272,7 @@ type Program = rec
   spawnprog int,
   newtask int,
   tasks bool,
-  builtin arr 87 int,
+  builtin arr 94 int,
   printers arr 15 int,
   output int,
   quit int,
@@ -369,7 +373,7 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id == WAIT_CELL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
+  if id >= SEND_RECORD && id <= RECV_FLAT || id == WAIT_CELL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
     if !tasks.valid s p.table x then return false
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
@@ -581,7 +585,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     return ty == UNIT && (p.general || p.quit > 0) && pop s INT
   } else if p.general && op == ROOT_START then {
     if s.entry != 1 || s.started || s.depth != 0 || s.height != 0 || ty != UNIT then return false
-    if if p.functions[1].n == 0 then x.imm != 0 else x.imm != 1 && x.imm != 2 then return false
+    if if p.functions[1].n == 0 then x.imm != 0 else x.imm < 1 || x.imm > 3 then return false
     p.direction = x.imm
     s.started = true
     return true

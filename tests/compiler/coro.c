@@ -33,19 +33,20 @@ struct offer {
 };
 enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
 struct task {
-    struct context regs;
-    uintptr_t      top;
-    uint32_t       generation, next;
-    enum state     state;
-    uint32_t       awaiter, waiting;
-    uint64_t       child, seq;
-    bool           retry;
-    struct offer   offers[FN_PARAMS_MAX];
-    uint32_t       count, filled, chosen, timer;
-    bool           fallback;
-    int64_t        deadline;
-    uint64_t       word;
-    bool           accepted, canceled, dropped;
+    struct context    regs;
+    uintptr_t         top;
+    uint32_t          generation, next;
+    enum state        state;
+    uint32_t          awaiter, waiting;
+    uint64_t          child, seq;
+    bool              retry;
+    struct sys_event* packet;
+    struct offer      offers[FN_PARAMS_MAX];
+    uint32_t          count, filled, chosen, timer;
+    bool              fallback;
+    int64_t           deadline;
+    uint64_t          word;
+    bool              accepted, canceled, dropped;
 };
 
 struct queue {
@@ -55,7 +56,7 @@ struct channel {
     uint32_t generation, writers, readers;
     uint32_t start, capacity, head, count;
     int64_t  tx, rx;
-    bool     shared, credit, closed, stored;
+    bool     shared, credit, closed, stored, record, narrow, duplex;
     uint64_t saved;
 };
 struct ends {
@@ -510,6 +511,35 @@ static bool match(int64_t h, uint64_t* word) {
     return false;
 }
 
+/* At most one pull per channel. An event left behind by cancellation
+ * is saved for the next waiter. Reuse its page across generations. */
+static struct sys_event* saved[CO_CHANNELS_MAX + 1];
+
+static void retire(const struct sys_event* e) {
+    for (uint32_t i = 0; i < e->ncaps; ++i)
+        if ((int64_t)e->caps[i] > 0 && cell_cap_drop((int64_t)e->caps[i]) < 0)
+            fail("recv: cannot retire malformed attachment\n");
+}
+
+static void deliver(int64_t h, const struct sys_event* e) {
+    for (uint32_t id = waiting.first; id; id = tasks[id].next) {
+        struct task* t = &tasks[id];
+        if (t->state != RECEIVING || t->offers[0].h != h)
+            continue;
+        cell_assert(t->packet != NULL);
+        memcpy(t->packet, e, sizeof *e);
+        t->accepted = true;
+        ready(id);
+        return;
+    }
+    uint32_t i = index_of(h);
+    if (!saved[i])
+        saved[i] = cell_pool_run(1);
+    cell_assert(saved[i] && !channels[i].stored);
+    memcpy(saved[i], e, sizeof *e);
+    channels[i].stored = true;
+}
+
 int64_t app_local_drop(int64_t h) {
     enum kind kind = kind_of(h);
     if (kind == TASK) {
@@ -526,11 +556,13 @@ int64_t app_local_drop(int64_t h) {
     } else {
         if (--ch->readers)
             return 1;
+        if (ch->record && ch->stored)
+            retire(saved[index_of(h)]);
         ch->count = 0;
     }
     int64_t* own = kind == TX ? &ch->tx : &ch->rx;
     if (*own) {
-        if (cell_cap_drop(*own) < 0)
+        if (ch->tx != ch->rx && cell_cap_drop(*own) < 0)
             fail("channel: drop\n");
         *own = 0;
         return 1;
@@ -629,8 +661,8 @@ static void channel_event(const struct sys_event* e) {
     }
     if (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED)
         return;
-    if (!e->endpoint || e->ncaps || (e->kind == SYS_EVENT_MESSAGE && e->size != sizeof word))
-        fail("recv: expected one word\n");
+    if (!e->endpoint)
+        fail("recv: unexpected startup message\n");
     for (uint32_t i = 1; i <= CO_CHANNELS_MAX; ++i) {
         struct channel* ch = &channels[i];
         if ((uint64_t)ch->rx != e->endpoint)
@@ -640,6 +672,10 @@ static void channel_event(const struct sys_event* e) {
         if (e->kind == SYS_EVENT_CLOSED) {
             ch->closed = true;
             while (match(h, NULL)) {}
+        } else if (ch->record) {
+            deliver(h, e);
+        } else if (e->size != sizeof word || e->ncaps) {
+            retire(e);
         } else if (!match(h, &word)) {
             cell_assert(!ch->stored);
             ch->saved = word;
@@ -648,6 +684,7 @@ static void channel_event(const struct sys_event* e) {
         return;
     }
     /* Already delivered when the owning handle was dropped. */
+    retire(e);
 }
 
 static int wire_recv(struct channel* ch, uint64_t* word) {
@@ -685,7 +722,7 @@ static int wire_send(struct channel* ch, uint64_t word, bool select) {
     }
     if (r == SYS_E_AGAIN || (r == SYS_E_FULL && (flags & SYS_MSG_NOW)))
         return -1;
-    if (r == SYS_E_CLOSED || r == SYS_E_FULL)
+    if (r == SYS_E_CLOSED || r == SYS_E_FULL || r == SYS_E_RIGHTS || r == SYS_E_INVALID)
         return 0;
     if (r < 0 || select || me->canceled)
         fail("send: unexpected reply from Bedrock\n");
@@ -878,8 +915,22 @@ static int64_t import_end(uint64_t cap, enum kind kind) {
         return ends.tx;
     }
     ch->rx = (int64_t)cap;
+    ch->closed = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_IDENTIFY, cap, 0, 0, 0, 0, 0) < 0;
     ch->writers = 0;
     return ends.rx;
+}
+
+/* Split consumes one Mailbox. Only the last of its two views
+ * drops the underlying capability, even on a receive-only grant. */
+struct ends app_split(int64_t cap) {
+    struct ends     pair = app_channel(0);
+    struct channel* ch = channel_of(pair.tx, TX);
+    ch->shared = true;
+    ch->duplex = true;
+    ch->narrow = true;
+    ch->tx = ch->rx = cap;
+    ch->closed = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_IDENTIFY, cap, 0, 0, 0, 0, 0) < 0;
+    return pair;
 }
 
 /* A native peer is passed by the launcher. A program child instead
@@ -887,22 +938,30 @@ static int64_t import_end(uint64_t cap, enum kind kind) {
 int64_t app_argument(const struct sys_boot_info* boot, uint64_t direction) {
     enum kind kind = direction == 1 ? TX : RX;
     uint64_t  cap = boot->boot_cap;
-    if (boot->entry || (direction != 1 && direction != 2))
+    if (boot->entry || (direction < 1 || direction > 3))
         fail("entry: unexpected program argument\n");
     if (cap) {
-        if (!(boot->boot_rights & (kind == TX ? SYS_RIGHT_SEND : SYS_RIGHT_RECV)))
+        if (!(boot->boot_rights & (direction * SYS_RIGHT_SEND)))
             fail("entry: wrong native peer\n");
     } else {
         const struct sys_event* e = cell_event_next();
         const uint64_t          zero = 0;
         if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint || e->size != sizeof zero
             || memcmp(e->payload, &zero, sizeof zero) || e->ncaps != 1 || (int64_t)e->caps[0] <= 0
-            || e->entry_kinds != (kind == TX ? SYS_ENTRY_WRITER : SYS_ENTRY_READER))
+            || (direction == 3
+                    ? (e->entry_kinds != SYS_ENTRY_WRITER && e->entry_kinds != SYS_ENTRY_READER
+                       && e->entry_kinds != SYS_ENTRY_DUPLEX)
+                    : e->entry_kinds != (kind == TX ? SYS_ENTRY_WRITER : SYS_ENTRY_READER)))
             fail("entry: invalid program argument\n");
         cap = e->caps[0];
         cell_event_done();
     }
-    return import_end(cap, kind);
+    if (direction == 3)
+        return (int64_t)cap;
+    int64_t end = import_end(cap, kind);
+    channel_of(end, kind)->narrow =
+        boot->boot_cap && boot->boot_rights == (SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    return end;
 }
 
 /* The first event is consumed before opening any persistent root.
@@ -943,27 +1002,37 @@ void app_child_run(uint64_t entry) {
     cell_exit(0);
 }
 
-/* Stage only the capabilities of the consumed arguments. Before
- * CELL_FORK succeeds, every staged handle still belongs here. */
-static struct sys_attachment stage_end(int64_t h, uint32_t k, struct channel** moved) {
+/* Consume one reference, producing a handle to move or a refusal.
+ * Even the last alias must not delegate both halves of a boot cap
+ * when the typed end denotes only one direction. */
+static int64_t stage(int64_t h, uint32_t k, struct channel** moved) {
     enum kind       kind = k == 1 ? TX : RX;
     struct channel* ch = channel_of(h, kind);
     if (!ch)
-        fail("spawn: bad channel argument\n");
+        fail("channel: bad transfer argument\n");
+    *moved = ch;
     int64_t*  own = k == 1 ? &ch->tx : &ch->rx;
     uint32_t* refs = k == 1 ? &ch->writers : &ch->readers;
-    if (!*own)
-        fail("spawn: an argument's channel is closed here and cannot be passed on\n");
-    int64_t cap = *own;
-    if (--*refs) {
-        cap = cell_cap_clone(cap, (k == 1 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV) | SYS_RIGHT_DELEGATE);
-        if (cap == SYS_E_FULL)
-            fail("channel: Bedrock has no room to transfer the channel value\n");
-        if (cap <= 0)
-            fail("spawn: Bedrock refused a clone\n");
-    } else
+    int64_t   cap = *own;
+    if (!cap || *refs > 1 || ch->narrow) {
+        if (cap > 0)
+            cap = cell_cap_clone(
+                cap, (k == 1 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV) | SYS_RIGHT_DELEGATE);
+        if (!app_local_drop(h))
+            fail("channel: cannot release consumed end\n");
+    } else {
+        *refs = 0;
         *own = 0;
-    *moved = ch;
+    }
+    return cap;
+}
+
+static struct sys_attachment stage_end(int64_t h, uint32_t k, struct channel** moved) {
+    int64_t cap = stage(h, k, moved);
+    if (cap == SYS_E_FULL)
+        fail("channel: Bedrock has no room to transfer the channel value\n");
+    if (cap <= 0)
+        fail("spawn: an argument's channel is closed here and cannot be passed on\n");
     return (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
 }
 
@@ -1124,4 +1193,161 @@ int64_t app_wait_cell(uint64_t h, uint64_t* code) {
     if (me->accepted)
         *code = me->word;
     return me->accepted;
+}
+
+/* Sixteen bits per checked field, in declaration order. Validate
+ * every placeholder before importing any attached handle. */
+static int record_fields(
+    uint16_t       fields[SYS_MSG_CAPS],
+    uint64_t       lo,
+    uint64_t       hi,
+    const uint8_t* bytes,
+    uint32_t       size,
+    bool           incoming) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < SYS_MSG_CAPS; ++i) {
+        uint16_t f = (uint16_t)((i < 4 ? lo : hi) >> (16 * (i % 4)));
+        if (!f)
+            break;
+        uint32_t off = f / 4;
+        if (off + 8 > size || (off & 7))
+            return -1;
+        uint64_t value;
+        memcpy(&value, bytes + off, sizeof value);
+        if (incoming && value)
+            return -1;
+        fields[n++] = f;
+    }
+    return (int)n;
+}
+
+int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
+    static uint8_t               bytes[SYS_MSG_MAX];
+    static struct sys_attachment caps[SYS_MSG_CAPS];
+    struct sys_attachment        staged[SYS_MSG_CAPS];
+    struct channel*              moved[SYS_MSG_CAPS] = { 0 };
+    uint32_t                     generation[SYS_MSG_CAPS] = { 0 };
+    uint16_t                     fields[SYS_MSG_CAPS];
+    struct channel*              ch = channel_of(h, TX);
+    cell_assert(ch && ch->tx && size <= sizeof bytes);
+    int count = record_fields(fields, lo, hi, src, size, false);
+    cell_assert(count >= 0);
+    bool ok = true;
+    for (int i = 0; i < count; ++i) {
+        int64_t value;
+        memcpy(&value, src + fields[i] / 4, sizeof value);
+        int64_t cap = stage(value, fields[i] & 3, &moved[i]);
+        if (cap <= 0)
+            ok = false;
+        staged[i] = (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+        generation[i] = moved[i]->generation;
+    }
+    struct task* me = &tasks[current];
+    while (ok) {
+        memcpy(bytes, src, size);
+        for (int i = 0; i < count; ++i)
+            memset(bytes + fields[i] / 4, 0, 8);
+        memcpy(caps, staged, count * sizeof(*staged));
+        int64_t r = cell_msg_send_attached(
+            ch->tx,
+            bytes,
+            size,
+            count ? caps : NULL,
+            count,
+            me->canceled ? SYS_MSG_NOW : SYS_MSG_ROOM | SYS_MSG_OFFER);
+        if (r >= 0) {
+            for (int i = 0; i < count; ++i)
+                if (moved[i] && moved[i]->generation == generation[i])
+                    moved[i]->shared = true;
+            if (!r)
+                return 1;
+            me->seq = (uint64_t)r;
+            return park(h, SENDING, 0);
+        }
+        if (r != SYS_E_AGAIN || me->canceled)
+            break;
+        me->retry = false;
+        (void)park(h, SENDING, 0);
+        ok = me->retry && !me->canceled;
+    }
+    for (int i = 0; i < count; ++i)
+        if ((int64_t)staged[i].handle > 0 && cell_cap_drop((int64_t)staged[i].handle) < 0)
+            fail("send: cannot retire refused attachment\n");
+    return 0;
+}
+
+static bool receive(int64_t h, struct sys_event* event) {
+    struct channel* ch = channel_of(h, RX);
+    cell_assert(ch && ch->rx);
+    ch->record = true;
+    struct task* me = &tasks[current];
+    if (me->canceled && !ch->stored && !ch->closed && !ch->credit) {
+        int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
+        if (r == SYS_E_CLOSED)
+            ch->closed = true;
+        else if (r < 0 && r != SYS_E_BUSY)
+            fail("recv: Bedrock refused a poll\n");
+        notices();
+    }
+    if (ch->stored) {
+        ch->stored = false;
+        *event = *saved[index_of(h)];
+        return true;
+    }
+    if (ch->closed)
+        return false;
+    me->packet = event;
+    bool ok = park(h, RECEIVING, 0);
+    me->packet = NULL;
+    return ok;
+}
+
+int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uint64_t hi) {
+    struct sys_event e;
+    uint16_t         fields[SYS_MSG_CAPS];
+    cell_assert(size <= SYS_MSG_MAX);
+    while (receive(h, &e)) {
+        int count = e.size == size ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
+        for (uint32_t i = 0; i < e.ncaps; ++i)
+            if ((int64_t)e.caps[i] <= 0)
+                count = -1;
+        if (count < 0 || (uint32_t)count != e.ncaps) {
+            retire(&e);
+            continue;
+        }
+        for (int i = 0; i < count; ++i) {
+            uint32_t k = fields[i] & 3;
+            int64_t  value = import_end(e.caps[i], k == 1 ? TX : RX);
+            memcpy(e.payload + fields[i] / 4, &value, sizeof value);
+        }
+        memcpy(dst, e.payload, size);
+        return 1;
+    }
+    return 0;
+}
+
+struct layout;
+int64_t app_decode(
+    const uint8_t*,
+    uint32_t,
+    const uint8_t*,
+    uint64_t,
+    void*,
+    uint32_t,
+    const struct layout*,
+    uint32_t);
+
+/* Ordinary records and variants have no attachments. Apply the
+ * same tag and boolean validation as decode before returning Some. */
+int64_t app_recv_flat(int64_t h, uint8_t* dst, uint32_t size, const uint8_t* schema, uint32_t len) {
+    struct sys_event e;
+    cell_assert(size <= SYS_MSG_MAX);
+    while (receive(h, &e)) {
+        if (e.ncaps)
+            retire(&e);
+        else if (app_decode(schema, len, e.payload, e.size, dst, size, NULL, 0))
+            return 1;
+    }
+    memset(dst, 0, size);
+    return 0;
 }

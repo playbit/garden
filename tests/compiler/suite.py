@@ -578,6 +578,7 @@ def run(compile):
     required.update(("src.tests.actors.main", "src.tests.ride_share.main",
                      "src.tests.ride_two.main", "src.tests.room.main"))
     required.update(catalog.CASES)
+    required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))
     required.add("src.tests.snap_roots.main")
     required.update(MIGRATIONS)

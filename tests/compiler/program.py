@@ -190,6 +190,16 @@ def named(compile):
 
 
 def program_arguments(compile):
+    # A record carrying a writer requires exactly one direction.
+    path = BUILD / "ask.in"
+    subprocess.run([BUILD / "export", "--program", "src", "tests.ask.main", path], check=True)
+    data = path.read_bytes()
+    pos = next(i for i in range(8, len(data), 16) if data[i] == 37 and data[i + 4] == 90)
+    for malformed in (0, 3, 5):
+        bad = bytearray(data)
+        bad[pos + 9] = malformed
+        compile(bad, "bad builtin")
+
     # These three independently compiled programs are exercised together
     # by catalog.run on both link paths. Reject a mismatched direction,
     # a namespace without its main entry, and malformed spawn metadata.
@@ -199,7 +209,7 @@ def program_arguments(compile):
         data = path.read_bytes()
         op = 97 if root == "prog_reader" else 98
         pos = next(i for i in range(8, len(data), 16) if data[i] == op)
-        for direction in (0, 3):
+        for direction in (0, 4 if op == 97 else 3):
             bad = bytearray(data)
             bad[pos + 8] = direction
             compile(bad, "bad checked operation")

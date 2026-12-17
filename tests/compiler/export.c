@@ -165,7 +165,11 @@ enum intrinsic {
     SELECT_UNTIL,
     SELECT_WAIT,
     SELECT_SENT,
-    SELECT_RECEIVED
+    SELECT_RECEIVED,
+    SEND_RECORD = 90,
+    RECV_RECORD,
+    SPLIT_MAILBOX,
+    RECV_FLAT
 };
 enum kind {
     UNIT,
@@ -347,9 +351,12 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
     if (ck->types[t].kind == TY_TASK)
         return ck->types[t].a == TY_UNIT || ck->types[t].a == TY_INT ? CAP : UNSUPPORTED;
     if (ck->types[t].kind == TY_WCHAN || ck->types[t].kind == TY_RCHAN)
-        return ck->types[t].a == TY_INT || ck->types[t].a == TY_U64 ? CAP : UNSUPPORTED;
+        return CAP;
     if (ck->types[t].kind == TY_CAP)
-        return ck->types[t].a == CAP_MEMORY || ck->types[t].a == CAP_ANY ? CAP : UNSUPPORTED;
+        return ck->types[t].a == CAP_MEMORY || ck->types[t].a == CAP_MAILBOX
+                    || ck->types[t].a == CAP_ANY
+                 ? CAP
+                 : UNSUPPORTED;
     /* Passing opt cap Memory to opt cap Any preserves tag and payload. */
     if (ck->types[t].kind == TY_OPT && ck->types[ck->types[t].a].kind == TY_CAP
         && ck->types[ck->types[t].a].a == CAP_ANY)
@@ -1173,6 +1180,42 @@ static bool byte_access(struct writer* w, const struct node* e, enum intrinsic o
         && record(w, e, BUILTIN, type, op, imm);
 }
 
+/* A fixed record can carry one direction per channel field. The
+ * importer checks that every capability position is supplied by the
+ * actual field layout. Never use a payload word as a capability. */
+static bool record_message(
+    struct writer* w, const struct node* e, uint32_t type, enum kind result, bool send) {
+    struct checker*     ck = w->ck;
+    const struct tinfo* info = tinfo_get(w->st, type, 0);
+    if (info->shape != SH_FIXED || info->size > SYS_MSG_MAX || info->any_link || info->has_ref
+        || info->has_slice)
+        return false;
+    if (!info->has_handle && (ck->types[type].kind == TY_ENUM || ck->types[type].kind == TY_REC)) {
+        if (send)
+            return record(w, e, BUILTIN, result, SEND_RECORD, wire_type(w, type));
+        uint8_t  schema[SCHEMA_BYTES_MAX];
+        uint32_t len = shape_write(ck, type, schema);
+        return len && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
+            && record(w, e, BUILTIN, result, RECV_FLAT, wire_type(w, type));
+    }
+    if (ck->types[type].kind != TY_REC)
+        return false;
+    uint32_t shape = 0, count = 0;
+    for (uint32_t f = fields(ck, type); f; f = ck->u->nodes[f].next) {
+        uint32_t           t = field_type(ck, f);
+        const struct type* field = &ck->types[t];
+        uint32_t           role = field->kind == TY_WCHAN ? 1 : field->kind == TY_RCHAN ? 2 : 0;
+        if (role) {
+            if (count == SYS_MSG_CAPS)
+                return false;
+            shape |= role << (2 * count++);
+        } else if (!tinfo_get(w->st, t, 0)->plain)
+            return false;
+    }
+    return record(
+        w, e, BUILTIN, result, send ? SEND_RECORD : RECV_RECORD, shape * 256 + wire_type(w, type));
+}
+
 static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -1185,6 +1228,13 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     if (sys_at(b)->special == SB_SOURCEOF)
         return text(w, e, STRING, type, (const uint8_t*)&ck->cfields[e->c], 32);
+    if (sys_at(b)->special == SB_SPLIT) {
+        uint32_t port = e->b;
+        while (nodes[port].next)
+            port = nodes[port].next;
+        return expression(w, port) && transfer(w, port)
+            && record(w, e, BUILTIN, type, SPLIT_MAILBOX, 1);
+    }
     if (sys_at(b)->special == SB_CHANNEL) {
         uint32_t depth = channel_depth(ck, e - nodes);
         uint32_t t = ck->ntype[e - nodes];
@@ -1199,9 +1249,13 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     if (!strcmp(name, "send") || !strcmp(name, "recv")) {
         uint32_t t = ck->ntype[e->b];
         bool     send = !strcmp(name, "send");
-        return ck->types[t].kind == (send ? TY_WCHAN : TY_RCHAN) && ck->types[t].a == TY_INT
-            && expression(w, e->b) && (!send || expression(w, nodes[e->b].next))
-            && record(w, e, BUILTIN, type, send ? SEND_WORD : RECV_WORD, send ? 2 : 1);
+        uint32_t value = nodes[e->b].next, elem = ck->types[t].a;
+        if (ck->types[t].kind != (send ? TY_WCHAN : TY_RCHAN) || !expression(w, e->b)
+            || (send && (!expression(w, value) || !transfer(w, value))))
+            return false;
+        if (elem == TY_INT)
+            return record(w, e, BUILTIN, type, send ? SEND_WORD : RECV_WORD, send ? 2 : 1);
+        return record_message(w, e, elem, type, send);
     }
     if (sys_at(b)->special == SB_COMMIT) {
         uint32_t left = count_list(ck, e->b);
@@ -1847,17 +1901,21 @@ static bool loop(struct writer* w, const struct node* e) {
     uint32_t           block = e->kind == N_LOOP ? e->a : e->b;
     bool               counted = e->kind == N_FOR;
     if (counted && w->program && w->ck->types[w->ck->ntype[e->a]].kind == TY_RCHAN) {
-        uint32_t  opt = type_new(w->ck, TY_OPT, TY_INT, 0);
-        enum kind t = wire_type(w, opt);
-        if (w->ck->types[w->ck->ntype[e->a]].a != TY_INT || w->ids + 2 > LOCALS)
+        uint32_t  elem = w->ck->types[w->ck->ntype[e->a]].a;
+        uint32_t  opt = type_new(w->ck, TY_OPT, elem, 0);
+        enum kind t = wire_type(w, opt), item = wire_type(w, elem);
+        if (w->ids + 2 > LOCALS)
             return false;
         uint32_t tmp = ++w->ids;
         counted = false;
         if (!record(w, e, LOOP, UNIT, 0, 0) || !expression(w, e->a)
-            || !record(w, e, BUILTIN, t, RECV_WORD, 1) || !record(w, e, LET, t, tmp, 0)
-            || !record(w, e, LOCAL, t, tmp, 0) || !record(w, e, FIELD, BOOL, 1, t)
-            || !record(w, e, LOOP_COND, UNIT, 0, 0) || !record(w, e, LOCAL, t, tmp, 0)
-            || !record(w, e, FIELD, INT, 2, t) || !record_binding(w, e, LET, INT))
+            || !(
+                elem == TY_INT ? record(w, e, BUILTIN, t, RECV_WORD, 1)
+                               : record_message(w, e, elem, t, false))
+            || !record(w, e, LET, t, tmp, 0) || !record(w, e, LOCAL, t, tmp, 0)
+            || !record(w, e, FIELD, BOOL, 1, t) || !record(w, e, LOOP_COND, UNIT, 0, 0)
+            || !record(w, e, LOCAL, t, tmp, 0) || !record(w, e, FIELD, item, 2, t)
+            || !record_binding(w, e, LET, item))
             return false;
     } else if (counted) {
         const struct node* range = &nodes[e->a];
@@ -1887,6 +1945,8 @@ static bool loop(struct writer* w, const struct node* e) {
     } else if (!body(w, block, true)) {
         return false;
     }
+    if (e->kind == N_FOR && !counted && w->ck->ntype[block] != TY_NEVER && !release(w, e, mark))
+        return false;
     w->depth = mark;
     w->loop_mark = saved;
     return record(w, e, counted ? END_FOR : END_LOOP, UNIT, 0, 0)
@@ -2974,12 +3034,14 @@ int export_program(
         if (native_validate((void*)(co + 1), ck, st, co))
             return 1;
         uint32_t arg = program_arg(ck, ck->root);
-        if ((ck->types[arg].kind == TY_WCHAN || ck->types[arg].kind == TY_RCHAN)
-            && ck->types[arg].a == TY_INT)
+        if (ck->types[arg].kind == TY_WCHAN || ck->types[arg].kind == TY_RCHAN)
             w.direction = ck->types[arg].kind == TY_WCHAN ? 1 : 2;
+        else if (ck->types[arg].kind == TY_CAP && ck->types[arg].a == CAP_MAILBOX)
+            w.direction = 3;
         else if (arg != TY_UNIT) {
             out_put(
-                ck->u->err, "unsupported native input: expected unit or a word channel at entry\n");
+                ck->u->err,
+                "unsupported native input: expected unit, Mailbox or channel at entry\n");
             return 1;
         }
         w.hs = (void*)(passes + run_pass_bytes(RUN_BUILD) - sizeof *w.hs);

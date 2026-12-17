@@ -539,7 +539,8 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     put s (aggregate.literal f s op.imm)
     return invoke f s p.builtin[id] 1 input.STR
   }
-  if id == input.WAIT_CELL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
+  if id == input.SEND_RECORD || id == input.RECV_RECORD || id == input.RECV_FLAT then return tasks.message f s p op
+  if id == input.SPLIT_MAILBOX || id == input.WAIT_CELL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
   if p.unpack != 0 then {
     let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.BLIT || id == input.SHA || id == input.AES || id == input.READ_BYTES || id == input.ATOMIC_LOAD || id == input.MEM_WRITE
     if read && !holder.unpack f s p (s.count - 1) then return false

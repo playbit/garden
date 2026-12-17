@@ -81,6 +81,38 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   true
 }
 
+-- One 16-bit entry per checked field, zero terminated unless full.
+-- The layout limits each field offset to the 4,000-byte payload.
+fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  var slots = arr 8 int
+  let flat = op.id == input.RECV_FLAT
+  var schema = 0
+  var length = 0
+  if flat then {
+    schema = take s
+    length = s.extra[s.count]
+  } else if !p.table.types[op.imm % 256].flat && !input.tasks.fields p.table op.imm slots then return false
+  var dst = 0
+  if flat || op.id == input.RECV_RECORD then {
+    let result = p.table.types[op.ty]
+    dst = aggregate.slot f s result.size
+    if !aggregate.transfer f s p op.ty dst 0 then return false
+    put s (aggregate.address f s dst p.table.fields[result.first + 1].offset)
+  }
+  put s (aggregate.literal f s p.table.types[op.imm % 256].size)
+  if flat then putwide s schema length else for i in 0..2 {
+    var word = 0
+    for j in 0..4 { word = word * 65536 + slots[i * 4 + 3 - j] }
+    put s (aggregate.literal f s word)
+  }
+  if !invoke f s p.builtin[op.id] (if flat then 4 else 5) BOOL then return false
+  if dst != 0 then {
+    aggregate.store_value f s dst (take s)
+    put s dst
+  }
+  true
+}
+
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
   if op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
@@ -91,7 +123,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   }
   let dst = aggregate.slot f s 16
   let payload = aggregate.address f s dst 8
-  if op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL then {
+  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL then {
     if !invoke f s symbol 1 input.STR then return false
     let tx = take s
     aggregate.store_value f s dst tx
