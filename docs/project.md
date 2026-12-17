@@ -126,6 +126,31 @@ leaves, opens the invitation again and sees what we drew.
 
 ## 2) Architecture
 
+One Garden can span many instances. Each machine starts a foundation.
+The foundation starts the selected root cell. The root receives the
+resources the installation supplies and chooses its children.
+
+```mermaid
+flowchart LR
+  subgraph garden["One Garden"]
+    direction LR
+    subgraph mac["Mac VM"]
+      direction TB
+      H[Desktop root cell] --- B[Bedrock] --- L[Linux kernel] --- V[Virtual hardware]
+    end
+    subgraph pi["RPi5-a"]
+      direction TB
+      M[Map root cell] --- P[Bedrock] --- K[Linux kernel] --- D[Physical hardware]
+    end
+  end
+```
+
+Each installation keeps its own store and [boot choice](system.md#reusable-boot-media).
+The two machines can share source and authorized data while running
+different software. A machine can change its root without reinstalling
+the foundation. The Pi is a target. The following diagram expands
+one desktop instance.
+
 **Bedrock is Garden's kernel.** It owns every cell, capability table,
 memory object and channel. On Linux, Bedrock runs as a single freestanding
 userspace process. The Linux kernel schedules the tasks and enforces the
