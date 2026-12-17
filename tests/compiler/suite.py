@@ -655,6 +655,7 @@ def run(compile):
     required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
     required.update(("lang.build_select", "lang.build_until"))
+    required.add("src.tests.compiler.owned_blocks.main")
     required.update(("lang.build_generic_types", "lang.build_letter", "lang.build_take"))
     required.update(("lang.build_chan", "lang.build_co", "lang.build_co_tags", "lang.build_const", "lang.build_global_wait",
                      "lang.build_long_names", "lang.build_print", "lang.build_stride", "tree.tree_builtins.cc.app.main",

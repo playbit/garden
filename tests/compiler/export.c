@@ -1921,7 +1921,6 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     }
     uint32_t params[FN_PARAMS_MAX], types[FN_PARAMS_MAX], positions[FN_PARAMS_MAX];
     uint32_t count = 0, p = nodes[source].a;
-    bool     owns = false;
     for (uint32_t a = nodes[n].b; a; a = nodes[a].next, p = nodes[p].next) {
         if (!list || depth == LOCALS)
             return false;
@@ -1944,11 +1943,9 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
             };
             continue;
         }
-        if (count == FN_PARAMS_MAX || (has_handle(w->st, t) && wire_type(w, t) != CAP)
-            || !value(w, a, t, true) || !transfer(w, a))
+        if (count == FN_PARAMS_MAX || !value(w, a, t, true)
+            || (!type_is_reference(ck, t) && !transfer(w, a)))
             return false;
-        if (has_handle(w->st, t))
-            owns = true;
         params[count] = p ? p : source; /* the implicit it */
         types[count] = t;
         positions[count++] = depth;
@@ -1970,6 +1967,16 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     w->return_from = captured && captured->outermost;
     w->local = slots;
     w->depth = depth;
+    uint32_t result = type_results(ck, ck->types[sig].b);
+    if (!captured)
+        result = type_subst(ck, result, gn->bindings);
+    uint32_t code = captured ? source : nodes[source].c;
+    bool     unit = w->inline_unit;
+    uint32_t floor = w->inline_floor;
+    w->inline_unit = result == TY_UNIT;
+    /* Captured slots remain owned by their lexical frame. Parameters
+     * belong to this invocation and leave with its local bindings. */
+    w->inline_floor = captured ? captured->depth : 0;
     /* The first argument was pushed first. Copy a sized argument onto
      * its parameter's stack only after all arguments have run. */
     while (count) {
@@ -1982,21 +1989,10 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
         slots[positions[count]] = ++w->ids;
         w->declared[w->ids] = type;
         w->destination[w->ids] = dest;
-        if (type == CAP)
-            w->held[w->ids] = w->ids;
-        if (!record(w, &nodes[param], LET, type, w->ids, 0))
+        if (!record(w, &nodes[param], LET, type, w->ids, 0)
+            || (!type_is_reference(ck, types[count]) && !retain(w, &nodes[param], w->ids)))
             return false;
     }
-    uint32_t result = type_results(ck, ck->types[sig].b);
-    if (!captured)
-        result = type_subst(ck, result, gn->bindings);
-    uint32_t code = captured ? source : nodes[source].c;
-    bool     unit = w->inline_unit;
-    uint32_t floor = w->inline_floor;
-    w->inline_unit = result == TY_UNIT;
-    if (owns && !w->inline_unit)
-        return false;
-    w->inline_floor = captured ? captured->depth : 0;
     if ((w->inline_unit && !record(w, &nodes[n], INLINE_SCOPE, UNIT, 0, 0))
         || !(
             nodes[code].kind == N_BLOCK ? block(w, code, result, 0) : branch_value(w, code, result))
