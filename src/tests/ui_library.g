@@ -755,6 +755,7 @@ fn view = {
 }
 
 -- The views of the cases a review found.
+-- The outer row makes the inner list 100 high despite maxh.
 fn more = {
   use std.ui std.scene std.ui.image
   match mode {
@@ -1258,7 +1259,11 @@ fn more = {
     }
     11 => {
       ui.list 20 { w = 300, h = 240 } 1000 100 { i =>
-        ui.box { color = u64 (100 + i) } {
+        if i == 1 then {
+          ui.list 22 { w = ui.FILL, h = ui.FILL, maxh = 5 } 100 5 { j =>
+            ui.box { color = u64 (3000 + j) } { }
+          }
+        } else ui.box { color = u64 (100 + i) } {
           if i == 0 then {
             ui.list 21 { w = 100, h = 60 } 3 24 { j => ui.box { color = u64 (50 + j) } { } }
           }
@@ -1672,7 +1677,7 @@ fn finds = {
   for i in 0..count {
     if !records[i].remove && records[i].n.kind == std.scene.Group && records[i].n.h == 240 then outer = records[i].n.contenth
   }
-  assert outer == 100000
+  assert outer == 100000 && (colored 3019).y == 95
   print "ui_library: a row asked into view in a new list is in view, a list scrolled past its rows describes the " few " it has, and a list of a million rows stops where the scene's numbers do\n"
 }
 
