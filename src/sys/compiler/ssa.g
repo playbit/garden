@@ -526,6 +526,7 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
+  if id >= input.MEM_CREATE && id <= input.TRY_MAP then return memory.lower f s p op
   if id >= input.BLIT && id <= input.FENCE then return bytes.lower f s p op
   if id == input.ASSERT || id == input.TRY then {
     let cond = take s
@@ -890,7 +891,7 @@ fn available f ref Func, dom ref Dom, id int, block int, limit int -> bool = {
 fn checked v Value -> bool = input.integer v.ty && (v.op == ADD || v.op == SUB || v.op == MUL || v.op == CONVERT || (v.op == DIV || v.op == REM) && input.signed v.ty)
 
 fn validtype f ref Func, v Value -> bool = {
-  if v.op == CALL then return (input.scalar v.ty || v.ty == MEM || v.ty == PTR) && f.values[v.d].ty == MEM
+  if v.op == CALL then return (input.wordvalue v.ty || v.ty == MEM || v.ty == PTR) && f.values[v.d].ty == MEM
   let x = f.values[v.a].ty
   let y = f.values[v.b].ty
   let t = v.ty
@@ -899,8 +900,8 @@ fn validtype f ref Func, v Value -> bool = {
   if k == OFFSET then return f.entry == 0 && t == PTR && x == PTR && v.imm >= 0
   if k == NEXT then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0 && f.values[v.b].op == READ
   if k == ELEMENT || k == SPAN then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0
-  if k == READ then return f.entry == 0 && x == PTR && f.values[v.c].ty == MEM && (input.scalar t || t == PTR)
-  if k == UPDATE then return f.entry == 0 && x == PTR && (input.scalar y || y == PTR) && f.values[v.d].ty == MEM && t == MEM
+  if k == READ then return f.entry == 0 && x == PTR && f.values[v.c].ty == MEM && (input.wordvalue t || t == PTR)
+  if k == UPDATE then return f.entry == 0 && x == PTR && (input.wordvalue y || y == PTR) && f.values[v.d].ty == MEM && t == MEM
   if k == GLOBAL then return f.entry == 0 && t == PTR && v.imm >= 0
   if k == DATA then return f.entry == 0 && t == PTR && v.imm >= 0
   if k == EXTEND then return t == INT && (x == I32 || x == BYTE)
@@ -911,7 +912,7 @@ fn validtype f ref Func, v Value -> bool = {
   if k == ALIGNED then return f.entry == 0 && t == BOOL && x == PTR && (v.imm == 2 || v.imm == 4 || v.imm == 8)
   if k == BARRIER || bytes.atomic k then return bytes.valid f v
   if k == ARG then {
-    if f.entry == 0 then return v.block == 1 && v.imm >= 0 && (input.scalar t || t == PTR)
+    if f.entry == 0 then return v.block == 1 && v.imm >= 0 && (input.wordvalue t || t == PTR)
     if v.imm < 0 || v.imm > (if f.separate then 3 else 2) || v.block != 1 || v.a != 0 then return false
     if v.imm >= 2 then return t == INT
     if v.imm == 1 && f.entry == 3 then return t == BYTE
@@ -921,10 +922,10 @@ fn validtype f ref Func, v Value -> bool = {
   if k == DISTANCE then return f.entry == 0 && x == PTR && y == PTR && t == INT
   if k == CONST then return v.a == 0 && (input.fits t v.imm || f.entry == 0 && t == PTR && v.imm == 0)
   if k == INIT then return v.a == 0 && t == MEM && v.block == 1
-  if k == PHI then return x == t && y == t && (input.scalar t || t == PTR || t == MEM)
+  if k == PHI then return x == t && y == t && (input.wordvalue t || t == PTR || t == MEM)
   if k == LOAD then return x == PTR && y == INT && f.values[v.c].ty == MEM && t == BYTE
   if k == STORE then return x == PTR && y == INT && f.values[v.c].ty == BYTE && f.values[v.d].ty == MEM && t == MEM
-  if k >= EQ && k <= GE then return x == y && (input.numeric x || (x == BOOL || f.entry == 0 && x == PTR) && k <= NE) && t == BOOL
+  if k >= EQ && k <= GE then return x == y && (input.numeric x || (x == BOOL || f.entry == 0 && (x == PTR || x == input.CAP)) && k <= NE) && t == BOOL
   if k == FNEG then return x == t && y == 0 && input.floating t
   if k == ADD || k >= SUB && k <= REM then return x == t && y == t && input.numeric t && (k != REM || input.integer t)
   if k >= BITAND && k <= SHR then return x == t && y == t && input.unsigned t

@@ -61,7 +61,25 @@ def roots(compile):
     assert compile(data) == compile(data)
 
 
+def handles(compile):
+    path = BUILD / "memory.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/memory.g", path], check=True)
+    data = path.read_bytes()
+    # A moved binding can only hold zero. Changing slice u64 into
+    # slice cap must also be rejected, despite the identical alignment.
+    bad = bytearray(data)
+    i = next(i for i in range(8, len(data), 16) if data[i:i + 2] == bytes((4, 15)))
+    bad[i + 8] = 1
+    compile(bad, "bad checked operation")
+    bad = bytearray(data)
+    i = next(i for i in range(8, len(data), 16) if data[i:i + 2] == bytes((52, 12)))
+    bad[i + 1] = 15
+    compile(bad, "bad builtin")
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
+    handles(compile)
     roots(compile)
     layouts(compile)
     floats(compile)

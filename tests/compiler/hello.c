@@ -150,11 +150,15 @@ void app_failure(
         case 27:           text(" std.atomic.add out of bounds\n"); break;
         case 28:           text(" std.atomic.swap out of bounds\n"); break;
         case 29:           text(" std.atomic.cas out of bounds\n"); break;
+        case 38:           text(" clone failed\n"); break;
+        case 39:           text(" drop failed\n"); break;
+        case 40:           text(" memcreate failed\n"); break;
         case 41:           text(" std.atomic.load misaligned\n"); break;
         case 42:           text(" std.atomic.store misaligned\n"); break;
         case 43:           text(" std.atomic.add misaligned\n"); break;
         case 44:           text(" std.atomic.swap misaligned\n"); break;
         case 45:           text(" std.atomic.cas misaligned\n"); break;
+        case 46:           text(" map failed\n"); break;
         case 4 + 256 * 1:  text(" int out of range\n"); break;
         case 4 + 256 * 2:  text(" byte out of range\n"); break;
         case 4 + 256 * 6:  text(" i32 out of range\n"); break;
@@ -201,4 +205,51 @@ void app_print_float(uint64_t bits) {
     while (n > 1 && digits[n - 1] == '0')
         n--;
     app_print_bytes(digits, n);
+}
+
+/* Capability zero is the moved or refused state, never a live handle.
+ * The guest compiler emits each checked drop and diagnoses its own site. */
+int64_t app_mem_create(int64_t size) {
+    int64_t h = cell_mem_create((uint64_t)size);
+    return h > 0 ? h : 0;
+}
+
+int64_t app_mem_size(int64_t handle) {
+    return hcall(SYS_OP_MEM_MAP, (uint64_t)handle, 0, 0, 0, 0, 0);
+}
+
+int64_t app_mem_read(int64_t h, int64_t off, uint8_t* data, int64_t size) {
+    return cell_mem_copy(h, off, data, size, SYS_RIGHT_READ);
+}
+
+int64_t app_mem_write(int64_t h, int64_t off, uint8_t* data, int64_t size) {
+    return cell_mem_copy(h, off, data, size, SYS_RIGHT_WRITE);
+}
+
+/* Same pair return as a G slice. Typed views require whole elements
+ * and write access. A typed slice only requires read access. */
+struct app_view {
+    void*   data;
+    int64_t len;
+};
+
+struct app_view app_mem_map(int64_t handle, uint64_t stride, int64_t mode) {
+    cell_assert(stride > 0 && mode >= 0 && mode <= 2);
+    struct sys_mem_info info;
+    void*               p = cell_mem_map(handle, &info);
+    uint32_t            rights = mode == 1 ? SYS_RIGHT_READ | SYS_RIGHT_WRITE : SYS_RIGHT_READ;
+    if (!p || (mode && ((info.rights & rights) != rights || info.size % stride)))
+        return (struct app_view){ 0 };
+    return (struct app_view){ p, (int64_t)(info.size / stride) };
+}
+
+int64_t app_cap_clone(int64_t h) {
+    int64_t copy = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    if (copy == SYS_E_RIGHTS)
+        copy = cell_cap_clone(h, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
+    return copy > 0 ? copy : 0;
+}
+
+int64_t app_cap_drop(int64_t h) {
+    return h <= 0 || cell_cap_drop(h) == 0;
 }

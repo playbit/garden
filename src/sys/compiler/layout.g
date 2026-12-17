@@ -19,7 +19,9 @@ type Type = rec
   first int,
   count int,
   size int,
-  alignment int
+  alignment int,
+  plain bool,
+  flat bool
 
 type Table = rec
   types arr 256 Type,
@@ -45,6 +47,9 @@ fn round n int, a int -> int = (n + a - 1) / a * a
 -- Return 0 for an unresolved component, -1 for an invalid layout.
 -- The first field is the tag. Alternatives share the payload,
 -- so an individual field may overlap one in another alternative.
+-- Mapping arbitrary bytes is stricter than storing a checked value.
+-- For example, bool has an invalid representation, and a capability
+-- may never be manufactured from bytes or exported as a number.
 fn resolve t ref Table, id int -> int = {
   let item = ref t.types[id]
   if dynamic t id then {
@@ -103,14 +108,21 @@ fn resolve t ref Table, id int -> int = {
   }
   if item.size != round n a then return -1
   item.alignment = a
+  item.plain = item.size > 0 && (item.kind == RECORD && item.count > 0 || item.kind == ARRAY)
+  item.flat = item.plain || item.kind == VARIANT || item.kind == BUFFER || item.kind == RECORD
+  for i in item.first..item.first + item.count {
+    let child = t.types[t.fields[i].ty]
+    if !child.plain then item.plain = false
+    if !child.flat then item.flat = false
+  }
   1
 }
 
 fn read t ref Table, data str -> bool = {
   for i in 1..FIRST {
-    if input.scalar i then {
+    if input.wordvalue i then {
       let n = input.width i / 8
-      t.types[i] = Type { size = n, alignment = n }
+      t.types[i] = Type { size = n, alignment = n, plain = input.numeric i, flat = input.scalar i }
     }
   }
   t.types[input.STR] = Type { size = 16, alignment = 8 }

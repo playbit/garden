@@ -30,5 +30,5 @@ fn valid s ref Check, table ref layout.Table, op Op -> bool = {
   if id == ATOMIC_ADD || id == ATOMIC_SWAP then return n == 3 && integer t && pop s t && pop s INT
   if id == ATOMIC_CAS then return t == BOOL && integer n && pop s n && pop s n && pop s INT
   if id == ATOMIC_STORE then return t == UNIT && integer n && pop s n && pop s INT
-  id == WRITE_BYTES && t == UNIT && layout.valid table n && (scalar n || layout.aggregate table n) && pop s n && pop s INT
+  id == WRITE_BYTES && t == UNIT && layout.valid table n && table.types[n].flat && pop s n && pop s INT
 }

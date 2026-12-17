@@ -32,6 +32,7 @@ const U32 int = 11
 const U64 int = 12
 const F32 int = 13
 const F64 int = 14
+const CAP int = 15
 const FN int = 1
 const PARAM int = 2
 const ENDFN int = 3
@@ -137,6 +138,17 @@ const ATOMIC_ADD int = 27
 const ATOMIC_SWAP int = 28
 const ATOMIC_CAS int = 29
 const FENCE int = 30
+const MEM_CREATE int = 31
+const MEM_SIZE int = 32
+const MEM_READ int = 33
+const MEM_WRITE int = 34
+const MEM_MAP int = 35
+const MAP_TYPED int = 36
+const MAP_SLICE int = 37
+const CAP_CLONE int = 38
+const CAP_DROP int = 39
+const TRY_CREATE int = 40
+const TRY_MAP int = 41
 
 fn signed t int -> bool = t == INT || t == I32 || t == I16 || t == I8
 fn unsigned t int -> bool = t == BYTE || t >= U16 && t <= U64
@@ -144,10 +156,12 @@ fn integer t int -> bool = signed t || unsigned t
 fn floating t int -> bool = t == F32 || t == F64
 fn numeric t int -> bool = integer t || floating t
 fn scalar t int -> bool = numeric t || t == BOOL
-fn width t int -> int = if t == INT || t == U64 || t == F64 then 64 else if t == I32 || t == U32 || t == F32 then 32 else if t == I16 || t == U16 then 16 else 8
+fn wordvalue t int -> bool = scalar t || t == CAP
+fn width t int -> int = if t == CAP || t == INT || t == U64 || t == F64 then 64 else if t == I32 || t == U32 || t == F32 then 32 else if t == I16 || t == U16 then 16 else 8
 
 -- Imm is the bit pattern for a u64. Narrow integers are canonical.
 fn fits t int, x int -> bool = {
+  if t == CAP then return x == 0
   if t == BOOL then return x == 0 || x == 1
   if floating t then return t == F64 || x >= 0 && x <= 0xffffffff
   if !integer t then return false
@@ -190,7 +204,7 @@ type Program = rec
   trim int,
   rootread int,
   commit int,
-  builtin arr 23 int,
+  builtin arr 40 int,
   printers arr 15 int,
   output int,
   quit int
@@ -285,8 +299,10 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id >= WALLTIME && id <= FENCE then {
-    if !bytes.valid s p.table x then return false
+  if id >= WALLTIME && id <= TRY_MAP then {
+    if id <= FENCE then {
+      if !bytes.valid s p.table x then return false
+    } else if !memory.valid s p.table x then return false
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
       s.height = s.height + 1

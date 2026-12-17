@@ -19,6 +19,7 @@ LANG = Path("lang/test")
 EXPORT = hello.BUILD / "export"
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
+WRITE_FAULT = "bedrock: cell 0: fault ..."
 
 
 @dataclass
@@ -102,6 +103,19 @@ def scalars():
 fn main = {{ trap {value} }}
 ''')
         yield Case("scalar." + name, (path,), ("before", "trap:2 " + msg, FAULT))
+
+
+def memory():
+    for name in ("memory", "releases", "moves"):
+        path = Path(f"tests/compiler/{name}.g")
+        yield Case("memory." + name, (path,), markers(path, "run"))
+    for name, code, error in [
+        ("create", "let _ = try memcreate 4097", "1 memcreate failed"),
+        ("map", "let m = try memcreate 4096; let _ = try map arr 3 byte m", "2 map failed"),
+    ]:
+        path = OUT / f"memory.{name}.g"
+        path.write_text(f"fn main = {{ {code} }}\n")
+        yield Case("memory." + name, (path,), ("main:" + error, FAULT))
 
 
 def byte_ops():
@@ -215,7 +229,8 @@ def boots(binaries, expected):
 
 
 def observe(elf, expected):
-    fault = expected[-1] in (FAULT, PANIC)
+    fault = {FAULT: "BRK instruction", PANIC: "BRK instruction",
+             WRITE_FAULT: "data abort, lower EL"}.get(expected[-1])
     log = hello.run(elf, fault)
     elf.with_suffix(".log").write_text(log)
     bounds = None
@@ -230,11 +245,20 @@ def observe(elf, expected):
 
 
 def output(log, expected, main_bounds=None):
-    fault = expected[-1] in (FAULT, PANIC)
+    fault = expected[-1] in (FAULT, PANIC, WRITE_FAULT)
     start = re.search(r"^bedrock: cell 0: /garden/.* shared\n", log, re.M)
     assert start, log
     text, sep, rest = log[start.end():].partition("bedrock: cell 0: ")
-    assert sep and rest.startswith("fault: BRK" if fault else "exit 0:"), rest
+    if expected[-1] == WRITE_FAULT:
+        # tests.read_only writes through a clone. Check the write permission
+        # fault and the mapped window even when the store was inlined.
+        assert sep and rest.startswith("fault: data abort, lower EL\n"), rest
+        record = re.search(r"esr=(0x[0-9a-f]+) elr=0x[0-9a-f]+ far=(0x[0-9a-f]+)", rest)
+        assert record, rest
+        syndrome, address = (int(x, 16) for x in record.groups())
+        assert syndrome == 0x9200004f and 0x8000000000 <= address < 0xc000000000, record
+    else:
+        assert sep and rest.startswith("fault: BRK" if fault else "exit 0:"), rest
     if expected[-1] == PANIC:
         pc = int(re.search(r"elr=(0x[0-9a-f]+)", rest)[1], 16)
         assert main_bounds and main_bounds[0] <= pc < main_bounds[1], (hex(pc), main_bounds)
@@ -287,7 +311,7 @@ def test(case, compile, row):
 def run(compile):
     OUT.mkdir(parents=True, exist_ok=True)
     rows = {}
-    for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *layouts()]:
+    for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *memory(), *layouts()]:
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output))
         if case.output:
@@ -299,7 +323,7 @@ def run(compile):
             print("FAILED", case.name, str(e)[-900:], flush=True)
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    for group in ("lang", "tree", "src", "scalar", "float", "bytes", "layout"):
+    for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "layout"):
         items = [row for name, row in rows.items() if name.startswith(group + ".")]
         print(group, len(items), "negative", sum(r["negative"] for r in items),
               "runnable", sum(r["runnable"] for r in items),
@@ -327,7 +351,9 @@ def run(compile):
                      "tree.hash_bare_a.cc.app.main", "tree.hash_bare_b.cc.app.main"))
     required.update(("src.tests.settings.main", "src.tests.counter.main", "src.tests.uncommitted.main",
                      "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
-    required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "layout.")))
+    required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))
+    required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
+    required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "memory.", "layout.")))
     required.update(name for name, r in rows.items() if r["negative"])
     assert not [n for n, r in rows.items() if r["status"] == "failed"], report
     missing = [n for n in sorted(required) if n not in rows or rows[n]["status"] == "unsupported"]
