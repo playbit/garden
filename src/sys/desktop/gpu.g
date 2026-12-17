@@ -14,7 +14,8 @@
 -- curve and are linearized by the texture load. HDR texels and scene
 -- colors are already linear P3. Premultiply each sample before the
 -- weighted sum. Encode straight color and premultiply for blending.
--- After the cursor, resolve the half-float frame back to linear P3.
+-- An encoded P3 drawable is itself the blending target. Resolve to
+-- linear P3 only for a linear surface, the memory Display or a capture.
 --
 -- A resource becomes a texture once for each client that sent it, from
 -- that client's own object, before the first frame after its hash was
@@ -53,6 +54,7 @@
 type Scene = rec
   onsurface bool,
   fitted bool,
+  encoded bool,
   width u32,
   height u32,
   scale u32,
@@ -113,6 +115,7 @@ fn start g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
 -- target start made, and nothing while the display sleeps: a size said
 -- then is the wake's (cell/gpu.h). True when the surface was fitted: the
 -- scene's size in units is then width and height divided by scale.
+-- A top-level blend or blur samples the frame drawn so far.
 fn fit g ref std.wgpu.Gpu -> bool = {
   use std.wgpu
   if !scene.onsurface || g.window.asleep then return false
@@ -120,7 +123,10 @@ fn fit g ref std.wgpu.Gpu -> bool = {
   let h = g.window.height
   let scale = g.window.scale
   if scene.fitted && w == scene.width && h == scene.height && scale == scene.scale then return false
-  wgpu.surface.configure g scene.surface wgpu.SurfaceConfiguration { scene.device, wgpu.EdrLinearP3, wgpu.TEXTURE_RENDER_ATTACHMENT, w, h, wgpu.ALPHA_OPAQUE, wgpu.PRESENT_FIFO }
+  scene.encoded = wgpu.surface.supports g.window wgpu.EdrP3
+  let mode = if scene.encoded then wgpu.EdrP3 else wgpu.EdrLinearP3
+  let usage = wgpu.TEXTURE_RENDER_ATTACHMENT + (if scene.encoded then wgpu.TEXTURE_TEXTURE_BINDING else 0)
+  wgpu.surface.configure g scene.surface wgpu.SurfaceConfiguration { scene.device, mode, usage, w, h, wgpu.ALPHA_OPAQUE, wgpu.PRESENT_FIFO }
   scene.fitted = true
   scene.width = w
   scene.height = h
@@ -155,19 +161,21 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
     texture = wgpu.surface.getcurrenttexture g scene.surface
     view = wgpu.texture.createview g texture
   }
-  if scene.inkw != u32 s.w || scene.inkh != u32 s.h then {
+  let direct = tosurface && scene.encoded
+  if !direct && (scene.inkw != u32 s.w || scene.inkh != u32 s.h) then {
     if scene.inkw != 0 then paint.release g scene.ink
     scene.inkw = u32 s.w
     scene.inkh = u32 s.h
     scene.ink = paint.target g scene.inkw scene.inkh
   }
-  std.scene.store.draw g fonts f.frame s scene.ink.view
+  let ink = if direct then view else scene.ink.view
+  std.scene.store.draw g fonts f.frame s ink
   if f.cursor then {
-    if !paint.room 1 then paint.part g scene.ink.view
+    if !paint.room 1 then paint.part g ink
     paint.image paint.Clip { 0, 0, f32 f.w, f32 f.h, 0 } { x = f.px, y = f.py, w = 11, h = 19 } paint.Source { 0, 0, 11, 19 } scene.cursor.group 0
   }
-  paint.part g scene.ink.view
-  paint.present g scene.ink view
+  paint.part g ink
+  if !direct then paint.present g scene.ink view
   if tosurface then {
     wgpu.texture_view.release g view
     wgpu.surface.present g scene.surface

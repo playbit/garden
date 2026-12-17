@@ -11,12 +11,18 @@ fn main startup cap Mailbox = std.wgpu.runsurface startup { g surface =>
     let adapter = try wgpu.requestadapter g
     let device = try wgpu.adapter.requestdevice g adapter
     sample g s device wgpu.EdrLinearP3
+    if wgpu.surface.supports g.window wgpu.EdrP3 then {
+      assert wgpu.surface.format wgpu.EdrP3 == wgpu.FORMAT_RGBA16FLOAT
+      sample g s device wgpu.EdrP3
+      sample g s device wgpu.EdrLinearP3
+      print "presentation: encoded P3 and a switch back to linear P3 passed\n"
+    }
     refuseconfig g s device wgpu.FORMAT_BGRA8UNORM 1000000
     sample g s device wgpu.SdrSrgb
     let bgra8unormsrgb = u32 0x1C
     refuseconfig g s device bgra8unormsrgb g.window.width
     sample g s device wgpu.EdrLinearP3
-    print "presentation: both modes and a switch back passed\n"
+    print "presentation: SDR and a switch back to EDR passed\n"
   } else {
     assert g.window.modes == 0 && g.window.headroom == 0.0
     print "presentation: no surface, modes or headroom\n"
@@ -53,7 +59,9 @@ fn refuseconfig g ref std.wgpu.Gpu, surface std.wgpu.Surface, device std.wgpu.De
 fn sample g ref std.wgpu.Gpu, surface std.wgpu.Surface, device std.wgpu.Device, mode std.wgpu.PresentationMode = {
   use std.wgpu
   let queue = wgpu.device.getqueue g device
-  wgpu.surface.configure g surface { device = device, mode = mode, width = g.window.width, height = g.window.height, usage = wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
+  var usage = wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC
+  if mode == wgpu.EdrP3 then usage = usage + wgpu.TEXTURE_TEXTURE_BINDING
+  wgpu.surface.configure g surface { device = device, mode = mode, width = g.window.width, height = g.window.height, usage = usage }
   loop { if let tick = wgpu.tick g then { if tick.drawable then break } else wgpu.wake g }
   let texture = wgpu.surface.getcurrenttexture g surface
   let view = wgpu.texture.createview g texture

@@ -27,7 +27,7 @@ and what is open.
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
 | Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
 | Renderer | One pipeline of the painter's own, 128-byte float instances: a box with radii, fill and border, an outline. An effect has a pipeline of its own, built when it is first drawn (3.7). Glyph runs and emoji have their own paths | `std.paint`, `std.fx` |
-| Target | Premultiplied extended Display P3, encoded for composition and linear for output, `RGBA16Float` | m7.md 7 |
+| Target | Premultiplied extended Display P3, encoded for composition and Mac presentation, linear for capture, `RGBA16Float` | m7.md 7 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
 | Structure | Three layers (3.1): the painter, the scenes with their resources and walk, and the host with its clients and protocol. A cell's scenes are named by index and share one table of resources | `std.paint`, `std.scene.store`, `std.scene.host` |
@@ -378,8 +378,10 @@ alpha and coverage. The transfer curve mirrors around zero and extends
 above white. Source-over, group opacity and backdrop blur all operate on
 premultiplied encoded components. Alpha stays linear. Half white over
 black gives encoded 0.5 (linear 0.214). Image filtering still averages
-premultiplied linear texels before encoding. A final pass converts the
-frame back to premultiplied linear P3 for display and capture.
+premultiplied linear texels before encoding. On a Mac the compositor can
+draw straight into a readable encoded P3 drawable, including when a blur
+or blend samples earlier layers. Linear surfaces, the memory Display and
+inspector captures still get a final conversion to premultiplied linear P3.
 
 [W3C blend functions](https://www.w3.org/TR/compositing-1/#blending)
 operate on straight encoded components in the overlap. Soft Light follows

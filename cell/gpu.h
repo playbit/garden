@@ -299,11 +299,14 @@ struct gpu_open {
  * configure does not come before. The other bits of flags are 0, and a
  * client ignores them. */
 #define GPU_SURFACE_ASLEEP 1u /* the display sleeps */
-/* Presentation modes advertised to the owner. For each mode the client
- * selects its texture format in Dawn's SurfaceConfigure. The host supplies
- * the matching color space and dynamic range before handing out drawables. */
+/* SurfaceConfigure selects the advertised mode in its format field. The
+ * host installs the corresponding color space before giving out drawables. */
 #define GPU_MODE_SDR_SRGB      1u /* BGRA8Unorm, display-encoded sRGB, SDR */
 #define GPU_MODE_EDR_LINEAR_P3 2u /* RGBA16Float, extended linear Display P3, EDR */
+#define GPU_MODE_EDR_P3        4u /* RGBA16Float, encoded extended Display P3, EDR */
+/* Garden's SurfaceConfigure-only tag. The host substitutes RGBA16Float
+ * before calling Dawn. Textures, views and pipelines use the real format. */
+#define GPU_SURFACE_FORMAT_EDR_P3 0x47440001u
 struct gpu_surface {
     uint32_t width; /* in the screen's pixels, as height is */
     uint32_t height;

@@ -7,8 +7,12 @@ fn supports window Window, mode PresentationMode -> bool = window.modes & u32 mo
 -- Render pipelines targeting this mode use the same format as the drawable.
 fn format mode PresentationMode -> u32 = match mode {
   SdrSrgb => FORMAT_BGRA8UNORM
-  EdrLinearP3 => FORMAT_RGBA16FLOAT
+  EdrLinearP3 | EdrP3 => FORMAT_RGBA16FLOAT
 }
+
+-- Only SurfaceConfigure distinguishes encoded P3 from linear P3.
+-- GPU_SURFACE_FORMAT_EDR_P3 in cell/gpu.h.
+const SURFACE_FORMAT_EDR_P3 u32 = 0x47440001
 
 -- SurfaceConfigureTransfer and WGPUSurfaceConfigurationTransfer: the
 -- surface's textures from here on, as config says. A configure takes
@@ -22,8 +26,9 @@ fn configure g ref Gpu, surface Surface, config SurfaceConfiguration = {
   g.surfacedevice = config.device.id
   g.stale = g.asked || g.ticked
   let usage = if config.usage == 0 then TEXTURE_RENDER_ATTACHMENT else config.usage
+  let wireformat = if config.mode == EdrP3 then SURFACE_FORMAT_EDR_P3 else format config.mode
   put Head { 64, CmdSurfaceConfigure, surface.id } 16
-  put SurfaceConfigDesc { device = config.device.id, format = format config.mode, usage = usage, width = config.width, height = config.height, alphamode = config.alphamode, presentmode = config.presentmode } 48
+  put SurfaceConfigDesc { device = config.device.id, format = wireformat, usage = usage, width = config.width, height = config.height, alphamode = config.alphamode, presentmode = config.presentmode } 48
 }
 
 -- SurfaceGetCurrentTextureTransfer: the texture of the frame the program
