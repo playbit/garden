@@ -652,10 +652,27 @@ garden halt
 The gateway also serves a managed VM after `garden activate "$desktop"`.
 A ping can succeed while the display sleeps. Confirmation still waits
 for Home's frame. With the matching local gateway, use `garden src build`
-and `garden start HASH LABEL [client]` on this boot. Staging and activation
-still require the management boot. With `buildport=0`, an edited gateway
-or a different build-cache key, the desktop keeps inspection, Source
-and halt without application management.
+and `garden start HASH LABEL [client]` on this boot. With `buildport=0`,
+an edited gateway or a different build-cache key, the desktop keeps
+inspection, Source and halt without application management.
+
+After the activated desktop confirms, an operator can stage the next
+system without stopping it. Resolve the entry at the reviewed commit with
+`garden src hash COMMIT system.main`. Use the first hash from that output.
+Inspect current and trial before approving the replacement with the
+`if=` value printed by `roots`.
+
+```sh
+garden roots SOURCE_HASH
+garden stage SOURCE_HASH if=REVIEW_HASH
+```
+
+This replaces trial only. If the selection or either header changed, review both again.
+The running system needs the verified compiler grant and local bootstrap
+bytes. Explicit trials and recovery boots cannot replace themselves.
+Activation still requires the management boot. Run
+`python3 tests/live-stage.py` for stale approval, a moving ref, authority
+checks, collection and an offline boot of the staged system.
 
 Run `python3 tests/desktop-start.py` after `gmake` for a cold client start,
 explicit cache hit, edit and replacement, failed build, reboot, vault-backed

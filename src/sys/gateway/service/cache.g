@@ -10,6 +10,7 @@ const GOOD u32 = 18
 const ROOTS u32 = 19
 const RETIRE u32 = 32
 const STAGE_SOURCE u32 = 35
+const INIT_STAGE_IF u32 = 1
 const ROOT u32 = 112
 
 -- Rows in init's shared listing. Binary and pin records use the same
@@ -90,7 +91,7 @@ fn request kind u32, b str -> Request = {
   } else if kind == STAGE then {
     q.kind = INIT_STAGE
     std.blit q.hash b[0..32]
-    std.blit q.initHash b[32..64]
+    std.blit q.secondHash b[32..64]
     let n = length b[64..1088]
     if n == 1024 then return Request { }
     std.blit q.name[0..n] b[64..64 + n]
@@ -105,6 +106,10 @@ fn request kind u32, b str -> Request = {
   } else if kind == STAGE_SOURCE then {
     q.kind = INIT_STAGE_SOURCE
     std.blit q.hash b[0..32]
+    if b.len == 64 then {
+      q.flags = INIT_STAGE_IF
+      std.blit q.secondHash b[32..64]
+    }
   } else {
     q.kind = if kind == u32 std.gateway.MsgBinaries then INIT_BINARIES else match kind {
       COLLECT => INIT_COLLECT
@@ -132,7 +137,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     GOOD => size == 0
     ROOTS => size == 0
     RETIRE => size > 0 && size < 232
-    STAGE_SOURCE => size == 32
+    STAGE_SOURCE => size == 32 || size == 64
     _ => return false
   }
   if !ok then {

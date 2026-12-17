@@ -1487,6 +1487,7 @@ struct RootInfo { // struct agent_root: a slot without its binaries
     let root: String, bedrock: String, initBinary: String // hashes
     let bedrockSize: UInt64, initSize: UInt64
     let sourceRoot: Bool
+    let header: ArraySlice<UInt8>
     let words: String // the line
     var name: String { slot < slotNames.count ? slotNames[slot] : "slot \(slot)" }
     var lines: [String] {
@@ -1512,7 +1513,7 @@ func parseRoot(_ p: [UInt8]) throws -> RootInfo {
                     attempts: u32(h[24..<28]),
                     root: hashHex(h[48..<80]), bedrock: hashHex(h[80..<112]), initBinary: hashHex(h[112..<144]),
                     bedrockSize: u64(h[32..<40]), initSize: u64(h[40..<48]),
-                    sourceRoot: sourceRoot,
+                    sourceRoot: sourceRoot, header: h,
                     words: sourceRoot ? hashHex(h[264..<296]) + " " + hashHex(h[296..<328]) : String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
 }
 
