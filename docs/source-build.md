@@ -331,6 +331,10 @@ later collected. The ordinary start checks still apply.
 
 ## Where A8g and G2 meet
 
+This is the current protocol. [G4](source_plan.md#retiring-the-executable-catalog)
+will pass a [verified reference](system.md#executable-lifetime) from
+preparation to spawn while retaining the authenticated build cache.
+
 A8g's `prog=<binary>` publishes a target on a test boot. Bedrock
 copies the binary into private Memory, validates its `GRNPRG4` trailer
 and refuses duplicate code hashes. A child's `CELL_SPAWN` resolves the

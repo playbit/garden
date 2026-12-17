@@ -170,6 +170,67 @@ Spawning `home` beneath `#system` and independently starting
 the chain across [replacement](source.md#replacing-an-app), recovery and
 rollback. Never reconstruct it from the printed name.
 
+## Executable lifetime
+
+**Design target for G4.** A program is a value. Its executable is a
+resource. Running it creates a cell. The number of different programs
+run since boot should have no bearing on whether the next one can run.
+Today's [program catalog](source-build.md#where-a8g-and-g2-meet) keeps
+every published image until shutdown. [Removal plan](source_plan.md#retiring-the-executable-catalog)
+
+I edit Music Box fifty times while a friend keeps the first version
+running. After collection that version can still start its original
+export worker. Stopping a test cell releases its references even if
+my editor remains open. Keeping Sunday Morning for tomorrow retains the
+[opening function and assets](sharing_plan.md#opening-software-received-from-another-garden)
+even if every disposable build is evicted.
+
+| What I have | What it keeps |
+|---|---|
+| Source hash H or typed `prog` value P | An identity. Copying either creates no pin, grant or allocation for executable bytes. |
+| A prepared launch | The verified image B selected for this start, its runtime, asset bindings and access to required dependencies until admission or abandonment. |
+| A running cell | Its own references for as long as it runs. A child can outlive its parent. |
+| A resident cache entry | An optional reference for reuse. Eviction drops only that reference. |
+
+```mermaid
+sequenceDiagram
+    participant L as Home
+    participant R as Trusted preparation
+    participant B as Bedrock
+    participant M as Music Box
+    L->>R: Entry H and expected OpenFile declaration
+    R->>R: Check H, reuse or build B for code P and toolchain T
+    R-->>L: Authorized reference to the selected executable
+    L->>B: Reference, expected argument type and scoped OpenFile
+    B->>M: Retain image and assets, deliver argument
+    B-->>L: Cell
+    L->>L: Release temporary reference
+```
+
+Keep ordinary `spawn prog` syntax and the 32-byte code identity. A
+system that supports dynamic lookup can supply a resolver over an
+ordinary Channel. A fixed system can supply its verified dependencies
+at startup and close the initial reader. Neither requires publishing
+images into a machine-wide table. A caller with H keeps that selection
+for inspection and saving. Two source revisions can share P.
+
+**Preparation** binds a trusted result to the exact immutable bytes.
+Freezing caller-written Memory alone cannot authorize execution under a
+claimed P. Keep image bytes and private asset grants out of the launcher.
+**Admission** checks that result against the requested program, structural
+argument type, bindings, rights and budget before moving anything. Keep
+the two [refusal rules](#two-ways-to-start-a-program) and the argument
+evaluated before any wait. Abandoned replies and refused starts release
+temporary references through ordinary ownership.
+
+**Collection** preserves access to the build dependencies of live and
+prepared programs, including a child first started after its parent's
+source session is gone. Follow the existing authenticated edges under
+the parent's toolchain. A staged system has its own exact local closure.
+An available child need not occupy RAM before use. A program received as
+data can still fail to resolve. The mere presence of a hash in a file
+or message makes no promise of availability.
+
 ## Who owns the argument
 
 The program owns its [entry argument](lang.md#cells). The runtime registers

@@ -92,17 +92,17 @@ flowchart LR
     H["G launcher"] -->|"Entry source hash H and expected contract"| S["Source"]
     S -->|"Check declaration against H even on hits"| K["Build cache · code P and toolchain T"]
     K -->|"Miss"| C["Compile from the selected closure"]
-    C -->|"Verified executable B"| A["Make available to spawn"]
+    C -->|"Verified executable B"| A["Hold selected executable and dependencies"]
     K -->|"Verified hit"| A
-    A -->|"Ready for typed spawn by P"| H
+    A -->|"Authorized reference for typed spawn"| H
     H -->|"OpenFile with selected revision and scoped access"| M["Music Box"]
 ```
 
-1. **Measure today's path first.** Remove just the Sketch opener preload
-   from the [Home test](../tests/home-drawings.py) as a control. Check
-   that the compiler is actually available. The [Mac runner](../host/macos/compilerboot.swift)
-   excludes even the volume helper's `prog0` option from compiler boots.
-   Exercise a normal compiler boot with the same storage and no preloads.
+1. **Exercise ordinary startup.** Remove both executable preloads from
+   the normal [Home walkthrough](../tests/home-drawings.py). The
+   [Mac runner](../host/macos/compilerboot.swift) excludes even the
+   volume helper's `prog0` option from compiler boots. Wait for the same
+   named volume to start. Keep declaration probes in their own boot.
    With retained source and an empty executable cache, try cold open,
    then repeat in the same boot. Restart offline with a persistent
    profile and separately with a [volatile cache key](source-build.md#from-clicker-to-an-executable).
@@ -129,14 +129,6 @@ Preparation describes a result. First try composing existing operations
 without adding a public API, a second executable store or a session-only
 build path.
 
-**Independent lifetime experiment.** The [catalog](source-build.md#where-a8g-and-g2-meet)
-keeps up to 32 programs until shutdown. Launch more than 32 distinct
-revisions, retaining some cells and starting a child late. Compare
-reclaiming idle entries with holding verified executable objects through
-ordinary references. Measure memory, admission cost and which bookkeeping
-each removes. Preserve live dependencies, asset holds and the active
-toolchain binding. This need not block opening the first received file.
-
 ### Acceptance
 
 1. Open a photo from Home and from Files with the same editor. Test a
@@ -153,8 +145,8 @@ toolchain binding. This need not block opening the first received file.
    protocol. Then launch [standalone Sketch](running.md#sketch)
    by its own hash. Supply only a scene connection. Its verified
    closure brings the drawing code along. Check independent launches
-   and offline replay without adding a second Sketch program to the
-   catalog, a provider to Home or a special display role.
+   and offline replay without preloading another Sketch program,
+   adding a provider to Home or introducing a special display role.
 5. Exercise an empty entry, a live byte stream and a known request
    containing optional endpoints. Distinguish absence from a required
    empty message. Refuse unsupported transfer shapes explicitly.
@@ -168,6 +160,54 @@ of the normal launch path. Defer field enumeration, an opt-in argument
 wrapper and dynamic packing until a concrete use cannot be served by
 a conventional entry or an ordinary G adapter. No parallel manifest,
 provider registry or protocol identifier scheme is needed for this trial.
+
+## Retiring the executable catalog
+
+Implement [executable lifetime](system.md#executable-lifetime) alongside
+G4 steps 5c and 6. The first received file can open on today's path.
+Keep the [current binding rules](source-build.md#where-a8g-and-g2-meet),
+including refusal of conflicting bytes for a bound P. Account for the
+cost of preserving that rule after eviction. Reconsider its duration
+separately if it requires remembering every past launch.
+
+1. **Start from a reference.** Compare reclaiming catalog entries with
+   passing a verified reference directly from preparation to child
+   admission. Reuse independent start's immutable image checks where
+   possible. Try restricted use of Memory before adding an object kind.
+   Keep the representation internal. Prove a fabricated trailer, wrong
+   runtime, wrong type or substituted asset table cannot authorize a
+   start. Exercise a dropped reply, caller exit and concurrent starts.
+2. **Keep delayed starts possible.** Prebuild a worker, start its
+   parent, discard the edit session, collect and start the worker late.
+   Repeat with collection between preparation and admission and with
+   a surviving child. Compare marking from live references with holding
+   the existing build closure for its users. Preserve content and runtime
+   edges, private asset charges and filesystem recovery. Avoid a second
+   dependency graph in Bedrock.
+3. **Remove managed publication.** Return the reference instead of
+   acknowledging publication and [looking up P again](../bedrock/cell.c).
+   Retire [init's](../apps/init.c) publication copy and the
+   [collector's mirror](../apps/init_build.h) once live roots replace it.
+   Move dynamic resolution to a supplied service. Remove the privileged
+   program request and its [queue reservation](cells_plan.md#23-retire-global-exit-reporting)
+   with their last users.
+4. **Remove boot publication.** Supply the [staged closure](system.md#booting-a-staged-system-offline)
+   to the root and descendants. Boot and start a late child without
+   Source, a compiler, network or a serving first cell. Preserve offline
+   rollback and existing pinned systems. Replace bare test enrolment,
+   then delete the program table, publish, resolve and per-index asset
+   operations, masks and retries. Keep the [public blob catalog](source-build.md#executables-with-blob-constants).
+5. **Measure reuse.** Compare no resident cache with a bounded cache
+   that can drop its own references while cells run. Check shared code
+   pages on concurrent starts. Remove [pool inspection](../apps/init.c)
+   where no remaining consumer needs it.
+
+Run 1,000 distinct revisions sequentially while retaining two early
+cells, then exceed the current 16 resident image slots concurrently with
+adequate resources. Isolate unrelated limits. Track peak and final live
+bytes, charges, handles, copies, lock time, cold and repeated start cost,
+retirement and compiler jobs. Explain any growth with launch history.
+Compare against the existing 32-entry limit and [offline baseline](measurements/g4-install.md).
 
 ## Finding programs
 
@@ -247,6 +287,8 @@ Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
      default. This experiment can run independently of 5a–5c.
 6. **Move the remaining starter work to G.** Reuse the authenticated
    [cache](store.md#the-binary-cache) and existing data identities.
+   [Retire executable publication](#retiring-the-executable-catalog)
+   for managed and staged systems.
    Exercise a miss, a hit, replacement and retirement. Deliver restricted
    grants only to verified recipients. Preserve the replicator's writer
    exclusion until equivalent enforcement exists. When composing a

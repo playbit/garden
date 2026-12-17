@@ -166,7 +166,10 @@ the current path until each consumer has a replacement.
    initial reader after catalog installation. It checks exact results,
    faults, dropped handles and late collection across slot reuse.
    [Worker throughput, slots and memory](measurements/g4-worker-churn.md).
-   Managed boots still serve program requests.
+   Managed boots still serve program requests. Move those to
+   [ordinary resolution](source_plan.md#retiring-the-executable-catalog)
+   independently. A prepared launch holds its own references. Releasing
+   them must work even when nobody subscribes to exits.
 3. **Move the consumers independently.** Let supervisors account for
    the children they start. Preserve client teardown before reusing a
    connection, vault grant retirement before regrant and first-frame
