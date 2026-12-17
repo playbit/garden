@@ -37,7 +37,8 @@ struct task {
     uint32_t       generation, next;
     enum state     state;
     uint32_t       awaiter, waiting;
-    uint64_t       child;
+    uint64_t       child, seq;
+    bool           retry;
     struct offer   offers[FN_PARAMS_MAX];
     uint32_t       count, filled, chosen, timer;
     bool           fallback;
@@ -52,6 +53,9 @@ struct queue {
 struct channel {
     uint32_t generation, writers, readers;
     uint32_t start, capacity, head, count;
+    int64_t  tx, rx;
+    bool     shared, credit, closed, stored;
+    uint64_t saved;
 };
 struct ends {
     int64_t tx, rx;
@@ -67,6 +71,7 @@ static uint32_t       current = 1;
 static struct queue   waiting;
 static uint32_t       sleepers;
 static uint32_t       watchers;
+static uint64_t       rooms;
 
 static void write_text(const char* s) {
     size_t len = 0;
@@ -222,6 +227,9 @@ void app_forget_cell(uint64_t h) {
         cell_end(h, false);
 }
 
+static bool pulls(void);
+static void channel_event(const struct sys_event* e);
+
 static void notices(void) {
     const struct sys_event* e;
     while ((e = cell_event_next())) {
@@ -242,9 +250,8 @@ static void notices(void) {
                 ready(i);
                 break;
             }
-        } else if (e->kind == SYS_EVENT_MESSAGE) {
-            fail("unexpected message in scalar program\n");
-        }
+        } else
+            channel_event(e);
         cell_event_done();
     }
 }
@@ -252,11 +259,14 @@ static void notices(void) {
 static void dispatch(void) {
     for (;;) {
         notices();
+        bool external = pulls();
+        if (cell_event_peek(0))
+            continue;
         if (runnable.first)
             break;
         if (sleepers)
             wake_due(cell_wait_clock((uint64_t)tasks[earliest()].deadline));
-        else if (watchers)
+        else if (watchers || external)
             (void)cell_wait();
         else
             deadlock();
@@ -381,7 +391,15 @@ static void cancel(uint32_t id) {
         tasks[t->waiting].awaiter = 0;
         ready(id);
     } else if (t->state == SENDING || t->state == RECEIVING || t->state == WAIT_CELL) {
+        if (t->seq) {
+            int64_t r = hcall(SYS_OP_MSG_WITHDRAW, t->seq, 0, 0, 0, 0, 0);
+            if (!r)
+                return; /* A completion is owed. */
+            cell_assert(r == 1);
+            t->seq = 0;
+        }
         ready(id);
+        (void)pulls();
     }
 }
 
@@ -493,9 +511,169 @@ int64_t app_local_drop(int64_t h) {
             return 1;
         ch->count = 0;
     }
+    int64_t* own = kind == TX ? &ch->tx : &ch->rx;
+    if (*own) {
+        if (cell_cap_drop(*own) < 0)
+            fail("channel: drop\n");
+        *own = 0;
+        return 1;
+    }
     int64_t opposite = handle(kind == TX ? RX : TX, index_of(h), ch->generation);
     while (match(opposite, NULL)) {}
     return 1;
+}
+
+/* The placement pass chooses which pairs need real endpoints. A
+ * local clone holds a share of one endpoint. Clone the capability
+ * only when a share crosses, and move it when the last share goes. */
+struct ends app_wire_channel(int64_t depth) {
+    static int64_t  reader;
+    struct ends     ends = app_channel(0);
+    struct channel* ch = channel_of(ends.tx, TX);
+    ch->tx = cell_channel_create(
+        depth, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, &reader);
+    if (ch->tx == SYS_E_FULL)
+        fail("channel: no room for a Bedrock Channel\n");
+    if (ch->tx <= 0 || reader <= 0)
+        fail("channel: Bedrock refused to make a Channel\n");
+    ch->rx = reader;
+    return ends;
+}
+
+/* All waiters of a given local end share one pull. Withdraw it when
+ * its last waiter leaves, e.g. because another arm of a select won.
+ * A message posted before withdrawal is saved for the next receive. */
+static bool pulls(void) {
+    bool need[CO_CHANNELS_MAX + 1] = { 0 }, external = false;
+    for (uint32_t id = waiting.first; id; id = tasks[id].next) {
+        const struct task* t = &tasks[id];
+        for (uint32_t j = 0; j < t->count; ++j) {
+            int64_t h = t->offers[j].h;
+            if (h >= 0)
+                continue;
+            uint32_t i = index_of(h);
+            if (channels[i].shared)
+                external = true;
+            if (kind_of(h) == RX)
+                need[i] = true;
+        }
+    }
+    for (uint32_t i = 1; i <= CO_CHANNELS_MAX; ++i) {
+        struct channel* ch = &channels[i];
+        if (!ch->rx || ch->closed || need[i] == ch->credit)
+            continue;
+        int64_t r = hcall_flags(
+            SYS_OP_MSG_RECV, need[i] ? 0 : SYS_RECV_CANCEL, ch->rx, need[i] ? 1 : 0, 0, 0, 0, 0);
+        if (r < 0 && r != SYS_E_CLOSED)
+            fail("recv: Bedrock refused a pull\n");
+        ch->credit = need[i];
+    }
+    return external;
+}
+
+/* A positive sequence has already entered Bedrock. Only WITHDRAW,
+ * TAKEN or CLOSED can complete it. ROOM is solely a retry hint. */
+static void channel_event(const struct sys_event* e) {
+    uint64_t word = 0;
+    if (e->size == sizeof word)
+        memcpy(&word, e->payload, sizeof word);
+    if ((e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) && word) {
+        for (uint32_t id = waiting.first; id; id = tasks[id].next) {
+            struct task* t = &tasks[id];
+            if (t->state != SENDING || t->seq != word)
+                continue;
+            t->seq = 0;
+            t->accepted = e->kind == SYS_EVENT_TAKEN;
+            ready(id);
+            return;
+        }
+        fail("send: unexpected completion\n");
+    }
+    if (e->kind == SYS_EVENT_ROOM) {
+        ++rooms;
+        for (uint32_t id = waiting.first, next; id; id = next) {
+            struct task* t = &tasks[id];
+            next = t->next;
+            if (t->seq)
+                continue;
+            for (uint32_t j = 0; j < t->count; ++j) {
+                int64_t h = t->offers[j].h;
+                if (h >= 0 || kind_of(h) != TX)
+                    continue;
+                int64_t tx = channels[index_of(h)].tx;
+                if (tx && (!e->endpoint || (uint64_t)tx == e->endpoint)) {
+                    t->retry = true;
+                    ready(id);
+                    break;
+                }
+            }
+        }
+        return;
+    }
+    if (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED)
+        return;
+    if (!e->endpoint || e->ncaps || (e->kind == SYS_EVENT_MESSAGE && e->size != sizeof word))
+        fail("recv: expected one word\n");
+    for (uint32_t i = 1; i <= CO_CHANNELS_MAX; ++i) {
+        struct channel* ch = &channels[i];
+        if ((uint64_t)ch->rx != e->endpoint)
+            continue;
+        int64_t h = handle(RX, i, ch->generation);
+        ch->credit = false;
+        if (e->kind == SYS_EVENT_CLOSED) {
+            ch->closed = true;
+            while (match(h, NULL)) {}
+        } else if (!match(h, &word)) {
+            cell_assert(!ch->stored);
+            ch->saved = word;
+            ch->stored = true;
+        }
+        return;
+    }
+    /* Already delivered when the owning handle was dropped. */
+}
+
+static int wire_recv(struct channel* ch, uint64_t* word) {
+    notices();
+    (void)pulls(); /* An earlier waiter receives first. */
+    if (!ch->stored && !ch->closed && !ch->credit) {
+        int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
+        if (r == SYS_E_CLOSED)
+            ch->closed = true;
+        else if (r < 0 && r != SYS_E_BUSY)
+            fail("recv: Bedrock refused a poll\n");
+        notices();
+    }
+    if (!ch->stored)
+        return ch->closed ? 0 : -1;
+    ch->stored = false;
+    *word = ch->saved;
+    return 1;
+}
+
+static int wire_send(struct channel* ch, uint64_t word, bool select) {
+    struct task*    me = &tasks[current];
+    static uint64_t payload;
+    payload = word;
+    uint32_t flags =
+        select ? SYS_MSG_NOW | (me->fallback ? 0 : SYS_MSG_ROOM)
+        : me->canceled
+            ? SYS_MSG_NOW
+            : SYS_MSG_ROOM | SYS_MSG_OFFER;
+    int64_t r = cell_msg_send(ch->tx, &payload, sizeof payload, NULL, 0, flags);
+    if (!r) {
+        notices();
+        (void)pulls();
+        return 1;
+    }
+    if (r == SYS_E_AGAIN || (r == SYS_E_FULL && (flags & SYS_MSG_NOW)))
+        return -1;
+    if (r == SYS_E_CLOSED || r == SYS_E_FULL)
+        return 0;
+    if (r < 0 || select || me->canceled)
+        fail("send: unexpected reply from Bedrock\n");
+    me->seq = (uint64_t)r;
+    return -1;
 }
 
 static void buffer_word(struct channel* ch, uint64_t word) {
@@ -505,8 +683,10 @@ static void buffer_word(struct channel* ch, uint64_t word) {
 }
 
 /* 1 accepted, 0 closed, -1 not ready. */
-static int try_send(int64_t tx, uint64_t word) {
+static int try_send(int64_t tx, uint64_t word, bool select) {
     struct channel* ch = channel_of(tx, TX);
+    if (ch && ch->tx)
+        return wire_send(ch, word, select);
     if (!ch || !ch->readers)
         return 0;
     if (match(handle(RX, index_of(tx), ch->generation), &word))
@@ -521,6 +701,8 @@ static int try_recv(int64_t rx, uint64_t* word) {
     struct channel* ch = channel_of(rx, RX);
     if (!ch)
         return 0;
+    if (ch->rx)
+        return wire_recv(ch, word);
     int64_t tx = handle(TX, index_of(rx), ch->generation);
     if (ch->count) {
         *word = words[ch->start + ch->head];
@@ -552,8 +734,16 @@ static bool park(int64_t h, enum state state, uint64_t word) {
 }
 
 int64_t app_send(int64_t tx, uint64_t word) {
-    int status = try_send(tx, word);
-    return status >= 0 ? status : park(tx, SENDING, word);
+    struct task* me = &tasks[current];
+    do {
+        int status = try_send(tx, word, false);
+        if (status >= 0)
+            return status;
+        me->retry = false;
+        if (park(tx, SENDING, word))
+            return 1;
+    } while (me->retry && !me->canceled);
+    return 0;
 }
 
 int64_t app_recv(int64_t rx, uint64_t* word) {
@@ -600,6 +790,7 @@ int64_t app_select_wait(void) {
     struct task* me = &tasks[current];
     cell_assert(me->filled == me->count);
     do {
+        uint64_t before = rooms;
         me->deadline = 0;
         for (uint32_t j = 0; j < me->count; ++j) {
             struct offer a = me->offers[j];
@@ -612,7 +803,8 @@ int64_t app_select_wait(void) {
                 me->timer = j + 1;
                 continue;
             }
-            int status = kind_of(a.h) == TX ? try_send(a.h, a.word) : try_recv(a.h, &me->word);
+            int status =
+                kind_of(a.h) == TX ? try_send(a.h, a.word, true) : try_recv(a.h, &me->word);
             if (status >= 0) {
                 me->accepted = status == 1;
                 return j + 1;
@@ -620,6 +812,8 @@ int64_t app_select_wait(void) {
         }
         if (me->fallback)
             return 0;
+        if (rooms != before)
+            continue; /* A later receive poll drained an earlier ROOM. */
         if (me->deadline)
             ++sleepers;
         me->state = SELECT;
@@ -657,20 +851,94 @@ void app_root_ready(const struct sys_boot_info* boot) {
     cell_ready();
 }
 
-void app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t n, uint64_t entry) {
+static int64_t import_end(uint64_t cap, enum kind kind) {
+    struct ends     ends = app_channel(0);
+    struct channel* ch = channel_of(ends.tx, TX);
+    ch->shared = true;
+    if (kind == TX) {
+        ch->tx = (int64_t)cap;
+        ch->readers = 0;
+        return ends.tx;
+    }
+    ch->rx = (int64_t)cap;
+    ch->writers = 0;
+    return ends.rx;
+}
+
+void app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t shape, uint64_t entry) {
     if (boot->entry != tag)
         return;
     uint64_t                args[4] = { 0 };
     const struct sys_event* e = cell_event_next();
     if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint)
         fail("spawn: the cell has no first message\n");
-    if (boot->boot_cap || n > 4 || e->size != n * sizeof(*args) || e->ncaps || e->entry_kinds)
+    uint64_t n = shape & 7;
+    if (boot->boot_cap || n > 4 || e->size != n * sizeof(*args))
         fail("spawn: the first message is not the entry's arguments\n");
     memcpy(args, e->payload, e->size);
+    uint32_t count = 0, kinds = e->entry_kinds;
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t k = (shape >> (3 + 2 * i)) & 3;
+        if (!k)
+            continue;
+        if (args[i] || count >= e->ncaps || (int64_t)e->caps[count] <= 0
+            || (kinds & 15) != (k == 1 ? SYS_ENTRY_WRITER : SYS_ENTRY_READER))
+            fail("spawn: wrong channel argument\n");
+        args[i] = import_end(e->caps[count++], k == 1 ? TX : RX);
+        kinds >>= 4;
+    }
+    if (count != e->ncaps || kinds)
+        fail("spawn: extra arguments\n");
     cell_event_done();
     cell_ready();
     app_call_child(entry, args);
     cell_exit(0);
+}
+
+/* Stage only the capabilities of the consumed arguments. Before
+ * CELL_FORK succeeds, every staged handle still belongs here. */
+static int64_t fork_child(uint64_t tag, uint64_t shape, uint64_t args[4]) {
+    static struct sys_attachment caps[4];
+    uint32_t                     n = shape & 7, count = 0;
+    struct channel*              moved[4];
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t k = (shape >> (3 + 2 * i)) & 3;
+        if (!k)
+            continue;
+        int64_t h = (int64_t)args[i];
+        args[i] = 0;
+        enum kind       kind = k == 1 ? TX : RX;
+        struct channel* ch = channel_of(h, kind);
+        if (!ch)
+            fail("spawn: bad channel argument\n");
+        int64_t*  own = k == 1 ? &ch->tx : &ch->rx;
+        uint32_t* refs = k == 1 ? &ch->writers : &ch->readers;
+        if (!*own)
+            fail("spawn: an argument's channel is closed here and cannot be passed on\n");
+        int64_t cap = *own;
+        if (--*refs) {
+            cap = cell_cap_clone(
+                cap, (k == 1 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV) | SYS_RIGHT_DELEGATE);
+            if (cap == SYS_E_FULL)
+                fail("channel: Bedrock has no room to transfer the channel value\n");
+            if (cap <= 0)
+                fail("spawn: Bedrock refused a clone\n");
+        } else
+            *own = 0;
+        moved[count] = ch;
+        caps[count++] = (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    }
+    int64_t h = cell_fork_attached(
+        tag, n ? args : NULL, n * sizeof(*args), count ? caps : NULL, count, NULL);
+    if (h > 0) {
+        for (uint32_t i = 0; i < count; ++i)
+            moved[i]->shared = true;
+    } else {
+        for (uint32_t i = 0; i < count; ++i)
+            if (cell_cap_drop((int64_t)caps[i].handle) < 0)
+                fail("spawn: drop refused channel\n");
+    }
+    return h;
 }
 
 struct optional_cell {
@@ -681,14 +949,14 @@ struct optional_cell {
 /* CELL_FORK admits an existing child's start even if its Task gets
  * canceled before READY. No namespace bindings or boot grant here. */
 struct optional_cell app_cell_spawn(
-    uint64_t tag, uint64_t n, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
-    cell_assert(tag > 1 && n <= 4);
+    uint64_t tag, uint64_t shape, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    cell_assert(tag > 1 && (shape & 7) <= 4);
     static uint64_t args[4];
     args[0] = a;
     args[1] = b;
     args[2] = c;
     args[3] = d;
-    int64_t h = cell_fork_attached(tag, n ? args : NULL, n * sizeof(*args), NULL, 0, NULL);
+    int64_t h = fork_child(tag, shape, args);
     if (h == SYS_E_BUSY)
         return (struct optional_cell){ 0 };
     if (h <= 0)

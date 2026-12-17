@@ -157,6 +157,15 @@ def children(compile):
     struct.pack_into("<I", bad, 4, (len(bad) - 8) // 16)
     compile(bad, "missing root start")
     assert compile(data) == compile(data)
+    path = BUILD / "words.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/words.g", path], check=True)
+    data = path.read_bytes()
+    spawn = next(i for i in range(8, len(data), 16) if data[i] == 96)
+    assert struct.unpack_from("<Q", data, spawn + 8) == (51,)  # rchan, wchan, int
+    for shape in (3, 59, 179, 563, 2099):  # missing, reserved, wrong type, extra, high bits
+        bad = bytearray(data)
+        struct.pack_into("<Q", bad, spawn + 8, shape)
+        compile(bad, "bad checked operation")
 
 
 def digests(compile):

@@ -106,8 +106,9 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    path = Path("tests/compiler/child.g")
-    yield Case("tasks.child", (path,), markers(path, "run"))
+    for name in ("child", "words"):
+        path = Path(f"tests/compiler/{name}.g")
+        yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
     yield Case("tasks.choices", (path,), markers(path, "run"))
     path = Path("tests/compiler/tasks.g")
@@ -312,10 +313,10 @@ def observe(elf, expected):
         assert symbol, name
         begin, size = (int(s, 16) for s in symbol.groups())
         bounds = begin, begin + size
-    return output(log, expected, bounds)
+    return output(log, expected, bounds, control=elf.stem.endswith(".control"))
 
 
-def output(log, expected, main_bounds=None):
+def output(log, expected, main_bounds=None, *, control=False):
     if not expected:
         assert re.search(r"^bedrock: cell 0: /garden/.* shared\nbedrock: cell 0: exit 0:", log, re.M), log
         return ""
@@ -327,16 +328,41 @@ def output(log, expected, main_bounds=None):
     start = re.search(r"^bedrock: cell 0: /garden/.* shared\n", log, re.M)
     assert start, log
     text, sep, rest = log[start.end():].partition("bedrock: cell 0: ")
-    if expected == ("child: 42",):
-        # Both starts must finish before the parent prints. Keep entry
-        # numbers and exit codes exact, allowing for per-image sizes.
-        starts = re.findall(r"^bedrock: cell (\d+): /garden/.*#(\d+), \d+ bytes at "
-                            r"0x[0-9a-f]+, \d+ shared, spawned by cell 0$", text, re.M)
-        exits = re.findall(r"^bedrock: cell (\d+): exit (\d+): exits=\d+ wall=\d+ ms$", text, re.M)
-        assert [tag for _, tag in starts] == ["2", "3"], text
-        assert exits == [(starts[0][0], "0"), (starts[1][0], "42")], text
-        text = re.sub(r"^bedrock: cell \d+: (?:/garden/.*spawned by cell 0|exit \d+: .* ms)\n",
-                      "", text, flags=re.M)
+    # Child IDs may be reused and independent workers can finish in
+    # any order. Check starts, stops and exit codes before comparing text.
+    starts = {
+        "child: 42": (2, 3),
+        "words: 42": (2,),
+        "ride_share: ok": (2,),
+        "ride_two: ok": (2,),
+        "actors: 3 results, sum 60": (2, 2, 3),
+        "room: 40 senders on a queue of 16 slots in this cell, 21 more in another":
+            (3, 5, 6, 7) if control else (3, 5, 7, 8),
+    }.get(expected[0])
+    if starts:
+        seen = []
+        live = {}
+        lines = []
+        for line in text.splitlines(keepends=True):
+            child = re.fullmatch(r"bedrock: cell (\d+): /garden/.*#(\d+), \d+ bytes at "
+                                 r"0x[0-9a-f]+, \d+ shared, spawned by cell 0\n", line)
+            end = re.fullmatch(r"bedrock: cell (\d+): (?:exit (\d+): exits=\d+ wall=\d+ ms|stopped)\n", line)
+            if child:
+                assert child[1] not in live, text
+                live[child[1]] = len(seen)
+                seen.append(int(child[2]))
+            elif end:
+                i = live.pop(end[1])
+                if starts == (2, 2, 3) and i == 2:
+                    assert end[2] is None, text
+                    lines.append("bedrock: cell <n>: stopped ...\n")
+                else:
+                    assert end[2] == ("42" if starts == (2, 3) and i == 1 else "0"), text
+            else:
+                lines.append(line)
+        # The C and native compilers number intervening functions differently in room.
+        assert not live and tuple(seen) == starts, text
+        text = "".join(lines)
     if expected[-1] == WRITE_FAULT:
         # tests.read_only writes through a clone. Check the write permission
         # fault and the mapped window even when the store was inlined.
@@ -451,6 +477,8 @@ def run(compile):
     required.update(("src.tests.settings.main", "src.tests.counter.main", "src.tests.uncommitted.main",
                      "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
     required.update(("lang.build_const_rec", "lang.build_decode_link", "src.tests.math.main"))
+    required.update(("src.tests.actors.main", "src.tests.ride_share.main",
+                     "src.tests.ride_two.main", "src.tests.room.main"))
     required.update(MIGRATIONS)
     required.update(("lang.build_persist_link", "lang.build_enum_u32", "lang.persist",
                      "src.tests.slice_user.main", "src.tests.slice_user_old.main"))

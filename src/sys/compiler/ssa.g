@@ -535,7 +535,7 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
-  if id == input.WAIT_CELL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
+  if id == input.WAIT_CELL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
   if p.unpack != 0 then {
     let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.BLIT || id == input.SHA || id == input.AES || id == input.READ_BYTES || id == input.ATOMIC_LOAD || id == input.MEM_WRITE
     if read && !holder.unpack f s p (s.count - 1) then return false

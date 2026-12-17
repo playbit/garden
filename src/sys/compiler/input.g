@@ -162,6 +162,7 @@ const SPAWN int = 95
 const SPAWN_CELL int = 96
 const ROOT_START int = 97
 const WAIT_CELL int = 71
+const WIRE_CHANNEL int = 74
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
 const CHANNEL_PAIR int = 66
@@ -205,7 +206,7 @@ type Signature = rec
   result int,
   n int,
   params arr 16 int,
-  child bool,
+  child int,
   imported bool
 
 type Global = rec
@@ -348,7 +349,7 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id == WAIT_CELL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
+  if id == WAIT_CELL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
     if !tasks.valid s p.table x then return false
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty

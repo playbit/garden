@@ -55,6 +55,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.newtask = object.symbol obj "app_coro_spawn"
   p.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
   p.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
+  p.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
   p.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
   p.builtin[input.SEND_WORD] = object.symbol obj "app_send"
   p.builtin[input.RECV_WORD] = object.symbol obj "app_recv"

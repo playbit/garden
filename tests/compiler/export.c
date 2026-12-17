@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lang/run.h"
+#include "cell/sys.h"
 #include "lang/num.h"
 #include "lib/schema.h"
 
@@ -152,6 +153,7 @@ enum intrinsic {
     TRY_SEND,
     TRY_RECV,
     WAIT_CELL,
+    WIRE_CHANNEL = 74,
     SELECT_START = 80,
     SELECT_RECV,
     SELECT_SEND,
@@ -1174,8 +1176,10 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t depth = channel_depth(ck, e - nodes);
         uint32_t t = ck->ntype[e - nodes];
         uint32_t tx = ck->types[ck->types[t].a].a;
+        bool shared = !place_private(w->st, e - nodes) && depth <= SYS_CHANNEL_DEPTH;
         return ck->types[tx].a == TY_INT && depth <= CO_CHANNEL_BYTES_MAX / 8
-            && record(w, e, LITERAL, INT, 0, depth) && record(w, e, BUILTIN, type, CHANNEL_PAIR, 1);
+            && record(w, e, LITERAL, INT, 0, depth)
+            && record(w, e, BUILTIN, type, shared ? WIRE_CHANNEL : CHANNEL_PAIR, 1);
     }
     if (!strcmp(name, "yield"))
         return record(w, e, BUILTIN, UNIT, YIELD_TASK, 0);
@@ -1441,7 +1445,13 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
 }
 
 static bool direct(
-    struct writer* w, const struct node* e, uint32_t d, uint32_t g, enum kind type, enum op op) {
+    struct writer*     w,
+    const struct node* e,
+    uint32_t           d,
+    uint32_t           g,
+    enum kind          type,
+    enum op            op,
+    uint32_t           shape) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     uint32_t           i = 0;
@@ -1465,9 +1475,13 @@ static bool direct(
             return false;
         list = ck->types[list].b;
     }
-    return !list && record(w, e, op, type, i + 1, count_list(ck, e->b));
+    return !list && record(w, e, op, type, i + 1, count_list(ck, e->b) + 8 * shape);
 }
 
+/* The low three bits hold the argument count. Each following pair
+ * describes one boot word, low to high: an integer, a writer, or
+ * a reader. A spawned function starts at a checked entry ordinal,
+ * never a function address supplied in a message. */
 static bool spawn_task(struct writer* w, uint32_t n) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
@@ -1489,13 +1503,23 @@ static bool spawn_task(struct writer* w, uint32_t n) {
                 return false;
     } else if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO || w->st->co->rneed[g])
         return false;
-    for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next) {
-        enum kind t = wire_type(w, ck->ntype[a]);
-        if (t != INT && (cell || t != CAP))
+    uint32_t shape = 0, shift = 0;
+    for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next, shift += 2) {
+        uint32_t t = ck->ntype[a];
+        if (wire_type(w, t) == INT)
+            continue;
+        if (!cell) {
+            if (wire_type(w, t) != CAP)
+                return false;
+        } else if (ck->types[t].kind == TY_WCHAN && ck->types[t].a == TY_INT)
+            shape |= 1u << shift;
+        else if (ck->types[t].kind == TY_RCHAN && ck->types[t].a == TY_INT)
+            shape |= 2u << shift;
+        else
             return false;
     }
     return direct(
-        w, fn, ck->gnodes[g].def, g, wire_type(w, ck->ntype[n]), cell ? SPAWN_CELL : SPAWN);
+        w, fn, ck->gnodes[g].def, g, wire_type(w, ck->ntype[n]), cell ? SPAWN_CELL : SPAWN, shape);
 }
 
 static bool wait_task(struct writer* w, const struct node* e, uint32_t arg, enum kind type) {
@@ -1552,7 +1576,7 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
         return false;
     if (g && ck->gnodes[g].nblocks)
         return inline_call(w, n, g, NULL);
-    return direct(w, e, d, g, type, CALL);
+    return direct(w, e, d, g, type, CALL, 0);
 }
 
 static bool body(struct writer* w, uint32_t n, bool discard) {
