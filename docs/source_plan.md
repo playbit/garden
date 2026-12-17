@@ -298,11 +298,15 @@ needs a way to request approval. First installation uses management.
    changes `sys.home.frame.BAR` on a confirmed G desktop. Its
    [checked draft preview](m6.md#3-the-gateway) has a window, a budget
    and fresh data. The operator retains named starts and boot selection.
-4. **Make `./run.sh dev` reopen the installed choice.** First, on a disposable
-   copy of a populated profile verify conversations, drawings, files,
-   Source sessions and configured services. A [named child](system.md#two-ways-to-start-a-program)
-   can open different data from an independent start. Refuse an incompatible
-   switch before mutation. Retire the checkout's desktop role list and
+4. **Make `./run.sh dev` reopen the installed choice.** [The installation
+   probe](https://github.com/playbit/garden/pull/404) kept Source and an
+   independent counter, but [named](system.md#two-ways-to-start-a-program)
+   `#system.home` opened different data. The installed desktop also
+   lacked the filesystem and local model. Both the conversation and
+   blob reappeared on checkout boot. Verify continuity in both directions
+   on a disposable populated profile, including drawings and configured
+   services. Refuse an incompatible switch before mutation.
+   Retire the checkout's desktop role list and
    separate packaging recipe as each adopts the installed root. Keep
    explicit binary boots for tests and platform development. Test
    [target-specific media](machines_plan.md#boot-media-by-target)
@@ -310,8 +314,9 @@ needs a way to request approval. First installation uses management.
 
 #### Choosing a system build
 
-Use the existing [boot Space](store.md#the-boot-space). In this
-example A is running and confirmed. After the choice, `current`
+Keep G4 choices within the running foundation. In this example the
+[boot Space](store.md#the-boot-space) holds two builds of the root.
+A is running and confirmed. After the choice, `current`
 names B for the next boot while `good` still protects A. Report the
 running build from the launch itself, even after `current` changes.
 
@@ -352,6 +357,33 @@ disconnect the network and compiler endpoint and return to A. Preserve
 C and the newer work. Exercise recovery without Home, a gateway or
 a host-supplied installer. Test incompatible data on an isolated copy.
 
+#### Separating the root from the foundation
+
+**Target.** The [foundation](system.md#reusable-boot-media) supplies
+Bedrock and the trusted first cell. Choosing a root cannot replace
+either or expand its grants. Keep today's [generated platform inputs](source.md#c-content-leaves)
+and [same-owner checks](../apps/init.c) until the transition is proven.
+[Foundation upgrades](machines_plan.md#upgrading-a-foundation) require
+separate approval.
+
+1. Prepare the same map source on two compatible foundations. Move the
+   Bedrock dependency from the G declaration into checked preparation.
+   Bind the result to the exact entry, programs, runtime and assets.
+   Keep the native Source pin in the desktop during this experiment.
+   Check privileged recipients independently.
+   Show that each launch keeps the intended Bedrock through readiness.
+2. Prototype an immutable prepared system retained like a program.
+   Compare today's three blocks and separate previous header with small
+   references to selected, confirmed and previous builds plus the attempt
+   count per retained foundation. Keep a prepared but unselected build
+   alive through review, collection and offline return. Release abandoned
+   preparations. Refuse stale approval, including reuse of a boot location.
+3. Measure boot reads, bytes written per choice, retained bytes and
+   failure behavior. Keep the boot path independent of the compiler.
+   Prove how existing v2 and v3 installations can still start and return
+   under the [stored data contract](store.md). No format change is implied
+   by this experiment.
+
 #### Remaining work
 
 Remove each path with its last caller. Keep the [packaged desktop](vzrun.md#9-gardenapp-by-itself)
@@ -359,6 +391,8 @@ working during the switch. Freeze the desktop `Services` record.
 
 | When this works | Delete |
 |---|---|
+| Both foundations start their own verified bootstrap and the same G source | Ordinary roots' `bedrock` declarations and generated Bedrock constants, inline foundation copies and [slot-driven Bedrock replacement](../bedrock/boot.c) as their last callers retire |
+| Retained builds cover preparation, selection, confirmation and return | Whole-slot copies, special header-only writes, the separate previous-header index and fixed trial storage |
 | The running owner chooses the reviewed build and acknowledges it before restart | Routine activation boots, activation-specific receipt and retry logic, and gateway polling for confirmation as each caller moves |
 | The installed Garden can [prepare a missing root](system.md#reusable-boot-media) on demand and cold boot with an asset absent from the image | [Mac composition of preparation VMs](../host/macos/cli/sourceboot.swift) and the requirement to ship the full compiler and asset bundle in ordinary boot. Keep first setup and independent recovery reachable. |
 | G callers [launch and reopen](system.md#replace-a-view) packaged clients and `garden start … client` across display loss | C init's desktop snapshot, stop-all loop, client replay and dependence on [global exits](cells_plan.md#23-retire-global-exit-reporting) for these clients. Keep shared filesystem recovery. |

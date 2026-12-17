@@ -231,8 +231,8 @@ or an explicitly supplied service. An entirely disconnected installation
 continues locally and can take an update on reconnection or by local
 transfer. Use [authorized management](#managing-an-instance) and
 [local selection](source_plan.md#choosing-a-system-build). On a
-compiler-free target, demonstrate admission of a compatible build from
-an authorized builder before relying on remote preparation. The ref
+compiler-free target, demonstrate [preparation on an authorized Mac](lang_plan.md#where-to-compile)
+and admission of the result on the Pi. The ref
 alone cannot authorize executable bytes or expand the installed grants.
 
 **Show what actually runs.** Distinguish the desired revision, locally
@@ -475,36 +475,80 @@ source graph, store contract and root selection protocol. A media
 target chooses how to boot. It says nothing about which desktop, map
 or worker to run. Reuse bytes only when their compatibility checks pass.
 
-First test on [QEMU virt](measurements/qemu-boot.md). Direct kernel boot
-already finds the second partition. Next boot from disk alone. Try GPT
-with a firmware-readable boot partition (an EFI System Partition on
-UEFI) and a raw Garden partition. Keep the kernel and initramfs with
-Bedrock and the launcher together. Try a separately loadable LLVM
-toolkit on that boot volume for local builds. Measure size, update cost
-and recovery before adding a third partition. Allow board-specific
-layouts and direct VM loading. Keep partition details out of G roots.
+Start with [QEMU virt](measurements/qemu-boot.md), an EFI System
+Partition and one raw Garden partition. Test the [UEFI boot manager](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_10_A_Aug8.pdf#page=165)
+with `BootNext` and `BootOrder`. Try the Pi's [tryboot](https://www.raspberrypi.com/documentation/computers/config_txt.html#tryboot_a_b)
+and the Mac runner's direct loading before writing a custom loader.
+Allow separate boot partitions if updating shared filesystem metadata
+can damage the working copy. Keep the [toolkit](lang_plan.md#where-to-compile)
+optional. Allocate no compiler partition.
+
+### Upgrading a foundation
+
+**Design.** I update the display driver on RPi5-a. If the new kernel
+fails before init, the next reset starts the working map offline.
+If I discover a problem after confirmation, I can return to the earlier
+foundation and still see today's map edits.
+
+Keep a working foundation A and one candidate B. Each retained foundation
+has its own [root selection](source_plan.md#separating-the-root-from-the-foundation)
+in the same local store. Bind it to the exact foundation identity.
+Writing a single global root pointer and a separate firmware choice in
+either order risks a mismatched pair after power loss. Prepare both
+pairs before changing the default.
 
 ```mermaid
 flowchart LR
-  F[Target firmware or VM] --> L[Platform selection]
-  L -->|One trial| T[New kernel and Bedrock]
-  L -->|Confirmed or recovery| G[Working kernel and Bedrock]
-  T -->|Compatible build| S[Installed Garden store]
-  G -->|Known working build| S
-  S -->|Local root and grants| A[RPi5-a runs the map]
+  F[Firmware or VM runner] -->|Default| A[Foundation A]
+  F -->|Try once| B[Foundation B]
+  subgraph store[One installation store]
+    RA[Confirmed map for A] -->|Read| M[Latest map files]
+    RB[Prepared map for B] -->|Read| M
+  end
+  A --> RA
+  B --> RB
+  B -->|Confirm exact pair after checks| F
 ```
 
-Prove [platform recovery](lang_plan.md#what-d5-and-d6-must-prove)
-before depending on the new Bedrock. Let the installed Bedrock stage
-an authorized, verified set for this target without exposing raw disks
-to programs. Write, flush and verify the inactive files. Keep the last
-working set and its compatible root intact. A loader outside the trial
-must be able to try it once and return on the next boot even if the
-new kernel never reaches init. Confirm after the selected root works
-and, on a development installation, a local build succeeds. Cut power
-during the writes, selection and confirmation. Refuse incompatible
-store changes before trial. Keep ordinary G4 root switches independent
-of platform updates.
+1. **Prepare.** The installed owner authorizes the target and exact
+   set. Bedrock writes, flushes and verifies the inactive files without
+   granting raw disk access to programs. Retain B's checked root and
+   dependencies. Recheck the reviewed identities and choices before
+   arming a trial. Pin the reviewed build through confirmation. Keep A
+   bootable throughout.
+2. **Try once.** Firmware or the runner consumes the one-shot choice
+   durably before transfer. Leave A as default. If consumption fails,
+   start A. A hang needs a reset. Test an independent watchdog for
+   unattended machines. The selector need never parse the Garden store.
+3. **Confirm.** Verify the actual kernel, Bedrock, first cell and exact
+   root that ran. Today's [slot handoff](../bedrock/boot.c) can start
+   B's kernel and then execute A's pinned Bedrock. Root readiness alone
+   would accept that combination. Require the intended root's useful
+   result and a fresh local compilation on a development installation.
+   A fallback root cannot confirm B. Commit B's confirmed root first,
+   then make B the default. If interrupted between those writes, the
+   next normal boot still starts A. Report the actual running and
+   default pairs separately.
+4. **Return.** Try the retained pair by the same procedure. Ordinary
+   G4 root changes touch only their foundation's selection. Preserve
+   the other pair through collection. Make any loss of the older return
+   choice explicit before reusing its space for the next candidate.
+   Keep personal files, credentials, drafts and source refs in place.
+
+**One store.** Require both versions to keep reading and writing each
+other's committed state, including Source, vault, application data and
+the records that retain executables and assets. Checking the store
+version at open is insufficient. Ship compatible readers first and
+keep writing the common format until a recovery foundation can read
+the new one. Migrate separately under the [store contract](store.md).
+Try experimental Bedrock or incompatible writes on an isolated copy.
+Boot selection cannot repair data a faulty kernel overwrites.
+
+Cut power during payload and metadata writes, trial selection and
+confirmation. Lose firmware variables, fail before init, withhold a
+required build and interrupt return. Check the exact running pair,
+preserved data and offline recovery after each reset. Repeat after a
+root update, collection and reuse of the inactive location.
 
 ### Single-purpose hardware
 

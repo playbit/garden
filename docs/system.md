@@ -56,7 +56,7 @@ and files across boots. Give the ticket display only its own inputs.
 
 | What goes on the medium | What changes it |
 |---|---|
-| **Foundation** for the hardware target. Include the board boot files, kernel and supported drivers, Bedrock, the cell launcher and a way to prepare and recover a system. | A platform update. Keep the same foundation for all compatible roots on that board. |
+| **Foundation** for the hardware target. Include the board boot files, kernel and drivers, initramfs with Bedrock and the cell launcher, and the trusted bootstrap. | A [foundation upgrade](machines_plan.md#upgrading-a-foundation). Keep the same foundation for compatible roots on that board. |
 | **Boot configuration** for this installation. Choose a root by source or follow an authorized ref and entry. Specify which resources the owner can supply. | The owner selects another root or changes the grants. Advancing the ref can change the program within those grants. |
 | **Optional initial content.** Seed source, checked builds, assets, prefetched blobs and an initial filesystem. | Preparation fills any gaps. Later edits and synchronization update the live files independently of the boot selection. |
 
@@ -72,17 +72,23 @@ flowchart LR
   M -->|Visible and accepting touch| B
 ```
 
-These are logical parts. [Tailor the medium to the hardware](machines_plan.md#boot-media-by-target).
-Use the existing store and boot slots. The medium must suffice to
-set up the instance. With an empty cache,
+The trusted first cell implements startup for the foundation. The
+selected root is the person's program. Changing the Pi's USB driver
+should leave the map's source hash alone. Prepare that source for the
+target and check the actual ABI, runtime, required services and grants.
+Reuse an executable only when compatible. [G4](source_plan.md#separating-the-root-from-the-foundation)
+describes the transition from today's slots with embedded binaries.
+
+[Tailor the medium to the hardware](machines_plan.md#boot-media-by-target).
+It must suffice to set up the instance. With an empty cache,
 include a working way to obtain and check the chosen software during
 setup. For an offline first start, prepare everything locally before
 shipping, including the first cell, root, children, assets and required
 file contents. Reject incomplete media before promising offline use.
 Once selected, [boot from retained bytes](#resolve-at-stage-time).
 Keep recovery reachable even when the selected program fails or
-provides no management service. Preparation and recovery tools can
-run on demand. The map needs neither in its running cell tree.
+provides no management service. [Compilation](lang_plan.md#where-to-compile)
+can run on demand. The prepared map boots without a compiler or network.
 
 Only replaceable content is cache. Retain boot dependencies through
 collection. Initialize files once, resume interrupted setup safely and

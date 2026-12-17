@@ -92,7 +92,9 @@ the cost.
   to a cell using [display inspection](../bedrock/inspect.c). Drive
   [scripted input](../bedrock/input_script.c) from G with `select` and `until`.
 - **B4. Store placement.** Bedrock reads the [boot space](store.md#the-boot-space)
-  before any cell runs. Can a read-only core boot a root? Determine what
+  before any cell runs. With a [foundation-supplied first cell](source_plan.md#separating-the-root-from-the-foundation),
+  test starting that cell before resolving a root. Can the trusted
+  starter own selection and durable attempt counting? Determine what
   Bedrock must validate in replies from a store cell. Measure first access
   and commit through the cell. Keep the [store interface](../bedrock/store.h)
   under A4 and the [power-cut and recovery tests](../lib/test/ostore_test.c).
@@ -112,7 +114,8 @@ of cell faults, Bedrock's threading and synchronization requirements,
 and a way to call the shell without relying on a running cell. Use a
 concrete [host operation](../bedrock/host.h) to establish what the shell
 needs from G. Test recovery from a failed Bedrock revision on the device
-before replacing the working one.
+before replacing the working one. Check the [actual running pair](machines_plan.md#upgrading-a-foundation)
+after handoff and after a failed trial.
 
 ### C0. A trial of the capability table in G
 

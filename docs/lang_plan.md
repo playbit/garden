@@ -166,8 +166,10 @@ Each demonstration should leave the current system usable.
    Use the previous compiler to build the G compiler. Have the result
    rebuild itself twice from identical inputs.
    Compare outputs, diagnostics and guest behavior across the language
-   suite. The [C backend](source-build.md) can serve during this work.
-   Evaluate direct machine code generation separately.
+   suite. Keep the [C backend](source-build.md) as a control while
+   moving optimization and native code generation into the G compiler.
+   Retire the separate Linux compiler process when G can build and
+   rebuild the system with equivalent checks and measured costs.
 3. **System written in G.** Replace the remaining native implementations,
    including the [Bedrock core and shell](bedrock_plan.md#track-c-the-core-in-g).
    Establish the execution environment and failure behavior for each
@@ -188,8 +190,27 @@ flowchart LR
 
 The [current compiler grant](source-build.md#the-private-compiler-endpoint)
 depends on verified binaries. Editing their source grants no authority.
-A Bedrock trial needs a recovery path that works even if the candidate
-cannot start a cell. Prove that path separately from root rollback.
+Prove [foundation recovery](machines_plan.md#upgrading-a-foundation)
+even if the candidate cannot start a cell.
+
+#### Where to compile
+
+An installed map can boot and run offline without a compiler. A
+development machine must retain a working local compiler for repairs.
+First measure loading a verified toolkit on demand from the existing
+store. Keep its approved identity and grants with the foundation.
+Share identical bytes across versions. Compare boot reads, memory,
+retained bytes and cold build cost against the bundled toolkit.
+
+**Experiment.** Let RPi5-a ask an authorized Mac to compile the same
+immutable source for the Pi. Use the ordinary preparation path. Supply
+only approved inputs and bind the result to the request, target,
+toolchain, runtime and output digest. The Pi must verify who built it,
+check compatibility and admit it locally. A digest alone cannot show
+that a binary implements the reviewed source. Keep cache keys, grants
+and boot choice local. Compare local and remote results and costs.
+Disconnect mid-build and reject a stale or mismatched reply. Once
+installed, start the result with the Mac offline.
 
 #### Share physical pages where it pays
 
