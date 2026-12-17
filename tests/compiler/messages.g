@@ -6,7 +6,7 @@ fn offer out wchan Parcel, n int = {
 }
 
 fn read inbox rchan Parcel -> int = {
-  let p = try recv inbox
+  let p = select { recv inbox next => try next }
   assert p.valid && int p.tag == p.n
   p.n
 }
@@ -36,7 +36,7 @@ fn main = {
   let z = read (clone rx)
   try await a
   try await b
-  if recv rx then panic "extra"
+  select { recv rx next => if next then panic "extra"; default => panic "open" }
   assert x + y == z
   let out, inbox = channel Parcel
   let r = spawn coro read inbox

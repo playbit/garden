@@ -108,6 +108,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.SEND_WORD] = object.symbol obj "app_send"
   p.builtin[input.RECV_WORD] = object.symbol obj "app_recv"
   p.builtin[input.SELECT_START] = object.symbol obj "app_select_start"
+  p.builtin[input.SELECT_TYPED] = object.symbol obj "app_select_typed"
   p.builtin[input.SELECT_RECV] = object.symbol obj "app_select_recv"
   p.builtin[input.SELECT_SEND] = object.symbol obj "app_select_send"
   p.builtin[input.SELECT_UNTIL] = object.symbol obj "app_select_until"

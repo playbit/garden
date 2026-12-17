@@ -49,6 +49,7 @@ struct task {
     uint64_t          child, seq;
     bool              retry;
     struct sys_event* packet;
+    int64_t           selected;
     struct offer      offers[FN_PARAMS_MAX];
     uint32_t          count, filled, chosen, timer;
     bool              fallback, recorded;
@@ -765,6 +766,9 @@ static bool match(int64_t h, uint64_t* word) {
 
 /* At most one pull per channel. An event left behind by cancellation
  * is saved for the next waiter. Reuse its page across generations. */
+/* One reused page per selecting task. A peer deposits its message
+ * before waking the task, so another waiter cannot steal the result. */
+static struct sys_event* selected[CO_FRAMES_MAX + 1];
 static struct sys_event* saved[CO_CHANNELS_MAX + 1];
 
 static void retire(const struct sys_event* e) {
@@ -776,6 +780,18 @@ static void retire(const struct sys_event* e) {
 static void deliver(int64_t h, const struct sys_event* e) {
     for (uint32_t id = waiting.first; id; id = tasks[id].next) {
         struct task* t = &tasks[id];
+        if (t->state == SELECT) {
+            for (uint32_t j = 0; j < t->count; ++j) {
+                if (t->offers[j].h != h)
+                    continue;
+                cell_assert(selected[id] && t->offers[j].word == (uintptr_t)selected[id]);
+                memcpy(selected[id], e, sizeof *e);
+                t->chosen = j + 1;
+                t->accepted = true;
+                ready(id);
+                return;
+            }
+        }
         if (t->state != RECEIVING || t->offers[0].h != h)
             continue;
         cell_assert(t->packet != NULL);
@@ -975,7 +991,11 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
     if (!ch->stored)
         return ch->closed ? 0 : -1;
     ch->stored = false;
-    *word = ch->saved;
+    if (ch->record) {
+        cell_assert(selected[current] && *word == (uintptr_t)selected[current]);
+        *selected[current] = *saved[ch - channels];
+    } else
+        *word = ch->saved;
     return 1;
 }
 
@@ -1104,6 +1124,14 @@ static int64_t app_fixed_send(int64_t tx, const void* src, uint32_t size) {
 static int64_t app_fixed_recv(int64_t rx, void* dst, uint32_t size) {
     struct channel* ch = channel_of(rx, RX);
     cell_assert(ch && size && ch->size == size);
+    struct task* me = &tasks[current];
+    if (me->selected) {
+        cell_assert(me->selected == rx);
+        me->selected = 0;
+        if (me->accepted)
+            copy_value(dst, selected[current], size);
+        return me->accepted;
+    }
     uint64_t target = (uintptr_t)dst;
     int      status = try_recv(rx, &target);
     return status >= 0 ? status : park(rx, RECEIVING, target);
@@ -1149,6 +1177,20 @@ void app_select_recv(int64_t h) {
     offer(h, 0);
 }
 
+void app_select_typed(int64_t h) {
+    if (h) {
+        struct channel* ch = channel_of(h, RX);
+        cell_assert(ch && (ch->size || ch->rx));
+        if (ch->rx)
+            ch->record = true;
+        if (!selected[current])
+            selected[current] = cell_pool_run(1);
+        if (!selected[current])
+            fail("select: no RAM for a message\n");
+    }
+    offer(h, (uintptr_t)selected[current]);
+}
+
 void app_select_until(int64_t enabled, int64_t deadline) {
     offer(enabled ? UNTIL : DISABLED, (uint64_t)deadline);
 }
@@ -1172,10 +1214,15 @@ int64_t app_select_wait(void) {
                 me->timer = j + 1;
                 continue;
             }
-            int status =
-                kind_of(a.h) == TX ? try_send(a.h, a.word, true) : try_recv(a.h, &me->word);
+            bool typed = kind_of(a.h) == RX && a.word;
+            int  status =
+                kind_of(a.h) == TX
+                    ? try_send(a.h, a.word, true)
+                    : try_recv(a.h, typed ? &a.word : &me->word);
             if (status >= 0) {
                 me->accepted = status == 1;
+                if (typed)
+                    me->selected = a.h;
                 return j + 1;
             }
         }
@@ -1189,6 +1236,9 @@ int64_t app_select_wait(void) {
         push(&waiting, current);
         dispatch();
     } while (!me->chosen);
+    struct offer choice = me->offers[me->chosen - 1];
+    if (choice.h < 0 && kind_of(choice.h) == RX && choice.word)
+        me->selected = choice.h;
     return me->chosen;
 }
 
@@ -1875,6 +1925,13 @@ static bool receive(int64_t h, struct sys_event* event) {
     cell_assert(ch && ch->rx);
     ch->record = true;
     struct task* me = &tasks[current];
+    if (me->selected) {
+        cell_assert(me->selected == h);
+        me->selected = 0;
+        if (me->accepted)
+            *event = *selected[current];
+        return me->accepted;
+    }
     if (me->canceled && !ch->stored && !ch->closed && !ch->credit) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_CLOSED)

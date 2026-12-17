@@ -145,7 +145,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == YIELD_TASK then return x.ty == UNIT && x.imm == 0
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
-  if x.id == SELECT_RECV then return x.ty == UNIT && x.imm == 1 && pop s CAP
+  if x.id == SELECT_RECV || x.id == SELECT_TYPED then return x.ty == UNIT && x.imm == 1 && pop s CAP
   if x.id == SELECT_SEND then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_UNTIL then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s BOOL
   if x.id == SELECT_WAIT then return x.ty == INT && x.imm == 0
@@ -223,7 +223,7 @@ fn sequence s ref Check, data str, i int, x Op -> bool = {
   } else if id == SELECT_RECORD then {
     if !s.single || s.offers != 2 || s.level != s.depth then return false
     s.offers = 1
-  } else if id >= SELECT_RECV && id <= SELECT_WAIT then {
+  } else if id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {
     if s.offers == 0 || s.level != s.depth || id == SELECT_WAIT != (s.offers == 1) then return false
     s.offers = s.offers - 1
     s.selected = s.offers == 0

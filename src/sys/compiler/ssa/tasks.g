@@ -274,7 +274,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s dst
     return true
   }
-  if op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
+  if op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT || op.id == input.SELECT_TYPED then return invoke f s symbol op.imm op.ty
   if op.id == input.YIELD_TASK || op.id == input.SEND_WORD then return invoke f s symbol op.imm op.ty
   if op.ty == BOOL then {
     put s (aggregate.literal f s 0)

@@ -171,6 +171,7 @@ enum intrinsic {
     SELECT_WAIT,
     SELECT_SENT,
     SELECT_RECEIVED,
+    SELECT_TYPED,
     SEND_RECORD = 90,
     RECV_RECORD,
     SPLIT_MAILBOX,
@@ -2660,6 +2661,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
             && branch_value(w, first->c, ck->ntype[e - nodes]);
     bool     fallback = false;
     uint32_t count = 0;
+    uint32_t received[FN_PARAMS_MAX] = { 0 };
     uint32_t heads[FN_PARAMS_MAX];
     uint32_t offers[FN_PARAMS_MAX];
     uint32_t payload = 0;
@@ -2679,7 +2681,11 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
                 return false;
         } else if (ck->types[inner].kind != (a->b ? TY_WCHAN : TY_RCHAN))
             return false;
-        else if (ck->types[inner].a != TY_INT) {
+        else if (!a->b && ck->types[inner].a != TY_INT) {
+            if (!a->d)
+                return false;
+            received[count] = ck->types[inner].a;
+        } else if (ck->types[inner].a != TY_INT) {
             /* A record send is the only enabled operation. Its value
              * is still evaluated before registration and may suspend. */
             if (!a->b || opt || ck->types[ck->types[inner].a].kind != TY_REC)
@@ -2749,7 +2755,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
         if (a->b && !record(w, a, LOCAL, INT, offers[count], 0))
             return false;
         enum intrinsic op = until ? SELECT_UNTIL : a->b ? SELECT_SEND : SELECT_RECV;
-        if (!record(w, a, BUILTIN, UNIT, op, op == SELECT_RECV ? 1 : 2))
+        if (received[count])
+            op = SELECT_TYPED;
+        if (!record(w, a, BUILTIN, UNIT, op, op == SELECT_RECV || op == SELECT_TYPED ? 1 : 2))
             return false;
         count++;
     }
@@ -2771,8 +2779,21 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
         uint32_t mark = w->depth;
         if (a->d) {
             enum kind result = wire_type(w, ck->ntype[a->d]);
-            if (!record(w, a, BUILTIN, result, a->b ? SELECT_SENT : SELECT_RECEIVED, 0)
-                || !record_binding(w, &nodes[a->d], LET, result))
+            if (id && received[id - 1]) {
+                uint32_t  t = ck->ntype[a->a], elem = received[id - 1];
+                enum kind ty = wire_type(w, t);
+                if (!record(w, a, LOCAL, ty, heads[id - 1], 0)
+                    || (ck->types[t].kind == TY_OPT && !record(w, a, FIELD, CAP, 2, ty)))
+                    return false;
+                if (byte_message(ck, elem)) {
+                    uint32_t dest = destination(w, a->d);
+                    if (!dest || !record(w, a, BUILTIN, result, RECV_BYTES, dest))
+                        return false;
+                } else if (!record_message(w, a, elem, result, RECV_RECORD))
+                    return false;
+            } else if (!record(w, a, BUILTIN, result, a->b ? SELECT_SENT : SELECT_RECEIVED, 0))
+                return false;
+            if (!record_binding(w, &nodes[a->d], LET, result))
                 return false;
         }
         if (!branch_value(w, a->c, ck->ntype[e - nodes])
