@@ -692,18 +692,31 @@ and `garden start HASH LABEL [client]` on this boot. With `buildport=0`,
 an edited gateway or a different build-cache key, the desktop keeps
 inspection, Source and halt without application management.
 
-After the activated desktop confirms, an operator can stage the next
-system without stopping it. Resolve the entry at the reviewed commit with
-`garden src hash COMMIT system.main`. Use the first hash from that output.
-Inspect current and trial before approving the replacement with the
-`if=` value printed by `roots`.
+After the installed desktop confirms, open **Source** on **main** in Home.
+Choose **Use this system on…**, check the commit and select **This instance**.
+The gateway keeps the latest suggestion until Home disconnects. Main may
+advance without changing the request.
+
+On the operator port, run `garden roots home`. Check the installation ID,
+current and trial, and compare the full commit with the one you reviewed.
+The operator resolves `sys.garden.main` at that commit through Source.
+Use the printed source hash and `if=` value to approve replacing trial.
+The port carries the authority. The review hash alone grants none.
+
+```sh
+garden roots home
+garden stage SOURCE_HASH if=REVIEW_HASH
+```
+
+For a different entry, use the first hash from
+`garden src hash COMMIT system.main` instead.
 
 ```sh
 garden roots SOURCE_HASH
 garden stage SOURCE_HASH if=REVIEW_HASH
 ```
 
-This replaces trial only. If the selection or either header changed, review both again.
+This replaces trial only. A different store identity, source hash or slot header invalidates approval.
 The running system needs the verified compiler grant and local bootstrap
 bytes. Explicit trials and recovery boots cannot replace themselves.
 
@@ -724,7 +737,7 @@ Another stage or choice waits for a confirmed current. When ready,
 use `garden halt` and power on normally, without a system override.
 First installation, a different first cell and packaged activation
 still use the management path. Run `python3 tests/live-stage.py` for
-stale approval, continued work, power loss, offline boot and return.
+Home's request, installation mismatch, stale approval, continued work, power loss, offline boot and return.
 
 On a stopped development instance, return to the previous confirmed
 source build on the same Bedrock and C init with

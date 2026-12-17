@@ -280,8 +280,10 @@ Sharing source or advancing my personal branch leaves every boot choice alone.
 **Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
 boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
 on confirmed current can [stage and choose a reviewed build](../tests/live-stage.py)
-while applications run. The verified operator uses the CLI. Home still
-needs a way to request approval. First installation uses management.
+while applications run. Home can [request local review](running.md#boot-a-local-g-system)
+of a commit on main. Today the operator approves preparation and selection
+through the CLI. An independent on-device approval surface is still needed
+for the whole interaction without host commands. First installation uses management.
 
 #### The installed development Garden
 

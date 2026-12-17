@@ -13,6 +13,7 @@ const STAGE_SOURCE u32 = 35
 const CHOOSE u32 = 37
 const INIT_STAGE_IF u32 = 1
 const ROOT u32 = 112
+const INSTALLATION u32 = 128
 
 -- Rows in init's shared listing. Binary and pin records use the same
 -- layout on both sides of the gateway.
@@ -124,13 +125,16 @@ fn request kind u32, b str -> Request = {
 
 -- Only the gateway may set init's preview bit, after checking a Home
 -- draft request. A preview takes no application pin.
+-- One suggestion per Home link. Check eligibility with init without
+-- disclosing the slots or passing a selection from Home to init.
 fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   use std.gateway
+  let propose = kind == u32 gateway.MsgPropose && out.homeGeneration != 0
   let start = kind == u32 gateway.MsgStart
   let prefix = if out.homeGeneration != 0 && b.len == 48 + source.HEADER then 48 else 272
   let link = start && b.len == prefix + source.HEADER
   let size = if link then prefix else b.len
-  let ok = if start then link || size == 272 else if kind == u32 gateway.MsgBinaries then size == 0 else match kind {
+  let ok = if propose then size == 32 else if start then link || size == 272 else if kind == u32 gateway.MsgBinaries then size == 0 else match kind {
     PUSH => size > 16
     PIN => size == 280
     UNPIN => size > 0 && size <= 240
@@ -148,7 +152,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     bad out kind (u32 size) gateway.ErrorSize
     return true
   }
-  var q = request kind b[0..size]
+  var q = if propose then Request { kind = INIT_ROOTS } else request kind b[0..size]
   if q.kind == 0 || start && q.flags & INIT_START_PREVIEW != 0 then {
     done out kind INVALID
     return true
@@ -162,12 +166,27 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   }
   let r = ask state out q (if kind == PUSH then b else "")
   var result = r.result
-  if kind == PUSH && (result == 0 || result == 1) then {
+  if propose && result >= 0 then {
+    result = INVALID
+    if let obj = takeReply (ref state.service.listing) then {
+      if r.result == 3 && load u32 obj.bytes 0 == 0 && out.homeGeneration == home.generation then {
+        std.blit home.proposal b
+        result = 0
+      }
+      state.service.listing.ready = Some obj
+    }
+  } else if kind == PUSH && (result == 0 || result == 1) then {
     emit out (u32 gateway.MsgBinary) (encode gateway.Binary { hash = r.hash, size = load u64 b 0 })
   } else if kind == u32 gateway.MsgStart && result >= 0 then {
     emit out (u32 gateway.MsgStarted) (encode Target { cell = u32 result, incarnation = r.incarnation })
     home.cells ()
   } else if kind == u32 gateway.MsgBinaries || kind == STAGE || kind == ROOTS || kind == STAGE_SOURCE then result = rows (ref state.service) out kind result
+  if kind == ROOTS && result == 3 then {
+    var info = arr 48 byte
+    std.blit info[0..16] (std.instance.identity ())
+    std.blit info[16..48] home.proposal
+    emit out INSTALLATION info
+  }
   done out kind result
   true
 }

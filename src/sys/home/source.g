@@ -452,6 +452,7 @@ fn threadpage t int = {
   ui.rect { w = ui.FILL, h = 1, color = look.RULE }
   look.pane 0 {
     if data.live && look.button 753 "Edit prelude..." false then editor.open (-1) "" t
+    if t == data.MAIN && data.live && data.inspectonly then systemchoice ()
     if t == data.MAIN then landed () else if th.state != data.Branch then changelist t n
     ui.rect { h = 16 }
     var k = 0
@@ -468,6 +469,40 @@ fn concludedpage = {
     std.ui.text "Concluded Threads" look.BLACK
     std.ui.para "The threads that landed on main or were discarded, each with its conversation. Choose one in the column beside." look.GREY
   }
+}
+
+-- Pin the first commit in Source's log before offering a target. A
+-- subsequent edit or merge cannot redirect a click on This instance.
+global selectedrevision buffer 64 byte
+
+global proposed data.LoadState = data.Unasked
+
+fn revision result int, text str = {
+  proposed = data.Refused
+  if result == 0 && text.len > 64 && text[64] == 32 && look.ishex text[0..64] then {
+    selectedrevision = look.words text[0..64]
+    proposed = data.Unasked
+  }
+}
+
+fn systemchoice = {
+  use std.ui
+  ui.rect { h = 8 }
+  if selectedrevision.len == 0 && proposed != data.Asked then {
+    if look.button 754 "Use this system on…" false && real.offer real.AskRevision 0 "" "" "" then proposed = data.Asked
+  }
+  if selectedrevision.len > 0 then {
+    ui.text "sys.garden.main at commit" look.BLACK
+    ui.para selectedrevision look.GREY
+    if proposed == data.Unasked && look.button 755 "This instance" true && real.offer real.AskPropose 0 "" selectedrevision "" then proposed = data.Asked
+  }
+  if proposed == data.Filled then ui.para "Requested local review. The operator can inspect this commit with garden roots home." look.GREY
+  if proposed == data.Refused then ui.para (if selectedrevision.len == 0 then "Could not read a commit on main." else "Local review needs a confirmed installation.") look.GREY
+  if selectedrevision.len > 0 && proposed != data.Asked && look.button 756 (if proposed == data.Unasked then "Cancel" else "Close") false then {
+    trim selectedrevision
+    proposed = data.Unasked
+  }
+  ui.rect { h = 8 }
 }
 
 -- main's log: each thread that landed, newest first, its date, and its

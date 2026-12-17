@@ -13,6 +13,7 @@ const ANSWER_MAX u32 = 4096
 
 global active bool
 global management bool
+global proposal arr 32 byte
 global generation int = 1
 global output arr OUT_SIZE byte
 global head int
@@ -134,6 +135,7 @@ fn close port ref Output = {
   if relaying () then bad port relaykind relaysize std.gateway.ErrorNoHome
   relaykind = 0
   active = false
+  proposal = arr 32 byte
   generation = generation + 1
   head = 0
   tail = 0
@@ -158,6 +160,7 @@ fn allowed kind u32, p str -> bool = {
   match op {
     gateway.MsgPing | gateway.MsgCells | gateway.MsgCaps | gateway.MsgTree | gateway.MsgSpaces | gateway.MsgLog => true
     gateway.MsgStop | gateway.MsgStart | gateway.MsgBinaries | gateway.MsgPause | gateway.MsgResume => management
+    gateway.MsgPropose => !management
     gateway.MsgSource => {
       if p.len < 4 then return true
       match load u32 p 0 {

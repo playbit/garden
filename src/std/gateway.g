@@ -97,7 +97,7 @@ fn ends first ref Boot, second ref Boot -> opt Home = {
 -- The records of cell/agent.h: a header, then size bytes.
 type Header = rec kind MessageKind, size u32
 
-type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgShareChanged#125 | MsgStarted#126
+type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgPropose#38 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgShareChanged#125 | MsgStarted#126
 
 -- A MsgError's reasons: a type the gateway does not know, a size not the
 -- type's, a request the gateway serves the port and not a home, a thread
@@ -171,6 +171,11 @@ type Pin = rec hash arr 32 byte, name arr 248 byte
 -- The requests whose payload is nothing, a cell, a struct agent_target,
 -- a ping's 8 bytes, a struct agent_start, each with its header.
 type Ask = rec kind MessageKind, size u32
+
+-- Ask the local operator to review sys.garden.main at an immutable commit.
+type Proposal = rec kind MessageKind, size u32, revision arr 32 byte
+
+fn propose g ref Gateway, revision arr 32 byte -> bool = send g.out (encode Proposal { MsgPropose, 32, revision })
 
 type AskCell = rec kind MessageKind, size u32, cell u32
 

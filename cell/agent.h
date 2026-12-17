@@ -60,9 +60,10 @@ struct agent_header {
                           /* may end it before the DONE goes out; or INIT_E_NOBINARY */
 /* A trailing uint32_t INIT_ACTIVATE_ACK requests DONE on commit. The requesting client
  * reads DONE and sends an empty ACTIVATE on the same connection to request restart. */
-#define AGENT_GOOD 18  /* no payload: DONE, 0, or SYS_E_INVALID when the run was not */
-                       /* booted from current, or SYS_E_BUSY after committing a replacement */
-#define AGENT_ROOTS 19 /* no payload: a ROOT per slot, then DONE with their count */
+#define AGENT_GOOD 18 /* no payload: DONE, 0, or SYS_E_INVALID when the run was not */
+                      /* booted from current, or SYS_E_BUSY after committing a replacement */
+#define AGENT_ROOTS \
+    19 /* no payload: a ROOT per slot, INSTALLATION, then DONE with the slot count */
 /* Capture one frame from the Display or the compositor picture (docs/m6.md 6).
  * SHOT_TAKEN describes it, then PIXELS records carry consecutive whole rows
  * from top to bottom, each at most AGENT_RECORD_MAX. DONE counts the rows. */
@@ -125,7 +126,7 @@ struct agent_header {
 #define AGENT_AP_RESTART (-200)
 
 /* G root source hash (32 bytes). On a live system append the SHA-256 of
- * that hash, the current header and the trial header. Trial ROOT then DONE. */
+ * installation identity, that hash, current and trial headers. Trial ROOT then DONE. */
 #define AGENT_STAGE_SOURCE 35
 
 /* The cell a STOP, a PAUSE or a RESUME acts on as a record showed it: its
@@ -142,6 +143,12 @@ struct agent_target {
 /* Operator only. Trial binding and review digest (INIT_CHOOSE).
  * DONE 0 after commit. No restart or receipt. */
 #define AGENT_CHOOSE 37
+
+/* Home Channel only: propose one commit (32 bytes) for local review.
+ * INSTALLATION reports the store identity (16 bytes) and the proposed
+ * commit, zero when absent. Neither grants permission to stage or choose. */
+#define AGENT_PROPOSE      38
+#define AGENT_INSTALLATION 128
 
 #define AGENT_LOG 36 /* agent_target, exact incarnation: LOG_DATA snapshot then DONE */
 
