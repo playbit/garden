@@ -171,7 +171,8 @@ enum intrinsic {
     SPLIT_MAILBOX,
     RECV_FLAT,
     RECV_TYPED,
-    SEND_PACKED
+    SEND_PACKED,
+    FIXED_CHANNEL = 110
 };
 enum kind {
     UNIT,
@@ -334,6 +335,13 @@ static bool link_type(struct checker* ck, uint32_t t) {
     if (ck->types[t].kind == TY_OPT)
         t = ck->types[t].a;
     return ck->types[t].kind == TY_LINK;
+}
+
+/* Fixed local messages own their bytes and no capabilities. */
+static bool fixed_message(struct writer* w, uint32_t t) {
+    const struct tinfo* i = tinfo_get(w->st, t, 0);
+    return i->shape == SH_FIXED && !i->has_ref && !i->has_handle && !i->any_link && !i->has_slice
+        && i->size && i->size <= SYS_MSG_MAX;
 }
 
 /* Intern only the aggregates used by the checked operations. References
@@ -1237,9 +1245,7 @@ static bool record_message(
         return false;
     enum kind ty = wire_type(w, type);
     uint8_t   schema[SCHEMA_BYTES_MAX];
-    if (!packed && !info->has_handle
-        && (ck->types[type].kind == TY_ENUM || ck->types[type].kind == TY_REC))
-    {
+    if (fixed_message(w, type)) {
         if (send)
             return record(w, e, BUILTIN, result, SEND_RECORD, ty);
         uint32_t len = shape_write(ck, type, schema);
@@ -1304,8 +1310,14 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t t = ck->ntype[e - nodes];
         uint32_t tx = ck->types[ck->types[t].a].a;
         bool     shared = !place_private(w->st, e - nodes) && depth <= SYS_CHANNEL_DEPTH;
-        return (shared || ck->types[tx].a == TY_INT || ck->types[tx].a == TY_U64)
-            && depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
+        uint32_t elem = ck->types[tx].a;
+        if (!shared && elem != TY_INT) {
+            if (!fixed_message(w, elem))
+                return false;
+            return record(w, e, LITERAL, INT, 0, depth)
+                && record(w, e, BUILTIN, type, FIXED_CHANNEL, wire_type(w, elem));
+        }
+        return depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
             && record(w, e, BUILTIN, type, shared ? WIRE_CHANNEL : CHANNEL_PAIR, 1);
     }
     if (!strcmp(name, "yield"))

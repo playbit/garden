@@ -65,6 +65,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.taskarg = object.symbol obj "app_coro_arg"
   p.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
   p.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
+  p.builtin[input.FIXED_CHANNEL] = object.symbol obj "app_fixed_channel"
   p.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
   p.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
   p.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"

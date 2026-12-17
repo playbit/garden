@@ -1,0 +1,40 @@
+-- run: messages: 19 23 42
+type Parcel = rec n int, tag byte, valid bool
+
+fn offer out wchan Parcel, n int = {
+  try send out Parcel { n, byte n, true }
+}
+
+fn read inbox rchan Parcel -> int = {
+  let p = try recv inbox
+  assert p.valid && int p.tag == p.n
+  p.n
+}
+
+fn main = {
+  let tx, rx = channel Parcel 1
+  var p = Parcel { 19, 19, true }
+  try send tx p
+  p.n = 0
+  let a = spawn coro offer (clone tx) 23
+  let b = spawn coro offer (clone tx) 42
+  yield ()
+  drop tx
+  let x = read (clone rx)
+  let y = read (clone rx)
+  let z = read (clone rx)
+  try await a
+  try await b
+  if recv rx then panic "extra"
+  assert x + y == z
+  let out, inbox = channel Parcel
+  let r = spawn coro read inbox
+  yield ()
+  offer out 42
+  assert (try await r) == z
+  let sendbyte, getbyte = channel byte 1
+  try send sendbyte (byte 255)
+  assert (try recv getbyte) == 255
+  print "messages: " x " " y " " z "\n"
+  exit 0
+}

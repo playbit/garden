@@ -120,6 +120,12 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   }
   if !p.table.types[op.imm % 256].flat && !input.tasks.fields p.table op slots then return false
   var dst = 0
+  if op.id == input.SEND_RECORD && input.scalar (op.imm % 256) then {
+    let value = take s
+    let tmp = aggregate.slot f s p.table.types[op.imm].size
+    aggregate.store_value f s tmp value
+    put s tmp
+  }
   if flat || typed || op.id == input.RECV_RECORD then {
     let result = p.table.types[op.ty]
     dst = aggregate.slot f s result.size
@@ -179,8 +185,9 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   }
   let dst = aggregate.slot f s 16
   let payload = aggregate.address f s dst 8
-  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL then {
-    if !invoke f s symbol 1 input.STR then return false
+  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL || op.id == input.FIXED_CHANNEL then {
+    if op.id == input.FIXED_CHANNEL then put s (aggregate.literal f s p.table.types[op.imm].size)
+    if !invoke f s symbol (if op.id == input.FIXED_CHANNEL then 2 else 1) input.STR then return false
     let tx = take s
     aggregate.store_value f s dst tx
     aggregate.store_value f s payload s.extra[s.count]

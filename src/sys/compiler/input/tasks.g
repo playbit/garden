@@ -41,12 +41,19 @@ fn fields t ref layout.Table, x Op, slots ref arr 8 int -> bool = {
 }
 
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
+  if x.id == FIXED_CHANNEL then {
+    if !layout.valid t x.imm || !layout.valid t x.ty then return false
+    let elem = t.types[x.imm]
+    if !elem.flat || elem.size < 1 || elem.size > 4000 || x.imm == INT then return false
+    let pair = t.types[x.ty]
+    return pair.kind == layout.RECORD && pair.count == 2 && t.fields[pair.first].ty == CAP && t.fields[pair.first + 1].ty == CAP && pop s INT
+  }
   if x.id == SEND_RECORD || x.id == RECV_RECORD || x.id >= RECV_FLAT && x.id <= SEND_PACKED then {
     let ty = x.imm % 256
     if !layout.valid t ty then return false
     let payload = t.types[ty]
     if payload.flat && (x.id == SEND_RECORD || x.id == RECV_FLAT) then {
-      if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty || payload.size < 1 || payload.size > 4000 then return false
+      if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty && !scalar ty || payload.size < 1 || payload.size > 4000 then return false
     } else {
       var slots = arr 8 int
       if x.id == RECV_FLAT || !fields t x slots then return false

@@ -107,6 +107,15 @@ def tasks(compile):
         compile(bad, "bad checked operation")
     assert compile(data) == compile(data)
 
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/messages.g", path], check=True)
+    data = path.read_bytes()
+    i = next(i for i in range(8, len(data), 16) if data[i] == 37 and data[i + 4] == 110)
+    # A local byte copy cannot transport a capability or use the word queue.
+    for ty in (1, 15, 65535):
+        bad = bytearray(data)
+        struct.pack_into("<q", bad, i + 8, ty)
+        compile(bad, "bad builtin")
+
 
 def private_stacks(compile):
     path = BUILD / "task_arrays.in"

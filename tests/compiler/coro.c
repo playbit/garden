@@ -57,7 +57,7 @@ struct queue {
 };
 struct channel {
     uint32_t generation, writers, readers;
-    uint32_t start, capacity, head, count;
+    uint32_t start, capacity, head, count, stride, size;
     int64_t  tx, rx;
     bool     shared, credit, closed, stored, record, narrow, duplex;
     uint64_t saved;
@@ -66,9 +66,9 @@ struct ends {
     int64_t tx, rx;
 };
 
-/* Charge the control's eight-byte entry header and one word per slot
- * (lang/crt.c g_stride). The fixed element size needs no stored header. */
-static uint64_t       words[CO_CHANNEL_BYTES_MAX / 16];
+/* Include the eight-byte header in the stride, as in lang/crt.c.
+ * Fixed payloads need no stored length. */
+static _Alignas(8) uint8_t arena[CO_CHANNEL_BYTES_MAX];
 static struct channel channels[CO_CHANNELS_MAX + 1];
 static struct task    tasks[CO_FRAMES_MAX + 1];
 static struct queue   runnable;
@@ -512,12 +512,12 @@ static void cancel(uint32_t id) {
 static uint32_t reserve(uint32_t count) {
     uint32_t start = 0;
     for (uint32_t round = 0; round <= CO_CHANNELS_MAX; ++round) {
-        if (start + count > sizeof words / sizeof words[0])
+        if (start + count > sizeof arena)
             break;
         uint32_t next = start;
         for (uint32_t i = 1; i <= CO_CHANNELS_MAX; ++i) {
             const struct channel* ch = &channels[i];
-            uint32_t              end = ch->start + ch->capacity;
+            uint32_t              end = ch->start + ch->capacity * ch->stride;
             if ((ch->readers || ch->writers) && ch->start < start + count && end > next)
                 next = end;
         }
@@ -528,8 +528,10 @@ static uint32_t reserve(uint32_t count) {
     fail("channel: no room for the declared buffer\n");
 }
 
-struct ends app_channel(int64_t capacity) {
-    if ((uint64_t)capacity > sizeof words / sizeof words[0])
+struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
+    cell_assert(size <= SYS_MSG_MAX);
+    uint32_t stride = size ? 8 + ((size + 7u) & ~7u) : 16;
+    if ((uint64_t)capacity > sizeof arena / stride)
         fail("channel: buffer exceeds G_CHANNEL_BYTES_MAX bytes\n");
     uint32_t id = 1;
     while (id <= CO_CHANNELS_MAX && (channels[id].readers || channels[id].writers))
@@ -544,9 +546,15 @@ struct ends app_channel(int64_t capacity) {
         .writers = 1,
         .readers = 1,
         .capacity = n,
-        .start = n ? reserve(n) : 0
+        .size = size,
+        .stride = stride,
+        .start = n ? reserve(n * stride) : 0
     };
     return (struct ends){ handle(TX, id, ch->generation), handle(RX, id, ch->generation) };
+}
+
+struct ends app_channel(int64_t capacity) {
+    return app_fixed_channel(capacity, 0);
 }
 
 static struct channel* channel_of(int64_t h, enum kind kind) {
@@ -583,7 +591,16 @@ static bool match(int64_t h, uint64_t* word) {
             if (a.h != h)
                 continue;
             if (word) {
-                if (kind_of(h) == TX)
+                uint32_t size = channels[index_of(h)].size;
+                if (size) {
+                    /* The parked frame stays live until the copy finishes.
+                     * Neither peer can run between this and ready. */
+                    bool sender = kind_of(h) == TX;
+                    memcpy(
+                        (void*)(uintptr_t)(sender ? *word : a.word),
+                        (const void*)(uintptr_t)(sender ? a.word : *word),
+                        size);
+                } else if (kind_of(h) == TX)
                     *word = a.word;
                 else
                     t->word = *word;
@@ -818,7 +835,9 @@ static int wire_send(struct channel* ch, uint64_t word, bool select) {
 
 static void buffer_word(struct channel* ch, uint64_t word) {
     cell_assert(ch->count < ch->capacity);
-    words[ch->start + (ch->head + ch->count) % ch->capacity] = word;
+    uint8_t* slot = arena + ch->start + (ch->head + ch->count) % ch->capacity * ch->stride;
+    memcpy(
+        slot, ch->size ? (const void*)(uintptr_t)word : &word, ch->size ? ch->size : sizeof word);
     ++ch->count;
 }
 
@@ -845,12 +864,18 @@ static int try_recv(int64_t rx, uint64_t* word) {
         return wire_recv(ch, word);
     int64_t tx = handle(TX, index_of(rx), ch->generation);
     if (ch->count) {
-        *word = words[ch->start + ch->head];
+        uint8_t* slot = arena + ch->start + ch->head * ch->stride;
+        memcpy(ch->size ? (void*)(uintptr_t)*word : word, slot, ch->size ? ch->size : sizeof *word);
         ch->head = (ch->head + 1) % ch->capacity;
         --ch->count;
-        uint64_t next;
-        if (match(tx, &next))
-            buffer_word(ch, next);
+        /* A parked sender implies a full queue. Refill the vacated slot. */
+        uint64_t next = (uintptr_t)slot;
+        if (match(tx, &next)) {
+            if (ch->size)
+                ++ch->count;
+            else
+                buffer_word(ch, next);
+        }
         return 1;
     }
     if (match(tx, word))
@@ -873,7 +898,7 @@ static bool park(int64_t h, enum state state, uint64_t word) {
     return me->accepted;
 }
 
-int64_t app_send(int64_t tx, uint64_t word) {
+static int64_t send_value(int64_t tx, uint64_t word) {
     struct task* me = &tasks[current];
     do {
         int status = try_send(tx, word, false);
@@ -886,7 +911,34 @@ int64_t app_send(int64_t tx, uint64_t word) {
     return 0;
 }
 
+/* Word and address offers share a wait queue. Check the channel
+ * before accepting an operand as a pointer, including select arms. */
+static void check_word(int64_t h, enum kind kind) {
+    struct channel* ch = channel_of(h, kind);
+    cell_assert(!ch || ch->size == 0);
+}
+
+int64_t app_send(int64_t tx, uint64_t word) {
+    check_word(tx, TX);
+    return send_value(tx, word);
+}
+
+static int64_t app_fixed_send(int64_t tx, const void* src, uint32_t size) {
+    struct channel* ch = channel_of(tx, TX);
+    cell_assert(ch && size && ch->size == size);
+    return send_value(tx, (uintptr_t)src);
+}
+
+static int64_t app_fixed_recv(int64_t rx, void* dst, uint32_t size) {
+    struct channel* ch = channel_of(rx, RX);
+    cell_assert(ch && size && ch->size == size);
+    uint64_t target = (uintptr_t)dst;
+    int      status = try_recv(rx, &target);
+    return status >= 0 ? status : park(rx, RECEIVING, target);
+}
+
 int64_t app_recv(int64_t rx, uint64_t* word) {
+    check_word(rx, RX);
     int status = try_recv(rx, word);
     if (status >= 0)
         return status;
@@ -915,10 +967,12 @@ static void offer(int64_t h, uint64_t word) {
 }
 
 void app_select_send(int64_t h, uint64_t word) {
+    check_word(h, TX);
     offer(h, word);
 }
 
 void app_select_recv(int64_t h) {
+    check_word(h, RX);
     offer(h, 0);
 }
 
@@ -1332,6 +1386,10 @@ int64_t app_send_packed(
     uint32_t                     generation[SYS_MSG_CAPS] = { 0 };
     uint16_t                     fields[SYS_MSG_CAPS];
     struct channel*              ch = channel_of(h, TX);
+    if (ch && ch->size) {
+        cell_assert(!lo && !hi && !table);
+        return app_fixed_send(h, src, size);
+    }
     cell_assert(ch && ch->tx && size <= sizeof bytes);
     int count = record_fields(fields, lo, hi, src, size, false);
     cell_assert(count >= 0);
@@ -1468,5 +1526,8 @@ int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uin
 /* Ordinary records and variants have no attachments. Apply the
  * same tag and boolean validation as decode before returning Some. */
 int64_t app_recv_flat(int64_t h, uint8_t* dst, uint32_t size, const uint8_t* schema, uint32_t len) {
+    struct channel* ch = channel_of(h, RX);
+    if (ch && ch->size)
+        return app_fixed_recv(h, dst, size);
     return app_recv_typed(h, dst, size, 0, 0, schema, len);
 }
