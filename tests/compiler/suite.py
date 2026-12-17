@@ -322,6 +322,9 @@ def run(compile):
                      "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
                      "src.tests.entry_empty.main", "src.tests.grow.main", "src.tests.tree.main", "src.tests.hello.main", "src.tests.panic.main"))
     required.update(("src.tests.compiler.bytes.main", "lang.build_units", "lang.check_match", "lang.check_refs", "tree.tree_unitzero.cc.main"))
+    required.update(("lang.build_blocks", "lang.build_generic_results", "lang.check_generic",
+                     "lang.build_opt_reference", "lang.build_type_names",
+                     "tree.hash_bare_a.cc.app.main", "tree.hash_bare_b.cc.app.main"))
     required.update(("src.tests.settings.main", "src.tests.counter.main", "src.tests.uncommitted.main",
                      "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
     required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "layout.")))

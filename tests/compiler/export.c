@@ -151,6 +151,13 @@ static const char* const functions[] = {
 enum { FUNCTIONS = sizeof functions / sizeof functions[0], IMPORT = 3 };
 
 enum { RECORDS = 1024, LOCALS = 64, CALLEES = 64 };
+/* A block captures the slot map where it is written. It never escapes
+ * its enclosing call, and captures IDs, not copies of mutable locals. */
+struct closure {
+    uint32_t        graph, signature, depth, statement;
+    const uint32_t* local;
+    bool            outermost;
+};
 struct writer {
     struct checker* ck;
     uint8_t         bytes[8 + RECORDS * 16];
@@ -162,7 +169,10 @@ struct writer {
     enum kind       declared[LOCALS + 1];
     uint32_t        ids;
     uint32_t        depth;
-    uint32_t        local[SCOPE_MAX + 1];
+    uint32_t*       local;
+    struct closure  blocks[LOCALS + 1];
+    uint32_t        inline_depth;
+    bool            return_from;
     bool            app;
     bool            program;
     uint32_t        top;
@@ -444,7 +454,7 @@ static uint32_t destination(struct writer* w, uint32_t n) {
 /* The resolver numbers a reference by its stack position. Assign permanent
  * numbers even to bindings whose positions are later reused. */
 static bool record_binding(struct writer* w, const struct node* e, enum op op, enum kind type) {
-    if (w->ids == LOCALS || w->depth == SCOPE_MAX)
+    if (w->ids == LOCALS || w->depth == LOCALS)
         return false;
     w->local[++w->depth] = ++w->ids;
     uint32_t dest = 0;
@@ -589,6 +599,18 @@ static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot) {
     const struct node* e = &ck->u->nodes[n];
     if (!w->program)
         return expression(w, n);
+    if (e->kind == N_MULTI && ck->types[want].kind == TY_TUPLE) {
+        uint32_t count = 0;
+        uint32_t list = ck->types[want].a;
+        for (uint32_t p = e->a; p; p = ck->u->nodes[p].next) {
+            uint32_t ft = ck->types[list].a;
+            if (!list || !value(w, p, ft, ck->u->nodes[p].next != 0)
+                || !record(w, e, INIT_FIELD, wire_type(w, ft), ++count, 0))
+                return false;
+            list = ck->types[list].b;
+        }
+        return !list && record(w, e, MAKE, wire_type(w, want), count, 0);
+    }
     if (nullable(ck, want))
         want = ck->types[want].a;
     if (ck->ntype[n] != want && ck->ntype[n] != TY_NEVER && want != TY_UNIT
@@ -836,6 +858,108 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     return record(w, e, BUILTIN, type, op, count);
 }
 
+static bool branch_value(struct writer* w, uint32_t n, uint32_t t);
+static bool condition(struct writer* w, uint32_t n);
+static bool block(struct writer* w, uint32_t n, uint32_t result);
+
+/* Like lang/ccall.c xinline and xblock_call, expand the concrete instance
+ * where called. A callback's parameters follow its captured slots. An
+ * ordinary function's parameters start at one in a fresh scope. */
+static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct closure* captured) {
+    struct checker*     ck = w->ck;
+    const struct node*  nodes = ck->u->nodes;
+    const struct gnode* gn = &ck->gnodes[g];
+    uint32_t            source = captured ? gn->def : ck->defs[gn->def].node;
+    uint32_t            sig = captured ? captured->signature : ck->defs[gn->def].type;
+    if (w->inline_depth == PARSE_DEPTH_MAX || (!captured && nodes[source].flags))
+        return false;
+    uint32_t slots[LOCALS + 1] = { 0 };
+    uint32_t depth = captured ? captured->depth : 0;
+    if (captured)
+        memcpy(slots, captured->local, (depth + 1) * sizeof *slots);
+    uint32_t list = ck->types[sig].a, nb = 0;
+    uint32_t params[FN_PARAMS_MAX], types[FN_PARAMS_MAX], positions[FN_PARAMS_MAX];
+    uint32_t count = 0, p = nodes[source].a;
+    for (uint32_t a = nodes[n].b; a; a = nodes[a].next, p = nodes[p].next) {
+        if (!list || depth == LOCALS)
+            return false;
+        uint32_t t = ck->types[list].a;
+        if (!captured)
+            t = type_subst(ck, t, gn->bindings);
+        list = ck->types[list].b;
+        depth++;
+        if (ck->types[t].kind == TY_FN) {
+            if (nb == gn->nblocks || w->ids == LOCALS)
+                return false;
+            slots[depth] = ++w->ids;
+            w->blocks[w->ids] = (struct closure){
+                .graph = gn->blocks[nb++],
+                .signature = t,
+                .depth = w->depth,
+                .local = w->local,
+                .statement = w->statement,
+                .outermost = !w->inline_depth || w->return_from
+            };
+            continue;
+        }
+        if (count == FN_PARAMS_MAX || !value(w, a, t, true))
+            return false;
+        params[count] = p ? p : source; /* the implicit it */
+        types[count] = t;
+        positions[count++] = depth;
+    }
+    if (list || nb != gn->nblocks)
+        return false;
+    uint32_t  saved = w->instance, saved_top = w->top, statement = w->statement;
+    uint32_t* local = w->local;
+    uint32_t  mark = w->depth;
+    bool      nonlocal = w->return_from;
+    if (!captured)
+        check_instance(ck, g);
+    w->instance = g;
+    w->inline_depth++;
+    w->top = captured ? 0 : nodes[source].c;
+    w->statement = captured ? captured->statement : 1;
+    w->return_from = captured && captured->outermost;
+    w->local = slots;
+    w->depth = depth;
+    /* The first argument was pushed first. Copy a sized argument onto
+     * its parameter's stack only after all arguments have run. */
+    while (count) {
+        count--;
+        uint32_t  param = params[count];
+        uint32_t  dest = destination(w, param);
+        enum kind type = wire_type(w, types[count]);
+        if (w->ids == LOCALS || (dest && !record(w, &nodes[param], COPY, type, dest, type)))
+            return false;
+        slots[positions[count]] = ++w->ids;
+        w->declared[w->ids] = type;
+        w->destination[w->ids] = dest;
+        if (!record(w, &nodes[param], LET, type, w->ids, 0))
+            return false;
+    }
+    uint32_t result = type_results(ck, ck->types[sig].b);
+    if (!captured)
+        result = type_subst(ck, result, gn->bindings);
+    uint32_t code = captured ? source : nodes[source].c;
+    if (!(nodes[code].kind == N_BLOCK ? block(w, code, result) : branch_value(w, code, result)))
+        return false;
+    w->instance = saved;
+    w->inline_depth--;
+    w->top = saved_top;
+    w->statement = statement;
+    w->return_from = nonlocal;
+    w->local = local;
+    w->depth = mark;
+    /* A nested call can instantiate the same generic definition again
+     * with different argument types. Restore its caller's typed nodes. */
+    while (saved && ck->gnodes[saved].kind == G_BLOCK)
+        saved = ck->gnodes[saved].lexical;
+    if (saved && ck->gnodes[saved].nblocks)
+        check_instance(ck, saved);
+    return true;
+}
+
 static bool call(struct writer* w, uint32_t n, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -865,14 +989,23 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
     }
     if (w->program && tok_is(ck, nodes[e->a].tok, "Some") && !ck->u->toks[nodes[e->a].tok].qual)
         return some(w, e->b, ck->ntype[n]);
+    uint32_t slot = ck->u->tok_local[nodes[e->a].tok];
+    if (slot && w->program) {
+        if (slot > w->depth || !w->local[slot])
+            return false;
+        const struct closure* captured = &w->blocks[w->local[slot]];
+        return captured->graph && inline_call(w, n, captured->graph, captured);
+    }
     uint32_t d = names_lookup(ck, nodes[e->a].tok);
     if (!d || ck->defs[d].kind != D_FN || !ck->defs[d].in_prog)
         return false;
     /* Discover the direct-call graph from the root. The checker includes
      * implicit printer functions too. Those are handled by BUILTIN. */
     uint32_t g = w->program ? ck->ninst[n] : 0;
-    if (w->program && (!g || ck->gnodes[g].kind != G_FN || ck->gnodes[g].nblocks))
+    if (w->program && (!g || ck->gnodes[g].kind != G_FN))
         return false;
+    if (g && ck->gnodes[g].nblocks)
+        return inline_call(w, n, g, NULL);
     uint32_t i = 0;
     while (i < w->nentry && (w->entry[i] != d || w->graph[i] != g))
         i++;
@@ -969,14 +1102,36 @@ static enum intrinsic pushable(struct writer* w, uint32_t n) {
     return 0;
 }
 
-static bool block(struct writer* w, uint32_t n) {
+static bool block(struct writer* w, uint32_t n, uint32_t result) {
     const struct node* nodes = w->ck->u->nodes;
     uint32_t           mark = w->depth;
     uint32_t           i = 0;
+    uint32_t           returns = 0;
     for (uint32_t s = nodes[n].b; s; s = nodes[s].next) {
         i++;
         if (n == w->top)
             w->statement = i;
+        /* An early local return in a one-armed if makes the remaining
+         * statements its else arm. This gives both paths the callback's
+         * result type, including any implicit conversions. */
+        if (result && nodes[s].kind == N_IF && !nodes[s].c && nodes[s].next) {
+            uint32_t yes = nodes[s].b;
+            bool     nested = nodes[yes].kind == N_BLOCK;
+            uint32_t tail = nested ? nodes[yes].b : yes;
+            while (nodes[tail].next)
+                tail = nodes[tail].next;
+            if (nodes[tail].kind == N_RETURN && !nodes[tail].b) {
+                if (!condition(w, nodes[s].a)
+                    || !record(w, &nodes[s], IF, wire_type(w, result), 0, 0)
+                    || !(
+                        nested ? block(w, yes, result)
+                               : (!nodes[yes].a || branch_value(w, nodes[yes].a, result)))
+                    || !record(w, &nodes[s], ELSE, UNIT, 0, 0))
+                    return false;
+                returns++;
+                continue;
+            }
+        }
         if (pushable(w, s) && pushable(w, nodes[s].next)) {
             for (;;) {
                 enum intrinsic push = pushable(w, s);
@@ -991,10 +1146,19 @@ static bool block(struct writer* w, uint32_t n) {
             }
             if (!record(w, &nodes[s], BUILTIN, UNIT, FLUSH, 0))
                 return false;
+        } else if (result && !nodes[s].next) {
+            if (nodes[s].kind == N_RETURN && !nodes[s].b) {
+                if (nodes[s].a && !branch_value(w, nodes[s].a, result))
+                    return false;
+            } else if (!branch_value(w, s, result))
+                return false;
         } else if (!body(w, s, nodes[s].next != 0)) {
             return false;
         }
     }
+    for (uint32_t i = 0; i < returns; i++)
+        if (!record(w, &nodes[n], END_IF, UNIT, 0, 0))
+            return false;
     w->depth = mark;
     return true;
 }
@@ -1273,7 +1437,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
     enum kind          type = wire_type(w, ck->ntype[n]);
     uint32_t           mark = w->depth;
     switch (e->kind) {
-        case N_BLOCK:    return block(w, n);
+        case N_BLOCK:    return block(w, n, 0);
         case N_FOR:
         case N_LOOP:
         case N_WHILE:    return loop(w, e);
@@ -1312,20 +1476,13 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             w->depth = mark;
             return record(w, e, END_IF, UNIT, 0, 0);
         case N_RETURN:
+            if (w->inline_depth && (!e->b || !w->return_from))
+                return false;
             return (!e->a || value(w, e->a, w->result, false))
                 && record(w, e, RETURN, e->a ? wire_type(w, w->result) : UNIT, 0, 0);
-        case N_MULTI: {
-            if (!w->program || ck->types[ck->ntype[n]].kind != TY_TUPLE)
-                return false;
-            uint32_t count = 0;
-            for (uint32_t p = e->a; p; p = u->nodes[p].next) {
-                uint32_t ft = ck->ntype[p];
-                if (!value(w, p, ft, u->nodes[p].next != 0)
-                    || !record(w, e, INIT_FIELD, wire_type(w, ft), ++count, 0))
-                    return false;
-            }
-            return record(w, e, MAKE, type, count, 0);
-        }
+        case N_MULTI:
+            return w->program && ck->types[ck->ntype[n]].kind == TY_TUPLE
+                && value(w, n, ck->ntype[n], false);
         case N_LET:
             if (a->next) {
                 uint32_t tuple = ck->ntype[e->b];
@@ -1345,7 +1502,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 return false;
             if (u->toks[a->tok].kind == T_BLANK) {
                 /* The blank has a slot in the resolver but no emitted binding. */
-                if (w->depth == SCOPE_MAX)
+                if (w->depth == LOCALS)
                     return false;
                 w->local[++w->depth] = 0;
                 return record(w, e, DROP, UNIT, 0, 0);
@@ -1616,6 +1773,8 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     uint32_t  ret = type_results(ck, sig->b);
     w->result = g ? type_subst(ck, ret, bindings) : ret;
     enum kind result = wire_type(w, w->result);
+    uint32_t  slots[LOCALS + 1] = { 0 };
+    w->local = slots;
     w->ids = w->depth = 0;
     w->start = ck->u->toks[fn->tok].off;
     w->statement = 1;
