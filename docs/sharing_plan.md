@@ -171,6 +171,11 @@ owner](source_plan.md#choosing-a-system-build) can change the boot choice.
 
 ### Two installation experiment
 
+The [offscreen fixture](../tools/share-study/README.md) runs this sequence
+on independent Garden disks using ordinary public blobs and an operator
+standing in for the approved handoff. [Measurements](measurements/shared-prepared.md)
+cover the cost of a changed leaf and two exact results for one source.
+
 1. Use independent stores. A prepares Music Box and its export worker.
    B has neither the program nor a compiler. Supply the approved
    result directly. Stop A before B's first fetch from retained storage.
