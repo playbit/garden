@@ -176,8 +176,11 @@ requests the descriptor and payload without credentials. The filesystem
 serializes reads. Each GET gets a new bidirectional stream on the same
 connection until GOAWAY, an error or two seconds of inactivity. If reuse
 fails before the filesystem receives a body, the client can retry once on a
-fresh connection. It never retries a non-success HTTP status. An
-origin at the profile's TLS name can use the configured IP. Other names
+fresh connection. A non-success HTTP status does not trigger this retry.
+The filesystem can separately retry an unavailable descriptor at the
+current read base when it has a saved origin.
+
+An origin at the profile's TLS name can use the configured IP. Other names
 resolve in the guest. The guest checks the TLS certificate
 against the read hostname and the independently configured read CA. Profiles that omit a separate
 read CA use the AP profile's CA for both hostnames. The browser host supplies anonymous read bodies
