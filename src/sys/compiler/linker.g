@@ -3,9 +3,11 @@
 -- start.S) and sections from the G encoder, in link order. Section and
 -- symbol IDs are positive. A failed link publishes no byte count.
 -- l.n names the last occupied slot. ELF section zero uses no slot.
-const SECTIONS int = 1280
+-- The pinned native SDK plus support with loans occupies 1,280
+-- section headers and 2,099 ELF symbols before G code and globals.
+const SECTIONS int = 1536
 
-const SYMBOLS int = 2304
+const SYMBOLS int = 3072
 const NAMES int = 1024
 const START int = 1
 const TEXT int = 2

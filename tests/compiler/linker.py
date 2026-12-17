@@ -190,7 +190,7 @@ def invalid(peer, target, files, page):
     reject("bad linker request", capacity=0x200001)
     # Index zero stays empty. Hello contributes one native section.
     # Repeating an empty note changes no live bytes at the exact limit.
-    limit = 1280
+    limit = 1536
     used = 1 + sum(1 for f in files if f for _ in sections(f))
     remaining = limit - 1 - used
     assert remaining >= 0

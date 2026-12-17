@@ -394,6 +394,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "snap_roots: first child sees 1, second child sees 2": ("chess", "chess2"),
         "child: 42": (2, 3),
         "words: 42": (2,),
+        "lend ok": (2 if control else 3,),
         "ride_share: ok": (2,),
         "ride_two: ok": (2,),
         "actors: 3 results, sum 60": (2, 2, 3),
@@ -607,6 +608,7 @@ def run(compile):
                      "src.tests.ride_two.main", "src.tests.room.main"))
     required.update(("lang.build_cells", "lang.build_send_then", "lang.persist_init",
                      "src.tests.start_fail.main", "src.tests.raw_reply.main"))
+    required.add("lang.build_lend")
     required.update(catalog.CASES)
     required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))

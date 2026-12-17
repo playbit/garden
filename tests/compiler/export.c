@@ -178,6 +178,8 @@ enum intrinsic {
     SEND_BYTES,
     RECV_BYTES,
     SEND_RAW,
+    LEND,
+    WAIT_LOAN,
     FIXED_CHANNEL = 110,
     RECORD_MOUNT = 125,
     RECORD_STAGE,
@@ -1566,6 +1568,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 : MEM_VIEW;
         return expression(w, h) && record(w, e, BUILTIN, type, op, 1);
     }
+    if (sys_at(b)->special == SB_LEND)
+        return type == CAP && expression(w, e->b) && record(w, e, BUILTIN, CAP, LEND, 1);
     if (sys_at(b)->special == SB_DROP || sys_at(b)->special == SB_CLONE) {
         bool      drop = sys_at(b)->special == SB_DROP;
         enum kind arg = wire_type(w, ck->ntype[e->b]);
@@ -1925,6 +1929,8 @@ static bool spawn_task(struct writer* w, uint32_t n) {
 
 static bool wait_task(struct writer* w, const struct node* e, uint32_t arg, enum kind type) {
     const struct type* task = &w->ck->types[w->ck->ntype[arg]];
+    if (task->kind == TY_CAP && task->a == CAP_MEMORY)
+        return type == UNIT && expression(w, arg) && record(w, e, BUILTIN, UNIT, WAIT_LOAN, 1);
     if (task->kind == TY_CELL)
         return expression(w, arg) && record(w, e, BUILTIN, type, WAIT_CELL, 1);
     return task->kind == TY_TASK && wire_type(w, w->ck->ntype[arg]) == CAP

@@ -73,6 +73,7 @@ fn wire_bytes s ref Check, t ref layout.Table, x Op -> bool = {
 }
 
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
+  if x.id == LEND || x.id == WAIT_LOAN then return x.imm == 1 && x.ty == (if x.id == LEND then CAP else UNIT) && pop s CAP
   if x.id >= SEND_BYTES && x.id <= SEND_RAW then return wire_bytes s t x
   if x.id == FIXED_CHANNEL then {
     if !layout.valid t x.imm || !layout.valid t x.ty then return false

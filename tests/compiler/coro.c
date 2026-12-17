@@ -25,6 +25,7 @@ enum state {
     RESOLVING,
     STARTING,
     WAIT_CELL,
+    WAIT_LOAN,
     DONE
 };
 struct offer {
@@ -138,7 +139,8 @@ static void ready(uint32_t id) {
             t->deadline = 0;
         }
     }
-    if (t->state == RESOLVING || t->state == STARTING || t->state == WAIT_CELL)
+    if (t->state == RESOLVING || t->state == STARTING || t->state == WAIT_CELL
+        || t->state == WAIT_LOAN)
         --watchers;
     t->state = READY;
     push(&runnable, id);
@@ -228,7 +230,29 @@ static void cell_end(uint64_t h, bool ended) {
     }
 }
 
+/* An offered Memory remains owned by its lender. A handle can
+ * have one accepted loan. Include RETURNED events still in the CQ. */
+static uint64_t loans[SYS_LOANS_MAX + SYS_CQ_ENTRIES];
+static uint32_t loan_count;
+
+int64_t app_offer(int64_t h) {
+    return h > 0 ? -h : h;
+}
+
+static void loan_end(uint64_t h) {
+    for (uint32_t k = 0; k < loan_count; ++k) {
+        if (loans[k] != h)
+            continue;
+        loans[k] = loans[--loan_count];
+        for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i)
+            if (tasks[i].state == WAIT_LOAN && tasks[i].child == h)
+                ready(i);
+        return;
+    }
+}
+
 void app_forget_cell(uint64_t h) {
+    loan_end(h);
     if (watchers)
         cell_end(h, false);
 }
@@ -287,7 +311,9 @@ static void notices(void) {
                 ready(i);
                 break;
             }
-        } else if (!program_reply(e))
+        } else if (e->kind == SYS_EVENT_RETURNED)
+            loan_end(e->endpoint);
+        else if (!program_reply(e))
             channel_event(e);
         cell_event_done();
     }
@@ -1376,6 +1402,19 @@ struct optional_cell app_program(
     return start_result(h, NULL);
 }
 
+/* Cancellation cannot let the lender resume before RETURNED. */
+void app_wait_loan(uint64_t h) {
+    for (uint32_t i = 0; i < loan_count; ++i) {
+        if (loans[i] != h)
+            continue;
+        tasks[current].state = WAIT_LOAN;
+        tasks[current].child = h;
+        ++watchers;
+        dispatch();
+        return;
+    }
+}
+
 int64_t app_wait_cell(uint64_t h, uint64_t* code) {
     int status = take_cell(h, code);
     if (status >= 0)
@@ -1466,6 +1505,11 @@ int64_t app_send_packed(
         memcpy(&value, src + fields[i] / 8, sizeof value);
         uint32_t role = fields[i] & 3;
         int64_t  cap = role == 3 ? value : stage(value, role, &moved[i]);
+        if (role == 3 && value <= -(int64_t)SYS_HANDLE(1, 1)) {
+            staged[i] =
+                (struct sys_attachment){ 0 - (uint64_t)value, SYS_RIGHT_SAME, SYS_CAP_LEND };
+            continue;
+        }
         if (cap <= 0)
             ok = false;
         staged[i] = (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
@@ -1492,9 +1536,14 @@ int64_t app_send_packed(
             count,
             me->canceled ? SYS_MSG_NOW : SYS_MSG_ROOM | SYS_MSG_OFFER);
         if (r >= 0) {
-            for (int i = 0; i < count; ++i)
+            for (int i = 0; i < count; ++i) {
+                if (staged[i].disposition == SYS_CAP_LEND) {
+                    cell_assert(loan_count < SYS_LOANS_MAX + SYS_CQ_ENTRIES);
+                    loans[loan_count++] = staged[i].handle;
+                }
                 if (moved[i] && moved[i]->generation == generation[i])
                     moved[i]->shared = true;
+            }
             if (!r)
                 return 1;
             me->seq = (uint64_t)r;
@@ -1507,7 +1556,8 @@ int64_t app_send_packed(
         ok = me->retry && !me->canceled;
     }
     for (int i = 0; i < count; ++i)
-        if ((int64_t)staged[i].handle > 0 && cell_cap_drop((int64_t)staged[i].handle) < 0)
+        if (staged[i].disposition == SYS_CAP_MOVE && (int64_t)staged[i].handle > 0
+            && cell_cap_drop((int64_t)staged[i].handle) < 0)
             fail("send: cannot retire refused attachment\n");
     return 0;
 }
