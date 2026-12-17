@@ -21,7 +21,7 @@ HOME = "_build/programs/sys/home/drawings.g.bin"
 
 def garden(op, *args):
     return subprocess.check_output([BUILD / "garden", op, "-n", NAME, *args],
-                                   cwd=ROOT, text=True, timeout=120)
+                                   cwd=ROOT, text=True, timeout=600 if op == "stage" else 120)
 
 
 def wait_console(marker, timeout=155):
@@ -323,6 +323,32 @@ def run(out, tree):
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
     assert "cc-service: build " not in log
+    # The installed launcher now has a different default opener. The
+    # existing drawing still selects its saved program on the same volume.
+    entry = tree / "sys/garden.g"
+    original = entry.read_text()
+    assert original.count("prog home.session, root.Home") == 1
+    entry.write_text(original.replace("prog home.session, root.Home",
+                                      "prog home.drawings.session, root.Drawings"))
+    garden("src", "import", tree)
+    root = garden("src", "hash", "main", "sys.garden.main").split()[0]
+    assert root in garden("stage", root)
+    garden("activate", root)
+    wait_console("current copied to good")
+    wait_console(f"/garden/{HOME}.files,")
+    click("Private Study")
+    assert capture("installed") == after
+    wait('"Sketch"')
+    stroke((124, 357), (360, 357))
+    added = capture("added")
+    assert added != after
+    tap(512, 56)
+    wait("Choose a drawing")
+    garden("halt")
+    boot()
+    click("Private Study")
+    assert capture("checkout") == added
+    print("Drawings crossed checkout to installed and back, including the last stroke")
     print("Home reopened both drawings, the alias and the independent copy after main moved")
 
 

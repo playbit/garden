@@ -47,7 +47,8 @@ def exercise(profile):
         assert f"current: root {root}, attempts 0 (running)" in slots, slots
         assert f"good: root {root}, attempts 0" in slots, slots
         cells = cell_records(name)
-        services = {"#system", "#system.home", "source", "#gateway", "#gpu", "#clipboard", "vault"}
+        services = {"#system", "/garden/_build/apps/home.g.bin", "/garden/_build/apps/fs.g.bin",
+                    "source", "#gateway", "#gpu", "#clipboard", "vault"}
         assert services <= cells.keys(), cells
         return slots
 
@@ -69,7 +70,7 @@ def exercise(profile):
         image.truncate(1 << 30)
     disk.symlink_to(profile / "disk.img")
     try:
-        garden("boot", *options, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        checkout()
         src("import", profile / "src")
         base = (profile / "src/.base").read_text().strip()
         src("merge", "upstream", base)
@@ -78,13 +79,13 @@ def exercise(profile):
         shipped = src("hash", base, ENTRY).split()[0]
         original = (ROOT / "src/sys/garden.g").read_text()
         assert src("show", base, ENTRY).startswith(original)
-        assert shipped in garden("stage", shipped)
-        garden("activate", shipped)
-        installed(shipped, True)
-        print("confirmed", base, ENTRY, shipped, flush=True)
-        garden("halt")
 
-        checkout()
+        src("open", "main", "work")
+        src("put", "work", "studio", text="fn idea -> int = 70\n")
+        first_work = src("commit", "work", "My work")
+        src("put", "work", "studio", text="fn idea -> int = 71\n")
+        unfinished = src("hash", "work")
+        assert unfinished != src("hash", first_work)
         code = src("hash", base, "tests.counter.main").split()[1]
         counter(code, 1)
         garden("input", "move 1096 744", "down left", "up left", "key 30 down", "key 30 up",
@@ -93,27 +94,53 @@ def exercise(profile):
         assert "Person: a" in garden("thread", "read", "2")
         blob = garden("blob", "put", "-", text="iris")
         assert garden("blob", "read", blob) == "iris"
+
+        # Give only the installed recipients the checkout data. A trial
+        # of exactly the same code runs without either grant.
+        assert shipped in garden("stage", shipped)
+        garden("collect")
+        garden("halt")
+        garden("boot", *options, "system=" + shipped)
+        wait(lambda: "init: G root ready" in log(), "trial frame")
+        assert "#display" in cell_records(name)
+        assert "thread 2:" not in garden("thread", "list")
+        assert "no blob" in garden("blob", "read", blob, ok=False)
         garden("halt")
 
-        garden("boot", *options)
-        installed(shipped, False)
+        garden("boot", *options, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        garden("activate", shipped)
+        installed(shipped, True)
+        print("confirmed", base, ENTRY, shipped, flush=True)
+        assert head("main") == first_work and head("upstream") == base
+        assert "70" in src("show", first_work, "studio.idea")
+        assert src("hash", "work") == unfinished
+        assert "71" in src("show", "work", "studio.idea")
         counter(code, 2)
-        assert "thread 2:" not in garden("thread", "list")
-        refusal = garden("blob", "read", blob, ok=False)
-        assert "no blob" in refusal, refusal
-        print("installed", sorted(cell_records(name)), "blob read:", refusal, flush=True)
+        assert "Person: a" in garden("thread", "read", "2")
+        assert garden("blob", "read", blob) == "iris"
+        another = garden("blob", "put", "-", text="crocus")
+        garden("input", "move 1096 744", "down left", "up left", "key 48 down", "key 48 up",
+               "key 28 down", "key 28 up")
+        wait(lambda: "thread 3:" in garden("thread", "list"), "installed conversation")
+        assert "Person: b" in garden("thread", "read", "3")
+        print("installed", sorted(cell_records(name)), flush=True)
 
         # Select an edit to the installed entry. Then move main past it and
         # leave a third edition uncommitted. No boot should follow either.
+        assert original.count("  root.run") == 1
+
         def edit(edition):
-            body = original.replace("  desktop.root.run", f'  print "{edition} desktop\\n"\n  desktop.root.run')
+            body = original.replace("  root.run", f'  print "{edition} desktop\\n"\n  root.run')
             src("put", "editor", "sys.garden", text=body)
 
         src("open", "main", "editor")
         edit("chosen")
+        src("put", "editor", "sys.home.frame", text="const BAR int = 32\n")
         reviewed = src("commit", "editor", "My desktop")
         custom = src("hash", reviewed, ENTRY).split()[0]
         assert custom != shipped
+        owner = "sys.home.session"
+        assert src("hash", reviewed, owner).split()[1] != src("hash", base, owner).split()[1]
         approval = re.search(r"if=[0-9a-f]{64}", garden("roots", custom))[0]
         assert custom in garden("stage", custom, approval)
         build, approval = re.search(r"garden: choose ([0-9a-f]{64}) (if=[0-9a-f]{64})", garden("roots")).groups()
@@ -133,6 +160,9 @@ def exercise(profile):
             slots = installed(custom, first)
             assert f"build {build}" in slots.split("good:")[0], slots
             assert "chosen desktop" in log()
+            assert "Person: a" in garden("thread", "read", "2")
+            assert "Person: b" in garden("thread", "read", "3")
+            assert garden("blob", "read", another) == "crocus"
             assert head("upstream") == base and head("main") == personal
             assert src("hash", "editor") == draft
             assert src("hash", reviewed, ENTRY).split()[0] == custom
@@ -145,6 +175,11 @@ def exercise(profile):
         checkout()
         assert "Person: a" in garden("thread", "read", "2")
         assert garden("blob", "read", blob) == "iris"
+        assert "Person: b" in garden("thread", "read", "3")
+        assert garden("blob", "read", another) == "crocus"
+        assert head("main") == personal and head("upstream") == base
+        assert src("hash", "editor") == draft and src("hash", "work") == unfinished
+        assert "70" in src("show", first_work, "studio.idea")
         counter(code, 3)
         print("checkout conversation and blob intact, independent app shared", flush=True)
     finally:
