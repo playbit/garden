@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskDrawing#25
 
 type Ask = rec
   kind RequestKind,
@@ -278,6 +278,8 @@ fn finish result int = {
   if a.kind == AskList && here then listed name result
   if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
   if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
+  if a.kind == AskDrawing then files.resolved result text
+  if a.cell == -1 && (a.kind == AskOnDemand || a.kind == AskStatus) then files.retained (a.kind == AskOnDemand) result text
   if a.kind == AskHash && here && result == 0 then readhash name text
   if a.kind == AskCommitted && a.cell == data.mainrequest && nodeis name && data.same a.where (data.refname current) then {
     source.committed = data.Filled

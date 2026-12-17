@@ -1339,6 +1339,41 @@ the ref name from the thread number (section 3).
 
 ### Opening work and programs
 
+[Drawings in Home](running.md#drawings-in-home) is a local first step.
+The G entry [sys.home.drawings.main](../src/sys/home/drawings.g)
+opens the regular Home with a file list and space for one Sketch view.
+It mounts a private, persistent `sys.fs` child under its own named store.
+Drawings and Desktop are directories on that volume, with room in this
+browser for 128 entries together. This entry can be replaced by a G
+launcher with a grant to an existing volume when one is available.
+
+```mermaid
+flowchart LR
+  Home -->|Open Cypress Cove| FS[sys.fs]
+  Home -->|Open Desktop alias| FS
+  FS -->|Resolved FileRef| Home
+  Home -->|Session rooted at file| Owner[Sketch owner]
+  Home -->|Scene channels and subscription| View[Sketch view]
+  Owner -->|Saved and live strokes| View
+  View -->|Edits| Owner
+  Owner -->|Conditional save| FS
+  Home -->|Copy saved revision| Copy[Private Study]
+```
+
+Home checks the source hash and code hash of `sketch.named` against
+the packaged entry and retains the matching source on first creation.
+It can reopen that exact selection if main moves. An incompatible build
+leaves the drawing intact. The [Sketch interface](sessions_plan.md#local-sketch-interface)
+owns the file bytes. Home checks for a completed save before switching
+or closing, and reuses the view when an alias resolves to the active
+file. Renaming a drawing changes its revision, so Home reopens it.
+A duplicate opens under its own file identity. This launcher has one
+local viewer and can release its idle owner on close. Rolling up the
+window just omits the view from Home's scene. It keeps the same view,
+subscription and pen. The two frames have fixed positions. Home draws
+their [decorations](../src/sys/home/frame.g) and chooses which to show
+in full when the two no longer fit side by side.
+
 **Proposed experience.** People organize their work as files. Programs
 give it behavior, cells perform the work and views present it.
 On my desktop I can start a new drawing with Sketch or open
