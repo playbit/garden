@@ -7,7 +7,7 @@ const CHILD int = BASE * 2
 const PUSHING int = BASE * 3
 
 fn compatible t ref layout.Table, dst int, src int -> bool = {
-  if dst == src then return true
+  if dst == src || src > 0 && t.types[dst].source == src then return true
   if t.types[dst].kind != layout.SIZED then return false
   let elem = layout.element t dst
   elem > 0 && elem == layout.element t src
@@ -18,7 +18,7 @@ fn check s ref Check, op Op, t ref layout.Table -> bool = {
   let ty = op.ty
   let base = op.imm
   if op.op == BEGIN_MAKE then {
-    if !layout.dynamic t ty || t.types[ty].kind != layout.RECORD then return false
+    if !layout.dynamic t ty || t.types[ty].kind != layout.RECORD && t.types[ty].kind != layout.VARIANT then return false
     if id == 0 then {
       if s.height <= s.scopes[s.depth].height then return false
       let marker = s.stack[s.height - 1]
@@ -42,7 +42,7 @@ fn check s ref Check, op Op, t ref layout.Table -> bool = {
     if ty == UNIT || id == 0 || id > item.count || !pop s ty || s.height <= s.scopes[s.depth].height then return false
     let marker = s.stack[s.height - 1]
     let dst = t.fields[item.first + id - 1].ty
-    if dst != ty && !layout.wide t ty then return false
+    if dst != ty && t.types[dst].source != ty && !layout.wide t ty then return false
     return marker >= BASE && marker % 256 == base && compatible t dst ty
   }
   if item.kind != layout.GROW || !layout.held t base then return false

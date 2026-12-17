@@ -114,6 +114,7 @@ const END_MAKE int = 78
 const BEGIN_PUSH int = 79
 const END_PUSH int = 80
 const MESSAGE_SCHEMA int = 81
+const VARIANT_TAG int = 82
 const OUT int = 1
 const PANIC int = 2
 const ASSERT int = 3

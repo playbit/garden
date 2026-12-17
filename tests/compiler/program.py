@@ -177,7 +177,22 @@ def digests(compile):
     assert all(value in obj for value in values)
 
 
+def packed(compile):
+    path = BUILD / "packed.in"
+    subprocess.run([BUILD / "export", "--program", "lang/test/build_packed.g", path], check=True)
+    data = path.read_bytes()
+    arms = [i for i in range(8, len(data), 16) if data[i] == 82]
+    assert len(arms) == 5
+    # No duplicate tags, absent payload ranges or missing fixed layouts.
+    for offset, value in ((arms[1] + 8, 0), (arms[0] + 2, 0), (8 + 3 * 16 + 8, 255)):
+        bad = bytearray(data)
+        bad[offset] = value
+        compile(bad, "invalid layout")
+    assert compile(data) == compile(data)
+
+
 def greeting(compile):
+    packed(compile)
     digests(compile)
     children(compile)
     codecs(compile)

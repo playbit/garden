@@ -23,9 +23,23 @@ type Type = rec
   plain bool,
   flat bool,
   shape int,
-  stride int
+  stride int,
+  start int,
+  cases int,
+  source int,
+  choice int,
+  clear int
+
+type Case = rec
+  tag int,
+  first int,
+  count int,
+  extent int,
+  tail int
 
 type Table = rec
+  cases arr 1024 Case,
+  tags int,
   types arr 256 Type,
   fields arr 1024 Field,
   used int,
@@ -74,6 +88,7 @@ fn resolve t ref Table, id int -> int = {
   }
   var a = 1
   var n = 0
+  if item.kind == VARIANT && item.shape >= 3 then return resolve_cases t id
   if item.kind == VARIANT then {
     if item.count == 0 then return -1
     let tag = t.fields[item.first]
@@ -122,7 +137,7 @@ fn resolve t ref Table, id int -> int = {
       n = if item.kind == REF then 8 else 16
     }
   }
-  if item.size != round n a then return -1
+  if item.size != (if item.shape >= 3 then n else round n a) then return -1
   if item.shape >= 3 then {
     if item.kind != RECORD || item.count == 0 then return -1
     let last = t.fields[item.first + item.count - 1].ty
@@ -133,7 +148,8 @@ fn resolve t ref Table, id int -> int = {
       if elem.alignment == 0 then return 0
       item.stride = elem.size
     } else item.stride = tail.stride
-    if item.stride <= 0 then return -1
+    item.choice = tail.choice
+    if item.choice == 0 && item.stride <= 0 then return -1
   }
   item.alignment = a
   item.plain = item.size > 0 && (item.kind == RECORD && item.count > 0 || item.kind == ARRAY)
@@ -170,9 +186,21 @@ fn read t ref Table, data str -> bool = {
       if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site < 1 || x.site > 4 || x.imm < 0 || x.imm > 4294967295 then return false
       if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF && k != VARIANT then return false
       last = x.ty
-      if k != RECORD && x.site != (if k == GROW then 4 else if k == SIZED then 3 else if k == ARRAY && x.site == 2 then 2 else 1) then return false
+      if k != RECORD && !(k == VARIANT && x.site >= 3) && x.site != (if k == GROW then 4 else if k == SIZED then 3 else if k == ARRAY && x.site == 2 then 2 else 1) then return false
       t.types[last] = Type { kind = k, first = t.used, size = x.imm, shape = x.site }
+      if k == VARIANT && x.site >= 3 then {
+        if x.imm >= t.types.len then return false
+        t.types[last].source = x.imm
+        t.types[last].size = 0
+        t.types[last].start = t.tags
+      }
       left = left + 1
+    } else if x.op == input.VARIANT_TAG then {
+      let item = ref t.types[last]
+      if x.ty != last || item.kind != VARIANT || item.shape < 3 || x.site == 0 || x.id != item.count + 1 || t.tags == t.cases.len then return false
+      t.cases[t.tags] = Case { tag = x.imm, first = t.used, count = x.site - 1 }
+      t.tags = t.tags + 1
+      item.cases = item.cases + 1
     } else if x.op == input.PART then {
       if last == 0 || x.ty == 0 || t.used == t.fields.len || x.id != t.types[last].count + 1 then return false
       t.fields[t.used] = Field { x.ty, x.imm, x.site }
@@ -196,4 +224,71 @@ fn read t ref Table, data str -> bool = {
     if !valid t field.ty || field.alignment != t.types[field.ty].alignment then return false
   }
   true
+}
+
+-- Each sized variant starts a new field range. Recheck the checked
+-- offsets at the union alignment, and compute the extent to copy for
+-- each tag. A final dynamic child contributes its own live extent.
+fn resolve_cases table ref Table, id int -> int = {
+  let t = ref table.types[id]
+  if t.count == 0 || t.cases == 0 then return -1
+  let tag = table.fields[t.first]
+  if !input.unsigned tag.ty || tag.offset != 0 then return -1
+  let width = table.types[tag.ty].size
+  var boundary = 8
+  if t.source != 0 then {
+    let source = table.types[t.source]
+    if source.kind != VARIANT || source.shape != 1 || source.count != t.count then return -1
+    if source.alignment == 0 then return 0
+    boundary = source.alignment
+    for i in 0..t.count {
+      let field = table.fields[t.first + i]
+      let original = table.fields[source.first + i]
+      if field.ty != original.ty || field.offset != original.offset then return -1
+    }
+  }
+  var end = t.first + 1
+  var size = width
+  var tail = false
+  for i in t.start..t.start + t.cases {
+    let c = ref table.cases[i]
+    if c.first != end || c.first + c.count > t.first + t.count || !input.fits tag.ty c.tag then return -1
+    for prev in t.start..i { if table.cases[prev].tag == c.tag then return -1 }
+    end = c.first + c.count
+    var off = if c.count == 0 then width else boundary
+    var a = 1
+    for j in c.first..end {
+      let field = table.fields[j]
+      let ty = table.types[field.ty]
+      if ty.alignment == 0 then return 0
+      if ty.alignment > a then a = ty.alignment
+      off = round off ty.alignment
+      if field.offset != off || ty.shape == 2 || slice table field.ty then return -1
+      if ty.shape >= 3 then {
+        if j + 1 != end || t.source != 0 then return -1
+        c.tail = field.ty
+        tail = true
+      } else off = off + ty.size
+    }
+    c.extent = round off a
+    let occupied = c.extent + (if c.tail == 0 then 0 else zero_size table c.tail)
+    if occupied > size then size = occupied
+    if size > 4294967295 then return -1
+  }
+  if end != t.first + t.count || t.source == 0 && !tail then return -1
+  t.clear = round size boundary
+  if t.clear > 4294967295 then return -1
+  if t.source == 0 then {
+    for i in t.start..t.start + t.cases {
+      if table.cases[i].tail == 0 then table.cases[i].extent = t.clear
+    }
+  }
+  t.choice = id
+  t.alignment = boundary
+  1
+}
+
+fn zero_size table ref Table, id int -> int = {
+  let t = table.types[id]
+  t.size + (if t.choice > 0 then table.types[t.choice].clear else if t.shape >= 3 then 8 else 0)
 }

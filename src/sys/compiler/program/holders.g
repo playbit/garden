@@ -7,7 +7,7 @@ fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> 
   for i in layout.FIRST..p.table.types.len {
     let t = p.table.types[i]
     if t.kind != 0 then count = i + 1
-    if layout.held p.table i || t.kind == layout.RECORD && t.shape >= 3 then needed = true
+    if layout.held p.table i || t.choice > 0 || t.kind == layout.RECORD && t.shape >= 3 then needed = true
   }
   for i in 1..p.ng + 1 {
     let g = p.globals[i]
@@ -24,7 +24,8 @@ fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> 
   p.reset = object.symbol obj "app_split_trim"
   let start = layout.round pool.n 4
   let parts = start + count * 16
-  let end = parts + p.table.used * 8
+  let tag_start = parts + p.table.used * 8
+  let end = tag_start + p.table.tags * 24
   ssa.extend pool (end - pool.n)
   pool.n = end
   p.desc = start
@@ -50,6 +51,22 @@ fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> 
     } else if layout.held p.table i then {
       kind = 4
       first = p.table.fields[t.first].ty
+    } else if t.choice > 0 then {
+      let variant = p.table.types[t.choice]
+      kind = 6
+      first = tag_start - start + variant.start * 24
+      n = variant.cases
+      if t.choice == i then {
+        for j in variant.start..variant.start + variant.cases {
+          let c = p.table.cases[j]
+          let index = tag_start + j * 24
+          store pool.bytes index c.tag
+          store pool.bytes (index + 8) (u32 c.extent)
+          store pool.bytes (index + 12) (u32 c.tail)
+          store pool.bytes (index + 16) (u32 variant.clear)
+          store pool.bytes (index + 20) (u32 p.table.types[p.table.fields[variant.first].ty].size)
+        }
+      }
     } else if t.shape >= 3 then {
       kind = 5
       first = if t.kind == layout.RECORD then t.stride else p.table.types[p.table.fields[t.first].ty].size

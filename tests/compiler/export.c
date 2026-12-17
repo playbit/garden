@@ -95,6 +95,7 @@ enum op {
     BEGIN_PUSH,
     END_PUSH,
     MESSAGE_SCHEMA,
+    VARIANT_TAG = 82,
     SPAWN = 95,
     SPAWN_CELL,
     ROOT_START
@@ -281,6 +282,8 @@ static uint32_t ordinal(struct checker* ck, uint32_t t, uint32_t tok, uint32_t* 
 /* Every variant starts at the same payload offset. Number its fields
  * after the tag and the preceding variants' fields. */
 static uint32_t variant(struct checker* ck, uint32_t t, uint32_t tok, uint32_t* first) {
+    if (ck->types[t].kind == TY_PACKED)
+        t = ck->types[t].a;
     uint32_t d = def_in_type(ck, t, names_lookup(ck, tok));
     if (!d || ck->defs[d].kind != D_VARIANT)
         return 0;
@@ -340,6 +343,7 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
     switch (ck->types[t].kind) {
         case TY_REC:
         case TY_ENUM:
+        case TY_PACKED:
         case TY_TUPLE:
         case TY_OPT:
         case TY_FIX:
@@ -347,7 +351,7 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
         case TY_BOUND:
         case TY_VEC:
         case TY_REF:
-        case TY_VIEW:  break;
+        case TY_VIEW:   break;
         case TY_SLICE:
             if (ck->types[t].a == TY_BYTE)
                 return STR;
@@ -411,7 +415,8 @@ static bool prefix_bytes(struct writer* w, uint32_t t, uint64_t* offset) {
     struct checker* ck = w->ck;
     for (uint32_t depth = 0; depth <= TINFO_DEPTH_MAX; depth++) {
         const struct type* ty = &ck->types[t];
-        if (ty->kind == TY_ARR || ty->kind == TY_VEC)
+        if (ty->kind == TY_ARR || ty->kind == TY_VEC || ty->kind == TY_PACKED
+            || ty->kind == TY_ENUM)
             return *offset <= UINT32_MAX;
         if (ty->kind == TY_OPT) {
             *offset += 8;
@@ -424,7 +429,11 @@ static bool prefix_bytes(struct writer* w, uint32_t t, uint64_t* offset) {
             t = field_type(ck, p);
             const struct tinfo* info = tinfo_get(w->st, t, 0);
             if (info->shape >= SH_SIZED) {
-                *offset = (*offset + 7) & ~UINT64_C(7);
+                uint32_t a =
+                    ck->types[t].kind == TY_PACKED ? tinfo_get(w->st, ck->types[t].a, 0)->align : 8;
+                if (!a)
+                    a = 8;
+                *offset = (*offset + a - 1) & -(uint64_t)a;
                 break;
             }
             *offset = ((*offset + info->align - 1) & -(uint64_t)info->align) + info->size;
@@ -437,6 +446,11 @@ static bool part(struct writer* w, uint32_t field, uint32_t* id, uint64_t* offse
     const struct tinfo* fi = tinfo_get(w->st, field, 0);
     /* A resized field is last. Its tail starts on a word boundary. */
     uint32_t align = fi->shape >= SH_SIZED ? 8 : fi->align;
+    if (w->ck->types[field].kind == TY_PACKED) {
+        uint32_t a = tinfo_get(w->st, w->ck->types[field].a, 0)->align;
+        if (a)
+            align = a;
+    }
     if (!align)
         return false;
     *offset = (*offset + align - 1) & -(uint64_t)align;
@@ -461,16 +475,17 @@ static bool layout(struct writer* w) {
         switch (ty->kind) {
             case TY_OPT:
             case TY_TUPLE:
-            case TY_REC:   id = 1; break;
-            case TY_ENUM:  id = 9; break;
-            case TY_FIX:   id = 2; break;
-            case TY_ARR:   id = 3; break;
-            case TY_BOUND: id = 4; break;
-            case TY_VEC:   id = 5; break;
-            case TY_VIEW:  id = 6; break;
-            case TY_SLICE: id = 7; break;
-            case TY_REF:   id = 8; break;
-            default:       return false;
+            case TY_REC:    id = 1; break;
+            case TY_PACKED:
+            case TY_ENUM:   id = 9; break;
+            case TY_FIX:    id = 2; break;
+            case TY_ARR:    id = 3; break;
+            case TY_BOUND:  id = 4; break;
+            case TY_VEC:    id = 5; break;
+            case TY_VIEW:   id = 6; break;
+            case TY_SLICE:  id = 7; break;
+            case TY_REF:    id = 8; break;
+            default:        return false;
         }
         /* tinfo stores tuple escape information. The private return ABI
          * packs only fixed elements, in source order as a record. */
@@ -502,17 +517,34 @@ static bool layout(struct writer* w) {
             return false;
         uint32_t header = w->count;
         if ((info->shape != SH_FIXED && ty->kind != TY_VEC && ty->kind != TY_ARR
-             && ty->kind != TY_REC && ty->kind != TY_OPT
+             && ty->kind != TY_REC && ty->kind != TY_OPT && id != 9
              && !(info->shape == SH_HELD && ty->kind == TY_FIX))
-            || !put(w, info->shape + 1, TYPE, i, id, info->size))
+            || !put(
+                w,
+                info->shape + 1,
+                TYPE,
+                i,
+                id,
+                ty->kind == TY_PACKED ? wire_type(w, ty->a) : info->size))
             return false;
         uint32_t j = 0;
         uint64_t offset = 0;
-        if (ty->kind == TY_ENUM) {
-            if (!part(w, enum_tag(ck, t), &j, &offset))
+        if (id == 9) {
+            uint32_t root = ty->kind == TY_PACKED ? ty->a : t;
+            uint32_t align = tinfo_get(w->st, root, 0)->align;
+            if (!part(w, enum_tag(ck, root), &j, &offset))
                 return false;
-            for (uint32_t v = fields(ck, t); v; v = ck->u->nodes[v].next) {
-                offset = info->align;
+            for (uint32_t v = fields(ck, root); v; v = ck->u->nodes[v].next) {
+                if (info->shape >= SH_SIZED
+                    && !put(
+                        w,
+                        count_list(ck, ck->u->nodes[v].a) + 1,
+                        VARIANT_TAG,
+                        i,
+                        j + 1,
+                        variant_tag(ck->u, v)))
+                    return false;
+                offset = align ? align : 8;
                 for (uint32_t p = ck->u->nodes[v].a; p; p = ck->u->nodes[p].next)
                     if (!part(w, field_type(ck, p), &j, &offset))
                         return false;
@@ -974,7 +1006,9 @@ static bool stack_field(struct writer* w, uint32_t n, uint32_t t, enum kind pare
                 && stack_field(w, some ? e->b : n, ck->types[t].a, type, 2)
                 && record(w, e, END_MAKE, type, 0, 0);
     }
-    if (e->kind == N_CONS && ck->types[t].kind == TY_REC)
+    if (ck->types[t].kind == TY_PACKED && ck->ntype[n] == ck->types[t].a)
+        return expression(w, n) && record(w, e, INIT_FIELD, wire_type(w, ck->ntype[n]), id, parent);
+    if (e->kind == N_CONS && (ck->types[t].kind == TY_REC || ck->types[t].kind == TY_ENUM))
         return stack_record(w, n, 0, id, false);
     uint32_t b = e->kind == N_CALL ? builtin_of(ck, n) : 0;
     if (b && sys_at(b)->special == SB_EMPTY)
@@ -1000,14 +1034,26 @@ static bool stack_record(struct writer* w, uint32_t n, uint32_t slot, uint32_t m
     for (uint32_t pass = 0; pass < 2; pass++) {
         if (pass && !push && !record(w, &nodes[n], BEGIN_MAKE, type, slot, member))
             return false;
-        uint32_t f = fields(ck, t), id = 1, i = 0;
-        for (uint32_t p = nodes[n].a; p; p = nodes[p].next) {
+        uint32_t first = 1;
+        uint32_t head = fields(ck, t);
+        if (ck->types[t].kind == TY_ENUM) {
+            uint32_t v = variant(ck, t, nodes[n].tok, &first);
+            if (!v)
+                return false;
+            head = nodes[v].a;
+            enum kind tag = wire_type(w, enum_tag(ck, t));
+            if (pass
+                && (!record(w, &nodes[n], LITERAL, tag, 0, variant_tag(ck->u, v))
+                    || !record(w, &nodes[n], INIT_FIELD, tag, 1, type)))
+                return false;
+        }
+        uint32_t f = head, id = first, i = 0;
+        for (uint32_t p = nodes[n].kind == N_CONS ? nodes[n].a : 0; p; p = nodes[p].next) {
             bool     named = nodes[p].kind == N_NAMED;
             uint32_t arg = named ? nodes[p].a : p;
             if (named) {
-                id = 1;
-                for (f = fields(ck, t); f && !tok_eq(ck, nodes[f].tok, nodes[p].tok);
-                     f = nodes[f].next)
+                id = first;
+                for (f = head; f && !tok_eq(ck, nodes[f].tok, nodes[p].tok); f = nodes[f].next)
                     id++;
             }
             if (!f)
@@ -1047,8 +1093,26 @@ static bool codec(
         || (decode && info->shape != SH_FIXED && !held)
         || (info->shape >= SH_SIZED && info->any_link))
         return false;
-    uint8_t   schema[SCHEMA_BYTES_MAX];
-    uint32_t  len = shape_write(ck, t, schema);
+    uint8_t  schema[SCHEMA_BYTES_MAX];
+    uint32_t len = shape_write(ck, t, schema);
+    /* Ordinary persistent schemas only admit u32 explicit tags.
+     * For a transient enum with numeric payloads the only validity
+     * condition is membership in this exact tag set. */
+    if (!len && ck->types[t].kind == TY_ENUM && info->shape == SH_FIXED) {
+        schema[0] = 0xff;
+        schema[1] = (uint8_t)tinfo_get(w->st, enum_tag(ck, t), 0)->size;
+        len = 2;
+        for (uint32_t v = fields(ck, t); v; v = nodes[v].next) {
+            for (uint32_t p = nodes[v].a; p; p = nodes[p].next)
+                if (!type_is_numeric(type_scalar(ck, field_type(ck, p))))
+                    return false;
+            if (len > sizeof schema - 8)
+                return false;
+            uint64_t tag = variant_tag(ck->u, v);
+            for (int i = 0; i < 8; i++)
+                schema[len++] = (uint8_t)(tag >> (8 * i));
+        }
+    }
     enum kind payload = wire_type(w, t);
     if (!len || payload == UNSUPPORTED)
         return false;
@@ -1239,7 +1303,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     if (!strcmp(name, "exit"))
         return record(w, e, EXIT, UNIT, 0, 0);
     if (sys_at(b)->special == SB_CONV) {
-        if (ck->types[ck->ntype[e->b]].kind == TY_ENUM)
+        if (ck->types[ck->ntype[e->b]].kind == TY_ENUM
+            || ck->types[ck->ntype[e->b]].kind == TY_PACKED)
             return record(w, e, FIELD, type, 1, base_type(w, e->b));
         enum kind source = wire_type(w, ck->ntype[e->b]);
         return source != UNSUPPORTED && record(w, e, INTEXT, type, 0, source);
@@ -1790,7 +1855,7 @@ static bool arm_test(struct writer* w, const struct node* a, uint32_t t, uint32_
     for (uint32_t h = a->c; h; h = nodes[h].next) {
         if (!record(w, a, LOCAL, type, id, 0))
             return false;
-        if (ck->types[t].kind == TY_ENUM) {
+        if (ck->types[t].kind == TY_ENUM || ck->types[t].kind == TY_PACKED) {
             uint32_t  first;
             uint32_t  v = variant(ck, t, nodes[h].tok, &first);
             enum kind tag = wire_type(w, enum_tag(ck, t));
@@ -1833,7 +1898,7 @@ static bool bind_part(
         && (!dest || record(w, e, COPY, part, dest, part)) && record_binding(w, e, LET, part);
 }
 
-static bool match(struct writer* w, const struct node* e, enum kind type) {
+static bool match(struct writer* w, const struct node* e, enum kind type, uint32_t dest) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     uint32_t           t = type_through(ck, ck->ntype[e->a]);
@@ -1866,7 +1931,7 @@ static bool match(struct writer* w, const struct node* e, enum kind type) {
                 f = nodes[f].next;
             }
         }
-        if (!branch_value(w, a->b, ck->ntype[e - nodes])
+        if (!(dest ? place_value(w, a->b, dest) : branch_value(w, a->b, ck->ntype[e - nodes]))
             || (ck->ntype[a->b] != TY_NEVER && !release(w, e, mark)))
             return false;
         w->depth = mark;
@@ -2191,7 +2256,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                                         : value(w, e->a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
                 && record(w, e, BUILTIN, UNIT, e->kind == N_ASSERT ? ASSERT : PANIC, 1);
         case N_SELECT: return w->program && choice(w, e, type);
-        case N_MATCH:  return w->program && match(w, e, type);
+        case N_MATCH:  return w->program && match(w, e, type, 0);
         case N_IFLET:
         case N_IF:
             if (e->kind == N_IFLET) {
@@ -2449,6 +2514,8 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
     enum kind          t = wire_type(w, ck->ntype[n]);
+    if (e->kind == N_MATCH)
+        return match(w, e, t, dest);
     if (e->kind == N_BLOCK)
         return block(w, n, 0, dest);
     if (ck->types[ck->ntype[n]].kind == TY_OPT) {
@@ -2460,7 +2527,11 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
                 && stack_field(w, e->b, ck->types[ck->ntype[n]].a, t, 2)
                 && record(w, e, END_MAKE, t, 0, 0);
     }
-    if (e->kind == N_CONS && ck->types[ck->ntype[n]].kind == TY_REC)
+    if ((e->kind == N_CONS && ck->types[ck->ntype[n]].kind == TY_REC)
+        || (ck->types[ck->ntype[n]].kind == TY_ENUM
+            && (e->kind == N_CONS
+                || (e->kind == N_NAME && !ck->u->tok_local[e->tok]
+                    && ck->defs[names_lookup(ck, e->tok)].kind == D_VARIANT))))
         return stack_record(w, n, dest, 0, false);
     if (e->kind == N_CALL) {
         uint32_t b = builtin_of(ck, n);

@@ -5,6 +5,7 @@
 #include "lib/schema.h"
 
 struct layout;
+uint64_t app_extent(const struct layout*, uint32_t, const uint8_t*);
 void     app_assign(const struct layout*, uint32_t, void*, const void*);
 uint64_t app_pack(const struct layout*, uint32_t, void*, const void*);
 
@@ -15,6 +16,23 @@ static void read_schema(const uint8_t* shape, uint32_t len, uint32_t size, int h
     cell_assert(schema_parse(&parsed, shape, len) == 0);
     const struct schema_node* root = &parsed.nodes[1];
     cell_assert(root->size == size && !root->var && !root->owns && root->slices == held);
+}
+
+/* Non-persistent numeric variants with explicit non-u32 tags carry a
+ * little-endian tag set. No inactive payload bytes participate. */
+static int valid_tag(const uint8_t* shape, uint32_t len, const void* src, uint32_t size) {
+    if (len < 10 || (len - 2) % 8 || (shape[1] != 1 && shape[1] != 2 && shape[1] != 8)
+        || shape[1] > size)
+        return 0;
+    uint64_t tag = 0;
+    memcpy(&tag, src, shape[1]);
+    for (uint32_t i = 2; i < len; i += 8) {
+        uint64_t value;
+        memcpy(&value, shape + i, 8);
+        if (tag == value)
+            return 1;
+    }
+    return 0;
 }
 
 /* Copy before checking. Another cell can write the mapped bytes
@@ -29,11 +47,15 @@ int64_t app_decode(
     const struct layout* table,
     uint32_t             type) {
     static _Alignas(8) uint8_t snapshot[SYS_MSG_MAX];
-    read_schema(shape, len, size, table != NULL);
+    bool                       tags = shape[0] == 0xff;
+    if (!tags)
+        read_schema(shape, len, size, table != NULL);
     if (table ? n >= size && n <= SYS_MSG_MAX : n == size) {
         void* copy = table ? snapshot : dst;
         memcpy(copy, bytes, n);
-        if (schema_check(&parsed, copy, n) == 0) {
+        if (tags ? (!table && valid_tag(shape, len, copy, size))
+                 : schema_check(&parsed, copy, n) == 0)
+        {
             if (table)
                 app_assign(table, type, dst, copy);
             return 1;
@@ -56,7 +78,13 @@ int64_t app_encode(
     const struct layout* table,
     uint32_t             type) {
     uint64_t n = size;
-    if (table) {
+    /* A descriptor with nonzero stride selects the active variant.
+     * Without a descriptor stride is the element width of a sized tail. */
+    if (table && stride) {
+        n = app_extent(table, type, src);
+        cell_assert(n <= SYS_DATA_STACK_SIZE - 8);
+        memmove(dst + 1, src, n);
+    } else if (table) {
         n = app_pack(table, type, dst + 1, src);
         if (n > SYS_MSG_MAX)
             return 2;
@@ -69,7 +97,7 @@ int64_t app_encode(
         }
         memmove(dst + 1, src, n);
     }
-    if (!stride) {
+    if (!stride && shape[0] != 0xff) {
         read_schema(shape, len, size, table != NULL);
         if (parsed.nodes[1].link && schema_check(&parsed, (const uint8_t*)(dst + 1), n))
             return 0;

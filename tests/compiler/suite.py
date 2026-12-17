@@ -189,7 +189,7 @@ def layouts():
     for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
                  "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
-                 "codec", "codec_limit", "codec_link", "document", "digests"):
+                 "codec", "codec_limit", "codec_link", "extents", "document", "digests"):
         path = Path("tests/compiler") / (name + ".g")
         yield Case("layout." + name, (path,), markers(path, "run"))
 
@@ -454,6 +454,7 @@ def run(compile):
     required.update(MIGRATIONS)
     required.update(("lang.build_persist_link", "lang.build_enum_u32", "lang.persist",
                      "src.tests.slice_user.main", "src.tests.slice_user_old.main"))
+    required.update(("lang.build_packed", "lang.build_enum_tags", "lang.build_enum_u32_fields"))
     required.update(("lang.build_bare_cons", "lang.build_opt_cons", "lang.build_holders", "lang.build_optfield",
                      "lang.build_in", "lang.build_global_handles", "lang.build_typed_map"))
     required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))

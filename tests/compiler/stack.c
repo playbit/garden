@@ -125,7 +125,7 @@ void app_keep(struct pair* dst, struct pair value, uint64_t stride) {
 /* The generated table contains only layout constants. A record has
  * count pairs of (type, offset) at first, an array has count elements
  * of type first. A slice uses first for its element size. */
-enum shape { PLAIN, RECORD, ARRAY, SLICE, VECTOR, TAIL };
+enum shape { PLAIN, RECORD, ARRAY, SLICE, VECTOR, TAIL, CHOICE };
 struct layout {
     uint32_t size, first, count, shape;
 };
@@ -196,12 +196,53 @@ uint64_t app_pack(const struct layout* table, uint32_t type, void* dst, const vo
     return size;
 }
 
+/* A variable-size record can end in a packed enum or an enum with a
+ * variable-size payload. Follow at most one active child per level.
+ * Read the descriptor by bytes, since the literal pool is word-aligned. */
+struct variant {
+    uint64_t tag;
+    uint32_t extent, tail, cleared, width;
+};
+
+uint64_t app_extent(const struct layout* table, uint32_t type, const uint8_t* src) {
+    uint64_t n = 0;
+    for (uint32_t depth = 0; depth < 256; depth++) {
+        struct layout t = table[type];
+        n += t.size;
+        cell_assert(n <= SYS_DATA_STACK_SIZE - 8);
+        if (t.shape == TAIL) {
+            uint64_t count;
+            memcpy(&count, src + n, 8);
+            cell_assert(t.first && count <= (SYS_DATA_STACK_SIZE - n - 8) / t.first);
+            return n + 8 + count * t.first;
+        }
+        cell_assert(t.shape == CHOICE && t.count);
+        const uint8_t* cases = (const uint8_t*)table + t.first;
+        struct variant arm;
+        memcpy(&arm, cases, sizeof arm);
+        uint64_t tag = 0;
+        cell_assert(arm.width <= 8);
+        memcpy(&tag, src + n, arm.width);
+        for (uint32_t i = 1; i < t.count && arm.tag != tag; i++)
+            memcpy(&arm, cases + i * sizeof arm, sizeof arm);
+        cell_assert(arm.tag == tag && arm.extent <= SYS_DATA_STACK_SIZE - n);
+        n += arm.extent;
+        if (!arm.tail)
+            return n;
+        type = arm.tail;
+    }
+    cell_assert(0);
+    return 0;
+}
+
 void app_assign(const struct layout* table, uint32_t type, void* dst, const void* src) {
     if (dst == src)
         return;
     struct layout t = table[type];
     uint64_t      n = t.size;
-    if (t.shape == VECTOR || t.shape == TAIL) {
+    if (t.shape == CHOICE)
+        n = app_extent(table, type, src);
+    else if (t.shape == VECTOR || t.shape == TAIL) {
         uint64_t count = *(const uint64_t*)((const uint8_t*)src + n);
         uint64_t stride = t.shape == VECTOR ? table[t.first].size : t.first;
         uint64_t room = t.shape == VECTOR ? SPLIT - 16 : SYS_DATA_STACK_SIZE - 8;
@@ -209,7 +250,7 @@ void app_assign(const struct layout* table, uint32_t type, void* dst, const void
         n += 8 + count * stride;
     }
     memmove(dst, src, n);
-    if (t.shape != TAIL)
+    if (t.shape != TAIL && t.shape != CHOICE)
         keep_fields(table, type, dst, src, NULL);
 }
 
@@ -218,7 +259,11 @@ void* app_place(const struct layout* table, uint32_t type, int64_t slot, const v
     struct layout t = table[type];
     uint64_t      n = t.size;
     void*         dst = base;
-    if (t.shape == TAIL) {
+    if (t.shape == CHOICE) {
+        struct variant arm;
+        memcpy(&arm, (const uint8_t*)table + t.first, sizeof arm);
+        n += arm.cleared;
+    } else if (t.shape == TAIL) {
         n += 8;
     } else {
         dst = base + 1;

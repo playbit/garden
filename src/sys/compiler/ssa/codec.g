@@ -31,10 +31,10 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     } else put s value
     put s result
     let size = if layout.sequence p.table ty then p.table.types[layout.element p.table ty].size else item.stride
-    put s (aggregate.literal f s size)
+    put s (aggregate.literal f s (if item.choice != 0 then 1 else size))
   }
   put s (aggregate.literal f s item.size)
-  if item.shape == 2 then holder.descriptor f s p ty else {
+  if item.shape == 2 || item.choice != 0 then holder.descriptor f s p ty else {
     let zero = aggregate.literal f s 0
     put s zero
     put s zero

@@ -152,7 +152,7 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
 -- Callee slots may be used again at the next call. Materialize the
 -- value at its checked destination as soon as its expression finishes.
 fn stack f ref Func, s ref Builder, p ref input.Program, ty int, dest int, source int -> bool = {
-  if layout.held p.table ty || p.table.types[ty].kind == layout.RECORD then {
+  if layout.held p.table ty || p.table.types[ty].kind == layout.RECORD || p.table.types[ty].kind == layout.VARIANT then {
     let src = if source < 0 then 0 else take s
     return holder.place f s p ty dest src
   }

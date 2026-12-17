@@ -50,10 +50,9 @@ fn load_part f ref Func, s ref Builder, p ref input.Program, addr int, ty int ->
 }
 
 fn clear f ref Func, s ref Builder, p ref input.Program, ptr int, ty int -> bool = {
-  let t = p.table.types[ty]
   put s ptr
   put s (aggregate.literal f s 0)
-  put s (aggregate.literal f s (t.size + (if t.shape >= 3 then 8 else 0)))
+  put s (aggregate.literal f s (layout.zero_size p.table ty))
   invoke f s p.clear 3 input.UNIT
 }
 
@@ -84,6 +83,7 @@ fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   let target = s.stack[s.count - 2]
   let field = p.table.fields[p.table.types[op.imm].first + op.id - 1]
   let addr = aggregate.address f s target field.offset
+  if op.ty != field.ty && p.table.types[field.ty].source == op.ty then return store_part f s p addr field.ty (take s) 0
   if op.ty != field.ty then {
     if !unpack f s p (s.count - 1) then return false
     let src = take s
