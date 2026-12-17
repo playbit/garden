@@ -34,6 +34,43 @@ static int64_t request(void) {
     return h;
 }
 
+#ifdef SYS_OBJ_PROGRAM
+/* The resolver cannot predict how many slots will be free at delivery. */
+static void full_reply(void) {
+    static int64_t slots[SYS_CAP_SLOTS];
+    int64_t h = request();
+    int64_t m = cell_mem_create(SYS_PAGE_SIZE);
+    cell_assert(m > 0);
+    uint32_t n = 0;
+    while (n < SYS_CAP_SLOTS) {
+        int64_t clone = cell_cap_clone(m, SYS_RIGHT_READ);
+        if (clone == SYS_E_FULL)
+            break;
+        cell_assert(clone > 0);
+        slots[n++] = clone;
+    }
+    cell_assert(n < SYS_CAP_SLOTS);
+    cell_msg_recv(h, 1);
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)h) {
+            int64_t status;
+            cell_assert(!e->ncaps && e->size == sizeof status);
+            memcpy(&status, e->payload, sizeof status);
+            cell_assert(status == SYS_E_FULL);
+            cell_event_done();
+            break;
+        }
+        cell_event_done();
+    }
+    while (n)
+        drop(slots[--n]);
+    drop(m);
+    drop(h);
+    SAY("FULL REPLY REFUSED\n");
+}
+#endif
+
 static int64_t get(void) {
     int64_t h = request();
     cell_msg_recv(h, 1);
@@ -88,6 +125,9 @@ void cell_main(const struct sys_boot_info* b) {
         drop(get());
     }
     SAY("ABANDONED\n");
+#ifdef SYS_OBJ_PROGRAM
+    full_reply();
+#endif
     int64_t token = get();
     a.binary = (uint64_t)token;
     /* The prototype sealed Memory. A production Program is a different kind. */

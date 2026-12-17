@@ -133,6 +133,55 @@ static void finish_player(struct play p) {
     drop(p.cell);
 }
 
+/* Same shape as a surviving independent fork. Bedrock holds the image
+ * but none of init's start records names it. Keep its collection root
+ * when a managed launch borrows this exact frozen object. */
+static void independent_hold(void) {
+    const struct binary*       b = &binaries[GAIN];
+    const uint8_t*             bytes = cell_mem_map(b->mem, NULL);
+    const struct sys_image_id* id = &ids[GAIN];
+    cell_assert(bytes && !store_artifact(bytes, b->size, id->binary));
+    int64_t o = object_for(id->binary);
+    cell_assert(o >= 0 && !object_users(o) && !root_object(o));
+    int64_t mine, send, heap, store;
+    cell_assert(!pair_of(0, &mine, &send));
+    cell_assert(
+        !cell_start_spaces(instance_, "preview", 7, SYS_SPACE_OPEN_DEFAULT_STORE, &heap, &store));
+    struct sys_attachment cap = { send, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE };
+    uint64_t              value = 0;
+    struct sys_cell_spawn a = {
+        .instance = instance_,
+        .slot = SYS_CELL_ANY,
+        .name = "preview",
+        .heap = heap,
+        .store = store,
+        .spawn_root = { 1, 2 },
+        .binary = objects[o].mem,
+        .size = b->size,
+        .payload = (uintptr_t)&value,
+        .bytes = sizeof value,
+        .caps = (uintptr_t)&cap,
+        .ncaps = 1
+    };
+    int64_t cell = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
+    cell_assert(cell > 0);
+    wait_for(cell, SYS_EVENT_READY);
+    struct build_metadata meta = { .size = b->size };
+    memcpy(meta.binary, id->binary, 32);
+    uint8_t key[COMPILED_KEY];
+    compiled_key(key, id->code, active_toolchain);
+    int64_t image = managed_image(id, key, &meta);
+    cell_assert(image > 0);
+    drop(image);
+    cell_assert(!objects_held() && running_binary(id->binary));
+    cell_msg_recv(mine, 1);
+    wait_for(cell, SYS_EVENT_ENDED);
+    drop(cell);
+    drop(mine);
+    cell_assert(!objects_held() && object_free(o));
+    object_drop(o);
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     boot_cap = (int64_t)boot->boot_cap;
     cell_msg_recv(boot_cap, 1);
@@ -176,5 +225,6 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_assert(!probe(i) && inspect(backing[i]).holds == 1);
         drop(backing[i]);
     }
+    independent_hold();
     SAY("programs: both workers and survivor verified\n");
 }

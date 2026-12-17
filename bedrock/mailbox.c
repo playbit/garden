@@ -1199,8 +1199,19 @@ static int deliver_message(struct cell* c, struct sys_event* e, struct receive_p
         return 1;
     }
     if (cell_cap_reserve(c, m->ncaps) < 0) {
-        cell_receiver_full(c);
-        return 0;
+        /* A sibling may have taken the last slot while init prepared the
+         * reply. Return an ordinary refusal and release the queued hold,
+         * including when this delivery runs inside the sender's move. */
+        if (!object_queue(r->object)->program_reply || m->ncaps != 1 || m->size != sizeof(int64_t)
+            || object_at(m->caps[0].object)->kind != SYS_OBJ_PROGRAM)
+        {
+            cell_receiver_full(c);
+            return 0;
+        }
+        refuse_cap(m, &m->caps[0]);
+        m->ncaps = 0;
+        int64_t status = SYS_E_FULL;
+        memcpy(m->payload, &status, sizeof status);
     }
     /* The record of the endpoint the message is taken from, good to the
      * end: it goes with the cell's last slot for the endpoint, and nothing

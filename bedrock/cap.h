@@ -180,9 +180,10 @@ static inline uint64_t share_held(const struct share* share) {
 
 struct queue {
     uint32_t records[SYS_CHANNEL_DEPTH];
-    bool     reserved; /* the initial rights allow messages to queue here */
-    uint32_t head;     /* the oldest message, when count > 0 */
-    uint32_t count;    /* 0..SYS_CHANNEL_DEPTH */
+    bool     reserved;      /* the initial rights allow messages to queue here */
+    bool     program_reply; /* private PROGRAM_RESOLVE result, including admission refusal */
+    uint32_t head;          /* the oldest message, when count > 0 */
+    uint32_t count;         /* 0..SYS_CHANNEL_DEPTH */
     /* The slots that wait for room here (docs/mailbox.md 3): capabilities
      * with SEND on the peer endpoint whose send could not proceed and
      * asked to be told (SYS_MSG_ROOM), a list through them in the order

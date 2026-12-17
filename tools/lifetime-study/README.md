@@ -130,8 +130,10 @@ python3 -uB "$study" owners "$work/overlap"
 
 `managed` checks the same exit codes and collection as the original
 sequential case. `owners` adds the staging test's cyclic G program to
-the concurrent case. It checks the worker after the parent exits, a
-received P, scope refusal and abandoned starts. The [Music Box test](../../tests/start/programs.py)
+the concurrent case. It reopens a parent while a child still owns part
+of its table, checks both survivors after collection, and fills the
+receiver's capability table while a start is pending. The
+[Music Box test](../../tests/start/programs.py)
 uses the guest inspector to count the running cells on each digest-checked
 Memory object.
 

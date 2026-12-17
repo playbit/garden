@@ -4261,8 +4261,8 @@ static int64_t own_walk(bool count_own) {
 }
 
 /* object_held filled, by two walks of init's own table: 0, or Bedrock's
- * error. A binary object is held by another exactly while a cell runs
- * from it: Bedrock's own capability to a cell's binary, taken where the cell is
+ * error. External holds include a prepared Image and Bedrock's own
+ * capability to a running cell's binary, taken where the cell is
  * made, by CELL_SPAWN or by CELL_FORK from its parent's, and released where it
  * ends (bedrock/cell.c, cell_prepare and cell_finish). That is the object's
  * count of capabilities past init's own. The count is read with the
@@ -7131,9 +7131,15 @@ static int64_t managed_image(
         return r;
     if (content && (r = prepare_content(id->binary)) < 0)
         return r;
+    bool    pooled = object_holding(id->binary) >= 0;
     int64_t o = content ? object_for(id->binary) : compiled_payload(key, meta);
     if (o < 0)
         return o;
+    /* An independent same-image fork can outlive init's start record.
+     * Check its hold before the new Image itself counts as a holder. */
+    if (pooled && (r = objects_held()) < 0)
+        return r;
+    bool                 release = !pooled || object_free(o);
     const struct object* obj = &objects[o];
     int64_t              assets = content ? 0 : binary_assets(obj->mem, obj->size, 0, false, true);
     r = assets < 0
@@ -7148,7 +7154,7 @@ static int64_t managed_image(
                 content);
     if (assets > 0)
         drop(assets);
-    if (!object_users(o) && !root_object(o))
+    if (release)
         object_drop(o);
     return r;
 }

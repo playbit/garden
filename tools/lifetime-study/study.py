@@ -144,7 +144,8 @@ def sequential(keys):
         assert not failed and 'LATE OK' in data
         assert [(r[0], r[1]) for r in rows] == (
             [(1, i) for i in range(1, len(keys))] + [(2, 0)] * 100)
-        assert leaf not in listing
+        if mode == 'managed':
+            assert leaf not in listing
         if mode == 'managed' and final:
             assert held[4] == pressure[4] and held[6] == pressure[6] == 3
             assert held[16:20] == pressure[16:20]
@@ -275,6 +276,14 @@ fn main q Request = {
   let test = try spawn prog cycle report
   assert try recv answer == 7
   assert try await test == 0""")
+        # The first survivor still owns two rows' backing. Reopen the
+        # parent, then leave both children waiting through collection.
+        s += '''  let sendAgain, takeAgain = channel cell
+  let wake, waitAgain = channel int
+  let again = try spawn prog p "again" parent.Request { survivor.In { child, outsider, waitAgain }, sendAgain }
+  let second = try recv takeAgain
+  assert try await again == 0
+'''
     assert len(keys) >= 17
     for i, k in enumerate(keys[:17] + keys[:1]):
         s += f'  let w{i}, r{i} = channel int\n'
@@ -282,6 +291,10 @@ fn main q Request = {
     s += '  print "CONCURRENT 18\\n"\n  std.time.sleep 5sec\n'
     for i in range(18):
         s += f'  try send w{i} 10\n  assert try await c{i} == {10+i%17}\n'
+    if mode == 'owners':
+        s += '''  try send wake 42
+  assert try await second == 0
+'''
     s += r'''  try send trigger 42
   assert try await live == 0
   print "DONE EXTRA\n"
@@ -321,8 +334,12 @@ fn main q Request = {
         print(label, 'ns per operation', [int(t) / (25 if label == 'PREPARE' else 100) for t in ns])
     checkpoints = (held, parent_live, survivor, peak, shared, final)
     if mode == 'owners':
-        assert 'G4 child: cyclic edition' in log()
+        assert 'G4 child: cyclic edition' in log() and 'FULL REPLY REFUSED' in log()
+        assert log().count('RECEIVED 47 DIRECT 47 OUTSIDE REFUSED') == 2
         if final:
+            # The reopened parent restores two images, reuses two and
+            # keeps the same selection. The 18 launches add 17 of each.
+            assert [peak[i] - survivor[i] for i in range(4)] == [19, 3, 17, 2]
             assert [x[0] - x[8] for x in checkpoints] == [1, 5, 3, 20, 20, 0]
             assert [x[6] for x in checkpoints] == [1, 5, 5, 22, 22, 0]
             # 20 pairs of Memory and Image plus the 22 immutable rows.
