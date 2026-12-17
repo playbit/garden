@@ -2510,6 +2510,18 @@ static void pong_case(void) {
     transcript = NULL;
     pong_build(main[1], PONG[1], compiled[1]);
     pong_build(main[0], PONG[0], compiled[0]);
+    /* A pending offer can mention a pinned root but omit its dependencies.
+     * Both versions must still be traced, including their shared frame. */
+    struct share_entry entry;
+    memcpy(entry.hash, main[0], 32);
+    struct share_inventory partial = { .entries = &entry, .count = 1 };
+    uint32_t               removed;
+    struct kv_stat         before, now;
+    need(share_pending(&gb, &partial), "pending root without dependencies");
+    kv_stat(gb.s, &before);
+    need(share_collect(&gb, &closure, &removed) && !removed, "pending cannot mask pinned edges");
+    kv_stat(gb.s, &now);
+    need(before.txn == now.txn, "empty sweep leaves the store unchanged");
     /* Failed attempts leave previously installed pins intact. */
     uint8_t bogus[32] = { 1 }, bad[64] = { 2, SHARE_OFFER };
     need(share_fetch(&recipient, 5, bogus), "request absent root");
@@ -2608,7 +2620,6 @@ static void pong_case(void) {
     need(
         share_pending(&gb, &offered) && !share_install_received(&recipient),
         "extra inventory entry cannot install a root");
-    uint32_t removed;
     need(
         share_drop(&recipient, main[0]) && share_collect(&gb, &closure, &removed) && removed == 3,
         "remove only the old objects");
@@ -2801,6 +2812,40 @@ static void installed_case(void) {
         snprintf(line, sizeof line, "%s %s\n", hex, names[i]);
         need(strstr(serial_a, line) != NULL, "installed line %s", line);
     }
+
+    /* Drop the missing pin, then the malformed selector. The remaining
+     * recursive program fails admission but its stored edges still count.
+     * Keep a cache duplicate of its authored selector through the sweep. */
+    struct share_peer local = { .g = &ga };
+    uint32_t          removed;
+    need(
+        share_drop(&local, graph_zero_hash) && !share_collect(&ga, &closure, &removed),
+        "invalid selector prevents collection");
+    put32(bad + 33, 1);
+    need(
+        share_drop(&local, invalid) && share_cache(&ga, cycle, bad, sizeof bad),
+        "cache a second copy of the recursive selector");
+    uint8_t broken[34] = { KEY_OBJECT };
+    memset(broken + 1, 0xff, sizeof broken - 1);
+    need(
+        kv_begin_write(ga.s, 1) >= 0
+            && !kv_put(ga.s, KV_WRITER, broken, sizeof broken, bad, sizeof bad)
+            && kv_commit(ga.s, KV_WRITER) >= 0,
+        "malformed last cache key");
+    need(
+        !share_collect(&ga, &closure, &removed) && !removed,
+        "a late error aborts earlier deletions");
+    need(
+        kv_begin_write(ga.s, 1) >= 0 && !kv_del(ga.s, KV_WRITER, broken, sizeof broken)
+            && kv_commit(ga.s, KV_WRITER) >= 0 && share_collect(&ga, &closure, &removed)
+            && removed == 1,
+        "collect only the unpinned selector on retry");
+    key[0] = KEY_OBJECT;
+    memcpy(key + 1, cycle, 32);
+    need(
+        graph_begin(&ga) && kv_get(ga.s, ga.r1, key, sizeof key, &member) == 37,
+        "keep the cached copy of an authored object");
+    graph_end(&ga, 0);
 }
 
 /* A recursive pair uses one group. Its member identities are stable across

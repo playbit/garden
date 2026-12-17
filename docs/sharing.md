@@ -121,8 +121,12 @@ would emit a deletion to other Gardens. Put fetched bytes, installed pins
 and interrupted fetch state in local storage. Bound pending fetches and their
 bytes, and protect their accepted objects while they can resume. Publish
 the installed pin only after the receiver's own walk finds every required
-object and validates the root as a program. A collection traces installed,
-published and active roots before reclaiming unreachable cache entries.
+object and validates the root as a program. Collection follows the stored
+edges of installed, published and on-demand roots. It checks object hashes
+and structure, expands shared dependencies once and protects incomplete
+transfers. A later compiler can reject a program while collection still
+retains its source. Installation, publication and execution still require
+the program check.
 Serialize collection with pin changes and writes in the owner cell. Removing
 one version of Pong preserves everything still reachable from another.
 [KVT deletion semantics](kvt.md) · [Large media blobs](blobs.md)

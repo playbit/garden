@@ -2203,10 +2203,15 @@ and published pins have priority, then version 1 runs, then version 2.
 Run can fetch those revisions again. An on-demand pin requires verified v2
 descriptors and complete v1 blobs. An installed pin also requires every
 v2 chunk. At most 16 distinct roots are pinned. Removing
-a root drops all its flags and its pending inventory. Collection walks
-all pins, protects every hash of the pending inventory, and deletes other
-cached objects in one local transaction. Its temporary `M` + hash marks
-exist only inside that transaction. [Source pack v2](source-pack.md)
+a root drops all its flags and its pending inventory.
+
+Collection traces the union of the pinned source graphs in one reader
+snapshot. It marks object locations in scratch memory, including a cached
+copy when the authored object wins lookup. A pending inventory can be
+incomplete, so collection protects its cached objects after tracing the
+pins. It deletes unreachable cache entries in one local transaction,
+opening a writer only for the first deletion. A failed traversal or sweep
+leaves the cache intact. [Source pack v2](source-pack.md)
 
 A session's name is 1 to 64 bytes of `a` to `z`, `0` to `9` and `-`,
 and a ref's 1 to 58 of them, so that `merge-` and a ref's name are a
