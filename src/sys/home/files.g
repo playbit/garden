@@ -272,11 +272,17 @@ fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
   p.clicked && !busy
 }
 
+-- Across three windows, reserve up to 48 outline rows and 24 directory
+-- rows per viewport, plus overscan on both sides of each. A new list
+-- uses the whole display height until its own geometry is available.
+-- Short catalogs fit at the standard spacing even on a tall display.
+fn rowheight -> int = if rows.len <= 32 then 26 else look.max 26 ((std.ui.winh + 47) / 48)
+
 -- Reserve room for the outline and the longest simultaneous detail list.
 global most int = 1
 
 fn listcost pane ref Browser -> int = {
-  let n = std.ui.winh / 26 + 2 + 2 * std.ui.OVERSCAN
+  let n = std.ui.winh / rowheight () + 2 + 2 * std.ui.OVERSCAN
   let list = pane.place.id == DRAWINGS || pane.place.id == DESKTOP || pane.place.id == SESSIONS
   let extra = if list then look.min rows.len (n / 2 + std.ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 7 else 2 * most + 48
   look.min (rows.len + 13) n * (most + 5) + extra
@@ -288,7 +294,7 @@ fn listcost pane ref Browser -> int = {
 -- another window has shaped the same name.
 -- Keep both ends of such names, including any distinguishing number.
 -- Only the label changes. Opening and renaming use the complete entry.
-const NAMEPACKETS int = 6
+const NAMEPACKETS int = 5
 
 global shorten arr LIMIT bool
 
@@ -300,9 +306,9 @@ fn filename i int, ink u64 = {
     caption name ink
     return
   }
-  var label = buffer 13 byte
-  let first = std.ui.latin.prefix name 5
-  var end = look.max first (name.len - 5)
+  var label = buffer 11 byte
+  let first = std.ui.latin.prefix name 4
+  var end = look.max first (name.len - 4)
   while end < name.len && name[end] & 192 == 128 { end = end + 1 }
   for b in name[0..first] { push label b }
   for b in "..." { push label b }
@@ -716,7 +722,7 @@ fn sidebar pane ref Browser, width int = {
       ui.rowto selected
       pane.scrollto = false
     }
-    ui.list 15 { w = ui.FILL, h = ui.FILL, padx = 6, pady = 6 } outline.len 26 { i =>
+    ui.list 15 { w = ui.FILL, h = ui.FILL, padx = 6, pady = 6 } outline.len (rowheight ()) { i =>
       let id = outline[i]
       let marked = id == pane.place.id
       let active = marked && frame.front () == pane.window
@@ -928,7 +934,7 @@ fn directory pane ref Browser, id int = {
     ui.label (look.num2 n (if n == 1 then " item" else " items")) look.GREY 11 false
   }
   rule ()
-  if n == 0 then empty pane desktop else ui.list 30 { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6 } n 52 { j =>
+  if n == 0 then empty pane desktop else ui.list 30 { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6 } n (2 * rowheight ()) { j =>
     let r = rows[start + j]
     link pane r.id (if desktop then "Alias" else "Session") (info (if desktop then r.target else r.id))
   }

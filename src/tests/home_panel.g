@@ -260,19 +260,20 @@ fn main = {
   waits ()
   separators ()
   art.sheet = ui.image.Image { w = art.W, h = art.H + 48 }
-  filenames "i⌚" 7
-  filenames "a" 248
+  filenames "i⌚" 7 1600
+  filenames "a" 248 3200
+  filenames "i⌚" 2 3200
   pixels ()
 }
 
 -- At full height these names would take more than the entire scene
 -- if each row used all its font changes or its complete source text.
-fn filenames token str, repetitions int = {
+fn filenames token str, repetitions int, height int = {
   use sys.home.files sys.home sys.home.frame std.ui
   trim files.catalog
-  ui.winw = 2560
-  ui.winh = 1600
-  for i in 0..60 {
+  ui.winw = height * 8 / 5
+  ui.winh = height
+  for i in 0..files.LIMIT {
     var row = files.Entry { id = i + 1 }
     for _ in 0..repetitions { for b in token { push row.name b } }
     for b in home.look.num " " i { push row.name b }
@@ -297,8 +298,9 @@ fn filenames token str, repetitions int = {
   ui.describe { for i in 0..frame.count { frame.window i } }
   ui.changes { _ _ _ _ => }
   assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 60
-  assert !ui.latin.textcut && files.shorten[0] && files.rows[0].name.len == token.len * repetitions + 2
-  print "home_panel: independent browser histories and 60 long or mixed-font names fit in all three windows\n"
+  assert !ui.latin.textcut && files.rows[0].name.len == token.len * repetitions + 2
+  assert files.shorten[0] == (repetitions > 2)
+  print "home_panel: independent browser histories and a full catalog fit in all three windows\n"
 }
 
 -- Which of a thread's lines shimmer (sys.home.panel, doing and
