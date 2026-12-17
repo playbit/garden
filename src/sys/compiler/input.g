@@ -95,6 +95,10 @@ const DEREF int = 63
 const STORE_REF int = 64
 const FIELD_ADDR int = 65
 const INDEX_ADDR int = 66
+const NULL int = 67
+const PRESENT int = 68
+const LINK_LOAD int = 69
+const LINK_STORE int = 70
 const OUT int = 1
 const PANIC int = 2
 const ASSERT int = 3
@@ -108,6 +112,7 @@ const PRINT int = 10
 const APPEND int = 11
 const ENDPRINT int = 12
 const PUSHWRITE int = 13
+const TRY int = 14
 
 fn signed t int -> bool = t == INT || t == I32 || t == I16 || t == I8
 fn unsigned t int -> bool = t == BYTE || t >= U16 && t <= U64
@@ -246,7 +251,7 @@ fn builtin s ref Check, x Op -> bool = {
     return true
   }
   if x.ty != UNIT then return false
-  if id == ASSERT then return x.imm == 1 && pop s BOOL
+  if id == ASSERT || id == TRY then return x.imm == 1 && pop s BOOL
   if id == OUT || id == PANIC || id == PUSHWRITE then return x.imm == 1 && pop s STR
   if id == PUSH || id == FLUSH then return x.imm == 0
   if id == PRINT then {
@@ -354,13 +359,22 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if op == TRIM then return ty == UNIT
     let elem = p.table.fields[item.first].ty
     if !reference p.table ty elem || !pop s elem then return false
-  } else if p.general && (op == FIELD || op == FIELD_ADDR || op == SET_FIELD) then {
+  } else if p.general && op == NULL then {
+    if p.table.types[ty].kind != layout.REF && p.table.types[ty].kind != layout.VIEW then return false
+  } else if p.general && op == PRESENT then {
+    if ty != BOOL || !layout.valid p.table x.imm || !pop s x.imm then return false
+    let kind = p.table.types[x.imm].kind
+    if kind != layout.REF && kind != layout.VIEW then return false
+  } else if p.general && (op == LINK_LOAD || op == LINK_STORE || op == FIELD || op == FIELD_ADDR || op == SET_FIELD) then {
     if !layout.valid p.table x.imm || !pop s x.imm then return false
     let item = p.table.types[x.imm]
     if item.kind != layout.RECORD && item.kind != layout.VARIANT || x.id < 1 || x.id > item.count then return false
     let field = p.table.fields[item.first + x.id - 1]
     if op == SET_FIELD then return ty == UNIT && pop s field.ty
-    if op == FIELD_ADDR then {
+    if op == LINK_STORE then return field.ty == I32 && ty == UNIT && pop s UNIT && p.table.types[s.stack[s.height]].kind == layout.REF
+    if op == LINK_LOAD then {
+      if field.ty != I32 || p.table.types[ty].kind != layout.REF then return false
+    } else if op == FIELD_ADDR then {
       if !reference p.table ty field.ty then return false
     } else if ty != field.ty then return false
   } else if p.general && (op == LEN || op == LOAD || op == STORE || op == INDEX_ADDR || op == SLICE) then {
@@ -482,11 +496,11 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
-    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == ZERO || op == COPY)) && id != 0 then return "bad local id"
+    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == LINK_LOAD || op == LINK_STORE || op == ZERO || op == COPY)) && id != 0 then return "bad local id"
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
     if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
-    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op == PARAM)) && x.imm != 0 then return "bad operation metadata"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == PARAM)) && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }

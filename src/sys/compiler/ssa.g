@@ -99,6 +99,8 @@ const READ int = 35
 const UPDATE int = 36
 const SPAN int = 37
 const NEXT int = 38
+const RESOLVE int = 39
+const DISTANCE int = 40
 const PATHS int = 2 * input.LOCALS + 1
 
 -- Slot zero is the current memory definition. Bindings that survive
@@ -294,12 +296,18 @@ fn loophead f ref Func, s ref Builder, frame ref Frame, index int = {
   frame.saved = s.path
 }
 
+-- A loop with no condition can reach its successor only by break.
+-- A synthetic false edge would require a result after a total loop.
 fn looptest f ref Func, s ref Builder, frame ref Frame, cond int = {
   frame.left = s.path
   let h = s.path.current
   let body = reserve f s h 0
-  frame.exit = reserve f s h 0
-  finish f s BRANCH cond body frame.exit
+  if f.entry == 0 && f.values[cond].op == CONST && f.values[cond].ty == BOOL && f.values[cond].imm == 1 then {
+    finish f s JUMP 0 body 0
+  } else {
+    frame.exit = reserve f s h 0
+    finish f s BRANCH cond body frame.exit
+  }
   enter f s body
 }
 
@@ -351,7 +359,7 @@ fn endfor f ref Func, s ref Builder, frame ref Frame = {
     }
   }
   s.path = frame.left
-  enter f s frame.exit
+  if frame.exit == 0 then s.path.current = 0 else enter f s frame.exit
   incomingpath f s frame.left frame.breaks
   if frame.index != 0 then s.path.slots[frame.index] = 0
 }
@@ -498,9 +506,9 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
-  if id == input.ASSERT then {
+  if id == input.ASSERT || id == input.TRY then {
     let cond = take s
-    guard f s cond true 3
+    guard f s cond true (if id == input.ASSERT then 3 else 10)
     return true
   }
   if id == input.PANIC then {
@@ -652,12 +660,19 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       put s dstaddr
     } else if k == input.BREAK || k == input.CONTINUE then {
       if !escape f s (k == input.BREAK) then return "missing loop"
+    } else if k == input.NULL then {
+      let ptr = emit f s { op = CONST, ty = PTR }
+      if layout.wide p.table op.ty then putwide s ptr (aggregate.literal f s 0) else put s ptr
+    } else if k == input.PRESENT then {
+      let ptr = take s
+      let null = emit f s { op = CONST, ty = PTR }
+      put s (emit f s { op = NE, ty = BOOL, a = ptr, b = null })
     } else if k == input.INIT_FIELD then {
       if s.count == 0 then return "missing field"
       s.ordinals[s.count - 1] = op.id
     } else if k == input.MAKE || k == input.ZERO then {
       if !aggregate.construct f s p op then return "constructor capacity"
-    } else if p.general && (k == input.FIELD || k == input.SET_FIELD || k == input.FIELD_ADDR) then {
+    } else if p.general && (k == input.LINK_LOAD || k == input.LINK_STORE || k == input.FIELD || k == input.SET_FIELD || k == input.FIELD_ADDR) then {
       if !aggregate.field f s p op then return "field capacity"
     } else if p.general && (k == input.LEN || k == input.LOAD || k == input.STORE || k == input.SLICE || k == input.INDEX_ADDR) then {
       if !aggregate.sequence f s p op then return "sequence capacity"
@@ -863,12 +878,14 @@ fn validtype f ref Func, v Value -> bool = {
     if v.imm == 1 && f.entry == 3 then return t == BYTE
     return t == PTR
   }
-  if k == CONST then return v.a == 0 && input.fits t v.imm
+  if k == RESOLVE then return f.entry == 0 && x == PTR && y == I32 && t == PTR
+  if k == DISTANCE then return f.entry == 0 && x == PTR && y == PTR && t == INT
+  if k == CONST then return v.a == 0 && (input.fits t v.imm || f.entry == 0 && t == PTR && v.imm == 0)
   if k == INIT then return v.a == 0 && t == MEM && v.block == 1
   if k == PHI then return x == t && y == t && (input.scalar t || t == PTR || t == MEM)
   if k == LOAD then return x == PTR && y == INT && f.values[v.c].ty == MEM && t == BYTE
   if k == STORE then return x == PTR && y == INT && f.values[v.c].ty == BYTE && f.values[v.d].ty == MEM && t == MEM
-  if k >= EQ && k <= GE then return x == y && (input.integer x || x == BOOL && k <= NE) && t == BOOL
+  if k >= EQ && k <= GE then return x == y && (input.integer x || (x == BOOL || f.entry == 0 && x == PTR) && k <= NE) && t == BOOL
   if k == ADD || k >= SUB && k <= REM then return x == t && y == t && input.integer t
   if k >= BITAND && k <= SHR then return x == t && y == t && input.unsigned t
   if k == NOT then return x == t && (input.unsigned t || t == BOOL)

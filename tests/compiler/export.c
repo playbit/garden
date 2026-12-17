@@ -76,7 +76,11 @@ enum op {
     DEREF,
     STORE_REF,
     FIELD_ADDR,
-    INDEX_ADDR
+    INDEX_ADDR,
+    NULL_REF,
+    PRESENT,
+    LINK_LOAD,
+    LINK_STORE
 };
 enum intrinsic {
     PUT = 1,
@@ -91,7 +95,8 @@ enum intrinsic {
     PRINT_BEGIN,
     PRINT_ARG,
     PRINT_END,
-    PUSH_WRITE
+    PUSH_WRITE,
+    TRY
 };
 enum kind {
     UNIT,
@@ -127,6 +132,7 @@ struct writer {
     uint32_t        result;
     uint32_t        instance;
     uint32_t        destination[LOCALS + 1];
+    enum kind       declared[LOCALS + 1];
     uint32_t        ids;
     uint32_t        depth;
     uint32_t        local[SCOPE_MAX + 1];
@@ -180,11 +186,14 @@ static uint32_t fields(struct checker* ck, uint32_t t) {
     return nodes[nodes[def].a].a;
 }
 
-static uint32_t ordinal(struct checker* ck, uint32_t t, uint32_t tok) {
+static uint32_t ordinal(struct checker* ck, uint32_t t, uint32_t tok, uint32_t* declared) {
     uint32_t i = 1;
     for (uint32_t p = fields(ck, t); p; p = ck->u->nodes[p].next, i++)
-        if (tok_eq(ck, ck->u->nodes[p].tok, tok))
+        if (tok_eq(ck, ck->u->nodes[p].tok, tok)) {
+            if (declared)
+                *declared = field_type(ck, p);
             return i;
+        }
     return 0;
 }
 
@@ -208,12 +217,29 @@ static uint32_t enum_tag(struct checker* ck, uint32_t t) {
     return tag ? tag : TY_BYTE;
 }
 
+static bool nullable(struct checker* ck, uint32_t t) {
+    if (ck->types[t].kind != TY_OPT)
+        return false;
+    uint8_t k = ck->types[ck->types[t].a].kind;
+    return k == TY_REF || k == TY_VIEW;
+}
+
+static bool link_type(struct checker* ck, uint32_t t) {
+    if (ck->types[t].kind == TY_OPT)
+        t = ck->types[t].a;
+    return ck->types[t].kind == TY_LINK;
+}
+
 /* Intern only the aggregates used by the checked operations. References
  * to another descriptor may point forwards, even for nested records. */
 static enum kind wire_type(struct writer* w, uint32_t t) {
     struct checker* ck = w->ck;
     if (!w->program)
         return kind(ck, t);
+    if (nullable(ck, t))
+        t = ck->types[t].a;
+    if (link_type(ck, t))
+        return I32;
     switch (ck->types[t].kind) {
         case TY_REC:
         case TY_ENUM:
@@ -396,12 +422,20 @@ static bool record_binding(struct writer* w, const struct node* e, enum op op, e
         dest = destination(w, n);
     }
     w->destination[w->ids] = dest;
+    w->declared[w->ids] = type;
     return record(w, e, op, type, w->ids, op == PARAM ? dest : 0);
 }
 
 static bool local(struct writer* w, const struct node* e, enum op op, enum kind type) {
     uint32_t slot = w->ck->u->tok_local[e->tok];
-    return slot && slot <= w->depth && w->local[slot] && record(w, e, op, type, w->local[slot], 0);
+    if (!slot || slot > w->depth || !w->local[slot])
+        return false;
+    uint32_t  id = w->local[slot];
+    enum kind decl = w->declared[id];
+    if (op == LOCAL && decl != type && decl >= AGGREGATE && decl != UNSUPPORTED
+        && w->ck->types[w->types[decl]].kind == TY_OPT)
+        return record(w, e, LOCAL, decl, id, 0) && record(w, e, FIELD, type, 2, decl);
+    return record(w, e, op, type, id, 0);
 }
 
 static bool expression(struct writer* w, uint32_t n);
@@ -434,7 +468,7 @@ static bool address(struct writer* w, uint32_t n, uint32_t ref) {
                 && record(w, e, ADDR, t, w->local[slot], wire_type(w, ck->ntype[n]));
         }
         case N_FIELD: {
-            uint32_t id = ordinal(ck, type_through(ck, ck->ntype[e->a]), e->tok);
+            uint32_t id = ordinal(ck, type_through(ck, ck->ntype[e->a]), e->tok, NULL);
             return id && read_base(w, e->a) && record(w, e, FIELD_ADDR, t, id, base_type(w, e->a));
         }
         case N_INDEX:
@@ -491,7 +525,9 @@ static bool convert_tuple(struct writer* w, uint32_t n, uint32_t want) {
 
 static bool some(struct writer* w, uint32_t n, uint32_t t) {
     const struct node* e = &w->ck->u->nodes[n];
-    enum kind          inner = wire_type(w, w->ck->types[t].a);
+    if (nullable(w->ck, t))
+        return expression(w, n);
+    enum kind inner = wire_type(w, w->ck->types[t].a);
     return record(w, e, LITERAL, BOOL, 0, 1) && record(w, e, INIT_FIELD, BOOL, 1, 0)
         && expression(w, n) && record(w, e, INIT_FIELD, inner, 2, 0)
         && record(w, e, MAKE, wire_type(w, t), 2, 0);
@@ -505,6 +541,8 @@ static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot) {
     const struct node* e = &ck->u->nodes[n];
     if (!w->program)
         return expression(w, n);
+    if (nullable(ck, want))
+        want = ck->types[want].a;
     if (ck->ntype[n] != want && ck->ntype[n] != TY_NEVER && want != TY_UNIT
         && wire_type(w, ck->ntype[n]) != wire_type(w, want))
     {
@@ -521,7 +559,7 @@ static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot) {
     }
     if (!expression(w, n))
         return false;
-    if (!snapshot
+    if (!snapshot || link_type(ck, want)
         || (ck->types[want].kind != TY_REC && ck->types[want].kind != TY_FIX
             && ck->types[want].kind != TY_BOUND && ck->types[want].kind != TY_ENUM
             && ck->types[want].kind != TY_OPT))
@@ -595,6 +633,9 @@ static bool construct(struct writer* w, uint32_t n, enum kind type) {
         if (!f)
             return false;
         uint32_t ft = field_type(ck, f);
+        /* A non-null link must be built at its final address. */
+        if (link_type(ck, ft) && !(nodes[arg].kind == N_NAME && tok_is(ck, nodes[arg].tok, "None")))
+            return false;
         if (!value(w, arg, ft, nodes[p].next != 0)
             || !record(w, &nodes[p], INIT_FIELD, wire_type(w, ft), id, 0))
             return false;
@@ -883,6 +924,10 @@ static bool iterate(struct writer* w, const struct node* e) {
         && record_binding(w, e, LET, wire_type(w, elem));
 }
 
+static bool branch_value(struct writer* w, uint32_t n, uint32_t t) {
+    return wire_type(w, t) == UNIT ? body(w, n, true) : value(w, n, t, false);
+}
+
 /* An ignored NOP in a loop of NOPs is pushed for each iteration. A
  * single flush follows the loop. Reading the NOP forces a sync call. */
 static bool loop(struct writer* w, const struct node* e) {
@@ -932,6 +977,31 @@ static uint32_t temporary(struct writer* w, uint32_t n) {
     return record(w, &w->ck->u->nodes[n], LET, wire_type(w, t), id, 0) ? id : 0;
 }
 
+static bool present(struct writer* w, const struct node* e, uint32_t t) {
+    return nullable(w->ck, t)
+             ? record(w, e, PRESENT, BOOL, 0, wire_type(w, t))
+             : record(w, e, FIELD, BOOL, 1, wire_type(w, t));
+}
+
+static bool condition(struct writer* w, uint32_t n) {
+    uint32_t t = w->ck->ntype[n];
+    return expression(w, n)
+        && (w->ck->types[t].kind != TY_OPT || present(w, &w->ck->u->nodes[n], t));
+}
+
+static bool checked_try(struct writer* w, const struct node* e, enum kind type) {
+    uint32_t t = w->ck->ntype[e->a];
+    if (t == TY_BOOL)
+        return expression(w, e->a) && record(w, e, BUILTIN, UNIT, TRY, 1);
+    if (w->ck->types[t].kind != TY_OPT)
+        return false;
+    uint32_t  tmp = temporary(w, e->a);
+    enum kind v = wire_type(w, t);
+    return tmp && record(w, e, LOCAL, v, tmp, 0) && present(w, e, t)
+        && record(w, e, BUILTIN, UNIT, TRY, 1) && record(w, e, LOCAL, v, tmp, 0)
+        && (nullable(w->ck, t) || record(w, e, FIELD, type, 2, v));
+}
+
 static bool arm_test(struct writer* w, const struct node* a, uint32_t t, uint32_t id) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -948,7 +1018,7 @@ static bool arm_test(struct writer* w, const struct node* a, uint32_t t, uint32_
                 || !record(w, a, LITERAL, tag, 0, variant_tag(ck->u, v)))
                 return false;
         } else if (ck->types[t].kind == TY_OPT) {
-            if (!record(w, a, FIELD, BOOL, 1, type)
+            if (!present(w, a, t)
                 || !record(w, a, LITERAL, BOOL, 0, tok_is(ck, nodes[h].tok, "Some")))
                 return false;
         } else if (!expression(w, h))
@@ -977,7 +1047,8 @@ static bool bind_part(
     uint32_t           field) {
     enum kind type = wire_type(w, t);
     enum kind part = wire_type(w, field);
-    return record(w, e, LOCAL, type, tmp, 0) && record(w, e, FIELD, part, ordinal, type)
+    return record(w, e, LOCAL, type, tmp, 0)
+        && (nullable(w->ck, t) || record(w, e, FIELD, part, ordinal, type))
         && record_binding(w, e, LET, part);
 }
 
@@ -1014,7 +1085,7 @@ static bool match(struct writer* w, const struct node* e, enum kind type) {
                 f = nodes[f].next;
             }
         }
-        if (!body(w, a->b, type == UNIT))
+        if (!branch_value(w, a->b, ck->ntype[e - nodes]))
             return false;
         w->depth = mark;
         if (a->next && !record(w, a, ELSE, UNIT, 0, 0))
@@ -1044,7 +1115,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_ASSERT:
         case N_PANIC:
             return w->program
-                && (e->kind == N_ASSERT ? expression(w, e->a)
+                && (e->kind == N_ASSERT ? condition(w, e->a)
                                         : value(w, e->a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
                 && record(w, e, BUILTIN, UNIT, e->kind == N_ASSERT ? ASSERT : PANIC, 1);
         case N_MATCH: return w->program && match(w, e, type);
@@ -1055,18 +1126,15 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                     return false;
                 uint32_t t = ck->ntype[e->a];
                 uint32_t tmp = temporary(w, e->a);
-                if (!tmp || !record(w, e, LOCAL, wire_type(w, t), tmp, 0)
-                    || !record(w, e, FIELD, BOOL, 1, wire_type(w, t))
+                if (!tmp || !record(w, e, LOCAL, wire_type(w, t), tmp, 0) || !present(w, e, t)
                     || !record(w, e, IF, type, 0, 0) || !bind_part(w, e, t, tmp, 2, ck->types[t].a))
                     return false;
-            } else if (
-                !expression(w, e->a) || ck->types[ck->ntype[e->a]].kind == TY_OPT
-                || !record(w, e, IF, type, 0, 0))
+            } else if (!condition(w, e->a) || !record(w, e, IF, type, 0, 0))
                 return false;
-            if (!body(w, e->b, type == UNIT))
+            if (!branch_value(w, e->b, ck->ntype[n]))
                 return false;
             w->depth = mark;
-            if (!record(w, e, ELSE, UNIT, 0, 0) || (e->c && !body(w, e->c, type == UNIT)))
+            if (!record(w, e, ELSE, UNIT, 0, 0) || (e->c && !branch_value(w, e->c, ck->ntype[n])))
                 return false;
             w->depth = mark;
             return record(w, e, END_IF, UNIT, 0, 0);
@@ -1125,15 +1193,23 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 return value(w, e->b, type_through(ck, ck->ntype[e->a]), false)
                     && expression(w, e->a)
                     && record(w, e, STORE_REF, UNIT, 0, wire_type(w, ck->ntype[e->a]));
+            if (w->program && a->kind == N_FIELD) {
+                uint32_t decl = 0;
+                uint32_t id = ordinal(ck, type_through(ck, ck->ntype[a->a]), a->tok, &decl);
+                bool     link = link_type(ck, decl);
+                uint32_t t = link ? read_type(ck, decl) : decl;
+                bool     none =
+                    link && u->nodes[e->b].kind == N_NAME && tok_is(ck, u->nodes[e->b].tok, "None");
+                return id
+                    && (none ? record(w, e, NULL_REF, wire_type(w, t), 0, 0)
+                             : value(w, e->b, t, true))
+                    && read_base(w, a->a)
+                    && record(w, a, link ? LINK_STORE : SET_FIELD, UNIT, id, base_type(w, a->a));
+            }
             if (!value(w, e->b, ck->ntype[e->a], a->kind != N_NAME))
                 return false;
             if (a->kind == N_NAME)
                 return local(w, a, SET, wire_type(w, ck->ntype[e->a]));
-            if (w->program && a->kind == N_FIELD) {
-                uint32_t id = ordinal(ck, type_through(ck, ck->ntype[a->a]), a->tok);
-                return id && read_base(w, a->a)
-                    && record(w, a, SET_FIELD, UNIT, id, base_type(w, a->a));
-            }
             return a->kind == N_INDEX
                 && (w->program ? expression(w, a->b) && read_base(w, a->a)
                                : expression(w, a->a) && expression(w, a->b))
@@ -1142,9 +1218,16 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_CALL: return (w->app || w->program) && call(w, n, type);
         case N_FIELD:
             if (w->program && ck->types[type_through(ck, ck->ntype[e->a])].kind == TY_REC) {
-                uint32_t id = ordinal(ck, type_through(ck, ck->ntype[e->a]), e->tok);
-                return id && read_base(w, e->a)
-                    && record(w, e, FIELD, type, id, base_type(w, e->a));
+                uint32_t decl = 0;
+                uint32_t id = ordinal(ck, type_through(ck, ck->ntype[e->a]), e->tok, &decl);
+                if (!id || !read_base(w, e->a))
+                    return false;
+                if (link_type(ck, decl))
+                    return record(w, e, LINK_LOAD, type, id, base_type(w, e->a));
+                enum kind raw = wire_type(w, decl);
+                return record(w, e, FIELD, raw, id, base_type(w, e->a))
+                    && (type == raw
+                        || (ck->types[decl].kind == TY_OPT && record(w, e, FIELD, type, 2, raw)));
             }
             if (w->app && wire_type(w, ck->ntype[e->a]) == PAIR)
                 return expression(w, e->a)
@@ -1154,6 +1237,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_PREFIX:
             if (!w->program)
                 return false;
+            if (u->toks[e->tok].kind == T_TRY)
+                return checked_try(w, e, type);
             if (u->toks[e->tok].kind == T_REF)
                 return address(w, e->a, ck->ntype[n]);
             if (u->toks[e->tok].kind != T_COPY || ck->types[ck->ntype[e->a]].kind != TY_REF)
@@ -1173,7 +1258,16 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             if (!w->program || u->tok_local[e->tok])
                 return local(w, e, LOCAL, type);
             if (tok_is(ck, e->tok, "None") && !u->toks[e->tok].qual)
-                return record(w, e, ZERO, type, 0, 0);
+                return record(
+                    w,
+                    e,
+                    nullable(ck, ck->ntype[n]) ? NULL_REF
+                    : link_type(ck, ck->ntype[n])
+                        ? LITERAL
+                        : ZERO,
+                    type,
+                    0,
+                    0);
             uint32_t d = names_lookup(ck, e->tok);
             if (d && ck->defs[d].kind == D_VARIANT)
                 return construct(w, n, type);

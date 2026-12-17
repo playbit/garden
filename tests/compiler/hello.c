@@ -105,6 +105,9 @@ void app_failure(const uint8_t* name, int64_t length, int64_t statement, int64_t
         case 6:            text(" index out of bounds\n"); break;
         case 7:            text(" slice out of bounds\n"); break;
         case 8:            text(" buffer full\n"); break;
+        case 10:           text(" try failed\n"); break;
+        case 11:           text(" link to its own field\n"); break;
+        case 12:           text(" link out of range\n"); break;
         case 4 + 256 * 1:  text(" int out of range\n"); break;
         case 4 + 256 * 2:  text(" byte out of range\n"); break;
         case 4 + 256 * 6:  text(" i32 out of range\n"); break;

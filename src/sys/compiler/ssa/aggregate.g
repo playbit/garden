@@ -57,9 +57,25 @@ fn construct f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   true
 }
 
+-- Relative links store zero for None, otherwise an i32 displacement
+-- from the field itself. Check both failure cases before the write.
 fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let member = p.table.fields[p.table.types[op.imm].first + op.id - 1]
   let dst = address f s (take s) member.offset
+  if op.op == input.LINK_LOAD then {
+    let delta = read f s dst input.I32
+    put s (emit f s { op = RESOLVE, ty = PTR, a = dst, b = delta })
+    return true
+  }
+  if op.op == input.LINK_STORE then {
+    let target = take s
+    guard f s (emit f s { op = NE, ty = BOOL, a = target, b = dst }) true 11
+    let delta = emit f s { op = DISTANCE, ty = INT, a = dst, b = target }
+    let narrow = emit f s { op = CONVERT, ty = input.I32, a = delta }
+    overflow f s narrow 12
+    store_value f s dst narrow
+    return true
+  }
   if op.op == input.SET_FIELD then {
     let value = take s
     return assign f s p dst member.ty value s.extra[s.count]

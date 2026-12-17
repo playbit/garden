@@ -281,6 +281,7 @@ fn access ty int, loadop bool -> u32 = {
   if !loadop then 0x39000000 else if input.signed ty then 0x39800000 else 0x39400000
 }
 
+-- Keep the null pointer or null displacement at zero.
 fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   let v = f.values[i]
   if v.op == ssa.INIT || v.op == ssa.PHI || v.op == ssa.MEMRESULT then return
@@ -307,6 +308,10 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   if v.op == ssa.FRAME then {
     let offset = l.outgoing + 8 * l.plan.slots + v.imm
     relative p dst offset false
+  } else if v.op == ssa.RESOLVE || v.op == ssa.DISTANCE then {
+    word p (immediate 0xf100001f 0 b 0)
+    if v.op == ssa.RESOLVE then word p (triple 0x8b000000 dst a b) else word p (triple 0xcb000000 dst b a)
+    word p (0x9a9f1000 | u32 dst << 5 | u32 dst)
   } else if v.op == ssa.OFFSET then {
     if v.imm <= 4095 then word p (immediate 0x91000000 dst a v.imm) else {
       constant p 16 v.imm
