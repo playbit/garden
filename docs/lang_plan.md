@@ -80,6 +80,47 @@ revision works only if the trees needed for merge remain readable.
 Use a compatible reader and explicit conversion where necessary.
 Keep the originals. Changing enum tags can also change persistent data.
 
+### Source identity in G
+
+**Prototype for milestones 12 and 13.** When I create a drawing, I
+want it to reopen with the exact function I selected, even if someone
+has since edited that function on `main`. Try this spelling in a G
+program that knows its opener at compile time.
+
+```g
+fn drawing_entry -> arr 32 byte = sourceof open_file
+```
+
+`sourceof f` gives the 32 raw bytes of the [bound source hash](source.md#sharing-source-by-hash)
+of a statically named function in this build. The existing `prog f`
+still gives a typed program value containing its code hash. Reject a
+runtime program value as an operand. Several source revisions can have
+the same code hash. Start with functions. Defer types, other declarations
+and a new constant syntax until needed.
+
+```mermaid
+flowchart LR
+    F["open_file and its source dependencies"] --> S["Bound source hash"]
+    S -->|"sourceof open_file"| D["32 bytes in drawing_entry"]
+    D --> C["Code hash of drawing_entry"]
+    F --> P["Code hash of open_file"]
+    P -->|"prog open_file"| A["Typed program value"]
+```
+
+1. Resolve the name as an ordinary source dependency. Keep it in the
+   canonical text and shared closure. Compute [groups and member
+   selectors](../lang/source.c) before folding the expression. A
+   function can name itself. The source still contains `sourceof f`
+   when its identity is computed.
+2. Include the exact digest in the consumer's [code hash](../lang/hash.c)
+   and emit the same bytes. A reference alone need not emit the target's
+   implementation or schedule a child build. Reading the value needs no
+   Source connection, allocation or runtime lookup. It grants no rights
+   and installs no pin.
+3. Preserve [stored syntax](#stored-syntax), including existing uses of
+   the proposed spelling as a name. Prove [build and cache agreement](source_plan.md#checking-source-identity)
+   before adding the expression to the language specification.
+
 ### Channel boundaries
 
 For [B2](cells_plan.md#independent-readers) and G4, pass typed ends
