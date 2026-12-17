@@ -188,9 +188,15 @@ def exercise(profile, shots, home):
         click("Source", column=(0, 280))
         click("Use this system on…")
         wait(lambda: locate(revision), "reviewed commit")
+        click("Cancel")
+        wait(lambda: locate("Use this system on…"), "cancel without further input")
+        click("Use this system on…")
+        wait(lambda: locate(revision), "reviewed commit after reopening")
         garden("shot", "-f", home / "choice.png")
         click("This instance", column=(280, 920))
         wait(lambda: "Requested local review" in garden("tree"), "local review")
+        click("Close", column=(280, 920))
+        wait(lambda: locate("Use this system on…"), "dismiss without further input")
         assert garden("roots") == roots
         review = garden("roots", "home")
         assert "Home requests sys.garden.main at commit " + revision in review

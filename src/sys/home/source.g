@@ -476,6 +476,7 @@ fn concludedpage = {
 global selectedrevision buffer 64 byte
 
 global proposed data.LoadState = data.Unasked
+global choicebusy bool
 
 fn revision result int, text str = {
   proposed = data.Refused
@@ -485,22 +486,33 @@ fn revision result int, text str = {
   }
 }
 
+-- Keep the reviewed commit and the button available if this click
+-- cannot enter the queue. Only a new click may submit the request.
+fn requestchoice kind real.RequestKind = {
+  choicebusy = !real.queue kind 0 "" selectedrevision ""
+  proposed = if choicebusy then data.Unasked else data.Asked
+  std.ui.again ()
+}
+
 fn systemchoice = {
   use std.ui
   ui.rect { h = 8 }
   if selectedrevision.len == 0 && proposed != data.Asked then {
-    if look.button 754 "Use this system on…" false && real.offer real.AskRevision 0 "" "" "" then proposed = data.Asked
+    if look.button 754 "Use this system on…" false then requestchoice real.AskRevision
   }
   if selectedrevision.len > 0 then {
     ui.text "sys.garden.main at commit" look.BLACK
     ui.para selectedrevision look.GREY
-    if proposed == data.Unasked && look.button 755 "This instance" true && real.offer real.AskPropose 0 "" selectedrevision "" then proposed = data.Asked
+    if proposed == data.Unasked && look.button 755 "This instance" true then requestchoice real.AskPropose
   }
+  if choicebusy then ui.para "Home is busy. Try again." look.GREY
   if proposed == data.Filled then ui.para "Requested local review. The operator can inspect this commit with garden roots home." look.GREY
   if proposed == data.Refused then ui.para (if selectedrevision.len == 0 then "Could not read a commit on main." else "Local review needs a confirmed installation.") look.GREY
   if selectedrevision.len > 0 && proposed != data.Asked && look.button 756 (if proposed == data.Unasked then "Cancel" else "Close") false then {
     trim selectedrevision
     proposed = data.Unasked
+    choicebusy = false
+    ui.again ()
   }
   ui.rect { h = 8 }
 }
