@@ -554,10 +554,13 @@ static struct cell* live_label(const char* name) {
 static int64_t retire_label(
     const char* name, const uint8_t hash[SHA256_SIZE], struct started* made);
 
-/* sys.fs's answer to a SHARE_GRANT: the Space a public blob's record is in
+enum service_reply { GRANT_REPLY, PAGE_REPLY, MAP_REPLY, ERASE_REPLY };
+
+/* sys.fs's answer to SHARE_GRANT or SHARE_MAP: the Space holding a public
+ * blob's record or the Memory holding the requested body,
  * and the record's size into *record, 0 and no size for a blob of no
  * bytes, or the error: SYS_E_RIGHTS for a blob this instance lacks. */
-static int64_t grant_reply(const struct sys_event* e, int64_t* record, bool page) {
+static int64_t grant_reply(const struct sys_event* e, int64_t* record, enum service_reply kind) {
     static struct fs_reply reply;
     int64_t                r = SYS_E_CLOSED;
     if (e->kind == SYS_EVENT_MESSAGE && e->size >= sizeof reply) {
@@ -569,6 +572,19 @@ static int64_t grant_reply(const struct sys_event* e, int64_t* record, bool page
           : status == FS_BUSY
               ? SYS_E_BUSY
               : SYS_E_INVALID;
+        bool page = kind == PAGE_REPLY;
+        if (r == 0 && kind == MAP_REPLY) {
+            int64_t size;
+            memcpy(&size, reply.head.descriptor + 8, sizeof size);
+            if (memcmp(reply.head.descriptor, "GRDNBLB1", 8) || size != reply.count || size < 0
+                || size > FS_WINDOW)
+                r = INIT_E_ASSETS;
+            else if (size && e->ncaps == 1 && reply.memory.tag) {
+                *record = size;
+                return (int64_t)e->caps[0];
+            } else if (size || e->ncaps)
+                r = SYS_E_INVALID;
+        }
         if (r == 0 && page && !e->ncaps && !reply.count
             && !memcmp(reply.head.descriptor, "GRDNBLB2", 8))
         {
@@ -594,7 +610,6 @@ static int64_t grant_reply(const struct sys_event* e, int64_t* record, bool page
  * or for a grant the file-system session of one launch, the caller's to
  * drop. Arm the credit only once the request has been sent. A reply or
  * closure already queued is still seen. */
-enum service_reply { GRANT_REPLY, PAGE_REPLY, ERASE_REPLY };
 static int64_t await_service(int64_t mine, enum service_reply kind, int64_t* record) {
     cell_msg_recv(mine, 1);
     uint64_t deadline = cell_ticks() + (kind != ERASE_REPLY ? 10 : 5) * cell_ticks_per_second();
@@ -629,7 +644,7 @@ static int64_t await_service(int64_t mine, enum service_reply kind, int64_t* rec
                 break;
             }
             if (kind != ERASE_REPLY) {
-                int64_t r = grant_reply(e, record, kind == PAGE_REPLY);
+                int64_t r = grant_reply(e, record, kind);
                 cell_event_remove(i);
                 return r;
             }
@@ -818,10 +833,122 @@ static int64_t blob_table(const struct cell_asset_manifest* m, bool remote, bool
     return r;
 }
 
+/* A C-owned source slot can boot before any filesystem, even when the
+ * image has no public catalog. Store just the union of its manifests
+ * in the existing catalog encoding. The starter is the sole writer. */
+static struct cell_asset_catalog      retained;
+static const struct sys_boot_program* retained_leaf;
+
+struct boot_blobs {
+    uint32_t                count;
+    struct cell_asset_entry entries[SYS_ASSETS_MAX];
+};
+
+static int64_t require_blobs(struct boot_blobs* set, const struct cell_asset_manifest* m) {
+    for (uint32_t i = 0; i < m->count; i++) {
+        const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
+        uint32_t       j = 0;
+        while (j < set->count && memcmp(set->entries[j].blob, id, 32))
+            j++;
+        if (j == set->count) {
+            if (j == SYS_ASSETS_MAX)
+                return INIT_E_ASSETS;
+            memcpy(set->entries[set->count++].blob, id, 32);
+        }
+    }
+    return 0;
+}
+
+/* Only a public, locally complete body that fits one SHARE_MAP. Never
+ * wait on a network fetch. Check the Blob ID on our own copy below. */
+static int64_t local_blob(struct cell_asset_entry* entry, const uint8_t** bytes) {
+    if (fs == NONE || !blob_fs_root || fs_restarting.deadline || !cell_of(fs) || !cell_of(fs)->live)
+        return INIT_E_ASSETS;
+    int64_t session = fs_session(blob_fs_root, NULL);
+    if (session < 0)
+        return session;
+    static struct fs_message q;
+    q = (struct fs_message){ .op = FSHARE_MAP, .count = FS_WINDOW };
+    memcpy(q.data, entry->blob, 32);
+    int64_t n = 0;
+    int64_t r = cell_msg_send(session, &q, sizeof q, NULL, 0, SYS_MSG_NOW);
+    if (r >= 0)
+        r = await_service(session, MAP_REPLY, &n);
+    drop(session);
+    if (r <= 0)
+        return r == SYS_E_RIGHTS ? INIT_E_ASSETS : r;
+    struct sys_mem_info info;
+    *bytes = cell_mem_map(r, &info);
+    if (!*bytes || n <= 0 || n > FS_WINDOW || (uint64_t)n > info.size) {
+        drop(r);
+        return INIT_E_ASSETS;
+    }
+    entry->length = (uint64_t)n;
+    return r;
+}
+
+/* A private frozen catalog needs a sole holder at publication and again
+ * at independent start. Pack only the slots required by that recipient.
+ * Only stage asks for the exact size and may read from the filesystem. */
+static int64_t pack_blobs(
+    struct boot_blobs* set, const struct cell_asset_catalog* src, uint64_t* prepared_size) {
+    const uint8_t* bodies[SYS_ASSETS_MAX] = { 0 };
+    int64_t        handles[SYS_ASSETS_MAX] = { 0 };
+    uint64_t       n = cell_asset_table_size(set->count);
+    int64_t        r = 0;
+    for (uint32_t i = 0; i < set->count; i++) {
+        struct cell_asset_entry* e = &set->entries[i];
+        bodies[i] = cell_asset(src, e->blob, &e->length);
+        if (!bodies[i]) {
+            bodies[i] = cell_asset_find(src, e->blob, &e->length, 1);
+            if (bodies[i])
+                e->length |= CELL_ASSET_DESCRIPTOR;
+            else {
+                r = prepared_size ? local_blob(e, &bodies[i]) : INIT_E_ASSETS;
+                if (r < 0)
+                    goto done;
+                handles[i] = r;
+            }
+        }
+        n += (e->length & CELL_ASSET_DESCRIPTOR) ? 64 : e->length;
+        if (n > INIT_BINARY_MAX) {
+            r = INIT_E_TOOBIG;
+            goto done;
+        }
+    }
+    int64_t  writer = cell_mem_create(cell_asset_memory_size(n));
+    uint8_t* out = writer < 0 ? NULL : cell_mem_map(writer, NULL);
+    r = writer < 0 ? writer : SYS_E_FULL;
+    if (out) {
+        uint64_t count = set->count;
+        memcpy(out, CELL_ASSET_CATALOG_MAGIC, 8);
+        memcpy(out + 8, &count, 8);
+        memcpy(out + 16, set->entries, count * sizeof set->entries[0]);
+        uint64_t at = cell_asset_table_size(set->count);
+        for (uint32_t i = 0; i < set->count; i++) {
+            uint64_t len = set->entries[i].length;
+            if (len & CELL_ASSET_DESCRIPTOR)
+                len = 64;
+            if (len)
+                memcpy(out + at, bodies[i], len);
+            at += len;
+        }
+        cell_assert(at == n);
+        if (prepared_size)
+            *prepared_size = n;
+        r = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    }
+    if (writer > 0)
+        drop(writer);
+done:
+    for (uint32_t i = 0; i < set->count; i++)
+        drop(handles[i]);
+    return r;
+}
+
 /* The blob Memory an image is started with, or zero when it names no blob:
- * the image's public catalog itself when it holds every slot, else a blob
- * table that places each slot, in the catalog or in the file system's
- * store. No byte of a blob is copied or read here. */
+ * borrow the image's public catalog, copy the selected build's retained
+ * slots or bind a blob table with the filesystem. */
 static int64_t binary_assets(
     int64_t mem, uint64_t size, uint32_t catalog_entry, bool remote, bool installed_ok) {
     struct sys_mem_info        info;
@@ -831,9 +958,15 @@ static int64_t binary_assets(
         return SYS_E_INVALID;
     if (!m.count)
         return 0;
-    if (cell_public_assets(&catalog, &m, false)
-        || (cell_public_assets(&catalog, &m, true) && (fs == NONE || !installed_ok)))
+    /* With a pager, a descriptor alone cannot satisfy a range. */
+    bool descriptors = fs == NONE || !installed_ok;
+    if (cell_public_assets(&catalog, &m, descriptors))
         return cell_cap_clone(system_catalog, SYS_RIGHT_READ);
+    if (retained_leaf && cell_public_assets(&retained, &m, descriptors)) {
+        struct boot_blobs set = { 0 };
+        cell_assert(require_blobs(&set, &m) == 0);
+        return pack_blobs(&set, &retained, NULL);
+    }
     private_program_assets |= catalog_entry;
     return blob_table(&m, remote, installed_ok);
 }
@@ -5319,29 +5452,30 @@ static int64_t stage_write(struct sys_boot_slot* h) {
     return r;
 }
 
-/* A source system has the image's public assets at boot, before any filesystem. */
-static int64_t stage_program_image(int64_t mem, uint64_t size, const uint8_t code[32], bool root) {
+struct boot_image {
+    struct sys_program         trailer;
+    struct cell_asset_manifest manifest;
+};
+
+static int64_t check_boot_image(
+    int64_t mem, uint64_t size, const uint8_t code[32], bool root, struct boot_image* out) {
     if (size > SYS_PROGRAM_SIZE_MAX)
         return INIT_E_TOOBIG;
     struct sys_mem_info info;
     const uint8_t*      image = cell_mem_map(mem, &info);
-    struct sys_program  trailer;
     if (!image)
         return SYS_E_FULL;
-    if (size > info.size || size < sizeof trailer)
+    if (size > info.size || size < sizeof out->trailer)
         return INIT_E_BUILD;
-    memcpy(&trailer, image + size - sizeof trailer, sizeof trailer);
-    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(trailer.key.code, code, 32))
+    memcpy(&out->trailer, image + size - sizeof out->trailer, sizeof out->trailer);
+    if (memcmp(out->trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(out->trailer.key.code, code, 32))
         return INIT_E_BUILD;
     struct sys_namespace_access access;
     if (root && !cell_namespace_access(image, size, 0, &access, NULL))
         return INIT_E_BUILD;
     if (root && (access.reads & ~1u))
         return SYS_E_RIGHTS; /* a direct start supplies no external namespace bindings */
-    struct cell_asset_manifest manifest;
-    return cell_assets(image, size, &manifest) && cell_public_assets(&catalog, &manifest, true)
-             ? 0
-             : INIT_E_ASSETS;
+    return cell_assets(image, size, &out->manifest) ? 0 : INIT_E_ASSETS;
 }
 
 /* Ask only the verified Source on init's private build endpoint. A PUSH
@@ -5384,6 +5518,7 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     if (r < 0)
         return r;
     memcpy(h->programs[0].code, answer.root.code, 32);
+    struct boot_blobs blobs = { 0 };
     h->program_count = 1;
     for (uint32_t i = 0; i < h->program_count; i++) {
         struct sys_boot_program* p = &h->programs[i];
@@ -5395,7 +5530,14 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
             return o;
         if (!i && !memcmp(build.meta.bedrock, no_bedrock, 32))
             return SYS_E_UNSUPPORTED;
-        r = stage_program_image(objects[o].mem, objects[o].size, p->code, i == 0);
+        struct boot_image image;
+        r = check_boot_image(objects[o].mem, objects[o].size, p->code, i == 0, &image);
+        if (r == 0) {
+            if (!answer.root.offline)
+                r = require_blobs(&blobs, &image.manifest);
+            else if (!cell_public_assets(&catalog, &image.manifest, true))
+                r = INIT_E_ASSETS;
+        }
         if (r < 0)
             return r;
         memcpy(p->binary, build.meta.binary, 32);
@@ -5443,6 +5585,27 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
                     return r;
             }
         }
+    }
+    if (blobs.count) {
+        if (h->program_count == BOOT_PROGRAMS_MAX)
+            return INIT_E_TOOBIG;
+        uint64_t size;
+        int64_t  mem = pack_blobs(&blobs, &catalog, &size);
+        if (mem < 0)
+            return mem;
+        struct cell_asset_catalog checked;
+        if (!system_assets_open(&checked, mem, size)) {
+            drop(mem);
+            return INIT_E_ASSETS;
+        }
+        const uint8_t*           bytes = checked.entries - 16;
+        struct sys_boot_program* leaf = &h->programs[h->program_count++];
+        sha256(bytes, size, leaf->binary);
+        memcpy(leaf->code, leaf->binary, 32);
+        r = store_artifact(bytes, size, leaf->binary);
+        drop(mem);
+        if (r < 0)
+            return r;
     }
     boot_binding(h, h->binding);
     return 0;
@@ -5530,6 +5693,29 @@ static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes)
     return res;
 }
 
+/* Content leaves have equal digests. Only the final leaf may be a
+ * public catalog. Check its committed bytes even with a full image, and
+ * keep it out of service lookup. A previous request restarts or exits. */
+static void open_boot_assets(const struct sys_boot_slot* s) {
+    const struct sys_boot_program* p = &s->programs[s->program_count - 1];
+    if (s->program_count == 1 || memcmp(p->code, p->binary, 32))
+        return;
+    struct binary_entry e;
+    if (entry_get(p->binary, &e) < 0)
+        fail("boot dependency missing");
+    int64_t        mem = frozen_copy(p->binary, &e, -1);
+    const uint8_t* bytes = mem < 0 ? NULL : cell_mem_frozen(mem, NULL);
+    if (!bytes)
+        fail("boot dependency unreadable");
+    if (e.size < 8 || memcmp(bytes, CELL_ASSET_CATALOG_MAGIC, 8)) {
+        drop(mem);
+        return;
+    }
+    if (!system_assets_open(&retained, mem, e.size))
+        fail("invalid boot assets");
+    retained_leaf = p;
+}
+
 /* The boot request reaches good before any selected program, with the
  * only boot writer. Check the whole closure from committed snapshots.
  * A failed read must not repair or retire anything in the cache. */
@@ -5541,18 +5727,23 @@ static void restore_previous(void) {
     if (previous_read(&target) < 0)
         fail("no previous build for good");
     const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
+    open_boot_assets(&target);
     for (uint32_t i = 0; i < target.program_count; i++) {
         const struct sys_boot_program* p = &target.programs[i];
-        int64_t                        size;
-        int64_t                        mem = cell_cached_program(p->binary, &size);
+        if (p == retained_leaf)
+            continue;
+        int64_t size;
+        int64_t mem = cell_cached_program(p->binary, &size);
         if (mem < 0)
             fail("previous executable missing or corrupt");
         const uint8_t* image = cell_mem_map(mem, NULL);
         if (!image || size < SYS_BINARY_RUNTIME + SHA256_SIZE
             || memcmp(image + SYS_BINARY_RUNTIME, boot + SYS_BINARY_RUNTIME, SHA256_SIZE))
             fail("previous runtime unavailable");
+        struct boot_image checked;
         if ((!i || memcmp(p->code, p->binary, 32))
-            && stage_program_image(mem, (uint64_t)size, p->code, i == 0) < 0)
+            && (check_boot_image(mem, (uint64_t)size, p->code, i == 0, &checked) < 0
+                || !cell_public_assets(&retained, &checked.manifest, true)))
             fail("previous program or assets unavailable");
         drop(mem);
     }
@@ -7123,7 +7314,7 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
     const struct sys_boot_slot* s = slot_at(root_slot);
     for (uint32_t i = 1; i < s->program_count; i++) {
         const struct sys_boot_program* p = &s->programs[i];
-        if (memcmp(p->code, code, 32))
+        if (p == retained_leaf || memcmp(p->code, code, 32))
             continue;
         if ((role == ROLE_SOURCE) != !memcmp(p->code, p->binary, 32))
             break;
@@ -7363,20 +7554,20 @@ static bool source_event(const struct sys_event* e) {
 
 /* The slot's build closure is a catalog, not a list of starts. */
 static void source_boot(const struct sys_boot_slot* s) {
+    open_boot_assets(s);
     for (uint32_t i = s->program_count; i-- > 0;) {
         const struct sys_boot_program* p = &s->programs[i];
         if (i && !memcmp(p->code, p->binary, 32))
             continue;
-        int64_t            o = object_for(p->binary);
-        struct sys_program trailer;
-        if (o < 0 || objects[o].size < sizeof trailer)
+        int64_t           o = object_for(p->binary);
+        struct boot_image image;
+        if (o < 0 || check_boot_image(objects[o].mem, objects[o].size, p->code, i == 0, &image) < 0)
             fail("source slot binary missing or corrupt");
-        object_trailer(o, &trailer);
-        if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(trailer.key.code, p->code, 32))
-            fail("source slot program identity mismatch");
-        if (!i && trailer.direction != SYS_RIGHT_SEND)
+        if (!cell_public_assets(&retained, &image.manifest, true))
+            fail("incomplete boot assets");
+        if (!i && image.trailer.direction != SYS_RIGHT_SEND)
             fail("source root needs a readiness writer");
-        if (publish_object(o, &trailer.key) < 0)
+        if (publish_object(o, &image.trailer.key) < 0)
             fail("cannot publish a source slot program");
         if (!i)
             root_binary(0, o, "#system");

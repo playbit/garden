@@ -921,7 +921,8 @@ distributes complete payloads from `SYSTEM_ASSETS` and the installed
 descriptors from `tools/system-ranges.txt`. A program whose manifest needs
 only complete image payloads maps the frozen catalog itself. Installed
 ranges enter its table with scoped endpoints when the filesystem is present.
-Keep the filesystem and its boot dependencies to blobs of the catalog.
+A [C-owned staged root](source.md#staging-and-boot) can also supply
+complete manifests from its retained catalog before the filesystem starts.
 
 For each slot outside the catalog, an ordinary launch asks the public
 filesystem root about the declared ID. A complete local blob yields

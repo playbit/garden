@@ -90,8 +90,11 @@ its own machine identity. Reusing a card template must never copy a
 machine's private credentials.
 
 **Today.** The [packaged loader](../Makefile) also carries preparation
-tools and system assets. The [offline G path](#booting-a-staged-system-offline)
-already starts a prepared headless root with just a readiness writer.
+tools and system assets. A [prepared C first cell](source.md#staging-and-boot)
+can start a root and its children from the store without those image files,
+including a [return with different assets](measurements/retained-boot-assets.md).
+The [offline G path](#booting-a-staged-system-offline) starts a prepared
+headless root with just a readiness writer and still uses image assets.
 [Two roots and a return](measurements/reusable-boot.md) used the same
 408,064-byte boot archive on a Mac VM after separate management boots.
 Supplying display, touch and file access to a staged G root remains
