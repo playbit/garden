@@ -274,7 +274,7 @@ fn browser w int = {
           status = fs.Ok
           ui.again ()
         }
-        if button 13 "Get and Keep" icons.Plus true then sharing.keep record.entry choice.name
+        if button 13 "Get and Keep" icons.Plus true then sharing.keep record.entry
       }
     }
     return

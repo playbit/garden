@@ -81,12 +81,11 @@ fn hashbuttons = std.ui.box { row = true, gap = 6 } {
   if look.button 99999 "Add by hash..." false then enter Add
 }
 
-fn keep hash arr 32 byte, file str = {
+fn keep hash arr 32 byte = {
   start Keep
   files.busy = true
   files.status = std.fs.Ok
   data.add (ref root) (fs.shared.hex hash)
-  for b in file { push name b }
   submit ()
 }
 
@@ -317,7 +316,7 @@ fn view = {
         }
         if submit then validate ()
       } else {
-        if name.len > 0 then ui.para name look.BLACK
+        if action == Keep then ui.cut files.choice.name look.BLACK ui.Start else if name.len > 0 then ui.para name look.BLACK
         if root.len == 64 then ui.para (look.sourcehash root) look.GREY
       }
       if phase == Checking then ui.text "Checking local source..." look.BLACK
