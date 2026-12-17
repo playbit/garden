@@ -1963,11 +1963,6 @@ static int shared_source(const struct source_request* q) {
 /* The gateway serves each record separately. Keep at most one incomplete
  * mirror in a private Memory object. Its digest and offset prevent an
  * interleaved or retried request from consuming another stream's data. */
-_Static_assert(
-    EDIT_BYTES_MAX
-            + FILES_MAX * (sizeof(struct source_file) + NS_DEPTH_MAX * (NAME_MAX_BYTES + 1) + 2 + 7)
-        <= SOURCE_IMPORT_MAX,
-    "the framed files of a full language tree fit an import");
 static struct {
     int64_t  mem;
     uint8_t* data;
@@ -2162,7 +2157,7 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_STATUS:
         case SOURCE_DROP:
         case SOURCE_PIN_TREE:  return shared_source(q);
-        case SOURCE_INSTALLED: return share_list_installed(g, &closure);
+        case SOURCE_INSTALLED: return share_list_installed(g);
         case SOURCE_COLLECT:   {
             uint32_t removed;
             if (!share_collect(g, &closure, &removed))

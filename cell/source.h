@@ -80,7 +80,7 @@ enum source_ap_op {
 #define SOURCE_PIN_TREE \
     27 /* where: installed or on-demand hash; OUT logical name, FILE per namespace */
 #define SOURCE_PREVIEW   28 /* where: verified local function name, empty on a cache miss */
-#define SOURCE_INSTALLED 29 /* local installed pins: source hash and verified name per line */
+#define SOURCE_INSTALLED 29 /* each pin's source hash and stored name or <unavailable> */
 #define SOURCE_BUILD     30 /* where, name: checked flat binary bytes on OUT */
 #define SOURCE_BLOB_PUT                                                       \
     31 /* text: a source_blob_part and its bytes; the blob's base58 id on OUT \

@@ -7,12 +7,10 @@
  * replace-all names the definitions it deleted as the model drops them.
  *
  * After every write the session's tree is read back and must be the
- * model, its order included; the tree is exported to a directory and
- * imported into an empty store, which must give the same root hash. After
- * every commit, and at the end, every commit made so far is read back and
- * must be the model's copy of it. A commit is refused exactly when the
- * model says the tree does not check: a reference to a definition that is
- * not there, or a cycle of calls. The refusals of a write come last.
+ * model, its order included. Each tree round-trips through a directory.
+ * Every changed tree commits. The separate check must agree with the
+ * model about missing references and cycles. All earlier commits keep
+ * their trees.
  *
  * A definition is "fn <name> -> int = <k> + @<full name> () ...;", maybe
  * with a comment; a put writes a reference into its own namespace as the
@@ -30,8 +28,8 @@
  * The second phase (L4) branches two refs from the head by merges, writes
  * on each at random, and merges them: the model's merge, the name merge
  * and the note's list merge written again from PR 134's note, is the
- * truth for the merged tree and its conflicts, and a clean merge that
- * checks must be one commit both ways. Then the directed cases of
+ * truth for the merged tree and its conflicts, and a clean merge
+ * must be one commit both ways. Then the directed cases of
  * acceptance 3 and the note's worked examples. The graph's own lines and
  * its refusals, its two sinks, go to stdout and stderr, which are
  * graphtest.log in the build's directory. What the test writes it writes
@@ -145,7 +143,7 @@ static struct out      log_err;
 static char            text[8192];
 static char            serial_a[SERIAL];
 static char            serial_b[SERIAL];
-static uint32_t        done[3]; /* commits made, refused for no check, refused for no change */
+static uint32_t        saved, broken, unchanged;
 static uint32_t        kept_n, kept_moved;
 static uint32_t        writes;        /* writes read back, exported and imported */
 static const char*     sess = "work"; /* the session the writes go to */
@@ -821,7 +819,7 @@ static void op_place(void) {
 }
 
 /* Every definition of a namespace that refers to one that is not there
- * put again with references that are, so that a commit can check. */
+ * put again with references that are, to exercise repairs. */
 static void op_mend(void) {
     for (uint32_t n = 0; n < NS_N; n++) {
         int len = 0;
@@ -853,14 +851,12 @@ static void op_commit(void) {
     char b[SERIAL];
     serial_model(&m, a);
     serial_model(&base, b);
-    int want = !model_checks(&m) ? 1 : strcmp(a, b) == 0 ? 2 : 0;
-    if (commit_count == 0 && strcmp(a, b) == 0) {
-        want = model_checks(&m) ? 0 : 1; /* the first commit has no base to equal */
-    }
-    int status = graph_commit(&ga, "work", "a commit", "graphtest");
-    expect(status, want, "a commit");
-    done[status]++;
-    if (status == 0) {
+    int same = commit_count && !strcmp(a, b);
+    expect(graph_commit(&ga, "work", "a commit", "graphtest"), same ? 2 : 0, "a commit");
+    if (same) {
+        unchanged++;
+    } else {
+        saved++;
         uint8_t root[32];
         need(commit_count < COMMITS_N, "room for the commit");
         need(graph_tree(&ga, "main", root) == 0, "the ref reads back");
@@ -871,6 +867,10 @@ static void op_commit(void) {
         memcpy(s->hash, ga.last, 32); /* what the commit printed */
         base = m;
         verify_commits();
+        int checks = model_checks(&m);
+        expect(graph_check(&ga, "main"), checks ? 0 : 1, "check the saved tree");
+        if (!checks)
+            broken++;
     }
 }
 
@@ -1228,7 +1228,7 @@ static void run(uint64_t seed) {
  * truth: names three-way by their full forms, a namespace's comment the
  * same, free comments by text and occurrence, and the order merged as a
  * list by the rule of PR 134's note, written again here from the note. A
- * clean merge that checks is one commit both ways; any other is refused
+ * clean merge is one commit both ways; any other is refused
  * without a session and is a merge session with one, whose tree is the
  * model's, whose conflicts are exactly the model's, and which commits once
  * each conflict is cleared by a write that names it. Then two sessions on
@@ -1250,8 +1250,7 @@ static char         want[WANT_MAX][80]; /* the conflicts, as "both a.f3" */
 static uint32_t     want_n;
 static char         got_lines[SERIAL];
 static uint32_t     got_len;
-static uint32_t merges[4]; /* clean commits, merge sessions resolved, refused as not checking, moved
-                              commits merged */
+static uint32_t     merges[3]; /* clean, resolved, moved ref */
 
 static int under(int i, int n) {
     for (int k = i; k >= 0; k = ns_parent[k]) {
@@ -1739,7 +1738,7 @@ static void side_writes(
     char b[SERIAL];
     serial_model(&m, a);
     serial_model(side, b);
-    int want_status = !model_checks(&m) ? 1 : strcmp(a, b) == 0 ? 2 : 0;
+    int want_status = strcmp(a, b) == 0 ? 2 : 0;
     expect(graph_commit(&ga, session, "a side", "graphtest"), want_status, "a side's commit");
     if (want_status == 0) {
         memcpy(head, ga.last, 32);
@@ -1759,7 +1758,7 @@ static void hex_of(const uint8_t h[32], char out[65]) {
 
 /* A merge of the two heads that are apart, into the ref rx of head kx,
  * as merge, both ways, or into a session. */
-static int merge_apart(
+static void merge_apart(
     const char*         rx,
     const char*         ry,
     const uint8_t       kx[32],
@@ -1770,7 +1769,7 @@ static int merge_apart(
     hex_of(kx, hx);
     hex_of(ky, hy);
     model_merge(bm, 1, memcmp(kx, ky, 32) < 0);
-    if (want_n == 0 && model_checks(&mm)) {
+    if (want_n == 0) {
         expect(graph_merge(&ga, rx, hy, NULL), 0, "a clean merge");
         uint8_t first[32];
         memcpy(first, ga.last, 32);
@@ -1778,7 +1777,7 @@ static int merge_apart(
         expect(graph_merge(&ga, ry, hx, NULL), 0, "the clean merge the other way");
         need(memcmp(first, ga.last, 32) == 0, "a clean merge both ways is one commit");
         merges[0]++;
-        return 1;
+        return;
     }
     expect(graph_merge(&ga, rx, hy, NULL), 1, "a merge that is not clean, with no session");
     expect(graph_merge(&ga, rx, hy, "mg"), 3, "a merge session");
@@ -1786,18 +1785,10 @@ static int merge_apart(
     conflicts_are("mg");
     resolve("mg");
     tree_is_merge("mg", "the resolved merge session");
-    if (model_checks(&mm)) {
-        expect(
-            graph_commit(&ga, "mg", "merged", "graphtest"), 0, "a resolved merge session's commit");
-        tree_is_merge(rx, "the resolved merge");
-        merges[1]++;
-    } else {
-        expect(graph_commit(&ga, "mg", "merged", "graphtest"), 1, "a merge that does not check");
-        merges[2]++;
-    }
-    int held = model_checks(&mm);
+    expect(graph_commit(&ga, "mg", "merged", "graphtest"), 0, "a resolved merge session's commit");
+    tree_is_merge(rx, "the resolved merge");
+    merges[1]++;
     expect(graph_abort(&ga, "mg"), 0, "the merge session's abort");
-    return held;
 }
 
 /* The tree at where is one of the two merges a commit can make, its
@@ -1851,19 +1842,19 @@ static void moved_commit(const char* rx, const struct model* at) {
     sy_m = m;
     int moved = memcmp(k2, graph_zero_hash_of_test, 32) != 0;
     int status = graph_commit(&ga, "s3", "the second", "graphtest");
-    if (!model_checks(&sy_m) || strcmp(a, b) == 0 || !moved) {
-        expect(status, !model_checks(&sy_m) ? 1 : strcmp(a, b) == 0 ? 2 : 0, "a second commit");
+    if (strcmp(a, b) == 0 || !moved) {
+        expect(status, strcmp(a, b) == 0 ? 2 : 0, "a second commit");
     } else {
         model_merge(at, 0, 1);
         other = mm;
         model_merge(at, 0, 0);
-        int clean = want_n == 0 && model_checks(&mm);
+        int clean = want_n == 0;
         expect(status, clean ? 0 : 3, "a commit whose ref moved");
         tree_is_either(clean ? rx : "s3", &mm, &other, "the moved commit's merge");
         if (!clean) {
             conflicts_are("s3");
         }
-        merges[3]++;
+        merges[2]++;
     }
     expect(graph_abort(&ga, "s3"), 0, "the second session's abort");
     sess = "work";
@@ -1907,7 +1898,8 @@ static void phase_two(void) {
             expect(graph_merge(&ga, rx, hy, NULL), 0, "a fast-forward");
             need(memcmp(ga.last, ky, 32) == 0, "a fast-forward moves the ref to the commit");
             now = sy_m;
-        } else if (merge_apart(rx, ry, kx, ky, &base)) {
+        } else {
+            merge_apart(rx, ry, kx, ky, &base);
             now = mm;
         }
         moved_commit(rx, &now);
@@ -2055,15 +2047,21 @@ static void directed(void) {
     conflicts_are("mg");
     expect(
         graph_commit(&ga, "mg", "merged", "graphtest"), 0, "the merge kept without the namespace");
-    /* a clean merge that does not check commits nothing */
+    /* A deleted target stays absolute, even beside a nearer name. */
     branch(abcd);
     expect(graph_delete(&ga, "sx", "x.a"), 0, "a delete");
-    put_x("sy", "fn e -> int = @x.a ()\n");
+    const char nearer[] = "fn a -> int = 9\n";
+    const char caller[] = "fn e -> int = a ()\n";
+    expect(graph_put(&ga, "sx", "x.mine", nearer, sizeof nearer - 1, NULL), 0, "a nearer a");
+    expect(graph_put(&ga, "sy", "x.mine", caller, sizeof caller - 1, NULL), 0, "a caller of x.a");
     commit_both();
     hex_of(dir_ky, hy);
-    order_of("x", first, sizeof first);
-    expect(graph_merge(&ga, "x", hy, NULL), 1, "a merge that does not check");
-    order_is("x", first, "a merge that does not check leaves the ref");
+    expect(graph_merge(&ga, "x", hy, NULL), 0, "merge a caller of a deleted target");
+    expect(read_lines(READ_SHOW, "x", "x.mine.e", 0, serial_a), 0, "read the caller");
+    need(strstr(serial_a, "@x.a") != NULL, "keep the missing name absolute");
+    expect(read_lines(READ_HASH, "x", "x.mine.e", 0, serial_a), 1, "check the caller");
+    need(
+        strstr(serial_a, "E007 x.mine.e:1 Unresolved @x.a") != NULL, "diagnose the missing target");
     /* a bare name the merge reads otherwise: rebound */
     branch("fn a -> int = 1\n");
     expect(
@@ -2242,6 +2240,19 @@ static void meet_case(void) {
         graph_begin(&gb) && graph_session_get(&gb, "merge-main", &s) == 0,
         "b's idle merge-main was dropped");
     graph_end(&gb, 0);
+    /* The next update deletes a function as the other Garden adds a caller.
+     * Both replicas record the same merge. Only checking needs the function. */
+    expect(graph_open(&ga, "main", "remove"), 0, "delete on a");
+    expect(graph_open(&gb, "main", "add"), 0, "add on b");
+    expect(graph_delete(&ga, "remove", "x.b"), 0, "remove x.b");
+    put_on(&gb, "add", "fn main = exit (b ())\n");
+    expect(graph_commit(&ga, "remove", "remove", ""), 0, "commit delete");
+    expect(graph_commit(&gb, "add", "add", ""), 0, "commit caller");
+    link_meet(0, 0, "merge the missing reference");
+    need(heads_one(), "same merge with a missing reference");
+    expect(graph_check(&ga, "main"), 1, "a sees the missing target");
+    expect(graph_check(&gb, "main"), 1, "b sees the missing target");
+    expect(graph_hash(&gb, "main", "x.a"), 0, "independent definition still checks");
     /* a ref's name of 59 bytes is refused: merge- and it would name no session */
     expect(
         graph_open(&ga, "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghi", "v"),
@@ -2672,7 +2683,7 @@ static void pong_case(void) {
                 && kv_put(gb.s, KV_WRITER, pin_key, sizeof pin_key, &invalid_flags[i], 1) == 0
                 && kv_commit(gb.s, KV_WRITER) >= 0,
             "set invalid pin flags");
-        expect(share_list_installed(&gb, &closure), 2, "refuse invalid installed-pin flags");
+        expect(share_list_installed(&gb), 2, "refuse invalid installed-pin flags");
     }
     dprintf(err_fd, "graphtest: both Pong roots built offline from their reachable source\n");
 }
@@ -2740,6 +2751,56 @@ static void inventory_case(void) {
     need(
         share_collect(&gb, &closure, &removed) && !removed && share_drop(&recipient, root),
         "collect and cancel a full pending inventory");
+}
+
+/* A prior installation can outlive both a compiler and cached objects.
+ * Keep the pin's identity even when its name cannot be recovered. */
+static void installed_case(void) {
+    branch("fn play = exit 0\n");
+    put_x("sx", "fn a = z ()\nfn z = a ()\n");
+    uint8_t root[32], good[32], cycle[32];
+    source_hash("sx", "x.play", good);
+    need(share_pin(&ga, good, SHARE_INSTALLED, &closure) == SHARE_OK, "install play");
+    need(graph_tree(&ga, "sx", root) == 0, "read the recursive pair");
+    memcpy(cycle, graph_source_id(&ga, names_full(ga.ck, "x.z")), 32);
+    need(
+        share_pin(&ga, cycle, SHARE_INSTALLED, &closure) == SHARE_ERROR,
+        "cannot install a cycle of calls");
+
+    const uint8_t* member = NULL;
+    uint8_t        bad[37], flags = SHARE_INSTALLED, key[33] = { 'p' };
+    need(
+        graph_begin(&ga) && share_lookup(&ga, cycle, &member) == 37 && member[0] == KIND_MEMBER
+            && get32(member + 33) == 1,
+        "second member of the group");
+    memcpy(bad, member, sizeof bad);
+    graph_end(&ga, 0);
+    put32(bad + 33, 2);
+    uint8_t invalid[32];
+    sha256(bad, sizeof bad, invalid);
+    need(
+        share_cache(&ga, invalid, bad, sizeof bad) && kv_begin_write(ga.s, 1) >= 0,
+        "cache out-of-range selector");
+    const uint8_t* pins[] = { cycle, invalid, graph_zero_hash };
+    for (unsigned i = 0; i < 3; i++) {
+        memcpy(key + 1, pins[i], 32);
+        need(kv_put(ga.s, KV_WRITER, key, sizeof key, &flags, 1) == 0, "restore pin");
+    }
+    need(kv_commit(ga.s, KV_WRITER) >= 0, "save pins");
+
+    struct into buf = { serial_a, 0 };
+    struct out  sink = { into_write, &buf };
+    ga.out = &sink;
+    expect(share_list_installed(&ga), 0, "list beside missing and broken programs");
+    ga.out = &log_out;
+    const uint8_t* ids[] = { good, cycle, invalid, graph_zero_hash };
+    const char*    names[] = { "x.play", "x.z", "<unavailable>", "<unavailable>" };
+    for (unsigned i = 0; i < 4; i++) {
+        char hex[65], line[96];
+        graph_hex(ids[i], hex);
+        snprintf(line, sizeof line, "%s %s\n", hex, names[i]);
+        need(strstr(serial_a, line) != NULL, "installed line %s", line);
+    }
 }
 
 /* A recursive pair uses one group. Its member identities are stable across
@@ -2824,6 +2885,7 @@ static void recursive_source_case(void) {
     memcpy(stale.root, after, 32);
     need(graph_session_put(&ga, &stale), "name the mismatched snapshot");
     expect(graph_diff(&ga, "cycle", "stale"), 2, "diff refuses contradictory source bindings");
+    expect(graph_commit(&ga, "stale", "invalid", ""), 2, "refuse contradictory source bindings");
 }
 
 /* A stored declaration still binds its callers. Only a check that
@@ -2840,7 +2902,9 @@ static void declaration_case(void) {
         need(!strcmp(serial_a, "E032 x.retired:0 Undefined retired has no body\n"), "one E032");
     }
     expect(graph_check(&ga, "sx"), 1, "the whole tree needs the implementation");
-    expect(graph_commit(&ga, "sx", "broken", ""), 1, "refuse the unchecked commit");
+    expect(graph_commit(&ga, "sx", "broken", ""), 0, "save the declaration");
+    expect(graph_merge(&ga, "main", "x", NULL), 0, "fast-forward to the declaration");
+    expect(graph_check(&ga, "main"), 1, "check the fast-forwarded tree");
     put_x("sx", "type T = int\n");
     expect(graph_show(&ga, "sx", "x.retired", 0), 0, "read after an edit");
     expect(read_lines(READ_FIND, "sx", "x.T", 0, serial_a), 0, "references to the nearer type");
@@ -2868,8 +2932,7 @@ static void nearer_name_case(void) {
  * the closure without it would give an int, which is no Duration when two
  * readings are subtracted. Then a prelude between two edits: a session
  * takes the declaration of one builtin, and only its check asks for the
- * rest (docs/source.md 6, "A put may leave a session that does not
- * check"). */
+ * rest (docs/source.md 6). */
 static void clock_source_case(void) {
     uint8_t key[32] = { 49 }, root[32];
     garden_new(&kv_a, buf_a, &ga, key, 1);
@@ -2890,7 +2953,7 @@ static void clock_source_case(void) {
     const char one[] = "fn nop -> int";
     expect(graph_put(&ga, "clock", "", one, sizeof one - 1, NULL), 0, "one declaration, a draft");
     expect(graph_check(&ga, "clock"), 1, "a prelude that declares one builtin of them");
-    expect(graph_commit(&ga, "clock", "Clock", ""), 1, "and is not committed so");
+    expect(graph_commit(&ga, "clock", "Clock", ""), 0, "save a partial prelude");
 }
 
 /* Two independent text-only heads with fixed clocks. Their automatic merge
@@ -3072,6 +3135,7 @@ int main(void) {
     meet_case();
     pong_case();
     inventory_case();
+    installed_case();
     recursive_source_case();
     declaration_case();
     nearer_name_case();
@@ -3082,20 +3146,19 @@ int main(void) {
     dprintf(
         err_fd,
         "graphtest: %u seeds of %u operations: %u writes read back, exported and imported "
-        "again; %u commits, %u refused as not checking, %u as changing nothing; merges: %u "
-        "clean both ways, %u sessions resolved and committed, %u refused as not checking, %u "
+        "again; %u commits, %u failing explicit checks, %u unchanged; merges: %u "
+        "clean both ways, %u sessions resolved and committed, %u "
         "commits merged into a moved ref; %u reads from a kept tree "
         "the same as from a fresh one; the directed cases\n",
         SEEDS,
         OPS,
         writes,
-        done[0],
-        done[1],
-        done[2],
+        saved,
+        broken,
+        unchanged,
         merges[0],
         merges[1],
         merges[2],
-        merges[3],
         kept_n);
     return 0;
 }

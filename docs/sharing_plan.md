@@ -92,7 +92,11 @@ its source. An invitation also connects them to this drawing. Keep
 those actions separate even when they resolve to the same source hash.
 **Next.** Deliver [two local drawings](sessions_plan.md#smallest-useful-steps-and-checks)
 through Home first. Reopen offline, rename, make an alias and edit a
-private duplicate before adding remote participation.
+private duplicate before adding remote participation. For offline
+recovery retain the [opening function](sessions_plan.md#opening-a-session-file)
+and its required assets. Test a cold start without a peer or warm
+build cache. An invitation may select a different function that joins
+a live drawing with no access to the owner's file.
 
 **Implemented locally.** The [Sketch fixture](running.md#sketch-with-two-local-views)
 hosts a desktop for two separately started clients. A G service owns

@@ -409,12 +409,17 @@ review=update-$(date +%s)
 devsrc merge main "${release:?Review a release first}" "$review"
 ```
 
-Status 3 leaves `main` unchanged and opens a repair session. Run both
-`devsrc conflicts "$review"` and `devsrc check "$review"`. The conflict
-list can be empty when a personal definition still calls a removed
-function. Repair the session with `devsrc put`, check it again and run
-`devsrc commit "$review" "Resolve update"`. This session stays open.
-Use a fresh name next time. No source operation here activates a boot root.
+Status 3 leaves `main` unchanged and opens a session for source conflicts.
+Run `devsrc conflicts "$review"`, resolve the listed names with `devsrc put`
+or `devsrc delete` and run `devsrc commit "$review" "Resolve update"`.
+This session stays open. Use a fresh name next time.
+
+A clean merge advances `main` even if a personal program calls a removed
+function. Run `devsrc check main` to check the merged tree. For an
+`E007` at that call, open a new session with `devsrc open main repair`,
+edit the caller, then run `devsrc check repair` and
+`devsrc commit repair "Update caller"`. Other programs can still build.
+No source operation here activates a boot root.
 
 An old tree can fail `check` with `E032` for a retired namespaced
 declaration and still [merge normally](source.md#when-the-language-changes).

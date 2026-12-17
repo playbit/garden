@@ -129,6 +129,52 @@ def update(profile):
         assert src("hash", "mirror") == drafts[1] and (mirror / ".base").read_bytes() == base
         assert (tree / ".base").read_text() == "unrelated metadata\n"
         print("Reviewed revision merged. Conflict survived reboot. Updated again with the resolution open.")
+
+        # The side commit can keep a type error that the newer head fixes.
+        src("open", "colors", "head")
+        src("put", "head", "sheet", text="const COLOR int = 7\n")
+        seven = src("commit", "head", "integer")
+        src("open", "colors", "title")
+        src("put", "title", "notes", text="fn title -> str = sheet.COLOR\n")
+        src("check", "title", status=1)
+        src("put", "head", "sheet", text='const COLOR str = "blue"\n')
+        src("commit", "head", "string")
+        saved = src("commit", "title", "use the color")
+        assert history("colors")[0] == saved
+        src("check", saved)
+        assert "sheet.COLOR" in src("show", saved, "notes.title")
+
+        # Competing edits still need a resolution. Keep both parents even
+        # when the head moves again before the resolution is committed.
+        src("merge", "numbers", seven)
+        src("open", "numbers", "left")
+        src("open", "numbers", "right")
+        src("put", "right", "sheet", text="const COLOR int = 8\n")
+        src("put", "left", "sheet", text="const COLOR int = 9\n")
+        nine = src("commit", "left", "nine")
+        src("commit", "right", "eight", status=3)
+        conflict = src("conflicts", "right")
+        assert "both sheet.COLOR" in conflict
+        parents = next(s for s in src("sessions").splitlines() if s.startswith("right "))
+        _, ref, parent, eight = parents.split()
+        assert ref == "numbers" and parent == nine
+        assert "= 8" in src("show", eight, "sheet.COLOR")
+        src("commit", "right", "unresolved", status=2)
+        assert history("numbers")[0] == nine and src("conflicts", "right") == conflict
+        src("put", "right", "sheet", text="const COLOR int = 11\n")
+        resolution = src("hash", "right")
+        garden("halt")
+        boot()
+        assert parents in src("sessions").splitlines() and src("hash", "right") == resolution
+        assert not src("conflicts", "right")
+        src("put", "left", "sheet", text="fn extra = 12\n")
+        later = src("commit", "left", "move again")
+        final = src("commit", "right", "eleven")
+        assert "= 11" in src("show", final, "sheet.COLOR")
+        assert "= 12" in src("show", final, "sheet.extra")
+        for ancestor in (eight, nine, later):
+            assert src("merge", "numbers", ancestor) == final
+        print("The newer color fixed the draft. A resolved conflict kept both parents across restart.")
     finally:
         garden("halt")
         (BUILD / (name + ".store.img")).unlink(missing_ok=True)

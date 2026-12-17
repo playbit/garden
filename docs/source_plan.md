@@ -4,9 +4,6 @@
 (step 5c). Keep the packaged desktop runnable until the switch in step 7.
 [Source and boot contracts](source.md) · [Composition in G](system.md)
 
-In parallel, [save unfinished work](#structural-commits) and keep using
-[Sketch](running.md#sketch) on the current desktop.
-
 ## Where it stands
 
 | Shipped | Contract and evidence |
@@ -37,8 +34,10 @@ without an account. Keep the mirror and its `.base` separate. The
 [guest test](../tests/source-update.py) exercises interruption and
 recovery with compatible source.
 
-The compiler can [read a retired namespaced declaration](source.md#when-the-language-changes)
-and check the merged tree. An unfinished session keeps its original base.
+[Structural commits](source.md#structural-commits) let a personal caller of a
+[retired builtin](source.md#when-the-language-changes) merge with an update.
+Check the saved revision to find the missing target. The guest test also
+covers a draft that the new head fixes and a resolution across restart.
 
 1. **Try the customized desktop.** Use the [G4 package checks](#remaining-work)
    below. Test a host upgrade separately from a ref change. A store can
@@ -53,43 +52,18 @@ and check the merged tree. An unfinished session keeps its original base.
 
 ### Structural commits
 
-**Next for milestone 12.** [Save the game, update Garden, run Sketch](source.md#structural-commits).
-Use one disposable development profile. Draw a stroke, commit a type
-error in an unrelated game, merge a reviewed release and restart.
-Reopen Sketch at the same label with the drawing intact. Find the
-error at the saved revision, fix it and run the game. Preserve a live
-cell and the active boot selection throughout the source update.
-
 [Discovery](source.md#11-apps-what-a-person-or-an-agent-can-pick) now
 checks on selection. [Measurements](measurements/source-discovery.md)
 
-1. **Remove work from ref advancement.** Remove semantic checks from commit, merge
-   and fast-forward together. Update the [operations](source.md#6-the-operations),
-   language reference, run guide and tests in that change. After removal
-   of `std.mailbox.open`, merge the personal caller and require `E007`
-   on check. A competing edit still gives status 3. Repeat across sync
-   with two current readers and test refusal by an older reader.
-2. **Expose source identity independently.** When a named definition
+1. **Expose source identity independently.** When a named definition
    fails to type-check, reuse the source hash in the graph listing.
    Exercise a broken shared dependency, an unaffected program and an
    older pin. Keep sharing editable history separate from publishing
    a runnable program.
-3. **Then measure named builds.** Compare loading a whole tree with
+2. **Then measure named builds.** Compare loading a whole tree with
    resolving the selected name once and using the existing
    [closure reader](../lang/share.c) for local and pinned source.
    Verify identical bindings, diagnostics and output before combining paths.
-
-### Bringing a draft forward
-
-First try ordinary commit and merge under the new rule. A draft adds
-`fn title -> str = sheet.COLOR` on an integer base. The new head defines
-a string. The intermediate commit can keep the type error and the merge
-can resolve it without retyping. No refresh command is needed for this.
-
-For a real conflict, change 7 to 8 in the draft and to 9 on the head.
-Resolve to 11, restart and commit. Check both parents, a second head
-move and preservation on refusal. Retrying against the unchanged base
-can repeat the same conflict forever. Keep the existing merge session.
 
 ## Launching an unfamiliar program
 
@@ -127,6 +101,13 @@ Refuse an unsupported contract.
 5. Exercise an empty entry, a live byte stream and a known request
    containing optional endpoints. Distinguish absence from a required
    empty message. Refuse unsupported transfer shapes explicitly.
+6. Open [Cypress Cove and Sunday Morning](sessions_plan.md#opening-a-session-file)
+   with one unchanged launcher. Write the second opener after building
+   the launcher. Reopen offline after moving the ref. Check that **Show
+   Source** and **Open** select the same exact function even on a code
+   cache hit. Change the file during preparation and refuse a mixed
+   revision. A compiled `prog` value alone cannot recover the original
+   source. Start creation with a source hash selected by the caller.
 
 **Scope.** Keep application-specific assembly in authored G. A generated
 intermediate program can add a build, change the data identity of the
@@ -158,8 +139,9 @@ and [supply the argument in G](system.md#what-a-program-needs).
    attachment and compare entry source hashes, code hashes and emitted C.
 3. **Inspect without building.** List installed pins by stored identity
    and name without checking every program in [the list](../lang/share.c).
-   Keep object validation and full checks at use. A broken pin must not
-   hide the others. For running cells prefer the entry source hash
+   [Installed browsing](source.md#sharing-source-by-hash) now does this
+   even beside a broken pin. [Measurements](measurements/source-installed.md)
+   For running cells prefer the entry source hash
    captured at launch. Retire path guesses and Home's global list of
    program names as their last consumers move. Show unknown provenance
    honestly.
