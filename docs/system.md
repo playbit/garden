@@ -8,6 +8,13 @@ then the design for [dynamic binding](#what-a-program-needs) and
 
 ## Who chooses what runs
 
+**Design goal.** The Garden image supplies the ability to run software.
+The software a person runs belongs to their Garden. A distribution can
+seed ordinary files, source and cached builds. Once the system is up,
+opening one of those programs should take the same path as opening a
+program written after the image shipped. Keep the [trusted bootstrap](#booting-a-staged-system-offline)
+and its recovery requirements separate.
+
 Bedrock enforces rights, budgets and lifetimes. The installed first
 cell controls the grant ceiling. A selected root chooses programs and
 can share only authority it received. A program reference identifies
@@ -335,10 +342,22 @@ a comment or a file chosen by the person.
    constraints such as GPU memory with the run. Construct the grants
    where the program runs with an ordinary typed call. Local
    transferability implies nothing about transfer between machines.
-4. **Start or replace.** Run the exact revision selected. Check the
+4. **[Prepare](source_plan.md#preparing-the-selected-function).** Make
+   the selected program available before retiring working software or
+   moving private resources. The launcher can report a failed build
+   and let the person keep working. Preparing code starts no cell of
+   the selected program.
+5. **Start or replace.** Run the exact revision selected. Check the
    executable interface and each attachment's direction and rights.
    A provider enforces the approved scope and rights. A familiar protocol grants
    no authority by itself.
+
+Use [ordinary G starts](#two-ways-to-start-a-program). A launcher can
+spawn a child when they share a lifetime and budget. For work that
+must outlive Home, let the responsible supervisor start it with the
+appropriate funding. Keep file, window and invitation arguments in G.
+Opening another kind of work should require no new role or argument
+case in init.
 
 An entry can use `opt` within its agreed contract. Ask only for missing
 choices. An unattended launch reports an unsatisfied requirement. For

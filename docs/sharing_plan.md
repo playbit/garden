@@ -1,9 +1,8 @@
 # Implementing Garden sharing
 
-The next milestone 13 acceptance test is **paste a hash on a clean Mac and play
-Clicker**. The friend receives a zip and the source hash of one G function.
-Garden supplies the compiler, the other Garden supplies missing source, and
-Home takes the friend from that hash to a running compositor client.
+Milestone 13 covers [running a shared function](#first-acceptance-test)
+and [opening shared work](#opening-software-received-from-another-garden).
+Garden supplies the compiler. A peer can supply missing source.
 [Sharing design](sharing.md) · [Project milestones](project.md#6-milestones-after-m0)
 
 ## First acceptance test
@@ -84,19 +83,46 @@ Published symbols, boot by a system root and range-readable blobs have their
 own acceptance criteria.
 [Source milestones](source_plan.md#sharing-and-boot-from-a-source-root) · [Blobs](blobs.md)
 
+## Opening software received from another Garden
+
+I receive **Sunday Morning**, a composition made with Music Box. I open
+it, change a note and save my copy. Tomorrow I can open it offline and
+choose **Show Source**. I never had to find Music Box separately.
+
+**Design.** On explicit open, look for the exact entry locally and
+[obtain missing objects](sharing.md#follow-one-hash) from an available
+publisher. Show progress and allow cancellation. If the publisher is
+unavailable, keep the file and offer retry. Never substitute the latest
+version. A program link selects an entry. A file adds saved state. An
+invitation can instead supply access to live work.
+
+- **Try** can use on-demand assets. Explain when reopening needs a peer.
+- **Keep** is the default when I save my own copy. Retain the verified
+  source closure and required assets using one installed pin per distinct
+  opener hash on this Garden. Finish retention before promising offline
+  use. A file copy cannot transfer the local pin to another Garden.
+  Deleting a shortcut or drawing leaves the pin intact for other files.
+
+**Two-Garden acceptance.** Build the recipient's image and Home first.
+Write Music Box afterward. Send a composition and make its exact opener
+available. Start with neither the opener nor its binary on the recipient.
+Use the [ordinary launcher](source_plan.md#preparing-the-selected-function)
+without an edited boot recipe, source import into the recipient's main
+or host build. Verify a visible first frame and an edit. Keep a private
+copy, move the author's ref, disconnect the author and restart the
+recipient with a cold executable cache. Reopen the saved edit. **Show
+Source** and **Open** must still select the same function. Repeat warm.
+
 ## Two people drawing together
 
 The first [shared session](project.md#the-vision) should let a friend
 join a drawing already in progress. Sharing a program gives someone
 its source. An invitation also connects them to this drawing. Keep
 those actions separate even when they resolve to the same source hash.
-**Next.** Deliver [two local drawings](sessions_plan.md#smallest-useful-steps-and-checks)
-through Home first. Reopen offline, rename, make an alias and edit a
-private duplicate before adding remote participation. For offline
-recovery retain the [opening function](sessions_plan.md#opening-a-session-file)
-and its required assets. Test a cold start without a peer or warm
-build cache. An invitation may select a different function that joins
-a live drawing with no access to the owner's file.
+Start with [two local drawings](sessions_plan.md#smallest-useful-steps-and-checks)
+and [offline reopening](#opening-software-received-from-another-garden).
+An invitation may select a different function that joins a live drawing
+with no access to the owner's file.
 
 **Implemented locally.** The [Sketch fixture](running.md#sketch-with-two-local-views)
 hosts a desktop for two separately started clients. A G service owns

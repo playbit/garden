@@ -67,9 +67,10 @@ flowchart LR
 1. Resolve aliases under the caller's grants. Serialize local opens by
    resolved FileRef. Reuse an authorized live owner when present.
    Focusing its window suffices for the first local case.
-2. Otherwise read the prefix from a pinned revision. [Prepare the
-   selected function](system.md#bind-a-shared-program) and supply an
-   ordinary file-opening argument. Pass the pinned read or recheck
+2. Otherwise read the prefix from a pinned revision. [Obtain missing
+   source](sharing_plan.md#opening-software-received-from-another-garden)
+   and [prepare that function](source_plan.md#preparing-the-selected-function).
+   Supply an ordinary file-opening argument. Pass the pinned read or recheck
    the same target and revision on handoff. If they changed, stop and
    repeat selection before interpreting any state.
 3. The program validates its payload and arranges an owner and view.
