@@ -178,6 +178,7 @@ static const struct builtin builtins[] = {
     { "bedrock", "", SB_BEDROCK },
     { "binary", "", SB_BINARY },
     { "prog", "", SB_PROG }, /* prog f -> prog T or prog0, according to f's parameter */
+    { "sourceof", "", SB_SOURCEOF },
 };
 
 #define BUILTIN_COUNT (sizeof builtins / sizeof builtins[0])

@@ -75,6 +75,7 @@ struct resolver {
     resolve_edge_fn edge;
     void*           edge_arg;
     int             report;            /* report unresolved names and missing implementations */
+    bool            source_operand;    /* resolve a name without adding executable code */
     int             quiet;             /* a reference adds nothing to the program */
     bool            declaration;       /* the definition walked is a builtin's declaration */
     uint32_t        ns;                /* the namespace of the definition being walked */
@@ -236,8 +237,9 @@ static uint32_t plain_lookup(struct resolver* rs, uint32_t tok, int unit) {
     const char* s = text(rs, tok);
     uint32_t    len = length(rs, tok);
     uint32_t    d = lookup_up(rs, s, len, unit);
-    if (d == 0 && !unit && rs->u->toks[tok].kind == T_LOWER && sys_lookup(s, len) == 0
-        && !type_word_at(rs->ck, tok))
+    /* Preserve the binding of a unit called sourceof in existing drafts. */
+    if (d == 0 && !unit && rs->u->toks[tok].kind == T_LOWER
+        && (!sys_lookup(s, len) || tok_is(rs->ck, tok, "sourceof")) && !type_word_at(rs->ck, tok))
     {
         d = lookup_up(rs, s, len, 1);
     }
@@ -343,7 +345,9 @@ static void quiet_add(struct checker* ck, uint32_t d) {
 
 /* Both an explicit name and the implicit printers are program dependencies. */
 static void reach(struct resolver* rs, uint32_t d) {
-    if (rs->quiet) {
+    if (rs->source_operand)
+        return;
+    if (rs->quiet && !rs->edge) {
         /* what d names is resolved too, since the checker reads through
          * it: a type's structure, a count's constant */
         quiet_add(rs->ck, d);
@@ -353,7 +357,8 @@ static void reach(struct resolver* rs, uint32_t d) {
         uint32_t owner = rs->ck->defs[d].owner;
         rs->edge(rs->edge_arg, rs->ck->def, owner != 0 ? owner : d);
     }
-    program_add(rs->ck, d);
+    if (!rs->quiet)
+        program_add(rs->ck, d);
 }
 
 /* The name at tok of node n names d by the rule. hidden: a local of that
@@ -1303,6 +1308,19 @@ static void walk(struct resolver* rs, uint32_t n) {
             if (t != 0) {
                 reach(rs, t);
             }
+            if (s && sys_at(s)->special == SB_SOURCEOF && rs->report && !rs->quiet) {
+                /* A stored source walk takes the ordinary edge below. In a
+                 * program the operand contributes bytes, never a call. */
+                if (!rs->ck->executable) {
+                    bool outer = rs->source_operand;
+                    rs->source_operand = true;
+                    walk_list(rs, a);
+                    rs->source_operand = outer;
+                    rs->u->nodes[n].d = rs->ck->source_calls;
+                    rs->ck->source_calls = n;
+                }
+                break;
+            }
             if (rs->ck->executable && s && sys_at(s)->special == SB_PROG) {
                 /* Keep the checked direct edge. The target body belongs to its own binary. */
                 prog_named(rs, e->b);
@@ -1346,7 +1364,7 @@ static void walk(struct resolver* rs, uint32_t n) {
                 }
                 param = at(rs, param)->next;
             }
-            if (s != 0 && sys_at(s)->special == SB_PROG) {
+            if (!rs->quiet && s != 0 && sys_at(s)->special == SB_PROG) {
                 prog_named(rs, e->b);
             }
             break;
@@ -1472,6 +1490,7 @@ static void resolve_def(
     rs.u = ck->u;
     rs.report = report;
     rs.quiet = quiet;
+    rs.source_operand = false;
     /* A declaration's signature still reads the prelude alone after
      * its builtin is retired. Its stored bindings must verify as before. */
     rs.declaration = def->kind == D_FN && ck->u->nodes[def->node].c == 0
@@ -1536,12 +1555,18 @@ static void resolve_def(
     ck->stmt = 0;
 }
 
-uint32_t program_reach(struct checker* ck) {
+void resolve_source(struct checker* ck, uint32_t d, resolve_edge_fn edge, void* arg) {
+    resolve_def(ck, d, 0, edge, arg, 1);
+}
+
+uint32_t program_reach(struct checker* ck, char* passes) {
     uint32_t errors = ck->errors;
     /* Bound: prog_count grows by a definition once each, DEFS_MAX at most. */
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         resolve_def(ck, ck->prog[i], 1, NULL, NULL, 0);
     }
+    if (!ck->errors && ck->source_calls && !source_fold(ck, passes))
+        return 1;
     return ck->errors - errors;
 }
 

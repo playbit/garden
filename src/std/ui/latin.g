@@ -52,13 +52,14 @@ fn weigh = {
 -- The end of the glyphs shown in a row and where the next row starts.
 type WrappedRow = rec end int, next int
 
--- Runs are immutable and shared by all elements with the same bytes and
--- weight. A run keeps the breaks of the last width it was wrapped to.
+-- Runs are immutable and shared by all elements with the same bytes,
+-- weight and spacing. A run keeps the breaks of the last width it was wrapped to.
 type Cached = rec
   hash u32,
   chain int,
   stamp int,
   run std.text.Run,
+  spacing int,
   width int,
   rowbase int,
   rows int
@@ -148,13 +149,13 @@ fn fingerprint s str, coord int -> u32 = {
   u32 ((h ^ u64 (coord + std.text.variation.ONE)) * 16777619 & 0xFFFFFFFF)
 }
 
--- Confirm both parts of the key, including the bytes on a hash collision.
-fn lineof s str, coord int, h u32 -> int = {
+-- Check spacing and compare the bytes even on a hash collision.
+fn lineof s str, coord int, spacing int, h u32 -> int = {
   var link = buckets[int (h % u32 ELEMENTS)]
   while link > 0 {
     let slot = link - 1
     let c = ref lines[slot]
-    if c.hash == h && c.run.coord == coord && identical s c.run.source then return slot
+    if c.hash == h && c.run.coord == coord && c.spacing == spacing && identical s c.run.source then return slot
     link = c.chain
   }
   -1
@@ -173,7 +174,11 @@ fn shaperun s str, coord int -> std.text.Run = std.text.fallback s coord (ref fo
 -- its index, -1 when the description has no room. Equal text at the same
 -- weight shares a run even when it moves to another element.
 -- Past TEXTMAX bytes in the description the line is cut at a character.
-fn line all str, ink u64, limit int, coord int -> int = {
+fn line all str, ink u64, limit int, coord int -> int = spacedline all ink limit coord 0
+
+-- Tracking in thousandths of an em. Shift whole shaped clusters so
+-- marks stay with their base. There is no space after the last cluster.
+fn spacedline all str, ink u64, limit int, coord int, spacing int -> int = {
   let i = add TextElement
   if i < 0 then return i
   var fits = min all.len (TEXTMAX - said)
@@ -184,12 +189,26 @@ fn line all str, ink u64, limit int, coord int -> int = {
   let s = all[0..fits]
   said = said + fits
   let h = fingerprint s coord
-  var slot = lineof s coord h
+  var slot = lineof s coord spacing h
   if slot < 0 then {
     slot = lines.len
-    let run = shaperun s coord
+    var run = shaperun s coord
+    if spacing != 0 && run.glyphs.len > 1 then {
+      var glyphs = copy run.glyphs
+      let gap = (std.text.face.units * spacing + 500) / 1000
+      var shift = 0
+      for j in 1..glyphs.len {
+        if glyphs[j].cluster != glyphs[j - 1].cluster then {
+          glyphs[j - 1].advance = glyphs[j - 1].advance + gap
+          shift = shift + gap
+        }
+        glyphs[j].pen = glyphs[j].pen + shift
+      }
+      run.glyphs = glyphs
+      run.advance = run.advance + shift
+    }
     let bucket = int (h % u32 ELEMENTS)
-    push lines Cached { hash = h, chain = buckets[bucket], run = run }
+    push lines Cached { hash = h, chain = buckets[bucket], run = run, spacing = spacing }
     buckets[bucket] = slot + 1
     charged = charged + s.len + run.glyphs.len + 1
     shapes = shapes + 1
@@ -328,12 +347,23 @@ fn height i int -> int = {
 
 fn floor64 v int -> int = if v >= 0 then v / 64 else (v - 63) / 64
 
--- The union of the pinned COLRv1 clip boxes, in the line's Inter units.
-fn glyphbounds id int, coord int, font std.text.FontKind -> int, int, int, int = {
+-- Keep the original line metrics. A packet clips its own ink, so it
+-- must include both the shaped and the fully darkened outlines.
+fn glyphbounds id int, coord int, dark int, font std.text.FontKind -> int, int, int, int = {
   use std.text
   if font == text.ColorEmoji then return -256, -832, 2752, 2048
-  if font == text.Cjk then return text.cjk.bounds id coord
-  text.bounds id coord
+  if font == text.Inter then return text.bounds id coord dark
+  var l, t, r, b = text.cjk.bounds id coord
+  var edge = coord
+  while edge < dark {
+    edge = if edge < 0 && dark > 0 then 0 else dark
+    let x, y, u, v = text.cjk.bounds id edge
+    l = min l x
+    t = min t y
+    r = max r u
+    b = max b v
+  }
+  l, t, r, b
 }
 
 -- Glyphs start to end of run r as a glyph run's placements, written
@@ -343,8 +373,10 @@ fn glyphbounds id int, coord int, font std.text.FontKind -> int, int, int, int =
 fn bounded r ref std.text.Run, pen int, start int, end int, lineheight int -> int, int, int, int = boundsat r pen start end lineheight SIZE64
 
 fn boundsat r ref std.text.Run, pen int, start int, end int, lineheight int, em int -> int, int, int, int = {
+  use std.text
   let first = r.glyphs[start]
-  let coord = if first.font == std.text.Cjk then std.text.cjk.coordinate r.coord else r.coord
+  let coord = if first.font == text.Cjk then text.cjk.coordinate r.coord else r.coord
+  let dark = if first.font == text.ColorEmoji then coord else text.variation.darkened first.font coord 1
   let base = lineheight / 2 + (RISE * em + SIZE64 / 2) / SIZE64
   var left = scaled em (first.pen - pen)
   var right = scaled em (r.glyphs[end - 1].pen + r.glyphs[end - 1].advance - pen)
@@ -352,7 +384,7 @@ fn boundsat r ref std.text.Run, pen int, start int, end int, lineheight int, em 
   var bottom = lineheight * 64
   for j in start..end {
     let g = r.glyphs[j]
-    let xmin, ymin, xmax, ymax = glyphbounds g.id coord first.font
+    let xmin, ymin, xmax, ymax = glyphbounds g.id coord dark first.font
     let origin = g.pen + g.dx - pen
     left = min left (scaled em (origin + xmin))
     right = max right (scaled em (origin + xmax))
@@ -421,8 +453,12 @@ fn emitcut i int, parent u32, x i32, y i32 = {
   if scaled em r.advance <= room then shift = (els[i].w - (scaled em r.advance + 63) / 64) * int (u32 els[i].b.along) / 2 else {
     dotsat r.coord
     n = 0
-    while n < r.glyphs.len && scaled em (r.glyphs[n].pen + r.glyphs[n].advance) + scaled em dots.advance <= room {
-      n = n + 1
+    while n < r.glyphs.len {
+      var next = n + 1
+      while next < r.glyphs.len && r.glyphs[next].cluster == r.glyphs[n].cluster { next = next + 1 }
+      let last = r.glyphs[next - 1]
+      if scaled em (last.pen + last.advance) + scaled em dots.advance > room then break
+      n = next
     }
   }
   var j = 0

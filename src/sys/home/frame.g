@@ -132,7 +132,7 @@ fn activate scene u32 = {
 fn sync = {
   if !started then {
     started = true
-    bring (if files.requests then FILES else HOME)
+    bring (if files.available () then FILES else HOME)
   }
   let before = front ()
   let previous = if count > 0 then stack[count - 1].inc else 0
@@ -228,9 +228,9 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
   ui.leave ()
 }
 
-fn control right bool -> bool = {
+fn control right bool, active bool -> bool = {
   let p = std.ui.press (if right then 3 else 1) { w = BAR, h = BAR, hover = look.HOVER, pressed = look.PRESS } {
-    art.icon (if right then 24 else 0) 24
+    art.button right active
   }
   p.clicked
 }
@@ -238,16 +238,14 @@ fn control right bool -> bool = {
 fn titlebar i int, title str, active bool = {
   use std.ui
   let id = stack[i].id
-  ui.box { w = ui.FILL, h = BAR, color = (if active then look.TITLE else look.PAPER), radius = 4, square = ui.BOTTOM } {
-    ui.box { row = true, w = ui.FILL, h = BAR - 1, gap = 4 } {
-      if control false then close id
-      handle i false { w = ui.FILL, h = BAR, along = ui.Center } {
-        ui.cutat title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64)
-      }
-      if control true then zoom id
+  ui.box { row = true, w = ui.FILL, h = BAR, gap = 4, color = (if active then look.TITLE else look.PAPER), radius = 4, square = ui.BOTTOM } {
+    if control false active then close id
+    handle i false { w = ui.FILL, h = BAR, along = ui.Center } {
+      ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
     }
-    ui.rect { w = ui.FILL, h = 1, color = (if active then look.PRESS else look.HOVER) }
+    if control true active then zoom id
   }
+  ui.rect { w = ui.FILL, h = 1, color = (if active then 0x3C00361A361A361A else 0x3C00392839283928) }
 }
 
 fn contents id int, w int = {
@@ -264,7 +262,10 @@ fn contents id int, w int = {
 -- Only the front window participates in key handling and Tab order.
 -- A click on a background field can still focus it as we raise it.
 -- Back to front: soft shadow, hard offset and outside outline.
--- At 2x the hard shadow peeks out one pixel to the right.
+-- At 2x the hard shadow peeks out one pixel to the right. Match the
+-- light desktop's contrast in linear light. The soft edge is tuned
+-- for partial coverage on the wallpaper, the two hard edges for full
+-- coverage. These are Home colors, independent of the blur geometry.
 fn window i int = {
   use std.ui
   let id = stack[i].id
@@ -290,9 +291,9 @@ fn window i int = {
     ui.box { row = true, w = ui.FILL, h = a.h } {
       ui.rect { w = a.x }
       ui.box { w = a.w, h = a.h, gap = -a.h } {
-        ui.rect { w = a.w, h = a.h, radius = 4, shadow = (if active then 27.0 else 10.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = (if active then look.OUTLINE else 0x3266000000000000) }
-        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadowcolor = (if active then 0x3266000000000000 else look.HOVER) }
-        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowcolor = look.OUTLINE }
+        ui.rect { w = a.w, h = a.h, radius = 4, shadow = (if active then 27.0 else 10.5), shadowy = (if active then 18.0 else 7.0), shadowcolor = (if active then 0x38CD000000000000 else 0x368F000000000000) }
+        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadowcolor = (if active then 0x3666000000000000 else 0x32B8000000000000) }
+        ui.rect { w = a.w, h = a.h, radius = 4, spread = 1, shadowcolor = 0x3852000000000000 }
         ui.press 2 { w = a.w, h = a.h, clip = true, color = look.PAPER, radius = 4 } {
           if id == SHEET then titlebar i files.selected.name active else titlebar i (label id) active
           ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id a.w }
@@ -339,7 +340,7 @@ fn command k int, name str -> bool = {
 fn commands which int, id int = {
   if which == 0 then {
     if command 1 "Show Home" then open HOME
-    if files.requests then if command 2 "Drawings" then open FILES
+    if files.available () then if command 2 "Drawings" then open FILES
     if id >= 0 && command 3 "Inspect Cell" then {
       selectcell id
       open HOME
@@ -353,7 +354,7 @@ fn commands which int, id int = {
     if id != NONE && command 3 (if stack[count - 1].zoom then "Restore Size" else "Zoom") then zoom id
   } else {
     if command 1 "Home" then open HOME
-    if files.requests then if command 2 "My Garden" then open FILES
+    if files.available () then if command 2 "My Garden" then open FILES
     if files.scene != 0 && command 3 files.selected.name then open SHEET
     for i in 0..data.ncells {
       let c = data.cells[i]

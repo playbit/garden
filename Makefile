@@ -231,10 +231,11 @@ _build/lang: $(LANG_SOURCES) Makefile
 # Standalone compiler tests load the prelude, the device bindings and
 # std.atomic.
 G_BINDINGS := src/prelude.g src/std/atomic.g src/std/mailbox.g src/std/display.g src/std/input.g src/std/instance.g src/std/clipboard/device.g
-$(B)/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
+$(B)/lang.ok: _build/lang lang/test.sh tests/sourceof.py $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(G_BINDINGS) \
     $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
 	@HOST_CC="$(HOST_CC)" CELL_CC="$(APP_CC)" lang/test.sh
+	@python3 tests/sourceof.py
 	@touch $@
 
 # The source graph's model test (lang/test/graph_test.c, docs/source_plan.md
@@ -471,6 +472,7 @@ APP_START := 0000000040000000
 # beside them (_build/lang.ok). It also refuses after a change of one of
 # SYSTEM_ASSETS, until make has built the image with its catalog again.
 APP_WATCH := Makefile tools/app-backend.c tools/cell-runtime.py cell lib lang $(G_BINDINGS)
+APP_WATCH += src/sys/home/wallpaper.png tools/ui-assets/wallpaper.py
 APP_BACKEND := $(B)/app-backend
 APP_RECORD := APP_BACKEND APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH SYSTEM_ASSETS
 # When this make began, for the record to say: a source saved while the
@@ -633,7 +635,7 @@ $(B)/app-backend: tools/app-backend.c cell/build.h Makefile
 	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(MACOS),-mmacosx-version-min=$(MACOS_MIN)) -I. $< -o $@
 
 .PHONY: $(B)/app.env
-$(B)/app.env: $(B)/app-backend $(APP_LANG) $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS)
+$(B)/app.env: $(B)/app-backend $(APP_LANG) $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS) $(B)/wallpaper.rgba
 	@{ \
 	  echo "# $@: what tools/build-app.sh builds an app with. Written by make: the Makefile is the source."; \
 	  $(foreach v,$(APP_RECORD),echo "$(v)='$($(v))'";) \
@@ -780,12 +782,18 @@ bedrock-reachable: $(RUNTIME).h
 	@python3 tools/bedrock-reachable.py $(patsubst $(B)/obj/%.o,%.c,$(filter-out $(BEDROCK_S_OBJS),$(BEDROCK_OBJS))) \
 	    $(patsubst $(B)/obj/%.o,%.S,$(BEDROCK_S_OBJS)) -- $(CC) $(BEDROCK_FLAGS) -I$(B)
 
+# Keep the source art compressed. Home publishes straight Display P3 RGBA8.
+$(B)/wallpaper.rgba: src/sys/home/wallpaper.png tools/ui-assets/wallpaper.py
+	@mkdir -p $(@D)
+	@python3 tools/ui-assets/wallpaper.py $< $@.tmp
+	@mv $@.tmp $@
+
 # Immutable, public blobs distributed with the system. The source cell serves
 # the others from the file system's public blobs. The llm cell's shader is
 # one, and so are tests.llm_tok's corpus, tests.llm_engine's prompts and q4's
 # answers to them, and tests.wgpu_limits's shader, so that the tests boot
 # beside the model's store, or by run.sh, without a source cell.
-SYSTEM_ASSETS := src/sys/home/desktop.rgba src/std/text/inter.ttf src/sys/ap/amazon-root-ca-4.der \
+SYSTEM_ASSETS := $(B)/wallpaper.rgba src/std/text/inter.ttf src/sys/ap/amazon-root-ca-4.der \
     src/std/paint.wgsl src/std/paint/sdr.wgsl src/std/paint/emoji-compute.wgsl \
     src/std/paint/emoji-resolve.wgsl src/std/outline/gpu.wgsl \
     src/std/fx/shimmer.wgsl src/std/paint/backdrop.wgsl src/sys/ui_gallery.wgsl src/sys/ui_gallery/italic.ttf \
@@ -806,9 +814,9 @@ endif
 # the catalog is written, after each change in src/ and by test-host, which
 # CI runs. After the formatter, which rewrites a file in place. The web
 # target's shader has its own check, above.
-$(B)/system-assets.ok: $(SRC_TREE) tools/blobid.py Makefile | $(FORMAT_G)
+$(B)/system-assets.ok: $(SRC_TREE) $(B)/wallpaper.rgba tools/blobid.py Makefile | $(FORMAT_G)
 	@mkdir -p $(@D)
-	@set -- $(filter src/%,$(SYSTEM_ASSETS)); ids=$$(python3 tools/blobid.py "$$@") || exit 1; \
+	@set -- $(filter src/% $(B)/wallpaper.rgba,$(SYSTEM_ASSETS)); ids=$$(python3 tools/blobid.py "$$@") || exit 1; \
 	for id in $$ids; do \
 	  grep -rqE --include='*.g' --exclude='.*' --exclude-dir='.*' \
 	    -e "^const[[:space:]]+[A-Za-z0-9_]+[[:space:]]+(str|slice[[:space:]]+byte)[[:space:]]*=[[:space:]]*blob[[:space:]]*\"$$id\"" src || { \

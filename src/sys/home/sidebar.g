@@ -19,7 +19,7 @@ fn view w int = {
 
 -- The Window menu also opens Drawings.
 fn drawings = {
-  if files.requests then row 9 0 false { p =>
+  if files.available () then row 9 0 false { p =>
     std.ui.icon std.ui.icons.PencilLine false
     std.ui.text "Drawings" look.ONCHROME
     if p.clicked then { frame.open frame.FILES }

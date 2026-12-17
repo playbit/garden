@@ -188,9 +188,11 @@ and its dependencies, described below. `lang/hash.c` defines text and code hashe
   as do two records of the same fields in the same order. A program that
   passed the checker behaves the same with its type names erased, so
   nothing is lost.
-- **Renaming a type rebuilds nothing.** Every definition that mentions
-  it gets a new text hash, since its text changed, and keeps its code
-  hash.
+- **A type rename preserves structural identity.** Definitions that mention
+  the type get new text hashes. A [`sourceof`](lang.md#source-identity)
+  expression embeds the exact bound source hash, so even a rename or
+  attached comment edit in the selected closure changes its consumer's
+  code hash. The ordinary `prog` of an otherwise unchanged opener is stable.
 - **What the emitted code contains is in the code hash.** Today a failed
   check writes `<fn>:<statement> <what>` (docs/lang.md 2), so a
   function's own name is in its code hash and renaming a function

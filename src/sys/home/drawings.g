@@ -47,8 +47,7 @@ fn main boot rchan std.gateway.Boot = {
   files.replies = Some replies
   files.requests = Some requests
   files.answers = Some answers
-  files.code = try decode arr 32 byte (encode (prog sketch.window.main))
-  if std.ap.equal pin.code files.code then files.source = pin.source
+  files.source = sourceof sketch.window.main
   let _ = spawn coro work actions notify out
   local boot messages (try ready) display
 }
@@ -56,17 +55,6 @@ fn main boot rchan std.gateway.Boot = {
 fn forward input rchan std.scene.host.Boot, out wchan std.scene.host.Boot = {
   for message in input { try send out message }
 }
-
--- The supplied program must implement the selected source. Keep that
--- selection across ref moves. Never relabel a different program as it.
-type Pin = rec source arr 32 byte, code arr 32 byte
-
--- Source identity of the declaration Home accepts. Check this against
--- "src hash main std.open_file.OpenFile" in tests/home-drawings.py.
--- A file or a moving ref must never choose the expected protocol.
-const OPEN_FILE str = "ab92698d3d441b0018f8c146e7fc24083f65eddc2362e7e724579f7dce4676c0"
-
-persist pin Pin
 
 global query opt wchan arr 32 byte
 global resolution opt rchan files.Binding
@@ -232,7 +220,7 @@ fn reattach active ref Active, control wchan std.scene.host.Boot -> std.fs.Statu
 }
 
 fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.Boot, selected std.session.Record, row files.Entry -> std.fs.Status = {
-  use std.fs std.ap std.open_file
+  use std.fs std.open_file std.ap
   if !ap.equal selected.target.filesystem disk.id then return fs.CrossFilesystem
   if target.file == selected.target.file && ap.equal target.filesystem selected.target.filesystem then {
     if !ap.equal selected.entry files.entry then return fs.Conflict
@@ -249,7 +237,7 @@ fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.
     return shown
   }
   let binding = if let b = resolve selected.entry then b else return fs.Offline
-  if !ap.equal binding.argument (look.unhex OPEN_FILE) then return fs.Unavailable
+  if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
   let opener = try decode prog open_file.OpenFile binding.code
   if target.file != 0 then {
     let checked = finish active (clone control)
@@ -334,11 +322,7 @@ fn change s ref std.fs.Session, action files.Action, name str, request std.fs.Re
   use std.fs std.ap
   if action == files.Create then {
     let binding = if let b = resolve files.source then b else return fs.Offline, fs.FileInfo { }
-    if !ap.equal binding.code files.code || !ap.equal binding.argument (look.unhex OPEN_FILE) then return fs.Unavailable, fs.FileInfo { }
-    if !ap.equal pin.source files.source then {
-      pin = Pin { files.source, files.code }
-      commit pin
-    }
+    if !ap.equal binding.argument (sourceof std.open_file.OpenFile) then return fs.Unavailable, fs.FileInfo { }
     let status, created = std.session.create s (path false name) files.source request
     return status, fs.FileInfo { filesystem = created.target.filesystem, file = created.target.file, revision = created.revision }
   }

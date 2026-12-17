@@ -234,6 +234,16 @@ It submits any staged quads that still read rows before replacing them.
 Only the new outline's rows are uploaded.
 [Shared outline measurements](measurements/shared-glyph-outlines.md)
 
+The compositor uses [Playbit Engine’s stem darkening](https://github.com/playbit/engine/commit/0d4cf03c86938b8c7c7d9d574f9bc0667a8f856d)
+when choosing a variable font outline. It estimates the ink’s brightness
+from its Display P3 channels after applying the transfer curve. Dark
+ink gets more weight through 26 physical pixels per em. The adjustment
+tapers to zero at 52 pixels. White ink keeps its weight. Only the
+estimate clips channels to SDR. Compositing stays in extended linear
+P3. The frame’s scale and the adjusted weight determine which outline
+is drawn, even in the inspector picture. The shaper’s advances, line
+breaks and the weight in the scene stay unchanged.
+
 Stock glyph runs name the SHA-256 of the exact sfnt bytes. The shaper
 and the compositor each declare the two Noto faces by their verified range
 IDs. The scene checks the stock glyph ID and weight, then the painter reads

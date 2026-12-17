@@ -79,19 +79,12 @@ flowchart LR
    state as a blank sheet. Missing source, an unsupported argument or
    invalid state leaves the file intact.
 
-For **New Drawing**, try [`sourceof`](lang_plan.md#source-identity-in-g)
-in the G caller that chooses the default opener. Test removing the
-moving-name lookup, code comparison and saved source/code pair used
-to rediscover that choice. Still retain the closure and check the
-declared argument before supplying a grant. **Open** and **Duplicate**
-keep the file's selected hash even when a newer default is available.
-
 ## Identity and state
 
 | Question | Proposed answer for Sketch |
 | --- | --- |
 | Which session? | The [FileRef](file_system.md#1-identities-sharing-and-authority) of the resolved session file. Use the filesystem and file ID together. Renaming or moving within the filesystem preserves it. |
-| Which program? | Resolve a name once at creation. Retain the opening function's exact source closure for offline use. Copying a hash alone cannot do this. |
+| Which program? | Home selects [the opener it was built with](lang.md#source-identity) at creation. Retain the opening function's exact source closure for offline use. Copying a hash alone cannot do this. |
 | What survives? | A versioned file body holds the hash and a committed drawing checkpoint. Start with the ordered segments in the body. One publication selects a coherent pair. |
 | What is live? | The owner tracks participants, permissions in use, connections, in-progress gestures and current execution. Inspect these through an authorized connection. Expire stale presence. |
 | What belongs to me? | My pen, zoom, selection and window placement belong to my view. My Garden decides what private resources I supply. |

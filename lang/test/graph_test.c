@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "lang/emit.h"
 #include "lang/graph_in.h"
 #include "lang/mirror.h"
 #include "lang/mirror_format.h"
@@ -2848,6 +2849,73 @@ static void installed_case(void) {
     graph_end(&ga, 0);
 }
 
+/* Keep only the creator installed. Both the ordinary group and the
+ * recursive member are source dependencies, with no separate launch pin. */
+static void sourceof_case(void) {
+    uint8_t key[32] = { 45 }, root[32], targets[3][32], code[32];
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    garden_new(&kv_b, buf_b, &gb, key, 2);
+    expect(graph_open(&ga, "main", "identity"), 0, "open identity");
+    const char text[] =
+        "type OpenFile = rec id int\n"
+        "fn open_file = exit 0\n"
+        "fn left = { let _ = sourceof right }\n"
+        "fn right = { let _ = sourceof left }\n"
+        "fn main = {\n  let a = sourceof open_file\n  let b = sourceof left\n"
+        "  let c = sourceof OpenFile\n  exit (int (a[0] ^ b[0] ^ c[0]))\n}\n";
+    expect(graph_put(&ga, "identity", "draw", text, sizeof text - 1, NULL), 0, "put creator");
+    source_hash("identity", "draw.main", root);
+    source_hash("identity", "draw.open_file", targets[0]);
+    source_hash("identity", "draw.left", targets[1]);
+    source_hash("identity", "draw.OpenFile", targets[2]);
+    char name[DEF_STR_MAX];
+    need(graph_begin(&ga) && share_walk(&ga, root, &closure, name) == SHARE_OK, "creator closure");
+    memcpy(code, ga.ck->program_hash[ga.ck->root], 32);
+    for (uint32_t i = 0; i < closure.count; i++) {
+        const struct share_entry* e = &closure.entries[i];
+        const uint8_t*            bytes;
+        need(
+            share_lookup(&ga, e->hash, &bytes) == (int)e->size
+                && share_cache(&gb, e->hash, bytes, e->size),
+            "transfer creator closure");
+    }
+    graph_end(&ga, 0);
+    need(share_pin(&gb, root, SHARE_INSTALLED, &closure) == SHARE_OK, "install creator");
+    recipient = (struct share_peer){ .g = &gb };
+    for (int i = 0; i < 2; i++)
+        need(
+            share_pin(&gb, targets[i], SHARE_INSTALLED, &closure) == SHARE_OK
+                && share_drop(&recipient, targets[i]),
+            "drop target");
+    uint32_t removed;
+    need(share_collect(&gb, &closure, &removed) && !removed, "creator keeps all targets");
+    need(kv_open(&kv_b, buf_b, kv_b.blocks, CAPACITY, 1, 0) == 0, "reopen recipient");
+    graph_attach(&gb, &kv_b, work_b, now_ms, &log_out, &log_err);
+    need(
+        graph_begin(&gb) && share_pinned(&gb, root, SHARE_INSTALLED)
+            && share_walk(&gb, root, &closure, name) == SHARE_OK
+            && !memcmp(code, gb.ck->program_hash[gb.ck->root], 32)
+            && check_begin(gb.ck, &gb.u) == 0,
+        "verify retained creator");
+    struct into buf = { serial_b, 0 };
+    struct out  sink = { into_write, &buf };
+    expect(run_program(gb.ck, gb.passes, name, 1, &sink), 0, "build retained creator");
+    for (int i = 0; i < 3; i++) {
+        const uint8_t* bytes;
+        char           literal[161];
+        hash_literal(targets[i], literal);
+        need(
+            !share_pinned(&gb, targets[i], SHARE_INSTALLED)
+                && share_lookup(&gb, targets[i], &bytes) > 0
+                && bytes[0] == (i == 1 ? KIND_MEMBER : KIND_GROUP) && strstr(serial_b, literal),
+            "exact retained source without a launch pin");
+    }
+    graph_end(&gb, 0);
+    need(
+        share_drop(&recipient, root) && share_collect(&gb, &closure, &removed) && removed,
+        "release creator closure");
+}
+
 /* A recursive pair uses one group. Its member identities are stable across
  * a namespace reorder, and an edit to one member changes both identities. */
 static void recursive_source_case(void) {
@@ -3182,6 +3250,7 @@ int main(void) {
     inventory_case();
     installed_case();
     recursive_source_case();
+    sourceof_case();
     declaration_case();
     nearer_name_case();
     clock_source_case();

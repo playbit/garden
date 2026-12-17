@@ -182,7 +182,14 @@ def run(out, tree):
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns("c", "tests", ".base"))
     other_opener(tree)
     garden("src", "import", tree)
-    pin = garden("src", "hash", "main", "sketch.window.main").split()[0]
+    pin, code = garden("src", "hash", "main", "sketch.window.main").split()[:2]
+    # Move main before this launcher has ever created a drawing. Matching
+    # by code would choose the wrong revision even on the first launch.
+    opener = tree / "sketch/window.g"
+    opener.write_text("-- A newer default.\n" + opener.read_text())
+    garden("src", "import", tree)
+    newer, same = garden("src", "hash", "main", "sketch.window.main").split()[:2]
+    assert newer != pin and same == code
     garden("halt")
     boot()
     wait("Choose New Drawing")
@@ -202,6 +209,7 @@ def run(out, tree):
     blank = capture("blank")
     assert blank == b"\xff" * len(blank)
     assert garden("src", "status", pin).startswith("on-demand ")
+    assert garden("src", "status", newer).startswith("absent ")
     stroke((30, 250), (143, 127), (226, 195), (301, 149), (468, 245))
     cove = capture("first")
     assert cove != blank
@@ -262,7 +270,8 @@ def run(out, tree):
     client = tree / "sketch/client.g"
     client.write_text(client.read_text().replace('ui.title "Sketch"', 'ui.title "Sketch 2"'))
     garden("src", "import", tree)
-    assert garden("src", "hash", "main", "sketch.window.main").split()[0] != pin
+    moved, changed = garden("src", "hash", "main", "sketch.window.main").split()[:2]
+    assert moved not in (pin, newer) and changed != code
     assert ": fault:" not in (BUILD / (NAME + ".console")).read_text(errors="replace")
     garden("halt")
     boot()
