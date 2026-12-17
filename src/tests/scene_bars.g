@@ -1,4 +1,4 @@
--- tests.scene_bars: a scroll group's bars (cell/scene.h, "Scrollbars") in
+-- tests.scene_bars: a scroll group's bars (docs/scene.md 3.9) in
 -- std.scene.store and std.scene.host, with no GPU: the rail and the
 -- thumb by the group's sizes and its scroll, the rows a frame has of
 -- them and where, what a pick finds on them, and how they go.

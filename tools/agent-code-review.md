@@ -95,7 +95,7 @@ Returning nothing is fine.
    finding, and so is a kept fallback. Stored data is the exception: a
    change to an on-disk format is checked against docs/store.md's contract.
 4. **Callers and cross-file effects.** Both sides of every protocol:
-   `cell/sys.h` (Bedrock and the cell runtime), `cell/scene.h` (the compositor and
+   `cell/sys.h` (Bedrock and the cell runtime), `std.scene` (the compositor and
    its clients), the sync frames of docs/kvts.md, the agent port of
    docs/m6.md. Where G and C programs share a contract, check both (for
    example, the scripted clicker transcript in `src/tests/` and `tests/`).

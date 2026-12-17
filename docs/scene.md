@@ -22,7 +22,7 @@ and what is open.
 
 | Part | What it is | Source |
 |---|---|---|
-| Node kinds | GROUP, BOX, CELL, OUTLINE, GLYPH_RUN, SURFACE, CANVAS. A record is 192 bytes, in float units | `cell/scene.h` |
+| Node kinds | GROUP, BOX, CELL, OUTLINE, GLYPH_RUN, SURFACE, CANVAS. A record is 192 bytes, in float units | [std.scene.Node](../src/std/scene.g) |
 | Motion | A put's `curve` moves what it changes of a node: position, size, scroll, radii, colours. CSS's cubic curves and a spring by duration and bounce, in closed form on the display's tick. A scene at rest draws nothing, and a frame of motion alone tells no client | `std.scene.store.advance`, `std.math` |
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
 | Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
@@ -250,7 +250,7 @@ IDs. The scene checks the stock glyph ID and weight, then the painter reads
 the face it needs. If its own first chunk is unavailable, the painter draws
 Inter’s regular missing glyph in the run’s color at each supplied placement.
 A client may also register a COLRv1 face through its
-existing scene resource channel. [Scene protocol](../cell/scene.h)
+existing scene resource channel. [Scene protocol](../src/std/scene.g)
 
 | Stock face | Verified public range | Bytes | Licence |
 |---|---|---:|---|
@@ -318,8 +318,7 @@ and moves with what is in it: the library gives it a group of its own
 ### 3.5 Scopes and layers
 
 A GROUP moves, clips and scrolls its children, clips them at its
-corners' radii, and shows them at its opacity as one thing
-(cell/scene.h, "Scopes").
+corners' radii, and shows them at its opacity as one thing.
 
 ```mermaid
 flowchart TB
@@ -403,8 +402,8 @@ affects each result. `tests.scene_scopes` checks the encoded group pixels.
 A canvas node shows pixels its program draws freely. It has two
 producers.
 
-- **A display list.** Draws in order, replaced whole (cell/scene.h,
-  "Display lists"). The scene keeps the list and paints it in the
+- **A display list.** Draws in order, replaced whole. The scene keeps
+  the list and paints it in the
   node's box, cut to it, in the batch its nodes are in, and a canvas of
   more than one draw under a group with an opacity is in that group's
   picture (3.5). This is the stateless path inside the retained tree: a
@@ -425,7 +424,7 @@ producers.
 - **A WebGPU surface.** The cell's own device draws into a texture the
   scene places: a canvas shows the texture under its list's draws, the
   whole picture over its whole rectangle, when the program names the
-  texture in a record of its own (`SCENE_RECORD_NODE_TEXTURE`,
+  texture in a record of its own (`std.scene.NodeTexture`,
   docs/m4.md 3; `std.ui.image.show`, docs/home.md 5, "Images"). The
   program presents a picture when it has drawn one and the compositor
   draws a frame with it: no pixel is read back, no description is
@@ -465,7 +464,7 @@ checks it, and 6.4 ms a mebibyte in the browser tab.
 [What an image costs](measurements/ui-images.md)
 
 A program that is a compositor's client asks the compositor for a GPU
-stream of its own (`SCENE_MSG_GPU`, `std.ui.image.gpu`). Init gives the
+stream of its own (`std.scene.MsgGpu`, `std.ui.image.gpu`). Init gives the
 `gpu` cell's Channel to the display's owner alone, so the compositor
 vouches for its client to the `gpu` cell, which makes the stream and
 answers the client (docs/m7.md 4, "A stream at a client's word"). The
@@ -478,7 +477,7 @@ back, to the bytes its own fill makes, which it falls back to.
 ### 3.7 Effects
 
 An effect is a paint: an id from a fixed catalog, four numbers and a
-seed, checked like any field (cell/scene.h, `SCENE_PAINT_EFFECT`). A
+seed, checked like any field (`std.scene.EffectPaint`). A
 box's fill and an outline glyph run may have one. `std.fx` holds the
 catalog. Each entry is a WGSL fragment stage, which the painter's own
 shader goes before, the ranges of its four numbers, a predicate that
@@ -522,7 +521,7 @@ model if that changes.
 
 A backdrop paint fills a box with a function of what the frame has
 under it: a Gaussian blur of the deviation the node gives, with the
-node's color over it (cell/scene.h, `SCENE_PAINT_BACKDROP`). What is
+node's color over it (`std.scene.BackdropPaint`). What is
 under a box can be another cell's picture, so the pixels stay in the
 scene's cell.
 
@@ -595,7 +594,7 @@ docs/m5.md 4). The content is nodes.
 
 Archipelago's menus on macOS are child windows of this kind.
 
-**A selection of shown text** belongs to one `SCENE_NODE_SELECTABLE` group.
+**A selection of shown text** belongs to one `std.scene.NODE_SELECTABLE` group.
 The compositor resolves a left drag against the shown frame, draws a box
 behind each selected row and publishes its bytes on Command-C. A double-click
 selects a word and a triple-click selects its source paragraph, including the
@@ -860,7 +859,7 @@ the protocol library so clients need no host implementation.
   Check attachment rights and lifetime, refusal and progress under
   backpressure. A typed send can wait where `sendraw` fails immediately.
 - Exercise the same kit calls for a desktop assembled in G and a
-  client launched by init. Keep [native peers](../cell/scene.h)
+  client launched by init. Keep [native test peers](../tests/scene.h)
   working. Test resize, pointer order, frame acknowledgement, resource
   release, clipboard input, GPU replies and replacement with a frame
   outstanding. Delete duplicate records and manual slot encoding as

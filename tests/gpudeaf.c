@@ -1,5 +1,5 @@
 /* tests/gpudeaf: a compositor's client that asks for a GPU stream and is
- * not there to take the answer (cell/scene.h, SCENE_MSG_GPU;
+ * not there to take the answer (std.scene.MsgGpu;
  * std.scene.host, gpu). The compositor answers a second ask itself, on a
  * Channel that is the client's own, and a send that waited for this cell
  * to take it would keep every client's frames and input waiting too. It
@@ -15,7 +15,7 @@
  *   - taking from the Channel at last, this cell is given the grant, two
  *     ends, and then told the Channel closed: the refusal nobody took was
  *     not kept. The compositor's log has the line that it did not go. */
-#include "cell/cell.h"
+#include "tests/scene.h"
 #include "cell/gpu.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)

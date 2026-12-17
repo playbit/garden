@@ -9,7 +9,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "cell/scene.h"
 #include "cell/sync.h"
 #include "cell/sys.h"
 #include "lib/kv.h"

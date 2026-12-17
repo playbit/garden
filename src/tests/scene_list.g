@@ -1,5 +1,5 @@
--- tests.scene_list: a canvas's display list (cell/scene.h, "Display
--- lists"), in this program's own cell: lists given to canvases of
+-- tests.scene_list: a canvas's display list (std.scene.list), in this
+-- program's own cell: lists given to canvases of
 -- scene 0 of std.scene.store, which checks each and keeps it; a frame
 -- of them drawn with std.paint onto a target of binary16, whose pixels
 -- are read back as they are; the same list drawn by this program
@@ -85,7 +85,7 @@ fn drawof id u32, i int -> std.scene.Node = {
   try decode scene.Node store.lists[0].bytes[off..off + scene.NODE_BYTES]
 }
 
--- What the store refuses of a list (cell/scene.h, "Display lists"),
+-- What the store refuses of a list (docs/scene.md 3.6),
 -- each refusal leaving the canvas the list it had: one for no node or
 -- for a node that is no canvas; one that is not whole draws, or longer
 -- than a list is; and a draw that is no box of a color and no run of
@@ -179,7 +179,7 @@ fn refusals = {
   print "scene_list: a list for no node and for a box, of half a draw, past a list's size, of a group, a canvas, a draw with an id, a parent, an order, a flag or a curve, an image, a scroll, a number and a color that are none, a box with text, a run cut short of its placements, and a run of another face, of no size, of no glyph, of a glyph the face has not and one that says something, was refused, and the canvas kept its two draws; a canvas with a color was no node\n"
 }
 
--- The room a scene's lists have (cell/scene.h, SCENE_LISTS_SIZE):
+-- The room a scene's lists have (std.scene.store.LISTS):
 -- with canvas 1's two draws kept, three canvases have the longest
 -- list and the fourth is refused; with canvas 1 gone it is taken. The
 -- bytes of a list that went stay until the room is wanted: the 1,584 of

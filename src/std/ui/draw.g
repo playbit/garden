@@ -13,8 +13,8 @@
 
 -- Whether draw n has a place and a colour a node may carry: a place
 -- that is a number within std.scene.UNIT_MAX, and a red, a green and
--- a blue that are numbers (cell/scene.h, SCENE_REASON_NUMBER,
--- SCENE_REASON_COLOR).
+-- a blue that are numbers (std.scene.BadNumber,
+-- std.scene.BadColor).
 fn sound n scene.Node -> bool = {
   let c = n.color
   n.x >= -scene.UNIT_MAX && n.x <= scene.UNIT_MAX && n.y >= -scene.UNIT_MAX && n.y <= scene.UNIT_MAX && c & 0x7C00 != 0x7C00 && c >> 16 & 0x7C00 != 0x7C00 && c >> 32 & 0x7C00 != 0x7C00
@@ -44,7 +44,7 @@ fn box x f32, y f32, w f32, h f32, radius f32, color u64 = {
 }
 
 -- How many glyphs a run of a canvas's text has at most: their
--- placements are a draw's payload (cell/scene.h, SCENE_TEXT_MAX).
+-- placements are a draw's payload (std.scene.store.TEXT_MAX).
 const RUN int = 20
 
 -- The line s in ink from x, y, its line's top left corner, in the

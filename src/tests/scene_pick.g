@@ -9,6 +9,7 @@
 -- reaches what the home has behind the node, and a node of the home's
 -- over the cell is reached before the cell's client. A CELL node is not
 -- put over a node that has children, whoever puts it.
+-- The inspector's record sizes match the desktop and gateway strides.
 fn main = {
   use std.scene std.scene.host std.scene.store sys.desktop
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
@@ -122,6 +123,11 @@ fn main = {
   assert pending.frame.rows.len == pending.frame.drawn && pending.ack[1].owes && pending.ack[1].tail == 288
   host.compose 6 6 0 0 false 1 1 1 true
   assert pending.frame.rows.len == pending.frame.drawn + 1 && pending.frame.rows[pending.frame.drawn].tree.region == host.TREE_NO_TILE
+  assert (encode host.TreeHeader { }).len == host.TREE_HEADER_BYTES
+  assert (encode pending.frame.rows[0].tree).len == host.TREE_NODE_BYTES
+  assert (encode host.Picture { }).len == host.PICTURE_HEADER_BYTES
+  assert host.TREE_HEADER_BYTES + host.TREE_NODES_MAX * host.TREE_NODE_BYTES + 8 <= host.PICTURE
+  assert host.PICTURE_MAX >= 2560 * 1600 * 8
   var plain = group
   plain.resource[5] = 77
   assert store.put 1 plain "" 0 scene.NoReason == scene.BadKind

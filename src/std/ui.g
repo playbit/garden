@@ -132,7 +132,7 @@
 -- rest, and where they leave room the parent's along places them in it;
 -- curve, with duration in milliseconds and for a spring bounce, by which
 -- the box reaches the place, size, corners and colours a later
--- description gives it (cell/scene.h, "Motion"), taking what is in it
+-- description gives it (docs/scene.md 3.4), taking what is in it
 -- along: such a box is a group of its own in the scene, and its
 -- children are placed in it at once unless they have curves of theirs;
 -- enterx, entery and exitx, exity, for a box with a curve, where it
@@ -144,7 +144,7 @@
 -- emoji, cut at the edge alone; scroll, along the box's axis by
 -- the wheel, which the compositor does and the kit keeps, clipped so
 -- too; fade, how much of the box and of what is in it is taken away,
--- 0 to 1, as of one thing (cell/scene.h, "Scopes"), by the box's curve
+-- 0 to 1, as of one thing (docs/scene.md 3.5), by the box's curve
 -- where it has one: such a box is a group of its own too, and a menu
 -- described in it, which the scene shows above every group, is not
 -- faded; tail,
@@ -153,8 +153,8 @@
 -- and pressed, for a press and for a box in one, the colour it has
 -- while the pointer is on the press, or on anything in it, and while a
 -- button holds it or something in it, 0 for its own; named in no
--- press they are nothing. The scene shows these states (cell/scene.h,
--- "States") and goes from one look to the other by the box's curve: a
+-- press they are nothing. The scene shows these states (docs/scene.md 3.9)
+-- and goes from one look to the other by the box's curve: a
 -- press that names one, or has a box, a text or an icon in it that
 -- does (std.ui.states), is a group of its own in the scene. A press hears
 -- of the buttons only: the pointer's coming, going and moving on it
@@ -295,11 +295,11 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- with a colour or a border is a BOX node, its corners radius round; a
 -- box that clips or scrolls holds its children in a GROUP, which a
 -- scroll box scrolls along its axis by the wheel, and which clips to
--- the box's round corners, an emoji to its edge alone (cell/scene.h,
--- "Scopes"). fade takes that much of the box and of what
+-- the box's round corners, an emoji to its edge alone (docs/scene.md 3.5).
+-- fade takes that much of the box and of what
 -- is in it away, 0 for nothing to 1 for all of it, as of one thing:
--- what overlaps in it does not show through itself (cell/scene.h,
--- "Scopes"). blend combines the whole box and its contents with what
+-- what overlaps in it does not show through itself (docs/scene.md 3.5).
+-- blend combines the whole box and its contents with what
 -- was drawn behind it, once, after the fade. A box that has a curve fades by it. What is faded takes
 -- the pointer as it did. keyed is the colour of a field's box while
 -- the field has the keys, in place of color, as hover and pressed are
@@ -308,7 +308,7 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- shows under it, another program's picture too, blurred by a
 -- Gaussian of that standard deviation in units, 64 at most, with color
 -- over it, which is the glass's tint and may be none, and the border
--- over that (cell/scene.h, SCENE_PAINT_BACKDROP). The compositor makes
+-- over that (std.scene.BackdropPaint). The compositor makes
 -- the picture, anew in every frame it draws, and the program sees
 -- none of it. A box that fades with such a box in it puts its fade on
 -- each thing in it: what overlaps there shows through while it fades.
@@ -568,7 +568,7 @@ fn box b Box, body (fn) = {
 -- Whether what is described now shimmers (shimmer).
 global shimmering bool = false
 
--- The kit's shimmer (cell/scene.h, SCENE_EFFECT_SHIMMER): a wave of
+-- The kit's shimmer (std.scene.EFFECT_SHIMMER): a wave of
 -- SHIMMER_WAVE units of which a length passes in SHIMMER_PERIOD
 -- seconds, a color at SHIMMER_LOW of its alpha between bands and at
 -- all of it at a band's middle. A band is half the wave, 240 units,
@@ -664,7 +664,7 @@ fn scopes = {
 -- The text or icon described last shows hover while the pointer is on
 -- the press it is in, and pressed while a button holds that press, 0
 -- for as it is: a text its ink in that colour, an icon its other one,
--- white for black. The scene shows it (cell/scene.h, "States"), and the
+-- white for black. The scene shows it (docs/scene.md 3.9), and the
 -- program is not told of the pointer's coming and going.
 fn states hover u64, pressed u64 = {
   if sunk > 0 || said < 0 then return
@@ -737,7 +737,7 @@ type Rows = rec
   pad int
 
 -- The longest a list is, in units: what a scene's numbers go to
--- (cell/scene.h, SCENE_UNIT_MAX). Whether the log said a list passed it.
+-- (std.scene.UNIT_MAX). Whether the log said a list passed it.
 const LONGEST int = 16777216
 
 global saidlong bool = false
@@ -993,7 +993,7 @@ global saidfull bool = false
 -- A canvas: a rectangle of w by h that shows what body draws in it
 -- (std.ui.draw), cut to the rectangle. The draws are no elements, and
 -- the scene keeps them as one display list of the canvas's node
--- (cell/scene.h, SCENE_NODE_CANVAS). version is the program's word for
+-- (std.scene.Canvas). version is the program's word for
 -- everything body reads, as std.ui.memo's is: body is run when the
 -- canvas is new or version is not what it was last drawn with, and
 -- the list sent whole; else the scene keeps the list it has, whatever
@@ -1023,7 +1023,7 @@ global saidfull bool = false
 -- is before it every time waits as long as that goes on: a canvas now
 -- before and now after a room's worth that are new at every
 -- description. A scene keeps 1 MiB of its canvases' lists
--- (cell/scene.h, SCENE_LISTS_SIZE), those of canvases that are going
+-- (std.scene.store.LISTS), those of canvases that are going
 -- out by a motion among them until they are gone: the compositor
 -- refuses a list past that, the canvas shows the one it had until its
 -- next version, and the log says so once. A canvas that has no node, in
@@ -1056,8 +1056,7 @@ fn canvas k int, w int, h int, version u64, body (fn) = {
 fn drawnbytes i int -> str = drawbytes[drawns[i].off..drawns[i].off + drawns[i].len]
 
 -- Whether node id is a canvas the scene has the list of version for.
--- One sent as another kind since has none (update; cell/scene.h,
--- "Display lists").
+-- One sent as another kind since has none (update; docs/scene.md 3.6).
 fn haslist id u32, version u64 -> bool = {
   let i = int id
   i != 0 && sent[i].shown && sent[i].listed && sent[i].version == version
@@ -1347,7 +1346,7 @@ fn icon i icons.Icon, white bool = {
 
 -- A box with no children that shows the picture of the client of cell c,
 -- in grey at half its brightness when dim: a CELL node at the box's place and
--- size, its corners the box's radius round (cell/scene.h, SCENE_NODE_CELL),
+-- size, its corners the box's radius round (std.scene.Cell),
 -- which only a home may put, one a
 -- cell, and which the compositor draws that client's tree in, telling the
 -- client the box's size as its tile's. Its node is known by the cell, not
@@ -1365,7 +1364,7 @@ fn show c u32, dim bool, b Box = {
 }
 
 -- The keys to the client of cell c from now on, as a press in its picture
--- would give them (cell/scene.h, SCENE_MSG_KEYS): a home's alone, as when
+-- would give them (std.scene.MsgKeys): a home's alone, as when
 -- it starts an app, whose client may not be the compositor's yet.
 fn givekeys w ref Window, c u32 = {
   try send w.out (encode scene.Up { kind = scene.MsgKeys, cell = c })
@@ -1397,7 +1396,7 @@ fn pressed k int, b Box -> Press = {
   Press { hovered = hover == me, held = held == me, clicked = click == me }
 }
 
--- ---- Menus (cell/scene.h, "Surfaces") ----
+-- ---- Menus (docs/scene.md 3.9) ----
 
 -- A menu with key k, there while open is true: box b, what the block
 -- describes its children, on a surface of the scene, so over everything
@@ -1418,7 +1417,7 @@ fn pressed k int, b Box -> Press = {
 -- open stays as the program left it. A row of it is a press like any
 -- other, and the program that reads its click sets open false.
 -- A description shows four menus, the scene's count of surfaces
--- (cell/scene.h, SCENE_SURFACES_MAX): a fifth, in the order of the
+-- (std.scene.SURFACES): a fifth, in the order of the
 -- calls, is not shown, its open as the program left it, and the log
 -- says so. When the description's nodes had to be named twice (frame)
 -- the one not shown may be a new menu before the others, and stays so
@@ -2067,8 +2066,8 @@ global losttextures int = 0
 global saidtextures int = 0
 
 -- The look last sent for a node in a state, at twice its id for hovered
--- and one more for pressed: the fields of cell/scene.h's struct
--- scene_state, 0 for none, and the colour or the source.
+-- and one more for pressed: the fields of std.scene.State, 0 for none, and
+-- the colour or the source.
 type Look = rec fields u32, color u64, source arr 4 f32
 
 global looks arr 8194 Look = arr 8194 Look
@@ -2106,7 +2105,7 @@ fn samelook a Look, b Look -> bool = {
 -- The states' records this description sends, for the caller of
 -- changes to write after the nodes' own (frame): a node's look in each
 -- state where it is not the one last sent, hovered and pressed
--- (cell/scene.h, "States"), none taking one back. Two a node at most.
+-- (docs/scene.md 3.9), none taking one back. Two a node at most.
 global stateouts arr 8192 scene.State = arr 8192 scene.State
 
 global nstates int = 0
@@ -2234,7 +2233,7 @@ fn emit i int = {
   els[i].depth = if p < 0 then 0 else els[p].depth
   els[i].hidden = p >= 0 && els[p].hidden
   if els[i].hidden then return
-  if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll, moving and fading boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
+  if els[i].depth >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll, moving and fading boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (std.scene.DEPTH_MAX)\n"
   let kind = els[i].kind
   if kind == TextElement then {
     latin.emit i parent x y
@@ -2341,7 +2340,7 @@ fn emit i int = {
   var ox = f32 x
   var oy = f32 y
   if own then {
-    if els[i].depth + 1 >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll, moving and fading boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (cell/scene.h, SCENE_DEPTH_MAX)\n"
+    if els[i].depth + 1 >= scene.DEPTH_MAX then panic "ui: FAILED: clip, scroll, moving and fading boxes and presses with looks nested 32 deep with something in them: the compositor's scene is at most 32 deep (std.scene.DEPTH_MAX)\n"
     let g = shell i parent x y
     if g == 0 then {
       els[i].hidden = true
@@ -2420,7 +2419,7 @@ fn half v f32 -> u64 = {
 }
 
 -- Group n of box i shows what is under it less the box's fade, as one
--- thing (cell/scene.h, "Scopes"): its color's alpha is what is left.
+-- thing (docs/scene.md 3.5): its color's alpha is what is left.
 fn fades i int, n ref scene.Node = if els[i].b.fade > 0 then {
   n.flags = n.flags | scene.NODE_OPACITY
   n.color = half (1 - els[i].b.fade) << 48
@@ -2604,7 +2603,7 @@ fn shown pos f32, size f32, off f32, view f32 -> f32 = {
 -- but for those under a node that goes too, which go with it. A box's
 -- own group that says where it goes out to (Box's exitx, exity) is put
 -- there instead, to go when its motion rests with what is under it
--- (cell/scene.h, SCENE_NODE_EXIT): the scene moves it out while the
+-- (std.scene.NODE_EXIT): the scene moves it out while the
 -- program sleeps. A cell's picture under it goes at once, and before
 -- the box's put, which the scene may act on before it has the delete:
 -- a cell has one picture, and the box may be shown again before it has
@@ -2728,7 +2727,7 @@ fn insurface id int, top int -> bool = {
 -- highest of the nodes that go with it, unless that one goes out by a
 -- motion; or it is, under one that does, a cell's picture, a surface,
 -- or a canvas that shows a texture, which is one of the scene's four
--- (cell/scene.h, SCENE_TEXTURES_MAX) for as long as the scene has it:
+-- (std.scene.TEXTURES) for as long as the scene has it:
 -- the description that no longer has it may show four others.
 fn deleting id int -> bool = {
   if !sent[id].live || sent[id].stamp == stamp || !sent[id].shown then return false
@@ -2907,7 +2906,7 @@ fn describe body (fn) = {
 -- node had is first put and deleted as an empty group, which takes
 -- whatever the scene still held under that id; one that comes in from
 -- somewhere (Box's enterx, entery) is put there with no motion and then
--- at its place with its own, in one present (cell/scene.h, "Motion").
+-- at its place with its own, in one present (docs/scene.md 3.4).
 -- One write of the caller's block serves all four, since a block is
 -- inlined where it is called. The nodes' looks in their states are not
 -- written here: the caller writes stateouts after the nodes, which a

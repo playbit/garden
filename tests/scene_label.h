@@ -2,7 +2,7 @@
  * cmap and hmtx advances rounded to scene units at 14 units per em, from
  * src/std/text/inter.ttf. One missing glyph per other UTF-8 scalar.
  * Programs that shape text use std.text. */
-#include "cell/cell.h"
+#include "tests/scene_client.h"
 
 static const uint8_t inter_hash[32] = {
     0xdc, 0x04, 0x4a, 0xf5, 0xe5, 0x2f, 0xb5, 0x11, 0xd4, 0x2e, 0x7e, 0x07, 0x40, 0x7a, 0x70, 0xb9,

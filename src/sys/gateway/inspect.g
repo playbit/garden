@@ -114,9 +114,10 @@ fn listing state ref State, out ref Output, kind u32, which u64 = {
 -- Read the header before the nodes and verify both the trailer and the
 -- live frame after the copy. A zero frame while writing is retriable.
 fn snap tree str -> int = {
+  use std.scene.host
   var unwritten = 0
   for _ in 0..3 {
-    std.blit snapshot[0..128] tree[0..128]
+    std.blit snapshot[0..host.TREE_HEADER_BYTES] tree[0..host.TREE_HEADER_BYTES]
     std.atomic.fence ()
     let frame = load u64 snapshot 0
     if frame == 0 then {
@@ -124,14 +125,14 @@ fn snap tree str -> int = {
       continue
     }
     let count = int (load u32 snapshot 8)
-    if count > std.scene.host.TREE_NODES_MAX then continue
-    let end = 128 + count * 504
-    std.blit snapshot[128..end + 8] tree[128..end + 8]
+    if count > host.TREE_NODES_MAX then continue
+    let end = host.TREE_HEADER_BYTES + count * host.TREE_NODE_BYTES
+    std.blit snapshot[host.TREE_HEADER_BYTES..end + 8] tree[host.TREE_HEADER_BYTES..end + 8]
     std.atomic.fence ()
     if load u64 snapshot end == frame && std.atomic.load u64 tree 0 == frame then return count
   }
   if unwritten == 3 && load u32 snapshot 16 == 0 then {
-    for i in 0..128 { snapshot[i] = 0 }
+    for i in 0..host.TREE_HEADER_BYTES { snapshot[i] = 0 }
     return 0
   }
   FULL
@@ -144,9 +145,11 @@ fn treeanswer state ref State, out ref Output, kind u32 = {
     state.tree = Some tree
   }
   if n >= 0 then {
-    emit out (u32 std.gateway.MsgTreeHeader) snapshot[0..128]
+    use std.scene.host
+    emit out (u32 std.gateway.MsgTreeHeader) snapshot[0..host.TREE_HEADER_BYTES]
     for i in 0..n {
-      emit out (u32 std.gateway.MsgNode) snapshot[128 + i * 504..128 + (i + 1) * 504]
+      let start = host.TREE_HEADER_BYTES + i * host.TREE_NODE_BYTES
+      emit out (u32 std.gateway.MsgNode) snapshot[start..start + host.TREE_NODE_BYTES]
     }
   }
   done out kind n
@@ -180,7 +183,7 @@ fn display state ref State, rect Rect, taken ref Taken -> int = {
 fn picture tree str, rect Rect, taken ref Taken -> int = {
   for _ in 0..3 {
     use std.scene.host std.atomic
-    let p = try decode host.Picture tree[host.PICTURE..host.PICTURE + 32]
+    let p = try decode host.Picture tree[host.PICTURE..host.PICTURE + host.PICTURE_HEADER_BYTES]
     atomic.fence ()
     if p.frame == 0 then continue
     if p.w == 0 || p.h == 0 || p.w > 65535 || p.h > 65535 || int p.pitch < int p.w * 8 || int p.pitch * int p.h > host.PICTURE_MAX then return INVALID

@@ -1,5 +1,5 @@
 -- tests.quiet_pair: a node is told of the pointer's going and of its
--- moves as it was told of its coming (cell/scene.h, SCENE_NODE_QUIET),
+-- moves as it was told of its coming (std.scene.NODE_QUIET),
 -- whatever it says by then. A client of the compositor with two boxes
 -- that take input, driven by tests/quiet_pair.input:
 --   ./run.sh incognito=1 compositor=0 gpu=2 input=tests/quiet_pair.input \

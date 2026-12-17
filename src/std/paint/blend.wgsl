@@ -43,7 +43,7 @@ fn lightnessOf(x: vec3f, reference: vec3f) -> vec3f {
     return c;
 }
 
-// SCENE_BLEND_* in cell/scene.h. Only the overlap term uses this curve.
+// The mode numbers are the tags of std.scene.Blend.
 fn overlap(mode: u32, b: vec3f, s: vec3f) -> vec3f {
     switch mode {
         case 1u: { return min(b, s); }

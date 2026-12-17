@@ -1,4 +1,4 @@
--- tests.scene_states: a node's looks in its states (cell/scene.h, "States";
+-- tests.scene_states: a node's looks in its states (docs/scene.md 3.9;
 -- docs/scene.md 3.9) in std.scene.store, with no host and no GPU:
 -- records and states' records put into scene 0, the states set as a
 -- host sets them, and the scene advanced a tick at a time.

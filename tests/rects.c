@@ -12,7 +12,7 @@
  * _build/apps/gpu.g.bin
  * Two of them side by side are the tiling, and the second's images are
  * the first's: the compositor says it holds them already. */
-#include "cell/cell.h"
+#include "tests/scene_client.h"
 #include "lib/sha256.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
@@ -138,7 +138,7 @@ static void resource_put(struct scene_resource* r, const void* bytes, const char
 
 /* The compositor's next answer that is not an ENDED, which is noted. One
  * may come at any time once this client has a surface: another client's
- * new surface ends this one's too (cell/scene.h, "Surfaces"). */
+ * new surface ends this one's too (docs/scene.md 3.9). */
 static uint32_t answer(union scene_reply* reply) {
     for (;;) {
         uint32_t kind = cell_scene_event(reply);
@@ -408,7 +408,7 @@ static void present_frame(const char* what) {
     frame_or_fail(what);
 }
 
-/* Surfaces (cell/scene.h, "Surfaces"): one with a shadow and a box under
+/* Surfaces (docs/scene.md 3.9): one with a shadow and a box under
  * it, and a second that is not under it, which ends the first: the
  * compositor says so. Two more, each under the one before, are as many
  * as a client may have, the ended one too: one more is refused. Then all

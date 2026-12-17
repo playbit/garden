@@ -1,5 +1,5 @@
--- tests.scene_release: a resource a scene lets go (cell/scene.h,
--- SCENE_MSG_RELEASE), in this program's own cell: images admitted to
+-- tests.scene_release: a resource a scene lets go (std.scene.MsgRelease),
+-- in this program's own cell: images admitted to
 -- std.scene.store as a host admits them, named by a box of scene 0,
 -- let go, and taken out as a host takes them when no node names them;
 -- a frame is drawn with std.paint onto a target of binary16 and its

@@ -41,7 +41,7 @@
 -- size. A final pass converts it to the Display's SDR frame buffer.
 -- The inspector reads the linear texture at one pixel per scene unit.
 -- Other scales and the window's surface use a separate texture for the
--- picture (cell/scene.h, "The picture").
+-- picture (std.scene.host.Picture).
 --
 -- An error of the device's is this renderer's own, since it sends
 -- nothing a client chose but numbers it has checked: it is printed, and

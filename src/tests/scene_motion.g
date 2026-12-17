@@ -1,4 +1,4 @@
--- tests.scene_motion: std.scene.store's motion (cell/scene.h, "Motion";
+-- tests.scene_motion: std.scene.store's motion (docs/scene.md 3.4;
 -- docs/scene.md 3.4) with no host and no GPU: records put into
 -- scene 0 and the scene advanced a tick at a time.
 --   ./run.sh incognito=1 _build/tests/scene_motion.g.bin
@@ -288,7 +288,7 @@ fn enters = {
 -- red at half its alpha, not a darker red.
 -- A spring that swings carries the alpha past 1 on its way to an
 -- opaque grey of 0.5: the grey shown is never brighter than that.
--- An alpha of infinity is 1 at rest (cell/scene.h): a motion has it 1 too.
+-- An alpha of infinity is 1 at rest (std.scene.store.clampalpha): a motion has it 1 too.
 fn colors = {
   use std.scene.store std.scene
   var tick = u64 12000

@@ -317,7 +317,7 @@ fn layout = {
   std.scene.host.mode.h = u32 ((pixelh * 2 + halves - 1) / halves)
 }
 
--- A KEYS of the home's (cell/scene.h): the keys to the client of cell
+-- A KEYS of the home's (std.scene.MsgKeys): the keys to the client of cell
 -- from now on, as a press on its root would give them, or back to the
 -- home; to a client that is not there yet when it comes (keysto), unless a
 -- press gave them elsewhere first.
@@ -363,8 +363,8 @@ fn waitgpu c ref Caps, g ref std.wgpu.Gpu -> opt InputRecord = {
 -- Input record to one handler before taking another event. The forwarders
 -- run before each draining turn. What an event ended
 -- of the surfaces is told before the next is taken, so that a program
--- hears an end before what the next input sends it (cell/scene.h,
--- "Surfaces"), and here alone, since what sends is compiled into each
+-- hears an end before what the next input sends it (docs/scene.md 3.9), and
+-- here alone, since what sends is compiled into each
 -- place that tells; an end that did not go is tried again once a turn.
 fn turn c ref Caps, g ref std.wgpu.Gpu = {
   var record = waitgpu c g
@@ -697,7 +697,7 @@ fn forget k int, hiddenframe int = {
 -- A client's message: its ring, a resource, a present, an info request;
 -- or its forwarder's end, which makes a leaving client gone, and says so
 -- with the last of the clients one GONE made leaving.
--- One whose type is not struct scene_msg_client the runtime drops and
+-- The runtime drops a message that does not fit std.scene.host.Up and
 -- counts before it is a value (docs/lang.md 3).
 fn clientmsg c ref Caps, w ref std.scene.host.Fwd = {
   use std.scene.host
@@ -779,7 +779,7 @@ fn scrolltell c ref Caps = {
   if i >= 0 then tellinput c h.slot (encode scene.Scrolled { kind = scene.MsgScrolled, node = h.node, scrollx = store.nodes[i].cur[store.SX], scrolly = store.nodes[i].cur[store.SY] })
 }
 
--- ---- Scrollbars (cell/scene.h, "Scrollbars") ----
+-- ---- Scrollbars (docs/scene.md 3.9) ----
 
 -- The scroll group whose bars show, slot -1 for none: the one the wheel
 -- last scrolled or whose bar the pointer came back onto as it went,
@@ -904,7 +904,7 @@ fn pointerhit -> std.scene.host.Hit = {
   h
 }
 
--- ---- Surfaces (cell/scene.h, "Surfaces") ----
+-- ---- Surfaces (docs/scene.md 3.9) ----
 
 -- While the frame on screen shows a surface that is open still, a chain
 -- is open, and the pointer and the keys are the chain's: a node that is no surface's
@@ -956,13 +956,13 @@ fn repoint c ref Caps, h std.scene.host.Hit, time u64, motion bool = {
 }
 
 -- Whether the target's client was told the pointer came onto it: one
--- that is quiet when the pointer comes (cell/scene.h, SCENE_NODE_QUIET)
+-- that is quiet when the pointer comes (std.scene.NODE_QUIET)
 -- is not, and then hears nothing of the pointer's moves or its going
 -- either, whatever it says by then. One that was told hears of both.
 global told bool = false
 
--- The nodes the scene last showed as hovered and as pressed (cell/scene.h,
--- "States"): the pointer's target, and the grab.
+-- The nodes the scene last showed as hovered and as pressed (docs/scene.md
+-- 3.9): the pointer's target, and the grab.
 global hovered std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
 
 global pressed std.scene.host.Hit = std.scene.host.Hit { slot = -1 }
@@ -1531,7 +1531,7 @@ fn routingheader f ref std.scene.host.Snapshot -> std.scene.host.TreeHeader = {
   host.TreeHeader { w = f.w, h = f.h, tiles = f.tiles, clients = f.clients, pointerx = f.px, pointery = f.py, cursorshown = (if f.cursor then 1 else 0), buttons = buttonsheld, modifiers = modifiers, undercell = host.cellof over, undernode = over.node, focuscell = host.cellof keys, focusnode = keys.node, grabcell = host.cellof held, grabnode = held.node }
 }
 
--- The scene into the tree object (cell/scene.h, the tree): the frame
+-- The scene into the tree object: the frame
 -- zeroed while the records are written, every node of every live client
 -- in the renderer's order with its origin and its visible part on the
 -- display, the frame as the trailer, then the frame in the header; store
@@ -1543,8 +1543,10 @@ fn treewrite v view byte, f ref std.scene.host.Snapshot = {
   let t0 = cpuTicks ()
   store v 0 (u64 0)
   let count = host.min f.frame.rows.len host.TREE_NODES_MAX
-  for i in 0..count { store v (128 + i * 504) f.frame.rows[i].tree }
-  store v (128 + count * 504) (u64 f.frame.id)
+  for i in 0..count {
+    store v (host.TREE_HEADER_BYTES + i * host.TREE_NODE_BYTES) f.frame.rows[i].tree
+  }
+  store v (host.TREE_HEADER_BYTES + count * host.TREE_NODE_BYTES) (u64 f.frame.id)
   let took = host.us (cpuTicks () - t0)
   var header = headers[f.frame.id % 2]
   header.count = u32 count

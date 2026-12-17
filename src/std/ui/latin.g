@@ -405,7 +405,7 @@ fn boundsat r ref std.text.Run, pen int, start int, end int, lineheight int, em 
 -- Each packet carries already placed glyph origins relative to its own
 -- bounds. Keep the line's original pen even across packet boundaries.
 -- After them it says the bytes of the line from glyph told's cluster to
--- glyph upto's, for the inspector's tree (cell/scene.h, said_size):
+-- glyph upto's, for the inspector's tree (std.scene.Node.saidsize):
 -- what packetend gave it to say of its row. salt tells the packets of
 -- one element's runs apart: its text's and the dots of a cut. Return
 -- the first packet's id, the baseline origin they share when drawn.

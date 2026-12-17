@@ -249,7 +249,7 @@ would transfer each named resource by hash and run animation and scrolling
 locally. Direct GPU surface presentation is a separate path.
 
 **Invariant.** Scene records must remain self-contained so a transport
-can copy them between machines. [Scene protocol](m4.md#52-cellsceneh-the-protocol)
+can copy them between machines. [Scene protocol](m4.md#52-scene-protocol)
 
 ## 5) Replication: data, not execution
 

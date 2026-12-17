@@ -659,7 +659,7 @@ drawn first. A frame with one costs the GPU more
 
 **Motion.** A box with a `curve` (and a duration, and for a spring a
 bounce) reaches the place, size, corners and colours a later
-description gives it by that curve (cell/scene.h, "Motion"), and takes
+description gives it by that curve (scene.md 3.4), and takes
 what is in it along: it is a group of its own in the scene, which the
 compositor moves while the program sleeps. Such a box may say where it
 comes in from when a description first has it (`enterx`, `entery`) and
@@ -678,7 +678,7 @@ colour stays while its content scrolls.
 while a button holds it: its box's `hover` and `pressed` colours, those
 of a box in it, and `std.ui.states hover pressed` after a text or an
 icon in it, which gives a text that colour and an icon its other one.
-The scene shows them (cell/scene.h, "States"). Such a press is a group
+The scene shows them (scene.md 3.9). Such a press is a group
 of its own whose nodes show their states together, and the compositor
 goes from one look to the other by the box's curve as the pointer comes
 and goes and the button goes down and up. A press is hovered while the
@@ -695,7 +695,7 @@ for it). A press whose box says `watch` is told, and its `Press` says
 
 **Menus and shadows.** `std.ui.menu k (ref open) box { ... }` is a box
 over everything on screen while `open` is true: a surface of the scene
-(cell/scene.h, "Surfaces"), which no group clips or fades and the
+(scene.md 3.9), which no group clips or fades and the
 compositor keeps on the display. It hangs from the box whose block it is described
 in, under that box's left end and as wide as it when its width is
 `FILL`, or beside it for a menu described in a menu, and takes no room
@@ -747,7 +747,7 @@ has the keys without a click.
 content, which it clips at those corners, an emoji at its edge alone;
 a box with a `fade` is a
 GROUP with an opacity over its BOX and its content, which the
-compositor shows as one thing less that much (cell/scene.h, "Scopes");
+compositor shows as one thing less that much (scene.md 3.5);
 text is GLYPH_RUN nodes, a row's shaped glyphs in as many as
 their records need; an icon is a BOX that its image
 fills; a cell's picture is a CELL node, its corners the box's radius
@@ -760,9 +760,9 @@ is never deeper than the boxes that clip, scroll, move or fade and the
 presses that have looks nest, one that moves, fades or has looks and
 also clips or scrolls being two levels: the group that is the box's
 own, and under it, beside the box's BOX, the one that clips
-(`SCENE_DEPTH_MAX` is 32).
+(`std.scene.DEPTH_MAX` is 32).
 Only a pressable's BOX asks for input, so a press on its label lands on
-it, and it asks quietly (`SCENE_NODE_QUIET`) unless the press watches
+it, and it asks quietly (`std.scene.NODE_QUIET`) unless the press watches
 the pointer. A node whose record did not change is not sent again, and a node
 keeps the order it was last sent with while that still puts it after
 its predecessor, so that one new node does not move every node after
@@ -1032,7 +1032,7 @@ original selection. Soft wraps stay in the same paragraph. A selection is drawn 
 and a field without the keys shows neither. To hear that drag a field
 hears every move of the pointer over it, held or not, each a turn of
 its program's in which nothing is described: the scene tells a node
-all of the pointer's moves or none (`SCENE_NODE_QUIET`).
+all of the pointer's moves or none (`std.scene.NODE_QUIET`).
 
 Copy, cut and paste are the program's to do: `std.ui.latin.field`
 hands its block the chord, the key's gesture and the text selected,

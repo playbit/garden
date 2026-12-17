@@ -1,5 +1,5 @@
 -- tests.image_churn: images of a client's own shown and let go
--- (cell/scene.h, SCENE_MSG_RELEASE; std.ui.image), from a client
+-- (std.scene.MsgRelease; std.ui.image), from a client
 -- beside the compositor, whose table holds 192 resources and which
 -- holds 64 MiB of one client's: 400 images of 64 by 32 pixels, each
 -- sent, named by the one box and presented, and the one before let go,
@@ -153,7 +153,7 @@ const COSTED int = 12
 -- image they had, the box a unit further right in every frame so
 -- that each is drawn. The least and the median of each kind, in
 -- microseconds, as the compositor says a frame's composite
--- (cell/scene.h, composite_ns). A size's first frame, which shows its
+-- (std.scene.Frame.composite). A size's first frame, which shows its
 -- first image, is of neither kind.
 fn costs out wchan std.scene.Msg, inbox rchan std.scene.Msg, bytes view byte = {
   var got = arr 8 int

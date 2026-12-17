@@ -1,12 +1,12 @@
-/* cell/scene.c: the client side of cell/scene.h (docs/m4.md 3). One ring in
- * a Memory object the client makes and sends to the compositor, into which
- * the records go; the Channel the cell got at boot for the rest. The
- * compositor's answers, SCENE_MSG_FRAME and SCENE_MSG_REFUSED, come back
- * as events on that Channel. */
-#include "cell/cell.h"
+/* Each native test cell is a single translation unit with one scene ring.
+ * Raw peers such as badring include only the record declarations. */
+#ifndef TESTS_SCENE_CLIENT_H
+#define TESTS_SCENE_CLIENT_H
+
+#include "tests/scene.h"
 #include "lib/sha256.h"
 
-static int64_t                     compositor; /* the Channel endpoint to it: the boot capability */
+static int64_t                     scene_channel; /* boot endpoint to the compositor */
 static int64_t                     ring_object;
 static volatile struct scene_ring* ring;
 static uint8_t*                    ring_data;     /* after the header */
@@ -17,24 +17,25 @@ static int follows_size; /* cell_scene_follow_size: an INFO that comes unasked i
 
 /* The next message from the compositor; an event that is not one is released. */
 static const struct sys_event* compositor_event(void) {
-    cell_msg_recv(compositor, 1);
+    cell_msg_recv(scene_channel, 1);
     for (;;) { /* Bound: the compositor answers every present */
         const struct sys_event* e = cell_event_wait();
-        if (e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)compositor) {
+        if (e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)scene_channel) {
             cell_event_done();
             return NULL;
         }
-        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)compositor) {
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)scene_channel) {
             return e;
         }
         cell_event_done();
     }
 }
 
-int64_t cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info* info) {
+static inline int64_t cell_scene_open(
+    const struct sys_boot_info* boot, struct scene_msg_info* info) {
     cell_assert(ring == NULL); /* once */
-    compositor = (int64_t)boot->boot_cap;
-    if (compositor == 0) {
+    scene_channel = (int64_t)boot->boot_cap;
+    if (scene_channel == 0) {
         return SYS_E_INVALID; /* no compositor was named: run with compositor=<cell> */
     }
     ring_object = cell_mem_create(SCENE_RING_SIZE);
@@ -60,13 +61,13 @@ int64_t cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info*
     memset(&m, 0, sizeof m);
     m.kind = SCENE_MSG_RING;
     m.object.tag = 1;
-    int64_t r = cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0);
+    int64_t r = cell_msg_send(scene_channel, &m, sizeof m, &clone, 1, 0);
     if (r != 0) {
         return r;
     }
     memset(&m, 0, sizeof m);
     m.kind = SCENE_MSG_INFO;
-    r = cell_msg_send(compositor, &m, sizeof m, NULL, 0, 0);
+    r = cell_msg_send(scene_channel, &m, sizeof m, NULL, 0, 0);
     if (r != 0) {
         return r;
     }
@@ -110,7 +111,7 @@ static int64_t ring_put(uint32_t type, const void* body, uint64_t body_size) {
     return (int64_t)h.seq;
 }
 
-int64_t cell_node_put(const struct scene_node* n) {
+static inline int64_t cell_node_put(const struct scene_node* n) {
     if (n->text_size > SCENE_TEXT_MAX) {
         return SYS_E_INVALID;
     }
@@ -129,27 +130,27 @@ int64_t cell_node_put(const struct scene_node* n) {
     return ring_put(SCENE_RECORD_NODE_PUT, n, sizeof *n + n->text_size);
 }
 
-int64_t cell_node_delete(uint32_t id) {
+static inline int64_t cell_node_delete(uint32_t id) {
     return ring_put(SCENE_RECORD_NODE_DELETE, &id, sizeof id);
 }
 
-int64_t cell_present(void) {
+static inline int64_t cell_present(void) {
     cell_assert(ring != NULL);
     struct scene_msg_client m;
     memset(&m, 0, sizeof m);
     m.kind = SCENE_MSG_PRESENT;
-    return cell_msg_send(compositor, &m, sizeof m, NULL, 0, 0);
+    return cell_msg_send(scene_channel, &m, sizeof m, NULL, 0, 0);
 }
 
-int64_t cell_next(void) {
+static inline int64_t cell_next(void) {
     cell_assert(ring != NULL);
     struct scene_msg_client m;
     memset(&m, 0, sizeof m);
     m.kind = SCENE_MSG_NEXT;
-    return cell_msg_send(compositor, &m, sizeof m, NULL, 0, 0);
+    return cell_msg_send(scene_channel, &m, sizeof m, NULL, 0, 0);
 }
 
-int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
+static inline int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
     cell_assert(ring != NULL);
     if (r->size == 0 || r->size > SCENE_RESOURCE_SIZE_MAX) {
         return SYS_E_INVALID;
@@ -179,14 +180,14 @@ int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
     m.kind = SCENE_MSG_RESOURCE;
     m.resource = *r;
     m.object.tag = 1;
-    return cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0);
+    return cell_msg_send(scene_channel, &m, sizeof m, &clone, 1, 0);
 }
 
-void cell_scene_follow_size(void) {
+static inline void cell_scene_follow_size(void) {
     follows_size = 1;
 }
 
-uint32_t cell_scene_event(union scene_reply* reply) {
+static inline uint32_t cell_scene_event(union scene_reply* reply) {
     cell_assert(ring != NULL);
     /* Bound: an INFO that comes unasked says a new size of the display,
      * which the compositor is told ten times a second at most
@@ -207,3 +208,5 @@ uint32_t cell_scene_event(union scene_reply* reply) {
     }
     return reply->kind;
 }
+
+#endif
