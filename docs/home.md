@@ -1381,9 +1381,10 @@ handle for each view. Closing the input and waiting for that view lets
 the program finish its edits before Home checks the save. The program
 can give a fresh view to the same owner after a failure.
 
-**New Drawing** initially uses `sketch.window.main`. Home retains that
-source after matching the packaged code, checks the declaration against the
-`OpenFile` source hash built into Home and creates a header-only file.
+**New Drawing** uses [`sourceof sketch.window.main`](lang.md#source-identity)
+from the launcher build. Home retains that exact closure on demand, checks
+its argument against `sourceof std.open_file.OpenFile` and creates a
+header-only file. The current contents of `main` cannot change that choice.
 The same open path applies to creations and copies. An existing session selects its
 own opening hash. An unsupported declaration, missing pin or unavailable
 executable fails the open. This experiment supplies binaries in the boot
