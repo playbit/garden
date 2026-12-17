@@ -1,17 +1,17 @@
 -- Shared code and relocation tables for flat linking and ELF64 output.
 -- One text section, its relocations, global symbols and a shared string
--- table. Reserve the five section headers before writing the text so
+-- table. Reserve space for section headers before writing the text so
 -- no instruction moves. Publish size only after every reference resolves.
-const TEXT int = 64 + 5 * 64
+const TEXT int = 64 + 6 * 64
 
-const NAMES str = "\0.text\0.rela.text\0.symtab\0.strtab\0$x\0$d\0"
+const NAMES str = "\0.text\0.rela.text\0.symtab\0.strtab\0$x\0$d\0.bss\0"
 
 -- The image cap applies to code and data. The host ELF comparison
 -- also needs room for two RELA entries per address, symbols and names.
 const CODE int = 2097152
 
 const REFS int = 131072
-const SYMBOLS int = 8192
+const SYMBOLS int = GLOBALS
 const STRINGS int = 131072
 const ADR_PREL_PG_HI21 u64 = 275
 const ADD_ABS_LO12_NC u64 = 277
@@ -36,6 +36,7 @@ type File = rec
   bytes view byte in code,
   size int,
   text int,
+  bss int,
   strings cap Memory,
   names view byte in strings,
   used int,
@@ -103,8 +104,8 @@ fn add obj ref File, f ref ssa.Func, id int -> bool = {
   obj.saved = obj.saved | l.saved
   for i in 0..l.nr {
     let r = l.refs[i]
-    if r.symbol < 0 || r.symbol > obj.count then return reject obj
-    if r.pos < 0 || r.pos > p.size - 4 || r.offset < 0 || r.offset > CODE || r.dst < 0 || r.dst > 30 then return reject obj
+    if r.symbol < 0 || r.symbol > obj.count && r.symbol != GLOBALS then return reject obj
+    if r.pos < 0 || r.pos > p.size - 4 || r.offset < 0 || r.symbol != GLOBALS && r.offset > CODE || r.symbol == GLOBALS && r.offset >= obj.bss || r.dst < 0 || r.dst > 30 then return reject obj
     obj.refs[obj.nr] = Reference { u32 (obj.text + r.pos), u32 r.symbol, u32 r.offset, u32 r.dst }
     obj.nr = obj.nr + 1
   }
@@ -135,19 +136,22 @@ fn finish obj ref File, literals str -> bool = {
   if obj.failed || obj.text == 0 || obj.size > 0 || literals.len > CODE - obj.text then return reject obj
   let pool = TEXT + obj.text
   std.blit obj.bytes[pool..pool + literals.len] literals
-  let maps = if literals.len == 0 then 1 else 3
+  let local = if literals.len == 0 then 1 else 3
+  let maps = local + (if obj.bss > 0 then 1 else 0)
   let rel = (pool + literals.len + 7) / 8 * 8
   var sym = rel
   for i in 0..obj.nr {
     let r = obj.refs[i]
-    if r.symbol == 0 then {
-      if int r.offset >= literals.len || sym > obj.bytes.len - 48 then return reject obj
-      let addend = u64 (obj.text + int r.offset)
+    if r.symbol == 0 || r.symbol == u32 GLOBALS then {
+      let data = r.symbol != 0
+      if int r.offset >= (if data then obj.bss else literals.len) || sym > obj.bytes.len - 48 then return reject obj
+      let sectionid = if data then maps else local
+      let addend = u64 ((if data then 0 else obj.text) + int r.offset)
       store obj.bytes sym (u64 r.pos)
-      store obj.bytes (sym + 8) (u64 maps << 32 | ADR_PREL_PG_HI21)
+      store obj.bytes (sym + 8) (u64 sectionid << 32 | ADR_PREL_PG_HI21)
       store obj.bytes (sym + 16) addend
       store obj.bytes (sym + 24) (u64 r.pos + 4)
-      store obj.bytes (sym + 32) (u64 maps << 32 | ADD_ABS_LO12_NC)
+      store obj.bytes (sym + 32) (u64 sectionid << 32 | ADD_ABS_LO12_NC)
       store obj.bytes (sym + 40) addend
       sym = sym + 48
     } else {
@@ -161,12 +165,17 @@ fn finish obj ref File, literals str -> bool = {
   if strings > obj.bytes.len - obj.used then return reject obj
   store obj.bytes (sym + 24) (u32 34)
   obj.bytes[sym + 24 + 6] = 1
-  if maps == 3 then {
+  if local == 3 then {
     store obj.bytes (sym + 48) (u32 37)
     obj.bytes[sym + 48 + 6] = 1
     store obj.bytes (sym + 48 + 8) (u64 obj.text)
     obj.bytes[sym + 72 + 4] = 3
     obj.bytes[sym + 72 + 6] = 1
+  }
+  if obj.bss != 0 then {
+    let pos = sym + maps * 24
+    obj.bytes[pos + 4] = 3
+    obj.bytes[pos + 6] = 5
   }
   for i in 1..obj.count + 1 {
     let s = obj.symbols[i]
@@ -186,12 +195,13 @@ fn finish obj ref File, literals str -> bool = {
   store obj.bytes 40 (u64 64)
   store obj.bytes 52 (u16 64)
   store obj.bytes 58 (u16 64)
-  store obj.bytes 60 (u16 5)
+  store obj.bytes 60 (if obj.bss > 0 then u16 6 else u16 5)
   store obj.bytes 62 (u16 4)
   header obj 1 1 1 6 TEXT (obj.text + literals.len) 0 0 0 4
   header obj 2 7 4 0 rel (sym - rel) 24 3 1 8
   header obj 3 18 2 0 sym (strings - sym) 24 4 (1 + maps) 8
   header obj 4 26 3 0 strings obj.used 0 0 0 1
+  if obj.bss > 0 then header obj 5 40 8 3 rel obj.bss 0 0 0 8
   obj.size = strings + obj.used
   true
 }

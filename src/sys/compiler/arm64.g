@@ -12,6 +12,10 @@ type Buffer = rec
   entries int,
   error int
 
+-- Address relocations use zero for literals and one ID beyond
+-- the private symbol table for this object's zero-filled storage.
+const GLOBALS int = 8192
+
 const BAD_TARGET int = 1
 const TOO_BIG int = 2
 const BAD_OPERAND int = 3
@@ -298,8 +302,8 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
     word p (move dst 1)
     return
   }
-  if v.op == ssa.DATA then {
-    relocation p l 0 v.imm dst
+  if v.op == ssa.DATA || v.op == ssa.GLOBAL then {
+    relocation p l (if v.op == ssa.GLOBAL then GLOBALS else 0) v.imm dst
     return
   }
   let a = if v.op == ssa.OVERFLOW then 0 else reload p l l.plan.loc[v.a] 14
@@ -393,7 +397,11 @@ fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
         relocation p l 0 f.name 0
         constant p 1 f.length
         constant p 2 b.site
-        constant p 3 f.reasons[id]
+        let reason = f.reasons[id]
+        if reason % 256 == 13 then {
+          constant p 3 13
+          relocation p l 0 (reason / 256) 4
+        } else constant p 3 reason
       }
       relocation p l l.trap 0 0
     }
@@ -472,7 +480,7 @@ fn relocation p ref Buffer, l ref Layout, symbol int, offset int, dst int = {
   }
   l.refs[l.nr] = Relocation { p.size, symbol, offset, dst }
   l.nr = l.nr + 1
-  if symbol == 0 then {
+  if symbol == 0 || symbol == GLOBALS then {
     word p (adrp dst 0)
     word p (immediate 0x91000000 dst dst 0)
   } else word p 0x94000000

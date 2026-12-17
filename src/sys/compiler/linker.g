@@ -59,6 +59,7 @@ type Link = rec
   ids arr SYMBOLS int,
   count int,
   app int,
+  globals int,
   shared int,
   bss int,
   blocks int,
@@ -355,6 +356,12 @@ fn native l ref Link, obj ref arm64.object.File, literals str -> bool = {
   l.n = l.n + 1
   l.app = l.n
   l.sections[l.n] = Section { kind = TEXT, size = obj.text + literals.len, alignment = 4, count = obj.nr }
+  if obj.bss != 0 then {
+    if obj.bss < 0 || obj.bss > MAX || l.n >= SECTIONS - 1 then return false
+    l.n = l.n + 1
+    l.globals = l.n
+    l.sections[l.n] = Section { kind = BSS, size = obj.bss, alignment = 8 }
+  }
   for i in 1..obj.count + 1 {
     let sym = obj.symbols[i]
     if sym.size < 0 || sym.offset < 0 || sym.size % 4 != 0 || sym.offset % 4 != 0 || sym.size > obj.text - sym.offset then return false
@@ -369,11 +376,11 @@ fn native l ref Link, obj ref arm64.object.File, literals str -> bool = {
   var end = 0
   for i in 0..obj.nr {
     let r = obj.refs[i]
-    if int r.pos < end || int r.pos > obj.text - 4 || r.pos % 4 != 0 || int r.symbol > obj.count then return false
+    if int r.pos < end || int r.pos > obj.text - 4 || r.pos % 4 != 0 || int r.symbol > obj.count && int r.symbol != arm64.GLOBALS then return false
     end = int r.pos + 4
     let word = load u32 obj.bytes (arm64.object.TEXT + int r.pos)
-    if r.symbol == 0 then {
-      if !arm64.valid (int r.dst) || int r.offset >= literals.len || word != arm64.adrp (int r.dst) 0 then return false
+    if r.symbol == 0 || int r.symbol == arm64.GLOBALS then {
+      if !arm64.valid (int r.dst) || int r.offset >= (if r.symbol == 0 then literals.len else obj.bss) || word != arm64.adrp (int r.dst) 0 then return false
       end = end + 4
       if end > obj.text || load u32 obj.bytes (arm64.object.TEXT + end - 4) != arm64.immediate 0x91000000 (int r.dst) (int r.dst) 0 then return false
     } else if !template CALL word || r.offset != 0 then return false
@@ -405,7 +412,7 @@ fn inputs l ref Link, objects str, obj ref arm64.object.File, literals str -> st
 fn targetid l ref Link, s Section, objects str, obj ref arm64.object.File, i int -> int = {
   if s.rel != 0 then return l.ids[s.first + int (load u32 objects (s.rel + i * 24 + 12))]
   let id = int obj.refs[i].symbol
-  if id == 0 || obj.symbols[id].binding < 0 then return 0
+  if id == 0 || id == arm64.GLOBALS || obj.symbols[id].binding < 0 then return 0
   obj.symbols[id].binding
 }
 
@@ -434,6 +441,7 @@ fn mark l ref Link, objects str, obj ref arm64.object.File -> bool = {
       if sym.secid > 0 then enqueue l sym.secid
     }
   }
+  if l.globals != 0 then enqueue l l.globals
   l.sections[l.app].live
 }
 
@@ -564,8 +572,8 @@ fn fix l ref Link, dst view byte, objects str, obj ref arm64.object.File, s Sect
     if s.rel == 0 then {
       let r = obj.refs[i]
       pos = pos + int r.pos
-      if r.symbol == 0 then {
-        let addr = BASE + s.output + obj.text + int r.offset
+      if r.symbol == 0 || int r.symbol == arm64.GLOBALS then {
+        let addr = BASE + (if r.symbol == 0 then s.output + obj.text else l.sections[l.globals].output) + int r.offset
         let hi = instruction (load u32 dst pos) PAGE addr (BASE + pos)
         let lo = instruction (load u32 dst (pos + 4)) ADD addr (BASE + pos + 4)
         if hi == 0 || lo == 0 then return false

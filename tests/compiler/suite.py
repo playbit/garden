@@ -230,7 +230,8 @@ def run(compile):
         "lang." + name for name in ("build_bits", "build_monotime", "build_points",
                                     "comments", "roots_bound_unused", "stacks_literal", "build_trim", "stacks_two",
                                     "tree", "build_link", "build_arr", "build_slices", "build_move", "build_literal_arms",
-                                    "build_match_values", "build_main_pending", "check_only")
+                                    "build_match_values", "build_global_empty", "build_enum_u32_init",
+                                    "build_main_pending", "check_only")
     }
     required.update(("tree.hash_units_a.cc.app.main", "tree.hash_units_b.cc.app.main",
                      "tree.short_cons.cc.app.main", "tree.tree_units.cc.main",

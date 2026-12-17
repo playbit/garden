@@ -56,6 +56,20 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   let error = input.discover data p
   if error.len != 0 then return error
   for i in 1..p.count + 1 { if symbol obj i != i then return "function symbol capacity" }
+  obj.bss = p.bss
+  for i in 1..p.ng + 1 {
+    let g = ref p.globals[i]
+    if g.name == 0 then continue
+    let index = g.name
+    let n = (input.read data index).id
+    if n > pool.bytes.len - pool.n - 8 then return "global name capacity"
+    g.name = pool.n
+    for j in 0..(n + 7) / 8 {
+      store pool.bytes (pool.n + j * 8) (input.read data (index + 1 + j)).imm
+    }
+    pool.bytes[pool.n + n] = 0
+    pool.n = pool.n + n + 1
+  }
   support obj p
   if obj.failed then return "support symbol capacity"
   var f = ssa.Func { }

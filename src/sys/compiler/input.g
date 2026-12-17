@@ -99,6 +99,11 @@ const NULL int = 67
 const PRESENT int = 68
 const LINK_LOAD int = 69
 const LINK_STORE int = 70
+const GLOBAL int = 71
+const GET_GLOBAL int = 72
+const SET_GLOBAL int = 73
+const INIT_GLOBAL int = 74
+const GLOBAL_ADDR int = 75
 const OUT int = 1
 const PANIC int = 2
 const ASSERT int = 3
@@ -139,7 +144,17 @@ type Signature = rec
   params arr 16 int,
   imported bool
 
+type Global = rec
+  ty int,
+  offset int,
+  ready int,
+  name int,
+  slot int
+
 type Program = rec
+  globals arr 129 Global,
+  ng int,
+  bss int,
   count int,
   functions arr 33 Signature,
   general bool,
@@ -330,6 +345,16 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if !fits ty x.imm then return false
   } else if op == LOCAL then {
     if ty == UNIT || s.locals[x.id] != ty then return false
+  } else if p.general && op >= GET_GLOBAL && op <= GLOBAL_ADDR then {
+    if x.id == 0 || x.id > p.ng then return false
+    let g = p.globals[x.id]
+    if op == GLOBAL_ADDR then {
+      if x.imm != g.ty || !reference p.table ty g.ty then return false
+    } else {
+      if ty != g.ty then return false
+      if op == INIT_GLOBAL then return s.entry == 1 && pop s ty
+      if op == SET_GLOBAL then return pop s ty
+    }
   } else if p.general && op == INIT_FIELD then {
     if ty == UNIT || x.id < 1 || x.id > p.table.fields.len || !pop s ty then return false
     s.stack[s.height] = x.id * 256 + ty
@@ -423,6 +448,45 @@ fn check data str -> str = {
   validate data p
 }
 
+-- Place writable roots in a single zero-filled section. A global
+-- with an initialization check has a separate ready byte.
+fn globals data str, p ref Program -> bool = {
+  let n = count data
+  var i = p.table.end
+  while i < n {
+    let x = read data i
+    if x.op != GLOBAL then break
+    i = i + 1
+    if x.id != p.ng + 1 || x.id >= p.globals.len || !layout.valid p.table x.ty then return false
+    let dynamic = layout.dynamic p.table x.ty
+    if if dynamic then x.imm <= 0 || x.imm > STACKS else x.imm != 0 then return false
+    let item = p.table.types[x.ty]
+    p.bss = layout.round p.bss item.alignment
+    let g = ref p.globals[x.id]
+    g.ty = x.ty
+    g.offset = p.bss
+    g.slot = x.imm
+    p.bss = p.bss + (if dynamic then 8 else item.size)
+    if x.site == 2 then {
+      if i == n then return false
+      let name = read data i
+      if name.op != NAME || name.ty != STR || name.id < 1 || name.id > 255 then return false
+      g.name = i
+      g.ready = p.bss
+      p.bss = p.bss + 1
+      i = i + 1
+      for _ in 0..(name.id + 7) / 8 {
+        if i == n || (read data i).op != CHUNK then return false
+        i = i + 1
+      }
+    } else if x.site != 1 then return false
+    if p.bss > 1073741824 then return false
+    p.ng = x.id
+  }
+  p.table.end = i
+  true
+}
+
 -- Discover signatures before checking calls, including forward calls.
 -- Names are data for diagnostics only. A call always uses a numeric ID.
 fn discover data str, p ref Program -> str = {
@@ -431,6 +495,7 @@ fn discover data str, p ref Program -> str = {
   if n > MAX || data.len != 8 + 16 * n then return "bad checked input length"
   p.general = true
   if !layout.read p.table data then return "invalid layout"
+  if !globals data p then return "invalid global"
   for i in p.table.end..n {
     let x = read data i
     if x.op != FN then continue
@@ -496,11 +561,11 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
-    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == LINK_LOAD || op == LINK_STORE || op == ZERO || op == COPY)) && id != 0 then return "bad local id"
+    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op >= GET_GLOBAL && op <= GLOBAL_ADDR || op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR || op == LINK_LOAD || op == LINK_STORE || op == ZERO || op == COPY)) && id != 0 then return "bad local id"
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
     if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
-    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == PARAM)) && x.imm != 0 then return "bad operation metadata"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM)) && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }

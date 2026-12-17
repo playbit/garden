@@ -80,7 +80,12 @@ enum op {
     NULL_REF,
     PRESENT,
     LINK_LOAD,
-    LINK_STORE
+    LINK_STORE,
+    GLOBAL,
+    GET_GLOBAL,
+    SET_GLOBAL,
+    INIT_GLOBAL,
+    GLOBAL_ADDR
 };
 enum intrinsic {
     PUT = 1,
@@ -143,6 +148,8 @@ struct writer {
     uint32_t        unsupported;
     uint32_t        nentry;
     uint32_t        entry[CALLEES];
+    uint32_t        nglobals;
+    uint32_t        globals[RECORDS];
     uint32_t        graph[CALLEES];
     uint32_t        ntypes;
     uint32_t        types[256];
@@ -455,6 +462,19 @@ static bool read_base(struct writer* w, uint32_t n) {
     return record(w, &ck->u->nodes[n], DEREF, wire_type(w, ck->types[t].a), 0, wire_type(w, t));
 }
 
+static uint32_t global_id(struct writer* w, uint32_t tok) {
+    uint32_t d = names_lookup(w->ck, tok);
+    for (uint32_t i = 0; i < w->nglobals; i++)
+        if (w->globals[i] == d)
+            return i + 1;
+    return 0;
+}
+
+static uint32_t global_slot(struct writer* w, uint32_t id) {
+    uint32_t slot = w->st->global_stack[w->globals[id - 1]];
+    return slot == NO_STACK ? 0 : slot + 1;
+}
+
 static bool address(struct writer* w, uint32_t n, uint32_t ref) {
     struct checker*    ck = w->ck;
     const struct node* e = &ck->u->nodes[n];
@@ -464,7 +484,11 @@ static bool address(struct writer* w, uint32_t n, uint32_t ref) {
     switch (e->kind) {
         case N_NAME: {
             uint32_t slot = ck->u->tok_local[e->tok];
-            return slot && slot <= w->depth && w->local[slot]
+            if (!slot) {
+                uint32_t id = global_id(w, e->tok);
+                return id && record(w, e, GLOBAL_ADDR, t, id, wire_type(w, ck->ntype[n]));
+            }
+            return slot <= w->depth && w->local[slot]
                 && record(w, e, ADDR, t, w->local[slot], wire_type(w, ck->ntype[n]));
         }
         case N_FIELD: {
@@ -1180,6 +1204,15 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             return record_binding(w, e, LET, wire_type(w, ck->ntype[e->b]));
         case N_ASSIGN:
             /* As in lang/cexpr.c, evaluate the value before the place. */
+            if (w->program && a->kind == N_NAME && !u->tok_local[a->tok]) {
+                uint32_t id = global_id(w, a->tok);
+                if (!id)
+                    return false;
+                uint32_t t = ck->defs[w->globals[id - 1]].type;
+                uint32_t dest = global_slot(w, id);
+                return (dest ? place_value(w, e->b, dest) : value(w, e->b, t, false))
+                    && record(w, e, SET_GLOBAL, wire_type(w, t), id, 0);
+            }
             if (w->program && a->kind == N_NAME && u->tok_local[a->tok]
                 && u->tok_local[a->tok] <= w->depth)
             {
@@ -1269,6 +1302,10 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                     0,
                     0);
             uint32_t d = names_lookup(ck, e->tok);
+            if (d && ck->defs[d].kind == D_GLOBAL) {
+                uint32_t id = global_id(w, e->tok);
+                return id && record(w, e, GET_GLOBAL, type, id, 0);
+            }
             if (d && ck->defs[d].kind == D_VARIANT)
                 return construct(w, n, type);
             if (!d || ck->defs[d].kind != D_CONST)
@@ -1331,6 +1368,59 @@ static bool expression(struct writer* w, uint32_t n) {
     return ok;
 }
 
+/* The prelude's printer storage belongs to the native print helpers.
+ * Other globals keep the checker's initialization order, including
+ * explicit empty initializers that overwrite an earlier write. */
+static bool collect_globals(struct writer* w) {
+    struct checker* ck = w->ck;
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t d = ck->prog[i];
+        if (ck->defs[d].kind != D_GLOBAL || def_is_prelude(ck, d))
+            continue;
+        if (w->nglobals == RECORDS || wire_type(w, ck->defs[d].type) == UNSUPPORTED)
+            return false;
+        w->globals[w->nglobals++] = d;
+    }
+    return true;
+}
+
+static bool global_layout(struct writer* w) {
+    struct checker* ck = w->ck;
+    for (uint32_t i = 1; i <= w->nglobals; i++) {
+        const struct def*  def = &ck->defs[w->globals[i - 1]];
+        const struct node* e = &ck->u->nodes[def->node];
+        uint32_t           tok = def->tok;
+        w->statement = def->needs_init ? 2 : 1;
+        if (!record(w, e, GLOBAL, wire_type(w, def->type), i, global_slot(w, i)))
+            return false;
+        if (def->needs_init
+            && !text(w, e, NAME, (const uint8_t*)tok_text(ck, tok), tok_len(ck, tok)))
+            return false;
+    }
+    return true;
+}
+
+static bool initialize_globals(struct writer* w) {
+    struct checker* ck = w->ck;
+    w->instance = 0;
+    for (uint32_t i = 1; i <= w->nglobals; i++) {
+        const struct def*  def = &ck->defs[w->globals[i - 1]];
+        const struct node* e = &ck->u->nodes[def->node];
+        uint32_t           slot = global_slot(w, i);
+        enum kind          t = wire_type(w, def->type);
+        if (!e->b && !slot && !def->needs_init)
+            continue;
+        if (e->b) {
+            if (!(slot ? place_value(w, e->b, slot) : value(w, e->b, def->type, false)))
+                return false;
+        } else if (!record(w, e, ZERO, t, slot, 0))
+            return false;
+        if (!record(w, e, INIT_GLOBAL, t, i, 0))
+            return false;
+    }
+    return true;
+}
+
 static bool function(struct writer* w, uint32_t d, uint32_t id) {
     struct checker*    ck = w->ck;
     const struct node* fn = &ck->u->nodes[ck->defs[d].node];
@@ -1364,6 +1454,11 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
                 w, &ck->u->nodes[p], PARAM, wire_type(w, g ? type_subst(ck, t, bindings) : t)))
             return false;
         list = ck->types[list].b;
+    }
+    if (w->program && id == 1) {
+        if (!initialize_globals(w))
+            return false;
+        w->instance = g;
     }
     uint32_t start = w->count;
     if (!(result == UNIT ? body(w, fn->c, true) : value(w, fn->c, w->result, false)))
@@ -1448,15 +1543,12 @@ static int export_program(
             fputs("unsupported native input: expected parameterless entry\n", stderr);
             return 1;
         }
-        for (uint32_t i = 0; i < ck->prog_count; i++) {
-            const struct def* def = &ck->defs[ck->prog[i]];
-            if (def->kind == D_GLOBAL && ck->u->nodes[def->node].b) {
-                fputs("unsupported native input: global initializer\n", stderr);
-                return 1;
-            }
-        }
         w.st = st;
         w.ntypes = AGGREGATE;
+        if (!collect_globals(&w)) {
+            fputs("unsupported native input: global layout or capacity\n", stderr);
+            return 1;
+        }
         w.graph[0] = inst_of_def((void*)(co + 1), ck->root);
         w.entry[w.nentry++] = ck->root;
     } else {
@@ -1489,7 +1581,7 @@ static int export_program(
         }
     }
     uint32_t ops = w.count;
-    if (program && !layout(&w)) {
+    if (program && (!layout(&w) || !global_layout(&w))) {
         fputs("unsupported native input: layout or capacity\n", stderr);
         return 1;
     }

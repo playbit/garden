@@ -93,7 +93,7 @@ void app_print_bool(int64_t value) {
 
 /* As in fail_line in lang/emit.c. Return to the generated BRK so the
  * fault's ELR names the check. A conversion carries the destination type. */
-void app_failure(const uint8_t* name, int64_t length, int64_t statement, int64_t kind) {
+void app_failure(const uint8_t* name, int64_t length, int64_t statement, int64_t kind, const uint8_t* global) {
     app_print_bytes(name, length);
     text(":");
     app_print_int(statement);
@@ -108,6 +108,15 @@ void app_failure(const uint8_t* name, int64_t length, int64_t statement, int64_t
         case 10:           text(" try failed\n"); break;
         case 11:           text(" link to its own field\n"); break;
         case 12:           text(" link out of range\n"); break;
+        case 13: {
+            text(" global ");
+            size_t n = 0;
+            while (n < 255 && global[n])
+                ++n;
+            app_print_bytes(global, n);
+            text(" used before initialization\n");
+            break;
+        }
         case 4 + 256 * 1:  text(" int out of range\n"); break;
         case 4 + 256 * 2:  text(" byte out of range\n"); break;
         case 4 + 256 * 6:  text(" i32 out of range\n"); break;

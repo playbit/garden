@@ -180,3 +180,20 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   put s addr
   true
 }
+
+fn global_value f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let g = p.globals[op.id]
+  let base = emit f s { op = GLOBAL, ty = PTR, imm = g.offset }
+  var flag = 0
+  if g.ready > 0 then {
+    flag = emit f s { op = GLOBAL, ty = PTR, imm = g.ready }
+    if op.op != input.INIT_GLOBAL then guard f s (read f s flag BOOL) true (13 + 256 * g.name)
+  }
+  let dynamic = layout.dynamic p.table g.ty
+  if op.op == input.INIT_GLOBAL || op.op == input.SET_GLOBAL then {
+    let value = take s
+    if dynamic then store_value f s base value else if !assign f s p base g.ty value s.extra[s.count] then return false
+    if flag != 0 && op.op == input.INIT_GLOBAL then store_value f s flag (emit f s { op = CONST, ty = BOOL, imm = 1 })
+  } else if dynamic then put s (read f s base PTR) else if op.op == input.GLOBAL_ADDR then put s base else fetch f s p.table base g.ty
+  true
+}

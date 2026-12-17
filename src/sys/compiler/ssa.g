@@ -101,6 +101,7 @@ const SPAN int = 37
 const NEXT int = 38
 const RESOLVE int = 39
 const DISTANCE int = 40
+const GLOBAL int = 41
 const PATHS int = 2 * input.LOCALS + 1
 
 -- Slot zero is the current memory definition. Bindings that survive
@@ -660,6 +661,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       put s dstaddr
     } else if k == input.BREAK || k == input.CONTINUE then {
       if !escape f s (k == input.BREAK) then return "missing loop"
+    } else if k >= input.GET_GLOBAL && k <= input.GLOBAL_ADDR then {
+      if !aggregate.global_value f s p op then return "global capacity"
     } else if k == input.NULL then {
       let ptr = emit f s { op = CONST, ty = PTR }
       if layout.wide p.table op.ty then putwide s ptr (aggregate.literal f s 0) else put s ptr
@@ -867,6 +870,7 @@ fn validtype f ref Func, v Value -> bool = {
   if k == ELEMENT || k == SPAN then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0
   if k == READ then return f.entry == 0 && x == PTR && f.values[v.c].ty == MEM && (input.scalar t || t == PTR)
   if k == UPDATE then return f.entry == 0 && x == PTR && (input.scalar y || y == PTR) && f.values[v.d].ty == MEM && t == MEM
+  if k == GLOBAL then return f.entry == 0 && t == PTR && v.imm >= 0
   if k == DATA then return f.entry == 0 && t == PTR && v.imm >= 0
   if k == EXTEND then return t == INT && (x == I32 || x == BYTE)
   if k == SECOND then return t == INT && x == PTR && f.values[v.a].op == CALL
