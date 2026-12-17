@@ -1572,7 +1572,7 @@ fn blending = {
       }
     }
   }
-  ui.para "All modes blend in extended Display P3. The opacity control fades both discs together." caption
+  ui.para "All modes blend in extended Display P3. Opacity fades the front layer as a group." caption
 }
 
 fn blendswatch mode std.scene.Blend, label str = {

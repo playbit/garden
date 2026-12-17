@@ -511,8 +511,8 @@ def glass(name, said):
     # The first four panes are each over stripes 16 wide, red, white, blue and black (src/sys/ui_gallery.g, stripes),
     # which begin 16 above the pane and 16 left of it. 49 pixels of a pane's middle row from 40 in go from the middle of
     # a black stripe to the middle of a blue one, over a red and a white. Blurred by 2 units they have the stripes' own
-    # white and black, 765 apart; by 8, 24 and 64 they are nearer and nearer, 402, 25 and 10 as built; and by 64 they
-    # are a light grey, 651 to 661, which no stripe is and nothing drawn in place of the picture would be. The 64
+    # white and black, 765 apart; by 8, 24 and 64 they are nearer and nearer, 506, 24 and 13 as built; and by 64 they
+    # are a light grey, 579 to 592, which no stripe is and nothing drawn in place of the picture would be. The 64
     # pixels above that pane are the stripes: a white and a black.
     under = [spread(name, round(float(f[0])) + 40, round(float(f[1])) + 32, 49) for f in found[:4]]
     apart = [u[2] for u in under]
@@ -522,7 +522,7 @@ def glass(name, said):
     # The bar of glass is over the top of a list, where the list is, and stays there. The list's first row has a red
     # dot 12 across, its middle 14 in and 12 down, and its second row a blue one. The bar says its text over the dot's
     # middle; the pixel 13 in and 6 down is over the dot's edge and above the text, and through the glass, which blurs
-    # by 6, it is redder than blue by 21 of 255 over the first row and bluer than red by 24 over the second. A wheel's
+    # by 6, it is redder than blue by 38 of 255 over the first row and bluer than red by 41 over the second. A wheel's
     # turn by a row's 24 units has the second row under the bar.
     bx, by = round(float(found[7][0])), round(float(found[7][1]))
     lists = [(round(float(x)), round(float(y))) for x, y in LIST.findall(tree)]
