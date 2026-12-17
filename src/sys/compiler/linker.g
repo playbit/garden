@@ -731,6 +731,7 @@ fn flat l ref Link, dst view byte, objects str, obj ref arm64.object.File, liter
 
 -- Init sends the three addresses and the digest of the verified
 -- runtime. The bytes stay with init and are mapped by Bedrock.
+-- Checked rows follow the asset manifest in the app's literal pool.
 fn linked l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, target input.Target, addrs str, digest str, supplied Metadata -> str = {
   l.size = 0
   if l.n != 0 || !descriptor target then return "bad target"
@@ -744,6 +745,7 @@ fn linked l ref Link, dst view byte, objects str, obj ref arm64.object.File, lit
     if obj.assets < 0 || obj.assets > literals.len || supplied.assets.len != 0 then return "bad asset manifest"
     meta.assets = literals[0..obj.assets]
   }
+  if obj.spaces != 0 && (obj.spaces < 0 || obj.spaces > literals.len - obj.assets || meta.spaces.len != 0 || meta.writer || obj.writer) then return "bad namespace table"
   if !metadata meta || obj.writer && !meta.writer then return "bad metadata"
   let why = inputs l objects obj literals
   if why.len != 0 then return why
@@ -753,6 +755,7 @@ fn linked l ref Link, dst view byte, objects str, obj ref arm64.object.File, lit
   if n == 0 then return "invalid image size"
   var flags = if meta.writer then 1 else 0
   if meta.spaces.len != 0 then flags = BASE + l.shared - meta.spaces.len
+  if obj.spaces != 0 then flags = BASE + l.sections[l.app].output + obj.text + obj.assets
   if meta.assets.len != 0 then flags = flags + 2
   let declaration = intern l "cell_binary_flags"
   l.symbols[declaration].value = u64 flags

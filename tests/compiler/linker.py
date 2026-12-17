@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 
+import catalog
 import hello
 import runtime
 import suite
@@ -103,7 +104,8 @@ def verify(image, table, target, page, expected_flags=0):
 def compare(peer, target, path, objects, page, abi=False, *, web=False):
     source = path.read_bytes()
     writer = any(source[i] == 71 and source[i+2:i+4] == b"\3\0" for i in range(8, len(source), 16))
-    image = link(peer, target, source, bundle(objects), page, abi=abi, writer=writer)
+    spaces = next((i for i in range(8, len(source), 16) if source[i] == 88), 0)
+    image = link(peer, target, source, bundle(objects), page, abi=abi, writer=writer and not spaces)
     obj = test.request(peer, target, source, mode=7 if abi else 9)
     control_input = [d or obj for d in objects]
     expected, table = control(control_input, page, web)
@@ -119,7 +121,13 @@ def compare(peer, target, path, objects, page, abi=False, *, web=False):
         size, = struct.unpack_from("<I", source, assets + 4)
         ids = b"".join(source[j + 8:j + 16] for j in range(assets + 16, assets + 16 + 2 * size, 16))
         assert image.endswith(ids + b"GRNAS02\0" + struct.pack("<II", size // 32, 0) + trailer)
-    verify(image, table, target, page, writer + (2 if assets else 0))
+    flags = writer
+    if spaces:
+        flags = table["cell_binary_flags"][0] & ~2
+        size, = struct.unpack_from("<I", source, spaces + 4)
+        access = b"".join(source[j + 8:j + 16] for j in range(spaces + 16, spaces + 16 + 2 * size, 16))
+        assert flags >= BASE and image[flags - BASE:flags - BASE + size] == access[:size]
+    verify(image, table, target, page, flags + (2 if assets else 0))
     return image, table
 
 
@@ -338,7 +346,7 @@ def check(peer):
         image, table = compare(peer, target, path, files, page)
         other, _ = compare(peer, web, path, web_files, web_page, web=True)
         assert image[20:56] != other[20:56]
-        if name in suite.MIGRATIONS:
+        if name in suite.MIGRATIONS or name in catalog.CASES:
             (DIR / f"{name}.bin").write_bytes(image)
         elif row["status"] == "ran" and suite.restart(row["expected"]):
             binary = DIR / f"{name}.bin"
@@ -347,6 +355,7 @@ def check(peer):
         elif row["status"] == "ran":
             addr, size = table["cell_main"]
             suite.output(run(name, image), row["expected"], (addr, addr + size))
+    catalog.run(DIR)
     suite.upgrade({name: [DIR / (name + ".bin")] for name in suite.MIGRATIONS})
     print("N6 flat links per profile", counts["linked"] + counts["ran"], "ran on Mac", counts["ran"],
           "outside the accepted subset", counts["unsupported"])

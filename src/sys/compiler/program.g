@@ -49,8 +49,10 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
   p.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
   p.ready = object.symbol obj "app_root_ready"
+  p.argument = object.symbol obj "app_argument"
   p.start = object.symbol obj "app_child"
   p.forkcell = object.symbol obj "app_cell_spawn"
+  p.spawnprog = object.symbol obj "app_program"
   p.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
   p.newtask = object.symbol obj "app_coro_spawn"
   p.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
@@ -100,6 +102,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   obj.bss = p.bss
   if p.catalog > 0 then {
     for i in 0..18 { store obj.catalog (8 * i) (input.read data (p.catalog + i)).imm }
+    if load u16 obj.catalog 74 != u16 (4 * p.direction) then return "wrong program direction"
     if !linker.metadata { program = obj.catalog[0..140] } then return "bad metadata"
   }
   if p.assets > 0 then {
@@ -117,13 +120,35 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
     p.builtin[input.REGISTER_BLOBS] = object.symbol obj "app_assets"
     p.builtin[input.GET_BLOB] = object.symbol obj "app_blob"
   }
+  if p.spaces > 0 then {
+    obj.spaces = p.space_len
+    ssa.extend pool (obj.spaces + 7)
+    for i in 0..(obj.spaces + 7) / 8 {
+      store pool.bytes (pool.n + 8 * i) (input.read data (p.spaces + i)).imm
+    }
+    let spec = pool.bytes[pool.n..pool.n + obj.spaces]
+    var entries = 1
+    for i in 2..p.count + 1 { if p.functions[i].child != 0 then entries = i + 1 }
+    if !linker.access spec || int (load u32 spec 4) != entries then return "bad namespace table"
+    for i in 1..entries { if load u64 spec (8 + i * 8) != 0 then return "bad child access" }
+    let reads = load u32 spec 8
+    if reads & 1 == 0 || load u32 spec 12 != 1 then return "bad namespace access"
+    for i in 1..p.ng + 1 {
+      if reads & u32 1 << u32 p.globals[i].space == 0 then return "unbound root"
+    }
+    pool.n = pool.n + obj.spaces
+    if p.last_bound > 0 then {
+      p.snapshot = object.symbol obj "app_snapshot_begin"
+      p.release_snapshot = object.symbol obj "app_snapshot_end"
+    }
+  }
   for i in 1..p.ng + 1 {
     let g = ref p.globals[i]
     if g.name == 0 then continue
     if g.schema != 0 && p.rootread == 0 then {
       p.rootread = object.symbol obj "app_root_read"
       p.commit = object.symbol obj "app_commit"
-      obj.writer = true
+      obj.writer = obj.spaces == 0
     }
     let index = g.name
     let n = g.length

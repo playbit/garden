@@ -631,6 +631,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     let sig = ref p.functions[entry]
     var slot = 0
     for j in 0..sig.n {
+      if p.general && entry == 1 then break
       let ty = sig.params[j]
       s.path.slots[j + 1] = emit f s { op = ARG, ty = (if ty == input.PAIR then INT else if ty == input.STR || ty >= layout.FIRST then PTR else ty), imm = slot }
       slot = slot + 1
@@ -658,9 +659,23 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if !invoke f s p.builtin[input.REGISTER_BLOBS] 3 input.UNIT then return "asset registration"
   }
   if boot != 0 && !tasks.children f s p boot then return "child dispatch capacity"
+  if boot != 0 && p.direction != 0 then {
+    put s boot
+    put s (aggregate.literal f s p.direction)
+    if !invoke f s p.argument 2 input.CAP then return "program argument capacity"
+    s.path.slots[1] = take s
+  }
   if entry == 1 && p.rootread != 0 then {
     for j in 1..p.ng + 1 {
-      if p.globals[j].schema != 0 && !aggregate.root f s p j (-1) then return "root load capacity"
+      if p.globals[j].schema != 0 && p.globals[j].space == 0 && !aggregate.root f s p j (-1) then return "root load capacity"
+    }
+    if p.last_bound != 0 then {
+      put s boot
+      if !invoke f s p.snapshot 1 input.UNIT then return "snapshot capacity"
+      for j in 1..p.ng + 1 {
+        if p.globals[j].space != 0 && !aggregate.root f s p j (-1) then return "bound root load capacity"
+      }
+      if !invoke f s p.release_snapshot 0 input.UNIT then return "snapshot capacity"
     }
   }
   if p.general then {
@@ -766,8 +781,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       } else put s (emit f s { op = EXTEND, ty = INT, a = a })
     } else if k == input.ROOT_START then {
       put s boot
-      if !invoke f s p.ready 1 input.UNIT then return "entry call capacity"
-    } else if k == input.SPAWN_CELL then {
+      put s (aggregate.literal f s p.direction)
+      if !invoke f s p.ready 2 input.UNIT then return "entry call capacity"
+    } else if k == input.SPAWN_CELL || k == input.SPAWN_PROG then {
       if !tasks.forkcell f s p op then return "cell spawn"
     } else if k == input.SPAWN then {
       if !tasks.start f s p op then return "coroutine spawn"

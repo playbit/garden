@@ -12,6 +12,7 @@ import re
 import subprocess
 import tempfile
 
+import catalog
 import hello
 
 OUT = hello.BUILD / "suite"
@@ -419,7 +420,7 @@ def test(case, compile, row):
     obj = path.with_suffix(".o")
     obj.write_bytes(compile(path.read_bytes()))
     elf = hello.link(obj)
-    if case.name in MIGRATIONS:
+    if case.name in MIGRATIONS or case.name in catalog.CASES:
         for compiled in [control(case), elf]:
             subprocess.run([hello.LLVM / "llvm-objcopy", "-O", "binary", compiled, compiled.with_suffix(".bin")], check=True)
         return "linked"
@@ -447,7 +448,7 @@ def run(compile):
     rows = {}
     for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *memory(), *tasks(), *layouts(), *scale()]:
         assert case.name not in rows, case
-        row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output) or case.name in MIGRATIONS)
+        row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output) or case.name in MIGRATIONS or case.name in catalog.CASES)
         if case.output:
             row["expected"] = case.output
         try:
@@ -458,6 +459,10 @@ def run(compile):
     if all(rows[name]["status"] == "linked" for name in MIGRATIONS):
         upgrade({name: [OUT / (name + suffix) for suffix in (".control.bin", ".bin")]
                  for name in MIGRATIONS}, rows)
+    if all(rows[name]["status"] == "linked" for name in catalog.CASES):
+        catalog.run(OUT, control=True)
+        for name in catalog.CASES:
+            rows[name].update(status="ran", scenario="programs")
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
     for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "tasks", "layout", "scale"):
@@ -491,6 +496,7 @@ def run(compile):
     required.update(("lang.build_const_rec", "lang.build_decode_link", "src.tests.math.main"))
     required.update(("src.tests.actors.main", "src.tests.ride_share.main",
                      "src.tests.ride_two.main", "src.tests.room.main"))
+    required.update(catalog.CASES)
     required.update(MIGRATIONS)
     required.update(("lang.build_persist_link", "lang.build_enum_u32", "lang.persist",
                      "src.tests.slice_user.main", "src.tests.slice_user_old.main"))
@@ -502,6 +508,7 @@ def run(compile):
     required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
     required.update(("lang.build_blank", "lang.suspends", "lang.stacks_sinks", "tree.tree_full.cc.a.b.main",
                      "src.tests.memory.main", "src.tests.slice_bench.main"))
+    required.add("lang.build_spawn_prog_word")
     required.update(("lang.build_prog", "lang.build_prog_pin"))
     required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))

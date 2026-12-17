@@ -22,6 +22,7 @@ enum state {
     RECEIVING,
     AWAITING,
     SELECT,
+    RESOLVING,
     STARTING,
     WAIT_CELL,
     DONE
@@ -132,7 +133,7 @@ static void ready(uint32_t id) {
             t->deadline = 0;
         }
     }
-    if (t->state == STARTING || t->state == WAIT_CELL)
+    if (t->state == RESOLVING || t->state == STARTING || t->state == WAIT_CELL)
         --watchers;
     t->state = READY;
     push(&runnable, id);
@@ -230,6 +231,22 @@ void app_forget_cell(uint64_t h) {
 static bool pulls(void);
 static void channel_event(const struct sys_event* e);
 
+static bool program_reply(const struct sys_event* e) {
+    if (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED)
+        return false;
+    for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
+        struct task* t = &tasks[i];
+        if (t->state != RESOLVING || t->child != e->endpoint)
+            continue;
+        t->word = (uint64_t)SYS_E_INVALID;
+        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof t->word && !e->ncaps)
+            memcpy(&t->word, e->payload, sizeof t->word);
+        ready(i);
+        return true;
+    }
+    return false;
+}
+
 static void notices(void) {
     const struct sys_event* e;
     while ((e = cell_event_next())) {
@@ -250,7 +267,7 @@ static void notices(void) {
                 ready(i);
                 break;
             }
-        } else
+        } else if (!program_reply(e))
             channel_event(e);
         cell_event_done();
     }
@@ -843,10 +860,10 @@ void app_wait_until(int64_t deadline) {
 const uint32_t cell_starts_itself = 1;
 void           app_call_child(uint64_t entry, const uint64_t args[4]);
 
-void app_root_ready(const struct sys_boot_info* boot) {
+void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
     if (boot->entry)
         fail("spawn: no such entry\n");
-    if (boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
+    if (!direction && boot->boot_cap && cell_cap_drop(boot->boot_cap) < 0)
         fail("drop boot\n");
     cell_ready();
 }
@@ -863,6 +880,29 @@ static int64_t import_end(uint64_t cap, enum kind kind) {
     ch->rx = (int64_t)cap;
     ch->writers = 0;
     return ends.rx;
+}
+
+/* A native peer is passed by the launcher. A program child instead
+ * consumes a typed first message with an all-zero placeholder. */
+int64_t app_argument(const struct sys_boot_info* boot, uint64_t direction) {
+    enum kind kind = direction == 1 ? TX : RX;
+    uint64_t  cap = boot->boot_cap;
+    if (boot->entry || (direction != 1 && direction != 2))
+        fail("entry: unexpected program argument\n");
+    if (cap) {
+        if (!(boot->boot_rights & (kind == TX ? SYS_RIGHT_SEND : SYS_RIGHT_RECV)))
+            fail("entry: wrong native peer\n");
+    } else {
+        const struct sys_event* e = cell_event_next();
+        const uint64_t          zero = 0;
+        if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint || e->size != sizeof zero
+            || memcmp(e->payload, &zero, sizeof zero) || e->ncaps != 1 || (int64_t)e->caps[0] <= 0
+            || e->entry_kinds != (kind == TX ? SYS_ENTRY_WRITER : SYS_ENTRY_READER))
+            fail("entry: invalid program argument\n");
+        cap = e->caps[0];
+        cell_event_done();
+    }
+    return import_end(cap, kind);
 }
 
 void app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t shape, uint64_t entry) {
@@ -897,6 +937,28 @@ void app_child(const struct sys_boot_info* boot, uint64_t tag, uint64_t shape, u
 
 /* Stage only the capabilities of the consumed arguments. Before
  * CELL_FORK succeeds, every staged handle still belongs here. */
+static struct sys_attachment stage_end(int64_t h, uint32_t k, struct channel** moved) {
+    enum kind       kind = k == 1 ? TX : RX;
+    struct channel* ch = channel_of(h, kind);
+    if (!ch)
+        fail("spawn: bad channel argument\n");
+    int64_t*  own = k == 1 ? &ch->tx : &ch->rx;
+    uint32_t* refs = k == 1 ? &ch->writers : &ch->readers;
+    if (!*own)
+        fail("spawn: an argument's channel is closed here and cannot be passed on\n");
+    int64_t cap = *own;
+    if (--*refs) {
+        cap = cell_cap_clone(cap, (k == 1 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV) | SYS_RIGHT_DELEGATE);
+        if (cap == SYS_E_FULL)
+            fail("channel: Bedrock has no room to transfer the channel value\n");
+        if (cap <= 0)
+            fail("spawn: Bedrock refused a clone\n");
+    } else
+        *own = 0;
+    *moved = ch;
+    return (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+}
+
 static int64_t fork_child(uint64_t tag, uint64_t shape, uint64_t args[4]) {
     static struct sys_attachment caps[4];
     uint32_t                     n = shape & 7, count = 0;
@@ -907,26 +969,8 @@ static int64_t fork_child(uint64_t tag, uint64_t shape, uint64_t args[4]) {
             continue;
         int64_t h = (int64_t)args[i];
         args[i] = 0;
-        enum kind       kind = k == 1 ? TX : RX;
-        struct channel* ch = channel_of(h, kind);
-        if (!ch)
-            fail("spawn: bad channel argument\n");
-        int64_t*  own = k == 1 ? &ch->tx : &ch->rx;
-        uint32_t* refs = k == 1 ? &ch->writers : &ch->readers;
-        if (!*own)
-            fail("spawn: an argument's channel is closed here and cannot be passed on\n");
-        int64_t cap = *own;
-        if (--*refs) {
-            cap = cell_cap_clone(
-                cap, (k == 1 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV) | SYS_RIGHT_DELEGATE);
-            if (cap == SYS_E_FULL)
-                fail("channel: Bedrock has no room to transfer the channel value\n");
-            if (cap <= 0)
-                fail("spawn: Bedrock refused a clone\n");
-        } else
-            *own = 0;
-        moved[count] = ch;
-        caps[count++] = (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+        caps[count] = stage_end(h, k, &moved[count]);
+        ++count;
     }
     int64_t h = cell_fork_attached(
         tag, n ? args : NULL, n * sizeof(*args), count ? caps : NULL, count, NULL);
@@ -946,17 +990,8 @@ struct optional_cell {
     int64_t  h;
 };
 
-/* CELL_FORK admits an existing child's start even if its Task gets
- * canceled before READY. No namespace bindings or boot grant here. */
-struct optional_cell app_cell_spawn(
-    uint64_t tag, uint64_t shape, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
-    cell_assert(tag > 1 && (shape & 7) <= 4);
-    static uint64_t args[4];
-    args[0] = a;
-    args[1] = b;
-    args[2] = c;
-    args[3] = d;
-    int64_t h = fork_child(tag, shape, args);
+/* Cancellation cannot withdraw an admitted start before READY. */
+static struct optional_cell start_result(int64_t h) {
     if (h == SYS_E_BUSY)
         return (struct optional_cell){ 0 };
     if (h <= 0)
@@ -968,6 +1003,83 @@ struct optional_cell app_cell_spawn(
     ++watchers;
     dispatch();
     return (struct optional_cell){ 1, h };
+}
+
+struct optional_cell app_cell_spawn(
+    uint64_t tag, uint64_t shape, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    cell_assert(tag > 1 && (shape & 7) <= 4);
+    static uint64_t args[4];
+    args[0] = a;
+    args[1] = b;
+    args[2] = c;
+    args[3] = d;
+    return start_result(fork_child(tag, shape, args));
+}
+
+/* A hit returns immediately. On a miss, resolution can give us a
+ * private reply endpoint. Resolve before staging any handles. Another
+ * coroutine may use all static syscall buffers while we wait. */
+static int64_t resolve_program(const uint8_t* code, const uint8_t* boot) {
+    static struct sys_program_key key;
+    memcpy(key.code, code, sizeof key.code);
+    memcpy(key.boot, boot, sizeof key.boot);
+    int64_t r = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&key, 0, 0, 0, 0, 0);
+    if (r <= 0)
+        return r;
+    struct task* t = &tasks[current];
+    t->state = RESOLVING;
+    t->child = (uint64_t)r;
+    ++watchers;
+    cell_msg_recv(r, 1);
+    dispatch();
+    if (cell_cap_drop(r) < 0)
+        fail("spawn: drop program reply\n");
+    return (int64_t)t->word;
+}
+
+/* Program identity is a full digest plus the independently checked
+ * boot type. Bound names are copied verbatim, including their NULs.
+ * A refused start still consumes the supplied endpoint. */
+struct optional_cell app_program(
+    const uint8_t* code, const uint8_t* metadata, uint64_t bytes, int64_t end, uint64_t direction) {
+    static struct sys_cell_spawn request;
+    static uint8_t               names[SYS_NAMESPACE_SLOTS * SYS_NAMESPACE_NAME];
+    static struct sys_attachment attachment;
+    static uint64_t              placeholder;
+    const uint32_t               header = 32 + SYS_SPAWN_WORD_MAX;
+    if (bytes < header || bytes - header > sizeof names || (bytes - header) % SYS_NAMESPACE_NAME
+        || metadata[header - 1] || (direction != 1 && direction != 2))
+        fail("spawn: malformed program interface\n");
+    int64_t resolved = resolve_program(code, metadata);
+    if (resolved && resolved != SYS_E_UNSUPPORTED) {
+        if (!app_local_drop(end))
+            fail("spawn: invalid program argument\n");
+        return (struct optional_cell){ 0 };
+    }
+    memset(&request, 0, sizeof request);
+    memcpy(request.key.code, code, 32);
+    memcpy(request.key.boot, metadata, 32);
+    memcpy(request.name, metadata + 32, SYS_SPAWN_WORD_MAX);
+    request.slot = SYS_CELL_ANY;
+    request.names_count = (bytes - header) / SYS_NAMESPACE_NAME;
+    if (request.names_count) {
+        memcpy(names, metadata + header, bytes - header);
+        request.names = (uintptr_t)names;
+    }
+    struct channel* moved;
+    attachment = stage_end(end, direction, &moved);
+    request.payload = (uintptr_t)&placeholder;
+    request.bytes = sizeof placeholder;
+    request.caps = (uintptr_t)&attachment;
+    request.ncaps = 1;
+    int64_t h = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&request, sizeof request, 0, 0, 0, 0);
+    if (h > 0)
+        moved->shared = true;
+    else if (cell_cap_drop((int64_t)attachment.handle) < 0)
+        fail("spawn: drop refused channel\n");
+    if (h == SYS_E_INVALID || h == SYS_E_RIGHTS || h == SYS_E_FULL)
+        return (struct optional_cell){ 0 };
+    return start_result(h);
 }
 
 int64_t app_wait_cell(uint64_t h, uint64_t* code) {

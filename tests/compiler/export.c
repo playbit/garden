@@ -99,9 +99,11 @@ enum op {
     VARIANT_TAG = 82,
     ASSETS = 86,
     PROGRAM = 87,
+    SPACES = 88,
     SPAWN = 95,
     SPAWN_CELL,
-    ROOT_START
+    ROOT_START,
+    SPAWN_PROG
 };
 enum intrinsic {
     PUT = 1,
@@ -231,6 +233,9 @@ struct writer {
     uint32_t        ntypes;
     uint32_t        types[256];
     struct stacks*  st;
+    uint32_t        direction;
+    uint32_t        last_child;
+    struct hasher*  hs;
     uint8_t (*blobs)[32];
     uint32_t       blob_count;
     const uint8_t* named;
@@ -340,7 +345,7 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
     if (ck->types[t].kind == TY_TASK)
         return ck->types[t].a == TY_UNIT || ck->types[t].a == TY_INT ? CAP : UNSUPPORTED;
     if (ck->types[t].kind == TY_WCHAN || ck->types[t].kind == TY_RCHAN)
-        return ck->types[t].a == TY_INT ? CAP : UNSUPPORTED;
+        return ck->types[t].a == TY_INT || ck->types[t].a == TY_U64 ? CAP : UNSUPPORTED;
     if (ck->types[t].kind == TY_CAP)
         return ck->types[t].a == CAP_MEMORY || ck->types[t].a == CAP_ANY ? CAP : UNSUPPORTED;
     /* Passing opt cap Memory to opt cap Any preserves tag and payload. */
@@ -1181,9 +1186,9 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t depth = channel_depth(ck, e - nodes);
         uint32_t t = ck->ntype[e - nodes];
         uint32_t tx = ck->types[ck->types[t].a].a;
-        bool shared = !place_private(w->st, e - nodes) && depth <= SYS_CHANNEL_DEPTH;
-        return ck->types[tx].a == TY_INT && depth <= CO_CHANNEL_BYTES_MAX / 8
-            && record(w, e, LITERAL, INT, 0, depth)
+        bool     shared = !place_private(w->st, e - nodes) && depth <= SYS_CHANNEL_DEPTH;
+        return (ck->types[tx].a == TY_INT || ck->types[tx].a == TY_U64)
+            && depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
             && record(w, e, BUILTIN, type, shared ? WIRE_CHANNEL : CHANNEL_PAIR, 1);
     }
     if (!strcmp(name, "yield"))
@@ -1468,6 +1473,8 @@ static bool direct(
         w->graph[i] = g;
         w->entry[w->nentry++] = d;
     }
+    if (op == SPAWN_CELL && w->last_child < i + 1)
+        w->last_child = i + 1;
     uint32_t list = ck->types[ck->defs[d].type].a;
     for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
         if (!list)
@@ -1481,6 +1488,43 @@ static bool direct(
         list = ck->types[list].b;
     }
     return !list && record(w, e, op, type, i + 1, count_list(ck, e->b) + 8 * shape);
+}
+
+/* The target may be a dynamic prog value. Supply the expected
+ * structural hash independently. The name and optional bindings have
+ * their fixed ABI widths, including NUL. Only Bedrock maps these names
+ * to the target program's published namespace numbers. */
+static bool spawn_program(struct writer* w, uint32_t n) {
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    const struct node* e = &nodes[n];
+    uint32_t           call = e->a, head = nodes[call].a, word = spawn_name_node(ck, n);
+    uint32_t           end = word ? nodes[word].next : nodes[call].b;
+    uint32_t           arg = ck->types[ck->ntype[head]].a;
+    const struct type* ty = &ck->types[arg];
+    if (!end || (ty->kind != TY_WCHAN && ty->kind != TY_RCHAN)
+        || (ty->a != TY_INT && ty->a != TY_U64))
+        return false;
+    uint32_t direction = ty->kind == TY_WCHAN ? 1 : 2;
+    uint8_t  metadata[32 + SYS_SPAWN_WORD_MAX + SYS_NAMESPACE_SLOTS * SYS_NAMESPACE_NAME] = { 0 };
+    if (hash_boot_type(w->hs, ck, arg, metadata) != HASH_OK)
+        return false;
+    if (word) {
+        uint32_t tok = nodes[word].tok, len = tok_len(ck, tok);
+        if (len < 2 || len - 2 >= SYS_SPAWN_WORD_MAX)
+            return false;
+        memcpy(metadata + 32, tok_text(ck, tok) + 1, len - 2);
+    }
+    uint32_t size = 32 + SYS_SPAWN_WORD_MAX;
+    for (uint32_t p = e->b; p; p = nodes[p].next) {
+        uint32_t tok = nodes[p].tok, len = tok_len(ck, tok);
+        if (len >= SYS_NAMESPACE_NAME || size + SYS_NAMESPACE_NAME > sizeof metadata)
+            return false;
+        memcpy(metadata + size, tok_text(ck, tok), len);
+        size += SYS_NAMESPACE_NAME;
+    }
+    return expression(w, head) && text(w, e, STRING, STR, metadata, size) && expression(w, end)
+        && transfer(w, end) && record(w, e, SPAWN_PROG, wire_type(w, ck->ntype[n]), 0, direction);
 }
 
 /* The low three bits hold the argument count. Each following pair
@@ -2450,7 +2494,9 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             if (!w->program)
                 return false;
             if (u->toks[e->tok].kind == T_SPAWN)
-                return spawn_task(w, n);
+                return (e->flags & NF_SPAWN_KIND) == NF_SPAWN_PROG
+                         ? spawn_program(w, n)
+                         : spawn_task(w, n);
             if (u->toks[e->tok].kind == T_TRY)
                 return checked_try(w, e, type);
             if (u->toks[e->tok].kind == T_REF)
@@ -2612,7 +2658,7 @@ static bool collect_globals(struct writer* w) {
             if (ns && !(ck->gnodes[w->graph[0]].reads & storage_mask(ck, ns)))
                 continue;
             const struct tinfo* info = tinfo_get(w->st, def->type, 0);
-            if (ns || info->shape >= SH_SIZED || info->has_obj)
+            if (info->shape >= SH_SIZED || info->has_obj)
                 return false;
         }
         if (w->nglobals == GLOBALS || wire_type(w, def->type) == UNSUPPORTED)
@@ -2636,7 +2682,11 @@ static bool global_layout(struct writer* w) {
             root_key(ck, w->globals[i - 1], key);
             w->statement = 3;
             uint32_t length = shape_write(ck, def->type, schema);
-            if (!length || !record(w, e, GLOBAL, wire_type(w, def->type), i, global_slot(w, i))
+            uint32_t mask = storage_mask(ck, e->b);
+            if (!mask)
+                return false;
+            uint32_t location = global_slot(w, i) + 65536u * (uint32_t)__builtin_ctz(mask);
+            if (!length || !record(w, e, GLOBAL, wire_type(w, def->type), i, location)
                 || !text(w, e, NAME, STR, (const uint8_t*)key, (uint32_t)strlen(key))
                 || !text(w, e, MESSAGE_SCHEMA, STR, schema, length))
                 return false;
@@ -2716,7 +2766,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
         if (!retain(w, fn, w->local[i]))
             return false;
     if (w->program && id == 1) {
-        if (!initialize_globals(w) || !record(w, fn, ROOT_START, UNIT, 0, 0))
+        if (!initialize_globals(w) || !record(w, fn, ROOT_START, UNIT, 0, w->direction))
             return false;
         w->instance = g;
     }
@@ -2779,18 +2829,52 @@ static int check_app(struct checker* ck, char* passes, uint32_t entries[FUNCTION
     return 0;
 }
 
+/* As in lang/croot.c emit_namespaces, the child tag indexes an access
+ * row. Unnamed children without bindings have no storage rights. */
+static bool spaces(struct writer* w) {
+    struct checker*             ck = w->ck;
+    const struct gnode*         main = &ck->gnodes[w->graph[0]];
+    struct sys_namespace_header header = { ck->storage_count, w->last_child + 1 };
+    struct sys_namespace_access root = { main->reads | 1u, main->writes | 1u };
+    uint8_t                     spec[4096] = { 0 };
+    uint32_t                    pos = sizeof header + header.entries * sizeof root;
+    uint32_t                    len = pos + (ck->storage_count - 1) * SYS_NAMESPACE_NAME;
+    if (ck->storage_count > SYS_NAMESPACE_SLOTS || len > sizeof spec)
+        return false;
+    memcpy(spec, &header, sizeof header);
+    memcpy(spec + sizeof header, &root, sizeof root);
+    for (uint32_t i = 1; i < ck->storage_count; i++) {
+        uint32_t tok = ck->storage_names[i];
+        if (tok_len(ck, tok) >= SYS_NAMESPACE_NAME)
+            return false;
+        memcpy(spec + pos, tok_text(ck, tok), tok_len(ck, tok));
+        pos += SYS_NAMESPACE_NAME;
+    }
+    return text(w, &ck->u->nodes[ck->defs[ck->root].node], SPACES, STR, spec, (len + 3) & ~3u);
+}
+
 /* Tree roots carry the same catalog key and default spawn word as
- * lang/emit.c. Whole-text fixtures have no catalog identity. The only
- * admitted entry signature here is () -> (), without a raw peer. */
+ * lang/emit.c. Whole-text fixtures have no catalog identity. Only a channel
+ * or a Mailbox can import a raw peer (lang/emit.c, native_peer). */
 static int catalog(struct writer* w, char* passes) {
     struct checker*    ck = w->ck;
     uint32_t           d = ck->root;
     struct sys_program info = {
         .magic = SYS_PROGRAM_MAGIC, .named = w->named[w->graph[0]] || ck->storage_count > 1
     };
+    uint32_t           arg = program_arg(ck, d);
+    const struct type* type = &ck->types[arg];
+    if (type->kind == TY_WCHAN)
+        info.direction = SYS_RIGHT_SEND;
+    else if (type->kind == TY_RCHAN)
+        info.direction = SYS_RIGHT_RECV;
+    else if (type->kind == TY_CAP && type->a == CAP_MAILBOX)
+        info.direction = SYS_RIGHT_SEND | SYS_RIGHT_RECV;
+    else if (arg != TY_UNIT)
+        info.direction = SYS_PROGRAM_VALUE;
     struct hasher* hs = (void*)(passes + run_pass_bytes(RUN_BUILD) - sizeof *hs);
     if ((!ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
-        || hash_boot_type(hs, ck, TY_UNIT, info.key.boot) != HASH_OK)
+        || hash_boot_type(hs, ck, type_plain(ck, arg), info.key.boot) != HASH_OK)
         return 2;
     memcpy(info.key.code, ck->program_hash[d], 32);
     char full[DEF_STR_MAX];
@@ -2833,10 +2917,16 @@ int export_program(
         struct co*     co = (void*)(st + 1);
         if (native_validate((void*)(co + 1), ck, st, co))
             return 1;
-        if (program_arg(ck, ck->root) != TY_UNIT) {
-            out_put(ck->u->err, "unsupported native input: expected parameterless entry\n");
+        uint32_t arg = program_arg(ck, ck->root);
+        if ((ck->types[arg].kind == TY_WCHAN || ck->types[arg].kind == TY_RCHAN)
+            && ck->types[arg].a == TY_INT)
+            w.direction = ck->types[arg].kind == TY_WCHAN ? 1 : 2;
+        else if (arg != TY_UNIT) {
+            out_put(
+                ck->u->err, "unsupported native input: expected unit or a word channel at entry\n");
             return 1;
         }
+        w.hs = (void*)(passes + run_pass_bytes(RUN_BUILD) - sizeof *w.hs);
         w.st = st;
         struct emitter* em = (void*)(co + 1);
         w.blobs = em->blobs;
@@ -2888,6 +2978,10 @@ int export_program(
         out_put(ck->u->err, "unsupported native input: layout or capacity\n");
         return 1;
     }
+    if (program && ck->storage_count > 1 && !spaces(&w)) {
+        out_put(ck->u->err, "unsupported native input: namespace table\n");
+        return 1;
+    }
     if (program && !ck->whole_text) {
         status = catalog(&w, passes);
         if (status)
@@ -2920,23 +3014,62 @@ static void stream(void* arg, const char* bytes, uint32_t len) {
     fwrite(bytes, 1, len, arg);
 }
 
+/* apps/source.c records direct edges after the executable reach
+ * pass. Emit one level here too. Compiling each dependency will
+ * expose its own edges, not the reach of the original root. */
+static void digest(const uint8_t bytes[32]) {
+    for (unsigned i = 0; i < 32; i++)
+        printf("%02x", bytes[i]);
+}
+
+static int dependencies(struct checker* ck, char* passes, const char* root) {
+    int status = prepare_program(ck, passes, root);
+    if (status)
+        return status;
+    struct stacks* st = (void*)passes;
+    struct co*     co = (void*)(st + 1);
+    if (native_validate((void*)(co + 1), ck, st, co))
+        return 1;
+    struct hasher* hs = (void*)passes;
+    uint32_t       d = ck->root;
+    uint8_t        boot[32];
+    if ((!ck->executable && hash_code(hs, ck, d, ck->program_hash[d]) != HASH_OK)
+        || hash_boot_type(hs, ck, type_plain(ck, program_arg(ck, d)), boot) != HASH_OK)
+        return 2;
+    digest(ck->program_hash[d]);
+    putchar(' ');
+    digest(boot);
+    putchar('\n');
+    for (uint32_t i = 1; i < ck->def_count; i++) {
+        if (!ck->defs[i].named && !ck->defs[i].binary)
+            continue;
+        char name[DEF_STR_MAX];
+        printf("%s ", ck->defs[i].binary ? "binary" : "prog");
+        digest(ck->program_hash[i]);
+        printf(" %s\n", def_str(ck, i, name));
+    }
+    return ferror(stdout) ? 2 : 0;
+}
+
 int main(int argc, char** argv) {
+    bool deps = argc > 1 && !strcmp(argv[1], "--dependencies");
     bool check = argc > 1 && !strcmp(argv[1], "--check");
     bool app = argc > 1 && !strcmp(argv[1], "--app");
     bool program = argc > 1 && !strcmp(argv[1], "--program");
-    if (app || program || check) {
+    if (app || program || check || deps) {
         argv++;
         argc--;
     }
-    if (check ? (argc != 2 && argc != 3) : (argc != 3 && (app || argc != 4))) {
+    if (deps ? argc != 3 : check ? (argc != 2 && argc != 3) : (argc != 3 && (app || argc != 4))) {
         fputs(
             "usage: export src output [control.c] | export --app src output | export --program src "
-            "root output | export --program file.g output | export --check dir-or-file [name]\n",
+            "root output | export --program file.g output | export --check dir-or-file [name] | "
+            "export --dependencies src root\n",
             stderr);
         return 2;
     }
     const char* root = (program && argc == 4) || (check && argc == 3) ? argv[2] : NULL;
-    FILE*       output = check ? stdout : fopen(root ? argv[3] : argv[2], "wb");
+    FILE*       output = check || deps ? stdout : fopen(root ? argv[3] : argv[2], "wb");
     FILE*       control = !program && argc == 4 ? fopen(argv[3], "wb") : NULL;
     size_t      unit = run_unit_bytes();
     char*       arena = malloc(unit + sizeof(struct checker) + run_pass_bytes(RUN_BUILD));
@@ -2960,7 +3093,9 @@ int main(int argc, char** argv) {
     else if (!parse(&u)) {
         char*    passes = (void*)(ck + 1);
         uint32_t errors = check_begin(ck, &u);
-        if (check) {
+        if (deps) {
+            status = dependencies(ck, passes, argv[2]);
+        } else if (check) {
             struct out report = { stream, stdout };
             if (single || root)
                 status = run_program(ck, passes, root, 0, &report);

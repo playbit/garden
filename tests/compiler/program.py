@@ -168,6 +168,37 @@ def children(compile):
         compile(bad, "bad checked operation")
 
 
+def program_arguments(compile):
+    # These three independently compiled programs are exercised together
+    # by catalog.run on both link paths. Reject a mismatched direction,
+    # a namespace without its main entry, and malformed spawn metadata.
+    for root in ("prog_reader", "prog_spawn"):
+        path = BUILD / f"{root}.in"
+        subprocess.run([BUILD / "export", "--program", "src", f"tests.{root}.main", path], check=True)
+        data = path.read_bytes()
+        op = 97 if root == "prog_reader" else 98
+        pos = next(i for i in range(8, len(data), 16) if data[i] == op)
+        for direction in (0, 3):
+            bad = bytearray(data)
+            bad[pos + 8] = direction
+            compile(bad, "bad checked operation")
+        if op == 97:
+            bad[pos + 8] = 1
+            compile(bad, "wrong program direction")
+            spaces = next(i for i in range(8, len(data), 16) if data[i] == 88)
+            bad = bytearray(data)
+            bad[spaces + 4] = 0
+            compile(bad, "bad namespace table")
+
+    # The unnamed child of plain has no independent store. It cannot
+    # gain one through a well-formed but inconsistent access row.
+    subprocess.run([BUILD / "export", "--program", "lang/test/tree_bound_print", "app.plain", path], check=True)
+    bad = bytearray(path.read_bytes())
+    spaces = next(i for i in range(8, len(bad), 16) if bad[i] == 88)
+    bad[spaces + 4 * 16 + 8] = 1
+    compile(bad, "bad child access")
+
+
 def digests(compile):
     path = BUILD / "digests.in"
     subprocess.run([BUILD / "export", "--program", "tests/compiler/digests.g", path], check=True)
@@ -220,6 +251,7 @@ def greeting(compile):
     assets(compile)
     packed(compile)
     digests(compile)
+    program_arguments(compile)
     children(compile)
     codecs(compile)
     holders(compile)

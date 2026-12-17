@@ -160,9 +160,11 @@ const ENCODE int = 48
 const DECODE int = 49
 const ASSETS int = 86
 const PROGRAM int = 87
+const SPACES int = 88
 const SPAWN int = 95
 const SPAWN_CELL int = 96
 const ROOT_START int = 97
+const SPAWN_PROG int = 98
 const WAIT_CELL int = 71
 const WIRE_CHANNEL int = 74
 const YIELD_TASK int = 64
@@ -221,14 +223,20 @@ type Global = rec
   length int,
   schema int,
   schema_len int,
+  space int,
   slot int
 
 type Program = rec
   catalog int,
+  spaces int,
+  space_len int,
   assets int,
   globals arr 129 Global,
   ng int,
   last_root int,
+  last_bound int,
+  snapshot int,
+  release_snapshot int,
   bss int,
   count int,
   general bool,
@@ -251,7 +259,10 @@ type Program = rec
   commit int,
   start int,
   ready int,
+  argument int,
+  direction int,
   forkcell int,
+  spawnprog int,
   newtask int,
   tasks bool,
   builtin arr 87 int,
@@ -562,12 +573,14 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     return ty == UNIT && (p.general || p.quit > 0) && pop s INT
   } else if p.general && op == ROOT_START then {
     if s.entry != 1 || s.started || s.depth != 0 || s.height != 0 || ty != UNIT then return false
+    if if p.functions[1].n == 0 then x.imm != 0 else x.imm != 1 && x.imm != 2 then return false
+    p.direction = x.imm
     s.started = true
     return true
-  } else if p.general && op == SPAWN_CELL then {
+  } else if p.general && (op == SPAWN_CELL || op == SPAWN_PROG) then {
     if !tasks.child s p x then return false
   } else if op == CALL || p.general && op == SPAWN then {
-    if x.id < 1 || x.id > p.count then return false
+    if x.id < 1 || x.id > p.count || p.general && x.id == 1 then return false
     let sig = ref p.functions[x.id]
     if x.imm != sig.n then return false
     if op == SPAWN then {
@@ -616,13 +629,16 @@ fn globals data str, p ref Program -> bool = {
     i = i + 1
     if x.id != p.ng + 1 || x.id >= p.globals.len || !layout.valid p.table x.ty then return false
     let dynamic = layout.dynamic p.table x.ty || x.site == 3 && layout.slice p.table x.ty
-    if if dynamic then x.imm <= 0 || x.imm > STACKS else x.imm != 0 then return false
+    if x.imm < 0 || x.imm >= 32 * 65536 || x.imm >= 65536 && x.site != 3 then return false
+    let slot = x.imm % 65536
+    if if dynamic then slot <= 0 || slot > STACKS else slot != 0 then return false
     let item = p.table.types[x.ty]
     p.bss = layout.round p.bss item.alignment
     let g = ref p.globals[x.id]
     g.ty = x.ty
     g.offset = p.bss
-    g.slot = x.imm
+    g.slot = slot
+    g.space = x.imm / 65536
     p.bss = p.bss + (if dynamic then 8 else item.size)
     if x.site == 2 || x.site == 3 then {
       if i == n then return false
@@ -643,7 +659,7 @@ fn globals data str, p ref Program -> bool = {
         if i >= n || item.shape >= 3 || !item.flat && !dynamic then return false
         let shape = read data i
         if shape.op != MESSAGE_SCHEMA || shape.ty != STR || shape.id < 1 || shape.id > 4096 then return false
-        p.last_root = x.id
+        if g.space == 0 then p.last_root = x.id else p.last_bound = x.id
         g.schema = i
         g.schema_len = shape.id
         i = i + 1
@@ -678,6 +694,22 @@ fn discover data str, p ref Program -> str = {
   push p.functions Signature { }
   if !layout.read p.table data then return "invalid layout"
   if !globals data p then return "invalid global"
+  if p.table.end < n then {
+    let spaces = read data p.table.end
+    if spaces.op == SPACES then {
+      if spaces.ty != STR || spaces.id < 16 || spaces.id > 4096 || spaces.id % 4 != 0 || spaces.imm != 0 then return "bad namespace table"
+      p.spaces = p.table.end + 1
+      p.space_len = spaces.id
+      let end = p.spaces + (spaces.id + 7) / 8
+      if end > n then return "short namespace table"
+      for j in p.spaces..end {
+        let piece = read data j
+        if piece.op != CHUNK || piece.ty != STR || piece.id != 0 then return "bad namespace table"
+      }
+      p.table.end = end
+    }
+  }
+  if p.last_bound != 0 && p.spaces == 0 then return "missing namespace table"
   if p.table.end < n then {
     let entry = read data p.table.end
     if entry.op == PROGRAM then {
@@ -729,7 +761,9 @@ fn discover data str, p ref Program -> str = {
       j = j + 1
     }
   }
-  if p.count == 0 || p.functions[1].n != 0 || p.functions[1].result != UNIT then return "unsupported entry signature"
+  if p.count == 0 then return "unsupported entry signature"
+  let root = ref p.functions[1]
+  if root.result != UNIT || root.n > 1 || root.n == 1 && root.params[0] != CAP then return "unsupported entry signature"
   validate data p
 }
 
@@ -781,7 +815,7 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     if p.general && op == COMMIT then {
-      if s.entry == 0 || s.params != p.functions[s.entry].n || x.site == 0 || x.ty != UNIT || id < 1 || id > p.ng || p.globals[id].schema == 0 then return "bad commit root"
+      if s.entry == 0 || s.params != p.functions[s.entry].n || x.site == 0 || x.ty != UNIT || id < 1 || id > p.ng || p.globals[id].schema == 0 || p.globals[id].space != 0 then return "bad commit root"
       if x.imm < 0 || x.imm >= p.ng || x.imm >= n - i then return "bad commit group"
       for j in 1..x.imm + 1 {
         let next = read data (i + j)
@@ -798,7 +832,7 @@ fn validate data str, p ref Program -> str = {
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
     if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
-    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == SPAWN || op == SPAWN_CELL || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == SPAWN || op == SPAWN_CELL || op == ROOT_START || op == SPAWN_PROG || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }

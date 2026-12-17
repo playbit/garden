@@ -24,14 +24,19 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
 }
 
 fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  var args = arr 4 int
-  let n = op.imm % 8
-  for i in 0..n { args[n - i - 1] = take s }
-  put s (aggregate.literal f s op.id)
-  put s (aggregate.literal f s op.imm)
-  for a in args { put s (if a == 0 then aggregate.literal f s 0 else a) }
   let dst = aggregate.slot f s 16
-  if !invoke f s p.forkcell 6 input.STR then return false
+  if op.op == input.SPAWN_PROG then {
+    put s (aggregate.literal f s op.imm)
+    if !invoke f s p.spawnprog 4 input.STR then return false
+  } else {
+    var args = arr 4 int
+    let n = op.imm % 8
+    for i in 0..n { args[n - i - 1] = take s }
+    put s (aggregate.literal f s op.id)
+    put s (aggregate.literal f s op.imm)
+    for a in args { put s (if a == 0 then aggregate.literal f s 0 else a) }
+    if !invoke f s p.forkcell 6 input.STR then return false
+  }
   let ok = take s
   aggregate.store_value f s dst ok
   aggregate.store_value f s (aggregate.address f s dst 8) s.extra[s.count]

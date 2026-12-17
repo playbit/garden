@@ -234,7 +234,8 @@ fn root f ref Func, s ref Builder, p ref input.Program, id int, remaining int ->
   putwide s (emit f s { op = DATA, ty = PTR, imm = g.schema }) (literal f s g.schema_len)
   put s (literal f s p.table.types[g.ty].size)
   put s (literal f s g.slot)
-  put s (literal f s (if remaining < 0 then p.last_root - id else remaining))
+  let last = if g.space == 0 then p.last_root else p.last_bound
+  put s (literal f s (if remaining < 0 then last - id else remaining))
   invoke f s (if remaining < 0 then p.rootread else p.commit) 6 input.UNIT
 }
 

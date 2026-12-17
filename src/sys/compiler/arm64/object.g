@@ -41,6 +41,7 @@ type File = rec
   writer bool,
   catalog arr 144 byte,
   assets int,
+  spaces int,
   strings cap Memory,
   names view byte in strings,
   used int,
@@ -142,7 +143,8 @@ fn finish obj ref File, literals str -> bool = {
   if obj.failed || obj.text == 0 || obj.size > 0 || literals.len > CODE - obj.text then return reject obj
   if obj.assets < 0 || obj.assets > literals.len then return reject obj
   let bits = (if obj.writer then 1 else 0) + (if obj.assets != 0 then 2 else 0)
-  let flags = if bits != 0 then symbol obj "cell_binary_flags" else 0
+  if obj.spaces < 0 || obj.spaces > literals.len - obj.assets || obj.spaces != 0 && obj.writer then return reject obj
+  let flags = if bits != 0 || obj.spaces != 0 then symbol obj "cell_binary_flags" else 0
   if obj.failed then return false
   let pool = TEXT + obj.text
   std.blit obj.bytes[pool..pool + literals.len] literals
@@ -197,8 +199,13 @@ fn finish obj ref File, literals str -> bool = {
     store obj.bytes pos (u32 s.name)
     if i == flags then {
       obj.bytes[pos + 4] = 0x10
-      store obj.bytes (pos + 6) (u16 0xfff1)
-      store obj.bytes (pos + 8) (u64 bits)
+      if obj.spaces > 0 then {
+        obj.bytes[pos + 6] = 1
+        store obj.bytes (pos + 8) (u64 (obj.text + obj.assets + bits))
+      } else {
+        store obj.bytes (pos + 6) (u16 0xfff1)
+        store obj.bytes (pos + 8) (u64 bits)
+      }
       continue
     }
     obj.bytes[pos + 4] = 0x12

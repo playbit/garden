@@ -24,13 +24,18 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
 -- an integer (0), wchan int (1) or rchan int (2), in parameter order.
 -- Store the shape plus one so a zero-argument entry is still marked.
 fn child s ref Check, p ref Program, x Op -> bool = {
+  let item = p.table.types[x.ty]
+  if item.kind != layout.RECORD || item.size != 16 || item.count != 2 then return false
+  if p.table.fields[item.first].ty != BOOL || p.table.fields[item.first + 1].ty != CAP then return false
+  if x.op == SPAWN_PROG then {
+    if x.imm != 1 && x.imm != 2 || !pop s CAP || !pop s STR || !pop s UNIT then return false
+    let digest = p.table.types[s.stack[s.height]]
+    return digest.kind == layout.ARRAY && digest.size == 32 && p.table.fields[digest.first].ty == BYTE
+  }
   if x.id <= 1 || x.id > p.count then return false
   let sig = ref p.functions[x.id]
   if sig.result != UNIT || sig.n > 4 || x.imm < 0 || x.imm >= 2048 || x.imm % 8 != sig.n then return false
   if sig.child != 0 && sig.child != x.imm + 1 then return false
-  let item = p.table.types[x.ty]
-  if item.kind != layout.RECORD || item.size != 16 || item.count != 2 then return false
-  if p.table.fields[item.first].ty != BOOL || p.table.fields[item.first + 1].ty != CAP then return false
   var shape = x.imm / 8
   for i in 0..sig.n {
     let kind = shape % 4

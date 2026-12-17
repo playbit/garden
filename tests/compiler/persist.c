@@ -82,6 +82,31 @@ static struct document lookup(int64_t txn, const char* key, uint32_t len) {
     return (struct document){ value, size, (more & SCHEMA_MORE_FROM) != 0 };
 }
 
+/* Read bound keys from one committed revision after the cell's own
+ * roots. A new, unformatted table is a valid empty snapshot. */
+static struct kv snapshot;
+static int64_t   binding;
+
+void app_snapshot_begin(const struct sys_boot_info* boot) {
+    struct sys_space_info info;
+    binding = (int64_t)boot->binding;
+    int64_t r = KV_E_BUSY;
+    for (unsigned i = 0; i < 8 && r == KV_E_BUSY; i++)
+        r = cell_kv_open_snapshot(binding, &snapshot, &info);
+    if (r && r != KV_E_READONLY)
+        fail("persist: cannot open committed namespace\n");
+    table.s = NULL;
+    empty = r == KV_E_READONLY;
+}
+
+void app_snapshot_end(void) {
+    if (table.s)
+        cell_space_unmap(binding);
+    if (cell_space_close(binding))
+        fail("persist: cannot close committed namespace\n");
+    kvt_attach(&table, cell_store());
+}
+
 void app_root_read(
     uint8_t*       place,
     const char*    key,
@@ -92,8 +117,8 @@ void app_root_read(
     uint32_t       slot,
     int64_t        left) {
     check_program(schema, n, size, slot);
-    if (!table.s) {
-        kvt_attach(&table, cell_store());
+    if (!table.s && !empty) {
+        kvt_attach(&table, binding ? &snapshot : cell_store());
         reader = kv_begin_read(table.s, 0);
         if (reader < 0)
             fail("persist: the table cannot be read\n");
@@ -120,7 +145,7 @@ void app_root_read(
                 ((uint64_t*)place)[-1] = (uintptr_t)place + padded((uint32_t)result.end);
         }
     }
-    if (!left && kv_end_read(table.s, reader))
+    if (!left && table.s && kv_end_read(table.s, reader))
         fail("persist: the table's reader does not end\n");
 }
 
