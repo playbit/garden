@@ -116,7 +116,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "task_arrays", "messages"):
+    for name in ("child", "words", "task_arrays", "task_owners", "messages"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")

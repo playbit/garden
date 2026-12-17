@@ -1,6 +1,9 @@
 fn pair t ref layout.Table, id int -> bool = {
   let r = t.types[id]
-  r.kind == layout.RECORD && r.size == 16 && r.count == 2 && t.fields[r.first].ty == BOOL && t.fields[r.first + 1].ty == INT
+  if r.kind != layout.RECORD || r.size != 16 || r.count != 2 then return false
+  let a = t.fields[r.first]
+  let b = t.fields[r.first + 1]
+  a.offset == 0 && b.offset == 8 && (a.ty == BOOL || a.ty == INT || a.ty == CAP) && (b.ty == INT || b.ty == CAP)
 }
 
 -- Derive every attachment position from a validated record layout.

@@ -398,6 +398,18 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
     if (ck->types[t].kind == TY_TASK) {
         uint32_t           result = ck->types[t].a;
         const struct type* item = &ck->types[result];
+        if (item->kind == TY_REC) {
+            uint32_t x = fields(ck, result), y = ck->u->nodes[x].next;
+            if (!x || !y || ck->u->nodes[y].next)
+                return UNSUPPORTED;
+            uint32_t l = field_type(ck, x), r = field_type(ck, y);
+            if (ck->types[l].kind == TY_TASK || ck->types[r].kind == TY_TASK)
+                return UNSUPPORTED;
+            enum kind a = wire_type(w, l), b = wire_type(w, r);
+            return (a == BOOL || a == INT || a == CAP) && (b == INT || b == CAP)
+                     ? CAP
+                     : UNSUPPORTED;
+        }
         return result == TY_UNIT || result == TY_INT || item->kind == TY_ARR
                     || (item->kind == TY_OPT && item->a == TY_INT)
                  ? CAP
@@ -1907,14 +1919,18 @@ static bool spawn_task(struct writer* w, uint32_t n) {
     } else if ((e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO)
         return false;
     const struct node* fn = &call;
-    if (count_list(ck, fn->b) > 4)
+    uint32_t           result = ck->types[ck->ntype[n]].a;
+    bool hidden = !cell && (ck->types[result].kind == TY_REC || ck->types[result].kind == TY_OPT);
+    if (count_list(ck, fn->b) > (cell ? 4u : hidden ? 7u : 8u))
         return false;
     for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next, shift += 2) {
         uint32_t t = ck->ntype[a];
         if (wire_type(w, t) == INT)
             continue;
         if (!cell) {
-            if (wire_type(w, t) != CAP && ck->types[t].kind != TY_ARR)
+            enum kind arg = wire_type(w, t);
+            if (arg != CAP && arg != BOOL && arg != BYTE && arg != I32 && !(arg >= I8 && arg <= U64)
+                && ck->types[t].kind != TY_ARR)
                 return false;
         } else if (ck->types[t].kind == TY_WCHAN)
             shape |= 1u << shift;

@@ -10,6 +10,7 @@ struct context {
 _Static_assert(sizeof(struct context) == 176, "context.S");
 void    app_switch(struct context* save, const struct context* next);
 void    app_coro_begin(void);
+int64_t app_cap_drop(int64_t h);
 int64_t app_monotime(void);
 void    app_print_uint(uint64_t x);
 void    app_print_flush(void);
@@ -41,6 +42,7 @@ struct task {
     uint32_t          base, need;
     int64_t           result_stride;
     uint64_t          pair[2];
+    uint32_t          owners;
     enum state        state;
     uint32_t          awaiter, waiting;
     uint64_t          child, seq;
@@ -409,6 +411,12 @@ static void reserve_stacks(struct task* t, uint32_t plan, const char* name) {
 }
 
 static void finish_task(struct task* t) {
+    /* A successful await transferred these handles. A dropped task
+     * retains them, whether cancellation came before or after DONE. */
+    if (t->dropped)
+        for (uint32_t i = 0; i < 2; i++)
+            if (t->owners & (1u << i))
+                cell_assert(app_cap_drop((int64_t)t->pair[i]));
     for (uint32_t k = t->base; k < t->base + t->need; k++) {
         cell_stack_idle(k);
         occupied &= ~(UINT64_C(1) << k);
@@ -424,14 +432,8 @@ uint32_t app_task_slot(uint32_t relative) {
 }
 
 int64_t app_coro_spawn(
-    uint64_t    entry,
-    uint64_t    a,
-    uint64_t    b,
-    uint64_t    c,
-    uint64_t    d,
-    uint32_t    plan,
-    const char* name,
-    int64_t     stride) {
+    uint64_t entry, uint32_t plan, const char* name, int64_t stride, uint32_t owners) {
+    cell_assert(!owners || (stride < 0 && owners <= 3));
     uint32_t id = 2;
     while (id <= CO_FRAMES_MAX && tasks[id].state != FREE)
         ++id;
@@ -454,12 +456,9 @@ int64_t app_coro_spawn(
     t->result_stride = stride;
     t->regs.sp = top;
     t->regs.x[0] = entry;
-    t->regs.x[1] = a;
-    t->regs.x[2] = b;
-    t->regs.x[3] = c;
-    t->regs.x[4] = d;
+    t->owners = owners;
     if (stride < 0) {
-        cell_assert(stride >= -5);
+        cell_assert(stride >= -8);
         t->regs.x[-stride] = (uintptr_t)t->pair;
         t->result_stride = -(int64_t)sizeof t->pair;
     }
@@ -470,10 +469,15 @@ int64_t app_coro_spawn(
 
 /* A spawn cannot yield between creating the task and binding its
  * arguments. Copy each array before the caller can change it. */
-void app_coro_arg(int64_t h, uint32_t index, uint32_t slot, int64_t stride) {
+void app_coro_arg(int64_t h, uint32_t index, uint64_t value, uint32_t slot, int64_t stride) {
     struct task* t = task_of(h);
-    cell_assert(t && t->state == READY && index < 4 && slot < t->need);
-    const int64_t* src = (const int64_t*)(uintptr_t)t->regs.x[index + 1];
+    cell_assert(t && t->state == READY && index < 8);
+    if (!stride) {
+        t->regs.x[index + 1] = value;
+        return;
+    }
+    cell_assert(slot < t->need);
+    const int64_t* src = (const int64_t*)(uintptr_t)value;
     void*          dst = cell_stack_base(t->base + slot);
     t->regs.x[index + 1] = (uintptr_t)app_stack_copy(dst, src, *src, stride, 1);
 }
@@ -527,11 +531,11 @@ int64_t app_await(int64_t h, void* result, int64_t stride) {
 
 static void cancel(uint32_t id) {
     struct task* t = &tasks[id];
+    t->dropped = true;
     if (t->state == DONE) {
         finish_task(t);
         return;
     }
-    t->dropped = true;
     t->canceled = true;
     if (t->state == AWAITING) {
         tasks[t->waiting].awaiter = 0;

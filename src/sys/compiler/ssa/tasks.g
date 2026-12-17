@@ -3,25 +3,34 @@
 -- A fixed pair has a hidden result pointer in the next free argument
 -- register. A positive stride identifies a variable-size result.
 fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  var args = arr 4 int
-  for i in 0..op.imm { args[op.imm - i - 1] = take s }
-  put s (emit f s { op = ENTRY, ty = PTR, imm = op.id })
-  for a in args { put s (if a == 0 then aggregate.literal f s 0 else a) }
   let sig = ref p.functions[op.id]
-  plan f s sig
   let result = sig.result
-  let size = if p.table.types[result].kind == layout.SIZED then p.table.types[layout.element p.table result].size else 0
-  put s (aggregate.literal f s (if layout.aggregate p.table result then -(sig.n + 1) else size))
-  if !invoke f s p.newtask 8 input.CAP then return false
+  var owners = 0
+  var stride = 0
+  if p.table.types[result].kind == layout.SIZED then stride = p.table.types[layout.element p.table result].size
+  if layout.aggregate p.table result then {
+    stride = -(sig.n + 1)
+    let first = p.table.types[result].first
+    if p.table.fields[first].ty == input.CAP then owners = 1
+    if p.table.fields[first + 1].ty == input.CAP then owners = owners + 2
+  }
+  put s (emit f s { op = ENTRY, ty = PTR, imm = op.id })
+  plan f s sig
+  put s (aggregate.literal f s stride)
+  put s (aggregate.literal f s owners)
+  if !invoke f s p.newtask 5 input.CAP then return false
   let task = take s
-  for j in 0..sig.n {
+  for i in 0..sig.n {
+    let j = sig.n - i - 1
+    let value = take s
     let ty = sig.params[j]
-    if p.table.types[ty].kind != layout.SIZED then continue
+    let array = p.table.types[ty].kind == layout.SIZED
     put s task
     put s (aggregate.literal f s j)
-    put s (aggregate.literal f s (sig.destinations[j] - 1))
-    put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
-    if !invoke f s p.taskarg 4 input.UNIT then return false
+    put s value
+    put s (aggregate.literal f s (if array then sig.destinations[j] - 1 else 0))
+    put s (aggregate.literal f s (if array then p.table.types[layout.element p.table ty].size else 0))
+    if !invoke f s p.taskarg 5 input.UNIT then return false
   }
   put s task
   true

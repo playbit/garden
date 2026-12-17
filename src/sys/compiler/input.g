@@ -242,7 +242,7 @@ type Signature = rec
   scrub bool,
   stacks int,
   task_name int,
-  destinations arr 4 int,
+  destinations arr 8 int,
   start int,
   result int,
   n int,
@@ -648,11 +648,12 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     let sig = ref p.functions[x.id]
     if x.imm != sig.n then return false
     if op == SPAWN then {
-      if x.id == 1 || ty != CAP || sig.n > 4 then return false
+      if x.id == 1 || ty != CAP || sig.n > sig.destinations.len then return false
+      if layout.aggregate p.table sig.result && sig.n == sig.destinations.len then return false
       if sig.result != INT && sig.result != UNIT && !tasks.pair p.table sig.result && (sig.stacks == 0 || p.table.types[sig.result].kind != layout.SIZED) then return false
       for i in 0..sig.n {
         let arg = sig.params[i]
-        if arg == INT || arg == CAP then continue
+        if integer arg || arg == BOOL || arg == CAP then continue
         if p.table.types[arg].kind != layout.SIZED || sig.destinations[i] < 1 || sig.destinations[i] > sig.stacks / 256 then return false
       }
       p.tasks = true
@@ -843,7 +844,7 @@ fn discover data str, p ref Program -> str = {
       if param.op != PARAM then break
       if sig.n == sig.params.len || !layout.valid p.table param.ty then return "unsupported parameter"
       if sig.scrub && !layout.wide p.table param.ty && p.table.types[param.ty].kind != layout.REF then return "bad scrub parameter"
-      if sig.n < 4 then sig.destinations[sig.n] = param.imm
+      if sig.n < sig.destinations.len then sig.destinations[sig.n] = param.imm
       sig.params[sig.n] = param.ty
       sig.n = sig.n + 1
       j = j + 1
