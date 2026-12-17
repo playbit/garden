@@ -300,8 +300,9 @@ expected argument declaration's full name in `name`. Source checks the
 immutable closure and requires a single named, non-generic argument.
 It returns the entry's code hash and the declaration's source hash as
 two hexadecimal words. [Home](home.md) checks the second against the
-local library before using the first with `spawn prog`. A structurally
-compatible executable alone cannot identify the declaration.
+declaration hash it was built with before using the first with
+`spawn prog`. A structurally compatible executable alone cannot identify
+the declaration.
 
 A local G system is selected by the source hash of its root function.
 Changing a child named by `prog` changes that hash. The packaged desktop

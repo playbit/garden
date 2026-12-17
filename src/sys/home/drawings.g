@@ -52,10 +52,7 @@ fn main boot rchan std.gateway.Boot = {
   files.answers = Some answers
   files.visible = true
   files.code = try decode arr 32 byte (encode (prog sketch.window.main))
-  if std.ap.equal pin.code files.code then {
-    files.source = pin.source
-    files.protocol = pin.argument
-  }
+  if std.ap.equal pin.code files.code then files.source = pin.source
   let _ = spawn coro work actions notify out
   local boot messages (try ready) display
 }
@@ -66,7 +63,12 @@ fn forward input rchan std.scene.host.Boot, out wchan std.scene.host.Boot = {
 
 -- The supplied program must implement the selected source. Keep that
 -- selection across ref moves. Never relabel a different program as it.
-type Pin = rec source arr 32 byte, code arr 32 byte, argument arr 32 byte
+type Pin = rec source arr 32 byte, code arr 32 byte
+
+-- Source identity of the declaration Home accepts. Check this against
+-- "src hash main std.open_file.OpenFile" in tests/home-drawings.py.
+-- A file or a moving ref must never choose the expected protocol.
+const OPEN_FILE str = "ab92698d3d441b0018f8c146e7fc24083f65eddc2362e7e724579f7dce4676c0"
 
 persist pin Pin
 
@@ -261,7 +263,7 @@ fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.
     return shown
   }
   let binding = if let b = resolve selected.entry then b else return fs.Offline
-  if ap.equal files.protocol (arr 32 byte) || !ap.equal binding.argument files.protocol then return fs.Unavailable
+  if !ap.equal binding.argument (look.unhex OPEN_FILE) then return fs.Unavailable
   let opener = try decode prog open_file.OpenFile binding.code
   if target.file != 0 then {
     let checked = finish active (clone control)
@@ -346,9 +348,9 @@ fn change s ref std.fs.Session, action files.Action, name str, request std.fs.Re
   use std.fs std.ap
   if action == files.Create then {
     let binding = if let b = resolve files.source then b else return fs.Offline, fs.FileInfo { }
-    if !ap.equal binding.code files.code || !ap.equal binding.argument files.protocol then return fs.Unavailable, fs.FileInfo { }
-    if !ap.equal pin.source files.source || !ap.equal pin.argument files.protocol then {
-      pin = Pin { files.source, files.code, files.protocol }
+    if !ap.equal binding.code files.code || !ap.equal binding.argument (look.unhex OPEN_FILE) then return fs.Unavailable, fs.FileInfo { }
+    if !ap.equal pin.source files.source then {
+      pin = Pin { files.source, files.code }
       commit pin
     }
     let status, created = std.session.create s (path false name) files.source request

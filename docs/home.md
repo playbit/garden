@@ -1374,9 +1374,9 @@ the program finish its edits before Home checks the save. The program
 can give a fresh view to the same owner after a failure.
 
 **New Drawing** initially uses `sketch.window.main`. Home retains that
-source after matching the packaged code, records the source identity of
-its OpenFile declaration and creates a header-only file. The same open
-path applies to creations and copies. An existing session selects its
+source after matching the packaged code, checks the declaration against the
+`OpenFile` source hash built into Home and creates a header-only file.
+The same open path applies to creations and copies. An existing session selects its
 own opening hash. An unsupported declaration, missing pin or unavailable
 executable fails the open. This experiment supplies binaries in the boot
 recipe. A retained source alone does not supply a compiler.

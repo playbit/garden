@@ -33,16 +33,13 @@ global editing Action
 global focus bool
 global source arr 32 byte
 global code arr 32 byte
-global protocol arr 32 byte
-
-const ARGUMENT str = "std.open_file.OpenFile"
 
 -- Ask for an exact local source closure before creating the first file.
 -- Once pinned, reopening never consults a moving name.
 fn prepare = {
   busy = true
   if std.ap.equal source (arr 32 byte) then {
-    if real.queue real.AskDrawing 0 ARGUMENT "main" "" then return
+    if real.queue real.AskDrawing 0 "sketch.window.main" "main" "" then return
   } else {
     dispatch Browse
     return
@@ -50,17 +47,7 @@ fn prepare = {
   done (Some std.fs.Busy)
 }
 
--- The local library selects the supported declaration, even when there
--- is no Sketch template. Never learn that identity from a file.
-fn resolved name str, result int, text str = {
-  if data.same name ARGUMENT then {
-    if result == 0 && text.len > 64 && text[64] == 32 && look.ishex text[0..64] then {
-      protocol = look.unhex text[0..64]
-      if real.queue real.AskDrawing 0 "sketch.window.main" "main" "" then return
-    }
-    dispatch Browse
-    return
-  }
+fn resolved result int, text str = {
   if result == 0 && text.len >= 130 && text[64] == 32 && look.ishex text[0..64] && look.ishex text[65..129] && std.ap.equal code (look.unhex text[65..129]) then source = look.unhex text[0..64]
   dispatch Browse
 }
@@ -72,7 +59,7 @@ fn retained result int, text str = {
 -- Source reads the immutable closure. The declaration is checked before
 -- supplying a grant even when a binary with this code hash is cached.
 fn resolve hash arr 32 byte = {
-  if !real.queue real.AskOpener 0 ARGUMENT (fs.shared.hex hash) "" then resolvedentry (-1) ""
+  if !real.queue real.AskOpener 0 "std.open_file.OpenFile" (fs.shared.hex hash) "" then resolvedentry (-1) ""
 }
 
 fn resolvedentry result int, text str = {

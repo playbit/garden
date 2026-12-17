@@ -279,7 +279,7 @@ fn finish result int = {
   if a.kind == AskList && here then listed name result
   if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
   if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
-  if a.kind == AskDrawing then files.resolved name result text
+  if a.kind == AskDrawing then files.resolved result text
   if a.kind == AskOpener then files.resolvedentry result text
   if a.cell == -1 && a.kind == AskOnDemand then files.retained result text
   if a.kind == AskHash && here && result == 0 then readhash name text
