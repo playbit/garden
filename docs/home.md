@@ -1442,6 +1442,13 @@ or its provider into its own cell.
 
 ### Editing a namespace
 
+**Target.** From a running window, [Show Source](system.md#developing-garden-in-garden)
+opens the entry that produced it. Let me compare it with my branch and
+draft. [Run the draft](source_plan.md#run-a-draft-locally) alongside
+the original, including [Home itself](scene.md#a-desktop-in-a-window).
+Offer replacement separately. On an authorized machine distinguish
+the [requested system from the one actually running](machines_plan.md#deploy-a-facility-map).
+
 Choose a namespace or one of its definitions in **Source**, then
 **Edit namespace...**. On a thread page, **Edit prelude...** opens
 the root namespace. The editor shows one namespace’s G text, with its
