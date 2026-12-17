@@ -21,13 +21,17 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
   let mode = int bytes[34]
   let level = int bytes[35]
   let data = bytes[36..n]
-  if level > 4 || mode > 9 || mode >= 7 && level != 0 then {
+  if level > 4 || mode > 11 || mode >= 7 && level != 0 then {
     try send reply (copy "bad compiler test")
     return
   }
   let target = compiler.input.Target { int (load u32 bytes 0), int (load u32 bytes 4), int (load u32 bytes 8), int (load u32 bytes 12), bytes[16..34] }
   if target.header != target.tag.len + 4 + 3 * 15 || target.page <= 0 || target.base % 4 != 0 || target.isa == 0 then {
     try send reply (copy "bad target")
+    return
+  }
+  if mode >= 10 then {
+    linker.compile data target (mode == 10) (clone reply)
     return
   }
   if mode == 9 then {
@@ -113,7 +117,7 @@ fn main startup cap Mailbox = {
     direct_link.read stream header
     let n = int (load u32 header 0)
     if n == 0 then break
-    assert n >= 36 && n <= 36 + 8 + sys.compiler.input.MAX * 16
+    assert n >= 36 && n <= 4194304
     let request = try memcreate ((n + 4095) / 4096 * 4096)
     {
       let bytes = try map request

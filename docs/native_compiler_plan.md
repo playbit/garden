@@ -30,7 +30,9 @@ runs G Hello and counts unsupported programs separately.
 The optimization passes cover the runtime subset. The app path uses
 instruction selection and register allocation directly on verified SSA.
 The test binds one imported function and support for write, exit and
-overflow to C, then uses LLD and the existing cell objects. See the
+overflow to C. The experimental [flat linker](../src/sys/compiler/linker.g)
+consumes the same G sections and pinned cell objects. Host LLD supplies
+the layout comparison. Installed builds still use the worker. See the
 [run recipes](running.md#tests-by-subsystem) and
 [measurements](measurements/native-runtime.md). Source still uses the
 existing compiler.

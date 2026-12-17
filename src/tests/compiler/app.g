@@ -42,12 +42,9 @@ fn checkcalls f ref sys.compiler.ssa.Func = {
   assert (sys.compiler.ssa.verify f).len == 0
 }
 
--- Dump only active integer records of the scalar sum for comparison
--- before selection. Otherwise emit all local definitions into one object.
-fn compile data str, dump bool, reply wchan arr byte = {
-  use sys.compiler.arm64.object sys.compiler.ssa
+fn setup obj ref sys.compiler.arm64.object.File -> sys.compiler.input.Program = {
+  use sys.compiler.arm64.object
   var p = bindings ()
-  var obj = object.File { }
   assert object.symbol obj "cell_main" == 1
   assert object.symbol obj "abi_mixed" == 2
   assert object.symbol obj "abi_foreign" == 3
@@ -57,38 +54,55 @@ fn compile data str, dump bool, reply wchan arr byte = {
   p.output = object.symbol obj "app_write"
   p.quit = object.symbol obj "app_exit"
   obj.trap = object.symbol obj "app_overflow"
-  var pool = ssa.Pool { }
+  p
+}
+
+-- Both the ELF control and the flat linker receive the same sections.
+fn encode data str, obj ref sys.compiler.arm64.object.File, pool ref sys.compiler.ssa.Pool -> str = {
+  use sys.compiler.ssa
+  var p = setup obj
   var f = ssa.Func { }
   for id in 1..p.count + 1 {
-    if p.functions[id].imported || dump && id != 4 then continue
+    if p.functions[id].imported then continue
     let why = ssa.lower f data p pool id false
-    if why.len > 0 then {
-      print "compiler function " id " failed: " why "\n"
-      try send reply (copy why)
-      return
-    }
-    if dump then {
-      var bytes = arr 32768 byte
-      store bytes 0 f.nb
-      store bytes 8 f.nv
-      var pos = 16
-      for i in 1..f.nb + 1 {
-        store bytes pos f.blocks[i]
-        pos = pos + 80
-      }
-      for i in 1..f.nv + 1 {
-        store bytes pos f.values[i]
-        pos = pos + 72
-      }
-      publish (clone reply) bytes[0..pos]
-      return
-    }
+    if why.len > 0 then return why
     if id == 2 then checkcalls f
-    if !object.add obj f id then {
-      print "encoder failed at function " id "\n"
-      try send reply (copy "app encoding failed")
+    if !sys.compiler.arm64.object.add obj f id then return "app encoding failed"
+  }
+  ""
+}
+
+fn compile data str, dump bool, reply wchan arr byte = {
+  use sys.compiler.ssa sys.compiler.arm64.object
+  var obj = object.File { }
+  var pool = ssa.Pool { }
+  if dump then {
+    var p = setup obj
+    var f = ssa.Func { }
+    let error = ssa.lower f data p pool 4 false
+    if error.len > 0 then {
+      try send reply (copy error)
       return
     }
+    var bytes = arr 32768 byte
+    store bytes 0 f.nb
+    store bytes 8 f.nv
+    var pos = 16
+    for i in 1..f.nb + 1 {
+      store bytes pos f.blocks[i]
+      pos = pos + 80
+    }
+    for i in 1..f.nv + 1 {
+      store bytes pos f.values[i]
+      pos = pos + 72
+    }
+    publish (clone reply) bytes[0..pos]
+    return
+  }
+  let why = encode data obj pool
+  if why.len > 0 then {
+    try send reply (copy why)
+    return
   }
   if !object.finish obj pool.bytes[0..pool.n] then {
     try send reply (copy "invalid object")
