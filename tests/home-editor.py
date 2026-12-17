@@ -125,6 +125,7 @@ def exercise(profile, shots, home):
         assert root in garden("stage", root)
         garden("activate", root)
         wait(lambda: "current copied to good" in console.read_text(errors="replace"), "confirmed desktop")
+        artwork = garden("blob", "put", "-", stdin="irises").strip()
         roots = garden("roots")
         assert roots.count("root " + root) == 3, roots
         garden("load", "_build/tests/ui_demo.g.bin", "client")
@@ -157,7 +158,7 @@ def exercise(profile, shots, home):
         assert not re.search(r": (Instance|Display|Input|Cell) ", caps), caps
         assert caps.count(": Channel ") == 2, caps  # scene writer and reader
         # The real menu bar stays at 24 while the preview draws its own at 36.
-        outer = before["#system.home"][0]
+        outer = before["/garden/_build/apps/home.g.bin"][0]
         scene = garden("tree")
         assert re.search(rf"cell/{outer}/node/\d+ box at 0,0 1280x24 visible 0,0 1280x24 color 3c00000000000000", scene)
         assert re.search(rf"cell/{slot}/node/\d+ box at .*x36 visible .*x36 color 3c00000000000000", scene)
@@ -223,11 +224,13 @@ def exercise(profile, shots, home):
         assert "const BAR int = 37" in garden("src", "show", "home-main", "sys.home.frame.BAR")
         garden("halt")
 
-        def check_bar(height, digest):
-            wait(lambda: "current copied to good" in console.read_text(errors="replace"), "confirmed boot")
+        def check_bar(height, digest, first=True):
+            wait(lambda: "init: G root ready" in console.read_text(errors="replace"), "confirmed boot")
             log = console.read_text(errors="replace")
+            assert ("current copied to good" in log) == first, log
             assert f"{digest} in slot current" in log and "cc-service:" not in log, log
-            slot = cell_records(name)["#system.home"][0]
+            assert garden("blob", "read", artwork).strip() == "irises"
+            slot = cell_records(name)["/garden/_build/apps/home.g.bin"][0]
             bar = rf"cell/{slot}/node/\d+ box at 0,0 1280x{height} visible 0,0 1280x{height} color 3c00000000000000"
             assert re.search(bar, garden("tree"))
             garden("shot", "-f", home / f"installed-{height}.png")
@@ -248,6 +251,13 @@ def exercise(profile, shots, home):
         assert message in garden("thread", "read", "2")
         garden("halt")
 
+        # Reopen B before deliberately returning to A. Neither launch
+        # can recover a changed data binding by asking the compiler.
+        garden("boot", *options, "buildport=0")
+        check_bar(36, candidate, first=False)
+        assert message in garden("thread", "read", "2")
+        assert garden("src", "hash", "home-main") == draft
+        garden("halt")
         garden("boot", *options, "buildport=0", "system=previous")
         check_bar(24, root)
         assert message in garden("thread", "read", "2")

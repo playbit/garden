@@ -142,13 +142,20 @@ static int64_t       build_port;
 static uint8_t source_digest[32], bootstrap_digest[32], bedrock_digest[32], offline_digest[32];
 static bool    promote_source, return_previous;
 static uint8_t gateway_code[32], vault_code[32], clipboard_code[32];
+/* sys.desktop.root.Start. The installed selection chooses the executable
+ * and which of its two display workspaces to open, never a storage label. */
+struct display_start {
+    uint8_t  program[32];
+    uint32_t data;
+};
+enum { DATA_HOME = 1, DATA_DRAWINGS = 2 };
+
 /* A source slot starts #system in slot zero. Its bootstrap writer has no
  * path to the management Channel, even when it names the local gateway. */
 static struct {
-    int64_t  ready, replies, halt, home_writer, handoff;
-    bool     confirmed, managed;
-    uint32_t home_index;
-    uint64_t home_incarnation;
+    int64_t              ready, replies, halt, home_writer, start;
+    bool                 confirmed, managed, files, connected;
+    struct display_start owner;
 } system_root;
 static const struct sys_boot_slot* staging; /* cache roots while filling a candidate */
 static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
@@ -1330,7 +1337,8 @@ static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot) {
         binaries[k].size,
         binaries[k].path,
         boot,
-        k == display_owner && k != home_cell && clipboard_admin != 0,
+        /* The source owner's initial queue holds both private readers. */
+        system_root.home_writer || (k == display_owner && k != home_cell && clipboard_admin),
         k == clipboard || k == vault ? NO_OWNER : OFFER_OWNER,
         0,
         &made,
@@ -1726,15 +1734,25 @@ static void system_labels(void) {
     }
 }
 
+/* The original independent data grants. Keep them reserved even on
+ * a trial and when the selected desktop leaves a service out. */
+static const char home_data[] = "/garden/_build/apps/home.g.bin";
+static const char drawing_data[] = "/garden/_build/programs/sys/home/drawings.g.bin";
+static const char file_data[] = "/garden/_build/apps/fs.g.bin";
+
 /* Init's name as INSTANCE_INSPECT gives it fills its field when the name is that
  * long or longer: init cannot see the rest, so a label that begins with
  * those bytes is refused. Every other name is whole, and compared exactly. */
 static int system_label(const char* name) {
     uint64_t n = length(name, SYS_BOOT_PATH_MAX);
-    if (system_root.ready
-        && ((n == 7 && !memcmp(name, "gateway", 7)) || (n == 5 && !memcmp(name, "vault", 5))
-            || (n == 9 && !memcmp(name, "clipboard", 9))))
-        return 1;
+    if (system_root.ready) {
+        const char* reserved[] = {
+            "gateway", "vault", "clipboard", home_data, drawing_data, file_data
+        };
+        for (uint32_t i = 0; i < sizeof reserved / sizeof reserved[0]; i++)
+            if (length(reserved[i], SYS_BOOT_PATH_MAX) == n && !memcmp(name, reserved[i], n))
+                return 1;
+    }
     if (init_data && !memcmp(init_data->vault_label, name, n + 1))
         return 1;
     uint64_t seen = sizeof inspect_cells[0].name - 1;
@@ -2995,6 +3013,27 @@ static void prepare_roles(void) {
 
 static void wire_session(void);
 
+static int64_t start_filesystem(void) {
+    pair_or_fail(&blob_fs_root, &blob_fs_accept); /* sessions for public blobs: init's, source's */
+    if (ap_client)
+        pair_or_fail(&blob_provider, &blob_requests);
+    pair_or_fail(&fs_root, &fs_accept);
+    int64_t boot = fs_boot();
+    if (boot < 0)
+        fail("prepare filesystem boot");
+    int64_t index = start_binary(fs, 0, boot);
+    serve_installed_ranges();
+    fs_started = cell_ticks();
+    if (source_cell != NONE) {
+        source_asset_session = fs_session(blob_fs_root, NULL);
+        if (source_asset_session < 0)
+            fail("source filesystem session");
+    }
+    if (private_program_assets)
+        catalog_assets(pending_program_assets & private_program_assets);
+    return index;
+}
+
 static void wire(void) {
     prepare_roles();
     if (replicator != NONE) {
@@ -3003,26 +3042,8 @@ static void wire(void) {
         else
             start_replicator();
     }
-    if (fs != NONE) {
-        pair_or_fail(
-            &blob_fs_root, &blob_fs_accept); /* sessions for public blobs: init's, source's */
-        if (ap_client)
-            pair_or_fail(&blob_provider, &blob_requests);
-        pair_or_fail(&fs_root, &fs_accept);
-        int64_t boot = fs_boot();
-        if (boot < 0)
-            fail("prepare filesystem boot");
-        start_binary(fs, 0, boot);
-        serve_installed_ranges();
-        fs_started = cell_ticks();
-        if (source_cell != NONE) {
-            source_asset_session = fs_session(blob_fs_root, NULL);
-            if (source_asset_session < 0)
-                fail("source filesystem session");
-        }
-        if (private_program_assets)
-            catalog_assets(pending_program_assets & private_program_assets);
-    }
+    if (fs != NONE)
+        start_filesystem();
     /* The replicator, fs and source are the bootstrap closure. Other roles
      * may consume resources, including a separate compositor or fsclient. */
     if (source_cell != NONE)
@@ -3113,6 +3134,8 @@ static void wire_session(void) {
         drop(input_read);
         display = input_read = 0;
     }
+    if (system_root.replies)
+        home_cell = display_owner = NONE; /* Waiting for the G supervisor's start. */
     drop(build_port);
     build_port = 0;
     drop(input_write);
@@ -3626,11 +3649,11 @@ static int64_t fs_boot(void) {
             m.web_recv.tag = 1;
         }
     }
-    /* A paired mount consumes the two remaining capability slots for its
-     * externally configured peer. The regular filesystem gets a compartment
-     * keyed by its role, including on each service restart. */
+    /* The source desktop mounts the archive without vault access, even
+     * on recovery after the vault starts. A paired mount uses its remaining
+     * slots for its externally configured peer. */
     int64_t server = 0, client = 0, notice = 0;
-    if (r >= 0 && vault != NONE && !fs_pair[0].scope) {
+    if (r >= 0 && !system_root.ready && vault != NONE && !fs_pair[0].scope) {
         /* One notice channel carries the initial RPC grant, then selection
          * invalidations. Even a mount with web and source fits SYS_MSG_CAPS. */
         cell_assert(n < SYS_MSG_CAPS);
@@ -6220,7 +6243,7 @@ static int64_t restart_slot(
                 b->size,
                 b->name,
                 boot,
-                r == &desktop[0] && !r->home && clipboard_admin != 0,
+                r == &desktop[0] && (system_root.replies || (!r->home && clipboard_admin)),
                 REPLACE_OWNER,
                 b->ram_share,
                 made,
@@ -6410,12 +6433,6 @@ static void prepare_restart(struct restart* r) {
     }
 }
 
-/* A previous occupant's EXITED can still be queued. Retire its record
- * before wiring the new owner or sending GPU traffic for this slot. */
-static bool home_available(void) {
-    return system_root.home_incarnation && !cell_of(system_root.home_index);
-}
-
 static void wire_home(void);
 
 static void restore_desktop(void) {
@@ -6423,7 +6440,7 @@ static void restore_desktop(void) {
         return;
     if (desktop_next == 0) {
         /* The G parent alone decides whether to offer another Home. */
-        if (system_root.replies ? !home_available() : display_away || tree_away)
+        if (system_root.replies ? !system_root.connected : display_away || tree_away)
             return;
         /* No new client can attach until we wire the next display. */
         for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
@@ -7404,7 +7421,8 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
         int64_t o = object_for(p->binary);
         if (o < 0)
             break;
-        uint32_t slot = root_slot_for_role[role];
+        /* The filesystem has no fixed position on a packaged line. */
+        uint32_t slot = role == ROLE_FS ? SYS_BOOT_BINARIES_MAX - 1 : root_slot_for_role[role];
         root_binary(slot, o, label);
         return slot;
     }
@@ -7437,8 +7455,9 @@ static void source_services(const struct services* q) {
     gateway = source_role(ROLE_GATEWAY, q->gateway, "#gateway");
     clipboard = source_role(ROLE_CLIPBOARD, q->clipboard, "#clipboard");
     gpu_cell = source_role(ROLE_GPU, q->gpu, "#gpu");
-    /* The G root contributes one display client, its named Home child. */
-    home_cell = display_owner = 0;
+    /* Count the display stream before the owner gets a live index. */
+    home_cell = display_owner = root_slot_for_role[ROLE_HOME];
+    int64_t mounted = fs != NONE ? start_filesystem() : NONE;
     int64_t index = start_source();
     system_root.managed = agent && verified_service(gateway, q->gateway, gateway_code);
     /* An offline desktop can run a local session. Only the authenticated
@@ -7454,108 +7473,120 @@ static void source_services(const struct services* q) {
         if (!verified_service(vault, q->vault, vault_code))
             fail("vault differs from boot manifest");
     }
-    /* Reserve the labels from the binary table before switching to the
-     * live indices returned by Bedrock. */
+    /* Reserve labels before switching from binary to live indices. */
     prepare_roles();
     source_cell = index;
+    fs = mounted;
 }
 
-/* Send only an empty, nontransferable reader over the parent's channel.
- * Before sending any grants, check that the unique receiver is in the
- * named child's table. A path or a reply from the parent proves neither. */
-static bool home_reader(uint32_t index) {
-    struct sys_inspect_cap writer;
-    uint64_t               slot = SYS_HANDLE_INDEX((uint64_t)system_root.home_writer);
-    if (hcall(
-            SYS_OP_INSTANCE_INSPECT,
-            instance_,
-            (uint64_t)&writer,
-            sizeof writer,
-            SYS_INSPECT_CAPS,
-            self_index,
-            slot)
-            != 1
-        || writer.slot != slot || writer.peer < 0)
-        return false;
-    for (uint64_t first = 1; first <= UINT16_MAX;) {
-        int64_t n = hcall(
-            SYS_OP_INSTANCE_INSPECT,
-            instance_,
-            (uint64_t)inspect_caps,
-            sizeof inspect_caps,
-            SYS_INSPECT_CAPS,
-            index,
-            first);
-        if (n <= 0)
-            return false;
-        for (int64_t i = 0; i < n; i++) {
-            const struct sys_inspect_cap* cap = &inspect_caps[i];
-            if (cap->object == writer.peer && cap->peer == writer.object
-                && cap->rights == SYS_RIGHT_RECV)
-                return true;
-        }
-        first = (uint64_t)inspect_caps[n - 1].slot + 1;
+/* A raw message on the root Channel cannot prove the G argument type.
+ * Check the selected slot's exact executable before opening any data. */
+static int64_t data_program(uint32_t role, const uint8_t code[32], const char* label) {
+    /* Structural digests of rchan sys.fs.Mount and rchan sys.home.Attempt. */
+    static const uint8_t mount[32] = {
+        0xcc, 0xff, 0x0f, 0xa7, 0xc3, 0x75, 0x03, 0xa4, 0xad, 0x00, 0x23,
+        0xed, 0x86, 0x5c, 0x8c, 0xdd, 0x9a, 0xcc, 0xcb, 0x7c, 0x62, 0x39,
+        0x05, 0x0b, 0xe2, 0x19, 0xf5, 0x99, 0xc6, 0xcd, 0x2f, 0xcd
+    };
+    static const uint8_t attempt[32] = {
+        0xc6, 0x6c, 0xa0, 0xc2, 0x6f, 0xe9, 0x50, 0xf4, 0xcf, 0x65, 0x73,
+        0xf9, 0x4f, 0xac, 0x90, 0xff, 0x8e, 0xa1, 0x86, 0x4e, 0xf4, 0x3e,
+        0xe2, 0x8f, 0x0b, 0xd6, 0x34, 0x71, 0x89, 0xa4, 0xc0, 0xd8
+    };
+    int64_t           slot = source_role(role, code, label);
+    struct binary*    b = &binaries[slot];
+    struct boot_image image;
+    if (check_boot_image(b->mem, b->size, code, false, &image) < 0
+        || image.trailer.direction != SYS_RIGHT_RECV
+        || memcmp(image.trailer.key.boot, role == ROLE_FS ? mount : attempt, 32))
+        fail("invalid desktop argument");
+    return slot;
+}
+
+static void select_owner(const struct display_start* q) {
+    if (binaries[root_slot_for_role[ROLE_HOME]].present) {
+        if (memcmp(&system_root.owner, q, sizeof *q))
+            fail("changed desktop during recovery");
+        return;
     }
-    return false;
+    const char* label;
+    switch (q->data) {
+        case DATA_HOME:     label = home_data; break;
+        case DATA_DRAWINGS: label = drawing_data; break;
+        default:            fail("unknown desktop data grant");
+    }
+    data_program(ROLE_HOME, q->program, root_slot == SYS_BOOT_SLOT_TRIAL ? "#display" : label);
+    system_root.owner = *q;
 }
 
-/* A source root cannot nominate another cell by index. Only its live
- * named child "home" can have this path in the root's share. Capture
- * the incarnation and check that it holds the Display before sending
- * the Input reader or any private session grants. */
+/* Start on the installation's data grant, never on a caller-supplied
+ * label. The G supervisor gets the Cell and the unbuffered loan writer.
+ * Init keeps the incarnation to authenticate the device recipient. */
+static void start_owner(void) {
+    /* sys.home.Attempt. Only this incarnation can receive the session
+     * grants. The G supervisor supplies the loans on a separate Channel. */
+    int64_t reader, loans, grants;
+    int64_t boot = boot_channel(&reader);
+    int64_t writer = cell_channel_create(
+        0, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &loans);
+    system_root.home_writer = cell_channel_create(
+        SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &grants);
+    struct {
+        uint64_t            loans;
+        struct sys_cap_slot boot;
+    } attempt = { .boot.tag = 1 };
+    struct sys_attachment ends[] = {
+        { (uint64_t)loans, SYS_RIGHT_RECV, SYS_CAP_MOVE },
+        { (uint64_t)grants, SYS_RIGHT_RECV, SYS_CAP_MOVE }
+    };
+    if (writer < 0 || system_root.home_writer < 0
+        || cell_msg_send_attached(boot, &attempt, sizeof attempt, ends, 2, SYS_MSG_NOW) < 0)
+        fail("desktop startup readers");
+    drop(boot);
+    if (desktop_count) {
+        struct started made;
+        int64_t        k = restart_slot(&desktop[0], reader, &made, NULL);
+        if (k < 0 || !record_restart(&desktop[0], k, &made))
+            fail("cannot restart desktop");
+        home_cell = display_owner = k;
+    } else {
+        home_cell = display_owner = start_binary(root_slot_for_role[ROLE_HOME], 0, reader);
+    }
+    struct cell*        c = cell_of(home_cell);
+    struct sys_cap_slot started[2] = { { .tag = 1 }, { .tag = 1 } };
+    int64_t             caps[] = { c->handle, writer };
+    if (cell_msg_send(system_root.start, started, sizeof started, caps, 2, SYS_MSG_NOW) < 0)
+        fail("cannot deliver desktop Cell");
+    c->handle = 0;
+    drop(system_root.start);
+    system_root.start = 0;
+}
+
+/* The owner may be replaced while an EXITED is in flight. Neither a
+ * printed name nor the index alone proves who received the loans. */
 static void home_started(void) {
-    drop(system_root.handoff);
-    system_root.handoff = 0;
-    struct sys_inspect_cell page[16];
-    for (uint64_t first = 0; first < SYS_CELL_INDEX_LIMIT;) {
-        int64_t n = hcall(
-            SYS_OP_INSTANCE_INSPECT,
-            instance_,
-            (uint64_t)page,
-            sizeof page,
-            SYS_INSPECT_CELLS,
-            first,
-            0);
-        if (n <= 0)
-            break;
-        for (int64_t i = 0; i < n; i++) {
-            const struct sys_inspect_cell* c = &page[i];
-            if (c->share == 0 && !memcmp(c->name, "#system.home", sizeof "#system.home")
-                && (c->state == SYS_CELL_STATE_RUNNABLE || c->state == SYS_CELL_STATE_WAITING))
-            {
-                struct sys_inspect_cell live;
-                if (!home_reader(c->index)
-                    || hcall(
-                           SYS_OP_INSTANCE_INSPECT,
-                           instance_,
-                           (uint64_t)&live,
-                           sizeof live,
-                           SYS_INSPECT_CELLS,
-                           c->index,
-                           0)
-                           != 1
-                    || live.index != c->index || live.incarnation != c->incarnation
-                    || !(live.flags & SYS_INSPECT_HOLDS_DISPLAY))
-                    fail("Home does not hold the grant reader and Display");
-                system_root.home_index = c->index;
-                system_root.home_incarnation = c->incarnation;
-                return;
-            }
-        }
-        first = page[n - 1].index + 1;
-    }
-    fail("desktop: display owner ended during startup");
+    struct sys_inspect_cell live;
+    struct cell*            c = cell_of(home_cell);
+    if (!c
+        || hcall(
+               SYS_OP_INSTANCE_INSPECT,
+               instance_,
+               (uint64_t)&live,
+               sizeof live,
+               SYS_INSPECT_CELLS,
+               c->index,
+               0)
+               != 1
+        || live.index != c->index || live.incarnation != c->incarnation
+        || (live.state != SYS_CELL_STATE_RUNNABLE && live.state != SYS_CELL_STATE_WAITING)
+        || !(live.flags & SYS_INSPECT_HOLDS_DISPLAY))
+        fail("Home does not hold the Display");
+    system_root.connected = true;
 }
 
-/* Open control only once we can send all grants to the checked child. */
 static void wire_home(void) {
-    home_cell = display_owner = system_root.home_index;
-    struct started made = { .incarnation = system_root.home_incarnation };
-    struct cell*   c = cell_add(home_cell, &made);
-    display_name = "#system.home";
-    if (!c || finish(c, 0, &made, 0, display_name) != home_cell)
-        fail("cannot record Home");
-    system_root.home_incarnation = 0;
+    display_name = cell_of(home_cell)->launch.name;
+    system_root.connected = false;
     send_home_boot(system_root.home_writer, display_inbox(), 1);
     system_root.home_writer = 0;
     awaiting_frame = 1;
@@ -7563,12 +7594,6 @@ static void wire_home(void) {
 }
 
 static bool source_event(const struct sys_event* e) {
-    if (system_root.handoff && e->endpoint == (uint64_t)system_root.handoff
-        && e->kind == SYS_EVENT_TAKEN)
-    {
-        home_started();
-        return true;
-    }
     if (system_root.replies && !to_gateway && e->kind == SYS_EVENT_READY
         && e->endpoint == (uint64_t)cell_of(source_cell)->handle)
     {
@@ -7594,22 +7619,29 @@ static bool source_event(const struct sys_event* e) {
     int64_t signal = 0;
     if (e->size == sizeof signal)
         memcpy(&signal, e->payload, sizeof signal);
-    /* The offer may precede the previous owner's EXITED. Only an empty
-     * private reader crosses until wire_home can issue fresh grants. */
-    if (signal == 2 && e->ncaps == 1 && system_root.replies && !system_root.home_writer) {
-        system_root.handoff = (int64_t)e->caps[0];
-        int64_t reader;
-        system_root.home_writer = cell_channel_create(
-            SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND, SYS_RIGHT_RECV | SYS_RIGHT_TRANSFER, &reader);
-        if (system_root.home_writer < 0)
-            fail("Home grant channel");
-        struct sys_attachment a = { (uint64_t)reader, SYS_RIGHT_RECV, SYS_CAP_MOVE };
-        uint64_t              word = 0;
-        int64_t r = cell_msg_send_attached(system_root.handoff, &word, sizeof word, &a, 1, 0);
-        if (r < 0)
-            fail("cannot send Home grant reader");
-        if (!r)
-            home_started();
+    if (e->size == 32 && !e->ncaps && !system_root.replies && !system_root.files
+        && !system_root.confirmed)
+    {
+        if (root_slot != SYS_BOOT_SLOT_TRIAL) {
+            fs = data_program(ROLE_FS, e->payload, file_data);
+            if (hcall(SYS_OP_RANDOM, (uintptr_t)fs_nonce, sizeof fs_nonce, 0, 0, 0, 0) != 0)
+                fail("filesystem mount nonce");
+        }
+        system_root.files = true;
+        return true;
+    }
+    /* A replacement request can arrive before the old owner's EXITED. */
+    if (e->size == sizeof(struct display_start) && e->ncaps == 1 && system_root.replies
+        && to_gateway && !system_root.start && !system_root.home_writer)
+    {
+        struct display_start q;
+        memcpy(&q, e->payload, sizeof q);
+        select_owner(&q);
+        system_root.start = (int64_t)e->caps[0];
+        return true;
+    }
+    if (signal == 2 && !e->ncaps && system_root.home_writer && !system_root.connected) {
+        home_started();
         return true;
     }
     if (system_root.confirmed)
@@ -7621,7 +7653,8 @@ static bool source_event(const struct sys_event* e) {
         source_services(&q);
         return true;
     }
-    if (signal != 1 || e->ncaps || (system_root.replies && (!to_display || awaiting_frame)))
+    if (signal != 1 || e->ncaps || (system_root.files && !system_root.replies)
+        || (system_root.replies && (!to_display || awaiting_frame)))
         fail("invalid source root message");
     if (promote_source && good() < 0)
         fail("cannot commit good source root");
@@ -7730,7 +7763,9 @@ void cell_main(const struct sys_boot_info* boot) {
             if (vault_ending & (1u << i))
                 end_vault_client(i);
         restore_fs();
-        if (!desktop_count && !to_display && home_available()) {
+        if (system_root.start && !to_display && cell_room())
+            start_owner();
+        if (!desktop_count && !to_display && system_root.connected) {
             wire_home();
             connect_home();
         }

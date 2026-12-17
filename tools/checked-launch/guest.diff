@@ -1,0 +1,739 @@
+--- a/source.c
++++ b/source.c
+@@ -25,6 +25,7 @@
+ #include "cell/source.h"
+ #include "cell/build.h"
+ #include "cell/build_cache.h"
++#include "_build/prep/check.h"
+ #include "cell/system_assets.h"
+ #include "lib/sha256.h"
+ #include "lang/graph_in.h"
+@@ -367,6 +368,33 @@
+     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+ }
+
++static void trace_write(void* unused, const char* bytes, uint32_t n) {
++    (void)unused;
++    cell_write(bytes, n);
++}
++static struct out trace_out = { trace_write, NULL };
++uint64_t          walk_time(void) {
++    return build_now();
++}
++void trace_walk(const char* name, uint32_t n, uint32_t size, uint64_t t) {
++    out_printf(
++        &trace_out,
++        "TRACE walk %s %u %u %llu us\n",
++        name,
++        n,
++        size,
++        (unsigned long long)((build_now() - t) / 1000));
++}
++void trace_scan(uint32_t defs, uint32_t candidates, uint32_t hashes, int found, uint64_t t) {
++    out_printf(
++        &trace_out,
++        "TRACE scan %u %u %u found %d %llu us\n",
++        defs,
++        candidates,
++        hashes,
++        found,
++        (unsigned long long)((build_now() - t) / 1000));
++}
+ enum compiler_wait { WAIT_INFO, WAIT_ROOM, WAIT_REPLY };
+
+ /* Leave unrelated events for the ordinary loop. Wait for arrivals after
+@@ -610,6 +638,7 @@
+ static uint8_t job_source[32];
+ static int     find_build(struct graph* g, char name[DEF_STR_MAX]) {
+     static const uint8_t zero[32];
++    SAY("TRACE find_build\n");
+     if (memcmp(job_source, zero, 32)) {
+         if (share_walk(g, job_source, &closure, name) != SHARE_OK || graph_read_loaded(g, 0)
+             || !run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
+@@ -633,6 +662,7 @@
+     }
+     if (lookup_expired())
+         return 2;
++    SAY("TRACE fallback main\n");
+     if (graph_ref_get(g, g->r0, "main", head) > 0 && graph_commit_get(g, g->r0, head, &commit)) {
+         memcpy(main_root, commit.root, 32);
+         if (find_tree(g, main_root, name))
+@@ -832,6 +862,7 @@
+     }
+     if (private_build && lookup_expired())
+         goto expired;
++    uint64_t            submitted = build_now();
+     uint64_t            until = build_now() + BUILD_SECONDS * UINT64_C(1000000000);
+     struct build_header h = { BUILD_MAGIC, BUILD_C, ++build_id, unit_size };
+     complete = 0;
+@@ -848,6 +879,10 @@
+     if (awaiting_binary)
+         failure = wait_compiler(WAIT_REPLY, until + UINT64_C(1000000000));
+     if (!failure) {
++        out_printf(
++            &trace_out,
++            "TRACE worker %llu us\n",
++            (unsigned long long)((build_now() - submitted) / 1000));
+         awaiting_binary = 0;
+         status = build_result(x);
+         complete = 0;
+@@ -871,12 +906,85 @@
+     out_printf(&sink_out, "%s\n", hex);
+ }
+
++// One checked value per retained entry for this Source lifetime. The
++// catalog holds the executable, never a pointer into the graph workspace.
++static int zero(const void*, uint32_t);
++struct selected_entry {
++    uint8_t h[32], p[32], d[32], name[32], b[32], boot[32];
++};
++static struct selected_entry  selections[SHARE_PINS_MAX];
++static struct selected_entry* find_entry(const uint8_t* h) {
++    for (unsigned i = 0; i < SHARE_PINS_MAX; i++)
++        if (!memcmp(selections[i].h, h, 32))
++            return selections + i;
++    return NULL;
++}
++static struct selected_entry* remember(struct graph* g, const uint8_t* h) {
++    struct selected_entry* s = find_entry(h);
++    if (s)
++        return s;
++    for (unsigned i = 0; i < SHARE_PINS_MAX; i++) {
++        if (!zero(selections[i].h, 32))
++            continue;
++        struct checker*    ck = g->ck;
++        const struct node* fn = &g->u.nodes[ck->defs[ck->root].node];
++        if (program_arg(ck, ck->root) == TY_ERR || !fn->a || !g->u.nodes[fn->a].a)
++            return NULL;
++        const struct node* type = &g->u.nodes[g->u.nodes[fn->a].a];
++        if (type->kind != N_TNAME)
++            return NULL;
++        uint32_t arg = g->u.tok_def[type->tok];
++        if (!arg || ck->defs[arg].kind != D_TYPE || ck->defs[arg].nvars)
++            return NULL;
++        char        name[DEF_STR_MAX];
++        const char* full = def_str(ck, arg, name);
++        if (names_full(ck, full) != arg)
++            return NULL;
++        const uint8_t* decl = graph_model_source(g, full);
++        if (!decl)
++            return NULL;
++        s = selections + i;
++        if (hash_boot_type(
++                (struct hasher*)(void*)g->passes,
++                ck,
++                type_plain(ck, program_arg(ck, ck->root)),
++                s->boot)
++            != HASH_OK)
++            return NULL;
++        memcpy(s->h, h, 32);
++        memcpy(s->d, decl, 32);
++        sha256(full, strlen(full), s->name);
++        memcpy(s->p, ck->program_hash[ck->root], 32);
++        return s;
++    }
++    return NULL;
++}
++static int matches(const struct selected_entry* s, const struct source_request* q) {
++    uint8_t a[32], d[32];
++    sha256(q->name, strlen(q->name), a);
++    return s && !memcmp(a, s->name, 32) && graph_unhex(q->other, d) && !memcmp(s->d, d, 32);
++}
++static int checked_answer(struct graph* g, const struct selected_entry* s, int retaining) {
++    char h[65], p[65], d[65], b[65];
++    graph_hex(s->h, h);
++    graph_hex(s->p, p);
++    graph_hex(s->d, d);
++    graph_hex(s->b, b);
++    out_printf(&trace_out, "TRACE result H=%s D=%s P=%s B=%s\n", h, d, p, b);
++    if (retaining)
++        out_put(g->out, "ready locally\n");
++    else
++        out_printf(g->out, "%s %s\n", p, d);
++    return graph_end(g, 0);
++}
++
+ static int export_cached(
+-    struct graph*              g,
+-    int64_t*                   channel,
+-    uint64_t                   deadline,
+-    const struct build_export* x,
+-    struct build_link*         link) {
++    struct graph*                g,
++    int64_t*                     channel,
++    uint64_t                     deadline,
++    const struct build_export*   x,
++    struct build_link*           link,
++    const struct selected_entry* selected) {
+     int64_t memory = 0;
+     int64_t peer;
+     *channel = cell_channel_create(
+@@ -887,7 +995,14 @@
+     int64_t r = *channel;
+     if (r >= 0) {
+         cell_msg_recv(*channel, 1);
+-        r = cell_msg_send(build_jobs, x, sizeof *x, &peer, 1, SYS_MSG_NOW);
++        if (selected) {
++            struct checked_export exp = { .request = *x };
++            memcpy(exp.source, selected->h, 32);
++            memcpy(exp.declaration, selected->d, 32);
++            memcpy(exp.boot, selected->boot, 32);
++            r = cell_msg_send(build_jobs, &exp, sizeof exp, &peer, 1, SYS_MSG_NOW);
++        } else
++            r = cell_msg_send(build_jobs, x, sizeof *x, &peer, 1, SYS_MSG_NOW);
+         if (r < 0)
+             cell_cap_drop(peer);
+         else
+@@ -901,7 +1016,8 @@
+         return r == 0 ? 0 : 2;
+     }
+     if (link && r == 0) {
+-        answer_bytes(AGENT_SOURCE_OUT, (const char*)job.meta.binary, 32);
++        if (!selected)
++            answer_bytes(AGENT_SOURCE_OUT, (const char*)job.meta.binary, 32);
+         return 0;
+     }
+     if (r != INIT_E_NOBINARY) {
+@@ -935,20 +1051,55 @@
+     struct where snapshot;
+     uint8_t      pinned_root[32];
+     int          pinned = q && (q->flags & SOURCE_BUILD_PINNED);
+-    const char*  name = private_build || pinned ? found : q->name;
+-    int          status =
+-        !graph_begin(g) ? 2
+-        : private_build ? find_build(g, found)
+-        : pinned
+-            ? (graph_unhex(q->where, pinned_root)
+-                       && share_pinned(g, pinned_root, SHARE_INSTALLED | SHARE_ON_DEMAND)
+-                       && share_walk(g, pinned_root, &closure, found) == SHARE_OK
+-                   ? 0
+-                   : 2)
+-        : draft ? graph_tree_read(g, draft, 0)
+-        : graph_where_get(g, q->where, &snapshot)
+-            ? graph_tree_read(g, snapshot.root, 0)
+-            : 2;
++    int          retaining = q && q->kind == SOURCE_ON_DEMAND;
++    int          prepare = retaining || (pinned && q->flags == SOURCE_BUILD_PINNED && q->name[0]);
++    struct selected_entry* selected = NULL;
++    int                    loaded = 0;
++    const char*            name = private_build || pinned || retaining ? found : q->name;
++    uint64_t               started_find = build_now();
++    int                    status = 0;
++    if (prepare) {
++        if (!graph_begin(g) || !graph_unhex(q->where, pinned_root)
++            || !share_pinned(g, pinned_root, SHARE_INSTALLED | SHARE_ON_DEMAND))
++        {
++            SAY("TRACE pin refused\n");
++            return graph_end(g, 2);
++        }
++        if (retaining) {
++            /* share_pin just verified this model. Use it before asset refresh. */
++            name = def_str(g->ck, g->ck->root, found);
++            loaded = 1;
++            selected = remember(g, pinned_root);
++        } else
++            selected = find_entry(pinned_root);
++        if (!retaining && !selected) {
++            if (share_walk(g, pinned_root, &closure, found) != SHARE_OK)
++                return graph_end(g, 2);
++            loaded = 1;
++            selected = remember(g, pinned_root);
++        }
++        if (!matches(selected, q)) {
++            SAY("TRACE declaration refused\n");
++            return graph_end(g, 2);
++        }
++        if (!zero(selected->b, 32)) {
++            SAY("TRACE reuse live\n");
++            return checked_answer(g, selected, retaining);
++        }
++    } else
++        status =
++            !graph_begin(g) ? 2
++            : private_build ? find_build(g, found)
++            : pinned
++                ? (graph_unhex(q->where, pinned_root)
++                           && share_pinned(g, pinned_root, SHARE_INSTALLED | SHARE_ON_DEMAND)
++                           && share_walk(g, pinned_root, &closure, found) == SHARE_OK
++                       ? 0
++                       : 2)
++            : draft ? graph_tree_read(g, draft, 0)
++            : graph_where_get(g, q->where, &snapshot)
++                ? graph_tree_read(g, snapshot.root, 0)
++                : 2;
+     if (private_build && lookup_expired()) {
+         diagnostic_size = 0;
+         out_put(g->err, "source: deadline expired checking the requested program\n");
+@@ -959,14 +1110,20 @@
+             out_put(g->err, "source: no verified program pinned at this hash\n");
+         return graph_end(g, status);
+     }
+-    if (private_build)
++    if (private_build) {
++        out_printf(
++            &trace_out,
++            "TRACE compile %s find %llu us\n",
++            name,
++            (unsigned long long)((build_now() - started_find) / 1000));
+         return graph_end(g, compile_program(g, name, NULL, NULL));
++    }
+
+     memset(&job, 0, sizeof job);
+     job.meta.version = 2;
+     struct build_export x = { 0 };
+     struct build_link   addresses = { 0 };
+-    struct build_link*  link = q->flags & SOURCE_LINK ? &addresses : NULL;
++    struct build_link*  link = prepare || (q->flags & SOURCE_LINK) ? &addresses : NULL;
+     if (q->flags & SOURCE_RUNTIME) {
+         x.kind = EXPORT_RUNTIME;
+         status = compile_program(g, NULL, &x, NULL);
+@@ -975,7 +1132,9 @@
+         x.size = job.meta.size;
+         memcpy(x.runtime, job.meta.binary, 32);
+         memcpy(job_bytes, job_binary, x.size);
+-    } else if (pinned)
++    } else if (prepare)
++        memcpy(job.identity.program, selected->p, 32);
++    else if (pinned)
+         memcpy(job.identity.program, g->ck->program_hash[g->ck->root], 32);
+     else if (run_code_hash(g->ck, g->passes, name, job.identity.program))
+         return graph_end(g, 2);
+@@ -987,7 +1146,10 @@
+         }
+     }
+     build_toolchain(frontend, sdk_digest, job.identity.toolchain);
+-    if (link && !q->other[0]) {
++    if (prepare) {
++        x.kind = EXPORT_HASH;
++
++    } else if (link && !q->other[0]) {
+         x.kind = EXPORT_HASH;
+     } else if (link) {
+         if (!graph_unhex(q->other, x.runtime)) {
+@@ -1000,12 +1162,35 @@
+     memcpy(x.program, job.identity.program, 32);
+     int64_t  channel = 0;
+     uint64_t deadline = build_now() + BUILD_REQUEST_NS;
+-    status = export_cached(g, &channel, deadline, &x, link);
++    status = export_cached(g, &channel, deadline, &x, link, selected);
++    if (prepare)
++        out_printf(&trace_out, "TRACE checked lookup %d\n", status);
+     if (status == INIT_E_NOBINARY) {
+-        status = graph_read_loaded(g, 1);
++        if (prepare)
++            status = loaded || share_walk(g, pinned_root, &closure, found) == SHARE_OK ? 0 : 2;
++        else
++            status = graph_read_loaded(g, 1);
+         if (!status)
+             status = compile_program(g, name, &x, x.kind == EXPORT_LINK ? link : NULL);
+         if (!status) {
++            if (prepare) {
++                char t[65], a[65], platform[65], e[65];
++                graph_hex(job.identity.toolchain, t);
++                graph_hex(selected->boot, a);
++                graph_hex(job.meta.bedrock, platform);
++                out_printf(
++                    &trace_out,
++                    "TRACE build T=%s A=%s platform=%s bytes=%u edges=%u\n",
++                    t,
++                    a,
++                    platform,
++                    job.meta.size,
++                    job.meta.count);
++                for (uint32_t i = 0; i < job.meta.count; i++) {
++                    graph_hex(job.edges[i].hash, e);
++                    out_printf(&trace_out, "TRACE edge %u %s\n", job.edges[i].kind, e);
++                }
++            }
+             int64_t r = job_answer(channel, deadline);
+             if (!r) {
+                 cell_msg_recv(channel, 1);
+@@ -1017,9 +1202,10 @@
+             } else if (r < 0) {
+                 out_printf(g->err, "source: cache commit failed (%lld)\n", (long long)r);
+                 status = 2;
+-            } else if (link)
+-                answer_bytes(AGENT_SOURCE_OUT, (const char*)job.meta.binary, 32);
+-            else
++            } else if (link) {
++                if (!prepare)
++                    answer_bytes(AGENT_SOURCE_OUT, (const char*)job.meta.binary, 32);
++            } else
+                 answer_bytes(AGENT_SOURCE_OUT, (const char*)job_binary, job.meta.size);
+         }
+     }
+@@ -1027,6 +1213,10 @@
+         if (status)
+             cancel_reply(channel);
+         cell_cap_drop(channel);
++    }
++    if (prepare && !status) {
++        memcpy(selected->b, job.meta.binary, 32);
++        return checked_answer(g, selected, retaining);
+     }
+     return graph_end(g, status);
+ }
+@@ -1572,6 +1762,8 @@
+         flags = SOURCE_BUILD_PINNED;
+         u = F_WHERE | F_NAME;
+     }
++    if (q->kind == SOURCE_ON_DEMAND && q->name[0])
++        u = F_WHERE | F_NAME | F_OTHER;
+     if (q->kind == SOURCE_BUILD) {
+         if (q->flags == (SOURCE_LINK | SOURCE_IF_SESSION)) {
+             flags = SOURCE_LINK | SOURCE_IF_SESSION;
+@@ -1580,7 +1772,9 @@
+             u = F_WHERE;
+         } else if (q->flags & SOURCE_BUILD_PINNED) {
+             flags = SOURCE_BUILD_PINNED | SOURCE_LINK;
+-            u = F_WHERE;
++            u = q->flags == SOURCE_BUILD_PINNED && q->name[0]
++                  ? F_WHERE | F_NAME | F_OTHER
++                  : F_WHERE;
+         } else if ((q->flags & SOURCE_LINK) && q->other[0]) {
+             u |= F_OTHER;
+         }
+@@ -1633,7 +1827,7 @@
+         && (has_other || (u & F_AUTHOR) != 0 || q->other[0] == 0);
+ }
+
+-#include "apps/source_assets.h"
++#include "_build/prep/source_assets.h"
+
+ /* Resolve S independently of the cache lookup by P. share_walk verifies every
+  * object by its source hash, even when the editable name has since moved. */
+@@ -1839,6 +2033,9 @@
+             peer.fetching = fetching;
+             return 2;
+         }
++        struct selected_entry* gone = find_entry(root);
++        if (gone)
++            memset(gone, 0, sizeof *gone);
+         refresh_holds = 1;
+         if (!memcmp(root, publish_root, 32))
+             publication = PUB_NONE;
+@@ -1851,6 +2048,7 @@
+         return 0;
+     }
+     if (q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND) {
++        SAY("TRACE retain\n");
+         int               on_demand = q->kind == SOURCE_ON_DEMAND;
+         enum share_result result = share_pin(
+             g, root, on_demand ? SHARE_ON_DEMAND : SHARE_INSTALLED, &closure);
+@@ -1859,6 +2057,15 @@
+         if (result == SHARE_OK && on_demand) {
+             if (!memcmp(peer.root, root, 32))
+                 fetch_failed = 0;
++            if (q->name[0]) {
++                int prepared = source_build(g, q, NULL);
++                if (refresh_holds && asset_session && asset_updates && build_now() >= refresh_at) {
++                    struct share_assets copy = closure.assets;
++                    refresh_holds = !refresh_asset_holds(root, &copy);
++                    refresh_at = refresh_holds ? build_now() + FS_WAIT_NS : 0;
++                }
++                return prepared;
++            }
+             out_put(g->out, "ready locally\n");
+             return 0; /* A local run leaves the active publication serving. */
+         }
+@@ -2160,6 +2367,7 @@
+         case SOURCE_BUILD: return source_build(g, q, NULL);
+         case SOURCE_CHECK: return graph_check(g, read_at);
+         case SOURCE_HASH:
++            out_printf(&trace_out, "TRACE hash %s %s\n", q->where, q->name);
+             if (q->flags == SOURCE_BUILD_PINNED)
+                 return shared_source(q);
+             return graph_hash(g, q->where, q->name);
+@@ -2349,7 +2557,7 @@
+         }
+         if (refresh_holds && asset_updates && build_now() >= refresh_at) {
+             if (asset_session)
+-                refresh_holds = !refresh_asset_holds();
++                refresh_holds = !refresh_asset_holds(NULL, NULL);
+             else
+                 (void)request_asset_session(build_now());
+             refresh_at = refresh_holds ? build_now() + FS_WAIT_NS : 0;
+--- a/source_assets.h
++++ b/source_assets.h
+@@ -233,7 +233,7 @@
+     return 1;
+ }
+
+-static int refresh_asset_holds(void) {
++static int refresh_asset_holds(const uint8_t* selected, const struct share_assets* assets) {
+     static struct share_asset ids[SHARE_PINS_MAX * BLOBS_MAX];
+     uint32_t                  count = 0;
+     if (!graph_begin(&graph)) {
+@@ -244,9 +244,21 @@
+     int                ok = share_roots(&graph, &roots);
+     for (uint32_t i = 0; ok && i < roots.count; i++) {
+         char name[DEF_STR_MAX];
++        if (selected && !memcmp(selected, roots.id[i], 32)) {
++            if (assets->count > SHARE_PINS_MAX * BLOBS_MAX - count) {
++                ok = 0;
++                break;
++            }
++            memcpy(ids + count, assets->entries, assets->count * sizeof *ids);
++            count += assets->count;
++            SAY("TRACE held inventory\n");
++            continue;
++        }
+         ok = share_walk(&graph, roots.id[i], &closure, name) == SHARE_OK
+           && closure.assets.count <= SHARE_PINS_MAX * BLOBS_MAX - count;
+         if (ok) {
++            if (roots.flags[i] & (SHARE_INSTALLED | SHARE_ON_DEMAND))
++                (void)remember(&graph, roots.id[i]);
+             memcpy(ids + count, closure.assets.entries, closure.assets.count * sizeof *ids);
+             count += closure.assets.count;
+         }
+--- a/init.c
++++ b/init.c
+@@ -56,6 +56,8 @@
+ #include "cell/source.h"
+ #include "cell/build.h"
+ #include "cell/build_cache.h"
++#include "_build/prep/check.h"
++#include "_build/prep/decision.h"
+ #include "apps/fs_wire.h"
+
+ /* Init names Home in std.scene.host.Boot. On desktop recovery it clears
+@@ -4828,7 +4830,11 @@
+ }
+
+ static int64_t store_build(
+-    int64_t mine, const struct build_request* q, const uint8_t key[COMPILED_KEY], bool starting) {
++    int64_t                     mine,
++    const struct build_request* q,
++    const uint8_t               key[COMPILED_KEY],
++    bool                        starting,
++    struct build_metadata*      receipt) {
+     int64_t             r;
+     struct build_result built = { 0 };
+     uint8_t             digest[32];
+@@ -4871,6 +4877,8 @@
+      * start on this one just because the cache admitted the bytes. */
+     if (r >= 0 && starting && !compatible_build(&built.meta))
+         return SYS_E_UNSUPPORTED;
++    if (r >= 0 && receipt)
++        *receipt = built.meta;
+     return r;
+ }
+
+@@ -4891,7 +4899,7 @@
+         drop(reply_end);
+         return r == SYS_E_FULL ? SYS_E_BUSY : r == SYS_E_CLOSED ? INIT_E_COMPILER : r;
+     }
+-    r = store_build(mine, &q, key, true);
++    r = store_build(mine, &q, key, true, NULL);
+     drop(mine);
+     return r;
+ }
+@@ -7148,13 +7156,50 @@
+ /* Source has selected a program in a snapshot. A hit returns a
+  * read-only copy for export or its digest for START. On a miss keep this cache key held through
+  * admission and acknowledge only after the authenticated row is committed. */
++/* The fixture has one recipe: an unlinked aarch64 G leaf with the
++ * bundled runtime, no edges and no special Bedrock requirement. The
++ * owner approves that whole statement, separately from the offered B.
++ * No import into the general (P,T) cache. Never substitute on failure. */
++static int64_t approved_leaf(const struct checked_export* x, struct build_metadata* m) {
++    static const char domain[] = "garden-study-aarch64-default-leaf-v1";
++    struct sha256     h;
++    uint8_t           id[32];
++    sha256_init(&h);
++    sha256_update(&h, domain, sizeof domain - 1);
++    sha256_update(&h, x->source, 32);
++    sha256_update(&h, x->declaration, 32);
++    sha256_update(&h, x->request.program, 32);
++    sha256_update(&h, x->boot, 32);
++    sha256_update(&h, active_toolchain, 32);
++    sha256_update(&h, offered, 32);
++    sha256_final(&h, id);
++    if (memcmp(id, approved, 32)) {
++        SAY("TRACE unapproved result\n");
++        return SYS_E_INVALID;
++    }
++    int64_t o = object_for(offered);
++    if (o < 0 || objects[o].size > BUILD_BINARY_MAX) {
++        SAY("TRACE exact bytes unavailable\n");
++        return SYS_E_INVALID;
++    }
++    *m = (struct build_metadata){ .version = 2, .size = (uint32_t)objects[o].size };
++    memcpy(m->binary, offered, 32);
++    SAY("TRACE approved leaf\n");
++    return o;
++}
++
+ static int export_request(const struct sys_event* e) {
+     if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs)
+         return 0;
+-    struct build_export x;
+-    if (e->size != sizeof x || e->ncaps != 1)
++    struct build_export   x;
++    struct checked_export check = { 0 };
++    bool                  opening = e->size == sizeof check;
++    if ((!opening && e->size != sizeof x) || e->ncaps != 1)
+         fail("invalid private cache lookup");
+-    memcpy(&x, e->payload, sizeof x);
++    memcpy(&check, e->payload, (size_t)e->size);
++    x = check.request;
++    if (opening && x.kind != EXPORT_HASH)
++        fail("invalid opener");
+     struct build_request q = { 0 };
+     memcpy(q.identity.program, x.program, 32);
+     memcpy(q.identity.toolchain, active_toolchain, 32);
+@@ -7186,25 +7231,47 @@
+     held = q.identity.program;
+     compiled_key(key, held, q.identity.toolchain);
+     bool    starting = x.kind != EXPORT_PROGRAM;
+-    int64_t o = compiled_object(key, &built);
+-    if (o == INIT_E_NOBINARY) {
++    int64_t o =
++        opening && exact_only ? approved_leaf(&check, &built.meta) : compiled_object(key, &built);
++    bool miss = o == INIT_E_NOBINARY;
++    if (miss) {
+         cell_msg_recv(reply, 1);
+-        int64_t miss = INIT_E_NOBINARY;
++        int64_t missing = INIT_E_NOBINARY;
+         r = x.kind == EXPORT_LINK
+               ? cell_msg_send(reply, &link, sizeof link, NULL, 0, 0)
+-              : cell_msg_send(reply, &miss, sizeof miss, NULL, 0, 0);
++              : cell_msg_send(reply, &missing, sizeof missing, NULL, 0, 0);
+         if (!r)
+-            r = store_build(reply, &q, key, starting);
+-    } else if (o >= 0 && starting && !compatible_build(&built.meta)) {
++            r = store_build(reply, &q, key, starting, &built.meta);
++        if (!opening || r)
++            goto done;
++        /* Reuse the committed result without a second row lookup. */
++        o = object_for(built.meta.binary);
++        SAY("TRACE local receipt\n");
++    } else if (opening && !exact_only && o >= 0) {
++        SAY("TRACE authenticated receipt\n");
++    }
++    if (o < 0) {
++        r = o;
++    } else if (starting && !compatible_build(&built.meta)) {
+         r = SYS_E_UNSUPPORTED;
+-    } else if (o >= 0 && starting) {
+-        answer = built.meta.binary;
+-        size = sizeof built.meta.binary;
+-    } else if (o >= 0) {
++    } else if (starting) {
++        if (opening) {
++            struct sys_program_key expected;
++            memcpy(expected.code, x.program, 32);
++            memcpy(expected.boot, check.boot, 32);
++            r = objects[o].size == built.meta.size ? publish_object(o, &expected) : SYS_E_INVALID;
++            if (r < 0)
++                goto done;
++            SAY("TRACE held publication\n");
++        }
++        /* On a miss Source already has B and awaits only the status. */
++        if (!miss) {
++            answer = built.meta.binary;
++            size = sizeof built.meta.binary;
++        }
++    } else {
+         cap = object_copy(o, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+         r = cap < 0 ? cap : (int64_t)built.meta.size;
+-    } else {
+-        r = o;
+     }
+ done:
+     held = NULL;
+--- a/share.c
++++ b/share.c
+@@ -251,6 +251,9 @@
+
+ enum share_result share_walk(
+     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]) {
++    extern uint64_t walk_time(void);
++    extern void     trace_walk(const char*, uint32_t, uint32_t, uint64_t);
++    uint64_t        start = walk_time();
+     if (!read_closure(g, root, inv, name))
+         return g->walk->missing ? SHARE_MISSING : SHARE_ERROR;
+     if (graph_read_loaded(g, 0) != 0)
+@@ -288,6 +291,7 @@
+         inv->assets.count++;
+         memcpy(a->id, id, 32);
+     }
++    trace_walk(name, inv->count, inv->bytes, start);
+     return SHARE_OK;
+ }
+
+@@ -387,10 +391,14 @@
+         if (flags < 0)
+             return graph_end(g, 2);
+         if (flags == SHARE_ON_DEMAND) {
+-            char name[DEF_STR_MAX];
+-            if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, inv, name))
++            char            name[DEF_STR_MAX];
++            extern uint64_t walk_time(void);
++            extern void     trace_walk(const char*, uint32_t, uint32_t, uint64_t);
++            uint64_t        begin = walk_time();
++            if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, inv, name)) {
++                trace_walk("restore-run", inv->count, inv->bytes, begin);
+                 count++;
+-            else {
++            } else {
+                 if ((count < SHARE_PINS_MAX && !g->walk->missing) || dropped == 2 * SHARE_PINS_MAX)
+                     return graph_end(g, 2);
+                 memcpy(stale[dropped++], c.key, 33);
+@@ -690,9 +698,14 @@
+     struct share_roots roots;
+     if (!share_roots(g, &roots))
+         return 0;
+-    for (uint32_t i = 0; i < roots.count; i++)
++    for (uint32_t i = 0; i < roots.count; i++) {
++        extern uint64_t walk_time(void);
++        extern void     trace_walk(const char*, uint32_t, uint32_t, uint64_t);
++        uint64_t        start = walk_time();
+         if (!read_closure(g, roots.id[i], inv, NULL))
+             return 0;
++        trace_walk("collect", inv->count, inv->bytes, start);
++    }
+
+     /* A pending inventory may lack dependencies. Mark it last so it
+      * cannot stop traversal from a pin at an object they share. */
+--- a/run.c
++++ b/run.c
+@@ -409,8 +409,12 @@
+     int (*expired)(void)) {
+     if (expired())
+         return 0;
+-    struct out  quiet = { skip_candidate_error, NULL };
+-    struct out* err = ck->u->err;
++    extern uint64_t walk_time(void);
++    extern void     trace_scan(uint32_t, uint32_t, uint32_t, int, uint64_t);
++    uint64_t        start = walk_time();
++    uint32_t        candidates = 0, hashes = 0;
++    struct out      quiet = { skip_candidate_error, NULL };
++    struct out*     err = ck->u->err;
+     ck->u->err = &quiet;
+     uint32_t defs = 0;
+     int      whole = every_definition(ck, after, &defs) == 0;
+@@ -427,6 +431,7 @@
+             break;
+         if (!candidate)
+             continue;
++        candidates++;
+         if (!whole) {
+             /* A session can contain an unfinished sibling. Use the same
+              * reachable check as hashing one definition by name. */
+@@ -440,6 +445,7 @@
+         if (program_arg(ck, d) == TY_ERR)
+             continue;
+         uint8_t digest[32];
++        hashes++;
+         if (hash_code((struct hasher*)(void*)after, ck, d, digest) == HASH_OK
+             && !memcmp(want, digest, 32))
+         {
+@@ -448,6 +454,7 @@
+             break;
+         }
+     }
++    trace_scan(ck->def_count - 1, candidates, hashes, found, start);
+     ck->u->err = err;
+     return found;
+ }

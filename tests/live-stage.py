@@ -28,10 +28,13 @@ def exercise(profile):
     # Occupy cell 1 before init starts Source. Its live index differs from
     # the Source binary's position in the service table.
     # Keep the entry at sys.garden.main and call the shipped body from it.
-    (tree / "sys/garden.g").rename(tree / "sys/stock.g")
+    stock = tree / "sys/stock.g"
+    (tree / "sys/garden.g").rename(stock)
+    # Keep the retained-blob test independent of a live filesystem.
+    stock.write_text(stock.read_text().replace("  try sendraw ready (encode (prog fs.main)) None\n", ""))
     shutil.copyfile(ROOT / "tests/fixtures/live-stage.g", tree / "sys/garden.g")
     (tree / "studio.g").write_text('fn machines -> str = "Studio"\n')
-    # Keep Home named through its persistent visits. Its connection
+    # Keep the edited display program’s persistent visits. Its connection
     # must refuse both operator records before it presents.
     home = tree / "sys/home.g"
     text = home.read_text()
@@ -167,7 +170,7 @@ def exercise(profile):
         original = headers()[0]
         assert "saved garden.txt 2 irises" in log()
         before = cell_records(name)
-        assert before["source"][0] == 2, before
+        assert before["source"][0] == 2 and "/garden/_build/apps/fs.g.bin" not in before, before
         first = garden("roots")
         assert first.count("root " + a) == 3, first
         print("confirmed", a, flush=True)

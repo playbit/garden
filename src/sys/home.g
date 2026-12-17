@@ -25,24 +25,33 @@ fn main boot rchan std.gateway.Boot = {
   }
 }
 
--- Both loans cross together. Init delivers the nontransferable grants
--- to this child after checking its private reader and Display.
-type Attempt = rec display opt cap Display, scene opt cap Memory, handoff rchan rchan std.gateway.Boot
+-- The starter supplies both readers directly. Only the device loans
+-- arrive from the supervisor. It cannot substitute a gateway.
+type Attempt = rec loans rchan Loans, boot opt rchan std.gateway.Boot
+
+type Loans = rec display opt cap Display, scene opt cap Memory
 
 -- Input follows all session grants and identifies this incarnation's
 -- scene slot. The fresh GPU stream follows it on the same control port.
 fn session start rchan Attempt = {
-  var grant = try recv start
-  let boot = try recv grant.handoff
+  let boot, control, ready, display = receive start
+  local boot control ready display
+}
+
+fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.Boot, wchan std.scene.host.Boot, std.scene.host.Boot = {
+  var attempt = try recv start
+  var grant = try recv attempt.loans
+  let reader = attempt.boot
+  let boot = try reader
   var first = try recv boot
-  let reader = first.control
-  let control = try reader
+  let inputreader = first.control
+  let control = try inputreader
   let writer = first.ready
   let ready = try writer
   var input = try recv control
   assert input.kind == u32 BootInput
   let display = std.scene.host.Boot { kind = u32 BootDisplay, cell = input.cell, flags = sys.desktop.BOOT_DISPLAY_STAY | sys.desktop.BOOT_DISPLAY_GPU, display = grant.display, memory = grant.scene, input = input.input }
-  local boot control ready display
+  boot, control, ready, display
 }
 
 fn client h std.gateway.Home = {
