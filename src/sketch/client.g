@@ -1,10 +1,12 @@
-fn run window std.ui.Window, d ref drawing.Drawing = {
+fn run window std.ui.Window, d ref drawing.Drawing, framed bool = {
   var w = window
+  mounted = framed
+  if framed then ink = 0
   begin d
   loop {
     if std.ui.due () then {
       if dirty then publish (ref w)
-      std.ui.frame (ref w) { screen (u64 SOFT) { } }
+      std.ui.frame (ref w) { if framed then sheet () else screen (u64 SOFT) { } }
     }
     select {
       recv w.inbox msg => if let m = msg then handle d m else return
@@ -54,6 +56,7 @@ global side int = 0
 global pen bool = false
 global x int = 0
 global y int = 0
+global mounted bool
 global ink int = 1
 global size int = 1
 
@@ -137,18 +140,78 @@ const RULE u64 = 0x3C003A8539D8399C
 const SOFT u64 = 0x3C003BA63AE83AB6
 const BLUE u64 = 0x3C0039E730572CC0
 
-fn swatch i int -> Color = match i {
-  0 => Color { 0xFF493125, INK }
-  1 => Color { 0xFFDF674D, BLUE }
-  2 => Color { 0xFF8BA618, 0x3C003422361A20AD }
-  3 => Color { 0xFF44B8F9, 0x3C002B6637AB3B94 }
-  4 => Color { 0xFF4C6AF1, 0x3C002CA0309D3B09 }
-  5 => Color { 0xFFA779EB, 0x3C00362F321E3AA5 }
-  6 => Color { 0xFFCC6390, 0x3C0038D52FFC3476 }
-  _ => Color { 0xFFFFFFFF, WHITE }
+fn swatch i int -> Color = {
+  if mounted then match i {
+    0 => Color { 0xFF38430A, 0x3C0029102B2F1A37 }
+    1 => Color { 0xFF678616, 0x3C00305733A1201C }
+    2 => Color { 0xFFDEDE93, 0x3C0039D839D834AB }
+    3 => Color { 0xFF0BB2FF, 0x3C001ADB37203C00 }
+    4 => Color { 0xFF1846F2, 0x3C0020AD2BD73B1A }
+    5 => Color { 0xFF21BFB9, 0x3C0023C9382B37C3 }
+    6 => Color { 0xFF977908, 0x3C0034F4321E18F9 }
+    _ => Color { 0xFFFFFFFF, WHITE }
+  } else match i {
+    0 => Color { 0xFF493125, INK }
+    1 => Color { 0xFFDF674D, BLUE }
+    2 => Color { 0xFF8BA618, 0x3C003422361A20AD }
+    3 => Color { 0xFF44B8F9, 0x3C002B6637AB3B94 }
+    4 => Color { 0xFF4C6AF1, 0x3C002CA0309D3B09 }
+    5 => Color { 0xFFA779EB, 0x3C00362F321E3AA5 }
+    6 => Color { 0xFFCC6390, 0x3C0038D52FFC3476 }
+    _ => Color { 0xFFFFFFFF, WHITE }
+  }
 }
 
 fn radius i int -> int = if i == 0 then 1 else if i == 1 then 3 else drawing.THICK
+
+fn paperbox = {
+  use std.ui
+  let _ = ui.press 4 { w = side, h = side, watch = true, color = WHITE } { _ =>
+    canvas = ui.els[ui.current].key
+    ui.image.draw image side side
+  }
+}
+
+-- Home supplies the title and application menu. Leave a 16 point mat
+-- and a single tool strip below the square, even on a narrow sheet.
+fn sheet = {
+  use std.ui
+  let mat = if ui.winw >= 360 && ui.winh >= 360 then 16 else 6
+  side = ui.max 1 (ui.min (ui.winw - 2 * mat) (ui.winh - mat - 55))
+  ui.box { w = ui.FILL, h = ui.FILL, along = ui.Center, across = ui.Center, color = 0x3C003B3D3BCA3C00 } {
+    ui.rect { h = mat }
+    paperbox ()
+    ui.box { row = true, w = side, h = 55, across = ui.Center } {
+      let width = ui.min 32 (ui.max 12 ((side - 12) / TOOLS))
+      ui.box { row = true, radius = 4, pad = 2, color = 0x3C003A063A853AB6 } {
+        for i in 0..3 {
+          let d = ui.min (width - 6) (2 * radius i + 2)
+          let _ = ui.press (10 + COLORS + i) { w = ui.min 22 width, h = 22, across = ui.Center, along = ui.Center, radius = 3, color = (if size == i then WHITE else 0x3C003A063A853AB6), hover = SOFT } { _ =>
+            tools[COLORS + i] = ui.els[ui.current].key
+            ui.rect { w = d, h = d, radius = d / 2, color = INK }
+          }
+        }
+      }
+      ui.rect { w = 8 }
+      if side >= 440 then ui.box { w = 96 } {
+        ui.label (if size == 0 then "Radius 1" else if size == 1 then "Radius 3" else "Radius 9") INK 11 false
+      }
+      swatchbutton drawing.ERASER width
+      for i in 0..drawing.ERASER { swatchbutton i width }
+      ui.rect { w = ui.FILL }
+      if lines == drawing.LIMIT then ui.label "Page full" INK 11 true
+    }
+  }
+}
+
+fn swatchbutton i int, width int = {
+  use std.ui
+  let d = ui.min 23 (width - 6)
+  let _ = ui.press (10 + i) { w = width, h = width, across = ui.Center, along = ui.Center, radius = width / 2, border = (if ink == i then 1.5 else 0), bordercolor = INK, hover = SOFT } { _ =>
+    tools[i] = ui.els[ui.current].key
+    ui.rect { w = d, h = d, radius = d / 2, color = (swatch i).chip, border = (if i == drawing.ERASER then 1 else 0), bordercolor = INK }
+  }
+}
 
 fn screen background u64, header (fn) = {
   use std.ui
@@ -164,10 +227,7 @@ fn screen background u64, header (fn) = {
       header ()
     }
     ui.box { pad = 8, radius = 18, color = WHITE, shadow = 14, shadowy = 4, shadowcolor = 0x2E002C4427DD24BC } {
-      let _ = ui.press 4 { w = side, h = side, watch = true, color = WHITE } { _ =>
-        canvas = ui.els[ui.current].key
-        ui.image.draw image side side
-      }
+      paperbox ()
     }
     ui.box { row = true, across = ui.Center, along = ui.Center, gap = (if side >= 480 then 5 else 1), pad = 10, color = WHITE, radius = 30 } {
       for i in 0..COLORS { choice i (swatch i).chip 26 (ink == i) }

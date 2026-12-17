@@ -17,11 +17,48 @@ const LIMIT int = 128
 global catalog buffer LIMIT Entry
 
 global rows buffer LIMIT Entry
-global original int
 global name buffer 255 byte
-global unsaved bool
 global committed bool
-global entry arr 32 byte
+
+-- The volume has one identity. A sheet belongs to the resolved file
+-- on that volume, independent of the row used to reach it.
+const VIEWS int = std.scene.host.CLIENTS - 1
+
+type Sheet = rec
+  original int,
+  scene u32,
+  entry arr 32 byte,
+  unsaved bool
+
+global sheets arr VIEWS Sheet
+global working int = -1
+
+fn attached id int -> int = {
+  if id > 0 then for i in 0..VIEWS { if sheets[i].original == id then return i }
+  -1
+}
+
+fn vacant -> int = {
+  for i in 0..VIEWS { if sheets[i].original == 0 then return i }
+  -1
+}
+
+fn target row Entry -> int = if row.desktop then row.target else row.id
+
+fn current -> int = {
+  let i = findfile place.id
+  if i < 0 then -1 else attached (target rows[i])
+}
+
+fn unsaved -> bool = {
+  let i = current ()
+  i >= 0 && sheets[i].unsaved
+}
+
+fn sheetname i int -> str = {
+  let j = findfile sheets[i].original
+  if j >= 0 then rows[j].name else "Drawing"
+}
 
 type Binding = rec code arr 32 byte, argument arr 32 byte, missing bool
 
@@ -31,8 +68,6 @@ global offer opt std.session.Record
 
 global queries opt rchan arr 32 byte
 global replies opt wchan Binding
-global selected Entry
-global scene u32
 global requests opt wchan Action
 global answers opt rchan std.fs.Status
 global busy bool
@@ -84,6 +119,12 @@ fn dispatch action Action = {
 fn ask action Action = {
   if busy then return
   offer = None
+  if action != Close then working = current ()
+  if action == Rename || action == Duplicate || action == Alias then {
+    let i = findfile place.id
+    if working < 0 || i < 0 then return
+    choice = rows[i]
+  }
   pending = action
   committed = false
   lost = false
@@ -105,7 +146,7 @@ fn ask action Action = {
     }
   }
   if action == Create || action == Duplicate then {
-    let hash = if action == Duplicate then entry else source
+    let hash = if action == Duplicate then sheets[working].entry else source
     if std.ap.equal hash (arr 32 byte) || !real.queue real.AskOnDemand (-1) "" (fs.shared.hex hash) "" then done (Some std.fs.Unavailable)
   } else dispatch action
 }
@@ -113,7 +154,7 @@ fn ask action Action = {
 -- Show the failure first, but let the person return to the live
 -- drawing to finish a stroke before retrying.
 fn done result opt std.fs.Status = {
-  use std.ui std.fs
+  use std.fs std.ui
   busy = false
   rows = catalog
   most = 1
@@ -128,7 +169,11 @@ fn done result opt std.fs.Status = {
     answers = None
     requests = None
   }
-  if status == fs.Ok || committed || unsaved then {
+  if status != fs.Ok && working >= 0 && sheets[working].unsaved then {
+    editing = Browse
+    reveal sheets[working].original
+  }
+  if pending != Close && (status == fs.Ok || committed || unsaved ()) then {
     editing = Browse
     if frame.front () == frame.FILES then ui.letgo ()
   }
@@ -137,10 +182,10 @@ fn done result opt std.fs.Status = {
       expand DESKTOP
       if depth DESKTOP place.root < 0 then visit GARDEN place.id
     }
-    if selected.id != 0 && (pending == Open || pending == Create || pending == Rename || pending == Duplicate) then reveal selected.id
+    if pending == Open || pending == Create || pending == Rename || pending == Duplicate then reveal choice.id
     if place.id > 0 && findfile place.id < 0 then reveal DRAWINGS
   }
-  if status != fs.Ok || scene == 0 || pending == Alias || pending == Browse then frame.open frame.FILES else frame.open frame.SHEET
+  if status != fs.Ok || pending == Alias || pending == Browse || pending == Retry then frame.open frame.FILES else if pending != Close && working >= 0 then frame.open (frame.SHEET - working)
   ui.again ()
 }
 
@@ -160,8 +205,8 @@ fn edit action Action, name str = {
 fn error -> str = {
   use std.fs
   if lost then return "The program stopped. Reopen the last save."
-  if unsaved && status == fs.Busy then return "Finish a stroke to save before switching."
-  if unsaved && status != fs.Stale then return "Changes are still in memory. Save before switching."
+  if unsaved () && status == fs.Busy then return "Finish the stroke before saving."
+  if unsaved () && status != fs.Stale then return "Changes are still in memory. Retry the save before closing."
   if committed then return "File saved. Could not open the drawing."
   match status {
     fs.Stale => "The view closed unexpectedly. Select the drawing to reopen it."
@@ -247,7 +292,7 @@ fn browser w int = {
 
 fn feedback = {
   use std.ui std.fs
-  if !busy && !unsaved && status == fs.Unavailable then if let record = offer then {
+  if !busy && !unsaved () && status == fs.Unavailable then if let record = offer then {
     ui.box { w = ui.FILL, pad = 12, gap = 7, color = look.WHITE } {
       ui.cuttitle choice.name look.BLACK ui.Start
       ui.text (error ()) look.BLACK
@@ -264,9 +309,9 @@ fn feedback = {
     }
     return
   }
-  if status != fs.Ok || unsaved then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
+  if status != fs.Ok || unsaved () then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
     ui.para (error ()) look.BLACK
-    if unsaved && button 11 "Retry Save" ui.icons.Reload false then ask Retry
+    if unsaved () && button 11 "Retry Save" ui.icons.Reload false then ask Retry
   }
   if busy then ui.box { padx = 10, pady = 12 } {
     ui.text (if pending == Browse then "Reading files..." else if pending == Close || pending == Retry then "Saving..." else if pending == Create then "Creating drawing..." else "Opening...") look.BLACK
@@ -274,7 +319,7 @@ fn feedback = {
 }
 
 fn copyname -> buffer 255 byte = {
-  var name = selected.name
+  var name = rows[findfile place.id].name
   if name.len <= 250 then for b in " copy" { push name b }
   name
 }
@@ -418,7 +463,7 @@ fn showplace target Place = {
     expand p
   }
   scrollto = true
-  if !unsaved then {
+  if !unsaved () then {
     offer = None
     status = std.fs.Ok
   }
@@ -631,7 +676,8 @@ fn empty desktop bool = {
 }
 
 fn info id int -> str = {
-  if selected.id != 0 && original == id then return if scene != 0 then "Open" else "Running"
+  let i = attached id
+  if i >= 0 then return if sheets[i].unsaved then "Unsaved" else if sheets[i].scene != 0 then "Open" else "Running"
   "Closed"
 }
 
@@ -687,11 +733,11 @@ fn session i int, w int = {
   let row = rows[i]
   let t = if row.desktop then findfile row.target else i
   let id = if row.desktop then row.target else row.id
-  let same = selected.id != 0 && original == id
-  let program = if same then entry else if t >= 0 then rows[t].program else arr 32 byte
+  let view = attached id
+  let program = if view >= 0 then sheets[view].entry else if t >= 0 then rows[t].program else arr 32 byte
   ui.box { row = true, w = ui.FILL, h = 40, padx = 20, across = ui.Center } {
     caption (if row.desktop then "Personal  /  Desktop" else "Personal  /  Drawings") look.GREY
-    if editing == Browse && selected.id == row.id && button 3 "Rename..." ui.icons.Rename false then edit Rename selected.name
+    if editing == Browse && view >= 0 && button 3 "Rename..." ui.icons.Rename false then edit Rename row.name
   }
   rule ()
   ui.box { w = ui.FILL, h = (if ui.winh > 850 then 226 else 150), along = ui.Center, across = ui.Center, color = look.LIGHTGREY } {
@@ -727,7 +773,7 @@ fn session i int, w int = {
   ui.box { w = ui.FILL, padx = 20, pady = 16, gap = 10 } {
     ui.title "Access" look.BLACK
     property "You" "Owner"
-    if row.desktop then ui.para "This shortcut opens the same drawing and shares its saves." look.GREY else if same then ui.para "A duplicate starts with the last save and keeps its own changes." look.GREY
+    if row.desktop then ui.para "This shortcut opens the same drawing and shares its saves." look.GREY else if view >= 0 then ui.para "A duplicate starts with the last save and keeps its own changes." look.GREY
   }
 }
 
@@ -800,6 +846,12 @@ fn category id int = {
   }
 }
 
+fn showsource = {
+  choose PageSource
+  gonode "sketch.window.main"
+  frame.open frame.HOME
+}
+
 -- A working definition in Source may have moved since the save.
 -- The inspector always shows the immutable revision separately.
 fn footer id int, i int, w int = {
@@ -807,18 +859,14 @@ fn footer id int, i int, w int = {
   ui.box { row = true, w = ui.FILL, h = 48, padx = 12, gap = 6, across = ui.Center, color = look.PAPER } {
     use std.ui.icons
     if i >= 0 then {
-      if rows[i].id == selected.id then {
+      if attached (target rows[i]) >= 0 then {
         if button 5 "Duplicate..." icons.Copy false then edit Duplicate (copyname ())
-        if !selected.desktop && w >= 346 && button 4 "Make Alias..." icons.ArrowNorthEast false then edit Alias selected.name
+        if !rows[i].desktop && w >= 346 && button 4 "Make Alias..." icons.ArrowNorthEast false then edit Alias rows[i].name
       } else if rows[i].desktop && findfile rows[i].target >= 0 then {
         if button 6 "Show Original" icons.File false then reveal rows[i].target
       }
       ui.rect { w = ui.FILL }
-      if w >= 475 && std.ap.equal rows[i].program source && button 46 "Show Source" icons.Binary false then {
-        choose PageSource
-        gonode "sketch.window.main"
-        frame.open frame.HOME
-      }
+      if w >= 475 && std.ap.equal rows[i].program source && button 46 "Show Source" icons.Binary false then showsource ()
       if button 7 "Open" icons.Window true then activate ()
     } else {
       ui.icon icons.DiskDrive false
@@ -846,5 +894,5 @@ fn detail w int = {
     }
   }
   if offer then return
-  if editing == Browse && !busy && !unsaved then footer id i w
+  if editing == Browse && !busy && !unsaved () then footer id i w
 }

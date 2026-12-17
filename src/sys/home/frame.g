@@ -4,8 +4,11 @@
 const HOME int = -1
 
 const FILES int = -2
-const SHEET int = -3
-const NONE int = -4
+const NONE int = -3
+
+-- Each drawing keeps its own key across changes to the stacking order.
+const SHEET int = -4
+
 const BAR int = 24
 
 -- Run the draft window manager as an ordinary scene client. Without
@@ -29,7 +32,9 @@ type Window = rec
   area Rect,
   zoom bool
 
-global stack arr 67 Window
+const WINDOWS int = 66 + files.VIEWS
+
+global stack arr WINDOWS Window
 global count int
 global started bool
 global opening int = NONE
@@ -61,8 +66,11 @@ fn open id int = {
 }
 
 fn close id int = {
-  if id == SHEET then {
-    if !files.busy then files.ask files.Close
+  if id <= SHEET then {
+    if !files.busy then {
+      files.working = SHEET - id
+      files.ask files.Close
+    }
   } else {
     closing = id
     std.ui.again ()
@@ -101,8 +109,18 @@ fn bounds id int -> Rect = {
     let inset = if width >= 900 then 31 else gap
     return area inset (BAR + gap) (ui.min 763 (width - inset * 2)) (ui.min 934 available)
   }
+  if id <= SHEET then {
+    let slot = SHEET - id
+    let w = ui.min (width - 2 * gap) (ui.min 610 (ui.max 544 ((width - 192) / 2)))
+    let high = ui.min available (w + 64)
+    let margin = ui.max gap ((width - 2 * w - 76) / 2)
+    let step = slot / 2 * 24
+    let left = if slot % 2 == 0 then margin + step else width - margin - w - step
+    let top = BAR + ui.min 98 (ui.max gap ((height - high - 48) / 2))
+    return fit (area left (top + slot % 2 * 48 + step) w high)
+  }
   let w = ui.min 760 (width - gap * 2)
-  let step = if id == SHEET then 0 else count % 5 * 18
+  let step = count % 5 * 18
   area (width - w - gap - step) (BAR + gap + ui.min step (available - h)) w h
 }
 
@@ -114,6 +132,7 @@ fn fit a Rect -> Rect = {
 }
 
 fn bring id int = {
+  if id <= SHEET && files.sheets[SHEET - id].scene == 0 then return
   var next = Window { id = id, area = bounds id }
   let i = index id
   if i >= 0 then {
@@ -134,7 +153,10 @@ fn bring id int = {
 -- The display owner already focused the exact node under the pointer.
 -- Several presses can arrive while the last frame is in flight.
 fn activate scene u32 = {
-  let id = if scene == files.scene && scene != 0 then SHEET else int scene
+  var id = int scene
+  if scene != 0 then for i in 0..files.VIEWS {
+    if files.sheets[i].scene == scene then id = SHEET - i
+  }
   if index id >= 0 && (front () != id || opening != NONE) then {
     open id
     clientpress = true
@@ -158,7 +180,7 @@ fn sync = {
       let c = data.cellindex w.id
       if c < 0 || data.cells[c].incarnation != w.inc || !data.cells[c].client then remove i
     }
-    if w.id == SHEET && files.scene == 0 then remove i
+    if w.id <= SHEET && files.sheets[SHEET - w.id].scene == 0 then remove i
   }
   if data.live then for c in 0..data.ncells {
     let cell = data.cells[c]
@@ -192,7 +214,7 @@ fn focus id int = {
     let c = data.cellindex id
     if c >= 0 && data.cells[c].state != data.Paused then keywish = id
   }
-  if id == SHEET then keywish = int files.scene
+  if id <= SHEET then keywish = int files.sheets[SHEET - id].scene
 }
 
 -- The conversation budgets the remaining description before the
@@ -226,9 +248,9 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
       let dy = ui.dragin.y - anchory
       var a = stack[i].area
       if resize then {
-        let minimum = if stack[i].id == FILES then 500 else if stack[i].id == HOME then 300 else 96
+        let minimum = if stack[i].id == FILES then 500 else if stack[i].id == HOME then 300 else if stack[i].id <= SHEET then 200 else 96
         a.w = ui.clampf (a.w + dx) (f32 minimum) (f32 ui.winw - a.x)
-        let minheight = if stack[i].id == FILES then 400 else if stack[i].id < 0 && stack[i].id != SHEET then 224 else 80
+        let minheight = if stack[i].id == FILES then 400 else if stack[i].id < 0 then 224 else 80
         a.h = ui.clampf (a.h + dy) (f32 minheight) (f32 ui.winh - a.y)
       } else {
         a.x = a.x + dx
@@ -292,8 +314,9 @@ fn roottitle title str = {
 }
 
 fn contents id int, w int = {
-  if id == HOME then browser w else if id == FILES then files.browser w else if id == SHEET then {
-    if files.scene != 0 then std.ui.show files.scene false { w = std.ui.FILL, h = std.ui.FILL }
+  if id == HOME then browser w else if id == FILES then files.browser w else if id <= SHEET then {
+    let scene = files.sheets[SHEET - id].scene
+    if scene != 0 then std.ui.show scene false { w = std.ui.FILL, h = std.ui.FILL }
   } else {
     let c = data.cellindex id
     if c >= 0 then cell.picture c
@@ -340,7 +363,7 @@ fn window i int = {
     ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, spread = 1, shadowx = 0.5, shadowy = 1, shadowcolor = (if active then 0x3666000000000000 else 0x32B8000000000000) }
     ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, spread = 1, shadowcolor = 0x3852000000000000 }
     ui.press 2 { w = w, h = h, trimw = dw, trimh = dh, clip = true, color = look.PAPER, radius = 4 } {
-      if id == SHEET then titlebar i files.selected.name active else titlebar i (label id) active
+      if id <= SHEET then titlebar i (files.sheetname (SHEET - id)) active else titlebar i (label id) active
       ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id w }
     }
     if !stack[i].zoom then ui.box { w = w, h = h, along = ui.End, across = ui.End } {
@@ -355,7 +378,7 @@ fn window i int = {
     ui.fieldbefore = previous
     if opening == id then clickedfield = clicked
   }
-  if (!active || id >= 0 || id == SHEET) && press != 0 && opening == NONE && closing == NONE then {
+  if (!active || id >= 0 || id <= SHEET) && press != 0 && opening == NONE && closing == NONE then {
     for j in first..ui.count {
       if ui.els[j].key == press then {
         open id
@@ -391,14 +414,25 @@ fn commands which int, id int = {
       open HOME
     }
     if id != NONE && command 4 "Close Window" then close id
+  } else if which == 3 && id <= SHEET then {
+    if !files.busy && files.editing == files.Browse then {
+      if command 1 "New Drawing..." then files.edit files.Create ""
+      if command 2 "Inspect" then {
+        files.reveal files.sheets[SHEET - id].original
+        open FILES
+      }
+    }
+    if std.ap.equal files.sheets[SHEET - id].entry files.source && command 4 "Show Source" then files.showsource ()
+    if command 3 "Close View" then close id
   } else if which == 3 then {
     if !files.busy && files.editing == files.Browse && command 1 "New Drawing..." then files.edit files.Create ""
     if !files.busy && files.editing == files.Browse && files.place.id > 0 then {
       if command 2 "Open" then files.activate ()
-      if files.place.id == files.selected.id then {
-        if command 4 "Rename..." then files.edit files.Rename files.selected.name
+      if files.current () >= 0 then {
+        let row = files.rows[files.findfile files.place.id]
+        if command 4 "Rename..." then files.edit files.Rename row.name
         if command 5 "Duplicate..." then files.edit files.Duplicate (files.copyname ())
-        if !files.selected.desktop && command 6 "Make Alias..." then files.edit files.Alias files.selected.name
+        if !row.desktop && command 6 "Make Alias..." then files.edit files.Alias row.name
       }
     }
     if command 3 "Close Window" then close FILES
@@ -422,7 +456,9 @@ fn commands which int, id int = {
   } else {
     if command 1 "Home" then open HOME
     if files.available () then if command 2 "My Garden" then open FILES
-    if files.scene != 0 && command 3 files.selected.name then open SHEET
+    for i in 0..files.VIEWS {
+      if files.sheets[i].scene != 0 && command (3 + i) (files.sheetname i) then open (SHEET - i)
+    }
     for i in 0..data.ncells {
       let c = data.cells[i]
       if c.client && !c.home && command (100 + i) c.label then open c.id
@@ -461,8 +497,8 @@ fn desktop = {
   ui.key 2900
   ui.box { overlay = true, w = ui.FILL } {
     ui.box { row = true, w = ui.FILL, h = BAR, across = ui.Center, color = look.BLACK } {
-      if id >= 0 then heading 0 (label id) id else heading 0 (if id == SHEET then "Drawing" else "Home") id
-      if id == FILES then heading 3 "File" id
+      if id >= 0 then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if std.ap.equal files.sheets[SHEET - id].entry files.source then "Sketch" else "Session") id
+      if id == FILES then heading 3 "File" id else if id <= SHEET then heading 3 "Drawing" id
       if id != NONE then heading 1 "View" id
       if id == FILES then heading 4 "Go" id
       heading 2 "Window" id
@@ -472,5 +508,5 @@ fn desktop = {
       }
     }
   }
-  if hadmenu && !menuopen () && opening == NONE && closing == NONE && (id >= 0 || id == SHEET) then focus id
+  if hadmenu && !menuopen () && opening == NONE && closing == NONE && (id >= 0 || id <= SHEET) then focus id
 }

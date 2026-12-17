@@ -25,7 +25,8 @@ fn main startup std.start.Grants = {
   let join, joins = channel drawing.Join
   var book = drawing.Book { edit, join }
   let _ = spawn coro keep edits joins
-  named View { try out, try inbox, drawing.open (ref book) false }
+  var d = drawing.open (ref book) false
+  client.run (std.ui.windowon (try out) (try inbox)) (ref d) false
 }
 
 -- Pin this entry so the file selects its reader, owner and view together.
@@ -61,5 +62,5 @@ type View = rec out wchan std.scene.Msg, inbox rchan std.scene.Msg, subscription
 fn named resources View = {
   var v = resources
   let w = std.ui.windowon (clone v.out) (clone v.inbox)
-  client.run w (ref v.subscription)
+  client.run w (ref v.subscription) true
 }

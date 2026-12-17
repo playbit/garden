@@ -60,8 +60,8 @@ for mode in sys.argv[1:]:
                 "  let granted = monotime ()\n  if let child = spawn prog opener args then {\n    let spawned = monotime ()",
             ),
             (
-                "    let shown = present active (target.file",
-                "    let readyat = monotime ()\n    let shown = present active (target.file",
+                "    let shown = present active i (clone views)",
+                "    let readyat = monotime ()\n    let shown = present active i (clone views)",
             ),
             (
                 "    active.views = Some views",
