@@ -24,12 +24,18 @@ fn edit xs ref arr byte = { xs[0] = 103 }
 -- The value expression pushes before the outer push takes its slot.
 fn first xs ref buffer int -> int = { push xs 1; 2 }
 
+fn reset xs ref buffer int = { xs = buffer int }
+
 fn main = {
   var a = make 5000
   let b = extend 5000
   print a.len " " a[0] " " a[4999] "\n"
   let tail = copy b[4999..5001]
   print b.len " " b[5000] " " tail[0] " " a.len "\n"
+  reset a
+  assert a.len == 0
+  push a 23
+  assert a[0] == 23
   trim a
   print a.len " "
   push a 233

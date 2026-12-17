@@ -194,8 +194,10 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
   let item = p.table.types[op.imm]
   let elem = p.table.fields[item.first]
   if op.op == input.TRIM then {
-    if layout.held p.table op.imm then return invoke f s p.reset 1 input.UNIT
-    if item.kind == layout.GROW then return invoke f s p.trim 1 input.UNIT
+    if item.kind == layout.GROW then {
+      put s (literal f s op.id)
+      return invoke f s (if layout.held p.table op.imm then p.reset else p.trim) 2 input.UNIT
+    }
     let dst = take s
     store_value f s dst (literal f s 0)
     return true

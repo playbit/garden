@@ -2643,11 +2643,11 @@ static bool assign_owner(struct writer* w, uint32_t n) {
                     return false;
                 uint32_t id = w->local[slot];
                 return w->held[id] && release_binding(w, e, id) && local(w, a, LOCAL, type)
-                    && record(w, e, TRIM, UNIT, 0, type) && retain(w, e, id);
+                    && record(w, e, TRIM, UNIT, 1, type) && retain(w, e, id);
             }
             uint32_t old = temporary(w, e->a);
             return old && release_value(w, e, old, type) && record(w, e, LOCAL, type, old, 0)
-                && record(w, e, TRIM, UNIT, 0, type);
+                && record(w, e, TRIM, UNIT, 1, type);
         }
     }
     if (is_varsize(w->st, t) && !aside)
@@ -2849,6 +2849,15 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                         && !type_is_reference(ck, ck->ntype[e->b])
                         && has_handle(w->st, type_through(ck, ck->ntype[e->a])))))
                 return assign_owner(w, n);
+            /* Assigning an empty growable buffer keeps the place and
+             * its mapped prefix. Only an explicit trim revokes pages. */
+            if (w->program && ck->types[type_through(ck, ck->ntype[e->a])].kind == TY_VEC
+                && u->nodes[e->b].kind == N_CALL)
+            {
+                uint32_t b = builtin_of(ck, e->b);
+                if (b && sys_at(b)->special == SB_EMPTY)
+                    return read_base(w, e->a) && record(w, e, TRIM, UNIT, 1, base_type(w, e->a));
+            }
             if (w->program && a->kind == N_NAME && !u->tok_local[a->tok]) {
                 uint32_t id = global_id(w, a->tok);
                 if (!id)
@@ -2857,10 +2866,6 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 if (ck->defs[w->globals[id - 1]].kind == D_PERSIST && is_varsize(w->st, t)
                     && tinfo_get(w->st, t, 0)->shape >= SH_SIZED)
                 {
-                    uint32_t b = u->nodes[e->b].kind == N_CALL ? builtin_of(ck, e->b) : 0;
-                    if (b && sys_at(b)->special == SB_EMPTY && ck->types[t].kind == TY_VEC)
-                        return read_base(w, e->a)
-                            && record(w, e, TRIM, UNIT, 0, base_type(w, e->a));
                     /* Constructors write to the stable mapped address.
                      * The checker's aside takes precedence if the operand
                      * may read the previous value while constructing it. */

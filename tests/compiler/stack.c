@@ -49,7 +49,12 @@ void* app_stack_copy(int64_t* dst, const void* src, int64_t n, int64_t stride, i
 
 /* A growable buffer may be the last field of a larger value. Preserve
  * the containing prefix and the length, just as g_trim in lang/emit.c. */
-void app_stack_trim(int64_t* dst) {
+void app_stack_trim(int64_t* dst, int replace) {
+    if (replace) {
+        cell_stack_unoffer(dst);
+        *dst = 0;
+        return;
+    }
     if ((uintptr_t)dst >= SYS_SPACE_VA) {
         *dst = 0;
         return;
@@ -315,8 +320,8 @@ int64_t app_split_room(const void* dst, uint64_t n, uint64_t stride) {
     return stride && n < room / stride;
 }
 
-void app_split_trim(int64_t* dst) {
-    app_stack_trim(dst);
+void app_split_trim(int64_t* dst, int replace) {
+    app_stack_trim(dst, replace);
     if ((uintptr_t)dst >= SYS_SPACE_VA)
         return;
     uint64_t* top = top_of(dst);
