@@ -118,17 +118,21 @@ lang: no definition named lib.Circle
 $ find scale
 = 0
 fn lib.scale x int -> int
+fn only.leaf.scale x int -> int
+$ find scale --refs
+= 0
+fn lib.scale x int -> int
   app.total:1
   app.main:1
   lib.widen:1
   lib.deep.twice:1
 fn only.leaf.scale x int -> int
   only.leaf.sample:1
-$ find leaf.scale
+$ find leaf.scale --refs
 = 0
 fn only.leaf.scale x int -> int
   only.leaf.sample:1
-$ find lib.Shape
+$ find lib.Shape --refs
 = 0
 type lib.Shape = enum Circle r int | Dot
   app.area:0
@@ -136,16 +140,16 @@ type lib.Shape = enum Circle r int | Dot
   app.main:3
   lib.Wide:0
   lib.widen:0
-$ find Circle
+$ find Circle --refs
 = 0
 variant lib.Circle of lib.Shape
   app.area:1
   app.main:3
-$ find helper
+$ find helper --refs
 = 0
 fn app.helper -> int
   app.main:1
-$ find base
+$ find base --refs
 = 0
 fn base -> int
   app.main:4

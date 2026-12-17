@@ -42,8 +42,8 @@
  *                                    400 columns, laid out to fit it
  *                                    (lang/fmt.c, fmt_shown)
  *   lang find src put                the definitions named so, by a full
- *                                    name or its last words, and under each
- *                                    the places that refer to it
+ *                                    name or its last words. With --refs,
+ *                                    include the places that refer to each
  *   lang hash src tests.hello.main    its two hashes (lang/hash.c): one line,
  *                                    the text hash, the code hash and the
  *                                    name; a program's hash is its root's
@@ -110,6 +110,7 @@ enum command {
     C_LIST,
     C_SHOW,
     C_FIND,
+    C_REFS,
     C_MAINS,
     C_ASSETS,
     C_APPS
@@ -120,7 +121,8 @@ static int usage(void) {
         "usage: lang build dir program | lang check dir [program] | "
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
-        "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name | "
+        "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name "
+        "[--refs] | "
         "lang mains dir | lang apps dir [record] | lang assets dir program | lang blob file\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
@@ -260,7 +262,7 @@ static int read_out(
         }
         fmt_list(u, ns, NULL);
     } else {
-        status = cmd == C_SHOW ? read_show(ck, name, columns) : read_find(ck, name);
+        status = cmd == C_SHOW ? read_show(ck, name, columns) : read_find(ck, name, cmd == C_REFS);
     }
     return status != 0 ? status : write_out(u, name != NULL ? name : "the root namespace");
 }
@@ -566,11 +568,12 @@ int main(int argc, char** argv) {
     if (argc == 3 && strcmp(argv[1], "blob") == 0) {
         return blob_main(argv[2]);
     }
-    if (argc < 3 || argc > 5 || (argc == 5 && strcmp(argv[1], "show") != 0)) {
+    bool refs = argc == 5 && !strcmp(argv[1], "find") && !strcmp(argv[4], "--refs");
+    if (argc < 3 || argc > 5 || (argc == 5 && !refs && strcmp(argv[1], "show") != 0)) {
         return usage();
     }
     uint32_t columns = 0; /* show's width, 0 for the canonical form */
-    if (argc == 5) {
+    if (argc == 5 && !refs) {
         columns = fmt_columns(argv[4]);
         if (columns == 0) {
             fprintf(
@@ -597,7 +600,7 @@ int main(int argc, char** argv) {
     } else if (strcmp(argv[1], "show") == 0) {
         cmd = C_SHOW;
     } else if (strcmp(argv[1], "find") == 0) {
-        cmd = C_FIND;
+        cmd = refs ? C_REFS : C_FIND;
     } else if (strcmp(argv[1], "assets") == 0) {
         cmd = C_ASSETS;
     } else if (strcmp(argv[1], "mains") == 0) {
@@ -613,7 +616,7 @@ int main(int argc, char** argv) {
     }
     int         tree = S_ISDIR(sb.st_mode);
     const char* name = argc >= 4 ? argv[3] : NULL;
-    int         reading = cmd == C_LIST || cmd == C_SHOW || cmd == C_FIND;
+    int         reading = cmd == C_LIST || cmd == C_SHOW || cmd == C_FIND || cmd == C_REFS;
     /* What each form takes: a program for build of a tree, a program or
      * nothing for check, a definition for full and hash; a text is rendered
      * whole and built from its main, and hash takes one of its definitions.

@@ -110,6 +110,7 @@ enum source_ap_op {
 /* SHOW: return the namespace's own editable G text, including comments.
  * Empty name selects the root. Child namespaces have their own text. */
 #define SOURCE_NAMESPACE 0x80
+#define SOURCE_REFS      0x2000 /* FIND: include places that refer to each match */
 #define SOURCE_RESUME    0x1000 /* OPEN: resume a draft, following its ref only if clean */
 /* SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF, COMMIT: require an ordinary draft on ref
  * where with base = SHA-256(base commit || working tree), each 32 bytes, zero for an unborn base.

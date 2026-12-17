@@ -35,7 +35,7 @@ $ list scene
 -- The compositor's protocol: its messages are bytes under a name.
 
 type Msg = arr byte  -- A message of the protocol: the bytes of a rec, its kind the leading word.
-$ find Msg
+$ find Msg --refs
 = 0
 type scene.Msg = arr byte
   app.hello:0

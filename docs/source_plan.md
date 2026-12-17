@@ -148,11 +148,10 @@ Allow explicit selection of another entry such as `paint.open`.
 Resolve a moving name once, hold the chosen revision through launch
 and [supply the argument in G](system.md#what-a-program-needs).
 
-1. **Browse definitions.** Separate matching names from finding their
-   callers. [Home](../src/sys/home/real.g) currently asks for every
-   caller of every `main` and discards those lines. Try showing a
-   namespace's default entry in its parent listing. Measure cold and
-   repeated browsing in the guest. Keep reference search for inspection.
+1. **Browse definitions.** [Home](../src/sys/home/real.g) uses
+   `find` for names and `--refs` for incoming references on inspection.
+   [Guest measurements](measurements/source-find.md). Try showing a
+   namespace's default entry in its parent listing.
 2. **Retire the special `App` type.** After decoupling discovery from
    commit, serve CLI and MCP from ordinary source queries. Check only
    the chosen target. Keep broken entries inspectable, multiple ways

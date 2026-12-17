@@ -934,7 +934,7 @@ static int read_lines(enum read_op op, const char* where, const char* name, int 
         op == READ_LIST   ? graph_list(&ga, where, name)
         : op == READ_SHOW ? graph_show(&ga, where, name, 0)
         : op == READ_FIND
-            ? graph_find(&ga, where, name)
+            ? graph_find(&ga, where, name, true)
             : graph_hash(&ga, where, name);
     ga.out = was_out;
     ga.err = was_err;

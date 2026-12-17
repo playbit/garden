@@ -1565,6 +1565,7 @@ static int request_fields(const struct source_request* q) {
     uint16_t u = uses[q->kind];
     uint32_t flags =
         q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE     ? SOURCE_AFTER
+        : q->kind == SOURCE_FIND                             ? SOURCE_REFS
         : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
         : q->kind == SOURCE_BUILD                            ? SOURCE_IF_ROOT | SOURCE_LINK
@@ -2152,7 +2153,7 @@ static int64_t run(const struct source_request* q) {
                      ? graph_namespace(g, read_at, q->name)
                      : graph_show(g, read_at, q->name, q->columns);
         case SOURCE_LIST:  return graph_list(g, read_at, q->name[0] != 0 ? q->name : NULL);
-        case SOURCE_FIND:  return graph_find(g, q->where, q->name);
+        case SOURCE_FIND:  return graph_find(g, q->where, q->name, q->flags & SOURCE_REFS);
         case SOURCE_BUILD: return source_build(g, q);
         case SOURCE_CHECK: return graph_check(g, read_at);
         case SOURCE_HASH:

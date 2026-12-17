@@ -2758,10 +2758,10 @@ int graph_show(struct graph* g, const char* where, const char* name, uint32_t co
     return graph_end(g, status != 0 ? status : write_out(g));
 }
 
-int graph_find(struct graph* g, const char* where, const char* name) {
+int graph_find(struct graph* g, const char* where, const char* name, bool refs) {
     int status = read_begin(g, where, 1);
     if (status == 0) {
-        status = read_find(g->ck, name);
+        status = read_find(g->ck, name, refs);
     }
     return graph_end(g, status != 0 ? status : write_out(g));
 }

@@ -190,7 +190,7 @@ static void find_refs(struct checker* ck, uint32_t target) {
     }
 }
 
-int read_find(struct checker* ck, const char* name) {
+int read_find(struct checker* ck, const char* name, bool refs) {
     struct unit* u = ck->u;
     size_t       want = strlen(name);
     int          any = 0;
@@ -216,7 +216,8 @@ int read_find(struct checker* ck, const char* name) {
             fmt_head(u, ck->defs[d].node, full, 0);
         }
         fmt_text(u, "\n");
-        find_refs(ck, d);
+        if (refs)
+            find_refs(ck, d);
     }
     if (!any) {
         out_put3(ck->u->err, "lang: no definition named ", name, "\n");

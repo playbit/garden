@@ -29,7 +29,7 @@ fn main = {
   let g = @app.area @app.Box { }
   exit (a + b + c + @app.area box + d + e + f + g)
 }
-$ find Box
+$ find Box --refs
 = 0
 type app.Box = rec w int, h int
   app.area:0
