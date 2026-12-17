@@ -149,7 +149,9 @@ struct agent_header {
 #define AGENT_AP_SELECT  34
 #define AGENT_AP_RESTART (-200)
 
-#define AGENT_STAGE_SOURCE 35 /* full G root source hash, 32 bytes; trial ROOT then DONE */
+/* G root source hash (32 bytes). On a live system append the SHA-256 of
+ * that hash, the current header and the trial header. Trial ROOT then DONE. */
+#define AGENT_STAGE_SOURCE 35
 
 /* The cell a STOP, a PAUSE or a RESUME acts on as a record showed it: its
  * index and its incarnation, the CELL's (struct sys_inspect_cell), so that

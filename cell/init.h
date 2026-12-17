@@ -136,11 +136,13 @@ _Static_assert(
 #define INIT_RETIRE 15
 
 #define INIT_STAGE_SOURCE 16 /* stage the verified local G closure named by hash */
+#define INIT_STAGE_IF     1  /* STAGE_SOURCE from a live system: require the observed headers */
 
 /* ROOTS: the run was booted from no slot, a line of binaries. */
 #define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
 /* Results of init's own, outside Bedrock's (-1 to -8) and the store's (-65 to -71). */
+#define INIT_E_CHANGED   (-42) /* selection or slots changed since review */
 #define INIT_E_NOGBOOT   (-41) /* STAGE_SOURCE: supply the pinned G first cell */
 #define INIT_E_SOURCEPIN (-40) /* STAGE_SOURCE: could not retain a pending verified closure */
 #define INIT_E_NOSOURCE  (-39) /* STAGE_SOURCE: a source closure object or receipt is missing */
@@ -184,19 +186,22 @@ struct init_request {
      * on START selects that live app's label, client flag and RAM share.
      * The caller supplies only the target and new binary hash. */
     uint64_t cell;
-    uint64_t incarnation;            /* STOP, PAUSE, RESUME: the one the cell must be, as */
-                                     /* the inspector said it, or 0 for any (cell/sys.h, */
-                                     /* CELL_STOP) */
-    uint64_t size;                   /* PUSH: the piece's bytes with its struct init_push; */
-                                     /* START: its slot's share */
-                                     /* of RAM in bytes, 0 for init's, a half of the */
-                                     /* machine (apps/init.c, START_SHARE_PART) */
-    uint8_t hash[SHA256_SIZE];       /* START, PIN; STAGE: Bedrock's; ACTIVATE: the root's */
-    uint8_t init_hash[SHA256_SIZE];  /* STAGE: init's binary's */
-    char    name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
-                                     /* bytes; PIN, UNPIN: the pin's, INIT_PIN_NAME_MAX */
-                                     /* at most; STAGE: the line, below SYS_BOOT_LINE_MAX; */
-                                     /* NUL-terminated */
+    uint64_t incarnation;      /* STOP, PAUSE, RESUME: the one the cell must be, as */
+                               /* the inspector said it, or 0 for any (cell/sys.h, */
+                               /* CELL_STOP) */
+    uint64_t size;             /* PUSH: the piece's bytes with its struct init_push; */
+                               /* START: its slot's share */
+                               /* of RAM in bytes, 0 for init's, a half of the */
+                               /* machine (apps/init.c, START_SHARE_PART) */
+    uint8_t hash[SHA256_SIZE]; /* START, PIN; STAGE: Bedrock's; ACTIVATE: the root's */
+    union {
+        uint8_t init_hash[SHA256_SIZE]; /* STAGE: init's binary */
+        uint8_t expected[SHA256_SIZE];  /* STAGE_IF: SHA-256 of hash, current and trial headers */
+    };
+    char name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
+                                  /* bytes; PIN, UNPIN: the pin's, INIT_PIN_NAME_MAX */
+                                  /* at most; STAGE: the line, below SYS_BOOT_LINE_MAX; */
+                                  /* NUL-terminated */
 };
 
 #define INIT_DIAGNOSTIC_MAX 512u

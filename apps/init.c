@@ -5364,13 +5364,22 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
                  * Never let a pushed image claim its data label. */
                 if (source_cell == NONE || memcmp(edge->hash, source_digest, 32))
                     return SYS_E_UNSUPPORTED;
+                memcpy(target->binary, edge->hash, 32);
+                /* The live cell index need not be the binary index. A
+                 * source boot already holds this content in its slot.
+                 * Check the retained bytes without making another draft. */
+                if (system_root.ready) {
+                    r = stage_binary(source_digest, SYS_PROGRAM_SIZE_MAX, NULL, &corrupt);
+                    if (r < 0)
+                        return r;
+                    continue;
+                }
                 const struct binary* source = &binaries[source_cell];
                 if (source->size > SYS_PROGRAM_SIZE_MAX)
                     return INIT_E_TOOBIG;
                 const uint8_t* bytes = cell_mem_map(source->mem, NULL);
                 if (!bytes)
                     return SYS_E_FULL;
-                memcpy(target->binary, edge->hash, 32);
                 r = store_artifact(bytes, source->size, target->binary);
                 if (r < 0)
                     return r;
@@ -5381,12 +5390,36 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     return 0;
 }
 
+/* Only a verified gateway on the confirmed current system can replace
+ * trial. Never overwrite the slot running an explicit trial or recovery. */
+static bool live_stage(void) {
+    return system_root.managed && system_root.confirmed && root_slot == SYS_BOOT_SLOT_CURRENT
+        && slot_root(SYS_BOOT_SLOT_CURRENT) && slot_root(SYS_BOOT_SLOT_GOOD)
+        && !memcmp(
+               slot_at(SYS_BOOT_SLOT_CURRENT),
+               slot_at(SYS_BOOT_SLOT_GOOD),
+               sizeof(struct sys_boot_slot));
+}
+
 static int64_t stage(const struct init_request* q, uint8_t root[32]) {
     struct sys_boot_slot h = { .magic = SYS_BOOT_SLOT_MAGIC, .state = SYS_BOOT_SLOT_ROOT };
     int64_t              made = listing_make();
     if (made < 0 || !slots_map())
         return made < 0 ? made : SYS_E_FULL;
     if (q->kind == INIT_STAGE_SOURCE) {
+        if (q->flags == INIT_STAGE_IF) {
+            /* The sole writer holds this request through stage_write.
+             * Nested requests during a build cannot change the slots. */
+            struct sha256 review;
+            uint8_t       digest[32];
+            sha256_init(&review);
+            sha256_update(&review, q->hash, sizeof q->hash);
+            sha256_update(&review, slot_at(SYS_BOOT_SLOT_CURRENT), sizeof h);
+            sha256_update(&review, slot_at(SYS_BOOT_SLOT_TRIAL), sizeof h);
+            sha256_final(&review, digest);
+            if (memcmp(q->expected, digest, sizeof digest))
+                return INIT_E_CHANGED;
+        }
         h.version = SYS_BOOT_SLOT_SOURCE;
         memcpy(h.root, q->hash, 32);
         staging = &h;
@@ -6405,13 +6438,15 @@ static int request_fields(const struct init_request* q) {
     int uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_STAGE_SOURCE
                  || k == INIT_ACTIVATE;
     uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
-    return (k == INIT_START || q->flags == 0 || (k == INIT_HALT && q->flags == SYS_HALT_RESTART)
+    bool     conditional = k == INIT_STAGE_SOURCE && q->flags == INIT_STAGE_IF;
+    return (conditional || k == INIT_START || q->flags == 0
+            || (k == INIT_HALT && q->flags == SYS_HALT_RESTART)
             || (k == INIT_ACTIVATE && q->flags == INIT_ACTIVATE_ACK))
         && (k == INIT_STOP || k == INIT_PAUSE || k == INIT_RESUME
             || (k == INIT_START && q->incarnation) || (q->cell | q->incarnation) == 0)
         && (k == INIT_PUSH || k == INIT_START || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
-        && (k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
+        && (conditional || k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
         && (n == sizeof q->name || memcmp(q->name + n, zero, sizeof q->name - n) == 0);
 }
 
@@ -6441,11 +6476,14 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     cell_event_remove(index);
     cell_msg_recv(requests, 1);
     uint32_t kind = request_fields(&q) ? q.kind : 0;
-    /* A desktop manages applications. Only the staging boot manages
-     * slots. In particular GOOD must never bypass first presentation. */
-    if (system_root.ready
-        && (kind == INIT_STAGE || kind == INIT_STAGE_SOURCE || kind == INIT_ACTIVATE
-            || kind == INIT_GOOD || kind == INIT_ROOTS))
+    /* A live operator may inspect and conditionally replace trial.
+     * No activation or GOOD here, even after first presentation. */
+    if (system_root.ready) {
+        if (kind == INIT_STAGE || kind == INIT_ACTIVATE || kind == INIT_GOOD
+            || (kind == INIT_STAGE_SOURCE && q.flags != INIT_STAGE_IF)
+            || ((kind == INIT_ROOTS || kind == INIT_STAGE_SOURCE) && !live_stage()))
+            kind = 0;
+    } else if (kind == INIT_STAGE_SOURCE && q.flags)
         kind = 0;
     if (kind == INIT_HALT) {
         if (q.flags && !activated) {

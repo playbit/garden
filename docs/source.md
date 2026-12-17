@@ -850,8 +850,10 @@ Init delivers restricted grants directly to the recipient.
 - On the source desktop, application management requires the
   [verified compiler grant](source-build.md#the-private-compiler-endpoint)
   and an authenticated build of the image's gateway. Otherwise HALT is
-  the only init request over the agent port. Boot-slot management stays
-  with the staging boot.
+  the only init request over the agent port. On confirmed current the
+  verified operator can inspect slots and [stage a Source root](#staging-and-boot).
+  Home cannot exercise either request. Activation stays with the staging
+  boot and only init can confirm this desktop after presentation.
 - Init verifies the vault before granting its port and preserves its
   [label and retirement protocol](vault.md#retiring-a-programs-stored-data).
   The managed desktop and native device require the image's verified
@@ -974,7 +976,14 @@ the running Bedrock.
    executables and trailers and checks public asset coverage for each
    [blob manifest](source-build.md#executables-with-blob-constants).
    A content edge must name the manifest's serving Source binary.
-   Init copies and rehashes it. Commit trial only with durable dependencies.
+   Init rehashes the bytes already in the cache on a live source boot.
+   A management boot can install them from its supplied image.
+   Commit trial only with durable dependencies.
+   On a [running verified desktop](running.md#boot-a-local-g-system),
+   supply the reviewed source hash and the expected current and trial
+   headers. Init checks both headers before preparation and serializes
+   changes through commit. Refusal leaves the prior selection in place.
+   Builds and Source pins may remain in their respective stores.
    [Slot limits and build identity](store.md#the-boot-space)
 2. **Select.** `system=HASH` runs a staged slot without counting an
    attempt or promoting it. A miss refuses. On a stopped instance
