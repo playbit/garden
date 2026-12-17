@@ -11,6 +11,8 @@ const SLICE int = 7
 const REF int = 8
 const VARIANT int = 9
 const TUPLE int = 10
+const PACK int = 11
+const OPTIONAL_PACK int = 12
 const FIRST int = 16
 const TYPES int = 1024
 
@@ -26,6 +28,8 @@ type Type = rec
   flat bool,
   shape int,
   borrowed bool,
+  pack int,
+  parts int,
   stride int,
   start int,
   cases int,
@@ -93,6 +97,7 @@ fn resolve t ref Table, id int -> int = {
   }
   var a = 1
   var n = 0
+  var parts = 0
   if item.kind == VARIANT && item.shape >= 3 then return resolve_cases t id
   if item.kind == VARIANT then {
     if item.count == 0 then return -1
@@ -114,6 +119,20 @@ fn resolve t ref Table, id int -> int = {
     for i in item.first..item.first + item.count {
       let field = t.fields[i]
       let ty = t.types[field.ty]
+      if item.pack != 0 then {
+        if ty.alignment == 0 then return 0
+        if sequence t field.ty then {
+          if held t field.ty then return -1
+          n = round n 8
+          if field.offset != n then return -1
+          n = n + 8
+          a = 8
+          parts = parts + 1
+          continue
+        }
+        if dynamic t field.ty then return -1
+        parts = parts + ty.parts
+      }
       if ty.shape >= 3 && held t field.ty then return -1
       if ty.shape >= 3 && (i + 1 != item.first + item.count || ty.shape != item.shape) then return -1
       if ty.alignment == 0 then return 0
@@ -142,6 +161,11 @@ fn resolve t ref Table, id int -> int = {
       n = if item.kind == REF then 8 else 16
     }
   }
+  if item.pack != 0 then {
+    if parts < 1 || parts > input.STACKS then return -1
+    if item.pack == OPTIONAL_PACK && (item.count != 2 || t.fields[item.first].ty != input.BOOL || t.types[t.fields[item.first + 1].ty].parts == 0) then return -1
+    item.parts = parts
+  }
   if item.size != (if item.shape >= 3 then n else round n a) then return -1
   if item.shape >= 3 then {
     if item.kind != RECORD || item.count == 0 then return -1
@@ -167,7 +191,7 @@ fn resolve t ref Table, id int -> int = {
     if !child.plain then item.plain = false
     if !child.flat then item.flat = false
   }
-  if owned != (item.shape == 2 || item.borrowed) then return -1
+  if item.pack == 0 && owned != (item.shape == 2 || item.borrowed) then return -1
   if item.shape >= 2 then {
     item.plain = false
     item.flat = false
@@ -191,10 +215,10 @@ fn read t ref Table, data str -> bool = {
     if x.op == input.TYPE then {
       let k = x.id
       if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site < 1 || x.site > 4 || x.imm < 0 || x.imm > 4294967295 then return false
-      if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF && k != VARIANT && k != TUPLE then return false
+      if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF && k != VARIANT && k != TUPLE && k != PACK && k != OPTIONAL_PACK then return false
       last = x.ty
       if k != RECORD && !(k == VARIANT && x.site >= 3) && x.site != (if k == GROW then 4 else if k == SIZED then 3 else if k == ARRAY && x.site == 2 then 2 else 1) then return false
-      t.types[last] = Type { kind = (if k == TUPLE then RECORD else k), borrowed = k == TUPLE, first = t.used, size = x.imm, shape = x.site }
+      t.types[last] = Type { kind = (if k >= TUPLE then RECORD else k), borrowed = k == TUPLE, pack = (if k >= PACK then k else 0), first = t.used, size = x.imm, shape = x.site }
       if k == VARIANT && x.site >= 3 then {
         if x.imm >= t.types.len then return false
         t.types[last].source = x.imm

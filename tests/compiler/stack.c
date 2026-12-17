@@ -20,6 +20,10 @@ void* app_stack(int64_t slot, int buffer) {
     return cell_stack_base((uint32_t)slot);
 }
 
+void app_stack_idle(uint32_t relative) {
+    cell_stack_idle(app_task_slot(relative));
+}
+
 /* The first page stays live after cell_stack_buffer. Publish each
  * additional page before a write could race a reclaim of the old tail. */
 void app_claim_push(void* slot, uint64_t size) {
@@ -45,6 +49,27 @@ void* app_stack_copy(int64_t* dst, const void* src, int64_t n, int64_t stride, i
         memmove(dst + 1, src, (size_t)n * (size_t)stride);
     *dst = n;
     return dst;
+}
+
+/* An absent option retains the addresses assigned by the checker,
+ * without activating the slots. A write through a reference consults
+ * that same header, even if the old option was None. */
+void* app_tuple_part(
+    int64_t slot, const int64_t* src, int64_t stride, int present, int64_t* prior) {
+    if (prior) {
+        if (!present || prior == src)
+            return prior;
+        cell_stack_unoffer(prior);
+    } else {
+        if (slot >= SYS_DATA_STACKS_MAX)
+            slot = app_task_slot((uint32_t)slot - SYS_DATA_STACKS_MAX);
+        cell_assert((uint64_t)slot < SYS_DATA_STACKS_MAX);
+        prior = cell_stack_base((uint32_t)slot);
+        if (!present || prior == src)
+            return prior;
+        prior = cell_stack_activate((uint32_t)slot, 1);
+    }
+    return app_stack_copy(prior, src, *src, stride, 1);
 }
 
 /* A growable buffer may be the last field of a larger value. Preserve

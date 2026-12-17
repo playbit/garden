@@ -113,6 +113,8 @@ const BEGIN_MAKE int = 77
 const END_MAKE int = 78
 const BEGIN_PUSH int = 79
 const END_PUSH int = 80
+const TUPLE_COPY int = 102
+const STACK_IDLE int = 103
 const MESSAGE_SCHEMA int = 81
 const VARIANT_TAG int = 82
 const OUT int = 1
@@ -294,6 +296,8 @@ type Program = rec
   stack int,
   stackcopy int,
   claim int,
+  tuple_part int,
+  idle int,
   desc int,
   place int,
   assign int,
@@ -315,6 +319,8 @@ type Program = rec
   spawnprog int,
   newtask int,
   taskarg int,
+  taskpart int,
+  awaitparts int,
   tasks bool,
   records bool,
   builtin arr 141 int,
@@ -430,7 +436,10 @@ fn boundary s ref Check, op Op -> bool = {
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
   if id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
-    if !tasks.valid s p.table x then return false
+    if id == WAIT_TASK && p.table.types[x.ty].pack == layout.OPTIONAL_PACK then {
+      let payload = p.table.fields[p.table.types[x.ty].first + 1].ty
+      if !tasks.words p.table payload || !backs p s.entry x.ty x.imm || !pop s CAP then return false
+    } else if !tasks.valid s p.table x then return false
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
       s.height = s.height + 1
@@ -539,6 +548,19 @@ fn sequence s ref Check, x Op, t ref layout.Table -> bool = {
   x.ty == elem
 }
 
+-- The checker colors one stack for each variable-size tuple field.
+fn slots value int -> u64 = if value >= 0 then u64 value else u64 0xffffffffffffffff - u64 (-(value + 1))
+
+fn backs p ref Program, entry int, ty int, bits int -> bool = {
+  let plan = p.functions[entry].stacks
+  let mask = slots bits
+  let limit = if plan == 0 then STACKS else plan / 256
+  if limit < STACKS && mask >> u64 limit != 0 then return false
+  var count = 0
+  for i in 0..limit { if mask & u64 1 << u64 i != 0 then count = count + 1 }
+  count > 0 && count == p.table.types[ty].parts
+}
+
 -- Slots above the stack range name mapped root destinations.
 fn operation s ref Check, x Op, p ref Program -> bool = {
   let op = x.op
@@ -547,6 +569,8 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     let id = x.id - STACKS
     if id > p.ng || p.globals[id].slot >= 0 || p.globals[id].ty != ty then return false
   }
+  if op == STACK_IDLE then return p.general && ty == UNIT && x.imm > 0 && x.imm <= p.functions[s.entry].stacks / 256
+  if op == TUPLE_COPY then return p.general && backs p s.entry ty x.imm && s.height > s.scopes[s.depth].height && s.stack[s.height - 1] == ty
   if op == LEAVE then {
     if !p.general || ty != UNIT then return false
     for i in 1..s.depth + 1 { if s.scopes[i].kind == INLINE then return true }
@@ -670,7 +694,10 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if op == SPAWN then {
       if x.id == 1 || ty != CAP || sig.n > sig.destinations.len then return false
       var slots = sig.n + (if layout.aggregate p.table sig.result then 1 else 0)
-      if sig.result != INT && sig.result != UNIT && !tasks.pair p.table sig.result && (sig.stacks == 0 || p.table.types[sig.result].kind != layout.SIZED) then return false
+      if sig.result != INT && sig.result != UNIT && !tasks.pair p.table sig.result then {
+        let result = p.table.types[sig.result]
+        if sig.stacks == 0 || result.kind != layout.SIZED && (!tasks.words p.table sig.result || result.parts > sig.stacks / 256) then return false
+      }
       for i in 0..sig.n {
         let arg = sig.params[i]
         if arg == STR then {
@@ -957,7 +984,7 @@ fn validate data str, p ref Program -> str = {
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
     if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
-    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FN || op == SPAWN || op == SPAWN_CELL || op == ROOT_START || op == SPAWN_PROG || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FN || op == SPAWN || op == SPAWN_CELL || op == ROOT_START || op == SPAWN_PROG || op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= EXTEND && op <= INDEX_ADDR || op >= PRESENT && op <= LINK_STORE || op == GLOBAL_ADDR || op == PARAM || op == INIT_FIELD || op == TUPLE_COPY || op == STACK_IDLE || op >= BEGIN_MAKE && op <= END_PUSH)) && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }

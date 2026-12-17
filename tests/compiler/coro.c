@@ -41,7 +41,8 @@ struct task {
     uint32_t          generation, next;
     uint32_t          base, need;
     int64_t           result_stride;
-    uint64_t          pair[2];
+    uint64_t          header[8];
+    uint32_t          strides[8];
     uint32_t          owners;
     enum state        state;
     uint32_t          awaiter, waiting;
@@ -414,9 +415,9 @@ static void finish_task(struct task* t) {
     /* A successful await transferred these handles. A dropped task
      * retains them, whether cancellation came before or after DONE. */
     if (t->dropped)
-        for (uint32_t i = 0; i < 2; i++)
+        for (uint32_t i = 0; i < 8; i++)
             if (t->owners & (1u << i))
-                cell_assert(app_cap_drop((int64_t)t->pair[i]));
+                cell_assert(app_cap_drop((int64_t)t->header[i]));
     for (uint32_t k = t->base; k < t->base + t->need; k++) {
         cell_stack_idle(k);
         occupied &= ~(UINT64_C(1) << k);
@@ -432,8 +433,15 @@ uint32_t app_task_slot(uint32_t relative) {
 }
 
 int64_t app_coro_spawn(
-    uint64_t entry, uint32_t plan, const char* name, int64_t stride, uint32_t owners) {
-    cell_assert(!owners || (stride < 0 && owners <= 3));
+    uint64_t    entry,
+    uint32_t    plan,
+    const char* name,
+    int64_t     stride,
+    uint32_t    owners,
+    uint32_t    width) {
+    cell_assert(
+        stride < 0 ? width && width <= 64 && !(width % 8) && owners < (1u << (width / 8))
+                   : !owners && !width);
     uint32_t id = 2;
     while (id <= CO_FRAMES_MAX && tasks[id].state != FREE)
         ++id;
@@ -459,8 +467,8 @@ int64_t app_coro_spawn(
     t->owners = owners;
     if (stride < 0) {
         cell_assert(stride >= -8);
-        t->regs.x[-stride] = (uintptr_t)t->pair;
-        t->result_stride = -(int64_t)sizeof t->pair;
+        t->regs.x[-stride] = (uintptr_t)t->header;
+        t->result_stride = -(int64_t)width;
     }
     t->regs.x[11] = (uintptr_t)app_coro_begin;
     ready(id);
@@ -482,7 +490,42 @@ void app_coro_arg(int64_t h, uint32_t index, uint64_t value, uint32_t slot, int6
     t->regs.x[index + 1] = (uintptr_t)app_stack_copy(dst, src, *src, stride, 1);
 }
 
+void app_task_part(int64_t h, uint32_t index, uint32_t stride) {
+    struct task* t = task_of(h);
+    cell_assert(t && t->state == READY && index < 8 && stride);
+    cell_assert(t->result_stride < 0 && index < (-t->result_stride) / 8);
+    t->strides[index] = stride;
+}
+
+/* A tuple returned by a synchronous helper can point into shared slots.
+ * Preserve those parts before another task reuses the helper. Parts
+ * already in the task's run must survive until the awaiter copies them. */
+static void save_parts(struct task* t) {
+    uintptr_t base = (uintptr_t)cell_stack_base(t->base);
+    uint64_t  occupied_slots = 0;
+    for (uint32_t i = 0; i < 8; i++) {
+        if (!t->strides[i])
+            continue;
+        uint64_t rel = (t->header[i] - base) / SYS_DATA_STACK_STRIDE;
+        if (rel < t->need)
+            occupied_slots |= UINT64_C(1) << rel;
+    }
+    for (uint32_t i = 0; i < 8; i++) {
+        if (!t->strides[i] || (t->header[i] - base) / SYS_DATA_STACK_STRIDE < t->need)
+            continue;
+        cell_assert(~occupied_slots != 0);
+        uint32_t slot = (uint32_t)__builtin_ctzll(~occupied_slots);
+        cell_assert(slot < t->need);
+        occupied_slots |= UINT64_C(1) << slot;
+        const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
+        void*          dst = cell_stack_activate(t->base + slot, 1);
+        t->header[i] = (uintptr_t)app_stack_copy(dst, src, *src, t->strides[i], 1);
+    }
+}
+
 _Noreturn void app_coro_done(uint64_t word) {
+    if (!tasks[current].dropped && tasks[current].result_stride < 0 && tasks[current].need)
+        save_parts(&tasks[current]);
     struct task* t = &tasks[current];
     if (!t->dropped && t->result_stride > 0) {
         const int64_t* src = (const int64_t*)(uintptr_t)word;
@@ -504,7 +547,9 @@ _Noreturn void app_coro_done(uint64_t word) {
     __builtin_unreachable();
 }
 
-int64_t app_await(int64_t h, void* result, int64_t stride) {
+void* app_tuple_part(int64_t, const int64_t*, int64_t, int, int64_t*);
+
+int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots, uint32_t base) {
     struct task* t = task_of(h);
     if (!t)
         return 0;
@@ -522,7 +567,18 @@ int64_t app_await(int64_t h, void* result, int64_t stride) {
     }
     cell_assert(stride == t->result_stride);
     if (stride < 0) {
-        memcpy(result, t->pair, sizeof t->pair);
+        memcpy(result, t->header, (size_t)-stride);
+        for (uint32_t i = 0; i < 8; i++) {
+            if (!t->strides[i])
+                continue;
+            cell_assert(slots != 0);
+            uint32_t k = (uint32_t)__builtin_ctzll(slots);
+            slots &= slots - 1;
+            const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
+            ((uint64_t*)result)[i] = (uintptr_t)app_tuple_part(
+                base + k, src, t->strides[i], 1, NULL);
+        }
+        cell_assert(!slots);
     } else if (stride > 0) {
         const int64_t* src = (const int64_t*)(uintptr_t)t->word;
         app_stack_copy(result, src, *src, stride, 1);
@@ -530,6 +586,10 @@ int64_t app_await(int64_t h, void* result, int64_t stride) {
         memcpy(result, &t->word, sizeof t->word);
     finish_task(t);
     return 1;
+}
+
+int64_t app_await(int64_t h, void* result, int64_t stride) {
+    return app_await_parts(h, result, stride, 0, 0);
 }
 
 static void cancel(uint32_t id) {

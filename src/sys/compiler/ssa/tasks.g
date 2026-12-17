@@ -1,6 +1,6 @@
 -- Spawn copies the register arguments into the new context. Its
 -- entry address is a relocation against the actual private function.
--- A fixed pair has a hidden result pointer in the next free argument
+-- A result header has a hidden result pointer in the next free argument
 -- register. A positive stride identifies a variable-size result.
 -- Only literals can outlive the spawning task without a copy.
 fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
@@ -13,16 +13,28 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   if p.table.types[result].kind == layout.SIZED then stride = p.table.types[layout.element p.table result].size
   if layout.aggregate p.table result then {
     stride = -(slots + 1)
-    let first = p.table.types[result].first
-    if p.table.fields[first].ty == input.CAP then owners = 1
-    if p.table.fields[first + 1].ty == input.CAP then owners = owners + 2
+    let item = p.table.types[result]
+    for i in 0..item.count {
+      owners = owners * 2
+      if p.table.fields[item.first + item.count - i - 1].ty == input.CAP then owners = owners + 1
+    }
   }
   put s (emit f s { op = ENTRY, ty = PTR, imm = op.id })
   plan f s sig
   put s (aggregate.literal f s stride)
   put s (aggregate.literal f s owners)
-  if !invoke f s p.newtask 5 input.CAP then return false
+  let header = p.table.types[result]
+  put s (aggregate.literal f s (if stride < 0 then header.size else 0))
+  if !invoke f s p.newtask 6 input.CAP then return false
   let task = take s
+  if header.parts > 0 then for i in 0..header.count {
+    let ty = p.table.fields[header.first + i].ty
+    if !layout.sequence p.table ty then continue
+    put s task
+    put s (aggregate.literal f s i)
+    put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
+    if !invoke f s p.taskpart 3 input.UNIT then return false
+  }
   for i in 0..sig.n {
     let j = sig.n - i - 1
     let value = take s
@@ -241,6 +253,19 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     if op.id == input.SELECT_SENT then return invoke f s symbol 1 BOOL
     put s (aggregate.literal f s 0)
     return invoke f s symbol 3 BOOL
+  }
+  if op.id == input.WAIT_TASK && p.table.types[op.ty].parts > 0 then {
+    let size = p.table.types[op.ty].size
+    let dst = aggregate.slot f s size
+    if !aggregate.transfer f s p op.ty dst 0 then return false
+    put s (aggregate.address f s dst 8)
+    put s (aggregate.literal f s (8 - size))
+    put s (aggregate.literal f s op.imm)
+    put s (aggregate.literal f s s.private_base)
+    if !invoke f s p.awaitparts 5 BOOL then return false
+    aggregate.store_value f s dst (take s)
+    put s dst
+    return true
   }
   if op.id == input.WAIT_TASK && p.table.types[op.ty].size == 24 then {
     let dst = aggregate.slot f s 24

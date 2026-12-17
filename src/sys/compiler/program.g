@@ -27,6 +27,8 @@ fn support obj ref arm64.object.File, p ref input.Program = {
       if layout.dynamic p.table i then {
         p.stack = object.symbol obj "app_stack"
         p.stackcopy = object.symbol obj "app_stack_copy"
+        p.tuple_part = object.symbol obj "app_tuple_part"
+        p.idle = object.symbol obj "app_stack_idle"
         p.trim = object.symbol obj "app_stack_trim"
         if p.tasks then p.claim = object.symbol obj "app_claim_push"
         break
@@ -82,6 +84,8 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
   p.newtask = object.symbol obj "app_coro_spawn"
   p.taskarg = object.symbol obj "app_coro_arg"
+  p.taskpart = object.symbol obj "app_task_part"
+  p.awaitparts = object.symbol obj "app_await_parts"
   p.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
   p.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
   p.builtin[input.FIXED_CHANNEL] = object.symbol obj "app_fixed_channel"

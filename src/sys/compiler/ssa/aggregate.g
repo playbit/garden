@@ -85,7 +85,7 @@ fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     if layout.dynamic p.table op.imm then return holder.store_part f s p dst member.ty value s.extra[s.count]
     return assign f s p dst member.ty value s.extra[s.count]
   }
-  if op.op == input.FIELD_ADDR then put s dst else if layout.held p.table op.imm then return holder.load_part f s p dst member.ty else fetch f s p.table dst member.ty
+  if p.table.types[op.imm].pack != 0 && layout.sequence p.table member.ty then put s (read f s dst PTR) else if op.op == input.FIELD_ADDR then put s dst else if layout.held p.table op.imm then return holder.load_part f s p dst member.ty else fetch f s p.table dst member.ty
   if original != 0 && layout.aggregate p.table member.ty then s.origin[s.count - 1] = original
   true
 }
@@ -282,4 +282,51 @@ fn mapped f ref Func, s ref Builder, p ref input.Program, dest int -> int = {
   let g = p.globals[dest - input.STACKS]
   let addr = emit f s { op = GLOBAL, ty = PTR, imm = g.offset }
   read f s addr PTR
+}
+
+-- A tuple (possibly nested under Some) has a fixed header and one
+-- pointer to each owned buffer or array. Copy the header before
+-- changing pointers so the original binding remains usable.
+fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64, old int -> bool = {
+  let dst = slot f s p.table.types[ty].size
+  let src = take s
+  if !transfer f s p ty dst src then return false
+  var k = 0
+  for part in 0..p.table.types[ty].parts {
+    var parent = ty
+    var offset = 0
+    var index = part
+    var tag = -1
+    for _ in 0..layout.TYPES {
+      let item = p.table.types[parent]
+      if item.pack == layout.OPTIONAL_PACK then tag = offset
+      for j in item.first..item.first + item.count {
+        let field = p.table.fields[j]
+        let count = if layout.sequence p.table field.ty then 1 else p.table.types[field.ty].parts
+        if index < count then {
+          parent = field.ty
+          offset = offset + field.offset
+          break
+        }
+        index = index - count
+      }
+      if layout.sequence p.table parent then break
+    }
+    if !layout.sequence p.table parent then return false
+    let field = address f s dst offset
+    if old == 0 then {
+      while k < input.STACKS && slots & u64 1 << u64 k == 0 { k = k + 1 }
+      if k == input.STACKS then return false
+    }
+    put s (literal f s (s.private_base + k))
+    put s (read f s field PTR)
+    put s (literal f s p.table.types[layout.element p.table parent].size)
+    put s (if tag < 0 then literal f s 1 else read f s (address f s dst tag) input.BOOL)
+    put s (if old == 0 then literal f s 0 else read f s (address f s old offset) PTR)
+    if !invoke f s p.tuple_part 5 parent then return false
+    store_value f s field (take s)
+    k = k + 1
+  }
+  put s dst
+  true
 }

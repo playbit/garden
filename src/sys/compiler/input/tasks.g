@@ -1,3 +1,17 @@
+-- A task's stored tuple result has one complete register per field.
+-- The scheduler must know which words point to private stack storage
+-- and which words own a handle if the task is discarded.
+fn words t ref layout.Table, id int -> bool = {
+  let r = t.types[id]
+  if r.pack != layout.PACK || r.count < 2 || r.count > 8 || r.size != r.count * 8 then return false
+  for i in 0..r.count {
+    let field = t.fields[r.first + i]
+    if field.offset != 8 * i then return false
+    if field.ty != INT && field.ty != CAP && !layout.sequence t field.ty then return false
+  }
+  true
+}
+
 fn pair t ref layout.Table, id int -> bool = {
   let r = t.types[id]
   if r.kind != layout.RECORD || r.size != 16 || r.count != 2 then return false

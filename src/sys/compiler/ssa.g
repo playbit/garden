@@ -774,11 +774,17 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if addressed[op.id] then aggregate.fetch f s p.table s.path.slots[op.id] op.ty else putwide s s.path.slots[op.id] s.path.slots[op.id + input.LOCALS]
     } else if k == input.ADDR then put s s.path.slots[op.id] else if k == input.DEREF then aggregate.fetch f s p.table (take s) op.ty else if k == input.STORE_REF then {
       let dstaddr = take s
-      let value = take s
       let ty = p.table.fields[p.table.types[op.imm].first].ty
+      if p.table.types[ty].parts != 0 && !aggregate.tuple_copy f s p ty 0 dstaddr then return "tuple assignment"
+      let value = take s
       if !holder.store_part f s p dstaddr ty value s.extra[s.count] then return "reference assignment"
     } else if (k == input.COPY || k == input.ZERO) && layout.dynamic p.table op.ty then {
       if !aggregate.stack f s p op.ty op.id (if k == input.ZERO then -1 else op.imm) then return "stack placement"
+    } else if k == input.STACK_IDLE then {
+      put s (aggregate.literal f s (op.imm - 1))
+      if !invoke f s p.idle 1 input.UNIT then return "stack offer"
+    } else if k == input.TUPLE_COPY then {
+      if !aggregate.tuple_copy f s p op.ty (input.slots op.imm) 0 then return "tuple placement"
     } else if k == input.EXTEND || k == input.TRIM then {
       if !aggregate.buffer_op f s p op then return "buffer operation"
     } else if k == input.COPY then {
@@ -884,6 +890,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       let base = take s
       put s (if app then s.extra[s.count] else length f base size srcsize)
     } else if k == input.LET || k == input.SET then {
+      if k == input.SET && p.table.types[op.ty].parts != 0 && !aggregate.tuple_copy f s p op.ty 0 s.path.slots[op.id] then return "tuple assignment"
       let value = take s
       if !layout.dynamic p.table op.ty && (addressed[op.id] || layout.aggregate p.table op.ty) then {
         if k == input.LET then s.path.slots[op.id] = aggregate.slot f s p.table.types[op.ty].size

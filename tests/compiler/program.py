@@ -135,6 +135,19 @@ def private_stacks(compile):
         compile(bad, reason)
 
 
+def tuple_storage(compile):
+    path = BUILD / "tuple_backing.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/tuple_backing.g", path], check=True)
+    data = path.read_bytes()
+    # A one-leaf tuple needs one private slot. Scope offers are
+    # one-based indices into the same task's stack reservation.
+    for op, value in ((102, 0), (102, 3), (102, 1 << 63), (103, 0), (103, 65)):
+        i = next(i for i in range(8, len(data), 16) if data[i] == op)
+        bad = bytearray(data)
+        struct.pack_into("<Q", bad, i + 8, value)
+        compile(bad, "bad checked operation")
+
+
 def holders(compile):
     path = BUILD / "held.in"
     subprocess.run([BUILD / "export", "--program", "tests/compiler/held.g", path], check=True)
@@ -438,6 +451,7 @@ def greeting(compile):
     choices(compile)
     tasks(compile)
     private_stacks(compile)
+    tuple_storage(compile)
     handles(compile)
     roots(compile)
     layouts(compile)

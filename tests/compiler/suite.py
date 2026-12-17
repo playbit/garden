@@ -116,7 +116,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "task_arrays", "task_owners", "messages", "single", "link_arg", "child_args"):
+    for name in ("child", "words", "task_arrays", "task_owners", "task_tuples", "messages", "single", "link_arg", "child_args"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -198,7 +198,7 @@ def scale():
 
 def layouts():
     for name in ("layouts", "inline_returns", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
-                 "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
+                 "views", "slice_bounds", "stacks", "tuple_backing", "buffer_full", "variants", "options", "tagged",
                  "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
                  "codec", "codec_limit", "codec_link", "extents", "document", "digests"):
         path = Path("tests/compiler") / (name + ".g")

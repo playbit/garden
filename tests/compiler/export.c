@@ -106,7 +106,9 @@ enum op {
     SPAWN_PROG,
     INLINE_SCOPE,
     LEAVE_INLINE,
-    END_INLINE
+    END_INLINE,
+    TUPLE_COPY,
+    STACK_IDLE
 };
 enum intrinsic {
     PUT = 1,
@@ -252,6 +254,7 @@ struct writer {
     uint32_t                   result;
     uint32_t                   instance;
     uint32_t                   destination[LOCALS + 1];
+    bool                       offer[LOCALS + 1];
     enum kind                  declared[LOCALS + 1];
     uint32_t                   ids;
     uint32_t                   depth;
@@ -400,6 +403,18 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
     if (ck->types[t].kind == TY_TASK) {
         uint32_t           result = ck->types[t].a;
         const struct type* item = &ck->types[result];
+        if (item->kind == TY_TUPLE && tinfo_get(w->st, result, 0)->tuple_parts) {
+            unsigned words = 0;
+            for (uint32_t l = item->a; l; l = ck->types[l].b) {
+                uint32_t f = ck->types[l].a;
+                unsigned k = ck->types[f].kind;
+                if (++words > 8
+                    || (k != TY_INT && k != TY_CAP && k != TY_WCHAN && k != TY_RCHAN && k != TY_VEC
+                        && k != TY_ARR))
+                    return UNSUPPORTED;
+            }
+            return CAP;
+        }
         if (item->kind == TY_REC) {
             uint32_t x = fields(ck, result), y = ck->u->nodes[x].next;
             if (!x || !y || ck->u->nodes[y].next)
@@ -554,6 +569,53 @@ static bool part(struct writer* w, uint32_t field, uint32_t* id, uint64_t* offse
     return true;
 }
 
+/* A tuple header stores sized results by pointer, including under an
+ * option. tinfo's tuple shape describes escape, not a byte layout. */
+static bool tuple_layout(
+    struct writer* w, uint32_t t, unsigned depth, bool emit, uint64_t* size, uint32_t* alignment) {
+    if (depth >= PARSE_DEPTH_MAX)
+        return false;
+    struct checker*     ck = w->ck;
+    const struct type*  ty = &ck->types[t];
+    const struct tinfo* info = tinfo_get(w->st, t, 0);
+    bool                opt = ty->kind == TY_OPT && info->tuple_parts;
+    if (ty->kind != TY_TUPLE && !opt) {
+        if (info->shape == SH_FIXED) {
+            *size = info->size;
+            *alignment = info->align;
+            return *alignment != 0;
+        }
+        if ((ty->kind != TY_ARR && ty->kind != TY_VEC) || info->has_handle || info->has_slice)
+            return false;
+        *size = *alignment = 8;
+        return true;
+    }
+    *size = 0;
+    *alignment = 1;
+    uint32_t index = 0;
+    uint32_t l = ty->a;
+    while (opt ? index < 2 : l != 0) {
+        uint32_t f = opt ? (index ? ty->a : TY_BOOL) : ck->types[l].a;
+        if (!opt)
+            l = ck->types[l].b;
+        uint32_t a;
+        uint64_t n;
+        if (!tuple_layout(w, f, depth + 1, false, &n, &a))
+            return false;
+        *size = (*size + a - 1) & -(uint64_t)a;
+        index++;
+        if (emit && !put(w, a, PART, wire_type(w, f), index, *size))
+            return false;
+        *size += n;
+        if (*size > UINT32_MAX)
+            return false;
+        if (a > *alignment)
+            *alignment = a;
+    }
+    *size = (*size + *alignment - 1) & -(uint64_t)*alignment;
+    return *size <= UINT32_MAX;
+}
+
 /* TYPE carries the checked byte size and shape. Each PART has the
  * field's type, natural alignment, ordinal and byte offset, or the
  * element's type, alignment and array count. */
@@ -579,31 +641,18 @@ static bool layout(struct writer* w) {
             case TY_REF:    id = 8; break;
             default:        return false;
         }
-        /* tinfo stores tuple escape information. The private return ABI
-         * packs only fixed elements, in source order as a record. */
-        if (ty->kind == TY_TUPLE) {
-            uint64_t size = 0;
-            uint32_t align = 1;
-            for (uint32_t l = ty->a; l; l = ck->types[l].b) {
-                /* A tuple borrows its slice results. An ordinary
-                 * record owns the same fields on a data stack. */
-                if (ck->types[ck->types[l].a].kind == TY_SLICE)
-                    id = 10;
-                const struct tinfo* fi = tinfo_get(w->st, ck->types[l].a, 0);
-                if (!fi->align || fi->shape != SH_FIXED)
-                    return false;
-                size = ((size + fi->align - 1) & -(uint64_t)fi->align) + fi->size;
-                if (fi->align > align)
-                    align = fi->align;
-            }
-            size = (size + align - 1) & -(uint64_t)align;
-            if (size > UINT32_MAX || !put(w, 1, TYPE, i, id, size))
+        if (ty->kind == TY_TUPLE || info->tuple_parts) {
+            uint64_t size;
+            uint32_t align;
+            if (info->tuple_parts)
+                id = ty->kind == TY_OPT ? 12 : 11;
+            else
+                for (uint32_t l = ty->a; l; l = ck->types[l].b)
+                    if (ck->types[ck->types[l].a].kind == TY_SLICE)
+                        id = 10;
+            if (!tuple_layout(w, t, 0, false, &size, &align) || !put(w, 1, TYPE, i, id, size)
+                || !tuple_layout(w, t, 0, true, &size, &align))
                 return false;
-            uint32_t index = 0;
-            uint64_t next = 0;
-            for (uint32_t l = ty->a; l; l = ck->types[l].b)
-                if (!part(w, ck->types[l].a, &index, &next))
-                    return false;
             continue;
         }
         if (info->has_handle && ty->kind != TY_OPT && ty->kind != TY_REC && ty->kind != TY_FIX
@@ -665,7 +714,10 @@ static bool layout(struct writer* w) {
                     || (elem->has_slice && ty->kind != TY_VEC && ty->kind != TY_FIX
                         && ty->kind != TY_VIEW)))
                 return false;
-            if (!put(w, elem->align ? elem->align : 8, PART, wire_type(w, ty->a), 1, ty->b))
+            uint32_t align = elem->align ? elem->align : 8;
+            if (ty->kind == TY_REF && elem->tuple_parts)
+                align = 8;
+            if (!put(w, align, PART, wire_type(w, ty->a), 1, ty->b))
                 return false;
         }
     }
@@ -684,6 +736,29 @@ static uint32_t destination(struct writer* w, uint32_t n) {
     uint32_t base =
         w->stack_plan[w->active] ? w->relative[w->active] : w->st->ginfo[w->instance].base;
     return base + w->st->items[i].stack + 1;
+}
+
+/* lang/roots.c colors tuple leaves separately. Its bit set is in
+ * encounter order from the lowest slot to the highest. */
+static uint64_t tuple_slots(struct writer* w, uint32_t n, bool binding) {
+    const struct ginfo* info = &w->st->ginfo[w->instance];
+    for (uint32_t i = info->items; i; i = w->st->items[i].next) {
+        const struct item* it = &w->st->items[i];
+        if (it->node == n && it->parts && (it->tok != 0) == binding) {
+            uint32_t base = w->stack_plan[w->active] ? w->relative[w->active] : info->base;
+            if (base >= 64 || (base && it->parts >> (64 - base)))
+                return 0;
+            return it->parts << base;
+        }
+    }
+    return 0;
+}
+
+static bool tuple_home(struct writer* w, uint32_t n, uint32_t t, bool binding) {
+    if (!w->program || !tinfo_get(w->st, t, 0)->tuple_parts)
+        return true;
+    uint64_t slots = tuple_slots(w, n, binding);
+    return slots && record(w, &w->ck->u->nodes[n], TUPLE_COPY, wire_type(w, t), 0, slots);
 }
 
 /* A scalar handle is itself the value to retire, zero after a move.
@@ -750,15 +825,18 @@ static bool release_value(struct writer* w, const struct node* e, uint32_t id, e
             && release_value(w, e, item, child) && record(w, e, END_FOR, UNIT, 0, 0);
     }
     bool opt = ck->types[type].kind == TY_OPT;
-    if (!opt && ck->types[type].kind != TY_REC)
+    bool tuple = ck->types[type].kind == TY_TUPLE;
+    if (!opt && !tuple && ck->types[type].kind != TY_REC)
         return false;
     if (opt
         && (!record(w, e, LOCAL, t, id, 0) || !record(w, e, FIELD, BOOL, 1, t)
             || !record(w, e, IF, UNIT, 0, 0)))
         return false;
     uint32_t field = opt ? 2 : 1;
-    for (uint32_t p = opt ? 1 : fields(ck, type); p; p = opt ? 0 : ck->u->nodes[p].next, field++) {
-        uint32_t ft = opt ? ck->types[type].a : field_type(ck, p);
+    uint32_t p = opt ? 1 : tuple ? ck->types[type].a : fields(ck, type);
+    for (; p; field++) {
+        uint32_t ft = opt ? ck->types[type].a : tuple ? ck->types[p].a : field_type(ck, p);
+        p = opt ? 0 : tuple ? ck->types[p].b : ck->u->nodes[p].next;
         if (!has_handle(w->st, ft))
             continue;
         enum kind member = wire_type(w, ft);
@@ -821,6 +899,16 @@ static bool record_binding(struct writer* w, const struct node* e, enum op op, e
     uint32_t dest = op == PARAM || op == LET ? destination(w, n) : 0;
     w->destination[w->ids] = dest;
     w->declared[w->ids] = type;
+    if (dest && w->stack_plan[w->active] && e->kind == N_LET && nodes[e->b].kind == N_CALL) {
+        uint32_t t = w->ck->ntype[e->b], b = builtin_of(w->ck, e->b);
+        if (b && sys_at(b)->special == SB_EMPTY && w->ck->types[t].kind == TY_VEC
+            && !is_holder(w->st, t))
+        {
+            uint32_t           i = stack_item(w->st, w->instance, n);
+            const struct item* item = &w->st->items[i];
+            w->offer[w->ids] = i && !item->holds && !(w->st->stored_tuple && item->tuple_source);
+        }
+    }
     return record(w, e, op, type, w->ids, op == PARAM ? dest : 0)
         && (op != LET || retain(w, e, w->ids));
 }
@@ -1956,7 +2044,10 @@ static bool spawn_task(struct writer* w, uint32_t n) {
         return false;
     const struct node* fn = &call;
     uint32_t           result = ck->types[ck->ntype[n]].a;
-    bool hidden = !cell && (ck->types[result].kind == TY_REC || ck->types[result].kind == TY_OPT);
+    bool               hidden =
+        !cell
+        && (ck->types[result].kind == TY_REC || ck->types[result].kind == TY_OPT
+            || ck->types[result].kind == TY_TUPLE);
     uint32_t slots = count_list(ck, fn->b);
     if (slots > (hidden ? 7u : 8u))
         return false;
@@ -2007,6 +2098,10 @@ static bool wait_task(struct writer* w, const struct node* e, uint32_t arg, enum
         return type == UNIT && expression(w, arg) && record(w, e, BUILTIN, UNIT, WAIT_LOAN, 1);
     if (task->kind == TY_CELL)
         return expression(w, arg) && record(w, e, BUILTIN, type, WAIT_CELL, 1);
+    if (task->kind == TY_TASK && w->ck->types[task->a].kind == TY_TUPLE) {
+        uint64_t slots = tuple_slots(w, arg, false);
+        return slots && expression(w, arg) && record(w, e, BUILTIN, type, WAIT_TASK, slots);
+    }
     return task->kind == TY_TASK && wire_type(w, w->ck->ntype[arg]) == CAP
         && w->ck->types[task->a].kind != TY_ARR && expression(w, arg)
         && record(w, e, BUILTIN, type, WAIT_TASK, 1);
@@ -2199,6 +2294,14 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
             return false;
     if (w->ck->ntype[n] != TY_NEVER && !release(w, &nodes[n], mark))
         return false;
+    /* A unit block carries no storage out. Offer only private buffers
+     * with no borrow hold or outstanding stored-tuple source. */
+    if (w->ck->ntype[n] == TY_UNIT && w->stack_plan[w->active])
+        for (uint32_t k = mark + 1; k <= w->depth; k++) {
+            uint32_t id = w->local[k];
+            if (w->offer[id] && !record(w, &nodes[n], STACK_IDLE, UNIT, 0, w->destination[id]))
+                return false;
+        }
     w->depth = mark;
     return true;
 }
@@ -2434,7 +2537,9 @@ static bool bind_part(
     uint32_t  dest = is_varsize(w->st, field) ? destination(w, (uint32_t)(e - w->ck->u->nodes)) : 0;
     return record(w, e, LOCAL, type, tmp, 0)
         && (nullable(w->ck, t) || record(w, e, FIELD, part, ordinal, type))
-        && (!dest || record(w, e, COPY, part, dest, part)) && record_binding(w, e, LET, part);
+        && (!dest || record(w, e, COPY, part, dest, part))
+        && tuple_home(w, (uint32_t)(e - w->ck->u->nodes), field, true)
+        && record_binding(w, e, LET, part);
 }
 
 static bool match(struct writer* w, const struct node* e, enum kind type, uint32_t dest) {
@@ -2754,36 +2859,41 @@ static bool assign_owner(struct writer* w, uint32_t n) {
 /* A tuple of variable-size parts may be split directly into names.
  * Evaluate left to right, then copy each to its checked binding
  * slot while the statement still owns its temporaries. */
+static bool emit_expression(struct writer* w, uint32_t n);
+
 static bool split_tuple(struct writer* w, const struct node* e, uint32_t tuple) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
-    uint32_t           src = e->b, mark = w->depth;
-    if (nodes[src].kind == N_BLOCK) {
-        src = nodes[src].b;
-        while (nodes[src].next) {
-            if (!body(w, src, true))
-                return false;
-            src = nodes[src].next;
-        }
-    }
-    if (nodes[src].kind != N_MULTI)
-        return false;
-    uint32_t values[LOCALS], count = 0;
-    uint32_t list = ck->types[tuple].a;
+    uint32_t           src = e->b;
+    bool               await = nodes[src].kind == N_AWAIT;
+    uint32_t           values[LOCALS], count = 0;
+    uint32_t           list = ck->types[tuple].a;
     for (uint32_t a = nodes[src].a; a; a = nodes[a].next) {
         if (!list || count == LOCALS)
             return false;
         uint32_t t = ck->types[list].a;
-        if (has_handle(w->st, t) || !value(w, a, t, false) || w->ids == LOCALS)
+        if (has_handle(w->st, t))
+            return false;
+        if (await) {
+            /* Each array is awaited into the checker's temporary for
+             * that operand. All waiters finish before names are bound. */
+            const struct type* task = &ck->types[ck->ntype[a]];
+            uint32_t           dst = destination(w, a);
+            if (!dst || task->kind != TY_TASK || ck->types[task->a].kind != TY_ARR
+                || !emit_expression(w, a)
+                || !record(w, e, BUILTIN, wire_type(w, t), WAIT_TASK, dst))
+                return false;
+        } else if (!value(w, a, t, false))
+            return false;
+        if (w->ids == LOCALS)
             return false;
         values[count++] = ++w->ids;
         if (!record(w, &nodes[a], LET, wire_type(w, t), w->ids, 0))
             return false;
         list = ck->types[list].b;
     }
-    if (list || !release(w, e, mark))
+    if (list)
         return false;
-    w->depth = mark;
     list = ck->types[tuple].a;
     uint32_t i = 0;
     for (uint32_t p = e->a; p; p = nodes[p].next) {
@@ -2883,7 +2993,9 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 uint32_t tuple = ck->ntype[e->b];
                 if (!w->program || ck->types[tuple].kind != TY_TUPLE)
                     return false;
-                if (tinfo_get(w->st, tuple, 0)->tuple_parts)
+                if (tinfo_get(w->st, tuple, 0)->tuple_parts
+                    && (u->nodes[e->b].kind == N_MULTI
+                        || (u->nodes[e->b].kind == N_AWAIT && u->nodes[u->nodes[e->b].a].next)))
                     return split_tuple(w, e, tuple);
                 uint32_t tmp = temporary(w, e->b), index = 0;
                 uint32_t l = ck->types[tuple].a;
@@ -2895,7 +3007,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 }
                 return !l;
             }
-            if (!place_value(w, e->b, destination(w, e->a)) || !transfer(w, e->b))
+            if (!place_value(w, e->b, destination(w, e->a)) || !transfer(w, e->b)
+                || !tuple_home(w, e->a, ck->ntype[e->b], true))
                 return false;
             if (u->toks[a->tok].kind == T_BLANK
                 && !(w->program && has_handle(w->st, ck->ntype[e->b])))
@@ -3318,6 +3431,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     uint32_t  slots[LOCALS + 1] = { 0 };
     w->local = slots;
     w->ids = w->depth = 0;
+    memset(w->offer, 0, sizeof w->offer);
     memset(w->held, 0, sizeof w->held);
     w->start = ck->u->toks[fn->tok].off;
     w->statement = 1;
