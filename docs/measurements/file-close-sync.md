@@ -36,12 +36,16 @@ cumulative sample. All eight trials completed. No lifts were trimmed.
 Two preliminary pairs overlapped builds or other suites (65–80% idle
 during save) and are separate from the four pairs above.
 
-Each [timed lift](../../src/tests/sketch_files.g#L210-L235) adds 16
-segments. The counter spans sending Lift through the owner's report,
-including encoding, Channel traffic, conditional publication and SYNC.
-Generating input and checking length and revision are outside the timer.
-Eight consecutive lifts at 16–128 segments, then eight at 65,296–65,408,
-give 32 samples per row. P95 is nearest rank. Four boots limit tail
+The [fixture](../../src/tests/sketch_files.g#L210-L235) saves every 16
+segments up to 128. It then fills the same drawing to 65,280 without
+lifting and adds another 16. The first large save publishes 65,168 new
+segments since the last small save. Each of the next seven adds 16,
+ending at 65,408. Eight lifts per size per boot give 32 samples per row.
+
+The counter spans sending Lift through the owner's report, including
+encoding, Channel traffic, conditional publication and SYNC. Generating
+input, filling the drawing and checking length and revision are outside
+the timer. P95 is nearest rank. Four boots limit tail
 estimates. The [session prefix](sketch-sessions.md) and the ten bytes
 per segment are unchanged.
 
