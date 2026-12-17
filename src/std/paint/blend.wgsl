@@ -3,26 +3,15 @@
 // rectangle as it was before this group, one texel per target pixel.
 @group(1) @binding(1) var behind: texture_2d<f32>;
 
-// Extended Display P3. Mirror the transfer curve about zero.
-fn encodeP3(x: vec3f) -> vec3f {
-    let a = abs(x);
-    let encoded = select(sign(x) * (1.055 * pow(a, vec3f(1.0 / 2.4)) - 0.055),
-                         12.92 * x, a <= vec3f(0.0031308));
-    // The subtraction can round white down and miss Burn's white case.
-    return select(encoded, x, a == vec3f(1));
-}
-fn decodeP3(x: vec3f) -> vec3f {
-    let a = abs(x);
-    return select(sign(x) * pow((a + 0.055) / 1.055, vec3f(2.4)),
-                  x / 12.92, a <= vec3f(0.04045));
-}
-
 fn hard(b: vec3f, s: vec3f) -> vec3f {
     return select(1.0 - 2.0 * (1.0 - b) * (1.0 - s), 2.0 * b * s, s <= vec3f(0.5));
 }
+// Figma selects the opposite halves of the CSS Soft Light curve.
+// Clamp the negative lobe for SDR, keeping extended colors extended.
 fn soft(b: vec3f, s: vec3f) -> vec3f {
     let d = select(sqrt(max(b, vec3f(0))), ((16.0 * b - 12.0) * b + 4.0) * b, b <= vec3f(0.25));
-    return b + (2.0 * s - 1.0) * select(d - b, b * (1.0 - b), s <= vec3f(0.5));
+    let c = b + (2.0 * s - 1.0) * select(b * (1.0 - b), d - b, s <= vec3f(0.5));
+    return select(c, max(c, vec3f(0)), b >= vec3f(0));
 }
 // Extend the endpoints past the singularities for wide gamut and EDR.
 fn dodge(b: f32, s: f32) -> f32 {
@@ -84,15 +73,18 @@ fn composite(q: Quad) -> @location(0) vec4f {
     let b = textureLoad(behind, vec2i(q.position.xy) - vec2i(q.colors.xy), 0);
     let mode = q.kind.z;
     let alpha = s.a + (1.0 - s.a) * b.a;
-    if (mode == 7u) { return vec4f(b.rgb + s.rgb, min(1.0, b.a + s.a)); }
     if (b.a == 0.0) { return s; }
+    if (mode == 7u) {
+        // Add before SDR clipping. RGBA16Float keeps the headroom.
+        return vec4f(b.rgb + s.rgb, min(1.0, b.a + s.a));
+    }
     let outside = (1.0 - b.a) * s.rgb + (1.0 - s.a) * b.rgb;
     let both = s.a * b.a;
     if (mode == 3u) {
-        // Plus Darker subtracts one in the overlap alone. Subtracting
-        // the union alpha also erases the uncovered part of edge pixels.
-        return vec4f(max(outside, b.rgb + s.rgb - both), alpha);
+        // Apply opacity to the subtraction before clamping. As source
+        // coverage vanishes the backdrop survives, including at edges.
+        return vec4f(max(vec3f(0), b.rgb + s.rgb - both), alpha);
     }
-    let rgb = overlap(mode, encodeP3(b.rgb / b.a), encodeP3(s.rgb / s.a));
-    return vec4f(outside + both * decodeP3(rgb), alpha);
+    let rgb = overlap(mode, b.rgb / b.a, s.rgb / s.a);
+    return vec4f(outside + both * rgb, alpha);
 }

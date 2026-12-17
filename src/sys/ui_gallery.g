@@ -1572,7 +1572,7 @@ fn blending = {
       }
     }
   }
-  ui.para "Normal, Plus Darker and Plus Lighter use linear light. The other modes blend overlapping colors in encoded Display P3." caption
+  ui.para "All modes blend in extended Display P3. The opacity control fades both discs together." caption
 }
 
 fn blendswatch mode std.scene.Blend, label str = {

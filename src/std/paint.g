@@ -1,5 +1,5 @@
--- std.paint: draws in order become instances and passes, in linear
--- Display P3, on a texture view the caller owns (docs/scene.md 3.1). It
+-- std.paint: draws in order become instances and passes, in encoded
+-- extended Display P3, on a texture view the caller owns (docs/scene.md 3.1). It
 -- knows a box, an image and an outline, each inside a clip, and
 -- nothing of nodes, time or clients. A cell has one painter: its
 -- pipeline, the instances staged for the part being drawn and the
@@ -58,7 +58,7 @@
 -- Gaussian's integral summed numerically it is within 0.00054 of full
 -- coverage for a blur of a pixel or more, 0.00215 for half a pixel and
 -- 0.01381 for a quarter (tests.canvas).
-const SHADER str = blob "D8VEsVTCaTR874GTmnULymCs7Dc2JuTVG2FE38wSJPJ"
+const SHADER str = blob "STjjCdHkRy1rq6UH17gqy7jHAZbJhbWWKK35SA4iK45"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -94,9 +94,11 @@ type QuadKind = enum#u32 BoxQuad#0 | ImageQuad#1 | OutlineQuad#3
 
 const FLAG_DIM u32 = 4
 
--- An image's texture holds colors that are premultiplied already: a
--- target's, which the painter drew (target).
+-- Shared canvas pixels are premultiplied linear P3.
 const FLAG_PREMULTIPLIED u32 = 8
+
+-- Compositing textures are both encoded and premultiplied.
+const FLAG_ENCODED u32 = 24
 
 -- An instance's bytes, and how many the buffer holds: 393,216 bytes,
 -- one write command of the wire. Were every instance of a part to read
@@ -155,6 +157,7 @@ type Renderer = rec
   queue wgpu.Queue,
   pipeline wgpu.RenderPipeline,
   composite wgpu.RenderPipeline,
+  present wgpu.RenderPipeline,
   layout wgpu.BindGroupLayout,
   plan wgpu.PipelineLayout,
   screen wgpu.Buffer,
@@ -285,24 +288,37 @@ fn shade p wgpu.RenderPipeline, numbers arr 4 f32 = {
   batch.numbers = numbers
 }
 
--- The frame goes on onto another target of its size, which nothing is
--- drawn on yet: what is staged from now on is drawn there, the part
--- before it having been drawn (part).
-fn turn = { batch.cleared = false }
+-- Resolve an encoded frame into a linear display, capture or shared
+-- texture. All draws, including the pointer, are already on source.
+fn present g ref wgpu.Gpu, source Texture, view wgpu.TextureView = {
+  if renderer.present.id == 0 then renderer.present = pipeline g "" "present"
+  let w = batch.screen.w / batch.screen.scale
+  let h = batch.screen.h / batch.screen.scale
+  assert batch.count == 0
+  batch.cleared = false
+  shade renderer.present (arr 4 f32)
+  let _ = quad Clip { 0, 0, w, h, 0 } { w = w, h = h } { } source.group
+  part g view
+  shade { } (arr 4 f32)
+}
 
 -- A texture of w by h pixels that a frame is painted onto (beginat, then
 -- part onto its view) and that a later draw reads as an image whose
--- colors are premultiplied (FLAG_PREMULTIPLIED).
+-- colors are premultiplied in encoded P3 (FLAG_ENCODED).
 fn target g ref wgpu.Gpu, w u32, h u32 -> Texture = bound g (wgpu.device.createtexture g renderer.device wgpu.TextureDescriptor { wgpu.Extent3D { w, h, 1 }, renderer.format, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_TEXTURE_BINDING })
 
 -- A texture of the painter's device as a draw reads it: its view, and
 -- the bind group that has it beside the uniform.
 fn bound g ref wgpu.Gpu, texture wgpu.Texture -> Texture = {
   let view = wgpu.texture.createview g texture
+  Texture { texture = texture, view = view, group = viewgroup g view }
+}
+
+fn viewgroup g ref wgpu.Gpu, view wgpu.TextureView -> wgpu.BindGroup = {
   var entries = arr 2 wgpu.BindGroupEntry
   entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = renderer.screen, size = u64 UNIFORM }
   entries[1] = wgpu.BindGroupEntry { binding = 1, textureview = view }
-  Texture { texture = texture, view = view, group = wgpu.device.createbindgroup g renderer.device renderer.layout entries[0..2] }
+  wgpu.device.createbindgroup g renderer.device renderer.layout entries[0..2]
 }
 
 -- A texture of w by h pixels that shows the one another program draws
@@ -429,7 +445,7 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
-const BLEND str = blob "2GJ62issTwcziGeqQCREiG4uWNiLeFU3C67yYmTK48o4"
+const BLEND str = blob "GtMcwFi1sSVGrNFa4WFsomFt9BhC5xPYcxJzH7jmy3hV"
 
 -- Finish the earlier draws before reading their pixels. Copy just the
 -- affected rectangle at one texel per destination pixel, then replace
@@ -453,13 +469,13 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
   let w = f32 width
   let h = f32 height
   begin g Screen { w, h, 1 } rounds[0..0]
-  image Clip { 0, 0, w, h, 0 } { w = w, h = h } Source { f32 left, f32 top, w, h } under.group FLAG_PREMULTIPLIED
+  image Clip { 0, 0, w, h, 0 } { w = w, h = h } Source { f32 left, f32 top, w, h } under.group FLAG_ENCODED
   part g patch.view
   beginat g s x y rounds
   batch.cleared = true
   fade gone
   let origin = u64 left | u64 top << 32
-  if quad k b { fill = origin, stepx = src.w / b.w, stepy = src.h / b.h, limx1 = src.w, limy1 = src.h, kind = u32 ImageQuad | FLAG_PREMULTIPLIED, first = mode } group then {
+  if quad k b { fill = origin, stepx = src.w / b.w, stepy = src.h / b.h, limx1 = src.w, limy1 = src.h, kind = u32 ImageQuad | FLAG_ENCODED, first = mode } group then {
     batch.pipes[0] = renderer.composite
     submit g under.view patch.group
   }
@@ -684,7 +700,7 @@ fn backdrop g ref wgpu.Gpu, under Texture, k Clip, b Box, sigma f32, tint u64, t
   }
   if turn < 3 then {
     q.stepy = q.stepx
-    q.kind = u32 ImageQuad | FLAG_PREMULTIPLIED
+    q.kind = u32 ImageQuad | FLAG_ENCODED
   }
   let to = if turn == 1 && two || turn == 3 then 1 else 0
   store batch.staged[0..STAGED] (batch.count * INSTANCE) q

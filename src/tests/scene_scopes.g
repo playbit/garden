@@ -878,12 +878,17 @@ fn after step int = {
 
 -- Both layers have alpha 1/2. The source contains two overlapping
 -- opaque boxes. Its fade applies once. Compare premultiplied RGBA16F
--- with W3C results computed in double precision before rounding.
+-- in encoded P3 with double-precision results rounded to half.
 fn probe g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, mode std.scene.Blend, want u64 = {
   assert put { id = 2, kind = std.scene.Group, order = 1, x = 6, y = 3, blend = mode, flags = std.scene.NODE_OPACITY, color = HALF }
   shows g fonts target (100 + int (u32 mode)) 100 2
-  let got = pixel 19 12
-  for i in 0..4 {
+  checkblend mode (pixel 19 12) want
+  checkblend mode (pixel 6 6) 0x3800344C35E23238
+}
+
+fn checkblend mode std.scene.Blend, got u64, want u64 = {
+  assert got >> 48 == want >> 48
+  for i in 0..3 {
     let shift = u64 (i * 16)
     let d = std.scene.store.unhalf (got >> shift & 65535) - std.scene.store.unhalf (want >> shift & 65535)
     if d < -0.001 || d > 0.001 then {
@@ -891,7 +896,6 @@ fn probe g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.s
       panic "scene_scopes: wrong blend pixel\n"
     }
   }
-  assert pixel 6 6 == 0x3800300034002C00
 }
 
 -- A Multiply inside an off-origin opacity picture reads the red
@@ -906,24 +910,24 @@ fn blends g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.
   assert put { id = 3, parent = 2, kind = scene.Box, w = 10, h = 8, color = WHITE }
   assert put { id = 4, parent = 2, order = 1, kind = scene.Box, x = 1, w = 10, h = 8, color = 0x3C002C0034003A00 }
   var expected = arr 18 u64
-  expected[int (u32 scene.Normal)] = 0x3A002E0034003680
-  expected[int (u32 scene.Darken)] = 0x3A002E0034003400
-  expected[int (u32 scene.Multiply)] = 0x3A002D4F330933C4
-  expected[int (u32 scene.PlusDarker)] = 0x3A002D0032003300
-  expected[int (u32 scene.ColorBurn)] = 0x3A002D0033C4339C
-  expected[int (u32 scene.Lighten)] = 0x3A00308035003680
-  expected[int (u32 scene.Screen)] = 0x3A0031B435F936DE
-  expected[int (u32 scene.PlusLighter)] = 0x3C00310036003700
-  expected[int (u32 scene.ColorDodge)] = 0x3A00329937003780
-  expected[int (u32 scene.Overlay)] = 0x3A002E6F351F3535
-  expected[int (u32 scene.SoftLight)] = 0x3A002F6F350E34A1
-  expected[int (u32 scene.HardLight)] = 0x3A002E28351F364D
-  expected[int (u32 scene.Difference)] = 0x3A002DE132433454
-  expected[int (u32 scene.Exclusion)] = 0x3A003056339634B4
-  expected[int (u32 scene.Hue)] = 0x3A002F54342035AE
-  expected[int (u32 scene.Saturation)] = 0x3A003018359D3355
-  expected[int (u32 scene.Color)] = 0x3A002DFC33FC367C
-  expected[int (u32 scene.Luminosity)] = 0x3A00308435033401
+  expected[int (u32 scene.Normal)] = 0x3A00345E373D384D
+  expected[int (u32 scene.Darken)] = 0x3A00345E373D36A2
+  expected[int (u32 scene.Multiply)] = 0x3A0033B536AB3672
+  expected[int (u32 scene.PlusDarker)] = 0x3A003108362E3628
+  expected[int (u32 scene.ColorBurn)] = 0x3A003284371E364D
+  expected[int (u32 scene.Lighten)] = 0x3A0035683804384D
+  expected[int (u32 scene.Screen)] = 0x3A0035EB384D3865
+  expected[int (u32 scene.PlusLighter)] = 0x3C00368439173914
+  expected[int (u32 scene.ColorDodge)] = 0x3A00363B388B388A
+  expected[int (u32 scene.Overlay)] = 0x3A003495380E37D1
+  expected[int (u32 scene.SoftLight)] = 0x3A00350F380B375B
+  expected[int (u32 scene.HardLight)] = 0x3A003473380E383F
+  expected[int (u32 scene.Difference)] = 0x3A00344C35E2370C
+  expected[int (u32 scene.Exclusion)] = 0x3A0035533705376B
+  expected[int (u32 scene.Hue)] = 0x3A0034ED375B3811
+  expected[int (u32 scene.Saturation)] = 0x3A003531383435FA
+  expected[int (u32 scene.Color)] = 0x3A00345C373B384C
+  expected[int (u32 scene.Luminosity)] = 0x3A00356A380536A4
   for i in 0..expected.len {
     var bytes = arr 4 byte
     store bytes 0 (u32 i)
@@ -932,7 +936,7 @@ fn blends g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.
   assert put { id = 2, kind = scene.Group, order = 1, blend = scene.PlusLighter }
   assert put { id = 4, parent = 2, order = 1, kind = scene.Box, w = 10, h = 8, color = WHITE }
   shows g fonts target 118 101 1
-  assert pixel 4 4 == 0x3C003C803D003C40
+  checkblend scene.PlusLighter (pixel 4 4) 0x3C003D133D793CC7
   scene.store.clearnodes 0
   assert put { id = 1, kind = scene.Box, w = 64, h = 32, color = OPAQUE | BLUE }
   assert put { id = 2, kind = scene.Group, x = 14, y = 6, order = 1, flags = scene.NODE_OPACITY, color = HALF }

@@ -91,6 +91,16 @@ def png(path, *, require_srgb=False):
     return lambda x, y: tuple(rows[y * pitch + 1 + x * 3 : y * pitch + 4 + x * 3])
 
 
+def check_pixel(got, expected):
+    # Two binary16 stores with a nonlinear transfer between them. Require
+    # exact alpha and zeros. Relative error also protects the subnormal.
+    actual = struct.unpack("<4e", got.to_bytes(8, "little"))
+    target = struct.unpack("<4e", expected.to_bytes(8, "little"))
+    assert actual[3] == target[3], (actual, target)
+    for value, reference in zip(actual[:3], target[:3]):
+        assert abs(value - reference) <= 0.0025 * abs(reference), (actual, target)
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--two-clients":
         width, pixel = tiff(sys.argv[2])
@@ -100,25 +110,28 @@ if __name__ == "__main__":
         r, g, b, a = struct.unpack("<4e", black.to_bytes(8, "little"))
         assert r == g == b == 0 and round(a * 255) == 60
         # Both clients reached PRESENT with the rest of their nodes intact.
-        assert pixel(0, 0) == pixel(width // 2, 0) == 0x3C003801B4004000
+        assert pixel(0, 0) == pixel(width // 2, 0)
+        check_pixel(pixel(0, 0), 0x3C003801B4004000)
         print("edr: two clients rendered their own interpretation of the same image bytes")
         sys.exit(0)
     _, hdr = tiff(sys.argv[1])
     for (x, y), expected in {
         (0, 0): 0x3C003801B4004000,  # +Inf alpha fill, with -Inf and NaN overlays
-        (1, 0): 0x3C00380038003800,  # half white over opaque black
         (2, 0): 0x3C000001B4004000,  # subnormal blue, alpha clamped at both ends
         (0, 1): 0x3C003801B4004000,  # +Inf alpha image texel
         (1, 1): 0,                   # NaN alpha image texel
         (2, 1): 0x38003401B0003C00,  # box-filtered premultiplied samples
         (1, 2): 0x3C00380038003800,  # black and white RGBA8 samples
     }.items():
-        got = hdr(x, y)
-        assert got == expected, (x, y, hex(got), hex(expected))
+        check_pixel(hdr(x, y), expected)
+    # White at half opacity over black gives encoded 0.5, unlike the
+    # linear average of adjacent white and black texels at (1, 2).
+    r, g, b, a = struct.unpack("<4e", hdr(1, 0).to_bytes(8, "little"))
+    assert r == g == b and a == 1 and abs(r - ((0.5 + 0.055) / 1.055) ** 2.4) < 0.0005
     # Coverage is one half, ink has alpha 0.5 and red 2.
     coverage = 0.5
     word = lambda v: int.from_bytes(struct.pack("<e", v), "little")
-    assert hdr(0, 2) == word(coverage) | word(coverage / 2) << 48
+    check_pixel(hdr(0, 2), word(coverage) | word(coverage / 2) << 48)
     # An intermediate encoded channel exercises the SDR texture's transfer curve.
     r, g, b, a = struct.unpack("<4e", hdr(2, 2).to_bytes(8, "little"))
     assert r == g == b and a == 1
@@ -127,6 +140,7 @@ if __name__ == "__main__":
     display = png(sys.argv[3])
     for sdr in (preview, display):
         assert sdr(0, 0) == sdr(0, 1) == (255, 0, 192)  # P3 to sRGB, then clip
-        assert sdr(1, 0) == sdr(1, 2) == (188, 188, 188)
+        assert sdr(1, 0) in ((127,) * 3, (128,) * 3)
+        assert sdr(1, 2) in ((187,) * 3, (188,) * 3)
         assert sdr(2, 2) == (128, 128, 128)
     print("edr: HDR samples, blending, coverage, filtering, sRGB preview and XRGB8888 Display passed")

@@ -27,7 +27,7 @@ and what is open.
 | Geometry | Binary32 scene units. A unit is a half to four pixels | `std.paint` |
 | Clip | Rectangles, which the walk trims each quad to, and the rounded corners of a group that clips or of a CELL node, two of them a number in the instance | m7.md decision 29 |
 | Renderer | One pipeline of the painter's own, 128-byte float instances: a box with radii, fill and border, an outline. An effect has a pipeline of its own, built when it is first drawn (3.7). Glyph runs and emoji have their own paths | `std.paint`, `std.fx` |
-| Target | Premultiplied linear extended Display P3, `RGBA16Float` | m7.md 7 |
+| Target | Premultiplied extended Display P3, encoded for composition and linear for output, `RGBA16Float` | m7.md 7 |
 | Text | The program shapes runs and sends positioned glyphs. Editing is the kit's | `std.text`, `std.ui.latin` |
 | Kit | Describe the window on change, by blocks, lay out within minimums and maximums, reconcile by key, send changed records. Lists that describe their rows in view, blocks kept by a version, boxes that move with their content and come in and go out (3.11) | `std.ui` |
 | Structure | Three layers (3.1): the painter, the scenes with their resources and walk, and the host with its clients and protocol. A cell's scenes are named by index and share one table of resources | `std.paint`, `std.scene.store`, `std.scene.host` |
@@ -239,7 +239,7 @@ when choosing a variable font outline. It estimates the ink’s brightness
 from its Display P3 channels after applying the transfer curve. Dark
 ink gets more weight through 26 physical pixels per em. The adjustment
 tapers to zero at 52 pixels. White ink keeps its weight. Only the
-estimate clips channels to SDR. Compositing stays in extended linear
+estimate clips channels to SDR. Compositing stays in extended encoded
 P3. The frame’s scale and the adjusted weight determine which outline
 is drawn, even in the inspector picture. The shaper’s advances, line
 breaks and the weight in the scene stay unchanged.
@@ -352,7 +352,7 @@ a group in its scene, each once, over what cut that group's things on
 it. A target whose group's rounded clip is inside two others is as
 large as what shows on it, and such a group in which nothing shows has
 none: its corners cut the pointer all the same. A frame with no
-isolated scope makes no target and no extra pass.
+isolated scope needs no group target or group pass.
 [What a frame with scopes costs](measurements/ui-scopes.md)
 
 #### Blending a group
@@ -373,20 +373,30 @@ with the result. No pixel comes back to the CPU. A group beyond the
 picture limits or with a visible backdrop blur falls back to Normal
 and logs the limitation.
 
-For the [W3C modes](https://www.w3.org/TR/compositing-1/#blending),
-the shader unpremultiplies each color, applies the extended Display P3
-transfer curve, blends and decodes. Only the overlap uses this result.
-The other terms and alpha stay linear. Color Dodge treats a source at
+The painter encodes straight linear Display P3 colors before applying
+alpha and coverage. The transfer curve mirrors around zero and extends
+above white. Source-over, group opacity and backdrop blur all operate on
+premultiplied encoded components. Alpha stays linear. Half white over
+black gives encoded 0.5 (linear 0.214). Image filtering still averages
+premultiplied linear texels before encoding. A final pass converts the
+frame back to premultiplied linear P3 for display and capture.
+
+[W3C blend functions](https://www.w3.org/TR/compositing-1/#blending)
+operate on straight encoded components in the overlap. Soft Light follows
+Figma's choice of branches. For backdrop `b` and source `s`, it adds
+`(2s − 1) × (D(b) − b)` to `b` below half source intensity, and
+`(2s − 1) × b × (1 − b)` above it. Chrome uses the opposite branches. Color Dodge treats a source at
 or above white as white unless the backdrop is at or below black.
 Color Burn treats a source at or below black as black unless the
 backdrop is at or above white. Plus Lighter adds premultiplied
 values and saturates alpha, retaining color above one. Plus Darker
-uses `max(0, backdrop + source − 1)` on the linear colors in the
-overlap. A partially covered pixel keeps the uncovered background.
+subtracts the product of the alphas from the sum of the premultiplied
+colors, then floors at zero. Over an opaque backdrop that gives
+`max(0, b + opacity × (s − 1))`. Coverage scales the subtraction too.
 
 The gallery's **Blending** page compares the 18 modes six at a time.
 Set the group to half opacity or swap the layers to see how order
-affects each result. `tests.scene_scopes` checks the linear output pixels.
+affects each result. `tests.scene_scopes` checks the encoded group pixels.
 
 ### 3.6 The canvas
 
@@ -516,10 +526,9 @@ node's color over it (cell/scene.h, `SCENE_PAINT_BACKDROP`). What is
 under a box can be another cell's picture, so the pixels stay in the
 scene's cell.
 
-- A frame with a reader is drawn onto a texture of the scene's own, the
-  ground, and that onto the target, since a drawable cannot be read.
+- A reader samples the same encoded frame texture as a blend group.
 - A reader cuts the frame's draws at the seam `std.paint.part` makes
-  when its buffer fills. What is staged goes onto the ground. A picture
+  when its buffer fills. Staged draws go onto that texture. A picture
   of what is under the box is made on two textures of the painter's, a
   texel for 1 to 16 pixels a side: the mean, then a pass of the
   Gaussian along each axis. The box is one draw of the frame, which

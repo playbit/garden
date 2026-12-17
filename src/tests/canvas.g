@@ -30,9 +30,11 @@ fn main startup cap Mailbox = std.wgpu.runsurface startup { g surface =>
   print "canvas: samples across two submissions passed\n"
 }
 
+-- Half green over red 2. Decode half the encoded value of each.
 fn draw g ref std.wgpu.Gpu, target std.wgpu.Texture, w u32, h u32, red std.wgpu.BindGroup, blue std.wgpu.BindGroup = {
-  use std.wgpu std.paint
+  use std.paint std.wgpu std.scene.store
   let view = wgpu.texture.createview g target
+  let ink = paint.target g w h
   var none = arr 1 paint.Round
   paint.begin g paint.Screen { f32 w, f32 h, 1 } none[0..0]
   let clip = paint.clipto (paint.clipto paint.Clip { 0, 0, f32 w, f32 h, 0 } 1 0 6 1) 2 0 4 1
@@ -40,10 +42,12 @@ fn draw g ref std.wgpu.Gpu, target std.wgpu.Texture, w u32, h u32, red std.wgpu.
   for _ in 0..paint.INSTANCES - 2 { paint.box clip { x = 2, w = 1, h = 1 } 0x3C003C0000000000 0 }
   paint.image clip { x = 1, w = 3, h = 1 } texel red 0
   paint.image clip { x = 4, w = 1, h = 1 } texel blue 0
-  paint.part g view
+  paint.part g ink.view
   paint.box clip { x = 3, w = 1, h = 1 } 0x380000003C000000 0
   paint.image clip { x = 5, w = 3, h = 1 } texel red 0
-  paint.part g view
+  paint.part g ink.view
+  paint.present g ink view
+  paint.release g ink
   let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 64, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
   let enc = wgpu.device.createcommandencoder g paint.renderer.device
   wgpu.command_encoder.copytexturetobuffer g enc { texture = target } wgpu.TexelCopyBufferInfo { buf, 0, 256, 1 } wgpu.Extent3D { 8, 1, 1 }
@@ -51,9 +55,16 @@ fn draw g ref std.wgpu.Gpu, target std.wgpu.Texture, w u32, h u32, red std.wgpu.
   wgpu.queue.submit g paint.renderer.queue cmd
   var px = arr 64 byte
   assert wgpu.buffer.mapasync g buf wgpu.MAP_READ 0 64 px
-  assert load u64 px 8 == 0 && load u64 px 16 == 0x3C00000000004000
-  assert load u64 px 24 == 0x3C00000038003C00 && load u64 px 32 == 0x3C003C0000000000
-  assert load u64 px 40 == 0x3C00000000004000 && load u64 px 48 == 0
+  let hdr = load u64 px 16
+  assert load u64 px 8 == 0 && hdr >> 16 == 0x3C0000000000
+  let r = store.unhalf (hdr & 65535)
+  assert r > 1.996 && r < 2.004
+  let mix = load u64 px 24
+  let mr = store.unhalf (mix & 65535)
+  let mg = store.unhalf (mix >> 16 & 65535)
+  assert mix >> 32 == 0x3C000000 && mr > 0.414 && mr < 0.417 && mg > 0.213 && mg < 0.215
+  assert load u64 px 32 == 0x3C003C0000000000
+  assert load u64 px 40 == hdr && load u64 px 48 == 0
   wgpu.buffer.unmap g buf
   wgpu.buffer.release g buf
   wgpu.command_buffer.release g cmd

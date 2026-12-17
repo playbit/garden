@@ -20,7 +20,7 @@
 -- run: scene_backdrop: white under glass stayed white to <n> hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first; a pane that made the painter's two textures grow left the pane before it its picture
 -- run: scene_backdrop: a white corner under a pane away from the target's corner was the Gaussian's integral each way at every pixel of the pane within <n> hundred-thousandths, and sharp beside it
 -- run: scene_backdrop: under a group at a half the glass was at half over the frame as it was, and the group had no picture though two boxes in it overlap, as it has with glass of no blur; in a group at a half inside that one it was at a quarter and neither had a picture; in three rounded clips it had none either
--- run: scene_backdrop: of nine panes in a frame eight were glass and the ninth its color; a frame with no glass in view, or glass of no blur, had no texture of the store's or the painter's; glass in a dimmed scene was dimmed once, its tint and what is under it; over a frame with nothing in it glass was opaque, the frame over black
+-- run: scene_backdrop: of nine panes in a frame eight were glass and the ninth its color; a frame with no glass in view, or glass of no blur, had no blur textures; glass in a dimmed scene was dimmed once, its tint and what is under it; over a frame with nothing in it glass was opaque, the frame over black
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -174,11 +174,8 @@ const WITHIN int = 1000
 const TWICE float = 11.3137085
 const TOLD int = 1500
 
--- Glass of a half red tint over white in a dimmed scene: the white is
--- grey at a half, the tint grey at half of red's luminance, 0.22897456,
--- and so 0.05724 at its alpha, over half of the grey. Dimmed as a
--- whole a second time it would be 0.18224.
-const DIMMED float = 0.30724
+-- Equal parts encoded half-luminance white and red after dimming.
+const DIMMED float = 0.554
 
 -- The edge, and over it a group at a half that holds a pane of glass
 -- of that blur over its upper half and two red boxes that overlap
@@ -321,10 +318,10 @@ fn before step int = {
 
 -- What frame step must be.
 fn after step int = {
-  use std.scene.store std.paint
-  let made = store.ground.w == W && store.ground.h == H && paint.scratch.w != 0
+  use std.paint
+  let made = paint.scratch.w != 0
   if step < 4 then {
-    if !made then panic "scene_backdrop: FAILED: a frame with glass was drawn onto no texture of the store's\n"
+    if !made then panic "scene_backdrop: FAILED: a frame with glass was drawn onto no blur textures\n"
     offs[step] = off (match step {
       0 => 2.0
       1 => 8.0
@@ -359,7 +356,7 @@ fn after step int = {
       if step == 22 && paint.scratch.w <= heldw && paint.scratch.h <= heldh then fail "the third pane's picture fits the painter's textures as two panes left them, so that the frame says nothing of a pane's draw that waits while they grow: their width" heldw
     }
     24 | 25 => {
-      assert store.ground.w == W && paint.scratch.w == 0
+      assert paint.scratch.w == 0
       assert near (pixel 1 1 0) 1 && near (pixel 1 1 2) 0
       assert near (pixel 1 1 1) (if step == 24 then 0 else 1)
     }
@@ -416,7 +413,7 @@ fn after step int = {
       }
     }
     12 | 13 | 15 | 20 => {
-      if store.ground.w != 0 || paint.scratch.w != 0 then fail "a frame with no glass that reads kept a texture for it: frame" step
+      if paint.scratch.w != 0 then fail "a frame with no glass that reads kept a texture for it: frame" step
       if step == 13 && (!near (pixel 10 32 1) 0.5 || !near (pixel 118 32 0) 0.5 || !near (pixel 66 32 0) 0.5 || !near (pixel 62 32 1) 0.5) then panic "scene_backdrop: FAILED: glass of no blur is not a box of its color\n"
     }
     14 => {
@@ -426,7 +423,7 @@ fn after step int = {
       if !near (pixel 92 48 0) 0.5 || !near (pixel 100 48 0) 0.5 then panic "scene_backdrop: FAILED: two boxes that overlap in a group at a half with glass of no blur are not one thing at a half: the group has no picture, so that it has none says nothing of glass\n"
     }
     17 => {
-      if !near (pixel 100 32 0) 0.5 || !near (pixel 100 32 1) 0.5 then panic "scene_backdrop: FAILED: white in a dimmed scene is not grey at a half\n"
+      if !near (pixel 100 32 0) 0.73536 || !near (pixel 100 32 1) 0.73536 then panic "scene_backdrop: FAILED: white in a dimmed scene is not grey at a half\n"
       for c in 0..3 {
         if !near (pixel 10 32 c) DIMMED then fail "glass in a dimmed scene is not its dimmed tint over what was dimmed under it: thousandths" (int (pixel 10 32 c * 1000))
       }
@@ -480,6 +477,6 @@ fn main startup cap Mailbox = {
     print "scene_backdrop: white under glass stayed white to " uniform " hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first; a pane that made the painter's two textures grow left the pane before it its picture\n"
     print "scene_backdrop: a white corner under a pane away from the target's corner was the Gaussian's integral each way at every pixel of the pane within " cornered " hundred-thousandths, and sharp beside it\n"
     print "scene_backdrop: under a group at a half the glass was at half over the frame as it was, and the group had no picture though two boxes in it overlap, as it has with glass of no blur; in a group at a half inside that one it was at a quarter and neither had a picture; in three rounded clips it had none either\n"
-    print "scene_backdrop: of nine panes in a frame eight were glass and the ninth its color; a frame with no glass in view, or glass of no blur, had no texture of the store's or the painter's; glass in a dimmed scene was dimmed once, its tint and what is under it; over a frame with nothing in it glass was opaque, the frame over black\n"
+    print "scene_backdrop: of nine panes in a frame eight were glass and the ninth its color; a frame with no glass in view, or glass of no blur, had no blur textures; glass in a dimmed scene was dimmed once, its tint and what is under it; over a frame with nothing in it glass was opaque, the frame over black\n"
   }
 }

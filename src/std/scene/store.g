@@ -2610,13 +2610,6 @@ type Target = rec t paint.Texture, w int, h int
 
 global targets arr 8 Target = arr 8 Target
 
--- The frame's own picture while a box in it reads what is under it
--- (draw): a texture of the target's size, w by h pixels, that the frame
--- is drawn onto and the box's picture made from.
-type Ground = rec t paint.Texture, w int, h int
-
-global ground Ground = Ground { }
-
 -- How many boxes of a frame are drawn from what is under them: each is
 -- a part of the frame drawn and three passes for its picture, or
 -- four.
@@ -2864,21 +2857,14 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- as its color. An effect that changes with time and draws inside its
 -- clip is one more of stillmoving, so that whoever draws draws the next
 -- tick too.
--- A frame with a backdrop reader or top-level blend (reading) is drawn
--- onto a texture of the store's, the ground, of the target's size, and
--- not onto view, which may be a drawable that nothing reads: the box is
--- drawn by std.paint.backdrop from what the ground has by then, in
--- std.paint.TURNS turns of this loop, each of whose parts is drawn
--- where the loop draws one for want of room, and when the rows are
--- through the ground is one draw onto view, a texel a pixel, the first
--- of the last part. BACKDROPS boxes of a frame are drawn so, in the
--- order they are drawn; one past them is a box of its color, and the
--- log says so. The first frame with no blur gives back the blur
--- textures. The first with neither blur nor a top-level blend gives
--- back the ground.
+-- All destinations are readable encoded textures. Finish the pending
+-- draws before a blur or blend samples the current target. The caller
+-- submits the final part and resolves to linear only at an output.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
   let selected = selection.anchor != selection.head && selection.index f
   let glass = reading f
+  var ground = paint.Texture { view = view }
+  if glass then ground.group = paint.viewgroup g view
   var read = 0
   var turn = 0
   var wet = wgpu.TextureView { }
@@ -2894,15 +2880,6 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     var py = 0
     var outer = 0
     var pictured = false
-    if pass < 0 && glass then {
-      let w = int s.w
-      let h = int s.h
-      if ground.w != w || ground.h != h then {
-        if ground.w != 0 then paint.release g ground.t
-        ground = Ground { paint.target g (u32 w) (u32 h), w, h }
-      }
-      onto = ground.t.view
-    }
     if pass >= 0 then {
       let sc = f.scopes[pass]
       outer = sc.outer.round
@@ -2936,8 +2913,8 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           let box = paint.Box { x = f32 sc.px / f.scale, y = f32 sc.py / f.scale, w = f32 sc.pw / f.scale, h = f32 sc.ph / f.scale }
           let source = paint.Source { 0, 0, f32 sc.pw, f32 sc.ph }
           let group = targets[targetof f inner].t.group
-          if sc.blend == Normal then paint.image k box source group paint.FLAG_PREMULTIPLIED else {
-            let under = if pass < 0 then ground.t else targets[targetof f pass].t
+          if sc.blend == Normal then paint.image k box source group paint.FLAG_ENCODED else {
+            let under = if pass < 0 then ground else targets[targetof f pass].t
             paint.blend g under k box source group (u32 sc.blend) f.drawrounds[0..f.roundn]
           }
         }
@@ -2992,7 +2969,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         var b = snapbox n worldx worldy f.scale screen.scale
         b.border = edge
         b.blur = 0
-        wet = paint.backdrop g ground.t k b n.source[0] tint turn
+        wet = paint.backdrop g ground k b n.source[0] tint turn
         turn = (turn + 1) % paint.TURNS
         if turn == 0 then read = read + 1
         continue
@@ -3037,21 +3014,14 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
       if lit then paint.shade { } (arr 4 f32)
     }
     paint.fade 0
-    if pass >= 0 || glass then paint.part g onto
+    if pass >= 0 then paint.part g onto
   }
-  if glass then {
-    paint.turn ()
-    paint.image paint.Clip { 0, 0, s.w / s.scale, s.h / s.scale, 0 } { x = 0, y = 0, w = s.w / s.scale, h = s.h / s.scale } paint.Source { 0, 0, s.w, s.h } ground.t.group paint.FLAG_PREMULTIPLIED
-  }
+  if glass then wgpu.bind_group.release g ground.group
   for t in targetof f f.scopen..TARGETS {
     if targets[t].w != 0 then {
       paint.release g targets[t].t
       targets[t] = Target { }
     }
-  }
-  if !glass && ground.w != 0 then {
-    paint.release g ground.t
-    ground = Ground { }
   }
   if read == 0 then paint.rest g
 }

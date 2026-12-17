@@ -7,7 +7,7 @@
 --
 --     let t = std.paint.sdr.target g w h      a target and its read back buffer
 --     std.paint.sdr.start g t                 the pass that converts t, once a cell
---     ...paint onto t.view...
+--     std.paint.present g ink t.view          resolve the encoded frame
 --     std.paint.sdr.show g bytes              t as XRGB8888 into bytes, w * h * 4 of them
 
 -- Only the memory Display needs this conversion, after the whole scene is blended.

@@ -1,5 +1,5 @@
 -- sys.desktop.gpu: the compositor's renderer on the GPU (docs/m7.md
--- 7), through wgpu. One pipeline draws everything: a box, a glyph of a
+-- 7), through wgpu. A box, a glyph of a
 -- text and the cursor are each a quad, an instance of 128 bytes in one
 -- vertex buffer, back to front in the order of the tree's walk, blended
 -- over what is there as a color already multiplied by its alpha is. The
@@ -13,8 +13,8 @@
 -- texels each pixel covers. SDR textures use the Display P3 transfer
 -- curve and are linearized by the texture load. HDR texels and scene
 -- colors are already linear P3. Premultiply each sample before the
--- weighted sum, then blend into a half-float target so negative RGB and
--- EDR survive.
+-- weighted sum. Encode straight color and premultiply for blending.
+-- After the cursor, resolve the half-float frame back to linear P3.
 --
 -- A resource becomes a texture once for each client that sent it, from
 -- that client's own object, before the first frame after its hash was
@@ -58,7 +58,10 @@ type Scene = rec
   scale u32,
   surface std.wgpu.Surface,
   device std.wgpu.Device,
-  cursor std.paint.Texture
+  cursor std.paint.Texture,
+  ink std.paint.Texture,
+  inkw u32,
+  inkh u32
 
 global scene Scene = Scene { }
 
@@ -152,12 +155,19 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
     texture = wgpu.surface.getcurrenttexture g scene.surface
     view = wgpu.texture.createview g texture
   }
-  std.scene.store.draw g fonts f.frame s view
+  if scene.inkw != u32 s.w || scene.inkh != u32 s.h then {
+    if scene.inkw != 0 then paint.release g scene.ink
+    scene.inkw = u32 s.w
+    scene.inkh = u32 s.h
+    scene.ink = paint.target g scene.inkw scene.inkh
+  }
+  std.scene.store.draw g fonts f.frame s scene.ink.view
   if f.cursor then {
-    if !paint.room 1 then paint.part g view
+    if !paint.room 1 then paint.part g scene.ink.view
     paint.image paint.Clip { 0, 0, f32 f.w, f32 f.h, 0 } { x = f.px, y = f.py, w = 11, h = 19 } paint.Source { 0, 0, 11, 19 } scene.cursor.group 0
   }
-  paint.part g view
+  paint.part g scene.ink.view
+  paint.present g scene.ink view
   if tosurface then {
     wgpu.texture_view.release g view
     wgpu.surface.present g scene.surface

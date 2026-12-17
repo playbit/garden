@@ -199,9 +199,9 @@ _Static_assert(sizeof(struct scene_placement) == 12, "a positioned glyph");
  * says of a secret what it shows of it. */
 
 /* A group may blend its picture once with the destination beneath it.
- * NORMAL is ordinary source-over. PLUS_DARKER and PLUS_LIGHTER combine
- * premultiplied linear pixels. Other modes evaluate the W3C blend term
- * on straight, transfer-encoded Display P3. Opacity applies to the source
+ * NORMAL is ordinary source-over. Compositing uses premultiplied,
+ * transfer-encoded extended Display P3. Blend functions use straight
+ * components in that space. Opacity applies to the source
  * before compositing. A non-normal group needs a picture even for a
  * single draw. The picture limits below apply. Without a picture, or
  * with a backdrop blur inside, it draws normally and logs the fallback. */
