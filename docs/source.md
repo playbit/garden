@@ -851,9 +851,9 @@ Init delivers restricted grants directly to the recipient.
   [verified compiler grant](source-build.md#the-private-compiler-endpoint)
   and an authenticated build of the image's gateway. Otherwise HALT is
   the only init request over the agent port. On confirmed current the
-  verified operator can inspect slots and [stage a Source root](#staging-and-boot).
-  Home cannot exercise either request. Activation stays with the staging
-  boot and only init can confirm this desktop after presentation.
+  verified operator can inspect slots, [stage a Source root and choose
+  a prepared build](#staging-and-boot). Home cannot exercise these requests.
+  Only init can confirm this desktop after presentation.
 - Init verifies the vault before granting its port and preserves its
   [label and retirement protocol](vault.md#retiring-a-programs-stored-data).
   The managed desktop and native device require the image's verified
@@ -995,8 +995,15 @@ the running Bedrock.
    in a trusted management boot. Only missing source triggers Add over
    a configured direct link or AP. Halt management before retrying the
    explicit boot. [Two-Garden recipe](running.md#boot-a-shared-g-system)
-3. **Activate.** Copy the selected slot into current and restart the
-   instance. Bedrock ends cells, flushes the store and executes itself
+3. **Choose and restart separately.** On confirmed current the installed
+   owner accepts a [choice](running.md#boot-a-local-g-system) bound to the
+   running build, the prepared build and both observed headers. It checks
+   the same foundation and retained programs as for return, then commits
+   trial's header into current. The reply leaves the session running.
+   The launch binding still identifies A in good. Only a later boot
+   spends an attempt on B. First setup and packaged activation copy the
+   selected slot and restart immediately. On restart Bedrock ends cells,
+   flushes the store and executes itself
    without test binaries or a preloaded catalog. It verifies the pinned
    Bedrock and executes it from the writable initramfs if different.
    A second mismatch powers off. The new cells reopen committed data.

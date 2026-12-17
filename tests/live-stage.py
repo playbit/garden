@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""G4 live Source staging through the operator of a confirmed desktop."""
+"""G4 live Source staging and next-boot choice through the operator of a confirmed desktop."""
 from hashlib import sha256
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -31,8 +32,8 @@ def exercise(profile):
     # the Source binary's position in the service table.
     shutil.copyfile(ROOT / "tests/fixtures/live-stage.g", tree / "system.g")
     (tree / "studio.g").write_text('fn machines -> str = "Studio"\n')
-    # Keep Home named through its persistent visits. It tries the same
-    # operator record before presenting. Its connection must refuse it.
+    # Keep Home named through its persistent visits. Its connection
+    # must refuse both operator records before it presents.
     home = tree / "sys/home.g"
     text = home.read_text()
     start = text.index("fn desktop connection")
@@ -46,16 +47,20 @@ def exercise(profile):
   var w = window
   if let g = h.gateway then {
     var request = arr 72 byte
-    store request 0 (u32 35)
-    store request 4 (u32 64)
-    try send g.out (encode request)
-    loop {
-      let m = try recv g.inbox
-      if let e = gateway.fault m then {
-        assert e.kind == 35 && e.reason == gateway.ErrorHome
-        break
+    for i in 0..2 {
+      let op = if i == 0 then u32 35 else u32 37
+      store request 0 op
+      store request 4 (u32 64)
+      try send g.out (encode request)
+      loop {
+        let m = try recv g.inbox
+        if let e = gateway.fault m then {
+          assert e.kind == op
+          assert e.reason == (if op == 35 then gateway.ErrorHome else gateway.ErrorType)
+          break
+        }
+        assert gateway.told m
       }
-      assert gateway.told m
     }
   } else panic "missing gateway"
   ui.describe { ui.text "Live staging" look.ONCHROME }
@@ -107,6 +112,9 @@ def exercise(profile):
                 assert struct.unpack("<IIIIq", f.read(24)) == (107, 16, 19, 0, 3)
                 return rows
 
+    def choice():
+        return re.search(r"garden: choose ([0-9a-f]{64}) (if=[0-9a-f]{64})", garden("roots")).groups()
+
     def direct(image, line, *args, interrupt=False):
         cmd = [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                "console=hvc0 driver_async_probe=virtio-pci " + line,
@@ -143,7 +151,7 @@ def exercise(profile):
         garden("src", "put", "personal", "studio", stdin='fn machines -> str = "Iris Studio"\n')
         garden("src", "commit", "personal", "Personal name")
         garden("src", "open", "main", "scratch")
-        garden("src", "put", "scratch", "iris", stdin="fn idea -> int = 71\n")
+        garden("src", "put", "scratch", "iris", stdin="fn idea -> int = 70\n")
         a = garden("src", "hash", "main", "system.main").split()[0]
         assert a in garden("stage", a)
         garden("collect")
@@ -182,18 +190,50 @@ def exercise(profile):
         print("staged", b, "while main moved to", c, flush=True)
 
         garden("collect")
+        current, good, prepared = headers()
+        assert current == good == original
+        build, approval = choice()
+        running = original[140:172]
+        candidate = prepared[140:172]
+        assert build == candidate.hex()
+        assert approval == "if=" + sha256(running + candidate + current + prepared).hexdigest()
+        # One stale observation at a time, including a different build
+        # with the same Source hash and a trial that still names B.
+        rebuilt = bytearray(prepared)
+        rebuilt[288:320] = original[288:320]
+        count = struct.unpack_from("<I", rebuilt, 136)[0]
+        rebuilt[140:172] = sha256(b"GRDNBOOT3" + rebuilt[40:140] + rebuilt[256:256+64*count]).digest()
+        for observation in (candidate + candidate + current + prepared,
+                            running + candidate + prepared + prepared,
+                            running + candidate + current + rebuilt):
+            stale = "if=" + sha256(observation).hexdigest()
+            assert "changed since review" in garden("choose", build, stale, ok=False)
+        assert "changed since review" in garden("choose", b, approval, ok=False)
+        wrong = rebuilt[140:172]
+        stale = "if=" + sha256(running + wrong + current + prepared).hexdigest()
+        assert "changed since review" in garden("choose", wrong.hex(), stale, ok=False)
+        assert headers() == [original, original, prepared]
+        assert f"committed {build} for next boot" in garden("choose", build, approval)
+        assert "changed since review" in garden("choose", build, approval, ok=False)
+        assert "-7" in garden("good", ok=False)
+        garden("activate", b, ok=False)
+        garden("stage", c, "if=" + sha256(bytes.fromhex(c) + prepared + prepared).hexdigest(), ok=False)
+        pending = garden("roots")
+        assert f"good: root {a}, attempts 0 (running)" in pending and pending.count("(running)") == 1
+        assert f"current: root {b}, attempts 0" in pending
+        assert headers() == [prepared, original, prepared]
+        garden("src", "put", "scratch", "iris", stdin="fn idea -> int = 71\n")
+        garden("collect")
+        assert cell_records(name) == before
+        assert '"Live staging"' in garden("tree")
+        assert headers() == [prepared, original, prepared]
+        assert jobs == log().count("cc-service: build ")
+        print("committed", build, "A still running, saved draft after choice")
         garden("halt")
-        garden("boot", *opts, "buildport=0", "system=" + b)
-        wait(lambda: "init: G root ready" in log(), "offline trial")
-        assert "Home visit 2" in log()
-        assert "revision 2 Iris Studio" in log() and "current copied to good" not in log()
-        assert "cc-service:" not in log()
-        garden("roots", ok=False)
-        print("offline trial presented without promotion")
-        garden("halt")
-        manage()
-        garden("activate", b)
+        garden("boot", *opts, "buildport=0")
         wait(lambda: "current copied to good" in log(), "B confirmation")
+        assert f"{b} in slot current, attempt 1" in log() and "cc-service:" not in log(), log()
+        assert "Home visit 2" in log() and "revision 2 Iris Studio" in log()
         assert "irises and poppies" in log()
         garden("halt")
 
@@ -231,22 +271,91 @@ def exercise(profile):
         print("B confirmed, C prepared, garbage collected, retained", len(retained), "images", flush=True)
         garden("halt")
 
+        # Only disk.img in this disposable profile gets its persistent
+        # build-cache key. Keep the original stopped while exercising
+        # each interruption on a separate clone at that path.
+        image = profile / "disk.img"
+        saved = profile / "confirmed.img"
+        image.rename(saved)
+
+        def fresh_copy():
+            clone = profile / "copy.img"
+            subprocess.run(["cp", "-c", saved, clone], check=True)
+            clone.replace(image)
+
+        # On a stopped copy, interrupt one request before dispatch and
+        # lose the next reply entirely. Inspect from another connection.
+        fresh_copy()
+        garden("boot", *opts, "buildport=0", "system=" + c)
+        wait(lambda: "init: G root ready" in log(), "offline trial")
+        assert "revision 3 Iris Studio" in log() and "current copied to good" not in log()
+        assert "cc-service:" not in log()
+        garden("roots", ok=False)
+        garden("halt")
+        garden("boot", *opts)
+        wait(lambda: "init: G root ready" in log(), "B after explicit trial")
+        build, approval = choice()
+        record = struct.pack("<II", 37, 64) + bytes.fromhex(build + approval[3:])
+        for message in (record[:-1], record):
+            assert headers() == [current, good, trial]
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(10)
+                client.connect(str(BUILD / (name + ".sock")))
+                client.sendall(message)
+                if message == record:
+                    wait(lambda: headers() == [trial, good, trial], "commit without reading reply")
+        assert f"good: root {b}, attempts 0 (running)" in garden("roots")
+        assert "71" in garden("src", "show", "scratch", "iris.idea")
+
+        def power_cut():
+            pid = int((BUILD / (name + ".pid")).read_text())
+            os.kill(pid, signal.SIGKILL)
+
+            def gone():
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return True
+
+            wait(gone, "power cut")
+
+        power_cut()
+        garden("boot", *opts, "buildport=0")
+        wait(lambda: "current copied to good" in log(), "C confirmation")
+        assert f"{c} in slot current, attempt 1" in log() and "cc-service:" not in log()
+        garden("halt")
+        print("explicit trial, interrupted request, lost reply and power cut passed")
+
+        # Interrupt a complete request without waiting for an answer.
+        # Either side of SYNC is legal, never a torn or attempted build.
+        fresh_copy()
+        garden("boot", *opts)
+        wait(lambda: "init: G root ready" in log(), "B before cut")
+        assert choice() == (build, approval)
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(str(BUILD / (name + ".sock")))
+            client.sendall(record)
+            power_cut()
+        manage()
+        garden("choose", build, approval, ok=False)
+        recovered = headers()
+        assert recovered in ([current, good, trial], [trial, good, trial])
+        print("interrupted choice reopened", "B" if recovered[0] == current else "C")
+        garden("halt")
+
         # Cut power on attempt one. Without a GPU the second attempt
         # fails. Another request must not reset the spent counter.
-        failed = profile / "failed.img"
-        subprocess.run(["cp", "-c", profile / "disk.img", failed], check=True)
-        output = direct(failed, "system=previous", interrupt=True)
+        fresh_copy()
+        output = direct(image, "system=previous", interrupt=True)
         assert "previous build installed" in output and "current copied to good" not in output, output
-        disk.unlink()
-        disk.symlink_to(failed)
         manage()
         spent = bytearray(original)
         struct.pack_into("<I", spent, 16, 1)
         assert headers() == [spent, good, trial]
         garden("halt")
-        output = direct(failed, "")
+        output = direct(image, "")
         assert f"{a} in slot current, attempt 2" in output and "booting good" in output, output
-        assert "previous requires confirmed current" in direct(failed, "system=previous")
+        assert "previous requires confirmed current" in direct(image, "system=previous")
         manage()
         struct.pack_into("<I", spent, 16, 2)
         assert headers() == [spent, good, trial]
@@ -259,26 +368,38 @@ def exercise(profile):
 
         # Fault injection only. The actual recovery invocation below
         # receives neither a share nor a binary nor a remembered digest.
-        missing = profile / "missing.img"
-        subprocess.run(["cp", "-c", profile / "disk.img", missing], check=True)
+        fresh_copy()
         target = profile / "share/_build/apps"
         target.mkdir(parents=True)
         subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
                         ROOT / "tests/fixtures/previous-missing.c", profile], check=True)
         shutil.copyfile(profile / "app.bin", target / "init.bin")
-        assert "removed executable" in direct(missing, "share=garden -- /garden/_build/apps/init.bin",
+        assert "removed executable" in direct(image, "share=garden -- /garden/_build/apps/init.bin",
                                               "share=" + str(profile / "share"))
-        refused = direct(missing, "system=previous")
+        refused = direct(image, "system=previous")
         assert "previous executable missing or corrupt" in refused, refused
-        disk.unlink()
-        disk.symlink_to(missing)
         manage()
         assert headers() == [current, good, trial]
         garden("halt")
-        print("missing A executable refused before mutation", flush=True)
+        # On another copy put A in trial so the same missing
+        # executable also exercises live preflight.
+        fresh_copy()
+        garden("boot", *opts)
+        wait(lambda: "init: G root ready" in log(), "B before restaging A")
+        assert a in garden("stage", a, condition(a))
+        assert headers() == [current, good, original]
+        build, approval = choice()
+        garden("halt")
+        assert "removed executable" in direct(image, "share=garden -- /garden/_build/apps/init.bin",
+                                             "share=" + str(profile / "share"))
+        garden("boot", *opts)
+        wait(lambda: "init: G root ready" in log(), "B with missing A")
+        assert "missing or corrupt" in garden("choose", build, approval, ok=False)
+        assert headers() == [current, good, original]
+        garden("halt")
+        print("missing executable refused before live choice and return", flush=True)
 
-        disk.unlink()
-        disk.symlink_to(profile / "disk.img")
+        saved.replace(image)
         garden("boot", *opts, "buildport=0", "system=previous")
         wait(lambda: "current copied to good" in log(), "A confirmation")
         assert "previous build installed" in log() and "cc-service:" not in log()

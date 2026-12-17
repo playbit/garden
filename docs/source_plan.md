@@ -279,9 +279,9 @@ Sharing source or advancing my personal branch leaves every boot choice alone.
 
 **Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
 boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
-on confirmed current can already [stage a reviewed root](../tests/live-stage.py)
-while applications run. Only the verified operator can do this.
-Activation still needs a separate management boot.
+on confirmed current can [stage and choose a reviewed build](../tests/live-stage.py)
+while applications run. The verified operator uses the CLI. Home still
+needs a way to request approval. First installation uses management.
 
 #### The installed development Garden
 

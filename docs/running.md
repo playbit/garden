@@ -706,9 +706,25 @@ garden stage SOURCE_HASH if=REVIEW_HASH
 This replaces trial only. If the selection or either header changed, review both again.
 The running system needs the verified compiler grant and local bootstrap
 bytes. Explicit trials and recovery boots cannot replace themselves.
-Activation still requires the management boot. Run
-`python3 tests/live-stage.py` for stale approval, a moving ref, authority
-checks, collection and an offline boot of the staged system.
+
+For a compatible trial, review the builds in `garden roots`. Use the
+trial **build** and the new `if=` printed there. The Source hash alone
+can name several builds.
+
+```sh
+garden roots
+garden choose TRIAL_BUILD if=CHOICE_HASH
+garden roots
+```
+
+The reply confirms the next boot. Keep working as long as you like.
+After a lost reply inspect `garden roots` before acting. If current
+holds B and good still shows A as running, the choice committed.
+Another stage or choice waits for a confirmed current. When ready,
+use `garden halt` and power on normally, without a system override.
+First installation, a different first cell and packaged activation
+still use the management path. Run `python3 tests/live-stage.py` for
+stale approval, continued work, power loss, offline boot and return.
 
 On a stopped development instance, return to the previous confirmed
 source build on the same Bedrock and C init with

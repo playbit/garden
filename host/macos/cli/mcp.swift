@@ -424,7 +424,7 @@ let tools: [Tool] = [
          required: ["thread"], readOnly: false),
     Tool(name: "garden_roots",
          description: "The instance's boot space: the roots in current, good and trial, each with its Bedrock binary, init, line and attempts, and "
-             + "which one the instance was booted from (none: a test run, booted from binaries).",
+             + "which one holds the running build, if any.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_try",
          description: "Boot a staged root beside the instance without changing it: a second instance, <instance>-try, incognito on a "
@@ -908,6 +908,7 @@ func rootJSON(_ r: RootInfo) -> [String: Any] {
     if let v = r.otherVersion { out["version"] = Int(v) } // a slot this Bedrock does not boot
     if r.isRoot {
         out["hash"] = r.root
+        if r.sourceRoot { out["binding"] = hashHex(r.binding) }
         out["attempts"] = Int(r.attempts)
         out["sv"] = r.bedrock
         out["init"] = r.initBinary
@@ -1279,7 +1280,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: ["thread \(thread): " + (text.map { "doing: " + $0 } ?? "no activity")])
     case "garden_roots":
         let list = try roots(try connection(try a.instance))
-        return ToolResult(lines: list.flatMap { $0.lines } + (list.contains { $0.booted } ? [] : ["booted from binaries: a test run"]),
+        return ToolResult(lines: list.flatMap { $0.lines } + (list.contains { $0.booted } ? [] : ["no slot holds the running build"]),
                           structured: ["slots": list.map { rootJSON($0) }])
     case "garden_try":
         let instance = try Instance(try a.instance)

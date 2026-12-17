@@ -2539,8 +2539,10 @@ On confirmation between distinct source builds with identical Bedrock
 and C init binaries, this commit replaces the previous entry with the
 old good header under the new binding. Until that commit the earlier
 good and its own previous choice stand. A [return](source.md#staging-and-boot)
-writes only current's header after comparing both full blocks. Good
-and trial stay intact through activation. Only readiness rotates good
+writes only current's header after comparing both full blocks.
+A live `CHOOSE` also writes only current's header. Current must still
+match good and the trial must use the same checked Bedrock and init
+as the running build. Good and trial stay intact through selection. Only readiness rotates good
 and the previous choice again.
 
 The [offline G first cell](system.md#two-handoffs-and-one-confirmation)

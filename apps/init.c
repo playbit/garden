@@ -239,6 +239,7 @@ static int64_t     tree, tree_read;
 static int64_t     boot_space; /* with WORDS: the boot space, READ and WRITE */
 static int         root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
 static uint32_t    root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
+static uint8_t     launch_build[32]; /* packaged root or Source binding at launch */
 static int64_t     client_boot[SYS_BOOT_BINARIES_MAX]; /* a boot client's end, until it starts */
 static struct cell cells[INIT_CELLS_MAX];
 /* Keep the failed compositor and its clients' launch records rooted until
@@ -5187,6 +5188,14 @@ static int slot_root(uint32_t k) {
     return root_header(slot_at(k));
 }
 
+/* A slot may have been replaced while its original build still runs. */
+static bool running_slot(uint32_t k) {
+    const struct sys_boot_slot* s = slot_at(k);
+    bool                        source = s->version == SYS_BOOT_SLOT_SOURCE;
+    return source == (system_root.ready != 0) && root_header(s)
+        && !memcmp(launch_build, source ? s->binding : s->root, 32);
+}
+
 /* Only a change of program on the same foundation. Bedrock already
  * checked both inline binaries in good. Reuse them in place. */
 static bool same_owner(const struct sys_boot_slot* a, const struct sys_boot_slot* b) {
@@ -5250,7 +5259,8 @@ static void root_binaries(void) {
         fail("the slot Bedrock booted is not a root in the boot space");
     }
     const struct sys_boot_slot* s = slot_at(root_slot);
-    struct root_line            r;
+    memcpy(launch_build, s->root, 32);
+    struct root_line r;
     if (line_parse(s->line, s->line_len, &r) < 0) {
         fail("the root's line");
     }
@@ -5618,15 +5628,31 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
     return 0;
 }
 
-/* Only a verified gateway on the confirmed current system can replace
- * trial. Never overwrite the slot running an explicit trial or recovery. */
-static bool live_stage(void) {
+/* A stays in good even after the operator chooses B. Only a verified
+ * gateway on a confirmed current boot may manage the next selection. */
+static bool live_boot_owner(void) {
     return system_root.managed && system_root.confirmed && root_slot == SYS_BOOT_SLOT_CURRENT
-        && slot_root(SYS_BOOT_SLOT_CURRENT) && slot_root(SYS_BOOT_SLOT_GOOD)
+        && running_slot(SYS_BOOT_SLOT_GOOD);
+}
+
+/* The sole writer holds this request through commit. A stage reviews a
+ * Source hash. A choice additionally binds the actual launch and names
+ * the exact build, even for a rebuild of the same Source hash. */
+static bool reviewed(const struct init_request* q) {
+    struct sha256 review;
+    uint8_t       digest[32];
+    sha256_init(&review);
+    if (q->kind == INIT_CHOOSE)
+        sha256_update(&review, launch_build, 32);
+    sha256_update(&review, q->hash, 32);
+    sha256_update(&review, slot_at(SYS_BOOT_SLOT_CURRENT), sizeof(struct sys_boot_slot));
+    sha256_update(&review, slot_at(SYS_BOOT_SLOT_TRIAL), sizeof(struct sys_boot_slot));
+    sha256_final(&review, digest);
+    return !memcmp(q->expected, digest, sizeof digest)
         && !memcmp(
-               slot_at(SYS_BOOT_SLOT_CURRENT),
-               slot_at(SYS_BOOT_SLOT_GOOD),
-               sizeof(struct sys_boot_slot));
+            slot_at(SYS_BOOT_SLOT_CURRENT),
+            slot_at(SYS_BOOT_SLOT_GOOD),
+            sizeof(struct sys_boot_slot));
 }
 
 static int64_t stage(const struct init_request* q, uint8_t root[32]) {
@@ -5635,19 +5661,8 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
     if (made < 0 || !slots_map())
         return made < 0 ? made : SYS_E_FULL;
     if (q->kind == INIT_STAGE_SOURCE) {
-        if (q->flags == INIT_STAGE_IF) {
-            /* The sole writer holds this request through stage_write.
-             * Nested requests during a build cannot change the slots. */
-            struct sha256 review;
-            uint8_t       digest[32];
-            sha256_init(&review);
-            sha256_update(&review, q->hash, sizeof q->hash);
-            sha256_update(&review, slot_at(SYS_BOOT_SLOT_CURRENT), sizeof h);
-            sha256_update(&review, slot_at(SYS_BOOT_SLOT_TRIAL), sizeof h);
-            sha256_final(&review, digest);
-            if (memcmp(q->expected, digest, sizeof digest))
-                return INIT_E_CHANGED;
-        }
+        if (q->flags == INIT_STAGE_IF && !reviewed(q))
+            return INIT_E_CHANGED;
         h.version = SYS_BOOT_SLOT_SOURCE;
         memcpy(h.root, q->hash, 32);
         staging = &h;
@@ -5700,32 +5715,87 @@ static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes)
     return res;
 }
 
-/* Content leaves have equal digests. Only the final leaf may be a
- * public catalog. Check its committed bytes even with a full image, and
- * keep it out of service lookup. A previous request restarts or exits. */
-static void open_boot_assets(const struct sys_boot_slot* s) {
+/* Only the final content leaf can be a public catalog. Return its
+ * frozen Memory, zero for no catalog, or a refusal. The caller keeps
+ * the Memory alive for as long as it uses the catalog. */
+static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset_catalog* out) {
     const struct sys_boot_program* p = &s->programs[s->program_count - 1];
     if (s->program_count == 1 || memcmp(p->code, p->binary, 32))
-        return;
+        return 0;
     struct binary_entry e;
-    if (entry_get(p->binary, &e) < 0)
-        fail("boot dependency missing");
-    int64_t        mem = frozen_copy(p->binary, &e, -1);
-    const uint8_t* bytes = mem < 0 ? NULL : cell_mem_frozen(mem, NULL);
-    if (!bytes)
-        fail("boot dependency unreadable");
+    int64_t             mem = entry_get(p->binary, &e);
+    if (!mem)
+        mem = frozen_copy(p->binary, &e, -1);
+    if (mem < 0)
+        return mem == INIT_E_NOBINARY || mem == KV_E_CORRUPT ? INIT_E_ASSETS : mem;
+    const uint8_t* bytes = cell_mem_frozen(mem, NULL);
+    if (!bytes) {
+        drop(mem);
+        return SYS_E_FULL;
+    }
     if (e.size < 8 || memcmp(bytes, CELL_ASSET_CATALOG_MAGIC, 8)) {
         drop(mem);
-        return;
+        return 0;
     }
-    if (!system_assets_open(&retained, mem, e.size))
-        fail("invalid boot assets");
-    retained_leaf = p;
+    if (!system_assets_open(out, mem, e.size)) {
+        drop(mem);
+        return INIT_E_ASSETS;
+    }
+    return mem;
 }
 
-/* The boot request reaches good before any selected program, with the
- * only boot writer. Check the whole closure from committed snapshots.
- * A failed read must not repair or retire anything in the cache. */
+/* Check the candidate against its own committed assets without
+ * disturbing the running system's catalog or repairing cache entries. */
+static int64_t check_build(const struct sys_boot_slot* target) {
+    struct cell_asset_catalog assets = { 0 };
+    int64_t                   held_assets = open_boot_assets(target, &assets);
+    if (held_assets < 0)
+        return held_assets;
+    uint32_t       count = target->program_count - (held_assets != 0);
+    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
+    int64_t        r = 0;
+    for (uint32_t i = 0; i < count && !r; i++) {
+        const struct sys_boot_program* p = &target->programs[i];
+        int64_t                        size;
+        int64_t                        mem = cell_cached_program(p->binary, &size);
+        if (mem < 0) {
+            r = mem == KV_E_NOTFOUND || mem == KV_E_CORRUPT ? INIT_E_NOBINARY : mem;
+            break;
+        }
+        const uint8_t* image = cell_mem_map(mem, NULL);
+        if (!image)
+            r = SYS_E_FULL;
+        else if (
+            size < SYS_BINARY_RUNTIME + SHA256_SIZE
+            || memcmp(image + SYS_BINARY_RUNTIME, boot + SYS_BINARY_RUNTIME, SHA256_SIZE))
+            r = SYS_E_UNSUPPORTED;
+        else if (!i || memcmp(p->code, p->binary, 32)) {
+            struct boot_image checked;
+            r = check_boot_image(mem, (uint64_t)size, p->code, i == 0, &checked);
+            if (!r && !cell_public_assets(&assets, &checked.manifest, true))
+                r = INIT_E_ASSETS;
+            if (!r && !i && checked.trailer.direction != SYS_RIGHT_SEND)
+                r = SYS_E_RIGHTS;
+        }
+        drop(mem);
+    }
+    drop(held_assets);
+    return r;
+}
+
+/* Keep the checked inline bytes of the running system. Selection spends
+ * no attempt and does not authorize a restart or confirmation. */
+static int64_t choose(const struct init_request* q) {
+    const struct sys_boot_slot* trial = slot_at(SYS_BOOT_SLOT_TRIAL);
+    if (!reviewed(q) || memcmp(q->hash, trial->binding, 32))
+        return INIT_E_CHANGED;
+    if (!root_header(trial) || !same_owner(trial, slot_at(SYS_BOOT_SLOT_GOOD))
+        || !memcmp(trial->binding, launch_build, 32))
+        return SYS_E_INVALID;
+    int64_t r = check_build(trial);
+    return r < 0 ? r : write_current(trial, sizeof *trial);
+}
+
 static void restore_previous(void) {
     struct sys_boot_slot target;
     if (!root_boot || root_slot != SYS_BOOT_SLOT_GOOD || !slots_map()
@@ -5733,27 +5803,13 @@ static void restore_previous(void) {
         fail("previous requires confirmed current");
     if (previous_read(&target) < 0)
         fail("no previous build for good");
-    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
-    open_boot_assets(&target);
-    for (uint32_t i = 0; i < target.program_count; i++) {
-        const struct sys_boot_program* p = &target.programs[i];
-        if (p == retained_leaf)
-            continue;
-        int64_t size;
-        int64_t mem = cell_cached_program(p->binary, &size);
-        if (mem < 0)
-            fail("previous executable missing or corrupt");
-        const uint8_t* image = cell_mem_map(mem, NULL);
-        if (!image || size < SYS_BINARY_RUNTIME + SHA256_SIZE
-            || memcmp(image + SYS_BINARY_RUNTIME, boot + SYS_BINARY_RUNTIME, SHA256_SIZE))
-            fail("previous runtime unavailable");
-        struct boot_image checked;
-        if ((!i || memcmp(p->code, p->binary, 32))
-            && (check_boot_image(mem, (uint64_t)size, p->code, i == 0, &checked) < 0
-                || !cell_public_assets(&retained, &checked.manifest, true)))
-            fail("previous program or assets unavailable");
-        drop(mem);
-    }
+    int64_t r = check_build(&target);
+    if (r == INIT_E_NOBINARY)
+        fail("previous executable missing or corrupt");
+    if (r == INIT_E_ASSETS)
+        fail("boot dependency missing or invalid");
+    if (r < 0)
+        fail("previous program unavailable");
     if (write_current(&target, sizeof target) < 0)
         fail("cannot commit previous build");
     SAY("init: previous build installed in current\n");
@@ -5854,9 +5910,8 @@ static int64_t good(void) {
     if (slots_map() == NULL) {
         return SYS_E_FULL;
     }
-    if (!slot_root(SYS_BOOT_SLOT_CURRENT)) {
-        return SYS_E_INVALID;
-    }
+    if (!running_slot(SYS_BOOT_SLOT_CURRENT))
+        return SYS_E_BUSY;
     struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
     uint8_t*              g = (uint8_t*)slot_at(SYS_BOOT_SLOT_GOOD);
     int64_t               res = cell_space_prepare(current);
@@ -5884,8 +5939,7 @@ static int64_t good(void) {
     return res;
 }
 
-/* ROOTS: the slots' headers into the listing, with the slot this run was
- * booted from: SYS_BOOT_SLOTS, or the error. */
+/* ROOTS marks the slot holding the running build. */
 static int64_t roots_request(void) {
     int64_t made = listing_make();
     if (made < 0 || slots_map() == NULL) {
@@ -5893,8 +5947,10 @@ static int64_t roots_request(void) {
     }
     struct init_roots l;
     memset(&l, 0, sizeof l);
-    l.booted = root_boot ? root_slot : INIT_ROOTS_TEST;
+    l.booted = INIT_ROOTS_NONE;
     for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
+        if (root_boot && (l.booted == INIT_ROOTS_NONE || k == root_slot) && running_slot(k))
+            l.booted = k;
         memcpy(&l.slots[k], slot_at(k), sizeof l.slots[k]);
     }
     memcpy(listing, &l, sizeof l);
@@ -6800,7 +6856,7 @@ static int request_fields(const struct init_request* q) {
     int                  uses_name =
         k == INIT_START || k == INIT_PIN || k == INIT_UNPIN || k == INIT_RETIRE || k == INIT_STAGE;
     int uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_STAGE_SOURCE
-                 || k == INIT_ACTIVATE;
+                 || k == INIT_ACTIVATE || k == INIT_CHOOSE;
     uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
     bool     conditional = k == INIT_STAGE_SOURCE && q->flags == INIT_STAGE_IF;
     return (conditional || k == INIT_START || q->flags == 0
@@ -6810,7 +6866,8 @@ static int request_fields(const struct init_request* q) {
             || (k == INIT_START && q->incarnation) || (q->cell | q->incarnation) == 0)
         && (k == INIT_PUSH || k == INIT_START || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
-        && (conditional || k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
+        && (conditional || k == INIT_STAGE || k == INIT_CHOOSE
+            || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
         && (n == sizeof q->name || memcmp(q->name + n, zero, sizeof q->name - n) == 0);
 }
 
@@ -6840,14 +6897,15 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     cell_event_remove(index);
     cell_msg_recv(requests, 1);
     uint32_t kind = request_fields(&q) ? q.kind : 0;
-    /* A live operator may inspect and conditionally replace trial.
-     * No activation or GOOD here, even after first presentation. */
+    /* After choosing, the operator can inspect the result but cannot
+     * prepare another trial or mark the replacement good from this run. */
     if (system_root.ready) {
-        if (kind == INIT_STAGE || kind == INIT_ACTIVATE || kind == INIT_GOOD
-            || (kind == INIT_STAGE_SOURCE && q.flags != INIT_STAGE_IF)
-            || ((kind == INIT_ROOTS || kind == INIT_STAGE_SOURCE) && !live_stage()))
+        if (kind == INIT_STAGE || kind == INIT_ACTIVATE
+            || ((kind == INIT_ROOTS || kind == INIT_STAGE_SOURCE || kind == INIT_CHOOSE)
+                && !live_boot_owner())
+            || (kind == INIT_STAGE_SOURCE && q.flags != INIT_STAGE_IF))
             kind = 0;
-    } else if (kind == INIT_STAGE_SOURCE && q.flags)
+    } else if (kind == INIT_CHOOSE || (kind == INIT_STAGE_SOURCE && q.flags))
         kind = 0;
     if (kind == INIT_HALT) {
         if (q.flags && !activated) {
@@ -6910,6 +6968,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
         case INIT_COLLECT:      result = collect(); break;
         case INIT_STAGE_SOURCE:
         case INIT_STAGE:        result = stage(&q, hash); break;
+        case INIT_CHOOSE:       result = choose(&q); break;
         case INIT_ACTIVATE:
             result = activate(q.hash);
             if (result == 0)
@@ -6921,7 +6980,12 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
                 fail("INSTANCE_HALT returned");
             }
             break;
-        case INIT_GOOD:  result = activated ? SYS_E_BUSY : good(); break;
+        case INIT_GOOD:
+            if (activated || (live_boot_owner() && !running_slot(SYS_BOOT_SLOT_CURRENT)))
+                result = SYS_E_BUSY;
+            else if (!system_root.ready)
+                result = good();
+            break;
         case INIT_ROOTS: result = roots_request(); break;
         default:         break;
     }
@@ -7561,7 +7625,12 @@ static bool source_event(const struct sys_event* e) {
 
 /* The slot's build closure is a catalog, not a list of starts. */
 static void source_boot(const struct sys_boot_slot* s) {
-    open_boot_assets(s);
+    memcpy(launch_build, s->binding, 32);
+    int64_t assets = open_boot_assets(s, &retained);
+    if (assets < 0)
+        fail("boot dependency missing or invalid");
+    if (assets)
+        retained_leaf = &s->programs[s->program_count - 1];
     for (uint32_t i = s->program_count; i-- > 0;) {
         const struct sys_boot_program* p = &s->programs[i];
         if (i && !memcmp(p->code, p->binary, 32))

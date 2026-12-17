@@ -139,6 +139,10 @@ struct agent_target {
     uint64_t incarnation; /* 0 for any, as the uint32_t's */
 };
 
+/* Operator only. Trial binding and review digest (INIT_CHOOSE).
+ * DONE 0 after commit. No restart or receipt. */
+#define AGENT_CHOOSE 37
+
 #define AGENT_LOG 36 /* agent_target, exact incarnation: LOG_DATA snapshot then DONE */
 
 /* From the gateway. */
@@ -255,7 +259,7 @@ struct agent_stage {
 /* A slot of the boot space without its binaries. */
 struct agent_root {
     uint32_t             slot;   /* SYS_BOOT_SLOT_* */
-    uint32_t             booted; /* 1: this run was booted from it */
+    uint32_t             booted; /* 1: holds the running build */
     struct sys_boot_slot header; /* as the slot holds it */
 };
 

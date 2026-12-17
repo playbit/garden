@@ -354,7 +354,9 @@ fn app = {
         assert "-7" in garden("good", ok=False)
         pending = garden("roots")
         assert f"current: root {first}, attempts 0" in pending, pending
-        assert f"good: root {packaged_hash}, attempts 0" in pending, pending
+        assert f"good: root {packaged_hash}, attempts 0 (booted from it)" in pending, pending
+        assert "(running)" not in pending, pending
+        garden("roots", first, ok=False)
         # Keep the socket open with all 16 inbox slots occupied. Its receipt
         # completes the active turn while those ordinary requests still wait.
         with socket.socket(socket.AF_UNIX) as client:
