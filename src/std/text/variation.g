@@ -119,13 +119,15 @@ fn adjustment defs str, d str, base int, field int, coord int -> int = {
 
 -- The kit stores its Inter coordinate. Recover the requested design weight
 -- before mapping it through another face's own fvar and avar.
-fn weight coord int -> int = {
-  if coord == 0 then return interaxis.normal
-  var lo = interaxis.minimum
-  var hi = interaxis.maximum
+fn weight coord int -> int = designweight inter.FONT interaxis coord
+
+fn designweight bytes str, axis Axis, coord int -> int = {
+  if coord == 0 then return axis.normal
+  var lo = axis.minimum
+  var hi = axis.maximum
   while lo < hi {
     let mid = (lo + hi) / 2
-    if normalized inter.FONT interaxis mid < coord then lo = mid + 1 else hi = mid
+    if normalized bytes axis mid < coord then lo = mid + 1 else hi = mid
   }
   lo
 }

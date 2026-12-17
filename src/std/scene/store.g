@@ -3015,7 +3015,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
         let run = clipwide k gx gy n.w n.h
         if size > 0 && run.x0 < run.x1 && run.y0 < run.y1 then {
           let resource = if listed < 0 then r.resource else -1
-          scene.list.glyphrun g (Some fonts) resource n.resource run gx gy n.em n.weight (clampalpha n.color) dim onto {
+          scene.list.glyphrun g (Some fonts) resource n.resource run gx gy n.em f.scale n.weight (clampalpha n.color) dim onto {
             if listed >= 0 then lists[r.slot].bytes[listed..listed + size] else r.tree.text[0..size]
           }
         }
