@@ -299,7 +299,8 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- "Scopes"). fade takes that much of the box and of what
 -- is in it away, 0 for nothing to 1 for all of it, as of one thing:
 -- what overlaps in it does not show through itself (cell/scene.h,
--- "Scopes"). A box that has a curve fades by it. What is faded takes
+-- "Scopes"). blend combines the whole box and its contents with what
+-- was drawn behind it, once, after the fade. A box that has a curve fades by it. What is faded takes
 -- the pointer as it did. keyed is the colour of a field's box while
 -- the field has the keys, in place of color, as hover and pressed are
 -- a pressable's looks; on a box that is no field's it is nothing.
@@ -351,6 +352,7 @@ type Box = rec
   shadowcolor u64,
   square u32,
   fade f32,
+  blend scene.Blend,
   backdrop int
 
 -- What happened to a pressable since the last description: whether the
@@ -2012,7 +2014,7 @@ fn same a scene.Node, b scene.Node -> bool = {
   if a.color != b.color || a.bordercolor != b.bordercolor || a.border != b.border || a.paint != b.paint || a.flags != b.flags || a.blur != b.blur then return false
   if a.scrollx != b.scrollx || a.scrolly != b.scrolly || a.contentw != b.contentw || a.contenth != b.contenth then return false
   if a.em != b.em || a.weight != b.weight || a.textsize != b.textsize || a.saidsize != b.saidsize || a.rowfirst != b.rowfirst || a.cell != b.cell then return false
-  if a.effect != b.effect then return false
+  if a.effect != b.effect || a.blend != b.blend then return false
   for i in 0..4 { if a.radii[i] != b.radii[i] || a.source[i] != b.source[i] then return false }
   a.kind != scene.Outline && a.kind != scene.GlyphRun && a.paint != scene.ImagePaint || scene.samename a.resource b.resource
 }
@@ -2328,7 +2330,7 @@ fn emit i int = {
   let grouped = els[i].b.clip || els[i].b.scroll || els[i].selectable
   let empty = grouped && (ww == 0 || hh == 0)
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
-  let own = moves || (els[i].scoped || els[i].b.fade > 0) && !empty
+  let own = moves || (els[i].scoped || els[i].b.fade > 0 || els[i].b.blend != scene.Normal) && !empty
   let shadowed = els[i].b.shadowcolor != 0
   let boxed = els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0 || els[i].b.backdrop > 0
   var under = parent
@@ -2436,6 +2438,7 @@ fn shell i int, parent u32, x i32, y i32 -> u32 = {
   if g == 0 then return 0
   var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y }
   if els[i].scoped then n.flags = scene.NODE_STATES
+  n.blend = els[i].b.blend
   fades i (ref n)
   let curved = els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
   if curved then motion i (ref n)

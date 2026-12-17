@@ -164,7 +164,7 @@ fn refusals = {
   n.rowfirst = 1
   assert why n == scene.BadKind
   n = box 1 0
-  n.reserved = 1
+  n.blend = scene.Multiply
   assert why n == scene.BadKind
   n = box 1 0
   n.kind = scene.Group

@@ -154,6 +154,7 @@ type Renderer = rec
   device wgpu.Device,
   queue wgpu.Queue,
   pipeline wgpu.RenderPipeline,
+  composite wgpu.RenderPipeline,
   layout wgpu.BindGroupLayout,
   plan wgpu.PipelineLayout,
   screen wgpu.Buffer,
@@ -203,7 +204,9 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
 -- to the shader's shaded, which makes of it what fs makes of an
 -- instance's color: so every shape, clip, fade and border is that
 -- pipeline's too.
-fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = {
+fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = makepipeline g more entry false
+
+fn makepipeline g ref wgpu.Gpu, more str, entry str, replace bool -> wgpu.RenderPipeline = {
   var code = buffer byte
   for c in SHADER { push code c }
   for c in more { push code c }
@@ -219,10 +222,18 @@ fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = {
   attributes[5] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X4, 80, 5 }
   attributes[6] = wgpu.VertexAttribute { wgpu.VERTEX_FLOAT32X4, 96, 6 }
   attributes[7] = wgpu.VertexAttribute { wgpu.VERTEX_UINT32X4, 112, 7 }
+  var plan = renderer.plan
+  if replace then {
+    var layouts = arr 2 wgpu.BindGroupLayout
+    layouts[0] = renderer.layout
+    layouts[1] = renderer.layout
+    plan = wgpu.device.createpipelinelayout g renderer.device layouts[0..2]
+  }
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var targets = arr 1 wgpu.ColorTargetState
-  targets[0] = wgpu.ColorTargetState { renderer.format, wgpu.COLOR_WRITE_ALL, wgpu.BlendState { over, over } }
-  let made = wgpu.device.createrenderpipeline g renderer.device { layout = renderer.plan, vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] entry targets[0..1]
+  targets[0] = wgpu.ColorTargetState { renderer.format, wgpu.COLOR_WRITE_ALL, (if replace then wgpu.BlendState { } else wgpu.BlendState { over, over }) }
+  let made = wgpu.device.createrenderpipeline g renderer.device { layout = plan, vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..8] entry targets[0..1]
+  if replace then wgpu.pipeline_layout.release g plan
   wgpu.shader_module.release g module
   made
 }
@@ -416,6 +427,43 @@ type Source = rec
 -- A box filled with the part source of group's texture.
 fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
+}
+
+const BLEND str = blob "95XY17VKGdnzYhsH5vdjzFCWe7DLQAxRcBd8GR78TiNq"
+
+-- Finish the earlier draws before reading their pixels. Copy just the
+-- affected rectangle at one texel per destination pixel, then replace
+-- it with the composite in a single draw. The inspector can show the
+-- group at a different scale from the picture it reads.
+fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.BindGroup, mode u32, rounds slice Round = {
+  let s = batch.screen
+  let x = batch.ox
+  let y = batch.oy
+  let gone = batch.fade
+  let area = clipto k b.x b.y b.w b.h
+  if area.x1 <= area.x0 || area.y1 <= area.y0 then return
+  let left = int (high 0 ((area.x0 - x) * s.scale))
+  let top = int (high 0 ((area.y0 - y) * s.scale))
+  let width = int (low s.w ((area.x1 - x) * s.scale + 1)) - left
+  let height = int (low s.h ((area.y1 - y) * s.scale + 1)) - top
+  if width <= 0 || height <= 0 then return
+  if renderer.composite.id == 0 then renderer.composite = makepipeline g BLEND "composite" true
+  part g under.view
+  let patch = target g (u32 width) (u32 height)
+  let w = f32 width
+  let h = f32 height
+  begin g Screen { w, h, 1 } rounds[0..0]
+  image Clip { 0, 0, w, h, 0 } { w = w, h = h } Source { f32 left, f32 top, w, h } under.group FLAG_PREMULTIPLIED
+  part g patch.view
+  beginat g s x y rounds
+  batch.cleared = true
+  fade gone
+  let origin = u64 left | u64 top << 32
+  if quad k b { fill = origin, stepx = src.w / b.w, stepy = src.h / b.h, limx1 = src.w, limy1 = src.h, kind = u32 ImageQuad | FLAG_PREMULTIPLIED, first = mode } group then {
+    batch.pipes[0] = renderer.composite
+    submit g under.view patch.group
+  }
+  release g patch
 }
 
 -- The backdrop's two stages. The WGSL is src/std/paint/backdrop.wgsl.
@@ -680,7 +728,9 @@ fn room n int -> bool = batch.count + n <= INSTANCES
 
 -- The part staged drawn onto view: the instances, and a pass that loads
 -- what the parts before it drew.
-fn part g ref wgpu.Gpu, view wgpu.TextureView = {
+fn part g ref wgpu.Gpu, view wgpu.TextureView = submit g view { }
+
+fn submit g ref wgpu.Gpu, view wgpu.TextureView, behind wgpu.BindGroup = {
   use wgpu.render_pass
   partnumber = partnumber + 1
   if batch.count != 0 then wgpu.queue.writebuffer g renderer.queue renderer.instances 0 batch.staged[0..batch.count * INSTANCE]
@@ -702,6 +752,7 @@ fn part g ref wgpu.Gpu, view wgpu.TextureView = {
     if pipe != with then render_pass.setpipeline g pass wgpu.RenderPipeline { pipe }
     with = pipe
     render_pass.setbindgroup g pass 0 (if groupid == 0 then blank.group else wgpu.BindGroup { groupid })
+    if behind.id != 0 then render_pass.setbindgroup g pass 1 behind
     render_pass.draw g pass 6 (u32 (j - i)) 0 (u32 i)
     i = j
   }

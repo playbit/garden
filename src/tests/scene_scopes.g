@@ -24,6 +24,7 @@
 -- run: scene_scopes: the picture of a group in a tile inside two rounded clips, and inside three, and of one there with round corners of its own, was the same pixels at the tile's round corner when the frame had no picture left for the tile as when it had one
 -- run: scene_scopes: a rounded group at no opacity inside two rounded clips took none of the frame's targets, the group at a half after it was drawn from the first, and one such group in a rounded group's picture left that picture as its box drew it
 -- run: scene_scopes: after eight pictures a rounded group at no opacity inside two rounded clips was a scope with none, which cut the pointer, and each of the eight was drawn from its own
+-- run: scene_scopes: 18 group blend modes, opacity and extended range addition passed
 global frame std.scene.store.Frame
 
 const W int = 128
@@ -875,6 +876,84 @@ fn after step int = {
   }
 }
 
+-- Both layers have alpha 1/2. The source contains two overlapping
+-- opaque boxes. Its fade applies once. Compare premultiplied RGBA16F
+-- with W3C results computed in double precision before rounding.
+fn probe g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target, mode std.scene.Blend, want u64 = {
+  assert put { id = 2, kind = std.scene.Group, order = 1, x = 6, y = 3, blend = mode, flags = std.scene.NODE_OPACITY, color = HALF }
+  shows g fonts target (100 + int (u32 mode)) 100 2
+  let got = pixel 19 12
+  for i in 0..4 {
+    let shift = u64 (i * 16)
+    let d = std.scene.store.unhalf (got >> shift & 65535) - std.scene.store.unhalf (want >> shift & 65535)
+    if d < -0.001 || d > 0.001 then {
+      print "scene_scopes: blend " (u32 mode) " got " got " expected " want "\n"
+      panic "scene_scopes: wrong blend pixel\n"
+    }
+  }
+  assert pixel 6 6 == 0x3800300034002C00
+}
+
+-- A Multiply inside an off-origin opacity picture reads the red
+-- in that picture, not the blue on the final surface.
+-- A unit disc covers pi/4 of each corner pixel. Plus Darker with
+-- black must leave the uncovered fraction of the white backdrop.
+fn blends g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, target std.paint.sdr.Target = {
+  use std.scene
+  scene.store.clearnodes 0
+  assert put { id = 1, kind = scene.Box, x = 2, y = 2, w = 24, h = 16, color = 0x3800340038003000 }
+  assert put { id = 2, kind = scene.Group }
+  assert put { id = 3, parent = 2, kind = scene.Box, w = 10, h = 8, color = WHITE }
+  assert put { id = 4, parent = 2, order = 1, kind = scene.Box, x = 1, w = 10, h = 8, color = 0x3C002C0034003A00 }
+  var expected = arr 18 u64
+  expected[int (u32 scene.Normal)] = 0x3A002E0034003680
+  expected[int (u32 scene.Darken)] = 0x3A002E0034003400
+  expected[int (u32 scene.Multiply)] = 0x3A002D4F330933C4
+  expected[int (u32 scene.PlusDarker)] = 0x3A002D0032003300
+  expected[int (u32 scene.ColorBurn)] = 0x3A002D0033C4339C
+  expected[int (u32 scene.Lighten)] = 0x3A00308035003680
+  expected[int (u32 scene.Screen)] = 0x3A0031B435F936DE
+  expected[int (u32 scene.PlusLighter)] = 0x3C00310036003700
+  expected[int (u32 scene.ColorDodge)] = 0x3A00329937003780
+  expected[int (u32 scene.Overlay)] = 0x3A002E6F351F3535
+  expected[int (u32 scene.SoftLight)] = 0x3A002F6F350E34A1
+  expected[int (u32 scene.HardLight)] = 0x3A002E28351F364D
+  expected[int (u32 scene.Difference)] = 0x3A002DE132433454
+  expected[int (u32 scene.Exclusion)] = 0x3A003056339634B4
+  expected[int (u32 scene.Hue)] = 0x3A002F54342035AE
+  expected[int (u32 scene.Saturation)] = 0x3A003018359D3355
+  expected[int (u32 scene.Color)] = 0x3A002DFC33FC367C
+  expected[int (u32 scene.Luminosity)] = 0x3A00308435033401
+  for i in 0..expected.len {
+    var bytes = arr 4 byte
+    store bytes 0 (u32 i)
+    probe g fonts target (try decode scene.Blend bytes) expected[i]
+  }
+  assert put { id = 2, kind = scene.Group, order = 1, blend = scene.PlusLighter }
+  assert put { id = 4, parent = 2, order = 1, kind = scene.Box, w = 10, h = 8, color = WHITE }
+  shows g fonts target 118 101 1
+  assert pixel 4 4 == 0x3C003C803D003C40
+  scene.store.clearnodes 0
+  assert put { id = 1, kind = scene.Box, w = 64, h = 32, color = OPAQUE | BLUE }
+  assert put { id = 2, kind = scene.Group, x = 14, y = 6, order = 1, flags = scene.NODE_OPACITY, color = HALF }
+  assert put { id = 3, parent = 2, kind = scene.Box, w = 24, h = 16, color = OPAQUE | RED }
+  assert put { id = 4, parent = 2, kind = scene.Group, order = 1, x = 8, y = 4, w = 8, h = 8, radii = scene.round 4, blend = scene.Multiply, flags = scene.NODE_OPACITY, color = HALF }
+  assert put { id = 5, parent = 4, kind = scene.Box, w = 20, h = 20, color = OPAQUE | BLUE }
+  shows g fonts target 119 102 2
+  assert frame.scopen == 2 && frame.scopes[0].used && frame.scopes[1].used
+  assert pixel 52 28 == 0x3C00380000003400
+  assert pixel 44 20 == 0x3C00380000003800
+  assert pixel 62 28 == 0x3C00380000003800
+  scene.store.clearnodes 0
+  assert put { id = 1, kind = scene.Box, w = 8, h = 8, color = WHITE }
+  assert put { id = 2, kind = scene.Group, order = 1, blend = scene.PlusDarker }
+  assert put { id = 3, parent = 2, kind = scene.Box, x = 1, y = 1, w = 2, h = 2, radii = scene.round 1, color = OPAQUE }
+  shows g fonts target 120 103 1
+  let edge = scene.store.unhalf (pixel 1 1 & 65535)
+  assert edge > 0.213 && edge < 0.216 && pixel 0 0 == WHITE
+  print "scene_scopes: 18 group blend modes, opacity and extended range addition passed\n"
+}
+
 fn main startup cap Mailbox = {
   use std.wgpu
   wgpu.run startup { g =>
@@ -893,5 +972,6 @@ fn main startup cap Mailbox = {
       shows g fonts target (step + 1) (tick step) (scale step)
       after step
     }
+    blends g fonts target
   }
 }

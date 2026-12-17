@@ -214,6 +214,9 @@ fn glyphcount n Node -> int = int (n.textsize - n.saidsize) / (if n.flags & NODE
 -- with an effect.
 type Paint = enum#u32 ColorPaint#0 | ImagePaint#1 | EffectPaint#2 | BackdropPaint#3
 
+-- How a group picture combines with its backdrop (cell/scene.h).
+type Blend = enum#u32 Normal#0 | Darken#1 | Multiply#2 | PlusDarker#3 | ColorBurn#4 | Lighten#5 | Screen#6 | PlusLighter#7 | ColorDodge#8 | Overlay#9 | SoftLight#10 | HardLight#11 | Difference#12 | Exclusion#13 | Hue#14 | Saturation#15 | Color#16 | Luminosity#17
+
 -- The widest Gaussian a backdrop paint may ask for, in units
 -- (cell/scene.h, SCENE_BACKDROP_BLUR_MAX).
 const BACKDROP_BLUR_MAX f32 = 64
@@ -311,7 +314,7 @@ type Node = rec
   effect u32,
   seed u32,
   rowfirst u32,
-  reserved u32
+  blend Blend
 
 -- The same radius at each corner, of a box or of a group's clip.
 fn round r f32 -> arr 4 f32 = {

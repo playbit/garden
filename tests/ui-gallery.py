@@ -327,6 +327,9 @@ PAGES = [
     ("click", "Images", "images"), ("click", "Next", "images next"),
     ("click", "Backdrop", None), ("point", "Fade", "backdrop"), ("click", "Fade", "backdrop faded"), ("click", "Show", "backdrop shown"),
     ("roll", -24, "backdrop scrolled"),
+    ("click", "Blending", "blend base"), ("click", "Light & contrast", "blend light"),
+    ("click", "Difference & color", "blend color"), ("click", "Opacity 100%", "blend half"),
+    ("click", "Swap layers", "blend swapped"),
     ("click", "Live", "live"), ("click", "Next", "live next"), ("click", "Smaller", "live small"),
     ("click", "Text", "text"),
 ]

@@ -313,12 +313,14 @@ corners' radii, and shows them at its opacity as one thing
 
 ```mermaid
 flowchart TB
-  G["group with an opacity or a rounded clip"] --> Q{"needs a target?"}
-  Q -- "opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
+  G["group with opacity, clipping or blending"] --> Q{"needs a target?"}
+  Q -- "visible non-normal blend" --> T
+  Q -- "normal at opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
   Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
   Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws that show<br/>overlap or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]
   Q -- "rounded clip inside<br/>two others" --> T
   T --> K["one texture paint in its place,<br/>at the group's opacity"]
+  K -->|non-normal| B["combine with the current target once"]
 ```
 
 The decision is made on the frame's rows before anything is sent
@@ -342,6 +344,36 @@ large as what shows on it, and such a group in which nothing shows has
 none: its corners cut the pointer all the same. A frame with no
 isolated scope makes no target and no extra pass.
 [What a frame with scopes costs](measurements/ui-scopes.md)
+
+#### Blending a group
+
+Set `std.ui.Box.blend` to a `std.scene.Blend` such as `Multiply`. The box,
+its shadow and its contents form one source. The compositor draws that
+source in isolation and applies its opacity and outer clips once. The
+backdrop is what the current target already holds under the group.
+Inside another isolated group that means the earlier children of that
+group. A blend mode changes neither input nor layout.
+
+Normal uses premultiplied source-over. A visible group with any other
+mode requires a picture even for one draw. A top-level blend uses the
+same readable frame texture as backdrop blur. At the group's place in
+the draw order the painter finishes earlier draws, copies the affected
+rectangle to a temporary texture, and replaces those destination pixels
+with the result. No pixel comes back to the CPU. A group beyond the
+picture limits or with a visible backdrop blur falls back to Normal
+and logs the limitation.
+
+For the [W3C modes](https://www.w3.org/TR/compositing-1/#blending),
+the shader unpremultiplies each color, applies the extended Display P3
+transfer curve, blends and decodes. Only the overlap uses this result.
+The other terms and alpha stay linear. Plus Lighter adds premultiplied
+values and saturates alpha, retaining color above one. Plus Darker
+uses `max(0, backdrop + source − 1)` on the linear colors in the
+overlap. A partially covered pixel keeps the uncovered background.
+
+The gallery's **Blending** page compares the 18 modes six at a time.
+Set the group to half opacity or swap the layers to see how order
+affects each result. `tests.scene_scopes` checks the linear output pixels.
 
 ### 3.6 The canvas
 
@@ -848,7 +880,7 @@ gallery is the one caller of each.
 - **Gradients.** Playbit Engine's linear, radial, conic and mesh
   gradients are the model. They are paints and fit 3.3 when the design
   asks.
-- **Blend modes, scale and rotation** of a group.
+- **Scale and rotation** of a group.
 - **Group blur and masks by arbitrary content.** A shape masks a texture
   paint already. A mask drawn by other nodes is a second target.
 - **Damage.** Whole frames and rest are the rule until a measurement
