@@ -8,6 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
+| Prepared Music Box, two installations | 337,836 bytes in five reads cold, 274,696 in four after a gain edit, 106,076 in two for another worker build of the same source. | [Dec 17, prepared program](shared-prepared.md) |
 | Home draft Run, M5 Max | One run with a competing commit took 3.868 s, a repeat of the repaired program 181 ms and reopening after restart 186 ms. Neither warm launch compiled. | [Dec 17, Home Run](home-run.md) |
 | G executables, M5 Max | Guest-built desktop fixture 2,148,892 → 1,860,364 bytes, 236,788 spare. Home main grows by 404,224 bytes. | [Dec 17, coroutine size](g-executable-size.md) |
 | Home drawings, M5 Max | Cold creation to first presentation 13.03–13.80 s. Median warm reopen 59.69–60.60 ms. Two builds on a cold boot, zero after a profile restart. | [Dec 17, retained launch](retained-launch.md) |
