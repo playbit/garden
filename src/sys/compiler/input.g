@@ -166,7 +166,6 @@ const SPACES int = 88
 const SPAWN int = 95
 const SPAWN_CELL int = 96
 const CHILD_NAMED int = 0x1000000000
-const CHILD_RECORD int = 15 * 16 + 1
 const ROOT_START int = 97
 const SPAWN_PROG int = 98
 const INLINE int = 99
@@ -189,7 +188,8 @@ const WAIT_LOAN int = 100
 const SELECT_RECORD int = 101
 
 -- CHECK_LINKS preserves a fixed payload and consumes its schema.
--- The destination is select (-1), send (0), store (1), or a child ID.
+-- The destination is select (-1), send (0), store (1), or a child ID
+-- with the record's two-bit endpoint roles above the low 16 bits.
 const CHECK_LINKS int = 102
 
 const RECORD_MOUNT int = 125
@@ -253,6 +253,7 @@ type Signature = rec
   stacks int,
   task_name int,
   arg_shape int,
+  arg_roles int,
   arg_len int,
   destinations arr 8 int,
   start int,
@@ -450,9 +451,9 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     return true
   }
   if id == CHECK_LINKS then {
-    if x.imm < -1 || x.imm > p.count || !layout.valid p.table x.ty || !layout.aggregate p.table x.ty then return false
+    if x.imm < -1 || x.imm >= 0x100000 * TYPE_RADIX || !layout.valid p.table x.ty || !layout.aggregate p.table x.ty then return false
     let t = p.table.types[x.ty]
-    if !t.flat || t.size <= 0 || t.size > 4000 || s.height < s.scopes[s.depth].height + 2 then return false
+    if !t.flat && x.imm <= 1 || t.size <= 0 || t.size > 4000 || s.height < s.scopes[s.depth].height + 2 then return false
     if s.stack[s.height - 1] != codec.MARKER || s.stack[s.height - 2] != x.ty then return false
     s.height = s.height - 1
     return true
@@ -964,10 +965,14 @@ fn validate data str, p ref Program -> str = {
           if id < 1 || id > 4096 || next >= n || (read data next).op != BUILTIN then return "bad message schema"
           let check = read data next
           if check.id == CHECK_LINKS && check.imm > 1 then {
-            if check.imm > p.count || next + 1 >= n then return "bad child schema"
-            let start = read data (next + 1)
-            if start.op != SPAWN_CELL || start.id != check.imm || start.imm % CHILD_NAMED != CHILD_RECORD then return "bad child schema"
-            p.functions[check.imm].arg_shape = i
+            let target = check.imm % TYPE_RADIX
+            let roles = check.imm / TYPE_RADIX
+            if target <= 1 || target > p.count || roles >= 0x100000 then return "bad child schema"
+            let sig = ref p.functions[target]
+            if sig.n == 0 || sig.params[0] != check.ty || sig.arg_shape != 0 && sig.arg_roles != roles then return "bad child record"
+            if sig.child != 0 && (sig.child - 1) / 16 % 16 != 15 then return "bad child schema"
+            sig.arg_shape = i
+            sig.arg_roles = roles
           }
           s.stack[s.height] = codec.MARKER
         } else s.stack[s.height] = x.ty

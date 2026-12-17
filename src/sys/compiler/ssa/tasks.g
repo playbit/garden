@@ -114,7 +114,7 @@ fn children f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
       putwide s (emit f s { op = DATA, ty = PTR, imm = sig.arg_shape }) (aggregate.literal f s sig.arg_len)
       put s (aggregate.literal f s p.table.types[sig.params[0]].size)
     }
-    if !invoke f s p.start 8 input.BOOL then return false
+    if !child_fields f s p sig || !invoke f s p.start 10 input.BOOL then return false
     if sig.child > input.CHILD_NAMED && p.rootread != 0 then {
       var frame = Frame { }
       branch f s (ref frame) input.UNIT
@@ -159,12 +159,19 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     put s (emit f s { op = DATA, ty = PTR, imm = p.functions[op.id].task_name })
     let sig = ref p.functions[op.id]
     put s (aggregate.literal f s (if sig.arg_len == 0 then 0 else p.table.types[sig.params[0]].size))
-    if !invoke f s p.forkcell 7 input.STR then return false
+    if !child_fields f s p sig || !invoke f s p.forkcell 9 input.STR then return false
   }
   let ok = take s
   aggregate.store_value f s dst ok
   aggregate.store_value f s (aggregate.address f s dst 8) s.extra[s.count]
   put s dst
+  true
+}
+
+fn child_fields f ref Func, s ref Builder, p ref input.Program, sig ref input.Signature -> bool = {
+  var slots = arr input.MESSAGE_FIELDS int
+  if sig.arg_roles != 0 && !input.tasks.fields p.table { id = input.RECV_TYPED, imm = sig.params[0] + sig.arg_roles * input.TYPE_RADIX } slots then return false
+  attachments f s slots
   true
 }
 

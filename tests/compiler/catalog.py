@@ -19,6 +19,9 @@ FILES = {
                                   "fs: scoped, dangling and looping aliases verified"),
     "src.tests.fs_moves.main": ("fs: move rules, observed delete and pinned entries verified",),
     "src.tests.fs_copy.main": ("fs: deep and shallow copies, snapshot, grants, aliases and backlinks verified",),
+    "src.tests.fs_scope.main": ("fs: scoped writers verified",),
+    "src.tests.fs_namespace.main": (
+        "fs: discarded ancestors, scoped path and ID, pinned sorted listing and path bounds verified",),
     "src.tests.fs_refs.main": ("fs: scoped backlink chains, detach and pinned names verified",),
 }
 DEPENDENCIES = {"src." + name for name in (ROOT, "tests.prog_writer.main", "tests.prog_reader.main")}

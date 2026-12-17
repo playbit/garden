@@ -1327,18 +1327,34 @@ static bool codec(
         && record(w, e, BUILTIN, type, decode ? DECODE : ENCODE, dest * 65536u + payload);
 }
 
+static bool     record_roles(struct writer*, uint32_t, uint32_t*, bool*);
+static uint32_t message_schema(struct checker*, uint32_t, uint8_t*);
+
 /* A stale relative link is a sender-side fault. Check the entire
  * value, including live buffer lengths, before any transfer. Spawn
  * also supplies the checked schema to the child's entry. */
 static bool outgoing(struct writer* w, const struct node* e, uint32_t t, int64_t target) {
     if (target <= 1 && !tinfo_get(w->st, t, 0)->any_link)
         return true;
-    uint8_t   schema[SCHEMA_BYTES_MAX];
-    uint32_t  len = shape_write(w->ck, t, schema);
+    uint8_t  schema[SCHEMA_BYTES_MAX];
+    uint32_t len;
+    if (target > 1 && !fixed_message(w, t)) {
+        uint32_t roles = 0;
+        bool     checked = false;
+        if (!record_roles(w, t, &roles, &checked))
+            return false;
+        for (uint32_t k = roles; k; k >>= 2)
+            if ((k & 3) == 3)
+                return false;
+        len = message_schema(w->ck, t, schema);
+        target += (int64_t)roles * 65536;
+    } else
+        len = shape_write(w->ck, t, schema);
     enum kind ty = wire_type(w, t);
     /* A waiting send must retain the checked snapshot, even when
      * the source is global and a different coroutine can mutate it. */
-    return len && fixed_message(w, t) && (target > 0 || record(w, e, COPY, ty, 0, ty))
+    return len && (target > 1 || fixed_message(w, t))
+        && (target > 0 || record(w, e, COPY, ty, 0, ty))
         && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
         && record(w, e, BUILTIN, ty, CHECK_LINKS, target);
 }
@@ -1999,7 +2015,7 @@ static bool direct(
             pt = type_subst(ck, pt, ck->gnodes[g].bindings);
         if (!value(w, arg, pt, nodes[arg].next != 0)
             || (!type_is_reference(ck, pt) && !transfer(w, arg))
-            || (op == SPAWN_CELL && (shape & 15) == 15 && !outgoing(w, e, pt, id)))
+            || (op == SPAWN_CELL && arg == e->b && (shape & 15) == 15 && !outgoing(w, e, pt, id)))
             return false;
         list = ck->types[list].b;
     }
@@ -2114,9 +2130,13 @@ static bool spawn_task(struct writer* w, uint32_t n) {
             kind = SYS_OBJ_CELL;
         else if (wire_type(w, t) == BOOL)
             kind = 14;
-        else if (slots == 1 && item->kind == TY_REC && fixed_message(w, t))
+        else if (shift == 0 && item->kind == TY_REC) {
+            const struct tinfo* info = tinfo_get(w->st, t, 0);
+            if (info->shape != SH_FIXED || info->has_ref || info->has_slice
+                || info->size > SYS_MSG_MAX - (slots - 1) * 8)
+                return false;
             kind = 15;
-        else
+        } else
             return false;
         shape |= kind << shift;
     }

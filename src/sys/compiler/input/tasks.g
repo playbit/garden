@@ -163,7 +163,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
 -- Only compiler-discovered child entries may be selected at boot.
 -- The low nibble counts argument words. Successive nibbles encode
 -- int (0), bool (14), or Bedrock's entry kind for each attachment.
--- A single fixed record (15) carries the child's whole message.
+-- A leading fixed record (15) can itself carry checked endpoints.
 -- Store the shape plus one so a zero-argument entry is still marked.
 fn child s ref Check, p ref Program, x Op -> bool = {
   let item = p.table.types[x.ty]
@@ -179,11 +179,15 @@ fn child s ref Check, p ref Program, x Op -> bool = {
   if sig.result != UNIT || sig.n > 8 || x.imm < 0 || x.imm >= 2 * CHILD_NAMED || x.imm % 16 != sig.n then return false
   if sig.child != 0 && sig.child != x.imm + 1 then return false
   var shape = x.imm % CHILD_NAMED / 16
+  if sig.arg_shape != 0 != (shape % 16 == 15) then return false
   for i in 0..sig.n {
     let kind = shape % 16
     if kind == 15 then {
       let member = p.table.types[sig.params[i]]
-      if sig.n != 1 || sig.arg_shape == 0 || member.kind != layout.RECORD || !member.flat || member.size <= 0 || member.size > 4000 then return false
+      if i != 0 || member.kind != layout.RECORD || member.size <= 0 || member.size > 4000 - (sig.n - 1) * 8 then return false
+      var slots = arr MESSAGE_FIELDS int
+      if !fields p.table { id = RECV_TYPED, imm = sig.params[0] + sig.arg_roles * TYPE_RADIX } slots then return false
+      for slot in slots { if slot % 4 == 3 then return false }
     } else if kind == 0 || kind == 14 then {
       if sig.params[i] != (if kind == 0 then INT else BOOL) then return false
     } else {
