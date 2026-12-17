@@ -348,8 +348,8 @@ int input_script_readable(int64_t fd) {
             start_ns
             + events[next].at_ns; /* the script's time, not the delivery's: a replay is exact */
         input_inject(&r);
+        next++; /* input_script_pending reads this under the same lock */
         bedrock_unlock();
-        next++;
     }
     arm();
     return 1;
