@@ -380,13 +380,13 @@ func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) thr
     if result == SYS_E_BUSY { throw Failure("source stage failed: source build or transfer is busy") }
     if result == -2 { throw Failure("source stage failed: incompatible Bedrock or unsupported executable") }
     if result == INIT_E_TOOBIG {
-        throw Failure("source stage failed: the closure exceeds a slot limit (16 published programs, 2 MiB each, or a bootstrap binary too large for its region)")
+        throw Failure("source stage failed: the closure exceeds a slot limit (16 entries including services and the asset catalog, 2 MiB per G program, or a bootstrap binary too large for its region)")
     }
     if result == -6 { // SYS_E_RIGHTS
         throw Failure("source stage failed: the root requires external namespace bindings")
     }
     if result == INIT_E_ASSETS {
-        throw Failure("source stage failed: a program requires resources outside the public boot catalog or has an invalid resource manifest")
+        throw Failure("source stage failed: cannot prepare the public boot catalog (missing or oversized resource, too many assets or invalid manifest)")
     }
     guard result == 0, let t = trial, t.slot == 2, t.sourceRoot, t.root == hashHex(hash[...]) else {
         throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its Bedrock digest, verified builds and both bootstrap binaries")

@@ -975,7 +975,11 @@ the running Bedrock.
    [C init](../apps/init.c) follows checked build edges, verifies G
    executables and trailers and checks public asset coverage for each
    [blob manifest](source-build.md#executables-with-blob-constants).
-   A content edge must name the manifest's serving Source binary.
+   For a `wchan int` root, init retains the union of those public
+   assets in one [catalog](source-build.md#executables-with-blob-constants)
+   at the end of the slot's dependency list. The G first cell for a
+   structural startup record still needs the image to supply its blobs.
+   A content edge from the compiler must name the manifest's serving Source binary.
    Init rehashes the bytes already in the cache on a live source boot.
    A management boot can install them from its supplied image.
    Commit trial only with durable dependencies.
@@ -1011,8 +1015,10 @@ the running Bedrock.
    and C first cell. Current must still duplicate good. The owner looks
    up good's exact binding, checks the retained header, reads every
    executable by digest and checks the embedded runtime, G trailers and
-   public assets. It replaces current's header and restarts once without
-   the request. The ordinary attempts and readiness rules apply.
+   retained catalog against every manifest before changing current,
+   even if the image supplies the same blobs. It replaces current's
+   header and restarts once without the request. The ordinary attempts
+   and readiness rules apply.
    A missing entry or dependency refuses the return. Other builds that
    have left all three slots need staging again.
 

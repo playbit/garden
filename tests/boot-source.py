@@ -434,10 +434,13 @@ fn finish = {
         garden("collect")
         listing = garden("binaries")
         images = re.findall(r"binary (" + HEX + r"): (\d+) bytes", listing)
-        large = [(h, int(size)) for h, size in images if int(size) > 1 << 20]
-        assert len(large) == 1 and large[0][1] <= 2 << 20, listing
+        # The cache also holds the reachable wallpaper and font catalog.
+        # Match Home to the size of the actual cell from the cold boot.
+        home_size = int(re.search(r"#system\.home, (\d+) bytes", cold)[1])
+        homes = [h for h, size in images if int(size) == home_size]
+        assert len(homes) == 1 and home_size <= 2 << 20, listing
         assert source in listing, listing
-        print("Home after collection", *large[0], flush=True)
+        print("Home after collection", homes[0], home_size, flush=True)
         garden("halt")
         headless = garden("boot", "network=0", "buildport=0", desktop, ok=False)
         assert "needs a GPU port" in headless and "G root ready" not in headless, headless

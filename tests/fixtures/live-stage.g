@@ -1,5 +1,6 @@
 fn main ready wchan int = {
   bedrock platform.BEDROCK
+  assert platform.PANEL.len == 4 && platform.PANEL[0] == 105
   let tx, rx = channel std.fs.Attach 1
   let _ = try spawn prog files "files" rx
   checkfile (clone tx)
