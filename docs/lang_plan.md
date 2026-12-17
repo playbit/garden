@@ -138,18 +138,33 @@ to building my own filesystem, database, network protocol or editor.
   express machine operations open. Measure changes to the runtime
   with Hello and the affected workload.
 
-#### Three independent demonstrations
+#### Development milestones
+
+Start with the [experience of developing Garden in Garden](system.md#developing-garden-in-garden).
+Each demonstration should leave the current system usable.
+
+| Step | Acceptance |
+|---|---|
+| D1 | [Run an edited draft](source_plan.md#run-a-draft-locally) inside Garden with the Mac agent disabled. |
+| D2 | Debug and restart a [desktop inside a window](scene.md#a-desktop-in-a-window) from the surrounding desktop. |
+| D3 | [Replace Home](scene.md#who-manages-windows) while the same two clients keep running. |
+| D4 | [Update and recover a desktop](source_plan.md#choosing-a-system-build) from a running instance. |
+| D5 | Do D1–D4 on physical hardware. Bring up a [single-purpose root](machines_plan.md#single-purpose-hardware) in parallel. |
+| D6 | Rebuild the compiler and Bedrock locally, then recover without either candidate working. |
+
+#### What D5 and D6 must prove
 
 1. **Local development.** On physical hardware, edit, build, try and
    boot a system revision without another machine. Start with the
    [installed root](system.md#booting-a-staged-system-offline) and the
    existing Linux image and guest toolchain. Extend this to rebuilding
-   the toolchain, runtime and Bedrock on the device. Test a failed boot
-   and recovery with a saved document and uncommitted work intact.
-   Separately, return to the previous compatible build after confirming
-   an update. Record what had to be retained to do so offline.
-2. **Compiler written in G.** Use the previous compiler to build the G
-   compiler. Have the result rebuild itself twice from identical inputs.
+   the toolchain, runtime and Bedrock on the device.
+2. **Compiler written in G.** Run an experimental compiler on an immutable
+   source snapshot beside the working compiler. Compare diagnostics and
+   output without giving it the trusted cache writer. Keep the previous
+   compiler and a compatible source reader available for repairs.
+   Use the previous compiler to build the G compiler. Have the result
+   rebuild itself twice from identical inputs.
    Compare outputs, diagnostics and guest behavior across the language
    suite. The [C backend](source-build.md) can serve during this work.
    Evaluate direct machine code generation separately.

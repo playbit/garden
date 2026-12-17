@@ -1371,8 +1371,9 @@ Decisions 11–53 can be revisited.
 20. **A new root restarts the instance; a changed app restarts the
     app.** Replacing only the changed cells waits for replacement in
     place.
-21. **Trying a root is an incognito instance**, which exists, over forks
-    inside one instance, which would be new.
+21. **Try a whole boot in a disposable instance.** To test a
+    [desktop in a window](scene.md#a-desktop-in-a-window), ordinary
+    cells can use explicitly supplied test resources in one instance.
 22. **Keep raw code disabled.** Any future support for inline assembly
     requires an explicit [allow-list](source-build.md#the-private-compiler-endpoint).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
@@ -1383,7 +1384,8 @@ Decisions 11–53 can be revisited.
     [writer exclusion](source_plan.md#g4-the-root-function-in-the-language)
     can be enforced another way.
 26. **Three slots** keep a trial separate from the active system and
-    its [automatic fallback](#staging-and-boot).
+    its [automatic fallback](#staging-and-boot). They do not guarantee
+    [return after confirmation](source_plan.md#choosing-a-system-build).
 27. **The words are `first=` and `system=`.** The Linux kernel consumes
     `init=` and `root=` and never shows them to its init.
 28. **Presentation belongs to the caller.** Naming or arranging

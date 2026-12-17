@@ -167,6 +167,66 @@ root confirm after its first useful result. Use the same
 as a desktop. A host reporting a running VM cannot confirm a build.
 Explicit selection by hash never promotes a slot.
 
+### Deploy a facility map
+
+**Proposed experience.** The company's Garden lists **Lobby** beside
+its workstations. Lobby is a Raspberry Pi 5 driving a large touchscreen.
+I fix a bug in the map, try the change in a window and click **Deploy
+to Lobby**. The map updates on that screen. Editing the same source
+again leaves Lobby alone.
+
+Use a dedicated Source ref in the company's Garden for Lobby's
+desired root. The installation follows that ref and a chosen entry
+across reboots, independent of the current connection or Cell
+incarnation. Deploy advances the ref to the reviewed commit with the
+expected old value. Resolve the entry once at that commit. Sharing
+the code, signing in or having write access to
+the map files cannot select the machine's next system.
+
+```mermaid
+sequenceDiagram
+  participant E as Editor
+  participant R as Lobby root ref
+  participant B as Authorized boot owner
+  participant M as Map
+  E->>R: Advance from reviewed base to selected revision
+  R-->>B: Desired root and revision
+  B->>B: Verify and retain exact boot dependencies locally
+  B->>B: Check still selected and activate
+  B->>M: Display, touch and read-only map session
+  M-->>B: Map shown and input ready
+  B-->>E: Confirmed build on Lobby
+```
+
+**Keep the running system small.** A G root can present directly.
+Supply touch input, display output, any renderer it uses and a
+[`std.fs.readonly` session](file_system.md#1-identities-sharing-and-authority)
+for the map subtree. Keep write authority with the publisher. Changing
+the current map data needs no code deployment. Keep a usable local
+revision across disconnection. Omit Home, the compositor and development
+tools. Omit the GPU cell when neither rendering nor compute needs it.
+Measure the host and image too. A service that never starts can still
+cost disk space or reserve RAM.
+
+**Separate delivery from use.** The map itself needs no network grant.
+Remote updates and live data sync still need a reachable machine owner
+or an explicitly supplied service. An entirely disconnected installation
+continues locally and can take an update on reconnection or by local
+transfer. Use [authorized management](#managing-an-instance) and
+[checked activation](source_plan.md#choosing-a-system-build). On a
+compiler-free target, demonstrate admission of a compatible build from
+an authorized builder before relying on remote preparation. The ref
+alone cannot authorize executable bytes or expand the installed grants.
+
+**Show what actually runs.** Distinguish requested revision from
+running and confirmed build. A ref update can succeed while Lobby is
+offline. Recheck the selection before activation. Ignore stale deliveries
+and repeated notifications. On missing dependencies or incompatible
+grants keep the working build. On failed startup fall back and report
+the failed selection. Avoid repeatedly activating it on reconnect.
+Retry explicitly or on a new selection. A return updates the desired
+choice too, so a later sync cannot quietly undo it.
+
 ### 2.1 Where a cell runs is a capability
 
 **Decided:** a spawn can say where the new cell runs: the spawner's
@@ -386,6 +446,22 @@ building and `tests/hello` running.
    exclusive boot, resize across halt, persistence, disposal and host
    accounting. Check the previous good system still boots offline
    after a failed update.
+
+### Single-purpose hardware
+
+In parallel with the [headless boot](#management-first), compare two
+[ordinary G roots](system.md#who-chooses-what-runs). Boot a local
+worker with no networking, graphics or compiler, then the map with
+only its required devices and data. Compare the actual cell tree,
+image and resident bytes, reserved memory, idle wakeups, cost of
+updates and time to first useful output. Check power on real hardware.
+Use the same roots on a development host first. Report Pi boot,
+scanout and touch separately.
+
+Exercise [Lobby](#deploy-a-facility-map) with a second authorized editor,
+a stale update, interrupted transfer, offline reboot, a failed build
+and a successful return. Check that a map edit arrives independently
+and the display cannot write the map or open another subtree.
 
 ### One account across instances
 

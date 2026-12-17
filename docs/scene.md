@@ -798,6 +798,37 @@ Compare memory, idle wakeups, frame time, input latency and time to
 the first usable frame after replacing the shell. Keep the
 [display recovery](system.md#one-desktop-recovery) test separate.
 
+### A desktop in a window
+
+**G4 experiment.** I edit Home's snapping rule, run my draft and
+drag two windows together inside the resulting window. I can pause,
+inspect, fault and restart the inner window server from the outer
+desktop. The editor, keyboard shortcut to leave the preview and
+controls to stop it stay outside the subtree under test.
+
+```mermaid
+flowchart LR
+  D["Outer desktop"] -->|"One window, size and routed input"| H["Inner scene host"]
+  H -->|"One clipped presentation"| D
+  M["Draft manager"] -->|"Layout inside that window"| H
+  A["Test client A"] -->|scene| H
+  B["Test client B"] -->|scene| H
+```
+
+First try the same manager and two ordinary clients with a
+[supplied window](#a-supplied-window) as the output. Reuse scene
+embedding or a worker rendering to a surface. Compare what each lets
+us replace independently. A manager running as a client of the outer
+compositor alone does not test a changed inner host.
+
+Limit management to the inner clients. Keep the physical Display,
+raw Input and outer focus policy outside. Route coordinates through
+resize and clipping. Test dragging across the edge, losing focus
+during capture, stale input after restart and an unresponsive inner
+host. Close the preview and recover its cells, buffers and loans.
+Measure frame latency, idle work and memory. Run the same test layout
+offscreen. No second Bedrock or cloned system disk should be needed.
+
 ### A supplied window
 
 The transferable part of a window is a connection to the compositor.

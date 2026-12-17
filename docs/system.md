@@ -30,6 +30,7 @@ only to the programs that use it.
 | Example root | When to signal readiness |
 |---|---|
 | Desktop | The display owner has shown its first frame. |
+| [Facility map](machines_plan.md#deploy-a-facility-map) | The map is visible and accepts touch input. |
 | Game | The game presents directly using the granted devices and replies on the supplied writer. No shell needed. |
 | Server | The worker can accept requests on its listener. No GPU stream needed. |
 
@@ -37,6 +38,63 @@ only to the programs that use it.
 Cell and the result reader. A [remote host](machines_plan.md#managing-an-instance)
 should be able to start the same VM and report its state even when
 the root omits the gateway.
+
+**Start with one program.** Its G launcher supplies the resources for
+this use. Start a service only when the composition needs it. A direct
+display client can omit the compositor. A headless program with no GPU
+work can omit the GPU cell. An offline machine can omit networking.
+Keep the desktop's [service list](../src/sys/desktop/root.g) local to
+that desktop. A smaller system should require less code, without a
+parallel set of feature flags or a second edition of Garden.
+
+## Developing Garden in Garden
+
+**Design for milestones 12–14.** To try a change, run another revision
+with resources of your choosing. To install it, choose which revision
+should run in its place. Editing, committing and deploying are independent.
+Two machines in one Garden can run different revisions of the same root.
+
+I choose **Show Source** on a Sketch window, change a brush and press
+**Run**. A second window opens on a copy of my drawing. The original
+stays usable, even if the new program fails. I can commit later.
+
+```mermaid
+flowchart LR
+  S["Running entry, draft, ref or shared link"] -->|resolve once| H["Exact entry source"]
+  H -->|check and reuse or build| P["Prepared program"]
+  P -->|window and disposable data| T["Try alongside the original"]
+  P -->|approved resources| R["Replace an app or a view"]
+  P -->|retain complete boot dependencies| B["Candidate system"]
+  B -->|authorized choice on one machine| A["Activate and check readiness"]
+```
+
+Show the running source, editable draft and branch head separately.
+Keep entry provenance through launch. Identical executable code can
+come from different source revisions. A label, code hash or moving ref
+cannot recover the exact source. If unavailable, say so. Holding a
+hash alone does not keep its bytes.
+
+Use the [same preparation](source_plan.md#preparing-the-selected-function)
+for a local draft and a received entry. The caller checks the declared
+argument and supplies it in G. A test can be another launcher with a
+fresh directory, a test peer or a [desktop in a window](scene.md#a-desktop-in-a-window).
+Use disposable resources by default. Explicitly choose any real data
+or external connections. A second cell alone cannot isolate writes
+through a shared grant. Test a whole boot on a disposable instance.
+
+Choose the smallest replacement that serves the edit.
+
+- **View.** Attach a new view to the [same session](#replace-a-view).
+  Keep work and long-lived resources with their owner.
+- **Program.** Prepare before retiring the old writer. Start the
+  replacement on [compatible committed data](source.md#replacing-an-app)
+  with fresh grants. A failed start after retirement can leave it stopped.
+- **System.** Keep an exact build for offline startup. The machine's
+  boot owner controls [selection and recovery](source_plan.md#choosing-a-system-build).
+  Returning to an earlier build leaves source and data where they are.
+
+None requires moving a live stack, patching instructions or transferring
+arbitrary capabilities between revisions.
 
 ## Booting a staged system offline
 

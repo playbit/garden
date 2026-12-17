@@ -65,6 +65,26 @@ covers a draft that the new head fixes and a resolution across restart.
    [closure reader](../lang/share.c) for local and pinned source.
    Verify identical bindings, diagnostics and output before combining paths.
 
+## Run a draft locally
+
+**G4 acceptance.** Boot Home with `service=0` and the guest compiler.
+Edit a graphical program, save the draft and run it alongside the
+original without committing. Select the entry from the exact draft
+tree or report that it changed. Move the ref while preparation is
+in flight. Verify [Show Source](system.md#developing-garden-in-garden)
+opens the selected revision. Introduce a compile error, show the
+diagnostic in Home, fix it, run again and reopen the draft after restart.
+
+Reuse [checked preparation](#preparing-the-selected-function) and the
+caller's typed launch. Preserve existing funding, permissions, data
+identity and completion for managed clients. A preview gets separate
+data. Keep external CLI and MCP starts working. Retire the
+[Home Run relay](../src/sys/gateway/home.g), Mac
+[runner registration and replies](../host/macos/cli/agent.swift),
+single outstanding run and label parsing as their last users move.
+Compare the [runtime editor](home.md#editing-the-shared-runtime) with
+the same selection and targeted restart before keeping a separate workflow.
+
 ## Launching an unfamiliar program
 
 **G4 and milestone 13.** Compile a launcher first. Give it the source
@@ -211,6 +231,52 @@ bytes, charges, handles, copies, lock time, cold and repeated start cost,
 retirement and compiler jobs. Explain any growth with launch history.
 Compare against the existing 32-entry limit and [offline baseline](measurements/g4-install.md).
 
+## Choosing a system build
+
+**G4 design experiment.** Separate preparing an offline build from
+choosing the next boot. Today [staging](source.md#staging-and-boot)
+writes trial, activation copies into current and confirmation copies
+into good. A confirmed build can occupy all three slots.
+
+Try retaining each [exact build binding](store.md#the-boot-space) and
+its boot dependencies once. A prepared system must survive collection,
+cache eviction and loss of the compiler and network. Its bootstrap
+bytes must be readable before any cell runs. A source hash alone cannot
+identify the build to recover.
+
+| Action | Confirmed | Previous | Requested for next boot | Also prepared |
+|---|---|---|---|---|
+| Prepare B while running A | A | — | — | B |
+| Activate B | A | — | B | — |
+| B becomes ready | B | A | — | — |
+| Prepare C | B | A | — | C |
+| Request A again | B | A | A | C |
+| A becomes ready | A | B | — | C |
+
+The table describes logical choices. Test first with today's
+three slots. Compare retaining the previous build through ordinary pins
+with keeping it independently bootable. Measure bytes rewritten, retained
+space and recovery work before considering a format change. Preserve
+existing slots, attempt accounting, atomic confirmation and offline fallback.
+
+First let an authorized G caller stage one reviewed root from a live
+desktop. Require approval to replace the observed trial. Use verified
+Source content when staging. A running cell number can differ from
+the index of its binary. Keep the boot writer with its trusted owner.
+Then bind activation to the reviewed build and expected running system.
+A changed selection invalidates approval, even for two builds of the
+same source. Only the boot owner confirms after readiness. Retire the
+extra management boot for routine updates once this works. Recovery
+must remain possible without Home or a working gateway.
+
+Interrupt preparation, activation and confirmation separately. Try a
+failed start and an unconfirmed hang followed by a reboot. Return to A
+with C still prepared after forced collection, with the compiler
+endpoint and network absent. Zero compiler jobs with the endpoint
+present is a weaker test. Preserve a newer note, source edits and
+an unfinished draft. Test incompatible data separately. Reuse this
+transition for [remote deployment](machines_plan.md#deploy-a-facility-map).
+
 ## Finding programs
 
 **Milestones 12–13.** [Open a program or a drawing](home.md#opening-work-and-programs)
@@ -271,7 +337,8 @@ Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
    direct and remove C handoffs only with their last caller.
 
    - **5c. Finish moving desktop launches to their callers.** The
-     [two-display test](running.md#sketch-on-independent-displays) uses
+     [local draft run](#run-a-draft-locally) exercises a new program.
+     The [two-display test](running.md#sketch-on-independent-displays) uses
      ordinary G launches. Apply [the same preparation](#preparing-the-selected-function)
      to clients supplied with the image and those received later.
      Packaged clients and `garden start … client`
@@ -286,7 +353,8 @@ Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
      Compare Home inside the display owner with Home as a client of
      the standalone compositor. In the latter, replace only the shell.
      Preserve two clients and their rings. Measure before choosing a
-     default. This experiment can run independently of 5a–5c.
+     default. Try the [nested desktop](scene.md#a-desktop-in-a-window)
+     independently of replacing the active shell.
 6. **Move the remaining starter work to G.** Reuse the authenticated
    [cache](store.md#the-binary-cache) and existing data identities.
    [Retire executable publication](#retiring-the-executable-catalog)
@@ -306,11 +374,10 @@ Steps 1–4, 5a and 5b ship today. Keep the desktop `Services` record frozen.
    compatibility checks cover the existing profile. Refuse an unsupported
    combination without replacing the disk. Preserve a custom boot choice.
    Change a child, stage and try the merged root, activate it, then boot
-   the previous compatible desktop offline. [Confirmation](system.md#two-handoffs-and-one-confirmation)
-   makes current and good identical. Check whether returning requires
-   restaging and what happens with another trial pending. Verify a note
-   saved under the new desktop remains. Exercise existing version 2 and 3 slots with
-   their pinned binaries. Check Mac and web launches and bare tests.
+   the previous compatible desktop offline. Exercise the
+   [return with another build prepared](#choosing-a-system-build)
+   and existing version 2 and 3 slots with their pinned binaries.
+   Check Mac and web launches and bare tests.
 8. **Delete C init.** Remove `apps/init.c`, role-line production and
    parsing for new boots, special desktop boot exchanges and obsolete
    fixtures. Keep the [stored data contract](store.md#the-boot-space).
