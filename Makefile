@@ -455,7 +455,7 @@ runtime-app: $(RUNTIME).ld $(filter-out $(B)/obj/cell/start.o,$(APP_OBJS)) $(APP
 	python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $$d/runtime.elf $$d/code $$d/runtime.bin > $$d/cell-runtime.h; \
 	$(CC) $(CELL_FLAGS) -mgeneral-regs-only $(CELL_ISA_FLAG) -I$$d -c cell/start.S -o $$d/start.o; \
 	case "$(APP)" in \
-	  *.main) tools/build-app.sh --emit $(APP_LANG) $(APP_SRC) "$(APP)" > $$d/app.c; src=$$d/app.c;; \
+	  *.main) $(APP_LANG) build $(APP_SRC) "$(APP)" > $$d/app.c; src=$$d/app.c;; \
 	  *.c) src="$(APP)";; \
 	  *) echo "APP must name a G main or C source" >&2; exit 1;; \
 	esac; \
@@ -516,10 +516,10 @@ endif
 
 G_MAIN = $(subst /,.,$*).main
 $(SRC_G_APPS:%=$(B)/obj/%.c.stamp): $(SRC_TREE)
-$(G_APPS:%=$(B)/obj/%.c.stamp): $(B)/obj/%.g.c.stamp: $(APP_LANG) tools/build-app.sh | $(B)/lang.ok $(FORMAT_G)
+$(G_APPS:%=$(B)/obj/%.c.stamp): $(B)/obj/%.g.c.stamp: $(APP_LANG) | $(B)/lang.ok $(FORMAT_G)
 	@echo "lang $(G_MAIN)"
 	@mkdir -p $(@D)
-	@tools/build-app.sh --emit $(APP_LANG) $(APP_SRC) $(G_MAIN) > $(@:.stamp=.tmp)
+	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) > $(@:.stamp=.tmp)
 	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
 	@touch $@
 
@@ -1189,12 +1189,12 @@ noto: $(NOTO)/reference $(NOTO)/app.bin $(NOTO)/origin
 $(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c $(SRC_TREE) $(B)/app.env $(B)/system-assets
 	@python3 tests/installed-blobs/build.py $@ $<
 
-$(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl tools/build-app.sh $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
+$(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
 	@mkdir -p $(@D)/src/tests/noto
 	@for f in prelude.g std std.g sys sys.g; do ln -sfn "$(abspath src)/$$f" $(@D)/src/$$f; done
 	@ln -sfn $(abspath $<) $(@D)/src/tests/noto.g
 	@python3 -c 'import json,sys; print("const PANELS str =",json.dumps(sys.stdin.read()))' < tests/noto/panels.wgsl > $(@D)/src/tests/noto/panels.g
-	@tools/build-app.sh --emit _build/lang $(@D)/src tests.noto.main > $(@D)/cell.c
+	@_build/lang build $(@D)/src tests.noto.main > $(@D)/cell.c
 	@$(B)/app-backend --direct $(B)/app.env $(@D)/cell.c $(@D)
 
 $(NOTO)/reference: tests/noto/reference.cc

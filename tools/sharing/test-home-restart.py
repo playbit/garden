@@ -51,7 +51,7 @@ def faulting_home(private):
     subprocess.run(["sh", "-ec", '''
         . ./_build/app.env
         $APP_CC -c tests/desktop/fault.c -o "$1/fault.o"
-        tools/build-app.sh --emit "$APP_LANG" src sys.home.main > "$1/home.c"
+        "$APP_LANG" build src sys.home.main > "$1/home.c"
         $APP_CC -c "$1/home.c" -o "$1/home.o"
         $APP_LD -Wl,--wrap=cell_event_next $APP_OBJS "$1/home.o" "$1/fault.o" -o "$1/home.elf"
         $APP_OBJCOPY -O binary "$1/home.elf" "$1/home.bin"

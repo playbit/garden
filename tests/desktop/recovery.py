@@ -50,7 +50,7 @@ def build(private):
         . ./_build/app.env
         $APP_CC -c tests/desktop/fault.c -o "$1/fault.o"
         for app in compositor home; do
-            tools/build-app.sh --emit "$APP_LANG" src "sys.$app.main" > "$1/$app.c"
+            "$APP_LANG" build src "sys.$app.main" > "$1/$app.c"
             $APP_CC -c "$1/$app.c" -o "$1/$app.o"
             $APP_LD -Wl,--wrap=cell_event_next,--wrap=cell_event_peek $APP_OBJS "$1/$app.o" "$1/fault.o" -o "$1/$app.elf"
             $APP_OBJCOPY -O binary "$1/$app.elf" "$1/$app.bin"

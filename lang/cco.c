@@ -168,7 +168,9 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
         frame_field(em, ctype_val(em, fr->result, cb), "result");
     }
     root_params(em, g);
-    ebuf_printf(&em->decls, "static void co_%s(struct g_co* co);\n", rn);
+    /* A root contains every suspending call inlined into its state machine.
+     * Favor size here and leave ordinary functions at the SDK's -O2. */
+    ebuf_printf(&em->decls, "static void co_%s(struct g_co* co) __attribute__((minsize));\n", rn);
     eline(em, "");
     eline(em, "static void co_%s(struct g_co* co) {", rn);
     em->indent++;

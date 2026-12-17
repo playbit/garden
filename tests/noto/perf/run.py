@@ -94,7 +94,7 @@ def build_cells(src, app, entries):
         output = OUT/name
         output.mkdir(exist_ok=True)
         with (output/"cell.c").open("wb") as file:
-            subprocess.run([ROOT/"tools/build-app.sh", "--emit", BUILD/"lang", src,
+            subprocess.run([BUILD/"lang", "build", src,
                             f"tests.colorperf.{name}.main"], stdout=file, cwd=ROOT, check=True)
         subprocess.run([BUILD/"app-backend", "--direct", BUILD/"app.env",
                         output/"cell.c", output], cwd=ROOT, check=True)
