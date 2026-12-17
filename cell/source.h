@@ -119,7 +119,10 @@ enum source_ap_op {
 #define SOURCE_EXPORT_PUBLIC 0x100
 #define SOURCE_BUILD_PINNED \
     0x200 /* BUILD: checked installed or on-demand closure at the source hash in where */
-/* BUILD_PINNED derives the entry name from the closure. Leave name empty.
+/* HASH with BUILD_PINNED checks the retained entry at where. Name must
+ * identify its single, non-generic parameter declaration. Return the code
+ * hash and that declaration's source hash as two hex words. */
+/* BUILD with BUILD_PINNED derives the entry name from the closure. Leave name empty.
  * RUNTIME builds sys.runtime at where and returns its hex digest on OUT.
  * LINK returns the executable's 32-byte digest on OUT for START. A named
  * program may select a runtime digest in other. Empty uses the active SDK. */

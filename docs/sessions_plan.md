@@ -78,6 +78,13 @@ flowchart LR
    state as a blank sheet. Missing source, an unsupported argument or
    invalid state leaves the file intact.
 
+For **New Drawing**, try [`sourceof`](lang_plan.md#source-identity-in-g)
+in the G caller that chooses the default opener. Test removing the
+moving-name lookup, code comparison and saved source/code pair used
+to rediscover that choice. Still retain the closure and check the
+declared argument before supplying a grant. **Open** and **Duplicate**
+keep the file's selected hash even when a newer default is available.
+
 ## Identity and state
 
 | Question | Proposed answer for Sketch |
@@ -126,6 +133,14 @@ the drawing. Before handing off a grant, prepare the exact `entry`.
 Stop if the opener is unavailable or incompatible. The test launcher's
 static `sketch.file.start` can only open files selected for its own
 retained Sketch revision. A valid session prefix alone is insufficient.
+
+[Drawings in Home](running.md#drawings-in-home) retains
+[`sketch.window.main`](../src/sketch/window.g) for New Drawing. This
+entry takes [`std.open_file.OpenFile`](../src/std/open_file.g), runs
+`sketch.open_file` in its own cell as a coroutine and connects the view
+to the drawing. Home can therefore open a different program's file
+without knowing the drawing protocol. The direct Sketch fixture below
+uses its own entry and a Sketch-specific argument.
 
 [Sketch](../src/sketch/file.g) opens an empty payload as a blank sheet.
 The first save adds a private drawing version byte (1), then up to

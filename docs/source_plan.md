@@ -117,6 +117,29 @@ wrapper and dynamic packing until a concrete use cannot be served by
 a conventional entry or an ordinary G adapter. No parallel manifest,
 provider registry or protocol identifier scheme is needed for this trial.
 
+## Checking source identity
+
+**Prototype.** Use [`sourceof`](lang_plan.md#source-identity-in-g) in a
+small creator of [session files](sessions_plan.md#opening-a-session-file).
+Compare directory builds, an imported graph and a shared closure with
+no original tree available. All three must produce the first digest
+from `lang graph STORE hash WHERE NAME`. The first digest from
+`lang hash DIR NAME` covers the definition's text alone.
+
+| Change | Expected result |
+|---|---|
+| Edit an attached comment on a helper reached by the opener | The creator embeds a new `sourceof open_file` digest. Its code hash must change before cache lookup. The opener's code hash and ordinary `prog` value stay the same. |
+| Edit an unrelated definition | Reuse the consumer. |
+| Reference self or name two functions that refer to each other through `sourceof` | Match the stored identity of each member. |
+| Move the ref after launch | A running creator keeps its bound choice. Reopening an existing file uses its recorded choice. |
+
+Reuse the [source graph algorithm](../lang/source.c) for directory
+builds without a persistent store. Keep structural commits independent
+of code generation. Compare clean and warm build times, peak scratch
+space and emitted bytes with and without the expression. Check for
+extra whole-tree passes and fixed per-definition storage even in
+programs that never ask for source identity.
+
 ## Finding programs
 
 **Milestones 12–13.** [Open a program or a drawing](home.md#opening-work-and-programs)

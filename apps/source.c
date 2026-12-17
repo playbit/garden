@@ -1573,6 +1573,10 @@ static int request_fields(const struct source_request* q) {
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
+    if (q->kind == SOURCE_HASH && q->flags == SOURCE_BUILD_PINNED) {
+        flags = SOURCE_BUILD_PINNED;
+        u = F_WHERE | F_NAME;
+    }
     if (q->kind == SOURCE_BUILD) {
         if (q->flags & SOURCE_RUNTIME) {
             flags = SOURCE_RUNTIME | SOURCE_IF_ROOT;
@@ -1952,6 +1956,27 @@ static int shared_source(const struct source_request* q) {
         out_put(g->err, "source: no verified program pinned at this hash\n");
         return graph_end(g, 2);
     }
+    if (q->kind == SOURCE_HASH) {
+        /* share_walk checked this closure. Use the parameter's own resolved
+         * token: the executable's structural type has erased its name. */
+        struct checker*    ck = g->ck;
+        const struct node* fn = &g->u.nodes[ck->defs[ck->root].node];
+        if (program_arg(ck, ck->root) == TY_ERR || !fn->a || !g->u.nodes[fn->a].a)
+            return graph_end(g, 2);
+        const struct node* type = &g->u.nodes[g->u.nodes[fn->a].a];
+        uint32_t           d = names_full(ck, q->name);
+        if (type->kind != N_TNAME || !d || ck->defs[d].kind != D_TYPE || ck->defs[d].nvars
+            || g->u.tok_def[type->tok] != d)
+            return graph_end(g, 2);
+        const uint8_t* identity = graph_model_source(g, q->name);
+        if (!identity)
+            return graph_end(g, 2);
+        char code[65], argument[65];
+        graph_hex(ck->program_hash[ck->root], code);
+        graph_hex(identity, argument);
+        out_printf(g->out, "%s %s\n", code, argument);
+        return graph_end(g, 0);
+    }
     out_put(g->out, name);
     for (uint32_t i = 0; i < g->u.file_count; i++) {
         struct file* f = &g->u.files[i];
@@ -2126,11 +2151,14 @@ static int64_t run(const struct source_request* q) {
             return (q->flags & SOURCE_NAMESPACE)
                      ? graph_namespace(g, read_at, q->name)
                      : graph_show(g, read_at, q->name, q->columns);
-        case SOURCE_LIST:   return graph_list(g, read_at, q->name[0] != 0 ? q->name : NULL);
-        case SOURCE_FIND:   return graph_find(g, q->where, q->name);
-        case SOURCE_BUILD:  return source_build(g, q);
-        case SOURCE_CHECK:  return graph_check(g, read_at);
-        case SOURCE_HASH:   return graph_hash(g, q->where, q->name);
+        case SOURCE_LIST:  return graph_list(g, read_at, q->name[0] != 0 ? q->name : NULL);
+        case SOURCE_FIND:  return graph_find(g, q->where, q->name);
+        case SOURCE_BUILD: return source_build(g, q);
+        case SOURCE_CHECK: return graph_check(g, read_at);
+        case SOURCE_HASH:
+            if (q->flags == SOURCE_BUILD_PINNED)
+                return shared_source(q);
+            return graph_hash(g, q->where, q->name);
         case SOURCE_LOG:    return graph_log(g, q->where);
         case SOURCE_DIFF:   return graph_diff(g, q->where, q->other);
         case SOURCE_EXPORT: {

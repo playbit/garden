@@ -1339,6 +1339,55 @@ the ref name from the thread number (section 3).
 
 ### Opening work and programs
 
+[Drawings in Home](running.md#drawings-in-home) is a local first step.
+The G entry [sys.home.drawings.main](../src/sys/home/drawings.g)
+opens the regular Home with a file list and space for one Sketch view.
+It mounts a private, persistent `sys.fs` child under its own named store.
+Drawings and Desktop are directories on that volume, with room in this
+browser for 128 entries together. This entry can be replaced by a G
+launcher with a grant to an existing volume when one is available.
+
+Home reads only the common prefix of a [session](sessions_plan.md#opening-a-session-file).
+It looks up the selected directory entry by ID, following aliases under
+the current grant. The same handle supplies the kind, the full target
+FileRef, the revision and the source hash. Only an explicit open requests
+the program.
+
+```mermaid
+flowchart LR
+  Home -->|Look up Cove shortcut| FS[sys.fs]
+  FS -->|FileRef A, revision R, opening hash H| Home
+  Home -->|H and argument name| Source
+  Source -->|Code hash and declaration hash| Home
+  Home -->|OpenFile with A, R, H and grant for A| Program
+  Program -->|Recheck A, R and H before decoding| FS
+  Home -->|Scene endpoints| Program
+  Program -->|Private subscription| View
+  Program -->|View handle and save receipts| Home
+```
+
+[OpenFile](../src/std/open_file.g) supplies the selection, a file-scoped
+session and channels for opening a view and checking a save. The program
+checks the selection before reading its own data. It gives Home a cell
+handle for each view. Closing the input and waiting for that view lets
+the program finish its edits before Home checks the save. The program
+can give a fresh view to the same owner after a failure.
+
+**New Drawing** initially uses `sketch.window.main`. Home retains that
+source after matching the packaged code, checks the declaration against the
+`OpenFile` source hash built into Home and creates a header-only file.
+The same open path applies to creations and copies. An existing session selects its
+own opening hash. An unsupported declaration, missing pin or unavailable
+executable fails the open. This experiment supplies binaries in the boot
+recipe. A retained source alone does not supply a compiler.
+
+A duplicate copies the saved revision into an independent file. An alias
+can reuse the live view of its target. This launcher can release an idle
+owner after a successful close. Rolling up the window just omits the view
+from Home's scene. It keeps the same view, subscription and pen. Home
+draws the two fixed [frames](../src/sys/home/frame.g) and chooses which
+to show in full when they no longer fit side by side.
+
 **Proposed experience.** People organize their work as files. Programs
 give it behavior, cells perform the work and views present it.
 On my desktop I can start a new drawing with Sketch or open

@@ -130,7 +130,7 @@ fn fixture state ref sys.gateway.State, name str -> sys.saved_program.Hash = {
 fn launch state ref sys.gateway.State, hash arr 32 byte -> int = {
   use sys.gateway.service std.gateway
   var out = sys.gateway.Output { }
-  var q = gateway.AskSource { kind = gateway.MsgSource, op = gateway.SourceBuild, flags = service.source.PINNED | service.source.LINK }
+  var q = gateway.AskSource { kind = gateway.MsgSource, op = gateway.SourceBuild, flags = gateway.SOURCE_BUILD_PINNED | service.source.LINK }
   assert gateway.address (ref q) "" (sys.fs.shared.hex hash) "" ""
   var request = service.Request { kind = service.INIT_START }
   std.blit request.name[0..4] "game"
