@@ -219,6 +219,16 @@ even on a code hit. A comment can change code through `sourceof`.
 Measure contention and actual reuse on paired machines before enabling
 automatic preparation.
 
+#### Starting a prepared child
+
+Keep `prog T` and `spawn prog` unchanged. In the [G4 transition](source_plan.md#retiring-the-executable-catalog),
+lower a reachable start to one admission. Test literal and received
+values, a program naming itself and two programs starting each other
+with a decreasing count. A cycle of program references is legal even
+though function calls cannot recurse. If a missing program requires a
+wait, evaluate its argument once, preserve moved handles across the
+wait and release them exactly once on refusal or cancellation.
+
 #### Share physical pages where it pays
 
 Keep the [fixed runtime page](../cell/runtime/runtime.ld.S) small. Moving

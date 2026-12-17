@@ -29,20 +29,18 @@ the closure after the filesystem retains every exported blob.
 [Cold boot, lifetime and storage comparison](measurements/immutable-executables.md)
 · [Disposable replay](../tools/immutable-study/README.md)
 
-**Experiment alongside [portable builds](sharing_plan.md#two-installation-experiment).**
-Compare today's [private binary Spaces](store.md#the-binary-cache) with
-keeping the same bytes in local immutable blob storage. Can a verified
-executable view reuse the payload, retention and collection machinery?
-Keep executable admission and page permissions with their existing
-owners. Possessing a blob grants no right to run it. Preserve the
-privacy of unpublished builds.
+Keep [private binary Spaces](store.md#the-binary-cache) and file bodies
+under their own collectors and preserve both durable layouts. The
+filesystem can start from a private record before any service runs.
+Its 64-byte descriptor shifts the payload off the executable page
+boundary. Sharing record implementation where useful does not require
+aliasing a body between owners or converting installations.
 
-Start the filesystem itself from retained content with no running file
-or network service. Measure allocated bytes, copies, hashing, cold boot,
-launch and shared pages. Interrupt publication, collect while a reader
-and a running cell share bytes, then release each independently. Count
-the paths that could be deleted. Preserve existing installations and
-keep this comparison independent of any new disk format.
+Share verified immutable image bytes across [live starts](system.md#executable-lifetime).
+Keep each selection's child bindings and private asset grants separate.
+[Transfer](sharing_plan.md#two-installation-experiment) can use ordinary
+blobs. Possession alone cannot authorize a start. Preserve filesystem
+recovery without a running file or network service.
 
 ## 7. Share an encrypted filesystem between accounts
 

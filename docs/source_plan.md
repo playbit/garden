@@ -122,36 +122,18 @@ returns the argument declaration's source hash and P. On a later
 [Source](../apps/source.c), which can search pins, main, drafts and
 old commits to rediscover the function Home just chose.
 
-### Three parallel experiments
+**Keep checked facts with the live pin.** Reuse the checked association
+between H, declaration and P. On a miss [build the pinned snapshot](source-build.md#selecting-a-runtime).
+Check pin validity, authority, expected declaration and target even on
+a hit. An admitted reference for the matching selection can serve
+repeated launches. Keep it out of Home. A source pin alone need not
+keep executable RAM resident. Obtain fresh file grants for each open.
 
-Use disposable prototypes. Agree on what stays fixed through a start.
-Defer a public API, new stored format and changes to the boot ABI.
-
-1. **What must persist?** Start with a flat table of reachable P to B
-   bindings and an entry. Compare retaining immutable versions of the
-   [authenticated rows](store.md#the-binary-cache) and linking immutable
-   child results. Reuse existing dependency and content information.
-   If hashing a selection, include the format, entry, unambiguous
-   bindings and required content in canonical order. Change one worker
-   in a desktop and a small map. Count bytes read, written, shared,
-   transferred and held by one surviving child, including unrelated
-   siblings. Measure cold boot. Replace cache rows, collect, remove
-   access to the build service and its cache key and boot both retained
-   choices. Reject incomplete or conflicting selections.
-2. **What must stay live?** Give Bedrock an already verified choice
-   and run the [catalog removal tests](#retiring-the-executable-catalog).
-   Use existing builds in memory. Establish ownership across spawn,
-   abandonment, parent exit and delayed child start independently of
-   the durable encoding.
-3. **What can a warm open skip?** Keep the verified relation from H to
-   declaration, P and prepared result. On a miss try the [pinned build](source-build.md#selecting-a-runtime)
-   from that same snapshot. On reuse still check the live pin, caller's
-   authority, expected declaration and target. Aim for zero full graph
-   walks and compiler jobs on warm reopen. Compare [cold, warm and
-   offline launches](measurements/retained-launch.md) under both key
-   policies. Move main, change only a comment, drop the pin, supply
-   the wrong declaration and collect between preparation and start.
-   Keep the old view on refusal. Preserve callers that know only P.
+The [checked launch study](measurements/checked-launch.md) avoided
+full walks and compiler jobs on warm reopen. Preserve those results
+without its side table or permanent publication. Test a moved main,
+comment edit, changed dependency, dropped pin and wrong declaration
+under both cache key policies. Preserve the previous view on refusal.
 
 ### Acceptance
 
@@ -187,60 +169,71 @@ provider registry or protocol identifier scheme is needed for this trial.
 
 ## Retiring the executable catalog
 
-Implement [executable lifetime](system.md#executable-lifetime) alongside
-[G4 desktop launches](#remaining-work).
-Baseline the [current one-binding rule](source-build.md#where-a8g-and-g2-meet).
-Always refuse conflicting bytes for P within one selection. Test whether
-separately approved selections can coexist with different B for the same
-P. Audit every lookup by P alone, including a program received as data,
-before narrowing the rule. Never substitute one selection for another.
+**G4 production sequence.** Implement [executable lifetime](system.md#executable-lifetime)
+for ordinary launches and [installed roots](#separating-the-root-from-the-foundation).
+Capacity should depend on live resources and the size of a selection,
+independent of how many programs have run since boot.
 
-**Correctness test.** Keep a parent alive with a prepared child it
-has yet to start. Run 30 distinct other revisions in succession, collect
-and start the child. Repeat from a fresh profile with 40 revisions to
-cross the 32-entry catalog limit. Check each launch and the delayed
-child's actual result. A cache listing and a successful harness exit can
-both hide a refused start. With sufficient live resources, both runs
-must succeed regardless of how many earlier revisions have exited.
+1. **Prepare one selection.** Resolve authenticated [direct edges](../apps/source.c)
+   once into the [flat table](system.md#prepared-programs). Validate
+   index bounds, kinds, exact content, runtime, asset bindings and one
+   B per P within this selection. Reject incomplete choices and conflicts.
+   For eager loading recover P from verified G trailers and keep the
+   lookup in memory. Exercise self references, two programs that name
+   each other and a diamond with a shared worker. Bound work by unique
+   entries and edges. Keep the experiments' limits and encodings out of
+   the ABI. Audit P-only lookups before allowing different B for the
+   same P in concurrent selections.
+2. **Hand off a live entry.** Use an internal reference to the selection
+   and entry, separate from the image Memory. Start with verified resident
+   dependencies. Count owners per entry. Revisit reachability only at
+   first acquisition and last release of each entry. Reuse live images and selections
+   without rereading, copying or sealing them again. Account for backing,
+   metadata, private assets and mappings. Preserve the charge while another
+   owner remains. Move managed starts and their descendants together.
+   Replace [init's publication copy](../apps/init.c) and the second
+   global lookup with admission from the reference.
+3. **Start a known child in one operation.** Resolve bare P within
+   the caller's selection in [child admission](../bedrock/cell.c).
+   Skip [unconditional pre-resolution](../lang/cco.c). Report an
+   absent binding before consuming attachments. Only that miss may
+   suspend for dynamic preparation. Preserve the evaluated value and
+   rebuild any [runtime scratch](../lang/crtbedrock/spawn.c) after a
+   wait. Never retry a refused admission.
+4. **Move boot and bare tests.** Have [G bootstrap](../src/sys/bootstrap.g)
+   and managed startup open the same selection and start the root once.
+   Drop the starter's temporary hold. No child should need a serving
+   first cell, network or compiler to start a prepared dependency.
+   Replace boot-line enrollment and asset setup by catalog index.
+   Delete the global program array, lookup, masks, retries,
+   `PROGRAM_PUBLISH` and `PROGRAM_ASSETS` with their last users.
+   Preserve the [public blob catalog](source-build.md#executables-with-blob-constants).
+5. **Retire privileged resolution.** Move remaining dynamic misses
+   to an explicitly supplied service. Remove `PROGRAM_RESOLVE`,
+   the boot request, [queue reservation](cells_plan.md#23-retire-global-exit-reporting)
+   and dedicated runtime wait state when ordinary Channel waits cover
+   their callers. A fixed installation can omit the resolver.
 
-1. **Start from a reference.** Compare reclaiming catalog entries with
-   passing a verified reference directly from preparation to child
-   admission. Reuse independent start's immutable image checks where
-   possible. Try restricted use of Memory before adding an object kind.
-   Keep the representation internal. Prove a fabricated trailer, wrong
-   runtime, wrong type or substituted asset table cannot authorize a
-   start. Exercise a dropped reply, caller exit and concurrent starts.
-2. **Keep delayed starts possible.** Prebuild a worker, start its
-   parent, discard the edit session, collect and start the worker late.
-   Repeat with collection between preparation and admission and with
-   a surviving child. Compare marking from live references with holding
-   the existing build closure for its users. Preserve content and runtime
-   edges, private asset charges and filesystem recovery. Avoid a second
-   dependency graph in Bedrock.
-3. **Remove managed publication.** Return the reference instead of
-   acknowledging publication and [looking up P again](../bedrock/cell.c).
-   Retire [init's](../apps/init.c) publication copy and the
-   [collector's mirror](../apps/init_build.h) once live roots replace it.
-   Move dynamic resolution to a supplied service. Remove the privileged
-   program request and its [queue reservation](cells_plan.md#23-retire-global-exit-reporting)
-   with their last users.
-4. **Remove boot publication.** Supply the [staged closure](system.md#booting-a-staged-system-offline)
-   to the root and descendants. Boot and start a late child without
-   Source, a compiler, network or a serving first cell. Preserve offline
-   rollback and existing pinned systems. Replace bare test enrolment,
-   then delete the program table, publish, resolve and per-index asset
-   operations, masks and retries. Keep the [public blob catalog](source-build.md#executables-with-blob-constants).
-5. **Measure reuse.** Compare no resident cache with a bounded cache
-   that can drop its own references while cells run. Check shared code
-   pages on concurrent starts. Remove [pool inspection](../apps/init.c)
-   where no remaining consumer needs it.
+**Collection.** Trace retained selections by exact content, including
+runtime and asset edges. Live resident holds can survive eviction of
+the build rows. Remove the [publication mirror](../apps/init_build.h)
+and its marking rule as those owners move. Keep marks for ordinary
+pins and legacy readers. Before deferring image loads, prove the
+backing remains available after collection without a running service.
+Compare the charge of unused children against first-use cost before
+adding paging or a cache of otherwise unused selections.
 
-Run 1,000 distinct revisions sequentially while retaining two early
-cells, then exceed the current 16 resident image slots concurrently with
-adequate resources. Isolate unrelated limits. Track peak and final live
-bytes, charges, handles, copies, lock time, cold and repeated start cost,
-retirement and compiler jobs. Explain any growth with launch history.
-Compare against the existing 32-entry limit and [offline baseline](measurements/g4-install.md).
+**Release checks.** Use the [lifetime study](https://github.com/playbit/garden/pull/419)
+as a control. Keep two early cells while starting 30, 40 and 1,000
+distinct revisions in succession. Collect, then check the delayed
+worker's actual result. Exceed 16 concurrent images with sufficient
+resources. Run two approved choices with identical entry bytes and
+different workers side by side. Test a received P, refusal outside the
+reachable set, parent exit, cancellation, abandoned replies and
+collection between preparation and start. Check every final charge.
+Measure cold and repeated starts, copies, seals, lock time, peak and
+final bytes and compiler jobs. Compare [offline boot](measurements/g4-install.md)
+and verify asset access after filesystem recovery.
 
 ## Finding programs
 
@@ -393,24 +386,21 @@ and [same-owner checks](../apps/init.c) until the transition is proven.
 [Foundation upgrades](machines_plan.md#upgrading-a-foundation) require
 separate approval.
 
-1. Prepare the same map source on two compatible foundations. Move the
-   Bedrock dependency from the G declaration into checked preparation.
-   Bind the result to the exact entry, programs, runtime and assets.
-   Keep the native Source pin in the desktop during this experiment.
-   Check privileged recipients independently.
-   Show that each launch keeps the intended Bedrock through readiness.
-2. Retain H and the [ordinary prepared program](system.md#prepared-programs)
-   for each root. Keep the first cell with its foundation. Compare
-   today's three blocks and separate previous header with small
-   references to selected, confirmed and previous builds plus the attempt
-   count per retained foundation. Keep a prepared but unselected build
-   alive through review, collection and offline return. Release abandoned
-   preparations. Refuse stale approval, including reuse of a boot location.
-3. Measure boot reads, bytes written per choice, retained bytes and
-   failure behavior. Keep the boot path independent of the compiler.
-   Prove how existing v2 and v3 installations can still start and return
-   under the [stored data contract](store.md). No format change is implied
-   by this experiment.
+1. Verify the actual running Bedrock and first cell through readiness.
+   The [foundation study](measurements/foundation-root.md) ran the same
+   G root on two compatible foundations. Move the Bedrock dependency
+   from ordinary G declarations into checked preparation. Preserve the
+   native Source pin and independent checks for privileged recipients.
+2. Retain H and the [same selection](#retiring-the-executable-catalog)
+   used for ordinary start. Keep confirmed, next and previous choices
+   and the attempt count with their foundation. A candidate survives
+   review and collection until selected or abandoned. Recheck approval
+   against the complete result even when the entry image is unchanged.
+3. Preserve [v2 and v3 recovery](store.md#the-boot-space) and offline
+   return. Where older verified records lack direct edges, conservatively
+   retain the complete recorded choice for its users. Do not invent
+   edges or grant new access. Verify old readers and rollback before
+   changing any durable layout. Measure reads, writes and retained bytes.
 
 #### Remaining work
 
@@ -426,7 +416,7 @@ working during the switch. Freeze the desktop `Services` record.
 | The installed Garden can [prepare a missing root](system.md#reusable-boot-media) on demand and cold boot with an asset absent from the image | [Mac composition of preparation VMs](../host/macos/cli/sourceboot.swift) and the requirement to ship the full compiler and asset bundle in ordinary boot. Keep first setup and independent recovery reachable. |
 | G callers [launch and reopen](system.md#replace-a-view) packaged clients and `garden start … client` across display loss | C init's desktop snapshot, stop-all loop, client replay and dependence on [global exits](cells_plan.md#23-retire-global-exit-reporting) for these clients. Keep shared filesystem recovery. |
 | The launcher keeps the checked H through admission | Repeated closure walks and history searches for an already selected function |
-| Managed and offline starts hold [verified program references](#retiring-the-executable-catalog) | Publication copies, privileged resolution and the boot-wide executable table |
+| Managed and offline starts hold [verified program references](#retiring-the-executable-catalog) | [Publication, the boot-wide table and privileged resolution](#retiring-the-executable-catalog) as each loses its last caller |
 | The installed G first cell delivers restricted grants directly and the desktop wires its own services | Special desktop handoffs, role lines for new boots, obsolete fixtures and finally [C init](../apps/init.c) |
 
 - **Desktop.** Repeat [draft launch](#run-a-draft-locally) and
