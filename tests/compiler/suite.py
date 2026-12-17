@@ -620,6 +620,7 @@ def run(compile):
     required.update(("lang.build_lend", "lang.check_conc", "lang.build_placement"))
     required.update(("lang.build_send_link", "src.tests.link_bench.main"))
     required.update(("src.tests.typed_memory.main", "src.tests.ping.main"))
+    required.update(("lang.build_counts", "lang.build_vchan"))
     required.update(catalog.CASES)
     required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))

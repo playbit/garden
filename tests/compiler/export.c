@@ -185,6 +185,7 @@ enum intrinsic {
     SELECT_RECORD,
     CHECK_LINKS,
     FIXED_CHANNEL = 110,
+    ARRAY_CHANNEL = 111,
     RECORD_MOUNT = 125,
     RECORD_STAGE,
     RECORD_EDIT,
@@ -1652,6 +1653,10 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             return depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
                 && record(w, e, BUILTIN, type, CHANNEL_PAIR, 1);
         if (!shared && elem != TY_INT) {
+            if (ck->types[elem].kind == TY_ARR && depth <= SYS_CHANNEL_DEPTH
+                && fixed_message(w, ck->types[elem].a))
+                return record(w, e, LITERAL, INT, 0, depth)
+                    && record(w, e, BUILTIN, type, ARRAY_CHANNEL, wire_type(w, elem));
             if (!fixed_message(w, elem))
                 return false;
             return record(w, e, LITERAL, INT, 0, depth)

@@ -307,7 +307,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   }
   let dst = aggregate.slot f s 16
   let payload = aggregate.address f s dst 8
-  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL || op.id == input.FIXED_CHANNEL then {
+  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL || op.id == input.ARRAY_CHANNEL || op.id == input.FIXED_CHANNEL then {
     if op.id == input.FIXED_CHANNEL then put s (aggregate.literal f s p.table.types[op.imm].size)
     if !invoke f s symbol (if op.id == input.FIXED_CHANNEL then 2 else 1) input.STR then return false
     let tx = take s

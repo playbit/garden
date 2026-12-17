@@ -570,7 +570,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   }
   if id >= input.SEND_BYTES && id <= input.SEND_RAW then return tasks.wire_bytes f s p op
   if id == input.SELECT_RECORD || id == input.SEND_RECORD || id == input.RECV_RECORD || id >= input.RECV_FLAT && id <= input.SEND_PACKED then return tasks.message f s p op
-  if id == input.SPLIT_MAILBOX || id == input.WAIT_CELL || id == input.FIXED_CHANNEL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
+  if id == input.SPLIT_MAILBOX || id == input.WAIT_CELL || id == input.ARRAY_CHANNEL || id == input.FIXED_CHANNEL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_RECEIVED then return tasks.lower f s p op
   if p.unpack != 0 then {
     let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.BLIT || id == input.SHA || id == input.AES || id == input.READ_BYTES || id == input.ATOMIC_LOAD || id == input.MEM_WRITE
     if read && !holder.unpack f s p (s.count - 1) then return false

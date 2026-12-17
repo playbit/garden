@@ -12,6 +12,17 @@ fn read inbox rchan Parcel -> int = {
 }
 
 fn main = {
+  -- The second transferable queue needs more slots than remain
+  -- in the private arena. Both queues must enforce the wire limit.
+  let first, left = channel arr byte 16
+  let second, right = channel arr byte 16
+  var big = arr 4001 byte
+  assert !send first (copy big[0..4001])
+  assert !send second (copy big[0..4001])
+  try send first (copy big[0..4000])
+  try send second (copy "two")
+  assert (try recv left).len == 4000
+  assert (try recv right).len == 3
   let tx, rx = channel Parcel 1
   var p = Parcel { 19, 19, true }
   try send tx p

@@ -74,6 +74,10 @@ struct ends {
 /* Include the eight-byte header in the stride, as in lang/crt.c.
  * Fixed payloads need no stored length. */
 static _Alignas(8) uint8_t arena[CO_CHANNEL_BYTES_MAX];
+/* Variable arrays have a separate arena. Reserve a complete slot for
+ * each transferable message and keep the element count with its data. */
+enum { ARRAY_SIZE = 8 + SYS_MSG_MAX };
+static uint8_t*       arrays;
 static struct channel channels[CO_CHANNELS_MAX + 1];
 static struct task    tasks[CO_FRAMES_MAX + 1];
 static struct queue   runnable;
@@ -618,7 +622,7 @@ static void cancel(uint32_t id) {
 
 /* First fit among the live ring buffers. Each collision skips at
  * least one entire extent. Unbuffered channels consume no slots. */
-static uint32_t reserve(uint32_t count) {
+static uint32_t reserve(uint32_t count, bool array) {
     uint32_t start = 0;
     for (uint32_t round = 0; round <= CO_CHANNELS_MAX; ++round) {
         if (start + count > sizeof arena)
@@ -626,7 +630,9 @@ static uint32_t reserve(uint32_t count) {
         uint32_t next = start;
         for (uint32_t i = 1; i <= CO_CHANNELS_MAX; ++i) {
             const struct channel* ch = &channels[i];
-            uint32_t              end = ch->start + ch->capacity * ch->stride;
+            if ((ch->size == ARRAY_SIZE) != array)
+                continue;
+            uint32_t end = ch->start + ch->capacity * ch->stride;
             if ((ch->readers || ch->writers) && ch->start < start + count && end > next)
                 next = end;
         }
@@ -634,11 +640,15 @@ static uint32_t reserve(uint32_t count) {
             return start;
         start = next;
     }
+    if (array)
+        return UINT32_MAX;
     fail("channel: no room for the declared buffer\n");
 }
 
+struct ends app_wire_channel(int64_t depth);
+
 struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
-    cell_assert(size <= SYS_MSG_MAX);
+    cell_assert(size <= SYS_MSG_MAX || size == ARRAY_SIZE);
     uint32_t stride = size ? 8 + ((size + 7u) & ~7u) : 16;
     if ((uint64_t)capacity > sizeof arena / stride)
         fail("channel: buffer exceeds G_CHANNEL_BYTES_MAX bytes\n");
@@ -649,6 +659,9 @@ struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
         fail("channel: more than G_CHANNELS_MAX channels live at once\n");
     struct channel* ch = &channels[id];
     uint32_t        n = (uint32_t)capacity;
+    uint32_t        start = n ? reserve(n * stride, size == ARRAY_SIZE) : 0;
+    if (start == UINT32_MAX)
+        return app_wire_channel(capacity);
     cell_assert(ch->generation != UINT32_MAX);
     *ch = (struct channel){
         .generation = ch->generation + 1,
@@ -657,9 +670,36 @@ struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
         .capacity = n,
         .size = size,
         .stride = stride,
-        .start = n ? reserve(n * stride) : 0
+        .start = start
     };
     return (struct ends){ handle(TX, id, ch->generation), handle(RX, id, ch->generation) };
+}
+
+struct ends app_array_channel(int64_t capacity) {
+    cell_assert((uint64_t)capacity <= SYS_CHANNEL_DEPTH);
+    if (capacity && !arrays) {
+        arrays = cell_pool_run(CO_CHANNEL_BYTES_MAX / SYS_PAGE_SIZE);
+        if (!arrays)
+            fail("channel: no RAM for variable slots\n");
+    }
+    return app_fixed_channel(capacity, ARRAY_SIZE);
+}
+
+/* A short array may end at the last mapped byte of a data stack.
+ * Read just its count and the bytes present, never a whole slot. */
+static void copy_value(void* dst, const void* src, uint32_t size) {
+    if (size == ARRAY_SIZE) {
+        uint64_t len;
+        memcpy(&len, src, sizeof len);
+        cell_assert(len <= SYS_MSG_MAX);
+        size = (uint32_t)len + 8;
+    }
+    memcpy(dst, src, size);
+}
+
+static uint8_t* slot_at(struct channel* ch, uint32_t index) {
+    uint8_t* base = ch->size == ARRAY_SIZE ? arrays : arena;
+    return base + ch->start + index * ch->stride;
 }
 
 struct ends app_channel(int64_t capacity) {
@@ -705,7 +745,7 @@ static bool match(int64_t h, uint64_t* word) {
                     /* The parked frame stays live until the copy finishes.
                      * Neither peer can run between this and ready. */
                     bool sender = kind_of(h) == TX;
-                    memcpy(
+                    copy_value(
                         (void*)(uintptr_t)(sender ? *word : a.word),
                         (const void*)(uintptr_t)(sender ? a.word : *word),
                         size);
@@ -966,8 +1006,8 @@ static int wire_send(struct channel* ch, uint64_t word, bool select) {
 
 static void buffer_word(struct channel* ch, uint64_t word) {
     cell_assert(ch->count < ch->capacity);
-    uint8_t* slot = arena + ch->start + (ch->head + ch->count) % ch->capacity * ch->stride;
-    memcpy(
+    uint8_t* slot = slot_at(ch, (ch->head + ch->count) % ch->capacity);
+    copy_value(
         slot, ch->size ? (const void*)(uintptr_t)word : &word, ch->size ? ch->size : sizeof word);
     ++ch->count;
 }
@@ -995,8 +1035,9 @@ static int try_recv(int64_t rx, uint64_t* word) {
         return wire_recv(ch, word);
     int64_t tx = handle(TX, index_of(rx), ch->generation);
     if (ch->count) {
-        uint8_t* slot = arena + ch->start + ch->head * ch->stride;
-        memcpy(ch->size ? (void*)(uintptr_t)*word : word, slot, ch->size ? ch->size : sizeof *word);
+        uint8_t* slot = slot_at(ch, ch->head);
+        copy_value(
+            ch->size ? (void*)(uintptr_t)*word : word, slot, ch->size ? ch->size : sizeof *word);
         ch->head = (ch->head + 1) % ch->capacity;
         --ch->count;
         /* A parked sender implies a full queue. Refill the vacated slot. */
@@ -1703,7 +1744,7 @@ static int64_t send_record(
         return 0;
     }
     if (ch && ch->size) {
-        cell_assert(!lo && !hi && !table);
+        cell_assert(size <= SYS_MSG_MAX && !lo && !hi && !table);
         if (select) {
             cell_assert(size == ch->size);
             int result = try_send(h, (uintptr_t)src, true);
@@ -1919,14 +1960,21 @@ int64_t app_recv_flat(int64_t h, uint8_t* dst, uint32_t size, const uint8_t* sch
  * belongs to the receiver's own stack, outside the payload. */
 int64_t app_send_bytes(int64_t h, const uint64_t* src) {
     struct channel* ch = channel_of(h, TX);
+    if (ch && ch->size == ARRAY_SIZE)
+        return *src <= SYS_MSG_MAX && app_fixed_send(h, src, ARRAY_SIZE);
     if (!ch || !ch->tx)
         return 0;
     if (*src > SYS_MSG_MAX)
-        fail("send: a message larger than SYS_MSG_MAX\n");
+        return 0;
     return app_send_packed(h, (const uint8_t*)(src + 1), (uint32_t)*src, 0, 0, NULL, 0);
 }
 
 int64_t app_recv_bytes(int64_t h, uint64_t* dst) {
+    struct channel* ch = channel_of(h, RX);
+    if (ch && ch->size == ARRAY_SIZE) {
+        *dst = 0;
+        return app_fixed_recv(h, dst, ARRAY_SIZE);
+    }
     struct sys_event e;
     while (receive(h, &e)) {
         if (e.ncaps) {

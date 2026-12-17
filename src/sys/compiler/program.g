@@ -88,6 +88,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.awaitparts = object.symbol obj "app_await_parts"
   p.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
   p.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
+  p.builtin[input.ARRAY_CHANNEL] = object.symbol obj "app_array_channel"
   p.builtin[input.FIXED_CHANNEL] = object.symbol obj "app_fixed_channel"
   p.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
   p.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"

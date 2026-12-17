@@ -178,6 +178,7 @@ const RECV_RECORD int = 91
 const SPLIT_MAILBOX int = 92
 const RECV_FLAT int = 93
 const FIXED_CHANNEL int = 110
+const ARRAY_CHANNEL int = 111
 const RECV_TYPED int = 94
 const SEND_PACKED int = 95
 const SEND_BYTES int = 96
@@ -439,7 +440,7 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
+  if id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_RECEIVED then {
     if id == WAIT_TASK && p.table.types[x.ty].pack == layout.OPTIONAL_PACK then {
       let payload = p.table.fields[p.table.types[x.ty].first + 1].ty
       if !tasks.words p.table payload || !backs p s.entry x.ty x.imm || !pop s CAP then return false

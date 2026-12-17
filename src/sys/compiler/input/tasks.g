@@ -103,10 +103,14 @@ fn wire_bytes s ref Check, t ref layout.Table, x Op -> bool = {
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == LEND || x.id == WAIT_LOAN then return x.imm == 1 && x.ty == (if x.id == LEND then CAP else UNIT) && pop s CAP
   if x.id >= SEND_BYTES && x.id <= SEND_RAW then return wire_bytes s t x
-  if x.id == FIXED_CHANNEL then {
+  if x.id == FIXED_CHANNEL || x.id == ARRAY_CHANNEL then {
     if !layout.valid t x.imm || !layout.valid t x.ty then return false
     let elem = t.types[x.imm]
-    if !elem.flat || elem.size < 1 || elem.size > 4000 || x.imm == INT then return false
+    if x.id == ARRAY_CHANNEL then {
+      if elem.kind != layout.SIZED then return false
+      let entry = t.types[layout.element t x.imm]
+      if !entry.flat || entry.size < 1 || entry.size > 4000 then return false
+    } else if !elem.flat || elem.size < 1 || elem.size > 4000 || x.imm == INT then return false
     let pair = t.types[x.ty]
     return pair.kind == layout.RECORD && pair.count == 2 && t.fields[pair.first].ty == CAP && t.fields[pair.first + 1].ty == CAP && pop s INT
   }
