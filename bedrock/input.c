@@ -30,6 +30,7 @@ struct device {
     int                  has_abs; /* a pointer: ABS_X and ABS_Y */
     int                  port; /* the host's input port: little-endian reports (docs/vzrun.md 1) */
     struct input_absinfo x, y;
+    int                  moved_x, moved_y; /* report in progress, main thread only */
 };
 
 struct port_event { /* a record on the port */
@@ -67,7 +68,6 @@ static uint32_t          height;
 static int32_t           pointer_x; /* the pointer, in pixels */
 static int32_t           pointer_y;
 static uint32_t          fraction_x, fraction_y;
-static int               moved; /* an axis changed since the last report */
 static int               said_no_holder;
 static struct input_keys held_keys; /* updated under the input lock */
 
@@ -338,12 +338,6 @@ static void say_record(const struct sys_input* r) {
     print_str(BEDROCK_STDERR, "\n");
 }
 
-void input_record(struct sys_input* r) {
-    bedrock_lock(); /* the holder changes under it, with the capability */
-    input_inject(r);
-    bedrock_unlock();
-}
-
 void input_inject(struct sys_input* r) {
     if (!bedrock_locked()) {
         bedrock_die("bug: an injected record without the lock");
@@ -399,29 +393,39 @@ static int32_t scaled(
     return (int32_t)(n / range);
 }
 
+/* An input report can span reads. A button or wheel before SYN_REPORT
+ * already carries the new axes. Publish them together with the record
+ * under the same lock as INPUT_WRITE and the script. */
+static void device_record(struct device* d, struct sys_input* r) {
+    bedrock_lock();
+    if (d->moved_x)
+        pointer_x = scaled(d->x.value, &d->x, width, d->port, &fraction_x);
+    if (d->moved_y)
+        pointer_y = scaled(d->y.value, &d->y, height, d->port, &fraction_y);
+    input_pointer(&r->x, &r->y);
+    input_inject(r);
+    bedrock_unlock();
+}
+
 static void event(struct device* d, const struct input_event* e, uint64_t now) {
     struct sys_input r;
     memset(&r, 0, sizeof r);
-    r.x = pointer_x;
-    r.y = pointer_y;
     r.time_ns = now;
     switch (e->type) {
         case EV_ABS:
             if (d->has_abs && e->code == ABS_X) {
-                pointer_x = scaled(e->value, &d->x, width, d->port, &fraction_x);
-                moved = 1;
+                d->x.value = e->value;
+                d->moved_x = 1;
             } else if (d->has_abs && e->code == ABS_Y) {
-                pointer_y = scaled(e->value, &d->y, height, d->port, &fraction_y);
-                moved = 1;
+                d->y.value = e->value;
+                d->moved_y = 1;
             }
             return;
         case EV_SYN:
-            if (e->code == SYN_REPORT && moved) {
-                moved = 0;
+            if (e->code == SYN_REPORT && (d->moved_x || d->moved_y)) {
                 r.kind = SYS_INPUT_MOVE;
-                r.x = pointer_x;
-                r.y = pointer_y;
-                input_record(&r);
+                device_record(d, &r);
+                d->moved_x = d->moved_y = 0;
             }
             return;
         case EV_KEY:
@@ -439,7 +443,7 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
             } else {
                 return; /* a key the table does not have */
             }
-            input_record(&r);
+            device_record(d, &r);
             return;
         case EV_REL:
             if (e->code == REL_WHEEL || e->code == REL_HWHEEL) {
@@ -456,7 +460,7 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
                                 ? -2147483647 - 1
                                 : (int32_t)v;
                 }
-                input_record(&r);
+                device_record(d, &r);
             }
             return;
         default: return; /* misc, led, repeat settings: not input */
@@ -511,8 +515,6 @@ static void port_read(struct device* d, uint64_t now) {
                 .kind = SYS_INPUT_KEY,
                 .code = h.code,
                 .value = h.value,
-                .x = pointer_x,
-                .y = pointer_y,
                 .logical = k.logical,
                 .text_size = k.text_size,
                 .time_ns = now
@@ -523,7 +525,7 @@ static void port_read(struct device* d, uint64_t now) {
             {
                 if (r.logical == 'v' && r.value == 1)
                     r.paste_ticket = k.ticket;
-                input_record(&r);
+                device_record(d, &r);
             }
         } else if (h.type == PORT_MARK) {
             if (d->have != sizeof(struct port_mark))

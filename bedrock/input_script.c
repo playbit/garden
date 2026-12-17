@@ -338,6 +338,7 @@ int input_script_readable(int64_t fd) {
     uint64_t now = bedrock_now_ns();
     while (next < count && start_ns + events[next].at_ns <= now) { /* Bound: the events */
         struct sys_input r = events[next].r;
+        bedrock_lock();
         if (r.kind == SYS_INPUT_MOVE) {
             input_pointer_set(r.x, r.y);
         } else {
@@ -346,7 +347,8 @@ int input_script_readable(int64_t fd) {
         r.time_ns =
             start_ns
             + events[next].at_ns; /* the script's time, not the delivery's: a replay is exact */
-        input_record(&r);
+        input_inject(&r);
+        bedrock_unlock();
         next++;
     }
     arm();
