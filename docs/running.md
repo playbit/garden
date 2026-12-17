@@ -1344,9 +1344,21 @@ Inspect** to select the original file in the browser.
 
 Use the arrow keys to move through the outline and expand or collapse
 folders. Double-click a folder or press Return on it to make it the
-window root. Click the title to choose an ancestor. **Up** goes to the
-parent. **Go** offers Back, Forward and shortcuts to My Garden, Drawings
-and Desktop. **View** can hide the sidebar or refresh the listing.
+window root. **Up** (⌘↑) widens the root by one level. Click the title
+to choose any ancestor. Both keep the same selection. **Go** offers
+Back, Forward and shortcuts to My Garden, Drawings and Desktop.
+**View** can hide the sidebar or refresh the listing.
+
+Select a drawing and choose **Open in New Window** to inspect it in
+a second browser rooted at its folder. The File menu also offers this
+command for folders. Up to three browsers can be open. Each has its
+own sidebar, selection and history (⌘[ and ⌘]). Browsers with the same
+root have numbered titles in the Window menu and on the desktop.
+**Reveal in Home** selects the same entry in the primary browser.
+During an unfinished edit there, **Return to Home** takes you back
+to the draft. Press ⌘O to open the selection or ⌘W to close the
+focused browser. A green dot marks files with an open view, including
+aliases to those files.
 
 With an open drawing selected, **Rename...** changes its name, including
 when it is an alias. **Make Alias...** puts a shortcut in Desktop.
@@ -1358,7 +1370,7 @@ The square zooms the window. Click it again to restore its size.
 Drag the title to move or the lower right corner to resize. The cross
 on a drawing saves and closes its view. The cross on My Garden closes
 the file list. Choose **Drawings** in Home's sidebar to reopen it.
-Use **Window** to switch between Home, My Garden and the open drawings,
+Use **Window** to switch between Home, browsers and open drawings,
 including when one covers the others. Use `drawings halt` to shut down.
 
 ### Sketch with two local views

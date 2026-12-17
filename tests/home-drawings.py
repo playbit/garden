@@ -80,6 +80,46 @@ def inspect(label):
     wait('"Open"')
 
 
+def separate_browser():
+    # The second browser starts with the same file in a narrower root.
+    # Changing its root and selection leaves My Garden's history alone.
+    def title(label):
+        wait(r'glyph-run at \d+,48 .*"' + label + '"')
+
+    def selected(label):
+        return len(re.findall(r'glyph-run at \d+,81 .*"' + label + '"', garden("tree")))
+
+    click("Open in New Window")
+    title("Drawings")
+    assert selected("Cypress Cove") == 2
+    click("File")
+    click("Open in New Window")
+    wait(r'"Drawings \(2\)"')
+    garden("input", "key 125 down", "key 17 down", "key 17 up", "key 125 up")  # ⌘W
+    time.sleep(.2)
+    assert '"Drawings (2)"' not in garden("tree") and selected("Cypress Cove") == 2
+    click("Summer House")
+    click("Up")
+    title("Personal")
+    assert selected("Cypress Cove") == selected("Summer House") == 1
+    click("Go")
+    click("Back")
+    title("Drawings")
+    click("Go")
+    click("Forward")
+    title("Personal")
+    click("Reveal in Home")
+    assert selected("Summer House") == 2
+    click("Go")
+    click("Back")
+    assert selected("Cypress Cove") == selected("Summer House") == 1
+    click("Window")
+    click("Personal")
+    click("File")
+    click("Close Window")
+    assert selected("Cypress Cove") == 1 and selected("Summer House") == 0
+
+
 def open_drawing(label):
     inspect(label)
     garden("input", "key 28 down", "key 28 up")
@@ -249,13 +289,15 @@ def run(out, tree):
     assert '"File Systems"' not in garden("tree")
     click("Drawings", first=True)
     click("Personal")
-    wait('"Aliases"')
+    wait(r'glyph-run at \d+,48 .*"Personal"')
+    wait('"0 items"')  # Widen the root without changing the selection.
     click("Go")
     click("Back")
     wait('"0 items"')
     click("Go")
     click("Forward")
-    wait('"Aliases"')
+    wait(r'glyph-run at \d+,48 .*"Personal"')
+    wait('"0 items"')
     click("Go")
     click("My Garden")
     wait('"Your first drawing"')
@@ -320,6 +362,8 @@ def run(out, tree):
     assert canvases() == [live, house]
     wait('"Revision"')
     garden("shot", "-f", out / "inspect.png")
+    separate_browser()
+    assert canvases() == [live, house]
     click("Open")
     assert capture("back") == cove and canvases() == [house, live]
     tap(150, 56)

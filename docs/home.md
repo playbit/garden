@@ -1350,15 +1350,18 @@ opens the file browser. Home uses one of the seven scene slots. Up to
 six drawings can each have a window, an input stream and an owner.
 Other scene clients share those six slots.
 A window keeps its position, size, zoom and pen as focus moves.
-The browser and Home window can move independently of the drawings.
-It mounts a private, persistent `sys.fs` child under its own named store.
+The browsers and Home window can move independently of the drawings.
+The launcher mounts a private, persistent `sys.fs` child under its own named store.
 Drawings and Desktop are directories on that volume, with room in this
 browser for 128 entries together. This entry can be replaced by a G
 launcher with a grant to an existing volume when one is available.
 
-The outline and inspector share a selection, separate from the window
-root and the frontmost drawing. The browser keeps 32 visits as pairs of root
-and selection. Directory entries are identified by file ID across
+Up to three file browsers share a catalog in Home's scene. Each owns
+its root, selection, outline, sidebar visibility, name field and 32
+visits. A visit records both the root and the selection. Widening the
+root leaves the selected file in the inspector. The window that issued
+a file operation receives its result even if focus changes in the
+meantime. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once. Running Cells
 and Sources lead to the existing cell inspector and source browser.

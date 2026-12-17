@@ -21,8 +21,8 @@ for mode in sys.argv[1:]:
         edit(
             "sys/home/files.g",
             (
-                "fn ask action Action = {",
-                "global began MonoTime\n\nfn ask action Action = {\n  began = monotime ()",
+                "fn ask pane ref Browser, action Action = {",
+                "global began MonoTime\n\nfn ask pane ref Browser, action Action = {\n  began = monotime ()",
             ),
         )
         if "after" in mode:
