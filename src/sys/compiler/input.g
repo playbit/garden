@@ -681,7 +681,15 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     return ty == UNIT && (p.general || p.quit > 0) && pop s INT
   } else if p.general && op == ROOT_START then {
     if s.entry != 1 || s.started || s.depth != 0 || s.height != 0 || ty != UNIT then return false
-    if if p.functions[1].n == 0 then x.imm != 0 else x.imm < 1 || x.imm > 3 then return false
+    let root = ref p.functions[1]
+    if root.n == 0 then {
+      if x.imm != 0 then return false
+    } else if root.params[0] == CAP then {
+      if x.imm < 1 || x.imm > 3 then return false
+    } else {
+      var slots = arr 8 int
+      if !tasks.grants p.table root.params[0] x.imm slots then return false
+    }
     p.direction = x.imm
     s.started = true
     return true
@@ -905,7 +913,7 @@ fn discover data str, p ref Program -> str = {
   }
   if p.count == 0 then return "unsupported entry signature"
   let root = ref p.functions[1]
-  if root.result != UNIT || root.n > 1 || root.n == 1 && root.params[0] != CAP then return "unsupported entry signature"
+  if root.result != UNIT || root.n > 1 then return "unsupported entry signature"
   validate data p
 }
 

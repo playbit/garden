@@ -23,10 +23,11 @@ FILES = {
 DEPENDENCIES = {"src." + name for name in (ROOT, "tests.prog_writer.main", "tests.prog_reader.main")}
 MESSAGES = "src.tests.compiler.messages.main"
 SENDERS = ("lang.build_bytes", "lang.build_named", "lang.build_order")
-SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair",
+SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair", "clicker",
           "surface_pointer", "bar_pointer", "image_churn")
 OFFER = "lang.build_mailbox"
-CASES = DEPENDENCIES | {OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, MESSAGES, *SENDERS}
+ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
+CASES = DEPENDENCIES | {*ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 
 
@@ -49,6 +50,7 @@ def run(directory, control=False):
     # Cross the compiler boundary in both directions. The same code
     # and boot digests must work for every independently linked child.
     versions = ("", ".control") if control else ("",)
+    entries(directory, versions)
     offers(directory, versions)
     services(directory, versions)
     scenes(directory, versions)
@@ -169,6 +171,18 @@ def byte_output(log, expected, fault):
     assert lines == expected, (expected, lines)
 
 
+def entries(directory, versions):
+    # The original caller supplies the receiver, an empty program
+    # and a byte argument. Cross the compiler boundary at spawn.
+    for variant in versions:
+        programs = [directory / f"{name}{variant}.bin" for name in ENTRY]
+        log = subprocess.check_output(
+            ["./run.sh", "incognito=1", "prog=_build/tests/entry_note.g.bin",
+             "prog=_build/tests/entry_empty.g.bin", *(f"prog={p}" for p in programs), "_build/tests/entry.g.bin"],
+            text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert "entry: three workers and empty entry passed" in log and "cell 0: exit 0:" in log, log[-2000:]
+
+
 def scenes(directory, versions, names=SCENES):
     for name in names:
         source = Path("src/tests", *name.split(".")).with_suffix(".g")
@@ -186,6 +200,12 @@ def scenes(directory, versions, names=SCENES):
                 text=True, stderr=subprocess.STDOUT, timeout=150)
             assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
             lines = [line for line in log.splitlines() if line.startswith(name.split(".")[0] + ":")]
+            if name == "clicker":
+                assert lines.pop() == expected[-1] and len(lines) == 16, lines
+                assert re.fullmatch(expected[0].replace("<ms>", r"\d+"), lines[0]), lines
+                assert lines[10:12] == ["clicker: key 30 down for node 16", "clicker: key 30 up for node 16"], lines
+                assert sum(line.startswith("clicker: pointer ") for line in lines) == 14, lines
+                continue
             if name == "frame_tails":
                 # The client checks ordered frame numbers and both ring
                 # tails. At least one INFO must overtake its first frame.

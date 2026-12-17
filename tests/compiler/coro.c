@@ -1577,6 +1577,44 @@ static int record_fields(
     return (int)n;
 }
 
+/* The compiler supplies either a data stack for arr byte (size 0)
+ * or a fixed record with plain fields and optional channel ends.
+ * Check all directions before importing the first attachment. */
+void app_grants(
+    const struct sys_boot_info* boot, uint8_t* dst, uint64_t size, uint64_t lo, uint64_t hi) {
+    if (!app_is_root(boot))
+        return;
+    if (boot->boot_cap)
+        fail("entry: wrong native peer\n");
+    const struct sys_event* e = cell_event_next();
+    if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint || e->size > SYS_MSG_MAX)
+        fail("entry: missing argument\n");
+    if (!size) {
+        uint64_t n = e->size;
+        if (e->ncaps)
+            fail("entry: unexpected attachments\n");
+        memcpy(dst, &n, sizeof n);
+        memcpy(dst + sizeof n, e->payload, n);
+        cell_event_done();
+        return;
+    }
+    uint16_t fields[SYS_MSG_CAPS];
+    int count = e->size == size ? record_fields(fields, lo, hi, e->payload, e->size, true) : -1;
+    if (count < 0 || (uint32_t)count != e->ncaps)
+        fail("entry: invalid program argument\n");
+    for (int i = 0; i < count; ++i) {
+        uint32_t want = (fields[i] & 3) == 1 ? SYS_ENTRY_WRITER : SYS_ENTRY_READER;
+        if ((int64_t)e->caps[i] <= 0 || ((e->entry_kinds >> (4 * i)) & 15) != want)
+            fail("entry: attachment kind or direction mismatch\n");
+    }
+    memcpy(dst, e->payload, size);
+    for (int i = 0; i < count; ++i) {
+        int64_t end = import_end(e->caps[i], (fields[i] & 3) == 1 ? TX : RX);
+        memcpy(dst + fields[i] / 8, &end, sizeof end);
+    }
+    cell_event_done();
+}
+
 struct layout;
 uint64_t app_pack(const struct layout*, uint32_t, void*, const void*);
 

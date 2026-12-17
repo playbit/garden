@@ -1404,6 +1404,33 @@ static uint32_t message_schema(struct checker* ck, uint32_t type, uint8_t* bytes
     return n;
 }
 
+static bool record_roles(struct writer* w, uint32_t type, uint32_t* shape, bool* checked) {
+    struct checker* ck = w->ck;
+    uint32_t        count = 0;
+    for (uint32_t f = fields(ck, type); f; f = ck->u->nodes[f].next) {
+        uint32_t           t = field_type(ck, f);
+        const struct type* field = &ck->types[t];
+        if (field->kind == TY_OPT)
+            field = &ck->types[field->a];
+        uint32_t role =
+            field->kind == TY_WCHAN   ? 1
+            : field->kind == TY_RCHAN ? 2
+            : field->kind == TY_CELL
+                    || (field->kind == TY_CAP && (field->a == CAP_MEMORY || field->a == CAP_SPACE))
+                ? 3
+                : 0;
+        if (role) {
+            if (count == SYS_MSG_CAPS)
+                return false;
+            *shape |= role << (2 * count++);
+        } else if (has_handle(w->st, t))
+            return false;
+        else if (!tinfo_get(w->st, t, 0)->plain)
+            *checked = true;
+    }
+    return true;
+}
+
 /* Fixed records can carry single handles and optional handles.
  * Their two-bit roles are in declaration order. No shape information
  * from the message selects a position to import into. */
@@ -1432,29 +1459,10 @@ static bool record_message(
     }
     if (ck->types[type].kind != TY_REC)
         return false;
-    uint32_t shape = 0, count = 0;
+    uint32_t shape = 0;
     bool     checked = false;
-    for (uint32_t f = fields(ck, type); f; f = ck->u->nodes[f].next) {
-        uint32_t           t = field_type(ck, f);
-        const struct type* field = &ck->types[t];
-        if (field->kind == TY_OPT)
-            field = &ck->types[field->a];
-        uint32_t role =
-            field->kind == TY_WCHAN   ? 1
-            : field->kind == TY_RCHAN ? 2
-            : field->kind == TY_CELL
-                    || (field->kind == TY_CAP && (field->a == CAP_MEMORY || field->a == CAP_SPACE))
-                ? 3
-                : 0;
-        if (role) {
-            if (count == SYS_MSG_CAPS)
-                return false;
-            shape |= role << (2 * count++);
-        } else if (has_handle(w->st, t))
-            return false;
-        else if (!tinfo_get(w->st, t, 0)->plain)
-            checked = true;
-    }
+    if (!record_roles(w, type, &shape, &checked))
+        return false;
     if (packed) {
         if (op == SELECT_RECORD)
             return false;
@@ -1471,6 +1479,26 @@ static bool record_message(
 
 static bool byte_message(struct checker* ck, uint32_t t) {
     return ck->types[t].kind == TY_ARR && ck->types[t].a == TY_BYTE;
+}
+
+/* A value entry uses the first message. The upper bits describe
+ * the same attachment slots as a channel receive. First-message
+ * imports also check the direction supplied by Bedrock. */
+static bool value_entry(struct writer* w, uint32_t type) {
+    uint32_t shape = 0;
+    if (!byte_message(w->ck, type)) {
+        const struct tinfo* info = tinfo_get(w->st, type, 0);
+        bool                checked = false;
+        if (w->ck->types[type].kind != TY_REC || info->shape != SH_FIXED || !info->size
+            || info->size > SYS_MSG_MAX || info->any_link || info->has_ref || info->has_slice
+            || !record_roles(w, type, &shape, &checked) || checked)
+            return false;
+        for (uint32_t roles = shape; roles; roles >>= 2)
+            if ((roles & 3) == 3)
+                return false;
+    }
+    w->direction = 4 + 16 * shape;
+    return true;
 }
 
 /* Evaluate the gift before taking a view of the bytes: the gift's
@@ -3639,19 +3667,17 @@ int export_program(
             out_put(ck->u->err, "unsupported native input: scrub requires fixed stack\n");
             return 1;
         }
+        w.st = st;
         uint32_t arg = program_arg(ck, ck->root);
         if (ck->types[arg].kind == TY_WCHAN || ck->types[arg].kind == TY_RCHAN)
             w.direction = ck->types[arg].kind == TY_WCHAN ? 1 : 2;
         else if (ck->types[arg].kind == TY_CAP && ck->types[arg].a == CAP_MAILBOX)
             w.direction = 3;
-        else if (arg != TY_UNIT) {
-            out_put(
-                ck->u->err,
-                "unsupported native input: expected unit, Mailbox or channel at entry\n");
+        else if (arg != TY_UNIT && !value_entry(&w, arg)) {
+            out_put(ck->u->err, "unsupported native input: unsupported entry argument\n");
             return 1;
         }
         w.hs = (void*)(passes + run_pass_bytes(RUN_BUILD) - sizeof *w.hs);
-        w.st = st;
         struct emitter* em = (void*)(co + 1);
         w.blobs = em->blobs;
         w.blob_count = blob_slots(ck, w.blobs);

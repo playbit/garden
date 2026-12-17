@@ -713,7 +713,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if !invoke f s p.builtin[input.REGISTER_BLOBS] 3 input.UNIT then return "asset registration"
   }
   if boot != 0 && !tasks.children f s p boot then return "child dispatch capacity"
-  if boot != 0 && p.direction != 0 then {
+  if boot != 0 && p.direction >= 4 then {
+    if !tasks.grants f s p boot then return "program value capacity"
+  } else if boot != 0 && p.direction != 0 then {
     put s boot
     put s (aggregate.literal f s p.direction)
     if !invoke f s p.argument 2 input.CAP then return "program argument capacity"
@@ -738,7 +740,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     let k = op.op
     if k == input.ENDFN then break
     if k == input.PARAM then {
-      if op.imm != 0 then {
+      if op.imm != 0 && boot == 0 then {
         put s s.path.slots[op.id]
         if !aggregate.stack f s p op.ty op.imm op.ty then return "stack parameter"
         s.path.slots[op.id] = take s

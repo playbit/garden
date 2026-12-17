@@ -61,6 +61,16 @@ fn fields t ref layout.Table, x Op, slots ref arr 8 int -> bool = {
   shape == 0
 }
 
+-- Value arguments have no native peer adapter. A fixed record
+-- can import a writer or reader only at a checked handle field.
+fn grants t ref layout.Table, ty int, direction int, slots ref arr 8 int -> bool = {
+  if direction < 4 || direction >= 16 * TYPE_RADIX || direction % 16 != 4 then return false
+  if t.types[ty].kind == layout.SIZED then return direction == 4 && layout.element t ty == BYTE
+  if !fields t { id = RECV_RECORD, imm = ty + TYPE_RADIX * (direction / 16) } slots then return false
+  for i in 0..slots.len { if slots[i] % 4 == 3 then return false }
+  true
+}
+
 -- A sized byte array carries its length on the data stack. Its
 -- wire representation omits that word. A raw gift is either an
 -- optional Memory or a checked writer, evaluated before the slice.

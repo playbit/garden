@@ -76,7 +76,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
   p.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
   p.ready = object.symbol obj "app_root_ready"
-  p.argument = object.symbol obj "app_argument"
+  p.argument = object.symbol obj (if p.direction >= 4 then "app_grants" else "app_argument")
   p.start = object.symbol obj "app_child"
   p.is_root = object.symbol obj "app_is_root"
   p.forkcell = object.symbol obj "app_cell_spawn"
@@ -147,7 +147,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   obj.bss = p.bss
   if p.catalog > 0 then {
     for i in 0..18 { store obj.catalog (8 * i) (input.read data (p.catalog + i)).imm }
-    if load u16 obj.catalog 74 != u16 (4 * p.direction) then return "wrong program direction"
+    if load u16 obj.catalog 74 != u16 (if p.direction >= 4 then 1 else 4 * p.direction) then return "wrong program direction"
     if !linker.metadata { program = obj.catalog[0..140] } then return "bad metadata"
   }
   if p.assets > 0 then {

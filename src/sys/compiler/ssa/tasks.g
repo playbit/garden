@@ -170,6 +170,31 @@ fn forkcell f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
 
 -- One 16-bit entry per checked field, zero terminated unless full.
 -- The layout limits each field offset to the 4,000-byte payload.
+fn attachments f ref Func, s ref Builder, slots ref arr 8 int = {
+  for i in 0..2 {
+    var word = 0
+    for j in 0..4 { word = word * 65536 + slots[i * 4 + 3 - j] }
+    put s (aggregate.literal f s word)
+  }
+}
+
+fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
+  let sig = ref p.functions[1]
+  let ty = sig.params[0]
+  let item = p.table.types[ty]
+  var slots = arr 8 int
+  if !input.tasks.grants p.table ty p.direction slots then return false
+  if item.kind == layout.SIZED then {
+    if !aggregate.stack f s p ty sig.destinations[0] (-1) then return false
+    s.path.slots[1] = take s
+  } else s.path.slots[1] = aggregate.slot f s item.size
+  put s boot
+  put s s.path.slots[1]
+  put s (aggregate.literal f s item.size)
+  attachments f s slots
+  invoke f s p.argument 5 input.UNIT
+}
+
 fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   var slots = arr 8 int
   let flat = op.id == input.RECV_FLAT
@@ -195,11 +220,7 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     put s (aggregate.address f s dst p.table.fields[result.first + 1].offset)
   }
   put s (aggregate.literal f s p.table.types[op.imm % input.TYPE_RADIX].size)
-  if !flat then for i in 0..2 {
-    var word = 0
-    for j in 0..4 { word = word * 65536 + slots[i * 4 + 3 - j] }
-    put s (aggregate.literal f s word)
-  }
+  if !flat then attachments f s slots
   if flat || typed then putwide s schema length
   if op.id == input.SEND_PACKED then holder.descriptor f s p (op.imm % input.TYPE_RADIX)
   let count = if flat then 4 else if typed then 6 else if op.id == input.SEND_PACKED then 7 else 5
