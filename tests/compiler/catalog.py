@@ -31,7 +31,8 @@ SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "moti
           "surface_pointer", "bar_pointer", "image_churn")
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
-CASES = DEPENDENCIES | {*ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
+DEVICES = ("lang.build_display", "lang.build_input")
+CASES = DEPENDENCIES | {*DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 
 
@@ -55,6 +56,7 @@ def run(directory, control=False):
     # and boot digests must work for every independently linked child.
     versions = ("", ".control") if control else ("",)
     entries(directory, versions)
+    devices(directory, versions)
     offers(directory, versions)
     services(directory, versions)
     scenes(directory, versions)
@@ -92,6 +94,26 @@ def run(directory, control=False):
                     lines.append(line)
             assert lines == expected, (paths, lines)
             print("program dependencies and refusals", *paths, flush=True)
+
+
+def devices(directory, versions):
+    script = directory / "button.input"
+    script.write_text("300 move 100 80\n500 down left\n")
+    for name in DEVICES:
+        source = Path(__file__).resolve().parents[2] / "lang/test" / (name[5:] + ".g")
+        expected = re.findall(r"^-- run: (.*)$", source.read_text(), re.M)
+        for variant in versions:
+            binary = directory / f"{name}{variant}.bin"
+            options = [f"input={script}"] if name == "lang.build_input" else ["frames=1"]
+            log = subprocess.check_output(["./run.sh", "incognito=1", "compositor=0", *options, binary],
+                                          text=True, stderr=subprocess.STDOUT, timeout=60)
+            assert ": fault:" not in log and "bedrock: cell 0: exit 0:" in log, log[-1600:]
+            output = log.partition("is the compositor: the Display and the Input\n")[2].partition("bedrock: cell 0: exit 0:")[0]
+            lines = [line for line in output.splitlines() if not line.startswith(("init:", "bedrock:"))]
+            assert lines == expected, (binary, lines)
+            if name == "lang.build_display":
+                assert "frame 1: 1280x800 sha256 507b566c3625f3a7" in log, log[-1600:]
+            print("device", binary, flush=True)
 
 
 def offers(directory, versions):

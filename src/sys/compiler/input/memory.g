@@ -23,3 +23,22 @@ fn valid s ref Check, table ref layout.Table, op Op -> bool = {
   if id == MAP_SLICE then return t == STR || item.kind == layout.SLICE
   item.kind == layout.VIEW && (id == MAP_TYPED || id == MEM_MAP && elem == BYTE)
 }
+
+-- Trust the device payload only as a plain value of its ABI size.
+fn device s ref Check, table ref layout.Table, op Op -> bool = {
+  if !layout.valid table op.ty then return false
+  if op.id == DISPLAY_FRAMES || op.id == INPUT_EVENTS then {
+    if op.ty != CAP || !layout.valid table op.imm then return false
+    let elem = table.types[op.imm]
+    return elem.kind == layout.RECORD && elem.flat && elem.size == (if op.id == DISPLAY_FRAMES then 24 else 240)
+  }
+  if op.id != DISPLAY_INFO && !pop s INT then return false
+  if !pop s CAP then return false
+  let item = table.types[op.ty]
+  if op.id == DISPLAY_MAP then return op.imm == 2 && item.kind == layout.VIEW && layout.element table op.ty == BYTE
+  if item.kind != layout.RECORD || item.count != 2 || table.fields[item.first].ty != BOOL then return false
+  let payload = table.fields[item.first + 1].ty
+  if op.id == DISPLAY_PRESENT then return op.imm == 2 && payload == INT
+  let mode = table.types[payload]
+  op.imm == 1 && mode.kind == layout.RECORD && mode.plain && mode.size == 40
+}

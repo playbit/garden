@@ -202,7 +202,12 @@ enum intrinsic {
     RECORD_DROP,
     RECORD_GRANT,
     RECORD_MAP,
-    MAIL_OFFER
+    MAIL_OFFER,
+    DISPLAY_INFO,
+    DISPLAY_MAP,
+    DISPLAY_PRESENT,
+    DISPLAY_FRAMES,
+    INPUT_EVENTS
 };
 enum kind {
     UNIT,
@@ -1624,6 +1629,29 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     const char*        name = sys_at(b)->name;
+    if (sys_at(b)->special == SB_DISPLAYINFO || sys_at(b)->special == SB_FRAMES
+        || sys_at(b)->special == SB_INPUTS)
+    {
+        uint32_t            t = ck->types[ck->ntype[e - nodes]].a;
+        const struct tinfo* info = tinfo_get(w->st, t, 0);
+        if (!fixed_message(w, t) || ck->types[t].kind != TY_REC)
+            return false;
+        if (sys_at(b)->special == SB_DISPLAYINFO) {
+            uint32_t d = e->b;
+            while (nodes[d].next)
+                d = nodes[d].next;
+            return info->plain && info->size == sizeof(struct sys_display_info) && expression(w, d)
+                && record(w, e, BUILTIN, type, DISPLAY_INFO, 1);
+        }
+        bool frames = sys_at(b)->special == SB_FRAMES;
+        return info->size == (frames ? 3 * sizeof(uint64_t) : sizeof(struct sys_input))
+            && record(w, e, BUILTIN, type, frames ? DISPLAY_FRAMES : INPUT_EVENTS, wire_type(w, t));
+    }
+    if (!strcmp(name, "std.display.map") || !strcmp(name, "std.display.present")) {
+        enum intrinsic op = !strcmp(name, "std.display.map") ? DISPLAY_MAP : DISPLAY_PRESENT;
+        return expression(w, e->b) && expression(w, nodes[e->b].next)
+            && record(w, e, BUILTIN, type, op, 2);
+    }
     if (sys_at(b)->special == SB_DECODE)
         return codec(w, e, type, 0, true);
     if (sys_at(b)->special == SB_PROG || sys_at(b)->special == SB_BINARY) {

@@ -585,7 +585,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     return true
   }
   if id == input.ENCODE || id == input.DECODE then return codec.lower f s p op
-  if id >= input.MEM_CREATE && id <= input.TRY_MAP then return memory.lower f s p op
+  if id >= input.MEM_CREATE && id <= input.TRY_MAP || id >= input.DISPLAY_INFO && id <= input.INPUT_EVENTS then return memory.lower f s p op
   if id >= input.BLIT && id <= input.FENCE then return bytes.lower f s p op
   if id == input.TRY_SEND || id == input.TRY_RECV then {
     guard f s (take s) true id
@@ -704,6 +704,12 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     for j in 0..sig.n {
       s.path.slots[j + 1] = aggregate.read f s (aggregate.address f s borrowed (16 * j)) PTR
       if layout.wide p.table sig.params[j] then s.path.slots[j + 1 + input.LOCALS] = aggregate.read f s (aggregate.address f s borrowed (16 * j + 8)) INT
+    }
+  }
+  if boot != 0 then for id in input.DISPLAY_FRAMES..input.INPUT_EVENTS + 1 {
+    if p.builtin[id] != 0 then {
+      put s (aggregate.literal f s 1)
+      if !invoke f s p.builtin[id] 1 input.UNIT then return "device startup"
     }
   }
   if boot != 0 && p.assets != 0 then {

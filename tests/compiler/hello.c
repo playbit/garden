@@ -283,6 +283,28 @@ struct app_view app_mem_map(int64_t handle, uint64_t stride, int64_t mode) {
     return (struct app_view){ p, (int64_t)(info.size / stride) };
 }
 
+struct app_view app_display_map(int64_t h, int64_t k) {
+    struct sys_mem_info info;
+    void*               p = (uint64_t)k > 1 ? NULL : cell_display_map(h, (uint32_t)k, &info);
+    return (struct app_view){ p, p ? (int64_t)info.size : 0 };
+}
+
+bool app_display_present(int64_t h, int64_t k, int64_t* out) {
+    int64_t n = (uint64_t)k > 1 ? SYS_E_INVALID : cell_display_present(h, (uint32_t)k);
+    if (n < 0)
+        return false;
+    *out = n;
+    return true;
+}
+
+bool app_display_info(int64_t h, uint8_t* dst) {
+    struct sys_display_info info;
+    if (cell_display_info(h, &info) != 0)
+        return false;
+    memcpy(dst, &info, sizeof info);
+    return true;
+}
+
 /* The cooperative scheduler owns the negative token range.
  * Only positive Bedrock capabilities cross the cell boundary. */
 int64_t app_local_drop(int64_t);

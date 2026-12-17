@@ -62,11 +62,12 @@ struct queue {
     uint32_t first, last;
 };
 struct channel {
-    uint32_t generation, writers, readers;
-    uint32_t start, capacity, head, count, stride, size;
-    int64_t  tx, rx;
-    bool     shared, credit, closed, stored, record, narrow, duplex, endpoints;
-    uint64_t saved;
+    uint32_t       generation, writers, readers;
+    uint32_t       start, capacity, head, count, stride, size;
+    int64_t        tx, rx;
+    bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
+    uint64_t       saved;
+    struct events* events;
 };
 struct ends {
     int64_t tx, rx;
@@ -808,6 +809,64 @@ static void deliver(int64_t h, const struct sys_event* e) {
     channels[i].stored = true;
 }
 
+/* Device channels exist from startup, before any initializer
+ * can drain the CQ. Reserve their overflow queues separately from
+ * the channel arena. The channel keeps one reference for life. */
+struct events {
+    int64_t  reader;
+    uint8_t* data;
+    uint32_t size, capacity, count, head;
+};
+static struct events frames, inputs;
+
+static int64_t event_reader(
+    struct events* q, uint8_t* data, uint32_t size, uint32_t capacity, bool start) {
+    if (!start)
+        return app_local_clone(q->reader);
+    cell_assert(!q->reader && capacity > 1);
+    *q = (struct events){
+        .reader = app_channel(0).rx, .data = data, .size = size, .capacity = capacity - 1
+    };
+    struct channel* ch = channel_of(q->reader, RX);
+    ch->events = q;
+    ch->shared = ch->record = true;
+    return q->reader;
+}
+
+int64_t app_display_frames(int64_t start) {
+    static uint8_t data[(SYS_CQ_ENTRIES - 1) * 24];
+    return event_reader(&frames, data, 24, SYS_CQ_ENTRIES, start);
+}
+
+int64_t app_input_events(int64_t start) {
+    static uint8_t data[(SYS_INPUT_QUEUE - 1) * sizeof(struct sys_input)];
+    return event_reader(&inputs, data, sizeof(struct sys_input), SYS_INPUT_QUEUE, start);
+}
+
+static void advance(struct events* q) {
+    cell_assert(q->count > 0);
+    memcpy(saved[index_of(q->reader)]->payload, q->data + q->head * q->size, q->size);
+    q->head = (q->head + 1) % q->capacity;
+    --q->count;
+}
+
+static void device_event(struct events* q, const struct sys_event* e) {
+    if (!q->reader || e->size != q->size || e->ncaps) {
+        retire(e);
+        return;
+    }
+    if (!channels[index_of(q->reader)].stored) {
+        deliver(q->reader, e);
+        return;
+    }
+    /* A slow reader loses the oldest record, as in g_bedrock_deliver. */
+    if (q->count == q->capacity)
+        advance(q);
+    uint32_t slot = (q->head + q->count) % q->capacity;
+    memcpy(q->data + slot * q->size, e->payload, q->size);
+    ++q->count;
+}
+
 int64_t app_local_drop(int64_t h) {
     enum kind kind = kind_of(h);
     if (kind == TASK) {
@@ -907,6 +966,10 @@ static uint32_t pending_count;
 /* A positive sequence has already entered Bedrock. Only WITHDRAW,
  * TAKEN or CLOSED can complete it. ROOM is solely a retry hint. */
 static void channel_event(const struct sys_event* e) {
+    if (e->kind == SYS_EVENT_FRAME || e->kind == SYS_EVENT_INPUT) {
+        device_event(e->kind == SYS_EVENT_FRAME ? &frames : &inputs, e);
+        return;
+    }
     uint64_t word = 0;
     if (e->size == sizeof word)
         memcpy(&word, e->payload, sizeof word);
@@ -980,7 +1043,7 @@ static void channel_event(const struct sys_event* e) {
 static int wire_recv(struct channel* ch, uint64_t* word) {
     notices();
     (void)pulls(); /* An earlier waiter receives first. */
-    if (!ch->stored && !ch->closed && !ch->credit) {
+    if (ch->rx && !ch->stored && !ch->closed && !ch->credit) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_CLOSED)
             ch->closed = true;
@@ -990,12 +1053,15 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
     }
     if (!ch->stored)
         return ch->closed ? 0 : -1;
-    ch->stored = false;
     if (ch->record) {
         cell_assert(selected[current] && *word == (uintptr_t)selected[current]);
         *selected[current] = *saved[ch - channels];
     } else
         *word = ch->saved;
+    if (ch->events && ch->events->count)
+        advance(ch->events);
+    else
+        ch->stored = false;
     return 1;
 }
 
@@ -1051,7 +1117,7 @@ static int try_recv(int64_t rx, uint64_t* word) {
     struct channel* ch = channel_of(rx, RX);
     if (!ch)
         return 0;
-    if (ch->rx)
+    if (ch->rx || ch->events)
         return wire_recv(ch, word);
     int64_t tx = handle(TX, index_of(rx), ch->generation);
     if (ch->count) {
@@ -1180,7 +1246,7 @@ void app_select_recv(int64_t h) {
 void app_select_typed(int64_t h) {
     if (h) {
         struct channel* ch = channel_of(h, RX);
-        cell_assert(ch && (ch->size || ch->rx));
+        cell_assert(ch && (ch->size || ch->rx || ch->events));
         if (ch->rx)
             ch->record = true;
         if (!selected[current])
@@ -1922,7 +1988,7 @@ int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t l
 
 static bool receive(int64_t h, struct sys_event* event) {
     struct channel* ch = channel_of(h, RX);
-    cell_assert(ch && ch->rx);
+    cell_assert(ch && (ch->rx || ch->events));
     ch->record = true;
     struct task* me = &tasks[current];
     if (me->selected) {
@@ -1932,7 +1998,7 @@ static bool receive(int64_t h, struct sys_event* event) {
             *event = *selected[current];
         return me->accepted;
     }
-    if (me->canceled && !ch->stored && !ch->closed && !ch->credit) {
+    if (ch->rx && me->canceled && !ch->stored && !ch->closed && !ch->credit) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_CLOSED)
             ch->closed = true;
@@ -1941,8 +2007,11 @@ static bool receive(int64_t h, struct sys_event* event) {
         notices();
     }
     if (ch->stored) {
-        ch->stored = false;
         *event = *saved[index_of(h)];
+        if (ch->events && ch->events->count)
+            advance(ch->events);
+        else
+            ch->stored = false;
         return true;
     }
     if (ch->closed)

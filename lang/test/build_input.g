@@ -20,9 +20,17 @@ type Record = rec
   more arr 160 byte,
   start u32,
   end u32
-type Boot = rec kind u32, input opt cap Input
+-- The Display and Input slots of sys_boot_message from init.
+type Boot = rec
+  kind u32,
+  header arr 252 byte,
+  display opt cap Display,
+  input opt cap Input,
+  unused arr 96 byte
 fn main boot rchan Boot = {
   let records = std.input.events Record
+  let first = try recv boot
+  assert first.display
   let m = try recv boot
   assert m.input
   for _ in 0..2 {
