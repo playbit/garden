@@ -605,9 +605,9 @@ do {
         for line in r.lines { say(line) }
         say("garden: " + r.line)
     case "run":
-        let words = rest.filter { $0 != "client" }
-        guard words.count == 1 || words.count == 2, rest.count - words.count <= 1 else { throw Failure("garden run <program> [<where>] [client]") }
-        let client = rest.count != words.count
+        let client = rest.count > 1 && rest.last == "client"
+        let words = rest.dropLast(client ? 1 : 0)
+        guard words.count == 1 || words.count == 2 else { throw Failure("garden run <program> [<where>] [client]") }
         let c = try connect(instance, probe: false)
         defer { close(c.fd) }
         if words.count == 1, let hash = try? parseHash(words[0]) {

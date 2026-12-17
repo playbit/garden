@@ -758,7 +758,7 @@ sequenceDiagram
   hash. A named table uses the existing parent-chain and word rule.
   Its Cell object, startup notification and resource share follow the
   function-spawn path, and Bedrock writes the child's slot and incarnation
-  to `index` and `incarnation`. [Program lookup](source.md#11-apps-what-a-person-or-an-agent-can-pick)
+  to `index` and `incarnation`. [Program lookup](source.md#11-finding-programs)
 - **A pristine copy of the binary.** Every cell's binary lives in a Memory
   object of Bedrock's, kept in `struct cell` with its size: `cell_create`
   loads the file into one at boot, and a root's `CELL_SPAWN` has one

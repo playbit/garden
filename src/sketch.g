@@ -1,4 +1,4 @@
-const APP App = App { name = "Sketch", about = "Draw with colored pens and pick up where you left off", main = prog main }
+-- Draw with colored pens and pick up where you left off.
 
 persist paper buffer drawing.Stroke
 

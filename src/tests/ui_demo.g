@@ -18,9 +18,6 @@
 -- run: ui_demo: on screen
 -- run: ui_demo: frame <n>: <r> records, <p> puts, <d> deletes
 
--- What a list of apps shows of this program, and the program.
-const APP App = App { name = "UI demo", about = "The kit's rows, scrolling, wrapped text and a field", main = prog main }
-
 fn main startup std.start.Grants = {
   use std.ui
   var grants = startup

@@ -12,9 +12,6 @@
 -- and garden halt.
 -- run: ui_assets: on screen
 
--- What a list of apps shows of this program, and the program.
-const APP App = App { name = "UI assets", about = "The kit's text and icons on screen", main = prog main }
-
 -- Exercise an outline's complete lifetime through the kit and compositor.
 fn main startup std.start.Grants = {
   use std.ui

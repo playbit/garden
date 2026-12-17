@@ -668,7 +668,7 @@ static int fold_field(struct checker* ck, uint32_t f, uint32_t ft, uint32_t v, u
     }
 }
 
-/* A constant of a rec (docs/source.md 11): each field of the rec a scalar,
+/* A constant of a rec (docs/lang.md 2): each field of the rec a scalar,
  * a buffer n byte or a prog T, and the value a construction of it, checked
  * as any construction is but that a buffer n byte field takes a string
  * (X_CONST, lang/call.c check_cons); then each field folded, a scalar as a

@@ -18,9 +18,6 @@
 -- run: ... one line per pointer and key message of tests/clicker.input
 -- run: clicker: 14 pointer messages, 2 key messages; on: 16
 
--- What a list of apps shows of this program, and the program.
-const APP App = App { name = "Clicker", about = "Twelve rects that turn on and off at a click", main = prog main }
-
 fn main startup std.start.Grants = {
   use std.scene
   let ring = try memcreate scene.RING_SIZE

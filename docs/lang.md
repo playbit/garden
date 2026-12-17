@@ -366,7 +366,7 @@ fn each n int, body (fn int) = { for i in 0..n { body i } }
   `n` bytes, or `prog f`, respectively. Named construction may omit fields
   with a zero value. The compiler lays out the record as `encode` would and
   checks its computed sizes, alignments and offsets against C. Emitting a record constant in
-  executable code is `E036`. [App entries](source.md#11-apps-what-a-person-or-an-agent-can-pick)
+  executable code is `E036`.
 - **Persistent root.** `persist name T` declares durable state with a zero
   initial value. [Persistent roots](#persistent-roots)
 
@@ -2018,7 +2018,7 @@ name is needed. Targets spawned by the same parent under the same word
 can successively write the same child table, including when the program value
 arrived as data and the caller supplied no bindings. A caller can give the
 target an explicit word to select its table. A function which can itself
-spawn a program needs a name so it can start a named descendant. [Program lookup](source.md#11-apps-what-a-person-or-an-agent-can-pick)
+spawn a program needs a name so it can start a named descendant. [Program lookup](source.md#11-finding-programs)
 
 | Naming rule | Consequence |
 |---|---|
@@ -2354,7 +2354,6 @@ the leading `@`.
 | `lang check src` | Check the whole tree, including unused definitions and emit-time restrictions on each program. Print definition and program counts. |
 | `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips stack, coroutine and emission checks. |
 | `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |
-| `lang apps src [record]` | Browse App declarations or check the selected record and print its target and code hash. |
 | `lang cursor` | Answer [cursor](#the-cursor) requests on stdin, one line each on stdout. |
 | `lang cursor src` | Cut every definition of the tree at each token's end and middle and each line's end, and print how many cuts were judged wrong. Status 1 when any was. |
 
@@ -2540,7 +2539,6 @@ names following `after` are local to the named namespace.
 | `conflicts session` | List `both`, `deleted` or `rebound` by name, including namespace comment conflicts and base/ours/theirs hashes. Writing the conflicted name clears it. |
 | `log where`, `diff where where` | Log follows first parents (lower hash first on a merge). Diff lists added, removed or changed definitions and namespace-only changes to order or comments. |
 | `show where name [columns]`, `list where [namespace]`, `find where name [--refs]`, `check where`, `hash where [name]` | Without a name, hash prints the root of the source tree. Graph listings prefix definition heads with their stored source hashes. Graph hash prints that hash, the code hash (or `-`) and the name. The directory hash command prints the text hash in its first column. |
-| `apps where [record]` | List [App declarations](source.md#11-apps-what-a-person-or-an-agent-can-pick) by full name or check one and prefix it with its function name and code hash. |
 
 The source-graph specification defines session transactions, conflict
 resolution and mirror behavior in full. [Operations](source.md#6-the-operations) · [Merge](source.md#5-history-sync-and-merge) · [Mirror](source.md#7-the-mirror)

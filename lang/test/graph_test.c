@@ -17,7 +17,7 @@
  * bare name, which the graph stores in full. References only go to
  * definitions made before, so a cycle needs a move onto a name that a
  * stale reference holds. Some definitions are programs, "fn <name> = exit
- * (<k> + @<full name> () ...);", and some are apps (docs/source.md 11),
+ * (<k> + @<full name> () ...);", and some are historical application records,
  * constants of the root namespace's App, which each tree holds from its
  * start and which no write takes away: "const <Name> @App = @App { name =
  * ..., about = ..., main = prog @<a program> };", or with main left out,

@@ -10,9 +10,6 @@
 -- at rest. It stays until the instance halts.
 -- run: gallery: on screen
 
--- What a list of apps shows of this program, and the program.
-const APP App = App { name = "UI Gallery", about = "What the UI library draws, a page a feature", main = prog main }
-
 fn main startup std.start.Grants = {
   use std.ui
   var grants = startup
