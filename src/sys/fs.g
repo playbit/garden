@@ -382,6 +382,8 @@ fn checkclose scope int, f ref Handle, info ref std.fs.FileInfo, first ref int -
   fs.Ok
 }
 
+-- The local group's SYNC waits for a store generation that includes
+-- this blob. A pinned journal still needs the blob durable first.
 fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str, gate ref membership.journal.Gate -> std.fs.Reply = {
   use std.fs membership.journal
   let f = ref files[i]
@@ -421,7 +423,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
       if let p = preparation.pin then info.descriptor = p.descriptor else info.descriptor = fs.blobinfo f.size created now (sha256 stages[i][0..f.size])
       info.blob = sha256 info.descriptor
     } else {
-      let sealed = sealstage i info sync now preparation
+      let sealed = sealstage i info (sync && journal.current.pinned) now preparation
       if sealed != fs.Ok then return fs.Reply { status = sealed }
     }
   }
