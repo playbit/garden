@@ -212,6 +212,7 @@ fn fits t int, x int -> bool = {
 -- The caller supplies the permitted signatures and import bindings.
 -- A pair contains two integers and occupies two argument slots.
 type Signature = rec
+  scrub bool,
   stacks int,
   task_name int,
   destinations arr 4 int,
@@ -235,6 +236,7 @@ type Global = rec
   slot int
 
 type Program = rec
+  scrub_call int,
   catalog int,
   spaces int,
   space_len int,
@@ -717,6 +719,8 @@ fn globals data str, p ref Program -> bool = {
 
 -- Discover signatures before checking calls, including forward calls.
 -- Names are data for diagnostics only. A call always uses a numeric ID.
+-- 128 is outside the static stack count and smaller than every
+-- private run. A scrub call must execute on the main stack.
 fn discover data str, p ref Program -> str = {
   if data.len < 8 || load u32 data 0 != 0x3147304e then return "bad checked input header"
   let n = count data
@@ -780,8 +784,11 @@ fn discover data str, p ref Program -> str = {
     p.count = x.id
     push p.functions Signature { }
     let sig = ref p.functions[x.id]
-    if x.imm < 0 || x.imm > STACKS * 256 + STACKS || x.imm % 256 > STACKS || x.imm != 0 && (x.imm < 256 || x.id == 1) then return "bad coroutine stacks"
-    sig.stacks = x.imm
+    sig.scrub = x.imm == 128
+    if !sig.scrub then {
+      if x.imm < 0 || x.imm > STACKS * 256 + STACKS || x.imm % 256 > STACKS || x.imm != 0 && (x.imm < 256 || x.id == 1) then return "bad coroutine stacks"
+      sig.stacks = x.imm
+    }
     sig.start = i
     sig.result = x.ty
     var j = i + 2 + (name.id + 7) / 8
@@ -789,11 +796,13 @@ fn discover data str, p ref Program -> str = {
       let param = read data j
       if param.op != PARAM then break
       if sig.n == sig.params.len || !layout.valid p.table param.ty then return "unsupported parameter"
+      if sig.scrub && !layout.wide p.table param.ty && p.table.types[param.ty].kind != layout.REF then return "bad scrub parameter"
       if sig.n < 4 then sig.destinations[sig.n] = param.imm
       sig.params[sig.n] = param.ty
       sig.n = sig.n + 1
       j = j + 1
     }
+    if sig.scrub && (x.id == 1 || sig.n == 0 || sig.result != BOOL) then return "bad scrub signature"
   }
   if p.count == 0 then return "unsupported entry signature"
   let root = ref p.functions[1]

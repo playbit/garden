@@ -2892,7 +2892,9 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     w->start = ck->u->toks[fn->tok].off;
     w->statement = 1;
     w->top = fn->c;
-    if (!fn->c || fn->flags || !record(w, fn, FN, result, id, w->stack_plan[id - 1]))
+    bool scrub = w->program && fn->flags == NF_SCRUB;
+    if (!fn->c || (fn->flags && !scrub)
+        || !record(w, fn, FN, result, id, scrub ? 128 : w->stack_plan[id - 1]))
         return false;
     if (w->program) {
         uint32_t tok = ck->defs[d].tok;
@@ -3047,6 +3049,26 @@ static int catalog(struct writer* w, char* passes) {
     return 0;
 }
 
+/* cell_scrub_call erases down to SYS_STACK_BOTTOM. Only the main task
+ * runs there. Reject calls on private task stacks, including transitive
+ * ones, until they have a matching stack boundary. Callees precede callers. */
+static bool scrub_on_task(const struct checker* ck, const struct stacks* st) {
+    bool scrub[GNODES_MAX] = { 0 };
+    for (uint32_t i = 0; i < st->order_count; i++) {
+        uint32_t            g = st->order[i];
+        const struct gnode* gn = &ck->gnodes[g];
+        scrub[g] = gn->kind == G_FN && (ck->u->nodes[ck->defs[gn->def].node].flags & NF_SCRUB);
+        for (uint32_t e = gn->edges; e; e = ck->edges[e].next) {
+            if (scrub[ck->edges[e].to]) {
+                if (ck->edges[e].go)
+                    return true;
+                scrub[g] = true;
+            }
+        }
+    }
+    return false;
+}
+
 int export_program(
     struct checker* ck,
     char*           passes,
@@ -3069,6 +3091,10 @@ int export_program(
         struct co*     co = (void*)(st + 1);
         if (native_validate((void*)(co + 1), ck, st, co))
             return 1;
+        if (scrub_on_task(ck, st)) {
+            out_put(ck->u->err, "unsupported native input: scrub requires fixed stack\n");
+            return 1;
+        }
         uint32_t arg = program_arg(ck, ck->root);
         if (ck->types[arg].kind == TY_WCHAN || ck->types[arg].kind == TY_RCHAN)
             w.direction = ck->types[arg].kind == TY_WCHAN ? 1 : 2;

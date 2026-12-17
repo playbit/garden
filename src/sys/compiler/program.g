@@ -36,6 +36,12 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
   p.builtin[input.RANDOM] = object.symbol obj "app_random"
   p.builtin[input.ERASE] = object.symbol obj "cell_erase"
+  for id in 1..p.count + 1 {
+    if p.functions[id].scrub then {
+      p.scrub_call = object.symbol obj "cell_scrub_call"
+      break
+    }
+  }
   p.builtin[input.SHA] = object.symbol obj "sha256"
   p.builtin[input.AES] = object.symbol obj "aes_encrypt"
   p.builtin[input.GHASH] = object.symbol obj "ghash_multiply"

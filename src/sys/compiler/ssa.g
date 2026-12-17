@@ -470,6 +470,28 @@ fn extend pool ref Pool, n int = {
   for _ in pool.bytes.len..pool.n + n + 8 { push pool.bytes (byte 0) }
 }
 
+-- Pack borrowed arguments above the runtime's scrub boundary. The body
+-- receives the pack in x0. Its frame and every transitive callee are
+-- scrubbed by the runtime, then we erase the pack in the caller's frame.
+fn scrub_call f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let first = s.count - op.imm
+  if first < 0 then return false
+  let size = op.imm * 16
+  let frame = aggregate.slot f s size
+  for j in 0..op.imm {
+    let i = first + j
+    aggregate.store_value f s (aggregate.address f s frame (j * 16)) s.stack[i]
+    if s.extra[i] != 0 then aggregate.store_value f s (aggregate.address f s frame (j * 16 + 8)) s.extra[i]
+  }
+  s.count = first
+  put s (emit f s { op = ENTRY, ty = PTR, imm = op.id })
+  put s frame
+  if !invoke f s p.scrub_call 2 input.BOOL then return false
+  put s frame
+  put s (aggregate.literal f s size)
+  invoke f s p.builtin[input.ERASE] 2 input.UNIT
+}
+
 -- CALL uses an argument range (a,b), a symbol (c) and incoming memory
 -- (d). A non-void call produces both its value and a memory projection.
 fn invoke f ref Func, s ref Builder, callee int, n int, ty int -> bool = {
@@ -632,7 +654,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   var size = 0
   var resultaddr = 0
   var srcsize = 0
-  if app then {
+  var borrowed = 0
+  if app && p.functions[entry].scrub then {
+    borrowed = emit f s { op = ARG, ty = PTR, imm = 0 }
+  } else if app then {
     let sig = ref p.functions[entry]
     var slot = 0
     for j in 0..sig.n {
@@ -657,6 +682,13 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   var boot = 0
   if p.general && entry == 1 then boot = emit f s { op = ARG, ty = PTR, imm = 0 }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  if borrowed != 0 then {
+    let sig = ref p.functions[entry]
+    for j in 0..sig.n {
+      s.path.slots[j + 1] = aggregate.read f s (aggregate.address f s borrowed (16 * j)) PTR
+      if layout.wide p.table sig.params[j] then s.path.slots[j + 1 + input.LOCALS] = aggregate.read f s (aggregate.address f s borrowed (16 * j + 8)) INT
+    }
+  }
   if boot != 0 && p.assets != 0 then {
     put s boot
     put s (emit f s { op = DATA, ty = PTR, imm = 0 })
@@ -782,6 +814,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if !tasks.forkcell f s p op then return "cell spawn"
     } else if k == input.SPAWN then {
       if !tasks.start f s p op then return "coroutine spawn"
+    } else if k == input.CALL && p.functions[op.id].scrub then {
+      if !scrub_call f s p op then return "scrub call capacity"
     } else if k == input.CALL then {
       var args = op.imm
       if layout.aggregate p.table op.ty then {

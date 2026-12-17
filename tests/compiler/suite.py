@@ -592,6 +592,7 @@ def run(compile):
     required.update(("lang.build_packed", "lang.build_enum_tags", "lang.build_enum_u32_fields"))
     required.update(("lang.build_bare_cons", "lang.build_opt_cons", "lang.build_holders", "lang.build_optfield",
                      "lang.build_in", "lang.build_global_handles", "lang.build_typed_map"))
+    required.add("lang.scrub")
     required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))
     required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
     required.update(("lang.build_blank", "lang.suspends", "lang.stacks_sinks", "tree.tree_full.cc.a.b.main",

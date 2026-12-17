@@ -338,7 +338,34 @@ def global_limits(compile):
             assert not checked.stat().st_size
 
 
+def scrub(compile):
+    path = BUILD / "scrub.in"
+    subprocess.run([BUILD / "export", "--program", "lang/test/scrub.g", path], check=True)
+    data = path.read_bytes()
+    funcs = [8 + i * 16 for i in range(struct.unpack_from("<I", data, 4)[0]) if data[8 + i * 16] == 1]
+    assert [data[i + 8] for i in funcs] == [0, 128, 128]
+    for offset, value, reason in ((funcs[0] + 8, 128, "bad scrub signature"),
+                                  (funcs[1] + 8, 2, "bad coroutine stacks"),
+                                  (funcs[1] + 49, 1, "bad scrub parameter")):
+        bad = bytearray(data)
+        bad[offset] = value
+        compile(bad, reason)
+    code = compile(data)
+    assert b"cell_scrub_call\0" in code and b"cell_erase\0" in code
+
+    # An ordinary call nested under spawn coro uses a private stack.
+    private = BUILD / "scrub_task.g"
+    private.write_text('scrub fn secret text str -> bool = text.len > 0\n'
+                       'fn indirect = { assert secret "a" }\n'
+                       'fn worker = indirect ()\n'
+                       'fn main = { let t = spawn coro worker (); try await t }\n')
+    result = subprocess.run([BUILD / "export", "--program", private, path], capture_output=True)
+    assert result.returncode == 1 and b"scrub requires fixed stack" in result.stderr
+    assert not path.stat().st_size
+
+
 def greeting(compile):
+    scrub(compile)
     global_limits(compile)
     mapped_root(compile)
     assets(compile)
