@@ -642,22 +642,33 @@ come from the build. Edit the entry in Source like any other function.
 Run `python3 tests/installed-garden.py` on its own in this checkout.
 The test rebuilds the image and runner manifest. Another VM starting
 during that rebuild can lose access to the compiler.
-It selects an edited entry, moves `main` again, saves a draft and checks
-the selected build and all three revisions across two boots.
+It populates a disposable profile on the checkout boot before staging the
+desktop. A trial slot runs without the personal display or filesystem
+grants. Activation opens the original data. The test then selects an edited
+entry, moves `main` again, saves a draft and checks two installed boots
+and a return to the checkout.
 
-**Keep existing profiles on `./run.sh dev`.** The test also boots the
-checkout roles on this same test disk with networking and the host agent
-off. These differences prevent a transparent switch.
+**Keep existing profiles on `./run.sh dev`.** Use a compatible foundation,
+compiler grant and profile key throughout this exercise.
 
-| What you open | Checkout roles | Installed desktop |
-|---|---|---|
-| Home conversations | Independent Home under its binary path | [Named child](system.md#two-ways-to-start-a-program) under `#system`. The checkout thread reappears on a checkout boot. |
-| Source and independently started programs | Source uses `source`. The test starts a counter under `visits`. | The same Source graph and counter reopen under the same labels. |
-| Blobs and local model | The filesystem serves uploaded blobs. The model can start when its weights are available. | Neither role is wired. A checkout blob outside the retained catalog is unavailable here. |
-| Operator and Home | Home can request program starts. | The verified operator can start programs and choose a build. Home can inspect, edit Source, preview drafts and suggest a commit. The managed desktop also starts the vault. |
+| What you open | What the test checks |
+|---|---|
+| Conversations | Write in Home on each boot and read both threads back on the checkout. |
+| Source | Preserve commits, `upstream` and drafts from both boots. The selected build stays independent of edits. |
+| Independent program | The same counter reports 1, 2 and 3 under `visits` and independently 1 and 2 under `other`. |
+| Files | Read a checkout blob outside the retained catalog and return with a second blob written on the installed desktop. |
+| [Drawings](#drawings-in-home) | A separate test selects `prog home.drawings.session` in the same root and compares the canvas pixels in both directions. |
 
-[Drawings in Home](#drawings-in-home) uses a separate entry and named
-filesystem. Neither boot above verifies that workspace.
+The installed desktop starts the vault and lets Home request disposable
+previews and suggest a commit. The verified operator retains named starts.
+The local model is still available only on the checkout boot.
+
+Review the whole desktop before activation. Installed programs can read
+and write the [granted data](source.md#desktop-services-and-authority),
+including during a first boot before confirmation. Returning to a previous
+program leaves those writes in place. A trial slot opens `#display`
+separately. Earlier named-child data also stays separate. There is no
+migration between stores.
 
 Start with an **empty disposable profile** outside the guest share. Keep
 its `disk.img` and [build-cache key](source-build.md#the-private-compiler-endpoint)
@@ -714,8 +725,11 @@ the same profile and name. Keep the foundation and compiler grants
 compatible. To [update source](#update-development-source) separately,
 use `garden src` for this instance in place of `devsrc`.
 
-For a one-off trial, halt first and use `garden boot offscreen=1 service=0
-network=0 system="$desktop"`. A foreground `garden boot background=1
+For a one-off trial, check `garden roots` before halting. Only use
+`garden boot offscreen=1 service=0 network=0 system="$desktop"` for this
+purpose when **trial** holds that exact root. The hash selects the first
+match in trial, good, current order. A match in good or current opens
+personal data. A foreground `garden boot background=1
 network=0 "$desktop"` stages a missing hash and streams the console.
 Add `buildport=0` to require the stored build. A bare hash runs headless.
 

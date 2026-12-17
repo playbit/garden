@@ -319,14 +319,19 @@ for the whole interaction without host commands. First installation uses managem
    newer conversation and unfinished draft on the same store. The
    [checked draft preview](m6.md#3-the-gateway) has a window, a budget
    and fresh data. The operator retains named starts and boot selection.
-4. **Make `./run.sh dev` reopen the installed choice.** [The installation
-   probe](https://github.com/playbit/garden/pull/404) kept Source and an
-   independent counter, but [named](system.md#two-ways-to-start-a-program)
-   `#system.home` opened different data. The installed desktop also
-   lacked the filesystem and local model. Both the conversation and
-   blob reappeared on checkout boot. Verify continuity in both directions
-   on a disposable populated profile, including drawings and configured
-   services. Refuse an incompatible switch before mutation.
+4. **Make `./run.sh dev` reopen the installed choice.** The
+   [installation and drawing tests](running.md#boot-home-from-a-local-g-root)
+   exercise the original independent starts and data grants on a
+   disposable profile. Before switching, verify the selected programs,
+   their grants and data compatibility before any mutation. Account for
+   earlier named-child data. Keep a supported way back to the checkout.
+   Test the configured [local model](../src/sys/llm.g) and its absence.
+   A direct `prog` edge would make its 33.5 GB weights mandatory at
+   staging. Prepare it separately when configured, check the mounted
+   blob, then start it independently. Have a long-lived supervisor
+   [mint a GPU stream](../src/tests/reopen.g) and replace the client
+   Channel on Home recovery using `sys.llm.Grant`. Keep the outside
+   agent available when the weights are absent.
    Retire the checkout's desktop role list and
    separate packaging recipe as each adopts the installed root. Keep
    explicit binary boots for tests and platform development. Test

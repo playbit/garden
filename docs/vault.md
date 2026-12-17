@@ -43,7 +43,10 @@ client requires it. The raw replicator and vault cannot share a boot.
 Init holds the private boot Channel for binding and retiring compartments
 and granting Home its control Channel.
 A paired mount uses its remaining grant slots for its configured peer.
-An unpaired filesystem mounted with the vault gets a dedicated compartment.
+The [source desktop](source.md#desktop-services-and-authority) mounts
+its archive without a vault compartment, including on service restart.
+On other boots an unpaired filesystem mounted with the vault gets a
+dedicated compartment.
 The compartment key uses the domain
 `garden.vault.filesystem.v1` followed by a zero byte, even when an
 ordinary program has the same label. Restarting the filesystem gives its

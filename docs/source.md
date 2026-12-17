@@ -842,6 +842,30 @@ flags and delivery. It waits for Source to open the graph and retained
 runs. Missing GPU port or loss of Source, gateway or GPU relay ends this
 desktop.
 
+The installation grants a **selected desktop** access to its workspaces.
+Choosing a desktop for current or returning to good authorizes that
+selection to run the display owner and filesystem with personal data.
+Review the programs before choosing. A trial slot has a separate
+`#display` store and no installation filesystem. Trials still share
+Source. Use a disposable profile for experiments.
+
+- Before requesting services, the root may send `prog fs.main`. Init
+  checks the selected image's `rchan sys.fs.Mount` argument before
+  mounting its existing archive with a fresh epoch. Source gets a
+  session for public blobs. Mount and session recovery use the checkout
+  path without a [vault compartment](vault.md), even after a restart.
+- [Start](../src/sys/desktop/root.g) carries two independent choices.
+  The program selects a checked executable within the slot. The data
+  request selects the Home or Drawings workspace. Init checks the
+  `rchan sys.home.Attempt` argument and supplies the original
+  [independent start](system.md#two-ways-to-start-a-program). The root
+  cannot supply an arbitrary label. The installation reserves all three
+  labels against operator start and retirement on the source desktop.
+
+The argument check proves compatibility. Authority comes from the
+installed choice. The binding survives collection, offline boot, edits
+and rollback without consulting the current compiler cache.
+
 Both desktops use [one gateway](../src/sys/gateway.g) and session setup.
 Init delivers restricted grants directly to the recipient.
 
@@ -876,16 +900,15 @@ C init still manages the GPU stream, restricted grants and independently
 funded clients.
 
 1. **Lend.** Init's first reply transfers Display and writable scene
-   Memory to the G root with READ, WRITE and TRANSFER. The root spawns
-   `prog home.session` as [named child](system.md#two-ways-to-start-a-program)
-   `home` and keeps its Cell. One unbuffered send delivers a reader
-   and both loans. Home gets READ and WRITE alone.
-2. **Verify and connect.** The root sends `2` and the corresponding
-   writer to init. Init sends an empty private reader with RECV alone.
-   It checks that the live named child in the root's share holds both
-   that exact reader and Display, then records its incarnation. Init
-   delivers session grants directly, followed by Input READ and a fresh
-   GPU stream on the display control Channel. Input cannot be lent and
+   Memory to the G root with READ, WRITE and TRANSFER. The root sends
+   the display program and a reply writer. Init starts the owner independently
+   with two RECV-only readers, one for loans and one for session grants.
+   It remembers the incarnation and returns the Cell and an unbuffered
+   writer. The root sends both loans together. Home gets READ and WRITE alone.
+2. **Verify and connect.** The root sends `2` after Home accepts the
+   loans. Init checks that the exact incarnation it started holds Display.
+   Init delivers session grants directly, followed by Input READ and
+   a fresh GPU stream on the display control Channel. Input cannot be lent and
    an ordinary G move would retain TRANSFER. Client starts stay busy
    until the connection is ready.
 3. **Confirm.** Init acknowledges the first shown frame on this attempt's
@@ -898,7 +921,7 @@ funded clients.
    exit ends the root. A stop or failed replacement takes the
    [root failure path](#staging-and-boot). The root collects the Cell
    result and both loans, clears the tree and picture headers and
-   repeats the handoff. A fresh offer can reach init before the previous
+   repeats the handoff. A start request can reach init before the previous
    exit notice.
 
 ```mermaid
@@ -906,12 +929,15 @@ sequenceDiagram
     Home-->>Root: Fault after presentation
     par Device ownership
         Root->>Root: Collect completion and both loans, clear headers
-        Root->>Home: Spawn same named child, lend Display and scene Memory
-        Root->>Init: Fresh offer
+        Root->>Init: Request same program
     and Client connections
         Init->>Init: Retire GPU stream and drop attached clients’ Cell handles
         Init->>Init: Wait for client exits
     end
+    Init->>Home: Start with original data grant
+    Init-->>Root: Cell and loan writer
+    Root->>Home: Lend Display and scene Memory
+    Root->>Init: Loans delivered
     Init->>Home: Verify holder, send restricted grants and new stream
     Init->>Home: Reconnect clients
     Home-->>Init: First frame shown

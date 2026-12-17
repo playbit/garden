@@ -132,7 +132,7 @@ fn check tick wchan wchan int, p ref std.clipboard.Link = {
 -- A held move cannot drag Alice's old pen. Bob's pen is
 -- still down. Its next segment reaches both views live.
 fn session m ref Machine, output cap Display, compositor ref Image, workerprogram ref Image, padprogram ref Image = {
-  use std.scene.host sketch_demo.viewer
+  use std.scene.host sketch_demo.viewer sys.desktop.root std.gateway
   var book, service = sketch.drawing.start ()
   let tick, requests = channel wchan int
   let _ = try spawn cell counter requests
@@ -159,17 +159,22 @@ fn session m ref Machine, output cap Display, compositor ref Image, workerprogra
   let close, actions = channel viewer.Action 1
   var wanted = true
   var latest = blank
-  sys.desktop.root.supervise output scene { grants =>
+  let supply, pending = channel wchan gateway.Boot 1
+  root.supervise output scene {
+    let give, loans = channel sys.home.Loans
+    let tx, rx = channel gateway.Boot
+    try send supply tx
+    let prep, grants = channel sys.home.Attempt 1
+    try send prep sys.home.Attempt { loans, Some rx }
     let slot, owner = start m compositor "display" (384 * MIB) grants
     assert slot >= 0
-    try owner
-  } { owner offer first =>
+    root.Started { owner, Some give }
+  } { owner first =>
     visit = visit + 1
-    let tx, rx = channel std.gateway.Boot
-    try send offer rx
+    let tx = try recv pending
     let control, boot = channel host.Boot 16
     let ready, shown = channel host.Boot 1
-    try send tx std.gateway.Boot { control = Some boot, ready = Some ready }
+    try send tx gateway.Boot { control = Some boot, ready = Some ready }
     var gpu = stream m
     try send control host.Boot { kind = u32 sys.BootGpuCell, gpusend = gpu.tx, gpurecv = gpu.rx }
     select {
@@ -196,7 +201,7 @@ fn session m ref Machine, output cap Display, compositor ref Image, workerprogra
         let name = paper.shown (ref bob) 5 true
         assert std.scene.samename name (paper.shown (ref a) 5 false)
       }
-      try send tx std.gateway.Boot { code = 1 }
+      try send tx gateway.Boot { code = 1 }
       assert try await owner == std.cell.FAULTED
       assert try await a.child == 0
       assert try await notebook == 0
@@ -211,7 +216,7 @@ fn session m ref Machine, output cap Display, compositor ref Image, workerprogra
       std.cell.FAULTED
     } else {
       assert visit == 3
-      try send tx std.gateway.Boot { }
+      try send tx gateway.Boot { }
       assert try await owner == 0
       assert try await notebook == 0
       0
