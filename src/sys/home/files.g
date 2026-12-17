@@ -185,7 +185,7 @@ fn done result opt std.fs.Status = {
   for i in 0..rows.len {
     var r = ui.latin.shaperun rows[i].name (ui.latin.medium ())
     let cost = panel.packets r 0 r.glyphs.len
-    shorten[i] = cost > NAMEPACKETS
+    shorten[i] = cost > NAMEPACKETS || rows[i].name.len > 96
     most = look.max most (look.min cost NAMEPACKETS)
   }
   if let r = result then status = r else {
@@ -283,10 +283,12 @@ fn listcost pane ref Browser -> int = {
 }
 
 -- Alternating fonts can take one scene node per character. Leave room
--- for the other windows even with two visible lists and their overscan.
+-- for the outline and directory in all three windows. Each occurrence
+-- also consumes the full source byte count before clipping, even when
+-- another window has shaped the same name.
 -- Keep both ends of such names, including any distinguishing number.
 -- Only the label changes. Opening and renaming use the complete entry.
-const NAMEPACKETS int = 16
+const NAMEPACKETS int = 6
 
 global shorten arr LIMIT bool
 
@@ -298,9 +300,9 @@ fn filename i int, ink u64 = {
     caption name ink
     return
   }
-  var label = buffer 18 byte
-  let first = std.ui.latin.prefix name 8
-  var end = look.max first (name.len - 7)
+  var label = buffer 13 byte
+  let first = std.ui.latin.prefix name 5
+  var end = look.max first (name.len - 5)
   while end < name.len && name[end] & 192 == 128 { end = end + 1 }
   for b in name[0..first] { push label b }
   for b in "..." { push label b }
@@ -651,12 +653,12 @@ fn keyboard pane ref Browser = {
     let key = ui.keyevents[k]
     let i = makeoutline pane
     let id = pane.place.id
-    if key.modifiers & std.scene.MOD_META != 0 then {
-      if key.code == 17 then frame.close pane.window
-      if key.code == 24 then activate pane
-      if key.code == 23 then home id
-      if key.code == 26 then travel pane (-1)
-      if key.code == 27 then travel pane 1
+    if key.modifiers == std.scene.MOD_META then {
+      if key.logical == 119 then frame.close pane.window
+      if key.logical == 111 then activate pane
+      if key.logical == 105 then home id
+      if key.logical == 91 then travel pane (-1)
+      if key.logical == 93 then travel pane 1
       if key.logical == ui.KEY_UP then up pane
     } else if key.logical == ui.KEY_ENTER then activate pane else if key.logical == ui.KEY_LEFT then {
       if expanded pane id then disclose pane id else if id == pane.place.root then up pane else reveal pane (parent id)
@@ -851,12 +853,13 @@ fn session pane ref Browser, i int, w int = {
   let id = if row.desktop then row.target else row.id
   let view = attached id
   let program = if view >= 0 then sheets[view].entry else if t >= 0 then rows[t].program else arr 32 byte
-  if pane.compact && pane.window != frame.FILES then {
-    ui.box { row = true, w = ui.FILL, h = 46, padx = 18, across = ui.Center } {
-      caption (if row.desktop then "Personal  /  Desktop" else "Personal  /  Drawings") look.GREY
-      if pane.editing == Browse && view >= 0 && button 3 "Rename..." icons.Rename false then edit pane Rename row.name
-    }
-    rule ()
+  let compact = pane.compact && pane.window != frame.FILES
+  ui.box { row = true, w = ui.FILL, h = (if compact then 46 else 40), padx = (if compact then 18 else 20), across = ui.Center } {
+    caption (if row.desktop then "Personal  /  Desktop" else "Personal  /  Drawings") look.GREY
+    if pane.editing == Browse && view >= 0 && button 3 "Rename..." icons.Rename false then edit pane Rename row.name
+  }
+  rule ()
+  if compact then {
     ui.box { row = true, w = ui.FILL, pad = 18, gap = 16, across = ui.Center } {
       ui.box { w = 74, h = 92, radius = 2, border = 0.5, bordercolor = look.OUTLINE, along = ui.Center, across = ui.Center, color = look.WHITE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER } {
         largeicon (if ap.equal program source then icons.PencilLine else icons.File)
@@ -877,11 +880,6 @@ fn session pane ref Browser, i int, w int = {
     if t >= 0 && rows[t].interrupted then ui.para (if view < 0 then "The program stopped. Reopen the last save." else "The view closed unexpectedly. Open it again to continue.") look.BLACK
     return
   }
-  ui.box { row = true, w = ui.FILL, h = 40, padx = 20, across = ui.Center } {
-    caption (if row.desktop then "Personal  /  Desktop" else "Personal  /  Drawings") look.GREY
-    if pane.editing == Browse && view >= 0 && button 3 "Rename..." icons.Rename false then edit pane Rename row.name
-  }
-  rule ()
   ui.box { w = ui.FILL, h = (if ui.winh > 850 then 226 else 150), along = ui.Center, across = ui.Center, color = look.LIGHTGREY } {
     ui.box { w = 88, h = 106, along = ui.Center, across = ui.Center, border = 0.5, bordercolor = look.OUTLINE, color = look.WHITE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER } {
       largeicon (if ap.equal program source then icons.PencilLine else icons.File)

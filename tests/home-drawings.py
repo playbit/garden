@@ -95,7 +95,11 @@ def separate_browser():
     click("File")
     click("Open in New Window")
     wait(r'"Drawings \(2\)"')
-    garden("input", "key 125 down", "key 17 down", "key 17 up", "key 125 up")  # ⌘W
+    # Swap physical W and Z. Only logical Command-W closes the window.
+    garden("input", "key 125 down", "key 17 down 122", "key 17 up 122", "key 125 up")
+    time.sleep(.2)
+    assert '"Drawings (2)"' in garden("tree")
+    garden("input", "key 125 down", "key 44 down 119", "key 44 up 119", "key 125 up")
     time.sleep(.2)
     assert '"Drawings (2)"' not in garden("tree") and selected("Cypress Cove") == 2
     click("Summer House")

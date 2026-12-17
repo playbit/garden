@@ -260,19 +260,21 @@ fn main = {
   waits ()
   separators ()
   art.sheet = ui.image.Image { w = art.W, h = art.H + 48 }
-  filenames ()
+  filenames "i⌚" 7
+  filenames "a" 248
   pixels ()
 }
 
 -- At full height these names would take more than the entire scene
--- if each change of face were drawn in every row.
-fn filenames = {
+-- if each row used all its font changes or its complete source text.
+fn filenames token str, repetitions int = {
   use sys.home.files sys.home sys.home.frame std.ui
+  trim files.catalog
   ui.winw = 2560
   ui.winh = 1600
   for i in 0..60 {
     var row = files.Entry { id = i + 1 }
-    for _ in 0..50 { for b in "A⌚" { push row.name b } }
+    for _ in 0..repetitions { for b in token { push row.name b } }
     for b in home.look.num " " i { push row.name b }
     push files.catalog row
   }
@@ -295,8 +297,8 @@ fn filenames = {
   ui.describe { for i in 0..frame.count { frame.window i } }
   ui.changes { _ _ _ _ => }
   assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 60
-  assert files.shorten[0] && files.rows[0].name.len == 202
-  print "home_panel: independent browser histories and 60 mixed-font names fit in all three windows\n"
+  assert !ui.latin.textcut && files.shorten[0] && files.rows[0].name.len == token.len * repetitions + 2
+  print "home_panel: independent browser histories and 60 long or mixed-font names fit in all three windows\n"
 }
 
 -- Which of a thread's lines shimmer (sys.home.panel, doing and
