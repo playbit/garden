@@ -57,7 +57,7 @@ type Origin = rec
 
 global tickets arr 8 Cached
 global nextticket int
-global states arr 4 std.quic.transport.State
+global states arr std.quic.streams.CONNECTIONS std.quic.transport.State
 global serial int
 global count int
 
@@ -245,6 +245,7 @@ fn start connections ref arr 4 Connection, q ref std.quic.Request = {
         connections[i].cachekey = cachekey q b
         cached = taketicket connections[i].cachekey
       }
+      states[i].stream.bank = i
       let result = quic.transport.start states[i] q.body[0..n] q.body[n..a] q.body[a..b] seed[0..seedsize] (monotime ()) (walltime () / 1000000000) cached q.body[offset..offset + size]
       cached = quic.handshake.Ticket { }
       erasebytes seed
@@ -479,10 +480,16 @@ fn open connections ref arr 4 Connection, c int, op std.quic.Op -> std.quic.Stat
   quic.transport.accept states[c]
 }
 
+-- Wake an outstanding accept without ending input. The usual pump
+-- still delivers a queued stream before it reports Again.
 fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Event -> bool = {
   use std.quic
   if e.size < 8 then return false
   if let h = decode quic.Header e.body[0..8] then {
+    if h.op == quic.Interrupt && e.size == 8 && h.status == quic.Ok then {
+      if connections[c].acceptdeadline != 0 then connections[c].acceptdeadline = monotime ()
+      return true
+    }
     if h.op == quic.Drain && e.size == 8 && h.status == quic.Ok then {
       connections[c].draininput = true
       return true

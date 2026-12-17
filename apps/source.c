@@ -1336,6 +1336,68 @@ static int store_settle(const struct kv_stat* before) {
     return 0;
 }
 
+/* The live pins own the checked blob inventory and, for a named argument,
+ * the facts for SOURCE_HASH. No workspace pointers survive a graph operation.
+ * Only the store decides which roots are pinned and how they may be used. */
+struct live_pin {
+    uint8_t             root[32], code[32], declaration[32];
+    char                argument[DEF_STR_MAX];
+    struct share_assets assets;
+};
+static struct live_pin pins[SHARE_PINS_MAX];
+static uint32_t        pin_count;
+
+static struct live_pin* find_pin(const uint8_t root[32]) {
+    for (uint32_t i = 0; i < pin_count; i++)
+        if (!memcmp(pins[i].root, root, 32))
+            return &pins[i];
+    return NULL;
+}
+
+/* A settled install supplies the assets from its own checked model.
+ * On restart the caller checks the pin in its snapshot first and passes
+ * NULL to rebuild the facts once, usually during the first hold refresh. */
+static const struct live_pin* checked_pin(
+    const uint8_t root[32], const struct share_assets* assets) {
+    struct live_pin* pin = find_pin(root);
+    if (pin)
+        return pin;
+    if (!assets) {
+        char name[DEF_STR_MAX];
+        if (share_walk(&graph, root, &closure, name) != SHARE_OK)
+            return NULL;
+        assets = &closure.assets;
+    }
+    cell_assert(pin_count < SHARE_PINS_MAX);
+    pin = &pins[pin_count++];
+    memcpy(pin->root, root, 32);
+    pin->assets = *assets;
+
+    /* Only the resolved parameter token identifies the declaration. The
+     * code hash can be the same for two different named types. */
+    struct checker*    ck = graph.ck;
+    const struct node* fn = &graph.u.nodes[ck->defs[ck->root].node];
+    if (program_arg(ck, ck->root) == TY_ERR || !fn->a || !graph.u.nodes[fn->a].a)
+        return pin;
+    const struct node* type = &graph.u.nodes[graph.u.nodes[fn->a].a];
+    if (type->kind != N_TNAME)
+        return pin;
+    uint32_t d = graph.u.tok_def[type->tok];
+    if (!d || ck->defs[d].kind != D_TYPE || ck->defs[d].nvars)
+        return pin;
+    char name[DEF_STR_MAX];
+    def_str(ck, d, name);
+    if (names_full(ck, name) != d)
+        return pin;
+    const uint8_t* identity = graph_model_source(&graph, name);
+    if (!identity)
+        return pin;
+    memcpy(pin->argument, name, strlen(name) + 1);
+    memcpy(pin->code, ck->program_hash[ck->root], 32);
+    memcpy(pin->declaration, identity, 32);
+    return pin;
+}
+
 static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     (void)arg;
     struct kv*     s = graph.s;
@@ -1363,6 +1425,8 @@ static int receive_peer(void* arg, const uint8_t* frame, uint32_t size) {
     if (fetching && !peer.fetching) {
         ap_pending = 0;
         fetch_failed = !ok || frame[1] == SHARE_REFUSED;
+        if (!fetch_failed)
+            checked_pin(peer.root, &peer.receive.assets);
         out_printf(
             &sink_out,
             "source: fetch %s, %u objects, %u bytes, %llu us\n",
@@ -1703,6 +1767,7 @@ static int local_root(const uint8_t source[32], struct build_root* root) {
         return INIT_E_NOSOURCE;
     if (result != SHARE_OK)
         return INIT_E_SOURCEPIN;
+    checked_pin(source, &closure.assets);
     if (!memcmp(peer.root, source, sizeof peer.root))
         fetch_failed = 0;
     status_changed();
@@ -1836,6 +1901,7 @@ static int shared_source(const struct source_request* q) {
         export_public = 0;
         if (result != SHARE_OK || store_settle(&before) != 0)
             return 2;
+        checked_pin(root, &closure.assets);
         memcpy(publish_root, root, 32);
         publication = peer_port ? PUB_SERVING : PUB_FAILED;
         if (ap_link) {
@@ -1858,6 +1924,11 @@ static int shared_source(const struct source_request* q) {
             peer.fetching = fetching;
             return 2;
         }
+        struct live_pin* pin = find_pin(root);
+        if (pin) {
+            *pin = pins[--pin_count];
+            memset(&pins[pin_count], 0, sizeof *pin);
+        }
         refresh_holds = 1;
         if (!memcmp(root, publish_root, 32))
             publication = PUB_NONE;
@@ -1873,8 +1944,11 @@ static int shared_source(const struct source_request* q) {
         int               on_demand = q->kind == SOURCE_ON_DEMAND;
         enum share_result result = share_pin(
             g, root, on_demand ? SHARE_ON_DEMAND : SHARE_INSTALLED, &closure);
-        if (result == SHARE_OK && store_settle(&before) != 0)
-            return 2;
+        if (result == SHARE_OK) {
+            if (store_settle(&before) != 0)
+                return 2;
+            checked_pin(root, &closure.assets);
+        }
         if (result == SHARE_OK && on_demand) {
             if (!memcmp(peer.root, root, 32))
                 fetch_failed = 0;
@@ -1970,39 +2044,31 @@ static int shared_source(const struct source_request* q) {
             out_put(g->out, name);
         return graph_end(g, result == SHARE_ERROR ? 2 : 0);
     }
-    if ((!installed && !share_pinned(g, root, SHARE_ON_DEMAND))
-        || share_walk(g, root, &closure, name) != SHARE_OK)
-    {
-        out_put(g->err, "source: no verified program pinned at this hash\n");
-        return graph_end(g, 2);
-    }
+    if (!installed && !share_pinned(g, root, SHARE_ON_DEMAND))
+        goto unavailable;
     if (q->kind == SOURCE_HASH) {
-        /* share_walk checked this closure. Use the parameter's own resolved
-         * token: the executable's structural type has erased its name. */
-        struct checker*    ck = g->ck;
-        const struct node* fn = &g->u.nodes[ck->defs[ck->root].node];
-        if (program_arg(ck, ck->root) == TY_ERR || !fn->a || !g->u.nodes[fn->a].a)
-            return graph_end(g, 2);
-        const struct node* type = &g->u.nodes[g->u.nodes[fn->a].a];
-        uint32_t           d = names_full(ck, q->name);
-        if (type->kind != N_TNAME || !d || ck->defs[d].kind != D_TYPE || ck->defs[d].nvars
-            || g->u.tok_def[type->tok] != d)
-            return graph_end(g, 2);
-        const uint8_t* identity = graph_model_source(g, q->name);
-        if (!identity)
+        const struct live_pin* pin = checked_pin(root, NULL);
+        if (!pin)
+            goto unavailable;
+        if (!pin->argument[0] || strcmp(pin->argument, q->name))
             return graph_end(g, 2);
         char code[65], argument[65];
-        graph_hex(ck->program_hash[ck->root], code);
-        graph_hex(identity, argument);
+        graph_hex(pin->code, code);
+        graph_hex(pin->declaration, argument);
         out_printf(g->out, "%s %s\n", code, argument);
         return graph_end(g, 0);
     }
+    if (share_walk(g, root, &closure, name) != SHARE_OK)
+        goto unavailable;
     out_put(g->out, name);
     for (uint32_t i = 0; i < g->u.file_count; i++) {
         struct file* f = &g->u.files[i];
         export_file(NULL, g->u.paths + f->path, g->u.src + f->src_off, f->src_len);
     }
     return graph_end(g, 0);
+unavailable:
+    out_put(g->err, "source: no verified program pinned at this hash\n");
+    return graph_end(g, 2);
 }
 
 /* The gateway serves each record separately. Keep at most one incomplete

@@ -167,11 +167,11 @@ the current path until each consumer has a replacement.
    faults, dropped handles and late collection across slot reuse.
    [Worker throughput, slots and memory](measurements/g4-worker-churn.md).
    Managed boots still serve program requests. [Start prepared children](source_plan.md#retiring-the-executable-catalog)
-   directly. Move dynamic misses to a supplied Channel. Release live
-   entry holds through ordinary teardown, including cancelled requests
-   and abandoned replies. A child handed to a new owner keeps only its
-   reachable entries. Neither reclamation nor a late worker start can
-   require an exit subscriber or the original supervisor.
+   directly. Obtain additional programs [before spawn](system.md#preparing-and-starting-software).
+   Release live entry holds through ordinary teardown, including
+   cancelled preparation and abandoned replies. A child handed to a
+   new owner keeps only its reachable entries. Neither reclamation nor
+   a late worker start can require an exit subscriber or the original supervisor.
 3. **Move the consumers independently.** Let supervisors account for
    the children they start. Preserve client teardown before reusing a
    connection, vault grant retirement before regrant and first-frame
@@ -183,9 +183,9 @@ the current path until each consumer has a replacement.
    separately. Keep the incarnation check on external controls.
 4. **Remove the ordered stream.** Once all callers and fixtures have
    moved, delete `SYS_BOOT_EXITED`, the owed-exit list and counters,
-   `exit_owed`, `exit_next`, `bedrock_queue_left` and the lifecycle
-   reservation in the program request queue. Remove init's
-   `pending_behind` chains once a new occupant can be wired without
+   `exit_owed`, `exit_next` and `bedrock_queue_left`. The boot queue
+   reservation goes with [program requests](source_plan.md#retiring-the-executable-catalog).
+   Remove init's `pending_behind` chains once a new occupant can be wired without
    waiting for an old broadcast. Keep genuine pending resource requests.
    Delete obsolete protocol tests and constants with their last users.
 

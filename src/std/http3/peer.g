@@ -1,6 +1,6 @@
 -- RFC 9114 sections 6.2 and 7.2. A control stream starts with SETTINGS
 -- and stays open for the connection's lifetime. QPACK capacity is zero.
-type Event = rec slot int, kind int, error u64
+type Event = rec slot int, kind int, value u64
 
 type Worker = rec busy bool, out opt wchan quic.Stream, job opt task int
 
@@ -26,7 +26,7 @@ fn criticalend status quic.Status, fincode u64 -> u64 = {
   if status == quic.Lost || status == quic.Drained then 0 else if status == quic.Eof then fincode else 0x104
 }
 
-fn control r ref ap.Reader, s ref quic.Stream -> u64 = {
+fn control r ref ap.Reader, s ref quic.Stream, goaway (fn int) -> u64 = {
   var first = true
   var previous = 0x3fffffffffffffff
   loop {
@@ -53,6 +53,7 @@ fn control r ref ap.Reader, s ref quic.Stream -> u64 = {
       let id = quic.packet.number data[0..size] p
       if p != size then return 0x106
       if frame == 3 || id % 4 != 0 || id > previous then return 0x108
+      goaway id
       if id == 0 then return 0x100
       previous = id
     } else {
@@ -106,7 +107,9 @@ fn serve incoming quic.Stream, slot int, events wchan Event -> int = {
   if kind == 0 || kind == 2 || kind == 3 then {
     if !send events Event { slot, kind, 0 } then return 0
     r.deadline = 0
-    error = if kind == 0 then control r s else instructions r s kind
+    if kind == 0 then {
+      error = control r s { id => let _ = send events Event { slot, 7, u64 id } }
+    } else error = instructions r s kind
   } else if kind == 1 then error = 0x108
   let _ = send events Event { slot, -1, error }
   0
@@ -119,18 +122,43 @@ fn reader requests rchan quic.Stream, slot int, events wchan Event -> int = {
   0
 }
 
-type Completion = rec code wchan u64, connection wchan arr byte
+-- Only run consumes connection replies. The body reader can ask for
+-- the next request stream, check the peer after FIN or end the session.
+type Command = rec next opt wchan quic.Stream, check opt wchan bool, code u64
+
+-- Leave room for other users of the four connection slots between bursts.
+const BUSY MonoTime = 0
+
+const KEEPALIVE Duration = 2sec
+
+type Completion = rec commands wchan Command, connection wchan arr byte
 
 fn start c quic.Connection, controlstream quic.Stream -> Completion, task bool = {
-  let done, finish = channel u64 1
+  let done, finish = channel Command 1
   let result = Completion { done, clone c.out }
   result, spawn coro run c controlstream finish
 }
 
--- The actor receiving the body can wake a pending ACCEPT_UNI without
--- consuming its reply. The owner still checks every queued critical stream.
+fn request owner ref Completion, command Command = {
+  if send owner.commands command then {
+    let _ = send owner.connection (encode quic.Header { op = quic.Interrupt })
+  }
+}
+
+fn next owner ref Completion -> opt quic.Stream = {
+  let tx, rx = channel quic.Stream 1
+  request owner { next = Some tx }
+  recv rx
+}
+
+fn check owner ref Completion -> bool = {
+  let tx, rx = channel bool 1
+  request owner { check = Some tx }
+  if let ok = recv rx then ok else false
+}
+
 fn finish result ref Completion, code u64 = {
-  let _ = send result.code code
+  let _ = send result.commands Command { code = code }
   let _ = send result.connection (encode quic.Header { op = quic.Drain })
 }
 
@@ -138,13 +166,22 @@ fn finish result ref Completion, code u64 = {
 -- its queued bytes. A stream error takes priority over successful body FIN.
 -- SEND_STATUS can observe closure after ACCEPT_UNI returned AGAIN.
 -- Only the accept endpoint knows when its queued streams are exhausted.
-fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> bool = {
+-- GOAWAY names the first request the server will not process.
+-- A close command can arrive before the one-way Drain. Keep
+-- accepting pending critical streams until the provider confirms it.
+-- If the old connection has exhausted its stream credit, let
+-- the caller reconnect instead of blocking control processing.
+fn run connection quic.Connection, controlstream quic.Stream, done rchan Command -> bool = {
   var outgoing = controlstream
   var c = connection
   var seen = arr 4 bool
   var workers = arr 4 Worker
   let events, inbox = channel Event 8
   var active = 0
+  var last = 0
+  var retiring = false
+  var idle = BUSY
+  var closing = u64 0
   loop {
     let status, opened = quic.stream c quic.AcceptUni
     let outgoingstate = quic.sendstatus outgoing
@@ -159,8 +196,11 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
         default => None
       }
       if let e = ready then {
-        var failure = e.error
-        if e.kind >= 0 then {
+        var failure = e.value
+        if e.kind == 7 then {
+          retiring = true
+          failure = if int e.value <= last then u64 0x100 else u64 0
+        } else if e.kind >= 0 then {
           if seen[e.kind] then failure = 0x103
           seen[e.kind] = true
         } else {
@@ -189,14 +229,44 @@ fn run connection quic.Connection, controlstream quic.Stream, done rchan u64 -> 
       active = active + 1
       if !send dest stream then return false
       workers[i].out = Some dest
-    } else if status == quic.Lost then return select {
-      recv done code => try code == 0x100
-      default => true
-    } else if status == quic.Drained then {
-      let code = try recv done
-      quic.closewitherror c code
-      return code == 0x100
-    } else if status != quic.Again then return false
+      continue
+    }
+    if status == quic.Lost then return closing == 0 || closing == 0x100
+    if status == quic.Drained then {
+      if closing == 0 then { if let cmd = recv done then closing = cmd.code else return false }
+      quic.closewitherror c closing
+      return closing == 0x100
+    }
+    if status != quic.Again then return false
+    if outgoingstate != quic.Ok || closing != 0 then continue
+    if idle != BUSY && (retiring || monotime () >= idle) then {
+      quic.closewitherror c 0x100
+      return true
+    }
+    let pending = select {
+      recv done item => item
+      default => None
+    }
+    if let item = pending then {
+      var cmd = item
+      if let reply = cmd.check then {
+        if retiring then {
+          quic.closewitherror c 0x100
+          return true
+        }
+        idle = monotime () + KEEPALIVE
+        if !send reply true then return false
+      } else if let reply = cmd.next then {
+        let _, bidi = quic.open c
+        let stream = if let selected = bidi then selected else {
+          quic.closewitherror c 0x100
+          return false
+        }
+        idle = BUSY
+        last = last + 4
+        if !send reply stream then return false
+      } else closing = cmd.code
+    }
   }
   false
 }

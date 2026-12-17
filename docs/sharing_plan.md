@@ -136,9 +136,12 @@ promised dependencies are reachable. The receiving machine makes
 its own live references. Keep serving source links by H so someone
 receiving a game can inspect it or build it for another target.
 
-**Discover only when necessary.** Given H alone, try local preparation
-or ask an approved builder's optional collection for results matching
-H, target and recipe. A compiler-free reader need not derive P first.
+**Treat a shared binary cache as optional.** Deployment of a selected
+result needs no searchable index. Given H alone, prefer local preparation
+where available. [Measure the new backend](lang_plan.md#where-to-compile)
+before investing in automatic discovery or background builds. If useful,
+an explicit preparation request can consult an approved builder's
+collection by H, target and recipe. A compiler-free reader need not derive P first.
 Several builders can offer different valid results. There is no global
 winner. Dropping a listing must leave running, installed and rollback
 choices intact. Once a particular result is approved, an unavailable

@@ -128,7 +128,7 @@ corresponding conversation. The precise offsets and limits live in
 | Service | CONNECT with a fresh reply Channel | Connection endpoints after certificate chain, validity, DNS name, handshake and ALPN checks succeed. |
 | Service | CONNECT_OPEN with a private 32-byte scope and 1–256 replay-safe prefix bytes | The provider opens stream 0 and delivers its prefix once. The first OPEN on the verified connection returns that stream. |
 | Connection | OPEN | Endpoints for a locally initiated bidirectional stream, or AGAIN at the stream limit. |
-| Connection | OPEN_UNI / ACCEPT_UNI | Open a local unidirectional stream, or accept a peer unidirectional stream. ACCEPT_UNI waits up to 200 ms before returning AGAIN. |
+| Connection | OPEN_UNI / ACCEPT_UNI | Open a local unidirectional stream, or accept a peer unidirectional stream. ACCEPT_UNI waits up to 200 ms before returning AGAIN. A one-way INTERRUPT wakes it early and still delivers any queued stream. |
 | Connection | DRAIN | One-way, valid through connection closure. Stop receiving new datagrams and finish input waits using queued streams, bytes, FIN and resets. Pending and future ACCEPT_UNI and WAIT_READ return DRAINED when no input is available. CLOSE can then carry the application result. |
 | Connection | ACCEPT | Endpoints for a peer-initiated bidirectional stream, or AGAIN while none is pending. |
 | Stream | WRITE with 1–2,048 bytes | OK accepts all bytes into the send window. AGAIN accepts zero. Retry the same bytes. |
@@ -286,14 +286,18 @@ The native provider holds four connection slots, [five locally initiated](../ap/
 four peer-initiated stream slots per connection, and twelve
 simultaneously issued stream endpoints across its dispatcher. The stream
 service normally reports AGAIN at the admission limit. The [caller contract](#caller-contract)
-describes accept results during teardown. Each stream buffers 8 KiB of
+describes accept results during teardown. Each stream buffers 256 KiB of
 incoming data and 8 KiB waiting to send. Once the packet engine accepts a
 STREAM frame it retains the bytes for retransmission. Each stream can track
 128 frame acknowledgments, covering 128 KiB with 1,024-byte payloads.
 A full 2,048-byte write fits two STREAM frames when credit permits.
-Return credit after reading half a stream window or 16 KiB across
-streams. Return any connection credit sooner when the peer has at
-most 8 KiB left across all streams.
+The four connections each have 1 MiB of receive credit. Return credit
+every 16 KiB on a stream and every 16 KiB across streams. Return connection
+credit sooner when at most 256 KiB remains. The 36 receive rings and
+their bitmaps reserve 10.125 MiB outside the transport state. Only bytes
+marked in the current bitmap are readable when a slot is reused. The
+twelve issued endpoints reserve another 3 MiB to preserve unread data
+after a disconnect.
 RFC 9002 recovery tracks at most 128 in-flight packets per
 connection across three packet number spaces. The dispatcher sends at most
 ten packets per connection before scheduling its next wake.

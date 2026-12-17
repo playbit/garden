@@ -651,13 +651,12 @@ placement and hosted management.
    own blob store by hash ([llm_plan.md](llm_plan.md)). Acceptance: a
    thread in Home on a laptop is answered by the model on pbmini2, with
    tokens per second beside the local figure.
-5. **A start on another instance.** The destination's authorized starter
-   admits the worker as a root. Pass the requested code hash and any
-   [prepared result](system.md#prepared-programs) already selected for
-   that target. Preserve the caller's exact source choice when supplied.
-   A code hash alone cannot reconstruct it. If only code is specified,
-   use the destination's authorized resolution policy or refuse. Check
-   the code and argument type on every path. Link the boot Channel.
+5. **A start on another instance.** [Prepare explicitly](system.md#preparing-and-starting-software)
+   for the destination before admission. Send the [exact result](sharing_plan.md#reusing-a-build-from-another-machine)
+   if selected, or ask the destination to prepare the chosen source.
+   A bare code hash cannot reconstruct either choice. The destination
+   obtains its own live reference and its authorized starter admits the
+   worker as a root. Check code and argument type. Link the boot Channel.
    Dropping the `cell` handle or losing the lease (2.4) ends the cell.
    G gets its spelling for the place
    and the compiler its rule for types that may cross machines.
