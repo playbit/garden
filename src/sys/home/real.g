@@ -152,7 +152,7 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   let name = asks[i].name
   let where = asks[i].where
   let other = asks[i].other
-  if kind == AskRevision then return gateway.log g "main"
+  if kind == AskRevision then return gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" "main" "" "" ""
   if kind == AskPropose then return gateway.propose g (look.unhex where)
   if kind == AskCells then return gateway.cells g
   if kind == AskCaps then return gateway.caps g (u32 asks[i].cell)

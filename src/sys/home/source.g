@@ -471,7 +471,7 @@ fn concludedpage = {
   }
 }
 
--- Pin the first commit in Source's log before offering a target. A
+-- Pin the commit at the tip of main before offering a target. A
 -- subsequent edit or merge cannot redirect a click on This instance.
 global selectedrevision buffer 64 byte
 
@@ -479,7 +479,7 @@ global proposed data.LoadState = data.Unasked
 
 fn revision result int, text str = {
   proposed = data.Refused
-  if result == 0 && text.len > 64 && text[64] == 32 && look.ishex text[0..64] then {
+  if result == 0 && text.len == 65 && text[64] == 10 && look.ishex text[0..64] then {
     selectedrevision = look.words text[0..64]
     proposed = data.Unasked
   }

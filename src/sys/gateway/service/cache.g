@@ -123,6 +123,12 @@ fn request kind u32, b str -> Request = {
   q
 }
 
+-- The all-zero digest denotes no suggestion in INSTALLATION.
+fn empty b str -> bool = {
+  for v in b { if v != 0 then return false }
+  true
+}
+
 -- Only the gateway may set init's preview bit, after checking a Home
 -- draft request. A preview takes no application pin.
 -- One suggestion per Home link. Check eligibility with init without
@@ -153,7 +159,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
     return true
   }
   var q = if propose then Request { kind = INIT_ROOTS } else request kind b[0..size]
-  if q.kind == 0 || start && q.flags & INIT_START_PREVIEW != 0 then {
+  if q.kind == 0 || propose && empty b || start && q.flags & INIT_START_PREVIEW != 0 then {
     done out kind INVALID
     return true
   }

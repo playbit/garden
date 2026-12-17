@@ -639,7 +639,7 @@ cp -R src/prelude.g src/std.g src/std src/sys.g src/sys "$tree/"
 bedrock=$(shasum -a 256 _build/bedrock | cut -d' ' -f1)
 printf 'const BEDROCK str = "%s"\n' "$bedrock" > "$tree/platform.g"
 printf 'const SOURCE str = "%s"\n' "$(cat src/c/source.binary.g)" >> "$tree/platform.g"
-cat > "$tree/system.g" <<'G'
+cat > "$tree/sys/garden.g" <<'G'
 fn main ready wchan int = {
   bedrock platform.BEDROCK
   sys.desktop.root.run ready (binary platform.SOURCE)
@@ -648,7 +648,7 @@ G
 garden() { op=$1; shift; _build/garden "$op" -n "$name" "$@"; }
 garden boot offscreen=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
 garden src import "$tree"
-desktop=$(garden src hash main system.main | cut -d' ' -f1)
+desktop=$(garden src hash main sys.garden.main | cut -d' ' -f1)
 garden halt
 garden boot background=1 network=0 "$desktop"
 ```
