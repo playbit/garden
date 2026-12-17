@@ -28,7 +28,34 @@ fn main startup std.start.Grants = {
   named View { try out, try inbox, drawing.open (ref book) false }
 }
 
--- The named entry needs only a scene connection and the owner's stream.
+-- Pin this entry so the file selects its reader, owner and view together.
+type OpenFile = rec grant std.fs.Session, selected std.session.Record, ready wchan file.Ready
+
+fn open_file request OpenFile = {
+  use std.fs
+  var input = request
+  let selected = input.selected
+  var s = fs.Session { input.grant.tx, input.grant.rx, false }
+  var paper = buffer drawing.Stroke
+  let r = fs.lookup s selected.target.file
+  var status = r.status
+  if status == fs.Ok then {
+    status = file.restore (ref s) r selected (ref paper)
+    let closed = fs.close s r.file 0 { }
+    if status == fs.Ok then status = closed.status
+  }
+  if status != fs.Ok then {
+    let _ = send input.ready file.Ready { status = status }
+    return
+  }
+  let edit, edits = channel drawing.Edit
+  let join, joins = channel drawing.Join
+  let check, checks = channel file.Check
+  if !send input.ready file.Ready { fs.Ok, Some edit, Some join, Some check, prog named } then return
+  file.keep s selected paper edits joins checks
+}
+
+-- A view needs only a scene connection and the owner's stream.
 type View = rec out wchan std.scene.Msg, inbox rchan std.scene.Msg, subscription drawing.Drawing
 
 fn named resources View = {

@@ -1,11 +1,11 @@
 -- tests/sketch-files.py runs this caller with a real offline Source pin.
-fn opened s ref std.fs.Session, path str -> sketch.file.Record = {
-  let status, r = sketch.file.open s path
+fn opened s ref std.fs.Session, path str -> std.session.Record = {
+  let status, r = std.session.open s path
   assert status == std.fs.Ok
   r
 }
 
-fn owner root ref std.fs.Root, r sketch.file.Record -> sketch.file.Owner = {
+fn owner root ref std.fs.Root, r std.session.Record -> sketch.file.Owner = {
   let status, o = sketch.file.start (fs_namespace.delegated root r.target.file) r
   assert status == std.fs.Ok
   try o
@@ -28,7 +28,7 @@ fn replay o ref sketch.file.Owner, count int, ink byte = {
   assert n == count
 }
 
-fn lift o ref sketch.file.Owner, count int, status std.fs.Status -> sketch.file.Record = {
+fn lift o ref sketch.file.Owner, count int, status std.fs.Status -> sketch.file.Saved = {
   try send o.book.edit sketch.drawing.Lift
   let report = sketch.file.check o None
   assert report.live == count && report.status == status
@@ -59,20 +59,20 @@ fn interrupt grant std.fs.Session, requests rchan std.fs.Request, answers wchan 
 }
 
 fn drawings root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
-  use std.fs sketch.file sketch.drawing
-  let a, cove = file.create s "Drawings/Cypress Cove" entry (file.request ())
+  use std.fs sketch.drawing sketch.file
+  let a, cove = std.session.create s "Drawings/Cypress Cove" entry (std.session.request ())
   let proxy, incoming = channel fs.Request 1
   let output, replies = channel fs.Reply 1
   let _ = spawn coro interrupt (fs_client.connected root) incoming output false
   var session = fs.Session { Some proxy, Some replies, false }
-  let id = file.request ()
-  let b, _ = file.create (ref session) "Drawings/Summer House" entry id
+  let id = std.session.request ()
+  let b, _ = std.session.create (ref session) "Drawings/Summer House" entry id
   assert a == fs.Ok && b == fs.Offline
   let receipt = fs.recover s id
   let house = opened s "Drawings/Summer House"
   assert receipt.status == fs.Ok && receipt.info.file == house.target.file && fs.same receipt.info.revision house.revision
   assert cove.target.file != house.target.file
-  let again, _ = file.create s "Drawings/Summer House" entry (file.request ())
+  let again, _ = std.session.create s "Drawings/Summer House" entry (std.session.request ())
   assert again == fs.Occupied
   var scoped = fs_namespace.delegated root cove.target.file
   assert (fs.replace scoped house.target house.revision).status == fs.Missing
@@ -87,7 +87,7 @@ fn drawings root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
   try send first.book.edit drawing.Line { line 0 1 }
   assert (try recv stalled.updates).len == 0
   try send other.book.edit drawing.Line { line 0 2 }
-  assert (opened s "Drawings/Cypress Cove").count == 0
+  assert fs.same (opened s "Drawings/Cypress Cove").revision cove.revision
   let committed = lift (ref first) 1 fs.Ok
   assert (try recv stalled.updates).len == 1
   let _ = lift (ref other) 1 fs.Ok
@@ -102,7 +102,9 @@ fn drawings root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
   fs_namespace.release s original.file
   let shortcut = opened s "Desktop/Cypress"
   assert shortcut.target.file == cove.target.file && fs.same shortcut.revision moved.info.revision
-  let stale, _ = file.start (fs_namespace.delegated root cove.target.file) committed
+  var stalechoice = cove
+  stalechoice.revision = committed.revision
+  let stale, _ = file.start (fs_namespace.delegated root cove.target.file) stalechoice
   assert stale == fs.Conflict
   let current = fs_moves.reader s "Drawings/Cove"
   let duplicate = fs_copy.cp s current folder "Private" fs.EXCLUSIVE 3
@@ -124,20 +126,20 @@ fn drawings root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
   close editor
   assert fs.same (opened s "Drawings/Cove").revision saved.revision
   let private = opened s "Drawings/Private"
-  assert private.count == 1 && private.target.file == duplicate.file
+  assert private.target.file == duplicate.file
   let denied, viewonly = file.start (saved_program.readonly root duplicate.file) private
   assert denied == fs.Ok
   var experiment = try viewonly
   try send experiment.book.edit drawing.Line { line 1 3 }
   let unchanged = lift (ref experiment) 2 fs.Denied
-  assert unchanged.count == 1 && (opened s "Drawings/Private").count == 1
+  assert unchanged.count == 1 && fs.same (opened s "Drawings/Private").revision private.revision
   let tx, requests = channel fs.Request 1
   let answers, rx = channel fs.Reply 1
   let _ = spawn coro interrupt (fs_namespace.delegated root duplicate.file) requests answers false
   let unknown = file.check (ref experiment) (Some fs.Session { Some tx, Some rx, false })
   assert unknown.status == fs.Offline && unknown.saved.count == 1
   let published = opened s "Drawings/Private"
-  assert published.count == 2
+  assert !fs.same published.revision private.revision
   let retry = file.check (ref experiment) (Some (fs_namespace.delegated root duplicate.file))
   assert retry.status == fs.Ok && retry.saved.count == 2
   assert fs.same published.revision retry.saved.revision
@@ -145,30 +147,45 @@ fn drawings root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
   print "named: alias, rename, duplicate, stale owner and retry passed\n"
 }
 
--- A damaged body must never become an editable blank page.
+-- Discovery accepts arbitrary program bytes. Only Sketch may reject
+-- the drawing, and rejection must leave the selected revision intact.
 fn malformed root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
-  use sketch.file std.fs
-  let status, record = file.create s "Bad" entry (file.request ())
+  use std.fs std.session sketch.file
+  let status, record = session.create s "Bad" entry (session.request ())
   assert status == fs.Ok
-  var bytes = arr 43 byte
-  store bytes 0 file.Header { file.VERSION, entry }
-  store bytes 33 sketch.drawing.Stroke { ink = 8 }
-  let bad = fs_client.save s "Bad" bytes 10
-  let selected = opened s "Bad"
-  let rejected, _ = file.start (fs_namespace.delegated root record.target.file) selected
-  assert rejected == fs.Invalid && fs.same bad.revision (opened s "Bad").revision
-  fs_client.save s "Bad" bytes[0..42] 11
-  let short, _ = file.open s "Bad"
-  assert short == fs.Invalid
-  bytes[0] = 2
-  fs_client.save s "Bad" bytes[0..33] 12
-  let unknown, _ = file.open s "Bad"
-  assert unknown == fs.Invalid
+  var bytes = arr 44 byte
+  store bytes 0 sys.saved_program.Record { 1, entry }
+  bytes[33] = 1
+  fs_client.body s "Bad" bytes[0..33]
+  let wrong, _ = sys.saved_program.read s record.target
+  assert wrong == fs.Invalid
+  var changed = record
+  changed.entry[0] = changed.entry[0] ^ 1
+  let mismatch, _ = file.start (fs_namespace.delegated root record.target.file) changed
+  assert mismatch == fs.Conflict
+  store bytes 34 sketch.drawing.Stroke { ink = 8 }
+  for i in 0..3 {
+    let n = if i == 0 then 44 else if i == 1 then 43 else 34
+    if i == 2 then bytes[33] = 2
+    let bad = fs_client.save s "Bad" bytes[0..n] (u64 (10 + i))
+    let selected = opened s "Bad"
+    assert std.ap.equal selected.entry entry
+    let rejected, _ = file.start (fs_namespace.delegated root record.target.file) selected
+    assert rejected == fs.Invalid && fs.same bad.revision (opened s "Bad").revision
+  }
+  for i in 0..3 {
+    if i == 1 then bytes[0] = 2
+    if i == 2 then store bytes 0 session.Prefix { 1, arr 32 byte }
+    fs_client.save s "Bad" bytes[0..(if i == 0 then 32 else 34)] (u64 (14 + i))
+    let invalid, _ = session.open s "Bad"
+    assert invalid == fs.Invalid
+  }
+  print "named: prefix discovery and private drawing validation passed\n"
 }
 
 fn measure root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
-  use sketch.drawing sketch.file std.fs
-  let status, r = file.create s "Measure" entry (file.request ())
+  use sketch.drawing std.fs sketch.file
+  let status, r = std.session.create s "Measure" entry (std.session.request ())
   assert status == fs.Ok
   var o = owner root r
   var n = 0
@@ -188,7 +205,7 @@ fn measure root ref std.fs.Root, s ref std.fs.Session, entry arr 32 byte = {
       let us = sketch_history.us (cpuTicks () - t)
       let held = fs_moves.reader s "Measure"
       let bytes = load int held.info.descriptor 8
-      assert bytes == 33 + n * 10 && fs.same saved.revision held.info.revision
+      assert bytes == 34 + n * 10 && fs.same saved.revision held.info.revision
       fs_namespace.release s held.file
       print "named: " n " segments " bytes " bytes " us " us\n"
     }
@@ -215,20 +232,20 @@ fn pin state ref sys.gateway.State, hash arr 32 byte, op std.gateway.SourceOp = 
 }
 
 fn exercise state ref sys.gateway.State = {
-  use std.fs sketch.file std.ap
-  let current = saved_program.fixture state "sketch.named"
+  use std.fs std.ap sketch.file
+  let current = saved_program.fixture state "sketch.open_file"
   let tx, rx = channel fs.Attach 1
   let _ = try spawn cell saved_program.mount "drawings" rx 1 100
   var root = fs.Root { tx }
   var s = fs_client.connected (ref root)
-  let status, cove = file.open (ref s) "Drawings/Cove"
+  let status, cove = std.session.open (ref s) "Drawings/Cove"
   if status == fs.Missing then {
     pin state current std.gateway.SourceOnDemand
     pin state current std.gateway.SourceAdd
     drawings (ref root) (ref s) current
     malformed (ref root) (ref s) current
     measure (ref root) (ref s) current
-    let created, _ = file.create (ref s) "Interrupt" current (file.request ())
+    let created, _ = std.session.create (ref s) "Interrupt" current (std.session.request ())
     assert created == fs.Ok
     print "named: saved\n"
     return
@@ -256,16 +273,17 @@ fn exercise state ref sys.gateway.State = {
   print "\n"
   let interrupted = opened (ref s) "Interrupt"
   assert ap.equal cove.entry interrupted.entry
-  assert interrupted.count == 0 || interrupted.count == 65000
   let tx2, requests = channel fs.Request 1
   let answers, rx2 = channel fs.Reply 1
   let _ = spawn coro interrupt (fs_namespace.delegated (ref root) interrupted.target.file) requests answers true
   let started, service = file.start fs.Session { Some tx2, Some rx2, false } interrupted
   assert started == fs.Ok
   var pending = try service
-  replay (ref pending) interrupted.count 5
-  print "named: recovered " interrupted.count "\n"
-  if interrupted.count == 0 then {
+  let recovered = file.check (ref pending) None
+  assert recovered.status == fs.Ok && (recovered.live == 0 || recovered.live == 65000)
+  replay (ref pending) recovered.live 5
+  print "named: recovered " recovered.live "\n"
+  if recovered.live == 0 then {
     for i in 0..65000 { try send pending.book.edit sketch.drawing.Line { line i 5 } }
     let _ = lift (ref pending) 65000 fs.Ok
   }
