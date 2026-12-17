@@ -23,6 +23,14 @@ const BLOCK int = 0x200000
 const POOL int = 0x80000
 const MAX int = 511 * BLOCK - POOL
 
+-- Compact default writer declaration or extended access table,
+-- followed by the optional asset manifest and program interface.
+type Metadata = rec
+  writer bool,
+  spaces str,
+  assets str,
+  program str
+
 type Section = rec
   kind int,
   pos int,
@@ -428,7 +436,7 @@ fn rounded n int, a int -> int = (n + a - 1) / a * a
 
 -- cell.ld output section order. Keep mergeable strings unmerged and
 -- skip optional linker relaxation. Neither changes an address contract.
-fn layout l ref Link, capacity int, assets str, program str -> int = {
+fn layout l ref Link, capacity int, meta Metadata -> int = {
   var pos = 0
   var size = 0
   for kind in START..BSS + 1 {
@@ -447,10 +455,13 @@ fn layout l ref Link, capacity int, assets str, program str -> int = {
       s.output = pos
       pos = pos + s.size
     }
-    if kind == RODATA then l.shared = pos
-    if kind == ASSETS && assets.len != 0 then pos = rounded pos 4 + assets.len
+    if kind == RODATA then {
+      if meta.spaces.len != 0 then pos = rounded pos 4 + meta.spaces.len
+      l.shared = pos
+    }
+    if kind == ASSETS && meta.assets.len != 0 then pos = rounded pos 4 + meta.assets.len
     if kind == PROGRAM then {
-      if program.len != 0 then pos = rounded pos 2 + program.len
+      if meta.program.len != 0 then pos = rounded pos 2 + meta.program.len
       if pos > capacity || pos > BLOCK then return 0
       size = pos
     }
@@ -513,7 +524,7 @@ fn runtime target input.Target, r str -> bool = {
   true
 }
 
-fn bind l ref Link, page str, digest str, flags int -> bool = {
+fn bind l ref Link, page str, digest str -> bool = {
   if !absolute l "memcmp" (load u64 page 29) then return false
   if !absolute l "memcpy" (load u64 page 44) then return false
   if !absolute l "memset" (load u64 page 59) then return false
@@ -521,7 +532,7 @@ fn bind l ref Link, page str, digest str, flags int -> bool = {
   if !absolute l "garden_digest1" (load u64 digest 8) then return false
   if !absolute l "garden_digest2" (load u64 digest 16) then return false
   if !absolute l "garden_digest3" (load u64 digest 24) then return false
-  if !absolute l "cell_binary_flags" (u64 flags) then return false
+  if !absolute l "cell_binary_flags" 0 then return false
   if !absolute l "__binary_start" (u64 BASE) then return false
   if !absolute l "__binary_shared" 0 then return false
   if !absolute l "__bss_end" 0 then return false
@@ -585,7 +596,7 @@ fn fix l ref Link, dst view byte, objects str, obj ref arm64.object.File, s Sect
   true
 }
 
-fn write l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, assets str, program str -> bool = {
+fn write l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, meta Metadata -> bool = {
   for i in 0..dst.len { dst[i] = 0 }
   for i in 1..l.n + 1 {
     let s = l.sections[i]
@@ -598,14 +609,53 @@ fn write l ref Link, dst view byte, objects str, obj ref arm64.object.File, lite
     } else std.blit dst[s.output..end] objects[s.pos..s.pos + s.size]
     if !fix l dst objects obj s then return false
   }
-  let end = dst.len - program.len
-  std.blit dst[end..dst.len] program
-  std.blit dst[end - assets.len..end] assets
+  std.blit dst[l.shared - meta.spaces.len..l.shared] meta.spaces
+  let end = dst.len - meta.program.len
+  std.blit dst[end..dst.len] meta.program
+  std.blit dst[end - meta.assets.len..end] meta.assets
+  true
+}
+
+-- cell/namespace.h checks one row when the entry starts. Validate
+-- every row here, along with the canonical, NUL-padded slot names.
+fn access spaces str -> bool = {
+  if spaces.len < 8 || spaces.len > BLOCK then return false
+  let count = int (load u32 spaces 0)
+  let entries = int (load u32 spaces 4)
+  let names = 8 + entries * 8
+  let used = names + (count - 1) * 65
+  if count < 2 || count > 32 || entries == 0 || rounded used 4 != spaces.len then return false
+  let allowed = (u64 1 << u64 count) - 1
+  for i in 0..entries {
+    let reads = load u32 spaces (8 + i * 8)
+    let writes = load u32 spaces (12 + i * 8)
+    if u64 reads > allowed || writes & reads != writes then return false
+  }
+  for i in 0..count - 1 {
+    let pos = names + i * 65
+    let slot = spaces[pos..pos + 65]
+    let name = cstr slot 0
+    if name.len == 0 then return false
+    for j in 0..name.len {
+      let c = name[j]
+      if c >= 97 && c <= 122 || c >= 65 && c <= 90 then continue
+      if j == 0 || c != 95 && (c < 48 || c > 57) then return false
+    }
+    for j in name.len..slot.len { if slot[j] != 0 then return false }
+    for j in 0..i {
+      let other = names + j * 65
+      if equal slot spaces[other..other + 65] then return false
+    }
+  }
+  for i in used..spaces.len { if spaces[i] != 0 then return false }
   true
 }
 
 -- cell/assets.h and the sys_program trailer in cell/sys.h.
-fn metadata assets str, program str -> bool = {
+fn metadata meta Metadata -> bool = {
+  if meta.spaces.len != 0 && (meta.writer || !access meta.spaces) then return false
+  let program = meta.program
+  let assets = meta.assets
   if program.len != 0 then {
     if program.len != 140 || !equal program[0..8] "GRNPRG4\0" || load u16 program 72 > 1 || program[139] != 0 then return false
     let direction = load u16 program 74
@@ -636,25 +686,29 @@ fn valid l ref Link, b str, target input.Target, digest str, flags int -> bool =
 
 -- Link into a private workspace. Only l.size bytes may be returned
 -- to the client. Each job starts with a fresh, zeroed Link.
-fn flat l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, target input.Target, page str, writer bool, assets str, program str -> str = {
+fn flat l ref Link, dst view byte, objects str, obj ref arm64.object.File, literals str, target input.Target, page str, meta Metadata -> str = {
   l.size = 0
   if l.n != 0 || !runtime target page then return "bad runtime"
-  if !metadata assets program then return "bad metadata"
+  if !metadata meta then return "bad metadata"
   let why = inputs l objects obj literals
   if why.len != 0 then return why
   let digest = sha256 page
-  let flags = (if writer then 1 else 0) + (if assets.len > 0 then 2 else 0)
-  if !bind l page digest flags then return "conflicting definitions"
+  if !bind l page digest then return "conflicting definitions"
   if !mark l objects obj then return "unresolved entry or reference"
-  let n = layout l dst.len assets program
+  let n = layout l dst.len meta
   if n == 0 then return "invalid image size"
+  var flags = if meta.writer then 1 else 0
+  if meta.spaces.len != 0 then flags = BASE + l.shared - meta.spaces.len
+  if meta.assets.len != 0 then flags = flags + 2
+  let declaration = intern l "cell_binary_flags"
+  l.symbols[declaration].value = u64 flags
   let shared = intern l "__binary_shared"
   let bss = intern l "__bss_end"
   let ram = intern l "__ram_blocks"
   l.symbols[shared].value = u64 l.shared
   l.symbols[bss].value = u64 (BASE + l.bss)
   l.symbols[ram].value = u64 l.blocks
-  if !write l dst[0..n] objects obj literals assets program then return "invalid relocation"
+  if !write l dst[0..n] objects obj literals meta then return "invalid relocation"
   if !valid l dst[0..n] target digest flags then return "invalid image header"
   l.size = n
   ""

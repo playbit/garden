@@ -51,10 +51,10 @@ def bundle(files):
     return b"".join(struct.pack("<I", len(d)) + d for d in files)
 
 
-def link(peer, target, source, objects, page, *, abi=False, assets=b"", program=b"", writer=0,
+def link(peer, target, source, objects, page, *, abi=False, spaces=b"", assets=b"", program=b"", writer=0,
          capacity=0x200000, error=None):
-    header = struct.pack("<IIIIIB", capacity, len(source), len(page), len(assets), len(program), writer)
-    payload = header + source + page + assets + program + objects
+    header = struct.pack("<IIIIIIB", capacity, len(source), len(page), len(spaces), len(assets), len(program), writer)
+    payload = header + source + page + spaces + assets + program + objects
     return test.request(peer, target, payload, mode=10 if abi else 11, error=error)
 
 
@@ -127,6 +127,23 @@ def changed(data, pos, fmt, value):
     return bytes(out)
 
 
+def grow_text(files, extra):
+    """Grow a reachable input section without changing its relocations."""
+    out = files.copy()
+    index = next(i for i, d in enumerate(files) if b".text.app_write\0" in d)
+    data = files[index]
+    _, header, _, _, pos, n = next(row for row in sections(data) if row[0] == ".text.app_write")
+    table, = struct.unpack_from("<Q", data, 40)
+    assert extra % 4 == 0 and extra >= 0
+    more = data[pos:pos + n] + struct.pack("<I", 0xd503201f) * (extra // 4)
+    more += bytes(-len(more) % 8)
+    new = bytearray(data[:table] + more + data[table:])
+    struct.pack_into("<Q", new, 40, table + len(more))
+    struct.pack_into("<QQ", new, header + len(more) + 24, table, n + extra)
+    out[index] = bytes(new)
+    return bundle(out)
+
+
 def invalid(peer, target, files, page):
     source = (BUILD / "hello.in").read_bytes()
     objects = bundle(files)
@@ -189,10 +206,35 @@ def invalid(peer, target, files, page):
         reject("bad metadata", assets=bad)
     for bad in (program[:-1], changed(program, 72, "H", 2), changed(program, 74, "H", 2)):
         reject("bad metadata", program=bad)
+    # Two rows, three namespace slots including the default, and two
+    # NUL-padded names. The table is part of the read-only prefix.
+    spaces = struct.pack("<6I65s65s2x", 3, 2, 7, 1, 2, 2, b"notes", b"archive")
+    for bad in (spaces[:-1], changed(spaces, 0, "I", 33), changed(spaces, 4, "I", 0xffffffff),
+                changed(spaces, 8, "I", 8), changed(spaces, 20, "I", 1), changed(spaces, 24, "B", 0),
+                changed(spaces, 89, "65s", b"notes"), changed(spaces, 89, "65s", b"x" * 65),
+                changed(spaces, 155, "B", 1)):
+        reject("bad metadata", spaces=bad)
+    reject("bad metadata", spaces=spaces, writer=1)
     # Every failed request must leave the next frame intact.
     image = link(peer, target, source, objects, page, assets=assets, program=program, writer=1)
     assert image.endswith(assets + program) and struct.unpack_from("<I", image, 4)[0] == 3
-    print(rejected, "malformed inputs rejected and ordered assets + interface preserved")
+    image = link(peer, target, source, objects, page, spaces=spaces, assets=assets, program=program)
+    flags, = struct.unpack_from("<I", image, 4)
+    shared, = struct.unpack_from("<Q", image, 56)
+    assert flags % 4 == 2 and flags - BASE - 2 == shared - len(spaces)
+    assert image[shared - len(spaces):shared] == spaces and image.endswith(assets + program)
+    # Include alignment, trailer and zero-fill accounting at the
+    # program catalog limit. Neither one more instruction nor one
+    # byte less capacity may yield a truncated image.
+    room = 0x200000 - len(image)
+    exact = grow_text(files, room)
+    metadata = dict(spaces=spaces, assets=assets, program=program)
+    large = link(peer, target, source, exact, page, **metadata)
+    assert len(large) == 0x200000 and large.endswith(assets + program)
+    assert struct.unpack_from("<Q", large, 8)[0] >= 2
+    reject("invalid image size", exact, capacity=len(large) - 1, **metadata)
+    reject("invalid image size", grow_text(files, room + 4), **metadata)
+    print(rejected, "malformed inputs rejected and namespace rows, ordered assets and interface preserved")
 
 
 def selected_hello(programs):
