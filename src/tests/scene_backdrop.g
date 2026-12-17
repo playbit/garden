@@ -151,7 +151,7 @@ fn refusals = {
 }
 
 -- The frames, one after another.
-const STEPS int = 26
+const STEPS int = 27
 
 -- The scale each is drawn at.
 fn scale step int -> f32 = if step == 4 then 2 else 1
@@ -219,6 +219,8 @@ const PH int = 30
 -- The scene before frame step is drawn.
 -- From a blurred frame to a blend alone. Against white, half
 -- and black, use black, just outside the SDR range, and white.
+-- Soft Light over linear red -1024 exceeds binary16. A following
+-- Multiply by black must still get a finite backdrop.
 fn before step int = {
   use std.scene
   wipe ()
@@ -242,6 +244,13 @@ fn before step int = {
       if step != 21 then assert put (glass 4 100 36 28 28 40 0)
     }
     20 => assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
+    26 => {
+      assert put (fill 1 0 0 8 8 0x3C0000000000E400)
+      assert put { id = 2, kind = scene.Group, order = 1, blend = scene.SoftLight }
+      assert put { id = 3, parent = 2, kind = scene.Box, w = 8, h = 8, color = BLACK }
+      assert put { id = 4, kind = scene.Group, order = 2, blend = scene.Multiply }
+      assert put { id = 5, parent = 4, kind = scene.Box, w = 4, h = 8, color = BLACK }
+    }
     24 | 25 => {
       assert put (fill 1 0 0 8 8 0x3C00000038003C00)
       assert put { id = 2, kind = scene.Group, order = 1, blend = (if step == 24 then scene.ColorBurn else scene.ColorDodge) }
@@ -354,6 +363,10 @@ fn after step int = {
         heldh = paint.scratch.h
       }
       if step == 22 && paint.scratch.w <= heldw && paint.scratch.h <= heldh then fail "the third pane's picture fits the painter's textures as two panes left them, so that the frame says nothing of a pane's draw that waits while they grow: their width" heldw
+    }
+    26 => {
+      assert load u64 px (1024 + 8) == BLACK
+      assert load u64 px (1024 + 6 * 8) == 0x3C00000000007BFF
     }
     24 | 25 => {
       assert paint.scratch.w == 0

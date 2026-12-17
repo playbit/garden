@@ -65,6 +65,13 @@ fn overlap(mode: u32, b: vec3f, s: vec3f) -> vec3f {
     }
 }
 
+// A later blend can read this attachment before display resolve. Keep
+// its straight components finite even for products of extended colors.
+fn bounded(rgb: vec3f, alpha: f32) -> vec4f {
+    let limit = vec3f(65504.0 * alpha);
+    return vec4f(clamp(rgb, -limit, limit), alpha);
+}
+
 // The pass replaces its destination. shaded applies group opacity and
 // rounded clips and discards zero coverage, preserving those pixels.
 @fragment
@@ -76,15 +83,15 @@ fn composite(q: Quad) -> @location(0) vec4f {
     if (b.a == 0.0) { return s; }
     if (mode == 7u) {
         // Add before SDR clipping. RGBA16Float keeps the headroom.
-        return vec4f(b.rgb + s.rgb, min(1.0, b.a + s.a));
+        return bounded(b.rgb + s.rgb, min(1.0, b.a + s.a));
     }
     let outside = (1.0 - b.a) * s.rgb + (1.0 - s.a) * b.rgb;
     let both = s.a * b.a;
     if (mode == 3u) {
         // Apply opacity to the subtraction before clamping. As source
         // coverage vanishes the backdrop survives, including at edges.
-        return vec4f(max(vec3f(0), b.rgb + s.rgb - both), alpha);
+        return bounded(max(vec3f(0), b.rgb + s.rgb - both), alpha);
     }
     let rgb = overlap(mode, b.rgb / b.a, s.rgb / s.a);
-    return vec4f(outside + both * rgb, alpha);
+    return bounded(outside + both * rgb, alpha);
 }
