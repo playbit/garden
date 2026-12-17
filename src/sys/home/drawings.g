@@ -331,9 +331,11 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
 
 fn refresh s ref std.fs.Session -> std.fs.Status = {
   trim files.catalog
-  let status = list s false
-  if status != std.fs.Ok then return status
-  list s true
+  for i in 0..2 {
+    let status = list s (i == 1)
+    if status != std.fs.Ok then return status
+  }
+  std.fs.Ok
 }
 
 fn change s ref std.fs.Session, action files.Action, name str, request std.fs.RequestId, revision std.fs.Token -> std.fs.Status, std.fs.FileInfo = {
