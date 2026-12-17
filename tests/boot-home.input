@@ -1,8 +1,8 @@
 300 move 1100 640
-2000 move 16 52
+2000 move 60 115
 2150 down left
 2250 up left
-2700 move 1140 764
+2700 move 1096 744
 2850 down left
 2950 up left
 3200 key 34 down

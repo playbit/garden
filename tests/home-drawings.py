@@ -186,6 +186,17 @@ def run(out, tree):
     garden("halt")
     boot()
     wait("Choose New Drawing")
+    # Leave a name field open under Home. Typing must go to the
+    # foreground composer, even with two windows in the same cell.
+    click("New Drawing")
+    wait('"Cancel"')
+    tap(75, 89)
+    wait("Let's make something")
+    garden("input", "key 16 down", "key 16 up")
+    wait(r'glyph-run at [^\n]* visible 98[0-9],\d+ [^\n]*"q"')
+    garden("input", "key 14 down", "key 14 up")
+    click("Drawings")
+    click("Cancel")
     name("New Drawing", "Cypress Cove")
     wait('"Cypress Cove"')
     blank = capture("blank")

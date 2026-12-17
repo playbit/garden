@@ -24,6 +24,8 @@ global stack arr 67 Window
 global count int
 global started bool
 global opening int = NONE
+global clickedfield u64
+global clientpress bool
 global closing int = NONE
 global zooming int = NONE
 global anchorx int
@@ -44,6 +46,8 @@ fn remove i int = {
 
 fn open id int = {
   opening = id
+  clientpress = false
+  clickedfield = 0
   std.ui.again ()
 }
 
@@ -113,9 +117,13 @@ fn bring id int = {
   count = count + 1
 }
 
+-- The display owner already focused the exact node under the pointer.
 fn activate scene u32 = {
   let id = if scene == files.scene && scene != 0 then SHEET else int scene
-  if index id >= 0 && front () != id then open id
+  if index id >= 0 && front () != id then {
+    open id
+    clientpress = true
+  }
 }
 
 -- Change the stacking order between descriptions. Never reorder or
@@ -149,18 +157,39 @@ fn sync = {
   let id = front ()
   let changed = id != before || count > 0 && stack[count - 1].inc != previous
   if changed || opening != NONE then {
-    keywish = HOMEKEYS
-    if id >= 0 then {
-      let c = data.cellindex id
-      if c >= 0 && data.cells[c].state != data.Paused then keywish = id
-    }
-    if id == SHEET then keywish = int files.scene
+    if !clientpress then focus id
     if id != HOME then menu = false
-    if changed && id != HOME && id != FILES then std.ui.letgo ()
+    if changed then {
+      std.ui.letgo ()
+      std.ui.focus = clickedfield
+    }
   }
   opening = NONE
+  clickedfield = 0
+  clientpress = false
   closing = NONE
   zooming = NONE
+}
+
+fn focus id int = {
+  keywish = HOMEKEYS
+  if id >= 0 then {
+    let c = data.cellindex id
+    if c >= 0 && data.cells[c].state != data.Paused then keywish = id
+  }
+  if id == SHEET then keywish = int files.scene
+}
+
+-- The conversation budgets the remaining description before the
+-- foreground scenes are visited. Include the bar and a possible menu,
+-- each later frame and its picture, and the file list if it comes later.
+fn remaining -> int = {
+  let here = index HOME
+  if here < 0 then return 0
+  var room = 32 + (count - here - 1) * 28
+  if index FILES > here then room = room + 64 + 4 * files.rows.len
+  if menus[0] || menus[1] || menus[2] then room = room + 12 + 3 * data.ncells
+  room
 }
 
 -- The compositor reports points relative to the captured control.
@@ -231,6 +260,8 @@ fn contents id int, w int = {
 
 -- A title or resize handle is Home input, even when the window
 -- belongs to a client. Return the keys to that client as well.
+-- Only the front window participates in key handling and Tab order.
+-- A click on a background field can still focus it as we raise it.
 fn window i int = {
   use std.ui
   let id = stack[i].id
@@ -240,6 +271,16 @@ fn window i int = {
   if !stack[i].zoom then stack[i].area = a
   let first = ui.count
   let press = ui.pressin.owner
+  let keys = ui.keyn
+  let grab = ui.grabbing
+  let field = ui.focus
+  let previous = ui.fieldbefore
+  if !active then {
+    ui.keyn = 0
+    ui.grabbing = false
+    ui.focus = 0
+    ui.fieldbefore = 0
+  }
   ui.key (3000 + id)
   ui.box { overlay = true, w = ui.FILL } {
     ui.rect { h = a.y }
@@ -258,10 +299,19 @@ fn window i int = {
       }
     }
   }
+  let clicked = ui.focus
+  if !active then {
+    ui.keyn = keys
+    ui.grabbing = grab
+    ui.focus = field
+    ui.fieldbefore = previous
+    if opening == id then clickedfield = clicked
+  }
   if (!active || id >= 0 || id == SHEET) && press != 0 && opening == NONE && closing == NONE then {
     for j in first..ui.count {
       if ui.els[j].key == press then {
         open id
+        clickedfield = clicked
         break
       }
     }
@@ -348,5 +398,5 @@ fn desktop = {
       }
     }
   }
-  if hadmenu && !menus[0] && !menus[1] && !menus[2] && opening == NONE && closing == NONE && (id >= 0 || id == SHEET) then open id
+  if hadmenu && !menus[0] && !menus[1] && !menus[2] && opening == NONE && closing == NONE && (id >= 0 || id == SHEET) then focus id
 }

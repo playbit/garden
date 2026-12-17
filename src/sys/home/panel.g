@@ -142,7 +142,7 @@ fn waiting room int = if data.live && data.agent.len > 0 then lit (unanswered ()
 -- per pin line.
 fn shownfrom t int, panelwidth int -> int = {
   let width = look.max 1 (panelwidth * 8 / 9 - 24)
-  let remaining = 42
+  let remaining = 42 + frame.remaining ()
   var elements = std.ui.ELEMENTS - std.ui.count - remaining
   var nodes = std.ui.NODES - chromenodes () - remaining
   if !data.concluded t then {

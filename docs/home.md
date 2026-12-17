@@ -1166,9 +1166,9 @@ lines stop while the panel has room, by the count of elements so far
 each message, reserving room for the composer. It shows the
 newest messages that fit and reports how many earlier messages it omitted.
 
-**Corners.** The design's: a row and a button 3 units round, a card and
-a cell's picture 6, a bubble and the composer 16, the composer's chip 12
-(`sys.home.look`). A button's outline is its box's border.
+**Corners.** Windows, rows and chips have a 4-unit radius. The
+primary and secondary buttons, bubbles and composer use 6 units.
+The browser and inspector meet the pane dividers squarely.
 
 [The scene](scene.md) · [The gallery](../src/sys/ui_gallery.g)
 
@@ -1312,7 +1312,7 @@ shows what the system answers and leaves the rest out:
 |---|---|
 | the cells as a tree of ownership | one level: the inspector's record of a cell names no parent |
 | at a cell's right, what it follows | nothing: a cell does not know a ref |
-| the cell's picture beside its card | the picture of a client of the compositor; without a gateway a stand-in, since the sample's cells are none of the system's |
+| an application's presentation | a separate window for a scene client, with a stand-in for sample clients |
 | a play button over a paused cell's picture | the picture dimmed alone: the compositor draws a client's picture under no node of the home's |
 | a button's name in a chip under it, over the card | the name in the toolbar's row: the kit lays boxes out in flow and draws none over another |
 | when a cell started, its CPU and memory | neither, without a gateway too |
@@ -1386,10 +1386,9 @@ recipe. A retained source alone does not supply a compiler.
 
 A duplicate copies the saved revision into an independent file. An alias
 can reuse the live view of its target. This launcher can release an idle
-owner after a successful close. Rolling up the window just omits the view
-from Home's scene. It keeps the same view, subscription and pen. Home
-draws the two fixed [frames](../src/sys/home/frame.g) and chooses which
-to show in full when they no longer fit side by side.
+owner after a successful close. Zooming and restoring the [window](../src/sys/home/frame.g)
+keep its view, subscription and pen. Both the browser and the drawing
+remain available from the Window menu even when fully covered.
 
 **Proposed experience.** People organize their work as files. Programs
 give it behavior, cells perform the work and views present it.
@@ -1556,7 +1555,7 @@ whose G model answers the threads instead when the store holds it
 6. Share shows and copies the complete base58 source hash. Run and Add show
    that hash before confirmation. Add lists revisions installed for offline use.
 7. Home reaches the system through the gateway, by a Channel from init.
-8. All text is Inter outlines, shaped in the program at the design's one size.
+8. Home shapes Inter in the program. Buttons use 11 units, menu headings 12, window titles 13 and body text 13.75.
 9. The conversation is Garden's data. An existing harness answers it,
    or with `llm=` the G model in Garden.
 10. Home describes its window by calls each time it changes, and the

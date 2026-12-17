@@ -464,7 +464,7 @@ fn finish = {
                     while True:
                         scene = garden("tree")
                         for x, y in re.findall(rf'cell/{home[1]}/node/.* visible ([\d.]+),([\d.]+) .*"{text}"', scene):
-                            if float(x) > after and float(y) >= 40:  # exclude the main ref in the title bar
+                            if float(x) > after and float(y) >= 103:  # below the window title and thread toolbar
                                 garden("input", f"move {round(float(x))+4} {round(float(y))+4}", "down left", "up left")
                                 return float(x)
                         assert time.monotonic() < until, scene
