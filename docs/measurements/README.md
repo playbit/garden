@@ -42,6 +42,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 | C first cell, previous build after collection | 408,576-byte archive. B retained 144,408 bytes of catalog, reclaimed after confirmation of C. | [Dec 17, retained boot assets](retained-boot-assets.md) |
 | Reusable boot with a new public asset, M5 Max | Two ordinary cells. 408,064-byte archive with a disk catalog prototype. Recovery added 558,080 bytes. | [Dec 17, boot assets and recovery](boot-assets.md) |
 | G4 headless boot archive, prepared VM store | Same 408,064 bytes for two roots and the return. Separate management boots for staging and activation. | [Dec 17, reusable boot media](reusable-boot.md) |
+| QEMU virt, isolated boot volumes | Two 2,112 KiB FAT16 volumes and a raw store. A 2,089,472-byte compressed EFI file per foundation. A guest replacement touched only the inactive volume. | [Dec 17, isolated replacement](isolated-boot.md) |
 | QEMU virt, firmware trials | Guest changed the default. 18 boots at firmware write boundaries passed. Two 6 MiB boot volumes isolated a whole-volume replacement. | [Dec 17, UEFI trials and interrupted writes](uefi-trials.md) |
 | QEMU virt, UEFI disk boot | Two ESP files, 5,389,824 bytes. Both foundations 10,732,544 bytes. Reset after a pre-init panic returned to A. | [Dec 17, UEFI and recovery](uefi-boot.md) |
 | G4 on QEMU virt, direct kernel boot | A G root confirmed on a Mac VM resumed at visits 2 and 3 from the second GPT partition. | [Dec 17, partitioned boot disk](qemu-boot.md) |
