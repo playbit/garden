@@ -1,6 +1,30 @@
 -- tests/sketch-files.py runs this caller with a real offline Source pin.
-fn opened s ref std.fs.Session, path str -> std.session.Record = {
+-- This fixture installs exactly one opener from the tree it was built
+-- with. Read that pin independently of both the file and the moving ref.
+global opener arr 32 byte
+
+fn installed state ref sys.gateway.State -> arr 32 byte = {
+  let q = std.gateway.AskSource { kind = std.gateway.MsgSource, op = std.gateway.SourceInstalled }
+  var out = sys.gateway.Output { }
+  let r = sys.gateway.service.source.call state out (encode q)[8..1384]
+  let suffix = " sketch.open_file\n"
+  assert r.status == 0 && int r.bytes == 72 + suffix.len
+  let answer = state.service.answers.ready
+  var reply = try answer
+  assert std.ap.equal reply.bytes[72..72 + suffix.len] suffix
+  let hash = sys.home.look.unhex reply.bytes[8..72]
+  state.service.answers.ready = Some reply
+  hash
+}
+
+fn choose s ref std.fs.Session, path str -> std.fs.Status, std.session.Record = {
   let status, r = std.session.open s path
+  if status == std.fs.Ok && !std.ap.equal r.entry opener then return std.fs.Unavailable, std.session.Record { }
+  status, r
+}
+
+fn opened s ref std.fs.Session, path str -> std.session.Record = {
+  let status, r = choose s path
   assert status == std.fs.Ok
   r
 }
@@ -232,25 +256,34 @@ fn pin state ref sys.gateway.State, hash arr 32 byte, op std.gateway.SourceOp = 
 }
 
 fn exercise state ref sys.gateway.State = {
-  use std.fs std.ap sketch.file
+  use std.fs std.session std.ap sketch.file
   let current = saved_program.fixture state "sketch.open_file"
   let tx, rx = channel fs.Attach 1
   let _ = try spawn cell saved_program.mount "drawings" rx 1 100
   var root = fs.Root { tx }
   var s = fs_client.connected (ref root)
-  let status, cove = std.session.open (ref s) "Drawings/Cove"
+  let status, cove = session.open (ref s) "Drawings/Cove"
   if status == fs.Missing then {
     pin state current std.gateway.SourceOnDemand
     pin state current std.gateway.SourceAdd
+    opener = installed state
+    assert ap.equal opener current
+    let other = saved_program.fixture state "sketch.main"
+    let made, foreign = session.create (ref s) "Other" other (session.request ())
+    assert made == fs.Ok
+    let refused, _ = choose (ref s) "Other"
+    let found, unchanged = session.open (ref s) "Other"
+    assert refused == fs.Unavailable && found == fs.Ok && fs.same unchanged.revision foreign.revision
     drawings (ref root) (ref s) current
     malformed (ref root) (ref s) current
     measure (ref root) (ref s) current
-    let created, _ = std.session.create (ref s) "Interrupt" current (std.session.request ())
+    let created, _ = session.create (ref s) "Interrupt" current (session.request ())
     assert created == fs.Ok
     print "named: saved\n"
     return
   }
-  assert status == fs.Ok && !ap.equal current cove.entry
+  opener = installed state
+  assert status == fs.Ok && ap.equal opener cove.entry && !ap.equal current cove.entry
   let alias = opened (ref s) "Desktop/Cypress"
   assert alias.target.file == cove.target.file && fs.same alias.revision cove.revision
   let house = opened (ref s) "Drawings/Summer House"
