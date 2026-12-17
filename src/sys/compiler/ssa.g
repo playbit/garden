@@ -5,7 +5,9 @@ const BLOCKS int = 128
 
 const LABELS int = BLOCKS + 1
 const WORDS int = (BLOCKS + 63) / 64
-const VALUES int = 256
+const VALUES int = 512
+const SLOTS int = VALUES + 1
+const BOUNDS int = SLOTS + 1
 
 type Func = rec
   entry int,
@@ -17,14 +19,14 @@ type Func = rec
   reasons arr LABELS int,
   lengths arr LABELS int,
   na int,
-  args arr 256 int,
+  args arr VALUES int,
   nb int,
   nv int,
   peak int,
   depth int,
   operands int,
   blocks arr LABELS Block,
-  values arr 257 Value
+  values arr SLOTS Value
 
 type Block = rec
   term int,
@@ -126,7 +128,7 @@ type Builder = rec
   extra arr 256 int,
   ordinals arr 256 int,
   top int,
-  frames arr 32 Frame
+  frames view Frame
 
 fn reserve f ref Func, s ref Builder, p int, q int -> int = {
   if f.nb == BLOCKS then {
@@ -357,7 +359,7 @@ fn endfor f ref Func, s ref Builder, frame ref Frame = {
 -- An invariant loop input can be a self-reference, or a chain of
 -- phis through nested loops. Follow earlier substitutions until stable.
 fn simplify f ref Func = {
-  var alias = arr 257 int
+  var alias = arr SLOTS int
   for id in 1..f.nv + 1 { alias[id] = id }
   for _ in 0..f.nv {
     var change = false
@@ -381,8 +383,8 @@ fn simplify f ref Func = {
 }
 
 -- A zero alias discards a dead value, a different ID replaces all uses.
-fn compact f ref Func, alias ref arr 257 int = {
-  var before = arr 258 int
+fn compact f ref Func, alias ref arr SLOTS int = {
+  var before = arr BOUNDS int
   var n = 0
   for id in 1..f.nv + 1 {
     before[id] = n + 1
@@ -526,6 +528,8 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   symbol > 0 && invoke f s symbol (if append then 1 else op.imm) op.ty
 }
 
+-- Control-flow snapshots can be much larger than the function
+-- itself. Keep them on a data stack, separate from the machine stack.
 fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, separate bool -> str = {
   if !p.general then {
     let error = input.validate data p
@@ -534,7 +538,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   if entry < 1 || entry > p.count || p.functions[entry].imported then return "invalid function"
   let app = p.general || p.output != 0
   f = Func { entry = (if app then 0 else entry), separate = separate, result = p.functions[entry].result }
-  var s = Builder { }
+  var frames = buffer Frame
+  for _ in 0..32 { push frames Frame { } }
+  var s = Builder { frames = frames[0..frames.len] }
   let n = input.count data
   var i = p.functions[entry].start
   while i < n {
@@ -987,8 +993,8 @@ fn eval f ref Func, dst view byte, src str, fill byte -> Outcome = {
   assert f.entry >= 1 && f.entry <= 3
   assert f.separate || f.entry == 3 || dst.len == src.len
   var result = Outcome { }
-  var values = arr 257 int
-  var inputs = arr 257 int
+  var values = arr SLOTS int
+  var inputs = arr SLOTS int
   var i = 1
   var prev = 0
   loop {
@@ -1131,7 +1137,7 @@ fn reachable f ref Func = {
 -- Memory and terminator inputs are roots. Unused arithmetic results
 -- cannot discard faults because the failure branches are roots too.
 fn sweep f ref Func = {
-  var live = arr 257 int
+  var live = arr SLOTS int
   for i in 1..f.nb + 1 {
     let b = f.blocks[i]
     live[b.ctrl] = b.ctrl
@@ -1169,7 +1175,7 @@ fn literal v ref Value, n int = {
 
 -- When a checked sum overflows the result is unreachable. Keep the
 -- trapping edge and give its dead success path a temporary zero.
-fn fold f ref Func, alias ref arr 257 int, id int = {
+fn fold f ref Func, alias ref arr SLOTS int, id int = {
   let v = ref f.values[id]
   let x = f.values[v.a]
   let y = f.values[v.b]
@@ -1233,7 +1239,7 @@ fn merge f ref Func -> bool = {
 fn rewrite f ref Func, level int -> bool = {
   var dom = Dom { }
   if !dominators f dom then return false
-  var alias = arr 257 int
+  var alias = arr SLOTS int
   for id in 1..f.nv + 1 {
     alias[id] = id
     let v = f.values[id]

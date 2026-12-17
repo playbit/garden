@@ -269,12 +269,21 @@ fn builtin s ref Check, x Op -> bool = {
 -- constructor consumes it. Nested literals have independent operands.
 fn construct s ref Check, x Op, t ref layout.Table -> bool = {
   let item = t.types[x.ty]
-  if item.kind != layout.RECORD || x.id > item.count || x.id > s.height - s.scopes[s.depth].height then return false
+  if item.kind != layout.RECORD && item.kind != layout.VARIANT || x.id > item.count || x.id > s.height - s.scopes[s.depth].height then return false
   let first = s.height - x.id
+  if item.kind == layout.VARIANT && (x.id == 0 || s.stack[first] / 256 != 1) then return false
   for i in first..s.height {
     let field = s.stack[i] / 256
     if field < 1 || field > item.count || t.fields[item.first + field - 1].ty != s.stack[i] % 256 then return false
-    for j in first..i { if s.stack[j] / 256 == field then return false }
+    let dst = t.fields[item.first + field - 1]
+    for j in first..i {
+      let index = s.stack[j] / 256
+      if index == field then return false
+      if item.kind == layout.VARIANT then {
+        let other = t.fields[item.first + index - 1]
+        if other.offset + t.types[other.ty].size > dst.offset && dst.offset + t.types[dst.ty].size > other.offset then return false
+      }
+    }
   }
   s.height = first
   true
@@ -348,7 +357,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
   } else if p.general && (op == FIELD || op == FIELD_ADDR || op == SET_FIELD) then {
     if !layout.valid p.table x.imm || !pop s x.imm then return false
     let item = p.table.types[x.imm]
-    if item.kind != layout.RECORD || x.id < 1 || x.id > item.count then return false
+    if item.kind != layout.RECORD && item.kind != layout.VARIANT || x.id < 1 || x.id > item.count then return false
     let field = p.table.fields[item.first + x.id - 1]
     if op == SET_FIELD then return ty == UNIT && pop s field.ty
     if op == FIELD_ADDR then {

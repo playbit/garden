@@ -306,7 +306,7 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   let imm = f.values[v.b].imm
   if v.op == ssa.FRAME then {
     let offset = l.outgoing + 8 * l.plan.slots + v.imm
-    word p (0x910003e0 | u32 offset << 10 | u32 dst)
+    relative p dst offset false
   } else if v.op == ssa.OFFSET then {
     if v.imm <= 4095 then word p (immediate 0x91000000 dst a v.imm) else {
       constant p 16 v.imm
@@ -488,7 +488,7 @@ fn extend p ref Buffer, ty int, dst int, src int = {
 
 fn argument p ref Buffer, l ref Layout, v ssa.Value, dst int = {
   if v.imm < 8 then extend p v.ty dst v.imm else {
-    word p (stack (l.frame + 8 * (v.imm - 8)) dst true)
+    frameword p (l.frame + 8 * (v.imm - 8)) dst true
     extend p v.ty dst dst
   }
 }
@@ -505,21 +505,38 @@ fn call p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
   if v.ty != ssa.MEM then extend p v.ty dst 0
 }
 
--- Outgoing arguments, spills, saved registers, padding and frame record.
+-- SP is 16-byte aligned. Construct offsets beyond the immediate
+-- range in two parts. Register 31 means SP for ADD/SUB immediate.
+fn relative p ref Buffer, dst int, offset int, subtract bool = {
+  let high = offset / 4096
+  let low = offset % 4096
+  let op = if subtract then u32 0xd1000000 else u32 0x91000000
+  if high > 0 then word p (op | 0x004003e0 | u32 high << 10 | u32 dst)
+  if low != 0 || high == 0 then word p (op | u32 low << 10 | u32 (if high == 0 then 31 else dst) << 5 | u32 dst)
+}
+
+fn frameword p ref Buffer, offset int, r int, loadop bool = {
+  if offset <= 32760 then word p (stack offset r loadop) else {
+    relative p 16 offset false
+    word p ((if loadop then u32 0xf9400200 else u32 0xf9000200) | u32 r)
+  }
+}
+
+-- Outgoing arguments, spills, inline aggregates, saved registers,
+-- padding and frame record.
 -- The record at x29 holds the caller's FP and LR in that order.
 fn frame p ref Buffer, l ref Layout, leave bool = {
-  let amount = u32 l.frame << 10
-  if !leave then word p (0xd10003ff | amount)
+  if !leave then relative p 31 l.frame true
   var offset = l.outgoing + 8 * l.plan.slots + l.storage
   for r in 19..29 {
     if l.saved & reg.bit r != 0 then {
-      word p (stack offset r leave)
+      frameword p offset r leave
       offset = offset + 8
     }
   }
-  word p (stack (l.frame - 16) 29 leave)
-  word p (stack (l.frame - 8) 30 leave)
-  if leave then word p (0x910003ff | amount) else word p (0x910003fd | u32 (l.frame - 16) << 10)
+  frameword p (l.frame - 16) 29 leave
+  frameword p (l.frame - 8) 30 leave
+  if leave then relative p 31 l.frame false else relative p 29 (l.frame - 16) false
 }
 
 fn app p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
@@ -551,7 +568,7 @@ fn app p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
     }
   }
   l.frame = (used + 15) / 16 * 16 + 16
-  if l.frame > 4095 then return fail p TOO_BIG
+  if l.frame > 1048576 then return fail p TOO_BIG
   frame p l false
   body p f l
 }

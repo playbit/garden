@@ -11,7 +11,8 @@ fn rejects f ref sys.compiler.ssa.Func, reason str = {
 fn capacity = {
   use sys.compiler.ssa
   var f = ssa.Func { }
-  var s = ssa.Builder { }
+  var frames = arr 32 ssa.Frame
+  var s = ssa.Builder { frames = frames[0..frames.len] }
   for i in 0..ssa.BLOCKS { assert ssa.reserve f s 0 0 == i + 1 }
   assert s.failed == 0 && ssa.reserve f s 0 0 == 0 && s.failed != 0 && f.nb == ssa.BLOCKS
   s.failed = 0

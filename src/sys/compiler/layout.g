@@ -9,6 +9,7 @@ const GROW int = 5
 const VIEW int = 6
 const SLICE int = 7
 const REF int = 8
+const VARIANT int = 9
 const FIRST int = 16
 
 type Field = rec ty int, offset int, alignment int
@@ -42,6 +43,8 @@ fn aggregate t ref Table, id int -> bool = id >= FIRST && !dynamic t id && !wide
 fn round n int, a int -> int = (n + a - 1) / a * a
 
 -- Return 0 for an unresolved component, -1 for an invalid layout.
+-- The first field is the tag. Alternatives share the payload,
+-- so an individual field may overlap one in another alternative.
 fn resolve t ref Table, id int -> int = {
   let item = ref t.types[id]
   if dynamic t id then {
@@ -51,7 +54,22 @@ fn resolve t ref Table, id int -> int = {
   }
   var a = 1
   var n = 0
-  if item.kind == RECORD then {
+  if item.kind == VARIANT then {
+    if item.count == 0 then return -1
+    let tag = t.fields[item.first]
+    if tag.offset != 0 || !input.integer tag.ty then return -1
+    let width = t.types[tag.ty].size
+    n = width
+    a = width
+    for i in item.first + 1..item.first + item.count {
+      let field = t.fields[i]
+      let ty = t.types[field.ty]
+      if ty.alignment == 0 then return 0
+      if dynamic t field.ty || field.offset < width || field.offset > item.size - ty.size || field.offset % ty.alignment != 0 then return -1
+      if ty.alignment > a then a = ty.alignment
+      if field.offset + ty.size > n then n = field.offset + ty.size
+    }
+  } else if item.kind == RECORD then {
     if item.count == 0 then n = 1
     for i in item.first..item.first + item.count {
       let field = t.fields[i]
@@ -103,7 +121,7 @@ fn read t ref Table, data str -> bool = {
     if x.op == input.TYPE then {
       let k = x.id
       if x.ty < FIRST || t.types[x.ty].kind != 0 || x.site != (if k == GROW then 4 else if k == SIZED then 3 else 1) || x.imm < 0 || x.imm > 4294967295 then return false
-      if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF then return false
+      if k != RECORD && k != ARRAY && k != GROW && k != SIZED && k != BUFFER && k != VIEW && k != SLICE && k != REF && k != VARIANT then return false
       last = x.ty
       t.types[last] = Type { kind = k, first = t.used, size = x.imm }
       left = left + 1

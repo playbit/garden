@@ -105,7 +105,8 @@ fn main = {{ trap {value} }}
 
 def layouts():
     for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
-                 "views", "slice_bounds", "stacks", "buffer_full"):
+                 "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
+                 "heads", "tuples", "large_frame"):
         path = Path("tests/compiler") / (name + ".g")
         yield Case("layout." + name, (path,), markers(path, "run"))
 
@@ -170,8 +171,9 @@ def output(log, expected, main_bounds=None):
     # Both outputs must match the entire transcript, including newlines.
     # Only decimal fields explicitly declared variable may differ.
     pattern = re.escape("".join(line + "\n" for line in lines))
-    for slot in ("<ms>", "<ns>"):
+    for slot in ("<ms>", "<ns>", "<ticks>"):
         pattern = pattern.replace(slot, r"\d+")
+    pattern = pattern.replace(re.escape("<n.nn>"), r"\d+\.\d{2}")
     assert re.fullmatch(pattern, text), (lines, text)
     return text
 
@@ -227,13 +229,15 @@ def run(compile):
     required = {
         "lang." + name for name in ("build_bits", "build_monotime", "build_points",
                                     "comments", "roots_bound_unused", "stacks_literal", "build_trim", "stacks_two",
-                                    "build_main_pending", "check_only")
+                                    "build_arr", "build_slices", "build_move", "build_literal_arms",
+                                    "build_match_values", "build_main_pending", "check_only")
     }
     required.update(("tree.hash_units_a.cc.app.main", "tree.hash_units_b.cc.app.main",
                      "tree.short_cons.cc.app.main", "tree.tree_units.cc.main",
+                     "tree.tree_arms.cc.u.main", "tree.tree_use.cc.app.main",
                      "tree.tree_counts.cc.app.main", "tree.tree_typewords.cc.lib.main",
                      "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
-                     "src.tests.entry_empty.main", "src.tests.hello.main", "src.tests.panic.main"))
+                     "src.tests.entry_empty.main", "src.tests.grow.main", "src.tests.hello.main", "src.tests.panic.main"))
     required.update(name for name in rows if name.startswith(("scalar.", "layout.")))
     required.update(name for name, r in rows.items() if r["negative"])
     assert not [n for n, r in rows.items() if r["status"] == "failed"], report
