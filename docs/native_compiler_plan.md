@@ -1,0 +1,459 @@
+# Native G compiler
+
+Proposed work for [milestone 14](project.md#6-milestones-after-m0) and
+[A9 D6](lang_plan.md#what-d5-and-d6-must-prove). Start by editing one
+byte copy in [sys.runtime](../src/sys/runtime.g). Build the changed
+runtime in a G cell, restart one app with it and leave a second app
+running on the old code. Finish when a compiler written in G can rebuild
+itself and the installed system locally, survive a failed update and
+dispense with the Linux compiler service.
+
+Today [Source emits C](source-build.md) and a guest worker runs Clang
+and LLD. Keep that path as the control through qualification. Use the
+same frozen inputs for both compilers. Compare what the programs do.
+Require identical bytes across repeated builds by the **same** compiler.
+
+| Decision | Evidence needed |
+|---|---|
+| Can G generate useful code? | N0–N3 replace one running cell's runtime with a page compiled from its edited G bodies. |
+| Which optimizations pay? | N4 compares each pass with the unoptimized native page. |
+| Can we stop generating C for apps? | N5–N6 run Hello, the language suite and Home against the existing cell objects. |
+| Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
+| Can we maintain Garden locally? | N8 rebuilds the system in G and recovers from a failed trial on hardware. |
+
+## First program
+
+The three functions in `sys.runtime` exercise loops, control flow,
+byte addressing, checked indexing and stores. They fit in one page,
+have real callers and already have a replacement and rollback test.
+The first artifact can go straight from a G byte buffer to a runtime
+file without an assembler, object format or linker.
+
+```mermaid
+flowchart TD
+    R["One frozen revision of sys.runtime"] --> C["Existing checker and runtime restrictions"]
+    C -->|"checked functions, types and locations"| G["Experimental G compiler cell"]
+    C -->|"same functions"| O["C emitter, Clang and LLD"]
+    G -->|"SSA, then ARM64 instructions"| N["Pack three exports and code"]
+    N -->|"candidate bytes"| H["Disposable test instance"]
+    O -->|"control bytes"| H
+    H -->|"same app source, two runtime selections"| E["Edited label reads 71"]
+    H --> W["Witness still reads 103"]
+```
+
+In the [existing edit](../tests/source-runtime.py), a 31-byte copy
+starting with an eight-byte length changes byte 8 from 103 to 71 when
+the original byte is 103. Keep the length test before the load. The
+short path must work with a zero-length input at a page boundary.
+The edit proves we compiled the supplied body. A replacement of every
+function named `memcpy` with a library copy would fail.
+
+## What to take from Go
+
+Use Go 1.26.1 as a reading baseline. Implement the passes in ordinary G.
+Keep Go out of the build and the guest. Retain the [Go license and
+notices](https://go.dev/LICENSE) with any translated source or rules.
+
+| Read in Go | Implement in G |
+|---|---|
+| [SSA representation](https://go.dev/src/cmd/compile/internal/ssa/README) | Dense function-local IDs, explicit control flow and ordered memory effects. |
+| [Pass ordering](https://go.dev/src/cmd/compile/internal/ssa/compile.go) and [generic rules](https://go.dev/src/cmd/compile/internal/ssa/_gen/generic.rules) | Simple typed rewrites, common subexpressions, range proofs and dead code removal. Start with switches and a test for each rule. |
+| [ARM64 rules](https://go.dev/src/cmd/compile/internal/ssa/_gen/ARM64.rules) | Select target operations while values still have SSA uses. Fold addressing modes and constants before allocating registers. |
+| [Register allocation](https://go.dev/src/cmd/compile/internal/ssa/regalloc.go) | Track next use, spill under pressure, reconcile locations on incoming edges. |
+
+Garden supplies the language semantics, calling convention, stack
+discipline, fault behavior, instruction encoder and binary layout.
+Do not import Go's type system, goroutine stack checks, garbage
+collector, object format or generated rewrite files.
+
+## Where the architecture enters
+
+```mermaid
+flowchart LR
+    A["Checked G"] -->|"typed operations and source sites"| B["Build and verify SSA"]
+    B --> C["Optimize and verify"]
+    C -->|"portable SSA"| D["ARM64 selection and ABI"]
+    D -->|"machine operations and constraints"| E["Schedule, allocate and place edge copies"]
+    E -->|"locations and frame slots"| F["ARM64 frame, encoding and fixups"]
+    F -->|"code, data, symbols and references"| G["Pack runtime or link app"]
+    C -.-> X["Future x86_64 selection and ABI"]
+    X -.-> E
+    E -.-> Y["Future x86_64 frame, encoding and fixups"]
+    Y -.-> G
+```
+
+Build the shared parts under `sys.compiler`, with `sys.compiler.ssa`
+and `sys.compiler.arm64` as the first implementation namespaces.
+Use concrete calls. Add a second target dispatch when it has a caller.
+
+- **Shared SSA** describes widths, signedness, addresses, alignment,
+  checked operations, effects, logical arguments and results. A pointer
+  and an integer remain distinct. Source locations survive rewrites.
+  No physical register, instruction length, ARM condition or immediate
+  encoding belongs here.
+- **Target selection** owns argument and return locations, register
+  classes, fixed operands, ties between operands, clobbers, legal
+  immediates, addressing modes and flag lifetimes. Introduce each
+  constraint with its first use. The allocator works with allowed
+  locations and interference. It must tolerate a result overwriting
+  one input and handle values live across calls.
+- **Layout** names labels and records offsets in bytes. The target
+  encodes instructions, computes branch displacements, resolves
+  relocations and checks reach. Keep the four-byte instruction stride,
+  PC convention, stack alignment and register save set local to ARM64.
+  An x86_64 encoder can later choose instruction lengths and relax
+  branches without changing the SSA builder.
+- **Garden** owns the artifact contract. Target identity, ABI, feature
+  set, compiler and runtime participate in build identity. Keep source
+  identity independent. Today's ISA word names ARM capabilities.
+  An x86_64 Garden would also need a distinct admission contract,
+  startup, fault handling and runtime. Defer those decisions and any
+  x86_64 build flag until there is a target to run.
+
+For example, represent signed addition as a sum and an overflow
+predicate. A branch to a fault consumes the predicate. ARM64 can use
+`ADDS` and `B.VS`. A future x86_64 selector can use a tied destination
+with `ADD` and `JO`. If the sum is unused, keep the fault. If a proof
+eliminates the fault, the selector may use an ordinary add.
+
+**Check the boundary at N5.** Dump verified SSA for the same scalar
+function and the same logical input under the two ARM64 feature
+profiles. Require byte-identical dumps before selection. Build and run
+the SSA evaluator without importing the ARM64 namespace. Exercise
+tied operands and a fixed result register in allocator tests. These
+checks let us change the selector later without shipping a dummy target.
+
+## Milestones
+
+Each step leaves the C build runnable. Each acceptance test becomes a
+regression test at the narrowest level that catches the failure. Keep
+large differential runs out of the normal edit cycle.
+
+### N0. Give the G compiler the actual runtime bodies
+
+1. Build the experimental compiler as an ordinary G program with the
+   current toolchain. Run it in a disposable instance without the
+   trusted build channel, cache writer or any ability to install code.
+2. In [run_runtime](../lang/run.c), factor the checked result immediately
+   before `emit`. Use the same checks for signatures, reachability,
+   statelessness, stack assignment and suspension as the C path.
+3. For the test driver, write the reachable, instantiated functions
+   in stable order. Include typed expressions and statements, local
+   and parameter IDs, constant values, source sites and entry IDs.
+   Have a test cell lend a bounded, length-checked input in read-only
+   Memory to the compiler cell and collect bytes or a diagnostic in
+   a separate reply. Never serialize C
+   pointers, compiler structs or generated C. Keep this exchange private
+   to the experiment and remove it when the G checker takes over.
+4. Feed target constants from the same [ABI header](../cell/sys.h)
+   and [build settings](../Makefile) as the control. Record the
+   control artifact, timings and peak memory before the first rewrite.
+
+**Pass when** the original and edited snapshots each yield the same
+input digest on three fresh builds, the edit changes the body, and an
+unrelated definition changes neither input. Reject a wrong signature,
+global state, suspension, a truncated record, a bad ID and an unsupported
+construct with a diagnostic and zero output bytes. The test driver must
+observe zero writes to the installed build cache.
+
+### N1. Lower all three functions to verified SSA
+
+Use per-function arrays of blocks, values, operands, edges and source
+sites with integer IDs. Reserve an invalid ID. Use iterative worklists
+for graph walks and reuse the scratch space after each function.
+Record high-water counts. Check every capacity before appending and
+report the function and exhausted limit. Test the limit and one over.
+
+Start with arguments, constants, comparisons, checked increments,
+byte loads and stores, length, indexing, branches, returns and traps.
+Represent a borrowed slice or view as base and length. Build blocks for
+short-circuit expressions and early returns. Insert a phi for each
+live binding with differing incoming definitions. Fill loop back
+edges once the body is built and remove trivial phis.
+
+For `memcpy`, the wrapper supplies the same count to both lengths.
+A phi chooses the input associated with the predecessor edge.
+
+```text
+entry     i0 = 0, m0 = initial memory
+          jump head
+head      i = phi(entry i0, body next)
+          m = phi(entry m0, body written)
+          if i < n then read else done
+read      check 0 <= i < src.len else trap
+          b = load8(src, i, m)
+          check 0 <= i < dst.len else trap
+          jump body
+body      written = store8(dst, i, b, m)
+          next = checked increment i, trap on overflow
+          jump head
+done      return dst, m
+```
+
+This sketch abbreviates checks. Give each failure an explicit edge
+before optimization. Loads depend on the current memory value. Stores
+consume and produce memory. Order a load before a store that can
+overwrite its input, even when both consume the same memory value.
+Returns and faults retain the effects that precede them.
+
+**Pass when** the verifier checks predecessor order and phi arity,
+dominance including incoming edges, types, terminators, memory order
+and failure edges. Corrupt each property in a test and require rejection.
+Run a small test evaluator for this subset on both revisions against
+the N3 corpus. Require identical results, touched bytes and traps to
+the control. Test the first bad index separately with an invalid access
+in an edited body. No speculative access may precede its check.
+
+### N2. Emit an unoptimized ARM64 runtime
+
+Select integer arithmetic, zero-extending byte loads, byte stores,
+comparisons, branches, return and local trap. Schedule within blocks,
+split critical edges for phi copies, break copy cycles with a scratch
+location and allocate registers in deterministic order. Initially use
+caller-saved registers for these leaves. Report excess pressure until
+N5 adds spills. Reject any implicit helper call.
+
+Follow [the three current wrappers](../lang/emit.c) and AAPCS64.
+Use only general registers. The third argument in `x2` is the count.
+
+| Export | First two arguments | Return |
+|---|---|---|
+| `memcmp` | `x0` and `x1` point to borrowed bytes | G result narrowed to C `int` in `w0` |
+| `memcpy` | `x0` destination, `x1` source | Original `x0` |
+| `memset` | `x0` destination, low byte of `w1` | Original `x0` |
+
+Emit to a byte buffer. Resolve local labels after layout. Reject bad
+alignment, unencodable operands and out-of-range branches. Pack
+`SYS_RUNTIME_TAG` including NUL, little-endian ISA and the three
+ordered name/address pairs. Each address is `SYS_RUNTIME_IPA` plus
+its entry's byte offset in the code.
+Hash the complete artifact. Only the instructions are mapped.
+
+**Pass when** independent assembly fixtures agree on the bytes for
+each instruction form and its immediate boundaries. Check forward
+and backward branches, parallel-copy cycles and out-of-range failures.
+Decode the whole result independently. Require three distinct,
+four-byte-aligned entries within the emitted code, the current 67-byte
+descriptor and at most 4,096 bytes of whole instructions. Reject a
+page plus one instruction. No external references, writable data,
+FP/SIMD use or direct branches outside the emitted code. Both
+Mac and web ISA profiles must pass with their own descriptor.
+
+### N3. Run the native page in Garden
+
+Use a test-only variant of [the host pair build](running.md#link-on-the-host)
+to bind the checked candidate addresses and digest into the caller's
+entry object. Reuse the existing runtime validation and start path in
+a disposable profile. The application is still built by the control.
+A byte digest identifies the candidate and conveys no compiler grant.
+
+**Pass all of the following** with the original and edited G bodies.
+
+- Compare against the same G revision compiled via C. Cover lengths
+  0 through 257 and 4,095, 4,096 and 4,097. Vary each alignment from
+  0 through 15. Include equal inputs, first, middle and last differences
+  in both directions, high-bit bytes, all 256 fill bytes and high bits
+  set in the C fill argument. Use disjoint copy buffers. Check return
+  values, untouched guards and source bytes. Add 10,000 seeded cases
+  per export and print the seed and first difference on failure.
+- Place buffers against inaccessible boundaries, including the
+  zero-length case. Check preserved registers and SP with an assembly
+  caller. Run [tests/runtime.c](../tests/runtime.c) with the candidate
+  selected. Only the child writing the RX page faults. The parent
+  verifies the page again and exits zero.
+- Run the two-label edit described above. The witness keeps its
+  incarnation and byte 103. The edited label reads 71 and returns
+  to 103 on rollback. Reject malformed exports, wrong ISA and a
+  digest mismatch before replacing the running label. Repeat an
+  offline start from the pinned pair with the compiler disabled.
+
+### N4. Optimize the same loops
+
+Add one pass at a time. Verify the graph after each in tests. Compare
+each prefix of the pipeline with N1 and rerun N3 with optimization on.
+
+1. Fold constants with G's width and checked arithmetic. Simplify
+   branches, eliminate unreachable blocks, propagate copies and trim
+   dead values. Retain observable checks, including those with unused
+   results. Bound rewrite iteration and diagnose a nonconverging pass.
+2. Number equivalent expressions in dominance order. Merge reads only
+   with the same address, memory input and proven access conditions.
+   Keep unknown calls, shared-memory operations and atomics conservative.
+3. Propagate edge facts and recognize counted loops. In the original
+   copy, the wrapper establishes equal lengths. Zero initialization,
+   the unit step and the true edge imply `0 <= i < n`. The increment
+   fits because `n` fits a G integer. Discharge both checks and the
+   increment guard. A loop over unrelated lengths needs a separate
+   proof for the second access.
+4. Select indexed loads and stores, fold immediate operands and reuse
+   condition flags where legal. Inspect the resulting loop, including
+   which checks were removed and why.
+
+**Pass when** all three stock loops have zero redundant per-byte bounds
+and increment checks, zero spills and zero calls. Retain the loop exit
+and mismatch branches. For unequal lengths, a shifted index, an
+intervening write and overflow at the signed maximum, compare the first
+fault and preceding effects with the control. Require zero differences
+across 10,000 seeded small programs over the supported operations,
+including dead results and untaken branches. Record code bytes and
+cycles per byte at 16, 256 and 4,096 bytes before and after each pass.
+
+### N5. Call functions and build the first app
+
+Add non-leaf functions, stack arguments, aggregates, calls and spills
+using the existing cell ABI. Compute liveness through loops. Prefer
+free registers, then evict a value with distant next use. Reconcile
+edge locations with parallel copies. Track fixed registers, clobbers
+and callee saves. Allocate aligned frame slots and restore SP on every
+return. Validate assignments with a test walk that tracks which value
+each register and slot contains.
+
+Emit the subset of relocatable AArch64 ELF required by a single real
+caller. Link against existing entry and cell objects with LLD and
+[cell.ld](../cell/cell.ld). Start with one G function called from C,
+then a G entry that writes and exits. Supply C support routines as
+separate objects while moving their semantics into G. Name every
+remaining C dependency in the link report.
+
+**Pass when** C calls G and G calls C with more arguments than fit in
+registers, mixed-width values and a live result across another call.
+Force spills and a loop with cyclic copies. Check stack alignment,
+callee saves, result bytes and guards. Run a checked sum with a live and
+a discarded result at both signed limits. Verify the correct diagnostic
+and fault site. An out-of-range relocation must fail before publication.
+
+### N6. Run G Hello and the language suite
+
+Move these groups in order. For each group compare all applicable
+[language fixtures](lang_plan.md#1-decisions-the-plan-rests-on) before
+expanding the accepted subset. Count unsupported inputs separately.
+Never run the C emitter silently for an unsupported function.
+
+| Increment | Demonstration |
+|---|---|
+| Integer widths, division, conversions, constants, strings, printing, clock and ring operations | [G Hello](../src/tests/hello.g) prints its greeting, completes one million synchronous NOPs and 1,000 batches of 1,000, reports both clocks and exits zero. Check actual submission and doorbell counts against the control. |
+| Layout, generics, records, variants, arrays, views and data stacks | Cross-call layout fixtures, growth, borrows, moves and stack exhaustion match the control. |
+| Floating point and remaining builtins | Check boundary conversions, NaNs, infinities, signed zero and rounding. Preserve the existing ban on implicit multiply-add contraction. |
+| Persistent roots, handle drops, coroutine frames, messages, channels, atomic operations and child starts | Match ownership, cleanup on each exit, suspension and resume, refusal behavior and grants. Run communication and persistence tests across a restart. |
+| Program dependencies, assets, interface trailers and selected runtime | Build the complete reachable program set, then start Home and its services, open a client, exercise input and restart it. |
+
+Preserve the [movement and concurrency invariants](concurrency.md).
+Keep nondeterministic inputs, ring access and synchronization ordered.
+Do not embed compiler-process addresses, handles or mutable graph
+references in an executable. Distinguish runtime-page traps from the
+ordinary app's diagnostic and fault path.
+
+**Pass when** every accepted program in the pinned tree and language
+suite builds with zero unsupported operations. All negative fixtures
+retain their diagnostics and all runnable fixtures meet their recorded
+expectations. Compare the first observable failure, output, persistent
+state and grants. Normalize only declared variable fields such as
+timings, addresses and incarnation IDs. Publish case counts and all
+remaining linked objects. Generated C for app bodies must be zero.
+
+### N7. Link flat binaries and qualify a guest build
+
+Pass the G encoder's sections directly to the linker. Read only the
+subset of relocatable ELF used by remaining pinned cell objects.
+Inventory their sections, symbols and relocation kinds in N5–N6.
+Reject every unsupported input. Remove the reader with the last
+such object. Lay out reachable code and constants,
+writable data, ordered assets, program trailer and zero-fill. Resolve
+references after sizing. Handle out-of-range calls with a checked
+sequence or reject them explicitly. Check entry, fault branch, flags,
+ISA, runtime digest, shared prefix, RAM blocks and minimum pool against
+[the binary contract](../cell/sys.h). Reproduce the separate
+[standalone runtime checks](../linux/compiler/guest.ld.S).
+
+First compare the two layouts with the same native functions and
+runtime inputs. Then exercise the [Source build protocol](source-build.md)
+in an isolated test image with its own toolchain identity. The candidate
+returns bytes to a test harness. Keep production admission and grants
+unchanged. Require a separate review of the trusted integration before
+selecting the new compiler for the installed system.
+
+**Pass when** the entire N6 corpus links and runs without a guest
+Clang, assembler, LLD or objcopy invocation. Validate each header
+independently. Reject truncated, misaligned, overflowing and oversized
+layouts without publishing a partial artifact. Repeat the
+[Source runtime test](../tests/source-runtime.py), including collection
+during build, rollback, cache hit and offline restart. Synchronize on
+the actual build event when the worker log disappears. Preserve the
+check against recursive memory helpers even if an inline initialization
+no longer needs one.
+
+Keep program hash P stable across target and runtime changes. Check
+that the toolchain identity T changes with target or compiler, and the
+[linked identity](source-build.md#selecting-a-runtime) binds the selected
+runtime R. Require a miss on each relevant change, a hit with zero
+compiler jobs on repetition and refusal of an incompatible artifact.
+Run the Mac and web profiles, including the browser compiler test, and
+record physical Pi results when available.
+
+### N8. Rebuild in G and retire the worker
+
+The native backend alone leaves the checker in C. Migrate reading,
+resolution, checking, specialization, placement and coroutine analysis
+to G against immutable snapshots. Start this independent work once N0
+defines the inputs. Preserve source hashes, diagnostic sites and the
+[stored-data contract](store.md). Delete the temporary checked-input
+exchange when its last caller moves.
+
+1. Build the G compiler with the working compiler. Have that result
+   build the same G compiler, then repeat with the new result. Pin
+   the source closure, target, options, layout and runtime. Require
+   identical executable bytes from the two native rebuilds and matching
+   suite results and diagnostics at every stage.
+2. On physical hardware, with no host or remote builder, rebuild the
+   compiler, runtime and system from source. Coordinate the remaining
+   native code with [Bedrock's G work](bedrock_plan.md). Account for
+   every prebuilt object. A successful app build using prebuilt C
+   objects proves only the app path.
+3. Boot the trial, edit and run a program, then fail a trial in which
+   neither candidate compiler nor Bedrock works. Recover the old
+   compiler and readable sources, rebuild and verify the user's saved
+   work. Keep a verified repair path throughout.
+
+**Pass when** D6 and the cost checks below hold on the installed
+system. In a separate removal change, repeat the offline exercise
+without the worker, its SDK or its grants. Confirm zero dependencies
+on those files and services in the image manifest and build trace.
+Retire the C control and superseded tests with their final callers.
+List remaining host or kernel build dependencies separately before
+claiming the entire checkout can build without LLVM.
+
+## Measurements and decision to switch
+
+Record the control at N0. Compare the runtime at N4, app builds at
+N6 and the complete guest path at N7. Historical
+[worker sizes](measurements/guest-compiler-size.md) and [browser
+timings](measurements/web-compiler-wait.md) identify costs to measure.
+They are from different builds and cannot establish a speedup here.
+
+- Pin commit, graph hash, toolchain, host, kernel, page sizes, nesting,
+  CPUs, memory and target features. Use the same machine and inputs
+  within a pair. Alternate control and candidate. Use one warm-up and
+  at least ten measured pairs per workload. Publish raw sample counts,
+  median and range. Repeat a disputed result on an idle machine.
+- Time the runtime build separately. For Hello and Home, measure a
+  cold executable-cache miss separately from an authenticated hit.
+  Time from request to verified
+  bytes. Break out check, lowering, optimization, allocation, encoding,
+  link and admission. Include any transport and startup in the total.
+  Record peak resident memory, scratch peaks, output bytes, compiler
+  payload and total image size. Include support code wherever it moved.
+- Measure execution separately. Check the runtime loops, Hello sync
+  and batch costs, and time from starting a prebuilt Home to the first
+  usable frame. Report binary size and committed memory alongside time.
+  Keep [the usual Hello procedure](measurements/README.md) for changes
+  to the substrate. Run windowed tests with `background=1`.
+
+**Proposed switch criteria.** Require zero semantic or reproducibility
+failures, no new grants, no raised memory, binary or deadline limits,
+and a smaller installed compiler payload. Target at least a 2× reduction
+in median cold Home build time, no slower median cold Hello build,
+and at most 10% regression on each execution workload versus its
+paired control. These are proposed budgets. Record actual results
+and review any budget change explicitly before switching the default.
+If a criterion fails, keep the working compiler selected and isolate
+the responsible pass or dependency.

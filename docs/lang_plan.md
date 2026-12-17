@@ -168,6 +168,9 @@ Each demonstration should leave the current system usable.
    Compare outputs, diagnostics and guest behavior across the language
    suite. Keep the [C backend](source-build.md) as a control while
    moving optimization and native code generation into the G compiler.
+   The [native compiler plan](native_compiler_plan.md) starts with
+   `sys.runtime`, then covers SSA optimization, ARM64 code generation,
+   linking and the two native rebuilds.
    Retire the separate Linux compiler process when G can build and
    rebuild the system with equivalent checks and measured costs.
 3. **System written in G.** Replace the remaining native implementations,
