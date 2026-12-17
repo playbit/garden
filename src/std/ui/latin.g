@@ -699,7 +699,7 @@ fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, sh
 
 -- point() takes a box-local x in 64ths and applies padding and scroll.
 -- A single line's actual origin also includes its parent's alignment.
-fn fieldpointx owner u64, multi bool, x i32 -> int = {
+fn fieldpointx owner u64, multi bool, x f32 -> int = {
   if multi then return int x * 64
   let id = int (find (mix owner 1))
   if id == 0 then return int x * 64

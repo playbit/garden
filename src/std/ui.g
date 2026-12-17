@@ -312,6 +312,9 @@ type Alignment = enum#u32 Start#0 | Center#1 | End#2
 -- the picture, anew in every frame it draws, and the program sees
 -- none of it. A box that fades with such a box in it puts its fade on
 -- each thing in it: what overlaps there shows through while it fades.
+-- Layout measures whole units. offsetx/y translate the box and its
+-- descendants after layout. trimw/h take the unused fraction off the
+-- right and bottom of its paint, hit box, shadow and clip.
 type Box = rec
   row bool,
   w int,
@@ -353,7 +356,11 @@ type Box = rec
   square u32,
   fade f32,
   blend scene.Blend,
-  backdrop int
+  backdrop int,
+  offsetx f32,
+  offsety f32,
+  trimw f32,
+  trimh f32
 
 -- What happened to a pressable since the last description: whether the
 -- pointer is on it, which only one whose box says watch is told;
@@ -2333,7 +2340,10 @@ fn emit i int = {
   let grouped = els[i].b.clip || els[i].b.scroll || els[i].selectable
   let empty = grouped && (ww == 0 || hh == 0)
   let moves = !empty && els[i].b.curve != scene.NoCurve && els[i].b.duration > 0
-  let own = moves || (els[i].scoped || els[i].b.fade > 0 || els[i].b.blend != scene.Normal) && !empty
+  let shifted = els[i].b.offsetx != 0 || els[i].b.offsety != 0
+  let width = f32 ww - els[i].b.trimw
+  let height = f32 hh - els[i].b.trimh
+  let own = moves || shifted || (els[i].scoped || els[i].b.fade > 0 || els[i].b.blend != scene.Normal) && !empty
   let shadowed = els[i].b.shadowcolor != 0
   let boxed = els[i].b.color != 0 || bordered || els[i].press || els[i].b.hover != 0 || els[i].b.pressed != 0 || els[i].b.backdrop > 0
   var under = parent
@@ -2355,13 +2365,13 @@ fn emit i int = {
     let d = b.spread
     var edges = radii
     for j in 0..4 { if edges[j] > 0 then edges[j] = edges[j] + d }
-    var n = scene.Node { kind = scene.Box, parent = under, x = ox + b.shadowx - d, y = oy + b.shadowy - d, w = f32 ww + 2 * d, h = f32 hh + 2 * d, radii = edges, color = b.shadowcolor, blur = b.shadow }
+    var n = scene.Node { kind = scene.Box, parent = under, x = ox + b.shadowx - d, y = oy + b.shadowy - d, w = width + 2 * d, h = height + 2 * d, radii = edges, color = b.shadowcolor, blur = b.shadow }
     if moves then motion i (ref n)
     let _ = queue (claim (mix me 6) me) n 0 0
   }
   if boxed then {
     let flags = if !els[i].press then 0 else if els[i].b.watch || els[i].drags then scene.NODE_INPUT else scene.NODE_INPUT | scene.NODE_QUIET
-    var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, color = els[i].b.color, flags = flags }
+    var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = width, h = height, radii = radii, color = els[i].b.color, flags = flags }
     if els[i].lit then n = shimmered n
     if els[i].b.backdrop > 0 then {
       n.paint = scene.BackdropPaint
@@ -2385,7 +2395,7 @@ fn emit i int = {
     }
   }
   if els[i].shows then {
-    let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = f32 ww, h = f32 hh, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
+    let n = scene.Node { kind = scene.Cell, parent = under, x = ox, y = oy, w = width, h = height, radii = radii, cell = els[i].cell, flags = (if els[i].dim then scene.NODE_DIM else 0) }
     let _ = queue (claim (mix SHOWN (u64 els[i].cell)) me) n 0 0
   }
   if !grouped then return
@@ -2439,7 +2449,7 @@ fn fades i int, n ref scene.Node = if els[i].b.fade > 0 then {
 fn shell i int, parent u32, x i32, y i32 -> u32 = {
   let g = claim (mix els[i].key 4) els[i].key
   if g == 0 then return 0
-  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y }
+  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x + els[i].b.offsetx, y = f32 y + els[i].b.offsety }
   if els[i].scoped then n.flags = scene.NODE_STATES
   n.blend = els[i].b.blend
   fades i (ref n)
@@ -2477,7 +2487,7 @@ fn motion i int, n ref scene.Node = {
 fn group i int, parent u32, x i32, y i32, ww int, hh int -> u32 = {
   let g = claim (mix els[i].key 2) els[i].key
   if g == 0 then return 0
-  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y, w = f32 ww, h = f32 hh, radii = corners i }
+  var n = scene.Node { kind = scene.Group, parent = parent, x = f32 x, y = f32 y, w = f32 ww - els[i].b.trimw, h = f32 hh - els[i].b.trimh, radii = corners i }
   if els[i].selectable then n.flags = scene.NODE_SELECTABLE
   if els[i].b.scroll then {
     n.flags = n.flags | scene.NODE_SCROLL
@@ -3220,8 +3230,8 @@ type Input = rec
   owner u64,
   key Key,
   composition opt scene.Composition,
-  x i32,
-  y i32,
+  x f32,
+  y f32,
   clicks int
 
 -- The inputs that wait for descriptions, in the order they came
@@ -3354,7 +3364,7 @@ fn pointer p scene.Pointer = {
   }
   let owner = sent[id].owner
   if p.what == scene.PointerMove then {
-    if sent[id].drags && down == owner then enqueue { kind = MoveInput, owner = owner, x = i32 p.x, y = i32 p.y } 1
+    if sent[id].drags && down == owner then enqueue { kind = MoveInput, owner = owner, x = p.x, y = p.y } 1
   } else if p.what == scene.PointerEnter then {
     if sent[id].drags then return
     hover = owner
@@ -3373,7 +3383,7 @@ fn pointer p scene.Pointer = {
     lastx = p.x
     lasty = p.y
     let before = inputn
-    enqueue { kind = PressInput, owner = owner, x = i32 p.x, y = i32 p.y, clicks = clicks } 2
+    enqueue { kind = PressInput, owner = owner, x = p.x, y = p.y, clicks = clicks } 2
     if inputn > before then down = owner
   } else if p.what == scene.PointerUp && left && down != 0 then {
     let inside = p.x >= 0 && p.y >= 0 && p.x < sent[id].n.w && p.y < sent[id].n.h

@@ -306,6 +306,13 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
       status = row.status
       break
     }
+    var e = files.Entry { id = row.info.file, desktop = desktop }
+    if let link = row.info.alias then {
+      if std.ap.equal link.filesystem disk.id then e.target = link.file
+    } else {
+      let inspected, record = std.session.inspect s fs.Result { row.status, row.file, row.info }
+      if inspected == fs.Ok then e.program = record.entry
+    }
     let closed = fs.close s row.file 0 { }
     if closed.status != fs.Ok then {
       status = closed.status
@@ -315,7 +322,6 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
       status = fs.Full
       break
     }
-    var e = files.Entry { id = row.info.file, desktop = desktop }
     for b in row.data[0..row.count] { push e.name b }
     push files.catalog e
   }
