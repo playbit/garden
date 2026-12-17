@@ -580,13 +580,17 @@ static uint32_t unit_lowest(int small) {
 /* Linux shmem can allocate a page for a read-only as well as a writable
  * mapping (mm/shmem.c, shmem_fault). Admit all missing pages before the
  * unit is filled or granted, plus the private pages needed for its node. */
-static int unit_room(uint32_t u) {
+static uint64_t unit_cost(uint32_t u) {
     uint64_t page = room_page();
     uint64_t at = (uint64_t)(uintptr_t)&nodes[u];
     uint64_t from = at & ~(page - 1);
     uint64_t to = align_up(at + sizeof nodes[u], page);
     uint64_t bytes = room_absent((const uint8_t*)(uintptr_t)from, to - from);
-    return room_has(bytes + room_shared_absent(unit_pages(u), SYS_BLOCK_SIZE), ROOM_UNIT);
+    return bytes + room_shared_absent(unit_pages(u), SYS_BLOCK_SIZE);
+}
+
+static int unit_room(uint32_t u) {
+    return room_has(unit_cost(u), ROOM_UNIT);
 }
 
 /* Prefer the lowest free unit. After reclamation its pages can be
@@ -605,13 +609,22 @@ static uint32_t unit_free(int small) {
     uint32_t u = unit_lowest(small);
     if (u == NONE || unit_room(u))
         return u;
-    if (!small) {
-        for (uint32_t v = u + 1; v < units_huge; v++) {
-            if (units[v].cached && !unit_marked(v) && unit_room(v))
-                return v;
+    if (small)
+        return NONE;
+    /* A former shadow can still need pages for its node. Pick the
+     * cheapest candidate before asking for a second global recount. */
+    uint32_t best = NONE;
+    uint64_t cost = UINT64_MAX;
+    for (uint32_t v = u + 1; v < units_huge && cost; v++) {
+        if (!units[v].cached || unit_marked(v))
+            continue;
+        uint64_t bytes = unit_cost(v);
+        if (bytes < cost) {
+            best = v;
+            cost = bytes;
         }
     }
-    return NONE;
+    return best != NONE && room_has(cost, ROOM_UNIT) ? best : NONE;
 }
 
 static void unit_detach(uint32_t u) {
@@ -1162,6 +1175,8 @@ bool space_reclaim(uint64_t shortfall) {
     for (uint32_t n = shadows_list[0].length; n && freed < shortfall; n--) {
         uint32_t s = shadows_list[0].oldest;
         unit_detach(units[s].shadow_of);
+        if (unit_marked(s)) /* idle_count can wrap onto an old mark */
+            continue;
         unit_discard_pages(s);
         freed += SYS_BLOCK_SIZE;
     }
