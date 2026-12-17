@@ -1,7 +1,7 @@
 -- sys.desktop.gpu: the compositor's renderer on the GPU (docs/m7.md
--- 7), through wgpu. A box, a glyph of a
--- text and the cursor are each a quad, an instance of 128 bytes in one
--- vertex buffer, back to front in the order of the tree's walk, blended
+-- 7), through wgpu. Each box, glyph or cursor outline is a quad,
+-- an instance of 128 bytes in one vertex buffer, back to front in
+-- the order of the tree's walk, blended
 -- over what is there as a color already multiplied by its alpha is. The
 -- walk cuts each quad to its rectangular clip as it writes it, so a clip
 -- never ends a draw: the draws of a frame are split only where the
@@ -60,7 +60,7 @@ type Scene = rec
   scale u32,
   surface std.wgpu.Surface,
   device std.wgpu.Device,
-  cursor std.paint.Texture,
+  cursor cursor.Cursor,
   ink std.paint.Texture,
   inkw u32,
   inkh u32
@@ -82,30 +82,19 @@ type TargetKind = enum#u32 DisplayTarget#0 | PictureTarget#1 | SurfaceTarget#2
 -- configures, else a texture of the Display's size and the buffer it is
 -- read back through.
 fn start g ref std.wgpu.Gpu, s opt std.wgpu.Surface = {
-  use std.wgpu std.paint
+  use std.wgpu
   let adapter = try wgpu.requestadapter g
   let device = try wgpu.adapter.requestdevice g adapter
   scene = Scene { device = device }
-  paint.start g device (wgpu.device.getqueue g device) wgpu.FORMAT_RGBA16FLOAT
+  std.paint.start g device (wgpu.device.getqueue g device) wgpu.FORMAT_RGBA16FLOAT
   if let surface = s then {
     scene.onsurface = true
     scene.surface = surface
   } else {
     maketarget g DisplayTarget (u32 displayw) (u32 displayh)
-    paint.sdr.start g targets[int (u32 DisplayTarget)]
+    std.paint.sdr.start g targets[int (u32 DisplayTarget)]
   }
-  var arrow = arr 836 byte
-  let shape = CURSOR
-  for i in 0..209 {
-    if shape[i] != 32 then {
-      let v = if shape[i] == 35 then byte 0 else byte 255
-      arrow[4 * i] = v
-      arrow[4 * i + 1] = v
-      arrow[4 * i + 2] = v
-      arrow[4 * i + 3] = 255
-    }
-  }
-  scene.cursor = paint.picture g 11 19 wgpu.FORMAT_RGBA8UNORM_SRGB arrow[0..836]
+  scene.cursor = cursor.prepare g
 }
 
 -- The surface fitted to the window: its size in pixels and the screen's
@@ -174,8 +163,8 @@ fn frame g ref std.wgpu.Gpu, fonts ref std.paint.emoji.Fonts, f ref std.scene.ho
   let ink = if direct then view else scene.ink.view
   std.scene.store.draw g fonts f.frame s ink
   if f.cursor then {
-    if !paint.room 1 then paint.part g ink
-    paint.image paint.Clip { 0, 0, f32 f.w, f32 f.h, 0 } { x = f.px, y = f.py, w = 11, h = 19 } paint.Source { 0, 0, 11, 19 } scene.cursor.group 0
+    if !paint.room cursor.QUADS then paint.part g ink
+    cursor.draw scene.cursor paint.Clip { 0, 0, f32 f.w, f32 f.h, 0 } f.px f.py
   }
   paint.part g ink
   if !direct then paint.present g scene.ink view

@@ -1338,8 +1338,10 @@ uses a temporary profile that keeps its key across boots.
 Choose **New Drawing...**, enter a name and press Return. The File menu
 also has this command. Select a name in the outline to see its program
 revision and view state. Click **Open**, press Return or double-click
-the name to switch drawings. Selecting a name alone leaves the current
-drawing open.
+the name to open a drawing. Open a second one to draw side by side.
+Opening the same drawing through its name or an alias raises its window.
+Each drawing keeps its own pen, position and zoom. Use **Drawing →
+Inspect** to select the original file in the browser.
 
 Use the arrow keys to move through the outline and expand or collapse
 folders. Double-click a folder or press Return on it to make it the
@@ -1357,7 +1359,7 @@ The square zooms the window. Click it again to restore its size.
 Drag the title to move or the lower right corner to resize. The cross
 on a drawing saves and closes its view. The cross on My Garden closes
 the file list. Choose **Drawings** in Home's sidebar to reopen it.
-Use **Window** to switch between Home, My Garden and the open drawing,
+Use **Window** to switch between Home, My Garden and the open drawings,
 including when one covers the others. Use `drawings halt` to shut down.
 
 ### Sketch with two local views

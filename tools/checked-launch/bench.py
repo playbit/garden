@@ -79,7 +79,7 @@ def boot(stage, gap=False):
 
 
 def close():
-    h["tap"](512, 56)
+    h["close_drawing"]()
     h["wait"]('"Closed"')
 
 
@@ -116,7 +116,7 @@ def launch(phase, row="Cypress Cove", gap=False):
         h["open_drawing"](row)
     if gap:
         waitnew(start, "TRACE before spawn")
-        client.write_text(changed.replace("Sketch 2", "Sketch 3"))
+        client.write_text(changed.replace("Medium 2", "Medium 3"))
         H4, P4 = importtree()
         assert H4 not in (H, H2, H3) and P4 not in (P, P3)
         print("midflight moved main", H4, P4)
@@ -128,7 +128,7 @@ def launch(phase, row="Cypress Cove", gap=False):
         assert "/garden/" + label + "#" not in read()[start:]
     waitnew(start, "/garden/" + label + "#")
     h["canvas"]()
-    h["wait"]('"Sketch 2"' if row == "Changed" else '"Sketch"')
+    h["wait"]('"Medium 2"' if row == "Changed" else '"Radius 3"')
     time.sleep(0.2)
     text = log(phase, start)
     if variant == "after":
@@ -224,7 +224,7 @@ try:
     H2, P2 = importtree()
     client = tree / "sketch/client.g"
     old = client.read_text()
-    changed = old.replace('ui.title "Sketch"', 'ui.title "Sketch 2"')
+    changed = old.replace('"Radius 3"', '"Medium 2"')
     client.write_text(changed)
     H3, P3 = importtree()
     client.write_text(old)

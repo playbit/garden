@@ -47,7 +47,7 @@ fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, rea
   let out, messages = channel std.scene.host.Boot 17
   let _ = spawn coro forward control (clone out)
   let requests, actions = channel files.Action 1
-  let notify, answers = channel std.fs.Status 1
+  let notify, answers = channel files.Answer 1
   let ask, queries = channel arr 32 byte 1
   let replies, answer = channel files.Binding 1
   query = Some ask
@@ -73,7 +73,7 @@ fn resolve hash arr 32 byte -> opt files.Binding = {
   select { recv resolution reply => return reply }
 }
 
-fn work actions rchan files.Action, notify wchan std.fs.Status, out wchan std.scene.host.Boot = {
+fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.scene.host.Boot = {
   if let mounted = mount () then {
     var root = mounted
     let status, access = std.fs.session (ref root)
@@ -85,53 +85,56 @@ fn work actions rchan files.Action, notify wchan std.fs.Status, out wchan std.sc
   }
 }
 
-fn serve actions rchan files.Action, notify wchan std.fs.Status, out wchan std.scene.host.Boot, root ref std.fs.Root, session std.fs.Session = {
+-- One scene belongs to Home. The remaining six can each have
+-- an owner and a view. Watch both even while another is front.
+fn serve actions rchan files.Action, notify wchan files.Answer, out wchan std.scene.host.Boot, root ref std.fs.Root, session std.fs.Session = {
   var s = session
-  var active = Active { }
+  var live = arr files.VIEWS Active
   loop {
-    use std.fs
-    select {
-      await active.service _ => {
-        window = None
-        if files.scene != 0 then detach (clone out)
-        stop (ref active)
-        files.unsaved = false
-        files.committed = false
-        files.lost = true
-        if !files.busy then try send notify fs.Offline
-      }
+    let ended = select {
+      await live[0].service _ => 0
+      await live[1].service _ => 1
+      await live[2].service _ => 2
+      await live[3].service _ => 3
+      await live[4].service _ => 4
+      await live[5].service _ => 5
+      await live[0].window _ => 6
+      await live[1].window _ => 7
+      await live[2].window _ => 8
+      await live[3].window _ => 9
+      await live[4].window _ => 10
+      await live[5].window _ => 11
       recv actions request => {
         let action = try request
-        let result = perform (ref active) root (ref s) (clone out) action
-        if result != fs.Ok && files.scene == 0 && target.file != 0 then {
-          let shown = reattach (ref active) (clone out)
-          if shown != fs.Ok then print "home: cannot restore drawing view " (u32 shown) "\n"
+        let result = perform (ref live) root (ref s) (clone out) action
+        let i = files.working
+        if result != std.fs.Ok && i >= 0 && files.sheets[i].original != 0 && files.sheets[i].scene == 0 && (action == files.Close || action == files.Rename) then {
+          let shown = reattach (ref live[i]) i (clone out)
+          if shown != std.fs.Ok then print "home: cannot restore drawing view " (u32 shown) "\n"
         }
-        try send notify result
-      }
-      await window _ => {
-        window = None
-        detach (clone out)
-        if !files.busy then {
-          files.committed = false
-          try send notify fs.Stale
-        }
+        try send notify files.Answer { status = result }
+        continue
       }
     }
+    let i = ended % files.VIEWS
+    let active = ref live[i]
+    active.window = None
+    detach active i (clone out)
+    let id = files.sheets[i].original
+    if ended < files.VIEWS then stop active i
+    try send notify files.Answer { interrupted = id }
   }
 }
-
-global window opt cell
-global feeding opt wchan bool
-global relay opt task int
 
 type Active = rec
   views opt wchan std.open_file.View,
   saves opt wchan std.open_file.Save,
   service opt cell,
-  revision std.fs.Token
+  revision std.fs.Token,
+  window opt cell,
+  feeding opt wchan bool,
+  relay opt task int
 
-global target std.fs.FileRef
 global nextscene u32 = 0x80000000
 
 -- Give the input stream its own end. The compositor keeps accepting
@@ -147,22 +150,22 @@ fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> 
   }
 }
 
-fn retire out wchan std.scene.host.Boot = {
-  if files.scene == 0 then return
-  feeding = None
-  select { await window _ => window = None }
-  detach out
+fn retire active ref Active, i int, out wchan std.scene.host.Boot = {
+  if files.sheets[i].scene == 0 then return
+  active.feeding = None
+  select { await active.window _ => active.window = None }
+  detach active i out
 }
 
-fn detach out wchan std.scene.host.Boot = {
-  feeding = None
-  relay = None
-  try send out std.scene.host.Boot { kind = u32 BootGone, cell = files.scene }
-  files.scene = 0
+fn detach active ref Active, i int, out wchan std.scene.host.Boot = {
+  active.feeding = None
+  active.relay = None
+  let scene = files.sheets[i].scene
+  if scene != 0 then try send out std.scene.host.Boot { kind = u32 BootGone, cell = scene }
+  files.sheets[i].scene = 0
 }
 
 fn saved active ref Active, reconnect opt std.fs.Session -> std.fs.Status = {
-  if target.file == 0 then return std.fs.Ok
   let reply, result = channel std.open_file.Saved 1
   let retry = if let fresh = reconnect then fresh else std.fs.Session { }
   if let saves = active.saves then {
@@ -175,28 +178,29 @@ fn saved active ref Active, reconnect opt std.fs.Session -> std.fs.Status = {
   std.fs.Offline
 }
 
-fn finish active ref Active, out wchan std.scene.host.Boot -> std.fs.Status = {
-  retire out
-  let checked = saved active None
-  files.unsaved = checked != std.fs.Ok
-  checked
-}
-
-fn stop active ref Active = {
+fn stop active ref Active, i int = {
   active.views = None
   active.saves = None
   active.service = None
-  target = std.fs.FileRef { }
-  files.selected = files.Entry { }
+  files.sheets[i] = files.Sheet { }
+}
+
+-- A regular desktop client also takes a scene. The compositor drains
+-- departing clients before it admits the next one in boot order.
+fn room -> bool = {
+  for i in 0..std.scene.host.CLIENTS {
+    let c = ref std.scene.host.clients[i]
+    if !c.used || c.gone || c.leaving then return true
+  }
+  false
 }
 
 -- The wire protocol has a byte sender (std.ui.windowon) and a
 -- checked host.Up receiver. Transfer the sender through a Mailbox
 -- slot exactly as a packaged client receives it.
--- Keep the current view through fetch, build and any refusal by
--- the new owner. Drain its input only when the new view exists.
-fn present active ref Active, replacing bool, views wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
+fn present active ref Active, i int, views wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
   use std.fs std.scene
+  if !room () then return fs.Full
   let down, inbox = channel scene.Msg 16
   let out, up = channel scene.host.Up 16
   let put, take = channel opt wchan scene.Msg 1
@@ -208,50 +212,49 @@ fn present active ref Active, replacing bool, views wchan std.open_file.View, co
   if !send views std.open_file.View { try output, inbox, reply } then return fs.Offline
   var response = if let r = recv result then r else return fs.Offline
   if response.status != fs.Ok then return response.status
+  if !room () then return fs.Full
   if let child = response.child then {
-    if replacing then {
-      let checked = finish active (clone control)
-      if checked != fs.Ok then return checked
-    }
     let deliver, feed = channel scene.Msg 16
     let keep, stop = channel bool
-    relay = Some (spawn coro input feed down stop)
+    active.relay = Some (spawn coro input feed down stop)
     if !send control scene.host.Boot { kind = u32 BootClient, cell = nextscene, send = Some deliver, recv = Some up } then return fs.Offline
-    feeding = Some keep
-    window = Some child
-    files.scene = nextscene
+    active.feeding = Some keep
+    active.window = Some child
+    files.sheets[i].scene = nextscene
     nextscene = nextscene + 1
     return fs.Ok
   }
   fs.Full
 }
 
-fn reattach active ref Active, control wchan std.scene.host.Boot -> std.fs.Status = {
-  if window then return std.fs.Ok
+fn reattach active ref Active, i int, control wchan std.scene.host.Boot -> std.fs.Status = {
+  if active.window then return std.fs.Ok
   if let views = active.views then {
     active.views = Some (clone views)
-    return present active false views control
+    return present active i views control
   }
   std.fs.Offline
 }
 
-fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.Boot, selected std.session.Record, row files.Entry -> std.fs.Status = {
+fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, control wchan std.scene.host.Boot, selected std.session.Record -> std.fs.Status = {
   use std.fs std.open_file std.ap
   if !ap.equal selected.target.filesystem disk.id then return fs.CrossFilesystem
-  if target.file == selected.target.file && ap.equal target.filesystem selected.target.filesystem then {
-    if !ap.equal selected.entry files.entry then return fs.Conflict
+  let existing = files.attached selected.target.file
+  let i = if existing >= 0 then existing else files.vacant ()
+  if i < 0 then return fs.Full
+  let active = ref live[i]
+  let sheet = ref files.sheets[i]
+  files.working = i
+  if existing >= 0 then {
+    if !ap.equal selected.entry sheet.entry then return fs.Conflict
     if !fs.same active.revision selected.revision then {
       let checked = saved active None
       if checked != fs.Ok then return checked
       if !fs.same active.revision selected.revision then return fs.Conflict
     }
-    let shown = reattach active (clone control)
-    if shown == fs.Ok then {
-      files.selected = row
-      files.original = selected.target.file
-    }
-    return shown
+    return reattach active i (clone control)
   }
+  if !room () then return fs.Full
   let binding = if let b = resolve selected.entry then b else return fs.Offline
   if binding.missing then files.offer = Some selected
   if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
@@ -265,16 +268,14 @@ fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.
   if let child = spawn prog opener args then {
     let status = if let reply = recv answers then reply else return fs.Offline
     if status != fs.Ok then return status
-    let shown = present active (target.file != 0) (clone views) (clone control)
+    let shown = present active i (clone views) (clone control)
     if shown != fs.Ok then return shown
     active.views = Some views
     active.saves = Some saves
     active.service = Some child
     active.revision = selected.revision
-    files.entry = selected.entry
-    target = selected.target
-    files.selected = row
-    files.original = selected.target.file
+    sheet.entry = selected.entry
+    sheet.original = selected.target.file
     return fs.Ok
   }
   fs.Unavailable
@@ -338,7 +339,7 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
   std.fs.Ok
 }
 
-fn change s ref std.fs.Session, action files.Action, name str, request std.fs.RequestId, revision std.fs.Token -> std.fs.Status, std.fs.FileInfo = {
+fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name str, request std.fs.RequestId, revision std.fs.Token -> std.fs.Status, std.fs.FileInfo = {
   use std.fs std.ap
   if action == files.Create then {
     let binding = if let b = resolve files.source then b else return fs.Offline, fs.FileInfo { }
@@ -358,12 +359,12 @@ fn change s ref std.fs.Session, action files.Action, name str, request std.fs.Re
     return created.status, created.info
   }
   let rename = action == files.Rename
-  let parent = fs.open s (folder (rename && files.selected.desktop)) fs.READ (fs.any ())
+  let parent = fs.open s (folder (rename && files.choice.desktop)) fs.READ (fs.any ())
   if parent.status != fs.Ok then return parent.status, fs.FileInfo { }
-  let src = fs.lookup s (if rename then files.selected.id else target.file)
+  let src = fs.lookup s (if rename then files.choice.id else target.file)
   var result = src
   if src.status == fs.Ok then {
-    if src.info.file != target.file || !ap.equal src.info.filesystem target.filesystem || !(rename && files.selected.desktop) && !fs.same src.info.revision revision then {
+    if src.info.file != target.file || !ap.equal src.info.filesystem target.filesystem || !(rename && files.choice.desktop) && !fs.same src.info.revision revision then {
       result.status = fs.Conflict
     } else result = if rename then fs.move s src parent name fs.EXCLUSIVE request else fs.copyat s src parent name (fs.EXCLUSIVE + fs.COPY_SHALLOW) request
     let _ = fs.close s src.file 0 { }
@@ -374,33 +375,47 @@ fn change s ref std.fs.Session, action files.Action, name str, request std.fs.Re
 
 -- A lost reply can follow publication. Consult the receipt under
 -- the original grant before offering the operation again.
-fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, action files.Action -> std.fs.Status = {
+-- Moving the original publishes a new file revision. Drain its
+-- view before taking the revision to move, then reopen the receipt.
+fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, action files.Action -> std.fs.Status = {
   use std.fs std.ap
-  if action == files.Browse then return refresh s
-  if action != files.Create && action != files.Open && target.file == 0 then return fs.Offline
-  if action == files.Retry then {
-    let grant, access = fs.subtree root target.file
-    if grant != fs.Ok then return grant
-    let retried = saved active access
-    files.unsaved = retried != fs.Ok
-    return retried
+  let i = files.working
+  var revision = fs.any ()
+  var target = fs.FileRef { }
+  if action == files.Create || action == files.Duplicate then {
+    if files.vacant () < 0 || !room () then return fs.Full
   }
-  if action != files.Open && action != files.Alias && !(action == files.Rename && files.selected.desktop) then {
-    let checked = finish active (clone control)
-    if checked != fs.Ok then return checked
-  }
-  if action == files.Close then {
-    stop active
-    return fs.Ok
+  if action != files.Browse && action != files.Create && action != files.Open then {
+    if i < 0 || files.sheets[i].original == 0 then return fs.Offline
+    let active = ref live[i]
+    target = fs.FileRef { disk.id, files.sheets[i].original }
+    if action == files.Retry then {
+      let grant, access = fs.subtree root target.file
+      if grant != fs.Ok then return grant
+      let retried = saved active access
+      files.sheets[i].unsaved = retried != fs.Ok
+      return retried
+    }
+    if action == files.Close || action == files.Rename && !files.choice.desktop then retire active i (clone control)
+    if action != files.Alias && !(action == files.Rename && files.choice.desktop) then {
+      let checked = saved active None
+      files.sheets[i].unsaved = checked != fs.Ok
+      if checked != fs.Ok then return checked
+      revision = active.revision
+    }
+    if action == files.Close then {
+      stop active i
+      return fs.Ok
+    }
   }
   var row = files.choice
   var changedat = fs.any ()
-  if action != files.Open then {
+  if action != files.Open && action != files.Browse then {
     let name = files.name
     if action != files.Rename && files.catalog.len == files.LIMIT then return fs.Full
     let request = std.session.request ()
     if request.client == 0 then return fs.Unavailable
-    let result, changed = change s action name request active.revision
+    let result, changed = change s action target name request revision
     var receipt = changed
     if result == fs.Offline then {
       let status, fresh = fs.session root
@@ -416,13 +431,16 @@ fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, contro
     } else if result != fs.Ok then return result
     if !ap.equal receipt.filesystem disk.id then return fs.CrossFilesystem
     changedat = receipt.revision
-    row = files.Entry { id = receipt.file, desktop = action == files.Alias || action == files.Rename && files.selected.desktop }
-    if !row.desktop then stop active
+    row = files.Entry { id = receipt.file, desktop = action == files.Alias || action == files.Rename && files.choice.desktop }
+    if action == files.Rename && !row.desktop then stop (ref live[i]) i
     for b in name { push row.name b }
     files.committed = true
+  }
+  if action != files.Open then {
     let refreshed = refresh s
     if refreshed != fs.Ok then return refreshed
-    if action == files.Alias then return fs.Ok
+    if action == files.Browse || action == files.Alias then return fs.Ok
+    files.choice = row
   }
   let expected = files.offer
   files.offer = None
@@ -436,5 +454,5 @@ fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, contro
   if let prior = expected then {
     if prior.target.file != record.target.file || !ap.equal prior.target.filesystem record.target.filesystem || !fs.same prior.revision record.revision || !ap.equal prior.entry record.entry then return fs.Conflict
   }
-  launch active root control record row
+  launch live root control record
 }

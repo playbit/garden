@@ -232,7 +232,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       select {
         until (cell.deadline ()) => cell.poll ()
         recv w.inbox m => std.ui.handle (try m)
-        recv files.answers result => files.done result
+        recv files.answers result => files.answer result
         recv files.queries query => if let hash = query then files.resolve hash else files.queries = None
         recv activations picked => if let id = picked then frame.activate id else activations = None
         recv g.inbox a => real.take g (try a)

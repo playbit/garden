@@ -70,7 +70,12 @@ def click(label, *before, first=False):
 
 
 def inspect(label):
-    click(label, first=True)
+    tap(150, 56)  # Raise the browser before selecting an outline row.
+    # Hit a file row in the outline or the directory listing, skipping
+    # title bars behind My Garden with the same label.
+    pattern = r'glyph-run at [^\n]*? visible (135|324),(\d+) [^\n]*? "' + re.escape(label) + '"'
+    x, y = map(int, wait(pattern).groups())
+    tap(x + 6, y + 8)
     wait('"Session"')
     wait('"Open"')
 
@@ -107,8 +112,19 @@ def name(action, text):
     time.sleep(.2)
 
 
+def canvases():
+    pattern = r'cell/(\d+)/node/\d+ box at \S+ \S+ visible (\d+),(\d+) 512x512 image'
+    return [tuple(map(int, m)) for m in re.findall(pattern, wait(pattern).string)]
+
+
 def canvas():
-    return tuple(map(int, wait(r'cell/(\d+)/node/\d+ box at \S+ \S+ visible (\d+),(\d+) 512x512 image').groups()))
+    return canvases()[-1]
+
+
+def close_drawing(*before):
+    cell, x, y = canvas()
+    tap(x-4, y-29, *before)
+    wait(r"\A(?![\s\S]*cell/" + str(cell) + "/node/)")
 
 
 def stroke(*points):
@@ -266,10 +282,9 @@ def run(out, tree):
     assert cove != blank
     # Zoom and restore the same client without detaching its scene.
     live = canvas()
-    tap(1248, 56)
-    zoomed = canvas()
-    assert zoomed[0] == live[0] and zoomed[1] < live[1]
-    assert capture("zoomed") == cove
+    tap(live[1]+516, live[2]-29)
+    zoomed = wait(rf'cell/{live[0]}/node/\d+ box at \S+ \S+ visible \d+,\d+ (\d+)x\1 image')
+    assert int(zoomed[1]) > 512
     tap(1268, 36)
     assert canvas() == live and capture("restored") == cove
     # Retain again even if the earlier on-demand pin was dropped elsewhere.
@@ -279,18 +294,34 @@ def run(out, tree):
     name("New Drawing", "Summer House")
     wait('"Summer House"')
     assert garden("src", "status", pin).startswith("on-demand ")
+    wait(r'cell/(?!' + str(live[0]) + r'/)\d+/node/\d+ box at \S+ \S+ visible \d+,\d+ 512x512 image')
     assert capture("empty") == blank
     stroke((60, 215), (250, 90), (440, 215), (440, 420), (60, 420), (60, 215))
     summer = capture("summer")
     assert summer not in (blank, cove)
-    # Selecting a file must leave the active drawing attached.
-    live = canvas()[0]
+    house = canvas()
+    assert canvases() == [live, house] and live[0] != house[0]
+    # Bring both drawings in front of My Garden.
+    click("Window")
+    click("Cypress Cove")
+    tap(house[1]+210, house[2]-29)
+    assert canvases() == [live, house]
+    # Click the other sheet's radius control. Focus follows that
+    # press, and each view keeps its own pen when switched by menu.
+    tap(live[1]+13, live[2]+539)
+    wait(rf'cell/{live[0]}/node/\d+ glyph-run [^\n]*"Radius 1"')
+    assert canvases() == [house, live]
+    click("Window")
+    click("Summer House")
+    wait(rf'cell/{house[0]}/node/\d+ glyph-run [^\n]*"Radius 3"')
+    assert canvases() == [live, house]
+    # Selecting a file must leave both drawings attached.
     inspect("Cypress Cove")
-    assert canvas()[0] == live
+    assert canvases() == [live, house]
     wait('"Revision"')
     garden("shot", "-f", out / "inspect.png")
     click("Open")
-    assert capture("back") == cove
+    assert capture("back") == cove and canvases() == [house, live]
     tap(150, 56)
     name("Make Alias", "Cove shortcut")
     wait('"Cove shortcut"')
@@ -299,10 +330,13 @@ def run(out, tree):
     click("Cancel")
     name("Rename", "Cypress Bay")
     wait('"Cypress Bay"')
-    scene = canvas()[0]
+    wait('"Drawing"')
+    live = canvas()
+    assert canvases() == [house, live]
     open_drawing("Cove shortcut")
     wait('"Alias of"')
-    assert canvas()[0] == scene
+    wait('"Drawing"')
+    assert canvases() == [house, live]
     stroke((100, 310), (306, 310))
     saved = capture("cove")
     assert saved != cove
@@ -311,13 +345,25 @@ def run(out, tree):
     tap(150, 56)
     name("Duplicate", "Private Study")
     wait('"Private Study"')
-    assert capture("copy") == saved
+    wait('"Drawing"')
+    assert len(canvases()) == 3 and capture("copy") == saved
     assert garden("src", "status", pin).startswith("on-demand ")
     stroke((292, 55), (345, 89), (403, 48))
     private = capture("experiment")
     assert private != saved
-    tap(512, 56)
+    # Closing the target of an unfinished rename dismisses that field.
+    inspect("Private Study")
+    click("Rename...")
+    wait('"Cancel"')
+    click("Window")
+    click("Cypress Bay")
+    close_drawing()
+    wait('"Cancel"')
+    click("Window")
+    click("Private Study")
+    close_drawing()
     wait('"Closed"')
+    assert '"Cancel"' not in garden("tree")
     open_drawing("Summer House")
     assert capture("reopened") == summer
     reopened = canvas()[0]
@@ -329,7 +375,7 @@ def run(out, tree):
     assert canvas()[0] == reopened
     assert capture("returned") == summer
     client = tree / "sketch/client.g"
-    client.write_text(client.read_text().replace('ui.title "Sketch"', 'ui.title "Sketch 2"'))
+    client.write_text(client.read_text().replace('"Radius 3"', '"Medium 2"'))
     garden("src", "import", tree)
     moved, changed = garden("src", "hash", "main", "sketch.window.main").split()[:2]
     assert moved not in (pin, newer) and changed != code
@@ -342,9 +388,8 @@ def run(out, tree):
     assert garden("src", "status", pin).startswith("on-demand ")
     open_drawing("Cypress Bay")
     assert capture("restart") == saved
-    wait('"Sketch"')
-    tap(512, 56)
-    wait('"Closed"')
+    wait('"Radius 3"')
+    close_drawing()
     # The cached executable is still present. It must not substitute for
     # missing source or redirect the alias to the new main.
     garden("src", "drop", pin)
@@ -359,12 +404,11 @@ def run(out, tree):
                          ("Cove shortcut", saved), ("Private Study", private)]:
         open_drawing(label)
         assert capture("again-" + label) == sheet
-        wait('"Sketch"')
+        wait('"Radius 3"')
     # Send the last lift and Close in the same batch, without waiting
     # for Sketch to echo the mark or acknowledging a save in between.
     _, x, y = canvas()
-    tap(512, 56, f"move {x+60} {y+420}", "down left", f"move {x+155} {y+420}", "up left")
-    wait('"Closed"')
+    close_drawing(f"move {x+60} {y+420}", "down left", f"move {x+155} {y+420}", "up left")
     open_drawing("Private Study")
     after = capture("last-lift")
     k = 3 * (420 * 512 + 105)
@@ -387,12 +431,11 @@ def run(out, tree):
     wait_console(f"/garden/{HOME}.files,")
     open_drawing("Private Study")
     assert capture("installed") == after
-    wait('"Sketch"')
+    wait('"Radius 3"')
     stroke((124, 357), (360, 357))
     added = capture("added")
     assert added != after
-    tap(512, 56)
-    wait('"Closed"')
+    close_drawing()
     garden("halt")
     boot()
     open_drawing("Private Study")
