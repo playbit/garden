@@ -52,7 +52,7 @@ def exercise(profile):
     loop {
       let m = try recv g.inbox
       if let e = gateway.fault m then {
-        assert e.kind == 35 && e.reason == gateway.ErrorType
+        assert e.kind == 35 && e.reason == gateway.ErrorHome
         break
       }
       assert gateway.told m
