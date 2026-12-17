@@ -279,7 +279,8 @@ fn finish result int = {
   if a.kind == AskList && here then listed name result
   if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
   if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
-  if a.kind == AskOpener then files.resolvedentry result text
+  if a.kind == AskOpener then files.resolvedentry result text a.where
+  if a.cell == -1 && a.kind == AskStatus then files.checked result text
   if a.cell == -1 && a.kind == AskOnDemand then files.retained result text
   if a.kind == AskHash && here && result == 0 then readhash name text
   if a.kind == AskCommitted && a.cell == data.mainrequest && nodeis name && data.same a.where (data.refname current) then {
