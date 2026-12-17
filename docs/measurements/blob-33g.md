@@ -2,8 +2,8 @@
 
 A mapped blob stopped at about 2 GiB until a body's extents were
 [opened at their first touch](blob-lazy-extents.md), and a put and a read
-were [timed to 5 GiB](blob-stream.md). This entry takes the model file
-of [the llm plan](../llm_plan.md), 33,518,134,912 bytes, through all
+were [timed to 5 GiB](blob-stream.md). This entry takes the v6 model file
+from [the llm plan](../llm_plan.md), 33,518,134,912 bytes, through all
 three on a guest with 2,048 MiB: `garden blob put`, `garden blob read`,
 and a program whose blob constant it is. It also times a read whose
 answers are 2 MiB where they were 8, a change this run made necessary.
@@ -32,8 +32,8 @@ blob is a record of 1,998 extents of 16 MiB, 15,983 blocks of 2 MiB.
 
 One put, on the build of a4e0336c, at a load of 53 to 64: 210.2 s,
 152 MiB a second. The puts of 5 GiB below, at a third of that load,
-moved 194 to 252. The Blob ID is the one
-the llm plan names, `F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK`,
+moved 194 to 252. The v6 Blob ID is
+`F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK`,
 and the image holds 31 GiB after it.
 
 ## The read, and an answer that fits the port

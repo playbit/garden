@@ -22,7 +22,7 @@
 -- printed for it: a short chat ask (89 tokens), one with the cell's
 -- former blob reader in it (1,022), one with most of sys.llm.gguf
 -- (2,830), which crosses position 2,050, where attention turns sparse.
-const PROMPTS str = blob "8CMBJUhT7ox7sABWKANGPBUQAArRtJszYrVTYSGXUtsy"
+const PROMPTS str = blob "CUnYvWehAxik8SriUHXkUfkiu3Tugcy7qENRh1QSjg59"
 
 -- The ids each prompt makes.
 const MAKE int = 64

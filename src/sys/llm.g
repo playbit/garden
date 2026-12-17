@@ -8,13 +8,13 @@
 -- answer with its counts and times. The engine loads the model when init
 -- has granted the GPU, at the cell's start: until it has, asks wait.
 
--- The model: the GGUF of Qwen4-35B-A3B with the G LoRA (tools/qwen4),
+-- The model: the GGUF of Qwen4-35B-A3B with the v8b G LoRA (tools/qwen4),
 -- 33.5 GB, a public blob put with garden blob put. Its bytes are mapped
 -- for the cell's life and read where they lie, a block loaded at its
 -- first read (docs/file_system.md, "Mapping a whole body"). Init starts
 -- no llm cell when the store has no such blob, and Home's threads go to
 -- the outside agent (apps/init.c, start_llm).
-const MODEL str = blob "F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK"
+const MODEL str = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
 
 -- Asks a client may have out (LLM_ASKS_MAX), a conversation's bytes at
 -- most (LLM_CONVERSATION_MAX) and its messages (LLM_MESSAGES_MAX).

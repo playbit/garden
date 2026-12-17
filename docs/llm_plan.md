@@ -48,8 +48,8 @@ the loading state until then. Discarding an active thread sends CANCEL.
 - **The model is a blob constant**, `sys.llm.MODEL`, named by its Blob
   ID. The blob is the GGUF put as a public blob with `garden blob put`,
   so that its ID depends only on the bytes:
-  `F5xuatwrLTZfoVY2smFfYGHEoA354UKzxfdhDBNi7zcK`, in hex
-  `d149276e8e8e4d5f96d7407d930b46d4e5a1e800d71b1b7fb601c53326f7bc24`.
+  `54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K`, in hex
+  `3c5f1453c832a554853c05a114343d10571b7835009f9929d9ddf614743b05d0`.
   Init grants it at the cell's start as any program's blob constant, the
   cell maps its 33.5 GB at its first read of it, and reads the header and
   the weights where they lie, each 2 MiB block loaded from the store and
@@ -127,6 +127,13 @@ _build/garden blob put <the model's GGUF>
 _build/garden halt
 ./run.sh
 ```
+
+Use `qwen4-g-v8b-Q4_K_M-gi-t4-00001-of-00001.gguf`
+(33,518,134,848 bytes, SHA-256
+`39d58873891385c244be76ecc46e506301a753d286e00bd4e33656c2e81f254c`).
+The GGUF digest and the Blob ID above differ because the ID hashes the
+blob descriptor. A store with only v6 needs this put and a reboot to
+run v8b. Home uses its usual prompt without extra language guidance.
 
 Select a namespace in Home and write a request. Through the bridge, on
 `q4 serve` on the M5 Max (step 6), with a namespace `demo.math` of
@@ -214,7 +221,7 @@ flowchart LR
 | 12 | The port goes | Done. Gone with their docs: console port 6 and `SYS_BOOT_LLM`, whose 4 MiB output ring leaves sv's .bss (101,892,309 to 97,693,893 bytes), with `CAP_AHEAD_MAX` back to 5 and sv's refusal of `fspayload=` beside `llm=`, which only the port's boot message needed; the port's grant (the grants are CLIENT 1, GPU 2 and MODEL 3), an ASK's model and `NoEngine` (`Busy` is 3); vzrun's `llm=<socket>`, `garden boot`'s `<name>.llm.sock` and run.sh's; garden agent's `llm.swift` with `GARDEN_LLM` and `GARDEN_LLM_LIMITS`; and `q4 serve`'s chat request. `llm=` stays a role word. `tests.llm_probe` prints the three grants beside Home with no model in the store; `tests.llm_ask`'s three asks give step 11's text, counts and statuses. |
 | 13 | On main again | Done. Rebased on main after #107 to #112: the shader and the tests' data are blob constants in the image's catalog, init's sessions are `fs_session(root, blob)` (pinned to a blob, or the source cell's with none), and `TIMELESS` stays without the save pins. A pinned session no longer checks the whole blob before its first range (#108), so the model loads in 33 to 34 s at 970 to 1,023 MB/s. `tests.llm_gguf` and `tests.llm_tok` give q4's lines, `tests.llm_engine` q4's ids, `tests.llm_ask` five answers, each once, two of them to asks asked again before and after their Go, and Home answers a request in `std.math` with a `clamp` that checks and is committed. |
 | 14 | A public blob | Done. Merged main after #128, which puts and reads a public blob a piece at a time: `garden blob put` put the model in a new 64 GiB store in 285 s, about 116 MB/s, with the Blob ID the zero-time seal had, and `garden fs put`, `std.fs.TIMELESS`, the agent port's file records and the gateway's filesystem root (`SYS_BOOT_FS`) are deleted. The cell names the blob in base58 (`std.base58.decode32`). On that store `tests.llm_gguf` and `tests.llm_tok` give the Mac's lines, `tests.llm_engine` q4's ids and `tests.llm_ask` its answers, and Home answers two requests in one thread, each checked and committed. The load took 39 to 49 s on the new store and 45 s on the old one in the same hour, with the Mac busier than at step 13. |
-| 15 | The model a blob constant | Done. `sys.llm.MODEL` is `const MODEL str = blob "F5xu…"`: the cell maps its 33.5 GB (#132, #138), and `sys.llm.gguf`, `sys.llm.tok` and `sys.llm.engine` read the header, the vocabulary and the weights where they lie. Gone with their docs: the model's grant (`LLM_GRANT_MODEL`, `struct llm_model_ask` and `struct llm_model`; `struct llm_grant` is 72 bytes), init's `llm_model` and the session of `sys.fs` it gave, `prepare`, `sys.llm.blob` and `std.base58.decode32`. A store without the blob refuses the llm cell at launch, and init, which ended the run when sv refused the role, leaves it gone: Home starts with no Channel to it and its threads wait for the outside agent. `tests.llm_gguf` and `tests.llm_tok` give the Mac's lines in about a second of the cell's time where the session took 28 to 30 s, `tests.llm_engine` q4's ids and `tests.llm_ask` its answers, and Home answers a request in `std.math` with a `clamp` that checks and is committed. `tests.llm_engine` loads the model in 27 to 33 s, where `main` took 46 to 62 s booted in turn, with 551,000 fewer exits, and in 25 to 27 s once rebased onto #138 and #143 ([measurement](measurements/llm-model-mapped.md)). |
+| 15 | The model a blob constant | Done. `sys.llm.MODEL` became a blob constant: the cell maps its 33.5 GB (#132, #138), and `sys.llm.gguf`, `sys.llm.tok` and `sys.llm.engine` read the header, the vocabulary and the weights where they lie. Gone with their docs: the model's grant (`LLM_GRANT_MODEL`, `struct llm_model_ask` and `struct llm_model`; `struct llm_grant` is 72 bytes), init's `llm_model` and the session of `sys.fs` it gave, `prepare`, `sys.llm.blob` and `std.base58.decode32`. A store without the blob refuses the llm cell at launch, and init, which ended the run when sv refused the role, leaves it gone: Home starts with no Channel to it and its threads wait for the outside agent. `tests.llm_gguf` and `tests.llm_tok` give the Mac's lines in about a second of the cell's time where the session took 28 to 30 s, `tests.llm_engine` q4's ids and `tests.llm_ask` its answers, and Home answers a request in `std.math` with a `clamp` that checks and is committed. `tests.llm_engine` loads the model in 27 to 33 s, where `main` took 46 to 62 s booted in turn, with 551,000 fewer exits, and in 25 to 27 s once rebased onto #138 and #143 ([measurement](measurements/llm-model-mapped.md)). |
 | 16 | By default | Done. `./run.sh` starts `fs=` and `llm=` with Home, so Home's threads go to the G model on a store that holds it, and to the agent service on one that does not. |
 
 What is not decided yet:
