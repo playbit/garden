@@ -2550,7 +2550,7 @@ fn closescope f ref Frame, s int = {
     return
   }
   var pictured = shows && b.x1 > b.x0 && b.y1 > b.y0 && (sc.forced || sc.blend != Normal || overlap) && !glass
-  if shows && sc.blend != Normal && glass then unserved 32 "blending a group containing a backdrop blur"
+  if shows && sc.blend != Normal && glass then unserved 64 "blending a group containing a backdrop blur"
   if shows && sc.forced && glass then unserved 16 "the corners of a group inside two rounded clips that a backdrop is in"
   if pictured then {
     sc.px = under (float (b.x0 * f.scale))
@@ -2873,9 +2873,9 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- through the ground is one draw onto view, a texel a pixel, the first
 -- of the last part. BACKDROPS boxes of a frame are drawn so, in the
 -- order they are drawn; one past them is a box of its color, and the
--- log says so. A frame with no such box has no ground and no pass
--- more, and the ground and what the painter made the pictures on are
--- given back by the first such frame after one that had them.
+-- log says so. The first frame with no blur gives back the blur
+-- textures. The first with neither blur nor a top-level blend gives
+-- back the ground.
 fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen, view wgpu.TextureView = {
   let selected = selection.anchor != selection.head && selection.index f
   let glass = reading f
@@ -3052,8 +3052,8 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
   if !glass && ground.w != 0 then {
     paint.release g ground.t
     ground = Ground { }
-    paint.rest g
   }
+  if read == 0 then paint.rest g
 }
 
 -- Which of targets is that of frame f's scope s: how many scopes

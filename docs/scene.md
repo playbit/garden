@@ -203,9 +203,9 @@ flowchart LR
     packet["Packet position and shaped placement"] --> glyph
 ```
 
-A node is 192 bytes under the ring magic `RIN3`, with one spare word
-of zero. A group's opacity has no word of its own: it is its
-color's alpha. A field a node's kind does not name is refused unless it
+A node is 192 bytes under the ring magic `RIN3`. The last word holds
+a group's blend mode. Its color's alpha gives the group opacity.
+A field a node's kind does not name is refused unless it
 is zero, so a client that never knew a field never set it.
 
 An instance is 128 bytes, so a part of `std.paint`'s 393,216 staged
@@ -366,7 +366,10 @@ and logs the limitation.
 For the [W3C modes](https://www.w3.org/TR/compositing-1/#blending),
 the shader unpremultiplies each color, applies the extended Display P3
 transfer curve, blends and decodes. Only the overlap uses this result.
-The other terms and alpha stay linear. Plus Lighter adds premultiplied
+The other terms and alpha stay linear. Color Dodge treats a source at
+or above white as white unless the backdrop is at or below black.
+Color Burn treats a source at or below black as black unless the
+backdrop is at or above white. Plus Lighter adds premultiplied
 values and saturates alpha, retaining color above one. Plus Darker
 uses `max(0, backdrop + source − 1)` on the linear colors in the
 overlap. A partially covered pixel keeps the uncovered background.

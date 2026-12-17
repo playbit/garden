@@ -6,8 +6,10 @@
 // Extended Display P3. Mirror the transfer curve about zero.
 fn encodeP3(x: vec3f) -> vec3f {
     let a = abs(x);
-    return select(sign(x) * (1.055 * pow(a, vec3f(1.0 / 2.4)) - 0.055),
-                  12.92 * x, a <= vec3f(0.0031308));
+    let encoded = select(sign(x) * (1.055 * pow(a, vec3f(1.0 / 2.4)) - 0.055),
+                         12.92 * x, a <= vec3f(0.0031308));
+    // The subtraction can round white down and miss Burn's white case.
+    return select(encoded, x, a == vec3f(1));
 }
 fn decodeP3(x: vec3f) -> vec3f {
     let a = abs(x);
@@ -22,14 +24,15 @@ fn soft(b: vec3f, s: vec3f) -> vec3f {
     let d = select(sqrt(max(b, vec3f(0))), ((16.0 * b - 12.0) * b + 4.0) * b, b <= vec3f(0.25));
     return b + (2.0 * s - 1.0) * select(d - b, b * (1.0 - b), s <= vec3f(0.5));
 }
+// Extend the endpoints past the singularities for wide gamut and EDR.
 fn dodge(b: f32, s: f32) -> f32 {
-    if (b == 0.0) { return 0.0; }
-    if (s == 1.0) { return 1.0; }
+    if (b <= 0.0) { return 0.0; }
+    if (s >= 1.0) { return 1.0; }
     return min(1.0, b / (1.0 - s));
 }
 fn burn(b: f32, s: f32) -> f32 {
-    if (b == 1.0) { return 1.0; }
-    if (s == 0.0) { return 0.0; }
+    if (b >= 1.0) { return 1.0; }
+    if (s <= 0.0) { return 0.0; }
     return 1.0 - min(1.0, (1.0 - b) / s);
 }
 

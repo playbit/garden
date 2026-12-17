@@ -151,7 +151,7 @@ fn refusals = {
 }
 
 -- The frames, one after another.
-const STEPS int = 24
+const STEPS int = 26
 
 -- The scale each is drawn at.
 fn scale step int -> f32 = if step == 4 then 2 else 1
@@ -220,6 +220,8 @@ const PW int = 50
 const PH int = 30
 
 -- The scene before frame step is drawn.
+-- From a blurred frame to a blend alone. Against white, half
+-- and black, use black, just outside the SDR range, and white.
 fn before step int = {
   use std.scene
   wipe ()
@@ -243,6 +245,13 @@ fn before step int = {
       if step != 21 then assert put (glass 4 100 36 28 28 40 0)
     }
     20 => assert put (fill 1 0 0 (f32 W) (f32 H) WHITE)
+    24 | 25 => {
+      assert put (fill 1 0 0 8 8 0x3C00000038003C00)
+      assert put { id = 2, kind = scene.Group, order = 1, blend = (if step == 24 then scene.ColorBurn else scene.ColorDodge) }
+      var n = fill 3 0 0 8 8 (if step == 24 then 0x3C003C0094000000 else 0x3C003C003C010000)
+      n.parent = 2
+      assert put n
+    }
     23 => {
       assert put (fill 1 0 0 (f32 W) (f32 H) BLACK)
       assert put (fill 5 0 0 64 32 WHITE)
@@ -348,6 +357,11 @@ fn after step int = {
         heldh = paint.scratch.h
       }
       if step == 22 && paint.scratch.w <= heldw && paint.scratch.h <= heldh then fail "the third pane's picture fits the painter's textures as two panes left them, so that the frame says nothing of a pane's draw that waits while they grow: their width" heldw
+    }
+    24 | 25 => {
+      assert store.ground.w == W && paint.scratch.w == 0
+      assert near (pixel 1 1 0) 1 && near (pixel 1 1 2) 0
+      assert near (pixel 1 1 1) (if step == 24 then 0 else 1)
     }
     23 => {
       var worst = float 0

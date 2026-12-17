@@ -429,7 +429,7 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
   let _ = quad k b { radii = b.radii, border = b.border, borderw = b.borderw, srcx = source.x, srcy = source.y, stepx = source.w / b.w, stepy = source.h / b.h, limx0 = source.x, limy0 = source.y, limx1 = source.x + source.w, limy1 = source.y + source.h, kind = u32 ImageQuad | dim } group
 }
 
-const BLEND str = blob "95XY17VKGdnzYhsH5vdjzFCWe7DLQAxRcBd8GR78TiNq"
+const BLEND str = blob "2GJ62issTwcziGeqQCREiG4uWNiLeFU3C67yYmTK48o4"
 
 -- Finish the earlier draws before reading their pixels. Copy just the
 -- affected rectangle at one texel per destination pixel, then replace
