@@ -1366,6 +1366,9 @@ flowchart LR
   Home -->|Look up Cove shortcut| FS[sys.fs]
   FS -->|FileRef A, revision R, opening hash H| Home
   Home -->|H and argument name| Source
+  Source -->|Missing pin| Offer[Get and Keep]
+  Offer -->|On confirmation, Add H| Source
+  Source -->|Installed, recheck A, R and H| Home
   Source -->|Code hash and declaration hash| Home
   Home -->|OpenFile with A, R, H and grant for A| Program
   Program -->|Recheck A, R and H before decoding| FS
@@ -1386,9 +1389,18 @@ from the launcher build. Home retains that exact closure on demand, checks
 its argument against `sourceof std.open_file.OpenFile` and creates a
 header-only file. The current contents of `main` cannot change that choice.
 The same open path applies to creations and copies. An existing session selects its
-own opening hash. An unsupported declaration, missing pin or unavailable
-executable fails the open. This experiment supplies binaries in the boot
-recipe. A retained source alone does not supply a compiler.
+own opening hash.
+
+If the pin is missing on explicit Open, Home offers **Get and Keep**.
+It shows the file, exact source hash and access the program will get.
+Confirmation uses [Add](sharing.md#follow-one-hash) with that hash.
+Retry asks for the same version. Cancel stops the open. A transfer
+already sent to Source can still finish and leave the pin installed.
+After installation Home looks up the original row again. The resolved
+FileRef, revision and opening hash must all match before Home tries
+the opener again. An unsupported declaration or unavailable executable
+still fails the open. The current view stays attached while Home waits
+for the new program to accept the file and supply a view.
 
 A duplicate copies the saved revision into an independent file. An alias
 can reuse the live view of its target. This launcher can release an idle

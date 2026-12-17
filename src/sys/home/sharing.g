@@ -3,7 +3,7 @@
 -- a late preview or transfer status out of a subsequently opened dialog.
 type Phase = enum#u32 Closed#0 | Entry#1 | Checking#2 | Confirm#3 | SigningIn#4 | Preparing#5 | Fetching#6 | Building#7 | Publishing#8 | Shared#9 | Failed#10 | Connecting#11 | Copying#12
 
-type Action = enum#u32 Share#0 | Run#1 | Add#2
+type Action = enum#u32 Share#0 | Run#1 | Add#2 | Keep#3
 
 global phase Phase = Closed
 global hasaccount bool
@@ -39,6 +39,14 @@ fn close = {
   std.ui.again ()
 }
 
+fn cancel = {
+  if action == Keep then {
+    files.busy = false
+    files.offer = None
+  }
+  close ()
+}
+
 fn start choice Action = {
   close ()
   action = choice
@@ -71,6 +79,15 @@ fn enter choice Action = {
 fn hashbuttons = std.ui.box { row = true, gap = 6 } {
   if look.button 99998 "Run by hash..." false then enter Run
   if look.button 99999 "Add by hash..." false then enter Add
+}
+
+fn keep hash arr 32 byte, file str = {
+  start Keep
+  files.busy = true
+  files.status = std.fs.Ok
+  data.add (ref root) (fs.shared.hex hash)
+  for b in file { push name b }
+  submit ()
 }
 
 fn publish hash str, full str = {
@@ -142,7 +159,14 @@ fn validate = {
   std.ui.again ()
 }
 
+-- A file opener needs the launcher's scoped OpenFile argument. Resume
+-- the original Open instead of running the pin as a desktop client.
 fn build = {
+  if action == Keep then {
+    close ()
+    files.dispatch files.Open
+    return
+  }
   if data.runout () then {
     fail "A build is already running. Try again when it finishes."
     return
@@ -205,7 +229,9 @@ fn answer a real.Ask, result int, text str, err str = {
       let _ = ask real.AskOnDemand
     }
   } else if (a.kind == real.AskAdd || a.kind == real.AskOnDemand) && phase == Preparing then {
-    if result != 0 then fail (if err.len > 0 then err else "Could not prepare this revision.") else if real.starts text (if action == Run then "ready locally" else "installed locally") then build () else if real.starts text "fetching" then {
+    if result != 0 then {
+      if action == Keep && real.starts err "source: assign peer=" then fail "No source publisher is connected. Connect and try again." else fail (if err.len > 0 then err else "Could not prepare this revision.")
+    } else if real.starts text (if action == Run then "ready locally" else "installed locally") then build () else if real.starts text "fetching" then {
       if sign_in.needsupdate || hasaccount && sign_in.name.len == 0 then {
         account ()
         return
@@ -273,13 +299,13 @@ fn view = {
   for i in 0..ui.keyn {
     if ui.keyevents[i].logical == ui.KEY_ESC then {
       ui.used (i + 1)
-      close ()
+      cancel ()
       return
     }
   }
   ui.press 752 { overlay = true, w = ui.FILL, across = ui.Center, along = ui.Center, color = 0x38CD000000000000 } {
     ui.box { w = look.min 480 ui.winw, pad = 24, gap = 10, color = look.WHITE, radius = look.CARDROUND } {
-      ui.text (if action == Share then "Share program" else if action == Run then "Run by hash" else "Add by hash") look.BLACK
+      ui.text (if action == Share then "Share program" else if action == Run then "Run by hash" else if action == Keep then "Get and Keep" else "Add by hash") look.BLACK
       if phase == Entry then {
         if wantkeys then {
           ui.grab ()
@@ -302,9 +328,10 @@ fn view = {
       if phase == Preparing then ui.text (if action == Run then "Preparing to run..." else "Installing for offline use...") look.BLACK
       if phase == Building then ui.text "Building and opening the program..." look.BLACK
       if message.len > 0 then ui.para message look.BLACK
+      if action == Keep && (phase == Preparing || phase == Fetching) then ui.para "Cancel stops opening the file. The download may still finish." look.GREY
       ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End } {
-        if phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
-          if look.button 753 "Cancel" false then close ()
+        if action == Keep || phase == Entry || phase == Confirm || phase == Checking || phase == Failed then {
+          if look.button 753 "Cancel" false then cancel ()
         } else if look.button 757 "Close" false then close ()
         if phase == Entry && look.button 754 "Review" true then validate ()
         if phase == Confirm && look.button 755 (if action == Run then "Run" else "Add") true then submit ()

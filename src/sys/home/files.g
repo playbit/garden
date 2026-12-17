@@ -18,7 +18,11 @@ global unsaved bool
 global committed bool
 global entry arr 32 byte
 
-type Binding = rec code arr 32 byte, argument arr 32 byte
+type Binding = rec code arr 32 byte, argument arr 32 byte, missing bool
+
+-- Set only for an explicit Open. Keep the original selection until Add
+-- finishes, even if the selected row is an alias.
+global offer opt std.session.Record
 
 global queries opt rchan arr 32 byte
 global replies opt wchan Binding
@@ -46,15 +50,23 @@ fn retained result int, text str = {
 -- Source reads the immutable closure. The declaration is checked before
 -- supplying a grant even when a binary with this code hash is cached.
 fn resolve hash arr 32 byte = {
-  if !real.queue real.AskOpener 0 "std.open_file.OpenFile" (fs.shared.hex hash) "" then resolvedentry (-1) ""
+  if !real.queue real.AskOpener 0 "std.open_file.OpenFile" (fs.shared.hex hash) "" then resolvedentry (-1) "" ""
 }
 
-fn resolvedentry result int, text str = {
+-- An installed program with an incompatible argument cannot be
+-- repaired by fetching it again.
+fn resolvedentry result int, text str, hash str = {
+  if result > 0 && pending == Open && real.queue real.AskStatus (-1) "" hash "" then return
   var answer = Binding { }
   if result == 0 && text.len == 130 && text[64] == 32 && look.ishex text[0..64] && look.ishex text[65..129] then {
-    answer = Binding { look.unhex text[0..64], look.unhex text[65..129] }
+    answer = Binding { look.unhex text[0..64], look.unhex text[65..129], false }
   }
   select { send replies answer _ => { } }
+}
+
+fn checked result int, text str = {
+  let missing = result == 0 && (real.starts text "absent " || real.starts text "published " || real.starts text "fetching " || real.starts text "failed ")
+  select { send replies Binding { missing = missing } _ => { } }
 }
 
 fn dispatch action Action = {
@@ -66,6 +78,7 @@ fn dispatch action Action = {
 
 fn ask action Action = {
   if busy then return
+  offer = None
   pending = action
   committed = false
   lost = false
@@ -120,6 +133,7 @@ fn done result opt std.fs.Status = {
 
 fn edit action Action, name str = {
   frame.open frame.FILES
+  offer = None
   editing = action
   status = std.fs.Ok
   let _ = std.ui.set (ref field) input name
@@ -142,7 +156,7 @@ fn error -> str = {
     fs.Invalid => if editing == Browse then "This session could not be opened." else "Use one name without a slash."
     fs.DanglingAlias => "This alias has lost its drawing."
     fs.Full => "No room for another file or view."
-    fs.Conflict => "The drawing changed. Reopen it to continue."
+    fs.Conflict => "The file changed. Open it again to continue."
     fs.Unavailable => "The saved program is unavailable."
     fs.Denied => "No permission to change this file."
     fs.Missing => "The file could not be found."
@@ -238,7 +252,7 @@ fn listing = {
 global choice Entry
 
 fn browser w int = {
-  use std.ui std.ui.icons
+  use std.ui std.ui.icons std.fs
   ui.box { row = true, w = ui.FILL, h = 42, padx = 8, gap = 8, across = ui.Center } {
     if button HOME "Home" icons.ChevronLeft false then frame.open frame.HOME
     ui.rect { w = ui.FILL }
@@ -248,7 +262,24 @@ fn browser w int = {
   listing ()
   ui.rect { w = ui.FILL, h = 1, color = look.MENURULE }
   if editing != Browse && !busy then editor ()
-  if status != std.fs.Ok || unsaved then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
+  if !busy && !unsaved && status == fs.Unavailable then if let record = offer then {
+    ui.box { w = ui.FILL, pad = 12, gap = 7, color = look.WHITE } {
+      ui.cuttitle choice.name look.BLACK ui.Start
+      ui.text (error ()) look.BLACK
+      ui.para "Get this version from a publisher and keep it for offline use? It can read and edit this file." look.BLACK
+      ui.para (std.base58.encode record.entry) look.GREY
+      ui.box { w = ui.FILL, row = true, gap = 8, along = ui.End } {
+        if button 12 "Cancel" icons.Cross false then {
+          offer = None
+          status = fs.Ok
+          ui.again ()
+        }
+        if button 13 "Get and Keep" icons.Plus true then sharing.keep record.entry choice.name
+      }
+    }
+    return
+  }
+  if status != fs.Ok || unsaved then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
     ui.para (error ()) look.BLACK
     if unsaved && button 11 "Retry Save" icons.Reload false then ask Retry
   }

@@ -184,7 +184,9 @@ fn stop active ref Active = {
 -- The wire protocol has a byte sender (std.ui.windowon) and a
 -- checked host.Up receiver. Transfer the sender through a Mailbox
 -- slot exactly as a packaged client receives it.
-fn present active ref Active, control wchan std.scene.host.Boot -> std.fs.Status = {
+-- Keep the current view through fetch, build and any refusal by
+-- the new owner. Drain its input only when the new view exists.
+fn present active ref Active, replacing bool, views wchan std.open_file.View, control wchan std.scene.host.Boot -> std.fs.Status = {
   use std.fs std.scene
   let down, inbox = channel scene.Msg 16
   let out, up = channel scene.host.Up 16
@@ -194,13 +196,14 @@ fn present active ref Active, control wchan std.scene.host.Boot -> std.fs.Status
   if !sendraw put slot out then return fs.Unavailable
   let output = try recv take
   let reply, result = channel std.open_file.Result 1
-  if let views = active.views then {
-    active.views = Some (clone views)
-    if !send views std.open_file.View { try output, inbox, reply } then return fs.Offline
-  } else return fs.Offline
+  if !send views std.open_file.View { try output, inbox, reply } then return fs.Offline
   var response = if let r = recv result then r else return fs.Offline
   if response.status != fs.Ok then return response.status
   if let child = response.child then {
+    if replacing then {
+      let checked = finish active (clone control)
+      if checked != fs.Ok then return checked
+    }
     let deliver, feed = channel scene.Msg 16
     let keep, stop = channel bool
     relay = Some (spawn coro input feed down stop)
@@ -216,7 +219,11 @@ fn present active ref Active, control wchan std.scene.host.Boot -> std.fs.Status
 
 fn reattach active ref Active, control wchan std.scene.host.Boot -> std.fs.Status = {
   if window then return std.fs.Ok
-  present active control
+  if let views = active.views then {
+    active.views = Some (clone views)
+    return present active false views control
+  }
+  std.fs.Offline
 }
 
 fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.Boot, selected std.session.Record, row files.Entry -> std.fs.Status = {
@@ -237,12 +244,9 @@ fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.
     return shown
   }
   let binding = if let b = resolve selected.entry then b else return fs.Offline
+  if binding.missing then files.offer = Some selected
   if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
   let opener = try decode prog open_file.OpenFile binding.code
-  if target.file != 0 then {
-    let checked = finish active (clone control)
-    if checked != fs.Ok then return checked
-  }
   let grant, access = fs.subtree root selected.target.file
   if grant != fs.Ok then return grant
   let views, requests = channel open_file.View
@@ -252,12 +256,11 @@ fn launch active ref Active, root ref std.fs.Root, control wchan std.scene.host.
   if let child = spawn prog opener args then {
     let status = if let reply = recv answers then reply else return fs.Offline
     if status != fs.Ok then return status
-    var next = Active { Some views, Some saves, Some child, selected.revision }
-    let shown = present (ref next) (clone control)
+    let shown = present active (target.file != 0) (clone views) (clone control)
     if shown != fs.Ok then return shown
-    active.views = next.views
-    active.saves = next.saves
-    active.service = next.service
+    active.views = Some views
+    active.saves = Some saves
+    active.service = Some child
     active.revision = selected.revision
     files.entry = selected.entry
     target = selected.target
@@ -355,7 +358,7 @@ fn change s ref std.fs.Session, action files.Action, name str, request std.fs.Re
 -- A lost reply can follow publication. Consult the receipt under
 -- the original grant before offering the operation again.
 fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, action files.Action -> std.fs.Status = {
-  use std.fs
+  use std.fs std.ap
   if action == files.Browse then return refresh s
   if action != files.Create && action != files.Open && target.file == 0 then return fs.Offline
   if action == files.Retry then {
@@ -394,7 +397,7 @@ fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, contro
       if prior.status != fs.Ok then return prior.status
       receipt = prior.info
     } else if result != fs.Ok then return result
-    if !std.ap.equal receipt.filesystem disk.id then return fs.CrossFilesystem
+    if !ap.equal receipt.filesystem disk.id then return fs.CrossFilesystem
     changedat = receipt.revision
     row = files.Entry { id = receipt.file, desktop = action == files.Alias || action == files.Rename && files.selected.desktop }
     if !row.desktop then stop active
@@ -404,6 +407,8 @@ fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, contro
     if refreshed != fs.Ok then return refreshed
     if action == files.Alias then return fs.Ok
   }
+  let expected = files.offer
+  files.offer = None
   let file = fs.lookup s row.id
   if file.status != fs.Ok then return file.status
   let result, record = std.session.inspect s file
@@ -411,5 +416,8 @@ fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, contro
   if result != fs.Ok then return result
   if closed.status != fs.Ok then return closed.status
   if !row.desktop && !fs.same changedat (fs.any ()) && !fs.same record.revision changedat then return fs.Conflict
+  if let prior = expected then {
+    if prior.target.file != record.target.file || !ap.equal prior.target.filesystem record.target.filesystem || !fs.same prior.revision record.revision || !ap.equal prior.entry record.entry then return fs.Conflict
+  }
   launch active root control record row
 }
