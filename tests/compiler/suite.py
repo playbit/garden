@@ -189,7 +189,7 @@ def layouts():
     for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
                  "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
-                 "codec", "codec_limit", "codec_link"):
+                 "codec", "codec_limit", "codec_link", "digests"):
         path = Path("tests/compiler") / (name + ".g")
         yield Case("layout." + name, (path,), markers(path, "run"))
 
@@ -399,6 +399,7 @@ def run(compile):
     required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
     required.update(("lang.build_blank", "lang.suspends", "lang.stacks_sinks", "tree.tree_full.cc.a.b.main",
                      "src.tests.memory.main", "src.tests.slice_bench.main"))
+    required.update(("lang.build_prog", "lang.build_prog_pin"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
     required.update(("lang.build_select", "lang.build_until"))
     required.update(("lang.build_chan", "lang.build_co", "lang.build_const", "lang.build_global_wait",

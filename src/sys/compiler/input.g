@@ -696,7 +696,12 @@ fn validate data str, p ref Program -> str = {
     if p.general && !tasks.sequence s data i x then return "bad select"
     if s.printing && (op != BUILTIN || id != APPEND && id != ENDPRINT) then return "interleaved print"
     if p.general && (op == STRING || op == NAME || op == MESSAGE_SCHEMA) then {
-      if s.entry == 0 || x.ty != STR || x.imm != 0 || id > 8 * (n - i - 1) then return "bad literal length"
+      if s.entry == 0 || x.imm != 0 || id > 8 * (n - i - 1) then return "bad literal length"
+      if x.ty != STR then {
+        if op != STRING || id != 32 || !layout.valid p.table x.ty then return "bad digest type"
+        let t = p.table.types[x.ty]
+        if t.kind != layout.ARRAY || t.size != 32 || p.table.fields[t.first].ty != BYTE then return "bad digest layout"
+      }
       if op == NAME then {
         if i != p.functions[s.entry].start + 1 then return "bad name position"
       } else {
@@ -705,7 +710,7 @@ fn validate data str, p ref Program -> str = {
           let next = i + 1 + (id + 7) / 8
           if id < 1 || id > 4096 || next >= n || (read data next).op != BUILTIN then return "bad message schema"
           s.stack[s.height] = codec.MARKER
-        } else s.stack[s.height] = STR
+        } else s.stack[s.height] = x.ty
         s.height = s.height + 1
       }
       chunks = (id + 7) / 8

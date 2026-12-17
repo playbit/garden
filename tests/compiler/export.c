@@ -858,8 +858,13 @@ static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot) {
 /* A text occupies a header plus one CHUNK per eight bytes. The last
  * chunk's unused high bytes are zero, and an empty string has none. */
 static bool text(
-    struct writer* w, const struct node* e, enum op op, const uint8_t* bytes, uint32_t len) {
-    if (!record(w, e, op, STR, len, 0))
+    struct writer*     w,
+    const struct node* e,
+    enum op            op,
+    enum kind          type,
+    const uint8_t*     bytes,
+    uint32_t           len) {
+    if (!record(w, e, op, type, len, 0))
         return false;
     for (uint32_t i = 0; i < len; i += 8) {
         uint64_t word = 0;
@@ -886,7 +891,7 @@ static bool string_literal(struct writer* w, const struct node* e, uint32_t n, b
         len += count;
         n = w->ck->u->nodes[n].next;
     } while (join && n);
-    return text(w, e, STRING, bytes, len);
+    return text(w, e, STRING, STR, bytes, len);
 }
 
 /* Evaluate in the order written even for a named construction. Omitted
@@ -1054,7 +1059,7 @@ static bool codec(
             return false;
     } else if (!expression(w, a))
         return false;
-    return text(w, e, MESSAGE_SCHEMA, schema, len)
+    return text(w, e, MESSAGE_SCHEMA, STR, schema, len)
         && record(w, e, BUILTIN, type, decode ? DECODE : ENCODE, dest * 256 + payload);
 }
 
@@ -1095,6 +1100,12 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     const char*        name = sys_at(b)->name;
     if (sys_at(b)->special == SB_DECODE)
         return codec(w, e, type, 0, true);
+    if (sys_at(b)->special == SB_PROG || sys_at(b)->special == SB_BINARY) {
+        uint32_t d = names_lookup(ck, nodes[e->b].tok);
+        return d && text(w, e, STRING, type, ck->program_hash[d], 32);
+    }
+    if (sys_at(b)->special == SB_SOURCEOF)
+        return text(w, e, STRING, type, (const uint8_t*)&ck->cfields[e->c], 32);
     if (sys_at(b)->special == SB_CHANNEL) {
         uint32_t depth = channel_depth(ck, e - nodes);
         uint32_t t = ck->ntype[e - nodes];
@@ -2519,7 +2530,7 @@ static bool global_layout(struct writer* w) {
             w->statement = 3;
             if (shape_write(ck, def->type, schema) != 1
                 || !record(w, e, GLOBAL, wire_type(w, def->type), i, schema[0])
-                || !text(w, e, NAME, (const uint8_t*)key, (uint32_t)strlen(key)))
+                || !text(w, e, NAME, STR, (const uint8_t*)key, (uint32_t)strlen(key)))
                 return false;
             continue;
         }
@@ -2527,7 +2538,7 @@ static bool global_layout(struct writer* w) {
         if (!record(w, e, GLOBAL, wire_type(w, def->type), i, global_slot(w, i)))
             return false;
         if (def->needs_init
-            && !text(w, e, NAME, (const uint8_t*)tok_text(ck, tok), tok_len(ck, tok)))
+            && !text(w, e, NAME, STR, (const uint8_t*)tok_text(ck, tok), tok_len(ck, tok)))
             return false;
     }
     return true;
@@ -2582,7 +2593,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
         return false;
     if (w->program) {
         uint32_t tok = ck->defs[d].tok;
-        if (!text(w, fn, NAME, (const uint8_t*)tok_text(ck, tok), tok_len(ck, tok)))
+        if (!text(w, fn, NAME, STR, (const uint8_t*)tok_text(ck, tok), tok_len(ck, tok)))
             return false;
     }
     uint32_t list = sig->a;

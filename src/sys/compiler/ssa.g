@@ -779,8 +779,11 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
         f.length = op.id
       } else {
         let base = emit f s { op = DATA, ty = PTR, imm = pos }
-        let len = emit f s { op = CONST, ty = INT, imm = op.id }
-        putwide s base len
+        if op.ty == input.STR then putwide s base (aggregate.literal f s op.id) else {
+          let digest = aggregate.slot f s 32
+          if !aggregate.transfer f s p op.ty digest base then return "digest copy"
+          put s digest
+        }
       }
     } else if k == input.WRITE then {
       extend pool op.id

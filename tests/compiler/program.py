@@ -155,7 +155,26 @@ def children(compile):
     assert compile(data) == compile(data)
 
 
+def digests(compile):
+    path = BUILD / "digests.in"
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/digests.g", path], check=True)
+    data = path.read_bytes()
+    # The two references to the image agree. The worker, root program
+    # and worker source each have their own nonzero checked digest.
+    starts = [i for i in range(8, len(data), 16) if data[i] == 35 and data[i + 1] != 4]
+    values = [b"".join(data[j+8:j+16] for j in range(i+16, i+80, 16)) for i in starts]
+    assert values[:2] == [bytes.fromhex("ab" + "00" * 30 + "cd")] * 2
+    assert len(values) == 5 and len(set(values)) == 4 and bytes(32) not in values
+    for offset, value in ((1, 1), (4, 31)):
+        bad = bytearray(data)
+        bad[starts[0] + offset] = value
+        compile(bad, "bad digest layout" if offset == 1 else "bad digest type")
+    obj = compile(data)
+    assert all(value in obj for value in values)
+
+
 def greeting(compile):
+    digests(compile)
     children(compile)
     codecs(compile)
     holders(compile)
