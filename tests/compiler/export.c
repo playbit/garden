@@ -67,7 +67,14 @@ enum op {
     INIT_FIELD,
     MAKE,
     ZERO,
-    SET_FIELD
+    SET_FIELD,
+    SLICE,
+    COPY = 59,
+    ADDR = 62,
+    DEREF,
+    STORE_REF,
+    FIELD_ADDR,
+    INDEX_ADDR
 };
 enum intrinsic {
     PUT = 1,
@@ -115,6 +122,7 @@ struct writer {
     uint8_t         bytes[8 + RECORDS * 16];
     uint32_t        count;
     uint32_t        start;
+    uint32_t        result;
     uint32_t        ids;
     uint32_t        depth;
     uint32_t        local[SCOPE_MAX + 1];
@@ -184,9 +192,14 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
         return kind(ck, t);
     switch (ck->types[t].kind) {
         case TY_REC:
-        case TY_FIX:  break;
-        case TY_VIEW: return UNSUPPORTED;
-        default:      return kind(ck, t);
+        case TY_FIX:
+        case TY_REF:
+        case TY_VIEW: break;
+        case TY_SLICE:
+            if (ck->types[t].a == TY_BYTE)
+                return STR;
+            break;
+        default: return kind(ck, t);
     }
     for (uint32_t i = AGGREGATE; i < w->ntypes; i++)
         if (w->types[i] == t)
@@ -200,7 +213,7 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
 static uint32_t base_type(struct writer* w, uint32_t node) {
     if (!w->program)
         return 0;
-    enum kind base = wire_type(w, w->ck->ntype[node]);
+    enum kind base = wire_type(w, type_through(w->ck, w->ck->ntype[node]));
     return base == STR ? 0 : base;
 }
 
@@ -247,10 +260,18 @@ static bool layout(struct writer* w) {
         uint32_t            t = w->types[i];
         const struct type*  ty = &ck->types[t];
         const struct tinfo* info = tinfo_get(w->st, t, 0);
-        uint32_t            id = ty->kind == TY_REC ? 1 : 2;
+        uint32_t            id;
+        switch (ty->kind) {
+            case TY_REC:   id = 1; break;
+            case TY_FIX:   id = 2; break;
+            case TY_VIEW:  id = 6; break;
+            case TY_SLICE: id = 7; break;
+            case TY_REF:   id = 8; break;
+            default:       return false;
+        }
         if (info->shape != SH_FIXED || !put(w, info->shape + 1, TYPE, i, id, info->size))
             return false;
-        if (ty->kind == TY_FIX) {
+        if (ty->kind != TY_REC) {
             uint32_t t = ty->a;
             uint32_t align = tinfo_get(w->st, t, 0)->align;
             if (!put(w, align, PART, wire_type(w, t), 1, ty->b))
@@ -288,6 +309,69 @@ static bool local(struct writer* w, const struct node* e, enum op op, enum kind 
 }
 
 static bool expression(struct writer* w, uint32_t n);
+
+/* Separate places from their values. Take the address of a scalar local
+ * by ID so the SSA reader can reserve a home before visiting that binding.
+ * For a field or element keep the base address until the last projection.
+ * As in xindex_at, the index is evaluated before the base. */
+static bool read_base(struct writer* w, uint32_t n) {
+    struct checker* ck = w->ck;
+    uint32_t        t = ck->ntype[n];
+    if (!expression(w, n))
+        return false;
+    if (!w->program || ck->types[t].kind != TY_REF)
+        return true;
+    return record(w, &ck->u->nodes[n], DEREF, wire_type(w, ck->types[t].a), 0, wire_type(w, t));
+}
+
+static bool address(struct writer* w, uint32_t n, uint32_t ref) {
+    struct checker*    ck = w->ck;
+    const struct node* e = &ck->u->nodes[n];
+    enum kind          t = wire_type(w, ref);
+    if (ck->ntype[n] == ref)
+        return expression(w, n);
+    switch (e->kind) {
+        case N_NAME: {
+            uint32_t slot = ck->u->tok_local[e->tok];
+            return slot && slot <= w->depth && w->local[slot]
+                && record(w, e, ADDR, t, w->local[slot], wire_type(w, ck->ntype[n]));
+        }
+        case N_FIELD: {
+            uint32_t id = ordinal(ck, type_through(ck, ck->ntype[e->a]), e->tok);
+            return id && read_base(w, e->a) && record(w, e, FIELD_ADDR, t, id, base_type(w, e->a));
+        }
+        case N_INDEX:
+            return expression(w, e->b) && read_base(w, e->a)
+                && record(w, e, INDEX_ADDR, t, 0, base_type(w, e->a));
+        default: return false;
+    }
+}
+
+/* Implicit lending at a call does not copy the borrowed place. A fixed
+ * record or array passed by value must instead be captured before a
+ * later argument can change it through a reference. */
+static bool value(struct writer* w, uint32_t n, uint32_t want, bool snapshot) {
+    struct checker*    ck = w->ck;
+    const struct node* e = &ck->u->nodes[n];
+    if (!w->program)
+        return expression(w, n);
+    if (ck->ntype[n] != want && ck->ntype[n] != TY_NEVER && want != TY_UNIT) {
+        switch (ck->types[want].kind) {
+            case TY_REF:  return address(w, n, want);
+            case TY_VIEW:
+            case TY_SLICE:
+                return read_base(w, n)
+                    && record(w, e, SLICE, wire_type(w, want), 1, base_type(w, n));
+            default: return false;
+        }
+    }
+    if (!expression(w, n))
+        return false;
+    if (!snapshot || (ck->types[want].kind != TY_REC && ck->types[want].kind != TY_FIX))
+        return true;
+    enum kind t = wire_type(w, want);
+    return record(w, e, COPY, t, 0, t);
+}
 
 /* A text occupies a header plus one CHUNK per eight bytes. The last
  * chunk's unused high bytes are zero, and an empty string has none. */
@@ -337,7 +421,7 @@ static bool construct(struct writer* w, uint32_t n, enum kind type) {
         uint32_t arg = named ? nodes[p].a : p;
         count++;
         uint32_t id = named ? ordinal(ck, t, nodes[p].tok) : count;
-        if (!id || !expression(w, arg)
+        if (!id || !value(w, arg, ck->ntype[arg], nodes[p].next != 0)
             || !record(w, &nodes[p], INIT_FIELD, wire_type(w, ck->ntype[arg]), id, 0))
             return false;
     }
@@ -353,9 +437,16 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     if (sys_at(b)->special == SB_PRINT && print_is_literal(ck, e->b))
         return string_literal(w, e, e->b, true) && record(w, e, BUILTIN, UNIT, PUT, 1);
     uint32_t count = count_list(ck, e->b);
-    for (uint32_t arg = e->b; arg; arg = nodes[arg].next)
-        if (!expression(w, arg))
+    bool     print = sys_at(b)->special == SB_PRINT;
+    bool     write = !strcmp(name, "write");
+    for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
+        uint32_t t = type_through(ck, ck->ntype[arg]);
+        if (write || (print && !print_fn(type_scalar(ck, t)))) {
+            if (!value(w, arg, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
+                return false;
+        } else if (!(print ? read_base(w, arg) : expression(w, arg)))
             return false;
+    }
     if (!strcmp(name, "exit"))
         return record(w, e, EXIT, UNIT, 0, 0);
     if (sys_at(b)->special == SB_CONV) {
@@ -364,18 +455,19 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     /* As in lang/ccall.c xprint, evaluate every argument before formatting
      * the first one. A later argument may itself print or fail. */
-    if (!strcmp(name, "print")) {
+    if (print) {
         if (!record(w, e, BUILTIN, UNIT, PRINT_BEGIN, count))
             return false;
         for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
-            enum kind k = wire_type(w, ck->ntype[arg]);
+            uint32_t  t = type_through(ck, ck->ntype[arg]);
+            enum kind k = print_fn(type_scalar(ck, t)) ? wire_type(w, t) : STR;
             if (k == UNSUPPORTED || !record(w, e, BUILTIN, UNIT, PRINT_ARG, k))
                 return false;
         }
         return record(w, e, BUILTIN, UNIT, PRINT_END, 0);
     }
     enum intrinsic op;
-    if (!strcmp(name, "write"))
+    if (write)
         op = PUT;
     else if (!strcmp(name, "cpuHz"))
         op = HZ;
@@ -434,10 +526,17 @@ static bool call(struct writer* w, uint32_t n, enum kind type) {
         w->graph[i] = g;
         w->entry[w->nentry++] = d;
     }
-    for (uint32_t arg = e->b; arg; arg = nodes[arg].next)
-        if (!expression(w, arg))
+    uint32_t list = ck->types[ck->defs[d].type].a;
+    for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
+        if (!list)
             return false;
-    return record(w, e, CALL, type, i + 1, count_list(ck, e->b));
+        uint32_t pt = ck->types[list].a;
+        if (!value(
+                w, arg, g ? type_subst(ck, pt, ck->gnodes[g].bindings) : pt, nodes[arg].next != 0))
+            return false;
+        list = ck->types[list].b;
+    }
+    return !list && record(w, e, CALL, type, i + 1, count_list(ck, e->b));
 }
 
 static bool body(struct writer* w, uint32_t n, bool discard) {
@@ -590,7 +689,9 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_CONTINUE: return w->program && record(w, e, CONTINUE, UNIT, 0, 0);
         case N_ASSERT:
         case N_PANIC:
-            return w->program && expression(w, e->a)
+            return w->program
+                && (e->kind == N_ASSERT ? expression(w, e->a)
+                                        : value(w, e->a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
                 && record(w, e, BUILTIN, UNIT, e->kind == N_ASSERT ? ASSERT : PANIC, 1);
         case N_IF:
             if (!expression(w, e->a) || !record(w, e, IF, type, 0, 0)
@@ -602,8 +703,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             w->depth = mark;
             return record(w, e, END_IF, UNIT, 0, 0);
         case N_RETURN:
-            return (!e->a || expression(w, e->a))
-                && record(w, e, RETURN, e->a ? wire_type(w, ck->ntype[e->a]) : UNIT, 0, 0);
+            return (!e->a || value(w, e->a, w->result, false))
+                && record(w, e, RETURN, e->a ? wire_type(w, w->result) : UNIT, 0, 0);
         case N_LET:
             if (a->next || !expression(w, e->b))
                 return false;
@@ -617,32 +718,53 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             return record_binding(w, e, LET, wire_type(w, ck->ntype[e->b]));
         case N_ASSIGN:
             /* As in lang/cexpr.c, evaluate the value before the place. */
-            if (!expression(w, e->b))
+            if (w->program && a->kind == N_NAME && ck->types[ck->ntype[e->a]].kind == TY_REF
+                && !type_is_reference(ck, ck->ntype[e->b]))
+                return value(w, e->b, type_through(ck, ck->ntype[e->a]), false)
+                    && expression(w, e->a)
+                    && record(w, e, STORE_REF, UNIT, 0, wire_type(w, ck->ntype[e->a]));
+            if (!value(w, e->b, ck->ntype[e->a], a->kind != N_NAME))
                 return false;
             if (a->kind == N_NAME)
                 return local(w, a, SET, wire_type(w, ck->ntype[e->a]));
             if (w->program && a->kind == N_FIELD) {
-                uint32_t id = ordinal(ck, ck->ntype[a->a], a->tok);
-                return id && expression(w, a->a)
+                uint32_t id = ordinal(ck, type_through(ck, ck->ntype[a->a]), a->tok);
+                return id && read_base(w, a->a)
                     && record(w, a, SET_FIELD, UNIT, id, base_type(w, a->a));
             }
-            return a->kind == N_INDEX && expression(w, a->a) && expression(w, a->b)
+            return a->kind == N_INDEX
+                && (w->program ? expression(w, a->b) && read_base(w, a->a)
+                               : expression(w, a->a) && expression(w, a->b))
                 && record(w, a, STORE, UNIT, 0, base_type(w, a->a));
         case N_CONS: return w->program && construct(w, n, type);
         case N_CALL: return (w->app || w->program) && call(w, n, type);
         case N_FIELD:
-            if (w->program && ck->types[ck->ntype[e->a]].kind == TY_REC) {
-                uint32_t id = ordinal(ck, ck->ntype[e->a], e->tok);
-                return id && expression(w, e->a)
+            if (w->program && ck->types[type_through(ck, ck->ntype[e->a])].kind == TY_REC) {
+                uint32_t id = ordinal(ck, type_through(ck, ck->ntype[e->a]), e->tok);
+                return id && read_base(w, e->a)
                     && record(w, e, FIELD, type, id, base_type(w, e->a));
             }
             if (w->app && wire_type(w, ck->ntype[e->a]) == PAIR)
                 return expression(w, e->a)
                     && record(w, e, FIELD, INT, tok_is(ck, e->tok, "x") ? 1 : 2, 0);
-            return tok_is(ck, e->tok, "len") && expression(w, e->a)
+            return tok_is(ck, e->tok, "len") && read_base(w, e->a)
                 && record(w, e, LEN, type, 0, base_type(w, e->a));
+        case N_PREFIX:
+            if (!w->program)
+                return false;
+            if (u->toks[e->tok].kind == T_REF)
+                return address(w, e->a, ck->ntype[n]);
+            if (u->toks[e->tok].kind != T_COPY || ck->types[ck->ntype[e->a]].kind != TY_REF)
+                return false;
+            return read_base(w, e->a);
         case N_INDEX:
-            return expression(w, e->a) && expression(w, e->b)
+            if (w->program && u->nodes[e->b].kind == N_RANGE) {
+                const struct node* range = &u->nodes[e->b];
+                return expression(w, range->a) && expression(w, range->b) && read_base(w, e->a)
+                    && record(w, e, SLICE, type, 0, base_type(w, e->a));
+            }
+            return (w->program ? expression(w, e->b) && read_base(w, e->a)
+                               : expression(w, e->a) && expression(w, e->b))
                 && record(w, e, LOAD, type, 0, base_type(w, e->a));
         case N_STR:  return w->program && string_literal(w, e, n, false);
         case N_NAME: {
@@ -701,7 +823,8 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     }
     uint32_t* bindings = ck->gnodes[g].bindings;
     uint32_t  ret = type_results(ck, sig->b);
-    enum kind result = wire_type(w, g ? type_subst(ck, ret, bindings) : ret);
+    w->result = g ? type_subst(ck, ret, bindings) : ret;
+    enum kind result = wire_type(w, w->result);
     w->ids = w->depth = 0;
     w->start = ck->u->toks[fn->tok].off;
     w->statement = 1;
@@ -722,7 +845,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
         list = ck->types[list].b;
     }
     uint32_t start = w->count;
-    if (!body(w, fn->c, result == UNIT))
+    if (!(result == UNIT ? body(w, fn->c, true) : value(w, fn->c, w->result, false)))
         return false;
     if (w->app && id == IMPORT)
         w->count = start; /* Retain only the signature after checking the body. */

@@ -64,17 +64,17 @@ fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     let value = take s
     return assign f s p dst member.ty value s.extra[s.count]
   }
-  fetch f s p.table dst member.ty
+  if op.op == input.FIELD_ADDR then put s dst else fetch f s p.table dst member.ty
   true
 }
 
 fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let item = p.table.types[op.imm]
-  let elem = p.table.fields[item.first]
-  let idx = if op.op == input.LEN then 0 else take s
+  let elem = if op.imm == 0 then input.BYTE else p.table.fields[item.first].ty
+  let stride = p.table.types[elem].size
   var base = take s
   var n = s.extra[s.count]
-  if item.kind == layout.ARRAY then n = literal f s elem.offset
+  if item.kind == layout.ARRAY then n = literal f s p.table.fields[item.first].offset
   if item.kind == layout.BUFFER then {
     n = read f s base INT
     base = address f s base 8
@@ -83,12 +83,28 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     put s n
     return true
   }
+  if op.op == input.SLICE then {
+    if op.id == 1 then putwide s base n else {
+      let hi = take s
+      let lo = take s
+      let zero = literal f s 0
+      guard f s (emit f s { op = GE, ty = BOOL, a = lo, b = zero }) true 7
+      guard f s (emit f s { op = LE, ty = BOOL, a = lo, b = hi }) true 7
+      guard f s (emit f s { op = LE, ty = BOOL, a = hi, b = n }) true 7
+      let start = emit f s { op = SPAN, ty = PTR, a = base, b = lo, imm = stride }
+      let size = emit f s { op = SUB, ty = INT, a = hi, b = lo }
+      overflow f s size 1
+      putwide s start size
+    }
+    return true
+  }
+  let idx = take s
   guard f s (emit f s { op = INBOUNDS, ty = BOOL, a = idx, b = n }) true 6
-  let dst = emit f s { op = ELEMENT, ty = PTR, a = base, b = idx, imm = p.table.types[elem.ty].size }
+  let dst = emit f s { op = ELEMENT, ty = PTR, a = base, b = idx, imm = stride }
   if op.op == input.STORE then {
     let value = take s
-    return assign f s p dst elem.ty value s.extra[s.count]
+    return assign f s p dst elem value s.extra[s.count]
   }
-  fetch f s p.table dst elem.ty
+  if op.op == input.INDEX_ADDR then put s dst else fetch f s p.table dst elem
   true
 }

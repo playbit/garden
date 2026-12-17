@@ -95,6 +95,7 @@ const OFFSET int = 33
 const ELEMENT int = 34
 const READ int = 35
 const UPDATE int = 36
+const SPAN int = 37
 const PATHS int = 2 * input.LOCALS + 1
 
 -- Slot zero is the current memory definition. Bindings that survive
@@ -547,6 +548,14 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   enter f s first
   var dst = 0
   var size = 0
+  var addressed = arr input.BINDINGS bool
+  if p.general then {
+    for j in i..n {
+      let op = input.read data j
+      if op.op == input.ENDFN then break
+      if op.op == input.ADDR then addressed[op.id] = true
+    }
+  }
   var resultaddr = 0
   var srcsize = 0
   if app then {
@@ -571,6 +580,18 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     srcsize = if separate then emit f s { op = ARG, ty = INT, imm = 3 } else size
   }
   s.path.slots[0] = emit f s { op = INIT, ty = MEM }
+  if p.general then {
+    let sig = ref p.functions[entry]
+    for j in 0..sig.n {
+      let ty = sig.params[j]
+      if addressed[j + 1] && !layout.aggregate p.table ty then {
+        let addr = aggregate.slot f s p.table.types[ty].size
+        if !aggregate.assign f s p addr ty s.path.slots[j + 1] s.path.slots[j + 1 + input.LOCALS] then return "argument copy"
+        s.path.slots[j + 1] = addr
+        s.path.slots[j + 1 + input.LOCALS] = 0
+      }
+    }
+  }
   for j in i..n {
     let op = input.read data j
     s.site = op.site
@@ -599,7 +620,17 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       }
       if k != input.ELSE then s.top = s.top - 1
     } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then {
-      putwide s s.path.slots[op.id] s.path.slots[op.id + input.LOCALS]
+      if addressed[op.id] then aggregate.fetch f s p.table s.path.slots[op.id] op.ty else putwide s s.path.slots[op.id] s.path.slots[op.id + input.LOCALS]
+    } else if k == input.ADDR then put s s.path.slots[op.id] else if k == input.DEREF then aggregate.fetch f s p.table (take s) op.ty else if k == input.STORE_REF then {
+      let dstaddr = take s
+      let value = take s
+      let ty = p.table.fields[p.table.types[op.imm].first].ty
+      if !aggregate.assign f s p dstaddr ty value s.extra[s.count] then return "reference assignment"
+    } else if k == input.COPY then {
+      let value = take s
+      let dstaddr = aggregate.slot f s p.table.types[op.ty].size
+      if !aggregate.transfer f s p op.ty dstaddr value then return "copy capacity"
+      put s dstaddr
     } else if k == input.BREAK || k == input.CONTINUE then {
       if !escape f s (k == input.BREAK) then return "missing loop"
     } else if k == input.INIT_FIELD then {
@@ -607,9 +638,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       s.ordinals[s.count - 1] = op.id
     } else if k == input.MAKE || k == input.ZERO then {
       if !aggregate.construct f s p op then return "constructor capacity"
-    } else if p.general && (k == input.FIELD || k == input.SET_FIELD) then {
+    } else if p.general && (k == input.FIELD || k == input.SET_FIELD || k == input.FIELD_ADDR) then {
       if !aggregate.field f s p op then return "field capacity"
-    } else if p.general && op.imm != 0 && (k == input.LEN || k == input.LOAD || k == input.STORE) then {
+    } else if p.general && (k == input.LEN || k == input.LOAD || k == input.STORE || k == input.SLICE || k == input.INDEX_ADDR) then {
       if !aggregate.sequence f s p op then return "sequence capacity"
     } else if k == input.FIELD then {
       let x = take s
@@ -659,9 +690,9 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       put s (if app then s.extra[s.count] else length f base size srcsize)
     } else if k == input.LET || k == input.SET then {
       let value = take s
-      if layout.aggregate p.table op.ty then {
+      if addressed[op.id] || layout.aggregate p.table op.ty then {
         if k == input.LET then s.path.slots[op.id] = aggregate.slot f s p.table.types[op.ty].size
-        if !aggregate.transfer f s p op.ty s.path.slots[op.id] value then return "assignment capacity"
+        if !aggregate.assign f s p s.path.slots[op.id] op.ty value s.extra[s.count] then return "assignment capacity"
       } else {
         s.path.slots[op.id] = value
         s.path.slots[op.id + input.LOCALS] = s.extra[s.count]
@@ -798,7 +829,7 @@ fn validtype f ref Func, v Value -> bool = {
   let k = v.op
   if k == FRAME then return f.entry == 0 && t == PTR && v.imm >= 0 && v.imm < f.storage && v.imm % 8 == 0
   if k == OFFSET then return f.entry == 0 && t == PTR && x == PTR && v.imm >= 0
-  if k == ELEMENT then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0
+  if k == ELEMENT || k == SPAN then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0
   if k == READ then return f.entry == 0 && x == PTR && f.values[v.c].ty == MEM && (input.scalar t || t == PTR)
   if k == UPDATE then return f.entry == 0 && x == PTR && (input.scalar y || y == PTR) && f.values[v.d].ty == MEM && t == MEM
   if k == DATA then return f.entry == 0 && t == PTR && v.imm >= 0
@@ -843,6 +874,18 @@ fn validguard f ref Func, dom ref Dom, b Block, id int -> bool = {
     if check.op != (if div then NE else LT) || check.a != v.b || limit.op != CONST || limit.imm != (if div then 0 else input.width v.ty) then return false
   }
   if checked v then return v.op == ADD && induction f dom v.a v.block 0 id || id + 1 < b.end && f.values[id + 1].op == OVERFLOW && f.values[id + 1].a == id
+  if v.op == SPAN then {
+    let upper = f.blocks[b.p]
+    let range = f.blocks[upper.p]
+    let lower = f.blocks[range.p]
+    let hi = f.values[upper.ctrl]
+    let ordered = f.values[range.ctrl]
+    let lo = f.values[lower.ctrl]
+    if hi.op != LE || ordered.op != LE || lo.op != GE || lo.a != v.b || ordered.a != v.b || ordered.b != hi.a then return false
+    if f.values[lo.b].op != CONST || f.values[lo.b].imm != 0 then return false
+    if b.q != 0 || upper.q != 0 || range.q != 0 || upper.yes != v.block || range.yes != b.p || lower.yes != upper.p then return false
+    return f.blocks[upper.no].term == TRAP && f.blocks[range.no].term == TRAP && f.blocks[lower.no].term == TRAP
+  }
   if v.op != LOAD && v.op != STORE && v.op != ELEMENT then return true
   let p = f.blocks[b.p]
   let cond = f.values[p.ctrl]

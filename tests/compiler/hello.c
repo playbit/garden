@@ -103,6 +103,7 @@ void app_failure(const uint8_t* name, int64_t length, int64_t statement, int64_t
         case 3:            text(" assert failed\n"); break;
         case 5:            text(" shift by the width or more\n"); break;
         case 6:            text(" index out of bounds\n"); break;
+        case 7:            text(" slice out of bounds\n"); break;
         case 4 + 256 * 1:  text(" int out of range\n"); break;
         case 4 + 256 * 2:  text(" byte out of range\n"); break;
         case 4 + 256 * 6:  text(" i32 out of range\n"); break;

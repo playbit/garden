@@ -312,7 +312,7 @@ fn value p ref Page, f ref ssa.Func, l ref Layout, i int = {
       constant p 16 v.imm
       word p (triple 0x8b000000 dst a 16)
     }
-  } else if v.op == ssa.ELEMENT then {
+  } else if v.op == ssa.ELEMENT || v.op == ssa.SPAN then {
     if v.imm == 1 then word p (triple 0x8b000000 dst a b) else {
       constant p 16 v.imm
       word p (triple (0x9b000000 | u32 a << 10) dst b 16)

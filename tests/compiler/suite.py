@@ -104,7 +104,7 @@ fn main = {{ trap {value} }}
 
 
 def layouts():
-    for name in ("layouts", "fixed_arr", "fixed_index", "generic"):
+    for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot", "views", "slice_bounds"):
         path = Path("tests/compiler") / (name + ".g")
         yield Case("layout." + name, (path,), markers(path, "run"))
 

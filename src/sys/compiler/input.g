@@ -85,6 +85,13 @@ const INIT_FIELD int = 53
 const MAKE int = 54
 const ZERO int = 55
 const SET_FIELD int = 56
+const SLICE int = 57
+const COPY int = 59
+const ADDR int = 62
+const DEREF int = 63
+const STORE_REF int = 64
+const FIELD_ADDR int = 65
+const INDEX_ADDR int = 66
 const OUT int = 1
 const PANIC int = 2
 const ASSERT int = 3
@@ -267,6 +274,27 @@ fn construct s ref Check, x Op, t ref layout.Table -> bool = {
   true
 }
 
+fn reference t ref layout.Table, ty int, element int -> bool = t.types[ty].kind == layout.REF && t.fields[t.types[ty].first].ty == element
+
+fn sequence s ref Check, x Op, t ref layout.Table -> bool = {
+  let base = if x.imm == 0 then STR else x.imm
+  if !layout.valid t base || !pop s base then return false
+  let item = t.types[base]
+  if base != STR && item.kind != layout.ARRAY && item.kind != layout.BUFFER && !layout.wide t base then return false
+  let elem = if base == STR then BYTE else t.fields[item.first].ty
+  let mutable = base != STR && item.kind != layout.SLICE
+  if x.op == LEN then return x.ty == INT
+  if x.op == SLICE then {
+    if x.id > 1 || x.id == 0 && (!pop s INT || !pop s INT) then return false
+    if !layout.wide t x.ty || !mutable && t.types[x.ty].kind == layout.VIEW then return false
+    return elem == (if x.ty == STR then BYTE else t.fields[t.types[x.ty].first].ty)
+  }
+  if !pop s INT then return false
+  if x.op == INDEX_ADDR then return mutable && reference t x.ty elem
+  if x.op == STORE then return mutable && x.ty == UNIT && pop s elem
+  x.ty == elem
+}
+
 fn operation s ref Check, x Op, p ref Program -> bool = {
   let op = x.op
   let ty = x.ty
@@ -291,20 +319,26 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if !construct s x p.table then return false
   } else if p.general && op == ZERO then {
     if !layout.aggregate p.table ty then return false
-  } else if p.general && (op == FIELD || op == SET_FIELD) then {
+  } else if p.general && op == ADDR then {
+    if x.id == 0 || x.id > LOCALS || s.locals[x.id] != x.imm || !reference p.table ty x.imm then return false
+  } else if p.general && (op == DEREF || op == STORE_REF) then {
+    if !layout.valid p.table x.imm || !pop s x.imm then return false
+    if op == STORE_REF then return ty == UNIT && pop s UNIT && reference p.table x.imm s.stack[s.height]
+    if !reference p.table x.imm ty then return false
+  } else if p.general && op == COPY then {
+    if ty != x.imm || !layout.aggregate p.table ty || !pop s ty then return false
+  } else if p.general && (op == FIELD || op == FIELD_ADDR || op == SET_FIELD) then {
     if !layout.valid p.table x.imm || !pop s x.imm then return false
     let item = p.table.types[x.imm]
     if item.kind != layout.RECORD || x.id < 1 || x.id > item.count then return false
     let field = p.table.fields[item.first + x.id - 1]
     if op == SET_FIELD then return ty == UNIT && pop s field.ty
-    if ty != field.ty then return false
-  } else if p.general && x.imm != 0 && (op == LEN || op == LOAD || op == STORE) then {
-    if !layout.valid p.table x.imm || op != LEN && !pop s INT || !pop s x.imm then return false
-    let item = p.table.types[x.imm]
-    if item.kind != layout.ARRAY && item.kind != layout.BUFFER && item.kind != layout.VIEW && item.kind != layout.SLICE then return false
-    let elem = p.table.fields[item.first].ty
-    if op == STORE then return item.kind != layout.SLICE && ty == UNIT && pop s elem
-    if ty != (if op == LEN then INT else elem) then return false
+    if op == FIELD_ADDR then {
+      if !reference p.table ty field.ty then return false
+    } else if ty != field.ty then return false
+  } else if p.general && (op == LEN || op == LOAD || op == STORE || op == INDEX_ADDR || op == SLICE) then {
+    if !sequence s x p.table then return false
+    if op == STORE then return true
   } else if op == LEN || op == LOAD then {
     if op == LOAD && (!pop s INT || ty != BYTE) then return false
     if op == LEN && ty != INT then return false
@@ -421,11 +455,11 @@ fn validate data str, p ref Program -> str = {
       continue
     }
     let local = op == LOCAL || op == FOR || op == PARAM || op == LET || op == SET
-    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == INIT_FIELD || op == SET_FIELD || op == MAKE)) && id != 0 then return "bad local id"
+    if local && (id < 1 || id > LOCALS) || !local && op != FN && op != CALL && op != FIELD && op != WRITE && !(p.general && (op == INIT_FIELD || op == SET_FIELD || op == MAKE || op == FIELD_ADDR || op == SLICE || op == ADDR)) && id != 0 then return "bad local id"
     if !app && (x.ty > VIEW || op > DROP) then return "bad checked operation"
     if p.general && x.ty != UNIT && !layout.valid p.table x.ty then return "unsupported program type"
     if app && !p.general && (x.ty > PAIR || x.ty == VIEW || x.ty == STR || x.ty == PAIR && op != LOCAL && op != PARAM) then return "unsupported app type"
-    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE)) && x.imm != 0 then return "bad operation metadata"
+    if x.site == 0 || op != LITERAL && op != WRITE && op != CALL && op != INTEXT && !(p.general && (op == FIELD || op == SET_FIELD || op == LEN || op == LOAD || op == STORE || op == SLICE || op == COPY || op >= ADDR && op <= INDEX_ADDR)) && x.imm != 0 then return "bad operation metadata"
     if op == FN then {
       if s.entry != 0 || done >= p.count || id != done + 1 || x.ty != p.functions[id].result then return "bad entry id or result"
       s = Check { entry = id }
