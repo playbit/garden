@@ -7,6 +7,10 @@ type Entry = rec name buffer 255 byte, id int, desktop bool
 
 const LIMIT int = 128
 
+-- Enumeration yields between files. Present only the last complete
+-- reply so every visible entry has its measured label.
+global catalog buffer LIMIT Entry
+
 global rows buffer LIMIT Entry
 global original int
 global name buffer 255 byte
@@ -110,10 +114,13 @@ fn ask action Action = {
 fn done result opt std.fs.Status = {
   use std.ui std.fs
   busy = false
+  rows = catalog
   most = 1
-  for row in rows {
-    var r = ui.latin.shaperun row.name (ui.latin.medium ())
-    most = look.max most (panel.packets r 0 r.glyphs.len)
+  for i in 0..rows.len {
+    var r = ui.latin.shaperun rows[i].name (ui.latin.medium ())
+    let cost = panel.packets r 0 r.glyphs.len
+    shorten[i] = cost > NAMEPACKETS
+    most = look.max most (look.min cost NAMEPACKETS)
   }
   if let r = result then status = r else {
     status = fs.Offline
@@ -187,13 +194,38 @@ fn folder desktop bool = {
   }
 }
 
+-- Alternating fonts can take one scene node per character. Leave room
+-- for the other windows even with 68 rows including overscan at 1600 units.
+-- Keep both ends of such names, including any distinguishing number.
+-- Only the label changes. Opening and renaming use the complete entry.
+const NAMEPACKETS int = 16
+
+global shorten arr LIMIT bool
+
+fn filename i int = {
+  use std.ui
+  let name = rows[i].name
+  if !shorten[i] then {
+    ui.cut name look.BLACK ui.Start
+    return
+  }
+  var label = buffer 18 byte
+  let first = ui.latin.prefix name 8
+  var last = look.max first (name.len - 7)
+  while last < name.len && name[last] & 192 == 128 { last = last + 1 }
+  for b in name[0..first] { push label b }
+  for b in "…" { push label b }
+  for b in name[last..name.len] { push label b }
+  ui.cut label look.BLACK ui.Start
+}
+
 fn file i int = {
   use std.ui
   let r = rows[i]
   let active = r.id == selected.id
   let p = ui.press (100 + i) { row = true, h = 32, w = ui.FILL, across = ui.Center, padx = 12, gap = 7, color = (if active then look.SELCHROME else look.WHITE), hover = (if active then look.SELCHROME else look.HOVER) } { _ =>
     ui.icon (if r.desktop then ui.icons.ArrowNorthEast else ui.icons.File) false
-    ui.cut r.name look.BLACK ui.Start
+    filename i
   }
   if p.clicked && !busy then {
     editing = Browse

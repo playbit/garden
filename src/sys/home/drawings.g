@@ -311,20 +311,20 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
       status = closed.status
       break
     }
-    if files.rows.len == files.LIMIT then {
+    if files.catalog.len == files.LIMIT then {
       status = fs.Full
       break
     }
     var e = files.Entry { id = row.info.file, desktop = desktop }
     for b in row.data[0..row.count] { push e.name b }
-    push files.rows e
+    push files.catalog e
   }
   let _ = fs.close s it.file 0 { }
   status
 }
 
 fn refresh s ref std.fs.Session -> std.fs.Status = {
-  trim files.rows
+  trim files.catalog
   let status = list s false
   if status != std.fs.Ok then return status
   list s true
@@ -393,7 +393,7 @@ fn perform active ref Active, root ref std.fs.Root, s ref std.fs.Session, contro
   var changedat = fs.any ()
   if action != files.Open then {
     let name = files.name
-    if action != files.Rename && files.rows.len == files.LIMIT then return fs.Full
+    if action != files.Rename && files.catalog.len == files.LIMIT then return fs.Full
     let request = std.session.request ()
     if request.client == 0 then return fs.Unavailable
     let result, changed = change s action name request active.revision
