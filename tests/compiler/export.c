@@ -232,46 +232,54 @@ struct closure {
     const uint32_t* local;
     bool            outermost;
 };
+/* A non-local return unwinds intermediate inlined calls too. Captured
+ * slots belong to their defining frame and must only be dropped there. */
+struct inline_frame {
+    const struct inline_frame* parent;
+    const uint32_t*            local;
+    uint32_t                   depth, floor;
+};
 struct writer {
-    struct checker* ck;
-    uint8_t*        bytes;
-    uint32_t        count;
-    uint32_t        start;
-    uint32_t        result;
-    uint32_t        instance;
-    uint32_t        destination[LOCALS + 1];
-    enum kind       declared[LOCALS + 1];
-    uint32_t        ids;
-    uint32_t        depth;
-    uint32_t*       local;
-    struct closure  blocks[LOCALS + 1];
-    uint32_t        inline_depth;
-    bool            return_from;
-    bool            inline_unit;
-    uint32_t        inline_floor;
-    uint32_t        held[LOCALS + 1];
-    uint32_t        loop_mark;
-    bool            app;
-    bool            program;
-    bool            source_print;
-    uint32_t        top;
-    uint32_t        statement;
-    uint32_t        unsupported;
-    uint32_t        nentry;
-    uint32_t        entry[CALLEES];
-    uint32_t        nglobals;
-    uint32_t        globals[GLOBALS];
-    uint32_t        graph[CALLEES];
-    uint32_t        stack_plan[CALLEES], relative[CALLEES];
-    uint32_t        active;
-    uint32_t        ntypes;
-    uint32_t        types[UNSUPPORTED];
-    struct stacks*  st;
-    uint32_t        direction;
-    uint32_t        last_child;
-    bool            child[CALLEES];
-    struct emitter* em;
-    struct hasher*  hs;
+    const struct inline_frame* caller;
+    struct checker*            ck;
+    uint8_t*                   bytes;
+    uint32_t                   count;
+    uint32_t                   start;
+    uint32_t                   result;
+    uint32_t                   instance;
+    uint32_t                   destination[LOCALS + 1];
+    enum kind                  declared[LOCALS + 1];
+    uint32_t                   ids;
+    uint32_t                   depth;
+    uint32_t*                  local;
+    struct closure             blocks[LOCALS + 1];
+    uint32_t                   inline_depth;
+    bool                       return_from;
+    bool                       inline_unit;
+    uint32_t                   inline_floor;
+    uint32_t                   held[LOCALS + 1];
+    uint32_t                   loop_mark;
+    bool                       app;
+    bool                       program;
+    bool                       source_print;
+    uint32_t                   top;
+    uint32_t                   statement;
+    uint32_t                   unsupported;
+    uint32_t                   nentry;
+    uint32_t                   entry[CALLEES];
+    uint32_t                   nglobals;
+    uint32_t                   globals[GLOBALS];
+    uint32_t                   graph[CALLEES];
+    uint32_t                   stack_plan[CALLEES], relative[CALLEES];
+    uint32_t                   active;
+    uint32_t                   ntypes;
+    uint32_t                   types[UNSUPPORTED];
+    struct stacks*             st;
+    uint32_t                   direction;
+    uint32_t                   last_child;
+    bool                       child[CALLEES];
+    struct emitter*            em;
+    struct hasher*             hs;
     uint8_t (*blobs)[32];
     uint32_t       blob_count;
     const uint8_t* named;
@@ -669,11 +677,11 @@ static bool retain(struct writer* w, const struct node* e, uint32_t id) {
     enum kind t = w->declared[id];
     if (t == CAP) {
         w->held[id] = id;
-        return !w->inline_depth;
+        return !w->inline_depth || w->inline_unit;
     }
     if (!w->program || t < AGGREGATE || t == UNSUPPORTED || !has_handle(w->st, w->types[t]))
         return true;
-    if (w->inline_depth)
+    if (w->inline_depth && !w->inline_unit)
         return false;
     bool fresh = !w->held[id];
     if (fresh) {
@@ -764,6 +772,16 @@ static bool release(struct writer* w, const struct node* e, uint32_t mark) {
     for (uint32_t k = w->depth; k > mark; k--)
         if (!release_binding(w, e, w->local[k]))
             return false;
+    return true;
+}
+
+static bool release_all(struct writer* w, const struct node* e) {
+    if (!release(w, e, w->inline_floor))
+        return false;
+    for (const struct inline_frame* f = w->caller; f; f = f->parent)
+        for (uint32_t k = f->depth; k > f->floor; k--)
+            if (!release_binding(w, e, f->local[k]))
+                return false;
     return true;
 }
 
@@ -1675,6 +1693,13 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     if (captured)
         memcpy(slots, captured->local, (depth + 1) * sizeof *slots);
     uint32_t list = ck->types[sig].a, nb = 0;
+    /* walk_block reserves a position even in a nullary callback. A
+     * nested block's parameters follow that position. */
+    if (captured && !list && !nodes[source].a) {
+        if (depth == LOCALS)
+            return false;
+        depth++;
+    }
     uint32_t params[FN_PARAMS_MAX], types[FN_PARAMS_MAX], positions[FN_PARAMS_MAX];
     uint32_t count = 0, p = nodes[source].a;
     for (uint32_t a = nodes[n].b; a; a = nodes[a].next, p = nodes[p].next) {
@@ -1714,6 +1739,8 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     if (!captured)
         check_instance(ck, g);
     w->instance = g;
+    struct inline_frame frame = { w->caller, w->local, w->depth, w->inline_floor };
+    w->caller = &frame;
     w->inline_depth++;
     w->top = captured ? 0 : nodes[source].c;
     w->statement = captured ? captured->statement : 1;
@@ -1751,6 +1778,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     w->inline_unit = unit;
     w->inline_floor = floor;
     w->instance = saved;
+    w->caller = frame.parent;
     w->inline_depth--;
     w->top = saved_top;
     w->statement = statement;
@@ -2029,6 +2057,8 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
     uint32_t           mark = w->depth;
     uint32_t           i = 0;
     uint32_t           returns = 0;
+    if (w->inline_depth && result == TY_UNIT)
+        result = 0; /* Unit callbacks leave through LEAVE_INLINE after dropping their locals. */
     for (uint32_t s = nodes[n].b; s; s = nodes[s].next) {
         i++;
         if (n == w->top)
@@ -2710,7 +2740,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             if (w->inline_depth && (!e->b || !w->return_from))
                 return false;
             return (!e->a || (value(w, e->a, w->result, false) && transfer(w, e->a)))
-                && release(w, e, 0)
+                && release_all(w, e)
                 && record(w, e, RETURN, e->a ? wire_type(w, w->result) : UNIT, 0, 0);
         case N_AWAIT: {
             if (!w->program)

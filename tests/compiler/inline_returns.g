@@ -9,7 +9,27 @@ fn first n int, visit (fn int) = {
   }
 }
 
+fn enter body (fn) = { body () }
+fn escape tx wchan int -> int = {
+  enter {
+    let h = clone tx
+    first 3 { if it == 1 then return it from escape }
+    drop h
+  }
+  -1
+}
+
 fn main = {
+  let tx, rx = channel int
+  assert (escape (clone tx)) == 1
+  enter {
+    let h = clone tx
+    first 3 { if it == 1 then return }
+    if true then return
+    drop h
+  }
+  drop tx
+  if recv rx then panic "unexpected message"
   var count = 0
   first 6 {
     if it == 1 then return
