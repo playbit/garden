@@ -241,7 +241,7 @@ fn titlebar i int, title str, active bool = {
   ui.box { row = true, w = ui.FILL, h = BAR, gap = 4, color = (if active then look.TITLE else look.PAPER), radius = 4, square = ui.BOTTOM } {
     if control false active then close id
     handle i false { w = ui.FILL, h = BAR, along = ui.Center } {
-      ui.cutat title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64)
+      ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
     }
     if control true active then zoom id
   }

@@ -52,13 +52,14 @@ fn weigh = {
 -- The end of the glyphs shown in a row and where the next row starts.
 type WrappedRow = rec end int, next int
 
--- Runs are immutable and shared by all elements with the same bytes and
--- weight. A run keeps the breaks of the last width it was wrapped to.
+-- Runs are immutable and shared by all elements with the same bytes,
+-- weight and spacing. A run keeps the breaks of the last width it was wrapped to.
 type Cached = rec
   hash u32,
   chain int,
   stamp int,
   run std.text.Run,
+  spacing int,
   width int,
   rowbase int,
   rows int
@@ -148,13 +149,13 @@ fn fingerprint s str, coord int -> u32 = {
   u32 ((h ^ u64 (coord + std.text.variation.ONE)) * 16777619 & 0xFFFFFFFF)
 }
 
--- Confirm both parts of the key, including the bytes on a hash collision.
-fn lineof s str, coord int, h u32 -> int = {
+-- Check spacing and compare the bytes even on a hash collision.
+fn lineof s str, coord int, spacing int, h u32 -> int = {
   var link = buckets[int (h % u32 ELEMENTS)]
   while link > 0 {
     let slot = link - 1
     let c = ref lines[slot]
-    if c.hash == h && c.run.coord == coord && identical s c.run.source then return slot
+    if c.hash == h && c.run.coord == coord && c.spacing == spacing && identical s c.run.source then return slot
     link = c.chain
   }
   -1
@@ -173,7 +174,11 @@ fn shaperun s str, coord int -> std.text.Run = std.text.fallback s coord (ref fo
 -- its index, -1 when the description has no room. Equal text at the same
 -- weight shares a run even when it moves to another element.
 -- Past TEXTMAX bytes in the description the line is cut at a character.
-fn line all str, ink u64, limit int, coord int -> int = {
+fn line all str, ink u64, limit int, coord int -> int = spacedline all ink limit coord 0
+
+-- Tracking in thousandths of an em. Shift whole shaped clusters so
+-- marks stay with their base. There is no space after the last cluster.
+fn spacedline all str, ink u64, limit int, coord int, spacing int -> int = {
   let i = add TextElement
   if i < 0 then return i
   var fits = min all.len (TEXTMAX - said)
@@ -184,12 +189,26 @@ fn line all str, ink u64, limit int, coord int -> int = {
   let s = all[0..fits]
   said = said + fits
   let h = fingerprint s coord
-  var slot = lineof s coord h
+  var slot = lineof s coord spacing h
   if slot < 0 then {
     slot = lines.len
-    let run = shaperun s coord
+    var run = shaperun s coord
+    if spacing != 0 && run.glyphs.len > 1 then {
+      var glyphs = copy run.glyphs
+      let gap = (std.text.face.units * spacing + 500) / 1000
+      var shift = 0
+      for j in 1..glyphs.len {
+        if glyphs[j].cluster != glyphs[j - 1].cluster then {
+          glyphs[j - 1].advance = glyphs[j - 1].advance + gap
+          shift = shift + gap
+        }
+        glyphs[j].pen = glyphs[j].pen + shift
+      }
+      run.glyphs = glyphs
+      run.advance = run.advance + shift
+    }
     let bucket = int (h % u32 ELEMENTS)
-    push lines Cached { hash = h, chain = buckets[bucket], run = run }
+    push lines Cached { hash = h, chain = buckets[bucket], run = run, spacing = spacing }
     buckets[bucket] = slot + 1
     charged = charged + s.len + run.glyphs.len + 1
     shapes = shapes + 1

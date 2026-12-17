@@ -1119,6 +1119,7 @@ fn more = {
       }
     }
     48 => {
+      ui.cutspaced "b3d9b9d2f2727257" INK ui.Center 0 (13 * 64) 20
       let _ = ui.latin.line "b3d9b9d2f2727257" INK 30 0
       let _ = ui.latin.line "09b11c4fb62316fc" INK 30 0
       let _ = ui.latin.line "b3d9b9d2f2727257" INK 100 0
@@ -1819,16 +1820,20 @@ fn reshapes = {
   mode = 48
   let start = latin.shapes
   frame ()
-  assert latin.shapes == start + 3
+  assert latin.shapes == start + 4
   let a = "b3d9b9d2f2727257"
   let b = "09b11c4fb62316fc"
   let h = latin.fingerprint a 0
   assert h == latin.fingerprint b 0
-  let first = latin.lineof a 0 h
-  let other = latin.lineof b 0 h
+  let first = latin.lineof a 0 0 h
+  let other = latin.lineof b 0 0 h
   assert first >= 0 && other >= 0 && first != other
-  assert latin.lineof a (-1) (latin.fingerprint a (-1)) >= 0
+  assert latin.lineof a (-1) 0 (latin.fingerprint a (-1)) >= 0
   latin.rowsfor first 1
+  let spaced = latin.lineof a 0 20 h
+  assert spaced >= 0 && spaced != first
+  let extra = (a.len - 1) * 41
+  assert latin.lines[spaced].run.advance == latin.lines[first].run.advance + extra
   let rowbase = latin.lines[first].rowbase
   let held = latin.rowtable.len
   let narrow = copy latin.rowtable[rowbase..rowbase + latin.lines[first].rows]
@@ -1845,7 +1850,7 @@ fn reshapes = {
     assert latin.rowtable[rowbase + i].end == narrow[i].end && latin.rowtable[rowbase + i].next == narrow[i].next
   }
   frame ()
-  assert latin.shapes == start + 3
+  assert latin.shapes == start + 4
   print "ui_library: 4000 label edits kept bounded storage, kept text shared identical lines across keys, and a hash collision kept each text its own run\n"
 }
 
