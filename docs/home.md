@@ -1387,8 +1387,10 @@ its argument against `sourceof std.open_file.OpenFile` and creates a
 header-only file. The current contents of `main` cannot change that choice.
 The same open path applies to creations and copies. An existing session selects its
 own opening hash. An unsupported declaration, missing pin or unavailable
-executable fails the open. This experiment supplies binaries in the boot
-recipe. A retained source alone does not supply a compiler.
+executable fails the open. The [drawing walkthrough](running.md#drawings-in-home)
+uses ordinary `spawn prog` for both the named volume and the opener.
+Init can [reuse a verified build or request one](source-build.md#where-a8g-and-g2-meet)
+from local Source with the network off.
 
 A duplicate copies the saved revision into an independent file. An alias
 can reuse the live view of its target. This launcher can release an idle

@@ -98,17 +98,11 @@ flowchart LR
     H -->|"OpenFile with selected revision and scoped access"| M["Music Box"]
 ```
 
-1. **Exercise ordinary startup.** Remove both executable preloads from
-   the normal [Home walkthrough](../tests/home-drawings.py). The
-   [Mac runner](../host/macos/compilerboot.swift) excludes even the
-   volume helper's `prog0` option from compiler boots. Wait for the same
-   named volume to start. Keep declaration probes in their own boot.
-   With retained source and an empty executable cache, try cold open,
-   then repeat in the same boot. Restart offline with a persistent
-   profile and separately with a [volatile cache key](source-build.md#from-clicker-to-an-executable).
-   Count compiler jobs, closure walks, candidate functions examined
-   and time to first presentation. Distinguish an already admitted
-   program, a verified disk hit and a rebuild.
+1. **Ordinary startup works.** The [Home walkthrough](../tests/home-drawings.py)
+   starts the named volume and the opener without preloads. Declaration
+   probes have their own boot. [Measurements](measurements/retained-launch.md)
+   separate a cold build, a repeat spawn and offline restarts with
+   persistent and volatile cache keys.
 2. **Keep the exact selection through a miss.** Today's [pinned hash
    query](source.md#sharing-source-by-hash) returns the argument
    declaration's source hash and the function's code hash P. A later

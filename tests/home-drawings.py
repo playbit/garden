@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Use real pointer and keyboard input to manage named drawings in Home."""
 import argparse
+import os
 from pathlib import Path
 import re
 import shutil
@@ -14,6 +15,8 @@ from edr import png
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 NAME = "draw" + uuid.uuid4().hex[:8]
+CONSOLE = BUILD / (NAME + ".console")
+HOME = "_build/programs/sys/home/drawings.g.bin"
 
 
 def garden(op, *args):
@@ -21,13 +24,25 @@ def garden(op, *args):
                                    cwd=ROOT, text=True, timeout=120)
 
 
-def boot(launcher="_build/programs/sys/home/drawings.g.bin", *extra):
-    garden("boot", "offscreen=1", "network=0", "home=0", "gateway=1", "source=2", "gpu=3",
-           "clipboard=4", "fs=5", "prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin",
-           "prog1=/garden/_build/programs/sketch/window.g.bin",
+def wait_console(marker, timeout=155):
+    # The gateway can answer before a child has compiled. Allow init's
+    # 150-second build deadline before polling the scene.
+    deadline = time.monotonic() + timeout
+    while True:
+        log = CONSOLE.read_text(errors="replace")
+        if marker in log:
+            return
+        assert ": fault:" not in log and time.monotonic() < deadline, (marker, log[-2000:])
+        time.sleep(.1)
+
+
+def boot(launcher=HOME, *extra):
+    garden("boot", "offscreen=1", "network=0", "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
+           "clipboard=4", "fs=5",
            *extra, launcher, "_build/apps/gateway.g.bin",
            "_build/apps/source.bin", "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin",
            "_build/apps/fs.g.bin")
+    wait_console(f"/garden/{launcher}.files,")
 
 
 def wait(pattern):
@@ -146,21 +161,18 @@ fn main = {{
 """)
     program(tree, "seed", home)
     label = str(home.relative_to(ROOT))
-    garden("boot", "offscreen=1", "network=0", "service=0", "gateway=0", "source=1",
-           "prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin",
+    volume = "prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin"
+    garden("boot", "offscreen=1", "network=0", "service=0", "gateway=0", "source=1", volume,
            "_build/apps/gateway.g.bin", "_build/apps/source.bin", label)
-    deadline = time.monotonic() + 15
-    while "seeded sessions" not in (BUILD / (NAME + ".console")).read_text(errors="replace"):
-        assert time.monotonic() < deadline
-        time.sleep(.1)
+    wait_console("seeded sessions", 15)
     garden("halt")
-    shutil.copyfile(BUILD / "programs/sys/home/drawings.g.bin", home)
-    boot(label, "prog2=/garden/" + str(probe.relative_to(ROOT)))
+    shutil.copyfile(ROOT / HOME, home)
+    boot(label, volume, "prog1=/garden/" + str(probe.relative_to(ROOT)))
     click("Other")
     wait("The saved program is unavailable")
     click("Original")
     wait("No permission to change this file")
-    assert ": fault:" not in (BUILD / (NAME + ".console")).read_text(errors="replace")
+    assert ": fault:" not in CONSOLE.read_text(errors="replace")
     print("Home selected the second opener and refused its same-code lookalike")
     library.write_text(original)
     (tree / "seed.g").unlink()
@@ -205,6 +217,7 @@ def run(out, tree):
     click("Drawings")
     click("Cancel")
     name("New Drawing", "Cypress Cove")
+    wait_console(f"/garden/{HOME}#")  # The opener is Home's first unnamed child.
     wait('"Cypress Cove"')
     blank = capture("blank")
     assert blank == b"\xff" * len(blank)
@@ -272,11 +285,13 @@ def run(out, tree):
     garden("src", "import", tree)
     moved, changed = garden("src", "hash", "main", "sketch.window.main").split()[:2]
     assert moved not in (pin, newer) and changed != code
-    assert ": fault:" not in (BUILD / (NAME + ".console")).read_text(errors="replace")
+    log = CONSOLE.read_text(errors="replace")
+    assert ": fault:" not in log
+    assert log.count("cc-service: build ") == 2  # Volume and Sketch once each.
     garden("halt")
     boot()
     wait("Choose a drawing")
-    # The packaged executable is still present. It must not substitute for
+    # The cached executable is still present. It must not substitute for
     # missing source or redirect the alias to the new main.
     garden("src", "drop", pin)
     click("Cove shortcut")
@@ -299,7 +314,9 @@ def run(out, tree):
     after = capture("last-lift")
     k = 3 * (420 * 512 + 105)
     assert after[k:k+3] != private[k:k+3]
-    assert ": fault:" not in (BUILD / (NAME + ".console")).read_text(errors="replace")
+    log = CONSOLE.read_text(errors="replace")
+    assert ": fault:" not in log
+    assert "cc-service: build " not in log
     print("Home reopened both drawings, the alias and the independent copy after main moved")
 
 
@@ -307,11 +324,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp, tempfile.TemporaryDirectory() as profile:
         out = args.out or Path(tmp)
         out.mkdir(parents=True, exist_ok=True)
+        # A profile disk outside the guest share keeps its build key across boots.
+        os.environ["GARDEN_PROFILE"] = profile
+        disk = Path(profile) / "disk.img"
+        with disk.open("xb") as f:
+            f.truncate(1 << 30)
+        link = BUILD / (NAME + ".store.img")
+        link.symlink_to(disk)
         try:
             run(out, Path(tmp) / "src")
         finally:
             subprocess.run([BUILD / "garden", "halt", "-n", NAME], cwd=ROOT, stdout=subprocess.DEVNULL, timeout=30)
-            (BUILD / (NAME + ".store.img")).unlink(missing_ok=True)
+            link.unlink(missing_ok=True)

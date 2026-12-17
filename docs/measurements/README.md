@@ -8,6 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
+| Home drawings, M5 Max | Cold creation to first presentation 13.03–13.80 s. Median warm reopen 59.69–60.60 ms. Two builds on a cold boot, zero after a profile restart. | [Dec 17, retained launch](retained-launch.md) |
 | Source collection, 16 Sketch pins | Median guest round trips of 1.05–1.39 ms, down from 348–379 ms in two pairs. | [Dec 16, Source collection](source-collection.md) |
 | G session creator, M5 Max | Median directory build 48.57 ms with `sourceof`, 47.99 ms with a zero array. The executable grew by 32 bytes. | [Dec 16, bound source](sourceof.md) |
 | Named Sketch file, M5 Max, 65,296–65,408 segments | 652,994–654,114 body bytes per lift. Median synchronous save 12.54 ms, down from 21.16 ms in four pairs. | [Dec 16, local CLOSE](file-close-sync.md) · [Dec 16, session prefix](sketch-sessions.md) · [Dec 16, named Sketch files](sketch-files.md) |
