@@ -1012,8 +1012,8 @@ the running Bedrock.
    [C init](../apps/init.c) prepares a [root-first selection](system.md#prepared-programs)
    in memory. Each checked edge names the index of a G program or a
    content leaf. Repeated edges, including cycles, reuse the first index.
-   Init verifies each selected executable, runtime and G trailer once
-   and checks public asset coverage for each
+   Init visits each entry once. For G programs it checks the executable,
+   runtime digest, trailer and public asset coverage for each
    [blob manifest](source-build.md#executables-with-blob-constants).
    For a `wchan int` root, init retains the union of those public
    assets in one [catalog](source-build.md#executables-with-blob-constants)
