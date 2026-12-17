@@ -175,11 +175,11 @@ the null device. Sizes are the normal Makefile outputs.
 
 | Launcher | Median ms (quartiles) | C bytes | Flat binary bytes |
 |---|---:|---:|---:|
-| Before | 180.37 (178.88–183.69) | 11,164,789 | 2,354,348 |
-| After | 180.87 (179.02–182.11) | 11,152,294 | 2,349,684 |
+| Before | 174.60 (174.00–175.56) | 11,164,789 | 2,354,348 |
+| After | 176.45 (176.07–176.58) | 11,152,626 | 2,349,620 |
 
-The change removed 49 G lines and added 9. The executable shrank by
-4,664 bytes. Build time was within the observed spread. The
+The change removed 53 G lines and added 16. The executable shrank by
+4,728 bytes. The median build took 1.85 ms longer in this run. The
 [Home walkthrough](../../tests/home-drawings.py) produced 17 byte-identical
 screenshots before and after. The revised test also moves the ref to a
 different source revision with the same code before the first creation.

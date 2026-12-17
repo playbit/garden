@@ -36,6 +36,9 @@ global editing Action
 global focus bool
 global source arr 32 byte
 
+-- Only the live desktop services the gateway and file replies.
+fn available -> bool = if requests then data.live else false
+
 fn retained result int, text str = {
   if result == 0 && real.starts text "ready locally" then dispatch pending else done (Some std.fs.Unavailable)
 }

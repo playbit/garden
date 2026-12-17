@@ -107,7 +107,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   if let held = h.gateway then {
     var g = held
     data.live = true
-    if files.requests then files.ask files.Browse
+    if files.available () then files.ask files.Browse
     data.begin ()
     members { }
     serve w (ref g) (ref h) services
@@ -360,7 +360,7 @@ fn overview = {
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true, pad = 16, gap = 8 } {
     if selected == PageData then {
       ui.title "Data" look.BLACK
-      if files.requests then {
+      if files.available () then {
         if look.button 109 "Open Drawings" false then frame.open frame.FILES
       } else ui.para "No files are available here." look.DARKGREY
     } else if selected == PageMachine then {
