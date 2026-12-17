@@ -47,6 +47,12 @@ def digest(blob):
     return hashlib.sha256(blob).digest()
 
 
+def sdk_id(sdk, service, manifest):
+    objects = [service, manifest, (sdk / "sdk").read_bytes(), (sdk.parent / "target.bin").read_bytes(),
+               (sdk.parent / "linker/runtime.bin").read_bytes()]
+    return digest(b"garden-native-test-v1\0" + b"".join(map(digest, objects)))
+
+
 def image(build, sdk, version):
     """Repack the private image with the exact init and Source test binaries."""
     init = (BUILD / "apps/init.bin").read_bytes()
@@ -70,9 +76,7 @@ def image(build, sdk, version):
         if name in names:
             fields[2] = str(build / names[name])
         lines.append(" ".join(fields))
-    objects = [service, (BUILD / "cc-files.objects").read_bytes(), (sdk / "sdk").read_bytes(),
-               (sdk.parent / "target.bin").read_bytes(), (sdk.parent / "linker/runtime.bin").read_bytes()]
-    identity = digest(b"garden-native-test-v1\0" + b"".join(map(digest, objects)))
+    identity = sdk_id(sdk, service, (BUILD / "cc-files.objects").read_bytes())
     (build / "identity").write_bytes(identity)
     listing = build / "image.list"
     listing.write_text("\n".join(lines) + "\n")
@@ -86,6 +90,45 @@ def image(build, sdk, version):
                     "-W", b / "initramfs.cpio", "-o", c / "GardenVM", "-o", c / "garden",
                     b / "Garden.app.ok"], check=True)
     return digest(b"garden-g2-v1" + digest(source) + identity)
+
+
+def browser():
+    """A minimal web image under _build/web/native, separate from garden.cpio."""
+    subprocess.run([*MAKE, "TARGET=web", "guest-input"], check=True)
+    subprocess.run([*MAKE, "TARGET=web", "guest-browser"], check=True)
+    web = BUILD / "web"
+    (WEB / "objects").write_bytes(b"")
+    (WEB / "identity").write_bytes(sdk_id(WEB, (WEB / "cc-service").read_bytes(), b""))
+    # Only this test's bootstrap binaries differ. Reuse the checked role
+    # identities. As in the Mac test, no G bootstrap binary is started.
+    hashes = [digest(p.read_bytes()) for p in (web / "bedrock", WEB / "init.bin", WEB / "browser.bin")]
+    grants = (BUILD / "build-grants").read_bytes()
+    assert len(grants) == 224
+    (WEB / "grants").write_bytes(b"".join(hashes) + grants[96:])
+    files = {
+        "/init": web / "bedrock", "/cell": web / "cell-launcher",
+        "/system-assets": BUILD / "system-assets", "/cc-service": WEB / "cc-service",
+        "/cc-sdk": WEB / "identity", "/cc/objects": WEB / "objects",
+        "/cc/licenses/musl.txt": ROOT / "linux/compiler/musl-COPYRIGHT",
+        "/build-grants": WEB / "grants",
+        "/garden/_build/apps/init.bin": WEB / "init.bin",
+        "/garden/_build/apps/gateway.g.bin": WEB / "gateway.bin",
+        "/garden/_build/apps/source.bin": WEB / "browser.bin",
+    }
+    lines = ["nod /dev/console 0600 0 0 c 5 1"]
+    dirs = {"/dev", "/proc", "/cc/job"}
+    for name in files:
+        dirs.update(str(parent) for parent in Path(name).parents if str(parent) != "/")
+    lines = [f"dir {d} 0755 0 0" for d in sorted(dirs)] + lines
+    for name, path in files.items():
+        mode = "0555" if name in ("/init", "/cell", "/cc-service") else "0400"
+        lines.append(f"file {name} {path.relative_to(ROOT)} {mode} 0 0")
+    listing = WEB / "browser.list"
+    listing.write_text("\n".join(lines) + "\n")
+    with (WEB / "browser.cpio").open("wb") as out:
+        subprocess.run([BUILD / "linux/gen_init_cpio", listing], check=True, stdout=out)
+    # All three programs are booted explicitly. None uses a blob slot.
+    (WEB / "resource-programs").write_bytes(b"")
 
 
 def identities(runtime, build, profile):
@@ -193,5 +236,7 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["sdk"]:
         sdk(Path(sys.argv[2]))
+    elif sys.argv[1:] == ["browser"]:
+        browser()
     else:
         main()
