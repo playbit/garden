@@ -143,7 +143,7 @@ fn toolbar c int = {
   use std.ui
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
-  let controls = !data.inspectonly && !cell.role
+  let controls = data.management && !cell.role
   let busy = data.acting == cell.id
   var over = 0
   ui.box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center } {

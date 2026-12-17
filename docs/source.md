@@ -832,7 +832,8 @@ first cell ends when the root exits. [Restart and fallback](#staging-and-boot)
 
 ### Desktop services and authority
 
-The [source desktop](../src/sys/desktop/root.g) can spawn children
+The [desktop entry](../src/sys/garden.g) calls the [G supervisor](../src/sys/desktop/root.g).
+A custom root can spawn children
 before requesting services. Its frozen `Services` record names Source by
 content digest and the gateway, vault, clipboard and GPU relay by code
 hash. The root supplies a buffered reply writer. C init resolves
@@ -846,7 +847,10 @@ Init delivers restricted grants directly to the recipient.
 
 - The gateway gets Instance READ, a read clone of scene inspection Memory
   and a channel to Source when present. An agent port adds Input WRITE.
-  Home can inspect and edit through its link without operator controls.
+  Home can inspect and edit through its link. After confirmation, a
+  verified gateway can also start a [disposable draft](m6.md#3-the-gateway)
+  for Home. Init names that gateway to Home while withholding a management
+  identity from Home on the other end.
 - On the source desktop, application management requires the
   [verified compiler grant](source-build.md#the-private-compiler-endpoint)
   and an authenticated build of the image's gateway. Otherwise HALT is
@@ -928,9 +932,15 @@ The build generates ignored `src/c/` entries of kind `binary`, including
 must be valid G namespace components unique across `apps/` and `tests/`.
 On case-insensitive volumes the publisher may repair the suffix spelling
 only when the bytes match the expected digest. Conflicting contents
-refuse publication. The desktop recipe copies the digest of `c.source`
-into a G constant. [`binary platform.SOURCE`](lang.md#cells) pins those
-bytes in the closure even when the leaf changes.
+refuse publication.
+
+The build also writes the active target's Bedrock and native Source
+SHA-256 digests to the ignored `src/sys/platform.g`. It refuses to replace
+other contents or a symlink there. The [editable
+entry](../src/sys/garden.g) requires `sys.platform.BEDROCK` and pins
+Source's bytes with [`binary platform.SOURCE`](lang.md#cells).
+Each imported revision keeps its own constants. A checkout rebuild
+cannot change that revision or the boot selection.
 
 ## 9) The binary cache, boot and the way back
 

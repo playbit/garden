@@ -25,11 +25,10 @@ def exercise(profile):
     disk = BUILD / (name + ".store.img")
     tree = profile / "src"
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns("tests", "c", ".base"))
-    bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
-    source = sha256((BUILD / "apps/source.bin").read_bytes()).hexdigest()
-    (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\nconst SOURCE str = "{source}"\n')
     # Occupy cell 1 before init starts Source. Its live index differs from
     # the Source binary's position in the service table.
+    # Keep the entry at sys.garden.main and call the shipped body from it.
+    (tree / "sys/garden.g").rename(tree / "sys/stock.g")
     shutil.copyfile(ROOT / "tests/fixtures/live-stage.g", tree / "sys/garden.g")
     (tree / "studio.g").write_text('fn machines -> str = "Studio"\n')
     # Keep Home named through its persistent visits. Its connection
@@ -152,7 +151,7 @@ def exercise(profile):
         panel = profile / "panel"
         panel.write_bytes(b"iris")
         blob = garden("blob", "put", panel).strip()
-        with (tree / "platform.g").open("a") as platform:
+        with (tree / "sys/platform.g").open("a") as platform:
             platform.write(f'const PANEL str = blob "{blob}"\n')
         garden("src", "import", tree)
         garden("src", "open", "main", "personal")

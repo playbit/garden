@@ -30,8 +30,7 @@ def exercise(tmp):
     font = Path("src/std/text/inter.ttf")
     system.write_text(f'const FONT str = blob "{base58(blob_id(font.read_bytes()))}"\n'
                       + system.read_text().replace("  let report", "  assert FONT.len == 78776\n  let report"))
-    bedrock = sha256((BUILD / "bedrock").read_bytes()).hexdigest()
-    (tree / "platform.g").write_text(f'const BEDROCK str = "{bedrock}"\n')
+    shutil.copyfile("src/sys/platform.g", tree / "platform.g")
     manifest = tmp / "ordinary.list"
     manifest.write_text("".join(row for row in (BUILD / "loader.list").read_text().splitlines(True)
                                 if row.startswith(("dir /dev ", "nod /dev/console ", "dir /proc ",

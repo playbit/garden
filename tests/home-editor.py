@@ -55,7 +55,7 @@ def exercise(profile, shots, home):
 
     def garden(op, *args, stdin=None):
         r = subprocess.run([BUILD / "garden", op, "-n", name, *args], cwd=ROOT,
-                           input=stdin, text=True, capture_output=True, timeout=150)
+                           input=stdin, text=True, capture_output=True, timeout=600 if op == "stage" else 150)
         assert r.returncode == 0, (op, args, r.stdout, r.stderr)
         return r.stdout
 
@@ -105,20 +105,33 @@ def exercise(profile, shots, home):
                "_build/apps/source.bin", "_build/apps/home.g.bin",
                "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin")
 
-    def manager():
-        home.mkdir(parents=True, exist_ok=True)
-        garden("src", "import", tree)
-        garden("load", "_build/tests/ui_demo.g.bin", "client")
-        wait(lambda: locate("Name"), "outer demo")
-        garden("input", "move 26 12", "down left", "up left")
-        click("Show Home")
-        # The demo also says Source. Pick Home's sidebar, then the source
-        # column to the right of the instance list and definition pane.
+    def edit_frame():
         click("Source", column=(0, 280))
         click("sys")
         click("home", column=(700, 920))
         click("frame", column=(700, 920))
         click("Edit namespace...")
+
+    def manager():
+        home.mkdir(parents=True, exist_ok=True)
+        options = ["offscreen=1", "service=0", "network=0"]
+        garden("boot", *options, "gateway=0", "source=1",
+               "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+        garden("src", "import", tree)
+        base = (tree / ".base").read_text().strip()
+        garden("src", "merge", "upstream", base)
+        garden("src", "abort", "mirror")
+        root = garden("src", "hash", base, "sys.garden.main").split()[0]
+        assert root in garden("stage", root)
+        garden("activate", root)
+        wait(lambda: "current copied to good" in console.read_text(errors="replace"), "confirmed desktop")
+        roots = garden("roots")
+        assert roots.count("root " + root) == 3, roots
+        garden("load", "_build/tests/ui_demo.g.bin", "client")
+        wait(lambda: locate("Name"), "outer demo")
+        garden("input", "move 26 12", "down left", "up left")
+        click("Show Home")
+        edit_frame()
         click("const BAR int = 24")
         garden("shot", "-f", home / "before.png")
         for key in (107, 14, 14, 4, 7):  # End, delete 24, type 36.
@@ -127,22 +140,119 @@ def exercise(profile, shots, home):
         wait(lambda: locate("Draft saved."), "saved manager")
         assert garden("src", "diff", "main", "home-main").strip() == "~ sys.home.frame.BAR"
         before = cell_records(name)
+        garden("shot", "-f", home / "saved.png")
+        offset = console.stat().st_size
+        start = time.monotonic()
         click("Run")
-        wait(lambda: locate("Anne's Garden"), "inner Home")
+        # Allow the compiler's 120-second job limit plus the usual UI wait.
+        wait(lambda: locate("Anne's Garden"), "inner Home", timeout=150)
+        jobs = console.read_bytes()[offset:].count(b"cc-service: build")
+        print(f"Confirmed {root}, preview in {time.monotonic() - start:.3f} s, compiler jobs {jobs}", flush=True)
+        assert jobs == 1
         after = cell_records(name)
         added, = after.keys() - before.keys()
         assert added.startswith("preview-") and before.items() <= after.items()
         slot, incarnation = after[added]
-        # Check the rendered bar in this Cell, not just the edited source.
-        assert re.search(rf"cell/{slot}/node/\d+ box at .*x36 visible .*x36 color 3c00000000000000", garden("tree"))
+        caps = garden("caps", str(slot))
+        assert not re.search(r": (Instance|Display|Input|Cell) ", caps), caps
+        assert caps.count(": Channel ") == 2, caps  # scene writer and reader
+        # The real menu bar stays at 24 while the preview draws its own at 36.
+        outer = before["#system.home"][0]
+        scene = garden("tree")
+        assert re.search(rf"cell/{outer}/node/\d+ box at 0,0 1280x24 visible 0,0 1280x24 color 3c00000000000000", scene)
+        assert re.search(rf"cell/{slot}/node/\d+ box at .*x36 visible .*x36 color 3c00000000000000", scene)
         click("Window", first=True)
         click("Notes")
-        wait(lambda: locate("The picture of Notes"), "sample window")
+        note = wait(lambda: locate("The picture of Notes"), "sample window")
+        x, y = locate("Notes", first=True)  # title in front of the menu bar in tree order
+        garden("input", f"move {x} {y}", "down left", f"move {x + 24} {y + 12}", "up left")
+        wait(lambda: locate("The picture of Notes") == (note[0] + 24, note[1] + 12), "drag inside preview")
         garden("shot", "-f", home / "after.png")
-        garden("stop", str(slot), str(incarnation))
-        wait(lambda: cell_records(name) == before and not locate("Anne's Garden"), "preview retirement")
         click("Source", column=(0, 280))
         wait(lambda: locate("Edit prelude..."), "outer Source browser")
+        assert cell_records(name) == after and garden("roots") == roots
+        # Only the operator can retire a cell on this desktop.
+        garden("stop", str(slot), str(incarnation))
+        wait(lambda: cell_records(name) == before and not locate("Anne's Garden"), "preview retirement")
+        assert locate("Edit prelude...")
+
+        # Commit the previewed draft through Home. The operator resolves
+        # the requested entry on this same installation before approval.
+        edit_frame()
+        wait(lambda: locate("const BAR int = 36"), "saved bar height")
+        click("Commit draft...")
+        click("Commit")
+        wait(lambda: "Edit source in Home" in garden("src", "log", "main"), "Home commit")
+        revision = garden("src", "log", "main").split()[0]
+        assert garden("src", "diff", base, revision).strip() == "~ sys.home.frame.BAR"
+        click("Source", column=(0, 280))
+        click("Use this system on…")
+        wait(lambda: locate(revision), "reviewed commit")
+        garden("shot", "-f", home / "choice.png")
+        click("This instance", column=(280, 920))
+        wait(lambda: "Requested local review" in garden("tree"), "local review")
+        assert garden("roots") == roots
+        review = garden("roots", "home")
+        assert "Home requests sys.garden.main at commit " + revision in review
+        candidate, approval = re.search(r"garden: stage ([0-9a-f]{64}) (if=[0-9a-f]{64})", review).groups()
+        assert candidate != root and candidate in garden("stage", candidate, approval)
+        prepared = garden("roots")
+        assert f"trial: root {candidate}" in prepared and f"current: root {root}" in prepared
+        build, approval = re.search(r"garden: choose ([0-9a-f]{64}) (if=[0-9a-f]{64})", prepared).groups()
+        assert f"committed {build} for next boot" in garden("choose", build, approval)
+        assert cell_records(name) == before
+        assert f"good: root {root}, attempts 0 (running)" in garden("roots")
+        print("Chose", candidate, "at", revision, "while the original Home ran", flush=True)
+
+        def change_draft(old, key):
+            edit_frame()
+            click(f"const BAR int = {old}")
+            for k in (107, 14, key):  # End, replace the last digit.
+                garden("input", f"key {k} down", f"key {k} up")
+            click("Save draft")
+            wait(lambda: locate("Draft saved."), "newer draft")
+
+        # Continue editing on A. B is already selected and immutable.
+        change_draft(36, 8)  # 37
+        assert "const BAR int = 37" in garden("src", "show", "home-main", "sys.home.frame.BAR")
+        garden("halt")
+
+        def check_bar(height, digest):
+            wait(lambda: "current copied to good" in console.read_text(errors="replace"), "confirmed boot")
+            log = console.read_text(errors="replace")
+            assert f"{digest} in slot current" in log and "cc-service:" not in log, log
+            slot = cell_records(name)["#system.home"][0]
+            bar = rf"cell/{slot}/node/\d+ box at 0,0 1280x{height} visible 0,0 1280x{height} color 3c00000000000000"
+            assert re.search(bar, garden("tree"))
+            garden("shot", "-f", home / f"installed-{height}.png")
+
+        # Only a power-on selects the new bar. Write personal data and
+        # leave a newer draft behind on that desktop.
+        garden("boot", *options, "buildport=0")
+        check_bar(36, candidate)
+        change_draft(37, 9)  # 38
+        draft = garden("src", "hash", "home-main")
+        assert draft != garden("src", "hash", "main")
+        click("Close")
+        garden("input", "move 1096 744", "down left", "up left")
+        for key in (23, 19, 23, 31, 28):  # iris, Enter
+            garden("input", f"key {key} down", f"key {key} up")
+        wait(lambda: "thread 2:" in garden("thread", "list"), "new conversation")
+        message = "Person: About sys.home.frame: iris"
+        assert message in garden("thread", "read", "2")
+        garden("halt")
+
+        garden("boot", *options, "buildport=0", "system=previous")
+        check_bar(24, root)
+        assert message in garden("thread", "read", "2")
+        assert garden("src", "log", "upstream").split()[0] == base
+        assert garden("src", "log", "main").split()[0] == revision
+        assert "const BAR int = 36" in garden("src", "show", "main", "sys.home.frame.BAR")
+        assert garden("src", "hash", "home-main") == draft
+        edit_frame()
+        wait(lambda: locate("const BAR int = 38"), "unfinished edit on the previous desktop")
+        garden("shot", "-f", home / "returned-draft.png")
+        print("Offline return to 24 kept the newer conversation, committed 36 and draft 38", flush=True)
 
     def preview():
         shots.mkdir(parents=True, exist_ok=True)
@@ -311,10 +421,10 @@ def exercise(profile, shots, home):
 
     link.symlink_to(disk)
     try:
-        boot()
         if home:
             manager()
             return
+        boot()
         if shots:
             garden("src", "import", tree)
             preview()
@@ -416,7 +526,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--preview", type=Path, help="run the desktop draft walkthrough and save screenshots here")
-    mode.add_argument("--home", type=Path, help="edit and run Home in a window and save screenshots here")
+    mode.add_argument("--home", type=Path, help="preview, commit, choose and return to the installed Home, saving screenshots here")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         exercise(Path(temp), args.preview, args.home)

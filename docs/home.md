@@ -1179,18 +1179,13 @@ The browser and inspector meet the pane dividers squarely.
 
 ## 6) Home's reach
 
-Home needs what the `garden` command has: the cells and their state,
-the source graph, starting and stopping cells. Only the gateway held
-that. Init now gives the home a Channel to the gateway, and the gateway
-serves on it the records it serves the agent port (docs/m6.md 3): the
-cells, a cell's capabilities, the spaces, the compositor's tree, the
-binary cache, a start, a stop, a pause and a resume, the source graph's operations but
-export, and [checked starts](m6.md#3-the-gateway) through Source and init.
-What moves bytes between Garden and the Mac (a push, a
-screenshot) and what changes the boot space it refuses with an answer.
-Home is then nearly as capable as an agent outside, and no more: this
-is a change to what a cell may touch, decided by Rasmus (section 9),
-and it is in one place, init's start of the home.
+Init connects Home to the [gateway](m6.md#3-the-gateway). Both the
+packaged Home and the [source desktop](source.md#desktop-services-and-authority)
+can inspect the instance and edit source. On a confirmed desktop with
+a verified gateway and compiler, the editor can also [run a draft](#running-an-uncommitted-draft).
+The gateway admits named starts, runtime restarts, binary listings and
+controls over other cells only from the packaged Home or the operator.
+Only the operator can stage or choose a boot.
 
 A root with `home=` and `gpu=` gives Home the display when it omits
 `compositor=`. Init gives Home a receive end for display-owner grants and a send
@@ -1522,9 +1517,10 @@ The [window manager](../src/sys/home/frame.g) runs as an ordinary client
 in a disposable Cell. Home supplies a window. The inner desktop uses
 Home's sample data, including stand-ins for application windows. The
 outer desktop keeps the compositor, device input and live services.
-In the outer app menu choose **Inspect Cell**, then **Pause** and
-**Terminate**. Closing a window only hides it. Run the saved draft
-again to start fresh.
+Closing a window only hides it. Run the saved draft again to start
+fresh. To stop a preview, use **Inspect Cell** → **Pause** →
+**Terminate** in the packaged Home or use the operator's `garden stop`
+with the preview's slot and incarnation on a source desktop.
 
 ### Editing the shared runtime
 

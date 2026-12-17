@@ -2373,10 +2373,16 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
     } else {
         tell_or_fail(mine, SYS_BOOT_CLIENT, display_owner, 0, display_name, end);
     }
-    /* NONE on both ends of the link means inspection only (connect_home). */
-    int64_t peer = home_gateway && !system_root.ready ? gateway : NONE;
+    /* Name the gateway when it can start previews. In the other direction
+     * connect_home still withholds the management identity of a G Home. */
+    int64_t peer = home_gateway && requests ? gateway : NONE;
     tell_or_fail(
-        mine, SYS_BOOT_CLIENT, peer, 0, peer == NONE ? NULL : binaries[peer].path, home_gateway);
+        mine,
+        SYS_BOOT_CLIENT,
+        peer,
+        0,
+        peer == NONE ? NULL : cell_of(peer)->launch.name,
+        home_gateway);
     home_gateway = 0;
     if (clipboard_admin != 0 && offer_clipboard(mine, 1) < 0)
         fail("could not grant Home a clipboard port");
@@ -6764,7 +6770,10 @@ static int64_t start_prepare(const struct init_request* q) {
     }
     int64_t             o = object_for(q->hash);
     struct build_result result;
-    return o == INIT_E_NOBINARY && !q->incarnation ? resolve_code(q->hash, &result) : o;
+    /* A preview already linked. Its digest names only the returned bytes. */
+    if (o == INIT_E_NOBINARY && !q->incarnation && !(q->flags & INIT_START_PREVIEW))
+        return resolve_code(q->hash, &result);
+    return o;
 }
 
 /* Whether cell holds a role of the root's that the gateway may neither
@@ -6902,7 +6911,8 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     /* After choosing, the operator can inspect the result but cannot
      * prepare another trial or mark the replacement good from this run. */
     if (system_root.ready) {
-        if (kind == INIT_STAGE || kind == INIT_ACTIVATE
+        if ((kind == INIT_START && (q.flags & INIT_START_PREVIEW) && !system_root.confirmed)
+            || kind == INIT_STAGE || kind == INIT_ACTIVATE
             || ((kind == INIT_ROOTS || kind == INIT_STAGE_SOURCE || kind == INIT_CHOOSE)
                 && !live_boot_owner())
             || (kind == INIT_STAGE_SOURCE && q.flags != INIT_STAGE_IF))
