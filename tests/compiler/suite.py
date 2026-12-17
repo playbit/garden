@@ -189,7 +189,7 @@ def layouts():
     for name in ("layouts", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "buffer_full", "variants", "options", "tagged",
                  "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
-                 "codec", "codec_limit", "codec_link", "digests"):
+                 "codec", "codec_limit", "codec_link", "document", "digests"):
         path = Path("tests/compiler") / (name + ".g")
         yield Case("layout." + name, (path,), markers(path, "run"))
 
@@ -226,11 +226,21 @@ def control(case):
     return hello.link(obj, control=True)
 
 
+FAULT_RESTART = "(a fault record; on the next start:)"
+
+
 def restart(expected):
-    return len(expected) == 2 and expected[1].endswith(", on the next boot")
+    return FAULT_RESTART in expected or len(expected) == 2 and expected[1].endswith(", on the next boot")
 
 
 def boots(binaries, expected):
+    if FAULT_RESTART in expected:
+        i = expected.index(FAULT_RESTART)
+        return sequence(binaries, [(*expected[:i], FAULT), (*expected[i + 1:], FAULT)])
+    return sequence(binaries, [(line.removesuffix(", on the next boot"),) for line in expected])
+
+
+def sequence(binaries, groups):
     # Cross the compiler boundary on a fresh disk, then reverse it.
     # The guest must have committed before the first VM exits.
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
@@ -240,15 +250,53 @@ def boots(binaries, expected):
         with disk.open("wb") as f:
             f.truncate(1 << 40)
         lines = []
-        for path, line in zip(binaries, expected, strict=True):
+        for path, group in zip(binaries, groups, strict=True):
             app.write_bytes(path.read_bytes())
             cmd = "console=hvc0 share=garden driver_async_probe=virtio-pci cellshare=2 -- /garden/" + str(app)
             log = subprocess.check_output(["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio",
                                            cmd, "2048", "4", f"share={Path.cwd()}", f"disk={disk}"],
                                           stderr=subprocess.STDOUT, text=True, timeout=90)
-            assert ": fault:" not in log and "cc-service:" not in log, log
-            lines.append(output(log, (line.removesuffix(", on the next boot"),)))
+            assert "cc-service:" not in log and log.count(": fault:") == int(FAULT in group), log
+            lines.append(output(log, group))
         return "".join(lines)
+
+
+# Each series uses a single binary path and a fresh disk. An older
+# writer must retain fields it cannot name, including after a refusal.
+SCENARIOS = {
+    "user": [
+        ("user_old", ("user_old: read , age 0", "user_old: committed Ann, age 30")),
+        ("user_bad", ("persist user: user has age in its entry where the program has born", FAULT)),
+        ("user", ("user: read Ann, age 30, born 0, email ",
+                  "user: committed Ann, born 1996, email ann@example.org")),
+        ("user_old", ("user_old: read Ann, age 30", "user_old: committed Ann, age 31")),
+        ("user", ("user: read Ann, age 31, born 1996, email ann@example.org",
+                  "user: committed Ann, born 1996, email ann@example.org")),
+    ],
+    "slice_user": [
+        ("slice_user_old", ()),
+        ("slice_user", ("user 1: Alexandra Richardson, email , scores 5",)),
+        ("slice_user_limit", ("persist user: value and padded schema are 1048496 bytes: nothing committed", FAULT)),
+        ("slice_user", ("user 2: Alexandra Richardson de Oliveira, email alexandra@example.org, scores 6",)),
+        ("slice_user_old", ()),
+        ("slice_user", ("user 3: Alexandra Richardson de Oliveira, email alexandra@example.org, scores 6",)),
+    ],
+}
+MIGRATIONS = {f"src.tests.{name}.main": group for group, seq in SCENARIOS.items() for name, _ in seq}
+
+
+def upgrade(paths, rows=None):
+    for group, seq in SCENARIOS.items():
+        names = [f"src.tests.{name}.main" for name, _ in seq]
+        expected = [lines for _, lines in seq]
+        for order in range(len(paths[names[0]])):
+            # Use opposite compilers for old and current definitions.
+            binaries = [paths[n][order if n == names[0] else -1-order] for n in names]
+            sequence(binaries, expected)
+        print(group, len(seq), "boots per order", flush=True)
+        if rows is not None:
+            for name in names:
+                rows[name].update(status="ran", scenario=group)
 
 
 def observe(elf, expected):
@@ -268,6 +316,9 @@ def observe(elf, expected):
 
 
 def output(log, expected, main_bounds=None):
+    if not expected:
+        assert re.search(r"^bedrock: cell 0: /garden/.* shared\nbedrock: cell 0: exit 0:", log, re.M), log
+        return ""
     # A print fixture specifies both the expanded data and total VM exits.
     if expected[-1] == "bedrock: cell 0: exit 0: exits=14 wall=<ms> ms":
         assert re.search(r"^bedrock: cell 0: exit 0: exits=14 wall=\d+ ms$", log, re.M), log[-1600:]
@@ -332,6 +383,10 @@ def test(case, compile, row):
     obj = path.with_suffix(".o")
     obj.write_bytes(compile(path.read_bytes()))
     elf = hello.link(obj)
+    if case.name in MIGRATIONS:
+        for compiled in [control(case), elf]:
+            subprocess.run([hello.LLVM / "llvm-objcopy", "-O", "binary", compiled, compiled.with_suffix(".bin")], check=True)
+        return "linked"
     if not case.output:
         return "linked"
     if restart(case.output):
@@ -354,7 +409,7 @@ def run(compile):
     rows = {}
     for case in [*language(), *programs(), *scalars(), *floats(), *byte_ops(), *memory(), *tasks(), *layouts(), *scale()]:
         assert case.name not in rows, case
-        row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output))
+        row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output) or case.name in MIGRATIONS)
         if case.output:
             row["expected"] = case.output
         try:
@@ -362,6 +417,9 @@ def run(compile):
         except (AssertionError, subprocess.SubprocessError) as e:
             row.update(status="failed", reason=str(e))
             print("FAILED", case.name, str(e)[-900:], flush=True)
+    if all(rows[name]["status"] == "linked" for name in MIGRATIONS):
+        upgrade({name: [OUT / (name + suffix) for suffix in (".control.bin", ".bin")]
+                 for name in MIGRATIONS}, rows)
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
     for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "tasks", "layout", "scale"):
@@ -393,6 +451,9 @@ def run(compile):
     required.update(("src.tests.settings.main", "src.tests.counter.main", "src.tests.uncommitted.main",
                      "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
     required.update(("lang.build_const_rec", "lang.build_decode_link", "src.tests.math.main"))
+    required.update(MIGRATIONS)
+    required.update(("lang.build_persist_link", "lang.build_enum_u32", "lang.persist",
+                     "src.tests.slice_user.main", "src.tests.slice_user_old.main"))
     required.update(("lang.build_bare_cons", "lang.build_opt_cons", "lang.build_holders", "lang.build_optfield",
                      "lang.build_in", "lang.build_global_handles", "lang.build_typed_map"))
     required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))

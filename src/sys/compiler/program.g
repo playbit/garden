@@ -111,6 +111,15 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
     }
     pool.bytes[pool.n + n] = 0
     pool.n = pool.n + n + 1
+    if g.schema != 0 then {
+      let source = g.schema
+      ssa.extend pool g.schema_len
+      g.schema = pool.n
+      for j in 0..(g.schema_len + 7) / 8 {
+        store pool.bytes (pool.n + j * 8) (input.read data (source + 1 + j)).imm
+      }
+      pool.n = pool.n + g.schema_len
+    }
   }
   support obj p
   if !holders.prepare obj p pool then return "holder layout capacity"

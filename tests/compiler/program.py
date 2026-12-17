@@ -48,10 +48,14 @@ def roots(compile):
     data = path.read_bytes()
     # A scalar schema must match its destination. A commit of two roots
     # cannot refer to an unknown root, repeat one or split the transaction.
-    assert struct.unpack_from("<BBHIq", data, 8) == (71, 1, 3, 1, 1)
+    assert struct.unpack_from("<BBHIq", data, 8) == (71, 1, 3, 1, 0)
+    shape = next(i for i in range(8, len(data), 16) if data[i] == 81)
+    assert data[shape + 16] == 36 and data[shape + 24] == 1
     first = next(i for i in range(8, len(data), 16) if data[i] == 76)
     assert data[first + 16] == 76
     for offset, value, reason in ((16, 2, "invalid global"),
+                                  (shape + 24, 2, "invalid global"),
+                                  (shape + 4, 0, "invalid global"),
                                   (first + 4, 3, "bad commit root"),
                                   (first + 20, 1, "bad commit group"),
                                   (first + 24, 1, "bad commit group")):

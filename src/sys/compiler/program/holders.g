@@ -2,12 +2,16 @@
 -- at run time. Only type IDs, offsets and element sizes enter the binary.
 fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> bool = {
   use arm64.object
-  var count = 0
+  var count = layout.FIRST
   var needed = false
   for i in layout.FIRST..p.table.types.len {
     let t = p.table.types[i]
     if t.kind != 0 then count = i + 1
     if layout.held p.table i || t.kind == layout.RECORD && t.shape >= 3 then needed = true
+  }
+  for i in 1..p.ng + 1 {
+    let g = p.globals[i]
+    if g.schema > 0 && layout.slice p.table g.ty then needed = true
   }
   if !needed then return true
   p.place = object.symbol obj "app_place"

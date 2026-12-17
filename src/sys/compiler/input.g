@@ -214,11 +214,13 @@ type Global = rec
   name int,
   length int,
   schema int,
+  schema_len int,
   slot int
 
 type Program = rec
   globals arr 129 Global,
   ng int,
+  last_root int,
   bss int,
   count int,
   general bool,
@@ -599,16 +601,14 @@ fn globals data str, p ref Program -> bool = {
     if x.op != GLOBAL then break
     i = i + 1
     if x.id != p.ng + 1 || x.id >= p.globals.len || !layout.valid p.table x.ty then return false
-    let dynamic = layout.dynamic p.table x.ty
-    if x.site == 3 then {
-      if x.imm == 0 || schema x.ty != x.imm then return false
-    } else if if dynamic then x.imm <= 0 || x.imm > STACKS else x.imm != 0 then return false
+    let dynamic = layout.dynamic p.table x.ty || x.site == 3 && layout.slice p.table x.ty
+    if if dynamic then x.imm <= 0 || x.imm > STACKS else x.imm != 0 then return false
     let item = p.table.types[x.ty]
     p.bss = layout.round p.bss item.alignment
     let g = ref p.globals[x.id]
     g.ty = x.ty
     g.offset = p.bss
-    if x.site == 3 then g.schema = x.imm else g.slot = x.imm
+    g.slot = x.imm
     p.bss = p.bss + (if dynamic then 8 else item.size)
     if x.site == 2 || x.site == 3 then {
       if i == n then return false
@@ -624,6 +624,27 @@ fn globals data str, p ref Program -> bool = {
       for _ in 0..(name.id + 7) / 8 {
         if i == n || (read data i).op != CHUNK then return false
         i = i + 1
+      }
+      if x.site == 3 then {
+        if i >= n || item.shape >= 3 || !item.flat && !dynamic then return false
+        let shape = read data i
+        if shape.op != MESSAGE_SCHEMA || shape.ty != STR || shape.id < 1 || shape.id > 4096 then return false
+        p.last_root = x.id
+        g.schema = i
+        g.schema_len = shape.id
+        i = i + 1
+        for j in 0..(shape.id + 7) / 8 {
+          if i >= n then return false
+          let part = read data i
+          if part.op != CHUNK || part.ty != STR || part.id != 0 then return false
+          if j == 0 then {
+            let tag = int (load byte data (8 + i * 16 + 8))
+            if scalar x.ty && (shape.id != 1 || schema x.ty != tag) then return false
+            if !scalar x.ty && (tag < 12 || tag > 27) then return false
+            if dynamic && tag != 16 && tag != 18 && tag != 22 && tag != 25 then return false
+          }
+          i = i + 1
+        }
       }
     } else if x.site != 1 then return false
     if p.bss > 1073741824 then return false

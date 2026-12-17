@@ -220,13 +220,22 @@ fn buffer_op f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool
 -- On commit only the last name publishes the transaction.
 fn root f ref Func, s ref Builder, p ref input.Program, id int, remaining int -> bool = {
   let g = p.globals[id]
-  put s (emit f s { op = GLOBAL, ty = PTR, imm = g.offset })
-  put s (emit f s { op = DATA, ty = PTR, imm = g.name })
-  put s (literal f s g.length)
-  put s (literal f s g.schema)
-  if remaining < 0 then return invoke f s p.rootread 4 input.UNIT
-  put s (literal f s remaining)
-  invoke f s p.commit 5 input.UNIT
+  let base = emit f s { op = GLOBAL, ty = PTR, imm = g.offset }
+  var place = base
+  if g.slot > 0 then {
+    if remaining < 0 then {
+      if !holder.place f s p g.ty g.slot 0 then return false
+      place = take s
+      store_value f s base place
+    } else place = read f s base PTR
+  }
+  put s place
+  putwide s (emit f s { op = DATA, ty = PTR, imm = g.name }) (literal f s g.length)
+  putwide s (emit f s { op = DATA, ty = PTR, imm = g.schema }) (literal f s g.schema_len)
+  put s (literal f s p.table.types[g.ty].size)
+  put s (literal f s g.slot)
+  put s (literal f s (if remaining < 0 then p.last_root - id else remaining))
+  invoke f s (if remaining < 0 then p.rootread else p.commit) 6 input.UNIT
 }
 
 fn global_value f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
@@ -236,6 +245,14 @@ fn global_value f ref Func, s ref Builder, p ref input.Program, op input.Op -> b
   if g.ready > 0 then {
     flag = emit f s { op = GLOBAL, ty = PTR, imm = g.ready }
     if op.op != input.INIT_GLOBAL then guard f s (read f s flag BOOL) true (13 + 256 * g.name)
+  }
+  if g.schema > 0 && layout.slice p.table g.ty then {
+    let addr = read f s base PTR
+    if op.op == input.SET_GLOBAL then {
+      let value = take s
+      return holder.store_part f s p addr g.ty value s.extra[s.count]
+    }
+    return holder.load_part f s p addr g.ty
   }
   let dynamic = layout.dynamic p.table g.ty
   if op.op == input.INIT_GLOBAL || op.op == input.SET_GLOBAL then {

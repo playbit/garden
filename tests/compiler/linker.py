@@ -319,13 +319,16 @@ def check(peer):
         image, table = compare(peer, target, path, files, page)
         other, _ = compare(peer, web, path, web_files, web_page, web=True)
         assert image[20:56] != other[20:56]
-        if row["status"] == "ran" and suite.restart(row["expected"]):
+        if name in suite.MIGRATIONS:
+            (DIR / f"{name}.bin").write_bytes(image)
+        elif row["status"] == "ran" and suite.restart(row["expected"]):
             binary = DIR / f"{name}.bin"
             binary.write_bytes(image)
             suite.boots([binary, binary], row["expected"])
         elif row["status"] == "ran":
             addr, size = table["cell_main"]
             suite.output(run(name, image), row["expected"], (addr, addr + size))
+    suite.upgrade({name: [DIR / (name + ".bin")] for name in suite.MIGRATIONS})
     print("N6 flat links per profile", counts["linked"] + counts["ran"], "ran on Mac", counts["ran"],
           "outside the accepted subset", counts["unsupported"])
 

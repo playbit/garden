@@ -2282,7 +2282,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 if (!id)
                     return false;
                 uint32_t t = ck->defs[w->globals[id - 1]].type;
-                uint32_t dest = global_slot(w, id);
+                uint32_t dest = ck->types[t].kind == TY_SLICE ? 0 : global_slot(w, id);
                 return (dest ? place_value(w, e->b, dest) : value(w, e->b, t, false))
                     && record(w, e, SET_GLOBAL, wire_type(w, t), id, 0);
             }
@@ -2504,8 +2504,8 @@ static bool collect_globals(struct writer* w) {
             uint32_t ns = ck->u->nodes[def->node].b;
             if (ns && !(ck->gnodes[w->graph[0]].reads & storage_mask(ck, ns)))
                 continue;
-            uint32_t scalar = type_scalar(ck, def->type);
-            if (ns || (!type_is_numeric(scalar) && scalar != TY_BOOL))
+            const struct tinfo* info = tinfo_get(w->st, def->type, 0);
+            if (ns || info->shape >= SH_SIZED || info->has_obj)
                 return false;
         }
         if (w->nglobals == GLOBALS || wire_type(w, def->type) == UNSUPPORTED)
@@ -2522,15 +2522,16 @@ static bool global_layout(struct writer* w) {
         const struct node* e = &ck->u->nodes[def->node];
         uint32_t           tok = def->tok;
         if (def->kind == D_PERSIST) {
-            /* Scalar roots in this program's own namespace have a
-             * one-byte schema. The key is relative to the program. */
+            /* A fixed root keeps the full structural schema alongside
+             * the key, which is relative to the program. */
             char    key[DEF_STR_MAX];
             uint8_t schema[SCHEMA_BYTES_MAX];
             root_key(ck, w->globals[i - 1], key);
             w->statement = 3;
-            if (shape_write(ck, def->type, schema) != 1
-                || !record(w, e, GLOBAL, wire_type(w, def->type), i, schema[0])
-                || !text(w, e, NAME, STR, (const uint8_t*)key, (uint32_t)strlen(key)))
+            uint32_t length = shape_write(ck, def->type, schema);
+            if (!length || !record(w, e, GLOBAL, wire_type(w, def->type), i, global_slot(w, i))
+                || !text(w, e, NAME, STR, (const uint8_t*)key, (uint32_t)strlen(key))
+                || !text(w, e, MESSAGE_SCHEMA, STR, schema, length))
                 return false;
             continue;
         }
