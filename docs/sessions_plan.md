@@ -17,8 +17,8 @@ session](source.md#4-the-graph) holds a draft of code independently.
 
 [Sketch](../src/sketch.g) already commits its buffer of ordered segments
 on lift or when full. [Run it again](running.md#sketch) under the same
-application label and it replays the drawing. Today two drawings made
-with the same entry and ref need a way to select different data. The
+application label and it replays the drawing. [Named drawings](#local-sketch-interface)
+select separate files for the same entry and ref. The
 [two-view fixture](../src/tests/sketch_demo.g) already lets a client
 leave and rejoin a shared history, held there in disposable memory.
 
@@ -115,6 +115,40 @@ flowchart LR
     F -->|"duplicate committed revision"| C["Private copy · FileRef B"]
     L["Alias"] -->|"resolve target under caller's grant"| F
 ```
+
+## Local Sketch interface
+
+[Sketch](../src/sketch/file.g) stores a `garden.sketch` file. Version 1
+starts with byte 1 and 32 bytes of entry source hash. The remaining bytes
+are up to 65,536 ordered ten-byte segments. Each holds four little-endian
+16-bit coordinates (x, y, x1, y1), then one byte each for radius and ink.
+The file length determines the count. The [test caller](running.md#named-sketch-drawings)
+exercises this interface independently of Home.
+
+1. Retain the exact source closure of `sketch.named` before creating
+   a drawing. Use `sketch.file.create (ref s) path hash id` for exclusive
+   creation or `sketch.file.open (ref s) path` to resolve a name.
+   Keep a fresh `std.fs.RequestId` from `sketch.file.request ()` for creation.
+   If its reply is lost, use `std.fs.recover` with that ID under the same grant.
+   Both return a filesystem status and a `sketch.file.Record`.
+   On success use `record.target` for identity and `record.entry` to prepare the view.
+   Stop if the pinned program is unavailable or incompatible.
+2. Pass a dedicated session rooted at the resolved file to
+   `sketch.file.start session record`. It returns a status and optional
+   owner after rechecking the selection and validating every segment.
+   Serialize opens by the full target in the launcher. Concurrent writers
+   can conflict. A rename changes the expected revision.
+3. Give the view `sketch.View { out, inbox, subscription }`, using
+   the scene endpoints and `sketch.drawing.open (ref owner.book) false`.
+   Keep the owner in the launcher. The same ordered stream serves both
+   replay and edits.
+4. After lift and before closing, `sketch.file.check (ref owner) None`
+   waits for accepted saves. Compare `live` with `saved.count` and check
+   `status`. Keep the owner alive on failure. Supply `Some freshSession`
+   for the same grant to retry the last lift or full page. A lost close
+   reply first triggers receipt recovery. A conflict leaves the working
+   strokes available through the stream and keeps the old base revision.
+   Dropping the book ends the owner and discards any unsaved edits.
 
 ## File operations in Home
 
