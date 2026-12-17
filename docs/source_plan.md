@@ -101,46 +101,57 @@ Refuse an unsupported contract.
 
 ### Preparing the selected function
 
-**Target for G4 and milestone 13.** Open [Sunday Morning](sharing_plan.md#opening-software-received-from-another-garden)
-in an unchanged Home. Preparation makes the exact opener available to
-an ordinary typed `spawn prog`. Keep the source selection alongside the
-program value for inspection and saving. The value alone identifies code.
+**G4 and milestone 13.** Open [Sunday Morning](sharing_plan.md#opening-software-received-from-another-garden)
+in an unchanged Home. Resolve the source once and keep the
+[prepared program](system.md#prepared-programs) through ordinary typed
+spawn. Retain the same result longer to boot it or start it offline.
 
 ```mermaid
 flowchart LR
-    H["G launcher"] -->|"Entry source hash H and expected contract"| S["Source"]
-    S -->|"Check declaration against H even on hits"| K["Build cache · code P and toolchain T"]
-    K -->|"Miss"| C["Compile from the selected closure"]
-    C -->|"Verified executable B"| A["Hold selected executable and dependencies"]
-    K -->|"Verified hit"| A
-    A -->|"Authorized reference for typed spawn"| H
-    H -->|"OpenFile with selected revision and scoped access"| M["Music Box"]
+    H["Entry H and expected declaration"] --> S["Check selected source or reuse verified evidence"]
+    S -->|"Code P and toolchain T"| K["Reuse or build from this snapshot"]
+    K -->|"Exact bindings and dependencies"| A["Hold prepared program"]
+    A -->|"For an opener"| M["Start Music Box with scoped OpenFile"]
+    A -->|"For a root"| B["Retain for boot on this instance"]
 ```
 
-1. **Ordinary startup works.** The [Home walkthrough](../tests/home-drawings.py)
-   starts the named volume and the opener without preloads. Declaration
-   probes have their own boot. [Measurements](measurements/retained-launch.md)
-   separate a cold build, a repeat spawn and offline restarts with
-   persistent and volatile cache keys.
-2. **Keep the exact selection through a miss.** Today's [pinned hash
-   query](source.md#sharing-source-by-hash) returns the argument
-   declaration's source hash and the function's code hash P. A later
-   [spawn miss](source-build.md#where-a8g-and-g2-meet)
-   can ask for P alone. [Source](../apps/source.c) may then search pins,
-   main, drafts and old commits. Compare reusing the [pinned build](source-build.md#selecting-a-runtime)
-   while the closure is selected. Check the exact declaration the caller
-   expects even when two revisions share P. Reuse the authenticated
-   cache and keep executable bytes out of Home.
-   A warm open should run no compiler jobs. Preserve callers that only know P.
-3. **Prove the handoff.** Exercise collection between preparation and
-   spawn. Keep the selected executable available or retry from H.
-   Check executable admission separately from declaration identity.
-   Preserve the current view on preparation failure. Try this in the
-   ordinary desktop startup path without a special application boot list.
+**Today.** The [Home walkthrough](../tests/home-drawings.py) starts
+the named volume and opener without preloads. The [pinned query](source.md#sharing-source-by-hash)
+returns the argument declaration's source hash and P. On a later
+[spawn miss](source-build.md#where-a8g-and-g2-meet) only P may reach
+[Source](../apps/source.c), which can search pins, main, drafts and
+old commits to rediscover the function Home just chose.
 
-Preparation describes a result. First try composing existing operations
-without adding a public API, a second executable store or a session-only
-build path.
+### Three parallel experiments
+
+Use disposable prototypes. Agree on what stays fixed through a start.
+Defer a public API, new stored format and changes to the boot ABI.
+
+1. **What must persist?** Start with a flat table of reachable P to B
+   bindings and an entry. Compare retaining immutable versions of the
+   [authenticated rows](store.md#the-binary-cache) and linking immutable
+   child results. Reuse existing dependency and content information.
+   If hashing a selection, include the format, entry, unambiguous
+   bindings and required content in canonical order. Change one worker
+   in a desktop and a small map. Count bytes read, written, shared,
+   transferred and held by one surviving child, including unrelated
+   siblings. Measure cold boot. Replace cache rows, collect, remove
+   access to the build service and its cache key and boot both retained
+   choices. Reject incomplete or conflicting selections.
+2. **What must stay live?** Give Bedrock an already verified choice
+   and run the [catalog removal tests](#retiring-the-executable-catalog).
+   Use existing builds in memory. Establish ownership across spawn,
+   abandonment, parent exit and delayed child start independently of
+   the durable encoding.
+3. **What can a warm open skip?** Keep the verified relation from H to
+   declaration, P and prepared result. On a miss try the [pinned build](source-build.md#selecting-a-runtime)
+   from that same snapshot. On reuse still check the live pin, caller's
+   authority, expected declaration and target. Aim for zero full graph
+   walks and compiler jobs on warm reopen. Compare [cold, warm and
+   offline launches](measurements/retained-launch.md) under both key
+   policies. Move main, change only a comment, drop the pin, supply
+   the wrong declaration and collect between preparation and start.
+   Keep the old view on refusal. Preserve callers that know only P.
 
 ### Acceptance
 
@@ -178,10 +189,11 @@ provider registry or protocol identifier scheme is needed for this trial.
 
 Implement [executable lifetime](system.md#executable-lifetime) alongside
 [G4 desktop launches](#remaining-work).
-Keep the [current binding rules](source-build.md#where-a8g-and-g2-meet),
-including refusal of conflicting bytes for a bound P. Account for the
-cost of preserving that rule after eviction. Reconsider its duration
-separately if it requires remembering every past launch.
+Baseline the [current one-binding rule](source-build.md#where-a8g-and-g2-meet).
+Always refuse conflicting bytes for P within one selection. Test whether
+separately approved selections can coexist with different B for the same
+P. Audit every lookup by P alone, including a program received as data,
+before narrowing the rule. Never substitute one selection for another.
 
 **Correctness test.** Keep a parent alive with a prepared child it
 has yet to start. Run 30 distinct other revisions in succession, collect
@@ -330,8 +342,8 @@ flowchart LR
 ```
 
 1. **Prepare.** Resolve the reviewed entry once. Use [ordinary preparation](#preparing-the-selected-function)
-   and retain the exact build, first cell, children and assets through
-   collection. Verify the Source bytes and keep the first cell readable
+   and retain the exact root and dependencies through collection.
+   Verify the Source bytes and keep the foundation's first cell readable
    before any service starts. Require approval to replace the observed trial.
    A ref move cannot change the candidate. Leave the next boot alone.
 2. **Choose.** Only the installed boot owner writes the selection.
@@ -372,8 +384,9 @@ separate approval.
    Keep the native Source pin in the desktop during this experiment.
    Check privileged recipients independently.
    Show that each launch keeps the intended Bedrock through readiness.
-2. Prototype an immutable prepared system retained like a program.
-   Compare today's three blocks and separate previous header with small
+2. Retain H and the [ordinary prepared program](system.md#prepared-programs)
+   for each root. Keep the first cell with its foundation. Compare
+   today's three blocks and separate previous header with small
    references to selected, confirmed and previous builds plus the attempt
    count per retained foundation. Keep a prepared but unselected build
    alive through review, collection and offline return. Release abandoned
@@ -396,6 +409,7 @@ working during the switch. Freeze the desktop `Services` record.
 | The running owner chooses the reviewed build and acknowledges it before restart | Routine activation boots, activation-specific receipt and retry logic, and gateway polling for confirmation as each caller moves |
 | The installed Garden can [prepare a missing root](system.md#reusable-boot-media) on demand and cold boot with an asset absent from the image | [Mac composition of preparation VMs](../host/macos/cli/sourceboot.swift) and the requirement to ship the full compiler and asset bundle in ordinary boot. Keep first setup and independent recovery reachable. |
 | G callers [launch and reopen](system.md#replace-a-view) packaged clients and `garden start … client` across display loss | C init's desktop snapshot, stop-all loop, client replay and dependence on [global exits](cells_plan.md#23-retire-global-exit-reporting) for these clients. Keep shared filesystem recovery. |
+| The launcher keeps the checked H through admission | Repeated closure walks and history searches for an already selected function |
 | Managed and offline starts hold [verified program references](#retiring-the-executable-catalog) | Publication copies, privileged resolution and the boot-wide executable table |
 | The installed G first cell delivers restricted grants directly and the desktop wires its own services | Special desktop handoffs, role lines for new boots, obsolete fixtures and finally [C init](../apps/init.c) |
 

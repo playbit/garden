@@ -289,6 +289,40 @@ Spawning `home` beneath `#system` and independently starting
 the chain across [replacement](source.md#replacing-an-app), recovery and
 rollback. Never reconstruct it from the printed name.
 
+## Prepared programs
+
+**G4 design.** I prepare Music Box today. Tomorrow its author changes
+the export worker and my compiler changes. When I open the saved build
+and export for the first time, I get the worker I prepared yesterday.
+The same rule applies to a root chosen for the next boot.
+
+A **prepared program** selects an entry and one exact executable for
+each code identity reachable through statically known starts. Follow
+direct binary references by digest. Include the runtimes and assets
+required by those images. Use the compiler's checked edges and the
+images' verified bindings. A child selects its part of the same graph.
+No start in that graph needs to ask what a cache key means today.
+For example, an [image header](source-build.md#selecting-a-runtime)
+already names its runtime R by digest. Retain R through that edge.
+The missing information for a worker named only by code is which
+binary to use.
+
+| Question | Answer |
+|---|---|
+| What did I choose? | Keep the exact entry source hash H alongside the prepared result for **Show Source**, declaration checks and repeat selection. |
+| What can G pass around? | A typed `prog` carries the 32-byte code hash P. Two source revisions may share P. |
+| What can I reuse? | The [default build cache](source-build.md#selecting-a-runtime) looks up P and toolchain T. A hit is a candidate for preparation. |
+| What will run? | The selected binding of each P to B, the SHA-256 of its executable bytes. [Equal P can yield different bytes](lang.md#the-two-hashes). Rebuilding or evicting a cache row cannot change a retained choice. |
+
+Keep evidence of who checked the source, target, toolchain and result
+separate from the reusable content. Bind approval to the exact choice,
+including dependencies. Arguments, grants, data names, placement and
+boot attempts belong to the caller or installation. Use one result for
+an ordinary launch, [offline boot](#booting-a-staged-system-offline) and
+[transfer](sharing_plan.md#reusing-a-build-from-another-machine).
+[Compare representations](source_plan.md#three-parallel-experiments)
+before choosing a stored encoding.
+
 ## Executable lifetime
 
 **Design target for G4.** A program is a value. Its executable is a
@@ -307,8 +341,9 @@ even if every disposable build is evicted.
 | What I have | What it keeps |
 |---|---|
 | Source hash H or typed `prog` value P | An identity. Copying either creates no pin, grant or allocation for executable bytes. |
-| A prepared launch | The verified image B selected for this start, its runtime, asset bindings and access to required dependencies until admission or abandonment. |
-| A running cell | Its own references for as long as it runs. A child can outlive its parent. |
+| A prepared launch | A reference to the [exact selection](#prepared-programs) until admission or abandonment. |
+| A running cell | Its own image and access to its dependencies for as long as it runs. A child can outlive its parent. |
+| A retained choice | The selected closure through collection and restart, even after the last cell exits. Release it when its last owner lets go. |
 | A resident cache entry | An optional reference for reuse. Eviction drops only that reference. |
 
 ```mermaid
@@ -326,12 +361,11 @@ sequenceDiagram
     L->>L: Release temporary reference
 ```
 
-Keep ordinary `spawn prog` syntax and the 32-byte code identity. A
-system that supports dynamic lookup can supply a resolver over an
-ordinary Channel. A fixed system can supply its verified dependencies
-at startup and close the initial reader. Neither requires publishing
-images into a machine-wide table. A caller with H keeps that selection
-for inspection and saving. Two source revisions can share P.
+Keep ordinary `spawn prog` syntax. Sending P as data carries no
+selection. Use the receiver's prepared binding for P. For a P outside
+that set, ask a supplied resolver over an ordinary Channel or report
+unavailability. A fixed system can close the initial reader at startup.
+Neither path requires publishing images into a machine-wide table.
 
 **Preparation** binds a trusted result to the exact immutable bytes.
 Freezing caller-written Memory alone cannot authorize execution under a
@@ -342,13 +376,10 @@ the two [refusal rules](#two-ways-to-start-a-program) and the argument
 evaluated before any wait. Abandoned replies and refused starts release
 temporary references through ordinary ownership.
 
-**Collection** preserves access to the build dependencies of live and
-prepared programs, including a child first started after its parent's
-source session is gone. Follow the existing authenticated edges under
-the parent's toolchain. A staged system has its own exact local closure.
-An available child need not occupy RAM before use. A program received as
-data can still fail to resolve. The mere presence of a hash in a file
-or message makes no promise of availability.
+**Collection** follows authenticated dependencies from these owners.
+A child must still start after the source session is gone. Its bytes
+need not occupy RAM before use. A hash in a file or message makes no
+promise of availability.
 
 ## Who owns the argument
 

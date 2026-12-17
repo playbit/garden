@@ -113,6 +113,53 @@ copy, move the author's ref, disconnect the author and restart the
 recipient with a cold executable cache. Reopen the saved edit. **Show
 Source** and **Open** must still select the same function. Repeat warm.
 
+## Reusing a build from another machine
+
+**Target.** My Mac [prepares the map ahead of time](lang_plan.md#where-to-compile)
+and publishes the result to storage I authorize. I close the laptop.
+RPi5-a starts that revision without a local compiler or a call to the Mac.
+
+```mermaid
+flowchart LR
+    M[Authorized Mac] -->|Upload missing content| S[Retained storage]
+    M -->|Publish checked result last| S
+    P[RPi5-a] -->|Entry H, target and recipe| S
+    S -->|Build evidence and missing bytes| P
+    P -->|Verify, admit and retain locally| R[Available offline]
+```
+
+1. **Find a candidate.** A device that knows only the entry source
+   hash H need not compute P first. Look up H for the requested target
+   and build recipe. A caller already holding an approved exact result
+   can skip discovery. The result names the [same prepared program](system.md#prepared-programs)
+   used locally. Retain the result and all promised content somewhere
+   reachable while the builder sleeps.
+2. **Check the association.** Require local approval of the exact
+   result or verifiable evidence from a builder authorized for this job.
+   Cover H, the checked declaration and P, target ABI, toolchain, runtime
+   and the complete selection. Check against the actual request. A
+   payload hash verifies bytes. It cannot establish what source was built.
+   Keep the [private cache](store.md#the-binary-cache), its authentication
+   key, grants and boot choice local.
+3. **Fetch only what is missing.** Try the [source transfer](source-pack.md)
+   inventory pattern. Today's source protocol does not distribute builds.
+   For content approved for public storage, B and length determine the
+   [public Blob ID](../tools/blobid.py) by hashing the v1 descriptor with
+   zero times. B itself hashes the payload. Keep private content within
+   its authorized storage and access policy.
+4. **Admit locally.** Verify received bytes and bindings, check the
+   installed foundation and use ordinary typed admission. Retain the
+   complete result before promising offline use without a compiler.
+   Keep source for inspection and rebuilding. An interrupted transfer,
+   stale answer, missing worker or incompatible runtime leaves the
+   working selection alone. Retry or build from approved inputs.
+
+Compare local build, remote build on demand and a prebuilt hit. Stop
+the Mac before the first hit, then disconnect storage before reboot.
+Start a delayed worker. Change just that worker and count transfers of
+unchanged dependencies. Refuse an unapproved result even with valid
+content hashes.
+
 ## Two people drawing together
 
 The first [shared session](project.md#the-vision) should let a friend
