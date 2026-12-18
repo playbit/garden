@@ -376,9 +376,20 @@ change. A boot line may enroll eight targets. The combined catalog holds up to
 resolve a miss, waits on its own reply channel, then uses the ordinary
 `CELL_SPAWN` admission path. Init supplies the verified binary and any
 frozen blob Memory through `PROGRAM_PUBLISH`. A published image, including
-its trailer, is at most 2 MiB. This bounds Bedrock's hash and
-duplicate comparison under the lock. The cache and direct starts can
-handle larger images.
+its trailer, is at most 4 MiB. The cache and direct starts can handle larger images.
+
+Init's READ handle pins the frozen image while its task is stopped.
+Only init can publish. The boot catalog holds any prior image until shutdown.
+Bedrock checks the interface and lengths under the lock, then releases it
+to hash the bytes and compare a duplicate in full. It checks ownership
+and the binding again before installing assets or exposing the entry.
+
+```mermaid
+flowchart LR
+  A[Check init and frozen image] -->|Pinned bytes| B[Hash and compare outside lock]
+  B -->|Reacquire lock| C[Check owner and binding]
+  C --> D[Return existing slot or install once]
+```
 
 **Explicit source build.** `garden src build tests.hello.main` resolves
 the name at `main` and holds that graph snapshot through the reply. An
