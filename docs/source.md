@@ -807,7 +807,7 @@ root cannot increase its grants.
 | Boot | First cell | What chooses the programs |
 |---|---|---|
 | Packaged (v2) | [C init](../apps/init.c) | The role line. Home owns the display unless an explicit compositor does. |
-| Source (v3), `wchan int` | C init | The G root may request desktop services once before sending `1` for readiness. Without services init answers PING and HALT. |
+| Source (v4, previously v3), `wchan int` | C init | Each service receives its own [reachable selection](system.md#booting-a-staged-system-offline). The G root may request desktop services once before sending `1` for readiness. Without services init answers PING and HALT. |
 | Source (v3), [startup record](system.md#two-handoffs-and-one-confirmation) | [G bootstrap](../src/sys/bootstrap.g) | The [offline root](system.md#booting-a-staged-system-offline) starts children from the staged catalog. No agent service. |
 
 ### Initial grants and tests

@@ -393,13 +393,13 @@ the local Source digest, using the private image it verified before
 granting the compiler. A pushed artifact alone cannot qualify. The slot
 pins the content hash directly. The G root can [request that service](source.md#8-init-and-the-root-function)
 on a later boot. The compiler grant requires fresh verification on that
-boot. Only G targets with checked trailers enter Bedrock's child-spawn
-catalog.
+boot. A content Image in the managed selection carries no startup
+interface. Only a G entry with a verified trailer can start a child.
 
 **Limits.** A managed selection can name 64 entries, one per bit in a
 direct index mask. Each executable including its trailer or content
 object fits in 4 MiB. The cache and direct starts can handle larger images.
-The boot line still enrolls up to eight targets. Boot publication through
+The boot line still enrolls up to eight targets. Legacy publication through
 `PROGRAM_PUBLISH` retains up to 32 immutable targets until shutdown and
 rejects conflicting bindings for a code hash. Managed selections use
 charged objects outside those slots and can choose different B for one P.

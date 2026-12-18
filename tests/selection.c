@@ -52,6 +52,22 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(!selection_bind(&s, 0, binary, &edges[2], 1));
     cell_assert(selection_bind(&s, 1, other, NULL, 0) == INIT_E_BUILD);
 
+    /* A service inherits only its subgraph. Reorder the shared content
+     * leaf ahead of its parent and keep the back edge to the service. */
+    booted.count = booted.bound = 4;
+    for (uint32_t i = 0; i < 4; i++) {
+        booted.entries[i].code[0] = (uint8_t)i;
+        booted.entries[i].kind = i == 2 ? BUILD_CONTENT : BUILD_CODE;
+    }
+    booted.entries[0].direct = 6;
+    booted.entries[1].direct = 12;
+    booted.entries[3].direct = 6;
+    service_selection(1, &s);
+    cell_assert(selection_complete(&s) && s.count == 3);
+    cell_assert(s.entries[0].code[0] == 1 && s.entries[0].direct == 6);
+    cell_assert(s.entries[1].kind == BUILD_CONTENT && !s.entries[1].direct);
+    cell_assert(s.entries[2].code[0] == 3 && s.entries[2].direct == 3);
+
     /* Fill the last slot, then add one new identity. */
     selection_begin(&s, root);
     for (uint32_t i = 0; i < SYS_SELECTION_MAX; i++)

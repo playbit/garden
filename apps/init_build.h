@@ -124,15 +124,7 @@ struct build_mark {
 };
 static struct build_mark marks[MARKS_MAX];
 static uint32_t          mark_count;
-static uint8_t           published[SYS_PROGRAMS_MAX][32];
-static uint32_t          published_count;
-static int               catalog_names(const uint8_t hash[32]) {
-    for (uint32_t i = 0; i < published_count; i++)
-        if (!memcmp(published[i], hash, 32))
-            return 1;
-    return 0;
-}
-static int marked(const uint8_t* key, uint32_t len) {
+static int               marked(const uint8_t* key, uint32_t len) {
     for (uint32_t i = 0; i < mark_count; i++)
         if (marks[i].len == len && !memcmp(marks[i].key, key, len))
             return 1;
@@ -236,8 +228,7 @@ static int64_t mark_cache(struct kv* s, int64_t t) {
             return SYS_E_FULL;
         struct build_metadata m;
         if (c.key_len == COMPILED_KEY && authenticated(c.key, c.value, c.value_len, &m)
-            && (((rooted(c.key + 1) || catalog_names(c.key + 1))
-                 && !memcmp(c.key + BINARY_KEY, active_toolchain, 32))
+            && ((rooted(c.key + 1) && !memcmp(c.key + BINARY_KEY, active_toolchain, 32))
                 || running_binary(m.binary)))
         {
             if (!mark_key(c.key, c.key_len))
