@@ -83,6 +83,45 @@ fn packed_source input str, tx wchan arr byte = {
   sendbytes tx out[0..size]
 }
 
+fn syntax data str, tx wchan arr byte = {
+  use sys.compiler.parse sys.compiler.lex
+  var u = lex.Unit { }
+  let why = lex.scan u data
+  var header = arr 4 byte
+  if why.len > 0 then {
+    store header 0 (u32 why.len)
+    try send tx (copy header[0..4])
+    try send tx (copy why)
+    return
+  }
+  var p = parse.Parser { }
+  var input = parse.Input { data, u.tokens[0..u.tokens.len] }
+  parse.file p input
+  if p.fault != parse.OK then {
+    let message = parse.diagnostic p input
+    sendbytes (clone tx) message[0..message.len]
+    return
+  }
+  try send tx (copy header[0..4])
+  let size = 8 + 28 * p.nodes.len
+  let mem = try memcreate ((size + 4095) / 4096 * 4096)
+  let out = try map mem
+  store out 0 p.first
+  store out 4 p.comments
+  for i in 0..p.nodes.len {
+    let n = p.nodes[i]
+    let j = 8 + 28 * i
+    store out j (u32 n.kind)
+    store out (j + 4) n.token
+    store out (j + 8) n.a
+    store out (j + 12) n.b
+    store out (j + 16) n.c
+    store out (j + 20) n.d
+    store out (j + 24) n.next
+  }
+  sendbytes tx out[0..size]
+}
+
 fn main port cap Mailbox = {
   let tx, rx = std.mailbox.split arr byte port
   var stream = direct_link.Input { rx = rx }
@@ -101,7 +140,7 @@ fn main port cap Mailbox = {
     let frozen = clone mem
     drop mem
     let bytes = map slice byte frozen
-    if n >= 36 && load u32 bytes 0 == 0xffffffff then packed_source bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
+    if n >= 36 && load u32 bytes 0 == 0xffffffff then packed_source bytes[4..n] (clone tx) else if n >= 4 && load u32 bytes 0 == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }
