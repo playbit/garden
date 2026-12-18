@@ -68,6 +68,19 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_assert(s.entries[1].kind == BUILD_CONTENT && !s.entries[1].direct);
     cell_assert(s.entries[2].code[0] == 3 && s.entries[2].direct == 3);
 
+    /* An unrelated installed range must not consume a binding for a
+     * retained manifest. A match can be after a local payload. */
+    uint8_t                    descriptor[64] = { 0 };
+    struct cell_asset_entry    range = { .length = CELL_ASSET_DESCRIPTOR | 42, .blob = { 3 } };
+    struct sys_asset_slot      slots[2] = { { .blob = { 1 } }, { .blob = { 2 } } };
+    struct cell_asset_manifest manifest = { (const uint8_t*)slots, 2 };
+    catalog = (struct cell_asset_catalog){
+        .entries = (const uint8_t*)&range, .payload = descriptor, .count = 1
+    };
+    cell_assert(!has_installed_range(&manifest));
+    range.blob[0] = 2;
+    cell_assert(has_installed_range(&manifest));
+
     /* Fill the last slot, then add one new identity. */
     selection_begin(&s, root);
     for (uint32_t i = 0; i < SYS_SELECTION_MAX; i++)
