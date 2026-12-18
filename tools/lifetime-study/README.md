@@ -145,7 +145,8 @@ The fields of each `MANAGED` record are, in order,
 * total seal, hit and selection time, and longest preparation call in ns,
 * init Memory bytes, charged objects, handles, total held bytes and bytes per object.
 
-Times cover the operation under the lock. They exclude lock acquisition,
-the common dispatch and the caller's wait. Peak backing counts each
+Times span the operation after the initial lock acquisition. A seal includes
+[hashing outside the lock and reacquiring it](../../docs/measurements/managed-verification.md).
+They exclude common dispatch and the caller's wait. Peak backing counts each
 retained image once. It excludes mappings, staging, private asset tables
 and the table objects. Check those against the init share at each checkpoint.
