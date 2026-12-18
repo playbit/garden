@@ -72,7 +72,8 @@ type FieldPath = rec next int, end int, base int
 -- Derive every attachment position from a validated record layout.
 -- Each role takes two bits, writer, reader or opaque capability.
 -- Add a third bit only for an optional handle after its tag.
--- A bare optional Memory has a tag, followed by one opaque handle.
+-- A bool beside a required handle has the same layout as an option.
+-- Only the checked optional type makes that bool a presence tag.
 fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
   if x.imm <= 0 || x.imm >= TYPE_RADIX * 0x100000 then return false
   let ty = x.imm % TYPE_RADIX
@@ -92,7 +93,7 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
     } else if item.shape != 2 then return false
   } else if layout.dynamic t ty then return false
   var shape = x.imm / TYPE_RADIX
-  if shape >= 5 && shape <= 7 && item.count == 2 && item.size == 16 && t.fields[item.first].ty == BOOL && t.fields[item.first + 1].ty == CAP then {
+  if shape >= 5 && shape <= 7 && item.optional && t.fields[item.first + 1].ty == CAP then {
     slots[0] = 8 + shape
     return true
   }
@@ -114,7 +115,7 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
     var offset = path[d].base + f.offset
     var kind = shape % 4
     if f.ty != CAP then {
-      if child.kind == layout.RECORD && child.count == 2 && child.size == 16 && t.fields[child.first].ty == BOOL && t.fields[child.first + 1].ty == CAP then {
+      if child.optional && t.fields[child.first + 1].ty == CAP then {
         offset = offset + 8
         kind = kind + 4
       } else if child.kind == layout.RECORD && !child.flat && (!layout.dynamic t f.ty || packed && child.shape == 2) then {

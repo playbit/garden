@@ -80,6 +80,10 @@ fn forward p cap prog0, tag byte = {
   assert try await child == 0
 }
 
+-- A false flag beside a required Program is not an absent option.
+type Offer = rec flag bool, target cap prog arr byte
+type Envelope = rec offer Offer
+
 fn main input Startup = {
   var q = input
   let offers, inbox = channel cap prog std.open_file.OpenFile
@@ -106,8 +110,8 @@ fn main input Startup = {
   yield ()
   drop task
   if send writer (encode (int 42)) then panic "reader leaked"
-  let sendend, receiveend = channel cap prog arr byte 1
-  try send sendend (take q.abandoned)
+  let sendend, receiveend = channel Envelope 1
+  try send sendend Envelope { Offer { false, take q.abandoned } }
   drop receiveend
   -- Check release before this cell exits and closes its entire table.
   try send q.reached 1320
