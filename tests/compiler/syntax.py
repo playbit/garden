@@ -80,10 +80,14 @@ def boundaries(peer):
     # the original C parse before consulting either formatter.
     for expr in ("T { a = (await x), b = y }", "(await a), b", "1 + (await a), b",
                  "await (await a), b", "select { send X ({ 1 }) ok => 2 }",
-                 "select { send ns.X ({ x = 1, }) ok => 2 }", "(1ms).value",
-                 "(1.5@lib.ms).value", "g { x = (if c then a else b), }",
+                 "select { send ns.X ({ x = 1, }) ok => 2 }", "1ms .value",
+                 "1.5@lib.ms .value", "!" * 63 + "1ms .value",
+                 "({ x = 1, })", "({ x = 1, y = 2 }).x + 1, b", "g { x = (if c then a else b), }",
                  'g { x = "' + "s" * 100 + '", }', "loop { x = 1, }"):
         source = ("fn f = " + expr + "\n").encode()
+        if expr == "1ms .value":
+            old = struct.pack("<I", 0xfffffffe) + b"fn f = (1ms).value\n"
+            assert rendered(test.exchange(peer, old, 1 << 20))[0] == source
         path = test.BUILD / "input.g"
         path.write_bytes(source)
         _, original = rendered(subprocess.check_output([test.BUILD / "syntax", path]))

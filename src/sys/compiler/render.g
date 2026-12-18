@@ -9,6 +9,7 @@ type Source = rec
 type Output = rec
   size int,
   column int,
+  body_start int,
   multi bool,
   overflow bool,
   bytes buffer byte
@@ -509,7 +510,8 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
 fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
   let n = s.nodes[int f.id]
   let step = f.step
-  if step == 0 && parens s f n then {
+  let leading = o.size == o.body_start && n.kind == parse.Construct && n.flags == 1
+  if step == 0 && (leading || parens s f n) then {
     write o "("
     f.parens = true
     f.flags = f.flags & WRAP
@@ -534,9 +536,7 @@ fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
       f.step = step + 1
       if step == 0 then {
         if n.kind == parse.At then write o "at "
-        let base = s.nodes[int n.a]
         let need = match n.kind {
-          parse.Field => if (base.kind == parse.Integer || base.kind == parse.Decimal) && base.a != 0 then ATOM + 1 else ATOM
           parse.Binary => level s n
           parse.Range => level s n + 1
           parse.Assign => 0
@@ -546,6 +546,8 @@ fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
       } else if step == 1 then {
         match n.kind {
           parse.Field => {
+            let base = s.nodes[int n.a]
+            if (base.kind == parse.Integer || base.kind == parse.Decimal) && base.a != 0 then write o " "
             write o "."
             token o s n.token
           }
@@ -666,6 +668,7 @@ fn file o ref Output, s ref Source, stack ref Stack, first u32, tail u32 = {
     let value = head o s d
     if value != 0 then {
       write o " = "
+      o.body_start = if d.kind == parse.Function then o.size else -1
       body o s stack value
     }
     newline o 0
