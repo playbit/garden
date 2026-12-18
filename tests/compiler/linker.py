@@ -204,7 +204,13 @@ def invalid(peer, target, files, page):
         copy = changed(data, 60, "H", count + extra) + data[pos:pos + 64] * extra
         return bundle(files[:i] + [copy] + files[i + 1:])
 
-    assert link(peer, target, source, padded(remaining), page) == link(peer, target, source, objects, page)
+    image = link(peer, target, source, objects, page)
+    assert link(peer, target, source, padded(remaining), page) == image
+    # Unreferenced globals (for example in sys.garden) must not
+    # shift the SDK's .bss addresses or __bss_end. Add four ints.
+    unused = b"".join(struct.pack("<4Hq", 71, 1, i, 1, 0) for i in range(1, 5))
+    extra = changed(source[:8] + unused + source[8:], 4, "I", (len(source) - 8) // 16 + 4)
+    assert link(peer, target, extra, objects, page) == image
     reject("bad ELF or section bounds", padded(remaining + 1))
     reject("bad linker request", writer=2)
     for broken in (page[:67], page[:-1], page + bytes(4096), changed(page, 0, "I", 0),

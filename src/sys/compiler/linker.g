@@ -432,6 +432,8 @@ fn enqueue l ref Link, i int = {
   }
 }
 
+-- G emits a single .bss, even when all global reads were
+-- eliminated. Like ELF section collection, keep it on use.
 fn mark l ref Link, objects str, obj ref arm64.object.File -> bool = {
   let entry = intern l "_start"
   let root = l.symbols[entry]
@@ -442,6 +444,10 @@ fn mark l ref Link, objects str, obj ref arm64.object.File -> bool = {
     let s = l.sections[l.queue[head]]
     head = head + 1
     for i in 0..s.count {
+      if s.rel == 0 && int obj.refs[i].symbol == arm64.GLOBALS then {
+        enqueue l l.globals
+        continue
+      }
       let id = targetid l s objects obj i
       if id == 0 then continue
       let sym = l.symbols[id]
@@ -449,7 +455,6 @@ fn mark l ref Link, objects str, obj ref arm64.object.File -> bool = {
       if sym.secid > 0 then enqueue l sym.secid
     }
   }
-  if l.globals != 0 then enqueue l l.globals
   l.sections[l.app].live
 }
 
