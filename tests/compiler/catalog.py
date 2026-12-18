@@ -11,7 +11,7 @@ ROOT = "tests.prog_spawn.main"
 PEERS = ("src.tests.ask.main", "src.tests.answer.main")
 LINKS = ("src.tests.compiler.link_peer.main", "lang.build_link_arr")
 MAILBOX = "lang.build_peer"
-GRANTS = ("src.tests.compiler.grants.main", "src.tests.llm_probe.main")
+GRANTS = ("src.tests.compiler.grants.main", "src.tests.compiler.grant_reader.main")
 WIDE = ("src.tests.compiler.boot_send.main", "src.tests.compiler.boot_recv.main")
 SESSION = "src.tests.compiler.session.main"
 FILES = {
@@ -204,7 +204,7 @@ def services(directory, versions):
                     continue
                 assert ": fault:" not in log and "bedrock: boot channel:" in log, log[-1600:]
                 assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
-                lines = re.findall(r"^(?:(?:ask|answer|llm_probe|last grant): .*|ack .*|nack|closed)$", log, re.M)
+                lines = re.findall(r"^(?:(?:ask|answer|grants|last grant): .*|ack .*|nack|closed)$", log, re.M)
                 assert lines == expected, (paths, lines)
                 print("typed boot peers", *paths, flush=True)
 
