@@ -209,7 +209,8 @@ fn confirm = {
     let i = files.attached origin.id
     let j = frame.index (frame.SHEET - i)
     position = if i >= 0 && j >= 0 then frame.stack[j] else frame.Window { }
-    files.trialrequest files.Update
+    dismiss ()
+    return files.trialrequest files.Update
   } else if phase == Keep then {
     let name = input[0..field.len]
     var valid = name.len > 0 && !data.same name "." && !data.same name ".."
@@ -467,6 +468,7 @@ fn outcome action files.Action, status std.fs.Status = {
     fs.Busy => "The drawing is still busy. Finish the stroke and review the update again."
     fs.Full => "Not enough space to update this drawing. Your trial is still available."
     fs.Denied => "You can no longer update this drawing. Your trial is still private."
+    fs.Unavailable => "The tested program is unavailable. Check its source and try again. Your trial is still private."
     _ => "Could not update the drawing. Check Personal and review the current program again."
   })
 }

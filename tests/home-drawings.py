@@ -255,6 +255,7 @@ def adopt(out, capture):
         garden("input", f"move {x+110} {row}", "down left", f"move {x+210} {row}", "up left")
         time.sleep(.25)
     session = "edit-private-pen-width"
+    tested = garden("src", "hash", session, "sketch.window.main").split()[0]
     new = "fn radius i int -> int = if i == 0 then 1 else if i == 1 then 6 else drawing.THICK\n"
     subprocess.run([BUILD / "garden", "src", "-n", NAME, "put", session, "sketch.client"],
                    input=new, text=True, check=True)
@@ -264,8 +265,13 @@ def adopt(out, capture):
     click("Cancel")
     wait('"Radius 3"')
     click("Update Cypress Bay...")
+    wait('"Update Session"')
+    # A prepared program can still run after the retained source is gone.
+    garden("src", "drop", tested)
+    assert garden("src", "status", tested).startswith("absent ")
     click("Update Session")
     wait('"Updated drawing"')
+    assert garden("src", "status", tested).startswith("on-demand ")
     wait(r'"Radius 5"[\s\S]*"Radius 5"')
     click("Discard...")
     click("Discard")

@@ -160,6 +160,8 @@ fn dispatch action Action = {
   }
 }
 
+-- The running trial can outlive its Source pin. Retain the exact
+-- tested opener again before the worker retires the original view.
 fn trialrequest action Action = {
   if busy then return
   offer = None
@@ -169,7 +171,9 @@ fn trialrequest action Action = {
   busy = true
   committed = false
   std.ui.again ()
-  dispatch action
+  if action == Update then {
+    if !real.queue real.AskOnDemand (-1) "" (fs.shared.hex trial.hash) "" then done (Some std.fs.Unavailable)
+  } else dispatch action
 }
 
 fn measure = {

@@ -1519,7 +1519,8 @@ sequenceDiagram
       C-->>H: Accept or refuse
     end
     H->>H: Review H, R and the affected drawing
-    H->>F: On confirmation replace R with the same body under H
+    H->>S: On confirmation retain H again for reopening
+    H->>F: Replace R with the same body under H
     F-->>H: Same file identity and a fresh grant
   else Keep as Copy
     H->>T: Drain input and save
@@ -1538,11 +1539,12 @@ after the reply and clears any interrupted copy before reusing its path.
 one local drawing. The review shows the original's latest saved picture,
 its current program, the tested hash and the branch head. The head is
 informational. Later edits cannot change the selected program. On
-confirmation Home drains the original view and checks the file identity,
-program, conflicts and reviewed save again. A changed save needs another
-review. A conditional replace publishes the tested hash and the original
-body together. Aliases still open that drawing. The new owner gets a
-fresh grant to it. If the view fails after publication, reopen the
+confirmation Home retains the tested hash again so the drawing can reopen
+even if the pin was dropped during the trial. It then drains the original
+view and checks the file identity, program, conflicts and reviewed save
+again. A changed save needs another review. A conditional replace
+publishes the tested hash and the original body together. Aliases still
+open that drawing. The new owner gets a fresh grant to it. If the view fails after publication, reopen the
 updated drawing from Drawings.
 
 The trial remains separate until discarded or kept as a copy. A kept
