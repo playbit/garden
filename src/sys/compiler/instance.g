@@ -67,7 +67,7 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
       continue
     }
     if whole && (x.kind == types.Slice || x.kind == types.View) then {
-      if y.kind != types.Fixed && y.kind != types.Bound && y.kind != types.Array && y.kind != types.Buffer && y.kind != types.View && (x.kind != types.Slice || y.kind != types.Slice) then return false
+      if !sized y.kind || x.kind == types.View && y.kind == types.Slice then return false
       work[top] = Pair { x.a, y.a }
       top = top + 1
       whole = false
@@ -316,8 +316,27 @@ fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 
   ty
 }
 
+fn through t ref types.Table, ty u32 -> types.Type = {
+  let x = t.items[int ty]
+  if x.kind == types.Ref then t.items[int x.a] else x
+}
+
+fn sized k types.Kind -> bool = k == types.Fixed || k == types.Bound || k == types.Array || k == types.Buffer || k == types.View || k == types.Slice
+
+-- Reading a stored link exposes a reference to the element.
+fn read_type t ref types.Table, ty u32 -> u32 = {
+  let x = t.items[int ty]
+  if x.kind == types.Link then return types.intern t types.Ref x.a 0
+  if x.kind == types.Optional && t.items[int x.a].kind == types.Link then {
+    let elem = types.intern t types.Ref t.items[int x.a].a 0
+    return types.intern t types.Optional elem 0
+  }
+  ty
+}
+
 fn field t ref types.Table, tree ref types.Source, base u32, name str -> u32 = {
-  let x = t.items[int base]
+  let x = through t base
+  if sized x.kind && lex.same name "len" then return types.intern t types.Int 0 0
   if x.kind != types.Named then {
     types.fail t "expected a record"
     return 0
@@ -327,7 +346,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str -> u32 = {
     var id = body.a
     while id != 0 {
       let n = tree.nodes[int id]
-      if lex.same (types.spelling tree n) name then return field_type t tree n x.b
+      if lex.same (types.spelling tree n) name then return read_type t (field_type t tree n x.b)
       id = n.next
     }
   }
@@ -360,6 +379,16 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32 
   let _, ok = parse.unsigned (types.spelling tree n) limit
   if !ok then types.fail t "integer literal out of range"
   target
+}
+
+fn empty t ref types.Table, tree ref types.Source, node u32 -> u32 = {
+  let start = t.items.len
+  let ty = types.read t tree node 0
+  types.normalize t tree start
+  let kind = t.items[int ty].kind
+  if kind == types.Array then types.fail t "array needs a count"
+  if kind == types.Fixed && !has_zero t tree ty then types.fail t "array element has no zero value"
+  ty
 }
 
 fn discard t ref types.Table, value u32 = {
@@ -400,11 +429,15 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
             return
           } else value = locals[int (slot - 0x80000001)]
         }
-        parse.Field => {
+        parse.Field | parse.Index => {
           depth = save stack depth frame
           id = n.a
           context = 0
           continue
+        }
+        parse.String => {
+          let elem = types.intern t types.Byte 0 0
+          value = types.intern t types.Slice elem 0
         }
         parse.Boolean => value = types.intern t types.Bool 0 0
         parse.Integer => value = literal t tree n context
@@ -416,22 +449,27 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
         parse.Call => {
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
-          if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
-            types.fail t "expected a direct function call"
-            return
+          let word = types.spelling tree head
+          if head.kind == parse.Name && token == 0 && (lex.same word "arr" || lex.same word "buffer") then {
+            value = empty t tree frame.node
+          } else {
+            if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
+              types.fail t "expected a direct function call"
+              return
+            }
+            let i = types.member tree.definitions (token - 1)
+            let callee = tree.nodes[int tree.definitions[i].node]
+            if callee.kind != parse.Function || callee.c == 0 then {
+              types.fail t "expected a function body"
+              return
+            }
+            frame.call.member = u32 i
+            frame.call.signature = types.declared t tree callee
+            frame.arg = n.b
+            frame.param = t.items[int frame.call.signature].a
+            depth = save stack depth frame
+            value = 0
           }
-          let i = types.member tree.definitions (token - 1)
-          let callee = tree.nodes[int tree.definitions[i].node]
-          if callee.kind != parse.Function || callee.c == 0 then {
-            types.fail t "expected a function body"
-            return
-          }
-          frame.call.member = u32 i
-          frame.call.signature = types.declared t tree callee
-          frame.arg = n.b
-          frame.param = t.items[int frame.call.signature].a
-          depth = save stack depth frame
-          value = 0
         }
         parse.Block => {
           if n.a != 0 then {
@@ -470,6 +508,38 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
     var frame = stack[depth]
     let n = tree.nodes[int frame.node]
     match n.kind {
+      parse.Index => {
+        let index = tree.nodes[int n.b]
+        let range = index.kind == parse.Range
+        if frame.param == 0 then {
+          let base = through t value
+          if !sized base.kind then {
+            types.fail t "expected an array, buffer, view or slice"
+            return
+          }
+          if range then {
+            let kind = if base.kind == types.Slice then types.Slice else types.View
+            frame.param = types.intern t kind base.a 0
+            frame.arg = index.b
+            id = index.a
+          } else {
+            frame.param = read_type t base.a
+            id = n.b
+          }
+        } else {
+          if t.items[int value].kind != types.Int then {
+            types.fail t "index must be an int"
+            return
+          }
+          id = frame.arg
+          frame.arg = 0
+          if id == 0 then value = frame.param
+        }
+        if id != 0 then {
+          depth = save stack depth frame
+          context = types.intern t types.Int 0 0
+        }
+      }
       parse.Field => value = field t tree value (types.spelling tree n)
       parse.Block => {
         frame.arg = tree.nodes[int frame.arg].next

@@ -174,6 +174,49 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
   intern t (if nominal then Named else Alias) def list
 }
 
+-- In an expression, arr 3 (Pair int byte) is a call. Read the
+-- same types as in a declaration, keeping the expression nodes
+-- for the caller. A generic argument occupies exactly one atom.
+fn word_node t ref Table, s ref Source, frame ref Frame, argument bool, root bool -> parse.Node = {
+  let atom = s.nodes[int frame.node]
+  let call = atom.kind == parse.Call
+  if call then frame.node = atom.a
+  var n = s.nodes[int frame.node]
+  let word = spelling s n
+  if n.kind != parse.Name || word.len == 0 then {
+    fail t "expected a type"
+    return n
+  }
+  if !argument && !root && atom.next != 0 && (call || !parse.constructor word) then fail t "extra type operand"
+  if lex.upper word[0] then {
+    n.kind = parse.NamedType
+    n.b = if call then atom.b else u32 0
+    return n
+  }
+  if s.refs[int n.token] != 0 || n.a != 0 then fail t "expected a type word"
+  if parse.primitive word && !call then {
+    n.kind = parse.Primitive
+    return n
+  }
+  if !parse.constructor word || argument && !call || call && !argument && !root then {
+    fail t "expected a type constructor"
+    return n
+  }
+  n.kind = parse.Constructor
+  n.a = if call then atom.b else atom.next
+  if n.a == 0 then fail t "missing element type"
+  if lex.same word "arr" || lex.same word "buffer" then {
+    let operand = s.nodes[int n.a]
+    let i = fold.declaration s operand
+    if operand.kind == parse.Integer || operand.kind == parse.Name && i >= 0 && s.nodes[int s.definitions[i].node].kind == parse.Constant then {
+      n.kind = parse.Fixed
+      n.b = operand.next
+      if n.b == 0 then fail t "missing element type"
+    }
+  }
+  n
+}
+
 -- Each pending syntax node waits for its element or type arguments.
 -- Record and enum fields are expanded later, once per concrete type,
 -- so a channel carrying its enclosing record closes a graph edge.
@@ -185,9 +228,13 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
   var result = u32 0
   while t.error.len == 0 {
     if id != 0 then {
-      let n = s.nodes[int id]
-      let word = spelling s n
       var f = Frame { node = id }
+      var n = s.nodes[int id]
+      if n.kind == parse.Name || n.kind == parse.Call then {
+        n = word_node t s f (depth != 0 && frames[depth - 1].kind == Named) (depth == 0)
+        if t.error.len != 0 then return 0
+      }
+      let word = spelling s n
       id = 0
       match n.kind {
         parse.Primitive => {
@@ -217,9 +264,18 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
           }
         }
         parse.Constructor => {
-          let arg = s.nodes[int n.a]
+          var arg = s.nodes[int n.a]
           if lex.same word "cap" then {
             let name = spelling s arg
+            if arg.kind == parse.Name then {
+              if arg.a != 0 || !lex.same name "prog" && arg.next != 0 then fail t "invalid capability operand"
+              arg.kind = parse.NamedType
+              if lex.same name "prog" then {
+                arg.kind = parse.Constructor
+                arg.a = arg.next
+                if arg.a == 0 then fail t "missing program argument type"
+              } else if lex.same name "prog0" then arg.kind = parse.Primitive
+            }
             if arg.kind == parse.Constructor && lex.same name "prog" then {
               f.kind = Program
               f.child = arg.a

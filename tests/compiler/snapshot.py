@@ -1071,6 +1071,20 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    for expr, reason in (
+            (b"arr int", "array needs a count"),
+            (b"arr 2 cap prog0", "array element has no zero value"),
+            (b"arr 0 int", "expected a positive count"),
+            (b"buffer int byte", "extra type operand"),
+            (b"arr 2", "missing element type"),
+            (b"a[true]", "index must be an int"),
+            (b"a[true..1]", "index must be an int"),
+            (b"a[0..false]", "index must be an int"),
+            (b"a.len[0]", "expected an array")):
+        source = b"\x01fn main a arr 3 int = " + expr + b"\n"
+        entry = group(member(b"main", source))
+        packet = lex.unit(entry, source)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     for decl, fields, reason in (
             (b" = rec x int, y int", b"1", "wrong number of fields"),
             (b" = rec x int, y int", b"x = 1, 2", "mixed field syntax"),
@@ -1181,6 +1195,25 @@ type Inner = rec tag Value, n Count
 type Outer A = rec old int deprecated, a A, b A, inner arr 2 Inner
 fn save x T = { }
 fn main = save (Outer { a = true })"""),
+                ("built", """const N int = 3
+fn save x T = { }
+fn main = { save (arr N int); save (buffer 4 byte); save (buffer int); save (arr 2 arr 3 byte) }"""),
+                ("applications", """type Pair A B = rec a A, b B
+fn save x T = { }
+fn main = { save (arr 3 (Pair int (opt bool))); save (buffer (Pair bool int)) }"""),
+                ("nested", """fn save x T = { }
+fn main = { let xs = arr 3 opt bool; save xs[0]; save xs.len }"""),
+                ("positions", """fn save x T = { }
+fn index x T -> int = 0
+fn main a arr 3 byte = { save a[index true]; save a.len; save a[0..2].len }"""),
+                ("bytes", """fn save x T = { }
+fn main = { save "g"; save "hi"[0]; save "abc"[0..2][0..1] }"""),
+                ("subranges", """fn borrow x slice T = { }
+fn change x view T = { }
+fn main a arr 4 u32 = { change a[1..3]; borrow a[1..3][0..1] }"""),
+                ("selected_index", """type Item = rec flags arr 2 bool
+fn save x T = { }
+fn main data arr 3 Item = { save data[0].flags[1]; save data[0].flags.len }"""),
                 ("shadow", """fn save x T = { }
 fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             (tree / "probe.g").write_text(source + "\n")
