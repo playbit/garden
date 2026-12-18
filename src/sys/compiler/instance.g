@@ -67,8 +67,9 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
       continue
     }
     if whole && (x.kind == types.Slice || x.kind == types.View) then {
-      if !sized y.kind || x.kind == types.View && y.kind == types.Slice then return false
-      work[top] = Pair { x.a, y.a }
+      let base = through t pair.actual
+      if !sized base.kind || x.kind == types.View && base.kind == types.Slice then return false
+      work[top] = Pair { x.a, base.a }
       top = top + 1
       whole = false
       continue
@@ -316,9 +317,16 @@ fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 
   ty
 }
 
-fn through t ref types.Table, ty u32 -> types.Type = {
+-- Unwrap only the outer name. The normalized type would also
+-- erase names inside it, including the element a generic binds.
+fn outer t ref types.Table, ty u32 -> types.Type = {
   let x = t.items[int ty]
-  if x.kind == types.Ref then t.items[int x.a] else x
+  if x.kind == types.Alias then t.items[int x.first] else x
+}
+
+fn through t ref types.Table, ty u32 -> types.Type = {
+  let x = outer t ty
+  if x.kind == types.Ref then outer t x.a else x
 }
 
 fn sized k types.Kind -> bool = k == types.Fixed || k == types.Bound || k == types.Array || k == types.Buffer || k == types.View || k == types.Slice
@@ -369,8 +377,7 @@ fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32 
   }
   var target = expected
   if t.items[int target].kind == types.Optional then target = t.items[int target].a
-  var kind = t.items[int target].kind
-  if kind == types.Alias then kind = t.items[int t.items[int target].plain].kind
+  let kind = (outer t target).kind
   var limit = fold.maximum kind
   if kind == types.Float || kind == types.F32 then limit = 0xffffffffffffffff else if limit == 0 then {
     target = types.intern t types.Int 0 0
@@ -392,11 +399,12 @@ fn empty t ref types.Table, tree ref types.Source, node u32 -> u32 = {
 }
 
 fn discard t ref types.Table, value u32 = {
-  var k = t.items[int value].kind
-  if k == types.Alias then k = t.items[int t.items[int value].plain].kind
+  let k = (outer t value).kind
   if k == types.Bool || k == types.Optional then types.fail t "discarded result"
 }
 
+-- An instance can use a type letter in a value such as buffer T.
+-- Nested calls replace the signature reader's temporary token list.
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   var locals = arr 4096 u32
   var count = 0
@@ -408,6 +416,15 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
     param = item.b
   }
   let decl = tree.nodes[int tree.definitions[int fnc.member].node]
+  for i in 0..t.letters.len { t.letters[i] = 0 }
+  if fnc.bindings[0] != 0 then {
+    let _ = types.declared t tree decl
+    for i in 0..t.variables.len {
+      let name = parse.spelling tree.input (int t.variables[i])
+      if name.len == 1 && lex.upper name[0] then t.letters[int name[0] - 65] = fnc.bindings[i]
+    }
+  }
+  var readonly = false
   var id = decl.c
   var stack = buffer Frame
   var depth = 0
@@ -415,6 +432,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   var context = result t fnc.signature
   while t.error.len == 0 {
     if id != 0 then {
+      readonly = false
       let n = tree.nodes[int id]
       var frame = Frame { node = id }
       id = 0
@@ -507,6 +525,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
     depth = depth - 1
     var frame = stack[depth]
     let n = tree.nodes[int frame.node]
+    if n.kind != parse.Index && n.kind != parse.Field then readonly = false
     match n.kind {
       parse.Index => {
         let index = tree.nodes[int n.b]
@@ -517,8 +536,9 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
             types.fail t "expected an array, buffer, view or slice"
             return
           }
+          if base.kind == types.Slice || readonly then frame.mark = 1
           if range then {
-            let kind = if base.kind == types.Slice then types.Slice else types.View
+            let kind = if frame.mark != 0 then types.Slice else types.View
             frame.param = types.intern t kind base.a 0
             frame.arg = index.b
             id = index.a
@@ -527,13 +547,16 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
             id = n.b
           }
         } else {
-          if t.items[int value].kind != types.Int then {
+          if (outer t value).kind != types.Int then {
             types.fail t "index must be an int"
             return
           }
           id = frame.arg
           frame.arg = 0
-          if id == 0 then value = frame.param
+          if id == 0 then {
+            value = frame.param
+            readonly = frame.mark != 0
+          }
         }
         if id != 0 then {
           depth = save stack depth frame

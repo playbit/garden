@@ -1203,6 +1203,20 @@ fn save x T = { }
 fn main = { save (arr 3 (Pair int (opt bool))); save (buffer (Pair bool int)) }"""),
                 ("nested", """fn save x T = { }
 fn main = { let xs = arr 3 opt bool; save xs[0]; save xs.len }"""),
+                ("readonly", """fn save x T = { }
+fn inspect xs slice arr 4 byte = save xs[0][1..3]
+fn main = { let rows = arr 2 arr 4 byte; inspect rows[0..2] }"""),
+                ("names", """type Pos = int
+type Row = arr 4 Pos
+fn save x T = { }
+fn consume a slice T = { }
+fn main r Row = { consume r; save r[0]; save r.len; save r[0..r[0]].len }"""),
+                ("named_index", """type Pos = int
+fn save x T = { }
+fn main i Pos = save "abc"[i]"""),
+                ("generic_buffer", """fn save x T = { }
+fn make x T = save (buffer T)
+fn main = { make true; make 1 }"""),
                 ("positions", """fn save x T = { }
 fn index x T -> int = 0
 fn main a arr 3 byte = { save a[index true]; save a.len; save a[0..2].len }"""),

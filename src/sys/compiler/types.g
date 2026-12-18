@@ -27,6 +27,7 @@ type Table = rec
   error buffer 128 byte,
   variables buffer 8 u32,
   pattern bool,
+  letters arr 26 u32,
   items buffer Type
 
 fn create count int -> Table = {
@@ -248,8 +249,11 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         }
         parse.NamedType => {
           let slot = s.refs[int n.token]
-          if slot == 0 && t.pattern && n.b == 0 && word.len == 1 && lex.upper word[0] then {
-            result = variable t s n.token
+          if slot == 0 && n.b == 0 && word.len == 1 && lex.upper word[0] then {
+            if t.pattern then result = variable t s n.token else if s.nodes[int f.node].kind == parse.Name then {
+              result = t.letters[int word[0] - 65]
+              if result == 0 then fail t "unbound type"
+            } else fail t "unbound type"
           } else if slot >= 0x80000000 then {
             var list = bindings
             var i = slot & 0x7fffffff
