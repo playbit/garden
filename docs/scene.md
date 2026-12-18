@@ -234,6 +234,11 @@ bytes holds 3,072 instances.
 A box carries a fill and a border together, because that pair is the
 common case and costs one instance. A box's blur is its shadow, an
 analytic Gaussian with no texture, and a shadow is a second draw.
+A borderless color box with `NODE_PIXEL_SHADOW` holds horizontal offset,
+vertical offset and nonnegative spread in the first three fields of
+`source`. These are whole device pixels. The compositor snaps the box
+edges first, then applies the offsets and spread. The spread also
+grows each rounded corner. The blur stays in scene units.
 
 Inter and Noto CJK glyphs in the scene share a 256 × 2,048 RGBA8 texture. A glyph
 instance passes the first word of its curves and winding bands from
@@ -335,7 +340,9 @@ corners' radii, and shows them at its opacity as one thing.
 ```mermaid
 flowchart TB
   G["group with opacity, clipping or blending"] --> Q{"needs a target?"}
-  Q -- "visible non-normal blend" --> T
+  Q -- "visible non-normal blend" --> D{"single hard pixel shadow,<br/>direct blend available?"}
+  D -- "yes" --> B
+  D -- "no" --> T
   Q -- "normal at opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
   Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
   Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws that show<br/>overlap or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]
@@ -376,7 +383,11 @@ Inside another isolated group that means the earlier children of that
 group. A blend mode changes neither input nor layout.
 
 Normal uses premultiplied source-over. A visible group with any other
-mode requires a picture even for one draw. A top-level blend uses the
+mode normally requires a picture even for one draw. For a group containing
+only an unblurred pixel shadow, the blend shader can draw the box directly.
+Up to eight such blends per frame can skip the group target, each within
+the same 64 MiB size limit. Further blends and groups that need a picture
+for nested rounded clips use the usual target budget. A top-level blend uses the
 same readable frame texture as backdrop blur. At the group's place in
 the draw order the painter finishes earlier draws, copies the affected
 rectangle to a temporary texture, and replaces those destination pixels

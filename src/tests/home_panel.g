@@ -438,6 +438,7 @@ fn separators = {
 
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
 -- smaller. Neighbouring pixels must remain distinct in both directions.
+-- The same retained frame at every display scale.
 fn pixels = {
   use sys.home.frame std.scene std.ui
   for pixel in 0..3072 {
@@ -474,6 +475,21 @@ fn pixels = {
   }
   assert clipped
   print "home_panel: every 2x cursor pixel reached, one-pixel drag and resize in the scene\n"
+  for halves in 1..9 {
+    let scale = f32 halves / 2
+    let edge = scene.store.snapedges (float a.x) (float a.y) a.w a.h scale
+    var outline = false
+    var shadow = false
+    for s in ui.sent {
+      if !s.live || s.n.flags & scene.NODE_PIXEL_SHADOW == 0 then continue
+      let b = scene.store.boxedges s.n (float a.x) (float a.y) scale
+      assert b.left == edge.left - 1
+      if b.top == edge.top - 1 then outline = b.right == edge.right + 1 && b.bottom == edge.bottom + 1
+      if b.top == edge.top then shadow = b.right == edge.right + 3 && b.bottom == edge.bottom + 4
+    }
+    assert outline && shadow
+  }
+  print "home_panel: fixed window outline and hard shadow from 0.5x to 4x\n"
 }
 
 fn describeview = {

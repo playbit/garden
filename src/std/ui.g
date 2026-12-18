@@ -163,7 +163,8 @@
 -- program that does something of its own then; shadow, the box's shape
 -- in shadowcolor behind it, blurred by a Gaussian of that standard
 -- deviation in units. spread grows the shadow on each edge before
--- blurring. shadowx and shadowy move it right and down. The box's
+-- blurring. shadowx and shadowy move it right and down. With shadowpixels,
+-- spread and both offsets are whole device pixels. The box's
 -- own clip does not cut it; backdrop, glass: the box is filled with what the
 -- display shows under it, blurred by a Gaussian of that standard
 -- deviation in units, with the box's color over it.
@@ -352,6 +353,7 @@ type Box = rec
   shadowx f32,
   shadowy f32,
   spread f32,
+  shadowpixels bool,
   shadowcolor u64,
   square u32,
   fade f32,
@@ -2374,10 +2376,20 @@ fn emit i int = {
   }
   if shadowed then {
     let b = ref els[i].b
-    let d = b.spread
-    var edges = radii
-    for j in 0..4 { if edges[j] > 0 then edges[j] = edges[j] + d }
-    var n = scene.Node { kind = scene.Box, parent = under, x = ox + b.shadowx - d, y = oy + b.shadowy - d, w = width + 2 * d, h = height + 2 * d, radii = edges, color = b.shadowcolor, blur = b.shadow }
+    var n = scene.Node { kind = scene.Box, parent = under, x = ox, y = oy, w = width, h = height, radii = radii, color = b.shadowcolor, blur = b.shadow }
+    if b.shadowpixels then {
+      n.flags = scene.NODE_PIXEL_SHADOW
+      n.source[0] = b.shadowx
+      n.source[1] = b.shadowy
+      n.source[2] = b.spread
+    } else {
+      let d = b.spread
+      n.x = ox + b.shadowx - d
+      n.y = oy + b.shadowy - d
+      n.w = width + 2 * d
+      n.h = height + 2 * d
+      for j in 0..4 { if radii[j] > 0 then n.radii[j] = radii[j] + d }
+    }
     if moves then motion i (ref n)
     let _ = queue (claim (mix me 6) me) n 0 0
   }
