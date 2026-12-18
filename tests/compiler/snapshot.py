@@ -1103,6 +1103,15 @@ def bad_bindings(peer):
     root = group(member(b"main", source, (b"Bag", digest(bag)), (b"returned", digest(callee))))
     packet = lex.unit(root, source, bag, record, callee, helper)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "deprecated field")
+    record = b"\x01type Data = rec memory cap Memory, cells view byte in memory\n"
+    data_type = group(member(b"Data", record))
+    helper = b"\x01fn take x ref T = { }\n"
+    callee = group(member(b"take", helper))
+    for field in (b"memory", b"cells"):
+        source = b"\x01fn main d @Data = {\n  var x = d\n  @take x." + field + b"\n}\n"
+        root = group(member(b"main", source, (b"Data", digest(data_type)), (b"take", digest(callee))))
+        packet = lex.unit(root, source, data_type, record, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "field only set at construction")
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
@@ -1160,6 +1169,13 @@ fn main u User = take u.age"""),
                 ("view_place", """fn take x ref T = { }
 fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
+                ("nested_borrow", """fn take x opt opt ref T = { }
+fn edit x opt opt ref int = { }
+fn main = { var y = 1; take y; edit y }"""),
+                ("block_projection", """type Item = rec x arr 3 byte
+type Bag = rec old Item deprecated
+fn fill x view byte = { }
+fn main b Bag = fill ({ b.old }).x"""),
                 ("named_optional", """type Maybe = opt int
 fn take x opt T = { }
 fn main x Maybe = take x"""),

@@ -162,7 +162,7 @@ fn fits t ref types.Table, target u32, value u32, wanted bool -> bool = {
   true
 }
 
-type Access = rec writable bool, deprecated bool
+type Access = rec writable bool, deprecated bool, made bool
 
 fn reference t ref types.Table, ty u32 -> bool = {
   var x = outer t ty
@@ -182,14 +182,18 @@ fn lend t ref types.Table, target u32, actual u32, access Access = {
 -- Only a writable place can supply an implicit reference. Its type
 -- must match the referent exactly, even for a generic parameter.
 fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access Access -> bool = {
-  if pattern != actual && t.items[int pattern].kind == types.Alias && t.items[int actual].kind == types.Alias then return false
   var target = pattern
   let value = outer t actual
-  if (outer t target).kind == types.Optional && value.kind != types.Optional then target = (outer t target).a
+  loop {
+    if target != actual && t.items[int target].kind == types.Alias && t.items[int actual].kind == types.Alias then return false
+    let wrapper = outer t target
+    if wrapper.kind != types.Optional || value.kind == types.Optional then break
+    target = wrapper.a
+  }
   let formal = outer t target
-  if target != actual && t.items[int target].kind == types.Alias && t.items[int actual].kind == types.Alias then return false
   if formal.kind == types.Ref && value.kind != types.Ref then {
     if access.deprecated then types.fail t "deprecated field"
+    if access.made then types.fail t "field only set at construction"
     if !access.writable then return false
     let borrowed = types.intern t types.Ref actual 0
     return unify t f (unnamed t target) borrowed
@@ -249,6 +253,8 @@ type Frame = rec
   mark int,
   call Function
 
+-- A mapped view and the handle that owns its storage
+-- are initialized together. Neither may be retargeted.
 fn field t ref types.Table, tree ref types.Source, base u32, name str, access ref Access -> u32 = {
   let x = through t base
   if x.kind != types.Named then {
@@ -262,6 +268,13 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
       let n = tree.nodes[int id]
       if lex.same (types.spelling tree n) name then {
         if n.flags & 2 != 0 then access.deprecated = true
+        if n.b != 0 then access.made = true
+        var other = body.a
+        while other != 0 && !access.made {
+          let f = tree.nodes[int other]
+          if f.b != 0 && lex.same name (parse.spelling tree.input (int f.b)) then access.made = true
+          other = f.next
+        }
         let start = t.items.len
         let ty = types.read t tree n.a x.b
         types.normalize t tree start
@@ -409,14 +422,18 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
     if n.kind == parse.Let then access = Access { }
     match n.kind {
       parse.Field => {
-        if (outer t value).kind == types.Ref then access.writable = true
+        if (outer t value).kind == types.Ref then {
+          access.writable = true
+          access.made = false
+        }
         value = field t tree value (types.spelling tree n) access
       }
       parse.Block => {
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           count = frame.mark
-          access.writable = false
+          lend t frame.param value access
+          access = Access { }
         } else {
           discard t value
           depth = save stack depth frame
