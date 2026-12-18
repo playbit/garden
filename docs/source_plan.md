@@ -332,7 +332,10 @@ Sharing source or advancing my personal branch leaves every boot choice alone.
 If I already prepared the reviewed root for RPi5-a, send its
 [exact result](sharing_plan.md#reusing-a-build-from-another-machine)
 with the request. The Pi must be able to return to it offline after
-the builder and all its cache entries disappear. Verify the first
+the builder and all its cache entries disappear. Each B covers one
+complete flat executable. The Pi can hold it contiguously even if
+the builder [shared immutable ranges](shared-code.md) with other
+programs. Reopen with those unrelated programs absent. Verify the first
 [delayed start](system.md#retaining-a-selection) after collection
 and rollback. Check the worker's actual digest and refusal of a
 sibling outside the caller's reach.
