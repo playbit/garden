@@ -16,11 +16,16 @@ After qualification and a warm-up pair, alternate seed and compiler 3
 for ten pairs. Boot a disposable VM per side. Times run from starting
 the compiler through receiving the reply and awaiting exit. They
 exclude the host peer transport, boot, checking and cache admission.
-Each row shows median and range for ten jobs per side. RSS is Linux
-wait4 peak per child, including shared mappings. Individual process
-peaks need not coincide.
+Each row shows median and range for ten jobs per side. Guest memory
+figures are **upper bounds** on peak RSS after exec, from Linux
+`wait4`. [Bedrock starts each cell](../../bedrock/task.c#L276) with
+`CLONE_VM` and `VFORK`. Linux 7.3.3 [retains the high-water mark of
+the old address space](https://github.com/gregkh/linux/blob/v7.3.3/fs/exec.c#L916-L921)
+and [includes it in the reported maximum](https://github.com/gregkh/linux/blob/v7.3.3/kernel/sys.c#L1894-L1929).
+Even a small compilation can therefore report Bedrock's peak before
+exec. These readings cannot isolate the memory used by each workload.
 
-| Build | Bytes | Seed ms | Native ms | Seed MiB | Native MiB |
+| Build | Bytes | Seed ms | Native ms | Seed bound MiB | Native bound MiB |
 |---|---:|---:|---:|---:|---:|
 | driver | 577,632 | 256.12 (247.69–263.00) | 463.85 (456.70–486.81) | 19.30 (19.13–19.40) | 19.42 (19.25–19.55) |
 | stock | 215 | 3.84 (1.86–8.03) | 4.01 (2.57–12.20) | 21.49 (21.25–21.58) | 21.61 (21.38–21.70) |
@@ -39,10 +44,10 @@ Hello and both runtime pages overlap. Keep the installed compiler
 and authenticated reuse. A crossover needs the [paired end-to-end
 experiment](native-qualification.md) including Source and verification.
 
-The parent peaked at 19.09 MiB (19.00–19.29) over 20 measured boots.
-The compiler and parent ran together. Their individual RSS maxima
-give a conservative upper bound of 41.94 MiB for the pair, counting
-shared pages twice. Source (946,536 bytes on disk) never started.
+The same caveat applies to the parent. Its reported RSS bound was
+19.09 MiB (19.00–19.29) over 20 measured boots. Adding the largest
+parent and child readings gives an upper bound of 41.94 MiB for the
+pair. Shared pages count twice and the peaks need not coincide. Source (946,536 bytes on disk) never started.
 The host C frontend ran once per program before the first boot.
 Reading the tree, checking, late validation and exporting the
 compiler took 134.6 ms and peaked at 64,962,560 bytes on macOS.
