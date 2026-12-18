@@ -196,6 +196,7 @@ const JUMPS int = 2 * ssa.BLOCKS
 
 type Layout = rec
   label arr reg.LABELS int,
+  next int,
   fix arr JUMPS Fix,
   count int,
   plan reg.Plan,
@@ -273,7 +274,7 @@ fn edge p ref Buffer, f ref ssa.Func, l ref Layout, pred int, target int, fall b
     assign c l.plan.loc[i] l.plan.loc[src]
   }
   moves p l c
-  if !fall || !l.optimize || target != pred + 1 then fixup p l target (-1)
+  if !fall || !l.optimize || target != l.next then fixup p l target (-1)
 }
 
 -- Fixed fields use an address already checked by the layout pass.
@@ -382,7 +383,7 @@ fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
   if p.error != 0 then return
   if b.term == ssa.JUMP then edge p f l id b.yes true else if b.term == ssa.BRANCH then {
     let cond = scalar.predicate f b.ctrl
-    if l.flags[b.ctrl] && f.blocks[b.no].q == 0 then {
+    if l.flags[b.ctrl] && f.blocks[b.no].q == 0 && (!l.app || b.no != l.next || f.blocks[b.yes].q != 0) then {
       fixup p l b.no (int (u32 cond ^ 1))
       edge p f l id b.yes true
     } else if l.flags[b.ctrl] && f.blocks[b.yes].q == 0 then {
@@ -452,10 +453,40 @@ fn emit p ref Buffer, f ref ssa.Func, optimize bool -> bool = {
   true
 }
 
+-- A guard's failure has no operands. Keep the success path contiguous
+-- and let failures sharing the exact same diagnostic use one sequence.
+-- A block that evaluates a panic message must stay in normal order.
+fn cold b ssa.Block -> bool = b.term == ssa.TRAP && b.first == b.end
+
 fn body p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
-  for id in 1..f.nb + 1 {
+  l.next = 1
+  while l.next <= f.nb {
+    let id = l.next
+    l.next = id + 1
+    if l.app then { while l.next <= f.nb && cold f.blocks[l.next] { l.next = l.next + 1 } }
     block p f l id
     if p.error != 0 then return false
+  }
+  if l.app then {
+    var emitted = arr reg.LABELS int
+    var n = 0
+    for id in 2..f.nb + 1 {
+      if !cold f.blocks[id] then continue
+      var match_id = 0
+      for j in 0..n {
+        let prev = emitted[j]
+        if f.blocks[id].site == f.blocks[prev].site && f.reasons[id] == f.reasons[prev] && f.origins[id] == f.origins[prev] then {
+          match_id = prev
+          break
+        }
+      }
+      if match_id != 0 then l.label[id] = l.label[match_id] else {
+        block p f l id
+        if p.error != 0 then return false
+        emitted[n] = id
+        n = n + 1
+      }
+    }
   }
   for i in 0..l.count {
     let fix = l.fix[i]
