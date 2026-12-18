@@ -32,7 +32,13 @@ def analyze(name):
         pos = symbols[i][0]
         return strings[pos:strings.index(b'\0', pos)]
 
-    start = int(next(line.split()[0] for line in lines if line.endswith(' cell_main')), 16) - 0x40000000
+    def address(label):
+        for line in lines:
+            if line.endswith(' ' + label):
+                return int(line.split()[0], 16)
+        raise ValueError(f'{prefix}map: missing {label}')
+
+    start = address('cell_main') - address('__binary_start = .')
     shared = struct.unpack_from('<Q', binary, 56)[0]
     assert 0 < start < shared <= len(binary)
     groups = defaultdict(Counter)
