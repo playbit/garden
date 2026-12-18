@@ -1,10 +1,5 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
-[Dec 18, watched START](../launch-completion.md#hello-control) on the
-M5 Max with other builds active. The baseline measured 5,062 ns
-synchronous and 8 ns batched. Two subsequent smoke boots measured
-2,867 and 1,703 ns synchronous, 14 and 9 ns batched.
-
 M4 Pro, six alternating pairs. Synchronous 1,169 → 1,162.5 ns and batched
 6 → 6 ns per operation, medians. CI was present in 5/6 pairs.
 
@@ -21,3 +16,8 @@ boots under varying VM load measured 1,502 → 5,451 and 2,219 ns synchronous
 and 8 → 7 and 10 ns batched.
 
 - [Dec 18, native select](../native-select.md#hello-control)
+
+[Dec 18, watched START](../launch-completion.md#hello-control) on the
+M5 Max with other builds active. The baseline measured 5,062 ns
+synchronous and 8 ns batched. Two subsequent smoke boots measured
+2,867 and 1,703 ns synchronous, 14 and 9 ns batched.

@@ -40,8 +40,15 @@ def check(listener, name, startup, frame):
                 current = (1 << 32) + 9
                 target = struct.pack("<IIQ", 4, 0, current)
                 fault = record(COMPLETED, target + struct.pack("<qQ", -2, not startup))
-                conn.sendall(record(STARTED, target) + record(DONE, struct.pack("<IIq", START, 0, 4)))
-                if client:
+                accepted = record(STARTED, target) + record(DONE, struct.pack("<IIq", START, 0, 4))
+                if frame == "buffered":
+                    # Close before the TREE write. A whole result remains readable.
+                    conn.sendall(accepted + fault)
+                    stream.close()
+                    conn.close()
+                else:
+                    conn.sendall(accepted)
+                if client and frame != "buffered":
                     assert receive(stream, 7) == b""  # TREE is already in flight.
                     if frame == "ok":
                         conn.sendall(record(104, bytes(128)) + fault + record(DONE, struct.pack("<IIq", 7, 0, 0)))
@@ -52,13 +59,13 @@ def check(listener, name, startup, frame):
                             conn.sendall(fault)
                         conn.shutdown(socket.SHUT_WR)
                         assert stream.read(1) == b""  # MCP retired the broken connection.
-                else:
+                elif not client:
                     conn.sendall(fault)
                 output, _ = mcp.communicate(timeout=5)
             reply = next(r for r in map(json.loads, output.splitlines()) if r.get("id") == 1)
             end = reply["result"]["structuredContent"]
             assert (end["cell"], end["incarnation"]) == (4, current), end
-            assert ("inspectionError" in end) == (frame in ("refused", "closed", "lost")), end
+            assert ("inspectionError" in end) == (frame in ("refused", "closed", "lost", "buffered")), end
             if frame == "lost":
                 assert end["outcomeUnknown"] and "code" not in end, end
                 return
@@ -79,7 +86,7 @@ if __name__ == "__main__":
             listener.listen()
             listener.settimeout(5)
             for startup in (True, False):
-                for frame in ("none", "ok", "refused", "closed", "lost"):
+                for frame in ("none", "ok", "refused", "closed", "lost", "buffered"):
                     check(listener, name, startup, frame)
             print("both fault phases after DONE and during TREE passed")
         finally:

@@ -64,10 +64,12 @@ let EXIT_STOPPED: Int64 = -1, EXIT_FAULTED: Int64 = -2
 struct Failure: Error {
     let message: String
     let lost: Bool // the connection to the instance is gone
+    let writeFailed: Bool // input is still at the preceding record boundary
     let agentError: [UInt8]
-    init(_ message: String, lost: Bool = false, agentError: [UInt8] = []) {
+    init(_ message: String, lost: Bool = false, writeFailed: Bool = false, agentError: [UInt8] = []) {
         self.message = message
-        self.lost = lost
+        self.lost = lost || writeFailed
+        self.writeFailed = writeFailed
         self.agentError = agentError
     }
 
@@ -290,14 +292,14 @@ func sendRecord(_ c: Connection, _ type: UInt32, _ payload: [UInt8], until: UInt
     while done < bytes.count {
         var p = pollfd(fd: c.fd, events: Int16(POLLOUT), revents: 0)
         let now = DispatchTime.now().uptimeNanoseconds
-        guard now < until else { throw Failure("inspection timed out", lost: true) }
+        guard now < until else { throw Failure("inspection timed out", writeFailed: true) }
         let wait = min(UInt64(5000 + othersMs), (until - now) / 1_000_000 + 1)
         if poll(&p, 1, Int32(wait)) <= 0 {
-            throw Failure("\(c.instance.name) takes no bytes: vzrun does not read this connection", lost: true)
+            throw Failure("\(c.instance.name) takes no bytes: vzrun does not read this connection", writeFailed: true)
         }
         let n = bytes.withUnsafeBytes { write(c.fd, $0.baseAddress! + done, bytes.count - done) }
         if n < 0 && errno == EAGAIN { continue }
-        if n <= 0 { throw Failure("the connection to \(c.instance.name) closed", lost: true) }
+        if n <= 0 { throw Failure("the connection to \(c.instance.name) closed", writeFailed: true) }
         done += n
     }
 }
@@ -2017,8 +2019,9 @@ struct FirstFrame {
     }
 }
 
-// TREE is optional inspection of an already accepted launch. A broken
-// turn prevents further reads but cannot undo a result received during it.
+// TREE is optional inspection of an accepted launch. After a failed
+// write a completion may still be readable. After an interrupted reply
+// only a completion already read in full is safe to use.
 func observeStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool, name: String, wait: Double) throws
     -> (frame: FirstFrame?, inspectionError: Failure?, end: Completion?) {
     var frame: FirstFrame?
@@ -2031,7 +2034,8 @@ func observeStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bo
         }
     }
     var end: Completion?
-    if wait > 0 && (inspectionError?.lost != true || c.completion != nil) {
+    let interrupted = inspectionError.map { $0.lost && !$0.writeFailed } ?? false
+    if wait > 0 && (!interrupted || c.completion != nil) {
         end = try waitCompleted(c, seconds: wait, cell: cell, incarnation: incarnation, name: name)
     }
     return (frame, inspectionError, end)
