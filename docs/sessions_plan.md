@@ -57,8 +57,8 @@ another writer's old encoding. One body replacement keeps them together.
 ```mermaid
 flowchart LR
     F["Cypress Cove · revision R"] -->|"Kind and prefix"| L["G launcher"]
-    L -->|"Exact source hash"| S["Source"]
-    S -->|"Checked opening entry"| L
+    L -->|"Exact source hash and declaration"| S["Prepare opener"]
+    S -->|"cap prog OpenFile"| L
     L -->|"Scoped access to R and scene"| P["Sketch opener"]
     F -->|"Drawing bytes at R"| P
     P -->|"Start owner and subscribe view"| V["Sketch window"]
@@ -70,9 +70,10 @@ flowchart LR
 2. Otherwise read the prefix from a pinned revision. [Obtain missing
    source](sharing_plan.md#opening-software-received-from-another-garden)
    and [prepare that function](source_plan.md#preparing-the-selected-function).
-   Supply an ordinary file-opening argument. Pass the pinned read or recheck
-   the same target and revision on handoff. If they changed, stop and
-   repeat selection before interpreting any state.
+   Keep H in the file. Borrow the [live opener](system.md#program-capabilities-in-g)
+   for `spawn prog opener args` with fresh file access. Pass the pinned
+   read or recheck target, revision and opening hash before handoff.
+   If they changed, drop the preparation and repeat selection.
 3. The program validates its payload and arranges an owner and view.
    For **New Drawing**, retain the chosen opening function, create
    a header-only session and take this same path. Sketch treats empty
