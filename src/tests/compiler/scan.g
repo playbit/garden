@@ -108,8 +108,9 @@ fn packed_source input str, program bool, tx wchan arr byte = {
       sendbytes (clone tx) error
       return
     }
+    compiler.fold.check types tree bindings.edges[0..bindings.edges.len]
     var fields = buffer u32
-    boot = compiler.boot.digest types tree fields s.definitions[s.root].node
+    if types.error.len == 0 then boot = compiler.boot.digest types tree fields s.definitions[s.root].node
     if types.error.len == 0 then compiler.shape.collect types tree fields roots
     if types.error.len == 0 then signatures declared types tree
     if types.error.len != 0 then {

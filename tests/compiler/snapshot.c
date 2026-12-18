@@ -80,8 +80,13 @@ static int manifest(struct checker* ck) {
             return 0;
         if (d->kind == D_FN) {
             char sig[TYPE_STR_MAX];
+            /* A named-only target in an uncalled generic body can
+             * survive the executable walk without a checked signature. */
+            uint32_t type = d->type ? d->type : type_plain(ck, fn_sig(ck, i));
+            if (ck->errors)
+                return 0;
             ck->var_def = i;
-            printf(" signature=%s", type_str(ck, d->type, sig));
+            printf(" signature=%s", type_str(ck, type, sig));
             ck->var_def = 0;
         }
         if (d->kind == D_PERSIST) {
