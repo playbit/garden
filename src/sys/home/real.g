@@ -293,7 +293,7 @@ fn finish result int = {
   if a.kind == AskStop || a.kind == AskPause || a.kind == AskResume then {
     if result < 0 then {
       let i = data.cellindex a.cell
-      if i >= 0 && data.cells[i].incarnation == a.inc then data.refused a.cell (result == std.gateway.ROLE) else if data.acting == a.cell && data.actinginc == a.inc then data.acting = -1
+      if i >= 0 && data.cells[i].incarnation == a.inc then data.refused i (result == std.gateway.ROLE) else if data.acting == a.cell && data.actinginc == a.inc then data.acting = -1
     } else if data.acting == a.cell && data.actinginc == a.inc then data.acted a.cell
   }
   if a.kind == AskList && here then listed name result
@@ -370,13 +370,21 @@ fn nodeis full str -> bool = data.nodeof >= 0 && data.nodeof < data.nentries && 
 -- A local display owner can be spawned by a parent that has no
 -- inspector and cannot supply the slot in INFO. Learn it from CELLS.
 -- Stateless program children can have the same entry and printed name.
+-- A closed list will not wake when workers exit. Keep display clients
+-- in slot order even when ordinary workers filled the table first.
 fn cell c std.gateway.Cell = {
   use std.scene.host std.gateway std.ui
   if c.state == gateway.Free || c.state == gateway.Exited then return
   if int c.index == data.acting && c.incarnation == data.actinginc then stillrunning = true
-  if nfresh == 64 then {
-    print "home: more than 64 cells: the rest are not shown\n"
-    return
+  if nfresh == fresh.len then {
+    if c.flags & (CLIENT | HOLDS_DISPLAY) == 0 then return
+    var i = nfresh - 1
+    while i >= 0 && (fresh[i].client || fresh[i].home || fresh[i].screen == data.HoldsScreen) {
+      i = i - 1
+    }
+    if i < 0 then return
+    nfresh = nfresh - 1
+    for j in i..nfresh { fresh[j] = fresh[j + 1] }
   }
   let whole = gateway.cellname c
   var s = whole.len
@@ -387,7 +395,7 @@ fn cell c std.gateway.Cell = {
   var row = data.Cell { id = int c.index, incarnation = c.incarnation, share = int c.share, held = int c.held, limit = int c.limit, parent = data.NOPARENT, state = (if c.state == gateway.Waiting then data.Idle else if c.state == gateway.Paused then data.Paused else data.Running) }
   if c.flags & HOLDS_DISPLAY != 0 then row.screen = data.HoldsScreen
   row.client = c.flags & CLIENT != 0
-  row.role = c.flags & ROLEFLAGS != 0 || data.isrole row.id || rootrole whole
+  row.role = c.flags & ROLEFLAGS != 0 || rootrole whole
   if starts whole "#system#" then {
     data.add (ref row.label) whole
     data.add (ref row.label) (look.num " (" row.id)
@@ -530,17 +538,30 @@ fn cells result int = {
 -- Carry the presentation decision across snapshots, including a
 -- deliberate close. One reply may contain several newly arrived clients.
 -- Only one of these selects the inspector. An explicit Run wins.
+-- A refusal belongs to the occupant, even when its slot is reused
+-- before the next scan. Keep learned roles only while the row survives.
 fn arrived first bool = {
+  var noted = -1
+  var old = 0
   for i in 0..nfresh {
+    while old < data.ncells && data.cells[old].id < fresh[i].id { old = old + 1 }
+    let same = old < data.ncells && data.cells[old].id == fresh[i].id && data.cells[old].incarnation == fresh[i].incarnation
+    if same then {
+      if data.noted == fresh[i].id then noted = data.noted
+      if data.cells[old].refusedrole then {
+        fresh[i].refusedrole = true
+        fresh[i].role = true
+      }
+    }
     if !fresh[i].client || fresh[i].home then continue
-    let old = data.cellindex fresh[i].id
-    if old >= 0 && data.cells[old].incarnation == fresh[i].incarnation && data.cells[old].client then {
+    if same && data.cells[old].client then {
       fresh[i].presented = data.cells[old].presented
     } else if !first then {
       data.showcell = fresh[i].id
       data.showinc = fresh[i].incarnation
     }
   }
+  data.noted = noted
   if data.runcell >= 0 then {
     data.showcell = data.runcell
     data.showinc = data.runinc

@@ -69,6 +69,7 @@ fn main = {
   fragmented ()
   replacement ()
   stopping ()
+  crowded ()
   runtimebuilt ()
   launches ()
   availability ()
@@ -149,20 +150,47 @@ fn replacement = {
 -- An accepted stop can still be present on the next page. A replacement
 -- at the same index completes observation of the old incarnation.
 fn stopping = {
-  use sys.home.data sys.home sys.home.real
+  use sys.home.data sys.home.real
   data.acting = 7
   data.actinginc = 41
   data.action = data.Ending
   data.acted 7
   real.nfresh = 0
   real.cell { index = 7, state = std.gateway.Waiting, incarnation = 41 }
-  real.cells 1
+  real.cell { index = 8, state = std.gateway.Waiting, incarnation = 2 }
+  real.cells 2
+  let queued = real.nasks
+  data.pause 8
+  data.stop 7
+  assert real.nasks == queued
   assert data.acting == 7 && data.ended < 0
   real.nfresh = 0
   real.stillrunning = false
   real.cell { index = 7, state = std.gateway.Waiting, incarnation = 42 }
   real.cells 1
   assert data.acting < 0 && data.ended == 7 && data.endedinc == 41
+}
+
+-- The 65th live row may be a new window. A role refusal survives a
+-- refresh of that client, but never follows it into the next occupant.
+fn crowded = {
+  use sys.home.real sys.home.data std.gateway
+  data.showingcells = false
+  real.nfresh = 0
+  for i in 0..64 { real.cell { index = u32 i, state = gateway.Waiting, incarnation = 1 } }
+  let client = gateway.Cell { index = 64, state = gateway.Waiting, incarnation = 1, flags = real.CLIENT }
+  real.cell client
+  real.cells 65
+  assert data.ncells == 64 && data.cellindex 64 == 63 && data.showcell == 64
+  data.refused 63 true
+  real.nfresh = 0
+  real.cell client
+  real.cells 1
+  assert data.cells[0].role && data.noted == 64
+  real.nfresh = 0
+  real.cell { index = 64, state = gateway.Waiting, incarnation = 2 }
+  real.cells 1
+  assert !data.cells[0].role && data.noted == -1
 }
 
 -- Both links may build a runtime. Only management can choose a cell to restart.

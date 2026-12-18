@@ -54,6 +54,7 @@ type Cell = rec
   client bool,
   presented bool,
   role bool,
+  refusedrole bool,
   home bool
 
 const NOPARENT int = -1
@@ -848,18 +849,6 @@ global ended int = -1
 
 global endedinc u64
 
--- The cells init refused a pause, a resume or a stop of as a role: no
--- record tells the gateway, the source cell or the GPU's cell apart, so
--- the refusal does, and their pages offer neither again.
-global roles arr 16 int = arr 16 int
-
-global nroles int = 0
-
-fn isrole id int -> bool = {
-  for i in 0..nroles { if roles[i] == id then return true }
-  false
-}
-
 fn pause id int = act id Pausing
 fn resume id int = act id Resuming
 
@@ -871,7 +860,9 @@ fn stop id int = act id Ending
 -- incarnation its row has, the request out once the queue has taken it,
 -- so that a full queue leaves nothing out and the card as it was; on the
 -- sample, its table changed. A cell with no row is asked nothing.
+-- There is one pending action, including a STOP waiting for disappearance.
 fn act id int, what CellAction = {
+  if acting >= 0 then return
   noted = -1
   cellnote = buffer 128 byte
   let i = cellindex id
@@ -885,7 +876,7 @@ fn act id int, what CellAction = {
     return
   }
   if cells[i].role then {
-    refused id true
+    refused i true
     return
   }
   if what == Pausing then cells[i].state = Paused else if what == Resuming then cells[i].state = Running else remove id
@@ -895,19 +886,15 @@ fn act id int, what CellAction = {
 -- refusal, said in a person's words, role when init refused it as a role
 -- of the root; or done, and the cells asked again, whose record ends the
 -- request.
-fn refused id int, role bool = {
-  if acting == id then acting = -1
-  noted = id
+fn refused i int, role bool = {
+  acting = -1
+  noted = cells[i].id
   cellnote = buffer 128 byte
-  let i = cellindex id
-  if i >= 0 then add128 (ref cellnote) cells[i].label else add128 (ref cellnote) "The cell"
+  add128 (ref cellnote) cells[i].label
   if role then {
     add128 (ref cellnote) " is part of Garden itself and stops only with the instance."
-    if !isrole id && nroles < 16 then {
-      roles[nroles] = id
-      nroles = nroles + 1
-    }
-    if i >= 0 then cells[i].role = true
+    cells[i].refusedrole = true
+    cells[i].role = true
   } else add128 (ref cellnote) " is not running."
 }
 

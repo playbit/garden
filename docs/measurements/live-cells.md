@@ -2,7 +2,7 @@
 
 [Usual M5 Max Garden VM](README.md#the-usual-machine), macOS 27.2,
 16 KiB host pages, Linux 7.3.3, 4 KiB guest pages, four vCPUs, 2 GiB,
-EL0 without nesting. Compare `6798b5232` with armed CELLS on that base.
+EL0 without nesting. Compare `6798b5232` with armed CELLS at `a23c0c8b`.
 Each VM used a fresh 512 MiB disk, the same launcher, assets and shared
 binaries, with the corresponding Bedrock, gateway and Home. The operator
 exit stream was still on in both managed builds.
@@ -67,6 +67,31 @@ All recorded rounds finished. Two earlier desktop pilots ended with a
 harness timeout after HALT while the parent waited to reap the VM.
 A setup pilot with a file service still showed the list. The series
 above reaped the VM concurrently and checked the window state directly.
+
+### Additional unarmed controls
+
+After the build, six more gateway-only pairs alternated which build
+went first. Old took 4.154, 0.567, 0.670, 0.351, 0.407, 0.445 seconds.
+New took 2.378, 0.640, 0.721, 0.515, 0.464, 0.518 seconds. The new pair
+of binaries was slower in five of six runs. Three more direct-boot
+old/new/new/old blocks ranged from 1.012 to 10.678 seconds old and
+2.735 to 5.915 seconds new.
+
+Cross the same two Bedrock images and gateways to check which part
+the difference follows. Four rounds in table order, reversed on even
+rounds. With no Home, neither gateway ever arms the reader, so both
+combinations with the older Bedrock are valid.
+
+| Bedrock | Gateway | Worker loop, seconds |
+|---|---|---|
+| Old | Old | 0.844, 10.181, 10.710, 1.472 |
+| New | Old | 4.480, 8.075, 6.918, 4.312 |
+| New | New | 0.703, 9.020, 7.800, 4.274 |
+| Old | New | 1.062, 0.870, 8.092, 2.135 |
+
+Every additional boot completed. All four combinations had zero scans.
+Neither changing only Bedrock nor changing only the gateway gave a
+consistent direction. The managed timing difference remains unresolved.
 
 ## Hello control
 
