@@ -32,18 +32,16 @@ static void trailer(const struct program_image* p, struct sys_program* out) {
     memcpy(out, object_at(p->memory)->host + p->size - sizeof *out, sizeof *out);
 }
 
-/* Only init verifies images. Its stopped task holds READ on the frozen
- * bytes and any previous boot binding lasts until shutdown. Take pointers
- * under the lock. The caller rechecks ownership after we reacquire it. */
-bool program_verify(
-    const struct program_binary* p, const uint8_t expected[32], const struct program_binary* old) {
+/* Bare launch holds Bedrock-owned bytes before any cell runs. For a
+ * live request, the stopped init task holds READ on the frozen bytes
+ * and the caller rechecks ownership after we reacquire the lock. */
+static bool program_verify(const struct program_binary* p, const uint8_t expected[32]) {
     const uint8_t* bytes = object_at(p->object)->host;
-    const uint8_t* prior = old ? object_at(old->object)->host : NULL;
     uint8_t        digest[32];
     cell_handoff_off();
     bedrock_unlock();
     sha256(bytes, p->size, digest);
-    bool match = !memcmp(digest, expected, 32) && (!prior || !memcmp(prior, bytes, p->size));
+    bool match = !memcmp(digest, expected, 32);
     bedrock_lock();
     return match;
 }
@@ -80,7 +78,7 @@ uint32_t program_boot_image(
     if (!size || size > SYS_PROGRAM_SIZE_MAX
         || (!content && (!cell_program_read(&p) || p.asset_table)))
         bedrock_die("select: invalid program interface or unbound resources");
-    if (!program_verify(&p, digest, NULL))
+    if (!program_verify(&p, digest))
         bedrock_die("select: binary digest mismatch");
     struct sys_image_id id;
     memcpy(id.binary, digest, 32);
@@ -124,7 +122,7 @@ static int64_t prepare_image(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID;
     if (!s->f && (!cell_program_read(&p) || memcmp(p.interface.key.code, id.code, 32)))
         return SYS_E_INVALID;
-    if (!!p.asset_table != !!s->e || s->e == s->c || !program_verify(&p, id.binary, NULL)
+    if (!!p.asset_table != !!s->e || s->e == s->c || !program_verify(&p, id.binary)
         || object_at(p.object)->owner != c->charged)
         return SYS_E_INVALID;
     /* A message may have taken the last slot while the lock was out. */

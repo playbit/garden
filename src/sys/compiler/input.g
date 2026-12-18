@@ -251,7 +251,7 @@ const INSTANCE_INSPECT int = 167
 const INSTANCE_IDENTITY int = 168
 const INSTANCE_STOP int = 169
 const INSTANCE_SPACES int = 170
-const INSTANCE_PUBLISH int = 171
+const INSTANCE_OPEN_BOOT int = 171
 const INSTANCE_START int = 172
 const OBJ_NEW int = 173
 const OBJ_OPEN int = 174
@@ -276,6 +276,7 @@ const SPACE_READ int = 199
 const SPACE_WRITE int = 200
 const CACHE_READ int = 201
 const CACHE_ASSETS int = 202
+const INSTANCE_START_PROGRAM int = 203
 const CLIPBOARD_OPEN int = 190
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
@@ -399,7 +400,7 @@ type Program = rec
   task_bytes int,
   records bool,
   replica bool,
-  builtin arr 203 int,
+  builtin arr 204 int,
   children bool,
   printers arr 15 int,
   output int,
@@ -578,7 +579,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     return true
   }
   if id == ENCODE || id == DECODE then return codec.check s p.table x
-  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_CARET || id >= REPLICA_LIMITS && id <= REPLICA_ROOT || id >= INPUT_WRITE && id <= INSTANCE_START || id >= SPACE_READ && id <= CACHE_ASSETS then {
+  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_CARET || id >= REPLICA_LIMITS && id <= REPLICA_ROOT || id >= INPUT_WRITE && id <= INSTANCE_START || id >= SPACE_READ && id <= INSTANCE_START_PROGRAM then {
     if id >= REPLICA_LIMITS && id <= REPLICA_ROOT then {
       if !record.replica s p.table x then return false
       p.replica = true

@@ -185,14 +185,22 @@ limited to reachable entries. [Live ownership](system.md#executable-lifetime)
 already handles a surviving child and different workers under identical
 entry bytes. [Managed boot](system.md#managed-boot-v4) retains the
 checked masks, opens Programs and projects a separate selection for each
-service. The G first cell still publishes the v3 list.
+service. Both first cells [open the approved selection](../cell/selection.h)
+and borrow a Program for independent start. [Measured v4](measurements/retained-boot.md)
+retains direct masks in the existing header with P beside B for the
+collector and privileged recipients. The packed catalog stays outside
+the graph. Archived v2 and v3 owners still run their original choices.
 
 The [G interface](lang_plan.md#starting-a-prepared-child) borrows an
 exact Program. The [guest test](../tests/start/typed.g) covers transfer,
 refusal, repeated starts, cancellation and a surviving child.
 
-**Remaining work.** Use the same [selection](system.md#retaining-a-selection)
-for dynamic callers, durable storage and host builds.
+[Bare launches](../tools/selection.py) use the checked requirements
+for each host root. The [two diamonds](../tests/start/bare.py) can bind
+different workers. Native fixtures with the same test P get separate
+self edges. An installed root refuses test inputs.
+
+**Remaining work**
 
 1. **Move dynamic callers to explicit preparation.** Start with
    [Home's opener](../src/sys/home/drawings.g). Return a live entry
@@ -204,32 +212,12 @@ for dynamic callers, durable storage and host builds.
    Keep the weights outside the desktop closure. Test both configurations
    and Home replacement. Stop preparation before starting a declared child.
    Preserve explicit CLI starts by code hash as caller-requested lookups.
-2. **Retain the checked graph.** [Measured v4](measurements/retained-boot.md)
-   uses 16-bit direct masks in the existing 1,280-byte header and keeps
-   the packed catalog outside the graph. Retain P beside B for the
-   collector and privileged recipients. Preserve v2 and v3 with their
-   original owners. Never infer edges for an old list.
-3. **Finish opening retained roots.** Move G bootstrap to the same
-   [opener](../cell/selection.h) as C init. Borrow a typed Program for
-   an independently funded start. Check refusal, retry, late children
-   and confirmation. Keep the installation's public catalog separate
-   from the executable graph. Remove the last publication path when
-   its callers are gone.
-
-4. **Prepare bare launches at build time.** Use the [same checked
-   requirements](lang_plan.md#where-to-compile) to produce a selection
-   per host root. Keep a standalone leaf convenient. Scope explicit
-   native fixture edges to one launch. Test a nested worker and two
-   roots with conflicting choices. Never augment a stored slot with
-   test inputs. Give the [AP guest](../tests/fixtures/ap-store/ap_store_guest.g)
-   an explicit test edge to the checked [native worker](../tests/apstorekvr.c).
-   Give [proggrant](../tests/proggrant.c), [owned](../tests/start/owned.c)
-   and [admission](../tests/start/admission.c) separate self edges.
-   They reuse fixed hashes for different binaries. Delete publication,
-   catalog cache pins, indexed asset masks and retries, `PROGRAM_PUBLISH`,
-   `PROGRAM_ASSETS` and the global program array and lookup with their
-   last callers.
-5. **Delete privileged resolution with its last caller.** Remove
+2. **Replace indexed setup in init.** Move service, resource and raw
+   load fixtures that still supply numbered programs to prepared starts.
+   Keep public asset binding with init. Delete the remaining catalog
+   cache pins, indexed asset masks and retries, `PROGRAM_ASSETS` and
+   the global program array and lookup with their last callers.
+3. **Delete privileged resolution with its last caller.** Remove
    `PROGRAM_RESOLVE`, `SYS_BOOT_PROGRAM_REQUEST`, Bedrock's reply
    allocation and queue reservation, init's `target_request` handlers
    and the [compiler and runtime wait](lang_plan.md#starting-a-prepared-child)

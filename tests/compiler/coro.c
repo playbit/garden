@@ -2605,7 +2605,7 @@ static int64_t admit(
     if (prepare(&out, bytes, fields, count, false)) {
         request->caps = count ? (uintptr_t)out.caps : 0;
         request->ncaps = (uint64_t)count;
-        request->payload = n ? (uintptr_t)bytes : 0;
+        request->payload = (uintptr_t)bytes;
         request->bytes = n;
         status = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)request, sizeof *request, 0, 0, 0, 0);
     }
@@ -2627,21 +2627,26 @@ void app_instance_start(
     memset(&request, 0, sizeof request);
     *out = (struct independent){ .index = SYS_E_INVALID };
     if (!*(uint8_t*)a->heap || !*(uint8_t*)a->data || (a->argument && !*a->argument)
-        || a->bytes != 32 || a->size < (int64_t)sizeof trailer || a->budget <= 0
-        || !cell_mem_copy(
-            a->binary,
-            a->size - (int64_t)sizeof trailer,
-            (uint8_t*)&trailer,
-            sizeof trailer,
-            SYS_RIGHT_READ)
-        || memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || !!trailer.direction != !!a->argument
-        || memcmp(trailer.key.boot, a->expected, 32)
-        || cell_start_label(&request, a->label, a->length) < 0)
+        || a->bytes != 32 || a->budget <= 0 || cell_start_label(&request, a->label, a->length) < 0)
         return;
+    if (!a->assets) {
+        memcpy(request.key.boot, a->expected, 32);
+    } else {
+        if (a->size < (int64_t)sizeof trailer
+            || !cell_mem_copy(
+                a->binary,
+                a->size - (int64_t)sizeof trailer,
+                (uint8_t*)&trailer,
+                sizeof trailer,
+                SYS_RIGHT_READ)
+            || memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || !!trailer.direction != !!a->argument
+            || memcmp(trailer.key.boot, a->expected, 32))
+            return;
+        request.assets = *(const uint8_t*)a->assets ? (uint64_t)a->assets[1] : 0;
+        request.size = (uint64_t)a->size;
+    }
     request.instance = (uint64_t)a->instance;
     request.binary = (uint64_t)a->binary;
-    request.assets = *(const uint8_t*)a->assets ? (uint64_t)a->assets[1] : 0;
-    request.size = (uint64_t)a->size;
     request.ram_share = (uint64_t)a->budget;
     request.slot = SYS_CELL_ANY;
     request.heap = (uint64_t)a->heap[1];
@@ -2663,7 +2668,8 @@ void app_instance_start(
         if (n > SYS_MSG_MAX)
             return;
     }
-    int64_t h = admit(&request, bytes, (uint32_t)n, lo, hi);
+    /* An empty first message still has a payload. Only start0 omits it. */
+    int64_t h = admit(&request, a->argument ? bytes : NULL, (uint32_t)n, lo, hi);
     if (h < 0) {
         out->index = h;
         return;

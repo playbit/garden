@@ -8,7 +8,7 @@ during parts of the series. Timings include descheduling.
 
 ## Does another cell get through?
 
-Use a disposable init built like [the boundary test](../../tests/publication.c).
+Use a disposable init built like [the boundary test](https://github.com/playbit/garden/blob/81a7dba5ceb3a9a2ef50b3deb284de667f0b9ad9/tests/publication.c).
 Start a peer with the ordinary wiring before publishing. Supply a fresh
 frozen image each time, one new binding followed by 23 identical images.
 Each duplicate requires both a SHA-256 and a comparison through the last

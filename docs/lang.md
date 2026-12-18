@@ -1021,7 +1021,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
 | `std.instance.spaces instance label` | `int, opt cap Space, opt cap Space` | Only the first cell with Instance WRITE can open a labelled heap and default store. Returns zero and both grants or an error and neither. |
-| `std.instance.publish instance binary size code boot digest assets` | `int` | With first-cell Instance WRITE, [publish a frozen G program](#independent-starts). Return the catalog index or a negative error. |
+| `std.instance.open_boot instance header assets size target` | `int` | Open the v4 selection with the public asset catalog into an empty `opt cap prog T`. Return zero or a negative error. |
+| `std.instance.start_program instance label program budget heap data argument` | `int, u64, opt cell` | [Start independently](#independent-starts) by borrowing a `cap prog T`. |
 | `std.instance.start0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Start a parameterless program with its own budget and Spaces. |
 | `std.instance.start instance label binary size assets budget heap data argument` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
 | `std.instance.stop instance index incarnation` | `int` | With Instance WRITE, request termination of that exact incarnation. Returns zero or a negative error. A zero or stale incarnation is refused. |
@@ -2133,23 +2134,24 @@ budget in whole 2 MiB blocks. The starter verifies the binary and required
 assets. The runtime checks the argument type against the trailer. This path does no catalog lookup. The
 caller retains both Memory handles and the Instance.
 
-The first cell can also use `std.instance.publish` to make a G program
-available to `spawn prog`. Bedrock checks the 32-byte code, structural
-argument type and binary digests against the image. Publish before starting
-while the caller is the sole holder of the frozen image with READ and
-DUPLICATE. A new entry retains the image and any assets for this boot.
-Publishing an identical image with the same interface returns the original
-index and keeps the original image and asset binding. A conflicting image
-or interface for the same code hash is refused.
+With Instance WRITE, the first cell can open a [retained boot
+selection](system.md#booting-a-staged-system-offline) with
+`std.instance.open_boot`. Pass the exact header as bytes, the optional
+public asset Memory and its byte count, and an empty optional Program.
+The declared argument type must match the root trailer. Failure leaves
+the destination unchanged. The opened Program holds the verified
+executable, asset bindings and direct dependencies.
 
-Independent start only needs READ on the image. Pass a mutable optional
-containing the asset Memory to both calls, empty for an image with no
-assets. A public system catalog can serve both calls with READ. A private
-asset table must be frozen and solely held at admission. Once publication
-retains that table, independent start needs a separate one.
+`std.instance.start_program` borrows this Program. It requires the same
+budget, Spaces and argument as `start`. Refusal leaves the grants available
+for retry. After admission the caller can drop the Program immediately.
+
+The Memory forms borrow a READ image and a mutable optional containing
+the asset Memory, empty for an image with no assets. A public system
+catalog needs READ. A private table must be frozen and solely held.
 
 Pass mutable optionals holding distinct heap and store Spaces with READ,
-WRITE and DELEGATE. For `start` also pass a mutable optional holding
+WRITE and DELEGATE. For `start` and `start_program` also pass a mutable optional holding
 the complete argument. Use `start0` for no argument. The opener checks
 the interface against the supplied image. Admission moves the Spaces
 and any argument, clearing the supplied optionals. A refusal leaves

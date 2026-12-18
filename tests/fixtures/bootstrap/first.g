@@ -1,3 +1,4 @@
+type Wrong = rec entry opt cap prog rchan int
 -- Inspection belongs only to this test. The first cell is slot 11.
 type Sample = rec caps int, held u64, object u32, bytes u64, holds u32
 
@@ -12,9 +13,9 @@ fn sample authority ref cap Instance -> Sample = {
   result.caps = n
   for i in 0..n {
     let p = i * 48
-    -- Only the root image has Memory READ and DUPLICATE.
-    if load u32 page (p + 4) == 1 && load u32 page (p + 8) == 17 then {
-      assert result.bytes == 0
+    -- Only the root Program handle remains.
+    if load u32 page (p + 4) == 13 then {
+      assert result.holds == 0
       result.object = load u32 page (p + 12)
       result.bytes = load u64 page (p + 16)
       result.holds = load u32 page (p + 40)
@@ -23,7 +24,7 @@ fn sample authority ref cap Instance -> Sample = {
   result
 }
 
-fn refuse authority ref cap Instance, root ref sys.bootstrap.Root = {
+fn refuse authority ref cap Instance, root ref cap prog sys.bootstrap.Startup = {
   let ready, result = channel int
   let index, owner = sys.bootstrap.start authority root 1 sys.bootstrap.Startup { ready }
   assert index == -1
@@ -51,7 +52,7 @@ fn checkpoint authority ref cap Instance, tx rchan int, slot int, generation int
 
 fn measure authority ref cap Instance, slot int, tx rchan int = {
   for i in 0..17 { assert try recv tx == i }
-  -- The catalog child used incarnation 1. Hold the result of 2 throughout.
+  -- The selected child used incarnation 1. Hold the result of 2 throughout.
   let idle = checkpoint authority (clone tx) slot 2 (Some 237)
   let begin = monotime ()
   var peak = 0
@@ -70,39 +71,35 @@ fn measure authority ref cap Instance, slot int, tx rchan int = {
 
 fn run authority ref cap Instance, slots ref cap Space, index u32, catalog sys.bootstrap.Catalog, events rchan std.instance.Boot = {
   use sys.bootstrap
-  var closure = try bootstrap.selected slots index
-  -- A valid asset-free image and one missing C leaf. A reader that
-  -- skips content dependencies would accept this closure.
-  var bad = bootstrap.Closure { count = 2 }
-  bad.programs[0] = bootstrap.Program { expected.code (), expected.digest () }
-  let missing = sha256 "absent content"
-  bad.programs[1] = bootstrap.Program { missing, missing }
-  if let _ = bootstrap.install authority bad (expected.boot ()) (bootstrap.Catalog { }) then panic "missing content"
-
+  var header = try bootstrap.selected slots index
+  let count = int (load u32 header 136)
   let before = sample authority
-  var root = try bootstrap.install authority closure (bootstrap.startup ()) catalog
+  var root = try bootstrap.install authority header[0..header.len] catalog
   let installed = sample authority
   assert installed.holds == 2
+  var wrong = Wrong { }
   var empty = bootstrap.Catalog { }
-  assert std.binary_cache.assets root.image.memory root.image.size empty.memory 0 < 0
-  assert std.binary_cache.assets root.image.memory root.image.size root.assets 1 < 0
-  print "installed " closure.count " entries, root " root.image.size " bytes, retained charge " (int installed.held - int before.held) "\n"
+  assert std.instance.open_boot authority header[0..header.len] empty.memory 0 wrong.entry < 0
+  if wrong.entry then panic "wrong boot argument"
+  header[172] = header[172] ^ 1
+  if let _ = bootstrap.install authority header[0..header.len] empty then panic "changed approval"
+  print "installed " count " entries, retained charge " (int installed.held - int before.held) "\n"
   for _ in 0..8 { refuse authority root }
   let after = sample authority
   assert after.caps == installed.caps && after.held == installed.held
   assert after.object == installed.object && after.holds == 2
-  -- The catalog is complete. No program requests or global exit reader.
+  -- The Program is complete. No program requests or global exit reader.
   drop events
   assert (sample authority).caps == after.caps - 1
   let ready, tx = channel int
   let slot, owner = bootstrap.start authority root (64 * 1024 * 1024) bootstrap.Startup { ready }
   assert slot >= 0
   let system = try owner
-  -- The root waits for the first rendezvous. Both the catalog and the
-  -- running cell should now hold the exact object we kept.
+  -- The root waits for the first rendezvous. Check the running cell holds
+  -- the very Program we retained.
   let live = sample authority
   assert live.object == installed.object && live.holds == 3
-  print "shared root object " (int live.object) " Memory " (int live.bytes) " holds 2 -> 3\n"
+  print "shared root Program " (int live.object) " holds 2 -> 3\n"
   drop root
   measure authority slot tx
   assert try await system == 0

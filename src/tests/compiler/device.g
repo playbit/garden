@@ -53,7 +53,6 @@ fn main events rchan std.instance.Boot = {
       assert size < 0
       if cached then panic "unexpected cache hit"
       assert std.binary_cache.assets memory 4096 assets.memory 0 == -1
-      assert instance.publish authority memory 4096 hash hash hash assets.memory < 0
       assert reads && writes
       print "device: inspected cell and input rights\n"
       return

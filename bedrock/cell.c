@@ -656,7 +656,7 @@ uint32_t cell_root_blocks(const struct cell_spawn* d, uint32_t* flags) {
 }
 
 /* Bound the immutable Memory objects Bedrock holds for boot-enrolled programs. */
-static struct program_binary programs[SYS_PROGRAMS_MAX];
+static struct program_binary programs[SYS_BOOT_PROGRAMS_MAX];
 static uint32_t              program_asset_mask;
 uint32_t                     cell_program_asset_mask(void) {
     return program_asset_mask;
@@ -1978,47 +1978,6 @@ static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
     return cell_program_asset_install(c, p, s->c);
 }
 
-/* Init is stopped in this doorbell. Its READ handle pins the frozen bytes
- * and only init can add to the boot catalog. Any prior image is held for
- * the boot. Take the pointers under the lock, never walk tables without it. */
-static int64_t op_program_publish(struct cell* c, const struct sys_slot* s) {
-    struct cap* instance = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
-    if (!instance || !(instance->rights & SYS_RIGHT_WRITE) || c != bedrock_init_cell)
-        return SYS_E_RIGHTS;
-    if (s->f || !cell_in_ram(c, s->d, sizeof(struct sys_program_identity)))
-        return SYS_E_INVALID;
-    struct sys_program_identity want;
-    memcpy(&want, cell_ram_at(c, s->d), sizeof want);
-    int64_t frozen = frozen_asset(c, s->b);
-    if (frozen < 0)
-        return frozen;
-    struct program_binary p = { .object = (uint32_t)frozen - 1, .size = s->c };
-    if (object_at(p.object)->owner != c->charged || p.size > SYS_PROGRAM_SIZE_MAX
-        || !cell_program_read(&p) || memcmp(&want.key, &p.interface.key, sizeof want.key))
-        return SYS_E_INVALID;
-    const struct program_binary* old = program_find(want.key.code);
-    if (old && (old->size != p.size || memcmp(&old->interface.key, &want.key, sizeof want.key)))
-        return SYS_E_INVALID;
-
-    if (!program_verify(&p, want.binary, old) || object_at(p.object)->owner != c->charged
-        || program_find(want.key.code) != old)
-        return SYS_E_INVALID;
-    if (old)
-        return old - programs;
-    if (program_count == SYS_PROGRAMS_MAX)
-        return SYS_E_FULL;
-    if (!!s->e != !!p.asset_table)
-        return SYS_E_INVALID;
-    if (s->e) {
-        int64_t r = cell_program_asset_install(c, &p, s->e);
-        if (r < 0)
-            return r;
-    }
-    programs[program_count] = p;
-    object_hold(p.object, SYS_RIGHT_READ);
-    return program_count++;
-}
-
 /* CELL_SPAWN's boot and sync, attachments as MSG_SEND's (check_handles),
  * each a move of a Channel endpoint or no handle at all, the two not one
  * object: how many there are, boot first, with the capabilities in sent
@@ -2903,7 +2862,6 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_INPUT_CARET:      return op_input_caret(c, s);
         case SYS_OP_INPUT_WRITE:      return op_input_write(c, s);
         case SYS_OP_PROGRAM_RESOLVE:  return op_program_resolve(c, s);
-        case SYS_OP_PROGRAM_PUBLISH:  return op_program_publish(c, s);
         case SYS_OP_PROGRAM_IMAGE:
         case SYS_OP_PROGRAM_SELECT:   return op_program_prepare(c, s);
         case SYS_OP_PROGRAM_ASSETS:   return op_program_assets(c, s);
@@ -2941,9 +2899,9 @@ static void serve_range(struct cell* c, uint32_t n) {
          * count even if a preceding op wrote into the ring header. */
         if (c->borrower != NULL
             && (s.op == SYS_OP_WRITE || s.op == SYS_OP_EXIT || s.op == SYS_OP_PANIC
-                || s.op == SYS_OP_INSTANCE_HALT || s.op == SYS_OP_PROGRAM_PUBLISH
-                || s.op == SYS_OP_PROGRAM_IMAGE || s.op == SYS_OP_MEM_CREATE
-                || s.op == SYS_OP_CELL_FORK || s.op == SYS_OP_CELL_SPAWN))
+                || s.op == SYS_OP_INSTANCE_HALT || s.op == SYS_OP_PROGRAM_IMAGE
+                || s.op == SYS_OP_MEM_CREATE || s.op == SYS_OP_CELL_FORK
+                || s.op == SYS_OP_CELL_SPAWN))
         {
             c->owner_slots = n - i;
             lend_end(c->borrower);

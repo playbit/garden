@@ -249,8 +249,11 @@ fn attachments f ref Func, s ref Builder, slots ref arr input.MESSAGE_FIELDS int
 
 -- Pack the checked arguments into the fixed twelve-word admission
 -- block. The callee may clear options in place, but only on success.
+-- Program admission borrows the selector. Only a raw start has a
+-- size and an address for the optional asset table.
 fn admit f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
-  let n = if op.imm == 0 then 8 else 9
+  let prepared = op.id == input.INSTANCE_START_PROGRAM
+  let n = if prepared then 7 else if op.imm == 0 then 8 else 9
   let hash = take s
   let bytes = s.extra[s.count]
   let base = s.count - n
@@ -259,10 +262,16 @@ fn admit f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   aggregate.store_value f s args s.stack[base]
   aggregate.store_value f s (aggregate.address f s args 8) s.stack[base + 1]
   aggregate.store_value f s (aggregate.address f s args 16) s.extra[base + 1]
-  for j in 2..n {
-    aggregate.store_value f s (aggregate.address f s args ((j + 1) * 8)) s.stack[base + j]
-  }
   let zero = aggregate.literal f s 0
+  aggregate.store_value f s (aggregate.address f s args 24) s.stack[base + 2]
+  if prepared then {
+    aggregate.store_value f s (aggregate.address f s args 32) zero
+    aggregate.store_value f s (aggregate.address f s args 40) zero
+  }
+  for j in 3..n {
+    let offset = if prepared then j + 3 else j + 1
+    aggregate.store_value f s (aggregate.address f s args (offset * 8)) s.stack[base + j]
+  }
   if n == 8 then aggregate.store_value f s (aggregate.address f s args 72) zero
   aggregate.store_value f s (aggregate.address f s args 80) hash
   aggregate.store_value f s (aggregate.address f s args 88) bytes

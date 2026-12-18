@@ -587,8 +587,12 @@ static void put_call(struct hasher* h, uint32_t n) {
         const char* name = sys_at(ck->defs[d].builtin)->name;
         put_u8(h, X_CALL);
         put_word(h, name);
-        if (!strcmp(name, "std.instance.start"))
+        if (!strcmp(name, "std.instance.start") || !strcmp(name, "std.instance.start_program"))
             put_ref(h, boot_node(type_plain(ck, start_arg(ck, e->b))));
+        if (!strcmp(name, "std.instance.open_boot")) {
+            uint32_t program = start_arg(ck, e->b);
+            put_ref(h, boot_node(type_plain(ck, ck->types[program].a)));
+        }
         put_list(h, e->b);
         return;
     }

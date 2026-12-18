@@ -16,13 +16,11 @@ fn run events rchan std.instance.Boot, check bool = {
   let memory = try found
   assert size == header.len && memread memory 0 header
   drop memory
-  assert load u32 header 8 == 3 && load u32 header 12 == 1
+  assert load u32 header 8 == 4 && load u32 header 12 == 1
   let count = int (load u32 header 136)
   assert count > 0 && count <= 16
-  let pairs = try decode arr 16 bootstrap.Program header[256..1280]
-  var closure = bootstrap.Closure { count = count, programs = pairs }
-  let accepted = bootstrap.install authority closure (bootstrap.startup ()) (bootstrap.Catalog { })
-  var root = if let image = accepted then image else panic "receiver: refused"
+  let accepted = bootstrap.install authority header[0..header.len] (bootstrap.Catalog { })
+  var root = if let entry = accepted then entry else panic "receiver: refused"
   print "receiver: admitted " count "\n"
   if check then return
 
@@ -30,7 +28,7 @@ fn run events rchan std.instance.Boot, check bool = {
   let opened, heap, data = std.instance.spaces authority "music-box"
   assert opened >= 0
   var grants2 = bootstrap.Grants { heap, data, Some bootstrap.Startup { ready } }
-  let index, _, owner = std.instance.start authority "music-box" root.image.memory root.image.size root.assets (64 * 1024 * 1024) grants2.heap grants2.data grants2.argument
+  let index, _, owner = std.instance.start_program authority "music-box" root (64 * 1024 * 1024) grants2.heap grants2.data grants2.argument
   assert index >= 0
   drop root
   let player = try owner

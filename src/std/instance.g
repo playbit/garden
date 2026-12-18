@@ -18,11 +18,13 @@ fn identity -> arr 16 byte
 -- heap and default store. Returns zero and both Spaces, or an error and neither.
 fn spaces instance ref cap Instance, label str -> int, opt cap Space, opt cap Space
 
--- Publish a solely held frozen image with Instance WRITE. Bedrock verifies
--- the program key and byte digest. A new entry retains the image and assets.
--- An identical publication returns the original index and keeps its binding.
--- Return the catalog index or a negative error. All handles are borrowed.
-fn publish instance ref cap Instance, binary ref cap Memory, size int, code arr 32 byte, boot arr 32 byte, digest arr 32 byte, assets ref opt cap Memory -> int
+-- Open a checked v4 boot selection with the installation's public assets.
+-- On success return zero and fill an empty destination with the typed entry.
+fn open_boot instance ref cap Instance, header str, assets ref opt cap Memory, size int, target ref opt cap prog T -> int
+
+-- Borrow a prepared program. Success moves the two Spaces and argument.
+-- On refusal the caller keeps all three grants and may retry.
+fn start_program instance ref cap Instance, label str, program ref cap prog T, budget int, heap ref opt cap Space, data ref opt cap Space, argument ref opt T -> int, u64, opt cell
 
 -- Admit an independent program with Instance WRITE. The caller verifies
 -- the binary. The opener checks the argument against the image trailer.
