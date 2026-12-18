@@ -164,16 +164,20 @@ static void check_root(struct sys_cell_spawn a) {
     a.assets = system_catalog;
     cell_assert(spawn(&a) == SYS_E_INVALID);
     a.assets = 0;
+    /* A Memory start checks the runtime writer. A Program must refuse
+     * the override itself, before reading any artifact. */
+    int64_t writer = cell_mem_create(SYS_PAGE_SIZE);
+    cell_assert(writer > 0);
+    struct sys_cell_spawn raw = a;
+    raw.binary = binaries[PLAYER].mem;
+    raw.size = binaries[PLAYER].size;
+    memset(&raw.key, 0, sizeof raw.key);
+    uint64_t size = SYS_RUNTIME_HEADER + 4;
     cell_assert(
-        hcall(
-            SYS_OP_CELL_SPAWN,
-            (uintptr_t)&a,
-            sizeof a,
-            backing[PLAYER],
-            binaries[PLAYER].size,
-            0,
-            0)
-        == SYS_E_INVALID);
+        hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&raw, sizeof raw, writer, size, 0, 0) == SYS_E_RIGHTS);
+    cell_assert(
+        hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, writer, size, 0, 0) == SYS_E_INVALID);
+    drop(writer);
     struct sys_cell_spawn empty = a;
     empty.payload = empty.bytes = empty.caps = empty.ncaps = 0;
     cell_assert(spawn(&empty) == SYS_E_INVALID);
