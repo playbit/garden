@@ -76,6 +76,29 @@ its exit in these runs.
 
 ## With ordinary output
 
+With the 810 MiB holder, eight alternating pairs. A CI worker was
+present before and after every boot. Allow boots regardless of CPU
+load in this series, with at least 16 GiB free, inactive or speculative.
+Host idle at launch ranged from 14% to 69%. All fork calls were covered.
+Median / worst of the per-boot maxima in ms, or totals.
+
+| Metric | Original | Both changes |
+|---|---:|---:|
+| Forks admitted | 129/129 | 121/121 |
+| Longest fork | 2.50 / 30.96 | 2.32 / 14.85 |
+| NOP overlapping a fork | 2.08 / 21.75 | 1.96 / 5.02 |
+| Worst lateness for deadlines during forks | 22.09 | 3.88 |
+| At least one interval late during forks | 2/37 | 0/35 |
+| All NOPs | 2.08 / 21.75 | 1.96 / 7.66 |
+| All wake lateness | 2.35 / 22.09 | 2.35 / 44.41 |
+| Compute gap | 0.06 / 13.06 | 0.44 / 15.25 |
+| At least one interval late overall | 4/3,264 | 13/3,264 |
+
+The overall timer tail got worse. No fork overlapped the 44.41 ms
+late wake or came within 70 ms of it. The compute peer had a 15.25 ms
+gap during that wait. CI loads were unequal, and these maxima do not
+establish a change in timer performance outside forks.
+
 Four pairs without the holder, same driver with stdout going to a file.
 CI present at 4/8 launches. The NOP and timer tails were worse in the
 patched series. The patched boot with the largest NOP completed seven
@@ -89,7 +112,7 @@ forks and also recorded a 9.06 ms compute gap. The other boots completed
 | NOP overlapping a fork | 0.22 / 0.27 | 0.16 / 3.46 |
 | Wake lateness | 1.88 / 2.14 | 2.09 / 8.54 |
 
-All pairs above and below required at least 60% host idle at the
+All series except the eight CI pairs required at least 60% host idle at the
 pre-boot sample and 16 GiB of free, inactive or speculative pages.
 This leaves room for load to change between the sample and the run.
 
