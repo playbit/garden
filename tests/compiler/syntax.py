@@ -7,7 +7,17 @@ import lex
 import test
 
 
+def rendered(data):
+    size, = struct.unpack_from("<I", data)
+    return data[4:4 + size], data[4 + size:]
+
+
 def compare(control, result):
+    want, control = rendered(control)
+    got, result = rendered(result)
+    if want != got:
+        pos = next((i for i, (x, y) in enumerate(zip(want, got)) if x != y), min(len(want), len(got)))
+        raise AssertionError((pos, want[max(0, pos - 30):pos + 60], got[max(0, pos - 30):pos + 60]))
     # Allocation order differs. Visit the same child and sibling links.
     a = list(struct.iter_unpack("<7I", control[8:]))
     b = list(struct.iter_unpack("<7I", result[8:]))
@@ -51,8 +61,13 @@ def corpus(peer):
                     assert test.exchange(peer, payload, 0, first) == first
                     errors += 1
                 else:
-                    result = test.exchange(peer, payload, 8 + 28 * (2304 << 10))
+                    limit = 12 + 28 * (2304 << 10) + (14 << 20)
+                    result = test.exchange(peer, payload, limit)
                     nodes += compare(control.stdout, result)
+                    canonical, _ = rendered(result)
+                    if payload[4:] != canonical:
+                        again = test.exchange(peer, payload[:4] + canonical, limit)
+                        assert rendered(again)[0] == canonical, path
                     ok += 1
             except AssertionError as e:
                 raise AssertionError(path) from e
@@ -85,6 +100,9 @@ def check(peer):
                        ("blob", 'const B str = blob "' + "1" * 32 + '"'),
                        ("blob bytes", 'const B str = blob "' + "1" * 31 + '2"'),
                        ("qualified", "fn f = @lib.sub.Pair { 1, lib.N }"),
+                       ("flat", 'fn f = { "' + 'x' * 87 + '" }'),
+                       ("wrapped", 'fn f = { "' + 'x' * 88 + '" }'),
+                       ("quoted", "fn f = { `use` " + "x" * 85 + " }"),
                        ("prefixes", "fn f = " + "try " * 1021 + "x"),
                        ("nested await", "fn f = await a, try await b, copy c"),
                        ("last definition", "fn f = x\n" * 4096)):

@@ -226,5 +226,15 @@ fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = 
     s.definitions[i].node = p.first
     p.pos = p.pos + 1
   }
+  var source = render.Source { data = data, tokens = input.tokens, nodes = p.nodes[0..p.nodes.len], stored = true }
+  var out = render.Output { }
+  var stack = render.Stack { }
+  for d in s.definitions {
+    out.size = 0
+    out.column = 0
+    render.file out source stack d.node 0
+    let obj = s.objects[d.text]
+    if out.overflow || !lex.same out.bytes[0..out.size] data[obj.start + 1..obj.end] then return "noncanonical stored definition"
+  }
   ""
 }

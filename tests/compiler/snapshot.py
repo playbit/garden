@@ -142,6 +142,7 @@ def check(peer, cases):
         test.exchange(peer, b"\xff" * 4 + root + data, 0, reason)
     for source, error in ((b"fn use = use\n", None), (b"fn wrong = 0\n", "wrong stored"),
                           (b"fn use = 0x" + b"g" * 5000 + b"\n", "invalid stored syntax"),
+                          (b"fn use = use  \n", "noncanonical"),
                           (b"fn use = {\n", "invalid stored syntax"),
                           (b"fn use = 0\nfn second = 0\n", "expected one"),
                           (b"-- empty\n", "expected one"),

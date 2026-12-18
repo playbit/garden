@@ -1441,7 +1441,9 @@ with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
 `lang/test` and `tests/compiler`. Skip `.binary.g` digest files. Follow
 tree edges and token positions and compare the first diagnostic and site
-on malformed text and at the nesting and file limits.
+on malformed text and at the nesting and file limits. Compare the canonical
+text byte for byte and reparse changed renderings. The frozen reader
+separately checks that each definition reproduces its stored bytes.
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
