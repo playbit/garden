@@ -136,13 +136,25 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
   shape == 0
 }
 
--- Value arguments have no native peer adapter. A fixed record
--- can import a writer or reader only at a checked handle field.
+-- Bits 4..23 hold the transfer roles. Each following bit marks a
+-- Program instead of Memory at the corresponding opaque grant.
+const PROGRAM_BITS int = 0x1000000
+
 fn grants t ref layout.Table, ty int, direction int, slots ref arr MESSAGE_FIELDS int -> bool = {
-  if direction < 4 || direction >= 16 * 0x100000 || direction % 16 != 4 then return false
+  if direction < 4 || direction >= PROGRAM_BITS * 1024 || direction % 16 != 4 then return false
+  if ty == CAP then {
+    slots[0] = 3
+    return direction == PROGRAM_BITS + 3 * 16 + 4
+  }
   if t.types[ty].kind == layout.SIZED then return direction == 4 && layout.element t ty == BYTE
   let operation = if layout.held t ty then SEND_PACKED else RECV_TYPED
-  fields t { id = operation, imm = ty + TYPE_RADIX * (direction / 16) } slots
+  if !fields t { id = operation, imm = ty + TYPE_RADIX * (direction % PROGRAM_BITS / 16) } slots then return false
+  var programs = direction / PROGRAM_BITS
+  for slot in slots {
+    if programs % 2 != 0 && slot % 4 != 3 then return false
+    programs = programs / 2
+  }
+  true
 }
 
 -- A sized byte array carries its length on the data stack. Its
@@ -350,21 +362,23 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
 
 -- Only compiler-discovered child entries may be selected at boot.
 -- The low nibble counts argument words. Successive nibbles encode
--- int (0), u32 (12), byte (13), bool (14), or Bedrock's entry kind for each attachment.
+-- int (0), u32 (12), byte (11), bool (14), or Bedrock's entry kind for each attachment.
 -- One argument (15) can be a fixed byte array or a record with endpoints.
 -- Store the shape plus one so a zero-argument entry is still marked.
 fn child s ref Check, p ref Program, x Op -> bool = {
   let item = p.table.types[x.ty]
   if item.kind != layout.RECORD || item.size != 16 || item.count != 2 then return false
   if p.table.fields[item.first].ty != BOOL || p.table.fields[item.first + 1].ty != CAP then return false
-  if x.op == SPAWN_PROG then {
+  if x.op == SPAWN_PROG || x.op == SPAWN_PREPARED then {
     if x.id == UNIT then {
       if x.imm != 0 && (x.imm != 1 && x.imm != 2 || !pop s CAP) then return false
     } else {
       var slots = arr MESSAGE_FIELDS int
       if !layout.valid p.table x.id || !grants p.table x.id x.imm slots || !pop s x.id then return false
     }
-    if !pop s STR || !pop s UNIT then return false
+    if !pop s STR then return false
+    if x.op == SPAWN_PREPARED then return pop s CAP
+    if !pop s UNIT then return false
     let digest = p.table.types[s.stack[s.height]]
     return digest.kind == layout.ARRAY && digest.size == 32 && p.table.fields[digest.first].ty == BYTE
   }
@@ -387,10 +401,10 @@ fn child s ref Check, p ref Program, x Op -> bool = {
         if !fields p.table { id = RECV_TYPED, imm = sig.arg_type + sig.arg_roles * TYPE_RADIX } slots then return false
         for slot in slots { if slot % 4 == 3 then return false }
       }
-    } else if kind == 0 || kind == 12 || kind == 13 || kind == 14 then {
-      if sig.params[i] != (if kind == 0 then INT else if kind == 12 then U32 else if kind == 13 then BYTE else BOOL) then return false
+    } else if kind == 0 || kind == 12 || kind == 11 || kind == 14 then {
+      if sig.params[i] != (if kind == 0 then INT else if kind == 12 then U32 else if kind == 11 then BYTE else BOOL) then return false
     } else {
-      if kind != 1 && kind != 2 && kind != 3 && kind != 7 && kind != 9 && kind != 10 then return false
+      if kind != 1 && kind != 2 && kind != 3 && kind != 7 && kind != 9 && kind != 10 && kind != 13 then return false
       if sig.params[i] != CAP then return false
     }
     if !pop s sig.params[sig.n - 1 - i] then return false
