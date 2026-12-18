@@ -231,7 +231,7 @@ bytes and the compositor 50,016 fewer. This reduction did **not**
 consistently shorten preparation.
 
 Host milliseconds per program, median (min–max) of six rotations after
-collection, latest run. Export includes process startup, reading the
+collection, 22-case run. Export includes process startup, reading the
 tree, checking and writing the stream. Build times the test port round
 trip with that stream and support objects already in memory, including
 transport, fresh child, native generation, placement, relocation and
@@ -317,6 +317,12 @@ Compare every private byte including the computed task stack size,
 diagnostics and namespace records. Decode every G literal ADRP/ADD,
 including both register fields, and require its expected final address.
 Check the immutable end, leading zero fill, private tail and slot order.
+The `spaces` fixture reads a persistent count in the named namespace
+`shared` and looks up its Unicode properties. Check the header pointer
+and all 84 declaration bytes with and without a preceding asset manifest.
+Also supply the declaration separately to the ordered Unicode sweep link.
+Check its address and contents and confirm the last page stays intact.
+
 [Report](../../tools/executable-pages/data/report.py) compares bytes and
 prices each population. [Run](../../tools/executable-pages/data/run.py)
 uses private images, incognito disks and headless GPU readback.
@@ -325,10 +331,10 @@ properties, script, decomposition and recomposition results for every
 code point. Compare its output, 42 shaping cases and the captured UI
 frames, including the two different versions of the icon atlas.
 
-SHA-256 of concatenated binaries in collector order, 22 per row.
+SHA-256 of concatenated binaries in collector order, 23 per row.
 
 | Layout | Digest |
 |---|---|
-| Flat | `1ffd2d3ed8510942779e5f5e475bb2eaa8848269144551d622f2eb897961a6ca` |
-| Ordered | `a8708f692b3f68f5393b1378a2ba2747f4dfb586d11770e1a96960a6660c8723` |
-| Blob | `09003a821b3d1010a8d996cfb774212eb1b665280f3ccc1341cd4a769b28ac6c` |
+| Flat | `a04c37b8ffeffabe0cd2b9813bd73d0a967d7cbc943c9acfbf6ca9f662b2209b` |
+| Ordered | `e390157798474006db7e9217401f34543efeccc0647d22208e19ba0d67e2552d` |
+| Blob | `c00a10ce4876cd6010e23256ad1b88c1d74015c6056b71c7f212d133defcce05` |

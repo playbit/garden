@@ -24,15 +24,16 @@
          store pool.bytes (pos + piece * 8) (input.read data (j + piece + 1)).imm
 --- a/sys/compiler/linker.g
 +++ b/sys/compiler/linker.g
-@@ -64,6 +64,7 @@
+@@ -64,6 +64,8 @@
    count int,
    app int,
    globals int,
 +  large int,
++  spacesEnd int,
    shared int,
    bss int,
    blocks int,
-@@ -360,7 +361,7 @@
+@@ -360,7 +362,7 @@
    if obj.nr < 0 || obj.nr > obj.refs.len || l.n >= SECTIONS - 1 || l.app != 0 || literals.len > MAX - obj.text then return false
    l.n = l.n + 1
    l.app = l.n
@@ -41,10 +42,11 @@
    if obj.bss != 0 then {
      if obj.bss < 0 || obj.bss > MAX || l.n >= SECTIONS - 1 then return false
      l.n = l.n + 1
-@@ -483,6 +484,11 @@
+@@ -483,6 +485,12 @@
      }
      if kind == RODATA then {
        if meta.spaces.len != 0 then pos = rounded pos 4 + meta.spaces.len
++      l.spacesEnd = pos
 +      if l.large > 0 then {
 +        let end = rounded (pos + l.large) 4096
 +        print "padding " (end - pos - l.large) "\n"
@@ -53,7 +55,7 @@
        l.shared = pos
      }
      if kind == ASSETS && meta.assets.len != 0 then pos = rounded pos 4 + meta.assets.len
-@@ -602,7 +608,11 @@
+@@ -602,7 +610,11 @@
      pos = pos + int r.pos
      let symbol = int r.symbol
      let offset = int r.offset
@@ -66,7 +68,7 @@
      if symbol == arm64.GLOBALS then return pos, PAGE, u64 (BASE + l.sections[l.globals].output + offset)
      if symbol == arm64.FUNCTION then return pos, PAGE, u64 (BASE + s.output + obj.symbols[offset].offset)
      let callee = obj.symbols[symbol]
-@@ -653,7 +663,9 @@
+@@ -653,11 +665,13 @@
      if i == l.app then {
        let p = arm64.object.TEXT
        std.blit dst[s.output..s.output + obj.text] obj.bytes[p..p + obj.text]
@@ -77,6 +79,20 @@
      } else std.blit dst[s.output..end] objects[s.pos..s.pos + s.size]
      if !fix l dst objects obj s then return false
    }
+-  std.blit dst[l.shared - meta.spaces.len..l.shared] meta.spaces
++  std.blit dst[l.spacesEnd - meta.spaces.len..l.spacesEnd] meta.spaces
+   let end = dst.len - meta.program.len
+   std.blit dst[end..dst.len] meta.program
+   std.blit dst[end - meta.assets.len..end] meta.assets
+@@ -767,7 +781,7 @@
+   let n = layout l dst.len meta
+   if n == 0 then return "invalid image size"
+   var flags = if meta.writer then 1 else 0
+-  if meta.spaces.len != 0 then flags = BASE + l.shared - meta.spaces.len
++  if meta.spaces.len != 0 then flags = BASE + l.spacesEnd - meta.spaces.len
+   if obj.spaces != 0 then flags = BASE + l.sections[l.app].output + obj.text + obj.assets
+   if meta.assets.len != 0 then flags = flags + 2
+   let declaration = intern l "cell_binary_flags"
 --- a/tests/compiler/linker.g
 +++ b/tests/compiler/linker.g
 @@ -28,6 +28,64 @@

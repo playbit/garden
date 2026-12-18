@@ -25,7 +25,8 @@ SERVICES = ('sys.gateway', 'sys.gpu', 'sys.vault', 'sys.quic', 'sys.fs', 'sys.ap
 FOUR = ('sketch', 'sys.home', 'sys.ui_gallery', 'tests.ui_demo')
 DESKTOP = (*FOUR, 'tests.color_atlas', 'sys.compositor', *SERVICES)
 SOLO = ('tests.world_text', 'sys.gpu')
-CASES = (*DESKTOP, SOLO[0], 'tests.text', 'tests.ui_assets', 'local', 'wide', 'icon', 'edited', 'tables')
+CASES = (*DESKTOP, SOLO[0], 'tests.text', 'tests.ui_assets', 'local', 'wide', 'icon', 'edited', 'tables', 'spaces')
+SPACES = struct.pack('<4I65s3x', 2, 1, 3, 1, b'shared')
 MODES = ('flat', 'order', 'blob')
 
 
@@ -102,6 +103,10 @@ def export(label, blob):
     if label == 'tables':
         tree = copy('tables-' + name, tree)
         shutil.copy(HERE / 'tables.g', tree)
+    if label == 'spaces':
+        tree = copy('spaces-' + name, tree)
+        (tree / 'spaces.g').write_text('persist count int in shared\n\n'
+                                       'fn main = print (std.text.unicode.properties (u32 count)) "\\n"\n')
     path = OUT / ('assets' if blob else 'flat') / (label + '.in')
     start = time.perf_counter()
     subprocess.run([test.BUILD / 'export', '--program', tree, app + '.main', path], check=True)
@@ -128,6 +133,15 @@ def collect(stock, ordered):
             if not blob:
                 result = linker.link(ordered, target, path.read_bytes(), bundle, page, writer=image[4] & 1)
                 (OUT / 'order' / (label + '.bin')).write_bytes(result)
+    # A caller can also supply a declaration separately from the checked stream.
+    source = (OUT / 'flat/tables.in').read_bytes()
+    original = (OUT / 'order/tables.bin').read_bytes()
+    supplied = linker.link(ordered, target, source, bundle, page, spaces=SPACES)
+    pos = (struct.unpack_from('<I', supplied, 4)[0] & ~3) - linker.BASE
+    assert pos >= 64 and supplied[pos:pos + len(SPACES)] == SPACES
+    end, = struct.unpack_from('<Q', original, 56)
+    stop, = struct.unpack_from('<Q', supplied, 56)
+    assert supplied[stop-4096:stop] == original[end-4096:end]
     for label in ('sketch', 'sys.home'):
         for n in range(6):
             for i in range(3):

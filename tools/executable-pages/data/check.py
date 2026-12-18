@@ -4,7 +4,7 @@ import re
 import struct
 import sys
 
-from collect import OUT, CASES, linker
+from collect import OUT, CASES, SPACES, linker
 
 sys.path.insert(0, 'tools/executable-pages')
 import native
@@ -56,6 +56,10 @@ def check(label, blob, pads):
     assert image[:56] == flat[:56] and split <= len(image)
     assert image[split:] == flat[u64(flat, 56):]
     assert slots(image) == slots(flat)
+    if label == 'spaces':
+        pos = (struct.unpack_from('<I', image, 4)[0] & ~3) - linker.BASE
+        assert pos == start + end + (16 + 32 * len(slots(image)) if slots(image) else 0)
+        assert image[pos:pos + len(SPACES)] == SPACES
     counts = Counter() if blob else Counter(large(data))
     spans = []
     tail = bytearray()
