@@ -185,6 +185,7 @@ def check(peer, cases):
     for data, reason in ((many, "too many source objects"), (large, "source pack too large")):
         test.exchange(peer, b"\xff" * 4 + root + data, 0, reason)
     for source, error in ((b"fn use = use\n", None), (b"fn wrong = 0\n", "wrong stored"),
+                          (b"fn use = use  \n", "noncanonical"),
                           (b"fn use = 0\nfn second = 0\n", "expected one"),
                           (b"-- empty\n", "expected one"),
                           (b"fn use = 1\n-- loose\n", "expected one")):

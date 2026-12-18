@@ -111,7 +111,7 @@ fn nodes p ref sys.compiler.parse.Parser, out view byte, start int = {
 }
 
 fn syntax data str, tx wchan arr byte = {
-  use sys.compiler.parse sys.compiler.lex
+  use sys.compiler.parse sys.compiler.render sys.compiler.lex
   var u = lex.Unit { }
   let why = lex.scan u data
   var header = arr 4 byte
@@ -129,13 +129,24 @@ fn syntax data str, tx wchan arr byte = {
     sendbytes (clone tx) message[0..message.len]
     return
   }
+  var src = render.Source { data = data, tokens = input.tokens, nodes = p.nodes[0..p.nodes.len] }
+  var out_text = render.Output { }
+  var stack = render.Stack { }
+  render.file out_text src stack p.first p.comments
+  if out_text.overflow then {
+    sendbytes (clone tx) "source rendering too large"
+    return
+  }
   try send tx (copy header[0..4])
-  let size = 8 + 28 * p.nodes.len
+  let base = 4 + out_text.size
+  let size = base + 8 + 28 * p.nodes.len
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
-  store out 0 p.first
-  store out 4 p.comments
-  nodes p out 8
+  store out 0 (u32 out_text.size)
+  for i in 0..out_text.size { out[4 + i] = out_text.bytes[i] }
+  store out base p.first
+  store out (base + 4) p.comments
+  nodes p out (base + 8)
   sendbytes tx out[0..size]
 }
 
