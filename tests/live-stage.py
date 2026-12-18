@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import uuid
 
-from desktop.recovery import cell_records, wait
+from desktop.recovery import cell_records, show_home, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -179,6 +179,7 @@ def exercise(profile):
         b = revision(2)
         commit = garden("src", "log", "main").split()[0]
         garden("roots", "home", ok=False)
+        show_home(garden)
         click("Source")
         click("Use this system on…")
         wait(lambda: commit in garden("tree"), "pinned commit")
@@ -333,6 +334,7 @@ def exercise(profile):
         garden("src", "import", "leaf", leaf)
         garden("src", "commit", "leaf", "Substitute binary leaf")
         assert garden("src", "hash", "main", "sys.garden.main").split() == [a, a, "sys.garden.main"]
+        show_home(garden)
         click("Source")
         click("Use this system on…")
         wait(lambda: "sys.garden.main at commit" in garden("tree"), "leaf commit")

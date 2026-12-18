@@ -923,9 +923,10 @@ funded clients.
 The [system composition](../src/sys/garden.g) supplies the
 [optional model](running.md#an-optional-model-on-the-installed-desktop)
 to the supervisor once. The shipped choice is `None`. Today's configured
-choice is a `prog rchan llm.Grant`. When [explicit preparation](system.md#preparing-and-starting-software)
-replaces catalog lookup, pass the prepared entry here. The supervisor
-starts the model once, before the Home recovery loop.
+choice is a `prog rchan llm.Grant`. The supervisor can start a declared
+dependency once, before the Home recovery loop. A decoded code hash
+alone cannot start a model outside its selection. Such a model needs
+[explicit preparation](system.md#preparing-and-starting-software).
 
 The model's budget comes from the supervisor's
 share, separate from Home. The supervisor keeps the Cell and the grant

@@ -6506,6 +6506,9 @@ static void restore_desktop(void) {
     if (!desktop_count)
         return;
     if (desktop_next == 0) {
+        /* A queued packaged boot already holds the new loan during a store retry. */
+        if (!restarting.boot && home_prepare_away)
+            return;
         /* The G parent alone decides whether to offer another Home. */
         if (system_root.replies ? !system_root.connected : display_away || tree_away)
             return;

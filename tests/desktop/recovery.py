@@ -25,6 +25,20 @@ def wait(probe, what, timeout=30):
     raise RuntimeError("timed out waiting for " + what)
 
 
+HOME = "/garden/_build/apps/home.g.bin"
+
+
+def show_home(garden):
+    # Installed Home opens the file browser first. Raise the developer
+    # window through the system menu before driving its sidebar or composer.
+    garden("input", "move 22 12", "down left", "up left")
+    item = wait(lambda: re.search(r' visible ([\d.]+),([\d.]+) [^\n]*"Show Home"', garden("tree")),
+                "Show Home")
+    x, y = (round(float(v)) for v in item.groups())
+    garden("input", f"move {x + 4} {y + 4}", "down left", "up left")
+    wait(lambda: '"Show Home"' not in garden("tree"), "Home window")
+
+
 def cell_records(name, build=BUILD):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(10)
