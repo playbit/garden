@@ -29,8 +29,12 @@ type Definition = rec
   seen bool,
   mark u32,
   position u16,
+  finished bool,
   roles byte,
   deferred bool,
+  printed u32,
+  first_arg u32,
+  end_arg u32,
   ns int,
   token int,
   sibling int

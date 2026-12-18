@@ -6,7 +6,7 @@
 -- pins in it take effect only when an instance is needed.
 -- An inner prog can trigger a separate executable walk. That
 -- walk skips the whole outer operand, including the inner pin.
-fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separate bool, queue ref buffer u32 -> bool = {
+fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, args slice bind.Argument, separate bool, queue ref buffer u32 -> bool = {
   var named = false
   var ordinary = false
   for i in 0..s.definitions.len { s.definitions[i].roles = 0 }
@@ -17,6 +17,15 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separa
     let d = s.definitions[int queue[next]]
     next = next + 1
     let active = !d.deferred || d.roles & resolve.CALLED != 0
+    if active then {
+      for i in int d.first_arg..int d.end_arg {
+        let arg = args[i]
+        if s.definitions[int arg.function].printed & arg.parameter == 0 then continue
+        let target = s.definitions[int arg.printer]
+        if target.deferred && target.roles & (resolve.CALLED | resolve.LIVE) == resolve.LIVE then push queue arg.printer
+        s.definitions[int arg.printer].roles = target.roles | resolve.CALLED
+      }
+    }
     for i in 0..d.count {
       let offset = b.edges[int d.edge + i].written
       let e = b.edges[int d.edge + int offset]
@@ -45,11 +54,11 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separa
 -- An unchecked prog operand that is not a function has only an
 -- ordinary source edge. When a named child requires a separate
 -- executable walk, prog never contributes an ordinary edge.
-fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser -> buffer u32 = {
+fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, args slice bind.Argument -> buffer u32 = {
   var queue = buffer u32
-  if walk s b p false queue then {
+  if walk s b p args false queue then {
     var executable = buffer u32
-    let _ = walk s b p true executable
+    let _ = walk s b p args true executable
     queue = executable
   }
   for i in 0..s.definitions.len {
