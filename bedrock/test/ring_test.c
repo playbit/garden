@@ -7425,6 +7425,32 @@ static void final_output_order(bool init) {
 #endif
 
 #ifndef RING_FUZZ
+/* Stop the scanner after its task reports a fault but before Bedrock
+ * grants the window. The owner must see the stop on return. */
+static void stop_scanner(void) {
+    if (m.fault.addr)
+        return; /* the unlock to run the task */
+    host_unlocked = NULL;
+    bedrock_lock();
+    CHECK(!bedrock_cell_stop(1));
+    bedrock_unlock();
+}
+
+static void scan_stop(void) {
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP,
+        .a = (uint64_t)space_paid(bedrock_cell(1), SYS_RIGHT_READ),
+        .c = 1,
+        .d = out(sizeof(struct sys_space_info)),
+        .f = SYS_SPACE_VA
+    };
+    CHECK(mail_op(1, map) == (int64_t)map.f);
+    host_unlocked = stop_scanner;
+    trace_fault(1, map.f, false, false);
+    CHECK(!host_unlocked && !grant_at(1, map.f));
+    CHECK(!mail_step(1) && bedrock_cell(1)->exit_code == SYS_EXIT_STOPPED);
+}
+
 /* Use the slot the first attempt picked while admission gives up
  * the lock. The retry has to find a different one. */
 static void take_slot(void) {
@@ -7523,6 +7549,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_end();
     run_start(bytes, size, seed);
     if (seed == 1) {
+        scan_stop();
+        world_end();
+        run_start(bytes, size, seed);
         memory_pressure();
         world_end();
         run_start(bytes, size, seed);
