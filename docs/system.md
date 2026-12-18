@@ -159,8 +159,8 @@ arbitrary capabilities between revisions.
 
 ## Booting a staged system offline
 
-**A successful stage leaves everything needed for offline startup on the
-instance.** Stage the [headless example](../tests/fixtures/bootstrap/offline/system.g),
+**Current v3 path.** A successful stage leaves everything needed for
+offline startup on the instance. Stage the [headless example](../tests/fixtures/bootstrap/offline/system.g),
 disconnect the build port and network, then cold boot. The selected root
 starts a [child](../tests/fixtures/bootstrap/offline/child.g) and checks that it replies
 with 7. The root sends readiness and exits immediately.
@@ -197,6 +197,11 @@ compiler and network are available. At boot use exactly the selected
 [slot](store.md#the-boot-space) and local bytes. Fail on a missing or
 corrupt required image. Calling the build resolver here would make
 even a hit depend on a running compiler service.
+
+Today v3 retains the chosen pairs and the first cell publishes G images.
+The [G4 replacement](#retaining-a-selection) preserves the direct
+indexes too. Both first cells can then open a prepared root and drop
+their temporary hold after admission.
 
 ### Use the existing storage
 
@@ -314,12 +319,9 @@ the export worker and my compiler changes. When I open the saved build
 and export for the first time, I get the worker I prepared yesterday.
 The same rule applies to a root chosen for the next boot.
 
-A **prepared program** is a selection and an entry within it. Store
-the exact executable digests in one immutable table, root first. Record
-the compiler's checked direct dependencies as indexes within it. Keep
-content leaves distinct from startable programs. Follow verified image
-headers to runtimes and manifests to assets. Keep the packed asset
-catalog digest where the installation needs it.
+A **prepared program** is a selection and an entry within it. Resolve
+declared dependencies once during preparation. Preserve those choices
+for every start, including the first start after a cold boot.
 
 Each reachable code identity P has exactly one executable B in the
 selection. Two approved selections may share an identical entry image
@@ -348,8 +350,65 @@ the result grants no right to start it. An ordinary launch,
 [offline boot](#booting-a-staged-system-offline) and
 [transfer](sharing_plan.md#reusing-a-build-from-another-machine)
 use the same selection. Only a local owner can hold a live reference.
-The [representation study](measurements/prepared-programs.md) measures
-the table. The stored encoding remains open.
+
+### Retaining a selection
+
+I choose the map system for RPi5-a. The next morning I edit Decoder
+on my Mac. After a power cut the Pi boots offline. By the time I open
+a floor for the first time, Sync has exited and the build cache is empty.
+Map starts yesterday's Decoder, exactly as I chose it for the Pi.
+
+```mermaid
+flowchart LR
+    R["0 · Map system"] -->|start| M["1 · Map"]
+    R -->|start| S["2 · Sync"]
+    M -->|start| D["3 · Decoder"]
+    S -->|start| D
+    M -.->|call| G[Geometry routine]
+    D -.->|call| G
+```
+
+**Prepare.** Build one immutable table in discovery order. Row zero is
+the root. Each row records its kind, exact image or content digest and
+direct indexes into this table. The root names rows 1 and 2. Each names
+row 3. Decoder has no children. Assign each index before following
+its edges so shared workers and cycles reuse a row.
+A checked `prog` names a program by P. A checked `binary` names exact
+content by B. Content leaves have no outgoing edges and cannot be
+spawned by P.
+
+Verify the complete table against the checked requirements before
+approval. Bind the order, kinds, direct sets and exact choices together.
+Changing just one edge can change what a child may start. A digest
+supplied alongside a table cannot establish that the edges are genuine.
+Use the [approved build result](sharing_plan.md#reusing-a-build-from-another-machine).
+
+**Retain.** A saved choice keeps every row's bytes through collection
+and restart. Mark the listed digests directly, follow image headers to
+runtimes and manifests to assets, and retain the packed public catalog
+where needed. Make the backing durable before publishing the choice.
+The [live owner](#executable-lifetime) of one entry holds only what
+that entry reaches. Neither kind of owner needs a history of cache rows.
+
+**Open.** Verify the approved selection and its local bytes, interfaces,
+runtime and asset bindings. Use the recorded indexes to open the same
+live entries as ordinary preparation. If a dependency is missing,
+preserve the working choice and follow the installation's recovery
+policy. Never walk Source, recompile or substitute another build on
+reopen. A fresh preparation requires a separate request.
+
+**Calls within a cell.** Geometry runs in the caller. Inlining it,
+linking it privately or sharing its instructions leaves each program's
+child set unchanged. If Geometry itself names a decoder with `prog`,
+the checker includes that requirement for each program reaching the
+reference. A code mapping gives no additional right to start a cell.
+
+Today B identifies one flat executable. Keep physical layout inside the
+Image. If [shared code](lang_plan.md#share-physical-pages-where-it-pays)
+proves worthwhile, bind every additional digest, range, placement,
+permission and resolved call target during preparation. The entry digest
+alone would then be insufficient. Spawn maps the verified layout without
+looking up symbols or choosing providers.
 
 ### Preparing and starting software
 
