@@ -198,9 +198,13 @@ struct layout {
     uint32_t size, first, count, shape;
 };
 
+bool app_tail(const struct layout* table, uint32_t type) {
+    return table[type].shape == TAIL;
+}
+
 uint32_t app_holder_size(const struct layout* table, uint32_t type) {
-    cell_assert(table && table[type].shape == RECORD);
-    return table[type].size;
+    cell_assert(table && (table[type].shape == RECORD || table[type].shape == TAIL));
+    return table[type].size + (app_tail(table, type) ? 8 : 0);
 }
 
 struct cursor {
@@ -260,7 +264,15 @@ static void keep_fields(
     }
 }
 
+uint64_t app_extent(const struct layout*, uint32_t, const uint8_t*);
+
 uint64_t app_pack(const struct layout* table, uint32_t type, void* dst, const void* src) {
+    if (table[type].shape == TAIL) {
+        uint64_t n = app_extent(table, type, src);
+        if (n <= SYS_MSG_MAX)
+            memmove(dst, src, n);
+        return n;
+    }
     uint64_t size = table[type].size;
     if (size <= SYS_MSG_MAX) {
         memmove(dst, src, size);

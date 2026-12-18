@@ -1630,6 +1630,10 @@ static int64_t stage(int64_t h, uint32_t k, struct channel** moved);
 /* Every offered end is consumed, even on default or a losing arm.
  * Stage it once and keep ownership through all ROOM retries. */
 void app_select_end(int64_t h, int64_t end, uint32_t role) {
+    if (!h) {
+        offer(DISABLED, 0);
+        return;
+    }
     struct channel* ch = channel_of(h, TX);
     cell_assert(ch && !ch->size);
     struct channel* moved;
@@ -3135,6 +3139,10 @@ uint64_t app_extent(const struct layout*, uint32_t, const uint8_t*);
 
 void app_select_sized(
     int64_t h, const void* src, const struct layout* table, uint32_t type, struct sized* pending) {
+    if (!h) {
+        offer(DISABLED, 0);
+        return;
+    }
     struct channel* ch = channel_of(h, TX);
     cell_assert(ch && ch->size == SIZED_SIZE);
     *pending = (struct sized){ src, app_extent(table, type, src) };

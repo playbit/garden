@@ -334,6 +334,7 @@ struct writer {
     uint32_t                   inline_floor;
     uint32_t                   held[LOCALS + 1];
     uint32_t                   loop_mark;
+    uint32_t                   prepared[LOCALS], nprepared, loop_prepared, inline_prepared;
     bool                       app;
     bool                       program;
     bool                       source_print;
@@ -1054,7 +1055,20 @@ static bool release(struct writer* w, const struct node* e, uint32_t mark) {
     return true;
 }
 
+/* A later operand can return, break or continue before the runtime
+ * receives the prepared offers. Retire their moved values on that edge. */
+static bool release_prepared(struct writer* w, const struct node* e, uint32_t mark) {
+    for (uint32_t i = w->nprepared; i > mark; --i) {
+        uint32_t id = w->prepared[i - 1];
+        if (!release_value(w, e, id, w->declared[id]))
+            return false;
+    }
+    return true;
+}
+
 static bool release_all(struct writer* w, const struct node* e) {
+    if (!release_prepared(w, e, 0))
+        return false;
     if (!release(w, e, w->inline_floor))
         return false;
     for (const struct inline_frame* f = w->caller; f; f = f->parent)
@@ -1423,8 +1437,14 @@ static bool stack_record(
     for (uint32_t pass = 0; pass < 2; pass++) {
         /* Evaluate fixed operands before resolving a reference or
          * indexed assignment place, as for other assignments. */
-        if (pass && place && !address(w, place, type_new(ck, TY_REF, t, 0)))
-            return false;
+        if (pass && place) {
+            if (slot) {
+                uint32_t owner = w->local[ck->u->tok_local[nodes[place].tok]];
+                if (!release_binding(w, &nodes[n], owner))
+                    return false;
+            } else if (!address(w, place, type_new(ck, TY_REF, t, 0)))
+                return false;
+        }
         if (pass && !push && !record(w, &nodes[n], BEGIN_MAKE, type, slot, member))
             return false;
         uint32_t first = 1;
@@ -1615,9 +1635,10 @@ static uint32_t message_schema(struct writer* w, uint32_t type, uint8_t* bytes) 
         n += name->len;
         uint32_t            t = field_type(ck, f);
         const struct tinfo* info = tinfo_get(w->st, t, 0);
-        if (!info->align)
+        uint32_t            align = info->shape == SH_SIZED ? 8 : info->align;
+        if (!align)
             return 0;
-        uint32_t off = (path[d].offset + info->align - 1) & -info->align;
+        uint32_t off = (path[d].offset + align - 1) & -align;
         path[d].offset = off + info->size;
         bool     opt = ck->types[t].kind == TY_OPT;
         uint32_t kind = ck->types[opt ? ck->types[t].a : t].kind;
@@ -1734,12 +1755,30 @@ static bool packet_message(struct checker* ck, uint32_t type) {
 /* Fixed records can carry single handles and optional handles.
  * Their two-bit roles are in declaration order. No shape information
  * from the message selects a position to import into. */
+/* A variable tail with owned fields needs the wire codec so transfer
+ * and refusal handle every attachment exactly as for packed slices. */
+static bool packed_message(struct writer* w, uint32_t t) {
+    const struct tinfo* info = tinfo_get(w->st, t, 0);
+    if (!info->has_handle || info->shape != SH_SIZED || info->has_ref || info->has_slice
+        || info->any_link || w->ck->types[t].kind != TY_REC)
+        return slice_message(w->st, t);
+    for (uint32_t f = fields(w->ck, t); f; f = w->ck->u->nodes[f].next) {
+        uint32_t child = field_type(w->ck, f);
+        if (w->ck->types[child].kind == TY_ARR)
+            return fixed_message(w, w->ck->types[child].a);
+        if (w->ck->types[child].kind != TY_WCHAN && w->ck->types[child].kind != TY_RCHAN
+            && !fixed_message(w, child))
+            return false;
+    }
+    return false;
+}
+
 static bool record_message(
     struct writer* w, const struct node* e, uint32_t type, enum kind result, enum intrinsic op) {
     bool                send = op != RECV_RECORD;
     struct checker*     ck = w->ck;
     const struct tinfo* info = tinfo_get(w->st, type, 0);
-    bool                packed = send && slice_message(w->st, type);
+    bool                packed = send && packed_message(w, type);
     if (!send && info->size > SYS_MSG_MAX && packet_message(ck, type))
         return record(w, e, BUILTIN, result, RECV_PACKET, wire_type(w, type));
     /* A fixed record larger than a message can travel only over
@@ -1805,6 +1844,8 @@ static bool byte_message(struct checker* ck, uint32_t t) {
 static bool sized_message(struct writer* w, uint32_t type) {
     const struct tinfo* info = tinfo_get(w->st, type, 0);
     uint32_t            kind = w->ck->types[type].kind;
+    if (kind == TY_OPT)
+        return byte_message(w->ck, w->ck->types[type].a);
     /* A local buffer has a zero-byte prefix followed by the same
      * length and payload as a sized record's trailing array. */
     if (kind == TY_VEC)
@@ -2209,6 +2250,11 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t            elem = ck->types[tx].a;
         unsigned            k = ck->types[elem].kind;
         const struct tinfo* layout = tinfo_get(w->st, elem, 0);
+        if (layout->shape == SH_SIZED && packed_message(w, elem)) {
+            if (depth > SYS_CHANNEL_DEPTH || layout->size > SYS_MSG_MAX - 8)
+                return false;
+            shared = true;
+        }
         if (layout->shape == SH_FIXED && layout->size > SYS_MSG_MAX)
             shared = false;
         /* Loan checks require real handles, even between coroutines in
@@ -2287,7 +2333,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     if (!strcmp(name, "std.mailbox.post")) {
         uint32_t t = ck->ntype[e->b], elem = ck->types[t].a;
         uint32_t value = nodes[e->b].next;
-        return ck->types[t].kind == TY_WCHAN && !slice_message(w->st, elem) && expression(w, e->b)
+        return ck->types[t].kind == TY_WCHAN && !packed_message(w, elem) && expression(w, e->b)
             && expression(w, value) && transfer(w, value)
             && record_message(w, e, elem, type, POST_RECORD);
     }
@@ -2309,7 +2355,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         if (sized_message(w, elem))
             return send ? record(w, e, BUILTIN, type, SEND_SIZED, wire_type(w, elem))
                         : receive_sized(w, e, elem, type, destination(w, e - nodes));
-        if (!send && slice_message(w->st, elem))
+        if (!send && packed_message(w, elem))
             return receive_packed(w, e, elem, type, destination(w, e - nodes));
         return record_message(w, e, elem, type, send ? SEND_RECORD : RECV_RECORD);
     }
@@ -2623,6 +2669,8 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     uint32_t code = captured ? source : nodes[source].c;
     uint32_t outer_result = w->inline_result;
     uint32_t floor = w->inline_floor;
+    uint32_t prepared = w->inline_prepared;
+    w->inline_prepared = w->nprepared;
     w->inline_result = result;
     /* Captured slots remain owned by their lexical frame. Parameters
      * belong to this invocation and leave with its local bindings. */
@@ -2651,6 +2699,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
         return false;
     w->inline_result = outer_result;
     w->inline_floor = floor;
+    w->inline_prepared = prepared;
     w->instance = saved;
     w->rel_base = relative;
     w->caller = frame.parent;
@@ -3196,8 +3245,7 @@ static bool loop(struct writer* w, const struct node* e) {
                        && record(w, e, BUILTIN, t, RECV_BYTES, destination(w, e - nodes)))
                 : w->ck->types[elem].kind == TY_ARR
                     ? array_message(w, e, elem, t, false, destination(w, e - nodes))
-                : slice_message(w->st, elem)
-                    ? receive_packed(w, e, elem, t, destination(w, e - nodes))
+                : packed_message(w, elem) ? receive_packed(w, e, elem, t, destination(w, e - nodes))
                 : sized_message(w, elem)
                     ? receive_sized(w, e, elem, t, destination(w, e - nodes))
                     : record_message(w, e, elem, t, RECV_RECORD))
@@ -3222,6 +3270,8 @@ static bool loop(struct writer* w, const struct node* e) {
         return false;
     }
     uint32_t saved = w->loop_mark;
+    uint32_t prepared = w->loop_prepared;
+    w->loop_prepared = w->nprepared;
     w->loop_mark = mark;
     uint32_t first = nodes[block].b;
     bool     pushed = first != 0;
@@ -3238,6 +3288,7 @@ static bool loop(struct writer* w, const struct node* e) {
         return false;
     w->depth = mark;
     w->loop_mark = saved;
+    w->loop_prepared = prepared;
     return record(w, e, counted ? END_FOR : END_LOOP, UNIT, 0, 0)
         && (!pushed || record(w, e, BUILTIN, UNIT, FLUSH, 0));
 }
@@ -3435,6 +3486,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
     uint8_t   ends[FN_PARAMS_MAX] = { 0 };
     enum kind chunks[FN_PARAMS_MAX] = { 0 };
     uint32_t  payloads[FN_PARAMS_MAX] = { 0 };
+    uint32_t  prepared = w->nprepared;
     for (uint32_t c = e->a; c; c = nodes[c].next) {
         const struct node* a = &nodes[c];
         if (!a->a) {
@@ -3446,6 +3498,11 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
         uint32_t t = ck->ntype[a->a];
         bool     opt = ck->types[t].kind == TY_OPT;
         uint32_t inner = opt ? ck->types[t].a : t;
+        if (inner == TY_NEVER) {
+            bool ok = expression(w, a->a);
+            w->nprepared = prepared;
+            return ok;
+        }
         if (tok_is(ck, a->tok, "until")) {
             if (wire_type(w, inner) != INT)
                 return false;
@@ -3461,13 +3518,6 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
         } else if (ck->types[inner].a != TY_INT) {
             /* Evaluate every enabled operand before registration. */
             unsigned k = ck->types[ck->types[inner].a].kind;
-            if (!a->b
-                || (opt && k != TY_BOOL && k != TY_U32
-                    && !(
-                        (k == TY_REC || k == TY_ENUM || k == TY_FIX)
-                        && fixed_message(w, ck->types[inner].a))
-                    && !(k == TY_ARR && fixed_message(w, ck->types[ck->types[inner].a].a))))
-                return false;
             if (k == TY_WCHAN || k == TY_RCHAN)
                 ends[count] = k == TY_WCHAN ? 1 : 2;
             else if (
@@ -3478,7 +3528,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 chunks[count] = wire_type(w, ck->types[inner].a);
             else if (
                 k == TY_REC || k == TY_BOOL || k == TY_U32 || k == TY_ENUM || k == TY_FIX
-                || sized_message(w, ck->types[inner].a))
+                || k == TY_OPT || sized_message(w, ck->types[inner].a))
                 payloads[count] = ck->types[inner].a;
             else
                 return false;
@@ -3489,15 +3539,27 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
         heads[count] = tmp;
         if (a->b) {
             enum kind elem = wire_type(w, ck->types[inner].a);
-            uint32_t  slot = opt && chunks[count] ? destination(w, a->b) : 0;
-            if (opt && chunks[count] && !slot)
+            uint32_t  item = ck->types[inner].a;
+            bool      dynamic = is_varsize(w->st, item);
+            uint32_t  home = dynamic ? destination(w, c) : 0;
+            uint32_t  slot = home ? home : dynamic ? destination(w, a->b) : 0;
+            if (opt && dynamic && !slot)
                 return false;
             if (opt
                 && !(
                     record(w, a, LOCAL, wire_type(w, t), tmp, 0) && present(w, a, t)
                     && record(w, a, IF, elem, 0, 0)))
                 return false;
-            if (!value(w, a->b, ck->types[inner].a, false) || !transfer(w, a->b)
+            if (dynamic && ck->types[item].kind == TY_OPT && ck->ntype[a->b] == ck->types[item].a) {
+                if (!slot || !record(w, a, BEGIN_MAKE, elem, slot, 0)
+                    || !record(w, a, LITERAL, BOOL, 0, 1)
+                    || !record(w, a, INIT_FIELD, BOOL, 1, elem)
+                    || !stack_field(w, a->b, ck->types[item].a, elem, 2)
+                    || !record(w, a, END_MAKE, elem, 0, 0))
+                    return false;
+            } else if (
+                !value(w, a->b, item, ck->ntype[a->b] != TY_NEVER)
+                || (home && !record(w, a, COPY, elem, home, elem)) || !transfer(w, a->b)
                 || (payloads[count] && !outgoing(w, a, payloads[count], -1)))
                 return false;
             if (opt
@@ -3510,11 +3572,16 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             if (w->ids == LOCALS)
                 return false;
             offers[count] = ++w->ids;
+            if (has_handle(w->st, item)) {
+                w->declared[w->ids] = elem;
+                w->prepared[w->nprepared++] = w->ids;
+            }
             if (!record(w, a, LET, elem, offers[count], 0))
                 return false;
         }
         count++;
     }
+    w->nprepared = prepared;
     if (!record(w, e, LITERAL, INT, 0, count) || !record(w, e, LITERAL, BOOL, 0, fallback)
         || !record(w, e, BUILTIN, UNIT, SELECT_START, 2))
         return false;
@@ -3628,7 +3695,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 } else if (sized_message(w, elem)) {
                     if (!receive_sized(w, a, elem, result, destination(w, a->d)))
                         return false;
-                } else if (slice_message(w->st, elem)) {
+                } else if (packed_message(w, elem)) {
                     if (!receive_packed(w, a, elem, result, destination(w, a->d)))
                         return false;
                 } else if (!record_message(w, a, elem, result, RECV_RECORD))
@@ -3741,8 +3808,16 @@ static bool assign_owner(struct writer* w, uint32_t n) {
                 && record(w, e, TRIM, UNIT, 1, type);
         }
     }
-    if (is_varsize(w->st, t) && !aside)
-        return false;
+    if (is_varsize(w->st, t) && !aside) {
+        uint32_t name = ck->u->tok_local[a->tok];
+        if (through || a->kind != N_NAME || !name || name > w->depth
+            || ck->u->nodes[e->b].kind != N_CONS || ck->ntype[e->b] != t)
+            return false;
+        uint32_t owner = w->local[name];
+        uint32_t home = w->destination[owner];
+        return home && w->held[owner] && stack_record(w, e->b, home, 0, false, e->a)
+            && local(w, a, SET, type) && retain(w, e, owner);
+    }
     if (!(aside ? place_value(w, e->b, aside) : value(w, e->b, t, true)) || !transfer(w, e->b))
         return false;
     uint32_t slot = ck->u->tok_local[a->tok];
@@ -3895,7 +3970,8 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_WHILE: return loop(w, e);
         case N_BREAK:
         case N_CONTINUE:
-            return w->program && release(w, e, w->loop_mark)
+            return w->program && release_prepared(w, e, w->loop_prepared)
+                && release(w, e, w->loop_mark)
                 && record(w, e, e->kind == N_BREAK ? BREAK : CONTINUE, UNIT, 0, 0);
         case N_ASSERT:
         case N_PANIC:
@@ -3911,7 +3987,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             if (w->inline_depth && !e->b) {
                 uint32_t t = w->inline_result;
                 return (e->a ? branch_value(w, e->a, t) : t == TY_UNIT)
-                    && release(w, e, w->inline_floor)
+                    && release_prepared(w, e, w->inline_prepared) && release(w, e, w->inline_floor)
                     && record(w, e, LEAVE_INLINE, wire_type(w, t), 0, 0);
             }
             if (w->inline_depth && !w->return_from)
@@ -4263,7 +4339,7 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
                 return expression(w, a->b) && record(w, e, BUILTIN, t, RECV_BYTES, dest);
             if (ck->types[elem].kind == TY_ARR)
                 return expression(w, a->b) && array_message(w, e, elem, t, false, dest);
-            if (slice_message(w->st, elem))
+            if (packed_message(w, elem))
                 return expression(w, a->b) && receive_packed(w, e, elem, t, dest);
             if (sized_message(w, elem))
                 return expression(w, a->b) && receive_sized(w, e, elem, t, dest);

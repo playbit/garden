@@ -428,6 +428,8 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("sketch: concurrent writers"):
         starts = (2, 3, 3) if control else (7, 4, 4)
         expected = ["sketch: ignored invalid stroke", *expected]
+    if expected[0] == "select_recv: ok":
+        starts = (2, 5, 6, 7, 8) if control else (17, 10, 11, 22, 23)
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
     if expected[0] == "lend: ok":
@@ -502,7 +504,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                     assert end[2] == child_ends[i], text
                 elif expected[0].startswith("cells: buffered") and seen[i] == 6:
                     assert end[2] is None, text
-                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_send:", "lend ok", "mail_prefetch:", "mail_batch:", "mailprefix:")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", "mail_prefetch:", "mail_batch:", "mailprefix:")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts in (("chess", "chess2"), ("vault",)):
                     assert end[2] is None, text
@@ -518,7 +520,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         # Each can finish first or be stopped by the parent exit.
         if expected[0].startswith("cells: buffered"):
             assert all(seen[i] in (17, 18, 19) for i in live.values()), text
-        if starts in (("chess", "chess2"), ("vault",)) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_send:", "cells: buffered", "lend ok")):
+        if starts in (("chess", "chess2"), ("vault",)) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "cells: buffered", "lend ok")):
             # Stops can be logged before or after the parent's exit.
             stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
             assert sorted(live) == sorted(stopped), rest

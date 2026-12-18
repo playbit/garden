@@ -366,7 +366,7 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   if !flat then attachments f s slots
   if flat || typed then putwide s schema length
   let payload = op.imm % input.TYPE_RADIX
-  if op.id == input.SEND_PACKED || op.id == input.SELECT_RECORD && p.table.types[payload].shape == 2 then holder.descriptor f s p payload else if op.id == input.SELECT_RECORD then {
+  if op.id == input.SEND_PACKED || op.id == input.SELECT_RECORD && layout.dynamic p.table payload then holder.descriptor f s p payload else if op.id == input.SELECT_RECORD then {
     put s (aggregate.literal f s 0)
     put s (aggregate.literal f s 0)
   }

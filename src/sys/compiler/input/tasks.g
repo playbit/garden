@@ -83,9 +83,13 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
   }
   let item = t.types[ty]
   if item.kind != layout.RECORD || item.size <= 0 || item.size > 4000 then return false
-  let packed = x.id == SEND_PACKED || x.id == SELECT_RECORD && item.shape == 2
+  let packed = x.id == SEND_PACKED || x.id == SELECT_RECORD && layout.dynamic t ty
   if packed then {
-    if item.shape != 2 then return false
+    if item.shape == 3 then {
+      if item.count == 0 || item.size > 4000 - 8 then return false
+      let tail = t.types[t.fields[item.first + item.count - 1].ty]
+      if tail.kind != layout.SIZED || !t.types[t.fields[tail.first].ty].flat then return false
+    } else if item.shape != 2 then return false
   } else if layout.dynamic t ty then return false
   var shape = x.imm / TYPE_RADIX
   if shape >= 5 && shape <= 7 && item.count == 2 && item.size == 16 && t.fields[item.first].ty == BOOL && t.fields[item.first + 1].ty == CAP then {
