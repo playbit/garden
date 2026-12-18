@@ -418,8 +418,9 @@ an unrelated running cell. The compositor sends malformed readiness messages
 with a Memory attachment. The replicator holds the graphical client's heap
 during the restart to exercise a busy start and admission of other work.
 The test repeats the recovery with Home as the display owner on an offscreen
-Display. The restored Home must list the client whose heap was busy and
-route input to it. Both instances halt at the end.
+Display. It also holds Home’s own store busy so init must retry the
+prepared boot with its writer loan intact. The restored Home must list
+the client and route input to it. Each instance halts at the end.
 
 For Home, use its [sample and live runs](home.md#8-trying-it) and the
 [test input](../tests/home-live.input). When testing the agent service,

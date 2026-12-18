@@ -6506,9 +6506,6 @@ static void restore_desktop(void) {
     if (!desktop_count)
         return;
     if (desktop_next == 0) {
-        /* The preparation writer can return before or after EXITED. */
-        if (home_prepare_away)
-            return;
         /* The G parent alone decides whether to offer another Home. */
         if (system_root.replies ? !system_root.connected : display_away || tree_away)
             return;
@@ -6531,6 +6528,9 @@ static void restore_desktop(void) {
                 if ((r->launch.flags & INIT_START_VAULT) && vault_ending)
                     return;
                 if (r->home) {
+                    /* A retry already has the next loan queued in restarting.boot. */
+                    if (home_prepare_away)
+                        return;
                     k = vault_control();
                     if (k == SYS_E_FULL) {
                         restarting.retry_at = cell_ticks() + cell_ticks_per_second() / 100;
