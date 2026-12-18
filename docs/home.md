@@ -310,8 +310,10 @@ An **agent** is whatever answers a thread. The conversation is data in
 Garden, in Home's store, in a form no agent's maker owns: who wrote a
 message, its text, and what was done as Garden operations. An agent
 outside Garden reaches the threads as it reaches everything else,
-through the agent port. With the `llm=` role on the line Home answers
-its threads itself: a coroutine for each waiting thread asks the G
+through the agent port. With a model Channel from the
+[installed desktop](running.md#an-optional-model-on-the-installed-desktop)
+or the checkout's `llm=` role, Home answers its threads itself.
+A coroutine for each waiting thread asks the G
 model of the llm cell. Complete definitions appear in the thread's source
 session during generation. The selected definition or namespace determines
 where they go. With no selection, thread N writes to `app.threadN`.
@@ -1350,15 +1352,18 @@ opens the file browser. Home uses one of the seven scene slots. Up to
 six drawings can each have a window, an input stream and an owner.
 Other scene clients share those six slots.
 A window keeps its position, size, zoom and pen as focus moves.
-The browser and Home window can move independently of the drawings.
-It mounts a private, persistent `sys.fs` child under its own named store.
+The browsers and Home window can move independently of the drawings.
+The launcher mounts a private, persistent `sys.fs` child under its own named store.
 Drawings and Desktop are directories on that volume, with room in this
 browser for 128 entries together. This entry can be replaced by a G
 launcher with a grant to an existing volume when one is available.
 
-The outline and inspector share a selection, separate from the window
-root and the frontmost drawing. The browser keeps 32 visits as pairs of root
-and selection. Directory entries are identified by file ID across
+Up to three file browsers share a catalog in Home's scene. Each owns
+its root, selection, outline, sidebar visibility, name field and 32
+visits. A visit records both the root and the selection. Widening the
+root leaves the selected file in the inspector. The window that issued
+a file operation receives its result even if focus changes in the
+meantime. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once. Running Cells
 and Sources lead to the existing cell inspector and source browser.

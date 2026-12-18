@@ -563,10 +563,14 @@ From the repository root on an Apple silicon Mac:
 
 ```sh
 gmake
+./run.sh incognito=1 _build/tests/selection.bin
 python3 tests/boot-source.py
 ```
 
-The test uses a fresh 512 MiB store and an isolated Mac profile. It prints
+The selection test checks incomplete, conflicting and oversized choices.
+The boot test stages two programs that start each other and share a
+self-referencing worker, collects the cache and runs them offline.
+It uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
 It checks that a child over 2 MiB leaves trial intact. It also boots a
 root naming Home, the gateway, Source, vault, clipboard and GPU relay, collects the binary
@@ -646,7 +650,8 @@ It populates a disposable profile on the checkout boot before staging the
 desktop. A trial slot runs without the personal display or filesystem
 grants. Activation opens the original data. The test then selects an edited
 entry, moves `main` again, saves a draft and checks two installed boots
-and a return to the checkout.
+and a return to the checkout. The same selection runs first without
+the optional model's blob, then with it through Home recovery.
 
 **Keep existing profiles on `./run.sh dev`.** Use a compatible foundation,
 compiler grant and profile key throughout this exercise.
@@ -661,7 +666,7 @@ compiler grant and profile key throughout this exercise.
 
 The installed desktop starts the vault and lets Home request disposable
 previews and suggest a commit. The verified operator retains named starts.
-The local model is still available only on the checkout boot.
+The [local model](#an-optional-model-on-the-installed-desktop) is optional.
 
 Review the whole desktop before activation. Installed programs can read
 and write the [granted data](source.md#desktop-services-and-authority),
@@ -1217,7 +1222,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Coroutine stack reuse and quota | `co_cache` measures repeated workers, `co_share` checks a sibling's quota, and `co_tail` parks a small worker between two large invocations. |
 | Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vault_bench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
-| The llm cell's wiring | Boot `llm_probe` as `llm=` beside Home. It prints init's grants and holds their ends, with no model in the store. [Run recipe](../src/tests/llm_probe.g) |
+| The llm cell's wiring | Boot `llm_probe` as `llm=` beside Home. It opens the GPU stream and answers on each client Channel without model weights. [Run recipe](../src/tests/llm_probe.g) |
 | The llm cell's device | `./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/wgpu_limits.g.bin` asks for the adapter's limits and `subgroups`, writes a 1 GiB storage buffer with `writebuffer`, timed, and sums each MiB with `subgroupAdd` over one binding of the whole buffer. Add `wgpu=null` to check the encodings without a GPU, at the 128 MiB the default limits allow. [Run recipe and expected output](../src/tests/wgpu_limits.g) |
 | The llm cell's model | Boot `llm_gguf` beside `fs=` on a store that holds the model's blob. It parses the GGUF's header from the blob constant and prints what `tools/qwen4/gguf-dump.py` prints from the file. [Run recipe](#a-models-gguf-in-a-store) |
 | The llm cell's tokenizer | Boot `llm_tok` in the same place. It builds `sys.llm.tok` from the blob's vocabulary, makes each text of its corpus tokens with control tokens off and on, puts the pieces back together and renders the corpus's conversations with `sys.llm.chat`; `tools/qwen4/tokcheck.py` prints the same lines from `q4 tok`. [Run recipe](#a-models-gguf-in-a-store) |
@@ -1345,9 +1350,21 @@ Inspect** to select the original file in the browser.
 
 Use the arrow keys to move through the outline and expand or collapse
 folders. Double-click a folder or press Return on it to make it the
-window root. Click the title to choose an ancestor. **Up** goes to the
-parent. **Go** offers Back, Forward and shortcuts to My Garden, Drawings
-and Desktop. **View** can hide the sidebar or refresh the listing.
+window root. **Up** (⌘↑) widens the root by one level. Click the title
+to choose any ancestor. Both keep the same selection. **Go** offers
+Back, Forward and shortcuts to My Garden, Drawings and Desktop.
+**View** can hide the sidebar or refresh the listing.
+
+Select a drawing and choose **Open in New Window** to inspect it in
+a second browser rooted at its folder. The File menu also offers this
+command for folders. Up to three browsers can be open. Each has its
+own sidebar, selection and history (⌘[ and ⌘]). Browsers with the same
+root have numbered titles in the Window menu and on the desktop.
+**Reveal in Home** selects the same entry in the primary browser.
+During an unfinished edit there, **Return to Home** takes you back
+to the draft. Press ⌘O to open the selection or ⌘W to close the
+focused browser. A green dot marks files with an open view, including
+aliases to those files.
 
 With an open drawing selected, **Rename...** changes its name, including
 when it is an alias. **Make Alias...** puts a shortcut in Desktop.
@@ -1359,7 +1376,7 @@ The square zooms the window. Click it again to restore its size.
 Drag the title to move or the lower right corner to resize. The cross
 on a drawing saves and closes its view. The cross on My Garden closes
 the file list. Choose **Drawings** in Home's sidebar to reopen it.
-Use **Window** to switch between Home, My Garden and the open drawings,
+Use **Window** to switch between Home, browsers and open drawings,
 including when one covers the others. Use `drawings halt` to shut down.
 
 ### Sketch with two local views
@@ -1916,6 +1933,56 @@ python3 tests/blob-read-versions.py ../garden-blob-base/_build
 The older runner writes the blobs and stages its own Bedrock, init, gateway,
 Source and filesystem on a disposable disk. Both runners boot that root by
 hash and export the 39-byte and 2 MiB + 17-byte payloads over CLI and MCP.
+
+### An optional model on the installed desktop
+
+Follow the [installation recipe](#boot-home-from-a-local-g-root) with
+`mkfile -n 64g "$GARDEN_PROFILE/disk.img"` in place of its 1 GB disk.
+Keep the `garden` shell function and instance name. The shipped desktop
+leaves the outside agent in charge. For local replies,
+[put the GGUF](llm_plan.md#trying-it)
+on this installation with `garden blob put /path/to/model.gguf`.
+Allow space for 33.5 GB of weights on disk and on the GPU.
+
+Choose a reviewed commit for the model and prepare it separately.
+The second field of `src hash` is its program hash. Review that choice
+before giving the program access to conversations and a GPU stream.
+Use a fresh session on a disposable branch or profile.
+
+```sh
+revision=$(garden src log main | head -1 | cut -d' ' -f1)
+garden src build sys.llm.main "$revision"
+program=$(garden src hash "$revision" sys.llm.main | cut -d' ' -f2)
+garden src open main local-model
+printf 'const PROGRAM str = "%s"\n' "$program" | garden src put local-model sys.desktop.model
+garden src diff main local-model
+garden src commit local-model "Use the local G model"
+```
+
+[Review, stage and choose](#boot-home-from-a-local-g-root) that commit,
+then halt and reopen without a hash. Give the VM room to replace Home
+with the model running. The default 2048 MiB can run out during recovery.
+
+```sh
+garden halt
+garden boot mem=4096 background=1 service=0 network=0
+```
+
+In a checkout, `garden boot` accepts the same `mem=<MiB>` option as
+`./run.sh`. Supply it on each boot. The desktop stores only the code
+identity for this optional start. The ordinary resolver needs a compatible
+compiler grant and can build on a cache miss. The filesystem grants the
+model's blob at launch. The desktop can boot without those resources.
+An empty `PROGRAM`, refused start or closed model Channel leaves waiting
+threads available to the outside agent. This recipe uses
+`service=0` to keep that agent stopped during tests.
+
+To turn the model off, select a desktop with `const PROGRAM str = ""`.
+Changing the model source alone leaves the chosen program in place.
+The [installation test](../tests/installed-garden.py) uses a small blob
+and [a probe](../src/tests/llm_probe.g) to exercise missing weights,
+a real GPU stream, Home replacement and a second answer on a fresh
+Channel. It returns to the checkout with the same store.
 
 ### A model's GGUF in a store
 

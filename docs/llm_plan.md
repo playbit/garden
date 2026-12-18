@@ -42,7 +42,7 @@ as tokens are decoded, followed by a DONE with a status, token counts and times.
 The cell sends READY to each client when its engine is loaded. Home displays
 the loading state until then. Discarding an active thread sends CANCEL.
 
-- **A reply is matched by the ask's id.** Init's grants to Home are byte
+- **A reply is matched by the ask's id.** Home's model grants are byte
   Channels, so an answer carries the id its client chose, not a Channel
   of its own.
 - **The model is a blob constant**, `sys.llm.MODEL`, named by its Blob
@@ -114,6 +114,10 @@ Each step builds and runs before the next. Commit per step.
 
 ### Trying it
 
+For the [installed desktop](running.md#an-optional-model-on-the-installed-desktop),
+prepare the model separately. The G supervisor keeps the model running
+when it replaces Home and gives it a fresh client Channel.
+
 `./run.sh` starts the llm cell beside Home. On a store without the
 model's public blob init starts none, and the agent service answers
 Home's threads. So put the model once into the store `./run.sh` boots,
@@ -178,7 +182,7 @@ cell's engine has not run them yet:
 - **A thread's message past 3,944 bytes cannot be read by the outside
   agent** (THREAD_READ holds one message), so a long answer of the G
   model's is Home's alone.
-- **No choice of agent per thread.** With `llm=` Home answers every
+- **No choice of agent per thread.** With a model Channel Home answers every
   thread with the model; without it the outside agent answers as before,
   and so it does after the llm cell ends. Init starts no llm cell on a
   store without the model's blob, and the cell ends when the model does

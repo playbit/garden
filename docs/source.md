@@ -907,6 +907,27 @@ the **G root owns Display and scene Memory and supervises Home**.
 C init still manages the GPU stream, restricted grants and independently
 funded clients.
 
+The [optional model](running.md#an-optional-model-on-the-installed-desktop)
+is a child of the G supervisor. Its budget comes from the supervisor's
+share, separate from Home. The supervisor keeps the Cell and the grant
+writer. Each Home gets a fresh client pair alongside its loans. The first
+display requests a separate GPU stream for the model. The relay keeps
+that stream alive when the display exits.
+
+```mermaid
+sequenceDiagram
+    Root->>Model: Start separately with grant reader
+    Root->>Home: Loans, client A and GPU reply writer
+    Home->>Relay: Mint a stream, reply to Root
+    Relay-->>Root: Stream ends
+    Root->>Model: GPU grant, then client A
+    Home->>Model: Ask
+    Home-->>Root: Fault after presentation
+    Root->>Replacement: Loans and client B
+    Root->>Model: Replace client A with B
+    Model-->>Replacement: Ready when loaded
+```
+
 1. **Lend.** Init's first reply transfers Display and writable scene
    Memory to the G root with READ, WRITE and TRANSFER. The root sends
    the display program and a reply writer. Init starts the owner independently
@@ -1017,8 +1038,11 @@ the running Bedrock.
    source closure, independent of the author's current ref. The root must
    run without external namespace bindings. Its checked startup type
    selects one of the first cells pinned by the image manifest.
-   [C init](../apps/init.c) follows checked build edges, verifies G
-   executables and trailers and checks public asset coverage for each
+   [C init](../apps/init.c) prepares a [root-first selection](system.md#prepared-programs)
+   in memory. Each checked edge names the index of a G program or a
+   content leaf. Repeated edges, including cycles, reuse the first index.
+   Init visits each entry once. For G programs it checks the executable,
+   runtime digest, trailer and public asset coverage for each
    [blob manifest](source-build.md#executables-with-blob-constants).
    For a `wchan int` root, init retains the union of those public
    assets in one [catalog](source-build.md#executables-with-blob-constants)
@@ -1027,7 +1051,9 @@ the running Bedrock.
    A content edge from the compiler must name the manifest's serving Source binary.
    Init rehashes the bytes already in the cache on a live source boot.
    A management boot can install them from its supplied image.
-   Commit trial only with durable dependencies.
+   Init copies the completed choices to the slot in discovery order.
+   The dependency indexes stay in memory. Commit trial only with durable
+   dependencies.
    On a [running verified desktop](running.md#boot-a-local-g-system),
    bind approval to the store identity, reviewed source hash and observed
    current and trial headers. Init checks these before preparation and serializes

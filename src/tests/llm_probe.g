@@ -1,51 +1,39 @@
--- tests.llm_probe: a stand-in for the llm cell that checks init's wiring
--- of llm= (docs/llm_plan.md). It prints each struct llm_grant
--- (cell/llm.h) init sends on its boot Channel and holds its ends until the
--- instance halts: the GPU's, kind 2, and with home= a client's, kind 1,
--- Home's Channel, which the probe holds until the next one replaces it
--- and reads nothing from. It needs no model in the store: it names none.
+-- Exercise the same grants from the checkout and installed supervisors.
+-- Keep a real GPU stream across clients. No model weights are needed.
 --   ./run.sh agent=1 incognito=1 home=0 gateway=1 source=2 gpu=3 fs=4 llm=5 \
 --     _build/apps/home.g.bin _build/apps/gateway.g.bin _build/apps/source.bin \
 --     _build/apps/gpu.g.bin _build/apps/fs.g.bin _build/tests/llm_probe.g.bin
 --   _build/garden halt
--- run: llm_probe: grant 2, the GPU: tx and rx
--- run: llm_probe: grant 1, a client: tx and rx
+-- run: llm_probe: GPU
+-- run: llm_probe: client
+fn main boot rchan sys.llm.Grant = {
+  var gpu = try recv boot
+  assert gpu.kind == sys.llm.GRANT_GPU
+  let tx = gpu.gputx
+  let rx = gpu.gpurx
+  std.wgpu.runon (try tx) (try rx) { _ =>
+    print "llm_probe: GPU\n"
+    clients (clone boot)
+  }
+}
 
-type Grant = rec
-  kind int,
-  tx opt wchan arr byte,
-  rx opt rchan arr byte,
-  gputx opt wchan arr byte,
-  gpurx opt rchan arr byte
-
--- The client's ends, held while the cell runs.
-global clientout opt wchan arr byte
-
-global clientin opt rchan arr byte
-
--- The GPU's ends, held while the cell runs.
-global gpuout opt wchan arr byte
-
-global gpuin opt rchan arr byte
-
-fn main boot rchan Grant = {
+fn clients boot rchan sys.llm.Grant = {
   for grant in boot {
+    use std.llm
     var g = grant
-    var both = false
-    if g.kind == 1 then if let tx = g.tx then if let rx = g.rx then {
-      both = true
-      clientout = Some tx
-      clientin = Some rx
+    assert g.kind == sys.llm.GRANT_CLIENT
+    let tx = g.tx
+    let rx = g.rx
+    let out = try tx
+    let input = try rx
+    print "llm_probe: client\n"
+    try send out (encode llm.Header { magic = llm.MAGIC, kind = u32 llm.Ready })
+    for m in input {
+      let h = try llm.header m
+      if h.kind == u32 llm.Go then {
+        home_stream.emit (clone out) h.id "The local model answered."
+        try send out (sys.llm.done h.id { status = llm.Stop } "")
+      }
     }
-    if g.kind == 2 then if let tx = g.gputx then if let rx = g.gpurx then {
-      both = true
-      gpuout = Some tx
-      gpuin = Some rx
-    }
-    print "llm_probe: grant " g.kind (match g.kind {
-      1 => ", a client: "
-      2 => ", the GPU: "
-      _ => ", of no kind: "
-    }) (if both then "tx and rx\n" else "not both ends\n")
   }
 }

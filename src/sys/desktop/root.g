@@ -18,7 +18,7 @@ type Started = rec owner opt cell, launch opt wchan home.Loans
 
 -- The grant reader goes straight from init to the holder of the Display.
 -- The gateway retains its read mapping between attempts.
-fn run ready wchan int, source arr 32 byte, request Start = {
+fn run ready wchan int, source arr 32 byte, request Start, code str = {
   let reply, inbox = channel Reply 1
   let services = Services { source, prog gateway.main, prog vault.main, prog clipboard.main, prog sys.gpu.main }
   try sendraw ready (encode services) reply
@@ -27,26 +27,32 @@ fn run ready wchan int, source arr 32 byte, request Start = {
   let display = try output
   let writable = devices.scene
   let scene = try writable
-  supervise display scene {
+  var service = model.start code
+  supervise display scene { link first =>
+    model.offer (ref service) link first
     let result, started = channel Started 1
     try sendraw ready (encode request) result
     try recv started
   } { owner first =>
-    if send ready 2 then watch owner (clone ready) (clone inbox) first else std.cell.STOPPED
+    if send ready 2 then {
+      model.connect (ref service)
+      watch owner (clone ready) (clone inbox) first
+    } else std.cell.STOPPED
   }
 }
 
 -- Only the delivery of the two loans and the decision to try again
 -- belong to the device. The caller connects and watches this attempt.
-fn supervise display cap Display, scene cap Memory, start (fn -> Started), connected (fn cell, bool -> int) = {
+fn supervise display cap Display, scene cap Memory, start (fn ref home.Model, bool -> Started), connected (fn cell, bool -> int) = {
   var first = true
   loop {
-    var started = start ()
+    var link = home.Model { }
+    var started = start (ref link) first
     let sender = started.launch
     let launch = try sender
     let running = started.owner
     let owner = try running
-    let sent = send launch home.Loans { Some (lend display), Some (lend scene) }
+    let sent = send launch home.Loans { Some (lend display), Some (lend scene), link }
     drop launch
     var status = std.cell.STOPPED
     if sent then { status = connected owner first } else drop owner

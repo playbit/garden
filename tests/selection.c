@@ -1,0 +1,65 @@
+/* Exercise init's selection builder with edges no compiler should emit.
+ * ./run.sh incognito=1 _build/tests/selection.bin */
+#define cell_main normal_init
+#include "apps/init.c"
+#undef cell_main
+
+void cell_main(const struct sys_boot_info* boot) {
+    (void)boot;
+    const uint8_t             root[32] = { 1 }, binary[32] = { 11 }, other[32] = { 12 };
+    struct prepared_selection s;
+    struct build_edge         edges[BUILD_EDGES_MAX] = {
+        { BUILD_CODE, { 1 } },
+        { BUILD_CODE, { 2 } },
+        { BUILD_CONTENT, { 3 } },
+        { BUILD_CODE, { 2 } }
+    };
+    selection_begin(&s, root);
+    cell_assert(!selection_complete(&s));
+    cell_assert(!selection_bind(&s, 0, binary, edges, 4));
+    cell_assert(s.count == 3 && s.entries[0].direct == 7);
+    /* A cache write may collect before the children have been built. */
+    struct sys_boot_slot slot = { 0 };
+    struct staging_roots candidate = { .slot = &slot, .selection = s };
+    staging = &candidate;
+    cell_assert(slot_named(binary) && slot_named(edges[1].hash) && slot_named(edges[2].hash));
+    staging = NULL;
+    cell_assert(!slot_named(binary));
+    cell_assert(!selection_bind(&s, 1, other, edges, 3));
+    cell_assert(s.count == 3 && s.entries[1].direct == 7);
+    cell_assert(!selection_complete(&s));
+    cell_assert(s.entries[2].kind == BUILD_CONTENT);
+    cell_assert(!selection_bind(&s, 2, edges[2].hash, NULL, 0));
+    cell_assert(selection_complete(&s));
+    cell_assert(selection_bind(&s, 0, other, NULL, 0) == INIT_E_BUILD);
+    cell_assert(!memcmp(s.entries[0].binary, binary, 32));
+    s.entries[1].direct |= 8; /* missing target */
+    cell_assert(!selection_complete(&s));
+    s.entries[0].direct = 1; /* unreachable cycle */
+    s.entries[1].direct = 7;
+    cell_assert(!selection_complete(&s));
+
+    selection_begin(&s, root);
+    cell_assert(!selection_bind(&s, 0, other, NULL, 0)); /* independent choice */
+    cell_assert(selection_complete(&s));
+    selection_begin(&s, root);
+    edges[0].kind = BUILD_CONTENT;
+    cell_assert(selection_bind(&s, 0, binary, edges, 1) == INIT_E_BUILD);
+    selection_begin(&s, root);
+    edges[0].kind = 0;
+    cell_assert(selection_bind(&s, 0, binary, edges, 1) == SYS_E_UNSUPPORTED);
+    selection_begin(&s, root);
+    cell_assert(!selection_bind(&s, 0, binary, &edges[2], 1));
+    cell_assert(selection_bind(&s, 1, other, NULL, 0) == INIT_E_BUILD);
+
+    /* Fill the last slot, then add one new identity. */
+    selection_begin(&s, root);
+    for (uint32_t i = 0; i < BOOT_PROGRAMS_MAX; i++)
+        edges[i] = (struct build_edge){ BUILD_CODE, { (uint8_t)(i + 1) } };
+    cell_assert(!selection_bind(&s, 0, binary, edges, BOOT_PROGRAMS_MAX));
+    cell_assert(s.count == BOOT_PROGRAMS_MAX);
+    edges[0].hash[0] = BOOT_PROGRAMS_MAX + 1;
+    cell_assert(selection_bind(&s, 1, other, edges, 1) == INIT_E_TOOBIG);
+    SAY("selection: complete, conflicting, missing and oversized choices "
+        "passed\n");
+}

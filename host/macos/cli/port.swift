@@ -586,6 +586,7 @@ struct BootSpec {
     var binaries: [String] = [] // paths, relative to the repository or absolute inside it; none boots the boot space
     var options: [String] = [] // Bedrock's name=value words, and vzrun's wgpu=null and pause=<seconds>
     var size: String? = nil // the display's <W>x<H>; vzrun's 1280x800 without
+    var memoryMiB: UInt32? = nil
     var console = false // a foreground VM with its console on this terminal
     var offscreen = false
     var background = false
@@ -735,7 +736,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
     argv += (profile.map { ["--env", "GARDEN_PROFILE=" + $0] } ?? []) + harnessEnv() + compilerEnv
     if spec.offscreen || spec.background { argv.append("-g") }
     var vm = [ "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
-             "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
+             String(spec.memoryMiB ?? 2048), "4", "share=" + repo, "disk=\(repo)/" + storePath]
     if spec.incognito { vm.append("incognito=1") }
     if spec.console {
         if spec.binaries.isEmpty {

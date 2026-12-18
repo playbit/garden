@@ -786,6 +786,9 @@ fn rowto i int = { wantrow = i }
 -- described: which rows to describe, from where the scene has the list
 -- scrolled to and how tall it last was, the window's height before it
 -- was ever laid out.
+-- Cap that estimate at the current box limit after a resize. Roots,
+-- overlays and boxes used directly as list rows get their height from
+-- the window or the outer row, which overrides the box's own limit.
 fn rows k int, b Box, asked int, rowh int -> int, int = {
   let shift = rowshift
   let height = rowview
@@ -809,6 +812,10 @@ fn rows k int, b Box, asked int, rowh int -> int, int = {
   if g != 0 && sent[g].shown then {
     off = int (-sent[g].n.scrolly)
     if height < 0 then view = int sent[g].n.h
+  }
+  if height < 0 && bb.maxh > 0 && !bb.overlay then {
+    let parent = els[current].parent
+    if parent >= 0 && listof parent < 0 then view = bound view bb.minh bb.maxh
   }
   off = max 0 (off + shift)
   if wantrow >= 0 then {

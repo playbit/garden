@@ -35,15 +35,15 @@ fn main boot rchan std.gateway.Boot = {
   let ready = first.ready
   let control = try input
   let display = try recv control
-  workspace boot control (try ready) display
+  workspace boot control (try ready) display { }
 }
 
 fn session start rchan Attempt = {
-  let boot, control, ready, display = receive start
-  workspace boot control ready display
+  let boot, control, ready, display, model = receive start
+  workspace boot control ready display model
 }
 
-fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot = {
+fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot, model Model = {
   let out, messages = channel std.scene.host.Boot 17
   let _ = spawn coro forward control (clone out)
   let requests, actions = channel files.Action 1
@@ -58,7 +58,7 @@ fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, rea
   files.answers = Some answers
   files.source = sourceof sketch.window.main
   let _ = spawn coro work actions notify out
-  local boot messages ready display
+  local boot messages ready display model
 }
 
 fn forward input rchan std.scene.host.Boot, out wchan std.scene.host.Boot = {
@@ -330,11 +330,16 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
   status
 }
 
+-- Keep the last complete listing, including entries being edited
+-- in another browser. The next request must see the same catalog.
 fn refresh s ref std.fs.Session -> std.fs.Status = {
   trim files.catalog
   for i in 0..2 {
     let status = list s (i == 1)
-    if status != std.fs.Ok then return status
+    if status != std.fs.Ok then {
+      files.catalog = files.rows
+      return status
+    }
   }
   std.fs.Ok
 }

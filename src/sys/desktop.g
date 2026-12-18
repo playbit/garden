@@ -10,7 +10,8 @@ type Local = rec
   icons std.ui.Asset,
   image std.ui.Asset,
   copies wchan bool,
-  picked wchan u32
+  picked wchan u32,
+  issue opt wchan std.wgpu.Grant
 
 fn drive boot rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, local opt Local, commands opt rchan std.scene.Msg = {
   own (try recv boot) boot ready local commands
@@ -44,6 +45,7 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
       caps.peers.txs[0] = Some (clone ui.replies)
       install caps.peers ui.icons
       install caps.peers ui.image
+      caps.issue = ui.issue
     }
     if first.flags & BOOT_DISPLAY_CLIPBOARD != 0 then {
       let _ = sendraw caps.ready (encode (u32 0x80000000)) None
@@ -55,6 +57,7 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
     }
     if let tx = second.gpusend then {
       if let rx = second.gpurecv then std.wgpu.runsurfaceon tx rx { g s =>
+        if let reply = caps.issue then { let _ = sendraw g.tx (std.wgpu.mintnote 0) reply }
         rungpu caps g s
       } else host.fail "the Channel to the GPU's cell"
     } else host.fail "the Channel to the GPU's cell"
@@ -445,6 +448,7 @@ type Caps = rec
   commands opt rchan std.scene.Msg,
   copies opt wchan bool,
   picked opt wchan u32,
+  issue opt wchan std.wgpu.Grant,
   clipworker opt task int,
   fwd rchan std.scene.host.Fwd
 

@@ -157,7 +157,7 @@ static struct {
     bool                 confirmed, managed, files, connected;
     struct display_start owner;
 } system_root;
-static const struct sys_boot_slot* staging; /* cache roots while filling a candidate */
+static const struct staging_roots* staging; /* cache roots while filling a candidate */
 static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
 static uint64_t                    fs_nonce[2], fs_started;
 static int                         fs_retried;
@@ -4897,10 +4897,16 @@ static int64_t store_build(
     return r;
 }
 
+/* Cache roots while a build or asset write can trigger collection. */
+struct staging_roots {
+    struct sys_boot_slot*     slot;
+    struct prepared_selection selection;
+};
+
 static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
     struct build_request q = { 0 };
     if (staging)
-        memcpy(q.source, staging->root, 32);
+        memcpy(q.source, staging->slot->root, 32);
     memcpy(&q.identity, key + 1, sizeof q.identity);
     q.deadline = build_now() + BUILD_REQUEST_NS;
     int64_t mine, reply_end;
@@ -4919,15 +4925,8 @@ static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
     return r;
 }
 
-/* The pool object of the compiled row key, its metadata and edges into
- * result. Even a pool hit requires an authenticated P,T -> B lookup. The
- * executable is the cache's binary B (object_for), which hashes it where
- * it fills an object, and its trailer carries P's code identity.
- * INIT_E_NOBINARY for no row, one that does not authenticate, or one
- * whose binary the cache holds no longer, which is deleted: the caller
- * builds. KV_E_CORRUPT for a row whose binary is not B's bytes, not the
- * size it says or not P's, deleted too. */
-static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_result* result) {
+/* Read just the authenticated choice and its direct edges. */
+static int64_t compiled_row(const uint8_t key[COMPILED_KEY], struct build_result* result) {
     int64_t t = cache_read();
     if (t < 0)
         return t;
@@ -4940,7 +4939,23 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
     (void)kv_end_read(cache, t);
     if (!found)
         return len < 0 && len != KV_E_NOTFOUND ? len : INIT_E_NOBINARY;
-    int64_t o = object_for(m->binary);
+    return 0;
+}
+
+/* The pool object of the compiled row key, its metadata and edges into
+ * result. Even a pool hit requires an authenticated P,T -> B lookup. The
+ * executable is the cache's binary B (object_for), which hashes it where
+ * it fills an object, and its trailer carries P's code identity.
+ * INIT_E_NOBINARY for no row, one that does not authenticate, or one
+ * whose binary the cache holds no longer, which is deleted: the caller
+ * builds. KV_E_CORRUPT for a row whose binary is not B's bytes, not the
+ * size it says or not P's, deleted too. */
+static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_result* result) {
+    int64_t r = compiled_row(key, result);
+    if (r < 0)
+        return r;
+    const struct build_metadata* m = &result->meta;
+    int64_t                      o = object_for(m->binary);
     if (o >= 0 && (objects[o].size != m->size || !object_matches(o, key + 1)))
         o = KV_E_CORRUPT;
     if (o == KV_E_CORRUPT || o == INIT_E_NOBINARY) {
@@ -5417,12 +5432,15 @@ static int64_t slot_hashes_load(void) {
 
 static int slot_named(const uint8_t hash[SHA256_SIZE]) {
     if (staging) {
-        if (!memcmp(hash, staging->init_hash, 32) || !memcmp(hash, staging->bedrock_hash, 32))
+        const struct sys_boot_slot*      h = staging->slot;
+        const struct prepared_selection* s = &staging->selection;
+        if (!memcmp(hash, h->init_hash, 32) || !memcmp(hash, h->bedrock_hash, 32))
             return 1;
-        for (uint32_t i = 0; i < staging->program_count; i++)
-            if (!memcmp(hash, staging->programs[i].binary, 32)
-                || !memcmp(hash, staging->programs[i].code, 32))
+        for (uint32_t i = 0; i < s->count; i++)
+            if (!memcmp(hash, s->entries[i].binary, 32) || !memcmp(hash, s->entries[i].code, 32))
                 return 1;
+        if (h->program_count > s->count && !memcmp(hash, h->programs[s->count].binary, 32))
+            return 1; /* packed assets */
     }
     for (uint32_t i = 0; i < slot_hash_count; i++) {
         if (memcmp(slot_hashes[i], hash, SHA256_SIZE) == 0) {
@@ -5504,6 +5522,12 @@ struct boot_image {
     struct cell_asset_manifest manifest;
 };
 
+static bool boot_runtime(const uint8_t* image, uint64_t size) {
+    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
+    return size >= SYS_BINARY_RUNTIME + SHA256_SIZE
+        && !memcmp(image + SYS_BINARY_RUNTIME, boot + SYS_BINARY_RUNTIME, SHA256_SIZE);
+}
+
 static int64_t check_boot_image(
     int64_t mem, uint64_t size, const uint8_t code[32], bool root, struct boot_image* out) {
     if (size > SYS_PROGRAM_SIZE_MAX)
@@ -5514,6 +5538,8 @@ static int64_t check_boot_image(
         return SYS_E_FULL;
     if (size > info.size || size < sizeof out->trailer)
         return INIT_E_BUILD;
+    if (!boot_runtime(image, size))
+        return SYS_E_UNSUPPORTED;
     memcpy(&out->trailer, image + size - sizeof out->trailer, sizeof out->trailer);
     if (memcmp(out->trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(out->trailer.key.code, code, 32))
         return INIT_E_BUILD;
@@ -5525,9 +5551,67 @@ static int64_t check_boot_image(
     return cell_assets(image, size, &out->manifest) ? 0 : INIT_E_ASSETS;
 }
 
+/* Only the verified native Source can satisfy a content edge. Its live
+ * cell index need not be the binary index after a source boot. In that
+ * case verify the retained copy instead of making another draft. */
+static int64_t prepare_content(const uint8_t hash[32]) {
+    if (source_cell == NONE || memcmp(hash, source_digest, 32))
+        return SYS_E_UNSUPPORTED;
+    if (system_root.ready) {
+        const uint8_t* corrupt = NULL;
+        return stage_binary(hash, SYS_PROGRAM_SIZE_MAX, NULL, &corrupt);
+    }
+    const struct binary* source = &binaries[source_cell];
+    if (source->size > SYS_PROGRAM_SIZE_MAX)
+        return INIT_E_TOOBIG;
+    const uint8_t* bytes = cell_mem_map(source->mem, NULL);
+    return bytes ? store_artifact(bytes, source->size, hash) : SYS_E_FULL;
+}
+
+/* The growing table is the work list. A cache hit still has to supply
+ * the selected bytes, trailer, runtime and asset bindings. */
+static int64_t prepare_selection(
+    struct prepared_selection* s, const struct build_root* root, struct boot_blobs* blobs) {
+    selection_begin(s, root->code);
+    for (uint32_t i = 0; i < s->count; i++) {
+        const struct prepared_entry* p = &s->entries[i];
+        if (p->kind == BUILD_CONTENT) {
+            int64_t r = prepare_content(p->code);
+            if (r >= 0)
+                r = selection_bind(s, i, p->code, NULL, 0);
+            if (r < 0)
+                return r;
+            continue;
+        }
+        struct build_result build;
+        int64_t             o = resolve_code(p->code, &build);
+        if (o < 0)
+            return o;
+        if (!i && !memcmp(build.meta.bedrock, no_bedrock, 32))
+            return SYS_E_UNSUPPORTED;
+        struct boot_image image;
+        int64_t r = check_boot_image(objects[o].mem, objects[o].size, p->code, i == 0, &image);
+        if (r < 0)
+            return r;
+        if (root->offline) {
+            if (!cell_public_assets(&catalog, &image.manifest, true))
+                return INIT_E_ASSETS;
+        } else {
+            r = require_blobs(blobs, &image.manifest);
+            if (r < 0)
+                return r;
+        }
+        r = selection_bind(s, i, build.meta.binary, build.edges, build.meta.count);
+        if (r < 0)
+            return r;
+    }
+    return selection_complete(s) ? 0 : INIT_E_BUILD;
+}
+
 /* Ask only the verified Source on init's private build endpoint. A PUSH
  * and a self-reported binary trailer cannot identify a source closure. */
-static int64_t stage_programs(struct sys_boot_slot* h) {
+static int64_t stage_programs(struct staging_roots* candidate) {
+    struct sys_boot_slot* h = candidate->slot;
     if (!build_jobs)
         return INIT_E_COMPILER;
     int64_t mine, reply;
@@ -5564,74 +5648,18 @@ static int64_t stage_programs(struct sys_boot_slot* h) {
         return answer.root.offline ? INIT_E_NOGBOOT : INIT_E_NOBINARY;
     if (r < 0)
         return r;
-    memcpy(h->programs[0].code, answer.root.code, 32);
-    struct boot_blobs blobs = { 0 };
-    h->program_count = 1;
-    for (uint32_t i = 0; i < h->program_count; i++) {
-        struct sys_boot_program* p = &h->programs[i];
-        if (i && !memcmp(p->code, p->binary, 32))
-            continue; /* content leaf, already verified and stored */
-        struct build_result build;
-        int64_t             o = resolve_code(p->code, &build);
-        if (o < 0)
-            return o;
-        if (!i && !memcmp(build.meta.bedrock, no_bedrock, 32))
-            return SYS_E_UNSUPPORTED;
-        struct boot_image image;
-        r = check_boot_image(objects[o].mem, objects[o].size, p->code, i == 0, &image);
-        if (r == 0) {
-            if (!answer.root.offline)
-                r = require_blobs(&blobs, &image.manifest);
-            else if (!cell_public_assets(&catalog, &image.manifest, true))
-                r = INIT_E_ASSETS;
-        }
-        if (r < 0)
-            return r;
-        memcpy(p->binary, build.meta.binary, 32);
-        for (uint32_t j = 0; j < build.meta.count; j++) {
-            const struct build_edge* edge = &build.edges[j];
-            bool                     content = edge->kind == BUILD_CONTENT;
-            if (!content && edge->kind != BUILD_CODE)
-                return SYS_E_UNSUPPORTED;
-            uint32_t k = 0;
-            while (k < h->program_count && memcmp(h->programs[k].code, edge->hash, 32))
-                k++;
-            struct sys_boot_program* target = &h->programs[k];
-            if (k < h->program_count) {
-                if (content != !memcmp(target->code, target->binary, 32))
-                    return INIT_E_BUILD;
-                continue;
-            }
-            if (k == BOOT_PROGRAMS_MAX)
-                return INIT_E_TOOBIG;
-            memcpy(target->code, edge->hash, 32);
-            h->program_count++;
-            if (content) {
-                /* The only admitted C service is the verified front end.
-                 * Never let a pushed image claim its data label. */
-                if (source_cell == NONE || memcmp(edge->hash, source_digest, 32))
-                    return SYS_E_UNSUPPORTED;
-                memcpy(target->binary, edge->hash, 32);
-                /* The live cell index need not be the binary index. A
-                 * source boot already holds this content in its slot.
-                 * Check the retained bytes without making another draft. */
-                if (system_root.ready) {
-                    r = stage_binary(source_digest, SYS_PROGRAM_SIZE_MAX, NULL, &corrupt);
-                    if (r < 0)
-                        return r;
-                    continue;
-                }
-                const struct binary* source = &binaries[source_cell];
-                if (source->size > SYS_PROGRAM_SIZE_MAX)
-                    return INIT_E_TOOBIG;
-                const uint8_t* bytes = cell_mem_map(source->mem, NULL);
-                if (!bytes)
-                    return SYS_E_FULL;
-                r = store_artifact(bytes, source->size, target->binary);
-                if (r < 0)
-                    return r;
-            }
-        }
+    struct prepared_selection* s = &candidate->selection;
+    struct boot_blobs          blobs = { 0 };
+    r = prepare_selection(s, &answer.root, &blobs);
+    if (r < 0)
+        return r;
+
+    /* Version 3 retains pairs in discovery order. Only the slot uses
+     * equal hashes to indicate content and appends the packed assets. */
+    h->program_count = s->count;
+    for (uint32_t i = 0; i < s->count; i++) {
+        memcpy(h->programs[i].code, s->entries[i].code, 32);
+        memcpy(h->programs[i].binary, s->entries[i].binary, 32);
     }
     if (blobs.count) {
         if (h->program_count == BOOT_PROGRAMS_MAX)
@@ -5696,8 +5724,9 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
             return INIT_E_CHANGED;
         h.version = SYS_BOOT_SLOT_SOURCE;
         memcpy(h.root, q->hash, 32);
-        staging = &h;
-        int64_t r = stage_programs(&h);
+        struct staging_roots candidate = { .slot = &h };
+        staging = &candidate;
+        int64_t r = stage_programs(&candidate);
         staging = NULL;
         if (r < 0)
             return r;
@@ -5782,9 +5811,8 @@ static int64_t check_build(const struct sys_boot_slot* target) {
     int64_t                   held_assets = open_boot_assets(target, &assets);
     if (held_assets < 0)
         return held_assets;
-    uint32_t       count = target->program_count - (held_assets != 0);
-    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
-    int64_t        r = 0;
+    uint32_t count = target->program_count - (held_assets != 0);
+    int64_t  r = 0;
     for (uint32_t i = 0; i < count && !r; i++) {
         const struct sys_boot_program* p = &target->programs[i];
         int64_t                        size;
@@ -5793,14 +5821,13 @@ static int64_t check_build(const struct sys_boot_slot* target) {
             r = mem == KV_E_NOTFOUND || mem == KV_E_CORRUPT ? INIT_E_NOBINARY : mem;
             break;
         }
-        const uint8_t* image = cell_mem_map(mem, NULL);
-        if (!image)
-            r = SYS_E_FULL;
-        else if (
-            size < SYS_BINARY_RUNTIME + SHA256_SIZE
-            || memcmp(image + SYS_BINARY_RUNTIME, boot + SYS_BINARY_RUNTIME, SHA256_SIZE))
-            r = SYS_E_UNSUPPORTED;
-        else if (!i || memcmp(p->code, p->binary, 32)) {
+        if (i && !memcmp(p->code, p->binary, 32)) {
+            const uint8_t* image = cell_mem_map(mem, NULL);
+            if (!image)
+                r = SYS_E_FULL;
+            else if (!boot_runtime(image, size))
+                r = SYS_E_UNSUPPORTED;
+        } else {
             struct boot_image checked;
             r = check_boot_image(mem, (uint64_t)size, p->code, i == 0, &checked);
             if (!r && !cell_public_assets(&assets, &checked.manifest, true))
@@ -7489,9 +7516,9 @@ static int64_t data_program(uint32_t role, const uint8_t code[32], const char* l
         0x05, 0x0b, 0xe2, 0x19, 0xf5, 0x99, 0xc6, 0xcd, 0x2f, 0xcd
     };
     static const uint8_t attempt[32] = {
-        0xc6, 0x6c, 0xa0, 0xc2, 0x6f, 0xe9, 0x50, 0xf4, 0xcf, 0x65, 0x73,
-        0xf9, 0x4f, 0xac, 0x90, 0xff, 0x8e, 0xa1, 0x86, 0x4e, 0xf4, 0x3e,
-        0xe2, 0x8f, 0x0b, 0xd6, 0x34, 0x71, 0x89, 0xa4, 0xc0, 0xd8
+        0x2c, 0x13, 0xb8, 0xab, 0x9d, 0x56, 0xc3, 0xfd, 0xdf, 0x1a, 0x40,
+        0x73, 0x6a, 0x3c, 0x77, 0x6f, 0x07, 0x9b, 0x1f, 0x14, 0x6b, 0x33,
+        0x92, 0x60, 0x3d, 0xbd, 0x47, 0x66, 0x74, 0x9b, 0x74, 0x36
     };
     int64_t           slot = source_role(role, code, label);
     struct binary*    b = &binaries[slot];

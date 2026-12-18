@@ -124,6 +124,8 @@ def exercise(profile):
                "key 28 down", "key 28 up")
         wait(lambda: "thread 3:" in garden("thread", "list"), "installed conversation")
         assert "Person: b" in garden("thread", "read", "3")
+        assert re.search(r"thread 2: .* 1 waiting,", garden("thread", "list"))
+        garden("thread", "say", "2", "Outside reply")
         print("installed", sorted(cell_records(name)), flush=True)
 
         # Select an edit to the installed entry. Then move main past it and
@@ -137,6 +139,24 @@ def exercise(profile):
         src("open", "main", "editor")
         edit("chosen")
         src("put", "editor", "sys.home.frame", text="const BAR int = 32\n")
+        # Prepare an optional program with its own missing blob. Only this
+        # copy of Home faults on F12, after a real frame and a model reply.
+        weight = "C8cpdxcHfxpBzyYsLBbSCToAnjZpT8w99tRKTjmwo118"
+        src("put", "editor", "probe", text=f'''const WEIGHTS str = blob "{weight}"
+
+fn main boot rchan sys.llm.Grant = {{
+  assert WEIGHTS.len == 7 && WEIGHTS[0] == 119
+  tests.llm_probe.main boot
+}}
+''')
+        model = src("hash", "editor", "probe.main").split()[1]
+        src("put", "editor", "sys.desktop.model", text=f'const PROGRAM str = "{model}"\n')
+        # Show appends the signatures of referenced definitions.
+        driver = src("show", base, "sys.desktop.oninput").split("\n\n", 1)[0]
+        hook = "fn oninput c ref Caps, r InputRecord = {"
+        assert driver.count(hook) == 1
+        src("put", "editor", "sys.desktop", text=driver.replace(hook, hook + '''
+  if r.kind == Key && r.value == 1 && r.code == 88 then panic "test: replace Home"'''))
         # Exercise the same archive with a changed filesystem. Recovery
         # after the vault starts must not add a vault compartment.
         src("put", "editor", "sys.fs", text='''fn main boot rchan Mount = {
@@ -148,6 +168,7 @@ def exercise(profile):
 }
 ''')
         reviewed = src("commit", "editor", "My desktop")
+        src("build", "probe.main", reviewed)
         custom = src("hash", reviewed, ENTRY).split()[0]
         assert custom != shipped
         owner = "sys.home.session"
@@ -172,6 +193,7 @@ def exercise(profile):
             assert f"build {build}" in slots.split("good:")[0], slots
             assert "chosen desktop" in log()
             assert "Person: a" in garden("thread", "read", "2")
+            assert "Outside reply" in garden("thread", "read", "2")
             assert "Person: b" in garden("thread", "read", "3")
             assert garden("blob", "read", another) == "crocus"
             if first:
@@ -179,6 +201,24 @@ def exercise(profile):
                 garden("stop", "-w", "5", str(index))
                 wait(lambda: log().count("test: mounted without vault") == 2, "filesystem restart")
                 assert garden("blob", "read", blob) == "iris"
+                assert "desktop: local model unavailable" in log()
+                assert re.search(r"thread 3: .* 1 waiting,", garden("thread", "list"))
+                assert garden("blob", "put", "-", text="weights") == weight
+            else:
+                answer = "G model: The local model answered."
+                wait(lambda: answer in garden("thread", "read", "3"), "model answer")
+                before = cell_records(name)
+                garden("input", "key 88 down", "key 88 up")
+                wait(lambda: "replacement compositor presented" in log(), "Home replacement")
+                after = cell_records(name)
+                changed = {label for label in before if before[label] != after.get(label)}
+                assert changed == {"/garden/_build/apps/home.g.bin"}, (before, after)
+                garden("input", "move 1096 744", "down left", "up left", "key 46 down", "key 46 up",
+                       "key 28 down", "key 28 up")
+                wait(lambda: "thread 4:" in garden("thread", "list"), "replacement conversation")
+                wait(lambda: answer in garden("thread", "read", "4"), "replacement model answer")
+                assert log().count("llm_probe: GPU") == 1 and log().count("llm_probe: client") == 2
+                assert "cc-service: build " not in log()
             assert head("upstream") == base and head("main") == personal
             assert src("hash", "editor") == draft
             assert src("hash", reviewed, ENTRY).split()[0] == custom
@@ -192,6 +232,7 @@ def exercise(profile):
         assert "Person: a" in garden("thread", "read", "2")
         assert garden("blob", "read", blob) == "iris"
         assert "Person: b" in garden("thread", "read", "3")
+        assert "The local model answered." in garden("thread", "read", "4")
         assert garden("blob", "read", another) == "crocus"
         assert head("main") == personal and head("upstream") == base
         assert src("hash", "editor") == draft and src("hash", "work") == unfinished
