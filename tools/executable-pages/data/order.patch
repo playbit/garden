@@ -1,0 +1,170 @@
+--- a/sys/compiler/ssa.g
++++ b/sys/compiler/ssa.g
+@@ -498,7 +498,9 @@
+   lower f data p pool entry separate
+ }
+
+-type Pool = rec n int, bytes buffer byte
++type Span = rec start int, size int, dest int
++
++type Pool = rec n int, count int, spans arr 512 Span, bytes buffer byte
+
+ -- Keep a full word writable at the end for a partial final chunk.
+ fn extend pool ref Pool, n int = {
+@@ -947,6 +949,10 @@
+       let length = if k == input.STRING then op.imm else op.id
+       if k == input.MESSAGE_SCHEMA && (input.read data (j + 1 + (op.id + 7) / 8)).op == input.ROOT_START then continue
+       let pos = pool.n
++      if k == input.STRING && length >= 512 then {
++        pool.spans[pool.count] = Span { start = pos, size = length }
++        pool.count = pool.count + 1
++      }
+       extend pool length
+       for piece in 0..(length + 7) / 8 {
+         store pool.bytes (pos + piece * 8) (input.read data (j + piece + 1)).imm
+--- a/sys/compiler/linker.g
++++ b/sys/compiler/linker.g
+@@ -64,6 +64,8 @@
+   count int,
+   app int,
+   globals int,
++  large int,
++  spacesEnd int,
+   shared int,
+   bss int,
+   blocks int,
+@@ -360,7 +362,7 @@
+   if obj.nr < 0 || obj.nr > obj.refs.len || l.n >= SECTIONS - 1 || l.app != 0 || literals.len > MAX - obj.text then return false
+   l.n = l.n + 1
+   l.app = l.n
+-  l.sections[l.n] = Section { kind = TEXT, size = obj.text + literals.len, alignment = 4, count = obj.nr }
++  l.sections[l.n] = Section { kind = TEXT, size = obj.text + literals.len - l.large, alignment = 4, count = obj.nr }
+   if obj.bss != 0 then {
+     if obj.bss < 0 || obj.bss > MAX || l.n >= SECTIONS - 1 then return false
+     l.n = l.n + 1
+@@ -483,6 +485,12 @@
+     }
+     if kind == RODATA then {
+       if meta.spaces.len != 0 then pos = rounded pos 4 + meta.spaces.len
++      l.spacesEnd = pos
++      if l.large > 0 then {
++        let end = rounded (pos + l.large) 4096
++        print "padding " (end - pos - l.large) "\n"
++        pos = end
++      }
+       l.shared = pos
+     }
+     if kind == ASSETS && meta.assets.len != 0 then pos = rounded pos 4 + meta.assets.len
+@@ -602,7 +610,11 @@
+     pos = pos + int r.pos
+     let symbol = int r.symbol
+     let offset = int r.offset
+-    if symbol == 0 then return pos, PAGE, u64 (BASE + s.output + obj.text + offset)
++    if symbol == 0 then {
++      let private = s.size - obj.text
++      if offset >= private then return pos, PAGE, u64 (BASE + l.shared - l.large + offset - private)
++      return pos, PAGE, u64 (BASE + s.output + obj.text + offset)
++    }
+     if symbol == arm64.GLOBALS then return pos, PAGE, u64 (BASE + l.sections[l.globals].output + offset)
+     if symbol == arm64.FUNCTION then return pos, PAGE, u64 (BASE + s.output + obj.symbols[offset].offset)
+     let callee = obj.symbols[symbol]
+@@ -653,11 +665,13 @@
+     if i == l.app then {
+       let p = arm64.object.TEXT
+       std.blit dst[s.output..s.output + obj.text] obj.bytes[p..p + obj.text]
+-      std.blit dst[s.output + obj.text..end] literals
++      let private = literals.len - l.large
++      std.blit dst[s.output + obj.text..end] literals[0..private]
++      std.blit dst[l.shared - l.large..l.shared] literals[private..literals.len]
+     } else std.blit dst[s.output..end] objects[s.pos..s.pos + s.size]
+     if !fix l dst objects obj s then return false
+   }
+-  std.blit dst[l.shared - meta.spaces.len..l.shared] meta.spaces
++  std.blit dst[l.spacesEnd - meta.spaces.len..l.spacesEnd] meta.spaces
+   let end = dst.len - meta.program.len
+   std.blit dst[end..dst.len] meta.program
+   std.blit dst[end - meta.assets.len..end] meta.assets
+@@ -767,7 +781,7 @@
+   let n = layout l dst.len meta
+   if n == 0 then return "invalid image size"
+   var flags = if meta.writer then 1 else 0
+-  if meta.spaces.len != 0 then flags = BASE + l.shared - meta.spaces.len
++  if meta.spaces.len != 0 then flags = BASE + l.spacesEnd - meta.spaces.len
+   if obj.spaces != 0 then flags = BASE + l.sections[l.app].output + obj.text + obj.assets
+   if meta.assets.len != 0 then flags = flags + 2
+   let declaration = intern l "cell_binary_flags"
+--- a/tests/compiler/linker.g
++++ b/tests/compiler/linker.g
+@@ -28,6 +28,64 @@
+     if i == 0 then assert obj.symbols[id].size > 4096
+   }
+   assert obj.text > 1048576 && obj.nr > 98000
++}
++
++fn compare a str, b str -> int = {
++  if a.len != b.len then return a.len - b.len
++  for i in 0..a.len { if a[i] != b[i] then return int a[i] - int b[i] }
++  0
++}
++
++-- Keep the non-string pool in order with its original alignment.
++-- The encoder has finished writing the stack plan and all references.
++fn pack pool ref sys.compiler.ssa.Pool, obj ref sys.compiler.arm64.object.File -> int = {
++  if pool.count == 0 then return 0
++  var order = buffer int
++  var result = buffer byte
++  var cursor = 0
++  for i in 0..pool.count {
++    let a = pool.spans[i]
++    for j in cursor..a.start { push result pool.bytes[j] }
++    for _ in 0..a.size % 4 { push result (byte 0) }
++    cursor = a.start + a.size
++    push order i
++    var j = i
++    while j > 0 {
++      let b = pool.spans[order[j - 1]]
++      if compare pool.bytes[a.start..cursor] pool.bytes[b.start..b.start + b.size] >= 0 then break
++      order[j] = order[j - 1]
++      j = j - 1
++    }
++    order[j] = i
++  }
++  for j in cursor..pool.n { push result pool.bytes[j] }
++  let private = result.len
++  var last = private
++  for i in order {
++    let a = pool.spans[i]
++    if compare pool.bytes[a.start..a.start + a.size] result[last..result.len] != 0 then {
++      last = result.len
++      for j in a.start..a.start + a.size { push result pool.bytes[j] }
++    }
++    pool.spans[i].dest = last
++  }
++  for i in 0..obj.nr {
++    if obj.refs[i].symbol != 0 then continue
++    let old = int obj.refs[i].offset
++    var dest = old
++    for a in pool.spans[0..pool.count] {
++      if old < a.start then break
++      if old < a.start + a.size then {
++        dest = a.dest + old - a.start
++        break
++      }
++      dest = dest - a.size / 4 * 4
++    }
++    obj.refs[i].offset = u32 dest
++  }
++  pool.n = result.len
++  pool.bytes = result
++  pool.n - private
+ }
+
+ -- Lengths of the checked stream, selected runtime, namespaces, assets
+@@ -62,6 +120,7 @@
+     return
+   }
+   var l = linker.Link { }
++  l.large = pack pool obj
+   let mem = try memcreate linker.PROGRAM_MAX
+   let dst = try map mem
+   let meta = linker.Metadata { b[24] == 1, b[c..d], b[d..e], b[e..f] }
