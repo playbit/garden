@@ -1,3 +1,5 @@
+-- run: clipboard receipts: local and native replacements completed while an old reader was paused
+
 -- A reader parked with an old promise cannot hold up acknowledgment of a
 -- successful replacement, whether the session is local or the Mac confirms.
 fn suspendreader bus ref clipboard_snapshots.Bus, reader ref std.clipboard.Link, owner ref std.clipboard.Link = {

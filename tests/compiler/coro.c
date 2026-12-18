@@ -86,7 +86,11 @@ struct ends {
 static _Alignas(8) uint8_t arena[CO_CHANNEL_BYTES_MAX];
 /* Variable arrays have a separate arena. Reserve a complete slot for
  * each transferable message and keep the element count with its data. */
-enum { ARRAY_SIZE = SYS_PAGE_SIZE + 1, PACKED_SIZE = ARRAY_SIZE + 1, SIZED_SIZE = ARRAY_SIZE + 2 };
+enum {
+    ARRAY_SIZE = CO_CHANNEL_BYTES_MAX + 1,
+    PACKED_SIZE = ARRAY_SIZE + 1,
+    SIZED_SIZE = ARRAY_SIZE + 2
+};
 static uint8_t*       arrays;
 static struct channel channels[CO_CHANNELS_MAX + 1];
 static struct task    tasks[CO_FRAMES_MAX + 1];
@@ -724,7 +728,7 @@ struct ends app_wire_channel(int64_t depth);
 
 struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
     cell_assert(
-        size <= SYS_PAGE_SIZE - 8 || size == ARRAY_SIZE || size == SIZED_SIZE
+        size <= CO_CHANNEL_BYTES_MAX - 8 || size == ARRAY_SIZE || size == SIZED_SIZE
         || size == PACKED_SIZE);
     uint32_t stride = size ? 8 + ((size + 7u) & ~7u) : 16;
     if (size == ARRAY_SIZE)
@@ -1742,6 +1746,19 @@ static int64_t import_end(uint64_t cap, enum kind kind) {
     return ends.rx;
 }
 
+/* Only fixed cell memory can receive the second endpoint. The
+ * caller's tuple can be on a private coroutine stack. */
+void app_clipboard_open(const int64_t* device, int64_t result[4]) {
+    static uint64_t rx;
+    int64_t tx = hcall(SYS_OP_CLIPBOARD_OPEN, *device, (uint64_t)(uintptr_t)&rx, 0, 0, 0, 0);
+    memset(result, 0, 4 * sizeof *result);
+    if (tx > 0) {
+        result[0] = result[2] = 1;
+        result[1] = import_end((uint64_t)tx, TX);
+        result[3] = import_end(rx, RX);
+    }
+}
+
 /* Split consumes one Mailbox. Only the last of its two views
  * drops the underlying capability, even on a receive-only grant. */
 struct ends app_split(int64_t cap) {
@@ -2403,7 +2420,7 @@ static int64_t send_record(
          * A shared scratch buffer could be overwritten by another task. */
         uint64_t     packed[1 + SYS_MSG_MAX / 8];
         struct sized msg;
-        cell_assert(size <= SYS_MSG_MAX);
+        cell_assert(size <= SYS_MSG_MAX || (!lo && !hi && !table && size == ch->size));
         if (lo) {
             cell_assert(!table && size == ch->size);
             cell_assert(!ch->endpoints || (ch->lo == lo && ch->hi == hi));

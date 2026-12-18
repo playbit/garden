@@ -252,6 +252,7 @@ const INSTANCE_STOP int = 169
 const INSTANCE_SPACES int = 170
 const INSTANCE_PUBLISH int = 171
 const INSTANCE_START int = 172
+const CLIPBOARD_OPEN int = 190
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
 const CHANNEL_PAIR int = 66
@@ -372,7 +373,7 @@ type Program = rec
   task_bytes int,
   records bool,
   replica bool,
-  builtin arr 173 int,
+  builtin arr 191 int,
   printers arr 15 int,
   output int,
   quit int,
@@ -494,6 +495,19 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
+  if id == CLIPBOARD_OPEN then {
+    if !layout.valid p.table x.ty || !layout.valid p.table x.imm || !reference p.table x.imm CAP then return false
+    let result = p.table.types[x.ty]
+    if result.kind != layout.RECORD || result.size != 32 || result.count != 2 || !pop s x.imm then return false
+    for i in 0..2 {
+      let child = p.table.types[p.table.fields[result.first + i].ty]
+      if child.size != 16 || child.kind != layout.RECORD || child.count != 2 || p.table.fields[child.first].ty != BOOL || p.table.fields[child.first + 1].ty != CAP then return false
+    }
+    p.builtin[id] = -1
+    s.stack[s.height] = x.ty
+    s.height = s.height + 1
+    return true
+  }
   if id >= MAIL_PADDED && id <= MAIL_SHARE || id == SEND_ARRAY || id == RECV_ARRAY || id >= SELECT_CELL && id <= SELECT_ARRAY || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL || id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_TYPED then {
     if id == WAIT_TASK && p.table.types[x.ty].pack == layout.OPTIONAL_PACK then {
       let payload = p.table.fields[p.table.types[x.ty].first + 1].ty

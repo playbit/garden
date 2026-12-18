@@ -142,6 +142,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.RECV_FLAT] = object.symbol obj "app_recv_flat"
   p.builtin[input.CHECK_LINKS] = object.symbol obj "app_check_links"
   p.builtin[input.SELECT_CELL] = object.symbol obj "app_select_cell"
+  if p.builtin[input.CLIPBOARD_OPEN] != 0 then p.builtin[input.CLIPBOARD_OPEN] = object.symbol obj "app_clipboard_open"
   p.builtin[input.SELECT_CAP] = object.symbol obj "app_select_cap"
   p.builtin[input.SELECT_END] = object.symbol obj "app_select_end"
   p.builtin[input.SELECT_SIZED] = object.symbol obj "app_select_sized"

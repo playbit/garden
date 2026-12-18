@@ -46,7 +46,7 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
     if item.shape != 2 then return false
   } else if layout.dynamic t ty then return false
   var shape = x.imm / TYPE_RADIX
-  if shape == 7 && item.count == 2 && item.size == 16 && t.fields[item.first].ty == BOOL && t.fields[item.first + 1].ty == CAP then {
+  if shape >= 5 && shape <= 7 && item.count == 2 && item.size == 16 && t.fields[item.first].ty == BOOL && t.fields[item.first + 1].ty == CAP then {
     slots[0] = 8 + shape
     return true
   }
@@ -228,7 +228,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
       if elem.kind != layout.SIZED then return false
       let entry = t.types[layout.element t x.imm]
       if !entry.flat || entry.size < 1 || entry.size > 4000 then return false
-    } else if !elem.flat || elem.size < 1 || elem.size > 4096 - 8 || x.imm == INT then return false
+    } else if !elem.flat || elem.size < 1 || elem.size > 65536 - 8 || x.imm == INT then return false
     let pair = t.types[x.ty]
     return pair.kind == layout.RECORD && pair.count == 2 && t.fields[pair.first].ty == CAP && t.fields[pair.first + 1].ty == CAP && pop s INT
   }
@@ -237,7 +237,10 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     if !layout.valid t ty then return false
     let payload = t.types[ty]
     if x.id == SELECT_RECORD && ty != BOOL && ty != U32 && payload.kind != layout.RECORD && payload.kind != layout.VARIANT then return false
-    if payload.flat && (x.id == POST_RECORD || x.id == SEND_RECORD || x.id == RECV_FLAT || x.id == SELECT_RECORD) then {
+    if payload.flat && payload.size > 4000 then {
+      if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty || payload.size > 65536 - 8 then return false
+      if x.id != SEND_RECORD && x.id != RECV_RECORD then return false
+    } else if payload.flat && (x.id == POST_RECORD || x.id == SEND_RECORD || x.id == RECV_FLAT || x.id == SELECT_RECORD) then {
       if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty && !scalar ty || payload.size < 1 || payload.size > 4000 then return false
     } else {
       var slots = arr MESSAGE_FIELDS int

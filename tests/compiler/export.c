@@ -244,7 +244,8 @@ enum intrinsic {
     INSTANCE_STOP,
     INSTANCE_SPACES,
     INSTANCE_PUBLISH,
-    INSTANCE_START
+    INSTANCE_START,
+    CLIPBOARD_OPEN = 190
 };
 enum kind {
     UNIT,
@@ -1612,6 +1613,12 @@ static bool record_message(
     bool                packed = send && slice_message(w->st, type);
     if (!send && info->size > SYS_MSG_MAX && packet_message(ck, type))
         return record(w, e, BUILTIN, result, RECV_PACKET, wire_type(w, type));
+    /* A fixed record larger than a message can travel only over
+     * a private channel. It never uses the wire codec or attachments. */
+    if (info->size > SYS_MSG_MAX && info->size <= CO_CHANNEL_BYTES_MAX - 8
+        && info->shape == SH_FIXED && !info->any_link && !info->has_slice && !info->has_ref
+        && !info->has_handle && (op == SEND_RECORD || op == RECV_RECORD))
+        return record(w, e, BUILTIN, result, op, wire_type(w, type));
     if (info->size > SYS_MSG_MAX || (info->any_link && !fixed_message(w, type))
         || (!packed && (info->shape != SH_FIXED || info->has_ref || info->has_slice)))
         return false;
@@ -1626,6 +1633,13 @@ static bool record_message(
     }
     /* The optional tag occupies the first word. Set the presence
      * bit on the one opaque handle in the following word. */
+    if (k == TY_OPT
+        && (ck->types[ck->types[type].a].kind == TY_WCHAN
+            || ck->types[ck->types[type].a].kind == TY_RCHAN))
+    {
+        uint32_t role = ck->types[ck->types[type].a].kind == TY_WCHAN ? 5 : 6;
+        return record(w, e, BUILTIN, result, op, role * 65536ll + ty);
+    }
     if (k == TY_OPT && ck->types[ck->types[type].a].kind == TY_CAP
         && ck->types[ck->types[type].a].a == CAP_MEMORY)
         return record(w, e, BUILTIN, result, op, 7 * 65536u + ty);
@@ -1982,6 +1996,9 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return expression(w, e->b) && transfer(w, e->b)
             && record(w, e, BUILTIN, type, SPLIT_MAILBOX, 1);
     }
+    if (!strcmp(name, "std.clipboard.device.open"))
+        return expression(w, e->b)
+            && record(w, e, BUILTIN, type, CLIPBOARD_OPEN, wire_type(w, ck->ntype[e->b]));
     if (sys_at(b)->special == SB_SPLIT) {
         uint32_t port = e->b;
         while (nodes[port].next)
@@ -2049,10 +2066,18 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                            FIXED_CHANNEL,
                            shape * 65536ll + wire_type(w, elem));
             }
-            if (!fixed_message(w, elem)
-                && !(
-                    k == TY_FIX && ck->types[elem].a == TY_BYTE
-                    && ck->types[elem].b <= SYS_PAGE_SIZE - 8))
+            if (k == TY_OPT
+                && (ck->types[ck->types[elem].a].kind == TY_WCHAN
+                    || ck->types[ck->types[elem].a].kind == TY_RCHAN))
+            {
+                uint32_t role = ck->types[ck->types[elem].a].kind == TY_WCHAN ? 5 : 6;
+                return record(w, e, LITERAL, INT, 0, depth)
+                    && record(
+                           w, e, BUILTIN, type, FIXED_CHANNEL, role * 65536ll + wire_type(w, elem));
+            }
+            const struct tinfo* info = tinfo_get(w->st, elem, 0);
+            if (info->shape != SH_FIXED || info->has_ref || info->has_handle || info->has_slice
+                || !info->size || info->size > CO_CHANNEL_BYTES_MAX - 8)
                 return false;
             return record(w, e, LITERAL, INT, 0, depth)
                 && record(w, e, BUILTIN, type, FIXED_CHANNEL, wire_type(w, elem));

@@ -593,6 +593,13 @@ fn arithmetic f ref Func, s ref Builder, op input.Op = {
 
 fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
+  if id == input.CLIPBOARD_OPEN then {
+    let dst = aggregate.slot f s 32
+    put s dst
+    if !invoke f s p.builtin[id] 2 input.UNIT then return false
+    put s dst
+    return true
+  }
   if id >= input.MAIL_PADDED && id <= input.MAIL_SHARE then return tasks.lower f s p op
   if id == input.INSTANCE_IDENTITY then {
     let dst = aggregate.slot f s 16
