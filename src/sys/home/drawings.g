@@ -632,10 +632,7 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
     changedat = receipt.revision
     row = files.Entry { id = receipt.file, desktop = action == files.Alias || action == files.Rename && files.choice.desktop }
     if action == files.Rename && !row.desktop || action == files.KeepTrial then stop (ref live[i]) i
-    if action == files.KeepTrial then {
-      let removed = erase s trial.file
-      if removed != fs.Ok then print "home: trial cleanup failed " (u32 removed) "\n"
-    }
+    if action == files.KeepTrial then trial.cleanup = erase s trial.file
     for b in name { push row.name b }
     files.committed = true
   }

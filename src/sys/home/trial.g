@@ -13,6 +13,7 @@ global arrange bool
 global prior frame.Window
 global cancelled bool
 global starting bool
+global cleanup std.fs.Status
 global message buffer 512 byte
 global field std.ui.Field
 global input arr 255 byte
@@ -139,6 +140,11 @@ fn finished action files.Action, status std.fs.Status = {
   if action == files.KeepTrial || action == files.DiscardTrial then {
     if status == fs.Ok || files.committed then {
       restore ()
+      if action == files.KeepTrial && cleanup != fs.Ok then {
+        if status == fs.Ok then frame.open (frame.SHEET - files.working)
+        if cleanup == fs.Full then return fail "The copy was saved in Drawings. Storage is full, so Home could not remove the temporary drawing."
+        return fail "The copy was saved in Drawings. Home could not remove the temporary drawing and will retry before the next trial."
+      }
       if status != fs.Ok then return fail "The copy was saved. Reopen it from Drawings."
       if action == files.KeepTrial then frame.open (frame.SHEET - files.working) else revision.reopen branch
       return
