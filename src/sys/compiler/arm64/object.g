@@ -25,6 +25,9 @@ type Symbol = rec
   size int,
   binding int
 
+-- pos indexes the unpatched text. A symbol ID names a call target.
+-- FUNCTION uses offset as a function ID for a taken address. Zero
+-- and GLOBALS use byte offsets in the literal pool and BSS respectively.
 type Reference = rec
   pos u32,
   symbol u32,

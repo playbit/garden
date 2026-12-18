@@ -590,50 +590,54 @@ fn instruction word u32, kind int, addr int, pc int -> u32 = {
   word | u32 (addr % 4096 / factor) << 10
 }
 
+-- Resolve each reference to an output offset, relocation kind and
+-- target value. Kind zero means failure. In this layout G bodies
+-- move together and literals follow them in the same section.
+fn relocation l ref Link, objects str, obj ref arm64.object.File, s Section, i int -> int, int, u64 = {
+  var pos = s.output
+  var kind = CALL
+  var addend = 0
+  if s.rel == 0 then {
+    let r = obj.refs[i]
+    pos = pos + int r.pos
+    let symbol = int r.symbol
+    let offset = int r.offset
+    if symbol == 0 then return pos, PAGE, u64 (BASE + s.output + obj.text + offset)
+    if symbol == arm64.GLOBALS then return pos, PAGE, u64 (BASE + l.sections[l.globals].output + offset)
+    if symbol == arm64.FUNCTION then return pos, PAGE, u64 (BASE + s.output + obj.symbols[offset].offset)
+    let callee = obj.symbols[symbol]
+    if callee.binding < 0 then return pos, CALL, u64 (BASE + s.output + callee.offset)
+  } else {
+    let p = s.rel + 24 * i
+    pos = pos + load int objects p
+    kind = int (load u32 objects (p + 8))
+    addend = load int objects (p + 16)
+  }
+  let id = targetid l s objects obj i
+  let sym = ref l.symbols[id]
+  if sym.secid == ABS then {
+    if addend != 0 then return 0, 0, u64 0
+    return pos, kind, sym.value
+  }
+  let target = ref l.sections[sym.secid]
+  if !target.live || addend > target.size - int sym.value then return 0, 0, u64 0
+  if (kind == JUMP || kind == CALL) && (target.kind > TEXT || int sym.value + addend >= target.size) then return 0, 0, u64 0
+  return pos, kind, sym.value + u64 (BASE + target.output + addend)
+}
+
+-- G has one reference for the pair. ELF supplies two relocations.
 fn fix l ref Link, dst view byte, objects str, obj ref arm64.object.File, s Section -> bool = {
   for i in 0..s.count {
-    var pos = s.output
-    var kind = CALL
-    var addend = 0
-    if s.rel == 0 then {
-      let r = obj.refs[i]
-      pos = pos + int r.pos
-      if r.symbol == 0 || int r.symbol == arm64.GLOBALS || int r.symbol == arm64.FUNCTION then {
-        let addr = if int r.symbol == arm64.FUNCTION then BASE + s.output + obj.symbols[int r.offset].offset else BASE + (if r.symbol == 0 then s.output + obj.text else l.sections[l.globals].output) + int r.offset
-        let hi = instruction (load u32 dst pos) PAGE addr (BASE + pos)
-        let lo = instruction (load u32 dst (pos + 4)) ADD addr (BASE + pos + 4)
-        if hi == 0 || lo == 0 then return false
-        store dst pos hi
-        store dst (pos + 4) lo
-        continue
-      }
-      let callee = obj.symbols[int r.symbol]
-      if callee.binding < 0 then {
-        let w = instruction (load u32 dst pos) CALL (BASE + s.output + callee.offset) (BASE + pos)
-        if w == 0 then return false
-        store dst pos w
-        continue
-      }
-    } else {
-      let p = s.rel + 24 * i
-      pos = pos + load int objects p
-      kind = int (load u32 objects (p + 8))
-      addend = load int objects (p + 16)
-    }
-    let id = targetid l s objects obj i
-    let sym = ref l.symbols[id]
-    var value = sym.value
-    if sym.secid == ABS then {
-      if addend != 0 then return false
-    } else {
-      let target = ref l.sections[sym.secid]
-      if !target.live || addend > target.size - int value then return false
-      if (kind == JUMP || kind == CALL) && (target.kind > TEXT || int value + addend >= target.size) then return false
-      value = value + u64 (BASE + target.output + addend)
-    }
+    let pos, kind, value = relocation l objects obj s i
+    if kind == 0 then return false
     if kind == ABS64 then store dst pos value else if value > 0xffffffff then return false else if kind == ABS32 then store dst pos (u32 value) else {
       let word = instruction (load u32 dst pos) kind (int value) (BASE + pos)
       if word == 0 then return false
+      if s.rel == 0 && kind == PAGE then {
+        let lo = instruction (load u32 dst (pos + 4)) ADD (int value) (BASE + pos + 4)
+        if lo == 0 then return false
+        store dst (pos + 4) lo
+      }
       store dst pos word
     }
   }
