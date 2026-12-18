@@ -38,6 +38,18 @@ fn local -> int = {
 
 fn sink rx rchan rchan int = exit (read rx)
 
+fn memory = {
+  -- At depth 17 the queue is private even though Memory is a Bedrock handle.
+  let tx, rx = channel cap Memory 17
+  let mem = try memcreate 4096
+  select {
+    send tx mem ok => assert ok
+    default => panic "full"
+  }
+  let result = try recv rx
+  assert memsize result == 4096
+}
+
 fn main = {
   let a = local ()
   let tx, rx = channel rchan int 1
@@ -49,5 +61,6 @@ fn main = {
     until (monotime () + 2sec) => panic "gift discarded"
   }
   let b = try await child
+  memory ()
   print "selected ends: " a " " b "\n"
 }

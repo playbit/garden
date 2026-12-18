@@ -993,11 +993,24 @@ static bool match(int64_t h, uint64_t* word) {
     return false;
 }
 
+/* A peer deposits its message before waking the selecting task. Keep
+ * the destination stable while registering the other arms. Only the
+ * winning arm writes, so even a mixed select needs at most two runs. */
+static struct sys_event* selected[CO_FRAMES_MAX + 1];
+
+static void* select_buffer(uint32_t size) {
+    static struct sys_event* large[CO_FRAMES_MAX + 1];
+    bool                     wide = size > SYS_PAGE_SIZE && size < ARRAY_SIZE;
+    struct sys_event**       slot = wide ? &large[current] : &selected[current];
+    if (!*slot)
+        *slot = cell_pool_run(wide ? CO_CHANNEL_BYTES_MAX / SYS_PAGE_SIZE : 1);
+    if (!*slot)
+        fail("select: no RAM for a message\n");
+    return *slot;
+}
+
 /* A canceled pull leaves its event for the next waiter. An explicit
  * prefetch may fill a separate bounded queue behind that first page. */
-/* One reused page per selecting task. A peer deposits its message
- * before waking the task, so another waiter cannot steal the result. */
-static struct sys_event* selected[CO_FRAMES_MAX + 1];
 static struct sys_event* saved[CO_CHANNELS_MAX + 1];
 
 static struct sys_event* batch_pages;
@@ -1534,8 +1547,10 @@ static int64_t app_fixed_recv(int64_t rx, void* dst, uint32_t size) {
     if (me->selected) {
         cell_assert(me->selected == rx);
         me->selected = 0;
+        /* Both a peer and a buffered sender have already materialized
+         * the packed message as a length followed by its bytes. */
         if (me->accepted && size != SIZED_SIZE)
-            copy_value(dst, selected[current], size);
+            copy_value(dst, select_buffer(size), size == PACKED_SIZE ? ARRAY_SIZE : size);
         return me->accepted;
     }
     uint64_t target = (uintptr_t)dst;
@@ -1597,12 +1612,9 @@ void app_select_typed(int64_t h, int64_t slot) {
         }
         if (ch->rx)
             ch->record = true;
-        if (!selected[current])
-            selected[current] = cell_pool_run(1);
-        if (!selected[current])
-            fail("select: no RAM for a message\n");
-    }
-    offer(h, (uintptr_t)selected[current]);
+        offer(h, (uintptr_t)select_buffer(ch->size));
+    } else
+        offer(DISABLED, 0);
 }
 
 /* A private channel of handles stores the handle itself. A wire
@@ -1651,8 +1663,13 @@ void app_select_end(int64_t h, int64_t end, uint32_t role) {
 
 static int try_end(struct offer a) {
     struct channel* ch = channel_of(a.h, TX);
-    if (!ch || !ch->tx)
+    if (!ch)
         return 0;
+    /* A private queue carries the original handle, including a
+     * positive Memory handle. Only a wire queue needs an attachment. */
+    if (!ch->tx)
+        return try_send(a.h, a.word, true);
+    cell_assert(a.gift > 0);
     static uint64_t              payload;
     static struct sys_attachment cap;
     cap = (struct sys_attachment){ (uint64_t)a.gift, SYS_RIGHT_SAME, SYS_CAP_MOVE };
@@ -1754,12 +1771,12 @@ static int64_t choose(void) {
                 status = take_cell((uint64_t)a.h, &me->word);
             else if (a.stride == RECORD_OFFER)
                 status = try_record(a);
-            else if (a.gift > 0)
-                status = try_end(a);
             else if (a.stride)
                 status = try_bytes(a);
             else if (a.gift == REFUSED)
                 status = 0;
+            else if (a.gift)
+                status = try_end(a);
             else if (kind_of(a.h) == TX)
                 status = try_send(a.h, a.word, true);
             else

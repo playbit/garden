@@ -16,6 +16,39 @@ fn read input rchan Parcel, other rchan int -> int = select {
   recv other _ => panic "unexpected wakeup"
 }
 
+type Text = rec text str
+
+fn private_messages = {
+  -- A private packed queue delivers a length and bytes, even when the
+  -- sender handed the queue a pointer and length.
+  let tx, rx = channel Text 17
+  try send tx Text { "hello" }
+  select {
+    recv rx got => assert (try got).text.len == 5
+    default => panic "empty"
+  }
+}
+
+fn large out wchan arr 8192 byte = {
+  var data = arr 8192 byte
+  data[8191] = 73
+  try send out data
+}
+
+fn fixed_messages = {
+  -- The last byte lies beyond the page used by an ordinary message.
+  let tx, rx = channel arr 8192 byte
+  let sender = spawn coro large tx
+  select { recv rx got => assert (try got)[8191] == 73 }
+  try await sender
+  let buffered, input = channel arr 8192 byte 1
+  large buffered
+  select {
+    recv input got => assert (try got)[8191] == 73
+    default => panic "empty"
+  }
+}
+
 fn main = {
   let tx, rx = channel Parcel
   let gate, start = channel int
@@ -34,5 +67,7 @@ fn main = {
     default => panic "open"
   }
   drop keep
+  private_messages ()
+  fixed_messages ()
   print "select receivers: " x " " y "\n"
 }
