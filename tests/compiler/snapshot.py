@@ -1,4 +1,4 @@
-"""N8.1. Read a complete Source pack v2 payload with a pinned root."""
+"""N8.2. Compare each member, binding and source identity in a pinned Source pack."""
 import hashlib
 from pathlib import Path
 import struct
@@ -36,6 +36,15 @@ def fixtures():
 fn right = { let _ = sourceof left }
 """)
         yield "cycle", "probe.right", freeze(tree, "probe.right")
+        (tree / "lib").mkdir()
+        (tree / "probe.g").write_text("fn main = { use lib.data; let _ = sourceof data.value }\n")
+        roots = []
+        for comment in ("first", "second"):
+            (tree / "lib/data.g").write_text(f"-- {comment}\nfn value = 1\n")
+            frozen = freeze(tree, "probe.main")
+            roots.append(frozen[0])
+            yield comment, "probe.main", frozen
+        assert roots[0] != roots[1]
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
         yield "generic", "probe.main", freeze(tree, "probe.main")
@@ -54,11 +63,13 @@ def records(data):
 
 
 def compare(peer, root, data, name):
-    limit = 12 + 65535 * (36 + 12) + 40 * (2304 << 10)
+    limit = 12 + 65535 * (100 + 12) + 4 * (1 << 19) + 40 * (2304 << 10)
     result = test.exchange(peer, b"\xff" * 4 + root + data, limit)
     entry, tokens, total = struct.unpack_from("<III", result)
-    base = 12 + total * 36
-    rows = list(struct.iter_unpack("<9I", result[12:base]))
+    links = 12 + total * 100
+    rows = list(struct.iter_unpack("<9I32s32s", result[12:links]))
+    base = links + 4 * sum(row[7] for row in rows)
+    targets = struct.iter_unpack("<I", result[links:base])
     spans = struct.iter_unpack("<3I", result[base:base + 12 * tokens])
     nodes = list(struct.iter_unpack("<7I", result[base + 12 * tokens:]))
     objects = dict(records(data))
@@ -81,14 +92,22 @@ def compare(peer, root, data, name):
             for _ in range(count):
                 pos = data.index(0, pos) + 33
         assert pos == group + len(obj)
-    for j, (group, index, start, end, text, stop, edges, count, node) in enumerate(rows):
+    for j, row in enumerate(rows):
+        group, index, start, end, text, stop, edges, count, node, thash, source = row
         assert expected.pop((group, index)) == (start, end, text, stop, edges, count)
+        assert thash == digest(objects[text])
+        identity = digest(objects[group])
+        if struct.unpack_from("<I", objects[group], 1)[0] > 1:
+            identity = digest(b"\x05" + identity + struct.pack("<I", index))
+        assert source == identity
         if j == entry:
-            assert data[start:end].decode() == name
-            identity = digest(objects[group])
-            if objects[4][0] == 5:
-                identity = digest(b"\x05" + identity + struct.pack("<I", index))
-            assert identity == root
+            assert data[start:end].decode() == name and source == root
+        for _ in range(count):
+            target = rows[next(targets)[0]]
+            stop_name = data.index(0, edges)
+            assert data[edges:stop_name] == data[target[2]:target[3]]
+            assert data[stop_name+1:stop_name+33] == (bytes(32) if group == target[0] else target[10])
+            edges = stop_name + 33
         assert data[text] == 1
         texts.append(data[text + 1:stop])
     assert not expected and entry < len(rows)
@@ -107,7 +126,7 @@ def compare(peer, root, data, name):
         end = pos + 28 * count
         tree = list(struct.iter_unpack("<7I", control[pos:end]))
         assert root and not tail
-        syntax.walk(tree, nodes, [(root, row[-1])], seen, tok)
+        syntax.walk(tree, nodes, [(root, row[8])], seen, tok)
         pos = end
         tok += ntok
     assert pos == len(control) and tok == tokens
@@ -157,7 +176,36 @@ def namespace_limits(peer):
             syntax_error(peer, digest(group), lex.unit(group, text), namespace, source)
 
 
+def bad_bindings(peer):
+    def member(name, text, *edges):
+        return (name + b"\0" + digest(text) + struct.pack("<I", len(edges))
+                + b"".join(key + b"\0" + value for key, value in edges))
+
+    def group(*members):
+        return b"\x04" + struct.pack("<I", len(members)) + b"".join(members)
+
+    def reject(reason, root, *objects):
+        test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
+
+    a, b = b"\x01fn a = 1\n", b"\x01fn b = 2\n"
+    first, second = group(member(b"a", a)), group(member(b"b", b))
+    text = b"\x01fn main = @a + @b\n"
+    wrong = group(member(b"main", text, (b"a", digest(second)), (b"b", digest(first))))
+    reject("wrong source revision", wrong, text, first, second, a, b)
+    missing = group(member(b"main", text, (b"absent", digest(first))))
+    reject("missing source declaration", missing, text, first, a)
+    other = b"\x01-- comment\nfn a = 1\n"
+    extra = group(member(b"a", other))
+    duplicate = group(member(b"main", text, (b"a", digest(first)), (b"b", digest(extra))))
+    reject("duplicate source declaration", duplicate, text, first, extra, a, other)
+    for left, right in (([(b"b", bytes(32))], []), ([], [(b"a", bytes(32))])):
+        pair = group(member(b"a", a, *left), member(b"b", b, *right))
+        selector = b"\x05" + digest(pair) + bytes(4)
+        reject("disconnected source group", selector, pair, a, b)
+
+
 def check(peer, cases):
+    bad_bindings(peer)
     namespace_limits(peer)
     for key, name, (root, data) in cases:
         compare(peer, root, data, name)

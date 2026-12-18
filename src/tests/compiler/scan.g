@@ -44,12 +44,12 @@ fn check data str, tx wchan arr byte = {
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, tx wchan arr byte = {
-  use sys.compiler.parse sys.compiler.snapshot
+  use sys.compiler.parse sys.compiler sys.compiler.snapshot
   var s = snapshot.create ()
   let data = input[32..input.len]
   var why = snapshot.read s data input[0..32]
   var header = arr 4 byte
-  var u = sys.compiler.lex.Unit { }
+  var u = compiler.lex.Unit { }
   var parser = parse.Parser { }
   if why.len == 0 then why = snapshot.syntax s data u parser
   if parser.fault != parse.OK then {
@@ -58,13 +58,19 @@ fn packed_source input str, tx wchan arr byte = {
     sendbytes (clone tx) message[0..message.len]
     return
   }
-  store header 0 (u32 why.len)
-  try send tx (copy header[0..4])
   if why.len > 0 then {
-    try send tx (copy why)
+    sendbytes (clone tx) why
     return
   }
-  let spans = 12 + 36 * s.definitions.len
+  var bindings = compiler.bind.create s.definitions.len
+  let issue = compiler.bind.read bindings s data
+  if issue.len != 0 then {
+    sendbytes (clone tx) issue
+    return
+  }
+  try send tx (copy header[0..4])
+  let links = 12 + 100 * s.definitions.len
+  let spans = links + 4 * bindings.edges.len
   let base = spans + 12 * u.tokens.len
   let size = base + 28 * parser.nodes.len
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
@@ -74,7 +80,7 @@ fn packed_source input str, tx wchan arr byte = {
   store out 8 (u32 s.definitions.len)
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
-    let p = 12 + i * 36
+    let p = 12 + i * 100
     store out p (u32 s.objects[d.group].start)
     store out (p + 4) (u32 d.index)
     store out (p + 8) (u32 d.name)
@@ -84,7 +90,13 @@ fn packed_source input str, tx wchan arr byte = {
     store out (p + 24) (u32 d.first)
     store out (p + 28) (u32 d.count)
     store out (p + 32) d.node
+    let text = s.objects[d.text]
+    for j in 0..32 {
+      out[p + 36 + j] = text.hash[j]
+      out[p + 68 + j] = d.hash[j]
+    }
   }
+  for i in 0..bindings.edges.len { store out (links + 4 * i) bindings.edges[i].target }
   for i in 0..u.tokens.len {
     let t = u.tokens[i]
     let j = spans + 12 * i

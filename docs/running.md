@@ -1435,7 +1435,10 @@ Run `python3 -Bu tests/compiler/snapshot.py` to freeze complete
 Both builds of the reader check object hashes against the supplied root
 and locate the canonical texts, names and direct references. Parse each
 member as one definition with its own token boundary, comparing the
-result with the C parser. Checking each binding still needs resolution.
+result with the C parser. For N8.2 compare the text and source hashes
+of every member, including selectors for recursive groups. Check that
+the supplied edges name those exact revisions and each group is strongly
+connected. Deriving the edge set from syntax still needs resolution.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
