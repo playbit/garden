@@ -121,9 +121,7 @@ static void seed(void) {
     SAY("two choices staged\n");
 }
 
-static int64_t sample(
-    void* ctx, const struct prepared_entry* p, int64_t mem, int64_t size, bool* borrowed) {
-    (void)borrowed;
+static int64_t sample(void* ctx, const struct prepared_entry* p, int64_t mem, int64_t size) {
     const struct prepared_selection* s = ctx;
     read_bytes += size;
     if (p == s->entries) {

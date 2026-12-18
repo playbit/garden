@@ -107,6 +107,10 @@ uint64_t room_shared_absent(const uint8_t* at, uint64_t size) {
     return 0;
 }
 
+uint64_t room_extent_absent(const uint8_t* at, uint64_t size) {
+    return room_shared_absent(at, size);
+}
+
 /* Bedrock's room counts again where its sums say no, whatever it answers then
  * (bedrock/room.c, room_has). Here every ask counts again first, so that a
  * count, and what it gives back to the host, comes wherever an op asks. */

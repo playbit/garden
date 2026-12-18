@@ -1752,7 +1752,7 @@ static int request_fields(const struct source_request* q) {
     }
     if (q->kind == SOURCE_SHOW || q->kind == SOURCE_LIST || q->kind == SOURCE_PUT
         || q->kind == SOURCE_REPLACE_ALL || q->kind == SOURCE_IMPORT || q->kind == SOURCE_CHECK
-        || q->kind == SOURCE_COMMIT)
+        || q->kind == SOURCE_COMMIT || q->kind == SOURCE_HASH)
     {
         flags |= SOURCE_IF_SESSION;
     }
@@ -2357,7 +2357,7 @@ static int64_t run(const struct source_request* q) {
         case SOURCE_HASH:
             if (q->flags == SOURCE_BUILD_PINNED)
                 return shared_source(q);
-            return graph_hash(g, q->where, q->name);
+            return graph_hash(g, read_at, q->name);
         case SOURCE_LOG: {
             if (!(q->flags & SOURCE_HEAD))
                 return graph_log(g, q->where);

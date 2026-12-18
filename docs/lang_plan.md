@@ -87,13 +87,10 @@ in ordinary G arguments. Keep [native adapters](../src/std/mailbox.g)
 where a device or a foreign peer dictates the wire format. As each
 caller moves, delete obsolete builtins, lowering, tests and docs together.
 
-- Try decoding the gateway's short and full boot records at the protocol
-  boundary. Preserve length and attachment checks. Retire `padded` if
-  the [gateway](../src/sys/gateway.g) no longer needs runtime support.
-- For each remaining operation record its caller and what ordinary
-  Channels cannot express. A pending submission can outlive the call.
-  A nonblocking `select` that declines leaves no pending value. Preserve
-  ownership, error reporting, batching and backpressure when comparing.
+For each remaining operation record its caller and what ordinary
+Channels cannot express. A pending submission can outlive the call.
+A nonblocking `select` that declines leaves no pending value. Preserve
+ownership, error reporting, batching and backpressure when comparing.
 
 ### Completion dispatch
 

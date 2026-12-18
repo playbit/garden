@@ -239,7 +239,6 @@ const REPLICA_WRITE int = 155
 const REPLICA_PUBLISH int = 156
 const REPLICA_USAGE int = 157
 const REPLICA_ROOT int = 158
-const MAIL_PADDED int = 159
 const MAIL_VALID int = 160
 const RECV_PACKET int = 161
 const MAIL_PREFETCH int = 162
@@ -537,7 +536,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     s.height = s.height + 1
     return true
   }
-  if id >= MAIL_PADDED && id <= MAIL_SHARE || id == SEND_ARRAY || id == RECV_ARRAY || id >= SELECT_CELL && id <= SELECT_ARRAY || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL || id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_TYPED then {
+  if id >= MAIL_VALID && id <= MAIL_SHARE || id == SEND_ARRAY || id == RECV_ARRAY || id >= SELECT_CELL && id <= SELECT_ARRAY || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL || id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_TYPED then {
     if id == WAIT_TASK && p.table.types[x.ty].pack == layout.OPTIONAL_PACK then {
       let payload = p.table.fields[p.table.types[x.ty].first + 1].ty
       if !tasks.words p.table payload || !backs p s.entry x.ty x.imm || !pop s CAP then return false

@@ -223,9 +223,11 @@ uint64_t bedrock_thread(void) {
  * woken contender is still registered, even if a fast arrival holds 1.
  * The last slow winner can hold 2 with nobody left to wake. */
 static uint32_t lock_waiters;
-/* Only the holder changes the turn. Odd means a slow winner is owed.
+/* Only the holder changes these. An odd turn owes as many slow wins
+ * as there were contenders when the first volunteer opened it.
  * Even after wrap a matching odd value still has a contender. */
 static uint32_t lock_turn;
+static uint32_t lock_pending;
 
 /* Keep the calls and their stack frame off the fast path. */
 static __attribute__((noinline)) void lock_slow(uint32_t c) {
@@ -239,8 +241,8 @@ static __attribute__((noinline)) void lock_slow(uint32_t c) {
     }
     lock_owner = 1 + bedrock_thread();
     __atomic_fetch_sub(&lock_waiters, 1, __ATOMIC_RELAXED);
-    uint32_t turn = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED);
-    if (turn & 1) {
+    if (lock_pending && --lock_pending == 0) {
+        uint32_t turn = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED);
         __atomic_store_n(&lock_turn, turn + 1, __ATOMIC_RELEASE);
         /* Several fast arrivals may have volunteered on the same turn. */
         if (linux_futex_wake(&lock_turn, INT32_MAX) < 0)
@@ -323,6 +325,14 @@ void bedrock_unmap_now(void) {
     unmap_later_count = 0;
 }
 
+/* At most one deferred batch per thread. Publish before letting
+ * the next holder in. Only completions can race its read. */
+static uint32_t unmapping;
+
+bool bedrock_unmapping(void) {
+    return __atomic_load_n(&unmapping, __ATOMIC_RELAXED) != 0;
+}
+
 void bedrock_unlock(void) {
     if (!bedrock_locked()) {
         bedrock_die("bug: unlock by a thread that does not hold the lock");
@@ -335,27 +345,34 @@ void bedrock_unlock(void) {
     if (count != 0) {
         memcpy(gone, unmap_later, count * sizeof gone[0]);
         unmap_later_count = 0;
+        __atomic_fetch_add(&unmapping, 1, __ATOMIC_RELAXED);
     }
     lock_release();
     for (uint32_t i = 0; i < count; i++) { /* Bound: UNMAP_LATER_MAX */
         vm_extent_free(gone[i].mapping, gone[i].size);
     }
+    if (count != 0)
+        __atomic_fetch_sub(&unmapping, 1, __ATOMIC_RELEASE);
 }
 
 /* Between independent steps only. A registered contender cannot withdraw.
- * Let one slow acquisition finish before competing again. The turn may
- * already have changed during the deferred unmaps in bedrock_unlock. */
+ * One winner can keep beating another waiter between Space faults.
+ * Allow one slow win per registered contender. Later volunteers share
+ * the same turn without extending it. */
 void bedrock_batch_break(void) {
     if (!bedrock_locked())
         bedrock_die("bug: batch break without the lock");
-    uint32_t request = 0;
-    if (__atomic_load_n(&lock_waiters, __ATOMIC_RELAXED)) {
-        request = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED) | 1;
-        __atomic_store_n(&lock_turn, request, __ATOMIC_RELAXED);
+    uint32_t request = __atomic_load_n(&lock_turn, __ATOMIC_RELAXED);
+    if (!(request & 1)) {
+        lock_pending = __atomic_load_n(&lock_waiters, __ATOMIC_RELAXED);
+        if (lock_pending) {
+            request |= 1;
+            __atomic_store_n(&lock_turn, request, __ATOMIC_RELAXED);
+        }
     }
     bedrock_unlock();
-    /* Bound: the first slow winner advances the turn and wakes all. */
-    while (request && __atomic_load_n(&lock_turn, __ATOMIC_ACQUIRE) == request)
+    /* Bound: the last owed win advances the turn and wakes all. */
+    while ((request & 1) && __atomic_load_n(&lock_turn, __ATOMIC_ACQUIRE) == request)
         host_wait(&lock_turn, request);
     bedrock_lock();
 }

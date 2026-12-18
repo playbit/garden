@@ -397,12 +397,7 @@ int64_t cell_cached_program(const uint8_t hash[32], int64_t* size);
 /* Number of slots satisfied by the frozen public catalog, or an error. */
 int64_t cell_cached_assets(int64_t binary, int64_t size, int64_t assets, int64_t length);
 int64_t cell_cached_selection(
-    int64_t       instance,
-    const void*   header,
-    uint64_t      bytes,
-    int64_t       catalog,
-    int64_t       length,
-    const uint8_t boot[32]);
+    int64_t instance, const void* header, uint64_t bytes, const uint8_t boot[32]);
 
 /* The key-value store (docs/kv.md; lib/kv.h; cell/kv.c). cell_kv_open
  * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens

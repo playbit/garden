@@ -49,8 +49,8 @@ def boot(launcher=HOME, *extra, fs="_build/apps/fs.g.bin"):
     wait_console(f"/garden/{launcher}.files,")
 
 
-def wait(pattern):
-    deadline = time.monotonic() + 20
+def wait(pattern, timeout=20):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         tree = garden("tree")
         if m := re.search(pattern, tree):
@@ -160,7 +160,7 @@ def name(action, text):
     time.sleep(.2)
 
 
-def customize(pin):
+def customize(pin, out):
     click("Drawing")
     click("Show Source")
     wait('"Read only"')
@@ -191,10 +191,104 @@ def customize(pin):
     click("Save Draft")
     wait('"Draft saved."')
     assert text in garden("src", "show", session, "sketch.client.radius")
-    for _ in range(2):
-        tap(22, 12)
-        click("Close Window")
+    click("Try Privately...")
+    wait('"Try Cypress Bay"')
+    garden("shot", "-f", out / "trial-picker.png")
+    click("Try Cypress Bay")
+    wait('"Trial controls"', timeout=155)
+    trial = wait(r'cell/(\d+)/node/\d+ glyph-run [^\n]*"Radius 5"')[1]
+    wait(r'cell/(?!' + trial + r'/)\d+/node/\d+ glyph-run [^\n]*"Radius 3"')
+    paper = wait(r'cell/' + trial + r'/node/\d+ box at \S+ \S+ visible (\d+),(\d+) \d+x\d+ image')
+    x, y = map(int, paper.groups())
+    garden("input", f"move {x+60} {y+340}", "down left", f"move {x+160} {y+340}", "up left")
+    time.sleep(.25)
+    garden("shot", "-f", out / "trial.png")
+    click("Discard...")
+    click("Cancel")
+    wait('"Trial controls"')
+    click("Drawing")
+    click("Close View")
+    click("Discard")
+    wait('"Try Privately..."')
+    assert '"Trial controls"' not in garden("tree")
+    # The comparison raised the drawing above its read-only source.
+    tap(22, 12)
+    click("Close Window")
+    click("Window")
+    click(saved)
+    tap(22, 12)
+    click("Close Window")
     wait('"Drawing"')
+
+
+def adopt(out, capture):
+    # Bring the original opener back after the availability test.
+    click("Window")
+    click("Private Study")
+    close_drawing()
+    tap(150, 56)
+    name("New Drawing", "Winter")
+    wait('"Radius 3"')
+    close_drawing()
+    click("Drawings", first=True)
+    open_drawing("Cypress Bay")
+    wait('"Drawing"')
+    tap(150, 56)
+    click("Sources", first=True)
+    click("Pen width")
+    click("sketch")
+    click("client")
+    click("run")
+    click("Try Privately...")
+    wait('"Try Blank Drawing"')
+    click("Cypress Bay")
+    click("Try Cypress Bay")
+    wait('"Radius 5"', timeout=155)
+    # Mark the trial and the original separately. Move the branch again
+    # without changing either open program.
+    pattern = r'cell/\d+/node/\d+ box at \S+ \S+ visible (\d+),(\d+) (\d+)x\3 image'
+    pages = sorted((int(x), int(y), int(side)) for x, y, side in re.findall(pattern, garden("tree"))
+                   if int(side) > 500 and int(y) > 0)
+    assert len(pages) == 2
+    for (x, y, side), line in zip(pages, [380, 400]):
+        row = y + line * side // 512
+        garden("input", f"move {x+110} {row}", "down left", f"move {x+210} {row}", "up left")
+        time.sleep(.25)
+    session = "edit-private-pen-width"
+    tested = garden("src", "hash", session, "sketch.window.main").split()[0]
+    new = "fn radius i int -> int = if i == 0 then 1 else if i == 1 then 6 else drawing.THICK\n"
+    subprocess.run([BUILD / "garden", "src", "-n", NAME, "put", session, "sketch.client"],
+                   input=new, text=True, check=True)
+    click("Update Cypress Bay...")
+    wait("Later edits excluded")
+    garden("shot", "-f", out / "review-update.png")
+    click("Cancel")
+    wait('"Radius 3"')
+    click("Update Cypress Bay...")
+    wait('"Update Session"')
+    # A prepared program can still run after the retained source is gone.
+    garden("src", "drop", tested)
+    assert garden("src", "status", tested).startswith("absent ")
+    click("Update Session")
+    wait('"Updated drawing"')
+    assert garden("src", "status", tested).startswith("on-demand ")
+    wait(r'"Radius 5"[\s\S]*"Radius 5"')
+    click("Discard...")
+    click("Discard")
+    wait('"Drawing"')
+    expected = capture("updated")
+    for line in [380, 400]:
+        offset = 3 * (line * 512 + 140)
+        assert (expected[offset:offset+3] == b"\xff" * 3) == (line == 380)
+    close_drawing()
+    click("Window")
+    click("My Garden")
+    click("Desktop", first=True)
+    open_drawing("Cove shortcut")
+    wait('"Radius 5"')
+    assert capture("updated-alias") == expected
+    assert ": fault:" not in CONSOLE.read_text(errors="replace")
+    print("The alias reopened the tested pen with the latest original strokes and no trial marks")
 
 
 def canvases():
@@ -470,8 +564,7 @@ def run(out, tree, origin):
     assert canvas()[0] == reopened
     assert capture("returned") == summer
     client = tree / "sketch/client.g"
-    client.write_text(client.read_text().replace('"Radius 3"', '"Medium 2"')
-                      .replace("then 3 else drawing.THICK", "then 4 else drawing.THICK"))
+    client.write_text(client.read_text().replace("then 3 else drawing.THICK", "then 4 else drawing.THICK"))
     garden("src", "import", tree)
     moved, changed = garden("src", "hash", "main", "sketch.window.main").split()[:2]
     assert moved not in (pin, newer) and changed != code
@@ -485,7 +578,8 @@ def run(out, tree, origin):
     open_drawing("Cypress Bay")
     assert capture("restart") == saved
     wait('"Radius 3"')
-    customize(pin)
+    customize(pin, out)
+    assert capture("after-trial") == saved
     assert "then 4 else" in garden("src", "show", "main", "sketch.client.radius")
     close_drawing()
     # The cached executable is still present. It must not substitute for
@@ -513,7 +607,7 @@ def run(out, tree, origin):
     assert after[k:k+3] != private[k:k+3]
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
-    assert "cc-service: build " not in log
+    assert log.count("cc-service: build ") == 2  # Only the private opener and view.
     # The installed launcher now has a different default opener. The
     # existing drawing still selects its saved program on the same volume.
     entry = tree / "sys/garden.g"
@@ -570,6 +664,7 @@ def run(out, tree, origin):
     wait('"Program missing"')
     assert '"Available offline"' not in garden("tree")
     assert canvases() == live
+    adopt(out, capture)
     print("Home checked one program for four drawings and observed its removal")
     print("Drawings crossed checkout to installed and back, including the last stroke")
     print("Home reopened both drawings, the alias and the independent copy after main moved")

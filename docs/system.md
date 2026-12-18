@@ -98,11 +98,11 @@ machine's private credentials. [Set up hardware unlock](vault_plan.md#4-unlock-w
 on the installation.
 
 **Today.** The [packaged loader](../Makefile) also carries preparation
-tools and system assets. A [prepared C first cell](source.md#staging-and-boot)
-can start a root and its children from the store without those image files,
-including a [return with different assets](measurements/retained-boot-assets.md).
+tools and system assets. [Both first cells](source.md#staging-and-boot)
+can start a root and its children from the store without those image files.
 The [offline G path](#booting-a-staged-system-offline) starts a prepared
-headless root with just a readiness writer and still uses image assets.
+headless root with just a readiness writer. C init also supports a
+[return with different assets](measurements/retained-boot-assets.md).
 [Two roots and a return](measurements/reusable-boot.md) used the same
 408,064-byte boot archive on a Mac VM after separate management boots.
 Supplying display, touch and file access to a staged G root remains
@@ -173,9 +173,9 @@ sequenceDiagram
   participant R as Selected root
   participant C as Child
   B->>F: Inline first cell, selected slot and initial grants
-  F->>K: Look up the slot's executable digests
+  F->>K: Look up the slot's executable and asset catalog digests
   K-->>F: Checked entries naming private Spaces
-  F->>B: Select verified Images with their direct masks
+  F->>B: Select verified Images with manifest assets and direct masks
   F->>B: Drop the initial grant reader
   F->>R: Borrow the Program and start #system with the readiness writer
   R->>C: Spawn program with report writer
@@ -248,9 +248,12 @@ Keep those records intact across an upgrade and a return to an older
 system. The headless boot needs no new persistent state.
 
 Both first cells [open the same graph](../cell/binary_cache.c).
-The [G bootstrap](../src/sys/bootstrap.g) supplies its public catalog
-for each manifest. Bedrock checks each G trailer and exact binary
-digest. A native content leaf is checked and retained as data. It
+The [G bootstrap](../src/sys/bootstrap.g) reads the selected catalog
+by digest from the committed store. It verifies the Blob IDs, binds
+only the entries in each executable's manifest and releases the
+temporary catalog. Missing or corrupt bytes refuse the boot even
+when the loader has a copy. Bedrock checks each G trailer and exact
+binary digest. A native content leaf is checked and retained as data. It
 cannot start a program or confer a service grant. Selecting the root
 checks its structural startup type. The first cell borrows that
 `cap prog Startup` for admission, then drops its handle. The running
