@@ -323,9 +323,7 @@ fn exercise state ref sys.gateway.State = {
   close pending
 }
 
-fn main initial rchan sys.gateway.Boot = {
-  var boots = initial
-  assert std.mailbox.padded boots 384 (u32 sys.BootExited)
+fn main boots rchan sys.gateway.Boot = {
   var state = sys.gateway.State { sourceCell = -1, boots = clone boots }
   for message in boots {
     var b = message

@@ -600,7 +600,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     put s dst
     return true
   }
-  if id >= input.MAIL_PADDED && id <= input.MAIL_SHARE then return tasks.lower f s p op
+  if id >= input.MAIL_VALID && id <= input.MAIL_SHARE then return tasks.lower f s p op
   if id == input.INSTANCE_IDENTITY then {
     let dst = aggregate.slot f s 16
     put s dst

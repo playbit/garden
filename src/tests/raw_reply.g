@@ -63,6 +63,32 @@ fn quitter asks rchan Ask, left wchan int = {
   try send left 1
 }
 
+-- A malformed ask releases any attached writer. Acknowledging each
+-- fault lets the same reader accept the next well-formed ask.
+-- One byte short, an untagged writer at the right size, one byte long.
+fn malformed = {
+  let tx, input = channel Ask 1
+  var rx = input
+  assert std.mailbox.valid rx
+  var bytes = arr 25 byte
+  for n in 23..26 {
+    let reply, closed = channel Answer
+    bytes[8] = if n == 24 then 0 else 1
+    try sendraw tx bytes[0..n] reply
+    let bad = recv rx
+    if bad then panic "accepted malformed ask"
+    assert !std.mailbox.valid rx
+    if let _ = recv closed then panic "unexpected answer"
+  }
+  try sendraw tx (encode AskBytes { tag = 1 }) None
+  let missing = recv rx
+  if missing then panic "accepted missing writer"
+  assert !std.mailbox.valid rx
+  try sendraw tx (encode AskBytes { n = 42 }) None
+  let good = try recv rx
+  assert good.n == 42
+}
+
 -- A local channel's handle, moved: the channel crosses at the send,
 -- and is closed when the worker has answered. Then an ask with no
 -- handle and two clones of one, the giver's kept and sent on by the
@@ -74,6 +100,7 @@ fn quitter asks rchan Ask, left wchan int = {
 -- dropped, and after a typed send has found that side closed, one
 -- more, which the runtime refuses itself and drops.
 fn main = {
+  malformed ()
   let direct, asks = channel Ask 4
   let through, vouched = channel Ask 4
   let _ = try spawn cell answerer asks

@@ -6594,7 +6594,8 @@ static void exited(const struct sys_boot_message* m) {
             fail("desktop: display owner ended");
     }
     if (to_gateway != 0 && !(ours && k == gateway) && (!system_root.ready || system_root.managed)) {
-        struct init_exited end = { .event = *m, .incarnation = ours ? c->incarnation : 0 };
+        struct sys_boot_message end = *m;
+        end.exited.incarnation = ours ? c->incarnation : 0;
         if (cell_msg_send(to_gateway, &end, sizeof end, NULL, 0, 0) < 0)
             SAY("init: a message to the gateway dropped\n");
     }
