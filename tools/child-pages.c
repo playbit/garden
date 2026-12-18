@@ -28,6 +28,7 @@ int bedrock_locked(void) {
     return 1;
 }
 static bool unmapping;
+
 bool bedrock_unmapping(void) {
     return unmapping;
 }
