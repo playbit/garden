@@ -74,16 +74,14 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"
   var link = model
   if let tx = link.tx then if let rx = link.rx then h.llm = Some std.gateway.Gateway { tx, rx }
-  let icons = ui.icons.asset ()
-  let iconname = icons.desc.hash
   let selected, copies = channel bool 1
   let assets, images = channel ui.Asset 1
   files.images = Some assets
   let picked, picks = channel u32 16
   activations = Some picks
-  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, icons, art.asset (), images, selected, picked, link.issue }) (Some commands)
+  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, art.asset (), images, selected, picked, link.issue }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
-  ui.start (try decode scene.Info (try recv inbox)) iconname
+  ui.start (try decode scene.Info (try recv inbox))
   var w = ui.Window { out = out, inbox = inbox }
   run h w (Some copies)
 }

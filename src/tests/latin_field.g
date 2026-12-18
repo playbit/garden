@@ -23,8 +23,7 @@ fn typed s str = {
 -- mark.
 fn main = {
   use std.ui std.ui.latin std.scene std.text
-  var name = arr 32 byte
-  ui.start { kind = scene.MsgInfo, w = 600, h = 100 } name
+  ui.start { kind = scene.MsgInfo, w = 600, h = 100 }
   typed "iiiiiiiiiiiiiiiiiiiix́->"
   describe ()
   assert latin.shapes == 1

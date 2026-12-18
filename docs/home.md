@@ -1073,8 +1073,8 @@ the painter samples a 64×64 tile of the raster atlas into 32×32 pixels.
 At 4× it draws one source pixel per display pixel. Inter and Noto CJK
 use glyph outlines evaluated at the requested size. The kit also draws
 [vector artwork](../src/std/ui/vector.g) through the outline renderer.
-The [first-use plan](scene.md#icons-on-first-use) preserves that choice
-of artwork and the existing appearance.
+The kit acquires the atlas [on first use](scene.md#icons-on-first-use).
+Home's 32-unit file icons use the same tiles and image as its 16-unit icons.
 
 ```mermaid
 flowchart LR
