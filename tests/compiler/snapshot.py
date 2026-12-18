@@ -1074,6 +1074,26 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    user = b"\x01type User = rec age int deprecated\n"
+    person = group(member(b"User", user))
+    for param in (b"ref int", b"ref T", b"opt ref T"):
+        helper = b"\x01fn take x " + param + b" = { }\n"
+        callee = group(member(b"take", helper))
+        source = b"\x01fn main u @User = {\n  var v = u\n  @take v.age\n}\n"
+        root = group(member(b"main", source, (b"User", digest(person)), (b"take", digest(callee))))
+        packet = lex.unit(root, source, person, user, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "deprecated field")
+
+    count = b"\x01type Count = int\n"
+    quantity = group(member(b"Count", count))
+    ref = b"\x01type Handle = ref @Count\n"
+    handle = group(member(b"Handle", ref, (b"Count", digest(quantity))))
+    helper = b"\x01fn take x @Handle = { }\n"
+    callee = group(member(b"take", helper, (b"Handle", digest(handle))))
+    source = b"\x01fn main x @Count = {\n  var y = x\n  @take y\n}\n"
+    root = group(member(b"main", source, (b"Count", digest(quantity)), (b"take", digest(callee))))
+    packet = lex.unit(root, source, quantity, count, handle, ref, callee, helper)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "incompatible argument")
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
@@ -1109,6 +1129,25 @@ fn main data arr 3 byte = borrow data"""),
 type Pair = rec x State, y packed State
 fn save x T = { }
 fn main p Pair = { save p.x; save p.y }"""),
+                ("number_again", """type Count = int
+fn take a T, b T = { }
+fn main x Count = take 1 x"""),
+                ("named_literal", """type Maybe = opt byte
+fn take x Maybe = { }
+fn main = take 1"""),
+                ("borrow_ref", """fn borrow xs slice T = { }
+fn edit xs view T = { }
+fn relay xs ref arr 3 byte = { borrow xs; edit xs }
+fn main data arr 3 byte = { var xs = data; relay xs }"""),
+                ("result_hint", """fn zero -> T = 0
+fn take x byte = { }
+fn main = take (zero ())"""),
+                ("nested_optional", """type Maybe = opt int
+fn take x opt opt T = { }
+fn main x opt Maybe = take x"""),
+                ("deprecated_read", """type User = rec age int deprecated
+fn take x int = { }
+fn main u User = take u.age"""),
                 ("named_optional", """type Maybe = opt int
 fn take x opt T = { }
 fn main x Maybe = take x"""),
