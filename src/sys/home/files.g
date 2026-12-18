@@ -1,7 +1,7 @@
 -- The launcher supplies this page only when it has a filesystem and
 -- can attach views. At most one operation is outstanding. The two
 -- coroutines exchange ownership of the request and list at each turn.
-type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13
+type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15
 
 type Entry = rec
   name buffer 255 byte,
@@ -165,7 +165,7 @@ fn trialrequest action Action = {
   offer = None
   status = std.fs.Ok
   pending = action
-  working = trial.slot
+  working = if action == Update then attached trial.origin.id else trial.slot
   busy = true
   committed = false
   std.ui.again ()
@@ -273,7 +273,7 @@ fn done result opt std.fs.Status = {
     listed = false
     requests = None
   }
-  if pending == StartTrial || pending == ChooseTrial || pending == KeepTrial || pending == DiscardTrial then {
+  if pending == StartTrial || pending == ChooseTrial || pending == KeepTrial || pending == DiscardTrial || pending == CheckUpdate || pending == Update then {
     trial.finished pending status
     status = fs.Ok
     return

@@ -23,6 +23,12 @@ fn snapshot s ref fs.Session, path str, entry arr 32 byte, id fs.RequestId, orig
   if ap.equal entry (arr 32 byte) then return fs.Invalid, Record { }
   if id.client == 0 || id.number == 0 then return fs.Invalid, Record { }
   let w = fs.open s path (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+  publish s w entry id original
+}
+
+-- A replacement retains the file identity and its kind. The source
+-- handle pins one version of the body through the entire write.
+fn publish s ref fs.Session, w fs.Result, entry arr 32 byte, id fs.RequestId, original opt fs.Result -> fs.Status, Record = {
   if w.status != fs.Ok then return w.status, Record { }
   var kind = buffer 255 byte
   for b in KIND { push kind b }
