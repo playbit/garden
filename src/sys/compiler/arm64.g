@@ -470,7 +470,9 @@ fn body p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
 -- AAPCS64 6.1 and 6.8. The frontend splits a small aggregate into
 -- eight-byte integer argument slots. Keep x0..x7 free between calls.
 -- Fixed x0 results move immediately to the allocated location.
-const ARG_LIMIT int = 16
+-- Each checked parameter may occupy two slots. Returning an aggregate
+-- adds a final pointer to storage reserved by the caller.
+const ARG_LIMIT int = 2 * input.PARAMETERS + 1
 
 const VOLATILE u64 = 0x3f00
 const PRESERVED u64 = 0x1ff80000

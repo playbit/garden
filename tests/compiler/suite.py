@@ -700,7 +700,7 @@ def run(compile):
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
     required.update(("src.tests.fetch.main", "src.tests.channel_private.main"))
     required.update(("src.tests.channel_cancel.main", "src.tests.select_send.main",
-                     "src.tests.scene_surface.main", "src.sys.llm.main"))
+                     "src.tests.scene_surface.main", "src.sys.llm.main", "src.sys.quic.main"))
     required.update(("src.tests.lend.main", "src.tests.queued_wait.main"))
     required.update(("src.tests.cell_wait.main", "src.tests.timer.main", "src.tests.lend_bench.main"))
     required.update(("lang.build_select", "lang.build_until"))

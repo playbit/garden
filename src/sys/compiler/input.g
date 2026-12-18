@@ -16,6 +16,7 @@ type Op = rec
 
 const MAX int = 262144
 const FUNCTIONS int = 4096
+const PARAMETERS int = 16
 const LOCALS int = 1024
 const BINDINGS int = LOCALS + 1
 const UNIT int = 0
@@ -292,7 +293,7 @@ type Signature = rec
   start int,
   result int,
   n int,
-  params arr 16 int,
+  params arr PARAMETERS int,
   child int,
   reads u32,
   imported bool

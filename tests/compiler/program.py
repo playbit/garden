@@ -142,7 +142,7 @@ def private_stacks(compile):
     worker = Path("tests/compiler/task_frames.g").read_text()
     for nested in (False, True):
         body = worker if nested else worker.replace("leaf xs[0]", "xs[0] + 1")
-        source.write_text(body.replace("arr 4096", "arr 32768"))
+        source.write_text(body.replace("arr 4096", "arr 65536"))
         subprocess.run([BUILD / "export", "--program", source, path], check=True)
         data = path.read_bytes()
         if not nested:

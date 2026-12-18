@@ -637,6 +637,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
 -- exceed the entire task stack, so clear its final address.
 -- The expression preceding INIT_GLOBAL executes before main.
 -- Attribute its fault edges to the declaration that owns it.
+-- A fresh constructor already owns its bytes.
 fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, separate bool -> str = {
   if !p.general then {
     let error = input.validate data p
@@ -800,6 +801,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     } else if k == input.EXTEND || k == input.TRIM then {
       if !aggregate.buffer_op f s p op then return "buffer operation"
     } else if k == input.COPY then {
+      let prev = (input.read data (j - 1)).op
+      if prev == input.MAKE || prev == input.ZERO then continue
       let value = take s
       let dstaddr = aggregate.slot f s p.table.types[op.ty].size
       if !aggregate.transfer f s p op.ty dstaddr value then return "copy capacity"
@@ -949,6 +952,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
     if s.failed == 4 then return "operand underflow"
   }
   if s.top != 0 || s.path.current != 0 then return "missing terminator"
+  if f.storage > 0 then aggregate.clears f p
   simplify f
   verify f
 }

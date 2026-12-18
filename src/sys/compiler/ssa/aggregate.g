@@ -330,3 +330,64 @@ fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64,
   put s dst
   true
 }
+
+-- A private zero value copied straight into its destination does not
+-- need a separate stack allocation. Both calls must have the same
+-- constant size and the slot must never be read, written or borrowed
+-- elsewhere. Leave the final clear at the copy site, after any effects
+-- required to compute the destination or release its previous contents.
+-- slot(), a zero, the byte count and the clear are adjacent.
+fn clears f ref Func, p ref input.Program = {
+  var uses = arr SLOTS int
+  var alias = arr SLOTS int
+  for i in 1..f.nv + 1 {
+    alias[i] = i
+    let v = f.values[i]
+    if v.op == CALL then {
+      for j in v.a..v.a + v.b { uses[f.args[j]] = uses[f.args[j]] + 1 }
+    } else {
+      uses[v.a] = uses[v.a] + 1
+      uses[v.b] = uses[v.b] + 1
+      if v.op != PHI then uses[v.c] = uses[v.c] + 1
+    }
+  }
+  for i in 1..f.nb + 1 {
+    let b = f.blocks[i]
+    uses[b.ctrl] = uses[b.ctrl] + 1
+  }
+  var changed = false
+  for i in 1..f.nv + 1 {
+    let v = ref f.values[i]
+    if v.op != CALL || v.c != p.move || v.b != 3 then continue
+    let slot = f.args[v.a + 1]
+    if f.values[slot].op != FRAME || uses[slot] != 2 || slot + 3 >= i then continue
+    let fill = f.values[slot + 3]
+    if fill.op != CALL || fill.c != p.clear || fill.b != 3 || f.args[fill.a] != slot then continue
+    if f.args[fill.a + 1] != slot + 1 || f.args[fill.a + 2] != slot + 2 then continue
+    let zero = f.values[slot + 1]
+    let bytes = f.values[slot + 2]
+    if zero.op != CONST || zero.imm != 0 || uses[slot + 2] != 1 then continue
+    let n = f.values[f.args[v.a + 2]]
+    if bytes.op != CONST || n.op != CONST || bytes.imm != n.imm then continue
+    v.c = p.clear
+    f.args[v.a + 1] = f.args[fill.a + 1]
+    alias[slot] = 0
+    alias[slot + 2] = 0
+    alias[slot + 3] = fill.d
+    changed = true
+  }
+  if !changed then return
+  var delta = 0
+  for i in 1..f.nv + 1 {
+    if alias[i] != i then alias[i] = alias[alias[i]]
+    let v = ref f.values[i]
+    if v.op != FRAME then continue
+    if alias[i] == 0 then {
+      delta = delta + layout.round f.values[i + 2].imm 8
+      continue
+    }
+    v.imm = v.imm - delta
+  }
+  f.storage = f.storage - delta
+  compact f alias
+}
