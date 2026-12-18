@@ -1,3 +1,6 @@
+type Service = rec tx opt wchan arr byte, entry opt cap prog std.open_file.OpenFile
+
+global preparer Service
 global history opt wchan volume.Request
 
 -- A local launcher for the packaged drawing experience. The filesystem
@@ -5,6 +8,31 @@ global history opt wchan volume.Request
 type Disk = rec id arr 16 byte, next int
 
 persist disk Disk
+
+-- A display index, never a file selection. Restore only the labels and
+-- identities needed to browse until the private volume answers.
+type Label = rec id int, desktop bool, name buffer 255 byte
+
+type Index = rec volume arr 16 byte, items buffer files.LIMIT Label
+
+persist index Index
+
+fn remember = {
+  var same = std.ap.equal index.volume disk.id && index.items.len == files.catalog.len
+  if same then for i in 0..files.catalog.len {
+    let r = ref files.catalog[i]
+    let item = ref index.items[i]
+    if item.id != r.id || item.desktop != r.desktop || !data.same item.name r.name then {
+      same = false
+      break
+    }
+  }
+  if same then return
+  index.volume = disk.id
+  trim index.items
+  for r in files.catalog { push index.items Label { r.id, r.desktop, r.name } }
+  commit index
+}
 
 fn mount -> opt std.fs.Root = {
   var epoch = arr 16 byte
@@ -35,6 +63,7 @@ global service opt cell
 -- As in the G desktop launcher, keep non-transferable grants local.
 fn main boot rchan std.gateway.Boot = {
   var first = try recv boot
+  preparer.tx = first.gpusend
   let input = first.control
   let ready = first.ready
   let control = try input
@@ -61,6 +90,12 @@ fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, rea
   files.requests = Some requests
   files.answers = Some answers
   files.source = sourceof sketch.window.main
+  files.opening = true
+  if disk.next != 0 && std.ap.equal disk.id index.volume then {
+    for r in index.items {
+      push files.rows files.Entry { id = r.id, desktop = r.desktop, name = r.name }
+    }
+  }
   let _ = spawn coro work actions notify out
   local boot messages ready display model
 }
@@ -79,9 +114,11 @@ fn resolve hash arr 32 byte -> opt files.Binding = {
 
 fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.scene.host.Boot = {
   if let mounted = mount () then {
+    files.stage = files.Connecting
     var root = mounted
     let status, access = std.fs.session (ref root)
     if let session = access then {
+      files.stage = files.Reading
       serve actions notify out (ref root) session
       return
     }
@@ -112,7 +149,7 @@ fn serve actions rchan files.Action, notify wchan files.Answer, out wchan std.sc
         let action = try request
         let result = perform (ref live) root (ref s) (clone out) action
         let i = files.working
-        if result != std.fs.Ok && i >= 0 && files.sheets[i].original != 0 && files.sheets[i].scene == 0 && (action == files.Close || action == files.Rename) then {
+        if result != std.fs.Ok && i >= 0 && files.sheets[i].original != 0 && files.sheets[i].scene == 0 && (action == files.Close || action == files.Rename || action == files.KeepTrial || action == files.DiscardTrial) then {
           let shown = reattach (ref live[i]) i (clone out)
           if shown != std.fs.Ok then print "home: cannot restore drawing view " (u32 shown) "\n"
         }
@@ -154,11 +191,19 @@ fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> 
   }
 }
 
-fn retire active ref Active, i int, out wchan std.scene.host.Boot = {
-  if files.sheets[i].scene == 0 then return
+-- A trial runs editable code. Never publish its file on a timeout.
+-- Leave the owner and its handle available for a retry or discard.
+fn keepdeadline -> opt MonoTime = if files.pending == files.KeepTrial then Some (monotime () + 15sec) else None
+
+fn retire active ref Active, i int, out wchan std.scene.host.Boot -> bool = {
+  if files.sheets[i].scene == 0 then return true
   active.feeding = None
-  select { await active.window _ => active.window = None }
+  select {
+    await active.window _ => active.window = None
+    until (keepdeadline ()) => return false
+  }
   detach active i out
+  true
 }
 
 fn detach active ref Active, i int, out wchan std.scene.host.Boot = {
@@ -170,16 +215,26 @@ fn detach active ref Active, i int, out wchan std.scene.host.Boot = {
 }
 
 fn saved active ref Active, reconnect opt std.fs.Session -> std.fs.Status = {
+  use std.fs
   let reply, result = channel std.open_file.Saved 1
-  let retry = if let fresh = reconnect then fresh else std.fs.Session { }
+  let retry = if let fresh = reconnect then fresh else fs.Session { }
   if let saves = active.saves then {
     active.saves = Some (clone saves)
-    if send saves std.open_file.Save { retry, reply } then if let receipt = recv result then {
+    let deadline = keepdeadline ()
+    select {
+      send saves std.open_file.Save { retry, reply } ok => if !ok then return fs.Offline
+      until deadline => return fs.Busy
+    }
+    let answer = select {
+      recv result receipt => receipt
+      until deadline => return fs.Busy
+    }
+    if let receipt = answer then {
       active.revision = receipt.revision
       return receipt.status
     }
   }
-  std.fs.Offline
+  fs.Offline
 }
 
 fn stop active ref Active, i int = {
@@ -213,8 +268,15 @@ fn present active ref Active, i int, views wchan std.open_file.View, control wch
   if !sendraw put slot out then return fs.Unavailable
   let output = try recv take
   let reply, result = channel std.open_file.Result 1
-  if !send views std.open_file.View { try output, inbox, reply } then return fs.Offline
-  var response = if let r = recv result then r else return fs.Offline
+  let deadline = monotime () + 15sec
+  select {
+    send views std.open_file.View { try output, inbox, reply } ok => if !ok then return fs.Offline
+    until deadline => return fs.Busy
+  }
+  var response = select {
+    recv result response => if let r = response then r else return fs.Offline
+    until deadline => return fs.Busy
+  }
   if response.status != fs.Ok then return response.status
   if !room () then return fs.Full
   if let child = response.child then {
@@ -278,7 +340,13 @@ fn matches a std.session.Record, b std.session.Record -> bool = a.target.file ==
 
 -- Resolution can yield. Recheck the original row, including alias
 -- resolution and competing assignments, before granting access.
-fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, id int, control wchan std.scene.host.Boot, selected std.session.Record -> std.fs.Status = {
+-- Check the file to grant, then the chosen source of a nonblank trial.
+-- The ordinary Open may be through an alias, so retain its lookup ID.
+-- A managed Home cannot start an arbitrary program by its code hash.
+-- Only a packaged boot without preparation uses its preloaded opener.
+-- Preparation is complete. An edited opener might never answer
+-- either half of the handshake. Do not strand the file worker.
+fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, id int, control wchan std.scene.host.Boot, selected std.session.Record, testing bool -> std.fs.Status = {
   use std.fs std.open_file std.ap
   if !ap.equal selected.target.filesystem disk.id then return fs.CrossFilesystem
   let existing = files.attached selected.target.file
@@ -297,21 +365,44 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Se
     return reattach active i (clone control)
   }
   if !room () then return fs.Full
-  let binding = if let b = resolve selected.entry then b else return fs.Offline
-  if binding.missing then files.offer = Some selected
-  if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
-  let opener = try decode prog open_file.OpenFile binding.code
-  let checked, fresh = selection s id
-  if checked != fs.Ok then return checked
-  if !matches fresh selected then return fs.Conflict
+  var binding = files.Binding { }
+  if testing then {
+    if !ap.equal selected.entry trial.hash then return fs.Conflict
+  } else {
+    binding = if let b = resolve selected.entry then b else return fs.Offline
+    if binding.missing then files.offer = Some selected
+    if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
+  }
+  let managed = if preparer.tx then true else false
+  let program = if testing then take (ref preparer) else if managed then prepare selected.entry else None
+  let prepared = if program then true else false
+  if !prepared && (managed || testing) then return fs.Unavailable
+  let count = if testing && trial.origin.id != 0 then 2 else 1
+  for n in 0..count {
+    let row = trial.origin
+    let expected = if n == 0 then selected else std.session.Record { fs.FileRef { disk.id, row.id }, row.revision, row.program }
+    let checked, fresh = selection s (if n == 0 then id else row.id)
+    if checked != fs.Ok then return checked
+    if !matches fresh expected then return fs.Conflict
+  }
+  if testing && trial.cancelled then return fs.Busy
   let grant, access = fs.subtree root selected.target.file
   if grant != fs.Ok then return grant
+  if testing then {
+    if trial.cancelled then return fs.Busy
+    trial.starting = true
+    std.ui.again ()
+  }
   let views, requests = channel open_file.View
   let saves, checks = channel open_file.Save
   let ready, answers = channel fs.Status
   let args = open_file.OpenFile { try access, selected, ready, requests, checks }
-  if let child = spawn prog opener args then {
-    let status = if let reply = recv answers then reply else return fs.Offline
+  let launched = if let entry = program then spawn prog entry args else spawn prog (try decode prog open_file.OpenFile binding.code) args
+  if let child = launched then {
+    let status = select {
+      recv answers answer => if let reply = answer then reply else return fs.Offline
+      until (monotime () + 15sec) => return fs.Busy
+    }
     if status != fs.Ok then return status
     let shown = present active i (clone views) (clone control)
     if shown != fs.Ok then return shown
@@ -404,10 +495,13 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
       row.combined = true
     }
   }
+  remember ()
   files.catalogvalid = true
   std.fs.Ok
 }
 
+-- A trial owner can still write after answering Save. Copy the checked
+-- version under a fresh ID so a later write cannot reach the kept drawing.
 fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name str, request std.fs.RequestId, revision std.fs.Token -> std.fs.Status, std.fs.FileInfo = {
   use std.fs std.ap
   if action == files.Create then {
@@ -435,7 +529,11 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
   if src.status == fs.Ok then {
     if src.info.file != target.file || !ap.equal src.info.filesystem target.filesystem || !(rename && files.choice.desktop) && !fs.same src.info.revision revision then {
       result.status = fs.Conflict
-    } else result = if rename then fs.move s src parent name fs.EXCLUSIVE request else fs.copyat s src parent name (fs.EXCLUSIVE + fs.COPY_SHALLOW) request
+    } else if action == files.KeepTrial then {
+      let checked, record = std.session.inspect s src
+      if checked != fs.Ok || !ap.equal record.entry trial.hash then result.status = fs.Invalid
+    }
+    if result.status == fs.Ok then result = if rename then fs.move s src parent name fs.EXCLUSIVE request else fs.copyat s src parent name (fs.EXCLUSIVE + fs.COPY_SHALLOW) request
     let _ = fs.close s src.file 0 { }
   }
   let _ = fs.close s parent.file 0 { }
@@ -446,14 +544,40 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
 -- the original grant before offering the operation again.
 -- Moving the original publishes a new file revision. Drain its
 -- view before taking the revision to move, then reopen the receipt.
-fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, action files.Action -> std.fs.Status = {
+-- The first drawing can start as a blank trial. Copy needs an
+-- existing parent, unlike creating a session by path.
+fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, requested files.Action -> std.fs.Status = {
   use std.fs
+  let action = match requested {
+    files.ChooseTrial | files.Keep => files.Browse
+    files.StartTrial => files.Open
+    _ => requested
+  }
   let i = files.working
-  if action == files.Review || action == files.Keep then {
-    let result = recovery.reconcile s files.choice action
-    if action == files.Review then return result
-    let listed = refresh s
-    return if result == fs.Ok then listed else result
+  if action == files.DiscardTrial then {
+    let result = erase s trial.file
+    if result == fs.Ok && i >= 0 && files.sheets[i].original == trial.file then {
+      live[i].window = None
+      detach (ref live[i]) i (clone control)
+      stop (ref live[i]) i
+    }
+    return result
+  }
+  if requested == files.KeepTrial then {
+    if i < 0 || files.sheets[i].original != trial.file then return fs.Offline
+    if files.catalog.len == files.LIMIT then return fs.Full
+    if files.catalog.len == 0 || files.catalog[0].desktop then {
+      let created = fs.open s (folder false) (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+      if created.status == fs.Ok then {
+        let closed = fs.close s created.file fs.SYNC (std.session.request ())
+        if closed.status != fs.Ok then return closed.status
+      } else if created.status != fs.Occupied then return created.status
+    }
+  }
+  var reconciled = fs.Ok
+  if requested == files.Review || requested == files.Keep then {
+    reconciled = recovery.reconcile s files.choice requested
+    if requested == files.Review then return reconciled
   }
   var revision = fs.any ()
   var target = fs.FileRef { }
@@ -464,18 +588,18 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
     if i < 0 || files.sheets[i].original == 0 then return fs.Offline
     let active = ref live[i]
     target = fs.FileRef { disk.id, files.sheets[i].original }
-    if action == files.Retry then {
-      let grant, access = fs.subtree root target.file
-      if grant != fs.Ok then return grant
-      let retried = saved active access
-      files.sheets[i].unsaved = retried != fs.Ok
-      return retried
+    if action == files.Close || action == files.KeepTrial || action == files.Rename && !files.choice.desktop then {
+      if !retire active i (clone control) then return fs.Busy
     }
-    if action == files.Close || action == files.Rename && !files.choice.desktop then retire active i (clone control)
     if action != files.Alias && !(action == files.Rename && files.choice.desktop) then {
-      let checked = saved active None
+      let retry = if action == files.Retry || requested == files.KeepTrial && files.sheets[i].unsaved then {
+        let grant, access = fs.subtree root target.file
+        if grant != fs.Ok then return grant
+        access
+      } else None
+      let checked = saved active retry
       files.sheets[i].unsaved = checked != fs.Ok
-      if checked != fs.Ok then return checked
+      if checked != fs.Ok || action == files.Retry then return checked
       revision = active.revision
     }
     if action == files.Close then {
@@ -507,21 +631,99 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
     if !std.ap.equal receipt.filesystem disk.id then return fs.CrossFilesystem
     changedat = receipt.revision
     row = files.Entry { id = receipt.file, desktop = action == files.Alias || action == files.Rename && files.choice.desktop }
-    if action == files.Rename && !row.desktop then stop (ref live[i]) i
+    if action == files.Rename && !row.desktop || action == files.KeepTrial then stop (ref live[i]) i
+    if action == files.KeepTrial then trial.cleanup = erase s trial.file
     for b in name { push row.name b }
     files.committed = true
   }
   if action != files.Open then {
     let refreshed = refresh s
+    if reconciled != fs.Ok then return reconciled
     if refreshed != fs.Ok then return refreshed
     if action == files.Browse || action == files.Alias then return fs.Ok
     files.choice = row
   }
-  let expected = files.offer
-  files.offer = None
-  let result, record = selection s row.id
-  if result != fs.Ok then return result
-  if !row.desktop && !fs.same changedat (fs.any ()) && !fs.same record.revision changedat then return fs.Conflict
-  if let prior = expected then { if !matches prior record then return fs.Conflict }
-  launch live root s row.id control record
+  var selected = std.session.Record { }
+  if requested == files.StartTrial then {
+    if files.vacant () < 0 || !room () then return fs.Full
+    if trial.cancelled then return fs.Busy
+    let clear = erase s 0
+    if clear != fs.Ok then return clear
+    let made, record = snapshot s
+    if made != fs.Ok then return made
+    row.id = record.target.file
+    selected = record
+  } else {
+    let expected = files.offer
+    files.offer = None
+    let result, record = selection s row.id
+    if result != fs.Ok then return result
+    if !row.desktop && !fs.same changedat (fs.any ()) && !fs.same record.revision changedat then return fs.Conflict
+    if let prior = expected then { if !matches prior record then return fs.Conflict }
+    selected = record
+  }
+  let shown = launch live root s row.id control selected (requested == files.StartTrial)
+  if requested == files.StartTrial && shown != fs.Ok then {
+    let removed = erase s row.id
+    if removed != fs.Ok then print "home: trial cleanup failed " (u32 removed) "\n"
+  }
+  shown
+}
+
+-- This path belongs to the private workspace, outside both user folders.
+-- Only one trial can own it. A previous boot may have left a scratch file.
+const SCRATCH str = "Trial"
+
+fn erase s ref std.fs.Session, expected int -> std.fs.Status = {
+  use std.fs
+  let r = fs.open s SCRATCH fs.READ (fs.any ())
+  if r.status == fs.Missing then return fs.Ok
+  if r.status != fs.Ok then return r.status
+  var result = fs.Conflict
+  if expected == 0 || expected == r.info.file then {
+    result = (fs.delete s r.file (std.session.request ())).status
+  }
+  let _ = fs.close s r.file 0 { }
+  result
+}
+
+fn snapshot s ref std.fs.Session -> std.fs.Status, std.session.Record = {
+  use std.fs std.session
+  let id = session.request ()
+  var source = fs.Result { }
+  if trial.origin.id != 0 then {
+    let r = fs.lookup s trial.origin.id
+    if r.status != fs.Ok then return r.status, session.Record { }
+    if !fs.same r.info.revision trial.origin.revision || r.info.file != trial.origin.id then {
+      let _ = fs.close s r.file 0 { }
+      return fs.Conflict, session.Record { }
+    }
+    source = r
+  }
+  let status, record = session.snapshot s SCRATCH trial.hash id (if trial.origin.id == 0 then None else Some source)
+  if trial.origin.id != 0 then { let _ = fs.close s source.file 0 { } }
+  status, record
+}
+
+fn request service wchan arr byte, entry arr 32 byte -> int, opt cap prog std.open_file.OpenFile = sys.prepare.ask service entry (sourceof std.open_file.OpenFile)
+
+fn prepare hash arr 32 byte -> opt cap prog std.open_file.OpenFile = {
+  let service = writer (ref preparer)
+  let status, program = request (try service) hash
+  if status != 0 then return None
+  program
+}
+
+fn take value ref Service -> opt cap prog std.open_file.OpenFile = {
+  let entry = value.entry
+  value.entry = None
+  entry
+}
+
+fn writer value ref Service -> opt wchan arr byte = {
+  if let tx = value.tx then {
+    value.tx = Some (clone tx)
+    return Some tx
+  }
+  None
 }

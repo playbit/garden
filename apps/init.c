@@ -1976,6 +1976,7 @@ static void start_display(void) {
  * Under a replicator it is an owner, as every cell is: its sync Channel is
  * where the replicator's notice arrives (docs/kvr.md 5). */
 static int64_t        build_jobs;
+static int64_t        home_prepare; /* loaned to each direct Home incarnation */
 static int64_t        preparations; /* read end of the explicit preparation service */
 static const uint8_t* build_bytes;
 static uint8_t        cache_secret[32], active_toolchain[32];
@@ -2170,6 +2171,11 @@ static void start_gateway(void) {
                 SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &writer);
             if (preparations < 0)
                 fail("preparation Channel");
+            if (home_cell != NONE && home_cell == display_owner) {
+                home_prepare = cell_cap_clone(writer, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
+                if (home_prepare < 0)
+                    fail("Home preparation writer");
+            }
             struct sys_boot_message m = {
                 .kind = SYS_BOOT_SOURCE,
                 .cell = (uint32_t)source_cell,
@@ -2399,9 +2405,13 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
         int64_t                  tx = cell_cap_clone(end, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
         struct sys_attachment    caps[] = {
             { (uint64_t)end, SYS_RIGHT_RECV, SYS_CAP_MOVE },
-            { (uint64_t)tx, SYS_RIGHT_SEND, SYS_CAP_MOVE }
+            { (uint64_t)tx, SYS_RIGHT_SEND, SYS_CAP_MOVE },
+            { (uint64_t)home_prepare, SYS_RIGHT_SEND, SYS_CAP_LEND }
         };
-        if (tx < 0 || cell_msg_send_attached(mine, &grant, sizeof grant, caps, 2, 0) < 0)
+        grant.prepare.tag = home_prepare != 0;
+        if (tx < 0
+            || cell_msg_send_attached(mine, &grant, sizeof grant, caps, home_prepare ? 3 : 2, 0)
+                   < 0)
             fail("Home display control grant");
     } else {
         tell_or_fail(mine, SYS_BOOT_CLIENT, display_owner, 0, display_name, end);
