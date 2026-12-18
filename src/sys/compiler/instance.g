@@ -164,24 +164,39 @@ fn fits t ref types.Table, target u32, value u32, wanted bool -> bool = {
 
 type Access = rec writable bool, deprecated bool
 
+fn reference t ref types.Table, ty u32 -> bool = {
+  var x = outer t ty
+  if x.kind == types.Optional then x = outer t x.a
+  x.kind == types.Ref || x.kind == types.View || x.kind == types.Slice
+}
+
+-- Returning or passing a view borrows its backing storage for writing.
+-- Passing an existing view on does not write the field that holds it.
+fn lend t ref types.Table, target u32, actual u32, access Access = {
+  if !access.deprecated then return
+  var formal = outer t target
+  if formal.kind == types.Optional && (outer t actual).kind != types.Optional then formal = outer t formal.a
+  if formal.kind == types.View && (through t actual).kind != types.View then types.fail t "deprecated field"
+}
+
 -- Only a writable place can supply an implicit reference. Its type
 -- must match the referent exactly, even for a generic parameter.
 fn argument t ref types.Table, f ref Function, pattern u32, actual u32, access Access -> bool = {
+  if pattern != actual && t.items[int pattern].kind == types.Alias && t.items[int actual].kind == types.Alias then return false
   var target = pattern
   let value = outer t actual
   if (outer t target).kind == types.Optional && value.kind != types.Optional then target = (outer t target).a
   let formal = outer t target
   if target != actual && t.items[int target].kind == types.Alias && t.items[int actual].kind == types.Alias then return false
-  if access.deprecated && (formal.kind == types.Ref && value.kind != types.Ref || formal.kind == types.View && (through t actual).kind != types.View) then {
-    types.fail t "deprecated field"
-    return false
-  }
   if formal.kind == types.Ref && value.kind != types.Ref then {
+    if access.deprecated then types.fail t "deprecated field"
     if !access.writable then return false
     let borrowed = types.intern t types.Ref actual 0
     return unify t f (unnamed t target) borrowed
   }
-  if t.items[int pattern].variable then unify t f pattern actual else fits t pattern actual true
+  let ok = if t.items[int pattern].variable then unify t f pattern actual else fits t pattern actual true
+  if ok && access.deprecated then lend t (subst t f pattern) actual access
+  ok
 }
 
 fn save stack ref buffer T, top int, item T -> int = {
@@ -513,7 +528,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           } else {
             let at_slot = int (slot - 0x80000001)
             value = locals[at_slot]
-            access.writable = mutable[at_slot]
+            access.writable = mutable[at_slot] || reference t value
           }
         }
         parse.Field => {
@@ -579,13 +594,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
     if t.error.len != 0 then return
     if depth == 0 then {
       let expected = result t fnc.signature
+      lend t expected value access
       if t.items[int expected].kind == types.Unit then discard t value else if !fits t expected value true then types.fail t "wrong function result"
       return
     }
     depth = depth - 1
     var frame = stack[depth]
     let n = tree.nodes[int frame.node]
-    if n.kind != parse.Field && n.kind != parse.Call then access = Access { }
+    if n.kind == parse.Let then access = Access { }
     match n.kind {
       parse.Field => {
         if (outer t value).kind == types.Ref then access.writable = true
@@ -595,6 +611,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           count = frame.mark
+          access.writable = false
         } else {
           discard t value
           depth = save stack depth frame
@@ -614,7 +631,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
       }
       parse.Construct => {
         if value != 0 then {
-          if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value { } then {
+          if t.items[int value].kind == types.Unit || !argument t frame.call frame.param value access then {
             types.fail t "incompatible field"
             return
           }
@@ -625,7 +642,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           let wanted = subst t frame.call frame.param
           context = if t.items[int wanted].variable then u32 0 else wanted
           depth = save stack depth frame
-        } else value = constructed t tree frame
+        } else {
+          access = Access { }
+          value = constructed t tree frame
+        }
       }
       parse.Call => {
         if value != 0 then {
