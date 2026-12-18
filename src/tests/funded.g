@@ -188,22 +188,25 @@ fn independent authority ref cap Instance, events rchan std.instance.Boot, incom
 fn bytes authority ref cap Instance, events rchan std.instance.Boot, incoming std.instance.Boot = {
   var image = incoming
   var binary = if let handle = image.memory then handle else panic "missing image"
-  let status, heap, data = std.instance.spaces authority "bytes"
-  assert status == 0
-  var grants = Grants { None, heap, data, None }
-  let excess = arr 4001 byte
-  var input = Some (encode excess)
-  let bad, _, _ = std.instance.start authority "bytes" binary image.code grants.assets BUDGET grants.heap grants.data input
-  assert bad == -1
-  if let retained = input then assert retained.len == 4001 else panic "lost bytes"
-  input = Some (encode (int 42))
-  let slot, _, child = std.instance.start authority "bytes" binary image.code grants.assets BUDGET grants.heap grants.data input
-  assert slot >= 0
-  if input then panic "retained bytes"
-  let owner = try child
-  assert try await owner == 0
-  let done = try recv events
-  assert done.kind == 5 && done.code == 0
+  for i in 0..2 {
+    let status, heap, data = std.instance.spaces authority "bytes"
+    assert status == 0
+    var grants = Grants { None, heap, data, None }
+    let excess = arr 4001 byte
+    var input = Some (encode excess)
+    let bad, _, _ = std.instance.start authority "bytes" binary image.code grants.assets BUDGET grants.heap grants.data input
+    assert bad == -1
+    if let retained = input then assert retained.len == 4001 else panic "lost bytes"
+    input = if i == 0 then Some (encode (int 42)) else Some (copy "")
+    let slot, _, child = std.instance.start authority "bytes" binary image.code grants.assets BUDGET grants.heap grants.data input
+    assert slot >= 0
+    if input then panic "retained bytes"
+    let owner = try child
+    let expected = if i == 0 then 0 else 42
+    assert try await owner == expected
+    let done = try recv events
+    assert done.kind == 5 && done.code == expected
+  }
 }
 
 fn main events rchan std.instance.Boot = {

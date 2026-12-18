@@ -971,8 +971,8 @@ until init has bound it and dropped it, one grant at a time
 ([above](#mapping-a-whole-body)). Each object bound to a table is then one
 object of the share that takes the table, with it: the started cell's
 slot, until the table goes or, once that cell has ended, a later start or
-the catalog takes it, or init's for a boot-line or published program, for
-the boot. While init writes a table, no share pays for its objects;
+the catalog takes it. Init pays for a prepared Image while it lives and
+for a bare catalog entry for the boot. While init writes a table, no share pays for its objects;
 Bedrock lends the room for one table's, 60. A cell maps a blob through
 its extents, one Space for each 16 MiB, each an object of its slot while
 the cell has it open, so a store blob costs the slot a program starts in
@@ -988,17 +988,13 @@ nothing for the others. A cell whose slot's share of memory has no room
 for one more extent's object, or for the ids of a blob past 16 MiB that
 it first uses late, closes the extent it opened first, and one with room
 for fewer than two ends where it reads ([above](#mapping-a-whole-body)).
-Init's share bounds the
-store blobs of boot-line and published programs, together with init's
-own objects. Init publishes a program when a cell's named spawn asks for
-one outside the catalog, so a cell that spawns programs with many store
-blobs can leave init's share without the memory a role restart's Channel
-pair needs ([one reservation per usable direction](mailbox.md#pooled-records-and-progress)).
-Init then ends the run. This is a debt. The handle a
-cell opens to a bound Space is no slot's, as its heap's is not. And
-Bedrock binds at most 96 blob tables at a time
-(`SYS_ASSET_TABLES_MAX`), one for each started, boot-line or published
-program with a blob outside the catalog.
+Init pays for the blob tables of bare boot programs and live prepared
+Images alongside its own objects. A named miss outside a selection
+returns a Program. The last live reference to an Image releases its
+table and bound objects. A selected caller already holds its reachable
+Images. A handle opened to a bound Space is uncharged, like the heap
+handle. Bedrock binds at most 96 blob tables at once
+(`SYS_ASSET_TABLES_MAX`).
 
 A put, a read and a fetch take a blob as large as the store has room for.
 A program maps one as large too, up to the TiB of addresses its mapped

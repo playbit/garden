@@ -161,13 +161,18 @@ def staged(a):
     return row
 
 
+def binding(header, table):
+    count = len(table) // 64
+    return digest(b"GRDNBOOT4" + header[40:140] + table + header[204:205] + header[172:172 + 2 * count])
+
+
 def pairs(header):
     assert len(header) == HEADER and header[:8] == b"GRDNSLOT"
-    assert struct.unpack_from("<II", header, 8) == (3, 1)
+    assert struct.unpack_from("<II", header, 8) == (4, 1)
     count, = struct.unpack_from("<I", header, 136)
     assert count == len(PROGRAMS)
     table = header[256:256 + count * 64]
-    assert digest(b"GRDNBOOT3" + header[40:140] + table) == header[140:172]
+    assert binding(header, table) == header[140:172]
     rows = list(struct.iter_unpack("32s32s", table))
     assert len(dict(rows)) == count
     return rows
@@ -293,8 +298,8 @@ def fetch(b, storage, requested, approved, offered, reads, interrupt=False):
             if interrupt and i == 0:
                 return
 
-    # Run admission in an empty catalog. A refusal discards this VM and
-    # its partial catalog without moving the old selection.
+    # Check the Program on a fresh VM. The opener drops temporary Images
+    # on both paths. A refusal leaves the old selection in place.
     log = b.direct("check", f"first=0 -- {APPS}/init.bin")
     if "receiver: refused" in log:
         assert "receiver: admitted" not in log and "Music Box:" not in log
@@ -352,7 +357,7 @@ def faults(b, storage, known, header, images, current):
     broken = dict(images, exporter=bytes(worker))
     changed = header.replace(digest(images["exporter"]), digest(worker))
     table = changed[256:256 + 64 * len(images)]
-    invalid = changed[:140] + digest(b"GRDNBOOT3" + changed[40:140] + table) + changed[172:]
+    invalid = changed[:140] + binding(changed, table) + changed[172:]
     bad = describe(invalid, broken)
     assert bad.request == current.request
     # Inject loss at the provider. Even a separately approved result

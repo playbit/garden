@@ -323,6 +323,25 @@ int64_t app_cached_assets(
     return cell_cached_assets(binary, size, assets->tag ? assets->handle : 0, length);
 }
 
+int64_t app_instance_open_boot(
+    int64_t                    instance,
+    const void*                header,
+    uint64_t                   bytes,
+    const struct optional_cap* assets,
+    int64_t                    size,
+    struct optional_cap*       target,
+    const uint8_t*             boot,
+    uint64_t                   length) {
+    if (target->tag || length != 32)
+        return SYS_E_INVALID;
+    int64_t h = cell_cached_selection(
+        instance, header, bytes, assets->tag ? assets->handle : 0, size, boot);
+    if (h <= 0)
+        return h;
+    *target = (struct optional_cap){ 1, h };
+    return 0;
+}
+
 struct spaces {
     int64_t             status;
     struct optional_cap heap;
@@ -334,28 +353,6 @@ void app_instance_spaces(int64_t h, const void* label, uint64_t len, struct spac
     dst->status = cell_start_spaces(
         h, label, len, SYS_SPACE_OPEN_DEFAULT_STORE, &dst->heap.handle, &dst->data.handle);
     dst->heap.tag = dst->data.tag = dst->status == 0;
-}
-
-int64_t app_instance_publish(
-    int64_t                    h,
-    int64_t                    binary,
-    int64_t                    size,
-    const uint8_t*             code,
-    const uint8_t*             boot,
-    const uint8_t*             digest,
-    const struct optional_cap* assets) {
-    static struct sys_program_identity identity;
-    memcpy(identity.key.code, code, 32);
-    memcpy(identity.key.boot, boot, 32);
-    memcpy(identity.binary, digest, 32);
-    return hcall(
-        SYS_OP_PROGRAM_PUBLISH,
-        h,
-        binary,
-        size,
-        (uintptr_t)&identity,
-        assets->tag ? assets->handle : 0,
-        0);
 }
 
 int64_t app_inspect(

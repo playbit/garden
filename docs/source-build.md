@@ -450,17 +450,13 @@ interface. Only a G entry with a verified trailer can start a child.
 **Limits.** A managed selection can name 64 entries, one per bit in a
 direct index mask. Each executable including its trailer or content
 object fits in 4 MiB. The cache and direct starts can handle larger images.
-The boot line still enrolls up to eight targets. Legacy publication through
-`PROGRAM_PUBLISH` retains up to 32 immutable targets until shutdown and
-rejects conflicting bindings for a code hash. Managed selections use
-charged objects outside those slots and can choose different B for one P.
-The [remaining boot work](source_plan.md#retiring-the-executable-catalog)
-removes that separate path.
+The bare boot line still enrolls up to eight targets. Installed roots
+use charged Images and Programs. Separate selections can choose
+different B for one P.
 
 Init's READ handle pins the frozen image while its task is stopped.
-Only init can publish. The boot catalog holds any prior image until shutdown.
 Bedrock checks the interface and lengths under the lock, then releases it
-to hash a new Image or compare a duplicate boot publication in full.
+to hash a new Image.
 It checks ownership again before installing assets or exposing the entry.
 A managed hit reuses the live Image without hashing or releasing the lock.
 
@@ -468,7 +464,7 @@ A managed hit reuses the live Image without hashing or releasing the lock.
 flowchart LR
   A[Check init and frozen image] -->|Pinned bytes| B[Hash and compare outside lock]
   B -->|Reacquire lock| C[Recheck owner and capacity]
-  C --> D[Install Image or finish boot publication]
+  C --> D[Install Image]
 ```
 
 **Explicit source build.** `garden src build tests.hello.main` resolves
@@ -545,8 +541,8 @@ such a range still yields an empty slice. At most 60 distinct IDs fit.
 
 Programs with only complete image payloads share the image's frozen Memory.
 If the image lacks coverage, init can copy the program's entries from
-the retained catalog. Image preparation, publication and independent start each need a sole
-holder. Otherwise init makes a blob table: one frozen page of Memory holding the
+the retained catalog. Image preparation and direct Memory starts each need
+a sole holder for private tables. Otherwise init makes a blob table: one frozen page of Memory holding the
 eight-byte magic `GRNBLT1\0` and a u64 slot count, then for each slot in
 slot order an i64 record size and a u64 object index. For an untagged
 index and a nonzero record size, the size is the signed value from the

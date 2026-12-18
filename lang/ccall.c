@@ -861,22 +861,33 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             a[3]);
         return;
     }
-    if (!strcmp(bi->name, "std.instance.publish")) {
-        char a[FN_PARAMS_MAX][CX_MAX];
-        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, NULL, a);
+    if (!strcmp(bi->name, "std.instance.open_boot")) {
+        char     a[FN_PARAMS_MAX][CX_MAX], type[161];
+        uint32_t program = start_arg(em->ck, args);
+        uint32_t bindings[FN_VARS_MAX] = { em->ck->types[program].a };
+        uint8_t  digest[32];
+        if (hash_boot_type(em->hs, em->ck, type_plain(em->ck, bindings[0]), digest) != HASH_OK) {
+            refuse(em, E_SCHEMA, "Schema", "the argument exceeds the hash graph limits");
+            return;
+        }
+        hash_literal(digest, type);
+        args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, bindings, a);
         temp_new(em, TY_INT, out);
         eline(
             em,
-            "%s = g_instance_publish(*%s, *%s, %s, %s.a, %s.a, %s.a, %s->tag ? %s->v : 0);",
+            "%s = %s->tag ? SYS_E_INVALID : cell_cached_selection(*%s, "
+            "g_slice_data(&%s), g_slice_len(&%s), %s->tag ? %s->v : 0, %s, (const "
+            "uint8_t[32]){%s});",
             out,
+            a[4],
             a[0],
             a[1],
+            a[1],
+            a[2],
             a[2],
             a[3],
-            a[4],
-            a[5],
-            a[6],
-            a[6]);
+            type);
+        eline(em, "if (%s > 0) { %s->v = %s; %s->tag = 1; %s = 0; }", out, a[4], out, a[4], out);
         return;
     }
     if (!strcmp(bi->name, "std.binary_cache.read")) {
@@ -1284,13 +1295,16 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             a[3]);
         return;
     }
-    if (!strcmp(bi->name, "std.instance.start") || !strcmp(bi->name, "std.instance.start0")
-        || !strcmp(bi->name, "std.instance.spaces") || !strcmp(bi->name, "std.instance.stop"))
+    bool prepared = !strcmp(bi->name, "std.instance.start_program");
+    if (prepared || !strcmp(bi->name, "std.instance.start")
+        || !strcmp(bi->name, "std.instance.start0") || !strcmp(bi->name, "std.instance.spaces")
+        || !strcmp(bi->name, "std.instance.stop"))
     {
         char     a[FN_PARAMS_MAX][CX_MAX];
         uint32_t bindings[FN_VARS_MAX] = { 0 };
         bool     empty = !strcmp(bi->name, "std.instance.start0");
-        if (!strcmp(bi->name, "std.instance.start")) {
+        uint32_t budget = prepared ? 3 : 5;
+        if (prepared || !strcmp(bi->name, "std.instance.start")) {
             bindings[0] = start_arg(em->ck, args);
             char elem[CX_MAX];
             if (!msg_bedrock_ok(em, bindings[0], elem, 1))
@@ -1332,33 +1346,36 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             char pack[CX_MAX * 2 + 48] = "0", tn[CX_MAX];
             hash_literal(digest, type);
             if (!empty) {
-                snprintf(present, sizeof present, " && %s->tag", a[8]);
-                snprintf(ptr, sizeof ptr, "&%s->v", a[8]);
+                snprintf(present, sizeof present, " && %s->tag", a[budget + 3]);
+                snprintf(ptr, sizeof ptr, "&%s->v", a[budget + 3]);
                 if (slice_message(em->st, arg))
                     snprintf(pack, sizeof pack, "g_pack_%s(g_bounce, %s)", tname(em, arg, tn), ptr);
             }
+            char assets[CX_MAX * 2 + 32] = "0";
+            if (!prepared)
+                snprintf(assets, sizeof assets, "%s->tag ? %s->v : 0", a[4], a[4]);
             eline(
                 em,
                 "%s.r0 = %s->tag && %s->tag%s ? "
-                "g_instance_start((const uint8_t[32]){%s}, *%s, g_slice_data(&%s), "
+                "g_instance_start(%d, (const uint8_t[32]){%s}, *%s, g_slice_data(&%s), "
                 "g_slice_len(&%s), *%s, %s, "
-                "%s->tag ? %s->v : 0, %s, %s->v, %s->v, %s, %u, %s, &%s.r1, &%s.r2.v) : "
+                "%s, %s, %s->v, %s->v, %s, %u, %s, &%s.r1, &%s.r2.v) : "
                 "SYS_E_INVALID;",
                 out,
-                a[6],
-                a[7],
+                a[budget + 1],
+                a[budget + 2],
                 present,
+                prepared,
                 type,
                 a[0],
                 a[1],
                 a[1],
                 a[2],
-                a[3],
-                a[4],
-                a[4],
-                a[5],
-                a[6],
-                a[7],
+                prepared ? "0" : a[3],
+                assets,
+                a[budget],
+                a[budget + 1],
+                a[budget + 2],
                 ptr,
                 empty ? 0 : argument_tag(em, arg),
                 pack,
@@ -1367,7 +1384,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "if (%s.r0 >= 0) {", out);
             em->indent++;
             eline(em, "%s.r2.tag = 1;", out);
-            for (int i = 6; i < (empty ? 8 : 9); i++)
+            for (uint32_t i = budget + 1; i <= budget + (empty ? 2 : 3); i++)
                 eline(em, "memset(%s, 0, sizeof *%s);", a[i], a[i]);
             eclose(em);
         }

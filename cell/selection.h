@@ -45,9 +45,10 @@ static inline int64_t cell_selection_select(
     return hcall(SYS_OP_PROGRAM_SELECT, instance, (uintptr_t)rows, s->count, (uintptr_t)key, 0, 0);
 }
 
-/* Return an owned asset handle, zero for none or a refusal. */
+/* Return an asset handle, zero for none or a refusal. Mark an
+ * installation catalog borrowed so the caller keeps its grant. */
 typedef int64_t (*cell_image_assets)(
-    void* context, const struct prepared_entry* entry, int64_t mem, int64_t size);
+    void* context, const struct prepared_entry* entry, int64_t mem, int64_t size, bool* borrowed);
 
 /* With no binder the caller requests only Images already held live. */
 int64_t cell_selection_open(

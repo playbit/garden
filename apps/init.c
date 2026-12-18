@@ -5753,15 +5753,9 @@ static int64_t stage_programs(struct staging_roots* candidate) {
     if (r < 0)
         return r;
 
-    /* Until the G first cell accepts Program handles it owns only its
-     * original v3 lists. Managed starts always use the checked graph. */
     r = boot_retain(h, s);
     if (r < 0)
         return r;
-    if (root.offline) {
-        h->version = SYS_BOOT_SLOT_SOURCE;
-        memset(h->direct, 0, sizeof h->direct);
-    }
     if (blobs.count) {
         if (h->program_count == BOOT_PROGRAMS_MAX)
             return INIT_E_TOOBIG;
@@ -7982,7 +7976,8 @@ static bool has_installed_range(const struct cell_asset_manifest* manifest) {
 /* The slot's own packed catalog supplies every declared asset. Only the
  * initial open reaches here. Later service starts borrow the same Images. */
 static int64_t boot_assets(
-    void* context, const struct prepared_entry* p, int64_t mem, int64_t size) {
+    void* context, const struct prepared_entry* p, int64_t mem, int64_t size, bool* borrowed) {
+    (void)borrowed;
     (void)context;
     uint32_t          i = (uint32_t)(p - booted.entries);
     struct boot_image image;

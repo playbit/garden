@@ -43,18 +43,13 @@ def build(tmp):
         assert image.stat().st_size <= 1 << 20 and image.read_bytes()[4:8] == bytes(4)
         return image
 
-    (tree / "reader.g").write_text("fn main input rchan int = drop input\n")
-    reader = program("reader").read_bytes()[-100:-68]
     child = program("child")
     image = child.read_bytes()
     assert image[-140:-132] == b"GRNPRG4\0"
-    assert reader != image[-100:-68]
     with (tree / "expected.g").open("w") as f:
         print("const SIZE int =", len(image), file=f)
-        for name, data in [("reader", reader), ("code", image[-132:-100]), ("boot", image[-100:-68]),
-                           ("digest", sha256(image).digest())]:
-            print(f'const {name.upper()} str = "{data.hex()}"', file=f)
-            print(f"fn {name} -> arr 32 byte = try decode arr 32 byte (encode (binary {name.upper()}))", file=f)
+        print(f'const DIGEST str = "{sha256(image).hexdigest()}"', file=f)
+        print("fn digest -> arr 32 byte = try decode arr 32 byte (encode (binary DIGEST))", file=f)
     subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
                     FIXTURE / "install.c", tmp], check=True)
     return child, program("pair"), program("known"), program("first"), tmp / "app.bin"
@@ -167,10 +162,10 @@ def exercise(tmp):
             assert f"init.bin, {first.stat().st_size} bytes" in log and "from slot trial" in log, log
             assert "cc-service:" not in log and "cell 11: exit 0:" in log, log
             assert not re.search(r"store: [1-9]\d* commits", log), log
-            assert f"installed 3 entries, root {size} bytes" in log, log
+            assert "installed 3 entries" in log, log
             assert f"#system, {size} bytes" in log and "source: the source graph" not in log, log
             assert "asset and child 7 passed" in log and "offline system exited" in log, log
-            assert "shared root object" in log and "holds 2 -> 3" in log, log
+            assert "shared root Program" in log and "holds 2 -> 3" in log, log
             assert "exits owed to init" not in log, log
             assert "worker incarnation 2058 " in log, log
             assert "late result 237 once" in log, log
@@ -179,11 +174,11 @@ def exercise(tmp):
                 if op == "=":
                     copies.append(0)
                 copies[-1] += int(count)
-            assert len(copies) == 3 and copies[-1] == int(size), log
-            assert (BUILD / "apps/source.bin").stat().st_size in copies[:2], log
+            assert len(copies) == 3 and copies[0] == int(size), log
+            assert (BUILD / "apps/source.bin").stat().st_size in copies[1:], log
             print("Memory uploads in bytes", copies, flush=True)
             for line in log.splitlines():
-                if line.startswith(("installed 3 entries", "shared root object", "worker incarnation",
+                if line.startswith(("installed 3 entries", "shared root Program", "worker incarnation",
                                     "2048 workers", "late result", "offline system")):
                     print(line, flush=True)
         assert inventory() == before

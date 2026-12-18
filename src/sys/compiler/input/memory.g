@@ -35,7 +35,9 @@ fn optional_cap t ref layout.Table, id int -> bool = {
 fn start s ref Check, t ref layout.Table, op Op -> bool = {
   let r = t.types[op.ty]
   if r.kind != layout.RECORD || r.count != 3 || r.size != 32 || t.fields[r.first].ty != INT || t.fields[r.first + 1].ty != U64 || !optional_cap t t.fields[r.first + 2].ty then return false
-  if !pop s STR || s.height - s.scopes[s.depth].height < 8 then return false
+  let prepared = op.id == INSTANCE_START_PROGRAM
+  let count = if prepared then 6 else 8
+  if !pop s STR || s.height - s.scopes[s.depth].height < count || prepared && op.imm == 0 then return false
   if op.imm != 0 then {
     let ty = op.imm % TYPE_RADIX
     if !layout.valid t s.stack[s.height - 1] then return false
@@ -52,14 +54,18 @@ fn start s ref Check, t ref layout.Table, op Op -> bool = {
       if !tasks.fields t { id = (if arg.shape == 2 then SEND_PACKED else SEND_RECORD), imm = op.imm } slots then return false
     }
   }
-  if s.height - s.scopes[s.depth].height < 8 then return false
+  if s.height - s.scopes[s.depth].height < count then return false
   for _ in 0..2 {
     if !optional_cap t s.stack[s.height - 1] then return false
     s.height = s.height - 1
   }
-  if !pop s INT || !optional_cap t s.stack[s.height - 1] then return false
-  s.height = s.height - 1
-  pop s INT && pop s CAP && pop s STR && pop s CAP
+  if !pop s INT then return false
+  if !prepared then {
+    if !optional_cap t s.stack[s.height - 1] then return false
+    s.height = s.height - 1
+    if !pop s INT then return false
+  }
+  pop s CAP && pop s STR && pop s CAP
 }
 
 -- Trust the device payload only as a plain value of its ABI size.
@@ -88,25 +94,18 @@ fn device s ref Check, table ref layout.Table, op Op -> bool = {
     let id = s.stack[s.height]
     return layout.valid table id && table.types[id].kind == layout.ARRAY && table.types[id].size == 32 && layout.element table id == BYTE
   }
-  if op.id == INSTANCE_START then return start s table op
+  if op.id == INSTANCE_OPEN_BOOT then {
+    if op.ty != INT || op.imm != 6 || !pop s STR || !pop s UNIT || !optional_cap table s.stack[s.height] then return false
+    if !pop s INT || !pop s UNIT || !optional_cap table s.stack[s.height] then return false
+    return pop s STR && pop s CAP
+  }
+  if op.id == INSTANCE_START || op.id == INSTANCE_START_PROGRAM then return start s table op
   if op.id == INSTANCE_STOP then return op.ty == INT && op.imm == 3 && pop s U64 && pop s INT && pop s CAP
   if op.id == INSTANCE_SPACES then {
     let r = table.types[op.ty]
     if r.kind != layout.RECORD || r.count != 3 || r.size != 40 || table.fields[r.first].ty != INT then return false
     if !optional_cap table table.fields[r.first + 1].ty || !optional_cap table table.fields[r.first + 2].ty then return false
     return op.imm == 2 && pop s STR && pop s CAP
-  }
-  if op.id == INSTANCE_PUBLISH then {
-    if op.ty != INT || op.imm != 7 || s.height - s.scopes[s.depth].height < 7 || !optional_cap table s.stack[s.height - 1] then return false
-    s.height = s.height - 1
-    for _ in 0..3 {
-      let id = s.stack[s.height - 1]
-      if !layout.valid table id then return false
-      let hash = table.types[id]
-      if hash.kind != layout.ARRAY || hash.size != 32 || layout.element table id != BYTE then return false
-      s.height = s.height - 1
-    }
-    return pop s INT && pop s CAP && pop s CAP
   }
   if op.id == INSTANCE_INSPECT then {
     if op.ty != INT || op.imm != 5 || !bytes.writable s table then return false

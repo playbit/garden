@@ -636,13 +636,13 @@ move their writers to children and keep their readers. Both deliberately
 fault on a second take. The test reads a known digest and exercises
 refusals. It stages a [headless root](../tests/fixtures/bootstrap/staged/system.g),
 a G child and a C content leaf. A fixture replaces only trial’s inline first cell
-and updates its build binding. Each offline boot installs the catalog,
+and updates its build binding. Each offline boot opens the retained graph,
 checks for leaks across eight refused starts and launches `#system`.
 The first cell drops its initial grant reader before starting the root.
 The root reads a public font, checks that its child replies with 7 and
 runs 2,048 workers while holding an earlier Cell. Each batch also stops
 a blocked worker by dropping its Cell and checks a deliberate fault.
-Expect three Memory uploads, one root object with its holds rising from
+Expect three Memory uploads, one root Program with its holds rising from
 two to three, stable live and idle share charges, `late result 237 once`
 and `offline system exited`. The binary inventory must remain unchanged.
 This trial neither activates nor confirms a build.
@@ -676,14 +676,13 @@ From the repository root on an Apple silicon Mac:
 ```sh
 gmake
 ./run.sh incognito=1 _build/tests/selection.bin
-./run.sh incognito=1 first=0 _build/tests/publication.bin
+./run.sh incognito=1 first=0 _build/tests/image.bin
 python3 tests/boot-source.py
 ```
 
 The selection test checks incomplete, conflicting and oversized choices.
-The publication test checks the exact 4 MiB limit, one byte over and a bad
-digest for both managed Images and boot publication. It also checks a
-conflicting and an identical second boot publication.
+The image test checks the exact 4 MiB limit, one byte over, a bad digest,
+reuse while live and release at the last drop.
 The boot test stages two programs that start each other and share a
 self-referencing worker, collects the cache and runs them offline.
 It uses a fresh 512 MiB store and an isolated Mac profile. It prints

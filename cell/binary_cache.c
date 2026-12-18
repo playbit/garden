@@ -1,5 +1,5 @@
 #include "cell/binary_cache.h"
-#include "cell/selection.h"
+#include "cell/boot_selection.h"
 #include "cell/kv_internal.h"
 #include "cell/system_assets.h"
 
@@ -111,11 +111,12 @@ static int64_t retained_image(
     int64_t size, mem = cell_cached_program(id.binary, &size);
     if (mem < 0)
         return mem;
-    int64_t assets = content ? 0 : bind(context, p, mem, size);
+    bool    borrowed = false;
+    int64_t assets = content ? 0 : bind(context, p, mem, size, &borrowed);
     r = assets < 0
           ? assets
           : hcall(SYS_OP_PROGRAM_IMAGE, instance, (uintptr_t)&id, mem, size, assets, content);
-    if (assets > 0)
+    if (assets > 0 && !borrowed)
         cell_assert(!cell_cap_drop(assets));
     cell_assert(!cell_cap_drop(mem));
     return r;
@@ -143,4 +144,40 @@ int64_t cell_selection_open(
     while (n)
         cell_assert(!cell_cap_drop(rows[--n].image));
     return r;
+}
+
+struct public_assets {
+    int64_t handle, length;
+};
+
+static int64_t public_binding(
+    void* context, const struct prepared_entry* p, int64_t mem, int64_t size, bool* borrowed) {
+    (void)p;
+    const struct public_assets* catalog = context;
+    int64_t                     r = cell_cached_assets(mem, size, catalog->handle, catalog->length);
+    *borrowed = true;
+    return r > 0 ? catalog->handle : r;
+}
+
+/* The G first cell borrows only the installation's public blobs.
+ * Copy the exact approved header before decoding any fields. */
+int64_t cell_cached_selection(
+    int64_t       instance,
+    const void*   header,
+    uint64_t      bytes,
+    int64_t       catalog,
+    int64_t       length,
+    const uint8_t boot[32]) {
+    struct sys_boot_slot      h;
+    struct prepared_selection s;
+    if (bytes != sizeof h)
+        return SYS_E_INVALID;
+    memcpy(&h, header, sizeof h);
+    if (boot_selection(&h, &s) < 0 || h.has_catalog)
+        return SYS_E_INVALID;
+    struct sys_program_key key;
+    memcpy(key.code, s.entries[0].code, 32);
+    memcpy(key.boot, boot, 32);
+    struct public_assets assets = { catalog, length };
+    return cell_selection_open(instance, &s, &key, public_binding, &assets);
 }

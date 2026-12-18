@@ -244,7 +244,7 @@ enum intrinsic {
     INSTANCE_IDENTITY,
     INSTANCE_STOP,
     INSTANCE_SPACES,
-    INSTANCE_PUBLISH,
+    INSTANCE_OPEN_BOOT,
     INSTANCE_START,
     CLIPBOARD_OPEN = 190,
     OBJ_NEW = 173,
@@ -269,7 +269,8 @@ enum intrinsic {
     SPACE_READ,
     SPACE_WRITE,
     CACHE_READ,
-    CACHE_ASSETS
+    CACHE_ASSETS,
+    INSTANCE_START_PROGRAM
 };
 enum kind {
     UNIT,
@@ -2114,7 +2115,21 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return read_base(w, e->b)
             && value(w, nodes[e->b].next, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
             && record(w, e, BUILTIN, type, INPUT_WRITE, 2);
-    if (!strcmp(name, "std.instance.start") || !strcmp(name, "std.instance.start0")) {
+    if (!strcmp(name, "std.instance.open_boot")) {
+        uint32_t program = start_arg(ck, e->b);
+        uint32_t header = nodes[e->b].next;
+        uint8_t  hash[32];
+        if (hash_boot_type(w->hs, ck, type_plain(ck, ck->types[program].a), hash) != HASH_OK
+            || !read_base(w, e->b) || !value(w, header, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
+            return false;
+        for (uint32_t p = nodes[header].next; p; p = nodes[p].next)
+            if (!read_base(w, p))
+                return false;
+        return text(w, e, STRING, STR, hash, sizeof hash)
+            && record(w, e, BUILTIN, type, INSTANCE_OPEN_BOOT, 6);
+    }
+    bool prepared = !strcmp(name, "std.instance.start_program");
+    if (prepared || !strcmp(name, "std.instance.start") || !strcmp(name, "std.instance.start0")) {
         bool     empty = !strcmp(name, "std.instance.start0");
         uint32_t t = empty ? TY_UNIT : start_arg(ck, e->b);
         uint32_t shape = 0;
@@ -2147,7 +2162,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                    e,
                    BUILTIN,
                    type,
-                   INSTANCE_START,
+                   prepared ? INSTANCE_START_PROGRAM : INSTANCE_START,
                    empty ? 0 : (int64_t)shape * 65536 + wire_type(w, t));
     }
     if (!strcmp(name, "std.instance.stop")) {
@@ -2174,12 +2189,6 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             if (!read_base(w, p))
                 return false;
         return record(w, e, BUILTIN, type, CACHE_ASSETS, 4);
-    }
-    if (!strcmp(name, "std.instance.publish")) {
-        for (uint32_t p = e->b; p; p = nodes[p].next)
-            if (!read_base(w, p))
-                return false;
-        return record(w, e, BUILTIN, type, INSTANCE_PUBLISH, 7);
     }
     if (!strcmp(name, "std.instance.identity"))
         return record(w, e, BUILTIN, type, INSTANCE_IDENTITY, 0);

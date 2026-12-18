@@ -12,7 +12,7 @@ Elapsed times include descheduling. There is no scheduling guarantee.
 
 ## Peer work
 
-In a disposable copy of [publication.c](../../tests/publication.c),
+In a disposable copy of [publication.c](https://github.com/playbit/garden/blob/81a7dba5ceb3a9a2ef50b3deb284de667f0b9ad9/tests/publication.c),
 fork a peer from init after reading the boot messages. Pass one byte,
 no capabilities. The peer consumes its entry event and runs Hello's
 million synchronous NOPs. Sample `cell_ticks()` before each group of
