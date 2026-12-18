@@ -739,6 +739,7 @@ def bad_bindings(peer):
     main = b"\x01fn main = { let _ = @probe.doc }\n"
     doc = b"\x01persist doc @probe.Doc\n"
     for body, reason in (
+            (b"enum#u32 Empty#0 | Other#0", "duplicate enum tag"),
             (b"enum#byte Empty#0", "only u32 enum tags can persist"),
             (b"rec field " + b"opt " * 63 + b"int", "schema past 4096 bytes or 64 levels"),
             (b"rec\n  " + b",\n  ".join(f"field{i} byte".encode() for i in range(512)),

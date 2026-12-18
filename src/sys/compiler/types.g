@@ -339,11 +339,26 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int,
         let body = s.nodes[int s.nodes[int x.a].a]
         if body.kind == parse.Record then fields t s values limit body.a x.b else {
           var v = body.a
+          var tags = arr 256 u64
           var variants = 0
           while v != 0 && t.error.len == 0 {
             if variants == 256 then {
               fail t "more than 256 variants"
               return
+            }
+            if body.b != 0 then {
+              let tag, valid = parse.unsigned (spelling s s.nodes[int s.nodes[int v].b]) 0xffffffffffffffff
+              if !valid then {
+                fail t "invalid enum tag"
+                return
+              }
+              for i in 0..variants {
+                if tags[i] == tag then {
+                  fail t "duplicate enum tag"
+                  return
+                }
+              }
+              tags[variants] = tag
             }
             variants = variants + 1
             fields t s values limit s.nodes[int v].a x.b
