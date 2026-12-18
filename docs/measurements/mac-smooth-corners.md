@@ -105,3 +105,11 @@ longer in all four pairs. The paired median change in tick to display
 for that scene was +3.4 µs, ranging from −3.314 to +8.127 ms. The
 change in load and wide spread leave the cause of the extra turn
 time uncertain.
+
+In a third sitting with `88f63c47`, the load average went from 118
+to 101. After warmup, four alternating pairs gave median changes
+of +110 µs for square boxes, −120 µs for rounded boxes, +21 µs for
+shadows and +81.5 µs for the clip. The clip took longer in three of
+four pairs, with changes from −1,857 to +229 µs. The worst square
+and rounded turns were 6.989 and 4.896 ms circular, 2.767 and
+1.583 ms smooth. None of these sittings measured an idle Mac.

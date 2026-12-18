@@ -224,8 +224,9 @@ fn rows = {
 -- upright bar: the band is as long as the rail drawn, one unit past the
 -- thumb's end, so a pick on the thumb's last unit finds the bar, and
 -- the corner past the two bands the box under it. Each bar's rail and
--- thumb are inside its band. A group too thin for bars has no rows of
--- them.
+-- thumb are inside its band. Even a short rail's bounding box stays
+-- inside the smooth corner at the top right. A group too thin for
+-- bars has no rows of them.
 fn corner = {
   use std.scene.host std.scene std.scene.store
   let i = group 336 300 1008 (-672)
@@ -256,9 +257,23 @@ fn corner = {
   assert (host.pickframe host.snapshots[0] 102 340.5 (-1)).bar == 1 && (host.pickframe host.snapshots[0] 102 341.5 (-1)).bar == 1
   let past = host.pickframe host.snapshots[0] 102 342.5 (-1)
   assert past.node == 2 && past.bar == 0
+  var radii = arr 4 f32
+  radii[1] = 16
+  put { id = 1, kind = scene.Group, w = 100, h = 32, radii = radii, flags = scene.NODE_SCROLL, contentw = 300, contenth = 300 }
+  host.compose 19 431 0 0 true 2 1 1 false
+  let g = ref host.snapshots[1].frame
+  var rails = 0
+  for j in 0..g.rows.len {
+    let t = g.rows[j].tree
+    if t.bar != 1 || g.rows[j].input || t.node.border != 0 then continue
+    rails = rails + 1
+    let inset = 100 - store.snap (t.x + t.node.w) 2
+    assert float (store.snap t.y 2) >= std.paint.cornerheight (float inset) 16 100 32 0 0
+  }
+  assert rails == 1
   let _ = group 18 300 300 0
-  host.compose 19 431 0 0 true 1 1 1 false
-  let short, _ = bars (ref host.snapshots[1].frame)
+  host.compose 20 432 0 0 true 1 1 1 false
+  let short, _ = bars (ref host.snapshots[0].frame)
   assert short == 0
   assert store.barpoint i 0 0
   print "scene_bars: where both axes have a bar the band along an edge is as long as the rail under the pointer, and the corner past it is neither's\n"
@@ -275,7 +290,7 @@ fn costs = {
     put { id = u32 (10 + j), parent = 1, kind = std.scene.Box, x = f32 (j % 25) * 4, y = f32 (j / 25) * 8, w = 3, h = 7, color = 0x3C00000000003C00 }
   }
   std.scene.store.barshow i
-  host.compose 20 500 0 0 true 1 1 1 false
+  host.compose 22 500 0 0 true 1 1 1 false
   assert host.snapshots[0].frame.drawn >= 1000
   let t0 = cpuTicks ()
   var found = 0
@@ -388,7 +403,7 @@ fn brim = {
     store.barshow j
     assert store.barpoint j 1 2
   }
-  host.compose 22 600 0 0 true 1 1 1 false
+  host.compose 24 600 0 0 true 1 1 1 false
   let f = ref host.snapshots[0].frame
   let n, _ = bars f
   assert n == 48 && f.rows.len == host.CLIENTS * store.NODES + 48
