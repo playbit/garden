@@ -3,6 +3,7 @@ from pathlib import Path
 import struct
 import subprocess
 
+import catalog
 import hello
 import test
 import suite
@@ -542,6 +543,7 @@ def greeting(compile):
 
 if __name__ == "__main__":
     subprocess.run(["gmake", BUILD / "export", BUILD / "target.bin"], check=True)
+    catalog.prepare()
     programs(greeting)
     hello.main()
     programs(suite.run, batch=True)

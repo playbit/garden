@@ -363,7 +363,7 @@ def check(peer):
 
     rows = json.loads((suite.OUT / "results.json").read_text())
     counts = Counter(r["status"] for r in rows.values())
-    assert not counts["failed"] and counts["linked"] and counts["ran"]
+    assert not counts["failed"] and not counts["unsupported"] and counts["linked"] and counts["ran"]
     for name, row in rows.items():
         if row["status"] not in ("linked", "ran"):
             continue
@@ -393,4 +393,5 @@ def check(peer):
 if __name__ == "__main__":
     subprocess.run(MAKE + ["linker-input"], check=True)
     subprocess.run(MAKE + ["TARGET=web", "linker-input"], check=True)
+    catalog.prepare()
     test.session(check, batch=True)

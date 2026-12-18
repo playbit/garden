@@ -1,5 +1,6 @@
 """Start program dependencies, typed peers and a filesystem client."""
 from contextlib import ExitStack
+from hashlib import sha256
 import re
 import runpy
 import select
@@ -73,6 +74,7 @@ MEASURED = ("co_cache", "co_share", "fs_resolver", "lend_bench", "map_tile", "re
 CASES.update(f"src.tests.{name}.main" for name in MEASURED)
 CASES.add(PROMOTION)
 HOME_PANEL = "src.tests.home_panel.main"
+ORIGIN = Path("_build/noto/origin")
 CASES.add(HOME_PANEL)
 CASES.update(vault.CASES)
 CASES.update((models.ASK, *models.SERVICES))
@@ -605,16 +607,21 @@ def direct(directory, versions):
             print("direct peers", pair, flush=True)
 
 
+def prepare():
+    # Check the optional system asset before starting hundreds of guest boots.
+    font = ORIGIN.parent / "Noto-COLRv1.ttf"
+    expected = "b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c"
+    if not font.is_file() or sha256(font.read_bytes()).hexdigest() != expected:
+        raise SystemExit("Install the pinned emoji font as described in tests/noto/README.md")
+    subprocess.run(["gmake", ORIGIN], check=True)
+
+
 def home_panel(directory, versions):
-    origin = Path("_build/noto/origin")
-    if not (origin.parent / "Noto-COLRv1.ttf").exists():
-        raise FileNotFoundError("Install the pinned emoji font as described in tests/noto/README.md")
-    subprocess.run(["gmake", origin], check=True)
     reference = None
     for version in versions:
         binary = directory / f"{HOME_PANEL}{version}.bin"
         log = subprocess.check_output(
-            ["./run.sh", "incognito=1", "fs=1", "fsclient=2", binary, origin / "fs.g.bin", origin / "done.bin"],
+            ["./run.sh", "incognito=1", "fs=1", "fsclient=2", binary, ORIGIN / "fs.g.bin", ORIGIN / "done.bin"],
             stderr=subprocess.STDOUT, text=True, timeout=90)
         assert "bedrock: cell 0: exit 0:" in log and ": fault:" not in log, log[-1600:]
         lines = [line for line in log.splitlines() if line.startswith("home_panel:")]

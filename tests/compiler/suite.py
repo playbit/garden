@@ -631,6 +631,11 @@ def run(compile):
         except (AssertionError, subprocess.SubprocessError) as e:
             row.update(status="failed", reason=str(e))
             print("FAILED", case.name, str(e)[-900:], flush=True)
+    # Preserve the individual results even if a group boot fails.
+    report = OUT / "results.json"
+    report.write_text(json.dumps(rows, indent=2) + "\n")
+    missing = (set(MIGRATIONS) | catalog.CASES) - rows.keys()
+    assert not missing, sorted(missing)
     if all(rows[name]["status"] == "linked" for name in MIGRATIONS):
         upgrade({name: [OUT / (name + suffix) for suffix in (".control.bin", ".bin")]
                  for name in MIGRATIONS}, rows)
@@ -643,100 +648,15 @@ def run(compile):
                 rows[name].update(status="ran", scenario="missing model channel")
             else:
                 rows[name].update(status="ran", scenario="programs")
-    report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "tasks", "layout", "scale"):
+    for group in ("lang", "tree", "src", "scalar", "float", "bytes", "memory", "tasks", "layout", "scale", "model"):
         items = [row for name, row in rows.items() if name.startswith(group + ".")]
         print(group, len(items), "negative", sum(r["negative"] for r in items),
               "runnable", sum(r["runnable"] for r in items),
               dict(Counter(r["status"] for r in items)))
     print("Native suite report", report)
-    # Freeze the accepted increments. Report unsupported inputs beyond that
-    # subset explicitly and fail on any regression within it.
-    required = {
-        "lang." + name for name in ("build_bits", "build_buffer", "build_fixed", "build_refs",
-                                    "build_float_integer", "build_monotime", "build_points",
-                                    "comments", "roots_bound_unused", "stacks_literal", "build_trim", "stacks_two",
-                                    "tree", "build_link", "build_arr", "build_slices", "build_move", "build_literal_arms",
-                                    "build_match_values", "build_global_empty", "build_enum_u32_init",
-                                    "build_main_pending", "check_only")
-    }
-    required.update(("tree.hash_units_a.cc.app.main", "tree.hash_units_b.cc.app.main",
-                     "tree.short_cons.cc.app.main", "tree.tree_units.cc.main",
-                     "tree.tree_arms.cc.u.main", "tree.tree_use.cc.app.main",
-                     "tree.tree_counts.cc.app.main", "tree.tree_typewords.cc.lib.main",
-                     "tree.tree_builtins_plain.cc.a.main", "tree.tree_device_decl.cc.app.main",
-                     "src.tests.entry_empty.main", "src.tests.grow.main", "src.tests.tree.main", "src.tests.hello.main", "src.tests.panic.main"))
-    required.update(("src.tests.compiler.printers.main", "src.tests.compiler.guest.main", "src.tests.compiler.maybe_pack.main"))
-    required.add("src.tests.compiler.inventory.main")
-    required.update(("src.tests.compiler.bytes.main", "lang.build_units", "lang.check_match", "lang.check_refs", "tree.tree_unitzero.cc.main"))
-    required.update(("lang.build_blocks", "lang.build_generic_results", "lang.check_generic",
-                     "lang.build_opt_reference", "lang.build_type_names",
-                     "tree.hash_bare_a.cc.app.main", "tree.hash_bare_b.cc.app.main"))
-    required.update(("src.tests.settings.main", "src.tests.counter.main", "src.tests.uncommitted.main",
-                     "tree.tree_persist.cc.b.main", "src.tests.entropy.main"))
-    required.update(("lang.build_const_rec", "lang.build_decode_link", "src.tests.math.main"))
-    required.update(("src.tests.actors.main", "src.tests.ride_share.main",
-                     "src.tests.ride_two.main", "src.tests.room.main"))
-    required.update(("lang.build_cells", "lang.build_send_then", "lang.persist_init",
-                     "src.tests.start_fail.main", "src.tests.raw_reply.main"))
-    required.update(("lang.build_lend", "lang.check_conc", "lang.build_placement"))
-    required.update(("lang.build_send_link", "src.tests.link_bench.main"))
-    required.update(("src.tests.typed_memory.main", "src.tests.ping.main"))
-    required.update(("lang.build_counts", "lang.build_vchan"))
-    required.update(("lang.build_slicefifo", "lang.build_slicelimit"))
-    required.update(("lang.build_slicevalues", "lang.build_link_arr"))
-    required.add("src.tests.sketch_stream.main")
-    required.update(("src.tests.compiler.ssa.main", "src.tests.compiler.main"))
-    required.update(catalog.CASES)
-    required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
-    required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))
-    required.add("src.tests.snap_roots.main")
-    required.update(("src.tests.text.main", "src.tests.weight.main"))
-    required.update(f"src.tests.{name}.main" for name in (
-        "edr", "emoji", "latin_field", "scene_bars", "scene_motion", "scene_pick",
-        "scene_states", "ui_edit", "ui_selection"))
-    required.update(MIGRATIONS)
-    required.update(("src.tests.vault.main", "src.tests.vault_bench.main"))
-    required.update(("lang.stacks_spawn", "lang.build_names", "src.tests.stacks_out.main", "src.tests.co_grow.main", "src.tests.compiler_replica.main"))
-    required.update(("lang.build_persist_obj", "lang.stacks_calls", "src.tests.sized.main",
-                     "src.tests.names.main", "src.tests.instances.main"))
-    required.update(("lang.build_persist_shapes", "src.tests.grow_lost.main", "src.tests.root_grow.main", "src.tests.root_limit.main"))
-    required.update(("lang.build_persist_link", "lang.build_enum_u32", "lang.persist",
-                     "src.tests.slice_user.main", "src.tests.slice_user_old.main"))
-    required.update(("lang.build_zero", "lang.stacks_scope"))
-    required.update(("lang.build_packed", "lang.build_enum_tags", "lang.build_enum_u32_fields"))
-    required.update(("lang.build_bare_cons", "lang.build_opt_cons", "lang.build_holders", "lang.build_optfield",
-                     "lang.build_in", "lang.build_global_handles", "lang.build_typed_map"))
-    required.update(("lang.scrub", "lang.build_drops"))
-    required.update(("lang.build_map", "lang.build_refused", "lang.build_sys", "lang.build_atomics"))
-    required.update(("src.tests.map_bench.main", "src.tests.map_tile.main", "src.tests.read_only.main"))
-    required.update(("lang.build_blank", "lang.suspends", "lang.stacks_sinks", "tree.tree_full.cc.a.b.main",
-                     "src.tests.memory.main", "src.tests.slice_bench.main"))
-    required.add("lang.build_spawn_prog_word")
-    required.update(("src.tests.spawn_bench.main", "src.tests.spawn_count.main"))
-    required.add("lang.build_spawn_kinds")
-    required.update(("lang.roots_bound_object", "lang.roots_bound_callbacks",
-                     "tree.tree_spawn_word.cc.m.main", "tree.tree_bound_print.cc.app.bound"))
-    required.update(("lang.build_prog", "lang.build_prog_pin"))
-    required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
-    required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
-    required.update(("src.tests.fetch.main", "src.tests.channel_private.main"))
-    required.update(("src.tests.channel_cancel.main", "src.tests.select_send.main",
-                     "src.tests.scene_surface.main", "src.sys.llm.main", "src.sys.quic.main"))
-    required.update(("src.sys.bootstrap.main", "src.sys.garden.main"))
-    required.update(("src.tests.lend.main", "src.tests.queued_wait.main"))
-    required.update(("src.tests.cell_wait.main", "src.tests.timer.main", "src.tests.lend_bench.main"))
-    required.update(("lang.build_select", "lang.build_until"))
-    required.update(("src.tests.compiler.owned_blocks.main", "src.tests.compiler.sized.main", "src.tests.compiler.nested.main", "src.tests.compiler.maybe_send.main"))
-    required.update(("src.tests.mail_batch.main", "src.tests.mail_prefix.main", "src.tests.mail_prefetch.main"))
-    required.update(("lang.build_generic_types", "lang.build_letter", "lang.build_take"))
-    required.update(("lang.build_chan", "lang.build_co", "lang.build_co_tags", "lang.build_const", "lang.build_global_wait",
-                     "lang.build_long_names", "lang.build_print", "lang.build_stride", "tree.tree_builtins.cc.app.main",
-                     "src.tests.closed.main", "src.tests.ping_pong.main"))
-    required.update(name for name in rows if name.startswith(("scalar.", "float.", "bytes.", "memory.", "tasks.", "layout.", "scale.")))
-    required.update(name for name, r in rows.items() if r["negative"])
-    assert not [n for n, r in rows.items() if r["status"] == "failed"], report
-    missing = [n for n in sorted(required) if n not in rows or rows[n]["status"] == "unsupported"]
-    assert not missing, missing
+    incomplete = [name for name, row in rows.items()
+                  if row["status"] in ("failed", "unsupported")
+                  or (row["runnable"] and row["status"] != "ran")]
+    assert not incomplete, (report, incomplete)
     return rows
