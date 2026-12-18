@@ -1,0 +1,645 @@
+diff --git a/src/std/scene/host.g b/src/std/scene/host.g
+--- a/src/std/scene/host.g
++++ b/src/std/scene/host.g
+@@ -721,5 +721,5 @@
+   }
+   if r.kind == u32 NodeState then {
+-    if size < STATE_BYTES then return BadText
++    if size != STATE_BYTES then return BadText
+     if let st = decode State v[off..off + STATE_BYTES] then return store.state k st
+     return BadKind
+diff --git a/src/std/scene/store.g b/src/std/scene/store.g
+--- a/src/std/scene/store.g
++++ b/src/std/scene/store.g
+@@ -52,5 +52,5 @@
+   used bool,
+   moving bool,
+-  styled bool,
++  styled u16,
+   ended bool,
+   was i32,
+@@ -1068,6 +1068,6 @@
+     n.bordercolor = straight nodes[i].cur 14
+     if n.kind == Group then n.flags = n.flags | NODE_OPACITY
+-  } else if st >= 0 && styles[st].fields & STATE_COLOR != 0 && colored n then n.color = styles[st].color
+-  if st >= 0 && styles[st].fields & STATE_SOURCE != 0 && n.kind == Box && n.paint == ImagePaint && sourcefits (int nodes[i].resource - 1) styles[st].source then n.source = styles[st].source
++  } else if st >= 0 && colored n then n.color = inks[st]
++
+   if n.w < 0 then n.w = 0
+   if n.h < 0 then n.h = 0
+@@ -1279,11 +1279,6 @@
+ -- ---- States ----
+
+--- How a node looks in a state (scene.State): which
+--- of its color and its image's source the state has in place of the
+--- node's own. A node has two, at twice its index and one more: hovered
+--- and pressed.
+-type Style = rec fields u32, color u64, source arr 4 f32
+-
+-global styles arr 57344 Style = arr 57344 Style
++-- Two inks per node. The bits in Node.styled say which are present.
++global inks arr 57344 u64 = arr 57344 u64
+
+ -- The node of a scene the pointer is on, and the one a button holds,
+@@ -1332,5 +1327,5 @@
+ -- holds is. They are not kept: they are by the tree as it is, so a node
+ -- put, moved or deleted since needs nothing done.
+-fn statesof i int -> u32 = {
++fn statesof i int -> u16 = {
+   let k = i / NODES
+   if pointed[2 * k].id == 0 && pointed[2 * k + 1].id == 0 then return 0
+@@ -1342,8 +1337,8 @@
+ -- the states it is in and has a look for, or -1.
+ fn looking i int -> int = {
+-  if !nodes[i].styled then return -1
+-  let bits = statesof i
+-  if bits & STATE_PRESS != 0 && styles[2 * i + 1].fields != 0 then return 2 * i + 1
+-  if bits & STATE_HOVER != 0 && styles[2 * i].fields != 0 then return 2 * i
++  if nodes[i].styled == 0 then return -1
++  let bits = nodes[i].styled & statesof i
++  if bits & STATE_PRESS != 0 then return 2 * i + 1
++  if bits & STATE_HOVER != 0 then return 2 * i
+   -1
+ }
+@@ -1353,5 +1348,5 @@
+ fn lookas st int, r scene.Node -> arr 18 f32 = {
+   var p = pose r
+-  if st >= 0 && styles[st].fields & STATE_COLOR != 0 && colored r then premultiply (ref p) 10 styles[st].color
++  if st >= 0 && colored r then premultiply (ref p) 10 inks[st]
+   p
+ }
+@@ -1367,38 +1362,20 @@
+
+ -- Node i has no look for either state.
+-fn unstyle i int = {
+-  if !nodes[i].styled then return
+-  styles[2 * i] = Style { }
+-  styles[2 * i + 1] = Style { }
+-  nodes[i].styled = false
+-}
+-
+--- A state's record for scene k: how its node looks hovered or pressed,
+--- or with no fields no look for that state. A color is for a node that
+--- has one of its own, and a source for a box an image fills, a
+--- rectangle of that image; what the record does not name is zero. The
+--- node goes to the look by its own curve when it is in the state now.
+--- NoReason, or why not.
++fn unstyle i int = { nodes[i].styled = 0 }
++
++-- Retarget from the visible ink by the node's curve. Clearing is valid
++-- even if a later put has made the box an image.
+ fn state k int, r State -> RefusalReason = {
+   let i = nodeof k r.id
+   if i < 0 then return BadId
+-  if r.state != STATE_HOVER && r.state != STATE_PRESS || r.reserved != 0 then return BadKind
+-  if r.fields & (0xFFFFFFFF ^ (STATE_COLOR | STATE_SOURCE)) != 0 then return BadKind
++  if r.state != STATE_HOVER && r.state != STATE_PRESS then return BadKind
+   let n = nodes[i].n
+-  let image = n.kind == Box && n.paint == ImagePaint
+-  if r.fields & STATE_COLOR == 0 && r.color != 0 then return BadKind
+-  if r.fields & STATE_COLOR != 0 && !colored n then return BadKind
++  if r.present > 1 || r.present == 0 && r.color != 0 || r.present == 1 && !colored n then return BadKind
+   if !finitecolor r.color then return BadColor
+-  for j in 0..4 {
+-    if !position r.source[j] then return BadNumber
+-    if r.fields & STATE_SOURCE == 0 && r.source[j] != 0 then return BadKind
+-  }
+-  if r.fields & STATE_SOURCE != 0 && (!image || !sourcefits (int nodes[i].resource - 1) r.source) then return BadSource
+   let was = look i n
+-  var st = Style { fields = r.fields }
+-  if r.fields & STATE_COLOR != 0 then st.color = clampalpha r.color
+-  if r.fields & STATE_SOURCE != 0 then st.source = r.source
+-  styles[2 * i + int r.state - 1] = st
+-  nodes[i].styled = styles[2 * i].fields != 0 || styles[2 * i + 1].fields != 0
++  if r.present == 1 then {
++    inks[2 * i + int r.state - 1] = clampalpha r.color
++    nodes[i].styled = nodes[i].styled | r.state
++  } else nodes[i].styled = nodes[i].styled & (0xFFFF ^ r.state)
+   move i was (look i n) n.curve n.duration n.bounce
+   if nodes[i].moving then lively[k] = true
+@@ -1525,5 +1502,5 @@
+ -- look changed.
+ fn turn i int, apply bool -> bool = {
+-  if !nodes[i].styled then return false
++  if nodes[i].styled == 0 then return false
+   let st = looking i
+   if !apply then {
+@@ -2266,5 +2243,5 @@
+     let h = nodes[i].cur[3]
+     var tr = TreeNode { cell = stamps[e.slot].cell, incarnation = stamps[e.slot].incarnation, region = region, x = x, y = y, depth = u32 e.depth, scrollx = nodes[i].cur[SX], scrolly = nodes[i].cur[SY], node = nodes[i].n }
+-    if nodes[i].moving || nodes[i].styled then tr.node = shown i
++    if nodes[i].moving || nodes[i].styled != 0 then tr.node = shown i
+     let vis = clipwide e.k px py w h
+     if vis.x1 > vis.x0 && vis.y1 > vis.y0 then {
+diff --git a/src/std/scene.g b/src/std/scene.g
+--- a/src/std/scene.g
++++ b/src/std/scene.g
+@@ -167,5 +167,5 @@
+   pad arr 48 byte
+
+-type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeState#4 | NodeList#5 | NodeTexture#6
++type RecordKind = enum#u32 NodePut#1 | NodeDelete#2 | Pad#3 | NodeList#5 | NodeTexture#6 | NodeState#7
+ type Record = rec size u32, kind RecordKind, seq u64
+
+@@ -241,19 +241,11 @@
+ -- How a node looks in a state (docs/scene.md 3.9): hovered, while
+ -- the pointer is on the node that takes input, or pressed, while a
+--- button that went down on it is held. fields says which of color and
+--- source the state has in place of the node's own.
+-type State = rec
+-  id u32,
+-  state u32,
+-  fields u32,
+-  reserved u32,
+-  color u64,
+-  source arr 4 f32
+-
+-const STATE_HOVER u32 = 1
+-const STATE_PRESS u32 = 2
+-const STATE_COLOR u32 = 1
+-const STATE_SOURCE u32 = 2
+-const STATE_BYTES int = 40
++-- button that went down on it is held. present = 0 removes the ink,
++-- present = 1 supplies it, including transparent black.
++type State = rec id u32, state u16, present u16, color u64
++
++const STATE_HOVER u16 = 1
++const STATE_PRESS u16 = 2
++const STATE_BYTES int = 16
+
+ -- How what a put changes of a node that is already there reaches the
+@@ -419,5 +411,5 @@
+   if pos < 0 then return false
+   seq = seq + 1
+-  store ring (RING_HEADER + pos) Record { 64, NodeState, seq }
++  store ring (RING_HEADER + pos) Record { 32, NodeState, seq }
+   store ring (RING_HEADER + pos + 16) s
+   publish ring pos STATE_BYTES
+diff --git a/src/std/ui.g b/src/std/ui.g
+--- a/src/std/ui.g
++++ b/src/std/ui.g
+@@ -88,8 +88,8 @@
+ --                                    at a press outside it or Escape, and open is then
+ --                                    false (below, "Menus")
+---     std.ui.states hover u64, pressed u64   the text or icon described before it, in a
++--     std.ui.states hover u64, pressed u64   the text or outline described before it, in a
+ --                                    press: how it looks while the pointer is on that
+ --                                    press and while a button holds it, 0 for as it
+---                                    is: a text in that colour, an icon its other one
++--                                    is, TRANSPARENT for clear ink
+ --     std.ui.field k int, f ref std.ui.Field, b std.ui.Box, color u64 -> bool   true at an Enter;
+ --                                    the keys after it wait for the next description
+@@ -156,5 +156,5 @@
+ -- press they are nothing. The scene shows these states (docs/scene.md 3.9)
+ -- and goes from one look to the other by the box's curve: a
+--- press that names one, or has a box, a text or an icon in it that
++-- press that names one, or has a box, a text or an outline in it that
+ -- does (std.ui.states), is a group of its own in the scene. A press hears
+ -- of the buttons only: the pointer's coming, going and moving on it
+@@ -450,5 +450,4 @@
+   lit bool,
+   color u64,
+-  flipy int,
+   resource arr 32 byte,
+   srcx int,
+@@ -640,5 +639,5 @@
+
+ -- The elements of this description that name a look for a state, a
+--- box its hover or pressed fill, a text or an icon by std.ui.states:
++-- box its hover or pressed fill, a text or an outline by std.ui.states:
+ -- what scopes goes through, so that a description that names none
+ -- pays nothing for them. Each once: an element is named by the call
+@@ -672,12 +671,11 @@
+ }
+
+--- The text or icon described last shows hover while the pointer is on
+--- the press it is in, and pressed while a button holds that press, 0
+--- for as it is: a text its ink in that colour, an icon its other one,
+--- white for black. The scene shows it (docs/scene.md 3.9), and the
+--- program is not told of the pointer's coming and going.
++-- Transparent white, distinct from the kit's zero for no override.
++const TRANSPARENT u64 = 0x00003C003C003C00
++
++-- Ink of the preceding text or outline while its press is hovered or held.
+ fn states hover u64, pressed u64 = {
+   if sunk > 0 || said < 0 then return
+-  if els[said].kind != TextElement && els[said].kind != IconElement then panic "ui: FAILED: states is for the text or the icon described before it\n"
++  if els[said].kind != TextElement && els[said].kind != OutlineElement then panic "ui: FAILED: states is for the text or the outline described before it\n"
+   els[said].b.hover = hover
+   els[said].b.pressed = pressed
+@@ -1367,5 +1365,4 @@
+   els[e].srcx = icons.srcx tile
+   els[e].srcy = icons.srcy tile white
+-  els[e].flipy = icons.srcy tile (!white)
+   els[e].srcw = icons.PX
+   els[e].srch = icons.PX
+@@ -2061,6 +2058,5 @@
+ -- and where its payload is in the description's (payload); where it comes in from and goes out to;
+ -- and how it looks in its states (want): hovered and pressed the
+--- colour, 0 for as it is, or for an icon (flip) its other one, whose
+--- row of the atlas is flipy.
++-- colour, 0 for as it is.
+ type Out = rec
+   id u32,
+@@ -2073,7 +2069,5 @@
+   outy f32,
+   hover u64,
+-  pressed u64,
+-  flip bool,
+-  flipy f32
++  pressed u64
+
+ global outs buffer 4096 Out = buffer 4096 Out
+@@ -2095,39 +2089,11 @@
+ global saidtextures int = 0
+
+--- The look last sent for a node in a state, at twice its id for hovered
+--- and one more for pressed: the fields of std.scene.State, 0 for none, and
+--- the colour or the source.
+-type Look = rec fields u32, color u64, source arr 4 f32
+-
+-global looks arr 8194 Look = arr 8194 Look
+-
+--- The node of element i queued last shows the element's states, when
+--- it names any: a box its hover and pressed fills, a text's nodes its
+--- inks, an icon its other one.
++-- Last hover and press inks by node id, zero for no override.
++global looks arr 8194 u64 = arr 8194 u64
++
+ fn want i int = {
+   let o = ref outs[nout - 1]
+   o.hover = els[i].b.hover
+   o.pressed = els[i].b.pressed
+-  if els[i].kind == IconElement && (o.hover != 0 || o.pressed != 0) then {
+-    o.flip = true
+-    o.flipy = f32 els[i].flipy
+-  }
+-}
+-
+--- The look node j of this description is to have in state s, 0 hovered
+--- and 1 pressed.
+-fn lookfor j int, s int -> Look = {
+-  let color = if s == 0 then outs[j].hover else outs[j].pressed
+-  if color == 0 then return Look { }
+-  if !outs[j].flip then return Look { fields = scene.STATE_COLOR, color = color }
+-  var l = Look { fields = scene.STATE_SOURCE, source = outs[j].n.source }
+-  l.source[1] = outs[j].flipy
+-  l
+-}
+-
+-fn samelook a Look, b Look -> bool = {
+-  if a.fields != b.fields || a.color != b.color then return false
+-  for i in 0..4 { if a.source[i] != b.source[i] then return false }
+-  true
+ }
+
+@@ -2152,13 +2118,13 @@
+     let named = outs[j].hover != 0 || outs[j].pressed != 0
+     if !sent[id].shown || sent[id].n.kind != outs[j].n.kind then {
+-      looks[2 * id] = Look { }
+-      looks[2 * id + 1] = Look { }
++      looks[2 * id] = 0
++      looks[2 * id + 1] = 0
+     }
+     if !named && !sent[id].styled then continue
+     for st in 0..2 {
+-      let wanted = lookfor j st
+-      if !samelook wanted looks[2 * id + st] then {
++      let wanted = if st == 0 then outs[j].hover else outs[j].pressed
++      if wanted != looks[2 * id + st] then {
+         looks[2 * id + st] = wanted
+-        stateouts[nstates] = scene.State { id = outs[j].id, state = u32 (st + 1), fields = wanted.fields, color = wanted.color, source = wanted.source }
++        stateouts[nstates] = scene.State { id = outs[j].id, state = u16 (st + 1), present = (if wanted == 0 then 0 else 1), color = wanted }
+         nstates = nstates + 1
+       }
+@@ -2296,5 +2262,5 @@
+   if kind == OutlineElement then {
+     let n = scene.Node { kind = scene.Outline, parent = parent, x = f32 x, y = f32 y, w = f32 els[i].w, h = f32 els[i].h, color = els[i].color, resource = els[i].resource }
+-    let _ = queue (claim (mix me 1) me) n 0 0
++    if queue (claim (mix me 1) me) n 0 0 then want i
+     return
+   }
+@@ -2305,5 +2271,5 @@
+     n.source[2] = f32 els[i].srcw
+     n.source[3] = f32 els[i].srch
+-    if queue (claim (mix me 1) me) n 0 0 && kind == IconElement then want i
++    let _ = queue (claim (mix me 1) me) n 0 0
+     return
+   }
+@@ -2710,6 +2676,6 @@
+     if sent[id].live && sent[id].stamp != stamp then {
+       sent[id] = Sent { n = scene.Node { kind = scene.Group } }
+-      looks[2 * id] = Look { }
+-      looks[2 * id + 1] = Look { }
++      looks[2 * id] = 0
++      looks[2 * id + 1] = 0
+       free[(freehead + freecount) % NODES] = u16 id
+       freecount = freecount + 1
+diff --git a/src/sys/ui_gallery.g b/src/sys/ui_gallery.g
+--- a/src/sys/ui_gallery.g
++++ b/src/sys/ui_gallery.g
+@@ -190,5 +190,5 @@
+           5 => rows ()
+           6 => memos pagewidth
+-          7 => states ()
++          7 => states (clone ch)
+           8 => menus ()
+           9 => scopes ()
+@@ -614,6 +614,12 @@
+ -- one look to the next by its curve; the row's label and icon turn
+ -- white with it at once.
+-fn states = {
+-  use std.ui
++fn states ch wchan std.scene.Msg = {
++  use std.ui
++  if !prepared then {
++    var path = ui.vector.magnifier ()
++    let name, _ = ui.vector.send ch (ref path)
++    lens = name
++    prepared = true
++  }
+   describes = describes + 1
+   heading "Hover and press, shown by the scene"
+@@ -627,6 +633,6 @@
+     }
+     ui.press 401 { row = true, h = 24, padx = 8, gap = 6, across = ui.Center, color = BUBBLE, hover = RULE, pressed = INK, radius = 3 } {
+-      ui.icon ui.icons.Circle false
+-      ui.states 0 1
++      ui.vector.draw lens 16 16 INK
++      ui.states 0 CARD
+       ui.text "A row" INK
+       ui.states 0 CARD
+@@ -1614,2 +1620,5 @@
+   }
+ }
++
++global lens arr 32 byte = arr 32 byte
++global prepared bool = false
+diff --git a/src/tests/scene_backdrop.g b/src/tests/scene_backdrop.g
+--- a/src/tests/scene_backdrop.g
++++ b/src/tests/scene_backdrop.g
+@@ -16,5 +16,5 @@
+ -- picture is, each way.
+ --   ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_backdrop.g.bin
+--- run: scene_backdrop: a blur below zero, past 64 and no number, a second number of the source, the paint with a blur of the box's own, on a group, an outline and a glyph run, in a display list and with a state's source were refused
++-- run: scene_backdrop: a blur below zero, past 64 and no number, a second number of the source, the paint with a blur of the box's own, on a group, an outline and a glyph run and in a display list were refused
+ -- run: scene_backdrop: an edge under glass was the Gaussian's integral at every pixel: by 2 pixels within <n>, by 8 within <n>, by 20 within <n>, by 64 within <n>, and by 4 units at two pixels a unit within <n> hundred-thousandths
+ -- run: scene_backdrop: white under glass stayed white to <n> hundred-thousandths, at the target's edge too; a tint was over the blur, the box's corners and border cut it, and a second pane read the first; a pane that made the painter's two textures grow left the pane before it its picture
+@@ -137,8 +137,5 @@
+   n.kind = scene.Box
+   assert why n == scene.NoReason
+-  assert store.state 0 { id = 1, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = RED } == scene.NoReason
+-  var sourced = scene.State { id = 1, state = scene.STATE_PRESS, fields = scene.STATE_SOURCE }
+-  sourced.source[0] = 4
+-  assert store.state 0 sourced == scene.BadSource
++  assert store.state 0 { id = 1, state = scene.STATE_HOVER, present = 1, color = RED } == scene.NoReason
+   assert put { id = 2, kind = scene.Canvas, w = 64, h = 32 }
+   var draws = arr 256 byte
+@@ -148,5 +145,5 @@
+   assert end > 0 && store.list 0 2 draws[0..256] 0 end == scene.BadKind
+   wipe ()
+-  print "scene_backdrop: a blur below zero, past 64 and no number, a second number of the source, the paint with a blur of the box's own, on a group, an outline and a glyph run, in a display list and with a state's source were refused\n"
++  print "scene_backdrop: a blur below zero, past 64 and no number, a second number of the source, the paint with a blur of the box's own, on a group, an outline and a glyph run and in a display list were refused\n"
+ }
+
+diff --git a/src/tests/scene_states.g b/src/tests/scene_states.g
+--- a/src/tests/scene_states.g
++++ b/src/tests/scene_states.g
+@@ -5,10 +5,10 @@
+ -- run: scene_states: a hovered box went to its hover color by its curve, half way at half, and back
+ -- run: scene_states: pressed shows before hovered, and what is under a group that says STATES shows its states with the node that takes input
+--- run: scene_states: a node put under the group while it is pressed looks pressed, a state with no fields takes the look back, and a node made anew has none
++-- run: scene_states: a node put under the group while it is pressed looks pressed, a state with no ink takes the look back, and a node made anew has none
+ -- run: scene_states: a group that says STATES under a pressed one is not pressed, a look goes with the node it was for, and a node is in a state by where it is in the tree now
+ -- run: scene_states: a row hovered through a button keeps its hover when the button goes, a motion starts from the color on screen, and a put that moves a node into or out of a hovered group takes it to its look there by its curve
+--- run: scene_states: an image's box shows its state's source while the image holds it, and no color a state gave it as a box of one
++-- run: scene_states: an image keeps its crop and ignores a prior fill override
+ -- run: scene_states: a box under a group that takes input quietly is quiet, and one that takes input itself is not
+--- run: scene_states: eleven records that are not states' were refused, each for its reason
++-- run: scene_states: invalid records were refused, each for its reason
+ -- run: scene_states: 3800 nodes with a look, 31 groups deep: the pointer onto one in <n> us, onto the next in <n> us, and a frame's reading of their looks in <n> us
+ -- run: scene_states: a scene emptied keeps no look for the next
+@@ -40,6 +40,6 @@
+
+ -- A state's record for node id: its color in state s.
+-fn look id u32, s u32, color u64 = {
+-  if std.scene.store.state 0 { id = id, state = s, fields = std.scene.STATE_COLOR, color = color } != std.scene.NoReason then panic "scene_states: FAILED: a state was refused\n"
++fn look id u32, s u16, color u64 = {
++  if std.scene.store.state 0 { id = id, state = s, present = 1, color = color } != std.scene.NoReason then panic "scene_states: FAILED: a state was refused\n"
+ }
+
+@@ -110,4 +110,9 @@
+   assert store.point 0 11 11
+   assert color 11 == C && color 12 == D && color 13 == A
++  look 11 scene.STATE_PRESS 0
++  assert color 11 == 0
++  assert store.state 0 { id = 11, state = scene.STATE_PRESS } == scene.NoReason
++  assert color 11 == B
++  look 11 scene.STATE_PRESS C
+   assert store.point 0 11 0
+   assert color 11 == B && color 12 == A
+@@ -119,5 +124,5 @@
+ -- A node put under the group while it is pressed is pressed too, and
+ -- shows the look a state's record then gives it; a record with no
+--- fields takes the look back; and a node deleted and made anew has no
++-- ink takes the look back; and a node deleted and made anew has no
+ -- look left.
+ fn comes = {
+@@ -134,5 +139,5 @@
+   assert color 14 == A
+   assert store.point 0 0 0 && color 11 == A
+-  print "scene_states: a node put under the group while it is pressed looks pressed, a state with no fields takes the look back, and a node made anew has none\n"
++  print "scene_states: a node put under the group while it is pressed looks pressed, a state with no ink takes the look back, and a node made anew has none\n"
+ }
+
+@@ -263,7 +268,5 @@
+ }
+
+--- An image's box with a source for a state shows that source while it
+--- is in the state, and its own when the image it was then given does
+--- not hold it.
++-- Ordinary image cropping stays on the node.
+ fn images = {
+   use std.scene.store std.scene
+@@ -275,19 +278,18 @@
+   assert (store.admit 0 small pixels[0..16] true).i >= 0
+   var n = scene.Node { id = 50, kind = scene.Box, w = 2, h = 2, paint = scene.ImagePaint, resource = big.hash, flags = scene.NODE_INPUT }
+-  n.source[2] = 2
+-  n.source[3] = 2
+-  put n
+-  var s = scene.State { id = 50, state = scene.STATE_HOVER, fields = scene.STATE_SOURCE }
+-  for j in 0..4 { s.source[j] = 2 }
+-  assert store.state 0 s == scene.NoReason
++  for j in 0..4 { n.source[j] = 2 }
++  put n
+   let i = store.node 0 50
++  assert store.state 0 { id = 50, state = scene.STATE_HOVER, present = 1, color = B } == scene.BadKind
++  let _ = store.point 0 50 0
++  assert (store.shown i).source[0] == 2
++  n.resource = small.hash
++  assert store.put 0 n "" 0 scene.NoReason == scene.BadSource
++  assert (store.shown i).source[0] == 2
++  n.source[0] = 0
++  n.source[1] = 0
++  put n
+   assert (store.shown i).source[0] == 0
+-  assert store.point 0 50 0 && (store.shown i).source[0] == 2
+-  s.source[0] = 3
+-  assert store.state 0 s == scene.BadSource
+-  n.resource = small.hash
+-  put n
+-  assert (store.shown i).source[0] == 0
+-  assert store.point 0 0 0
++  let _ = store.point 0 0 0
+   var tinted = box 51 0 100
+   tinted.flags = scene.NODE_INPUT
+@@ -302,6 +304,7 @@
+   put tinted
+   assert color 51 == 0
++  assert store.state 0 { id = 51, state = scene.STATE_HOVER } == scene.NoReason
+   let _ = store.point 0 0 0
+-  print "scene_states: an image's box shows its state's source while the image holds it, and no color a state gave it as a box of one\n"
++  print "scene_states: an image keeps its crop and ignores a prior fill override\n"
+ }
+
+@@ -357,15 +360,15 @@
+ fn refuses = {
+   use std.scene std.scene.store
+-  assert store.state 0 { id = 99, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = B } == scene.BadId
+-  assert store.state 0 { id = 11, state = 3, fields = scene.STATE_COLOR, color = B } == scene.BadKind
+-  assert store.state 0 { id = 11, state = scene.STATE_HOVER, fields = 4 } == scene.BadKind
+-  assert store.state 0 { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, reserved = 1 } == scene.BadKind
+-  assert store.state 0 { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = 0x3C007C0000000000 } == scene.BadColor
++  assert store.state 0 { id = 99, state = scene.STATE_HOVER, present = 1, color = B } == scene.BadId
++  assert store.state 0 { id = 11, state = 3, present = 1, color = B } == scene.BadKind
++  assert store.state 0 { id = 11, state = scene.STATE_HOVER, present = 2 } == scene.BadKind
++  assert store.state 0 { id = 11, state = scene.STATE_HOVER, present = 1, color = 0x3C007C0000000000 } == scene.BadColor
+   assert store.state 0 { id = 11, state = scene.STATE_HOVER, color = B } == scene.BadKind
+-  var loose = scene.State { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = B }
+-  loose.source[2] = 1
+-  assert store.state 0 loose == scene.BadKind
+-  assert store.state 0 { id = 11, state = scene.STATE_HOVER, fields = scene.STATE_SOURCE } == scene.BadSource
+-  assert store.state 0 { id = 10, state = scene.STATE_HOVER, fields = scene.STATE_COLOR, color = B } == scene.BadKind
++  assert store.state 0 { id = 10, state = scene.STATE_HOVER, present = 1, color = B } == scene.BadKind
++  var bytes = arr 48 byte
++  let header = scene.host.RecordHead { 32, u32 scene.NodeState, 1 }
++  assert scene.host.applied 0 header bytes 0 0 == scene.BadText
++  assert scene.host.applied 0 header bytes 0 48 == scene.BadText
++  assert scene.host.applied 0 scene.host.RecordHead { 64, 4, 1 } bytes 0 48 == scene.BadKind
+   var quiet = box 20 0 80
+   quiet.flags = scene.NODE_QUIET
+@@ -374,5 +377,5 @@
+   scope.flags = scene.NODE_STATES
+   assert store.put 0 scope "" 0 scene.NoReason == scene.BadKind
+-  print "scene_states: eleven records that are not states' were refused, each for its reason\n"
++  print "scene_states: invalid records were refused, each for its reason\n"
+ }
+
+diff --git a/src/tests/ui_library.g b/src/tests/ui_library.g
+--- a/src/tests/ui_library.g
++++ b/src/tests/ui_library.g
+@@ -18,5 +18,5 @@
+ -- run: ui: a list of more than 16777216 units: its last 300950 rows are not shown
+ -- run: ui_library: a row asked into view in a new list is in view, a list scrolled past its rows describes the 10 it has, and a list of a million rows stops where the scene's numbers do
+--- run: ui_library: a press's looks went as four states' records after its nodes, then none, then the one that changed and one taken back
++-- run: ui_library: a press's looks went as five states' records after its nodes, then none, then the one that changed and one taken back
+ -- run: ui: more than 4096 elements in a description: the last 1 are not shown
+ -- run: ui_library: a look named in a kept block keeps its press a group, 1200 nodes have looks, a look after a text that was lost is no one's, a box with no fill has its look and one in no press none, and a press in a press is the group its own looks make it, and a look after a kept block is its last text's, kept or not, and at a description's start no one's
+@@ -1205,6 +1205,6 @@
+     10 => {
+       ui.press 9 { row = true, w = 100, h = 24, color = 31, hover = hovers, pressed = presses } {
+-        ui.icon ui.icons.Circle false
+-        ui.states 0 1
++        ui.vector.draw lens 16 16 INK
++        ui.states ui.TRANSPARENT 34
+         ui.text "label" INK
+         ui.states 0 34
+@@ -1681,12 +1681,22 @@
+ }
+
+--- A press that says how it looks hovered and pressed, with an icon and
++global lens arr 32 byte = arr 32 byte
++
++-- A press that says how it looks hovered and pressed, with an outline and
+ -- a label that change with it: its box is under a group that says
+ -- STATES and is told nothing of the pointer's coming and going, and the
+ -- looks are sent once, as states' records after the nodes, then only
+--- the one that changed, and one with no fields for a look taken back.
++-- the one that changed, and one with no ink for a look taken back.
+ -- The scene takes each for the nodes it has.
+ fn looks = {
+   use std.ui std.scene
++  var path = ui.vector.magnifier ()
++  var data = arr 8192 byte
++  let prepared = try std.outline.prepare path data 0
++  let rows = (prepared.end + std.outline.WIDTH - 1) / std.outline.WIDTH
++  let size = rows * std.outline.WIDTH * 4
++  lens = sha256 data[0..size]
++  let resource = scene.store.Resource { kind = u32 scene.OutlineResource, w = u32 std.outline.WIDTH, h = u32 rows, format = scene.FORMAT_RGBA8, size = u64 size, hash = lens }
++  assert (scene.store.admit 0 resource data[0..size] true).i >= 0
+   mode = 10
+   frame ()
+@@ -1697,17 +1707,26 @@
+   let box = colored 31
+   assert group != 0 && box.parent == group && box.x == 0 && box.flags == scene.NODE_INPUT | scene.NODE_QUIET
+-  assert ui.nstates == 4
+-  var colors = 0
+-  var sources = 0
+-  for i in 0..ui.nstates {
+-    let st = ui.stateouts[i]
+-    if st.fields == scene.STATE_COLOR then colors = colors + 1
+-    if st.fields == scene.STATE_SOURCE then sources = sources + 1
+-    if st.id == box.id then {
+-      assert st.color == (if st.state == scene.STATE_HOVER then u64 32 else 33)
+-      assert scene.store.state 0 st == scene.NoReason
+-    }
+-  }
+-  assert colors == 3 && sources == 1
++  assert ui.nstates == 5
++  styled ()
++  var outline = -1
++  var label = -1
++  for j in 0..count {
++    let n = records[j].n
++    if n.kind == scene.Outline then outline = scene.store.node 0 n.id
++    if n.kind == scene.GlyphRun then label = scene.store.node 0 n.id
++  }
++  let i = scene.store.node 0 box.id
++  assert outline >= 0 && label >= 0
++  for _ in 0..100 {
++    assert scene.store.point 0 box.id 0
++    assert (scene.store.shown i).color == 32 && (scene.store.shown outline).color == ui.TRANSPARENT && (scene.store.shown label).color == INK
++    assert scene.store.point 0 box.id box.id
++    assert (scene.store.shown i).color == 33 && (scene.store.shown outline).color == 34 && (scene.store.shown label).color == 34
++    assert !scene.store.point 0 box.id box.id
++    assert scene.store.point 0 box.id 0
++    assert (scene.store.shown outline).color == ui.TRANSPARENT
++    assert scene.store.point 0 0 0
++    assert (scene.store.shown outline).color == INK
++  }
+   frame ()
+   assert ui.nstates == 0 && count == 0
+@@ -1717,7 +1736,7 @@
+   hovers = 0
+   frame ()
+-  assert ui.nstates == 1 && ui.stateouts[0].state == scene.STATE_HOVER && ui.stateouts[0].fields == 0
++  assert ui.nstates == 1 && ui.stateouts[0].state == scene.STATE_HOVER && ui.stateouts[0].present == 0
+   assert scene.store.state 0 ui.stateouts[0] == scene.NoReason
+-  print "ui_library: a press's looks went as four states' records after its nodes, then none, then the one that changed and one taken back\n"
++  print "ui_library: a press's looks went as five states' records after its nodes, then none, then the one that changed and one taken back\n"
+   mode = 17
+   version = 30
+@@ -2189,5 +2208,5 @@
+   let bornlook = life look.id
+   let borntail = life tail.id
+-  assert store.styles[2 * store.nodeof 0 look.id].fields == scene.STATE_COLOR && tail.scrolly == -150
++  assert store.nodes[store.nodeof 0 look.id].styled & scene.STATE_HOVER != 0 && tail.scrolly == -150
+   ui.handle (encode scene.Scrolled { kind = scene.MsgScrolled, node = tail.id, scrolly = -20 })
+   frame ()
+@@ -2199,5 +2218,5 @@
+   styled ()
+   assert store.surfaces 0 == 2 && life look.id == bornlook && life tail.id == borntail
+-  assert store.styles[2 * store.nodeof 0 look.id].fields == 0 && (scroller ()).scrolly == -20 && ui.sent[int tail.id].n.scrolly == -20
++  assert store.nodes[store.nodeof 0 look.id].styled == 0 && (scroller ()).scrolly == -20 && ui.sent[int tail.id].n.scrolly == -20
+   print "ui_library: with every id taken a box that went out by a motion over a box that stays left that box and what is in it in the scene, though its id went to a new node, a box that began to scroll and to move two nodes past the ids showed all but two, and under a group that went before the puts a press's look was taken back and a box that follows its tail stayed where it was scrolled to\n"
+ }
