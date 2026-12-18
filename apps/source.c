@@ -811,27 +811,18 @@ static int compile_program(
         out_put(g->err, "source: checked program or active SDK changed\n");
         return 2;
     }
-    /* The executable reach pass marks the prog references in this
-     * binary only. Pinned targets have their own separately checked edges. */
-    for (uint32_t d = 1; d < g->ck->def_count; d++) {
-        if (!g->ck->defs[d].named && !g->ck->defs[d].binary)
-            continue;
-        uint8_t  kind = g->ck->defs[d].binary ? BUILD_CONTENT : BUILD_CODE;
-        uint32_t i = 0;
-        while (
-            i < job.meta.count
-            && (job.edges[i].kind != kind || memcmp(job.edges[i].hash, g->ck->program_hash[d], 32)))
-            i++;
-        if (i < job.meta.count)
-            continue;
-        if (i == BUILD_EDGES_MAX) {
-            out_put(g->err, "source: too many direct program dependencies\n");
-            return 2;
-        }
-        job.edges[i].kind = kind;
-        memcpy(job.edges[i].hash, g->ck->program_hash[d], 32);
-        job.meta.count++;
+    uint32_t targets[BUILD_EDGES_MAX];
+    uint32_t count = program_requirements(g->ck, targets, BUILD_EDGES_MAX);
+    if (count == UINT32_MAX) {
+        out_put(g->err, "source: too many direct program dependencies\n");
+        return 2;
     }
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t d = targets[i];
+        job.edges[i].kind = g->ck->defs[d].binary ? BUILD_CONTENT : BUILD_CODE;
+        memcpy(job.edges[i].hash, g->ck->program_hash[d], 32);
+    }
+    job.meta.count = count;
     if (link && (job.meta.count || declaration)) {
         out_put(
             g->err,
