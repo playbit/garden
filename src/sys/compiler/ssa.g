@@ -932,7 +932,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       put s boot
       put s (aggregate.literal f s p.direction)
       if !invoke f s p.ready 2 input.UNIT then return "entry call capacity"
-    } else if k == input.SPAWN_CELL || k == input.SPAWN_PROG then {
+    } else if k == input.SPAWN_CELL || k == input.SPAWN_PROG || k == input.SPAWN_PREPARED then {
       if !tasks.forkcell f s p op then return "cell spawn"
     } else if k == input.SPAWN then {
       if !tasks.start f s p pool op then return "coroutine spawn"

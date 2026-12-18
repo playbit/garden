@@ -255,6 +255,8 @@ enum share_result share_walk(
         return g->walk->missing ? SHARE_MISSING : SHARE_ERROR;
     if (graph_read_loaded(g, 0) != 0)
         return SHARE_ERROR;
+    /* Only the current program check can supply a member hash. */
+    memset(g->ck->program_hash, 0, g->ck->def_count * sizeof g->ck->program_hash[0]);
     uint32_t d = names_full(g->ck, name);
     if (!d || g->ck->defs[d].kind != D_FN || run_program(g->ck, g->passes, name, 1, NULL))
         return SHARE_ERROR;
