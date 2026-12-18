@@ -1372,7 +1372,7 @@ static bool codec(
 }
 
 static bool     record_roles(struct writer*, uint32_t, uint32_t*, bool*);
-static uint32_t message_schema(struct checker*, uint32_t, uint8_t*);
+static uint32_t message_schema(struct writer*, uint32_t, uint8_t*);
 
 /* A stale relative link is a sender-side fault. Check the entire
  * value, including live buffer lengths, before any transfer. Spawn
@@ -1390,7 +1390,7 @@ static bool outgoing(struct writer* w, const struct node* e, uint32_t t, int64_t
         for (uint32_t k = roles; k; k >>= 2)
             if ((k & 3) == 3)
                 return false;
-        len = message_schema(w->ck, t, schema);
+        len = message_schema(w, t, schema);
         target += (int64_t)roles * 65536;
     } else
         len = shape_write(w->ck, t, schema);
@@ -1436,11 +1436,14 @@ static bool byte_access(struct writer* w, const struct node* e, enum intrinsic o
 /* Wire capability fields are zero words. Write the shape for the
  * surrounding data, preserving optional tags and using those words
  * in place of handles. No schema or payload can mint a handle. */
-static uint32_t message_schema(struct checker* ck, uint32_t type, uint8_t* bytes) {
+static uint32_t message_schema(struct writer* w, uint32_t type, uint8_t* bytes) {
+    struct checker*    ck = w->ck;
+    uint8_t            checks[SCHEMA_BYTES_MAX] = { 0 };
+    uint32_t           used = 0;
     uint8_t            child[SCHEMA_BYTES_MAX];
     const struct node* nodes = ck->u->nodes;
     struct {
-        uint32_t next, start, count;
+        uint32_t next, start, count, offset;
     } path[SCHEMA_DEPTH_MAX] = { { .next = fields(ck, type) } };
     uint32_t n = 3, depth = 1;
     while (depth) {
@@ -1461,9 +1464,30 @@ static uint32_t message_schema(struct checker* ck, uint32_t type, uint8_t* bytes
         bytes[n++] = (uint8_t)name->len;
         memcpy(bytes + n, ck->u->src + name->off, name->len);
         n += name->len;
-        uint32_t t = field_type(ck, f);
+        uint32_t            t = field_type(ck, f);
+        const struct tinfo* info = tinfo_get(w->st, t, 0);
+        if (!info->align)
+            return 0;
+        uint32_t off = (path[d].offset + info->align - 1) & -info->align;
+        path[d].offset = off + info->size;
         bool     opt = ck->types[t].kind == TY_OPT;
         uint32_t kind = ck->types[opt ? ck->types[t].a : t].kind;
+        /* A transient byte enum has no persistent schema kind. Keep
+         * its offset and exact tag set before the ordinary schema. */
+        if (!opt && kind == TY_ENUM && enum_tag(ck, t) == TY_BYTE) {
+            if (off >= SYS_MSG_MAX || used + 35 > sizeof checks)
+                return 0;
+            checks[used] = 0xfe;
+            put16(checks + used + 1, (uint16_t)off);
+            for (uint32_t v = fields(ck, t); v; v = nodes[v].next) {
+                uint64_t tag = variant_tag(ck->u, v);
+                if (tag > 255 || nodes[v].a)
+                    return 0;
+                checks[used + 3 + tag / 8] |= 1u << (tag % 8);
+            }
+            used += 35;
+            t = TY_BYTE;
+        }
         if (kind == TY_WCHAN || kind == TY_RCHAN || kind == TY_CAP || kind == TY_CELL)
             t = opt ? type_new(ck, TY_OPT, TY_U64, 0) : TY_U64;
         uint32_t len = shape_write(ck, t, child);
@@ -1472,6 +1496,7 @@ static uint32_t message_schema(struct checker* ck, uint32_t type, uint8_t* bytes
                 return 0;
             path[depth].next = fields(ck, t);
             path[depth].start = n;
+            path[depth].offset = off;
             path[depth].count = 0;
             n += 3;
             ++depth;
@@ -1482,7 +1507,13 @@ static uint32_t message_schema(struct checker* ck, uint32_t type, uint8_t* bytes
         memcpy(bytes + n, child, len);
         n += len;
     }
-    return n;
+    if (used) {
+        if (n + used > SCHEMA_BYTES_MAX)
+            return 0;
+        memmove(bytes + used, bytes, n);
+        memcpy(bytes, checks, used);
+    }
+    return n + used;
 }
 
 static bool record_roles(struct writer* w, uint32_t type, uint32_t* shape, bool* checked) {
@@ -1593,7 +1624,7 @@ static bool record_message(
     if (packed && op != SELECT_RECORD)
         op = SEND_PACKED;
     if (!send && checked) {
-        uint32_t len = message_schema(ck, type, schema);
+        uint32_t len = message_schema(w, type, schema);
         if (!len || !text(w, e, MESSAGE_SCHEMA, STR, schema, len))
             return false;
         op = RECV_TYPED;
@@ -2998,7 +3029,10 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             /* A record send is the only enabled operation. Its value
              * is still evaluated before registration and may suspend. */
             unsigned k = ck->types[ck->types[inner].a].kind;
-            if (!a->b || (opt && k != TY_BOOL && k != TY_U32))
+            if (!a->b
+                || (opt && k != TY_BOOL && k != TY_U32
+                    && !((k == TY_REC || k == TY_ENUM) && fixed_message(w, ck->types[inner].a))
+                    && !byte_message(ck, ck->types[inner].a)))
                 return false;
             if (k == TY_WCHAN || k == TY_RCHAN)
                 ends[count] = k == TY_WCHAN ? 1 : 2;
@@ -3009,7 +3043,8 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             else if (byte_message(ck, ck->types[inner].a))
                 chunks[count] = wire_type(w, ck->types[inner].a);
             else if (
-                k == TY_REC || k == TY_BOOL || k == TY_U32 || sized_message(w, ck->types[inner].a))
+                k == TY_REC || k == TY_BOOL || k == TY_U32 || k == TY_ENUM
+                || sized_message(w, ck->types[inner].a))
                 payload = ck->types[inner].a;
             else
                 return false;
@@ -3020,6 +3055,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
         heads[count] = tmp;
         if (a->b) {
             enum kind elem = wire_type(w, ck->types[inner].a);
+            uint32_t  slot = opt && chunks[count] ? destination(w, a->b) : 0;
+            if (opt && chunks[count] && !slot)
+                return false;
             if (opt
                 && !(
                     record(w, a, LOCAL, wire_type(w, t), tmp, 0) && present(w, a, t)
@@ -3030,7 +3068,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 return false;
             if (opt
                 && !(
-                    record(w, a, ELSE, UNIT, 0, 0) && record(w, a, LITERAL, elem, 0, 0)
+                    record(w, a, ELSE, UNIT, 0, 0)
+                    && (elem >= AGGREGATE ? record(w, a, ZERO, elem, slot, 0)
+                                          : record(w, a, LITERAL, elem, 0, 0))
                     && record(w, a, END_IF, UNIT, 0, 0)))
                 return false;
             if (w->ids == LOCALS)

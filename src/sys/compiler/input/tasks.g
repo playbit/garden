@@ -224,7 +224,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     let ty = x.imm % TYPE_RADIX
     if !layout.valid t ty then return false
     let payload = t.types[ty]
-    if x.id == SELECT_RECORD && ty != BOOL && ty != U32 && payload.kind != layout.RECORD then return false
+    if x.id == SELECT_RECORD && ty != BOOL && ty != U32 && payload.kind != layout.RECORD && payload.kind != layout.VARIANT then return false
     if payload.flat && (x.id == POST_RECORD || x.id == SEND_RECORD || x.id == RECV_FLAT || x.id == SELECT_RECORD) then {
       if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty && !scalar ty || payload.size < 1 || payload.size > 4000 then return false
     } else {

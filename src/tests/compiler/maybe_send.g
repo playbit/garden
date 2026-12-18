@@ -4,6 +4,21 @@ type Ports = rec picked opt wchan u32, copies opt wchan bool
 
 global calls int
 
+type Action = enum#u32 Read#1 | Write#2
+
+global actions opt wchan Action
+global messages opt wchan arr byte
+
+fn deliver -> bool = select {
+  send messages (encode (pick ())) ok => ok
+  default => false
+}
+
+fn dispatch -> bool = select {
+  send actions Write ok => ok
+  default => false
+}
+
 fn pick -> u32 = {
   calls = calls + 1
   u32 42
@@ -30,5 +45,14 @@ fn main = {
     default => panic "full"
   }
   assert try recv b
+  assert !dispatch () && !deliver () && calls == 2
+  let sendaction, receiveaction = channel Action 1
+  actions = Some sendaction
+  assert dispatch () && try recv receiveaction == Write
+  let pushmsg, readmsg = channel arr byte 1
+  messages = Some pushmsg
+  assert deliver () && calls == 3
+  let bytes = try recv readmsg
+  assert try decode u32 bytes == 42
   print "optional send: " (try recv rx) "\n"
 }

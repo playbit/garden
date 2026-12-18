@@ -19,6 +19,20 @@ static void read_schema(const uint8_t* shape, uint32_t len, uint32_t size, int h
 }
 
 int64_t app_check_links(const uint8_t* src, const uint8_t* shape, uint32_t len, uint32_t size) {
+    /* Transient enum#byte fields have one 256-bit tag set per
+     * checked offset. They never enter the persistent schema. */
+    while (len && shape[0] == 0xfe) {
+        if (len <= 35)
+            return 0;
+        uint32_t off = shape[1] + 256u * shape[2];
+        if (off >= size)
+            return 0;
+        uint8_t tag = src[off];
+        if (!(shape[3 + tag / 8] & (1u << (tag % 8))))
+            return 0;
+        shape += 35;
+        len -= 35;
+    }
     read_schema(shape, len, size, 0);
     return schema_check(&parsed, src, size) == 0;
 }
@@ -71,13 +85,14 @@ int64_t app_decode(
     uint32_t             type) {
     static _Alignas(8) uint8_t snapshot[SYS_MSG_MAX];
     bool                       tags = shape[0] == 0xff;
-    if (!tags)
-        read_schema(shape, len, size, table != NULL);
+    if (table)
+        read_schema(shape, len, size, 1);
     if (table ? n >= size && n <= SYS_MSG_MAX : n == size) {
         void* copy = table ? snapshot : dst;
         memcpy(copy, bytes, n);
-        if (tags ? (!table && valid_tag(shape, len, copy, size))
-                 : schema_check(&parsed, copy, n) == 0)
+        if (table  ? schema_check(&parsed, copy, n) == 0
+            : tags ? valid_tag(shape, len, copy, size)
+                   : app_check_links(copy, shape, len, size))
         {
             if (table)
                 app_assign(table, type, dst, copy);
