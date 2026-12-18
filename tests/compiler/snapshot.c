@@ -1,0 +1,59 @@
+/* Freeze the existing Source pack records in one graph read transaction.
+ * Write the pinned source identity followed by the complete PACK payload. */
+#include "lang/graph_in.h"
+#include "lang/share.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int load(struct unit* u, void* dir) {
+    return tree_load(u, dir, 0);
+}
+
+static void report(void* arg, const char* bytes, uint32_t len) {
+    if (arg)
+        fwrite(bytes, 1, len, arg);
+}
+
+static int pack(struct graph* g, const char* name) {
+    uint8_t root[32];
+    if (graph_tree(g, "work", root))
+        return 1;
+    const uint8_t* hash = graph_model_source(g, name);
+    if (!hash)
+        return 1;
+    memcpy(root, hash, sizeof root);
+    char                   entry[DEF_STR_MAX];
+    struct share_inventory inv;
+    if (!graph_begin(g) || share_walk(g, root, &inv, entry) != SHARE_OK || strcmp(entry, name))
+        return graph_end(g, 1);
+    if (fwrite(root, 1, sizeof root, stdout) != sizeof root)
+        return graph_end(g, 1);
+    for (uint32_t i = 0; i < inv.count; i++) {
+        const struct share_entry* e = &inv.entries[i];
+        const uint8_t*            data;
+        if (share_lookup(g, e->hash, &data) != (int)e->size
+            || fwrite(&e->size, sizeof e->size, 1, stdout) != 1
+            || fwrite(data, 1, e->size, stdout) != e->size)
+            return graph_end(g, 1);
+    }
+    return graph_end(g, 0);
+}
+
+int main(int argc, char** argv) {
+    if (argc != 3)
+        return 2;
+    static struct kv    store;
+    static struct graph g;
+    struct out          out = { report, NULL }, err = { report, stderr };
+    char*               work = malloc(graph_work_bytes());
+    void*               blocks = calloc(64, KV_BLOCK_SIZE);
+    if (!work || !blocks || kv_open(&store, blocks, 1, 64, 1, 0))
+        return 2;
+    graph_attach(&g, &store, work, 1, &out, &err);
+    int status = graph_make(&g, (uint8_t[32]){ 1 }, 1) || graph_open(&g, "main", "work")
+              || graph_import(&g, "work", NULL, load, argv[1]) || pack(&g, argv[2]);
+    free(blocks);
+    free(work);
+    return status || fclose(stdout);
+}

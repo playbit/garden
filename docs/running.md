@@ -1430,6 +1430,11 @@ For the N8.1 lexer, run `python3 -Bu tests/compiler/lex.py` after `gmake`.
 Compare the C and native builds of the G scanner with `lang/lex.c`
 on raw files, invalid bytes and the source and token limits.
 The length prefixes in these fixtures belong to the test peer.
+Run `python3 -Bu tests/compiler/snapshot.py` to freeze complete
+[Source pack v2](source-pack.md) payloads from a disposable graph.
+Both builds of the reader check object hashes against the supplied root
+and locate the canonical texts, names and direct references. This checks
+record structure. Checking each binding against the source needs resolution.
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`

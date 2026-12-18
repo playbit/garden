@@ -41,6 +41,48 @@ fn check data str, tx wchan arr byte = {
   sendbytes tx out[0..size]
 }
 
+-- Return offsets into the original records. The host checks the views
+-- and the lexical boundaries of each definition independently.
+fn packed_source input str, tx wchan arr byte = {
+  use sys.compiler.lex
+  var s = sys.compiler.snapshot.create ()
+  let data = input[32..input.len]
+  var why = sys.compiler.snapshot.read s data input[0..32]
+  var header = arr 4 byte
+  var u = lex.Unit { }
+  if why.len == 0 then {
+    for d in s.definitions {
+      let text = s.objects[d.text]
+      why = lex.scan u data[text.start + 1..text.end]
+      if why.len != 0 then break
+    }
+  }
+  store header 0 (u32 why.len)
+  try send tx (copy header[0..4])
+  if why.len > 0 then {
+    try send tx (copy why)
+    return
+  }
+  let size = 8 + 32 * s.definitions.len
+  let mem = try memcreate ((size + 4095) / 4096 * 4096)
+  let out = try map mem
+  store out 0 (u32 s.root)
+  store out 4 (u32 u.tokens.len)
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    let p = 8 + i * 32
+    store out p (u32 s.objects[d.group].start)
+    store out (p + 4) (u32 d.index)
+    store out (p + 8) (u32 d.name)
+    store out (p + 12) (u32 d.end)
+    store out (p + 16) (u32 s.objects[d.text].start)
+    store out (p + 20) (u32 s.objects[d.text].end)
+    store out (p + 24) (u32 d.first)
+    store out (p + 28) (u32 d.count)
+  }
+  sendbytes tx out[0..size]
+}
+
 fn main port cap Mailbox = {
   let tx, rx = std.mailbox.split arr byte port
   var stream = direct_link.Input { rx = rx }
@@ -52,9 +94,14 @@ fn main port cap Mailbox = {
     if n == 0 then break
     assert n <= 16 * 1024 * 1024
     let mem = try memcreate ((n + 4095) / 4096 * 4096)
-    let bytes = try map mem
-    direct_link.read stream bytes[0..n]
-    check bytes[0..n] (clone tx)
+    {
+      let dst = try map mem
+      direct_link.read stream dst[0..n]
+    }
+    let frozen = clone mem
+    drop mem
+    let bytes = map slice byte frozen
+    if n >= 36 && load u32 bytes 0 == 0xffffffff then packed_source bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }
