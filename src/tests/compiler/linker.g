@@ -44,7 +44,7 @@ fn compile b str, target sys.compiler.input.Target, mode int, reply wchan arr by
   let d = c + int (load u32 b 12)
   let e = d + int (load u32 b 16)
   let f = e + int (load u32 b 20)
-  if f > b.len || limit > linker.BLOCK || b[24] > 1 then {
+  if f > b.len || limit > linker.PROGRAM_MAX || b[24] > 1 then {
     try send reply (copy "bad linker request")
     return
   }
@@ -62,7 +62,7 @@ fn compile b str, target sys.compiler.input.Target, mode int, reply wchan arr by
     return
   }
   var l = linker.Link { }
-  let mem = try memcreate linker.BLOCK
+  let mem = try memcreate linker.PROGRAM_MAX
   let dst = try map mem
   let meta = linker.Metadata { b[24] == 1, b[c..d], b[d..e], b[e..f] }
   let why = linker.flat l dst[0..limit] b[f..b.len] obj pool.bytes[0..pool.n] target b[a..c] meta

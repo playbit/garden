@@ -91,7 +91,7 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
             memcpy(&size, e->payload, 4);
             struct sys_mem_info info;
             void*               bytes = cell_mem_map((int64_t)e->caps[0], &info);
-            if (!size || size > 0x200000 || !bytes || size > info.size
+            if (!size || size > SYS_PROGRAM_SIZE_MAX || !bytes || size > info.size
                 || info.rights & SYS_RIGHT_WRITE)
                 return "invalid native result";
             memcpy(build_buffer + 32, bytes, size);

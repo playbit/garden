@@ -23,6 +23,7 @@ const ABS int = -1
 const BASE int = 0x40000000
 
 const BLOCK int = 0x200000
+const PROGRAM_MAX int = 0x400000
 const POOL int = 0x80000
 const MAX int = 511 * BLOCK - POOL
 
@@ -482,7 +483,7 @@ fn layout l ref Link, capacity int, meta Metadata -> int = {
     if kind == ASSETS && meta.assets.len != 0 then pos = rounded pos 4 + meta.assets.len
     if kind == PROGRAM then {
       if meta.program.len != 0 then pos = rounded pos 2 + meta.program.len
-      if pos > capacity || pos > BLOCK then return 0
+      if pos > capacity || pos > PROGRAM_MAX then return 0
       size = pos
     }
   }

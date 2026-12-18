@@ -19,6 +19,7 @@ DIR = BUILD / "linker"
 WEB = Path("_build/web/native")
 MAKE = hello.MAKE + ["-f", "tests/compiler/linker.mk"]
 BASE = 0x40000000
+PROGRAM_MAX = 0x400000
 
 
 def sections(data):
@@ -54,7 +55,7 @@ def bundle(files):
 
 
 def link(peer, target, source, objects, page, *, abi=False, stress=0, spaces=b"", assets=b"", program=b"", writer=0,
-         capacity=0x200000, error=None):
+         capacity=PROGRAM_MAX, error=None):
     header = struct.pack("<IIIIIIB", capacity, len(source), len(page), len(spaces), len(assets), len(program), writer)
     payload = header + source + page + spaces + assets + program + objects
     return test.request(peer, target, payload, mode=stress or (10 if abi else 11), error=error)
@@ -187,7 +188,7 @@ def invalid(peer, target, files, page):
     reject("native sections", bundle([*files, b""]))
     reject("bad ELF symbol", bundle([*files, files[-1]]))
     reject("invalid image size", capacity=64)
-    reject("bad linker request", capacity=0x200001)
+    reject("bad linker request", capacity=PROGRAM_MAX + 1)
     # Index zero stays empty. Hello contributes one native section.
     # Repeating an empty note changes no live bytes at the exact limit.
     limit = 1536
@@ -272,12 +273,12 @@ def invalid(peer, target, files, page):
     # Include alignment, trailer and zero-fill accounting at the
     # program catalog limit. Neither one more instruction nor one
     # byte less capacity may yield a truncated image.
-    room = 0x200000 - len(image)
+    room = PROGRAM_MAX - len(image)
     exact = grow_text(files, room)
     metadata = dict(spaces=spaces, assets=assets, program=program)
     large = link(peer, target, source, exact, page, **metadata)
-    assert len(large) == 0x200000 and large.endswith(assets + program)
-    assert struct.unpack_from("<Q", large, 8)[0] >= 2
+    assert len(large) == PROGRAM_MAX and large.endswith(assets + program)
+    assert struct.unpack_from("<Q", large, 8)[0] >= 3
     reject("invalid image size", exact, capacity=len(large) - 1, **metadata)
     reject("invalid image size", grow_text(files, room + 4), **metadata)
     print(rejected, "malformed inputs rejected and namespace rows, ordered assets and interface preserved")

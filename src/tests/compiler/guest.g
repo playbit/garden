@@ -44,7 +44,7 @@ fn compile data str, dst view byte -> int, str = {
 fn main job Job = {
   let b = map slice byte job.input
   var reply = clone job.reply
-  var output = try memcreate sys.compiler.linker.BLOCK
+  var output = try memcreate sys.compiler.linker.PROGRAM_MAX
   let n, why = compile b (try map output)
   if why.len > 0 then {
     try send reply (copy why)
