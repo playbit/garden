@@ -917,59 +917,64 @@ client goes away. [First-frame and first-icon measurements](measurements/ui-icon
 
 ### Outline collections
 
-**M4 target.** Draw [standard and custom icons](home.md#icons-as-outlines)
-through the same [contour painter](../src/std/paint.g) as text. Text
-keeps its shaping, metrics and weight selection. The compositor knows
-only outlines, their placement and ink. Start with a separate texture
-for a collection. Consider sharing the glyph cache only if alternating
-labels and icons measurably hurts batching.
+**M4 production design.** Draw [stock and application icons](home.md#icons-as-outlines)
+through the same [contour painter](../src/std/paint.g) and coverage shader
+as text. Give each immutable collection its own texture. Leave shaping,
+weight, metrics and the dynamic glyph cache alone. The [collection study](measurements/outline-collections.md)
+found no consistent frame saving from grouping alternating icons and
+labels. Preserve paint order. Revisit bindings only on evidence from
+a target GPU.
 
-Keep the first-use and lifetime rules above. Today's
-[host](../src/std/scene/host.g) counts each sender's retained objects
-against [192 slots](../src/std/scene/store.g), even for identical content.
-Three clients sending 71 resources each would need 213 slots. Send one
-collection per connection that uses the set. A single drawing is a
-collection of one.
+**One scene representation.** A single drawing is a collection of one.
+The [vector sender](../src/std/ui/vector.g) prepares it at word 2 and
+selects index 0. The [generator](shared-code.md#generated-data) packs a
+whole set the same way. Text and canvas can still use raw prepared paths
+internally.
 
-Run three experiments independently. Exchange an ordered sequence of
-shapes with a design box, padded bounds and the words returned by
-[`outline.prepare`](../src/std/outline.g) for each. Names and logical
-placement belong to the kit. This is an experiment fixture, with no
-decision yet on the stored or wire layout.
+- Start the 256-texel-wide RGBA8Unorm texture with N + 1 little-endian
+  u32 offsets in words from its start. The first is N + 1, so it also
+  gives the count. Consecutive offsets delimit one shape. A singleton
+  starts with `[2, end]`.
+- Pack the exact words from [outline.prepare](../src/std/outline.g)
+  back to back. Band and curve addresses stay relative to their own
+  shape. The last offset excludes padding. Zero-pad only the final
+  texture row and hash the entire padded image. Keep names, design
+  boxes and placement metadata in the kit.
+- Reuse the 192-byte node's `rowfirst` word for the zero-based OUTLINE
+  index. Keep its GLYPH_RUN meaning and require zero elsewhere.
+  The node supplies rectangle and ink. The 56-byte descriptor, painter
+  and shader need no icon fields. [Protocol cutover](m4.md#outline-and-state-changes)
 
-1. **Artwork.** Convert filled contours to lines and quadratic curves
-   during generation. Preserve holes and margins. Normalize strokes,
-   masks and clips before conversion. Identify missing and gradient
-   artwork explicitly. Compare [compact and prepared blobs](shared-code.md#generated-data)
-   using the same shapes. Render through existing single outlines first.
-   Inspect thin strokes, fractional positions and hover colours at 1×,
-   1.5×, 2× and 4×, plus large icons. Compare against the raster originals.
-   Keep SVG parsing and font construction out of the running program.
-2. **Collection.** Start with the [geometry sample](measurements/icon-outlines.md)
-   or synthetic shapes. Pack prepared words
-   consecutively, rounding only the final texture row. Admit one bounded
-   directory, validating each range, each shape's own bands and the
-   collection as a whole. Keep the per-shape limits. Check that a node's
-   index belongs to a resource its scene holds. Pass the resolved word
-   offset to `paint.contour`, which already accepts it. Exercise refusal,
-   repeated descriptions, mid-frame flushes, replacement and last release
-   in local Home and remote clients. Compare bindings, draws, frame times
-   and actual retained bytes on a dense file list and a mixed desktop.
-3. **Interaction.** Use today's single outlines to test hover and press
-   ink with the same colour override as text. Preserve press precedence,
-   quiet input, transitions, clearing an override and explicit transparent
-   ink. Verify all producers before removing the
-   [source override](m4.md#outline-and-state-changes).
-   Its 16-byte rectangle occurs in 57,344 store styles (896 KiB)
-   and in 8,194 looks and 8,192 outgoing states per kit (about 256 KiB).
-   [Record layouts, allocation and touched pages](measurements/scene-ink.md)
+**Admission and lifetime.** Follow the [first-use order](#icons-on-first-use)
+for one collection per connection. Install locally or send before the
+first referring put, even across a partial present. Keep the name when
+a frame omits the icons. Release the sender's pending handle at final
+acknowledgement. A reachable but unused set costs no allocation or traffic.
 
-Adopt the collection only after comparing appearance, first-use work,
-resource limits and total cost with [today's path](measurements/ui-icons.md).
-Keep the no-icon case free of icon data when unreachable and free of
-allocation and traffic when unused. Demonstrate all required artwork
-before deleting the raster generator, runs, decoder and paired tiles.
-Retire source overrides separately after their last caller moves.
+1. Validate dimensions and byte limits before mapping. Snapshot remote
+   bytes and check every sender's hash. Bound both count and total work.
+   Start with the tested 1–256 shapes and per-path limits. Check directory
+   fit before reading offsets, strictly increasing ranges, exact band
+   consumption within each slice and canonical final padding. Reject
+   cross-shape references, extra rows and out-of-range indices.
+2. Validate geometry once per immutable entry. Share one binding and
+   upload for identical content and descriptor. Keep independent sender
+   holds, slot and byte charges. Check ownership, kind and index before
+   replacing a node. Drop the temporary geometry mapping after upload.
+3. Resolve the offset when placing a row. Snapshot the binding and offset
+   together so an old frame survives sender departure and slot reuse.
+   Retire through ordinary last release and last use. The study fit the
+   directory in existing resource metadata and the offset beside a
+   narrowed resource index without growing either snapshot buffer.
+
+**Acceptance.** Compare complete artwork against [today's atlas](measurements/ui-icons.md)
+in local Home and remote clients. Include a dense file list, a mixed
+desktop, no icons, late first use, repeated descriptions, size and ink
+changes, two senders, release in either order, reacquisition and a stale
+snapshot. Check identical pixels against individual outlines. Report
+slot use, mapped and uploaded bytes, binds, draws, first submission,
+acknowledgement and warm frame time separately. The [41-shape trial](measurements/outline-collections.md)
+used placeholders in Home and cannot establish full-set quality or cost.
 
 ## 4) What it costs
 

@@ -57,15 +57,26 @@ loader also carry a public catalog. A dedicated installation can omit
 unused assets. [World Text and its GPU](measurements/generated-ui-data.md)
 run with only Inter and the outline shader.
 
-For [outline icons](scene.md#outline-collections), compare compact
-quadratic contours prepared on [first use](scene.md#icons-on-first-use)
-with a blob prepared by the same G code at generation time. Prefer the
-latter if the saved work justifies the retained bytes. Count the directory,
-placement data, catalog, client code, preparation, verification and GPU
-upload. The [initial geometry sample](measurements/icon-outlines.md)
-covers only part of the artwork. Keep the chosen representation an
-ordinary reachable asset. Change its ID with its bytes and reopen old
-and new selections independently offline.
+**M4 and A9 target.** Generate [outline collections](scene.md#outline-collections)
+once with Garden's [G preparation code](../src/std/outline.g). Convert
+normalized closed SVG fills to lines and quadratics offline. Preserve
+winding, holes, frame origins and optical margins. Bound cubic conversion
+error as in the [geometry study](measurements/icon-outlines.md). Use the
+floating-point control unless a reproducible benefit justifies another
+rounding step. Publish the packed geometry as one reachable blob with
+its matching G names, design box and per-shape padded bounds.
+
+[The same 36 drawings](measurements/icon-art.md) cost more stored bytes
+prepared than as compact paths, but saved first-use work and client code.
+Ship only the prepared representation. A display-only client should
+reach neither the SVG reader nor the path builder through an icon call.
+An app using only its own symbols can omit the stock collection.
+
+Regenerate when the prepared layout changes. Check reproducible bytes
+and IDs, and count metadata, selected catalog and linked clients with
+the final artwork. Reopen old and new selections independently offline.
+Remove the raster generator and decoder with the [kit switch](home.md#icons-as-outlines).
+Retained programs keep their own dependencies.
 
 ### Reuse between revisions
 
