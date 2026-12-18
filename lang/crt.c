@@ -93,7 +93,6 @@ static void rt_tables(struct emitter* em) {
         "#define G_CHANNEL_CAPS %u\n"
         "#define G_MAILBOX_GRANTS %u\n"
         "#define G_PREFETCH_BYTES %s\n"
-        "#define G_PADDED %u\n"
         "#define G_CONTROL_TAG %u\n"
         "#define G_REPLICA_CHANGES %u\n"
         "#define G_PACKET_TAG %u\n"
@@ -110,7 +109,6 @@ static void rt_tables(struct emitter* em) {
         (unsigned)em->channel_caps,
         (unsigned)em->mailbox_grants,
         em->prefetch ? "(SYS_CQ_ENTRIES * SYS_PAGE_SIZE)" : "0",
-        (unsigned)em->padded,
         em->control_tag,
         em->changes_tag,
         em->packet_tag,
@@ -219,10 +217,6 @@ static void rt_tables(struct emitter* em) {
         "    uint8_t  strict, malformed; /* checked input wakes on malformed messages */\n"
         "#if G_CONTROL_TAG\n"
         "    uint8_t replica; /* reader using the native KVR handoff */\n"
-        "#endif\n"
-        "#if G_PADDED\n"
-        "    uint32_t full_kind; /* first little-endian word of the full-length record */\n"
-        "    uint16_t prefix; /* short wire length; UINT16_MAX once ordinary delivery began */\n"
         "#endif\n"
         "    uint8_t  closed_r; /* Bedrock said no sender is left and the queue is drained */\n"
         "    uint32_t receiver; /* cell-local identity shared by live aliases */\n"

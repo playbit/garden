@@ -151,7 +151,6 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.MAIL_SUBMIT] = object.symbol obj "app_mail_submit"
   p.builtin[input.MAIL_MANY] = object.symbol obj "app_mail_many"
   p.builtin[input.MAIL_SHARE] = object.symbol obj "app_mail_share"
-  p.builtin[input.MAIL_PADDED] = object.symbol obj "app_mail_padded"
   p.builtin[input.MAIL_VALID] = object.symbol obj "app_mail_valid"
   p.builtin[input.RECV_PACKET] = object.symbol obj "app_recv_packet"
   p.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"

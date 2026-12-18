@@ -424,7 +424,6 @@ def output(log, expected, main_bounds=None, *, control=False):
     starts = {
         "snap_roots: first child sees 1, second child sees 2": ("chess", "chess2"),
         "mail_batch: checked inputs and each buffered, pending, full and closed send": (2,),
-        "mailprefix: exactly two record sizes, zero extension and checked attachments": (2,),
         "mail_prefetch: maximum byte window and queued reply with Memory, in both orders":
             (2, 2, 3) if control else (4, 4, 5),
         "child: 42": (2, 3),
@@ -538,7 +537,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                     assert end[2] == child_ends[i], text
                 elif expected[0].startswith("cells: buffered") and seen[i] == 6:
                     assert end[2] is None, text
-                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", "mail_prefetch:", "mail_batch:", "mailprefix:")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", "mail_prefetch:", "mail_batch:")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts == ("vault",):
                     assert end[2] is None, text

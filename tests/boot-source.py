@@ -16,6 +16,8 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+from desktop.recovery import HOME, show_home
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 HEX = r"[0-9a-f]{64}"
@@ -427,7 +429,7 @@ fn finish = {
         platform = tree / "sys/platform.g"
         # Force an installed range access on the mounted desktop. An empty
         # descriptor alone also returns zero bytes, but never reaches fs.
-        home = tree / "sys/home.g"
+        home = tree / "sys/home/drawings.g"
         home.write_text(home.read_text().replace("  let boot, control, ready, display, model = receive start",
             '  print "G4 font bytes " std.text.noto.FONT.len "\\n"\n'
             '  let boot, control, ready, display, model = receive start'))
@@ -489,7 +491,7 @@ fn finish = {
                         raise RuntimeError(console.read_text()[-3000:])
                     time.sleep(.05)
                 cells = garden("cells")
-                home = re.search(r"cell (\d+): /garden/_build/apps/home\.g\.bin, .*holds the Display", cells)
+                home = re.search(rf"cell (\d+): {re.escape(HOME)}, .*holds the Display", cells)
                 gateway = re.search(r"cell (\d+): #gateway,", cells)
                 assert home and gateway, cells
                 # Only the filesystem and display can be restarted. The
@@ -501,6 +503,7 @@ fn finish = {
                 grants = garden("caps", gateway[1])
                 assert "Instance READ," in grants and "Input WRITE," in grants, grants
                 assert "Instance" not in garden("caps", home[1])
+                show_home(garden)
                 while True:
                     scene = garden("tree")
                     row = re.search(rf'cell/{home[1]}/node/.* visible ([\d.]+),([\d.]+) .*"#gateway"', scene)
@@ -559,8 +562,8 @@ fn finish = {
         # the final Left redraws the field with the complete draft.
         # Give the compositor a cursor-only frame before the UI starts.
         # That frame must not release the root's readiness send.
-        home = tree / "sys/home.g"
-        home.write_text(home.read_text().replace('  toggle SOURCEROW',
+        window = tree / "sys/home.g"
+        window.write_text(window.read_text().replace('  toggle SOURCEROW',
             '  select { until (monotime () + 1200000000) => print "G4 Home: drawing\\n" }\n'
             '  toggle SOURCEROW', 1))
         sidebar = tree / "sys/home/sidebar.g"
