@@ -437,6 +437,7 @@ fn entryrow level int, e int = {
 -- whether it differs from main.
 fn threadpage t int = {
   use std.ui
+  data.wantcells ()
   let th = data.threads[t]
   let sh = data.shown[t]
   let n = data.changecount t
@@ -787,6 +788,7 @@ fn inspector e int = {
 -- program at this revision shows a pending start.
 fn running e int = {
   use std.ui
+  data.wantcells ()
   var full = data.fullname (programof e)
   data.add128 (ref full) ".main"
   var pending = false

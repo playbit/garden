@@ -199,7 +199,13 @@ type AskStart = rec
 const CLIENT u32 = 1
 
 fn ping g ref Gateway, n u64 -> bool = send g.out (encode AskPing { kind = MsgPing, size = 8, n = n })
-fn cells g ref Gateway -> bool = send g.out (encode Ask { kind = MsgCells })
+
+-- Home still needs window arrivals while the running list is closed.
+fn cells g ref Gateway, all bool -> bool = {
+  if all then return send g.out (encode Ask { kind = MsgCells })
+  send g.out (encode AskCell { MsgCells, 4, u32 instance.ARM_CLIENTS })
+}
+
 fn caps g ref Gateway, cell u32 -> bool = send g.out (encode AskCell { kind = MsgCaps, size = 4, cell = cell })
 fn celllog g ref Gateway, cell u32, incarnation u64 -> bool = send g.out (encode AskTarget { kind = MsgLog, size = 16, cell = cell, incarnation = incarnation })
 fn spaces g ref Gateway -> bool = send g.out (encode Ask { kind = MsgSpaces })
@@ -427,8 +433,8 @@ fn asked m str -> opt Asked = {
 }
 
 -- What the gateway tells the home unasked, between the answers to its
--- requests (cell/agent.h, AGENT_CELLS_CHANGED): the cells changed, a cell
--- started through the gateway or one ended; or a source operation of the
+-- requests (cell/agent.h, AGENT_CELLS_CHANGED): the live list may be
+-- stale, or a source operation of the
 -- agent port's wrote the graph at where, a ref or a session, empty when it
 -- wrote at more than one before the home took the news.
 type Told = enum Cells | Source where arr byte | ShareChanged

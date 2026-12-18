@@ -16,3 +16,8 @@ boots under varying VM load measured 1,502 → 5,451 and 2,219 ns synchronous
 and 8 → 7 and 10 ns batched.
 
 - [Dec 18, native select](../native-select.md#hello-control)
+
+On the M5 Max with live Cell inspection, medians over three pairs were
+1,745 → 1,710 ns synchronous and 9 → 9 ns batched under high host load.
+
+- [Dec 18, live Cell inspection](../live-cells.md#hello-control)

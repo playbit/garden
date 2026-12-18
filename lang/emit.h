@@ -212,7 +212,7 @@ struct emitter {
     bool     prefetch;                    /* the program calls std.mailbox.prefetch */
     uint32_t packet_tag, packet_send_tag; /* std.mailbox.packets: inbound value and byte writer */
     uint32_t control_tag;                 /* local KVR handoff input */
-    uint32_t changes_tag;                 /* std.replica.changes, one pending wake */
+    uint32_t changes_tag;                 /* std.instance.changes, one pending wake */
     uint32_t inputs_tag;                  /* the same of its std.input.events T */
     uint32_t inputs_type;
     uint8_t  cross_open; /* a type being computed met one still open (lang/cmsg.c) */

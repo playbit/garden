@@ -185,9 +185,7 @@ struct agent_target {
  * what it shows. An event finds no room when what the home was sent
  * before is not all taken: it is owed and sent once it is, and two of a
  * kind owed are one. The port never gets them. */
-#define AGENT_CELLS_CHANGED 121  /* no payload: a cell started, paused or resumed through */
-                                 /* the gateway, or one that init started ended (its */
-                                 /* EXITED): ask for the cells */
+#define AGENT_CELLS_CHANGED  121 /* no payload: Home's live CELLS scan may be stale */
 #define AGENT_SOURCE_CHANGED 122 /* a struct agent_source_changed: a source operation from */
                                  /* the port wrote the graph and ended with status 0 or 3 */
 #define AGENT_STARTED       126  /* struct agent_target: START returned this exact cell */

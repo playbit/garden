@@ -1025,6 +1025,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.instance.start0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Start a parameterless program with its own budget and Spaces. |
 | `std.instance.start instance label binary size assets budget heap data argument` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
 | `std.instance.stop instance index incarnation` | `int` | With Instance WRITE, request termination of that exact incarnation. Returns zero or a negative error. A zero or stale incarnation is refused. |
+| `std.instance.changes ()` | `rchan bool` | One coalesced wake for [armed inspection](m6.md#observing-the-live-cell-list). Also carries the raw replicator’s [Space changes](kvr.md#discover-committed-stores). |
 | `std.instance.inspect instance what which offset page` | `int` | With READ, fill a mutable byte view in cell RAM according to the selector in `cell/sys.h`. CELLS, CAPS and SPACES return record counts, DISPLAY returns rows, and LOG returns bytes. Refusal returns a Bedrock error. |
 | `std.input.write input records` | `int` | With WRITE, submit up to 64 consecutive 240-byte input records in cell RAM. Return the accepted count or a Bedrock error. |
 | `std.input.events T` | `rchan T` | Input events while the cell holds an Input capability with READ. `T` has the 240-byte `sys_input` layout. |

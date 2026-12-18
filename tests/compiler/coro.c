@@ -1103,7 +1103,7 @@ int64_t app_input_events(int64_t start) {
     return event_reader(&inputs, data, sizeof(struct sys_input), SYS_INPUT_QUEUE, start);
 }
 
-int64_t app_replica_changes(int64_t start) {
+int64_t app_instance_changes(int64_t start) {
     /* A second change before the reader runs is coalesced below. */
     return event_reader(&changes, NULL, 1, 2, start);
 }
@@ -1283,7 +1283,10 @@ static void channel_event(const struct sys_event* e) {
     uint64_t word = 0;
     if (e->size == sizeof word)
         memcpy(&word, e->payload, sizeof word);
-    if (changes.reader && (e->kind == SYS_EVENT_SPACES || e->kind == SYS_EVENT_REVISION)) {
+    if (changes.reader
+        && (e->kind == SYS_EVENT_CELLS || e->kind == SYS_EVENT_SPACES
+            || e->kind == SYS_EVENT_REVISION))
+    {
         if (e->kind == SYS_EVENT_REVISION && !cell_replica_revision((int64_t)word))
             return;
         if (!channels[index_of(changes.reader)].stored) {

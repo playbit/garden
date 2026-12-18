@@ -216,7 +216,6 @@ fn event state ref State, b ref Boot, port ref Output = {
     } else panic "gateway: missing Home writer"
   } else if b.kind == u32 BootExited then {
     emit port EXITED (encode Exited { b.cell, b.flags & 3, b.code, b.path, b.fullinc })
-    home.cells ()
   } else panic "gateway: unexpected boot message"
 }
 
@@ -240,6 +239,7 @@ fn writehome tx wchan T, input rchan arr byte, ack wchan bool -> int = {
 -- Each port message holds at most 4,000 bytes. Earlier messages in
 -- this batch cannot finish the record, even if Home takes a turn.
 fn run state ref State, port ref Output, reader opt rchan arr byte = {
+  let changes = std.instance.changes ()
   var paused = Inputs { }
   state.inputs.agent = reader
   loop {
@@ -271,6 +271,7 @@ fn run state ref State, port ref Output, reader opt rchan arr byte = {
         var b = try msg
         event state b port
       }
+      recv changes wake => if try wake then home.cells ()
       recv state.written result => if let sent = result then {
         state.busy = false
         if !sent then closehome state port

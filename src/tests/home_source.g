@@ -37,8 +37,8 @@ fn main = {
   real.finish 0
   assert data.isprogram (home.look.num prefix 227)
   assert data.isprogram "apps.gardenap"
-  assert real.nasks == 1 && real.asks[0].kind == real.AskCells
   real.pump (ref gateway)
+  assert real.nasks == 1 && real.asks[0].kind == real.AskCells
   real.cell ap
   real.finish 0
   assert data.same data.cells[0].program "apps.gardenap.main"
@@ -68,6 +68,7 @@ fn main = {
   aliaslinks ()
   fragmented ()
   replacement ()
+  stopping ()
   runtimebuilt ()
   launches ()
   availability ()
@@ -143,6 +144,25 @@ fn replacement = {
   assert try recv (try ack)
   gateway.closehome state port
   drop grants
+}
+
+-- An accepted stop can still be present on the next page. A replacement
+-- at the same index completes observation of the old incarnation.
+fn stopping = {
+  use sys.home.data sys.home sys.home.real
+  data.acting = 7
+  data.actinginc = 41
+  data.action = data.Ending
+  data.acted 7
+  real.nfresh = 0
+  real.cell { index = 7, state = std.gateway.Waiting, incarnation = 41 }
+  real.cells 1
+  assert data.acting == 7 && data.ended < 0
+  real.nfresh = 0
+  real.stillrunning = false
+  real.cell { index = 7, state = std.gateway.Waiting, incarnation = 42 }
+  real.cells 1
+  assert data.acting < 0 && data.ended == 7 && data.endedinc == 41
 }
 
 -- Both links may build a runtime. Only management can choose a cell to restart.

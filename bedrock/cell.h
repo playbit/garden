@@ -269,6 +269,9 @@ struct cell {
     uint32_t       owner_slots;
     bool           has_owner_exit;
     struct vm_exit owner_exit;
+    /* Only armed CELLS readers are linked. A pending wake waits here for CQ room. */
+    struct cell* inspect_next;
+    enum { CELLS_IDLE, CELLS_ALL, CELLS_CLIENTS, CELLS_PENDING } cells;
     /* One raw discovery scan. PENDING survives a full completion queue. */
     enum { SPACES_IDLE, SPACES_ARMED, SPACES_PENDING } spaces;
     /* The queue of a delivery (bedrock/mailbox.c, mailbox_deliver), under the lock: whether

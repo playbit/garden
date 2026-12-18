@@ -1,8 +1,9 @@
 -- The inspector belongs to Home. A client's picture belongs in its own window.
 fn view id int = {
+  data.wantcells ()
   data.wantcell id
   let c = selectedrow ()
-  if c < 0 && data.ended == id then {
+  if c < 0 && data.ended == id && data.endedinc == selinc then {
     data.ended = -1
     if placeat > 0 then {
       placeat = placeat - 1
@@ -144,7 +145,7 @@ fn toolbar c int = {
   let cell = data.cells[c]
   let paused = cell.state == data.Paused
   let controls = data.management && !cell.role
-  let busy = data.acting == cell.id
+  let busy = data.acting == cell.id && data.actinginc == cell.incarnation
   var over = 0
   ui.box { row = true, w = ui.FILL, h = 40, padx = 4, across = ui.Center } {
     ui.rect { w = 4 }

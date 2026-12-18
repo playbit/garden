@@ -146,6 +146,7 @@ fn machine m int = {
 -- the table's order (from the gateway, which gives no parent, one level): a walk with a stack of the rows still to draw, each
 -- an index of data.cells and its level.
 fn cells m int = {
+  data.wantcells ()
   var stack = arr 64 int
   var levels = arr 64 int
   var n = 0

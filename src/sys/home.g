@@ -311,7 +311,9 @@ fn screen = {
     ui.grabbing = false
   }
   data.wantthreads ()
-  data.wantcells ()
+  if !data.live && data.nmachines == 0 then sample.instances ()
+  let previous = data.showingcells
+  data.showingcells = false
   data.landings ()
   reread ()
   pursue ()
@@ -327,6 +329,7 @@ fn screen = {
   }
   if (modal || hadmodal) && !dialog () then frame.focus (frame.front ())
   hadmodal = dialog ()
+  if previous != data.showingcells then data.cellsagain ()
 }
 
 -- The compositor directs pointer focus. Home explicitly focuses a client
@@ -396,6 +399,7 @@ fn overview = {
     } else if selected == PageMachine then {
       ui.title data.machines[selmachine].name look.BLACK
       if !data.live || data.machines[selmachine].here then {
+        data.wantcells ()
         for i in 0..data.ncells {
           if data.cells[i].machine == selmachine && look.link (200 + i) data.cells[i].label look.BLACK then selectcell data.cells[i].id
         }

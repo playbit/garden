@@ -64,23 +64,14 @@ global cells arr 64 Cell = arr 64 Cell
 global ncells int = 0
 global cellsstate LoadState = Unasked
 
--- The machines and their cells, asked for, and asked again when an ask
--- the queue of requests had no room for is owed (cellsowed).
-fn wantcells = {
-  if !live then {
-    if nmachines == 0 then sample.instances ()
-  } else if (cellsstate == Unasked || cellsowed) && real.ask real.AskCells 0 "" then {
-    if cellsstate == Unasked then cellsstate = Asked
-    cellsowed = false
-  }
-}
+-- Each description marks the views that need more than window arrivals.
+-- Changing scope requires a fresh page zero, even on a quiet desktop.
+global showingcells bool
 
--- The cells asked for again: after a stop, when Instances is pressed, and
--- when the gateway tells that they changed (sys.home.real, told); owed
--- while the queue has no room, and asked by wantcells once it has.
-fn cellsagain = if live && !real.ask real.AskCells 0 "" then cellsowed = true
+global cellsowed bool
 
-global cellsowed bool = false
+fn wantcells = { showingcells = true }
+fn cellsagain = { cellsowed = true }
 
 fn cellindex id int -> int = {
   for i in 0..ncells { if cells[i].id == id then return i }
@@ -847,12 +838,15 @@ fn reload id int, atmain bool = {
 type CellAction = enum#u32 NoAction#0 | Pausing#1 | Resuming#2 | Ending#3
 
 global acting int = -1
+global actinginc u64
 global action CellAction = NoAction
 global actout bool = false
 
 -- The cell a Terminate or a Stop ended: its page, once its row is gone,
 -- goes back to where it came from (sys.home.cell, view).
 global ended int = -1
+
+global endedinc u64
 
 -- The cells init refused a pause, a resume or a stop of as a role: no
 -- record tells the gateway, the source cell or the GPU's cell apart, so
@@ -885,6 +879,7 @@ fn act id int, what CellAction = {
   if live then {
     if !real.queuecell (if what == Pausing then real.AskPause else if what == Resuming then real.AskResume else real.AskStop) id cells[i].incarnation then return
     acting = id
+    actinginc = cells[i].incarnation
     action = what
     actout = true
     return
@@ -918,7 +913,6 @@ fn refused id int, role bool = {
 
 fn acted id int = {
   if acting == id then actout = false
-  if acting == id && action == Ending then ended = id
   cellsagain ()
 }
 

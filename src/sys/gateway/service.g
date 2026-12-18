@@ -187,7 +187,6 @@ fn handle state ref gateway.State, out ref Output, kind u32, payload str -> bool
     }
     let op = if kind == u32 gateway.MsgStop then INIT_STOP else if kind == u32 gateway.MsgPause then INIT_PAUSE else INIT_RESUME
     let r = ask state out { kind = op, cell = u64 cell, incarnation = generation } ""
-    if kind != u32 gateway.MsgStop && r.result == 0 then home.cells ()
     done out kind r.result
     return true
   }

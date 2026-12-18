@@ -11,6 +11,15 @@ const SPACES u32 = 3
 const DISPLAY u32 = 4
 const LOG u32 = 5
 
+-- Arm page zero of CELLS for all live cells or just display clients.
+const ARM_CELLS u64 = 1
+
+const ARM_CLIENTS u64 = 2
+
+-- One coalesced wake per reader. Consume before the next armed scan.
+-- The raw replicator also receives SPACES and its selected REVISION here.
+fn changes -> rchan bool
+
 -- The 16 bytes of this Garden's store identity in peer byte order.
 fn identity -> arr 16 byte
 

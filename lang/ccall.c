@@ -924,7 +924,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         eline(em, "memcpy(&%s, g_boot->identity, 16);", out);
         return;
     }
-    if (!strcmp(bi->name, "std.replica.changes")) {
+    if (!strcmp(bi->name, "std.instance.changes")) {
         em->changes_tag = msg_tag(em, TY_BOOL);
         temp_init(em, ntype(em, n), "g_changes_chan", out);
         return;

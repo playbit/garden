@@ -270,7 +270,7 @@ const REPLICA_IDENTIFY int = 194
 const REPLICA_RESTRICT int = 195
 const REPLICA_SELECTED int = 196
 const REPLICA_UNWATCH int = 197
-const REPLICA_CHANGES int = 198
+const INSTANCE_CHANGES int = 198
 const SPACE_READ int = 199
 const SPACE_WRITE int = 200
 const CACHE_READ int = 201
@@ -558,7 +558,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     s.height = s.height - 1
     return true
   }
-  if id >= KVTS_RESET && id <= KVTS_FEED || id >= KVTS_CANCEL && id <= REPLICA_CHANGES then {
+  if id >= KVTS_RESET && id <= KVTS_FEED || id >= KVTS_CANCEL && id <= INSTANCE_CHANGES then {
     if !record.session s p.table x then return false
     p.builtin[id] = -1
     if x.ty != UNIT then {

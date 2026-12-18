@@ -94,19 +94,29 @@ fn listing state ref State, out ref Output, kind u32, which u64 = {
     stride = 64
     index = 36
   }
+  let live = selector == instance.CELLS && out.homeGeneration != 0
+  var arm = if live then which else u64 0
   var next = u64 0
   var total = 0
   loop {
     if next > 0xffffffff then break
-    let n = if selector == instance.CAPS then inspect state selector which next page else inspect state selector next 0 page
+    let n = if selector == instance.CAPS then inspect state selector which next page else inspect state selector next arm page
+    arm = 0
     if n <= 0 then {
       if n < 0 then total = n
       break
     }
     assert n <= page.len / stride
-    for i in 0..n { emit out reply page[i * stride..(i + 1) * stride] }
+    for i in 0..n {
+      let row = page[i * stride..(i + 1) * stride]
+      if live then {
+        let status = load u32 row 4
+        if status == u32 gateway.Free || status == u32 gateway.Exited then continue
+      }
+      emit out reply row
+      total = total + 1
+    }
     next = u64 (load u32 page ((n - 1) * stride + index)) + 1
-    total = total + n
   }
   done out kind total
 }
@@ -243,7 +253,7 @@ fn capture state ref State, out ref Output, kind u32, rect Rect = {
 }
 
 fn handle state ref State, out ref Output, kind u32, payload str -> bool = {
-  use std.gateway
+  use std.gateway std.instance
   let n = payload.len
   if kind == INPUT then {
     if n == 0 || n % 240 != 0 || n / 240 > 64 then bad out kind (u32 n) gateway.ErrorSize else {
@@ -255,7 +265,13 @@ fn handle state ref State, out ref Output, kind u32, payload str -> bool = {
       }
       done out kind result
     }
-  } else if kind == u32 gateway.MsgCells || kind == u32 gateway.MsgSpaces then {
+  } else if kind == u32 gateway.MsgCells then {
+    if n == 0 then {
+      listing state out kind instance.ARM_CELLS
+    } else if out.homeGeneration != 0 && n == 4 && load u32 payload 0 == u32 instance.ARM_CLIENTS then {
+      listing state out kind instance.ARM_CLIENTS
+    } else bad out kind (u32 n) gateway.ErrorSize
+  } else if kind == u32 gateway.MsgSpaces then {
     if n == 0 then listing state out kind 0 else bad out kind (u32 n) gateway.ErrorSize
   } else if kind == u32 gateway.MsgCaps then {
     if n == 4 then listing state out kind (u64 (load u32 payload 0)) else bad out kind (u32 n) gateway.ErrorSize
@@ -265,7 +281,7 @@ fn handle state ref State, out ref Output, kind u32, payload str -> bool = {
     if n == 8 then capture state out kind (try decode Rect payload) else bad out kind (u32 n) gateway.ErrorSize
   } else if kind == u32 gateway.MsgLog then {
     if n != 16 then bad out kind (u32 n) gateway.ErrorSize else {
-      let result = if load u32 payload 4 != 0 then INVALID else inspect state std.instance.LOG (u64 (load u32 payload 0)) (load u64 payload 8) page
+      let result = if load u32 payload 4 != 0 then INVALID else inspect state instance.LOG (u64 (load u32 payload 0)) (load u64 payload 8) page
       if result >= 0 then emit out (u32 gateway.MsgLogData) page[0..result]
       done out kind result
     }

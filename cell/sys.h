@@ -470,6 +470,12 @@
 #define SYS_SPACE_OPEN_HEAP          1
 #define SYS_SPACE_OPEN_DEFAULT_STORE 2
 
+/* CELLS, f on page zero only. One empty CELLS event on the next
+ * start, exit, pause or resume, for all cells or only display clients.
+ * Consume before rearming. Ordinary reads leave the arm alone. */
+#define SYS_INSPECT_ARM_CELLS   1
+#define SYS_INSPECT_ARM_CLIENTS 2
+
 /* SPACES, f on page zero only, raw replicator only. Arm one SPACES
  * event for a visible ID or generation change, or the last hold of a
  * Space whose WRITE map was refused for conflicting grants. Consume it
@@ -897,8 +903,8 @@
                                    /* start from, for CAPS the cell's index, for */
                                    /* DISPLAY a rectangle, for LOG a cell. For   */
                                    /* CAPS, f is the first slot. For LOG, f is   */
-                                   /* the exact incarnation. For SPACES, f may   */
-                                   /* be SYS_INSPECT_ARM_SPACES. Else 0. As many */
+                                   /* the exact incarnation. CELLS and SPACES    */
+                                   /* may arm on page zero. Else 0. As many      */
                                    /* whole records as fit, in the order of their*/
                                    /* indices (docs/m6.md 6). result = their     */
                                    /* count, for CELLS, CAPS and SPACES 0 when   */
@@ -2203,6 +2209,7 @@ struct sys_event {
                                   /* and says to send again, no more: another sender may */
                                   /* have the room by then, and that refusal asks anew   */
     #define SYS_EVENT_SPACES 12   /* rescan visible Spaces, endpoint 0, size 0        */
+    #define SYS_EVENT_CELLS  13   /* rescan live cells, endpoint 0, size 0             */
 
 /* SYS_EVENT_ENDED's payload. */
 struct sys_ended {
