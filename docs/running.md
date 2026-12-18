@@ -72,7 +72,10 @@ runs on GitHub-hosted macOS when its inputs change.
 To run Tests on `mbm1` or `mb-air-m3`, choose **secondary** under **Runner
 pool** in the manual workflow, or run
 `gh workflow run tests.yml --ref main -f pool=secondary`. The default
-**primary** pool uses the two slots on `pbmini2`.
+**primary** pool uses the two slots on `pbmini2`. Each slot runs the host
+tests with `gmake -j5` and limits each parallel group in `lang/test.sh` to
+five workers. That leaves room on the 14-core Mac for a four-vCPU Garden
+VM. Make and the script count workers independently.
 Run `gmake test-lang-docs` locally to check the G examples in
 `docs/lang.md`, or `gmake test` on a virtualization-capable Mac for the
 guest tests.
