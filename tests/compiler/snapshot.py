@@ -890,6 +890,15 @@ def bad_bindings(peer):
             pack = lex.unit(root, main, queue_group, queue, pair_group, pair, *objects)
             test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
+    # Arity is checked later. A short call must not let the next
+    # demand read past the first call's bindings.
+    decl = b"\x01fn f x T, y U = { }\n"
+    dep = group(member(b"app.f", decl))
+    main = b"\x01fn main = {\n  @app.f true\n  @app.f true 1\n}\n"
+    root = group(member(b"app.main", main, (b"app.f", digest(dep))))
+    pack = lex.unit(root, main, dep, decl)
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 1 << 20)
+
     for op, name, target, reason in (
             (b"binary", b"child", b"fn child = { }", "binary needs a constant"),
             (b"prog", b"PIN", b"const PIN int = 1", "prog needs a function")):

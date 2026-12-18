@@ -397,6 +397,7 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 -- each intermediate projection for the printer selection.
 -- A call can arrive through several parents. Queue only
 -- distinct bindings that could change a printer selection.
+-- Drafts can call one function at different arities.
 fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
   var keys = buffer u64
   var bodies = buffer Demand
@@ -439,7 +440,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             var old = previous
             while old != 0 {
               let prior = bodies[int old - 1]
-              if prior.key != 0 then {
+              if prior.key != 0 && sites[int prior.site - 1].end - sites[int prior.site - 1].first == site.end - site.first then {
                 var j = 0
                 while j < key.len && keys[int prior.key - 1 + j] == key[j] { j = j + 1 }
                 if j == key.len then break
