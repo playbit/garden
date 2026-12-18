@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -14,6 +15,9 @@ from edr import png
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
+sys.path.insert(0, str(ROOT / "tools/sharing"))
+from home_clipboard import Clipboard
+
 NAME = "draw" + uuid.uuid4().hex[:8]
 CONSOLE = BUILD / (NAME + ".console")
 HOME = "_build/programs/sys/home/drawings.g.bin"
@@ -168,9 +172,16 @@ def customize(pin):
     assert garden("src", "hash", session, "sketch.window.main").split()[0] == pin
     click("Edit Definition")
     wait('"Save Draft"')
-    # Replace the medium radius, leaving the text unsubmitted across focus changes.
-    keys = [107] + [105] * len(" else drawing.THICK") + [14, 6]
-    garden("input", *(f"key {k} {d}" for k in keys for d in ("down", "up")))
+    # Paste over the selection just beyond the 254-byte short-field limit.
+    code = "fn radius i int -> int = if i == 0 then 1 else if i == 1 then 5 else drawing.THICK"
+    text = "-- Private pen study".ljust(254 - len(code), ".") + "\n" + code
+    assert len(text) == 255
+    garden("input", "key 125 down", "key 30 down", "key 30 up", "key 125 up")
+    board = Clipboard(BUILD, False)
+    try:
+        board.paste(NAME, text)
+    finally:
+        board.close()
     wait(r'then 5 else drawing.THICK')
     saved = wait(r'"(Sketch   ·   [A-Za-z0-9]+)"').group(1)
     click("Window")
@@ -179,7 +190,7 @@ def customize(pin):
     click("Pen width")
     click("Save Draft")
     wait('"Draft saved."')
-    assert "then 5 else" in garden("src", "show", session, "sketch.client.radius")
+    assert text in garden("src", "show", session, "sketch.client.radius")
     for _ in range(2):
         tap(22, 12)
         click("Close Window")

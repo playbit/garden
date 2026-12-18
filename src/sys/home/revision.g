@@ -358,7 +358,7 @@ fn dialog = {
               grab = false
             }
             submit = ui.latin.field 1 (ref namefield) input { w = ui.FILL, pad = 6, color = look.WHITE, radius = 3 } look.BLACK "Branch name" look.GREY (ui.latin.medium ()) { what gesture text =>
-              if what == ui.edit.PASTE then clip.requestpaste gesture
+              if what == ui.edit.PASTE then clip.sourcepaste gesture
               what != ui.edit.PASTE && clip.publish text
             }
           }
@@ -544,7 +544,7 @@ fn view p ref Page, w int, h int = {
               p.focus = false
             }
             let save = ui.latin.field 10 (ref p.field) p.code { w = ui.FILL, h = look.max 100 (h - 206), pad = 12, color = look.LIGHTGREY, radius = 4 } look.BLACK "Definition" look.GREY (ui.latin.medium ()) { what gesture text =>
-              if what == ui.edit.PASTE then clip.requestpaste gesture
+              if what == ui.edit.PASTE then clip.sourcepaste gesture
               what != ui.edit.PASTE && clip.publish text
             }
             if save then ask p Saving
@@ -567,13 +567,17 @@ fn view p ref Page, w int, h int = {
   }
 }
 
-fn paste text str = {
+fn paste text str, overflow bool = {
   if naming != 0 && clip.asked (ref namefield) then {
-    let _ = std.ui.paste (ref namefield) input text
+    if overflow || !std.ui.paste (ref namefield) input text then {
+      trim warning
+      data.add128 (ref warning) (if overflow then "Paste is too long for this branch name." else "Could not paste this name.")
+      std.ui.again ()
+    }
   } else if frame.iscode (frame.front ()) then {
     let p = page (frame.front ())
     if p.editing && p.step == Idle && clip.asked (ref p.field) then {
-      if !std.ui.paste (ref p.field) p.code text then tell p "Could not paste this text."
+      if overflow then tell p "Paste is too large for this definition." else if !std.ui.paste (ref p.field) p.code text then tell p "Could not paste this text."
     }
   }
 }
