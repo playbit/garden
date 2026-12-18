@@ -2578,15 +2578,7 @@ static struct cell* boot_cell_blocks(uint32_t i, uint32_t blocks, uint32_t limit
     struct cell* c = bedrock_cell(i);
     CHECK(slot_thread(c) == 0);
     CHECK(
-        cell_prepare(
-            c,
-            i,
-            m.binary,
-            m.binary_size,
-            blocks,
-            (struct cell_entry){ 0 },
-            "model",
-            NULL)
+        cell_prepare(c, i, m.binary, m.binary_size, blocks, (struct cell_entry){ 0 }, "model", NULL)
         == 0);
     share_limit_set(&c->share, limit); /* what a boot gives (bedrock/main.c, boot_share) */
     return c;
@@ -7403,7 +7395,10 @@ static void stdout_backpressure_stop(void) {
  * It must never enter the task. The previous occupant left via EXIT. */
 static void stop_on_start(const char* s) {
     if (strcmp(s, "exit ") == 0) {
-        CHECK(!bedrock_locked());
+        CHECK(!bedrock_locked() && m.thread == 1);
+        bedrock_lock();
+        CHECK(bedrock_cell_stop(1) == SYS_E_INVALID);
+        bedrock_unlock();
     } else if (strcmp(s, ", spawned by cell ") == 0) {
         CHECK(!bedrock_locked() && m.thread == 1);
         host_printed = NULL;

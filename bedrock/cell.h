@@ -83,7 +83,7 @@ struct cell {
     uint32_t binary_object; /* the Memory object holding the binary, a spawn's source */
     uint64_t binary_size;   /* its bytes */
     enum cell_state state;
-    uint32_t        stopping;      /* 1: CELL_STOP; 2: protocol fault. Its thread ends the cell. */
+    uint32_t        stopping;      /* 1: CELL_STOP, 2: protocol fault, 3: serving EXIT */
     bool            receiver_full; /* terminal delivery diagnostic owed by this slot's thread */
     const char*     fault_reason;  /* first protocol fault, a static string, until reported */
     uint32_t        client;        /* 1: started a client of the compositor (inspector) */

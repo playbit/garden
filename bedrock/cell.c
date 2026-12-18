@@ -896,6 +896,9 @@ static void lend_finish(struct cell* c);
 static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     int64_t  code = (int64_t)s->a;
     uint64_t wall_ns = bedrock_now_ns() - bedrock_start_ns;
+    /* EXIT has won. Refuse a later stop and further deliveries through
+     * the final stdout drain, diagnostic and reap. */
+    c->stopping = 3;
     cell_out_flush_now(c);
     /* EXIT always runs on the owner. As for stdout, keep the cell live
      * while the console drains, before publishing its end. */
