@@ -962,7 +962,7 @@ decision yet on the stored or wire layout.
    [source override](m4.md#outline-and-state-changes).
    Its 16-byte rectangle occurs in 57,344 store styles (896 KiB)
    and in 8,194 looks and 8,192 outgoing states per kit (about 256 KiB).
-   Check actual record layouts, allocation and touched pages separately.
+   [Record layouts, allocation and touched pages](measurements/scene-ink.md)
 
 Adopt the collection only after comparing appearance, first-use work,
 resource limits and total cost with [today's path](measurements/ui-icons.md).
