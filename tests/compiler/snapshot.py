@@ -1031,6 +1031,22 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    for decl, fields, reason in (
+            (b" = rec x int, y int", b"1", "wrong number of fields"),
+            (b" = rec x int, y int", b"x = 1, 2", "mixed field syntax"),
+            (b" = rec x int", b"x = 1, x = 2", "duplicate field"),
+            (b" = rec x int", b"y = 1", "unknown field"),
+            (b" = rec x int deprecated", b"1", "deprecated field"),
+            (b" = rec x byte", b"256", "integer literal out of range"),
+            (b" = rec x cap prog0", b"", "missing field without a zero value"),
+            (b" A = rec x A, y A", b"1, true", "incompatible field"),
+            (b" A = rec x A", b"", "unbound type variable")):
+        record = b"\x01type Box" + decl + b"\n"
+        group_box = group(member(b"Box", record))
+        source = b"\x01fn main = @Box { " + (fields + b" " if fields else b"") + b"}\n"
+        entry = group(member(b"main", source, (b"Box", digest(group_box))))
+        packet = lex.unit(entry, source, group_box, record)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
@@ -1080,6 +1096,42 @@ fn take x T, y T = { }
 fn main x Count = take x 1"""),
                 ("option_hint", """fn take x T, y opt T = { }
 fn main x u32 = take x 1"""),
+                ("construct", """type Pair A B = rec a A, b B
+fn save x T = { }
+fn main x byte = {
+  save (Pair { x, true })
+  save (Pair { b = true, a = 1 })
+  save (Pair { a = x, b = true })
+}"""),
+                ("field_hint", """type Pair A = rec a A, b A
+fn save x T = { }
+fn main x u32 = { save (Pair { x, 1 }); save (Pair { b = x, a = 2 }) }"""),
+                ("empty", """type Box A = rec value A
+fn take x Box u32 = { }
+fn main = { take (Box { 1 }); take (Box { }); take { value = 2 } }"""),
+                ("return_record", """type Box A = rec value A
+fn wrap x T -> Box T = Box { value = x }
+fn save x T = { }
+fn main x byte = { save (wrap x); save (wrap 1).value }"""),
+                ("variant", """type Result A B = enum Ok value A | Err reason B
+fn save x T = { }
+fn take x Result u32 bool = save x
+fn main = { take (Ok { 1 }); take (Err { reason = true }) }"""),
+                ("no_payload", """type Value A = enum Num x A | Missing
+fn take x Value byte = { }
+fn main = { take (Num { 255 }); take Missing; take (Missing { }) }"""),
+                ("packed_hint", """type Value A = enum Num x A | Missing
+type Packet = rec field packed Value byte
+fn save x T = { }
+fn main = save (Packet { field = Num { 255 } })"""),
+                ("high_field", "type Many A = rec " + ", ".join(f"f{i} A" for i in range(256))
+                 + "\nfn save x T = { }\nfn main = save (Many { f255 = true, f0 = false })"),
+                ("defaults", """type Count = u16
+type Value = enum#u32 First#1 | Empty#0
+type Inner = rec tag Value, n Count
+type Outer A = rec old int deprecated, a A, b A, inner arr 2 Inner
+fn save x T = { }
+fn main = save (Outer { a = true })"""),
                 ("shadow", """fn save x T = { }
 fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             (tree / "probe.g").write_text(source + "\n")

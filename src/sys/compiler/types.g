@@ -12,6 +12,7 @@ type Source = rec
 type Type = rec
   kind Kind,
   variable bool,
+  zero bool,
   a u32,
   b u32,
   next u32,
