@@ -322,7 +322,7 @@ struct writer {
     uint32_t                   nglobals;
     uint32_t                   globals[GLOBALS];
     uint32_t                   graph[CALLEES];
-    uint32_t                   stack_plan[CALLEES], relative[CALLEES];
+    uint32_t                   stack_plan[CALLEES], relative[CALLEES], rel_base;
     uint32_t                   active;
     uint32_t                   ntypes;
     uint32_t                   types[UNSUPPORTED];
@@ -790,8 +790,7 @@ static uint32_t destination(struct writer* w, uint32_t n) {
     uint32_t i = stack_item(w->st, w->instance, n);
     if (!i || w->st->items[i].stack == NO_STACK)
         return 0;
-    uint32_t base =
-        w->stack_plan[w->active] ? w->relative[w->active] : w->st->ginfo[w->instance].base;
+    uint32_t base = w->stack_plan[w->active] ? w->rel_base : w->st->ginfo[w->instance].base;
     return base + w->st->items[i].stack + 1;
 }
 
@@ -802,7 +801,7 @@ static uint64_t tuple_slots(struct writer* w, uint32_t n, bool binding) {
     for (uint32_t i = info->items; i; i = w->st->items[i].next) {
         const struct item* it = &w->st->items[i];
         if (it->node == n && it->parts && (it->tok != 0) == binding) {
-            uint32_t base = w->stack_plan[w->active] ? w->relative[w->active] : info->base;
+            uint32_t base = w->stack_plan[w->active] ? w->rel_base : info->base;
             if (base >= 64 || (base && it->parts >> (64 - base)))
                 return 0;
             return it->parts << base;
@@ -1790,7 +1789,7 @@ static uint32_t callee(struct writer* w, uint32_t d, uint32_t g, enum op op) {
             plan = need * 256 + w->st->count;
     } else if (w->stack_plan[w->active] && co_inlined(w->st->co, g)) {
         plan = w->stack_plan[w->active];
-        relative = w->relative[w->active] + w->st->ginfo[w->instance].need;
+        relative = w->rel_base + w->st->ginfo[w->instance].need;
     }
     uint32_t i = 0;
     while (i < w->nentry
@@ -2390,6 +2389,11 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     bool      nonlocal = w->return_from;
     if (!captured)
         check_instance(ck, g);
+    /* In a suspended root the callee and its callbacks use consecutive
+     * ranges above the caller's live values, as in lang/ccall.c. */
+    uint32_t relative = w->rel_base;
+    if (w->stack_plan[w->active])
+        w->rel_base += w->st->ginfo[saved].need;
     w->instance = g;
     struct inline_frame frame = { w->caller, w->local, w->depth, w->inline_floor };
     w->caller = &frame;
@@ -2434,6 +2438,7 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     w->inline_result = outer_result;
     w->inline_floor = floor;
     w->instance = saved;
+    w->rel_base = relative;
     w->caller = frame.parent;
     w->inline_depth--;
     w->top = saved_top;
@@ -4128,6 +4133,7 @@ static bool function(struct writer* w, uint32_t d, uint32_t id) {
     const struct type* sig = &ck->types[ck->defs[d].type];
     uint32_t           g = w->graph[id - 1];
     w->active = id - 1;
+    w->rel_base = w->relative[w->active];
     w->instance = g;
     if (ck->defs[d].nvars) {
         if (!g)
