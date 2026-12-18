@@ -1,7 +1,8 @@
 -- A definition is a nominal identity. Two records with the same fields
 -- can have different names, or the same name in two different snapshots.
 -- Within each member, target follows the stored name order.
--- written maps first-reference order back to those offsets. Both
+-- written maps first executable use back to those offsets. References
+-- made only by sourceof follow the executable ones. Both
 -- orders have at most one edge per definition (at most 65535).
 -- Calls completing after a given edge form a stack of one-based
 -- written offsets. Two nested calls may end at the same edge.

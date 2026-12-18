@@ -15,6 +15,7 @@ type Scope = rec
   current u32,
   operand Op,
   reached int,
+  used int,
   work buffer Task
 
 fn create tokens int -> Scope = {
@@ -44,7 +45,6 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   let i = int owner - 1
   if s.definitions[i].mark != r.current then {
     s.definitions[i].mark = r.current
-    s.definitions[i].position = u16 r.reached
     s.definitions[i].finished = false
     r.reached = r.reached + 1
     s.definitions[i].roles = 0
@@ -60,6 +60,10 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   if r.operand == ProgramOperand then {
     role = if op == ProgramOperand then NESTED_PROGRAM else CONDITIONAL
   }
+  if s.definitions[i].roles == 0 then {
+    s.definitions[i].position = u16 r.used
+    r.used = r.used + 1
+  }
   s.definitions[i].roles = s.definitions[i].roles | role
 }
 
@@ -71,7 +75,7 @@ fn finish r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, owner u32 =
   if d.mark != r.current || d.finished || d.roles & CALLED == 0 then return
   let parent = s.definitions[int r.current - 1]
   if r.reached > parent.count then return
-  let last = int parent.edge + r.reached - 1
+  let last = int parent.edge + r.used - 1
   b.edges[int parent.edge + int d.position].previous_call = b.edges[last].calls
   b.edges[last].calls = d.position + 1
   s.definitions[int owner - 1].finished = true
@@ -642,6 +646,7 @@ fn check r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.
     r.count = 0
     r.current = u32 (i + 1)
     r.reached = 0
+    r.used = 0
     push_task r Visit d.node
     let issue = walk r b s p input
     if issue.len != 0 then return issue
@@ -649,7 +654,9 @@ fn check r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.
     for j in 0..d.count {
       let target = int b.edges[int d.edge + j].target
       if s.definitions[target].mark != r.current then return "wrong source binding"
-      b.edges[int d.edge + int s.definitions[target].position].written = u16 j
+      let position = if s.definitions[target].roles == 0 then r.used else int s.definitions[target].position
+      if s.definitions[target].roles == 0 then r.used = r.used + 1
+      b.edges[int d.edge + position].written = u16 j
       b.edges[int d.edge + j].roles = s.definitions[target].roles
     }
   }

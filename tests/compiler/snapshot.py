@@ -268,6 +268,11 @@ fn main = {{ let _ = prog child }}
 fn main = {{ let _ = take (arr 1 byte) }}
 """)
         yield "called_signature", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+fn main = {{ let _ = sourceof Job; let _ = N0; let _ = Job {{ }} }}
+""")
+        yield "first_live_use", "probe.main", freeze(tree, "probe.main")
         # SQueue is a sibling of Inner. Breadth-first resolution reaches
         # its payload before the payload of Inner's field.
         (tree / "probe.g").write_text(f"""const N0 int = 1
