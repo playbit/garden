@@ -984,6 +984,21 @@ def bad_bindings(peer):
         entry = group(member(b"main", source, (b"take", digest(callee))))
         packet = lex.unit(entry, source, callee, helper)
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
+    for signature, main, reason in (
+            (b"x T, y T = { }", b" x byte = @take x 256", "integer literal out of range"),
+            (b"x T = { }", b" = @take { 1 }", "block argument not supported"),
+            (b"x T = { }", b" = (@take 1) true", "expected a direct function call"),
+            (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
+            (b"x T -> T = x", b" = @take true", "discarded result"),
+            (b"= { }", b" = {\n  let x = @take ()\n  let _ = x\n}", "binding has no value"),
+            (b"x prog T = { }", b" x prog0 = @take x", "incompatible argument"),
+            (b"x cap prog T = { }", b" x cap prog0 = @take x", "incompatible argument")):
+        helper = b"\x01fn take " + signature + b"\n"
+        callee = group(member(b"take", helper))
+        source = b"\x01fn main" + main + b"\n"
+        entry = group(member(b"main", source, (b"take", digest(callee))))
+        packet = lex.unit(entry, source, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
@@ -1022,6 +1037,17 @@ type Size = rec x int
 type View = rec position Point, size Size
 fn save x T = { }
 fn main view View = { save view.position; save view.size }"""),
+                ("return_option", """fn wrap x T -> opt T = x
+fn main = { let _ = wrap 1 }"""),
+                ("discard_int", """fn id x T -> T = x
+fn main = id 1"""),
+                ("float_hint", """fn take x T, y T = { }
+fn main x f32 = take x 1"""),
+                ("named_hint", """type Count = u32
+fn take x T, y T = { }
+fn main x Count = take x 1"""),
+                ("option_hint", """fn take x T, y opt T = { }
+fn main x u32 = take x 1"""),
                 ("shadow", """fn save x T = { }
 fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
             (tree / "probe.g").write_text(source + "\n")

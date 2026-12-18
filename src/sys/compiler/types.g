@@ -517,16 +517,16 @@ fn pattern_type t ref Table, s ref Source, decl parse.Node -> u32 = {
 }
 
 fn declared t ref Table, s ref Source, decl parse.Node -> u32 = {
+  let start = t.items.len
   t.pattern = true
   let sig = pattern_type t s decl
   t.pattern = false
+  normalize t s start
   sig
 }
 
 fn function t ref Table, s ref Source, decl parse.Node -> u32 = {
-  let start = t.items.len
   let sig = declared t s decl
-  normalize t s start
   if t.error.len != 0 then return 0
   t.items[int sig].plain
 }

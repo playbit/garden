@@ -67,6 +67,7 @@ fn unify t ref types.Table, f ref Function, pattern u32, actual u32 -> bool = {
       whole = false
       continue
     } else if x.kind != y.kind then return false
+    if (x.kind == types.Prog || x.kind == types.Program) && t.items[int y.a].kind == types.Unit then return false
     whole = false
     if x.kind == types.Named then {
       if x.a != y.a then return false
@@ -161,6 +162,31 @@ fn result t ref types.Table, signature u32 -> u32 = {
   first.a
 }
 
+fn literal t ref types.Table, tree ref types.Source, n parse.Node, expected u32 -> u32 = {
+  if n.a != 0 then {
+    types.fail t "unit literal not supported"
+    return 0
+  }
+  var target = expected
+  if t.items[int target].kind == types.Optional then target = t.items[int target].a
+  var kind = t.items[int target].kind
+  if kind == types.Alias then kind = t.items[int t.items[int target].plain].kind
+  var limit = fold.maximum kind
+  if kind == types.Float || kind == types.F32 then limit = 0xffffffffffffffff else if limit == 0 then {
+    target = types.intern t types.Int 0 0
+    limit = fold.maximum types.Int
+  }
+  let _, ok = parse.unsigned (types.spelling tree n) limit
+  if !ok then types.fail t "integer literal out of range"
+  target
+}
+
+fn discard t ref types.Table, value u32 = {
+  var k = t.items[int value].kind
+  if k == types.Alias then k = t.items[int t.items[int value].plain].kind
+  if k == types.Bool || k == types.Optional then types.fail t "discarded result"
+}
+
 fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   var locals = arr 4096 u32
   var count = 0
@@ -198,15 +224,11 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           continue
         }
         parse.Boolean => value = types.intern t types.Bool 0 0
-        parse.Integer => {
-          if n.a != 0 then types.fail t "unit literal not supported"
-          let k = t.items[int context].kind
-          if k == types.Int || k == types.Byte || byte k >= byte types.I8 && byte k <= byte types.U64 then value = context else value = types.intern t types.Int 0 0
-        }
+        parse.Integer => value = literal t tree n context
         parse.Call => {
           let head = tree.nodes[int n.a]
           let token = tree.refs[int head.token]
-          if token == 0 || token >= 0x80000000 then {
+          if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
             types.fail t "expected a direct function call"
             return
           }
@@ -248,7 +270,8 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
     if t.error.len != 0 then return
     if depth == 0 then {
       let expected = result t fnc.signature
-      if expected != value then types.fail t "wrong function result"
+      var check_result = Function { }
+      if t.items[int expected].kind == types.Unit then discard t value else if !unify t check_result expected value then types.fail t "wrong function result"
       return
     }
     depth = depth - 1
@@ -261,12 +284,17 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
         if frame.arg == 0 then {
           count = frame.mark
         } else {
+          discard t value
           depth = save stack depth frame
           id = frame.arg
           context = if tree.nodes[int id].next == 0 then frame.param else 0
         }
       }
       parse.Let => {
+        if t.items[int value].kind == types.Unit then {
+          types.fail t "binding has no value"
+          return
+        }
         locals[count] = value
         count = count + 1
         value = types.intern t types.Unit 0 0
@@ -274,7 +302,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
       parse.Call => {
         if value != 0 then {
           let item = t.items[int frame.param]
-          if !unify t frame.call item.a value then {
+          if t.items[int value].kind == types.Unit || !unify t frame.call item.a value then {
             types.fail t "incompatible argument"
             return
           }
@@ -286,6 +314,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           return
         }
         if frame.arg != 0 then {
+          if tree.nodes[int frame.arg].kind == parse.Block then {
+            types.fail t "block argument not supported"
+            return
+          }
           let wanted = subst t frame.call t.items[int frame.param].a
           context = if t.items[int wanted].variable then u32 0 else wanted
           id = frame.arg
