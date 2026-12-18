@@ -144,12 +144,33 @@ fn main rx rchan Check = { }"""),
                 ("tags", "type Flag = enum#u64 A#0 | B#0xffffffffffffffff\nfn main x packed Flag = { }"),
                 ("tagged", "type Tag = enum#u16 A#4 x int | B#6 y byte | C#0\nfn main rx rchan Tag = { }"),
                 ("enum", "type Msg = enum A x int | B y u32 | C\nfn main rx rchan Msg = { }"),
+                ("folded", """const BASE int = 3 * (7 - 2)
+const DELTA int = -BASE / 4 + -BASE % 4
+const N int = (BASE + DELTA) * 2
+fn main x arr N byte = { }"""),
+                ("bits", """const HIGH byte = 0xff << 5
+const N byte = (HIGH >> 4 | 1) ^ (0x44 & 7)
+fn main x buffer N byte = { }"""),
+                ("wide", """const TOP u64 = 0xffffffffffffffff
+const N u64 = TOP / 0x1000000000000000
+fn main x arr N u16 = { }"""),
+                ("low", """const LOW int = -9223372036854775808
+const N int = LOW / -4611686018427387904
+fn main x arr N int = { }"""),
+                ("named_count", """type Size = i16
+const N Size = 6 * 7
+fn main x arr N byte = { }"""),
                 ("counts", """const N int = 32
 type Stamp = u64
 type Job = rec id Stamp, x arr N byte, y buffer N byte
 fn main input Job = { }""")):
             (tree / "probe.g").write_text(source + "\n")
             yield label, "probe.main", freeze(tree, "probe.main")
+        # Each constant uses its predecessor twice. Visiting the same
+        # declaration again must reuse the result of its first fold.
+        chain = "".join(f"const N{i} int = N{i-1} + N{i-1} - 1\n" for i in range(1, 50))
+        (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}fn main x arr N49 int = {{ }}\n")
+        yield "shared_counts", "probe.main", freeze(tree, "probe.main")
         (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn child = { let _ = PRIVATE; let _ = binary PIN }
