@@ -321,10 +321,48 @@ final class Application: NSApplication {
 
 let platform = VZGenericPlatformConfiguration()
 
+// Linux waits for hvc0's transmit buffer with interrupts disabled
+// (virtio_console.c, __send_to_port). Let the VM service return it as soon
+// as the bytes fit in a local socket, even when stdout has stopped reading.
+final class ConsoleOutput {
+    let guest: FileHandle
+    private let drained = DispatchSemaphore(value: 0)
+
+    init() {
+        var fds = [Int32](repeating: -1, count: 2)
+        if socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) != 0 { fail("cannot create the console socket") }
+        for fd in fds {
+            if fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 { fail("cannot protect the console descriptor") }
+        }
+        guest = FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)
+        let reader = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
+        Thread { [drained] in
+            var bytes = [UInt8](repeating: 0, count: 16384)
+            while true { // Bound: the guest's output, through shutdown below
+                let n = read(reader.fileDescriptor, &bytes, bytes.count)
+                if n == 0 { break }
+                if n < 0 && errno == EINTR { continue }
+                if n < 0 || !PortBridge.writeAll(STDOUT_FILENO, bytes, n) {
+                    fail("cannot forward the guest console")
+                }
+            }
+            drained.signal()
+        }.start()
+    }
+
+    // VZ can retain its copy of the descriptor after power-off. End the
+    // stream after the last accepted byte, then wait for it to reach stdout.
+    func finish() {
+        if shutdown(guest.fileDescriptor, SHUT_WR) != 0 { fail("cannot finish the guest console") }
+        if drained.wait(timeout: .now() + 10) != .success { fail("guest console did not drain") }
+    }
+}
+
+let consoleOutput = ConsoleOutput()
 let console = VZVirtioConsoleDeviceSerialPortConfiguration()
 console.attachment = VZFileHandleSerialPortAttachment(
     fileHandleForReading: FileHandle.standardInput,
-    fileHandleForWriting: FileHandle.standardOutput)
+    fileHandleForWriting: consoleOutput.guest)
 
 let config = VZVirtualMachineConfiguration()
 config.bootLoader = bootLoader
@@ -571,6 +609,12 @@ final class PortBridge {
         var done = 0
         while done < count {
             let n = buf.withUnsafeBytes { write(fd, $0.baseAddress! + done, count - done) }
+            if n < 0 && errno == EINTR { continue }
+            if n < 0 && errno == EAGAIN && fd == STDOUT_FILENO {
+                var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                if poll(&p, 1, -1) > 0 || errno == EINTR { continue }
+                return false
+            }
             if n <= 0 { return false }
             done += n
         }
@@ -1454,6 +1498,7 @@ final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceD
     }
 
     private func stopped() {
+        consoleOutput.finish()
         // What the GPU's side still has to say, before the exit below ends
         // every thread. The ring's thread may not have come to the cell's
         // last frames yet, a stream's close among them, and the surface's
