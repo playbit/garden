@@ -258,6 +258,7 @@ fn subst t ref types.Table, f ref Function, root u32 -> u32 = {
 type Frame = rec
   node u32,
   access Access,
+  read bool,
   arg u32,
   param u32,
   expected u32,
@@ -567,12 +568,14 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
   var stack = buffer Frame
   var depth = 0
   var value = u32 0
+  var reading = false
   var context = result t fnc.signature
   while t.error.len == 0 {
     if id != 0 then {
       access = Access { }
       let n = tree.nodes[int id]
-      var frame = Frame { node = id }
+      var frame = Frame { node = id, read = reading }
+      reading = false
       id = 0
       match n.kind {
         parse.Name => {
@@ -590,6 +593,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           }
         }
         parse.Field | parse.Index => {
+          reading = n.kind == parse.Field
           depth = save stack depth frame
           id = n.a
           context = 0
@@ -644,7 +648,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
             frame.param = context
             depth = save stack depth frame
             id = n.b
-            if tree.nodes[int id].next != 0 then context = 0
+            if tree.nodes[int id].next != 0 then context = 0 else reading = frame.read
             continue
           }
         }
@@ -681,7 +685,7 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           frame.access = access
           frame.access.range = range
           let via = base.kind == types.View || (outer t value).kind == types.Ref
-          if base.kind == types.Slice then {
+          if base.kind == types.Slice || range && access.readonly then {
             frame.access.readonly = true
             frame.access.deprecated = false
           }
@@ -724,13 +728,16 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
         frame.arg = tree.nodes[int frame.arg].next
         if frame.arg == 0 then {
           count = frame.mark
-          lend t frame.param value access
+          if !frame.read then lend t frame.param value access
           access = Access { }
         } else {
+          lend t 0 value access
           discard t value
           depth = save stack depth frame
           id = frame.arg
-          context = if tree.nodes[int id].next == 0 then frame.param else 0
+          let last = tree.nodes[int id].next == 0
+          context = if last then frame.param else 0
+          reading = last && frame.read
         }
       }
       parse.Let => {

@@ -1089,6 +1089,10 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     record = b"\x01type Bag = rec old arr 4 byte deprecated\n"
     bag = group(member(b"Bag", record))
+    source = b"\x01fn main b @Bag = {\n  b.old[0..2]\n  let _ = 1\n}\n"
+    entry = group(member(b"main", source, (b"Bag", digest(bag))))
+    packet = lex.unit(entry, source, bag, record)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "deprecated field")
     for param, arg in ((b"view byte", b"b.old[0..2]"), (b"view T", b"b.old"),
                        (b"opt opt view T", b"b.old"), (b"T", b"b.old[0..2]")):
         helper = b"\x01fn fill v " + param + b" = { }\n"
@@ -1225,6 +1229,11 @@ type Back = opt link Node
 type Row = rec prev Back
 fn save x T = { }
 fn main = { let xs = arr 1 Back; save xs[0]; let row = Row { }; save row.prev }"""),
+                ("measure_old", """type Bag = rec old arr 4 byte deprecated
+fn main b Bag = { let _ = { let _ = 1; { b.old[0..2] } }.len }"""),
+                ("slice_old", """type Bag = rec old arr 4 byte deprecated
+fn inspect b slice Bag = { let _ = b[0].old[0..2] }
+fn main = { let xs = arr 1 Bag; inspect xs }"""),
                 ("read_old", """type Bag = rec old arr 4 byte deprecated
 fn read v slice byte = { }
 fn borrow v slice T = { }
