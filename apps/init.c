@@ -771,14 +771,19 @@ static int64_t place_blobs(
     int64_t                           table,
     struct cell_asset_place*          places,
     bool                              remote,
-    bool                              installed_ok) {
+    bool                              installed_ok,
+    bool                              packed) {
     int64_t  session = 0, r = 0;
-    uint32_t held = 0;
+    uint32_t held = packed ? 1 : 0;
     uint64_t in_catalog = CELL_ASSET_EMPTY;
     for (uint32_t i = 0; i < m->count && r >= 0; i++) { /* Bound: SYS_ASSETS_MAX */
         const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
         uint64_t       length;
         places[i] = (struct cell_asset_place){ .object = CELL_ASSET_EMPTY };
+        if (packed && !cell_asset_find(&catalog, id, &length, 1)) {
+            places[i].object = 0; /* the verified, manifest-local catalog */
+            continue;
+        }
         if (system_catalog && cell_asset(&catalog, id, &length)) {
             if (in_catalog == CELL_ASSET_EMPTY) {
                 r = cell_cap_clone(system_catalog, SYS_RIGHT_READ);
@@ -836,14 +841,21 @@ static int64_t place_blobs(
 /* A frozen blob table of the manifest's slots (cell/assets.h), its objects
  * bound while it is written: the sole capability to it, as CELL_SPAWN's
  * assets takes one. A table refused drops what was bound with it. */
-static int64_t blob_table(const struct cell_asset_manifest* m, bool remote, bool installed_ok) {
+static int64_t blob_table(
+    const struct cell_asset_manifest* m, bool remote, bool installed_ok, int64_t packed) {
     static struct cell_asset_place places[SYS_ASSETS_MAX];
     uint64_t                       count = m->count;
     int64_t  mem = cell_mem_create(cell_asset_memory_size(cell_asset_least_size(m->count)));
     uint8_t* table = mem < 0 ? NULL : cell_mem_map(mem, NULL);
-    int64_t  r = mem < 0 ? mem
-               : table   ? place_blobs(m, mem, places, remote, installed_ok)
-                         : SYS_E_FULL;
+    int64_t  r = mem < 0 ? mem : table ? 0 : SYS_E_FULL;
+    if (packed) {
+        if (r < 0)
+            drop(packed);
+        else
+            r = bind_object(mem, packed);
+    }
+    if (r >= 0)
+        r = place_blobs(m, mem, places, remote, installed_ok, packed != 0);
     if (r >= 0) {
         memcpy(table, CELL_ASSET_TABLE_MAGIC, 8);
         memcpy(table + 8, &count, 8);
@@ -996,7 +1008,7 @@ static int64_t binary_assets(
         return pack_blobs(&set, NULL);
     }
     private_program_assets |= catalog_entry;
-    return blob_table(&m, remote, installed_ok);
+    return blob_table(&m, remote, installed_ok, 0);
 }
 
 /* Each catalog entry has its own admission result. Keep attempting later
@@ -7662,15 +7674,16 @@ static void source_services(const struct services* q) {
     fs = mounted;
 }
 
+/* A filesystem cannot use a pager served by that same filesystem. */
+static const uint8_t mount_type[32] = {
+    0xcc, 0xff, 0x0f, 0xa7, 0xc3, 0x75, 0x03, 0xa4, 0xad, 0x00, 0x23, 0xed, 0x86, 0x5c, 0x8c, 0xdd,
+    0x9a, 0xcc, 0xcb, 0x7c, 0x62, 0x39, 0x05, 0x0b, 0xe2, 0x19, 0xf5, 0x99, 0xc6, 0xcd, 0x2f, 0xcd
+};
+
 /* A raw message on the root Channel cannot prove the G argument type.
  * Check the selected slot's exact executable before opening any data. */
 static int64_t data_program(uint32_t role, const uint8_t code[32], const char* label) {
-    /* Structural digests of rchan sys.fs.Mount and rchan sys.home.Attempt. */
-    static const uint8_t mount[32] = {
-        0xcc, 0xff, 0x0f, 0xa7, 0xc3, 0x75, 0x03, 0xa4, 0xad, 0x00, 0x23,
-        0xed, 0x86, 0x5c, 0x8c, 0xdd, 0x9a, 0xcc, 0xcb, 0x7c, 0x62, 0x39,
-        0x05, 0x0b, 0xe2, 0x19, 0xf5, 0x99, 0xc6, 0xcd, 0x2f, 0xcd
-    };
+    /* Structural digest of rchan sys.home.Attempt. */
     static const uint8_t attempt[32] = {
         0x2c, 0x13, 0xb8, 0xab, 0x9d, 0x56, 0xc3, 0xfd, 0xdf, 0x1a, 0x40,
         0x73, 0x6a, 0x3c, 0x77, 0x6f, 0x07, 0x9b, 0x1f, 0x14, 0x6b, 0x33,
@@ -7679,7 +7692,7 @@ static int64_t data_program(uint32_t role, const uint8_t code[32], const char* l
     int64_t                    slot = source_role(role, code, label);
     const struct boot_program* program = binaries[slot].program;
     if (program->direction != SYS_RIGHT_RECV
-        || memcmp(program->key.boot, role == ROLE_FS ? mount : attempt, 32))
+        || memcmp(program->key.boot, role == ROLE_FS ? mount_type : attempt, 32))
         fail("invalid desktop argument");
     return slot;
 }
@@ -7878,18 +7891,23 @@ static int64_t boot_assets(
     boot_programs[i].size = (uint64_t)size;
     if (!image.manifest.count)
         return 0;
-    /* A declaration is enough for bootstrap, but an installed range
-     * must also work when Home first touches it after mount. Only use
-     * installed public grants for an exact match of every declared ID. */
-    if (i && root_slot != SYS_BOOT_SLOT_TRIAL && cell_public_assets(&catalog, &image.manifest, true)
-        && !cell_public_assets(&catalog, &image.manifest, false))
-    {
+    /* Never wait for a pager in the supervisor or the filesystem itself.
+     * Other Images can bind installed inboxes before mount. A mixed
+     * manifest takes its other slots from a private copy of its own IDs. */
+    bool ranges =
+        i && root_slot != SYS_BOOT_SLOT_TRIAL && memcmp(image.trailer.key.boot, mount_type, 32)
+        && !cell_public_assets(&retained, &image.manifest, false);
+    if (ranges) {
         prepare_installed_ranges(true);
-        return blob_table(&image.manifest, false, true);
+        if (cell_public_assets(&catalog, &image.manifest, true))
+            return blob_table(&image.manifest, false, true, 0);
+        ranges = installed_count != 0;
     }
     struct boot_blobs set = { 0 };
     r = require_blobs(&set, &image.manifest);
-    return r < 0 ? r : pack_blobs(&set, NULL);
+    if (r >= 0)
+        r = pack_blobs(&set, NULL);
+    return r > 0 && ranges ? blob_table(&image.manifest, false, true, r) : r;
 }
 
 static void source_boot(const struct sys_boot_slot* s) {

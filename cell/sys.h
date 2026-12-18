@@ -1126,20 +1126,21 @@
  * ASSETS_BIND(a = Instance WRITE, b = the Memory of a blob table being
  * written, WRITE and its only capability, c = IPA of d handles, 1 to
  * SYS_ASSET_OBJECTS_MAX of them, each a Space or the image's catalog with
- * READ, or a buffered pager endpoint with SEND charged to the binder; e = f = 0) binds the objects
- * to the Memory after those bound to it already, in that order: 0, and Bedrock holds each for as
- * long as the Memory lives, so that a binder can drop each handle as it binds it and hold one at a
- * time. The handles stay the caller's. Once the Memory is frozen, as CELL_SPAWN takes it, its
- * objects are fixed, and the share that takes it pays one object for each (SYS_CAP_SLOTS); until
- * then none does, and Bedrock lends the room for SYS_ASSET_OBJECTS_MAX of them across the tables
- * being written. SYS_E_INVALID for an unsupported object, a zero-depth pager, a list outside RAM or
- * one that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS for a Memory without WRITE, with
- * another capability or Bedrock's own, or a handle without READ, SYS_E_FULL at SYS_ASSET_TABLES_MAX
- * bound tables or past the room Bedrock lends. ASSET_OPEN(a = a blob table's Memory, READ, b =
- * which object, c .. f = 0) = a handle with READ alone to that object, the caller's from here on;
- * SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a
- * handle without READ or a pager endpoint, SYS_E_FULL with no room for a capability. A cell
- * opens what its start needs of boot->assets, each once. */
+ * READ, init's sole frozen unbound Memory with READ and DELEGATE charged
+ * to init, or a buffered pager endpoint with SEND charged to the binder; e = f = 0) binds the
+ * objects to the Memory after those bound to it already, in that order: 0, and Bedrock holds each
+ * for as long as the Memory lives, so that a binder can drop each handle as it binds it and hold
+ * one at a time. The handles stay the caller's. Once the Memory is frozen, as CELL_SPAWN takes it,
+ * its objects are fixed, and the share that takes it pays one object for each (SYS_CAP_SLOTS);
+ * until then none does, and Bedrock lends the room for SYS_ASSET_OBJECTS_MAX of them across the
+ * tables being written. SYS_E_INVALID for an unsupported object, a zero-depth pager, a list outside
+ * RAM or one that would pass SYS_ASSET_OBJECTS_MAX objects, SYS_E_RIGHTS for a Memory without
+ * WRITE, with another capability or Bedrock's own, or a handle without READ, SYS_E_FULL at
+ * SYS_ASSET_TABLES_MAX bound tables or past the room Bedrock lends. ASSET_OPEN(a = a blob table's
+ * Memory, READ, b = which object, c .. f = 0) = a handle with READ alone to that object, the
+ * caller's from here on; SYS_E_INVALID for a Memory with no such object, SYS_E_RIGHTS for a handle
+ * without READ or a pager endpoint, SYS_E_FULL with no room for a capability. A cell opens what its
+ * start needs of boot->assets, each once. */
 #define SYS_OP_ASSETS_BIND 42
 #define SYS_OP_ASSET_OPEN  43
 /* Fault slot only. a indexes a bound SEND endpoint scoped to one asset,
