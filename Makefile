@@ -190,7 +190,7 @@ format-g: _build/lang
 
 clean:
 ifneq ($(MACOS),)
-	@set -eu; for dir in _build/linux/src _build/linux-build/src; do \
+	@set -eu; for dir in _build/linux/src _build/linux-build/src _build/linux-virt/src; do \
 	  [ -d "$$dir" ] || continue; \
 	  device=$$(/usr/bin/stat -f %d "$$dir"); \
 	  parent_device=$$(/usr/bin/stat -f %d "$${dir%/*}"); \
@@ -900,6 +900,14 @@ build:
 else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
 test-host: $(B)/paste-shortcut.ok $(B)/composition.ok
+
+# An installed disk for arm64 virt. Only preparation uses the Mac runner.
+.PHONY: virt-efi virt-disk test-disk-boot
+virt-efi: all
+	@sh linux/build.sh virt
+
+virt-disk test-disk-boot: virt-efi
+	@python3 -u tests/disk-boot.py $(if $(filter test-disk-boot,$@),--test)
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
 test: quic-vectors $(B)/tests/hello.bin $(B)/app.env

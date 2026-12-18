@@ -1,7 +1,8 @@
 #!/bin/sh
 # linux/build.sh: builds the Garden host kernel packages. docs/m1.md section 1.1.
 #
-# This is the only script that knows about the kernel. It produces
+# With 'virt', build the two self-contained arm64 EFI files for the
+# disk boot test. With no arguments, produce the Mac kernel packages.
 #
 #   /tmp/linux-<version>.tar.xz          the stable tarball from kernel.org,
 #                                        verified against the published sum
@@ -40,6 +41,16 @@ URL="https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$VERSION.tar.xz"
 
 OUT="$REPO/_build/linux-build"
 TARBALL="/tmp/linux-$VERSION.tar.xz"
+CONFIG="$REPO/linux/garden.config"
+case ${1-} in
+  virt)
+    OUT="$REPO/_build/linux-virt"
+    TARBALL="$OUT/linux-$VERSION.tar.xz"
+    CONFIG="$OUT/virt.config"
+    ;;
+  "") ;;
+  *) echo "usage: linux/build.sh [virt]" >&2; exit 1 ;;
+esac
 IMAGE="$OUT/src.sparseimage"
 MNT="$OUT/src"
 TREE="$MNT/linux-$VERSION"
@@ -155,7 +166,32 @@ export MACOSX_DEPLOYMENT_TARGET=27.0
 export KBUILD_BUILD_USER=garden KBUILD_BUILD_HOST=garden
 export HOSTCFLAGS="-I$REPO/linux/host -I$TREE/include/uapi -D_UUID_T -D__GETHOSTUUID_H -DO_LARGEFILE=0 -D'copy_file_range(in,inoff,out,outoff,len,flags)=(-1)'"
 MAKE="make -j$(sysctl -n hw.ncpu)"
-if [ ! -f .config ] || [ "$REPO/linux/garden.config" -nt .config ]; then
+if [ "${1-}" = virt ]; then
+  # Kbuild manages its own parallelism and flags.
+  unset MAKEFLAGS
+  # Use the board UART so the kernel banner and Bedrock share one console.
+  # The only block device on virt is this disk, with the store second.
+  cat > "$OUT/root.list" <<EOF
+dir /dev 0755 0 0
+nod /dev/console 0600 0 0 c 5 1
+dir /proc 0755 0 0
+file /cell $REPO/_build/cell-launcher 0755 0 0
+file /init $REPO/_build/bedrock 0755 0 0
+EOF
+  "$REPO/_build/linux/gen_init_cpio" "$OUT/root.list" > "$OUT/root.cpio"
+  cp "$REPO/linux/garden.config" "$CONFIG"
+  cat >> "$CONFIG" <<EOF
+
+CONFIG_EFI=y
+CONFIG_EFI_ZBOOT=y
+CONFIG_KERNEL_GZIP=y
+CONFIG_SERIAL_AMBA_PL011=y
+CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
+CONFIG_CMDLINE="console=ttyAMA0 store=/dev/vda2"
+CONFIG_INITRAMFS_SOURCE="$OUT/root.cpio"
+EOF
+fi
+if [ ! -f .config ] || [ "$CONFIG" -nt .config ]; then
   # `make tinyconfig` is allnoconfig seeded with kernel/configs/tiny-base.config
   # and then tiny.config merged in by scripts/kconfig/merge_config.sh, which
   # needs GNU cp and mktemp that macOS lacks. KCONFIG_ALLCONFIG is the
@@ -164,14 +200,14 @@ if [ ! -f .config ] || [ "$REPO/linux/garden.config" -nt .config ]; then
   # symbol none of them names stays off.
   echo "linux/build.sh: configuring: tinyconfig + linux/garden.config"
   cat kernel/configs/tiny-base.config kernel/configs/tiny.config \
-    "$REPO/linux/garden.config" > "$OUT/allconfig"
+    "$CONFIG" > "$OUT/allconfig"
   $MAKE KCONFIG_ALLCONFIG="$OUT/allconfig" allnoconfig
 fi
 
 # Check every requested line on each run. A previous configure can have
 # written a newer .config and still missed a dependency.
 grep -E '^(CONFIG_[A-Za-z0-9_]+=|# CONFIG_[A-Za-z0-9_]+ is not set)' \
-  "$REPO/linux/garden.config" > "$OUT/garden.lines"
+  "$CONFIG" > "$OUT/garden.lines"
 while read -r line; do
   if ! grep -qxF -- "$line" .config; then
     echo "linux/build.sh: linux/garden.config: '$line' did not take" >&2
@@ -180,6 +216,13 @@ while read -r line; do
 done < "$OUT/garden.lines"
 
 # ---- build -----------------------------------------------------------------
+if [ "${1-}" = virt ]; then
+  for id in a b; do
+    $MAKE LOCALVERSION="-garden-$id" vmlinuz.efi
+    cp arch/arm64/boot/vmlinuz.efi "$OUT/$id.efi"
+  done
+  exit 0
+fi
 $MAKE Image
 cp arch/arm64/boot/Image "$OUT/Image"
 cp usr/gen_init_cpio "$OUT/gen_init_cpio"
