@@ -60,7 +60,8 @@ parent and the selected compiler run. No guest compiler port, Source
 or LLVM jobs. The parent alone holds the test peer.
 
 - `tests.compiler.rebuild.main` source hash
-  `351ef80440c241ba97c5dc29e72f4c26be18bbe6a5aa67fd521fbbf11762d96d`,
+  `bd26532f20c3a7143618a09e722e4da09ed9ed741ee6910bcc91363d0a9be52e`,
+  text hash `351ef80440c241ba97c5dc29e72f4c26be18bbe6a5aa67fd521fbbf11762d96d`,
   program hash `473ecc44a3e95482f687792d94c76b3e9868cafa0e6bf53d394b5271ccb56693`.
 - Checked stream 1,121,928 bytes, SHA-256
   `b47ea469d02f068535bb074312b7539e8ebd38e064ca046f09ec396193f3554f`.
