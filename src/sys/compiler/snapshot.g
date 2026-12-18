@@ -21,7 +21,18 @@ type Definition = rec
   end int,
   text int,
   first int,
-  count int
+  node u32,
+  count int,
+  ns int,
+  token int,
+  sibling int
+
+type Namespace = rec
+  start int,
+  end int,
+  depth int,
+  first int,
+  last int
 
 type Snapshot = rec
   table cap Memory,
@@ -32,6 +43,7 @@ type Snapshot = rec
   count int,
   used int,
   root int,
+  spaces buffer 1024 Namespace,
   definitions buffer Definition
 
 -- One sentinel object plus page rounding. Each object is seven words.
@@ -139,7 +151,7 @@ fn group s ref Snapshot, data str, id int, root_index int -> str = {
     if text == 0 || data[s.objects[text].start] != TEXT then return "missing source text"
     let n = int (load u32 data (end + 33))
     if j == root_index then s.root = s.definitions.len
-    push s.definitions Definition { id, j, pos, end, text, end + 37, n }
+    push s.definitions Definition { group = id, index = j, name = pos, end = end, text = text, first = end + 37, count = n }
     pos = end + 37
     var last = data[0..0]
     for _ in 0..n {
@@ -196,5 +208,135 @@ fn read s ref Snapshot, data str, root str -> str = {
     i = i + 1
   }
   if s.used != s.count then return "unreachable source object"
+  ""
+}
+
+-- Index all prefixes, including directories without a file. As in
+-- tree_ns, slot zero is absent and the root occupies index one.
+fn namespaces s ref Snapshot, data str -> str = {
+  var slots = arr 2048 u32
+  push s.spaces Namespace { }
+  push s.spaces Namespace { depth = 1 }
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    var ns = 1
+    var depth = 0
+    for j in d.name..d.end {
+      if data[j] != 46 then continue
+      depth = depth + 1
+      let prefix = data[d.name..j + 1]
+      if lex.same prefix "prelude." then return "reserved prelude namespace"
+      let hash = sha256 prefix
+      var at_slot = int (load u32 hash 0) % slots.len
+      while slots[at_slot] != 0 {
+        let existing = s.spaces[int slots[at_slot]]
+        if lex.same data[existing.start..existing.end] prefix then break
+        at_slot = (at_slot + 1) % slots.len
+      }
+      if slots[at_slot] == 0 then {
+        if s.spaces.len == 1024 then return "more than 1024 namespaces"
+        slots[at_slot] = u32 s.spaces.len
+        push s.spaces Namespace { start = d.name, end = j + 1, depth = depth }
+      }
+      ns = int slots[at_slot]
+    }
+    s.definitions[i].ns = ns
+    let last = s.spaces[ns].last
+    if last == 0 then s.spaces[ns].first = i + 1 else s.definitions[last - 1].sibling = i + 1
+    s.spaces[ns].last = i + 1
+  }
+  ""
+}
+
+-- Source visits directories breadth first and files in byte order.
+-- The root definitions share prelude.g with no directory above it.
+fn before data str, a Namespace, b Namespace -> bool = {
+  if a.depth != b.depth then return a.depth < b.depth
+  let x = if a.end == 0 then "prelude." else data[a.start..a.end]
+  let y = if b.end == 0 then "prelude." else data[b.start..b.end]
+  for i in 0..x.len {
+    if i == y.len then return false
+    if x[i] != y[i] then return x[i] < y[i]
+  }
+  x.len < y.len
+}
+
+fn file s ref Snapshot, input ref parse.Input, p ref parse.Parser, ns Namespace -> str = {
+  let data = input.source
+  var line = 1
+  var count = 0
+  var member = ns.first
+  while member != 0 {
+    let i = member - 1
+    let d = s.definitions[i]
+    let obj = s.objects[d.text]
+    p.pos = d.token
+    p.site = parse.Site { ns.start, ns.end, obj.start + 1, line }
+    parse.file p input
+    if p.fault != parse.OK then return "invalid stored syntax"
+    if p.first == 0 || p.nodes[int p.first].next != 0 || p.comments != 0 then return "expected one stored definition"
+    var start = d.end
+    while start > d.name && data[start - 1] != 46 { start = start - 1 }
+    let word = parse.spelling input (int p.nodes[int p.first].token)
+    if !lex.same word data[start..d.end] then return "wrong stored definition name"
+    s.definitions[i].node = p.first
+    line = line + 1
+    for b in data[obj.start + 1..obj.end] { if b == 10 then line = line + 1 }
+    count = count + 1
+    member = d.sibling
+    if count > 4096 then {
+      if member != 0 then {
+        let next = s.definitions[member - 1]
+        p.site.source = s.objects[next.text].start + 1
+        p.site.line = line
+        p.pos = next.token
+        while parse.kind p input == lex.Comment { p.pos = p.pos + 1 }
+      }
+      parse.entries_limit p
+      return "invalid stored syntax"
+    }
+  }
+  ""
+}
+
+-- Each member owns exactly one syntax root. Separate End tokens keep
+-- adjacent members independent, even when their texts share storage.
+-- Stored names predate the keyword. A full form has no use directives.
+-- A single logical file has a blank line between definitions
+-- and only one End token. The other sentinels are reader overhead.
+fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = {
+  let error = namespaces s data
+  if error.len != 0 then return error
+  for index in 0..s.definitions.len {
+    let d = s.definitions[index]
+    let obj = s.objects[d.text]
+    if s.spaces[d.ns].first != index + 1 then {
+      u.extra_ends = u.extra_ends + 1
+      u.bytes = u.bytes + 1
+    }
+    s.definitions[index].token = u.tokens.len
+    let first = u.tokens.len
+    let why = lex.scan_at u data[obj.start + 1..obj.end] (obj.start + 1)
+    if why.len != 0 then return why
+    for i in first..u.tokens.len {
+      if u.tokens[i].kind == lex.Use then u.tokens[i].kind = lex.Lower
+    }
+  }
+  var files = buffer 1024 int
+  for i in 1..s.spaces.len {
+    if s.spaces[i].first == 0 then continue
+    var j = files.len
+    push files i
+    while j > 0 && before data s.spaces[i] s.spaces[files[j - 1]] {
+      files[j] = files[j - 1]
+      j = j - 1
+    }
+    files[j] = i
+  }
+  var input = parse.Input { data, u.tokens[0..u.tokens.len] }
+  for i in files {
+    let why = file s input p s.spaces[i]
+    if why.len != 0 then return why
+  }
   ""
 }

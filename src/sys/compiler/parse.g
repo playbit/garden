@@ -33,7 +33,16 @@ type Input = rec source str, tokens slice lex.Token
 
 type Fault = enum#byte OK#0 | Unexpected#1 | TypeParameter#2 | Lexical#3 | Nesting#4 | Limit#5 | UnknownType#6 | TypeArgument#7 | Syntax#8 | Literal#9 | TagOverflow#10 | Obsolete#11
 
+-- Stored definitions share their namespace's logical file. A raw
+-- text has neither a namespace prefix nor a file line (line zero).
+type Site = rec
+  start int,
+  end int,
+  source int,
+  line int
+
 type Parser = rec
+  site Site,
   pos int,
   name int,
   stmt int,
@@ -67,6 +76,15 @@ fn report p ref Parser, fault Fault, reason str = {
 fn fail p ref Parser, reason str = report p Unexpected reason
 fn put out ref buffer byte, s str = { for b in s { push out b } }
 
+fn decimal out ref buffer byte, n int = {
+  var scale = 1
+  while scale <= n / 10 { scale = scale * 10 }
+  while scale > 0 {
+    push out (byte (48 + n / scale % 10))
+    scale = scale / 10
+  }
+}
+
 fn diagnostic p ref Parser, input ref Input -> buffer byte = {
   var out = buffer byte
   let reason = p.detail[0..p.detail.len]
@@ -81,14 +99,11 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
     Literal | TagOverflow => "E010 "
     _ => if bad then "E002 " else "E001 "
   })
+  let prefix = input.source[p.site.start..p.site.end]
+  put out prefix
   if p.name == 0 then put out "?" else put out (spelling input p.name)
   push out (byte 58)
-  var scale = 1
-  while scale <= p.stmt / 10 { scale = scale * 10 }
-  while scale > 0 {
-    push out (byte (48 + p.stmt / scale % 10))
-    scale = scale / 10
-  }
+  decimal out p.stmt
   if p.fault == TypeParameter then {
     put out " Unexpected a type parameter is one upper-case letter, got \""
     put out token
@@ -135,6 +150,19 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
       put out token[0..(if token.len > 32 then 32 else token.len)]
       put out "\""
     }
+  }
+  if p.name == 0 && p.site.line > 0 then {
+    var line = p.site.line
+    for b in input.source[p.site.source..int input.tokens[p.pos].offset] {
+      if b == 10 then line = line + 1
+    }
+    put out ", line "
+    decimal out line
+    put out " of "
+    if prefix.len == 0 then put out "prelude" else {
+      for b in prefix[0..prefix.len - 1] { push out (if b == 46 then byte 47 else b) }
+    }
+    put out ".g"
   }
   out
 }
@@ -226,6 +254,7 @@ fn takes_brace input ref Input, pos int, mode HeaderMode -> bool = {
       if next == lex.Fn || next == lex.Type || next == lex.Global || next == lex.Persist || next == lex.Const || next == lex.Raw then return false
       if next == lex.Lower && lex.same (spelling input (i + 1)) "scrub" && input.tokens[i + 2].kind == lex.Fn then return false
     }
+    if k == lex.End then return false
     if k == lex.Lbrace then depth = depth + 1
     if k == lex.Rbrace then {
       depth = depth - 1
@@ -1395,8 +1424,10 @@ fn definition p ref Parser, input ref Input -> u32 = {
   d
 }
 
+fn entries_limit p ref Parser = report p Limit "more than 4096 definitions and free comments in one file"
+
 fn file p ref Parser, input ref Input = {
-  push p.nodes Node { }
+  if p.nodes.len == 0 then push p.nodes Node { }
   var entries = Frame { }
   comments p input
   var count = 0
@@ -1428,7 +1459,7 @@ fn file p ref Parser, input ref Input = {
     p.stmt = 0
     append p entries d
     count = count + 1
-    if count > 4096 then report p Limit "more than 4096 definitions and free comments in one file"
+    if count > 4096 then entries_limit p
     comments p input
   }
   p.first = entries.head

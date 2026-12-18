@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 
 import lex
+import syntax
 import test
 
 
@@ -35,6 +36,9 @@ def fixtures():
 fn right = { let _ = sourceof left }
 """)
         yield "cycle", "probe.right", freeze(tree, "probe.right")
+        (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
+        (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
+        yield "generic", "probe.main", freeze(tree, "probe.main")
     for name in ("tests.hello.main", "tests.compiler.rebuild.main", "sys.home.main"):
         yield name, name, freeze("src", name)
 
@@ -50,9 +54,13 @@ def records(data):
 
 
 def compare(peer, root, data, name):
-    result = test.exchange(peer, b"\xff" * 4 + root + data, 8 + 65535 * 32)
-    entry, tokens = struct.unpack_from("<II", result)
-    rows = list(struct.iter_unpack("<8I", result[8:]))
+    limit = 12 + 65535 * (36 + 12) + 40 * (2304 << 10)
+    result = test.exchange(peer, b"\xff" * 4 + root + data, limit)
+    entry, tokens, total = struct.unpack_from("<III", result)
+    base = 12 + total * 36
+    rows = list(struct.iter_unpack("<9I", result[12:base]))
+    spans = struct.iter_unpack("<3I", result[base:base + 12 * tokens])
+    nodes = list(struct.iter_unpack("<7I", result[base + 12 * tokens:]))
     objects = dict(records(data))
     texts = []
     # Derive spans from the records independently of the reader's offsets.
@@ -73,7 +81,7 @@ def compare(peer, root, data, name):
             for _ in range(count):
                 pos = data.index(0, pos) + 33
         assert pos == group + len(obj)
-    for j, (group, index, start, end, text, stop, edges, count) in enumerate(rows):
+    for j, (group, index, start, end, text, stop, edges, count, node) in enumerate(rows):
         assert expected.pop((group, index)) == (start, end, text, stop, edges, count)
         if j == entry:
             assert data[start:end].decode() == name
@@ -84,12 +92,73 @@ def compare(peer, root, data, name):
         assert data[text] == 1
         texts.append(data[text + 1:stop])
     assert not expected and entry < len(rows)
-    control = subprocess.check_output([test.BUILD / "lex"], input=lex.unit(*texts))
-    assert len(control) == 4 + 12 * tokens
-    print(name, len(objects), "objects", len(rows), "definitions", tokens, "tokens")
+    control = subprocess.check_output([test.BUILD / "syntax", "--stored"], input=lex.unit(*texts))
+    pos = tok = 0
+    seen = set()
+    for row in rows:
+        ntok, count = struct.unpack_from("<2I", control, pos)
+        pos += 8
+        for _ in range(ntok):
+            offset, length, kind = struct.unpack_from("<IIB", control, pos)
+            assert next(spans) == (row[4] + 1 + offset, length, kind)
+            pos += 12
+        root, tail = struct.unpack_from("<II", control, pos)
+        pos += 8
+        end = pos + 28 * count
+        tree = list(struct.iter_unpack("<7I", control[pos:end]))
+        assert root and not tail
+        syntax.walk(tree, nodes, [(root, row[-1])], seen, tok)
+        pos = end
+        tok += ntok
+    assert pos == len(control) and tok == tokens
+    print(name, len(objects), "objects", total, "definitions", tokens, "tokens", len(seen), "nodes")
+
+
+def syntax_error(peer, root, data, namespace, source):
+    control = subprocess.run([test.BUILD / "syntax", "--stored", namespace],
+                             input=lex.unit(source), capture_output=True)
+    assert control.returncode == 1 and not control.stdout
+    first = control.stderr.partition(b"\n")[0]
+    result = test.exchange(peer, b"\xff" * 4 + root + data, 0, first,
+                           diagnostic_limit=len(source) + 1024)
+    assert result == first, (result, first)
+
+
+def namespace_limits(peer):
+    for size in (4096, 4097, 4098, 1021, 1022):
+        # The last case has one intermediate directory and 1022 leaves.
+        names = [f"old.f{i:04}".encode() if size > 1022 else f"old.n{i:04}.f".encode()
+                 for i in range(size)]
+        group = bytearray(b"\x04" + struct.pack("<I", size))
+        texts = []
+        for i, name in enumerate(names):
+            target = names[(i + 1) % size]
+            text = b"\x01fn " + name.split(b".")[-1] + b" = @" + target + b" ()\n"
+            texts.append(text)
+            group += name + b"\0" + digest(text) + struct.pack("<I", 1) + target + bytes(33)
+        selector = b"\x05" + digest(group) + bytes(4)
+        data = lex.unit(selector, group, *texts)
+        if size in (4096, 1021):
+            compare(peer, digest(selector), data, names[0].decode())
+        elif size > 4096:
+            syntax_error(peer, digest(selector), data, "old", b"\n".join(t[1:] for t in texts))
+        else:
+            test.exchange(peer, b"\xff" * 4 + digest(selector) + data, 0, "more than 1024 namespaces")
+    # The root is first on the wire. The other file is parsed first.
+    a, z = b"\x01fn bad = {\n", b"\x01fn bad = 0x\n"
+    child = b"\x04" + struct.pack("<I", 1) + b"a.bad\0" + digest(a) + bytes(4)
+    root = (b"\x04" + struct.pack("<I", 1) + b"z.bad\0" + digest(z)
+            + struct.pack("<I", 1) + b"a.bad\0" + digest(child))
+    syntax_error(peer, digest(root), lex.unit(root, z, child, a), "a", a[1:])
+    for namespace in ("old", "new"):
+        for source in (b"fn bad = {\n", b"fn bad = \xff\n", b"fn bad = 0x" + b"g" * 5000 + b"\n"):
+            text = b"\x01" + source
+            group = b"\x04" + struct.pack("<I", 1) + namespace.encode() + b".bad\0" + digest(text) + bytes(4)
+            syntax_error(peer, digest(group), lex.unit(group, text), namespace, source)
 
 
 def check(peer, cases):
+    namespace_limits(peer)
     for key, name, (root, data) in cases:
         compare(peer, root, data, name)
         if key == "cycle":
@@ -115,10 +184,21 @@ def check(peer, cases):
     large = lex.unit(*(bytes([i]) * 1048535 for i in range(9)))
     for data, reason in ((many, "too many source objects"), (large, "source pack too large")):
         test.exchange(peer, b"\xff" * 4 + root + data, 0, reason)
+    for source, error in ((b"fn use = use\n", None), (b"fn wrong = 0\n", "wrong stored"),
+                          (b"fn use = 0\nfn second = 0\n", "expected one"),
+                          (b"-- empty\n", "expected one"),
+                          (b"fn use = 1\n-- loose\n", "expected one")):
+        text = b"\x01" + source
+        group = b"\x04" + struct.pack("<I", 1) + b"old.use\0" + digest(text) + bytes(4)
+        data = lex.unit(group, text)
+        if error:
+            test.exchange(peer, b"\xff" * 4 + digest(group) + data, 0, error)
+        else:
+            compare(peer, digest(group), data, "old.use")
     print("malformed source packs refused")
 
 
 if __name__ == "__main__":
-    subprocess.run(["gmake", test.BUILD / "snapshot"], check=True)
+    subprocess.run(["gmake", test.BUILD / "snapshot", test.BUILD / "syntax"], check=True)
     cases = list(fixtures())
     lex.main(lambda peer: check(peer, cases))

@@ -12,19 +12,25 @@ def compare(control, result):
     a = list(struct.iter_unpack("<7I", control[8:]))
     b = list(struct.iter_unpack("<7I", result[8:]))
     work = list(zip(struct.unpack_from("<II", control), struct.unpack_from("<II", result)))
-    seen = set()
+    return walk(a, b, work, set(), 0)
+
+
+def walk(a, b, work, seen, base):
     while work:
         i, j = work.pop()
         if not i and not j:
             continue
-        assert i and j and j not in seen and a[i][:2] == b[j][:2], (i, j, a[i], b[j])
+        assert i and j and j not in seen and (a[i][0], a[i][1] + base) == b[j][:2], (i, j, a[i], b[j])
         seen.add(j)
         # A storage namespace or field root is a token. An implicit
         # enum tag is the ordinal. Everything else here is a node.
         kind = a[i][0] & 255
         for column in range(2, 7):
             if (column == 3 and kind in (5, 11)) or (column == 5 and kind == 10):
-                assert a[i][column] == b[j][column], (a[i], b[j])
+                expected = a[i][column]
+                if column == 3 and expected:
+                    expected += base
+                assert expected == b[j][column], (a[i], b[j])
             else:
                 work.append((a[i][column], b[j][column]))
     return len(seen)
@@ -90,6 +96,7 @@ def check(peer):
         print(name, compare(control, result), "syntax nodes")
 
     failures = [
+        "fn f = 0x" + "g" * 5000,
         b"fn f = \xff", "fn f = \u2028",
         "fn f x " + "a" * 5000 + " = 0",
         test.EDITED.replace("src[i]", "src[i"),
