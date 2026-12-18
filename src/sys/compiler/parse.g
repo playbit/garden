@@ -1,6 +1,6 @@
 -- Source trees use indices. Node zero is absent. Each item can belong
 -- to one list, in source order. Token indices refer to the lexer's spans.
-type Kind = enum#byte Missing#0 | Comment#1 | Type#2 | Function#3 | Global#4 | Persist#5 | Constant#6 | Record#8 | Enumeration#9 | Variant#10 | Parameter#11 | Align#12 | Section#13 | Primitive#14 | NamedType#15 | Constructor#16 | Fixed#17 | FunctionType#18 | Integer#19 | Decimal#20 | String#21 | Blob#22 | Boolean#23 | Name#24 | Field#26 | Index#27 | Range#28 | Call#29 | Construct#30 | Named#31 | Block#32 | Unary#33 | Binary#34 | If#39 | Loop#45 | While#46 | For#47 | Let#48 | Assign#49 | Return#50 | Break#51 | Continue#52 | Assert#53 | Panic#54
+type Kind = enum#byte Missing#0 | Comment#1 | Type#2 | Function#3 | Global#4 | Persist#5 | Constant#6 | Record#8 | Enumeration#9 | Variant#10 | Parameter#11 | Align#12 | Section#13 | Primitive#14 | NamedType#15 | Constructor#16 | Fixed#17 | FunctionType#18 | Integer#19 | Decimal#20 | String#21 | Blob#22 | Boolean#23 | Name#24 | Multi#25 | Field#26 | Index#27 | Range#28 | Call#29 | Construct#30 | Named#31 | Block#32 | Unary#33 | Binary#34 | Prefix#35 | Await#36 | At#37 | Assembly#38 | If#39 | IfLet#40 | Match#41 | Arm#42 | Select#43 | Case#44 | Loop#45 | While#46 | For#47 | Let#48 | Assign#49 | Return#50 | Break#51 | Continue#52 | Assert#53 | Panic#54 | Use#55 | Path#56
 
 type Node = rec
   kind Kind,
@@ -12,13 +12,15 @@ type Node = rec
   d u32,
   next u32
 
-type Phase = enum#byte Expression#0 | Operator#1 | Right#2 | Negated#3 | Atom#4 | Postfix#5 | Parenthesis#6 | Subscript#7 | Arguments#8 | Argument#9 | Statement#10 | Assigned#11 | Value#12 | Place#13 | Statements#14 | Item#15 | Condition#16 | Then#17 | Otherwise#18 | Header#19 | Body#20 | Fields#21 | FieldValue#22
+type Phase = enum#byte Expression#0 | Operator#1 | Right#2 | Negated#3 | Atom#4 | Postfix#5 | Parenthesis#6 | Subscript#7 | Arguments#8 | Argument#9 | Statement#10 | Assigned#11 | Value#12 | Place#13 | Statements#14 | Item#15 | Condition#16 | Then#17 | Otherwise#18 | Header#19 | Body#20 | Fields#21 | FieldValue#22 | Keyword#23 | Operand#24 | Address#25 | Values#26 | MoreValues#27 | Cases#28 | CaseBody#29 | Channel#30 | Sent#31
 type HeaderMode = enum#byte Normal#0 | ConditionHeader#1 | LoopHeader#2
 
 type Frame = rec
   phase Phase,
   depth int,
   minimum int,
+  count int,
+  compact bool,
   header HeaderMode,
   node u32,
   left u32,
@@ -29,7 +31,7 @@ type Frame = rec
 -- ten increasing binary precedences can wait for a right operand.
 type Input = rec source str, tokens slice lex.Token
 
-type Fault = enum#byte OK#0 | Unexpected#1 | TypeParameter#2 | Lexical#3 | Nesting#4 | Limit#5 | UnknownType#6 | TypeArgument#7 | Syntax#8 | Literal#9 | TagOverflow#10
+type Fault = enum#byte OK#0 | Unexpected#1 | TypeParameter#2 | Lexical#3 | Nesting#4 | Limit#5 | UnknownType#6 | TypeArgument#7 | Syntax#8 | Literal#9 | TagOverflow#10 | Obsolete#11
 
 type Parser = rec
   pos int,
@@ -109,6 +111,7 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
       Limit => " Limit "
       Literal => " Literal "
       Lexical => " Lexical "
+      Obsolete => " Unexpected "
       _ => " Syntax "
     })
     put out reason
@@ -261,18 +264,30 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
   match f.phase {
     Expression => {
       f.phase = Operator
-      if k == lex.Minus || k == lex.Bang then {
+      if f.minimum <= 10 && (k == lex.Minus || k == lex.Bang) then {
         f.node = leaf p input Unary
         f.phase = Negated
         enter p { phase = Expression, depth = f.depth + 1, minimum = 10, header = f.header }
       } else if accept p input lex.If then {
-        f.node = add p If (u32 p.pos)
+        if accept p input lex.Let then {
+          if !binding (kind p input) then fail p "a name"
+          f.node = leaf p input IfLet
+          expect p input lex.Equal "\"=\""
+        } else f.node = add p If (u32 p.pos)
         f.phase = Condition
         enter p { depth = f.depth + 1, header = ConditionHeader }
+      } else if k == lex.Match || k == lex.Select then {
+        f.node = leaf p input (if k == lex.Match then Match else Select)
+        f.phase = Cases
+        if k == lex.Match then enter p { depth = f.depth + 1, header = LoopHeader }
+      } else if k == lex.Try || k == lex.Ref || k == lex.Copy || k == lex.Spawn || k == lex.Await || k == lex.Go || k == lex.Asm || k == lex.At then {
+        f.phase = Keyword
       } else if k == lex.For || k == lex.While || k == lex.Loop then {
         if accept p input lex.For then {
+          let writable = accept p input lex.Var
           if kind p input != lex.Lower && kind p input != lex.Blank then fail p "a name"
           f.node = leaf p input For
+          if writable then p.nodes[int f.node].flags = 1
           expect p input lex.In "\"in\""
         } else f.node = leaf p input (if k == lex.Loop then Loop else While)
         f.phase = Header
@@ -364,6 +379,400 @@ fn reference p ref Parser, input ref Input, f ref Frame, words u32 = {
   } else p.nodes[int f.left].a = words
 }
 
+fn program_target p ref Parser, expr u32, word u32 -> u32 = {
+  var app = expr
+  var target = expr
+  if p.nodes[int expr].kind == Call then target = p.nodes[int expr].a else app = add p Call word
+  let call = add p Call word
+  let name = add p Name word
+  p.nodes[int call].flags = 1
+  p.nodes[int call].a = name
+  p.nodes[int call].b = target
+  p.nodes[int app].a = call
+  app
+}
+
+fn prefix p ref Parser, input ref Input, f ref Frame = {
+  let k = kind p input
+  match f.phase {
+    Keyword => {
+      if k == lex.Go then {
+        report p Obsolete "go f args is written spawn coro f args"
+        return
+      }
+      if k == lex.Asm then {
+        f.left = leaf p input Assembly
+        if kind p input != lex.String then fail p "a string"
+        let s = leaf p input String
+        p.nodes[int f.left].a = s
+        while kind p input == lex.Lower && p.fault == OK {
+          let arg = leaf p input Name
+          append p f arg
+        }
+        p.nodes[int f.left].b = f.head
+        f.phase = Operator
+        return
+      }
+      if k == lex.At then {
+        f.node = leaf p input At
+        f.phase = Address
+        enter p { phase = Atom, depth = f.depth, header = f.header }
+        return
+      }
+      f.node = leaf p input (if k == lex.Await then Await else Prefix)
+      if k == lex.Spawn then {
+        f.left = u32 p.pos
+        let word = text p input
+        if lex.same word "coro" then p.nodes[int f.node].flags = 1 else if lex.same word "cell" then p.nodes[int f.node].flags = 2 else if lex.same word "prog" then p.nodes[int f.node].flags = 3 else {
+          fail p "coro, cell or prog after spawn"
+          return
+        }
+        advance p input
+      }
+      f.phase = Operand
+      enter p { depth = f.depth, minimum = 11, header = f.header }
+      return
+    }
+    Address => {
+      p.nodes[int f.node].a = p.value
+      let ty = type_expr p input f.depth
+      p.nodes[int f.node].b = ty
+    }
+    Operand => {
+      if p.nodes[int f.node].kind == Await then {
+        append p f p.value
+        if accept p input lex.Comma then {
+          enter p { depth = f.depth, minimum = 11, header = f.header }
+          return
+        }
+        p.nodes[int f.node].a = f.head
+      } else {
+        let flags = p.nodes[int f.node].flags
+        var operand = p.value
+        if flags == 3 then operand = program_target p operand f.left
+        p.nodes[int f.node].a = operand
+        if flags != 1 && accept p input lex.In then {
+          if kind p input != lex.Lower then fail p "a storage namespace"
+          while kind p input == lex.Lower && p.fault == OK {
+            let name = leaf p input Name
+            append p f name
+          }
+          p.nodes[int f.node].b = f.head
+        }
+      }
+    }
+    _ => panic "prefix state"
+  }
+  f.left = f.node
+  f.phase = Operator
+}
+
+fn binding k lex.Kind -> bool = k == lex.Lower || k == lex.Blank
+
+fn bindings p ref Parser, input ref Input -> u32 = {
+  var names = Frame { }
+  while binding (kind p input) && p.fault == OK {
+    let name = leaf p input Name
+    append p names name
+  }
+  names.head
+}
+
+fn use_paths p ref Parser, input ref Input -> u32 = {
+  let n = leaf p input Use
+  var paths = Frame { }
+  loop {
+    if kind p input == lex.Full then advance p input
+    var words = Frame { }
+    var depth = 0
+    while p.fault == OK {
+      if kind p input != lex.Lower then {
+        fail p "a namespace name"
+        return 0
+      }
+      let name = leaf p input Name
+      depth = depth + 1
+      if depth > 8 then {
+        report p Limit "a name of more than 8 namespaces"
+        return 0
+      }
+      if !accept p input lex.Dot then {
+        p.nodes[int name].kind = Path
+        p.nodes[int name].a = words.head
+        append p paths name
+        break
+      }
+      append p words name
+    }
+    if p.fault != OK || kind p input != lex.Full && kind p input != lex.Lower then break
+  }
+  p.nodes[int n].a = paths.head
+  n
+}
+
+fn returned_from p ref Parser, input ref Input, n u32 = {
+  if accept p input lex.From then {
+    if kind p input != lex.Lower then fail p "a function name"
+    let name = leaf p input Name
+    p.nodes[int n].b = name
+  }
+}
+
+fn values p ref Parser, input ref Input, f ref Frame = {
+  if f.phase == MoreValues then {
+    if f.head == 0 && kind p input != lex.Comma then {
+      finish p p.value
+      return
+    }
+    append p f p.value
+    if !accept p input lex.Comma then {
+      let n = add p Multi p.nodes[int f.head].token
+      p.nodes[int n].a = f.head
+      finish p n
+      return
+    }
+  }
+  f.phase = MoreValues
+  enter p { depth = f.depth + 1, header = f.header }
+}
+
+fn plain_name p ref Parser, input ref Input, id u32 -> bool = {
+  let n = p.nodes[int id]
+  let i = int n.token
+  n.kind == Name && n.a == 0 && input.tokens[i].kind == lex.Lower && (i == 0 || input.tokens[i - 1].kind != lex.Full)
+}
+
+fn block p ref Parser, input ref Input, f ref Frame = {
+  let top = int p.nodes[int f.node].token == p.start
+  if f.phase == Item then {
+    let s = p.nodes[int p.value]
+    let b = p.nodes[int f.node]
+    if !top && f.head == 0 && b.a == 0 && b.c == 0 && kind p input == lex.Comma && s.kind == Assign && plain_name p input s.a then {
+      p.nodes[int f.node].kind = Construct
+      p.nodes[int f.node].flags = 1
+      p.nodes[int p.value].kind = Named
+      p.nodes[int p.value].token = p.nodes[int s.a].token
+      p.nodes[int p.value].a = s.b
+      p.nodes[int p.value].b = 0
+      f.phase = FieldValue
+      f.left = 0
+      return
+    }
+    append p f p.value
+    if kind p input != lex.Rbrace then expect p input lex.Semi "the end of the line or \";\""
+  }
+  while p.fault == OK && kind p input != lex.Rbrace && kind p input != lex.End {
+    if top then p.stmt = f.count + 1
+    if kind p input != lex.Use then {
+      f.phase = Item
+      f.count = f.count + 1
+      enter p { phase = Statement, depth = f.depth }
+      return
+    }
+    let paths = use_paths p input
+    if f.left == 0 then p.nodes[int f.node].c = paths else p.nodes[int f.left].next = paths
+    f.left = paths
+    if kind p input != lex.Rbrace then expect p input lex.Semi "the end of the line or \";\""
+  }
+  expect p input lex.Rbrace "\"}\""
+  p.nodes[int f.node].b = f.head
+  if p.frames[p.top - 1].phase == Body then {
+    finish p f.node
+    return
+  }
+  f.depth = f.depth - 1
+  f.left = f.node
+  f.phase = Postfix
+}
+
+fn match_arm p ref Parser, input ref Input -> u32 = {
+  let arm = add p Arm (u32 p.pos)
+  if accept p input lex.Blank then return arm
+  var heads = Frame { }
+  loop {
+    var head = u32 0
+    if kind p input == lex.Integer then head = leaf p input Integer else {
+      if kind p input == lex.Full then advance p input
+      if kind p input != lex.Upper && !(kind p input == lex.Lower && input.tokens[p.pos + 1].kind == lex.Dot) then {
+        fail p "a constructor, a constant or a number"
+        return 0
+      }
+      head = qualified p input Name
+    }
+    append p heads head
+    if !accept p input lex.Bar then break
+  }
+  p.nodes[int arm].token = p.nodes[int heads.head].token
+  p.nodes[int arm].c = heads.head
+  if heads.head == heads.tail && p.nodes[int heads.head].kind == Name then {
+    let names = bindings p input
+    p.nodes[int arm].a = names
+  }
+  arm
+}
+
+fn choices p ref Parser, input ref Input, f ref Frame = {
+  let is_match = p.nodes[int f.node].kind == Match
+  if f.phase == Cases then {
+    if is_match then p.nodes[int f.node].a = p.value
+    expect p input lex.Lbrace "\"{\""
+    if f.depth == 64 then report p Nesting "deeper than 64"
+    f.depth = f.depth + 1
+  } else if f.phase == CaseBody then {
+    if is_match then p.nodes[int f.left].b = p.value else p.nodes[int f.left].c = p.value
+    append p f f.left
+    if kind p input != lex.Rbrace then expect p input lex.Semi "the end of the line or \";\""
+    if is_match && p.nodes[int f.left].c == 0 && kind p input != lex.Rbrace then fail p "\"}\": _ is the last arm"
+  }
+  if f.phase == Cases || f.phase == CaseBody then {
+    let k = kind p input
+    if k == lex.Rbrace || k == lex.End then {
+      expect p input lex.Rbrace "\"}\""
+      if is_match then p.nodes[int f.node].b = f.head else p.nodes[int f.node].a = f.head
+      f.left = f.node
+      f.phase = Operator
+      f.depth = f.depth - 1
+      return
+    }
+    if is_match then f.left = match_arm p input else {
+      let word = text p input
+      if k == lex.Default then f.left = leaf p input Case else if k == lex.Await || k == lex.Lower && (lex.same word "recv" || lex.same word "send" || lex.same word "until") then {
+        f.left = leaf p input Case
+        f.phase = Channel
+        enter p { phase = Atom, depth = f.depth }
+        return
+      } else {
+        fail p "\"recv\", \"send\", \"await\", \"until\" or \"default\""
+        return
+      }
+    }
+  } else {
+    let word = spelling input (int p.nodes[int f.left].token)
+    if f.phase == Channel then {
+      p.nodes[int f.left].a = p.value
+      if lex.same word "send" then {
+        f.phase = Sent
+        enter p { phase = Atom, depth = f.depth }
+        return
+      }
+    } else p.nodes[int f.left].b = p.value
+    if !lex.same word "until" then {
+      if !binding (kind p input) then fail p "a name"
+      let name = leaf p input Name
+      p.nodes[int f.left].d = name
+    }
+  }
+  expect p input lex.FatArrow "\"=>\""
+  f.phase = CaseBody
+  enter p { phase = Statement, depth = f.depth }
+}
+
+fn unit_name p ref Parser, input ref Input, lit int -> u32 = {
+  let number_token = input.tokens[lit]
+  if number_token.length > 1 && input.source[int number_token.offset + 1] == 120 then {
+    report p Lexical "a hexadecimal number takes no unit"
+    return 0
+  }
+  var prev = number_token
+  if kind p input == lex.Full then {
+    prev = input.tokens[p.pos]
+    advance p input
+  }
+  var words = Frame { }
+  var depth = 0
+  while p.fault == OK {
+    let token = input.tokens[p.pos]
+    if token.kind != lex.Lower && token.kind != lex.Upper || token.offset != prev.offset + prev.length then {
+      fail p "a unit's name"
+      return 0
+    }
+    let dot = input.tokens[p.pos + 1]
+    if token.kind == lex.Lower && dot.kind == lex.Dot && dot.offset == token.offset + token.length then {
+      let next = input.tokens[p.pos + 2]
+      if (next.kind == lex.Lower || next.kind == lex.Upper) && next.offset == dot.offset + 1 then {
+        if depth == 8 then {
+          report p Limit "a name of more than 8 namespaces"
+          return 0
+        }
+        let word = leaf p input Name
+        append p words word
+        prev = dot
+        advance p input
+        depth = depth + 1
+        continue
+      }
+    }
+    let n = leaf p input Name
+    p.nodes[int n].a = words.head
+    return n
+  }
+  0
+}
+
+-- A colon anywhere in the list makes the plain names shorthand for
+-- fields, including names that appeared before the first colon.
+fn compact_fields p ref Parser, input ref Input, first u32 -> u32 = {
+  var fields = Frame { }
+  var i = first
+  while i != 0 && p.fault == OK {
+    let n = p.nodes[int i]
+    var field = i
+    if plain_name p input i then {
+      field = add p Named n.token
+      p.nodes[int field].a = i
+      p.nodes[int i].next = 0
+    }
+    append p fields field
+    i = n.next
+  }
+  fields.head
+}
+
+fn fields p ref Parser, input ref Input, f ref Frame = {
+  let bare = p.nodes[int f.node].flags == 1
+  if f.phase == FieldValue then {
+    let k = kind p input
+    if !bare && f.left == 0 && (k == lex.Equal || k == lex.Colon) then {
+      if !plain_name p input p.value then {
+        fail p "\",\" or \"}\""
+        return
+      }
+      if k == lex.Colon then f.compact = true
+      f.left = p.value
+      p.nodes[int f.left].kind = Named
+      advance p input
+      enter p { depth = f.depth + 1 }
+      return
+    }
+    if f.left != 0 then p.nodes[int f.left].a = p.value
+    append p f (if f.left != 0 then f.left else p.value)
+    if !accept p input lex.Comma && k != lex.Rbrace then fail p (if bare then "\",\" or \"}\"" else "\"}\"")
+  }
+  if !bare && kind p input == lex.End then fail p "\"}\""
+  if accept p input lex.Rbrace then {
+    if f.compact then f.head = compact_fields p input f.head
+    p.nodes[int f.node].a = f.head
+    f.left = f.node
+    if bare then {
+      f.depth = f.depth - 1
+      if p.frames[p.top - 1].phase == Body then {
+        finish p f.node
+        return
+      }
+    }
+    f.phase = Postfix
+    return
+  }
+  f.left = 0
+  if bare then {
+    if kind p input != lex.Lower then fail p "a field's name"
+    f.left = leaf p input Named
+    expect p input lex.Equal "\"=\""
+  }
+  f.phase = FieldValue
+  enter p { depth = f.depth + 1 }
+}
+
 fn atom p ref Parser, input ref Input, f ref Frame = {
   let k = kind p input
   match f.phase {
@@ -372,11 +781,12 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
       match k {
         lex.Lower | lex.Upper => reference p input f 0
         lex.Integer | lex.Decimal => {
-          let t = input.tokens[p.pos]
+          let lit = p.pos
+          let t = input.tokens[lit]
           f.left = leaf p input (if k == lex.Integer then Integer else Decimal)
           let next = input.tokens[p.pos]
-          if next.offset == t.offset + t.length && (next.kind == lex.Lower || next.kind == lex.Upper) then {
-            let unit = leaf p input Name
+          if next.offset == t.offset + t.length && (next.kind == lex.Lower || next.kind == lex.Upper || next.kind == lex.Full) then {
+            let unit = unit_name p input lit
             p.nodes[int f.left].a = unit
           }
         }
@@ -389,6 +799,13 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
         }
         lex.Lbrace => {
           f.node = leaf p input Block
+          var i = p.pos
+          while binding input.tokens[i].kind { i = i + 1 }
+          if i > p.pos && input.tokens[i].kind == lex.FatArrow then {
+            let names = bindings p input
+            p.nodes[int f.node].a = names
+            advance p input
+          }
           f.depth = f.depth + 1
           if f.depth > 64 then report p Nesting "deeper than 64"
           f.phase = Statements
@@ -430,27 +847,6 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
         enter p { depth = f.depth + 2 }
       } else finish p f.left
     }
-    Fields | FieldValue => {
-      if f.phase == FieldValue then {
-        if f.left != 0 then p.nodes[int f.left].a = p.value
-        append p f (if f.left != 0 then f.left else p.value)
-        if !accept p input lex.Comma && k != lex.Rbrace then fail p "\"}\""
-      }
-      if kind p input == lex.End then fail p "\"}\""
-      if accept p input lex.Rbrace then {
-        p.nodes[int f.node].a = f.head
-        f.left = f.node
-        f.phase = Postfix
-        return
-      }
-      f.left = 0
-      if kind p input == lex.Lower && input.tokens[p.pos + 1].kind == lex.Equal then {
-        f.left = leaf p input Named
-        advance p input
-      }
-      f.phase = FieldValue
-      enter p { depth = f.depth + 1 }
-    }
     _ => panic "atom state"
   }
 }
@@ -458,27 +854,6 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
 fn statement p ref Parser, input ref Input, f ref Frame = {
   let k = kind p input
   match f.phase {
-    Statements | Item => {
-      if f.phase == Item then {
-        append p f p.value
-        if k != lex.Rbrace then expect p input lex.Semi "the end of the line or \";\""
-      }
-      if kind p input == lex.End then fail p "\"}\""
-      if accept p input lex.Rbrace then {
-        p.nodes[int f.node].b = f.head
-        if p.frames[p.top - 1].phase == Body then {
-          finish p f.node
-          return
-        }
-        f.depth = f.depth - 1
-        f.left = f.node
-        f.phase = Postfix
-      } else {
-        if int p.nodes[int f.node].token == p.start && f.head != 0 then p.stmt = p.stmt + 1
-        f.phase = Item
-        enter p { phase = Statement, depth = f.depth }
-      }
-    }
     Statement => {
       f.phase = Value
       match k {
@@ -500,6 +875,7 @@ fn statement p ref Parser, input ref Input, f ref Frame = {
         lex.Return => {
           f.node = leaf p input Return
           if !starts_expression input p.pos f.header then {
+            returned_from p input f.node
             finish p f.node
             return
           }
@@ -512,10 +888,13 @@ fn statement p ref Parser, input ref Input, f ref Frame = {
         lex.Assert | lex.Panic => f.node = leaf p input (if k == lex.Assert then Assert else Panic)
         _ => f.phase = Place
       }
-      enter p { depth = f.depth + 1, header = f.header }
+      if f.phase == Place || p.nodes[int f.node].kind == Return then {
+        enter p { phase = Values, depth = f.depth, header = f.header }
+      } else enter p { depth = f.depth + 1, header = f.header }
     }
     Place => {
       if k == lex.Equal then {
+        if p.nodes[int p.value].kind == Multi then fail p "the end of the line or \";\""
         f.node = leaf p input Assign
         p.nodes[int f.node].a = p.value
         f.phase = Assigned
@@ -523,6 +902,7 @@ fn statement p ref Parser, input ref Input, f ref Frame = {
       } else finish p p.value
     }
     Assigned | Value => {
+      if p.nodes[int f.node].kind == Return then returned_from p input f.node
       if f.phase == Assigned then p.nodes[int f.node].b = p.value else p.nodes[int f.node].a = p.value
       finish p f.node
     }
@@ -566,14 +946,19 @@ fn branch p ref Parser, input ref Input, f ref Frame = {
 }
 
 fn body p ref Parser, input ref Input -> u32 = {
-  enter p { depth = 1 }
+  if p.start == p.pos then enter p { phase = Values } else enter p { depth = 1 }
   while p.top > 0 && p.fault == OK {
     let level = p.top
     var f = p.frames[level]
     match f.phase {
       Expression | Operator | Right | Negated | Arguments | Argument => expression p input f
-      Atom | Postfix | Parenthesis | Subscript | Fields | FieldValue => atom p input f
-      Statement | Assigned | Value | Place | Statements | Item => statement p input f
+      Atom | Postfix | Parenthesis | Subscript => atom p input f
+      Fields | FieldValue => fields p input f
+      Statement | Assigned | Value | Place => statement p input f
+      Statements | Item => block p input f
+      Values | MoreValues => values p input f
+      Keyword | Operand | Address => prefix p input f
+      Cases | CaseBody | Channel | Sent => choices p input f
       Condition | Then | Otherwise | Header | Body => branch p input f
     }
     p.frames[level] = f
@@ -977,6 +1362,7 @@ fn file p ref Parser, input ref Input = {
     p.comments = 0
     p.last = 0
     p.name = 0
+    p.start = 0
     p.stmt = 0
     append p entries d
     count = count + 1

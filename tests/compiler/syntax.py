@@ -1,6 +1,5 @@
 """N8.1. Compare syntax before either compiler resolves names."""
 from pathlib import Path
-import re
 import struct
 import subprocess
 
@@ -31,18 +30,27 @@ def compare(control, result):
     return len(seen)
 
 
-def declarations():
-    # Exercise the declarations in real source, independently of function bodies.
-    for directory in ("src/sys", "src/std", "src/sketch"):
-        rows = []
-        root = Path(directory)
-        paths = sorted(root.rglob("*.g"))
-        if root.with_suffix(".g").exists():
-            paths.append(root.with_suffix(".g"))
-        for path in paths:
-            rows.extend(re.findall(r"^(?:type|global|persist|const) .*(?:\n +.*)*",
-                                   path.read_text(), re.MULTILINE))
-        yield f"{directory} ({len(rows)} declarations)", "\n".join(rows)
+def corpus(peer):
+    for root in ("lang/test", "src", "tests/compiler"):
+        ok = errors = nodes = 0
+        for path in sorted(Path(root).rglob("*.g")):
+            if path.name.endswith(".binary.g"):
+                continue  # Blob IDs for C programs
+            control = subprocess.run([test.BUILD / "syntax", path], capture_output=True)
+            payload = struct.pack("<I", 0xfffffffe) + path.read_bytes()
+            try:
+                if control.returncode:
+                    assert control.returncode == 1 and not control.stdout
+                    first = control.stderr.decode().splitlines()[0]
+                    assert test.exchange(peer, payload, 0, first) == first
+                    errors += 1
+                else:
+                    result = test.exchange(peer, payload, 8 + 28 * (2304 << 10))
+                    nodes += compare(control.stdout, result)
+                    ok += 1
+            except AssertionError as e:
+                raise AssertionError(path) from e
+        print(root, ok, "trees", nodes, "nodes", errors, "diagnostics")
 
 
 def check(peer):
@@ -71,7 +79,6 @@ def check(peer):
                        ("blob", 'const B str = blob "' + "1" * 32 + '"'),
                        ("blob bytes", 'const B str = blob "' + "1" * 31 + '2"'),
                        ("qualified", "fn f = @lib.sub.Pair { 1, lib.N }"),
-                       *declarations(),
                        ("last definition", "fn f = x\n" * 4096)):
         path.write_text(text)
         control = subprocess.check_output([test.BUILD / "syntax", path])
@@ -93,6 +100,8 @@ def check(peer):
         "type X = Pair opt int", "type X = @int", "type X = (fn int -> )",
         "type X = rec value int in Y", "type X = arr lib.N @lib.", "scrub fn f",
         "global g int align x", "persist g byte in A", "const B str = blob \"abc\"",
+        "fn f = match x { _ => a; A => b }", "fn f = select { recv ch => 1 }",
+        "fn f = { use a.b.c.d.e.f.g.h.i; 0 }", "fn f = 0x10@ms", "fn f = go x",
         "fn f = Pair { 1, 2", "fn f = Pair {",
         "fn main = { let x = 0; return (x }", "fn main = {", "fn main = x..y..z",
         "fn main x bad =", "fn main = { let x = ; }", "fn main = if x 1",
@@ -109,6 +118,7 @@ def check(peer):
         result = test.exchange(peer, struct.pack("<I", 0xfffffffe) + text.encode(), 0, first)
         assert result == first, (result, first)
     print(len(failures), "first diagnostics and sites matched")
+    corpus(peer)
 
 
 if __name__ == "__main__":
