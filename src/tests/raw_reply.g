@@ -100,7 +100,6 @@ fn malformed = {
 -- dropped, and after a typed send has found that side closed, one
 -- more, which the runtime refuses itself and drops.
 fn main = {
-  malformed ()
   let direct, asks = channel Ask 4
   let through, vouched = channel Ask 4
   let _ = try spawn cell answerer asks
@@ -154,6 +153,7 @@ fn main = {
   let later, nothing = channel Answer
   if sendraw closed (encode AskBytes { n = 1, tag = 1 }) later then panic "raw_reply: FAILED: a message was sent to a cell that receives no more\n"
   if let _ = recv nothing then panic "raw_reply: FAILED: an answer nobody sent\n"
+  malformed ()
   print "raw_reply: a sending handle went beside raw bytes, moved and as a clone, and a second cell handed it on; each channel closed when the cells that took its handles were done; of 24 clones sent to a cell that took none meanwhile " went " went and were answered and " (24 - went) " were refused, and two sent to a cell that receives no more were refused, each of them dropped\n"
   drop through
   drop direct
