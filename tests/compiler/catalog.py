@@ -66,6 +66,8 @@ CASES.update(("src.tests.compiler.open_file.main", "src.sketch.window.main"))
 MEASURED = ("co_cache", "co_share", "fs_resolver", "lend_bench", "map_tile", "record_append", "weight")
 CASES.update(f"src.tests.{name}.main" for name in MEASURED)
 CASES.add(PROMOTION)
+HOME_PANEL = "src.tests.home_panel.main"
+CASES.add(HOME_PANEL)
 CASES.update(vault.CASES)
 CASES.update((models.ASK, *models.SERVICES))
 CASES.update(desktop_case.CASES)
@@ -84,6 +86,7 @@ def run(directory, control=False):
     vault.run(directory, versions)
     models.unavailable(directory, versions)
     backpressure(directory, versions)
+    home_panel(directory, versions)
     desktop_case.run(directory, versions)
     gateway_case.run(directory, versions)
     framebuffer(directory, versions)
@@ -556,3 +559,23 @@ def direct(directory, versions):
                 assert not status and ": fault:" not in text and "cell 0: exit 0:" in text, text[-1600:]
                 assert "direct: idle" in text and "direct: ok" in text, text[-1600:]
             print("direct peers", pair, flush=True)
+
+
+def home_panel(directory, versions):
+    origin = Path("_build/noto/origin")
+    if not (origin.parent / "Noto-COLRv1.ttf").exists():
+        raise FileNotFoundError("Install the pinned emoji font as described in tests/noto/README.md")
+    subprocess.run(["gmake", origin], check=True)
+    reference = None
+    for version in versions:
+        binary = directory / f"{HOME_PANEL}{version}.bin"
+        log = subprocess.check_output(
+            ["./run.sh", "incognito=1", "fs=1", "fsclient=2", binary, origin / "fs.g.bin", origin / "done.bin"],
+            stderr=subprocess.STDOUT, text=True, timeout=90)
+        assert "bedrock: cell 0: exit 0:" in log and ": fault:" not in log, log[-1600:]
+        lines = [line for line in log.splitlines() if line.startswith("home_panel:")]
+        assert len(lines) == 19 and lines[-1].startswith("home_panel: every 2x cursor pixel"), lines
+        if reference is not None:
+            assert lines == reference, lines
+        reference = lines
+        print("home_panel", binary, len(lines), "checks")
