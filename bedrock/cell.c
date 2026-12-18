@@ -932,8 +932,8 @@ static int maps_large(const struct cell* c) {
 /* The cell is done, by EXIT, a fault or a stop (docs/m6.md 5): its windows,
  * its mappings and its capabilities go, so that the slot's next cell starts
  * clean, each capability released under the close rule (docs/mailbox.md
- * 2), the Display and the Input with them; init hears EXITED and tells the
- * compositor, the gateway and the replicator; the thread that ran the
+ * 2), the Display and the Input with them. Init hears EXITED and tells
+ * the gateway on a managed boot. The thread that ran the
  * cell's turn makes the slot free (cell_ended), unless init's queue has no
  * room for the EXITED, which is then owed and the slot kept until it is in
  * the queue (bedrock/main.c, "The exits owed to init"). Done first, so that from

@@ -177,6 +177,13 @@ void store_refund(void) {
     }
 }
 
+/* A returned range can make the second node copy fit even if
+ * resuming the write replaces every freed page with a credit. */
+static void returned_runs(uint64_t before) {
+    if (st.free_pages > before)
+        store_refund();
+}
+
 void store_notify(void) {
     if (notify_replicator) {
         notify_replicator = false;
@@ -286,8 +293,7 @@ uint64_t store_flush_end(void) {
     }
     uint64_t free = st.free_pages;
     flushed = ostore_flush_end(&st);
-    if (st.free_pages > free)
-        store_refund();
+    returned_runs(free);
     flush_state = FLUSH_IDLE;
     if (unlink_start_ns && !st.dying_count && !st.changed) {
         reclaimed_ns = bedrock_now_ns() - unlink_start_ns;
@@ -880,8 +886,10 @@ int64_t store_try_admit(uint32_t space, uint32_t index, uint32_t groups) {
     /* Frozen eviction can leave an ordinary write with a complete
      * promise too. Recover it once, without upgrading future spills. */
     if (e->work.retained[0].pages) {
+        uint64_t free = st.free_pages;
         if (!ostore_resume(&st, &e->work, &e->pair, NULL))
             return SYS_E_IO;
+        returned_runs(free);
         return 0;
     }
     if (!ostore_reserve_work(&st, &e->pair, 1, OSTORE_RUN_PAGES))
@@ -895,8 +903,7 @@ int64_t store_try_admit(uint32_t space, uint32_t index, uint32_t groups) {
     } else {
         uint64_t free = st.free_pages;
         ostore_abandon(&st, &e->work);
-        if (st.free_pages > free)
-            store_refund(); /* a spilled leaf gave back physical runs */
+        returned_runs(free);
     }
     return 0;
 fail:
@@ -1005,8 +1012,7 @@ void store_unpin(struct ostore_pin* pin) {
     locked();
     uint64_t free = st.free_pages;
     ostore_unpin(&st, pin);
-    if (st.free_pages > free)
-        store_refund();
+    returned_runs(free);
 }
 
 int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct ostore_block* node) {
@@ -1098,8 +1104,10 @@ int64_t store_adopt(uint32_t index, struct store_edit* e, const struct ostore_bl
  * so refresh the committed base before the next diff, even on eviction. */
 void store_restore(struct store_edit* e, const struct ostore_block* node) {
     locked();
+    uint64_t free = st.free_pages;
     if (!ostore_resume(&st, &e->work, &e->pair, node))
         bedrock_die("store: failed to recover a cached reservation");
+    returned_runs(free);
     e->refresh = true;
 }
 

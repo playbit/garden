@@ -2611,11 +2611,7 @@ static int64_t commit_admit(
         }
         if (tx->dirty > OSTORE_TX_BLOCKS_MAX)
             return SYS_E_FULL;
-        if (store_commit_room(tx->births, tx->deletes))
-            return 0;
-        if ((s->flags & SYS_REPORT_DISK_FULL) && tx->count == 1 && !tx->deletes)
-            store_refused(tx->spaces[0]);
-        return SYS_E_DISK_FULL;
+        return store_commit_room(tx->births, tx->deletes) ? 0 : SYS_E_DISK_FULL;
     }
 }
 

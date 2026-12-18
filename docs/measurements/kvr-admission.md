@@ -29,8 +29,8 @@ sent no retry in the 30-second observation window. The harness accepted
 the control's original −5 refusal for this check. The change reports −9
 on each side and keeps both pressure apps alive.
 
-In one fresh pair on the change, the direct pull took 58,732 µs for
-2,010 entries and APPLY took 31,665 µs for 1,000 entries. Both peers
+In one fresh pair on the change, the direct pull took 65,669 µs for
+2,010 entries and APPLY took 29,461 µs for 1,000 entries. Both peers
 refused once and converged without reconnecting. Each reopened with
 3,020 rows after ten more local writes. These are smoke samples.
 An earlier setup run stalled with stale generated G linked against
@@ -58,7 +58,8 @@ or revision slot is needed.
 
 ## Hello
 
-Three alternating control and change pairs on disposable stores.
+Three alternating control and change pairs on disposable stores
+before and again after covering fragmented spill resumption.
 Each boot ran one million synchronous NOPs and one million batched
 NOPs, 1,000 per doorbell. Values are ns per operation in run order.
 
@@ -66,5 +67,7 @@ NOPs, 1,000 per doorbell. Values are ns per operation in run order.
 |---|---|---|
 | Synchronous | 3979, 5079, 4539 | 4833, 5019, 3522 |
 | Batched | 15, 36, 8 | 45, 70, 9 |
+| Synchronous after review | 1183, 1316, 1495 | 1286, 1740, 1546 |
+| Batched after review | 6, 8, 8 | 6, 12, 7 |
 
 The variation under load precludes a speed comparison. No budget changes.

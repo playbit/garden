@@ -5605,6 +5605,61 @@ static void while_reader_busy(struct sys_slot op, bool deferred) {
 }
 
 #ifndef RING_FUZZ
+/* Leave at most one extent with room for a node copy. */
+static void fragment_runs(struct ostore* s, uint64_t except) {
+    for (uint64_t i = OSTORE_NODE_PAGES; i < s->area_end; i += OSTORE_NODE_PAGES) {
+        if (i / OSTORE_BLOCK_PAGES == except)
+            continue;
+        uint64_t bit = UINT64_C(1) << (i % 64);
+        if (s->live[i / 64] & bit)
+            continue;
+        s->live[i / 64] |= bit;
+        s->efree[i / OSTORE_BLOCK_PAGES]--;
+        s->free_pages--;
+    }
+}
+
+/* Resuming a prepared spill trades a whole extent for credits.
+ * Total capacity stays fixed, but a second node copy now fits. */
+static void fragmented_resume(bool cached) {
+    static uint8_t data[SYS_BLOCK_SIZE];
+    struct ostore* s = store_test();
+    uint64_t       id[2];
+    store_random_id(id);
+    uint32_t writer = made(store_space_create(id, 1, 0, STORE_NO_OWNER));
+    store_random_id(id);
+    uint32_t reader = made(store_space_create(id, 1, 0, STORE_NO_OWNER));
+    (void)bedrock_flush();
+    CHECK(!store_try_admit(writer, 0, 1));
+    struct store_edit* e = store_edit(writer, 0);
+    e->prepared = true;
+    struct ostore_block node;
+    CHECK(!store_block_read(writer, 0, data, &node));
+    memset(data, 7, sizeof data);
+    CHECK(!store_stage(writer, 0, data, &node, NULL, NULL, e));
+    uint64_t first = s->area_first / OSTORE_BLOCK_PAGES;
+    fragment_runs(s, first + (node.place[0] / OSTORE_BLOCK_PAGES == first));
+    uint64_t before = store_available();
+    CHECK(before > OSTORE_RUN_PAGES + 2 * OSTORE_NODE_PAGES);
+    CHECK(store_try_admit(reader, 0, 1) == SYS_E_DISK_FULL);
+    struct cell* r = bedrock_cell(0);
+    bedrock_replicator_cell = r;
+    store_refused(reader);
+    CHECK(!store_arm_disk(id) && r->spaces == SPACES_IDLE);
+    if (cached)
+        store_restore(e, &node);
+    else
+        CHECK(!store_try_admit(writer, 0, 1));
+    CHECK(store_available() == before);
+    CHECK(r->spaces == SPACES_PENDING);
+    CHECK(store_arm_disk(id) == 1 && !store_try_admit(reader, 0, 1));
+    store_forget(writer, e);
+    store_forget(reader, store_edit(reader, 0));
+    CHECK(store_paths(writer, 0) && store_paths(reader, 0));
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_EXIT }));
+    bedrock_replicator_cell = NULL;
+}
+
 /* Break every seven-page run in the old area. The first real pair
  * needs growth despite more than half the volume being free. */
 static void fragmented(void) {
@@ -5614,14 +5669,7 @@ static void fragmented(void) {
     uint32_t space = made(store_space_create(id, 1536, 0, STORE_NO_OWNER));
     (void)bedrock_flush();
     CHECK(s->pages == OSTORE_DEVICE_MIN);
-    for (uint64_t i = OSTORE_NODE_PAGES; i < s->area_end; i += OSTORE_NODE_PAGES) {
-        uint64_t bit = UINT64_C(1) << (i % 64);
-        if (s->live[i / 64] & bit)
-            continue;
-        s->live[i / 64] |= bit;
-        s->efree[i / OSTORE_BLOCK_PAGES]--;
-        s->free_pages--;
-    }
+    fragment_runs(s, UINT64_MAX);
     CHECK(s->free_pages > s->pages / 2 && !store_admit(space, 0, 1));
     CHECK(s->pages == MODEL_PAGES && !store_admit(space, 1, 1));
     CHECK(!store_admit(space, 512, 2));
@@ -7661,6 +7709,11 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         run_start(bytes, size, seed);
         fragmented();
         world_end();
+        for (unsigned cached = 0; cached < 2; cached++) {
+            run_start(bytes, size, seed);
+            fragmented_resume(cached);
+            world_end();
+        }
         run_start(bytes, size, seed);
         checked_growth();
         world_end();

@@ -7,7 +7,7 @@ The M5 Max scene experiment used the same Bedrock image. Single smoke
 boots measured 1,194 → 1,192 ns synchronous and 5 → 5 ns batched.
 
 On the loaded M5 Max, three alternating raw admission pairs measured
-4,539 → 4,833 ns synchronous and 15 → 45 ns batched, medians.
+1,316 → 1,546 ns synchronous and 8 → 7 ns batched, medians.
 
 - [Dec 18, K4 raw admission](../kvr-admission.md#hello)
 - [Dec 18, scene ink control](../scene-ink.md#submission-and-frames)

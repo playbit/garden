@@ -1297,7 +1297,7 @@
  * saying which, how and what it ran, and its flags whether it faulted and
  * whether it ended in its start, before it rang CELL_READY (SYS_OP_CELL_READY),
  * as a CELL_SPAWN whose binary is refused at its start does; init hears
- * every cell's from Bedrock and tells the gateway and the replicator. */
+ * every cell's from Bedrock and tells the gateway. */
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
  * is the agent port, with SEND and RECV. AGENT without a capability
