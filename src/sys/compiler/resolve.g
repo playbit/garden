@@ -9,7 +9,7 @@ type Scope = rec
   memory cap Memory,
   refs view u32 in memory,
   locals arr 4096 u32,
-  kinds arr 4096 types.Kind,
+  values arr 4096 u32,
   count int,
   top int,
   current u32,
@@ -78,53 +78,102 @@ fn implicit r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, input ref
   reach r s sym.owner Visit
 }
 
--- A nonliteral print selects calls by the scalar type of each value.
--- Keep the kind with a local while its binding is visible. The full
--- expression checker will supply the type for each concrete instance.
+fn literal p ref parse.Parser, input ref parse.Input, id u32 -> bool = {
+  var n = p.nodes[int id]
+  while n.kind == parse.Unary && input.tokens[int n.token].kind == lex.Minus {
+    n = p.nodes[int n.a]
+  }
+  (n.kind == parse.Integer || n.kind == parse.Decimal) && n.a == 0
+}
+
+-- Follow the value back to its declaration, then project the selected
+-- fields and elements from the declared type in the opposite order.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32 -> types.Kind = {
   var id = start
-  var names = 0
-  while id != 0 {
+  var path = arr 64 u32
+  var depth = 0
+  var steps = 0
+  while id != 0 && steps < 4096 {
+    steps = steps + 1
     let n = p.nodes[int id]
     let token = int n.token
     let op = input.tokens[token].kind
+    let word = parse.spelling input token
     match n.kind {
       parse.Boolean => return types.Bool
       parse.Integer | parse.Decimal => {
         if n.a == 0 then return if n.kind == parse.Integer then types.Int else types.Float
         id = n.a
       }
-      parse.String | parse.Blob => return types.Slice
+      parse.String | parse.Blob => {
+        if depth == 0 then return types.Slice
+        return if p.nodes[int path[depth - 1]].kind == parse.Field then types.Int else types.Byte
+      }
       parse.Unary | parse.Binary => {
         if op == lex.Bang || op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge || op == lex.And || op == lex.Or then return types.Bool
-        id = n.a
+        id = if n.kind == parse.Binary && literal p input n.a && !literal p input n.b then n.b else n.a
       }
       parse.Call => {
         let head = p.nodes[int n.a]
-        if r.refs[int head.token] == 0 then return types.scalar (parse.spelling input (int head.token))
-        id = n.a
+        if head.kind == parse.Name && r.refs[int head.token] == 0 then {
+          let name = parse.spelling input (int head.token)
+          if lex.same name "Some" then id = n.b else if lex.same name "arr" || lex.same name "buffer" then {
+            if depth == 0 then return types.Array
+            depth = depth - 1
+            let first = p.nodes[int n.b]
+            id = if first.next != 0 && first.kind == parse.Integer then first.next else n.b
+          } else return types.scalar name
+        } else id = n.a
       }
-      parse.Name | parse.Field | parse.NamedType => {
+      parse.Index | parse.Field => {
+        if n.kind == parse.Field && r.refs[token] != 0 then {
+          let member = declaration b s p input n
+          if member == 0 then return types.Invalid
+          id = s.definitions[int member - 1].node
+        } else {
+          if depth == path.len then return types.Invalid
+          path[depth] = id
+          depth = depth + 1
+          id = n.a
+        }
+      }
+      parse.Name | parse.NamedType => {
         let target = r.refs[token]
-        if target >= 0x80000000 then return r.kinds[int (target & 0x7fffffff) - 1]
-        let member = declaration b s p input n
-        if member == 0 || names == 64 then return types.Invalid
-        names = names + 1
-        let owner = p.nodes[int s.definitions[int member - 1].node]
-        id = if owner.kind == parse.Function then owner.b else owner.a
+        if target >= 0x80000000 then id = r.values[int (target & 0x7fffffff) - 1] else {
+          let member = declaration b s p input n
+          if member == 0 then return types.scalar word
+          id = s.definitions[int member - 1].node
+        }
       }
-      parse.Parameter => id = n.a
+      parse.Record => {
+        if depth == 0 then return types.Invalid
+        depth = depth - 1
+        let name = parse.spelling input (int p.nodes[int path[depth]].token)
+        id = n.a
+        while id != 0 && !lex.same name (parse.spelling input (int p.nodes[int id].token)) {
+          id = p.nodes[int id].next
+        }
+      }
+      parse.Function => id = n.b
+      parse.Parameter | parse.Type | parse.Constant | parse.Global | parse.Persist | parse.Range => id = n.a
       parse.Primitive => {
-        let word = parse.spelling input token
-        if lex.same word "str" then return types.Slice
-        return types.scalar word
+        if !lex.same word "str" then return types.scalar word
+        if depth == 0 then return types.Slice
+        return if p.nodes[int path[depth - 1]].kind == parse.Field then types.Int else types.Byte
       }
-      parse.Constructor => {
-        let word = parse.spelling input token
-        if lex.same word "ref" || lex.same word "point" then id = n.a else return types.constructor word
+      parse.Constructor | parse.Fixed => {
+        if lex.same word "ref" || lex.same word "point" then id = n.a else {
+          if depth == 0 then return if n.kind == parse.Fixed then types.Fixed else types.constructor word
+          depth = depth - 1
+          if p.nodes[int path[depth]].kind == parse.Field then return types.Int
+          id = if n.kind == parse.Fixed then n.b else n.a
+        }
       }
-      parse.Fixed => return types.Fixed
-      parse.If => id = n.b
+      parse.If | parse.IfLet | parse.Match | parse.Arm => id = n.b
+      parse.Block => {
+        id = n.b
+        while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
+      }
       _ => return types.Invalid
     }
   }
@@ -470,7 +519,7 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
       Local | BindValue => {
         if r.count == r.locals.len then return "too many visible bindings"
         r.locals[r.count] = if task.op == BindValue then n.a else id
-        r.kinds[r.count] = if task.op == BindValue then value_kind r b s p input n.b else if n.kind == parse.Parameter then value_kind r b s p input n.a else types.Invalid
+        r.values[r.count] = if task.op == BindValue then n.b else if n.kind == parse.Parameter || n.kind == parse.IfLet || n.kind == parse.For then n.a else 0
         r.count = r.count + 1
         continue
       }

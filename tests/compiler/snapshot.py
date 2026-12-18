@@ -201,7 +201,10 @@ fn main h Handle Many = {{ }}
         yield "large", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = binary PIN }
-fn printint x int = { }
+const POS str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const NEG str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+fn printint x T = { let _ = binary NEG }
+fn printuint x T = { let _ = binary POS }
 fn printflush = { }
 """)
         (tree / "probe.g").write_text("""fn main = { print "hi" }
@@ -214,8 +217,18 @@ fn other = { print 5 }
 type Flag = bool
 global enabled Flag
 fn flag = { print enabled }
+type Box = rec on bool
+fn field x Box = { print x.on }
+fn index x arr 3 bool = { print x[1] }
+fn count x arr 3 bool = { print x.len }
+fn sum x u32 = { print (1 + x) }
+fn reverse x u32 = { print (x + 1) }
+fn matched = { print (match 1 { 1 => false; _ => true }) }
+fn branch = { let x = if true then { false } else { true }; print x }
+fn option = { if let v = Some true then print v }
 """)
-        for entry in ("main", "call", "literal", "local", "compare", "other", "flag"):
+        for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
+                      "field", "index", "count", "sum", "reverse", "matched", "branch", "option"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
         (tree / "probe.g").write_text("""fn child = { }
