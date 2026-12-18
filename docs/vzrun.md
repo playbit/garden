@@ -98,15 +98,13 @@ or for USB.
   unknown content. The host refuses other unknown replacement ranges.
 - **The view's events.** `mouseMoved`, `mouseDragged` and the button
   events give the pointer in the view's points, flipped and scaled to
-  the axis. `isMouseCoalescingEnabled` is off, so that AppKit does not
-  put together moves that wait while the main thread is busy: a guest
-  that draws the pointer shows it only as often as it is told. With it
-  off the reports came at the screen's rate, 117 to 120 a second with
-  the pointer posted at 250; a run with it on was not counted. The
-  run's end says how many reports of the pointer
-  there were, how many in their busiest second, the same of those
-  with a button held, and how often the Mac's pointer was hidden;
-  `scrollWheel` gives the distance the content is to move, in pixels
+  the axis. The runner turns off `isMouseCoalescingEnabled` at
+  `didFinishLaunching` so AppKit keeps pending moves and drags separate.
+  On macOS 27.2 AppKit resets the flag during launch. Bedrock keeps the
+  latest unread move and queues wheel events. At exit the runner
+  reports total and peak per-second counts for all pointer events and for
+  drags, and how often it hid the Mac's pointer.
+- `scrollWheel` gives the distance the content is to move, in pixels
   of the screen, in the kernel's sense, positive away from the hand: a
   trackpad's or a Magic Mouse's precise deltas, momentum included, are
   points, and a notched wheel's lines are the event's point delta, what

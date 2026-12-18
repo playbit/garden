@@ -1691,12 +1691,6 @@ if let size = displaySize {
     container.addSubview(events)
     eventView = events
     events.readCaret(caretPipe!.fileHandleForReading)
-    // AppKit puts moves of the pointer that wait together, as when the
-    // main thread is busy, and a guest that draws the pointer shows it
-    // only as often as it is told: that is off. With it off the reports
-    // came at the screen's rate, 117 to 120 a second; what it would be
-    // with it on was not counted.
-    NSEvent.isMouseCoalescingEnabled = false
     // Resizable: the surface is the window's size, whatever that becomes,
     // fullscreen as well.
     #if GARDEN_CLIPBOARD_TEST
@@ -1721,7 +1715,13 @@ if let size = displaySize {
     app.mainMenu = applicationMenu()
     if standalone != nil || developmentProfile || reportBoot { app.delegate = terminator }
     window.setFrameOrigin(NSPoint(x: 40, y: 40))
-    if background {
+    NotificationCenter.default.addObserver(
+        forName: NSApplication.didFinishLaunchingNotification, object: app, queue: nil
+    ) { _ in
+        // AppKit resets mouse coalescing during launch on macOS 27.2.
+        // Keep moves and drags separate until they reach Bedrock.
+        NSEvent.isMouseCoalescingEnabled = false
+        guard background else { return }
         // Shown, not activated: an inactive application's orderFront keeps
         // the window behind the active application's, and the keyboard
         // stays there until the person brings vzrun forward. Which they
@@ -1733,19 +1733,16 @@ if let size = displaySize {
         // loop or with the change of policy, it was not on the screen
         // afterwards in most runs, and why is not known: so a window
         // that is not on the screen after this either is said.
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didFinishLaunchingNotification, object: app, queue: nil
-        ) { _ in
-            app.setActivationPolicy(.regular)
-            DispatchQueue.main.async {
-                window.orderFront(nil)
-                if !window.isVisible {
-                    FileHandle.standardError.write(
-                        "vzrun: background=1: the window was ordered in and is not on the screen\n".data(using: .utf8)!)
-                }
+        app.setActivationPolicy(.regular)
+        DispatchQueue.main.async {
+            window.orderFront(nil)
+            if !window.isVisible {
+                FileHandle.standardError.write(
+                    "vzrun: background=1: the window was ordered in and is not on the screen\n".data(using: .utf8)!)
             }
         }
-    } else {
+    }
+    if !background {
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
     }
