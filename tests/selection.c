@@ -54,11 +54,11 @@ void cell_main(const struct sys_boot_info* boot) {
 
     /* Fill the last slot, then add one new identity. */
     selection_begin(&s, root);
-    for (uint32_t i = 0; i < BOOT_PROGRAMS_MAX; i++)
+    for (uint32_t i = 0; i < SYS_SELECTION_MAX; i++)
         edges[i] = (struct build_edge){ BUILD_CODE, { (uint8_t)(i + 1) } };
-    cell_assert(!selection_bind(&s, 0, binary, edges, BOOT_PROGRAMS_MAX));
-    cell_assert(s.count == BOOT_PROGRAMS_MAX);
-    edges[0].hash[0] = BOOT_PROGRAMS_MAX + 1;
+    cell_assert(!selection_bind(&s, 0, binary, edges, SYS_SELECTION_MAX));
+    cell_assert(s.count == SYS_SELECTION_MAX);
+    edges[0].hash[0] = SYS_SELECTION_MAX + 1;
     cell_assert(selection_bind(&s, 1, other, edges, 1) == INIT_E_TOOBIG);
     SAY("selection: complete, conflicting, missing and oversized choices "
         "passed\n");

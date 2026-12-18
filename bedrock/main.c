@@ -326,6 +326,7 @@ void bedrock_unlock(void) {
     if (!bedrock_locked()) {
         bedrock_die("bug: unlock by a thread that does not hold the lock");
     }
+    cell_finish_delivery();
     /* The mappings this hold let go of are this thread's to unmap: taken
      * off the list here, under the lock, which the next holder fills. */
     struct unmap_later gone[UNMAP_LATER_MAX];
@@ -2218,6 +2219,7 @@ int64_t bedrock_request_program(struct cell* c, const struct sys_program_key* ke
     if (cell_cap_reserve(c, 1) < 0
         || !object_create_channel(1, CHANNEL_TO_FIRST, c->charged, cell_share(c), &rx, &tx))
         return SYS_E_FULL;
+    object_queue(rx)->program_reply = true;
     int64_t handle = cell_cap_give(c, rx, SYS_RIGHT_RECV);
     if (handle < 0)
         bedrock_die("reserved program lookup capability");

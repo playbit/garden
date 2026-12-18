@@ -490,9 +490,12 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
             consume(em, end);
     }
     char resolved[CX_MAX];
-    snprintf(init, sizeof init, "g_resolve_program(%s.a,(const uint8_t[32]){%s})", program, type);
-    temp_init(em, TY_INT, init, resolved);
-    park_glue(em, resolved, "co->task");
+    /* Evaluate once. Only a bare miss can park. Rebuild the shared bounce
+     * buffer and temporary attachment clones after another coroutine ran. */
+    temp_init(em, TY_INT, "0", resolved);
+    temp_new(em, TY_CELL, r);
+    eline(em, "do {");
+    em->indent++;
     char pack[CX_MAX] = "0";
     if (end && slice_message(em->st, arg)) {
         temp_new(em, TY_INT, pack);
@@ -512,7 +515,14 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
         argument,
         end ? argument_tag(em, arg) : 0,
         pack);
-    temp_init(em, TY_CELL, init, r);
+    eline(em, "%s = %s;", r, init);
+    eline(em, "if (%s != SYS_E_NO_PROGRAM) break;", r);
+    eline(em, "%s = 0;", r);
+    eline(em, "if (%s) break;", resolved);
+    eline(em, "%s = g_resolve_program(%s.a,(const uint8_t[32]){%s});", resolved, program, type);
+    park_glue(em, resolved, "co->task");
+    em->indent--;
+    eline(em, "} while (%s > 0);", resolved);
     spawn_result(em, n, r, 0, argument, &arg, !!end, out);
 }
 

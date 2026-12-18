@@ -92,6 +92,26 @@ def main():
             (src / "parent.g").write_text('fn main = {\n  let out, inbox = channel int\n'
                                           '  let _ = try spawn prog kid.main "reader" out\n'
                                           '  assert (try recv inbox) == 111\n}\n')
+            # The private blob belongs to a worker that has yet to start.
+            # The managed parent's live entry must retain it through fs recovery.
+            (src / "delayed.g").write_text(r"""persist visits int
+
+fn hold = {
+  visits = visits + 1
+  print "prepared reader waiting\n"
+  std.time.sleep 5sec
+  let out, inbox = channel int
+  let worker = try spawn prog kid.main "reader" out
+  assert try recv inbox == 111
+  assert try await worker == 0
+}
+
+fn main = {
+  let c = try spawn prog hold "holder"
+  assert try await c == 0
+  print "prepared reader recovered\n"
+}
+""")
             (src / "stockkid.g").write_text(f'const FONT str = {stockfont}\npersist calls int\n'
                     'fn main out wchan int = {\n  calls = calls + 1\n'
                     '  try send out FONT.len\n}\n')
@@ -141,6 +161,18 @@ def main():
             second = (src / ".base").read_text().strip()
             ran("run", "probe.main", second, expect=2)
             ran("start", binary, "cached-one", expect=1)
+            for target in ("kid.main", "delayed.hold"):
+                garden("src", "build", target, first)
+            console = BUILD / (instance + ".console")
+            garden("run", "delayed.main", first)
+            until = time.monotonic() + 25
+            for marker in ("prepared reader waiting", "prepared reader recovered"):
+                while marker not in (log := console.read_text(errors="replace")):
+                    assert "fault:" not in log and time.monotonic() < until, log[-1800:]
+                    time.sleep(.05)
+                if marker == "prepared reader waiting":
+                    garden("stop", "-w", "4", "2")
+                    assert "prepared reader recovered" not in console.read_text(errors="replace")
             garden("halt")
             boot("prog0=/garden/" + str(kid.relative_to(ROOT)))
             ran("load", parent)

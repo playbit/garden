@@ -13,6 +13,7 @@ static inline uint64_t memory_map_size(const struct object* o) {
     return (o->size + SYS_MAP_ALIGN - 1) & ~(SYS_MAP_ALIGN - 1);
 }
 
+void    mailbox_release_memory(uint32_t object);
 int64_t mailbox_page_request(struct cell* c, const struct sys_slot* s);
 void    mailbox_page_finish(struct cell* c);
 int64_t op_channel_create(struct cell* c, const struct sys_slot* s);

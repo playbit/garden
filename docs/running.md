@@ -569,8 +569,9 @@ python3 tests/boot-source.py
 ```
 
 The selection test checks incomplete, conflicting and oversized choices.
-The publication test checks the exact 4 MiB limit and one byte over, a bad
-digest, a conflicting image and an identical second publication.
+The publication test checks the exact 4 MiB limit, one byte over and a bad
+digest for both managed Images and boot publication. It also checks a
+conflicting and an identical second boot publication.
 The boot test stages two programs that start each other and share a
 self-referencing worker, collects the cache and runs them offline.
 It uses a fresh 512 MiB store and an isolated Mac profile. It prints
@@ -1235,6 +1236,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | G Cell completion | `./run.sh incognito=1 _build/tests/cell_wait.g.bin` exercises a [late wait, transfers, competing cases, cancellation and drop](../src/tests/cell_wait.g). Expect a stranded child to exit 2, one deliberate child fault, `cell_wait: ok` and cell 0 exiting 0. Run `start_fail.g.bin` for the separate startup diagnostic and `spawn_count.g.bin` for reuse of a named child. |
 | External stop | Run `_build/garden boot -n stoptest offscreen=1 incognito=1 service=0 network=0 gateway=0 _build/apps/gateway.g.bin _build/tests/cell_stop.g.bin`. Find the child with `_build/garden cells -n stoptest` (the name ends in `cell_stop.g.bin#2`). Run `_build/garden stop -n stoptest -w 5 2` for slot 2, then `_build/garden halt -n stoptest`. Look for `cell_stop: ok` and cell 1 exiting 0. |
 | G independent start | After `gmake`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
+| Prepared child programs | `python3 -B tests/start/programs.py` after `gmake` checks the two live Music Box choices against the actual worker Memory objects. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
 | Owned entry arguments | Run `python3 tests/entry.py` for the same worker in all three placements, ordinary ownership, entry validation and cancellation. Run `sh tests/funded/run.sh` for independent admission and retry. Use `python3 tests/entry-pinned.py "$base" _build/old-pin` with a built pre-change checkout to stage there and boot its pinned system offline here. Repeat with the same directory to check persistent visits. |
 | G program spawn | Build `tests.prog_reader.main`, `tests.prog_writer.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has blob slots, init enrolls its blobs from the public catalog. Runs without blob slots keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/prog_reader.g.bin prog=_build/tests/prog_writer.g.bin _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G select | Run `./run.sh incognito=1 _build/tests/select_recv.g.bin` for drain, EOF, disabled cases, cancellation and ownership, `select_send.g.bin` for competing sends and backpressure and `home_services.g.bin` for Home after service loss. Each prints its name followed by `ok`. |
@@ -1999,7 +2001,16 @@ revision=$(garden src log main | head -1 | cut -d' ' -f1)
 garden src build sys.llm.main "$revision"
 program=$(garden src hash "$revision" sys.llm.main | cut -d' ' -f2)
 garden src open main local-model
-printf 'const PROGRAM str = "%s"\n' "$program" | garden src put local-model sys.desktop.model
+garden src put local-model sys.garden <<EOF
+fn model -> opt prog rchan llm.Grant = {
+  let code = "$program"
+  if !home.look.ishex code then {
+    print "desktop: invalid local model hash\n"
+    return None
+  }
+  decode prog rchan llm.Grant (home.look.unhex code)
+}
+EOF
 garden src diff main local-model
 garden src commit local-model "Use the local G model"
 ```
@@ -2014,20 +2025,25 @@ garden boot mem=4096 background=1 service=0 network=0
 ```
 
 In a checkout, `garden boot` accepts the same `mem=<MiB>` option as
-`./run.sh`. Supply it on each boot. The desktop stores only the code
-identity for this optional start. The ordinary resolver needs a compatible
+`./run.sh`. Supply it on each boot. Today the edited `sys.garden.model`
+supplies only a typed program identity. The ordinary resolver needs a compatible
 compiler grant and can build on a cache miss. The filesystem grants the
 model's blob at launch. The desktop can boot without those resources.
-An empty `PROGRAM`, refused start or closed model Channel leaves waiting
+`None`, a refused start or a closed model Channel leaves waiting
 threads available to the outside agent. This recipe uses
 `service=0` to keep that agent stopped during tests.
 
-To turn the model off, select a desktop with `const PROGRAM str = ""`.
-Changing the model source alone leaves the chosen program in place.
+To turn the model off, restore the shipped
+`fn model -> opt prog rchan llm.Grant = None` and select that desktop.
+Editing the model source or advancing main leaves the installed choice in place.
+When updating an older customized desktop, review its model choice along
+with the entry. Carry the reviewed hash into `sys.garden.model` if you
+want the new desktop to keep using it.
 The [installation test](../tests/installed-garden.py) uses a small blob
 and [a probe](../src/tests/llm_probe.g) to exercise missing weights,
-a real GPU stream, Home replacement and a second answer on a fresh
-Channel. It returns to the checkout with the same store.
+a real GPU stream and Home replacement while an answer is pending.
+The replacement answers on a fresh Channel. The test then returns to
+the checkout with the same store.
 
 ### A model's GGUF in a store
 
