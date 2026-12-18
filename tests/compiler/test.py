@@ -157,7 +157,7 @@ def check(peer, bodies):
     assert request(peer, target, data) == hashlib.sha256(data).digest()
 
 
-def session(action):
+def session(action, *, batch=False):
     # Only the parent test cell and init. No Source, build port or persistent disk.
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, tempfile.TemporaryFile() as log:
         path = tmp + "/peer"
@@ -165,6 +165,10 @@ def session(action):
                "console=hvc0 share=garden driver_async_probe=virtio-pci peer=0 first=1 "
                "-- /garden/_build/tests/compiler.g.bin /garden/_build/apps/init.bin",
                "2048", "4", f"share={Path.cwd()}", "disk=_build/store.img", "incognito=1", "peer=" + path]
+        # The full corpus shares one compiler across hundreds of
+        # independent VM boots. Keep the per-request timeout below.
+        if batch:
+            cmd.append("timeout=7200")
         vm = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:

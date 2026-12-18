@@ -10,9 +10,13 @@ import suite
 BUILD = test.BUILD
 
 
-def programs(run):
+def programs(run, *, batch=False):
     target = (BUILD / "target.bin").read_bytes()
-    test.session(lambda peer: run(lambda data, error=None: test.request(peer, target, data, mode=9, error=error)))
+
+    def visit(peer):
+        run(lambda data, error=None: test.request(peer, target, data, mode=9, error=error))
+
+    test.session(visit, batch=batch)
 
 
 def layouts(compile):
@@ -501,4 +505,4 @@ if __name__ == "__main__":
     subprocess.run(["gmake", BUILD / "export", BUILD / "target.bin"], check=True)
     programs(greeting)
     hello.main()
-    programs(suite.run)
+    programs(suite.run, batch=True)

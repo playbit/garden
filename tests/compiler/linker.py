@@ -386,4 +386,4 @@ def check(peer):
 if __name__ == "__main__":
     subprocess.run(MAKE + ["linker-input"], check=True)
     subprocess.run(MAKE + ["TARGET=web", "linker-input"], check=True)
-    test.session(check)
+    test.session(check, batch=True)
