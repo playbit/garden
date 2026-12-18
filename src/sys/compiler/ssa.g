@@ -588,7 +588,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     return true
   }
   if id == input.ENCODE || id == input.DECODE then return codec.lower f s p op
-  if id >= input.MEM_CREATE && id <= input.TRY_MAP || id >= input.DISPLAY_INFO && id <= input.INPUT_EVENTS then return memory.lower f s p op
+  if id >= input.MEM_CREATE && id <= input.TRY_MAP || id >= input.DISPLAY_INFO && id <= input.INPUT_CARET then return memory.lower f s p op
   if id >= input.BLIT && id <= input.FENCE then return bytes.lower f s p op
   if id == input.TRY_SEND || id == input.TRY_RECV then {
     guard f s (take s) true id

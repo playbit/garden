@@ -31,11 +31,15 @@ fn main boot rchan Boot = {
   let records = std.input.events Record
   let first = try recv boot
   assert first.display
-  let m = try recv boot
+  var m = try recv boot
   assert m.input
   for _ in 0..2 {
     let r = try recv records
     print r.kind " " r.code " " r.value " " r.x " " r.y "\n"
   }
+  if let input = m.input then {
+    assert std.input.caret input (u32 1) (u32 2) (f32 0.25) (f32 0.5) (f32 0.1) (f32 0.25)
+    assert !(std.input.caret input (u32 1) (u32 2) (f32 0) (f32 0) (f32 0.1) (f32 2))
+  } else panic "missing input"
   exit 0
 }

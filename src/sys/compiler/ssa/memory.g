@@ -1,5 +1,6 @@
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let id = op.id
+  if id == input.INPUT_CARET then return invoke f s p.builtin[id] 7 BOOL
   if id == input.DISPLAY_MAP then return invoke f s p.builtin[id] 2 input.STR
   if id == input.DISPLAY_FRAMES || id == input.INPUT_EVENTS then {
     put s (aggregate.literal f s 0)

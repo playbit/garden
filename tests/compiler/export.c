@@ -216,6 +216,7 @@ enum intrinsic {
     DISPLAY_PRESENT,
     DISPLAY_FRAMES,
     INPUT_EVENTS,
+    INPUT_CARET,
     REPLICA_LIMITS = 150,
     REPLICA_RETIRE,
     REPLICA_OPEN,
@@ -1705,6 +1706,12 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         bool frames = sys_at(b)->special == SB_FRAMES;
         return info->size == (frames ? 3 * sizeof(uint64_t) : sizeof(struct sys_input))
             && record(w, e, BUILTIN, type, frames ? DISPLAY_FRAMES : INPUT_EVENTS, wire_type(w, t));
+    }
+    if (!strcmp(name, "std.input.caret")) {
+        for (uint32_t p = e->b; p; p = nodes[p].next)
+            if (!expression(w, p))
+                return false;
+        return record(w, e, BUILTIN, type, INPUT_CARET, 7);
     }
     if (!strcmp(name, "std.display.map") || !strcmp(name, "std.display.present")) {
         enum intrinsic op = !strcmp(name, "std.display.map") ? DISPLAY_MAP : DISPLAY_PRESENT;

@@ -222,6 +222,7 @@ const DISPLAY_MAP int = 142
 const DISPLAY_PRESENT int = 143
 const DISPLAY_FRAMES int = 144
 const INPUT_EVENTS int = 145
+const INPUT_CARET int = 146
 const REPLICA_LIMITS int = 150
 const REPLICA_RETIRE int = 151
 const REPLICA_OPEN int = 152
@@ -488,7 +489,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     return true
   }
   if id == ENCODE || id == DECODE then return codec.check s p.table x
-  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_EVENTS || id >= REPLICA_LIMITS && id <= REPLICA_ROOT then {
+  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_CARET || id >= REPLICA_LIMITS && id <= REPLICA_ROOT then {
     if id >= REPLICA_LIMITS then {
       if !record.replica s p.table x then return false
       p.replica = true

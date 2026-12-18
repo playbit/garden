@@ -297,6 +297,15 @@ bool app_display_present(int64_t h, int64_t k, int64_t* out) {
     return true;
 }
 
+/* G passes f32 values as bits in general registers. */
+bool app_input_caret(
+    int64_t h, uint32_t gen, uint32_t field, uint32_t x, uint32_t y, uint32_t w, uint32_t height) {
+    struct sys_input_caret caret = { .generation = gen, .field = field };
+    uint32_t               box[] = { x, y, w, height };
+    memcpy(&caret.x, box, sizeof box);
+    return hcall(SYS_OP_INPUT_CARET, h, (uintptr_t)&caret, 0, 0, 0, 0) == 0;
+}
+
 bool app_display_info(int64_t h, uint8_t* dst) {
     struct sys_display_info info;
     if (cell_display_info(h, &info) != 0)
