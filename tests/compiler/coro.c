@@ -624,7 +624,7 @@ _Noreturn void app_coro_done(uint64_t word) {
     __builtin_unreachable();
 }
 
-void* app_tuple_part(int64_t, const int64_t*, int64_t, int, int64_t*);
+void* app_tuple_part(int64_t, const int64_t*, int64_t, uint64_t, int, int64_t*);
 
 int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots, uint32_t base) {
     struct task* t = task_of(h);
@@ -659,7 +659,7 @@ int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots,
             slots &= slots - 1;
             const int64_t* src = (const int64_t*)(uintptr_t)t->header[i];
             ((uint64_t*)result)[i] = (uintptr_t)app_tuple_part(
-                base + k, src, t->strides[i], 1, NULL);
+                base + k, src, t->strides[i], 0, 1, NULL);
         }
         cell_assert(!slots);
     } else if (stride > 0) {
