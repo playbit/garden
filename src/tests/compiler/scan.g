@@ -111,7 +111,7 @@ fn syntax data str, tx wchan arr byte = {
   for i in 0..p.nodes.len {
     let n = p.nodes[i]
     let j = 8 + 28 * i
-    store out j (u32 n.kind)
+    store out j (u32 (byte n.kind) | u32 n.flags << 8)
     store out (j + 4) n.token
     store out (j + 8) n.a
     store out (j + 12) n.b

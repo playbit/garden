@@ -1,9 +1,10 @@
 -- Source trees use indices. Node zero is absent. Each item can belong
 -- to one list, in source order. Token indices refer to the lexer's spans.
-type Kind = enum#u32 Missing#0 | Comment#1 | Type#2 | Function#3 | Record#8 | Parameter#11 | Primitive#14 | NamedType#15 | Constructor#16 | Fixed#17 | Integer#19 | Decimal#20 | String#21 | Boolean#23 | Name#24 | Field#26 | Index#27 | Range#28 | Call#29 | Construct#30 | Named#31 | Block#32 | Unary#33 | Binary#34 | If#39 | Loop#45 | While#46 | For#47 | Let#48 | Assign#49 | Return#50 | Break#51 | Continue#52 | Assert#53 | Panic#54
+type Kind = enum#byte Missing#0 | Comment#1 | Type#2 | Function#3 | Global#4 | Persist#5 | Constant#6 | Record#8 | Enumeration#9 | Variant#10 | Parameter#11 | Align#12 | Section#13 | Primitive#14 | NamedType#15 | Constructor#16 | Fixed#17 | FunctionType#18 | Integer#19 | Decimal#20 | String#21 | Blob#22 | Boolean#23 | Name#24 | Field#26 | Index#27 | Range#28 | Call#29 | Construct#30 | Named#31 | Block#32 | Unary#33 | Binary#34 | If#39 | Loop#45 | While#46 | For#47 | Let#48 | Assign#49 | Return#50 | Break#51 | Continue#52 | Assert#53 | Panic#54
 
 type Node = rec
   kind Kind,
+  flags byte,
   token u32,
   a u32,
   b u32,
@@ -28,7 +29,7 @@ type Frame = rec
 -- ten increasing binary precedences can wait for a right operand.
 type Input = rec source str, tokens slice lex.Token
 
-type Fault = enum#byte OK#0 | Unexpected#1 | TypeParameter#2 | Lexical#3 | Nesting#4 | Limit#5 | UnknownType#6
+type Fault = enum#byte OK#0 | Unexpected#1 | TypeParameter#2 | Lexical#3 | Nesting#4 | Limit#5 | UnknownType#6 | TypeArgument#7 | Syntax#8 | Literal#9 | TagOverflow#10
 
 type Parser = rec
   pos int,
@@ -73,7 +74,8 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
     Nesting => "E003 "
     Limit => "E004 "
     UnknownType => "E005 "
-    Lexical => "E002 "
+    Lexical | Syntax => "E002 "
+    Literal | TagOverflow => "E010 "
     _ => if bad then "E002 " else "E001 "
   })
   if p.name == 0 then put out "?" else put out (spelling input p.name)
@@ -88,6 +90,15 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
     put out " Unexpected a type parameter is one upper-case letter, got \""
     put out token
     put out "\""
+  } else if p.fault == TypeArgument then {
+    put out " Unexpected a type argument is one word: write ("
+    put out token
+    put out " ...) in parentheses"
+  } else if p.fault == TagOverflow then {
+    put out " Literal "
+    put out token
+    put out " does not fit "
+    put out reason
   } else if p.fault == UnknownType then {
     put out " UnknownType \""
     put out token
@@ -96,7 +107,9 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
     put out (match p.fault {
       Nesting => " Nesting "
       Limit => " Limit "
-      _ => " Lexical "
+      Literal => " Literal "
+      Lexical => " Lexical "
+      _ => " Syntax "
     })
     put out reason
   } else if bad then {
@@ -317,19 +330,47 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
   }
 }
 
+-- After an upper word ends a dotted path, each preceding word
+-- is a namespace. Reuse the field nodes as a source-ordered list.
+fn qualifier p ref Parser, input ref Input, chain u32 -> u32 = {
+  var n = chain
+  var words = u32 0
+  while p.nodes[int n].kind == Field {
+    let base = p.nodes[int n].a
+    p.nodes[int n].kind = Name
+    p.nodes[int n].a = 0
+    p.nodes[int n].next = words
+    words = n
+    n = base
+  }
+  let first = p.nodes[int n]
+  if first.kind != Name || first.a != 0 || input.tokens[int first.token].kind != lex.Lower then {
+    fail p "a field name"
+    return 0
+  }
+  p.nodes[int n].next = words
+  n
+}
+
+fn reference p ref Parser, input ref Input, f ref Frame, words u32 = {
+  let upper = kind p input == lex.Upper
+  f.left = leaf p input Name
+  if upper && kind p input == lex.Lbrace && takes_brace input p.pos f.header then {
+    f.node = f.left
+    p.nodes[int f.node].kind = Construct
+    p.nodes[int f.node].b = words
+    advance p input
+    f.phase = Fields
+  } else p.nodes[int f.left].a = words
+}
+
 fn atom p ref Parser, input ref Input, f ref Frame = {
   let k = kind p input
   match f.phase {
     Atom => {
       f.phase = Postfix
       match k {
-        lex.Lower | lex.Upper => {
-          if k == lex.Upper && input.tokens[p.pos + 1].kind == lex.Lbrace && takes_brace input (p.pos + 1) f.header then {
-            f.node = leaf p input Construct
-            advance p input
-            f.phase = Fields
-          } else f.left = leaf p input Name
-        }
+        lex.Lower | lex.Upper => reference p input f 0
         lex.Integer | lex.Decimal => {
           let t = input.tokens[p.pos]
           f.left = leaf p input (if k == lex.Integer then Integer else Decimal)
@@ -355,7 +396,7 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
         lex.Full => {
           advance p input
           if kind p input != lex.Lower && kind p input != lex.Upper then fail p "a name"
-          f.left = leaf p input Name
+          reference p input f 0
         }
         _ => fail p "an expression"
       }
@@ -372,6 +413,11 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
     }
     Postfix => {
       if accept p input lex.Dot then {
+        if kind p input == lex.Upper then {
+          let words = qualifier p input f.left
+          reference p input f words
+          return
+        }
         if kind p input != lex.Lower then fail p "a field name"
         let field = leaf p input Field
         p.nodes[int field].a = f.left
@@ -543,51 +589,150 @@ fn constructor s str -> bool = {
   lex.same s "view" || lex.same s "slice" || lex.same s "ref" || lex.same s "link" || lex.same s "opt" || lex.same s "packed" || lex.same s "cap" || lex.same s "wchan" || lex.same s "rchan" || lex.same s "task" || lex.same s "prog" || lex.same s "obj" || lex.same s "opened" || lex.same s "arr" || lex.same s "buffer"
 }
 
-fn type_expr p ref Parser, input ref Input -> u32 = {
-  var head = u32 0
-  var tail = u32 0
-  for depth in 0..64 {
-    let k = kind p input
-    let word = text p input
-    var tag = Primitive
-    if k == lex.Upper then tag = NamedType else if k == lex.Lower || k == lex.Ref then {
-      if constructor word then tag = Constructor else if !primitive word then {
-        report p UnknownType ""
-        return 0
-      }
-    } else {
-      fail p "a type"
-      return 0
-    }
-    let n = leaf p input tag
-    if tail == 0 then head = n else if p.nodes[int tail].kind == Fixed then p.nodes[int tail].b = n else p.nodes[int tail].a = n
-    tail = n
-    if tag == NamedType then {
-      var args = Frame { }
-      while p.fault == OK && (kind p input == lex.Upper || kind p input == lex.Lower && primitive (text p input)) {
-        if depth == 63 then {
-          report p Nesting "deeper than 64"
-          return 0
-        }
-        let arg = leaf p input (if kind p input == lex.Upper then NamedType else Primitive)
-        append p args arg
-      }
-      p.nodes[int n].b = args.head
-    }
-    if tag != Constructor then return head
-    if (lex.same word "arr" || lex.same word "buffer") && kind p input == lex.Integer then {
-      let lit = input.tokens[p.pos]
-      let count = leaf p input Integer
-      let next = input.tokens[p.pos]
-      if next.offset == lit.offset + lit.length && (next.kind == lex.Lower || next.kind == lex.Upper || next.kind == lex.Full) then {
-        report p Lexical "a number takes a unit in an expression alone"
-      }
-      p.nodes[int n].kind = Fixed
-      p.nodes[int n].a = count
+fn type_at input ref Input, i int -> bool = match input.tokens[i].kind {
+  lex.Upper | lex.Ref | lex.Full | lex.Lparen => true
+  lex.Lower => {
+    let s = spelling input i
+    input.tokens[i + 1].kind == lex.Dot || primitive s || constructor s
+  }
+  _ => false
+}
+
+fn has_count input ref Input, start int -> bool = {
+  var i = start
+  if input.tokens[i].kind == lex.Integer then return true
+  if input.tokens[i].kind == lex.Full then i = after input i
+  if input.tokens[i].kind == lex.Lower && input.tokens[i + 1].kind == lex.Dot then {
+    i = after input (i + 1)
+    while input.tokens[i].kind == lex.Lower && input.tokens[after input i].kind == lex.Dot {
+      i = after input (after input i)
     }
   }
-  report p Nesting "deeper than 64"
-  0
+  let k = input.tokens[i].kind
+  (k == lex.Upper || k == lex.Lower && !type_at input i) && type_at input (after input i)
+}
+
+fn qualified p ref Parser, input ref Input, tag Kind -> u32 = {
+  var words = Frame { }
+  if kind p input == lex.Lower && input.tokens[p.pos + 1].kind == lex.Dot then {
+    while kind p input == lex.Lower && p.fault == OK {
+      let word = leaf p input Name
+      append p words word
+      expect p input lex.Dot "\".\""
+    }
+    if kind p input != lex.Upper then fail p "a name"
+  }
+  let n = leaf p input tag
+  p.nodes[int n].a = words.head
+  n
+}
+
+fn number p ref Parser, input ref Input -> u32 = {
+  let lit = input.tokens[p.pos]
+  let n = leaf p input Integer
+  let next = input.tokens[p.pos]
+  if next.offset == lit.offset + lit.length && (next.kind == lex.Lower || next.kind == lex.Upper || next.kind == lex.Full) then {
+    report p Lexical "a number takes a unit in an expression alone"
+  }
+  n
+}
+
+fn starts_type k lex.Kind -> bool = k == lex.Lower || k == lex.Upper || k == lex.Lparen || k == lex.Ref || k == lex.Full
+
+type TypePhase = enum#byte Start#0 | Element#1 | Group#2 | TypeArgs#3 | Inputs#4 | Results#5
+
+type TypeFrame = rec
+  phase TypePhase,
+  node u32,
+  head u32,
+  tail u32,
+  argument bool
+
+-- Each level represents a pending type. Siblings, including the
+-- arguments of a named type, reuse the same level.
+fn type_expr p ref Parser, input ref Input, depth int -> u32 = {
+  var frames = arr 64 TypeFrame
+  var level = 0
+  var child = u32 0
+  while level >= 0 && p.fault == OK {
+    if level + depth >= 64 then {
+      report p Nesting "deeper than 64"
+      return 0
+    }
+    var f = frames[level]
+    var more = false
+    match f.phase {
+      Start => {
+        let full = accept p input lex.Full
+        let k = kind p input
+        let word = text p input
+        if k == lex.Upper || k == lex.Lower && input.tokens[p.pos + 1].kind == lex.Dot then {
+          f.node = qualified p input NamedType
+          f.phase = TypeArgs
+          more = !f.argument && type_at input p.pos
+        } else if full then fail p "a type's full name" else if k == lex.Lparen then {
+          if input.tokens[p.pos + 1].kind == lex.Fn then {
+            f.node = leaf p input FunctionType
+            advance p input
+            f.phase = Inputs
+            if accept p input lex.Arrow then f.phase = Results
+            if f.phase == Inputs && !starts_type (kind p input) then {
+              expect p input lex.Rparen "\")\""
+            } else more = true
+          } else {
+            advance p input
+            f.phase = Group
+            more = true
+          }
+        } else if k != lex.Lower && k != lex.Ref then fail p "a type" else if primitive word then f.node = leaf p input Primitive else if !constructor word then report p UnknownType "" else if f.argument then report p TypeArgument "" else {
+          f.node = leaf p input Constructor
+          if (lex.same word "arr" || lex.same word "buffer") && has_count input p.pos then {
+            var count = u32 0
+            if kind p input == lex.Integer then count = number p input else {
+              if kind p input == lex.Full then advance p input
+              count = qualified p input Name
+            }
+            p.nodes[int f.node].kind = Fixed
+            p.nodes[int f.node].a = count
+          }
+          f.phase = Element
+          more = true
+        }
+      }
+      Element => {
+        if p.nodes[int f.node].kind == Fixed then p.nodes[int f.node].b = child else p.nodes[int f.node].a = child
+      }
+      Group => {
+        expect p input lex.Rparen "\")\""
+        f.node = child
+      }
+      TypeArgs | Inputs | Results => {
+        if f.head == 0 then f.head = child else p.nodes[int f.tail].next = child
+        f.tail = child
+        if f.phase == TypeArgs then {
+          p.nodes[int f.node].b = f.head
+          more = type_at input p.pos
+        } else if accept p input lex.Comma then more = true else {
+          if f.phase == Inputs then p.nodes[int f.node].a = f.head else p.nodes[int f.node].b = f.head
+          if f.phase == Inputs && accept p input lex.Arrow then {
+            f.phase = Results
+            f.head = 0
+            more = true
+          } else expect p input lex.Rparen "\")\""
+        }
+      }
+    }
+    if more && f.phase == Results && f.head == 0 && !starts_type (kind p input) then fail p "a type"
+    if more then {
+      frames[level] = f
+      level = level + 1
+      if level < 64 then frames[level] = TypeFrame { argument = f.phase == TypeArgs }
+    } else {
+      child = f.node
+      level = level - 1
+    }
+  }
+  child
 }
 
 fn parameters p ref Parser, input ref Input, typed bool -> u32 = {
@@ -595,15 +740,143 @@ fn parameters p ref Parser, input ref Input, typed bool -> u32 = {
   while kind p input == lex.Lower && p.fault == OK {
     let param = leaf p input Parameter
     let k = kind p input
-    if typed || k != lex.Comma && k != lex.Arrow && k != lex.Equal && k != lex.Semi then {
-      let ty = type_expr p input
+    if typed || k != lex.Comma && k != lex.Arrow && k != lex.Equal && k != lex.Semi && k != lex.Bar && k != lex.Rparen then {
+      let ty = type_expr p input 0
       p.nodes[int param].a = ty
+      if typed && accept p input lex.In then {
+        p.nodes[int param].b = u32 p.pos
+        expect p input lex.Lower "a field's name"
+      }
+      if typed && kind p input == lex.Lower && lex.same (text p input) "deprecated" then {
+        p.nodes[int param].flags = 2
+        advance p input
+      }
     }
     append p list param
     if !accept p input lex.Comma then break
     if kind p input != lex.Lower then fail p "a parameter"
   }
   list.head
+}
+
+fn fits token str, maximum u64 -> bool = {
+  var base = u64 10
+  var value = u64 0
+  var start = 0
+  if token.len > 2 && token[1] == 120 then {
+    base = 16
+    start = 2
+  }
+  for c in token[start..token.len] {
+    var digit = u64 c - 48
+    if c >= 97 then digit = u64 c - 87 else if c >= 65 then digit = u64 c - 55
+    if value > (maximum - digit) / base then return false
+    value = value * base + digit
+  }
+  true
+}
+
+fn enumeration p ref Parser, input ref Input -> u32 = {
+  let n = leaf p input Enumeration
+  var tag = 0
+  var maximum = u64 0
+  if accept p input lex.Hash then {
+    tag = p.pos
+    let word = text p input
+    if lex.same word "byte" then maximum = 255 else if lex.same word "u16" then maximum = 65535 else if lex.same word "u32" then maximum = 0xffffffff else if lex.same word "u64" then maximum = 0xffffffffffffffff else {
+      fail p "a tag type, one of byte, u16, u32 and u64"
+      return 0
+    }
+    let ty = leaf p input Primitive
+    p.nodes[int n].b = ty
+    if kind p input == lex.Semi && input.tokens[p.pos].length == 0 then advance p input
+  }
+  var variants = Frame { }
+  var index = u32 0
+  while p.fault == OK {
+    if kind p input != lex.Upper then {
+      fail p "a variant"
+      return 0
+    }
+    let v = leaf p input Variant
+    if tag == 0 then p.nodes[int v].d = index else {
+      expect p input lex.Hash "\"#\""
+      if kind p input != lex.Integer then {
+        fail p "an unsigned integer tag"
+        return 0
+      }
+      if !fits (text p input) maximum then {
+        report p TagOverflow (spelling input tag)
+        return 0
+      }
+      let lit = number p input
+      p.nodes[int v].b = lit
+    }
+    let fields = parameters p input true
+    p.nodes[int v].a = fields
+    append p variants v
+    index = index + 1
+    if kind p input == lex.Semi && input.tokens[p.pos].length == 0 && input.tokens[after input p.pos].kind == lex.Bar then advance p input
+    if !accept p input lex.Bar then break
+  }
+  p.nodes[int n].a = variants.head
+  n
+}
+
+fn data_definition p ref Parser, input ref Input, tag Kind -> u32 = {
+  advance p input
+  if kind p input != lex.Lower then {
+    if tag != Constant then fail p "a name" else if kind p input != lex.Upper then fail p "a constant name"
+  }
+  if p.fault != OK then return 0
+  p.name = p.pos
+  let d = leaf p input tag
+  let ty = type_expr p input 0
+  p.nodes[int d].a = ty
+  if tag == Persist then {
+    if accept p input lex.In then {
+      p.nodes[int d].b = u32 p.pos
+      expect p input lex.Lower "a storage namespace"
+    }
+    return d
+  }
+  if tag == Global then {
+    var attrs = Frame { }
+    if kind p input == lex.Align then {
+      let a = leaf p input Align
+      if kind p input != lex.Integer then {
+        fail p "an alignment"
+        return 0
+      }
+      let value = number p input
+      p.nodes[int a].a = value
+      append p attrs a
+    }
+    if kind p input == lex.Section then {
+      let a = leaf p input Section
+      if kind p input != lex.String then fail p "a section name"
+      let value = leaf p input String
+      p.nodes[int a].a = value
+      append p attrs a
+    }
+    p.nodes[int d].c = attrs.head
+    if kind p input != lex.Equal then return d
+  }
+  expect p input lex.Equal "\"=\""
+  if p.fault != OK then return 0
+  p.stmt = 1
+  if tag == Constant && kind p input == lex.Lower && lex.same (text p input) "blob" && input.tokens[p.pos + 1].kind == lex.String then {
+    advance p input
+    let s = text p input
+    if let _ = std.base58.decode32 s[1..s.len - 1] then {
+      let blob = leaf p input Blob
+      p.nodes[int d].b = blob
+    } else report p Literal "a blob id is the base58 of 32 bytes"
+  } else {
+    let expr = body p input
+    p.nodes[int d].b = expr
+  }
+  d
 }
 
 fn definition p ref Parser, input ref Input -> u32 = {
@@ -627,22 +900,40 @@ fn definition p ref Parser, input ref Input -> u32 = {
       let params = parameters p input true
       p.nodes[int fields].a = params
       p.nodes[int d].a = fields
+    } else if kind p input == lex.Enum then {
+      let e = enumeration p input
+      p.nodes[int d].a = e
+    } else if kind p input == lex.Lower && lex.same (text p input) "point" && type_at input (after input p.pos) then {
+      let point = leaf p input Constructor
+      let span = type_expr p input 0
+      p.nodes[int point].a = span
+      p.nodes[int d].a = point
     } else {
-      let ty = type_expr p input
+      let ty = type_expr p input 0
       p.nodes[int d].a = ty
     }
     return d
   }
-  expect p input lex.Fn "a definition"
+  let k = kind p input
+  if k == lex.Const then return data_definition p input Constant
+  if k == lex.Global then return data_definition p input Global
+  if k == lex.Persist then return data_definition p input Persist
+  var flags = byte 0
+  if accept p input lex.Raw then flags = 1 else if k == lex.Lower && lex.same (text p input) "scrub" && input.tokens[p.pos + 1].kind == lex.Fn then {
+    flags = 2
+    advance p input
+  }
+  expect p input lex.Fn (if flags == 0 then "a definition" else "\"fn\"")
   if kind p input != lex.Lower then fail p "a name"
   if p.fault == OK then p.name = p.pos
   let d = leaf p input Function
+  p.nodes[int d].flags = flags
   let params = parameters p input false
   p.nodes[int d].a = params
   if accept p input lex.Arrow then {
     var results = Frame { }
     loop {
-      let ty = type_expr p input
+      let ty = type_expr p input 0
       append p results ty
       if !accept p input lex.Comma then break
     }
@@ -653,7 +944,7 @@ fn definition p ref Parser, input ref Input -> u32 = {
     p.start = p.pos
     let expr = body p input
     p.nodes[int d].c = expr
-  }
+  } else if flags == 2 then report p Syntax "scrub fn requires a body"
   d
 }
 
