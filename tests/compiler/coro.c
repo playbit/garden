@@ -29,11 +29,12 @@ enum state {
     DONE
 };
 /* Neither value can denote a local handle (nonzero generation). */
-enum { REFUSED = -1 }; /* Smaller values encode -1 minus the array element stride. */
+enum { REFUSED = -1 };
 struct offer {
     int64_t  h;
     uint64_t word;
     int64_t  gift;
+    uint32_t stride;
 };
 enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
 struct task {
@@ -1378,7 +1379,7 @@ static bool park(int64_t h, enum state state, uint64_t word) {
     me->deadline = 0;
     me->state = state;
     me->count = 1;
-    me->offers[0] = (struct offer){ h, word, 0 };
+    me->offers[0] = (struct offer){ .h = h, .word = word };
     push(&waiting, current);
     dispatch();
     return me->accepted;
@@ -1458,7 +1459,7 @@ void app_select_start(int64_t count, int64_t fallback) {
 static void offer(int64_t h, uint64_t word) {
     struct task* me = &tasks[current];
     cell_assert(me->filled < me->count);
-    me->offers[me->filled++] = (struct offer){ h, word, 0 };
+    me->offers[me->filled++] = (struct offer){ .h = h, .word = word };
 }
 
 void app_select_send(int64_t h, uint64_t word) {
@@ -1566,14 +1567,14 @@ int64_t app_select_array(
         return -1;
     offer(h, (uintptr_t)src);
     struct task* me = &tasks[current];
-    me->offers[me->filled - 1].gift = -1 - (int64_t)stride;
+    me->offers[me->filled - 1].stride = stride;
     return 0;
 }
 
 static int try_bytes(struct offer a) {
     struct channel* ch = channel_of(a.h, TX);
     const uint64_t* src = (const uint64_t*)(uintptr_t)a.word;
-    uint32_t        stride = (uint32_t)(-1 - a.gift);
+    uint32_t        stride = a.stride;
     if (!ch || *src > SYS_MSG_MAX / stride)
         return 0;
     static uint64_t packet[1 + SYS_MSG_MAX / 8];
@@ -1626,7 +1627,7 @@ static int64_t choose(void) {
                 status = take_cell((uint64_t)a.h, &me->word);
             else if (a.gift > 0)
                 status = try_end(a);
-            else if (a.gift < REFUSED)
+            else if (a.stride)
                 status = try_bytes(a);
             else if (a.gift == REFUSED)
                 status = 0;
@@ -1662,7 +1663,8 @@ int64_t app_select_wait(void) {
     struct task* me = &tasks[current];
     if (!me->recorded)
         for (uint32_t j = 0; j < me->count; ++j)
-            if (me->offers[j].gift > 0 && !(chosen == j + 1 && me->accepted))
+            if (me->offers[j].gift && me->offers[j].gift != REFUSED
+                && !(chosen == j + 1 && me->accepted))
                 cell_assert(app_cap_drop(me->offers[j].gift));
     return chosen;
 }
