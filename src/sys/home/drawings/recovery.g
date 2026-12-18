@@ -60,6 +60,7 @@ fn reconcile s ref std.fs.Session, row files.Entry, action files.Action -> std.f
     if action == files.Review then {
       files.preview.memory = None
       if sketch then files.preview.memory = reconcile.preview left right
+      files.preview.supported = sketch
       files.entries[0] = try decode fs.Digest left[1..std.session.SIZE]
       files.entries[1] = try decode fs.Digest right[1..std.session.SIZE]
       return fs.Ok

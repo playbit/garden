@@ -1099,7 +1099,7 @@ global keepsecond bool
 global compared std.fs.Token
 global entries arr 2 std.fs.Digest
 
-type Preview = rec memory opt cap Memory
+type Preview = rec memory opt cap Memory, supported bool
 
 global preview Preview
 global replaceimage bool
@@ -1136,7 +1136,6 @@ fn recovered row Entry -> buffer 255 byte = {
 }
 
 fn publish = {
-  replaceimage = false
   var next = std.ui.image.Image { }
   if let memory = take (ref preview) then {
     if let pixels = map memory then {
@@ -1153,13 +1152,20 @@ fn comparison pane ref Browser, row Entry, w int = {
   use std.ui std.fs
   let ready = reviewing row
   let second = fs.same pane.alternate row.revision
-  if ready then {
+  let visible = pairimage.w > 0 && std.scene.store.resourceof 0 pairimage.name >= 0
+  if ready && preview.supported && !visible && !replaceimage then {
+    ui.box { w = ui.FILL, pad = 20, gap = 10, across = ui.Center, color = look.LIGHTGREY } {
+      ui.text "Previews unavailable" look.GREY
+      if !busy && button 55 "Retry Preview" ui.icons.Reload false then ask pane Review
+    }
+    rule ()
+  } else if ready then {
     let side = ui.min 248 (ui.max 40 ((w - 64) / 2))
     ui.box { row = true, w = ui.FILL, pad = 16, gap = 16, along = ui.Center, color = look.LIGHTGREY } {
       for i in 0..2 {
         ui.box { w = side + 8, gap = 8, across = ui.Center } {
           ui.box { w = side + 8, h = side + 8, pad = 4, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER, along = ui.Center, across = ui.Center } {
-            if pairimage.w > 0 && std.scene.store.resourceof 0 pairimage.name >= 0 then ui.image.region pairimage 0 (i * 512) 512 512 side side else largeicon ui.icons.File
+            if visible then ui.image.region pairimage 0 (i * 512) 512 512 side side else largeicon ui.icons.File
           }
           if i == 1 == second then ui.box { row = true, h = 24, gap = 5, across = ui.Center } {
             ui.icon ui.icons.Checkmark false

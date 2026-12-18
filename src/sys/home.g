@@ -274,7 +274,10 @@ fn draw w ref std.ui.Window = {
     let uploading = files.replaceimage
     if uploading then files.publish ()
     ui.describe { screen () }
-    if uploading then ui.again ()
+    if uploading then {
+      files.replaceimage = false
+      ui.again ()
+    }
     ui.present w
   }
 }
