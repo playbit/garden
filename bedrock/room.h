@@ -35,7 +35,7 @@
 #include "bedrock/host.h"
 
 /* Once, before the first question: the host's page size (AT_PAGESZ), and
- * /proc/meminfo and /proc/self/pagemap opened, which is mounted (bedrock/main.c,
+ * /proc/meminfo, /proc/zoneinfo and /proc/self/pagemap opened (bedrock/main.c,
  * mount_proc). */
 void room_init(uint64_t host_page);
 
@@ -59,8 +59,15 @@ void room_present(const uint8_t* at, uint64_t size, uint64_t* present);
 uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use);
 
 /* What the machine holds now beside the promised and the kept, in bytes:
- * what room_has compares with, for the line at startup. */
+ * the initial estimate for pool and table sizing, then the estimate
+ * including per-CPU free pages for the startup share. */
 uint64_t room_now(void);
+uint64_t room_boot_limit(void);
+
+struct cell;
+/* After unwinding a refused op, try to recover its requested bytes.
+ * Can give up the lock. The caller must check the entire request again. */
+void room_recover(struct cell* c, uint64_t bytes);
 
 /* Unbacked blocks of cell RAM and the page tables promised for stack aliases.
  * Returned at cell exit, or at trim for the removed aliases. Under Bedrock's lock. */

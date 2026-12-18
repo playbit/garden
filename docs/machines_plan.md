@@ -478,21 +478,21 @@ source graph, store contract and root selection protocol. A media
 target chooses how to boot. It says nothing about which desktop, map
 or worker to run. Reuse bytes only when their compatibility checks pass.
 
-**Next on arm64 virt.** Turn the [isolated volume study](measurements/isolated-boot.md)
-into a repeatable [QEMU disk boot](measurements/qemu-boot.md) test.
-Use two prebuilt EFI System Partitions and one raw Garden store. Each
-foundation has one compressed Linux EFI file with its own initramfs.
-Exercise normal Garden startup without the study's console controller.
-Record the kernel, Bedrock, first cell and root that actually ran.
-Change the selected G root without changing either EFI volume.
+**On arm64 virt.** [Build and boot a disk](running.md#boot-an-arm64-virt-disk)
+with two [isolated EFI System Partitions](measurements/isolated-boot.md)
+and one raw store. Each prebuilt volume contains one compressed Linux
+EFI file with its own initramfs. The [disk test](measurements/virt-disk.md)
+changes the selected G root without changing either volume. It checks
+the kernel, Bedrock, first cell and root on each boot. The two kernels
+share today's Bedrock and the same confirmed selection in the store.
 
-Test [UEFI](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_10_A_Aug8.pdf#page=165)
-`BootNext` with A still default, reset after a failed B and verify A
-returns offline with the latest data. Repeat with erased variables.
-The study's firmware could pick partition 1 even before a trial was
-armed. Firmware selection alone cannot confirm a pair. Keep unattended
-updates deferred until local approval, independent reset and durable
-writes are demonstrated. Keep direct Mac loading and test the Pi's
+[UEFI](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_10_A_Aug8.pdf#page=165)
+`BootNext` tries B once. A stays default. After a pre-init panic, a host
+restart recovers A with the latest data. With erased variables, EDK II
+finds A if only A has the fallback name. With that name on both volumes,
+it can run B without a trial. Keep unattended updates deferred until
+local approval of the exact pair, independent reset on the target and
+durable writes are demonstrated. Keep direct Mac loading and test the Pi's
 [tryboot](https://www.raspberrypi.com/documentation/computers/config_txt.html#tryboot_a_b)
 before adding a loader. Keep the [toolkit](lang_plan.md#where-to-compile)
 optional, with no compiler partition.

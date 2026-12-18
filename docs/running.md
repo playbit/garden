@@ -516,6 +516,41 @@ A boot with binaries is a test run. On a store with a staged root,
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
 fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary-cache-boot-and-the-way-back).
 
+### Boot an arm64 virt disk
+
+On an Apple silicon Mac, install the [kernel build dependencies](../linux/build.sh),
+Homebrew `mtools` and `qemu`. Use a checkout path without spaces.
+Run `gmake -j12 virt-disk`. It prepares a counter in a disposable Mac VM,
+confirms its first visit and prints the path of a new `garden.raw`.
+The first build downloads and checks the pinned Linux source. The
+case-sensitive build volume under `_build/linux-virt/src` is reused.
+
+Attach that file as the only virtio PCI disk on an arm64 virt VM
+with EDK II, the Mac build’s arm64 instruction set (use `-cpu max`),
+a virtio RNG and a PL011 serial console.
+Run the following in the printed disk's directory. A normal boot needs
+only the disk and stock firmware.
+
+```sh
+qemu-system-aarch64 -machine virt,accel=tcg,gic-version=3,acpi=off \
+  -cpu max -smp 2 -m 512 -display none -monitor none -serial stdio \
+  -nic none -device virtio-rng-pci \
+  -bios /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+  -drive if=virtio,format=raw,file=garden.raw
+```
+
+Expect `disk root 1 visit 2`, G root readiness and power off. Repeat
+with the same disk for visit 3. The disk is writable. Use only test
+files and keep each disk attached to one VM at a time.
+
+`gmake -j12 test-disk-boot` creates a fresh disk and runs the
+[acceptance test](../tests/disk-boot.py). It switches roots using
+only the stopped store, exercises a one-shot kernel trial and a
+pre-init failure, then checks recovery with lost firmware variables.
+The test programs private variable flash in the EDK II shell on a
+separate scratch disk. Garden itself boots directly from its disk.
+See [the measurements and limitations](measurements/virt-disk.md).
+
 ### Read a staged binary from G
 
 After `gmake`, run `python3 tests/bootstrap.py`. On a disposable disk
@@ -1236,7 +1271,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | G Cell completion | `./run.sh incognito=1 _build/tests/cell_wait.g.bin` exercises a [late wait, transfers, competing cases, cancellation and drop](../src/tests/cell_wait.g). Expect a stranded child to exit 2, one deliberate child fault, `cell_wait: ok` and cell 0 exiting 0. Run `start_fail.g.bin` for the separate startup diagnostic and `spawn_count.g.bin` for reuse of a named child. |
 | External stop | Run `_build/garden boot -n stoptest offscreen=1 incognito=1 service=0 network=0 gateway=0 _build/apps/gateway.g.bin _build/tests/cell_stop.g.bin`. Find the child with `_build/garden cells -n stoptest` (the name ends in `cell_stop.g.bin#2`). Run `_build/garden stop -n stoptest -w 5 2` for slot 2, then `_build/garden halt -n stoptest`. Look for `cell_stop: ok` and cell 1 exiting 0. |
 | G independent start | After `gmake`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
-| Prepared child programs | `python3 -B tests/start/programs.py` after `gmake` checks the two live Music Box choices against the actual worker Memory objects. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
+| Prepared programs | `python3 -B tests/start/programs.py` after `gmake` starts independently funded Music Box roots from borrowed Programs. It checks refusals, shared private assets, readiness, the actual worker Memory objects and delayed spawn after dropping the Program. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
 | Owned entry arguments | Run `python3 tests/entry.py` for the same worker in all three placements, ordinary ownership, entry validation and cancellation. Run `sh tests/funded/run.sh` for independent admission and retry. Use `python3 tests/entry-pinned.py "$base" _build/old-pin` with a built pre-change checkout to stage there and boot its pinned system offline here. Repeat with the same directory to check persistent visits. |
 | G program spawn | Build `tests.prog_reader.main`, `tests.prog_writer.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. If an initial binary or a catalog entry has blob slots, init enrolls its blobs from the public catalog. Runs without blob slots keep the bare boot. Run `./run.sh incognito=1 prog=_build/tests/prog_reader.g.bin prog=_build/tests/prog_writer.g.bin _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 prog=_build/tests/proggrant.bin _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | G select | Run `./run.sh incognito=1 _build/tests/select_recv.g.bin` for drain, EOF, disabled cases, cancellation and ownership, `select_send.g.bin` for competing sends and backpressure and `home_services.g.bin` for Home after service loss. Each prints its name followed by `ok`. |
@@ -1354,6 +1389,11 @@ offline, cuts power during a save, then checks the pin and every replayed
 segment. [Save measurements](measurements/sketch-sessions.md)
 
 ### Drawings in Home
+
+Run `./run.sh incognito=1 _build/tests/sketch_reconcile.g.bin` after
+`gmake` to check the [offline merge](home.md#opening-work-and-programs) on blank and
+nonempty pages, including a changed program, malformed segments,
+overlapping erasures and the last pixel. Expect `sketch_reconcile: ok`.
 
 After `gmake`, run `python3 tests/home-drawings.py --out /tmp/drawings`
 for a keyboard and pointer walkthrough with screenshots. To use it

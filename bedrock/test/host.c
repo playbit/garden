@@ -21,6 +21,7 @@
 
 bool     host_quiet;
 uint32_t host_refuse;
+bool     host_pressure;
 void (*host_between)(void);
 void (*host_unlocked)(void);
 void (*host_extent)(uint8_t*, uint64_t, bool);
@@ -109,6 +110,15 @@ uint64_t room_shared_absent(const uint8_t* at, uint64_t size) {
 /* Bedrock's room counts again where its sums say no, whatever it answers then
  * (bedrock/room.c, room_has). Here every ask counts again first, so that a
  * count, and what it gives back to the host, comes wherever an op asks. */
+int room_try(uint64_t bytes, enum room_use use, uint64_t* retry) {
+    if (host_pressure && retry && !*retry && bytes) {
+        host_pressure = false;
+        *retry = bytes;
+        return 0;
+    }
+    return room_has(bytes, use);
+}
+
 int room_has(uint64_t bytes, enum room_use use) {
     (void)bytes;
     (void)use;

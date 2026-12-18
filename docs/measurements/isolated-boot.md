@@ -10,7 +10,8 @@ Garden `ce071c76`, Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB host
 pages. Virtualization.framework for preparation. QEMU 11.0.3 TCG,
 EDK II stable202408, 2 CPUs, 512 MiB, Linux 7.3.3 arm64 with 4 KiB
 pages, EL0 cells, no nesting. All disks and firmware variables were
-disposable files. [Replay the experiment](../../tools/boot-study/README.md).
+disposable files. [Replay the original study at 083419a2](https://github.com/playbit/garden/tree/083419a2341d5aec2311e6913073f65842ff6c08/tools/boot-study)
+or [boot an ordinary disk](../running.md#boot-an-arm64-virt-disk).
 
 ## One boot file per foundation
 

@@ -288,6 +288,12 @@ and reclamation when one user exits. Require byte equality and compatible
 permissions. Keep sharing independent of source resolution, authority and
 lifetime. Defer a shared-library ABI until measurements justify one.
 
+The [desktop census](measurements/executable-pages.md) found no equal
+pages across 16 distinct programs. The [native layout experiment](measurements/native-shared-code.md)
+found a common range by choosing placement before relocation.
+[Sharing native code](shared-code.md) describes what to preserve during
+N7 and how to test independent builds and live memory use afterward.
+
 ## Other deferred work
 
 Read-only references and explicit `move` on send remain separate language

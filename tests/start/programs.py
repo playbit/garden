@@ -30,17 +30,27 @@ with tempfile.TemporaryDirectory() as scratch:
 fn main q Request""").replace("try send report (note * level)", """try send q.report (note * level)
   assert try recv q.gate == 1""")
     worker.write_text(source)
-    (tree / "player.g").write_text("""persist plays int
+    asset = ROOT / "src/tests/wgpu_limits.wgsl"
+    blob = subprocess.check_output([BUILD / "lang", "blob", asset], cwd=ROOT, text=True).strip()
+    (tree / "player.g").write_text(f'const TEST str = blob "{blob}"\n' + """persist plays int
 
-fn main q exporter.Request = {
+fn replay expected int = {
+  assert TEST.len > 0
   let reply, notes = channel int
   let voice = try spawn prog tone.main reply
-  assert try recv notes == 440
+  assert try recv notes == expected
   assert try await voice == 0
+}
+
+fn main q exporter.Request = {
+  replay 440
   plays = plays + 1
   commit plays
   let c = try spawn prog exporter.main "exporter" q
   assert try await c == 0
+  -- The starter has dropped its Program by the time the gate opens.
+  let last = try spawn cell replay 440
+  assert try await last == 0
 }
 """)
     for name in ("player", "exporter", "gain", "tone"):

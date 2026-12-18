@@ -1,3 +1,5 @@
+global history opt wchan volume.Request
+
 -- A local launcher for the packaged drawing experience. The filesystem
 -- gets its own named store. Reserve a disjoint range on each mount.
 type Disk = rec id arr 16 byte, next int
@@ -17,7 +19,9 @@ fn mount -> opt std.fs.Root = {
   disk.next = first + fs.tree.NODES
   commit disk
   let tx, rx = channel std.fs.Attach 1
-  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch } then {
+  let ask, requests = channel volume.Request 1
+  history = Some ask
+  if let child = spawn prog volume.main "files" volume.Start { rx, disk.id, first, try decode std.fs.Epoch epoch, requests } then {
     service = Some child
     return Some std.fs.Root { tx }
   }
@@ -236,7 +240,45 @@ fn reattach active ref Active, i int, control wchan std.scene.host.Boot -> std.f
   std.fs.Offline
 }
 
-fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, control wchan std.scene.host.Boot, selected std.session.Record -> std.fs.Status = {
+-- Two replicas can independently write the same merge. Compare the
+-- payloads, ignoring descriptor timestamps. Leave equal assignments
+-- alone until a real edit supersedes the complete pinned selection.
+fn alternatives s ref std.fs.Session, reader std.fs.Token, info std.fs.FileInfo -> std.fs.Status, int = {
+  let second, _ = std.fs.head s reader 1
+  if second == std.fs.End then return std.fs.Ok, 0
+  if second != std.fs.Ok then return second, 0
+  var different = false
+  for i in 0..fs.GENERATIONS + 1 {
+    let status, head = std.fs.head s reader i
+    if status == std.fs.End then return std.fs.Ok, if different then i else 0
+    if status != std.fs.Ok then return status, 0
+    if !samebody info.descriptor head.descriptor then different = true
+    if different && i >= 2 then return std.fs.Ok, 3
+  }
+  std.fs.Damaged, 0
+}
+
+fn samebody a std.fs.BlobInfo, b std.fs.BlobInfo -> bool = load int a 8 == load int b 8 && std.ap.equal a[32..64] b[32..64]
+
+fn selection s ref std.fs.Session, id int -> std.fs.Status, std.session.Record = {
+  use std.fs
+  let file = fs.lookup s id
+  if file.status != fs.Ok then return file.status, std.session.Record { }
+  let checked, count = alternatives s file.file file.info
+  if checked != fs.Ok || count != 0 then {
+    let _ = fs.close s file.file 0 { }
+    return (if checked == fs.Ok then fs.Conflict else checked), std.session.Record { }
+  }
+  let result, record = std.session.inspect s file
+  let closed = fs.close s file.file 0 { }
+  (if result == fs.Ok then closed.status else result), record
+}
+
+fn matches a std.session.Record, b std.session.Record -> bool = a.target.file == b.target.file && std.ap.equal a.target.filesystem b.target.filesystem && std.fs.same a.revision b.revision && std.ap.equal a.entry b.entry
+
+-- Resolution can yield. Recheck the original row, including alias
+-- resolution and competing assignments, before granting access.
+fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, id int, control wchan std.scene.host.Boot, selected std.session.Record -> std.fs.Status = {
   use std.fs std.open_file std.ap
   if !ap.equal selected.target.filesystem disk.id then return fs.CrossFilesystem
   let existing = files.attached selected.target.file
@@ -259,6 +301,9 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, control wchan s
   if binding.missing then files.offer = Some selected
   if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
   let opener = try decode prog open_file.OpenFile binding.code
+  let checked, fresh = selection s id
+  if checked != fs.Ok then return checked
+  if !matches fresh selected then return fs.Conflict
   let grant, access = fs.subtree root selected.target.file
   if grant != fs.Ok then return grant
   let views, requests = channel open_file.View
@@ -313,6 +358,15 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
     } else {
       let inspected, record = std.session.inspect s fs.Result { row.status, row.file, row.info }
       if inspected == fs.Ok then e.program = record.entry
+      e.revision = row.info.revision
+      let checked, count = alternatives s row.file row.info
+      if checked != fs.Ok then {
+        let _ = fs.close s row.file 0 { }
+        status = checked
+        break
+      }
+      e.conflict = count != 0
+      e.pair = count == 2 && std.ap.equal row.info.kind std.session.KIND
     }
     let closed = fs.close s row.file 0 { }
     if closed.status != fs.Ok then {
@@ -339,6 +393,14 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
     if status != std.fs.Ok then {
       files.catalog = files.rows
       return status
+    }
+  }
+  for i in 0..files.catalog.len {
+    let row = ref files.catalog[i]
+    if row.pair && recovery.reconcile s (copy row) files.Browse == std.fs.Ok then {
+      row.conflict = false
+      row.pair = false
+      row.combined = true
     }
   }
   std.fs.Ok
@@ -383,8 +445,14 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
 -- Moving the original publishes a new file revision. Drain its
 -- view before taking the revision to move, then reopen the receipt.
 fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, action files.Action -> std.fs.Status = {
-  use std.fs std.ap
+  use std.fs
   let i = files.working
+  if action == files.Review || action == files.Keep then {
+    let result = recovery.reconcile s files.choice action
+    if action == files.Review then return result
+    let listed = refresh s
+    return if result == fs.Ok then listed else result
+  }
   var revision = fs.any ()
   var target = fs.FileRef { }
   if action == files.Create || action == files.Duplicate then {
@@ -434,7 +502,7 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
       if prior.status != fs.Ok then return prior.status
       receipt = prior.info
     } else if result != fs.Ok then return result
-    if !ap.equal receipt.filesystem disk.id then return fs.CrossFilesystem
+    if !std.ap.equal receipt.filesystem disk.id then return fs.CrossFilesystem
     changedat = receipt.revision
     row = files.Entry { id = receipt.file, desktop = action == files.Alias || action == files.Rename && files.choice.desktop }
     if action == files.Rename && !row.desktop then stop (ref live[i]) i
@@ -449,15 +517,9 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
   }
   let expected = files.offer
   files.offer = None
-  let file = fs.lookup s row.id
-  if file.status != fs.Ok then return file.status
-  let result, record = std.session.inspect s file
-  let closed = fs.close s file.file 0 { }
+  let result, record = selection s row.id
   if result != fs.Ok then return result
-  if closed.status != fs.Ok then return closed.status
   if !row.desktop && !fs.same changedat (fs.any ()) && !fs.same record.revision changedat then return fs.Conflict
-  if let prior = expected then {
-    if prior.target.file != record.target.file || !ap.equal prior.target.filesystem record.target.filesystem || !fs.same prior.revision record.revision || !ap.equal prior.entry record.entry then return fs.Conflict
-  }
-  launch live root control record
+  if let prior = expected then { if !matches prior record then return fs.Conflict }
+  launch live root s row.id control record
 }

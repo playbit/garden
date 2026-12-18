@@ -1137,13 +1137,13 @@ _Static_assert(
  * index would need, which PID 1 may, and takes what it is given where it may not (a process on a
  * Pi: the hard limit). BEDROCK_FDS_OWN, 64, is more than twice Bedrock's own: the console's three,
  * the shared memory file, the store, the epoll and its timers, the display, eight input devices, a
- * script, three ports, the UDP socket, the time's, /proc/meminfo and /proc/self/pagemap,
- * and the two or three a file read holds for a moment. Never below BEDROCK_LINE_BINARIES_MAX, what
- * a line may boot. The kernel's table of those descriptors Bedrock has grown once, at startup
- * (descriptors_table), so that no start waits for it. cells=<n> on Bedrock's line sets the limit
- * instead, from the slots the line boots (its binaries, or init's and every one below it) to
- * SYS_CELL_INDEX_LIMIT: for a test that wants a tree to stop at a number. It is a cap and nothing
- * else: the memory is asked at every start whatever the limit says. */
+ * script, three ports, the UDP socket, the time's, /proc/meminfo, /proc/zoneinfo,
+ * /proc/self/pagemap, and the two or three a file read holds for a moment. Never below
+ * BEDROCK_LINE_BINARIES_MAX, what a line may boot. The kernel's table of those descriptors Bedrock
+ * has grown once, at startup (descriptors_table), so that no start waits for it. cells=<n> on
+ * Bedrock's line sets the limit instead, from the slots the line boots (its binaries, or init's and
+ * every one below it) to SYS_CELL_INDEX_LIMIT: for a test that wants a tree to stop at a number. It
+ * is a cap and nothing else: the memory is asked at every start whatever the limit says. */
 #define BEDROCK_CELL_BINARY (SYS_U64(512) << 10)
 #define BEDROCK_FDS_OWN     64
 #define BEDROCK_FDS_CELL    3
@@ -1308,7 +1308,7 @@ static uint32_t line_limit;  /* a cell's on a line without init */
  * About: the number is the room there is now over BEDROCK_CELL_RAM, what a
  * start asks for, and each start asks again. */
 static void boot_limits_set(const char** envp, bool with_init) {
-    uint64_t room = room_now();
+    uint64_t room = room_boot_limit();
     if (room / SYS_BLOCK_SIZE == 0 || room / SYS_BLOCK_SIZE > UINT32_MAX) {
         bedrock_die("the machine's room is not a count of blocks a share's limit holds");
     }
@@ -1366,7 +1366,8 @@ static int64_t start_memory(
     const struct share* share,
     const struct share* above,
     uint32_t            limit,
-    uint64_t            startup_charge) {
+    uint64_t            startup_charge,
+    uint64_t*           retry) {
     uint64_t head = (uint64_t)SYS_RAM_START_LEAST * SYS_BLOCK_SIZE;
     uint64_t in_head = binary_size < head ? binary_size : head; /* past it, promised below */
     uint64_t shared = cell_binary_shared(binary_object, binary_size);
@@ -1380,7 +1381,8 @@ static int64_t start_memory(
     if (r < 0) {
         return r;
     }
-    return room_has(BEDROCK_CELL_RAM + more + promised + space_heap_fresh(heap_space), ROOM_CELL)
+    return room_try(
+               BEDROCK_CELL_RAM + more + promised + space_heap_fresh(heap_space), ROOM_CELL, retry)
              ? 0
              : SYS_E_FULL;
 }
@@ -1453,9 +1455,11 @@ static uint32_t start_objects(uint32_t assets, const struct cap* heap, const str
 }
 
 uint64_t bedrock_root_charge(const struct cell_spawn* d) {
-    const struct object* bundle = cell_asset_charged(d->assets);
+    /* A prepared Image keeps its bindings and their charge across starts. */
+    uint32_t             assets = d->entry.selected ? 0 : d->entry.assets;
+    const struct object* bundle = cell_asset_charged(assets);
     return (bundle ? object_memory_charge(bundle) : 0)
-         + objects_charge(start_objects(d->assets, d->heap, d->store));
+         + objects_charge(start_objects(assets, d->heap, d->store));
 }
 
 /* A started cell's blob table and the objects bound to it, those of
@@ -1849,9 +1853,8 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
     a->heap_space = object_at(d->heap->object)->space;
     a->binary = d->binary;
     a->size = s->size;
-    a->entry = (struct cell_entry){
-        .one_writer = !!a->binary_flags, .assets = d->assets, .runtime = d->entry.runtime
-    };
+    a->entry = d->entry;
+    a->entry.one_writer = !!a->binary_flags;
     memcpy(a->name, s->name, sizeof a->name);
     by_cell(a->by, "started by cell ", parent->index);
     return 0;
@@ -1911,7 +1914,8 @@ static void root_install(
     struct cell* parent, struct cell* c, const struct cell_spawn* d, const struct admitted* a) {
     const struct sys_cell_spawn* s = d->root;
     share_limit_set(&c->share, a->limit);
-    start_adopt_assets(c, d->assets);
+    if (!d->entry.selected)
+        start_adopt_assets(c, d->entry.assets);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, s->spawn_root, sizeof c->spawn_root);
     space_start_move(parent, c, d->heap, d->store);
@@ -1955,7 +1959,8 @@ int64_t bedrock_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
     if (r < 0) {
         return r;
     }
-    r = start_memory(a.heap_space, a.binary, a.size, a.blocks, a.share, a.above, a.limit, a.charge);
+    r = start_memory(
+        a.heap_space, a.binary, a.size, a.blocks, a.share, a.above, a.limit, a.charge, d->retry);
     if (r < 0) {
         return r;
     }
@@ -2788,7 +2793,15 @@ static void boot_memory(
     uint32_t    blocks,
     uint32_t    limit) {
     if (start_memory(
-            space_boot_heap_find(path), binary_object, binary_size, blocks, NULL, NULL, limit, 0)
+            space_boot_heap_find(path),
+            binary_object,
+            binary_size,
+            blocks,
+            NULL,
+            NULL,
+            limit,
+            0,
+            NULL)
         == 0)
     {
         return;

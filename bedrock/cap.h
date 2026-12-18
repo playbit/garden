@@ -471,6 +471,7 @@ void* objects_side_table(uint64_t row);
 uint64_t object_memory_charge(const struct object* o);
 void    object_adopt_memory(struct object* o, struct share* from, uint32_t owner, struct share* to);
 int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share);
+int64_t object_try_memory(uint64_t size, uint32_t owner, struct share* share, uint64_t* retry);
 /* Unbacked promises for Memory objects and I/O records (bedrock/room.h).
  * memory_owed is a conservative sum. On pressure memory_recount returns
  * unused pages and checks the remaining mappings for actual residency. */

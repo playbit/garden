@@ -100,7 +100,7 @@ delta extents are in this file's history.
   deferred revokes, busy cells and each cell's last fill. On a later
   access Bedrock reloads the block from its Space or snapshot pin.
   [Memory admission](m6.md#5-cells-at-run-time) checks what Linux reports
-  after each pass.
+  after each batch of up to 32 units.
 - **Pending blocks.** One 256-byte bitmap per Space object names both
   dirty blocks and staged discards. A set bit with a working descriptor
   selects either resident bytes or a verified private leaf. Commit
