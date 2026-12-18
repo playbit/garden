@@ -502,6 +502,11 @@ def output(log, expected, main_bounds=None, *, control=False):
                     # ordered and forward return their last loans before exit.
                     # The lender checks the writes and can release either child first.
                     assert end[2] in ("0", None), text
+                elif expected[0].startswith("spawn_bench:") and i < 20:
+                    # idle returns normally. Its last writer drops before exit,
+                    # so the parent can verify the reply and release the Cell
+                    # first. Both named readers call exit with the writer live.
+                    assert end[2] in ("0", None), text
                 elif child_ends:
                     assert end[2] == child_ends[i], text
                 elif expected[0].startswith("cells: buffered") and seen[i] == 6:
