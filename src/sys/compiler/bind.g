@@ -11,7 +11,7 @@ type Edge = rec
 type Symbol = rec owner u32, token u32
 
 -- A printer selected by a generic parameter depends on the caller.
-type Argument = rec function u32, parameter u32, printer u32
+type Argument = rec printer u32
 
 type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge
 

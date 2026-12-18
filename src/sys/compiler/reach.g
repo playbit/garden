@@ -21,7 +21,6 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, args s
     if active then {
       for i in int d.first_arg..int d.end_arg {
         let arg = args[i]
-        if s.definitions[int arg.function].printed & arg.parameter == 0 then continue
         let target = s.definitions[int arg.printer]
         if target.deferred && target.roles & (resolve.CALLED | resolve.LIVE) == resolve.LIVE then push queue arg.printer
         s.definitions[int arg.printer].roles = target.roles | resolve.CALLED
