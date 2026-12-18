@@ -21,9 +21,10 @@ def account(app, tag):
     manifest = Path('_build/native/linker')
     files = (manifest / 'objects').read_text().splitlines()
     files += ['generated'] + (manifest / 'support').read_text().splitlines()
-    first = 0x40000000
+    lines = (OUT / (prefix + '.map')).read_text().splitlines()[1:]
+    first, = [int(s.split()[0], 16) for s in lines if s.endswith(' __binary_start = .')]
     end = first
-    for line in (OUT / (prefix + '.map')).read_text().splitlines()[1:]:
+    for line in lines:
         fields = line.split(None, 4)
         if len(fields) < 5:
             continue
@@ -85,8 +86,9 @@ def account(app, tag):
 
 def functions(prefix, flat):
     nm = (OUT / (prefix + '.nm')).read_text().splitlines()
-    first, = [int(s.split()[0], 16) for s in nm if s.endswith(' cell_main')]
-    return native.read_functions((OUT / (prefix + '.o')).read_bytes(), flat, first - 0x40000000)
+    symbols = {name: int(address, 16) for address, _, _, name in map(str.split, nm)}
+    start = symbols['cell_main'] - symbols['__binary_start']
+    return native.read_functions((OUT / (prefix + '.o')).read_bytes(), flat, start)
 
 
 RET = 0xd65f03c0
