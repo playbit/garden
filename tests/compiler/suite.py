@@ -403,6 +403,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         "child: 42": (2, 3),
         "words: 42": (2,),
         "single: ok": (2, 3),
+        "slice_msg: local, cross-cell and reply channels preserved both strings and five i32s":
+            (2 if control else 6,),
         "channel_cancel: ok": (2, 2, 2, 6, 6, 8, 8, 8, 9, 11, 8, 12) if control else
                               (2, 2, 2, 21, 21, 14, 14, 14, 15, 17, 14, 18),
         "select_send: buffered": (2, 2, 5, 6, 9, 10, 12, 13) if control else
@@ -496,9 +498,9 @@ def output(log, expected, main_bounds=None, *, control=False):
                 lines.append(FAULT + "\n")
             elif end:
                 i = live.pop(end[1])
-                if expected[0] == "duplicate:4 clone failed" and i == 1:
-                    # ordered returns its last loan before exiting. The lender
-                    # checks both writes, then releases the child handle.
+                if expected[0] == "duplicate:4 clone failed" and i in (1, 3):
+                    # ordered and forward return their last loans before exit.
+                    # The lender checks the writes and can release either child first.
                     assert end[2] in ("0", None), text
                 elif child_ends:
                     assert end[2] == child_ends[i], text

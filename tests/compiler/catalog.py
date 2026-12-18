@@ -57,6 +57,8 @@ CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.f
 CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
 CASES.update(("src.tests.fs_moves.main", "src.tests.fs_cross.main"))
 CASES.update(("src.tests.compiler.open_file.main", "src.sketch.window.main"))
+MEASURED = ("co_cache", "co_share", "lend_bench", "map_tile", "record_append", "weight")
+CASES.update(f"src.tests.{name}.main" for name in MEASURED)
 CASES.add(PROMOTION)
 CASES.update(vault.CASES)
 CASES.update(desktop_case.CASES)
@@ -68,6 +70,7 @@ def run(directory, control=False):
     funded(directory, versions)
     objects(directory, versions)
     devices(directory, versions)
+    measured(directory, versions)
     vault.run(directory, versions)
     backpressure(directory, versions)
     desktop_case.run(directory, versions)
@@ -132,6 +135,36 @@ def starts(directory, versions):
                     lines.append(line)
             assert lines == expected, (paths, lines)
             print("program dependencies and refusals", *paths, flush=True)
+
+
+def measured(directory, versions):
+    for name in MEASURED:
+        reference = None
+        for variant in versions:
+            binary = directory / f"src.tests.{name}.main{variant}.bin"
+            log = subprocess.check_output(["./run.sh", "incognito=1", binary],
+                                          text=True, stderr=subprocess.STDOUT, timeout=90)
+            assert ": fault:" not in log and "bedrock: cell 0: exit 0:" in log, log[-2000:]
+            lines = re.findall(r"^(?:co_cache:|co_share:|lend_bench:|map_tile:|record_append:|weight[: ]|metrics |points ).*$",
+                               log, re.M)
+            if name == "weight":
+                assert lines[-1] == "weight: prepared all instances"
+            elif name == "map_tile":
+                assert len(lines) == 1 and re.fullmatch(r"map_tile: \d+ Hz, ticks byte \d+ typed \d+ private \d+", lines[0])
+            else:
+                assert lines[-1] == f"{name}: ok", lines
+            if name == "co_share":
+                # The request is sized from free quota after loading the binary.
+                # Require one unchanged request across all three stack states.
+                requests = re.findall(r"sibling obtained (\d+) bytes", log)
+                assert len(requests) == 3 and len(set(requests)) == 1 and int(requests[0]) > 0
+                lines = [line.replace(f"obtained {requests[0]} bytes", "obtained n bytes") for line in lines]
+            # Keep labels, call counts, checksums and every glyph coordinate.
+            readings = [re.sub(r"(ns|lend|move|copy|byte|typed|private) \d+", r"\1 t", line) for line in lines]
+            if reference is None:
+                reference = readings
+            assert readings == reference, (binary, readings)
+            print("program checks", binary, flush=True)
 
 
 def devices(directory, versions):
