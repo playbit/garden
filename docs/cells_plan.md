@@ -20,7 +20,7 @@ M5 Max. Forcing both Channels through Bedrock in that same cell took
 4.72 µs. The latter needed four exits per round trip. In separate
 cells, the runtime can often combine a send with the next receive and
 wait. [Placement experiment](measurements/channel-placement.md) ·
-[Current two-cell measurements](measurements/README.md)
+[Current two-cell measurements](measurements/current/g-ping.md)
 
 For historical context, the December 4 prototype on a loaded Mac17,7
 with Linux 7.3.3 took 271–434 ns per round trip on a shared ring with

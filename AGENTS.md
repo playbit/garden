@@ -69,7 +69,9 @@ Bedrock ends the process with a message. An unhandled cell fault ends that cell 
 
 Measure every change to the ring, doorbell, scheduling, fault handling or
 mapping with `tests/hello` before and after. Add one new entry with machine,
-kernel, host page size and nesting, and replace the current row it moved.
+kernel, host page size and nesting. Update or create a summary for each
+affected benchmark in [current/](docs/measurements/current/) and link it
+to the new entry. Routine measurements leave the README unchanged.
 Read only the cited entries. Claims of speed need measurements and budget
 changes must be explicit. [Measurement procedure](docs/measurements/README.md)
 

@@ -450,7 +450,7 @@ lists dependencies, target selection and boot commands.
 5. The numbers are recorded under `docs/measurements/` with machine, kernel,
    host page size, and whether nested.
 
-Current Mac measurements are in [the measurement index](measurements/README.md).
+Browse [current Mac measurements by benchmark](measurements/current/).
 
 ## 5) Direction: volatile and persistent halves of the address space
 

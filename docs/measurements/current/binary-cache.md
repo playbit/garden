@@ -1,0 +1,8 @@
+# A push that stores, and a cold start, of a binary in the cache: 11 KB / 1 MiB / 3 MiB
+
+Push 1.8 / 12.2 / 21.2 ms, where `main` took 0.5 / 14.0 ms and refused the
+third; a cold start a second later 1.1 ms for the small one on both builds,
+2.7 and 7.4 ms for the others. Medians of seven boots on a loaded Mac. 48 MiB
+is pushed in 0.3 s and started cold in 45 ms.
+
+- [Dec 9, a cached binary in a Space](../binary-cache-spaces.md)
