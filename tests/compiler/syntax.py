@@ -79,6 +79,7 @@ def boundaries(peer):
     # results becoming a single await. Compare the reparsed tree to
     # the original C parse before consulting either formatter.
     for expr in ("T { a = (await x), b = y }", "(await a), b", "1 + (await a), b",
+                 "!" * 63 + "spawn cell await a in ns, b",
                  "await (await a), b", "select { send X ({ 1 }) ok => 2 }",
                  "select { send ns.X ({ x = 1, }) ok => 2 }", "1ms .value",
                  "1.5@lib.ms .value", "!" * 63 + "1ms .value",

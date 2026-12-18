@@ -598,7 +598,8 @@ fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
           if value != 0 then write o " "
         }
         if value != 0 then {
-          let flags = if n.kind == parse.Return && n.b != 0 then keep else f.flags
+          let suffix = (n.kind == parse.Return || n.kind == parse.Prefix) && n.b != 0
+          let flags = if suffix then keep else f.flags
           child stack value need flags f.indent
           return
         }
