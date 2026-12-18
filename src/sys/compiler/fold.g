@@ -359,9 +359,7 @@ type Demand = rec
   depth int,
   action Action,
   site u32,
-  parent u32,
-  previous u32,
-  key u32
+  parent u32
 
 -- Collect actuals from the caller back to the first concrete
 -- argument. The same chain selects a printer and identifies a call.
@@ -395,11 +393,10 @@ fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.C
 -- printer for the same parameter, so replay only those sites.
 -- Follow the formal back to the concrete caller, keeping
 -- each intermediate projection for the printer selection.
--- A call can arrive through several parents. Queue only
--- distinct bindings that could change a printer selection.
--- Drafts can call one function at different arities.
+-- Replay a call only when at least one parameter has a new
+-- origin. Independent parameters never need a product of origins.
 fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
-  var keys = buffer u64
+  var seen_args = buffer reach.Seen
   var bodies = buffer Demand
   var path = buffer resolve.Cursor
   var cursor = 0
@@ -425,42 +422,21 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let d = s.definitions[index]
         if job.action == Body && job.site != 0 then {
           let site = sites[int job.site - 1]
-          if site.first != site.end then {
-            var key = buffer 32 u64
-            for a in int site.first..int site.end {
-              let arg = args[a]
-              if !trace path bodies[0..bodies.len] sites args job.parent arg.source then {
-                push key 0
-                continue
-              }
-              let kind = resolve.value_kind r b snapshot_data p input arg.value path[0..path.len]
-              push key (resolve.origin r kind)
-            }
-            let previous = snapshot_data.definitions[index].mark
-            var old = previous
-            while old != 0 {
-              let prior = bodies[int old - 1]
-              if prior.key != 0 && sites[int prior.site - 1].end - sites[int prior.site - 1].first == site.end - site.first then {
-                var j = 0
-                while j < key.len && keys[int prior.key - 1 + j] == key[j] { j = j + 1 }
-                if j == key.len then break
-              }
-              old = prior.previous
-            }
-            if old != 0 then continue
-            if bodies.len >= lex.MAX || keys.len + key.len > lex.MAX then {
-              types.fail t "too many deferred calls"
+          var replay = false
+          for a in int site.first..int site.end {
+            let arg = args[a]
+            if !trace path bodies[0..bodies.len] sites args job.parent arg.source then continue
+            let kind = resolve.value_kind r b snapshot_data p input arg.value path[0..path.len]
+            if reach.remember snapshot_data seen_args arg (resolve.origin r kind) then replay = true
+            if seen_args.len > lex.MAX then {
+              types.fail t "too many deferred arguments"
               return
             }
-            job.key = u32 (keys.len + 1)
-            for value in key { push keys value }
-            job.previous = previous
-            if state == VISITED then {
-              job.action = Again
-              push bodies job
-              snapshot_data.definitions[index].mark = u32 bodies.len
-              continue
-            }
+          }
+          if state == VISITED && replay then {
+            job.action = Again
+            push bodies job
+            continue
           }
         }
         if state == VISITED || state == FOLDED || state == SIGNATURE && job.action == Signature then continue
@@ -487,10 +463,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             }
             if job.action == Signature || job.action == Check && d.deferred then t.values[index].state = SIGNATURE else {
               t.values[index].state = VISITED
-              if n.c != 0 then {
-                push bodies job
-                snapshot_data.definitions[index].mark = u32 bodies.len
-              }
+              if n.c != 0 then push bodies job
             }
             continue
           }
