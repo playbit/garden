@@ -33,7 +33,8 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
   }
   let item = t.types[ty]
   if item.kind != layout.RECORD || item.size <= 0 || item.size > 4000 then return false
-  if x.id == SEND_PACKED then {
+  let packed = x.id == SEND_PACKED || x.id == SELECT_RECORD && item.shape == 2
+  if packed then {
     if item.shape != 2 then return false
   } else if layout.dynamic t ty then return false
   var shape = x.imm / TYPE_RADIX
@@ -49,7 +50,7 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
         offset = offset + 8
         kind = kind + 4
       } else {
-        if x.id == RECV_RECORD || !child.flat && x.id != SEND_PACKED then return false
+        if x.id == RECV_RECORD || !child.flat && !packed then return false
         continue
       }
     }
@@ -114,11 +115,20 @@ fn sized t ref layout.Table, ty int -> bool = {
   true
 }
 
+fn packed t ref layout.Table, ty int -> bool = {
+  var slots = arr MESSAGE_FIELDS int
+  return layout.valid t ty && t.types[ty].shape == 2 && fields t { id = SEND_PACKED, imm = ty } slots
+}
+
 fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == SEND_SIZED then return x.ty == BOOL && sized t x.imm && pop s x.imm && pop s CAP
   let ty = x.imm % TYPE_RADIX
   let dest = x.imm / TYPE_RADIX
-  if dest < 1 || dest > STACKS || !sized t ty || !layout.valid t x.ty then return false
+  if dest < 1 || dest > STACKS || !layout.valid t x.ty then return false
+  if x.id == RECV_PACKED then {
+    if !packed t ty || s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
+    s.height = s.height - 1
+  } else if !sized t ty then return false
   if x.ty != ty then {
     let result = t.types[x.ty]
     if result.kind != layout.RECORD || result.count != 2 || t.fields[result.first].ty != BOOL then return false
@@ -129,12 +139,14 @@ fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
 
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == LEND || x.id == WAIT_LOAN then return x.imm == 1 && x.ty == (if x.id == LEND then CAP else UNIT) && pop s CAP
-  if x.id == SEND_SIZED || x.id == RECV_SIZED then return sized_call s t x
+  if x.id == RECV_PACKED || x.id == SEND_SIZED || x.id == RECV_SIZED then return sized_call s t x
   if x.id >= SEND_BYTES && x.id <= SEND_RAW then return wire_bytes s t x
-  if x.id == FIXED_CHANNEL || x.id == ARRAY_CHANNEL || x.id == SIZED_CHANNEL then {
+  if x.id == FIXED_CHANNEL || x.id == ARRAY_CHANNEL || x.id == SIZED_CHANNEL || x.id == PACKED_CHANNEL then {
     if !layout.valid t x.imm || !layout.valid t x.ty then return false
     let elem = t.types[x.imm]
-    if x.id == SIZED_CHANNEL then {
+    if x.id == PACKED_CHANNEL then {
+      if !packed t x.imm then return false
+    } else if x.id == SIZED_CHANNEL then {
       if !sized t x.imm then return false
     } else if x.id == ARRAY_CHANNEL then {
       if elem.kind != layout.SIZED then return false

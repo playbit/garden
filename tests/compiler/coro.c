@@ -79,7 +79,7 @@ struct ends {
 static _Alignas(8) uint8_t arena[CO_CHANNEL_BYTES_MAX];
 /* Variable arrays have a separate arena. Reserve a complete slot for
  * each transferable message and keep the element count with its data. */
-enum { ARRAY_SIZE = 8 + SYS_MSG_MAX, SIZED_SIZE = ARRAY_SIZE + 2 };
+enum { ARRAY_SIZE = 8 + SYS_MSG_MAX, PACKED_SIZE = ARRAY_SIZE + 1, SIZED_SIZE = ARRAY_SIZE + 2 };
 static uint8_t*       arrays;
 static struct channel channels[CO_CHANNELS_MAX + 1];
 static struct task    tasks[CO_FRAMES_MAX + 1];
@@ -681,9 +681,10 @@ static uint32_t reserve(uint32_t count, bool array) {
 struct ends app_wire_channel(int64_t depth);
 
 struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
-    cell_assert(size <= SYS_MSG_MAX || size == ARRAY_SIZE || size == SIZED_SIZE);
+    cell_assert(
+        size <= SYS_MSG_MAX || size == ARRAY_SIZE || size == SIZED_SIZE || size == PACKED_SIZE);
     uint32_t stride = size ? 8 + ((size + 7u) & ~7u) : 16;
-    if (size == SIZED_SIZE)
+    if (size == SIZED_SIZE || size == PACKED_SIZE)
         stride = CO_CHANNEL_VBYTES;
     if ((uint64_t)capacity > sizeof arena / stride)
         fail("channel: buffer exceeds G_CHANNEL_BYTES_MAX bytes\n");
@@ -722,6 +723,12 @@ struct ends app_array_channel(int64_t capacity) {
 
 /* A local-only sized record is not constrained by SYS_MSG_MAX.
  * A parked sender's data stack remains live until the transfer. */
+struct ends app_packed_channel(int64_t capacity) {
+    return capacity <= SYS_CHANNEL_DEPTH
+             ? app_array_channel(capacity)
+             : app_fixed_channel(capacity, PACKED_SIZE);
+}
+
 struct ends app_sized_channel(int64_t capacity) {
     return app_fixed_channel(capacity, SIZED_SIZE);
 }
@@ -767,7 +774,11 @@ static void pop_sized(struct channel* ch, void* dst) {
         memcpy(&n, base, 8);
     }
     cell_assert(room - ch->head >= 8 && n <= room - ch->head - 8);
-    memcpy(dst, base + ch->head + 8, n);
+    if (ch->size == PACKED_SIZE) {
+        cell_assert(n <= SYS_MSG_MAX);
+        memcpy(dst, base + ch->head, 8 + n);
+    } else
+        memcpy(dst, base + ch->head + 8, n);
     ch->head += 8 + (((uint32_t)n + 7) & ~7u);
     if (!--ch->count)
         ch->head = ch->tail = 0;
@@ -776,6 +787,13 @@ static void pop_sized(struct channel* ch, void* dst) {
 /* A short array may end at the last mapped byte of a data stack.
  * Read just its count and the bytes present, never a whole slot. */
 static void copy_value(void* dst, const void* src, uint32_t size) {
+    if (size == PACKED_SIZE) {
+        const struct sized* msg = src;
+        cell_assert(msg->len <= SYS_MSG_MAX);
+        memcpy(dst, &msg->len, 8);
+        memcpy((uint8_t*)dst + 8, msg->data, msg->len);
+        return;
+    }
     if (size == SIZED_SIZE) {
         const struct sized* msg = src;
         memcpy(dst, msg->data, msg->len);
@@ -840,7 +858,7 @@ static bool match(int64_t h, uint64_t* word) {
                 continue;
             if (word) {
                 uint32_t size = channels[index_of(h)].size;
-                if (size == SIZED_SIZE && kind_of(h) == TX && !*word) {
+                if ((size == SIZED_SIZE || size == PACKED_SIZE) && kind_of(h) == TX && !*word) {
                     if (!buffer_sized(&channels[index_of(h)], (const void*)(uintptr_t)a.word))
                         return false;
                 } else if (size) {
@@ -1211,7 +1229,7 @@ static int try_send(int64_t tx, uint64_t word, bool select) {
         return 1;
     if (ch->count == ch->capacity)
         return -1;
-    if (ch->size == SIZED_SIZE)
+    if (ch->size == SIZED_SIZE || ch->size == PACKED_SIZE)
         return buffer_sized(ch, (const void*)(uintptr_t)word) ? 1 : -1;
     buffer_word(ch, word);
     return 1;
@@ -1224,7 +1242,7 @@ static int try_recv(int64_t rx, uint64_t* word) {
     if (ch->rx || ch->events)
         return wire_recv(ch, word);
     int64_t tx = handle(TX, index_of(rx), ch->generation);
-    if (ch->count && ch->size == SIZED_SIZE) {
+    if (ch->count && (ch->size == SIZED_SIZE || ch->size == PACKED_SIZE)) {
         pop_sized(ch, (void*)(uintptr_t)*word);
         uint64_t refill = 0;
         (void)match(tx, &refill);
@@ -2058,7 +2076,20 @@ static int64_t send_record(
         return 0;
     }
     if (ch && ch->size) {
-        cell_assert(size <= SYS_MSG_MAX && !lo && !hi && !table);
+        /* Keep the packed snapshot live while an offer is parked.
+         * A shared scratch buffer could be overwritten by another task. */
+        uint64_t     packed[1 + SYS_MSG_MAX / 8];
+        struct sized msg;
+        cell_assert(size <= SYS_MSG_MAX && !lo && !hi);
+        if (table) {
+            cell_assert(ch->size == PACKED_SIZE || ch->size == ARRAY_SIZE);
+            packed[0] = app_pack(table, type, packed + 1, src);
+            if (packed[0] > SYS_MSG_MAX)
+                return 0;
+            msg = (struct sized){ packed + 1, packed[0] };
+            size = ch->size;
+            src = size == PACKED_SIZE ? (const uint8_t*)&msg : (const uint8_t*)packed;
+        }
         if (select) {
             cell_assert(size == ch->size);
             int result = try_send(h, (uintptr_t)src, true);
@@ -2161,10 +2192,17 @@ static int64_t send_record(
 
 /* Only one operation and an optional default. Registration may run
  * it here because the compiler evaluates every operand beforehand. */
-void app_select_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
+void app_select_record(
+    int64_t              h,
+    const uint8_t*       src,
+    uint32_t             size,
+    uint64_t             lo,
+    uint64_t             hi,
+    const struct layout* table,
+    uint32_t             type) {
     struct task* me = &tasks[current];
     cell_assert(me->count == 1 && !me->filled);
-    int64_t status = send_record(true, h, src, size, lo, hi, NULL, 0);
+    int64_t status = send_record(true, h, src, size, lo, hi, table, type);
     me->accepted = status == 1;
     me->chosen = status >= 0;
     me->recorded = true;
@@ -2231,6 +2269,34 @@ int64_t app_decode(
     uint32_t,
     const struct layout*,
     uint32_t);
+
+int64_t app_recv_packed(
+    int64_t              h,
+    void*                dst,
+    uint32_t             size,
+    const uint8_t*       schema,
+    uint32_t             len,
+    const struct layout* table,
+    uint32_t             type) {
+    struct channel* ch = channel_of(h, RX);
+    cell_assert(ch && table && size <= SYS_MSG_MAX);
+    if (ch->size) {
+        uint64_t data[1 + SYS_MSG_MAX / 8];
+        cell_assert(ch->size == PACKED_SIZE || ch->size == ARRAY_SIZE);
+        if (!app_fixed_recv(h, data, ch->size))
+            return 0;
+        cell_assert(
+            app_decode(schema, len, (const uint8_t*)(data + 1), data[0], dst, size, table, type));
+        return 1;
+    }
+    struct sys_event e;
+    while (receive(h, &e)) {
+        if (!e.ncaps && app_decode(schema, len, e.payload, e.size, dst, size, table, type))
+            return 1;
+        retire(&e);
+    }
+    return 0;
+}
 
 int64_t app_recv_typed(
     int64_t        h,

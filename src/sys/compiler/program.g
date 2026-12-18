@@ -104,6 +104,8 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.awaitparts = object.symbol obj "app_await_parts"
   p.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
   p.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
+  if p.builtin[input.PACKED_CHANNEL] != 0 then p.builtin[input.PACKED_CHANNEL] = object.symbol obj "app_packed_channel"
+  if p.builtin[input.RECV_PACKED] != 0 then p.builtin[input.RECV_PACKED] = object.symbol obj "app_recv_packed"
   if p.builtin[input.SIZED_CHANNEL] != 0 then p.builtin[input.SIZED_CHANNEL] = object.symbol obj "app_sized_channel"
   if p.builtin[input.SEND_SIZED] != 0 then p.builtin[input.SEND_SIZED] = object.symbol obj "app_send_sized"
   if p.builtin[input.RECV_SIZED] != 0 then p.builtin[input.RECV_SIZED] = object.symbol obj "app_recv_sized"

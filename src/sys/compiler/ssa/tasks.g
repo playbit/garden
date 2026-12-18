@@ -202,6 +202,24 @@ fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   invoke f s p.argument 5 input.UNIT
 }
 
+fn receive_packed f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let ty = op.imm % input.TYPE_RADIX
+  let schema = take s
+  let length = s.extra[s.count]
+  if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX) (-1) then return false
+  let dst = take s
+  let result = p.table.types[op.ty]
+  let direct = op.ty == ty
+  put s (if direct then dst else aggregate.address f s dst p.table.fields[result.first + 1].offset)
+  put s (aggregate.literal f s p.table.types[ty].size)
+  putwide s schema length
+  holder.descriptor f s p ty
+  if !invoke f s p.builtin[op.id] 6 BOOL then return false
+  if direct then guard f s (take s) true input.TRY_RECV else aggregate.store_value f s dst (take s)
+  put s dst
+  true
+}
+
 fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   var slots = arr input.MESSAGE_FIELDS int
   let flat = op.id == input.RECV_FLAT
@@ -229,8 +247,12 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   put s (aggregate.literal f s p.table.types[op.imm % input.TYPE_RADIX].size)
   if !flat then attachments f s slots
   if flat || typed then putwide s schema length
-  if op.id == input.SEND_PACKED then holder.descriptor f s p (op.imm % input.TYPE_RADIX)
-  let count = if flat then 4 else if typed then 6 else if op.id == input.SEND_PACKED then 7 else 5
+  let payload = op.imm % input.TYPE_RADIX
+  if op.id == input.SEND_PACKED || op.id == input.SELECT_RECORD && p.table.types[payload].shape == 2 then holder.descriptor f s p payload else if op.id == input.SELECT_RECORD then {
+    put s (aggregate.literal f s 0)
+    put s (aggregate.literal f s 0)
+  }
+  let count = if flat then 4 else if typed then 6 else if op.id == input.SEND_PACKED || op.id == input.SELECT_RECORD then 7 else 5
   if !invoke f s p.builtin[op.id] count (if op.id == input.SELECT_RECORD then input.UNIT else BOOL) then return false
   if dst != 0 then {
     aggregate.store_value f s dst (take s)
@@ -337,7 +359,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   }
   let dst = aggregate.slot f s 16
   let payload = aggregate.address f s dst 8
-  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL || op.id == input.SIZED_CHANNEL || op.id == input.ARRAY_CHANNEL || op.id == input.FIXED_CHANNEL then {
+  if op.id == input.SPLIT_MAILBOX || op.id == input.CHANNEL_PAIR || op.id == input.WIRE_CHANNEL || op.id == input.PACKED_CHANNEL || op.id == input.SIZED_CHANNEL || op.id == input.ARRAY_CHANNEL || op.id == input.FIXED_CHANNEL then {
     if op.id == input.FIXED_CHANNEL then put s (aggregate.literal f s p.table.types[op.imm].size)
     if !invoke f s symbol (if op.id == input.FIXED_CHANNEL then 2 else 1) input.STR then return false
     let tx = take s

@@ -187,6 +187,8 @@ enum intrinsic {
     CHECK_LINKS,
     FIXED_CHANNEL = 110,
     ARRAY_CHANNEL = 111,
+    PACKED_CHANNEL = 112,
+    RECV_PACKED,
     SEND_SIZED = 114,
     RECV_SIZED,
     SIZED_CHANNEL,
@@ -1508,11 +1510,8 @@ static bool record_message(
     bool     checked = false;
     if (!record_roles(w, type, &shape, &checked))
         return false;
-    if (packed) {
-        if (op == SELECT_RECORD)
-            return false;
+    if (packed && op != SELECT_RECORD)
         op = SEND_PACKED;
-    }
     if (!send && checked) {
         uint32_t len = message_schema(ck, type, schema);
         if (!len || !text(w, e, MESSAGE_SCHEMA, STR, schema, len))
@@ -1544,6 +1543,16 @@ static bool sized_message(struct writer* w, uint32_t type) {
         }
     }
     return true;
+}
+
+static bool receive_packed(
+    struct writer* w, const struct node* e, uint32_t elem, enum kind result, uint32_t dest) {
+    if (!dest || has_handle(w->st, elem))
+        return false;
+    uint8_t  schema[SCHEMA_BYTES_MAX];
+    uint32_t len = shape_write(w->ck, elem, schema);
+    return len && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
+        && record(w, e, BUILTIN, result, RECV_PACKED, dest * 65536u + wire_type(w, elem));
 }
 
 static bool receive_sized(
@@ -1728,6 +1737,9 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             return depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
                 && record(w, e, BUILTIN, type, CHANNEL_PAIR, 1);
         if (!shared && elem != TY_INT) {
+            if (slice_message(w->st, elem) && !has_handle(w->st, elem))
+                return record(w, e, LITERAL, INT, 0, depth)
+                    && record(w, e, BUILTIN, type, PACKED_CHANNEL, wire_type(w, elem));
             if (sized_message(w, elem))
                 return depth <= CO_CHANNEL_BYTES_MAX / CO_CHANNEL_VBYTES
                     && record(w, e, LITERAL, INT, 0, depth)
@@ -1764,6 +1776,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         if (sized_message(w, elem))
             return send ? record(w, e, BUILTIN, type, SEND_SIZED, wire_type(w, elem))
                         : receive_sized(w, e, elem, type, destination(w, e - nodes));
+        if (!send && slice_message(w->st, elem))
+            return receive_packed(w, e, elem, type, destination(w, e - nodes));
         return record_message(w, e, elem, type, send ? SEND_RECORD : RECV_RECORD);
     }
     if (sys_at(b)->special == SB_COMMIT) {
@@ -2902,6 +2916,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
                 } else if (sized_message(w, elem)) {
                     if (!receive_sized(w, a, elem, result, destination(w, a->d)))
                         return false;
+                } else if (slice_message(w->st, elem)) {
+                    if (!receive_packed(w, a, elem, result, destination(w, a->d)))
+                        return false;
                 } else if (!record_message(w, a, elem, result, RECV_RECORD))
                     return false;
             } else if (!record(w, a, BUILTIN, result, a->b ? SELECT_SENT : SELECT_RECEIVED, 0))
@@ -3442,6 +3459,8 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
             uint32_t elem = ck->types[ck->ntype[a->b]].a;
             if (byte_message(ck, elem))
                 return expression(w, a->b) && record(w, e, BUILTIN, t, RECV_BYTES, dest);
+            if (slice_message(w->st, elem))
+                return expression(w, a->b) && receive_packed(w, e, elem, t, dest);
             if (sized_message(w, elem))
                 return expression(w, a->b) && receive_sized(w, e, elem, t, dest);
         }
