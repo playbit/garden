@@ -246,6 +246,10 @@ fn body q ref Queue, t ref types.Table, tree ref types.Source, fnc Function = {
           value = 0
         }
         parse.Block => {
+          if n.a != 0 then {
+            types.fail t "parameterized block outside call"
+            return
+          }
           value = types.intern t types.Unit 0 0
           if n.b != 0 then {
             frame.mark = count
