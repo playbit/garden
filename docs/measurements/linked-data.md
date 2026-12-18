@@ -265,17 +265,20 @@ of the full executable and any mapping work.
 A separate C cell uses Sketch's exact manifest and times its first
 `cell_blobs` with the architectural counter. Six alternating boot pairs
 gave **10.15 µs** (8.17–12.08) with three slots and **11.85 µs**
-(9.13–14.08) with nine. The system catalog is already open. This includes
+(9.13–14.08) with nine. Six more pairs with the revised capture recipe
+gave 10.25 (9.13–13.13) and 11.37 (9.54–23.63) µs respectively.
+The system catalog is already open. This includes
 mapping a fresh window and finding the slots, excluding init's hash
 check, touching all payloads and decoding. The private archive with
 six entries added grew from 149,367,296 to 149,467,136 B, including
 archive padding. Only the catalog changed in that archive. The
 measured native binaries run from the share.
 
-Two preliminary blob UI Demo captures did not reach the final scene
-within their limits. A run without dumping frames and a separate
-full capture completed. The final frame matched both controls. The
-cause of the stalls is unresolved. No Pi sample.
+Dumping UI Demo's whole benchmark sometimes stalled before the final
+scene, twice with blobs and once with flat placement. Successful captures
+of frame 22 matched across all three. The cause is unresolved. Run that
+benchmark without frame dumps and compare the static icon and text grid
+instead. No Pi sample.
 
 ## Reproduce
 

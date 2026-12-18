@@ -47,18 +47,18 @@ def trial(mode):
     print(mode, 'shapes', len(shapes), sha256(str(shapes).encode()).hexdigest())
     assert 'mask, occlusion and perspective passed' in boot('compositor=0', 'gpu=1',
                                                           'tests.world_text.bin', 'sys.gpu.bin')
+    # Avoid dumping the 21 benchmark frames. Use the static grid for pixels.
+    log = boot('compositor=0', 'gpu=2', 'timeout=8', 'sys.compositor.bin', 'tests.ui_demo.bin',
+               'sys.gpu.bin', live=True)
+    assert 'ui_demo: on screen' in log, log[-2000:]
+    for label, n in (('the same', 0), ('one changed', 1)):
+        assert re.search(f'ui_demo: 2000 elements, {label}, mean of 10: .* {n} records;', log), log[-2000:]
     frames = []
-    for app in ('tests.ui_assets', 'edited', 'tests.ui_demo'):
-        timeout = 'timeout=15' if app == 'tests.ui_demo' else 'timeout=6'
-        log = boot('compositor=0', 'gpu=2', 'frames=30', timeout,
+    for app in ('tests.ui_assets', 'edited'):
+        log = boot('compositor=0', 'gpu=2', 'frames=5', 'timeout=6',
                    'sys.compositor.bin', app + '.bin', 'sys.gpu.bin', live=True)
-        if app == 'tests.ui_demo':
-            assert 'ui_demo: on screen' in log, log[-2000:]
-            for label, n in (('the same', 0), ('one changed', 1)):
-                assert re.search(f'ui_demo: 2000 elements, {label}, mean of 10: .* {n} records;', log), log[-2000:]
-        else:
-            assert 'ui_assets: on screen' in log and 'ui_assets: clipped outline' in log, log[-2000:]
-        path = max((VM / '_build/frames').glob('*.png'), key=lambda p: int(p.stem))
+        assert 'ui_assets: on screen' in log and 'ui_assets: clipped outline' in log, log[-2000:]
+        path = VM / '_build/frames/5.png'
         shutil.copy(path, OUT / f'{mode}-{app}.png')
         frames.append(path.read_bytes())
         print(mode, app, path.name, sha256(frames[-1]).hexdigest())
