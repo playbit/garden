@@ -55,22 +55,33 @@ def compare(peer, root, data, name):
     rows = list(struct.iter_unpack("<8I", result[8:]))
     objects = dict(records(data))
     texts = []
-    expected = set()
-    for start, obj in objects.items():
-        if obj[0] == 4:
-            count, = struct.unpack_from("<I", obj, 1)
-            expected.update((start, j) for j in range(count))
+    # Derive spans from the records independently of the reader's offsets.
+    expected = {}
+    positions = {digest(obj): pos for pos, obj in objects.items()}
+    for group, obj in objects.items():
+        if obj[0] != 4:
+            continue
+        members, = struct.unpack_from("<I", obj, 1)
+        pos = group + 5
+        for index in range(members):
+            end = data.index(0, pos)
+            text = positions[data[end + 1:end + 33]]
+            count, = struct.unpack_from("<I", data, end + 33)
+            edges = end + 37
+            expected[group, index] = (pos, end, text, text + len(objects[text]), edges, count)
+            pos = edges
+            for _ in range(count):
+                pos = data.index(0, pos) + 33
+        assert pos == group + len(obj)
     for j, (group, index, start, end, text, stop, edges, count) in enumerate(rows):
-        expected.remove((group, index))
+        assert expected.pop((group, index)) == (start, end, text, stop, edges, count)
         if j == entry:
             assert data[start:end].decode() == name
             identity = digest(objects[group])
             if objects[4][0] == 5:
                 identity = digest(b"\x05" + identity + struct.pack("<I", index))
             assert identity == root
-        assert data[end] == 0 and data[text:stop] == objects[text] and data[text] == 1
-        assert data[end + 1:end + 33] == digest(objects[text])
-        assert edges == end + 37 and count == struct.unpack_from("<I", data, end + 33)[0]
+        assert data[text] == 1
         texts.append(data[text + 1:stop])
     assert not expected and entry < len(rows)
     control = subprocess.check_output([test.BUILD / "lex"], input=lex.unit(*texts))
