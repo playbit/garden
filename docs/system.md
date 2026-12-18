@@ -842,6 +842,21 @@ sequenceDiagram
 
 ### One display attempt
 
+**G4 target.** [Init](../apps/init.c) currently hands Home's Cell to
+[the desktop root](../src/sys/desktop/root.g) but also starts recovery
+on a global exit. Give the root the whole decision. Its request for a
+fresh attempt can arrive before old attachments retire. Supply the
+next grants once retirement permits it, without a second report of
+Home's death. A packaged supervisor still holding its own Cell can
+[collect it directly](source_plan.md#supervise-each-launch-once).
+
+Retire each scene or GPU attachment by its own identity. A Channel
+that wholly owns a connection can signal its end by closing. Keep
+explicit revocation where a client can close a sender and retain other
+resources. Drain outstanding use before reuse, including GPU fences.
+A late GONE for an old view must never revoke a replacement in the
+same slot. [Scene attachment](../src/std/scene/host.g) · [GPU streams](../src/sys/gpu.g)
+
 1. Start the display owner with a typed reader. In an ordinary
    [send](lang.md#lending-memory-and-display), lend the Display and
    writable scene inspection Memory. Only the owner can lend. If the
