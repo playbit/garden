@@ -85,9 +85,11 @@ def main(measure):
                 'fn main = {\n  assert std.text.inter.FONT.len == 78776\n'
                 '  print "verified G2 font\\n"\n}\n')
             # Include the unreachable-at-runtime filesystem test to exceed the
-            # one-megabyte transfer window within the emitted-C limit.
+            # one-megabyte transfer window within the emitted-C limit. Leave
+            # room for changes to the generated code with a literal too.
             (tree / "g2big.g").write_text(
                 'fn main = {\n  let begin = monotime ()\n  if monotime () < begin then {\n'
+                '    write "' + 'x' * 16384 + '"\n'
                 '    let tx, _ = channel std.fs.Attach\n    tests.fs_cross.main tx\n  }\n'
                 '  print "G2 over a megabyte\\n"\n}\n')
             boot()

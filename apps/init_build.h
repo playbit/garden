@@ -66,9 +66,9 @@ struct prepared_entry {
 };
 struct prepared_selection {
     uint32_t              count, bound;
-    struct prepared_entry entries[BOOT_PROGRAMS_MAX];
+    struct prepared_entry entries[SYS_SELECTION_MAX];
 };
-_Static_assert(BOOT_PROGRAMS_MAX <= 64, "one direct bit per entry");
+_Static_assert(SYS_SELECTION_MAX <= 64, "one direct bit per entry");
 
 static void selection_begin(struct prepared_selection* s, const uint8_t code[32]) {
     *s = (struct prepared_selection){ .count = 1 };
@@ -100,7 +100,7 @@ static int64_t selection_bind(
         while (k < s->count && memcmp(s->entries[k].code, edge->hash, 32))
             k++;
         if (k == s->count) {
-            if (k == BOOT_PROGRAMS_MAX)
+            if (k == SYS_SELECTION_MAX)
                 return INIT_E_TOOBIG;
             memcpy(s->entries[k].code, edge->hash, 32);
             s->entries[k].kind = edge->kind;
@@ -117,7 +117,7 @@ static int64_t selection_bind(
 /* Every entry must be bound and discovered by an earlier entry (except
  * the root). No edge may point outside the resulting table. */
 static bool selection_complete(const struct prepared_selection* s) {
-    if (!s->count || s->count > BOOT_PROGRAMS_MAX || s->bound != s->count)
+    if (!s->count || s->count > SYS_SELECTION_MAX || s->bound != s->count)
         return false;
     uint64_t reached = 1;
     for (uint32_t i = 0; i < s->count; i++) {

@@ -309,6 +309,10 @@
 
 #define SYS_OBJ_CLIPBOARD 8 /* host clipboard bridge offered to the root */
 
+/* 9..11 encode Channel directions in an entry event. */
+#define SYS_OBJ_IMAGE   12 /* init's checked resident code or content, never transferable */
+#define SYS_OBJ_PROGRAM 13 /* READ starts this entry, TRANSFER permits forwarding it */
+
 #define SYS_RIGHT_READ  0x1 /* Memory, space: the cell may read the pages */
 #define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write the pages */
 #define SYS_RIGHT_SEND  0x4 /* Channel endpoint: the cell may MSG_SEND on it */
@@ -1046,11 +1050,15 @@
  * d = artifact bytes. Both zero selects the boot runtime. No transfer.
  * CHECK validates the same artifact without retaining it. The struct's instance says
  * what the cell is under.
- * 0, a child, under the caller: main of the catalog's program key.code,
+ * 0, a child, under the caller: main of key.code in the supplied Program
+ * or the caller's reachable selection (the boot catalog for unselected callers),
  * whose trailer has the boot type key.boot, named by the caller's name,
  * "." and a word, on a heap of its own, a table or the default store, the
  * caller's share of memory and the lowest free slot. Heap and store
  * admission follows CELL_FORK, including the named writer check.
+ * A supplied Program requires READ and must match both halves of key.
+ * It cannot double as an argument attachment. The caller keeps it on
+ * success and refusal. The child acquires its own entry on admission.
  * The Instance with WRITE, a root, under the instance: the binary in a
  * Memory handle, named whole, in its slot or the lowest free one whose
  * share is free for it (SYS_CELL_ANY), on a share of its own, with the heap and store
@@ -1075,10 +1083,12 @@
  * after discounting the incoming grant and the replicator's; Bedrock reports
  * the reason. SYS_E_INVALID for any other argument: a size that is not
  * the struct's, a field of the other kind that is not 0, a program not in
- * the catalog or of another boot type, bad handles, names or flags, an
+ * the selection or of another boot type, bad handles, names or flags, an
  * occupied slot, a binary that does not fit or declares an unknown flag,
  * a RAM share outside its block or size limits, or REPLICATOR while a
- * replicator lives. SYS_E_BOUNDS for a struct or names outside RAM. */
+ * replicator lives. SYS_E_BOUNDS for a struct or names outside RAM.
+ * SYS_E_NO_PROGRAM only on a bare miss from an unselected caller, before
+ * reading or consuming attachments. Only this result can request preparation. */
 #define SYS_OP_CELL_SPAWN 35
 #define SYS_PROGRAM_MAGIC "GRNPRG4" /* version of the G binary interface trailer */
 /* Cryptographic entropy for any cell. a = output IPA, b = 1..SYS_RANDOM_MAX
@@ -1102,8 +1112,10 @@
  * A negative c in SYS_E_CLOSED..SYS_E_INVALID and zero d records the error
  * CELL_SPAWN returns for this entry until a successful bind. */
 #define SYS_OP_PROGRAM_ASSETS 38
-/* RESOLVE(a=key IPA) returns zero for a resident matching target, otherwise
- * a private reply endpoint. Its single int64 is zero on publication.
+/* RESOLVE(a=key IPA, b=SYS_OBJ_PROGRAM, c..f=0) requires the caller to
+ * accept a Program. Return zero for a resident matching target, otherwise
+ * a private reply endpoint for an unselected caller. A successful reply
+ * carries status zero and one Program. A refusal carries only a negative status.
  * PUBLISH(a=init Instance WRITE, b=frozen image, c=byte size, d=identity IPA,
  * e=blob Memory as CELL_SPAWN's assets takes one, or zero) returns the immutable
  * catalog index. */
@@ -1167,6 +1179,21 @@
  * SYS_EXIT_FAULTED so all outcomes are nonnegative. SYS_E_AGAIN while
  * running (wait for ENDED), SYS_E_CLOSED if already taken. */
 #define SYS_OP_CELL_TAKE 47
+
+/* Managed preparation, init Instance WRITE only. IMAGE takes a = Instance,
+ * b = IPA of sys_image_id, c = READ handle to frozen Memory, d = byte length,
+ * e = asset handle as for PUBLISH, f = 1 for non-startable content (code
+ * equals binary, no assets), 0 for a G program. c..e zero probes for a
+ * live binding, returning zero on a miss. Success gives an Image handle.
+ * SELECT takes a = Instance, b = IPA of c sys_program_rows, d = IPA of
+ * the root sys_program_key, e = f = 0. Row zero is the entry. Each bit
+ * names one direct target, including a possible self reference. Return
+ * a Program with READ and TRANSFER. An ordinary Channel can carry it
+ * with both rights or attenuate it to READ. No DUPLICATE. Neither
+ * call consumes input handles. Drop the temporary Images after SELECT. */
+#define SYS_OP_PROGRAM_IMAGE  48
+#define SYS_OP_PROGRAM_SELECT 49
+#define SYS_SELECTION_MAX     64 /* one bit per entry in a direct dependency mask */
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
@@ -1498,8 +1525,9 @@
 #define SYS_E_CLOSED (-8)      /* MSG_SEND: no RECV on the peer endpoint      */
                                /* exists; MSG_RECV: no SEND on the peer and    */
                                /* the queue is empty (docs/mailbox.md 2)       */
-#define SYS_E_DISK_FULL (-9)   /* store admission refused with SYS_REPORT_DISK_FULL */
-#define SYS_E_AGAIN     (-10)  /* MSG_SEND with SYS_MSG_ROOM refused the send. */
+#define SYS_E_DISK_FULL  (-9)  /* store admission refused with SYS_REPORT_DISK_FULL */
+#define SYS_E_NO_PROGRAM (-11) /* CELL_SPAWN: bare program absent, no admission attempted */
+#define SYS_E_AGAIN      (-10) /* MSG_SEND with SYS_MSG_ROOM refused the send. */
                                /* SYS_EVENT_ROOM says when to send again.      */
 
 #ifndef __ASSEMBLER__
@@ -1578,6 +1606,16 @@ _Static_assert(
 struct sys_program_key {
     uint8_t code[32], boot[32]; /* semantic code hash and structural boot type hash */
 };
+struct sys_image_id {
+    uint8_t code[32], binary[32];
+};
+struct sys_program_row {
+    uint64_t image, direct;
+};
+_Static_assert(
+    sizeof(struct sys_image_id) == 64 && sizeof(struct sys_program_row) == 16,
+    "image identity and direct dependencies");
+
 struct sys_program_identity {
     struct sys_program_key key;
     uint8_t                binary[32];
@@ -1900,9 +1938,9 @@ struct sys_cell_spawn {           /* 480 bytes */
     uint64_t instance;            /* 0 for a child, under the caller; the Instance handle */
                                   /* with WRITE for a root, under the instance            */
     uint64_t               flags; /* R: SYS_CELL_* */
-    struct sys_program_key key;   /* C: the catalog's program by its code hash, and the */
+    struct sys_program_key key;   /* C: the program by its code hash, and the */
                                   /* boot type its trailer must have                    */
-    uint64_t binary;              /* R: a Memory handle, READ, holding the binary */
+    uint64_t binary;              /* R: binary Memory. C: exact Program or 0 for bare P. */
     uint64_t size;                /* R: its bytes */
     uint64_t assets;              /* R: 0, the image's blob catalog with READ, which is */
                                   /* Bedrock's and charged to no slot, or the sole capability */
@@ -2098,6 +2136,7 @@ struct sys_inspect_space { /* 64 bytes */
     #define SYS_ENTRY_READER 10
     #define SYS_ENTRY_DUPLEX 11
 _Static_assert(SYS_MSG_CAPS == 8 && SYS_OBJ_CLIPBOARD < SYS_ENTRY_WRITER, "entry kind packing");
+_Static_assert(SYS_ENTRY_DUPLEX < SYS_OBJ_PROGRAM && SYS_OBJ_PROGRAM < 16, "Program entry kind");
 
 struct sys_event {
     uint64_t endpoint;            /* the handle named by the SYS_EVENT_* kind, or 0 */

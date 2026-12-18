@@ -227,7 +227,7 @@ calls. A private asset table requires a sole holder and cannot be shared
 this way. [Copy and retention measurements](measurements/g4-install.md)
 
 The fixed closure needs no eviction pool or inspection of capabilities.
-Managed C init still makes the separate copy in
+C init still makes the separate boot copy in
 [`publish_object`](../apps/init.c) so catalog references cannot pin
 objects that dynamic collection needs to evict.
 
@@ -422,9 +422,10 @@ the receiving instance. [Compiler and transfer checks](lang_plan.md#starting-a-p
 
 ## Executable lifetime
 
-**G4 target.** A live reference owns the resources reachable from one
-entry, including the entry itself. Today's [catalog](source-build.md#where-a8g-and-g2-meet)
-retains every published image until shutdown. [Removal plan](source_plan.md#retiring-the-executable-catalog)
+[Managed program spawns](source-build.md#where-a8g-and-g2-meet)
+from a runtime miss hold one entry and the resources reachable from it.
+Boot enrollment and independent root starts still use their original
+paths. [Removal plan](source_plan.md#retiring-the-executable-catalog)
 
 Music Box starts Export and hands its Cell to another owner. Music Box
 exits. Export can still start Encoder after collection. Synthesizer is
@@ -457,6 +458,15 @@ and visited set. Release resources that left the union. Shared workers,
 self references and cycles need no recursive destruction or owning
 links between rows. Keep the small table unchanged. A live owner of
 one branch cannot start an unrelated sibling by guessing its P.
+
+**Bedrock ownership.** The table holds one charged object per row.
+Each entry with owners caches its reachable bits, computed at first
+acquisition. At last release, combine the remaining sets and drop images
+outside that union. Retain the immutable B values and direct indexes
+until all entries are idle. A new root owner can restore missing images
+after an exact table match. An image owns frozen bytes and any asset
+table, shared across selections. Two non-owning indexes find candidates
+by digest. Neither can resolve a code hash for a caller.
 
 **Start.** Keep `prog T` as the 32-byte code identity and preserve
 `spawn prog`. For a bare P, even one received as data, Bedrock checks

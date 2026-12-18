@@ -25,6 +25,20 @@ static int64_t publish(uint64_t size, uint8_t value, bool corrupt) {
     int64_t frozen = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
     cell_assert(frozen > 0);
     drop(writer);
+    struct sys_image_id image;
+    memcpy(image.code, t.key.code, 32);
+    memcpy(image.binary, id.binary, 32);
+    int64_t h = hcall(SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)&image, frozen, size, 0, 0);
+    if (corrupt || size > SYS_PROGRAM_SIZE_MAX) {
+        cell_assert(h == SYS_E_INVALID);
+    } else {
+        cell_assert(h > 0);
+        int64_t again = hcall(SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)&image, 0, 0, 0, 0);
+        cell_assert(again > 0);
+        drop(h);
+        drop(again);
+        cell_assert(!hcall(SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)&image, 0, 0, 0, 0));
+    }
     int64_t r = hcall(SYS_OP_PROGRAM_PUBLISH, instance_, frozen, size, (uintptr_t)&id, 0, 0);
     drop(frozen);
     return r;
