@@ -121,7 +121,8 @@ fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
   if dest < 1 || dest > STACKS || !sized t ty || !layout.valid t x.ty then return false
   if x.ty != ty then {
     let result = t.types[x.ty]
-    if result.kind != layout.RECORD || result.count != 2 || t.fields[result.first].ty != BOOL || t.fields[result.first + 1].ty != ty then return false
+    if result.kind != layout.RECORD || result.count != 2 || t.fields[result.first].ty != BOOL then return false
+    if t.fields[result.first + 1].ty != ty || t.fields[result.first + 1].offset != 8 then return false
   }
   pop s CAP
 }
@@ -175,7 +176,8 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
   if x.id == SELECT_END then return x.ty == UNIT && (x.imm == 1 || x.imm == 2) && pop s CAP && pop s CAP
-  if x.id == SELECT_RECV || x.id == SELECT_TYPED || x.id == SELECT_CELL || x.id == SELECT_CAP then return x.ty == UNIT && x.imm == 1 && pop s CAP
+  if x.id == SELECT_TYPED then return x.ty == UNIT && x.imm >= 1 && x.imm <= 1 + STACKS && pop s CAP
+  if x.id == SELECT_RECV || x.id == SELECT_CELL || x.id == SELECT_CAP then return x.ty == UNIT && x.imm == 1 && pop s CAP
   if x.id == SELECT_SEND then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_UNTIL then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s BOOL
   if x.id == SELECT_WAIT then return x.ty == INT && x.imm == 0

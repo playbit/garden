@@ -239,18 +239,23 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   true
 }
 
+-- A selected receive has already filled the payload, so activate
+-- without zeroing. A closed receive clears the empty payload.
 fn sized f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
   if op.id == input.SEND_SIZED then {
     holder.descriptor f s p op.imm
     return invoke f s symbol 4 BOOL
   }
-  if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX) (-1) then return false
+  put s (aggregate.literal f s (s.private_base + op.imm / input.TYPE_RADIX - 1))
+  put s (aggregate.literal f s 0)
+  if !invoke f s p.stack 2 op.ty then return false
   let dst = take s
-  let opt = p.table.types[op.ty]
-  let direct = op.ty == op.imm % input.TYPE_RADIX
-  put s (if direct then dst else aggregate.address f s dst p.table.fields[opt.first + 1].offset)
-  if !invoke f s symbol 2 BOOL then return false
+  let elem = op.imm % input.TYPE_RADIX
+  let direct = op.ty == elem
+  put s (if direct then dst else aggregate.address f s dst 8)
+  put s (aggregate.literal f s (layout.zero_size p.table elem))
+  if !invoke f s symbol 3 BOOL then return false
   if direct then guard f s (take s) true input.TRY_RECV else aggregate.store_value f s dst (take s)
   put s dst
   true
@@ -295,7 +300,11 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s (aggregate.literal f s op.imm)
     return invoke f s symbol 3 input.UNIT
   }
-  if op.id == input.SELECT_CELL || op.id == input.SELECT_CAP || op.id == input.SELECT_TYPED || op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
+  if op.id == input.SELECT_TYPED then {
+    put s (aggregate.literal f s (if op.imm == 1 then -1 else s.private_base + op.imm - 2))
+    return invoke f s symbol 2 input.UNIT
+  }
+  if op.id == input.SELECT_CELL || op.id == input.SELECT_CAP || op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
   if op.id == input.YIELD_TASK || op.id == input.SEND_WORD then return invoke f s symbol op.imm op.ty
   if op.ty == BOOL then {
     put s (aggregate.literal f s 0)

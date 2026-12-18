@@ -2860,7 +2860,14 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
                                           : SELECT_RECV;
         if (received[count])
             op = wire_type(w, received[count]) == CAP ? SELECT_CAP : SELECT_TYPED;
-        if (!record(w, a, BUILTIN, UNIT, op, ends[count] ? ends[count] : until || a->b ? 2 : 1))
+        uint32_t meta = ends[count] ? ends[count] : until || a->b ? 2 : 1;
+        if (op == SELECT_TYPED && sized_message(w, received[count])) {
+            uint32_t dest = destination(w, a->d);
+            if (!dest)
+                return false;
+            meta += dest;
+        }
+        if (!record(w, a, BUILTIN, UNIT, op, meta))
             return false;
         count++;
     }
@@ -2891,6 +2898,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
                 if (byte_message(ck, elem)) {
                     uint32_t dest = destination(w, a->d);
                     if (!dest || !record(w, a, BUILTIN, result, RECV_BYTES, dest))
+                        return false;
+                } else if (sized_message(w, elem)) {
+                    if (!receive_sized(w, a, elem, result, destination(w, a->d)))
                         return false;
                 } else if (!record_message(w, a, elem, result, RECV_RECORD))
                     return false;

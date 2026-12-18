@@ -1304,7 +1304,7 @@ static int64_t app_fixed_recv(int64_t rx, void* dst, uint32_t size) {
     if (me->selected) {
         cell_assert(me->selected == rx);
         me->selected = 0;
-        if (me->accepted)
+        if (me->accepted && size != SIZED_SIZE)
             copy_value(dst, selected[current], size);
         return me->accepted;
     }
@@ -1353,10 +1353,19 @@ void app_select_recv(int64_t h) {
     offer(h, 0);
 }
 
-void app_select_typed(int64_t h) {
+void* app_stack(int64_t slot, int buffer);
+
+void app_select_typed(int64_t h, int64_t slot) {
     if (h) {
         struct channel* ch = channel_of(h, RX);
         cell_assert(ch && (ch->size || ch->rx || ch->events));
+        cell_assert((slot >= 0) == (ch->size == SIZED_SIZE));
+        if (slot >= 0) {
+            /* Only the chosen arm writes. Its opt payload starts one
+             * word into the receiver's stack and may exceed a page. */
+            offer(h, (uintptr_t)app_stack(slot, 0) + 8);
+            return;
+        }
         if (ch->rx)
             ch->record = true;
         if (!selected[current])
@@ -1375,7 +1384,7 @@ void app_select_cap(int64_t h) {
         cell_assert(!ch->size);
         offer(h, 1);
     } else
-        app_select_typed(h);
+        app_select_typed(h, -1);
 }
 
 void app_select_until(int64_t enabled, int64_t deadline) {
@@ -2288,8 +2297,12 @@ int64_t app_send_sized(int64_t h, const void* src, const struct layout* table, u
     return app_fixed_send(h, &msg, SIZED_SIZE);
 }
 
-int64_t app_recv_sized(int64_t h, void* dst) {
-    return app_fixed_recv(h, dst, SIZED_SIZE);
+int64_t app_recv_sized(int64_t h, void* dst, uint64_t empty) {
+    if (app_fixed_recv(h, dst, SIZED_SIZE))
+        return 1;
+    cell_assert(empty <= SYS_DATA_STACK_SIZE - 8);
+    memset(dst, 0, empty);
+    return 0;
 }
 
 /* Message length is authoritative on the wire. Array length

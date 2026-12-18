@@ -8,7 +8,7 @@ fn sender output wchan std.wgpu.Event = {
 }
 
 fn reader input rchan std.wgpu.Event = {
-  let first = try recv input
+  let first = select { recv input packet => try packet }
   match first {
     std.wgpu.Error d k m => assert d.id == 7 && k == 1 && m.len == 5 && m[4] == 114
     _ => panic "wrong event"
@@ -40,14 +40,28 @@ fn wrap = {
   assert last.id == 3 && last.body.len == 1200
 }
 
+fn selected input rchan Packet = {
+  select {
+    recv input packet => {
+      let long = try packet
+      assert long.body.len == 5000 && long.body[4999] == 73
+    }
+    until (monotime () + 1000000000) => panic "missing packet"
+  }
+}
+
 fn main = {
   wrap ()
   let writer, input = channel Packet
   let worker = spawn coro big writer
   yield ()
-  let long = try recv input
-  assert long.body.len == 5000 && long.body[4999] == 73
+  selected input
   try await worker
+  let tx2, rx2 = channel Packet
+  let receiver = spawn coro selected rx2
+  yield ()
+  big tx2
+  try await receiver
   let tx, rx = channel std.wgpu.Event 2
   sender tx
   reader rx
