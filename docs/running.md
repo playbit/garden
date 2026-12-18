@@ -1418,6 +1418,14 @@ C/native launcher and editor combinations. Source builds each editor and
 its worker together. Each pairing gets a fresh store and checks cold builds,
 warm reuse, collection and a change of profile key.
 
+Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake` for N8.0.
+The host checks the standalone compiler and workloads once. Each boot
+pins one compiler by digest. Its parent starts a new cell per request.
+Compare the complete executables under `_build/native/bootstrap/` and
+the exact replies to the N7 linker cases. Add `--measure` for a warm-up
+and ten alternating seed and native pairs. The guest timer includes
+starting and awaiting the compiler. It excludes peer transport.
+
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
 compares Hello, Home startup and opening Sketch. Both scripts alternate

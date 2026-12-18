@@ -19,7 +19,7 @@ fn main startup cap Mailbox = {
     drop request
     let reply, results = channel rebuild.Result
     let start = monotime ()
-    let child = try spawn prog rebuild.main rebuild.Job { input, reply }
+    let child = try spawn prog rebuild.main rebuild.Job { input, n, reply }
     var result = try recv results
     assert try await child == 0
     print "bootstrap ns " (int ((monotime () - start) / 1ns)) "\n"

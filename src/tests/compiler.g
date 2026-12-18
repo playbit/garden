@@ -29,7 +29,7 @@ fn compile request cap Memory, n int, reply wchan arr byte = {
     try send reply (copy "bad compiler test")
     return
   }
-  let target = compiler.input.Target { int (load u32 bytes 0), int (load u32 bytes 4), int (load u32 bytes 8), int (load u32 bytes 12), bytes[16..34] }
+  let target = guest.descriptor bytes
   if target.header != target.tag.len + 4 + 3 * 15 || target.page <= 0 || target.base % 4 != 0 || target.isa == 0 then {
     try send reply (copy "bad target")
     return

@@ -18,19 +18,21 @@ fn runtime target sys.compiler.input.Target, data str, dst view byte -> int, str
   return page.size, ""
 }
 
+fn descriptor data str -> sys.compiler.input.Target = sys.compiler.input.Target { int (load u32 data 0), int (load u32 data 4), int (load u32 data 8), int (load u32 data 12), data[16..34] }
+
 fn compile data str, dst view byte -> int, str = {
-  use sys.compiler.linker sys.compiler
+  use sys.compiler.linker
   if data.len < 104 then return 0, "short request"
-  let target = compiler.input.Target { int (load u32 data 0), int (load u32 data 4), int (load u32 data 8), int (load u32 data 12), data[16..34] }
+  let target = descriptor data
   let end = 104 + int (load u32 data 36)
   let limit = end + int (load u32 data 40)
   let extra = limit + int (load u32 data 44)
   if extra > data.len || data[34] > 2 || data[35] > 1 then return 0, "invalid request"
   let checked = data[104..end]
   if data[34] == 0 then return runtime target checked dst
-  var obj = compiler.arm64.object.create false
-  var pool = compiler.ssa.Pool { }
-  let why = compiler.program.encode obj pool checked
+  var obj = sys.compiler.arm64.object.create false
+  var pool = sys.compiler.ssa.Pool { }
+  let why = sys.compiler.program.encode obj pool checked
   if why.len != 0 then return 0, why
   var l = linker.Link { }
   if obj.catalog[0] == 0 || obj.writer != (data[35] == 1) then return 0, "bad program interface"
