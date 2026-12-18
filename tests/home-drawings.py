@@ -156,6 +156,36 @@ def name(action, text):
     time.sleep(.2)
 
 
+def customize(pin):
+    click("Drawing")
+    click("Show Source")
+    wait('"Read only"')
+    click("sketch.client.radius")
+    wait(r'then 3 else drawing.THICK')
+    name("Customize", "Pen width")
+    wait('"Edit Definition"')
+    session = "edit-private-pen-width"
+    assert garden("src", "hash", session, "sketch.window.main").split()[0] == pin
+    click("Edit Definition")
+    wait('"Save Draft"')
+    # Replace the medium radius, leaving the text unsubmitted across focus changes.
+    keys = [107] + [105] * len(" else drawing.THICK") + [14, 6]
+    garden("input", *(f"key {k} {d}" for k in keys for d in ("down", "up")))
+    wait(r'then 5 else drawing.THICK')
+    saved = wait(r'"(Sketch   ·   [A-Za-z0-9]+)"').group(1)
+    click("Window")
+    click(saved)
+    click("Window")
+    click("Pen width")
+    click("Save Draft")
+    wait('"Draft saved."')
+    assert "then 5 else" in garden("src", "show", session, "sketch.client.radius")
+    for _ in range(2):
+        tap(22, 12)
+        click("Close Window")
+    wait('"Drawing"')
+
+
 def canvases():
     pattern = r'cell/(\d+)/node/\d+ box at \S+ \S+ visible (\d+),(\d+) 512x512 image'
     return [tuple(map(int, m)) for m in re.findall(pattern, wait(pattern).string)]
@@ -429,7 +459,8 @@ def run(out, tree, origin):
     assert canvas()[0] == reopened
     assert capture("returned") == summer
     client = tree / "sketch/client.g"
-    client.write_text(client.read_text().replace('"Radius 3"', '"Medium 2"'))
+    client.write_text(client.read_text().replace('"Radius 3"', '"Medium 2"')
+                      .replace("then 3 else drawing.THICK", "then 4 else drawing.THICK"))
     garden("src", "import", tree)
     moved, changed = garden("src", "hash", "main", "sketch.window.main").split()[:2]
     assert moved not in (pin, newer) and changed != code
@@ -443,6 +474,8 @@ def run(out, tree, origin):
     open_drawing("Cypress Bay")
     assert capture("restart") == saved
     wait('"Radius 3"')
+    customize(pin)
+    assert "then 4 else" in garden("src", "show", "main", "sketch.client.radius")
     close_drawing()
     # The cached executable is still present. It must not substitute for
     # missing source or redirect the alias to the new main.

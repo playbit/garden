@@ -697,6 +697,19 @@ reply object, waiting for each `PART` to be taken before reuse. See
   read a public blob of the instance's file system and touch no session
   ([Blob constants in G](file_system.md#blob-constants-in-g)).
 
+[Home's saved program window](home.md#opening-work-and-programs) supplies
+a function source hash in `base` with `SOURCE_BASE` on LIST, SHOW or OPEN.
+Source verifies the closure of an installed or on-demand pin locally.
+LIST and SHOW read it without creating a session or following a ref.
+OPEN requires fresh session and ref names. The new session starts with
+that closure as its working tree and an unborn base.
+
+SHOW with `SOURCE_DEFINITION` returns editable text for one definition,
+omitting the heads of the definitions it uses. For a pinned SHOW, an
+empty name requests the entry and its full name on a line before the text.
+PUT with `SOURCE_DEFINITION | SOURCE_IF_SESSION` takes the full name
+of an existing definition. It rejects a rename or additional definitions.
+
 On SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF or COMMIT, `SOURCE_IF_SESSION` requires
 the named session to remain an ordinary draft on the ref in `where`.
 The field `base` holds SHA-256 of the base commit followed by the working

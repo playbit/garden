@@ -189,7 +189,7 @@ fn reply out ref std.clipboard.Link, packet str = {
       if asked (ref sign_in.key) then sign_in.insert (ref sign_in.key) sign_in.keytext received true
       if asked (ref sign_in.email) then sign_in.insert (ref sign_in.email) sign_in.emailtext received false
       sign_in.error = sign_in.Clear
-    } else if asked (ref sharing.field) then sharing.paste received
+    } else if asked (ref sharing.field) then sharing.paste received else revision.paste received
     sign_in.pasting = false
     erasebytes received[0..received.len]
     trim received

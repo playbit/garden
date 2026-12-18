@@ -170,6 +170,7 @@ fn validate = {
 -- the original Open instead of running the pin as a desktop client.
 fn build = {
   if action == Pin then {
+    programs.refresh ()
     devices.refresh ()
     close ()
     return

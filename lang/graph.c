@@ -2068,7 +2068,8 @@ static int put(
     const char*   path,
     const char*   text,
     uint32_t      len,
-    const char*   after) {
+    const char*   after,
+    const char*   expected) {
     struct session s;
     int            status = text_read(g, text, len);
     if (status != 0 || text_twice(g, g->text)) {
@@ -2090,6 +2091,17 @@ static int put(
     uint32_t n = model_ns_path(g, path, 1);
     if (n == 0) {
         return 2;
+    }
+    if (expected) {
+        uint32_t x = t->ns[1].first;
+        uint32_t size = (uint32_t)strlen(expected);
+        if (!x || t->e[x].next || t->e[x].kind != GE_DEF || t->e[x].name_len != size
+            || memcmp(t->text + t->e[x].name, expected, size)
+            || !model_find(g->m, n, expected, size, NULL))
+        {
+            out_printf(g->err, "Edit just the definition named %s.\n", expected);
+            return 2;
+        }
     }
     uint32_t at = g->m->ns[n].last;
     if (after != NULL && (at = model_find(g->m, n, after, (uint32_t)strlen(after), NULL)) == 0) {
@@ -2136,7 +2148,16 @@ int graph_put(
     if (!graph_begin(g)) {
         return graph_end(g, 2);
     }
-    return graph_end(g, put(g, session, ns, text, len, after));
+    return graph_end(g, put(g, session, ns, text, len, after, NULL));
+}
+
+int graph_edit_definition(
+    struct graph* g, const char* session, const char* full, const char* text, uint32_t len) {
+    char        ns[PATH_BYTES];
+    const char* leaf;
+    if (!graph_begin(g) || !split_name(g, full, ns, &leaf))
+        return graph_end(g, 2);
+    return graph_end(g, put(g, session, ns, text, len, NULL, leaf));
 }
 
 /* The definitions of the namespace that the text t does not define, which
@@ -2753,6 +2774,20 @@ int graph_show(struct graph* g, const char* where, const char* name, uint32_t co
     return graph_end(g, status != 0 ? status : write_out(g));
 }
 
+/* Text for PUT, without the appended heads of referenced definitions. */
+int graph_definition_loaded(struct graph* g, const char* name) {
+    uint32_t d = names_full(g->ck, name);
+    if (!d || g->ck->defs[d].kind == D_VARIANT || !g->ck->defs[d].node)
+        return 2;
+    fmt_one(&g->u, g->ck->defs[d].node, FMT_SHORT);
+    return write_out(g);
+}
+
+int graph_definition(struct graph* g, const char* where, const char* name) {
+    int status = read_begin(g, where, 1);
+    return graph_end(g, status != 0 ? status : graph_definition_loaded(g, name));
+}
+
 int graph_find(struct graph* g, const char* where, const char* name, bool refs) {
     int status = read_begin(g, where, 1);
     if (status == 0) {
@@ -2782,15 +2817,16 @@ int graph_namespace(struct graph* g, const char* where, const char* path, const 
 }
 
 int graph_list(struct graph* g, const char* where, const char* path) {
+    int status = read_begin(g, where, 1);
+    return graph_end(g, status != 0 ? status : graph_list_loaded(g, path));
+}
+
+int graph_list_loaded(struct graph* g, const char* path) {
     static uint8_t hashes[NS_ENTRIES_MAX][32];
-    int            status = read_begin(g, where, 1);
-    if (status != 0) {
-        return graph_end(g, status);
-    }
-    struct unit* u = &g->u;
-    uint32_t     n = model_ns_path(g, path != NULL ? path : "", 0);
+    struct unit*   u = &g->u;
+    uint32_t       n = model_ns_path(g, path != NULL ? path : "", 0);
     if (n == 0) {
-        return graph_end(g, 2);
+        return 2;
     }
     /* the model's namespace is the unit's of the same file, or of none */
     uint32_t un = NS_ROOT;
@@ -2811,7 +2847,7 @@ int graph_list(struct graph* g, const char* where, const char* path) {
         }
     }
     fmt_list(u, un, &hashes[0][0]);
-    return graph_end(g, write_out(g));
+    return write_out(g);
 }
 
 int graph_check(struct graph* g, const char* where) {

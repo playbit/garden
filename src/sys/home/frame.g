@@ -4,9 +4,11 @@
 const HOME int = -1
 
 const FILES int = -2
-const NONE int = FILES - files.BROWSERS
+const CODE int = FILES - files.BROWSERS
+const NONE int = CODE - revision.WINDOWS
 
-fn isbrowser id int -> bool = id <= FILES && id > NONE
+fn iscode id int -> bool = id <= CODE && id > NONE
+fn isbrowser id int -> bool = id <= FILES && id > CODE
 
 -- Each drawing keeps its own key across changes to the stacking order.
 const SHEET int = NONE - 1
@@ -34,7 +36,7 @@ type Window = rec
   area Rect,
   zoom bool
 
-const WINDOWS int = 65 + files.BROWSERS + files.VIEWS
+const WINDOWS int = 65 + files.BROWSERS + files.VIEWS + revision.WINDOWS
 
 global stack arr WINDOWS Window
 global count int
@@ -68,6 +70,7 @@ fn open id int = {
 }
 
 fn close id int = {
+  if iscode id && !revision.canclose id then return
   if id <= SHEET then {
     if !files.busy then {
       files.working = SHEET - id
@@ -91,6 +94,7 @@ fn zoom id int = {
 
 -- Count by slot so switching focus never renumbers like titles.
 fn label id int -> buffer 64 byte = {
+  if iscode id then return revision.title id
   if isbrowser id then {
     let root = (files.bywindow id).place.root
     var name = look.words (files.title root)
@@ -126,6 +130,11 @@ fn bounds id int -> Rect = {
     return area ((width - w) / 2) (BAR + (height - h) / 2) w h
   }
   let h = ui.min 750 available
+  if iscode id then {
+    let offset = (CODE - id) * 33
+    let w = ui.min 852 (width - gap * 2)
+    return fit (area (ui.min (width - w) (31 + offset)) (BAR + gap + offset) w (ui.min 934 (available - offset)))
+  }
   if id == FILES then {
     let inset = if width >= 900 then 31 else gap
     return area inset (BAR + gap) (ui.min 763 (width - inset * 2)) (ui.min 934 available)
@@ -277,9 +286,9 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
       let dy = ui.dragin.y - anchory
       var a = stack[i].area
       if resize then {
-        let minimum = if isbrowser stack[i].id then 500 else if stack[i].id == HOME then 300 else if stack[i].id <= SHEET then 200 else 96
+        let minimum = if isbrowser stack[i].id || iscode stack[i].id then 500 else if stack[i].id == HOME then 300 else if stack[i].id <= SHEET then 200 else 96
         a.w = ui.clampf (a.w + dx) (f32 minimum) (f32 ui.winw - a.x)
-        let minheight = if isbrowser stack[i].id then 400 else if stack[i].id < 0 then 224 else 80
+        let minheight = if isbrowser stack[i].id || iscode stack[i].id then 400 else if stack[i].id < 0 then 224 else 80
         a.h = ui.clampf (a.h + dy) (f32 minheight) (f32 ui.winh - a.y)
       } else {
         a.x = a.x + dx
@@ -343,7 +352,7 @@ fn roottitle pane ref files.Browser, title str = {
 }
 
 fn contents id int, w int, h int = {
-  if id == HOME then browser w else if isbrowser id then files.browser (files.bywindow id) w h else if id <= SHEET then {
+  if id == HOME then browser w else if iscode id then revision.view (revision.page id) w h else if isbrowser id then files.browser (files.bywindow id) w h else if id <= SHEET then {
     let scene = files.sheets[SHEET - id].scene
     if scene != 0 then std.ui.show scene false { w = std.ui.FILL, h = std.ui.FILL }
   } else {
@@ -452,7 +461,7 @@ fn commands which int, id int = {
         open FILES
       }
     }
-    if std.ap.equal files.sheets[SHEET - id].entry files.source && command 4 "Show Source" then files.showsource ()
+    if command 4 "Show Source" then revision.show files.sheets[SHEET - id].entry files.sheets[SHEET - id].original
     if command 3 "Close View" then close id
   } else if which == 3 then {
     if !files.busy && pane.editing == files.Browse && command 1 "New Drawing..." then files.edit pane files.Create ""
@@ -478,6 +487,7 @@ fn commands which int, id int = {
     if command 5 "Drawings" then files.reveal pane files.DRAWINGS
     if command 6 "Desktop" then files.reveal pane files.DESKTOP
     if command 7 "Devices" then files.reveal pane files.DEVICES
+    if command 8 "Programs" then files.reveal pane files.SKETCH
   } else if which == 1 then {
     if isbrowser id then {
       if command 1 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") then pane.hidden = !pane.hidden
@@ -493,6 +503,10 @@ fn commands which int, id int = {
     if files.available () then for i in 0..files.BROWSERS {
       let target = FILES - i
       if (i == 0 || index target >= 0) && command (20 + i) (label target) then open target
+    }
+    for i in 0..revision.WINDOWS {
+      let target = CODE - i
+      if index target >= 0 && command (30 + i) (label target) then open target
     }
     for i in 0..files.VIEWS {
       if files.sheets[i].scene != 0 && command (3 + i) (files.sheetname i) then open (SHEET - i)

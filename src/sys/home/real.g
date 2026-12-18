@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31
 
 type Ask = rec
   kind RequestKind,
@@ -136,7 +136,7 @@ fn queuecell kind RequestKind, cell int, inc u64 -> bool = {
 fn pump g ref std.gateway.Gateway = {
   if data.mainsowed && ask AskMains data.mainrequest "" then data.mainsowed = false
   while nsent < nasks && nsent < OUT {
-    if nsent > 0 && (asks[nsent].kind == AskEditor || asks[0].kind == AskEditor) then return
+    if nsent > 0 && (asks[nsent].kind == AskEditor || asks[0].kind == AskEditor || asks[nsent].kind == AskCode || asks[0].kind == AskCode) then return
     if !sendone g nsent then {
       if !unsent then print "home: a request to the gateway was not sent: asked again later\n"
       unsent = true
@@ -152,6 +152,9 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
   let name = asks[i].name
   let where = asks[i].where
   let other = asks[i].other
+  if kind == AskCode then return revision.sendone g asks[i].cell
+  if kind == AskPrograms then return gateway.source g gateway.SourceInstalled 0 "" "" "" "" ""
+  if kind == AskBranches then return gateway.source g gateway.SourceSessions 0 "" "" "" "" ""
   if kind == AskRevision then return gateway.source g gateway.SourceLog gateway.SOURCE_HEAD "" "main" "" "" ""
   if kind == AskPropose then return gateway.propose g (look.unhex where)
   if kind == AskCells then return gateway.cells g
@@ -245,6 +248,7 @@ fn told t std.gateway.Told = match t {
   std.gateway.Cells => data.cellsagain ()
   std.gateway.ShareChanged => {
     sharing.statusowed = true
+    programs.refresh ()
     if files.available () then devices.refresh ()
   }
   std.gateway.Source where => data.touched where
@@ -264,6 +268,8 @@ fn sized p str, size int -> bool = {
 -- The oldest request's answer done, with the result of its DONE, or -1
 -- for the gateway's refusal: what came is read into the tables, and the
 -- next request is the oldest.
+-- A definition can immediately ask for its namespace. Remove its old
+-- request first so the window's next request isn't coalesced with it.
 fn finish result int = {
   let a = asks[0]
   let name = a.name
@@ -276,6 +282,7 @@ fn finish result int = {
   if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
   if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
   if a.kind == AskOpener && a.cell == 0 then files.resolvedentry result text a.where
+  if a.kind == AskPrograms || a.kind == AskBranches then programs.answer result text (a.kind == AskBranches)
   if a.kind == AskRevision then source.revision result text
   if a.kind == AskPropose then source.proposed = if result == 0 then data.Filled else data.Refused
   if a.cell < -1 && (a.kind == AskStatus || a.kind == AskOpener) then devices.checked a result text
@@ -322,6 +329,7 @@ fn finish result int = {
   for i in 1..nasks { asks[i - 1] = asks[i] }
   nasks = nasks - 1
   nsent = nsent - 1
+  if a.kind == AskCode then revision.answer a.cell result text err
   nfresh = 0
   nfreshcaps = 0
   incarnation = 0
