@@ -1145,8 +1145,8 @@
 #define SYS_ASSET_PAGE_FULL        (-SYS_ASSET_PAGE_STATUS - 4)
 #define SYS_ASSET_PAGE_DAMAGED     (-SYS_ASSET_PAGE_STATUS - 7)
 #define SYS_ASSET_PAGE_WAIT_NS     SYS_U64(30000000000)
-#define SYS_PROGRAM_SIZE_MAX       SYS_BLOCK_SIZE /* one block hashed under Bedrock's lock */
-#define SYS_BOOT_PROGRAM_REQUEST   25             /* path: sys_program_key; one SEND-only reply */
+#define SYS_PROGRAM_SIZE_MAX       SYS_U64(0x400000) /* 4 MiB including trailer */
+#define SYS_BOOT_PROGRAM_REQUEST   25 /* path: sys_program_key; one SEND-only reply */
 #define SYS_PROGRAMS_MAX           32 /* resource admission uses a 32-bit catalog mask */
 #define SYS_BOOT_PROGRAMS_MAX      8
 #define SYS_BOOT_PROGRAM_SHIFT     8 /* WORDS flags, one bit per catalog image needing slots */

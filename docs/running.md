@@ -564,18 +564,22 @@ From the repository root on an Apple silicon Mac:
 ```sh
 gmake
 ./run.sh incognito=1 _build/tests/selection.bin
+./run.sh incognito=1 first=0 _build/tests/publication.bin
 python3 tests/boot-source.py
 ```
 
 The selection test checks incomplete, conflicting and oversized choices.
+The publication test checks the exact 4 MiB limit and one byte over, a bad
+digest, a conflicting image and an identical second publication.
 The boot test stages two programs that start each other and share a
 self-referencing worker, collects the cache and runs them offline.
 It uses a fresh 512 MiB store and an isolated Mac profile. It prints
 the commands, full hashes, child output, boot attempts and final slots.
-It checks that a child over 2 MiB leaves trial intact. It also boots a
-root naming Home, the gateway, Source, vault, clipboard and GPU relay, collects the binary
-cache, checks the surviving Home image over 1 MiB and boots again without the network
-or compiler. In a copy of Home it changes a sidebar label and checks
+It boots a child over 2 MiB offline and checks that one over 4 MiB leaves
+the trial intact. It also boots a root naming Home, the gateway, Source,
+vault, clipboard and GPU relay, collects the binary cache, checks the
+surviving Home image and boots again without the network or compiler.
+In a copy of Home it changes a sidebar label and checks
 that a pointer click opens Source and typing reaches the composer. Losing
 Source, the relay or the gateway before Home presents and losing the root before
 confirmation each test fallback to good. After activation the CLI checks
