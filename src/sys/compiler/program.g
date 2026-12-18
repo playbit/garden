@@ -213,7 +213,16 @@ fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> 
   var bytes = 64 * 1024
   for i in 1..paths.len {
     let dispatcher = if p.functions[i].child != 0 then paths[1].frame else 0
-    let need = paths[i].peak + 16 * 1024
+    var need = paths[i].peak + 16 * 1024
+    if paths[i].task then {
+      let sig = ref p.functions[i]
+      let result = p.table.types[sig.result]
+      if layout.aggregate p.table sig.result && result.size > 64 then need = need + layout.round result.size 16
+      for j in 0..sig.n {
+        let ty = sig.params[j]
+        if layout.aggregate p.table ty then need = need + layout.round p.table.types[ty].size 16
+      }
+    }
     if need + dispatcher > 1024 * 1024 then return "cell stack capacity"
     if paths[i].task && bytes < need then bytes = layout.round need 4096
   }

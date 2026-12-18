@@ -117,7 +117,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "task_arrays", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "receivers", "cap_select"):
+    for name in ("child", "words", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -450,6 +450,8 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("spawn_bench:"):
         starts = (2,) * 20 + ("fred",) * 62
         expected = [*expected, "spawn_bench: 20 pairs through CELL_READY, named <us> us, bound <us> us"]
+    if expected[0].startswith("vault_bench:"):
+        starts = ("vault",)
     if expected[0].startswith("spawn_count:"):
         starts = ("fred", "fred", "spawn_count", 4, 4, 4, 4)
     if expected[-1].startswith("upgraded row:"):
@@ -487,7 +489,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                     assert end[2] is None, text
                 elif expected[0].startswith(("raw_reply:", "lend ok")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
-                elif starts == ("chess", "chess2"):
+                elif starts in (("chess", "chess2"), ("vault",)):
                     assert end[2] is None, text
                 elif starts == (2, 2, 3) and i == 2:
                     assert end[2] is None, text
@@ -501,7 +503,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         # Each can finish first or be stopped by the parent exit.
         if expected[0].startswith("cells: buffered"):
             assert all(seen[i] in (17, 18, 19) for i in live.values()), text
-        if starts == ("chess", "chess2") or expected[0].startswith(("raw_reply:", "cells: buffered", "lend ok")):
+        if starts in (("chess", "chess2"), ("vault",)) or expected[0].startswith(("raw_reply:", "cells: buffered", "lend ok")):
             # Stops can be logged before or after the parent's exit.
             stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
             assert sorted(live) == sorted(stopped), rest
@@ -668,6 +670,7 @@ def run(compile):
         "edr", "emoji", "latin_field", "scene_bars", "scene_motion", "scene_pick",
         "scene_states", "ui_edit", "ui_selection"))
     required.update(MIGRATIONS)
+    required.update(("src.tests.vault.main", "src.tests.vault_bench.main"))
     required.update(("lang.stacks_spawn", "lang.build_names", "src.tests.stacks_out.main", "src.tests.co_grow.main", "src.tests.compiler_replica.main"))
     required.update(("lang.build_persist_obj", "lang.stacks_calls", "src.tests.sized.main",
                      "src.tests.names.main", "src.tests.instances.main"))

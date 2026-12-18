@@ -26,6 +26,7 @@ type Type = rec
   alignment int,
   plain bool,
   flat bool,
+  movable bool,
   shape int,
   borrowed bool,
   pack int,
@@ -86,6 +87,10 @@ fn round n int, a int -> int = (n + a - 1) / a * a
 -- may never be manufactured from bytes or exported as a number.
 -- A tuple is the transient return pack for its results. Its slice
 -- fields retain the checked borrow instead of owning a data stack.
+-- A task can take ownership of embedded handles. A byte copy into
+-- another task may never leave pointers into the spawning frame.
+-- An 'in' view follows its Memory owner. The checker confirms
+-- the exact binding and rejects any externally rooted argument.
 fn resolve t ref Table, id int -> int = {
   let item = ref t.types[id]
   if sequence t id then {
@@ -184,12 +189,16 @@ fn resolve t ref Table, id int -> int = {
   item.plain = item.size > 0 && (item.kind == RECORD && item.count > 0 || item.kind == ARRAY)
   var owned = false
   item.flat = item.plain || item.kind == VARIANT || item.kind == BUFFER || item.kind == RECORD
+  item.movable = item.flat && item.shape == 1
+  var owner = false
   for i in item.first..item.first + item.count {
     let child = t.types[t.fields[i].ty]
     if item.borrowed && child.shape >= 2 then return -1
     if (item.kind == RECORD || item.kind == ARRAY) && (slice t t.fields[i].ty || child.shape == 2) then owned = true
     if !child.plain then item.plain = false
     if !child.flat then item.flat = false
+    if item.kind == RECORD && t.fields[i].ty == input.CAP then owner = true
+    if !child.movable && !(owner && child.kind == VIEW) then item.movable = false
   }
   if item.pack == 0 && owned != (item.shape == 2 || item.borrowed) then return -1
   if item.shape >= 2 then {
@@ -203,7 +212,7 @@ fn read t ref Table, data str -> bool = {
   for i in 1..FIRST {
     if input.wordvalue i then {
       let n = input.width i / 8
-      t.types[i] = Type { size = n, alignment = n, plain = input.numeric i, flat = input.scalar i }
+      t.types[i] = Type { size = n, alignment = n, plain = input.numeric i, flat = input.scalar i, movable = true }
     }
   }
   t.types[input.STR] = Type { size = 16, alignment = 8 }

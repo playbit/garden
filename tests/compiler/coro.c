@@ -470,6 +470,17 @@ uint8_t app_scrub_call(uint8_t (*body)(void*), void* args) {
     return app_private_scrub(body, args, top - task_bytes, top);
 }
 
+/* Large fixed results and fixed arguments share the initial stack
+ * prefix, charged alongside the longest call path. Result strides
+ * below -8192 encode sizes outside the -64-type range of holders. */
+static uintptr_t reserve_fixed(struct task* t, size_t bytes) {
+    cell_assert(bytes && bytes <= task_bytes);
+    uintptr_t sp = t->regs.sp - ((bytes + 15) & ~(size_t)15);
+    cell_assert(sp >= t->top - task_bytes);
+    t->regs.sp = sp;
+    return sp;
+}
+
 int64_t app_coro_spawn(
     uint64_t    entry,
     uint32_t    plan,
@@ -482,8 +493,9 @@ int64_t app_coro_spawn(
     cell_assert(!task_bytes || task_bytes == bytes);
     task_bytes = bytes;
     cell_assert(
-        stride < 0 ? width && width <= 64 && !(width % 8) && owners < (1u << (width / 8))
-                   : !width && (!owners || (!stride && owners == 1)));
+        stride < 0
+            ? width && width <= bytes && (width > 64 ? !owners : owners < (1u << (width / 8)))
+            : !width && (!owners || (!stride && owners == 1)));
     uint32_t id = 2;
     while (id <= CO_FRAMES_MAX && tasks[id].state != FREE)
         ++id;
@@ -508,8 +520,13 @@ int64_t app_coro_spawn(
     t->owners = owners;
     if (stride < 0) {
         cell_assert(stride >= -8);
-        t->regs.x[-stride] = (uintptr_t)t->header;
-        t->result_stride = -(int64_t)width;
+        if (width > sizeof t->header) {
+            t->regs.x[-stride] = reserve_fixed(t, width);
+            t->result_stride = -8192 - (int64_t)width;
+        } else {
+            t->regs.x[-stride] = (uintptr_t)t->header;
+            t->result_stride = -(int64_t)width;
+        }
     }
     t->regs.x[11] = (uintptr_t)app_coro_begin;
     ready(id);
@@ -523,6 +540,13 @@ void app_coro_arg(int64_t h, uint32_t index, uint64_t value, uint32_t slot, int6
     cell_assert(t && t->state == READY && index < 8);
     if (!stride) {
         t->regs.x[index + 1] = value;
+        return;
+    }
+    if (stride < 0) {
+        cell_assert(stride >= -(int64_t)task_bytes);
+        uintptr_t sp = reserve_fixed(t, (size_t)-stride);
+        memcpy((void*)sp, (const void*)(uintptr_t)value, (size_t)-stride);
+        t->regs.x[index + 1] = sp;
         return;
     }
     cell_assert(slot < t->need);
@@ -627,6 +651,10 @@ int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots,
     cell_assert(stride == t->result_stride);
     if (t->holder) {
         app_assign(t->holder, -64 - stride, result, (const void*)(uintptr_t)t->word);
+    } else if (stride < -8192) {
+        size_t    width = (size_t)(-8192 - stride);
+        uintptr_t top = t->top - ((width + 15) & ~(size_t)15);
+        memcpy(result, (const void*)top, width);
     } else if (stride < 0) {
         memcpy(result, t->header, (size_t)-stride);
         for (uint32_t i = 0; i < 8; i++) {

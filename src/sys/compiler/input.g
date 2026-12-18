@@ -746,7 +746,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if op == SPAWN then {
       if x.id == 1 || ty != CAP || sig.n > sig.destinations.len then return false
       var slots = sig.n + (if layout.aggregate p.table sig.result then 1 else 0)
-      if sig.result != INT && sig.result != UNIT && sig.result != CAP && !tasks.pair p.table sig.result then {
+      if sig.result != INT && sig.result != UNIT && sig.result != CAP && !tasks.fixed_result p.table sig.result then {
         let result = p.table.types[sig.result]
         if sig.stacks == 0 || result.kind != layout.SIZED && !tasks.packed p.table sig.result && (!tasks.words p.table sig.result || result.parts > sig.stacks / 256) then return false
       }
@@ -756,7 +756,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
           slots = slots + 1
           continue
         }
-        if integer arg || arg == BOOL || arg == CAP then continue
+        if p.table.types[arg].movable then continue
         if p.table.types[arg].kind != layout.SIZED || sig.destinations[i] < 1 || sig.destinations[i] > sig.stacks / 256 then return false
       }
       if slots > sig.destinations.len then return false

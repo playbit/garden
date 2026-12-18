@@ -12,6 +12,11 @@ fn words t ref layout.Table, id int -> bool = {
   true
 }
 
+fn fixed_result t ref layout.Table, id int -> bool = {
+  let item = t.types[id]
+  pair t id || (item.kind == layout.VARIANT || item.kind == layout.RECORD) && item.flat && item.size > 0
+}
+
 fn pair t ref layout.Table, id int -> bool = {
   let r = t.types[id]
   if r.kind != layout.RECORD || r.size != 16 || r.count != 2 then return false
@@ -240,7 +245,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == WAIT_TASK && x.ty == BOOL then return pop s CAP
   let item = t.types[x.ty]
   if item.kind != layout.RECORD || item.count != 2 then return false
-  if x.id == WAIT_TASK && item.size == 24 then return t.fields[item.first].ty == BOOL && pair t t.fields[item.first + 1].ty && pop s CAP
+  if x.id == WAIT_TASK && t.fields[item.first].ty == BOOL && fixed_result t t.fields[item.first + 1].ty then return pop s CAP
   if item.size != 16 then return false
   let a = t.fields[item.first].ty
   let b = t.fields[item.first + 1].ty

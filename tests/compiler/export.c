@@ -443,7 +443,13 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
             }
             return CAP;
         }
-        if (item->kind == TY_REC) {
+        if (item->kind == TY_REC || item->kind == TY_ENUM) {
+            const struct tinfo* info = tinfo_get(w->st, result, 0);
+            if (info->shape == SH_FIXED && !info->has_handle && !info->has_ref && !info->has_slice
+                && info->size)
+                return CAP;
+            if (item->kind == TY_ENUM)
+                return UNSUPPORTED;
             if (slice_message(w->st, result) && !has_handle(w->st, result))
                 return CAP;
             uint32_t x = fields(ck, result), y = ck->u->nodes[x].next;
@@ -2315,7 +2321,7 @@ static bool spawn_task(struct writer* w, uint32_t n) {
     bool               hidden =
         !cell
         && (ck->types[result].kind == TY_REC || ck->types[result].kind == TY_OPT
-            || ck->types[result].kind == TY_TUPLE);
+            || ck->types[result].kind == TY_TUPLE || ck->types[result].kind == TY_ENUM);
     uint32_t slots = count_list(ck, fn->b);
     if (slots > (hidden ? 7u : 8u))
         return false;
@@ -2329,6 +2335,11 @@ static bool spawn_task(struct writer* w, uint32_t n) {
                 if (++slots > (hidden ? 7u : 8u))
                     return false;
                 continue;
+            }
+            if (arg >= AGGREGATE && arg != UNSUPPORTED) {
+                const struct tinfo* info = tinfo_get(w->st, t, 0);
+                if (info->shape == SH_FIXED && !info->has_root && !info->has_slice && info->size)
+                    continue;
             }
             if (arg != CAP && arg != BOOL && arg != BYTE && arg != I32 && !(arg >= I8 && arg <= U64)
                 && ck->types[t].kind != TY_ARR)

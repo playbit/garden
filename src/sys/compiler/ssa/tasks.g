@@ -14,7 +14,7 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   if layout.aggregate p.table result then {
     stride = -(slots + 1)
     let item = p.table.types[result]
-    for i in 0..item.count {
+    if !item.flat then for i in 0..item.count {
       owners = owners * 2
       if p.table.fields[item.first + item.count - i - 1].ty == input.CAP then owners = owners + 1
     }
@@ -63,7 +63,8 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s (aggregate.literal f s slots)
     put s value
     put s (aggregate.literal f s (if array then sig.destinations[j] - 1 else 0))
-    put s (aggregate.literal f s (if array then p.table.types[layout.element p.table ty].size else 0))
+    let width = if array then p.table.types[layout.element p.table ty].size else if layout.aggregate p.table ty then -p.table.types[ty].size else 0
+    put s (aggregate.literal f s width)
     if !invoke f s p.taskarg 5 input.UNIT then return false
   }
   put s task
@@ -324,6 +325,8 @@ fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> boo
   true
 }
 
+-- The first 64 bytes fit the task header. Larger results use
+-- the task stack, outside the -64-type range of held results.
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
   if op.id == input.WAIT_TASK && p.table.types[op.ty].shape == 2 then {
@@ -381,11 +384,14 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s dst
     return true
   }
-  if op.id == input.WAIT_TASK && p.table.types[op.ty].size == 24 then {
-    let dst = aggregate.slot f s 24
+  let result = p.table.types[op.ty]
+  if op.id == input.WAIT_TASK && layout.aggregate p.table p.table.fields[result.first + 1].ty then {
+    let field = p.table.fields[result.first + 1]
+    let dst = aggregate.slot f s result.size
     if !aggregate.transfer f s p op.ty dst 0 then return false
-    put s (aggregate.address f s dst 8)
-    put s (aggregate.literal f s (-16))
+    put s (aggregate.address f s dst field.offset)
+    let width = p.table.types[field.ty].size
+    put s (aggregate.literal f s (if width > 64 then -8192 - width else -width))
     if !invoke f s symbol 3 BOOL then return false
     aggregate.store_value f s dst (take s)
     put s dst
