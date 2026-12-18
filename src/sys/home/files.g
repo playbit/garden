@@ -802,13 +802,7 @@ fn sidebar pane ref Browser, width int = {
 
 fn rule = std.ui.rect { w = std.ui.FILL, h = 1, color = look.RULE }
 fn heading text str = std.ui.label text look.BLACK 16 true
-
-fn largeicon icon std.ui.icons.Icon = {
-  use std.ui.icons std.ui
-  let atlas = ui.image.Image { ui.iconname, icons.COLS * icons.PX, 2 * icons.ROWS * icons.PX }
-  ui.image.region atlas (icons.srcx (int (u32 icon))) (icons.srcy (int (u32 icon)) false) icons.PX icons.PX 32 32
-}
-
+fn largeicon icon std.ui.icons.Icon = std.ui.sizedicon icon false 32
 fn newdrawing pane ref Browser = if button 2 "New Drawing..." std.ui.icons.Plus true then edit pane Create ""
 
 fn link pane ref Browser, id int, note str, value str = {

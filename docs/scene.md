@@ -889,27 +889,31 @@ the protocol library so clients need no host implementation.
 
 ### Icons on first use
 
-Today [`windowon`](../src/std/ui.g) expands, hashes and sends the
-[icon atlas](../src/std/ui/icons.g) on every remote window open.
-Home constructs it locally. The black and white tiles occupy 2.5 MiB
-of RGBA8 pixels. The [scene store](../src/std/scene/store.g) can
-reuse a matching resource after verification. That still leaves the
-client's work and the host's hash check on the opening path.
+The first [`ui.icon`](../src/std/ui.g) in a window description builds
+the [atlas](../src/std/ui/icons.g) as one ordinary image. The kit keeps
+its name for the connection. Repeating the description, changing ink
+or removing and restoring an icon uses that same name. A program with
+no reachable icon call omits the builder and its data. A reachable
+call that never runs costs no atlas allocation or transfer.
 
-**Target.** Let the first use of `ui.icon` acquire the ordinary image
-resource. Make it available before the first referencing frame, once
-per connection, including when layout repeats or the ring fills.
-A program with no reachable `ui.icon` call should omit the atlas
-builder and its [compressed blob](shared-code.md#generated-data).
-Check compiled dependencies separately from observed resource traffic.
+For example, a File icon first described in frame five needs its
+64×64 tile even if the ring fills halfway through that frame.
 
-Keep the public icon call and scene protocol. Use the same ownership
-rule for local Home and remote clients. Remove the startup hash argument
-and special handoff when their callers move. Exercise an icon-free window,
-a first icon after several frames, repeated use, replacement and release.
-Compare pixels at several scales, first frame time, allocation and bytes
-sent. A [vector icon](../src/tests/ui_assets.g) can already use outline
-coverage when the original artwork supplies a path.
+```mermaid
+flowchart LR
+    I[File icon] -->|First use| A[RGBA8 image and hash]
+    A -->|Remote| S[Send resource before writing the ring]
+    A -->|Local Home| H[Install resource before applying nodes]
+    S --> P[Image paint names the hash]
+    H --> P
+    I -->|Later uses| P
+```
+
+The remote scene receives the resource before any present that can
+drain the ring. Home's display coroutine takes the image from the same
+description as the nodes. The kit drops its Memory handle when the
+final frame is acknowledged. The scene holds the image until the
+client goes away. [First-frame and first-icon measurements](measurements/ui-icons.md)
 
 ## 4) What it costs
 
