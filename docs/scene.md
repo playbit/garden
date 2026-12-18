@@ -340,7 +340,9 @@ corners' radii, and shows them at its opacity as one thing.
 ```mermaid
 flowchart TB
   G["group with opacity, clipping or blending"] --> Q{"needs a target?"}
-  Q -- "visible non-normal blend" --> T
+  Q -- "visible non-normal blend" --> D{"single hard pixel shadow,<br/>direct blend available?"}
+  D -- "yes" --> B
+  D -- "no" --> T
   Q -- "normal at opacity 1 or 0, under a group at 0,<br/>or at most 64 draws that show,<br/>no two overlapping" --> I["inline: the opacity multiplies<br/>each draw"]
   Q -- "rounded clip inside<br/>at most one other" --> R["inline: each draw names<br/>its two rounded clips"]
   Q -- "opacity between 0 and 1, under no<br/>group at 0, and two draws that show<br/>overlap or are more than 64" --> T["what is under it into a<br/>target of the frame's format"]

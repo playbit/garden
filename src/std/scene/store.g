@@ -2624,7 +2624,10 @@ fn closescope f ref Frame, s int = {
     let round = if !sc.forced then -1 else if apart then shown + sc.outer.round % 256 * 256 else sc.outer.round
     if t < f.scopen && f.scopes[t].first == j then {
       f.scopes[t].fade = fades f.scopes[t].fade sc.fade
-      if round >= 0 then f.scopes[t].outer.round = round
+      if round >= 0 then {
+        f.scopes[t].outer.round = round
+        if f.scopes[t].direct then f.rows[j + 1].clip.round = round
+      }
       j = f.scopes[t].end
       while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
     } else {
