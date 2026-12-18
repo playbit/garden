@@ -104,7 +104,10 @@ def check(peer):
         "global g int align x", "persist g byte in A", "const B str = blob \"abc\"",
         "fn f = match x { _ => a; A => b }", "fn f = select { recv ch => 1 }",
         "fn f = { use a.b.c.d.e.f.g.h.i; 0 }", "fn f = 0x10@ms", "fn f = go x",
-        "fn f = " + "spawn prog T{a=0},spawn prog x," * 168522 + "?",
+        # Exhaust the node budget just before an invalid token, then
+        # just after it. The first error must win in either order.
+        "fn f = " + "spawn prog T{a=0},spawn prog x," * 168521 + "?",
+        "fn f = await " + "spawn prog x," * 471857 + "try " * 8 + "if let x ? then 1",
         "fn f = Pair { 1, 2", "fn f = Pair {",
         "fn main = { let x = 0; return (x }", "fn main = {", "fn main = x..y..z",
         "fn main x bad =", "fn main = { let x = ; }", "fn main = if x 1",

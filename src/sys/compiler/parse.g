@@ -272,8 +272,10 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
       } else if accept p input lex.If then {
         if accept p input lex.Let then {
           if !binding (kind p input) then fail p "a name"
-          f.node = leaf p input IfLet
+          let name = u32 p.pos
+          advance p input
           expect p input lex.Equal "\"=\""
+          f.node = add p IfLet name
         } else f.node = add p If (u32 p.pos)
         f.phase = Condition
         enter p { depth = f.depth + 1, header = ConditionHeader }
@@ -287,9 +289,11 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
         if accept p input lex.For then {
           let writable = accept p input lex.Var
           if kind p input != lex.Lower && kind p input != lex.Blank then fail p "a name"
-          f.node = leaf p input For
-          if writable then p.nodes[int f.node].flags = 1
+          let name = u32 p.pos
+          advance p input
           expect p input lex.In "\"in\""
+          f.node = add p For name
+          if writable then p.nodes[int f.node].flags = 1
         } else f.node = leaf p input (if k == lex.Loop then Loop else While)
         f.phase = Header
         if k != lex.Loop then enter p { depth = f.depth + 1, header = LoopHeader }
@@ -566,11 +570,11 @@ fn values p ref Parser, input ref Input, f ref Frame = {
       finish p p.value
       return
     }
+    if f.head == 0 then f.node = add p Multi p.nodes[int p.value].token
     append p f p.value
     if !accept p input lex.Comma then {
-      let n = add p Multi p.nodes[int f.head].token
-      p.nodes[int n].a = f.head
-      finish p n
+      p.nodes[int f.node].a = f.head
+      finish p f.node
       return
     }
   }
@@ -808,8 +812,10 @@ fn fields p ref Parser, input ref Input, f ref Frame = {
   f.left = 0
   if bare then {
     if kind p input != lex.Lower then fail p "a field's name"
-    f.left = leaf p input Named
+    let name = u32 p.pos
+    advance p input
     expect p input lex.Equal "\"=\""
+    f.left = add p Named name
   }
   f.phase = FieldValue
   enter p { depth = f.depth + 1 }
