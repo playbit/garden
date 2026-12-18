@@ -2179,6 +2179,8 @@ static void start_gateway(void) {
             int64_t writer;
             preparations = cell_channel_create(
                 SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &writer);
+            if (preparations < 0)
+                fail("preparation Channel");
             struct sys_boot_message m = {
                 .kind = SYS_BOOT_SOURCE,
                 .cell = (uint32_t)source_cell,
@@ -2191,8 +2193,7 @@ static void start_gateway(void) {
                   system_root.ready ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME,
                   SYS_CAP_MOVE }
             };
-            if (preparations < 0
-                || cell_msg_send_attached(to_gateway, &m, sizeof m, caps, 2, 0) < 0)
+            if (cell_msg_send_attached(to_gateway, &m, sizeof m, caps, 2, 0) < 0)
                 fail("Source and preparation grants");
             cell_msg_recv(preparations, 1);
         } else {
