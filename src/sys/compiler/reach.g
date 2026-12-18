@@ -2,6 +2,7 @@ type Seen = rec
   callee u32,
   parameter u32,
   origin u32,
+  projection u32,
   previous u32
 
 -- Follow a concrete argument through forwarded calls only when
@@ -30,15 +31,15 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
       if cycle then continue
       let i = int use_arg.callee - 1
       let head = s.definitions[i].mark
-      let origin = if use_arg.projected then u32 (seen.len + 1) else frame.origin
       var old = head
       while old != 0 {
         let entry = seen[int old - 1]
-        if entry.parameter == use_arg.parameter && entry.origin == origin then break
+        if entry.parameter == use_arg.parameter && entry.origin == frame.origin && entry.projection == use_arg.projection then break
         old = entry.previous
       }
       if old != 0 then continue
-      push seen Seen { use_arg.callee, use_arg.parameter, origin, head }
+      push seen Seen { use_arg.callee, use_arg.parameter, frame.origin, use_arg.projection, head }
+      let origin = if use_arg.projection == 0 then frame.origin else u32 seen.len
       s.definitions[i].mark = u32 seen.len
       let next = s.definitions[i].first_arg
       let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next, origin }

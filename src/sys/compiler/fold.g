@@ -368,7 +368,7 @@ fn same_arguments args slice bind.Argument, a bind.Call, b bind.Call -> bool = {
   for i in 0..int (a.end - a.first) {
     let x = args[int a.first + i]
     let y = args[int b.first + i]
-    if x.source == 0 || x.source != y.source || x.projected || y.projected then return false
+    if x.source == 0 || x.source != y.source || x.projection != y.projection then return false
   }
   true
 }
