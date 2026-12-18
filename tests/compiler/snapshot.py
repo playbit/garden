@@ -974,6 +974,16 @@ def bad_bindings(peer):
         source = b"\x01fn main = @consume " + braces + b"\n"
         entry = group(member(b"main", source, (b"consume", digest(consumer))))
         reject("expected an explicit construction type", entry, source, consumer, consume, rec_group, record)
+    for signature, call, reason in (
+            (b"x T, y T", b"1 x", "incompatible argument"),
+            (b"x T, y T", b"true x", "incompatible argument"),
+            (b"x T", b"x x", "wrong number of arguments")):
+        helper = b"\x01fn take " + signature + b" = { }\n"
+        callee = group(member(b"take", helper))
+        source = b"\x01fn main x u32 = @take " + call + b"\n"
+        entry = group(member(b"main", source, (b"take", digest(callee))))
+        packet = lex.unit(entry, source, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, reason)
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
@@ -986,7 +996,45 @@ def bad_bindings(peer):
         reject("disconnected source group", selector, pair, a, b)
 
 
+def instances(peer):
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for label, source in (
+                ("context", """fn second x T, y T -> T = y
+fn identity x T -> T = x
+fn main x u32 = { let a = second x 1; let _ = identity a; let _ = identity x; let _ = identity true }"""),
+                ("forward", """fn save x = { }
+fn wrap x T = save x
+fn main = { wrap true; wrap 1; wrap false }"""),
+                ("record", """type Pair A B = rec a A, b B
+fn first p Pair A B -> A = p.a
+fn use_value x T = { }
+fn main p Pair bool int = use_value (first p)"""),
+                ("array", """fn inner data arr 3 T = { }
+fn outer x T = inner x
+fn main x arr 3 byte = outer x"""),
+                ("slice", """fn borrow xs slice T = { }
+fn main data arr 3 byte = borrow data"""),
+                ("optional", """fn maybe value opt T = { }
+fn main a int = { maybe a; maybe true }"""),
+                ("nominal", """type Point = rec x int
+type Size = rec x int
+type View = rec position Point, size Size
+fn save x T = { }
+fn main view View = { save view.position; save view.size }"""),
+                ("shadow", """fn save x T = { }
+fn main = { let a = true; { let b = 1; save b }; let b = a; save b }""")):
+            (tree / "probe.g").write_text(source + "\n")
+            output = subprocess.check_output([test.BUILD / "snapshot", tree, "probe.main", "--instances"])
+            expected, pack = output.split(b"\0", 1)
+            root, data, _, _ = unpack(pack)
+            actual = test.exchange(peer, struct.pack("<I", 0xfffffffc) + root + data, 1 << 20)
+            assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (label, actual, expected)
+            print(label, len(expected.splitlines()), "function instances")
+
+
 def check(peer, cases):
+    instances(peer)
     bad_bindings(peer)
     namespace_limits(peer)
     for key, name, (root, data, expected, manifest) in cases:

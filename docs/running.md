@@ -1457,6 +1457,10 @@ field and type renames and the stored schema limits.
 Compare the executable's checked signatures by name against the C checker's
 type display, including untyped parameters, generic records, callbacks,
 multiple results and the display's byte limit.
+For direct-call fixtures also compare the concrete function instances by
+declaration and ordered type arguments, independent of discovery order.
+This check covers local values, field selections and nested calls. Block
+parameters, ownership and code hashes remain separate work.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,
