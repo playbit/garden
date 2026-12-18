@@ -9,3 +9,9 @@ boots measured 1,194 → 1,192 ns synchronous and 5 → 5 ns batched.
 - [Dec 18, scene ink control](../scene-ink.md#submission-and-frames)
 - [Dec 18, waiting threads](../space-turns.md#doorbell-control)
 - [Dec 17, boot publication removal](../boot-publication-removal.md)
+
+The native select change leaves this C control unchanged. M5 Max smoke
+boots under varying VM load measured 1,502 → 5,451 and 2,219 ns synchronous
+and 8 → 7 and 10 ns batched.
+
+- [Dec 18, native select](../native-select.md#hello-control)
