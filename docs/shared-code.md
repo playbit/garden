@@ -64,20 +64,25 @@ produced 19 matching pages using three programs together. The
 [independent text study](measurements/independent-code-groups.md)
 found 13 across six clients after excluding functions with program-specific
 stack slots. A separately allocated stub page can erase the modeled
-saving. Neither study ran a grouped executable.
+saving.
+
+The [complete flat links](measurements/flat-text.md) ran independently.
+Putting the six branches in the preceding private page preserved 12
+matching pages across six desktop programs. Padding the end preserved
+13 and kept later addresses stable across a small callee edit. Neither
+layout changes what a program needs at start. Physical reuse and the
+cost of splitting a live mapping remain unmeasured.
 
 Use the [qualified N7 test image](native_compiler_plan.md#keep-placement-separate-from-relocation)
 and the ordinary flat link as the control. Run these studies independently
 before changing the loader. Keep experimental placement information in
 test output. Count each distinct Image once, even across repeated starts.
 
-1. **Link the text group.** Start with groups needing no external calls.
-   Compare with the six branches in the independent study. Try placing
-   their 24 bytes at fixed displacements in existing private backing.
-   Relocate incoming calls, both branch legs, taken addresses and data
-   references. Decode and check every target, including diagnostics.
-   Run each complete executable alone. Verify that an unrelated edit
-   preserves useful matches and a changed callee runs the right version.
+1. **Link the text group.** [Measured with complete binaries](measurements/flat-text.md).
+   Neither the closed subset nor ordinary direct calls yielded a matching
+   desktop page. Compare both stub layouts with the other studies before
+   deciding whether to try one shared middle range. Retain ordinary flat
+   placement for installations with no second user.
 2. **Lay out immutable data.** Compare [ordering literals by size](measurements/literal-suffix.md)
    with existing blob constants for large tables. Test one complete
    matching range and the longest matching suffix of whole pages.
