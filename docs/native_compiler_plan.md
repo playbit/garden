@@ -377,10 +377,26 @@ state and grants. Normalize only declared variable fields such as
 timings, addresses and incarnation IDs. Publish case counts and all
 remaining linked objects. Generated C for app bodies must be zero.
 
+The [restart tests](../tests/compiler/suite.py) qualify ordinary starts.
+After `user_old` commits, `user_bad` must refuse the incompatible
+schema and leave the old value intact. The native test runtime also
+refuses that change on a [development start](running.md#choose-a-run)
+with `discard=0`. Before enabling that mode, match the [persistence
+contract](lang.md#a-type-that-changed) for recognized incompatible roots.
+Warn and provide a zero value or private empty object. Verify that an
+exit without a commit leaves the original readable, a commit retires
+eligible objects atomically, and damage or owned fields still prevent
+discard.
+
 ### What ordinary preparation can reuse
 
 Both emitters consume the same checked executable reachability. Follow
 [preparation and startup](system.md#preparing-and-starting-software).
+Give the host build and Source [one definition of direct
+requirements](lang_plan.md#where-to-compile) before either emitter runs.
+A worker named in a reachable helper adds a static edge. An opener
+supplied by a caller adds none. Moving or inlining either body leaves
+the typed requirements unchanged.
 For example, preparing Music Box for offline use must retain the encoder
 even if the first song will be saved after the compiler has exited.
 
@@ -433,10 +449,13 @@ Keep `prog T` and `prog0` as copyable 32-byte identities. Today
 `key.code` zero and supply the argument hash in `key.boot`. A bare
 child start still supplies both P and the argument hash.
 When the [shared front end](lang_plan.md#starting-a-prepared-child)
-supports `cap prog T` and `cap prog0`, borrow one handle through the
-same start. Keep the target usable on refusal and success.
-Move the argument exactly once
-and give the child its own hold.
+supports `cap prog T` and `cap prog0`, distinguish the checked handle
+operand from a digest through verification and lowering. Preserve the
+borrow if computing the argument suspends. Check Program grants as
+`SYS_OBJ_PROGRAM` at entry, including optional fields. Use the same
+`hash_boot_type`, names, bindings and argument transfers as the C path.
+Keep the target usable on refusal and success. Move the argument
+exactly once and give the child its own hold.
 
 The [mixed starts](../tests/compiler/catalog.py) cross C and native
 callers and workers in all four combinations using ordinary identities.
