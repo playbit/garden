@@ -41,8 +41,8 @@ def corpus(peer):
             try:
                 if control.returncode:
                     assert control.returncode == 1 and not control.stdout
-                    first = control.stderr.decode().splitlines()[0]
-                    assert test.exchange(peer, payload, 0, first) == first
+                    first = control.stderr.partition(b"\n")[0]
+                    assert test.exchange(peer, payload, 0, first, diagnostic_limit=len(payload) + 256) == first
                     errors += 1
                 else:
                     result = test.exchange(peer, payload, 8 + 28 * (2304 << 10))
@@ -59,6 +59,8 @@ def check(peer):
                        ("Hello", Path("src/tests/hello.g").read_text()),
                        ("generic", Path("tests/compiler/generic.g").read_text()),
                        ("precedence", "fn f = a || b && c == d..e | f ^ g & h << i + j * -k"),
+                       ("CR", "fn f = 1;\r-- beside\nfn g = 2\n"),
+                       ("CRLF", "fn f = 1;\r\n-- before\nfn g = 2\n"),
                        ("comments", "-- before\nfn f = 4; -- beside\n-- after\nfn g = f ()"),
                        ("nesting", "fn f = " + "(" * 31 + "x" + ")" * 31),
                        ("tail", "fn f = x\n-- tail\n"),
@@ -88,6 +90,8 @@ def check(peer):
         print(name, compare(control, result), "syntax nodes")
 
     failures = [
+        b"fn f = \xff", "fn f = \u2028",
+        "fn f x " + "a" * 5000 + " = 0",
         test.EDITED.replace("src[i]", "src[i"),
         "fn f = " + "T { " * 64 + "0" + " }" * 64,
         "fn f x " + "view " * 63 + "Pair int = 0", "type Pair AA B = rec x AA, y B",
@@ -108,6 +112,10 @@ def check(peer):
         # just after it. The first error must win in either order.
         "fn f = " + "spawn prog T{a=0},spawn prog x," * 168521 + "?",
         "fn f = await " + "spawn prog x," * 471857 + "try " * 8 + "if let x ? then 1",
+        "fn f = await " + "spawn prog x," * 471857 + "try " * 6 + "select { ? }",
+        "fn f = await " + "spawn prog x," * 471857 + "try " * 7 + "select { ? }",
+        "fn f = {" + "spawn prog x;" * 471856 + "a;" * 4 + "use a.b.c.d.e.f.g.h.i}",
+        "fn f = " + "spawn prog x," * 471846 + "!" * 63 + "{}",
         "fn f = Pair { 1, 2", "fn f = Pair {",
         "fn main = { let x = 0; return (x }", "fn main = {", "fn main = x..y..z",
         "fn main x bad =", "fn main = { let x = ; }", "fn main = if x 1",
@@ -117,11 +125,13 @@ def check(peer):
         "fn f = " + "!" * 64 + "true", "fn f = x\n" * 4097,
     ]
     for text in failures:
-        path.write_text(text)
+        data = text.encode() if isinstance(text, str) else text
+        path.write_bytes(data)
         control = subprocess.run([test.BUILD / "syntax", path], capture_output=True)
         assert control.returncode == 1 and not control.stdout, text[:120]
-        first = control.stderr.decode().splitlines()[0]
-        result = test.exchange(peer, struct.pack("<I", 0xfffffffe) + text.encode(), 0, first)
+        first = control.stderr.partition(b"\n")[0]
+        result = test.exchange(peer, struct.pack("<I", 0xfffffffe) + data, 0, first,
+                               diagnostic_limit=len(data) + 256)
         assert result == first, (result, first)
     print(len(failures), "first diagnostics and sites matched")
     corpus(peer)

@@ -99,9 +99,7 @@ fn syntax data str, tx wchan arr byte = {
   parse.file p input
   if p.fault != parse.OK then {
     let message = parse.diagnostic p input
-    store header 0 (u32 message.len)
-    try send tx (copy header[0..4])
-    try send tx (copy message[0..message.len])
+    sendbytes (clone tx) message[0..message.len]
     return
   }
   try send tx (copy header[0..4])

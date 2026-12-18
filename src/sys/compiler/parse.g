@@ -536,18 +536,20 @@ fn use_paths p ref Parser, input ref Input -> u32 = {
         fail p "a namespace name"
         return 0
       }
-      let name = leaf p input Name
+      let token = u32 p.pos
+      advance p input
       depth = depth + 1
       if depth > 8 then {
         report p Limit "a name of more than 8 namespaces"
         return 0
       }
       if !accept p input lex.Dot then {
-        p.nodes[int name].kind = Path
+        let name = add p Path token
         p.nodes[int name].a = words.head
         append p paths name
         break
       }
+      let name = add p Name token
       append p words name
     }
     if p.fault != OK || kind p input != lex.Full && kind p input != lex.Lower then break
@@ -682,8 +684,9 @@ fn choices p ref Parser, input ref Input, f ref Frame = {
     }
     if is_match then f.left = match_arm p input else {
       let word = text p input
-      if k == lex.Default then f.left = leaf p input Case else if k == lex.Await || k == lex.Lower && (lex.same word "recv" || lex.same word "send" || lex.same word "until") then {
-        f.left = leaf p input Case
+      f.left = add p Case (u32 p.pos)
+      if k == lex.Default then advance p input else if k == lex.Await || k == lex.Lower && (lex.same word "recv" || lex.same word "send" || lex.same word "until") then {
+        advance p input
         f.phase = Channel
         enter p { phase = Atom, depth = f.depth }
         return
@@ -846,6 +849,11 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
           enter p { depth = f.depth + 2 }
         }
         lex.Lbrace => {
+          f.depth = f.depth + 1
+          if f.depth > 64 then {
+            report p Nesting "deeper than 64"
+            return
+          }
           f.node = leaf p input Block
           var i = p.pos
           while binding input.tokens[i].kind { i = i + 1 }
@@ -854,8 +862,6 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
             p.nodes[int f.node].a = names
             advance p input
           }
-          f.depth = f.depth + 1
-          if f.depth > 64 then report p Nesting "deeper than 64"
           f.phase = Statements
         }
         lex.Full => {
@@ -1398,7 +1404,7 @@ fn file p ref Parser, input ref Input = {
     if kind p input == lex.Comment then {
       var beside = true
       for b in input.source[int semi.offset..int input.tokens[p.pos].offset] {
-        if b == 10 || b == 13 then beside = false
+        if b == 10 then beside = false
       }
       if beside then {
         let c = add p Comment (u32 p.pos)
