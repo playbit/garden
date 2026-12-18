@@ -162,10 +162,11 @@ Keep the [local cache key](store.md#the-binary-cache) on its installation.
 
 **Fetch missing content.** Apply the [inventory idea](source-pack.md#inventory-limits)
 to the selected dependencies. Transfer missing executable bytes as [blobs](blobs.md)
-outside the source pack. Verify each complete B independently of how
-either machine [shares immutable bytes](shared-code.md) in memory.
-Reuse installed runtimes and assets by verified
-identity. For public content, B and length determine the [v1 Blob ID](../tools/blobid.py)
+outside the source pack. Verify each complete executable against B.
+Reuse installed runtimes and assets by verified identity. The
+[revision layout study](shared-code.md#reuse-between-revisions)
+leaves the transfer format unchanged. For public content, B and
+length determine the [v1 Blob ID](../tools/blobid.py)
 using zero times. Private builds inherit the inputs' restrictions.
 The current public provider exposes the bytes. Keep drafts local by
 default and use [private storage](file_system.md#what-leaves-an-endpoint)

@@ -485,9 +485,10 @@ ISA, runtime digest, shared prefix, RAM blocks and minimum pool against
 
 #### Keep placement separate from relocation
 
-Keep one statically bound flat binary per program. The [sharing
-experiments](shared-code.md#plan-after-n7) vary function and literal
-placement **before** relocation. Each build uses only its own inputs.
+Keep one statically bound flat binary per program. Retain ordinary
+calls and literal placement after the [sharing studies](shared-code.md#plan-after-n7).
+Test [stable layout across edits](shared-code.md#reuse-between-revisions)
+before relocation. Each build uses only its own inputs.
 For example, moving a callee changes the displacement in
 Sketch's direct call even if both function bodies are otherwise identical.
 
@@ -528,6 +529,27 @@ all incoming and outgoing references against their intended targets.
 Equal checked identities can still encode different stack slots. Only
 identical final bytes can share backing. Keep each output independently
 executable offline, with no new loader mode, provider table or ABI.
+
+#### Smaller native functions
+
+Qualify [one epilogue per function](measurements/native-returns.md)
+for app frames larger than 16 bytes. Keep each return's cleanup and
+result moves. Remember the first restore offset after those moves.
+Branch later returns there with the encoder's existing range check.
+Leave minimum frames, single exits, diagnostics and the runtime page
+alone. No new optimization pass or fixup list is needed.
+
+Time Sketch's first canvas directly in the guest. The observer's
+80 ms polling interval obscured the result. Require paired controls,
+the full native suite, the existing execution budget and unchanged
+results, fault locations and stack behavior before adoption.
+
+Separately measure factoring the padding and cursor update in
+[`std.wgpu.put` and `text`](../src/std/wgpu.g) into one ordinary
+non-generic helper. Specialize only the typed store where possible.
+Check identical command bytes including zero padding, frame bounds,
+batch throughput and resulting Home and compositor sizes. Keep the
+simpler source if it pays. Defer general function merging.
 
 #### Qualification
 

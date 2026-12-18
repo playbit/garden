@@ -428,12 +428,13 @@ child set unchanged. If Geometry itself names a decoder with `prog`,
 the checker includes that requirement for each program reaching the
 reference. A code mapping gives no additional right to start a cell.
 
-B identifies the complete statically linked executable. A linker layout
-change that alters its bytes changes B. [Physical sharing](shared-code.md)
-can change how an Image holds those bytes without changing B. Each
-instance can restore them independently. Keep local backing choices out
-of the selection, approval and boot records. Spawn maps the verified
-Image without resolving calls or searching for other users.
+B identifies the complete statically linked executable. A layout change
+that alters its bytes changes B. Repeated starts can map eligible
+immutable pages from the same Image. Different builds
+can reuse [declared blobs](shared-code.md#generated-data) by identity.
+Keep physical backing choices out of the selection, approval and boot
+records. Spawn uses the verified Image without resolving calls or
+searching for other users.
 
 ### Preparing and starting software
 
