@@ -9,6 +9,7 @@ import vault
 
 ROOT = "tests.prog_spawn.main"
 PEERS = ("src.tests.ask.main", "src.tests.answer.main")
+LINKS = ("src.tests.compiler.link_peer.main", "lang.build_link_arr")
 MAILBOX = "lang.build_peer"
 GRANTS = ("src.tests.compiler.grants.main", "src.tests.llm_probe.main")
 WIDE = ("src.tests.compiler.boot_send.main", "src.tests.compiler.boot_recv.main")
@@ -34,7 +35,7 @@ OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
 DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
-CASES = DEPENDENCIES | {FRAMEBUFFER, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
+CASES = DEPENDENCIES | {FRAMEBUFFER, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 CASES.update(vault.CASES)
 
@@ -63,6 +64,7 @@ def run(directory, control=False):
     vault.run(directory, versions)
     framebuffer(directory, versions)
     offers(directory, versions)
+    links(directory, versions)
     services(directory, versions)
     scenes(directory, versions)
     for root in versions:
@@ -155,6 +157,18 @@ def offers(directory, versions):
         assert ": fault:" not in log and log.splitlines().count("offer: header and data") == 1, log[-1600:]
         assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
         print("mailbox offer", client, flush=True)
+
+
+def links(directory, versions):
+    for left in versions:
+        for right in versions:
+            paths = [directory / f"{name}{variant}.bin" for name, variant in zip(LINKS, (left, right))]
+            log = subprocess.check_output(["./run.sh", "incognito=1", *paths],
+                                          text=True, stderr=subprocess.STDOUT, timeout=60)
+            assert ": fault:" not in log and "bedrock: boot channel:" in log, log[-1600:]
+            assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
+            assert re.findall(r"^(?:-?[0-9]+|links: .*)$", log, re.M) == ["42", "links: ok"], log[-1600:]
+            print("linked array", *paths, flush=True)
 
 
 def services(directory, versions):

@@ -118,6 +118,8 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"
   p.builtin[input.RECV_TYPED] = object.symbol obj "app_recv_typed"
   p.builtin[input.SEND_PACKED] = object.symbol obj "app_send_packed"
+  if p.builtin[input.SEND_ARRAY] != 0 then p.builtin[input.SEND_ARRAY] = object.symbol obj "app_send_array"
+  if p.builtin[input.RECV_ARRAY] != 0 then p.builtin[input.RECV_ARRAY] = object.symbol obj "app_recv_array"
   p.builtin[input.SEND_BYTES] = object.symbol obj "app_send_bytes"
   p.builtin[input.RECV_BYTES] = object.symbol obj "app_recv_bytes"
   p.builtin[input.LEND] = object.symbol obj "app_offer"

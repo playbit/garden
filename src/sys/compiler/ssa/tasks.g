@@ -209,19 +209,31 @@ fn grants f ref Func, s ref Builder, p ref input.Program, boot int -> bool = {
   invoke f s p.argument 5 input.UNIT
 }
 
-fn receive_packed f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let ty = op.imm % input.TYPE_RADIX
   let schema = take s
   let length = s.extra[s.count]
+  if op.id == input.SEND_ARRAY then {
+    put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
+    putwide s schema length
+    if !invoke f s p.builtin[op.id] 4 INT then return false
+    let status = take s
+    let zero = aggregate.literal f s 0
+    guard f s (emit f s { op = GE, ty = BOOL, a = status, b = zero }) true 102
+    put s (emit f s { op = NE, ty = BOOL, a = status, b = zero })
+    return true
+  }
   if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX) (-1) then return false
   let dst = take s
   let result = p.table.types[op.ty]
   let direct = op.ty == ty
   put s (if direct then dst else aggregate.address f s dst p.table.fields[result.first + 1].offset)
-  put s (aggregate.literal f s p.table.types[ty].size)
+  let packed = op.id == input.RECV_PACKED
+  let element = if packed then ty else layout.element p.table ty
+  put s (aggregate.literal f s p.table.types[element].size)
   putwide s schema length
-  holder.descriptor f s p ty
-  if !invoke f s p.builtin[op.id] 6 BOOL then return false
+  if packed then holder.descriptor f s p ty
+  if !invoke f s p.builtin[op.id] (if packed then 6 else 4) BOOL then return false
   if direct then guard f s (take s) true input.TRY_RECV else aggregate.store_value f s dst (take s)
   put s dst
   true

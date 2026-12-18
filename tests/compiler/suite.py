@@ -658,7 +658,7 @@ def run(compile):
     required.update(("src.tests.typed_memory.main", "src.tests.ping.main"))
     required.update(("lang.build_counts", "lang.build_vchan"))
     required.update(("lang.build_slicefifo", "lang.build_slicelimit"))
-    required.add("lang.build_slicevalues")
+    required.update(("lang.build_slicevalues", "lang.build_link_arr"))
     required.update(catalog.CASES)
     required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))

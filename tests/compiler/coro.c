@@ -2472,6 +2472,32 @@ int64_t app_recv_bytes(int64_t h, uint64_t* dst) {
     return 0;
 }
 
+int64_t app_check_array(const uint64_t*, uint32_t, const uint8_t*, uint32_t);
+
+int64_t app_send_array(
+    int64_t h, const uint64_t* src, uint32_t stride, const uint8_t* shape, uint32_t len) {
+    if (!app_check_array(src, stride, shape, len))
+        return -1;
+    if (*src > SYS_MSG_MAX / stride)
+        return 0;
+    uint64_t packet[1 + SYS_MSG_MAX / 8];
+    packet[0] = *src * stride;
+    memcpy(packet + 1, src + 1, packet[0]);
+    return app_send_bytes(h, packet);
+}
+
+int64_t app_recv_array(
+    int64_t h, uint64_t* dst, uint32_t stride, const uint8_t* shape, uint32_t len) {
+    while (app_recv_bytes(h, dst)) {
+        if (*dst % stride)
+            continue;
+        *dst /= stride;
+        if (app_check_array(dst, stride, shape, len))
+            return 1;
+    }
+    return 0;
+}
+
 /* Fire-and-forget sends never park. A positive sequence belongs
  * to the queue until TAKEN or CLOSED arrives. */
 static int64_t submit(

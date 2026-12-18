@@ -218,6 +218,8 @@ enum intrinsic {
     DISPLAY_FRAMES,
     INPUT_EVENTS,
     INPUT_CARET,
+    SEND_ARRAY = 147,
+    RECV_ARRAY,
     REPLICA_LIMITS = 150,
     REPLICA_RETIRE,
     REPLICA_OPEN,
@@ -1589,6 +1591,27 @@ static bool sized_message(struct writer* w, uint32_t type) {
     return true;
 }
 
+static bool array_message(
+    struct writer*     w,
+    const struct node* e,
+    uint32_t           elem,
+    enum kind          result,
+    bool               send,
+    uint32_t           dest) {
+    if ((!send && !dest) || !fixed_message(w, w->ck->types[elem].a))
+        return false;
+    uint8_t  schema[SCHEMA_BYTES_MAX];
+    uint32_t len = shape_write(w->ck, elem, schema);
+    return len && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
+        && record(
+               w,
+               e,
+               BUILTIN,
+               result,
+               send ? SEND_ARRAY : RECV_ARRAY,
+               dest * 65536u + wire_type(w, elem));
+}
+
 static bool receive_packed(
     struct writer* w, const struct node* e, uint32_t elem, enum kind result, uint32_t dest) {
     if (!dest || has_handle(w->st, elem))
@@ -1862,6 +1885,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             uint32_t dest = send ? wire_type(w, elem) : destination(w, e - nodes);
             return dest && record(w, e, BUILTIN, type, send ? SEND_BYTES : RECV_BYTES, dest);
         }
+        if (ck->types[elem].kind == TY_ARR)
+            return array_message(w, e, elem, type, send, send ? 0 : destination(w, e - nodes));
         if (sized_message(w, elem))
             return send ? record(w, e, BUILTIN, type, SEND_SIZED, wire_type(w, elem))
                         : receive_sized(w, e, elem, type, destination(w, e - nodes));
@@ -2654,6 +2679,8 @@ static bool loop(struct writer* w, const struct node* e) {
                 : byte_message(w->ck, elem)
                     ? (destination(w, e - nodes)
                        && record(w, e, BUILTIN, t, RECV_BYTES, destination(w, e - nodes)))
+                : w->ck->types[elem].kind == TY_ARR
+                    ? array_message(w, e, elem, t, false, destination(w, e - nodes))
                 : sized_message(w, elem)
                     ? receive_sized(w, e, elem, t, destination(w, e - nodes))
                     : record_message(w, e, elem, t, RECV_RECORD))
@@ -3585,6 +3612,8 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
             uint32_t elem = ck->types[ck->ntype[a->b]].a;
             if (byte_message(ck, elem))
                 return expression(w, a->b) && record(w, e, BUILTIN, t, RECV_BYTES, dest);
+            if (ck->types[elem].kind == TY_ARR)
+                return expression(w, a->b) && array_message(w, e, elem, t, false, dest);
             if (slice_message(w->st, elem))
                 return expression(w, a->b) && receive_packed(w, e, elem, t, dest);
             if (sized_message(w, elem))

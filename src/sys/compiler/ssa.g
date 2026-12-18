@@ -569,7 +569,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     put s (aggregate.literal f s op.imm)
     return invoke f s p.builtin[id] 1 input.STR
   }
-  if id == input.RECV_PACKED then return tasks.receive_packed f s p op
+  if id == input.SEND_ARRAY || id == input.RECV_ARRAY || id == input.RECV_PACKED then return tasks.transfer f s p op
   if id == input.SELECT_SIZED || id == input.SEND_SIZED || id == input.RECV_SIZED then return tasks.sized f s p op
   if id >= input.SEND_BYTES && id <= input.SEND_RAW then return tasks.wire_bytes f s p op
   if id == input.SELECT_RECORD || id == input.SEND_RECORD || id == input.RECV_RECORD || id >= input.RECV_FLAT && id <= input.SEND_PACKED then return tasks.message f s p op

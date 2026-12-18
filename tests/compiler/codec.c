@@ -23,6 +23,24 @@ int64_t app_check_links(const uint8_t* src, const uint8_t* shape, uint32_t len, 
     return schema_check(&parsed, src, size) == 0;
 }
 
+/* Validate the whole live array as a fixed array. Checking each
+ * element separately would reject links to another element. Exclude
+ * the count word from the address space of valid targets. */
+int64_t app_check_array(const uint64_t* src, uint32_t stride, const uint8_t* shape, uint32_t len) {
+    cell_assert(schema_parse(&parsed, shape, len) == 0);
+    struct schema_node* root = &parsed.nodes[1];
+    cell_assert(
+        root->kind == SCHEMA_ARR && !root->owns && !root->slices
+        && parsed.nodes[root->child].size == stride && stride);
+    if (*src > UINT32_MAX / stride)
+        return 0;
+    root->kind = SCHEMA_ARRN;
+    root->n = (uint32_t)*src;
+    root->var = 0;
+    root->size = root->n * stride;
+    return schema_check(&parsed, (const uint8_t*)(src + 1), root->size) == 0;
+}
+
 /* Non-persistent numeric variants with explicit non-u32 tags carry a
  * little-endian tag set. No inactive payload bytes participate. */
 static int valid_tag(const uint8_t* shape, uint32_t len, const void* src, uint32_t size) {
