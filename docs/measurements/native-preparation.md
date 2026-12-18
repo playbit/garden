@@ -14,8 +14,9 @@ The table shows both observations in **microseconds**, in run order.
 Use the second `prepare 0 in` line on each boot. It measures the request
 through receipt of the typed Program for the second editor, including
 its worker. The first editor's retry can overlap a cancelled request.
-VM boot, source import, launcher compilation and child starts are outside
-the timer.
+On a native miss the timer includes starting both compiler children.
+It excludes VM boot, source import, launcher compilation and starting
+the editor and its worker.
 
 | Launcher | Editor and worker | Empty cache | Cached restart | After collection | New profile key |
 |---|---|---:|---:|---:|---:|
