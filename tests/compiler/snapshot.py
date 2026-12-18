@@ -157,6 +157,13 @@ fn main x arr N u16 = { }"""),
                 ("low", """const LOW int = -9223372036854775808
 const N int = LOW / -4611686018427387904
 fn main x arr N int = { }"""),
+                ("point_count", """type Span = i16
+type Position = point Span
+const N Position = 3
+fn main x arr N byte = { }"""),
+                ("unsigned_zero", """const ZERO byte = 0
+const N byte = -ZERO + 3
+fn main x arr N byte = { }"""),
                 ("named_count", """type Size = i16
 const N Size = 6 * 7
 fn main x arr N byte = { }"""),
@@ -409,6 +416,7 @@ def bad_bindings(peer):
     # A correct source closure can still have an invalid boot type.
     main = b"\x01fn main x arr @probe.N byte = { }\n"
     for expr, reason in (
+            (b"byte = -0 + 3", "integer constant overflow"),
             (b"byte = 255 + 1", "integer constant overflow"),
             (b"int = -9223372036854775808 % -1", "integer constant overflow"),
             (b"u64 = 0xffffffffffffffff * 2", "integer constant overflow"),

@@ -78,14 +78,17 @@ fn declaration s ref types.Source, n parse.Node -> int = {
   types.member s (ref_token - 1)
 }
 
+-- An integer point has the scalar representation of its named span.
 fn scalar s ref types.Source, ty u32 -> types.Kind = {
   var n = s.nodes[int ty]
-  if n.kind == parse.NamedType then {
+  for _ in 0..2 {
+    if n.kind != parse.NamedType then break
     let index = declaration s n
     if index < 0 then return types.Invalid
     let d = s.nodes[int s.definitions[index].node]
     if d.kind != parse.Type then return types.Invalid
     n = s.nodes[int d.a]
+    if n.kind == parse.Constructor && lex.same (types.spelling s n) "point" then n = s.nodes[int n.a]
   }
   if n.kind != parse.Primitive then return types.Invalid
   types.scalar (types.spelling s n)
@@ -128,7 +131,7 @@ fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
           if literal.kind == parse.Integer && literal.a == 0 then {
             let value, ok = parse.unsigned (types.spelling s literal) 0xffffffffffffffff
             result = number value minus
-            if !ok || !valid result kind then types.fail t "integer constant overflow"
+            if !ok || minus != 0 && !signed kind || !valid result kind then types.fail t "integer constant overflow"
           } else if inner != frame.id then {
             frame.negate = minus != 0
             id = inner
