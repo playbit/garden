@@ -867,31 +867,11 @@ static int64_t blob_table(
     return r;
 }
 
-/* A C-owned source slot can boot before any filesystem, even when the
+/* A source slot can boot before any filesystem, even when the
  * image has no public catalog. Store just the union of its manifests
  * in the existing catalog encoding. The starter is the sole writer. */
 static struct cell_asset_catalog      retained;
 static const struct sys_boot_program* retained_leaf;
-
-struct boot_blobs {
-    uint32_t                count;
-    struct cell_asset_entry entries[SYS_ASSETS_MAX];
-};
-
-static int64_t require_blobs(struct boot_blobs* set, const struct cell_asset_manifest* m) {
-    for (uint32_t i = 0; i < m->count; i++) {
-        const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
-        uint32_t       j = 0;
-        while (j < set->count && memcmp(set->entries[j].blob, id, 32))
-            j++;
-        if (j == set->count) {
-            if (j == SYS_ASSETS_MAX)
-                return INIT_E_ASSETS;
-            memcpy(set->entries[set->count++].blob, id, 32);
-        }
-    }
-    return 0;
-}
 
 /* Only a public, locally complete body that fits one SHARE_MAP. Never
  * wait on a network fetch. Check the Blob ID on our own copy below. */
@@ -921,66 +901,24 @@ static int64_t local_blob(struct cell_asset_entry* entry, const uint8_t** bytes)
     return r;
 }
 
-static const uint8_t* boot_blob(const struct cell_asset_catalog* src, struct cell_asset_entry* e) {
-    const uint8_t* bytes = cell_asset(src, e->blob, &e->length);
-    if (bytes)
-        return bytes;
-    bytes = cell_asset_find(src, e->blob, &e->length, 1);
-    if (bytes)
-        e->length |= CELL_ASSET_DESCRIPTOR;
-    return bytes;
-}
-
-/* A private frozen catalog needs a sole holder at admission. Pack only the slots required by that
- * recipient. Only stage asks for the exact size and may read from the filesystem. */
-static int64_t pack_blobs(struct boot_blobs* set, uint64_t* prepared_size) {
-    const uint8_t* bodies[SYS_ASSETS_MAX] = { 0 };
-    int64_t        handles[SYS_ASSETS_MAX] = { 0 };
-    uint64_t       n = cell_asset_table_size(set->count);
-    int64_t        r = 0;
+/* Staging alone can look outside the retained selection. */
+static int64_t pack_blobs(struct boot_blobs* set, uint64_t* size) {
+    int64_t handles[SYS_ASSETS_MAX] = { 0 };
+    int64_t r = 0;
     for (uint32_t i = 0; i < set->count; i++) {
         struct cell_asset_entry* e = &set->entries[i];
-        /* Live stage can reuse the current build without an attached fs. */
-        bodies[i] = boot_blob(&retained, e);
-        if (!bodies[i] && prepared_size)
-            bodies[i] = boot_blob(&catalog, e);
-        if (!bodies[i]) {
-            r = prepared_size ? local_blob(e, &bodies[i]) : INIT_E_ASSETS;
+        set->bodies[i] = boot_blob(&retained, e);
+        if (!set->bodies[i])
+            set->bodies[i] = boot_blob(&catalog, e);
+        if (!set->bodies[i]) {
+            r = local_blob(e, &set->bodies[i]);
             if (r < 0)
-                goto done;
+                break;
             handles[i] = r;
         }
-        n += (e->length & CELL_ASSET_DESCRIPTOR) ? 64 : e->length;
-        if (n > INIT_BINARY_MAX) {
-            r = INIT_E_TOOBIG;
-            goto done;
-        }
     }
-    int64_t  writer = cell_mem_create(cell_asset_memory_size(n));
-    uint8_t* out = writer < 0 ? NULL : cell_mem_map(writer, NULL);
-    r = writer < 0 ? writer : SYS_E_FULL;
-    if (out) {
-        uint64_t count = set->count;
-        memcpy(out, CELL_ASSET_CATALOG_MAGIC, 8);
-        memcpy(out + 8, &count, 8);
-        memcpy(out + 16, set->entries, count * sizeof set->entries[0]);
-        uint64_t at = cell_asset_table_size(set->count);
-        for (uint32_t i = 0; i < set->count; i++) {
-            uint64_t len = set->entries[i].length;
-            if (len & CELL_ASSET_DESCRIPTOR)
-                len = 64;
-            if (len)
-                memcpy(out + at, bodies[i], len);
-            at += len;
-        }
-        cell_assert(at == n);
-        if (prepared_size)
-            *prepared_size = n;
-        r = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
-    }
-    if (writer > 0)
-        drop(writer);
-done:
+    if (r >= 0)
+        r = cell_pack_blobs(set, size);
     for (uint32_t i = 0; i < set->count; i++)
         drop(handles[i]);
     return r;
@@ -1002,11 +940,8 @@ static int64_t binary_assets(
     bool descriptors = fs == NONE || !installed_ok;
     if (cell_public_assets(&catalog, &m, descriptors))
         return cell_cap_clone(system_catalog, SYS_RIGHT_READ);
-    if (retained_leaf && cell_public_assets(&retained, &m, descriptors)) {
-        struct boot_blobs set = { 0 };
-        cell_assert(require_blobs(&set, &m) == 0);
-        return pack_blobs(&set, NULL);
-    }
+    if (retained_leaf && cell_public_assets(&retained, &m, descriptors))
+        return cell_manifest_blobs(&retained, &m);
     private_program_assets |= catalog_entry;
     return blob_table(&m, remote, installed_ok, 0);
 }
@@ -5683,14 +5618,9 @@ static int64_t prepare_selection(
         int64_t r = check_boot_image(objects[o].mem, objects[o].size, p->code, i == 0, &image);
         if (r < 0)
             return r;
-        if (root->offline) {
-            if (!cell_public_assets(&catalog, &image.manifest, true))
-                return INIT_E_ASSETS;
-        } else {
-            r = require_blobs(blobs, &image.manifest);
-            if (r < 0)
-                return r;
-        }
+        r = require_blobs(blobs, &image.manifest);
+        if (r < 0)
+            return r;
         r = selection_bind(s, i, build.meta.binary, build.edges, build.meta.count);
         if (r < 0)
             return r;
@@ -7976,8 +7906,7 @@ static bool has_installed_range(const struct cell_asset_manifest* manifest) {
 /* The slot's own packed catalog supplies every declared asset. Only the
  * initial open reaches here. Later service starts borrow the same Images. */
 static int64_t boot_assets(
-    void* context, const struct prepared_entry* p, int64_t mem, int64_t size, bool* borrowed) {
-    (void)borrowed;
+    void* context, const struct prepared_entry* p, int64_t mem, int64_t size) {
     (void)context;
     uint32_t          i = (uint32_t)(p - booted.entries);
     struct boot_image image;
@@ -8004,10 +7933,7 @@ static int64_t boot_assets(
         if (cell_public_assets(&catalog, &image.manifest, true))
             return blob_table(&image.manifest, false, true, 0);
     }
-    struct boot_blobs set = { 0 };
-    r = require_blobs(&set, &image.manifest);
-    if (r >= 0)
-        r = pack_blobs(&set, NULL);
+    r = cell_manifest_blobs(&retained, &image.manifest);
     return r > 0 && ranges ? blob_table(&image.manifest, false, true, r) : r;
 }
 

@@ -61,9 +61,7 @@ static const struct builtin builtins[] = {
     { "std.instance.spaces",
       "ref cap Instance, str -> int, opt cap Space, opt cap Space",
       SB_NONE },
-    { "std.instance.open_boot",
-      "ref cap Instance, str, ref opt cap Memory, int, ref opt cap prog T -> int",
-      SB_NONE },
+    { "std.instance.open_boot", "ref cap Instance, str, ref opt cap prog T -> int", SB_NONE },
     { "std.instance.start_program",
       "ref cap Instance, str, ref cap prog T, int, ref opt cap Space, ref opt cap Space, "
       "ref opt T -> int, u64, opt cell",

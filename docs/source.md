@@ -1064,15 +1064,15 @@ the running Bedrock.
    Init visits each entry once. For G programs it checks the executable,
    runtime digest, trailer and public asset coverage for each
    [blob manifest](source-build.md#executables-with-blob-constants).
-   For a `wchan int` root, init retains the union of those public
+   For either first cell, init retains the distinct reachable public
    assets in one [catalog](source-build.md#executables-with-blob-constants)
-   at the end of the slot's dependency list. The G first cell for a
-   structural startup record still needs the image to supply its blobs.
+   at the end of the slot's dependency list. A selection with no blob
+   constants needs no catalog.
    A content edge from the compiler must name the manifest's serving Source binary.
    Init rehashes the bytes already in the cache on a live source boot.
    A management boot can install them from its supplied image.
    Init copies the completed choices to the slot in discovery order.
-   Managed v4 retains the direct indexes in the approved header.
+   Version 4 retains the direct indexes in the approved header.
    Commit trial only with durable dependencies.
    On a [running verified desktop](running.md#boot-a-local-g-system),
    bind approval to the store identity, reviewed source hash and observed

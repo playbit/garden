@@ -16,7 +16,7 @@ from blobid import base58, blob_id  # noqa: E402
 BUILD = Path("_build")
 
 
-def exercise(tmp):
+def exercise(tmp, bootstrap):
     name = "assets" + uuid.uuid4().hex[:8]
     env = dict(os.environ, GARDEN_PROFILE=str(tmp))
     disk = tmp / "disk.img"
@@ -30,6 +30,10 @@ def exercise(tmp):
     font = Path("src/std/text/inter.ttf")
     system.write_text(f'const FONT str = blob "{base58(blob_id(font.read_bytes()))}"\n'
                       + system.read_text().replace("  let report", "  assert FONT.len == 78776\n  let report"))
+    if bootstrap:
+        system.write_text(system.read_text().replace(
+            "fn main ready wchan int", "type Startup = rec ready wchan int\nfn main boot Startup"
+        ).replace("try send ready 1", "try send boot.ready 1"))
     shutil.copyfile("src/sys/platform.g", tree / "platform.g")
     manifest = tmp / "ordinary.list"
     manifest.write_text("".join(row for row in (BUILD / "loader.list").read_text().splitlines(True)
@@ -54,7 +58,7 @@ def exercise(tmp):
         garden("src", "import", tree)
         return garden("src", "hash", "main", "system.main").split()[0]
 
-    def activate(root):
+    def activate(root, fallback=False):
         assert f"committed {root} to current" in garden("activate", root)
         pid = BUILD / (name + ".pid")
         until = time.monotonic() + 45
@@ -65,22 +69,42 @@ def exercise(tmp):
                 break
             assert time.monotonic() < until
             time.sleep(.05)
-        assert "current copied to good" in console.read_text(), console.read_text()[-1800:]
+        log = console.read_text()
+        if fallback:
+            assert log.count("bootstrap: no readiness") == 2 and "booting good" in log, log
+            assert "second panel checked" in log and "bootstrap: G root ready" in log, log
+        else:
+            assert "current copied to good" in log, log[-1800:]
 
     def direct(line="", *args, archive=tiny, image=disk):
         result = subprocess.run([BUILD / "vzrun", BUILD / "linux/Image", archive,
                                  "console=hvc0 driver_async_probe=virtio-pci " + line,
-                                 "256", "1", "disk=" + str(image), "timeout=30", *args],
+                                 "256" if archive == tiny else "1024", "1", "disk=" + str(image), "timeout=30", *args],
                                 env=dict(env, GARDEN_BUILD_PORT="0"), text=True,
                                 capture_output=True, timeout=60, check=True)
         return result.stdout + result.stderr
 
-    def ordinary(root, marker, previous=False):
+    def ordinary(root, marker, previous=False, slot="current"):
         log = direct("system=previous" if previous else "")
-        assert f"{root} in slot current" in log and marker in log, log
-        assert "init: G root ready" in log and "cell 11: exit 0:" in log, log
+        assert f"{root} in slot {slot}" in log and marker in log, log
+        owner = "bootstrap" if bootstrap else "init"
+        assert f"{owner}: G root ready" in log and "cell 11: exit 0:" in log, log
         assert ("current copied to good" in log) == previous and "cc-service:" not in log, log
         print(tiny.stat().st_size, marker, flush=True)
+
+    def remove_catalog():
+        # Fault a stopped copy. Only the injector receives a share.
+        missing = tmp / "missing.img"
+        subprocess.run(["cp", "-c", disk, missing], check=True)
+        target = tmp / "share/_build/apps"
+        target.mkdir(parents=True)
+        subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
+                        Path("tests/fixtures/boot-assets-missing.c").resolve(), tmp], check=True)
+        shutil.copyfile(tmp / "app.bin", target / "init.bin")
+        log = direct("share=garden first=0 -- /garden/_build/apps/init.bin", "share=" + str(tmp / "share"),
+                     archive=BUILD / "initramfs.cpio", image=missing)
+        assert "removed catalog" in log, log
+        return missing
 
     link.symlink_to(disk)
     try:
@@ -89,6 +113,15 @@ def exercise(tmp):
         assert a in garden("stage", a)
         activate(a)
         ordinary(a, "first edition")
+        if bootstrap:
+            # The full loader has this exact font. It cannot repair
+            # or replace an absent approved catalog on a cold boot.
+            missing = remove_catalog()
+            refused = direct(archive=BUILD / "initramfs.cpio", image=missing)
+            assert f"{a} in slot current" in refused and "first edition" not in refused, refused
+            assert "Initramfs unpacking failed" not in refused, refused
+            assert "bootstrap: cannot open selected program" in refused, refused
+            assert "G root ready" not in refused and "cell 11: exit 1:" in refused, refused
         manage()
         panel = tmp / "panel"
         data = bytes(range(256)) * 256
@@ -96,9 +129,14 @@ def exercise(tmp):
         assert blob_id(data) not in (BUILD / "system-assets").read_bytes()
         ident = base58(blob_id(data))
         child = tree / "child.g"
-        child.write_text(f'''const PANEL str = blob "{ident}"
+        # Both programs read the font. An unrelated missing blob in
+        # the same namespace must consume neither storage nor a slot.
+        unused = base58(blob_id(b"unused"))
+        child.write_text(f'''const UNUSED str = blob "{unused}"
+const FONT str = blob "{base58(blob_id(font.read_bytes()))}"
+const PANEL str = blob "{ident}"
 fn main report wchan int = {{
-  assert PANEL.len == 65536
+  assert FONT.len == 78776 && PANEL.len == 65536
   for i in 0..PANEL.len {{ assert int PANEL[i] == i % 256 }}
   write "second panel checked\\n"
   try send report 7
@@ -120,6 +158,23 @@ fn main report wchan int = {{
         garden("collect")
         activate(b)
         ordinary(b, "second panel checked")
+        if bootstrap:
+            # A new selection with no assets fails twice. Only good
+            # still needs the panel. Reopen it after collection.
+            manage()
+            system.write_text("""type Startup = rec ready wchan int
+fn main boot Startup = {
+  bedrock platform.BEDROCK
+  exit 0
+}
+""")
+            failed = import_root()
+            assert failed in garden("stage", failed)
+            garden("collect")
+            assert digest in garden("binaries")
+            activate(failed, fallback=True)
+            ordinary(b, "second panel checked", slot="good")
+            return
         ordinary(a, "first edition", previous=True)
 
         # Displace B from trial so only the previous receipt keeps it.
@@ -138,17 +193,7 @@ fn main report wchan int = {{
         ordinary(b, "second panel checked", previous=True)
         ordinary(a, "first edition", previous=True)
 
-        # Fault a stopped copy. Only the injector receives a share.
-        missing = tmp / "missing.img"
-        subprocess.run(["cp", "-c", disk, missing], check=True)
-        target = tmp / "share/_build/apps"
-        target.mkdir(parents=True)
-        subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
-                        Path("tests/fixtures/previous-assets-missing.c").resolve(), tmp], check=True)
-        shutil.copyfile(tmp / "app.bin", target / "init.bin")
-        log = direct("share=garden -- /garden/_build/apps/init.bin", "share=" + str(tmp / "share"),
-                     archive=BUILD / "initramfs.cpio", image=missing)
-        assert "removed catalog" in log, log
+        missing = remove_catalog()
         refused = direct("system=previous", image=missing)
         assert "boot dependency missing" in refused and "init: started G root" not in refused, refused
         log = direct(image=missing)
@@ -173,5 +218,6 @@ fn main report wchan int = {{
         link.unlink()
 
 
-with tempfile.TemporaryDirectory() as directory:
-    exercise(Path(directory))
+for bootstrap in (False, True):
+    with tempfile.TemporaryDirectory() as directory:
+        exercise(Path(directory), bootstrap)
