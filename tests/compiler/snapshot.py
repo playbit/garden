@@ -74,6 +74,15 @@ fn main = { let _ = sourceof helper }
 fn main = { let _ = sourceof helper }
 """)
         yield "ordinary", "probe.main", freeze(tree, "probe.main")
+        (tree / "std/atomic.g").write_text("""type T = rec v int
+fn load bytes str, off int -> T
+""")
+        (tree / "probe.g").write_text("""fn main = {
+  let _ = std.atomic.T { 1 }
+  let _ = std.atomic.load int "abcdefgh" 0
+}
+""")
+        yield "declaration", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
         yield "generic", "probe.main", freeze(tree, "probe.main")
@@ -267,6 +276,21 @@ def bad_bindings(peer):
                             (b"A B C D E F G H I", "more than 8 type parameters")):
         definition = b"\x01type Box " + letters + b" = rec v A\n"
         reject(reason, group(member(b"Box", definition)), definition)
+    for name, source, reason in (
+            (b"main", b"fn main = channel (@opt int)", "unresolved absolute reference"),
+            (b"int", b"fn int = arr 1 int", "expected an absolute source reference"),
+            (b"main", b"fn main m int = 1m", "expected an absolute unit name"),
+            (b"byte", b"const byte int = 1byte", "expected an absolute unit name")):
+        value = b"\x01" + source + b"\n"
+        reject(reason, group(member(name, value)), value)
+    record = b"\x01type R = rec x int\n"
+    rec_group = group(member(b"R", record))
+    consume = b"\x01fn consume r @R = 1\n"
+    consumer = group(member(b"consume", consume, (b"R", digest(rec_group))))
+    for braces in (b"{ }", b"{ x = 1 }"):
+        source = b"\x01fn main = @consume " + braces + b"\n"
+        entry = group(member(b"main", source, (b"consume", digest(consumer))))
+        reject("expected an explicit construction type", entry, source, consumer, consume, rec_group, record)
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
