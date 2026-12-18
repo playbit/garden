@@ -39,30 +39,24 @@ do not measure resident memory.
 | Study | Result | Decision |
 |---|---|---|
 | [Native instructions](measurements/flat-text.md) | Six private branches produced 12 matching pages between Home and Sketch, 13 with padding. Separate private allocations could increase this pair's reservation by 64 KiB. Padded glyph traversal was about 4% slower in two noisy runs. | Keep ordinary calls and flat placement. Defer split mappings, branch stubs and cross-program page matching. |
-| [Immutable data](measurements/linked-data.md) | Generated blobs removed 489,775 bytes from the mixed desktop's files including the catalog. The model predicts 488 KiB less backing versus about 315 KiB for sorted suffixes. | Convert generated tables at their source. Keep ordinary strings inline. |
+| [Immutable data](measurements/linked-data.md) | Generated blobs removed 489,775 bytes from the mixed desktop's files including the catalog. The model predicts 488 KiB less backing versus about 315 KiB for sorted suffixes. | Use [generated blobs](measurements/generated-ui-data.md). Keep ordinary strings inline. |
 | [Generated instructions](measurements/native-returns.md) | Sharing restores within larger frames removed 63,664 bytes from Home and 26,432 from QUIC. Sketch timing varied with the observer. | [Qualify the emitter change](native_compiler_plan.md#smaller-native-functions) against direct guest events. Address repeated generic code in G first. |
 
 ### Generated data
 
-Have the [Unicode generator](../tools/ui-assets/text-properties.py)
-write the five numeric tables directly. Keep the short ASCII path.
-Use fixed-width little-endian records and typed loads. Delete printable
-digit encoding, escaping, chunk dispatch and the matching decoders.
-The compositor needs only the property table. Keep the other tables
-independently reachable.
+The [Unicode generator](../tools/ui-assets/text-properties.py) writes
+five independent blobs of little-endian records. The compositor reaches
+only the property table. Its first 128 bytes hold ASCII line classes for
+direct lookup. The [icon generator](../tools/ui-assets/gen.swift) writes
+one byte per run with four bits of alpha and four of length minus one.
+See [generation and formats](../tools/ui-assets/README.md).
 
-Have the [icon generator](../tools/ui-assets/gen.swift) emit one blob
-of runs with four bits of alpha and four bits of length minus one.
-Retain the names, geometry and ink checks. Delete decimal parsing and
-the generated per-icon calls. [First use in the kit](scene.md#icons-on-first-use)
-controls when the expanded image exists.
-
-Use existing asset slots and retention. Include the exact bytes with
-the IDs when publishing a revision. Check all Unicode scalars, shaping,
-icon pixels, independent edits and reopening both versions offline.
-Count catalog copies as well as executable bytes. Adding all six assets
-to a World Text installation that uses none would waste 100,145 bytes.
-No automatic literal extraction or new system service is needed.
+Publish changed bytes with their new IDs. Each managed selection retains
+its own union of required assets. The general checkout and packaged
+loader also carry a public catalog. A dedicated installation can omit
+unused assets. [World Text and its GPU](measurements/generated-ui-data.md)
+run with only Inter and the outline shader. [First use in the kit](scene.md#icons-on-first-use)
+is a separate change to when the expanded image exists.
 
 ### Reuse between revisions
 
