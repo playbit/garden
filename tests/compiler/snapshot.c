@@ -113,18 +113,29 @@ static int manifest(struct graph* g) {
      * The same loaded unit has the same declaration indices. */
     if (graph_read_loaded(g, 1))
         return 0;
-    for (uint32_t i = 1; i < ck->def_count; i++) {
+    uint32_t declarations = ck->def_count;
+    bool     deferred = false;
+    for (uint32_t i = 1; i < declarations; i++) {
         if (!missing[i])
             continue;
-        if (ck->defs[i].kind != D_FN)
+        if (ck->defs[i].kind != D_FN || !fn_sig(ck, i) || ck->errors)
             return 0;
-        uint32_t type = type_plain(ck, fn_sig(ck, i));
-        if (ck->errors)
-            return 0;
-        char name[DEF_STR_MAX], sig[TYPE_STR_MAX];
-        ck->var_def = i;
-        printf("%s %u signature=%s\n", def_str(ck, i, name), missing[i], type_str(ck, type, sig));
-        ck->var_def = 0;
+        deferred = true;
+    }
+    if (deferred) {
+        check_structural(ck); /* also normalize the arguments of generic records */
+        for (uint32_t i = 1; i < declarations; i++) {
+            if (!missing[i])
+                continue;
+            char name[DEF_STR_MAX], sig[TYPE_STR_MAX];
+            ck->var_def = i;
+            printf(
+                "%s %u signature=%s\n",
+                def_str(ck, i, name),
+                missing[i],
+                type_str(ck, ck->defs[i].type, sig));
+            ck->var_def = 0;
+        }
     }
     return putchar(0) != EOF && !ferror(stdout);
 }

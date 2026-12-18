@@ -237,7 +237,7 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         }
         parse.Fixed => {
           f.kind = if lex.same word "arr" then Fixed else Bound
-          f.size = fold.count t s n.a 1
+          f.size = fold.count t s n.a (if t.pattern then 0 else 1)
           f.child = n.b
         }
         _ => fail t "expected a transferable type"

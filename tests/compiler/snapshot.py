@@ -450,12 +450,20 @@ fn named = { print "hi"; let _ = prog child }
             (tree / "prelude.g").write_text(f"""const PIN int = 3
 type Span = int
 type Position = point Span
-fn draft p Position = {{ }}
+type Box T = rec value T
+fn draft p Box Position = {{ }}
 fn printbool x T = {{ let _ = {expr} }}
 """)
             for entry in ("main", "named"):
                 name = "probe." + entry
                 yield f"deferred_{i}_{entry}", name, freeze(tree, name)
+        (tree / "prelude.g").write_text(f"""const N0 int = 1
+{chain}fn warm = {{ let _ = N0 }}
+fn draft x arr N63 byte = {{ }}
+fn printbool x T = {{ let _ = prog draft }}
+""")
+        (tree / "probe.g").write_text('fn main = { let _ = prog warm; print "hi" }\n')
+        yield "deferred_signature", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
