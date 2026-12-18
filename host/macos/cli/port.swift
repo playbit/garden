@@ -2017,6 +2017,26 @@ struct FirstFrame {
     }
 }
 
+// TREE is optional inspection of an already accepted launch. A broken
+// turn prevents further reads but cannot undo a result received during it.
+func observeStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool, name: String, wait: Double) throws
+    -> (frame: FirstFrame?, inspectionError: Failure?, end: Completion?) {
+    var frame: FirstFrame?
+    var inspectionError: Failure?
+    if client {
+        do {
+            frame = try firstFrame(c, seconds: 2, cell: cell, incarnation: incarnation)
+        } catch let error as Failure where wait > 0 {
+            inspectionError = error
+        }
+    }
+    var end: Completion?
+    if wait > 0 && (inspectionError?.lost != true || c.completion != nil) {
+        end = try waitCompleted(c, seconds: wait, cell: cell, incarnation: incarnation, name: name)
+    }
+    return (frame, inspectionError, end)
+}
+
 func firstFrame(_ c: Connection, seconds: Double, cell: UInt32, incarnation: UInt64) throws -> FirstFrame? {
     let start = DispatchTime.now().uptimeNanoseconds
     let deadline = start + UInt64(seconds * 1_000_000_000)

@@ -22,9 +22,10 @@ def receive(stream, expected):
 
 
 def check(listener, name, startup, frame):
+    client = frame != "none"
     request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                "params": {"name": "garden_start", "arguments": {
-                   "instance": name, "hash": "ab" * 32, "label": "quick", "wait": 1, "client": frame}}}
+                   "instance": name, "hash": "ab" * 32, "label": "quick", "wait": 1, "client": client}}}
     with subprocess.Popen([BUILD / "garden", "mcp"], cwd=ROOT, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as mcp:
         try:
@@ -35,20 +36,33 @@ def check(listener, name, startup, frame):
                 conn.settimeout(5)
                 conn.sendall(record(PONG, receive(stream, PING)))
                 start = receive(stream, START)
-                assert struct.unpack_from("<I", start, 32)[0] == 64 + int(frame)
+                assert struct.unpack_from("<I", start, 32)[0] == 64 + int(client)
                 current = (1 << 32) + 9
                 target = struct.pack("<IIQ", 4, 0, current)
                 fault = record(COMPLETED, target + struct.pack("<qQ", -2, not startup))
                 conn.sendall(record(STARTED, target) + record(DONE, struct.pack("<IIq", START, 0, 4)))
-                if frame:
+                if client:
                     assert receive(stream, 7) == b""  # TREE is already in flight.
-                    conn.sendall(record(104, bytes(128)) + fault + record(DONE, struct.pack("<IIq", 7, 0, 0)))
+                    if frame == "ok":
+                        conn.sendall(record(104, bytes(128)) + fault + record(DONE, struct.pack("<IIq", 7, 0, 0)))
+                    elif frame == "refused":
+                        conn.sendall(fault + record(DONE, struct.pack("<IIq", 7, 0, -1)))
+                    else:
+                        if frame == "closed":
+                            conn.sendall(fault)
+                        conn.shutdown(socket.SHUT_WR)
+                        assert stream.read(1) == b""  # MCP retired the broken connection.
                 else:
                     conn.sendall(fault)
                 output, _ = mcp.communicate(timeout=5)
             reply = next(r for r in map(json.loads, output.splitlines()) if r.get("id") == 1)
             end = reply["result"]["structuredContent"]
-            assert (end["cell"], end["incarnation"], end["code"]) == (4, current, -2), end
+            assert (end["cell"], end["incarnation"]) == (4, current), end
+            assert ("inspectionError" in end) == (frame in ("refused", "closed", "lost")), end
+            if frame == "lost":
+                assert end["outcomeUnknown"] and "code" not in end, end
+                return
+            assert end["code"] == -2, end
             assert end["start"] is startup, end
             assert end["how"] == ("faulted in its start" if startup else "faulted"), end
         finally:
@@ -65,8 +79,8 @@ if __name__ == "__main__":
             listener.listen()
             listener.settimeout(5)
             for startup in (True, False):
-                check(listener, name, startup, frame=True)
-                check(listener, name, startup, frame=False)
+                for frame in ("none", "ok", "refused", "closed", "lost"):
+                    check(listener, name, startup, frame)
             print("both fault phases after DONE and during TREE passed")
         finally:
             path.unlink()

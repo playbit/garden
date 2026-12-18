@@ -981,18 +981,19 @@ func graphSystemMain(_ c: Connection, at: String, root: [UInt8], leaf: String) t
 // A started cell's first frame, for a client, and its end within wait
 // seconds, added to the start's result.
 func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool, name: String, wait: Double, lines: [String], structured: [String: Any]) throws -> ToolResult {
-    // An abandoned wait cannot be reused on this held socket.
-    var outstanding = wait > 0
-    defer {
-        if outstanding {
-            held.removeValue(forKey: c.instance.name)
-            close(c.fd)
-        }
+    let result = try observeStart(c, cell: cell, incarnation: incarnation, client: client, name: name, wait: wait)
+    // Never reuse a stream with an unfinished TREE or an abandoned watch.
+    if result.inspectionError?.lost == true || (wait > 0 && result.end == nil) {
+        held.removeValue(forKey: c.instance.name)
+        close(c.fd)
     }
     var lines = lines
     var structured = structured
-    if client {
-        if let f = try firstFrame(c, seconds: 2, cell: cell, incarnation: incarnation) {
+    if let error = result.inspectionError {
+        lines.append("first-frame inspection failed: " + error.message)
+        structured["inspectionError"] = error.message
+    } else if client {
+        if let f = result.frame {
             lines.append(f.line)
             structured["first_frame"] = Int(f.frame)
             structured["first_frame_us"] = Int(f.us)
@@ -1002,13 +1003,13 @@ func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Boo
         }
     }
     if wait > 0 {
-        if let x = try waitCompleted(c, seconds: wait, cell: cell, incarnation: incarnation, name: name) {
-            outstanding = false
+        if let x = result.end {
             lines.append(x.line)
             structured["how"] = x.how
             structured["code"] = Int(x.code)
             structured["start"] = x.start
         } else {
+            structured["outcomeUnknown"] = true
             lines.append("outcome unknown for cell \(cell), incarnation \(incarnation), within \(wait) s")
         }
     }

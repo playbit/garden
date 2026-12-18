@@ -46,8 +46,8 @@ The comparison measures capacity and storage. It does not measure latency.
 
 ## Hello control
 
-One incognito guest boot on main at `6798b5232` and one after the change,
+One incognito guest boot on main at `6798b5232` and one after the guest change,
 one million operations each. Synchronous NOPs measured 5,062 and 2,867
-ns per round trip, batched NOPs 8 and 14 ns per operation. Other builds
-were active. These are smoke runs with no estimate of spread or speed
+ns per round trip, batched NOPs 8 and 14 ns per operation. After the client review fixes, another boot measured
+1,703 ns and 9 ns respectively. Other builds were active. These are smoke runs with no estimate of spread or speed
 change. The transport changes no ring, scheduling or mapping mechanism.

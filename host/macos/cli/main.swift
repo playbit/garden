@@ -260,11 +260,14 @@ func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: B
 // A started cell, for a client its first frame, and with -w its end if it
 // comes within the seconds.
 func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Bool, name: String) throws {
-    if client {
-        if let f = try firstFrame(c, seconds: 2, cell: cell, incarnation: incarnation) { say("garden: " + f.line) } else { say("garden: no frame with cell \(cell) in it within 2 s") }
+    let result = try observeStart(c, cell: cell, incarnation: incarnation, client: client, name: name, wait: watchSeconds)
+    if let error = result.inspectionError {
+        say("garden: first-frame inspection failed: " + error.message)
+    } else if client {
+        say("garden: " + (result.frame?.line ?? "no frame with cell \(cell) in it within 2 s"))
     }
     if watchSeconds > 0 {
-        if let x = try waitCompleted(c, seconds: watchSeconds, cell: cell, incarnation: incarnation, name: name) {
+        if let x = result.end {
             say("garden: " + x.line)
         } else {
             say("garden: cell \(cell), incarnation \(incarnation): outcome unknown")
