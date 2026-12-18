@@ -398,6 +398,10 @@ def output(log, expected, main_bounds=None, *, control=False):
         "child: 42": (2, 3),
         "words: 42": (2,),
         "single: ok": (2,),
+        "channel_cancel: ok": (2, 2, 2, 6, 6, 8, 8, 8, 9, 11, 8, 12) if control else
+                              (2, 2, 2, 21, 21, 14, 14, 14, 15, 17, 14, 18),
+        "select_send: buffered": (2, 2, 5, 6, 9, 10, 12, 13) if control else
+                                 (9, 9, 4, 12, 15, 16, 19, 20),
         "select receivers: 19 23": (2,),
         "selected ends: 19 23": (3,),
         "linked argument: ok": (2,),
@@ -487,7 +491,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                     assert end[2] == child_ends[i], text
                 elif expected[0].startswith("cells: buffered") and seen[i] == 6:
                     assert end[2] is None, text
-                elif expected[0].startswith(("raw_reply:", "lend ok")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif expected[0].startswith(("raw_reply:", "channel_cancel:", "select_send:", "lend ok")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts in (("chess", "chess2"), ("vault",)):
                     assert end[2] is None, text
@@ -503,7 +507,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         # Each can finish first or be stopped by the parent exit.
         if expected[0].startswith("cells: buffered"):
             assert all(seen[i] in (17, 18, 19) for i in live.values()), text
-        if starts in (("chess", "chess2"), ("vault",)) or expected[0].startswith(("raw_reply:", "cells: buffered", "lend ok")):
+        if starts in (("chess", "chess2"), ("vault",)) or expected[0].startswith(("raw_reply:", "channel_cancel:", "select_send:", "cells: buffered", "lend ok")):
             # Stops can be logged before or after the parent's exit.
             stopped = re.findall(r"^bedrock: cell (\d+): stopped$", rest, re.M)
             assert sorted(live) == sorted(stopped), rest
@@ -695,6 +699,8 @@ def run(compile):
     required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
     required.update(("src.tests.fetch.main", "src.tests.channel_private.main"))
+    required.update(("src.tests.channel_cancel.main", "src.tests.select_send.main",
+                     "src.tests.scene_surface.main", "src.sys.llm.main"))
     required.update(("src.tests.lend.main", "src.tests.queued_wait.main"))
     required.update(("src.tests.cell_wait.main", "src.tests.timer.main", "src.tests.lend_bench.main"))
     required.update(("lang.build_select", "lang.build_until"))

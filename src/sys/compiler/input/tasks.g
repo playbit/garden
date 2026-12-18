@@ -37,7 +37,7 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
   if !layout.valid t ty then return false
   if ty == CAP then {
     slots[0] = x.imm / TYPE_RADIX
-    return (x.id == SEND_RECORD || x.id == RECV_RECORD) && slots[0] >= 1 && slots[0] <= 3
+    return (x.id == POST_RECORD || x.id == SEND_RECORD || x.id == RECV_RECORD) && slots[0] >= 1 && slots[0] <= 3
   }
   let item = t.types[ty]
   if item.kind != layout.RECORD || item.size <= 0 || item.size > 4000 then return false
@@ -202,19 +202,19 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     let pair = t.types[x.ty]
     return pair.kind == layout.RECORD && pair.count == 2 && t.fields[pair.first].ty == CAP && t.fields[pair.first + 1].ty == CAP && pop s INT
   }
-  if x.id == SEND_RECORD || x.id == RECV_RECORD || x.id == SELECT_RECORD || x.id >= RECV_FLAT && x.id <= SEND_PACKED then {
+  if x.id == POST_RECORD || x.id == SEND_RECORD || x.id == RECV_RECORD || x.id == SELECT_RECORD || x.id >= RECV_FLAT && x.id <= SEND_PACKED then {
     let ty = x.imm % TYPE_RADIX
     if !layout.valid t ty then return false
     let payload = t.types[ty]
-    if x.id == SELECT_RECORD && payload.kind != layout.RECORD then return false
-    if payload.flat && (x.id == SEND_RECORD || x.id == RECV_FLAT || x.id == SELECT_RECORD) then {
+    if x.id == SELECT_RECORD && ty != BOOL && payload.kind != layout.RECORD then return false
+    if payload.flat && (x.id == POST_RECORD || x.id == SEND_RECORD || x.id == RECV_FLAT || x.id == SELECT_RECORD) then {
       if x.imm != ty || layout.dynamic t ty || !layout.aggregate t ty && !scalar ty || payload.size < 1 || payload.size > 4000 then return false
     } else {
       var slots = arr MESSAGE_FIELDS int
       if x.id == RECV_FLAT || !fields t x slots then return false
     }
     if x.id == SELECT_RECORD then return x.ty == UNIT && pop s ty && pop s CAP
-    if x.id == SEND_RECORD || x.id == SEND_PACKED then return x.ty == BOOL && pop s ty && pop s CAP
+    if x.id == POST_RECORD || x.id == SEND_RECORD || x.id == SEND_PACKED then return x.ty == BOOL && pop s ty && pop s CAP
     if x.id == RECV_FLAT || x.id == RECV_TYPED then {
       if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
       s.height = s.height - 1
@@ -234,6 +234,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == YIELD_TASK then return x.ty == UNIT && x.imm == 0
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
+  if x.id == SELECT_BYTES then return x.ty == UNIT && layout.valid t x.imm && t.types[x.imm].kind == layout.SIZED && layout.element t x.imm == BYTE && pop s x.imm && pop s CAP
   if x.id == SELECT_END then return x.ty == UNIT && x.imm >= 1 && x.imm <= 3 && pop s CAP && pop s CAP
   if x.id == SELECT_TYPED then return x.ty == UNIT && x.imm >= 1 && x.imm <= 1 + STACKS && pop s CAP
   if x.id == SELECT_RECV || x.id == SELECT_CELL || x.id == SELECT_CAP then return x.ty == UNIT && x.imm == 1 && pop s CAP
@@ -246,6 +247,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   let item = t.types[x.ty]
   if item.kind != layout.RECORD || item.count != 2 then return false
   if x.id == WAIT_TASK && t.fields[item.first].ty == BOOL && fixed_result t t.fields[item.first + 1].ty then return pop s CAP
+  if x.id == WAIT_TASK && item.size == 2 then return t.fields[item.first].ty == BOOL && t.fields[item.first + 1].ty == BOOL && pop s CAP
   if item.size != 16 then return false
   let a = t.fields[item.first].ty
   let b = t.fields[item.first + 1].ty
@@ -315,7 +317,7 @@ fn sequence s ref Check, data str, i int, x Op -> bool = {
   } else if id == SELECT_RECORD || id == SELECT_SIZED then {
     if !s.single || s.offers != 2 || s.level != s.depth then return false
     s.offers = 1
-  } else if id >= SELECT_CELL && id <= SELECT_CAP || id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {
+  } else if id == SELECT_BYTES || id >= SELECT_CELL && id <= SELECT_CAP || id >= SELECT_RECV && id <= SELECT_WAIT || id == SELECT_TYPED then {
     if s.offers == 0 || s.level != s.depth || id == SELECT_WAIT != (s.offers == 1) then return false
     s.offers = s.offers - 1
     s.selected = s.offers == 0

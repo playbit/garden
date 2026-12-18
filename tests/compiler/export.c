@@ -196,6 +196,8 @@ enum intrinsic {
     SELECT_END,
     SELECT_CAP,
     SELECT_SIZED,
+    POST_RECORD = 121,
+    SELECT_BYTES,
     RECORD_MOUNT = 125,
     RECORD_STAGE,
     RECORD_EDIT,
@@ -463,7 +465,7 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
                      ? CAP
                      : UNSUPPORTED;
         }
-        return result == TY_UNIT || result == TY_INT || item->kind == TY_CELL
+        return result == TY_UNIT || result == TY_INT || result == TY_BOOL || item->kind == TY_CELL
                     || item->kind == TY_ARR || (item->kind == TY_OPT && item->a == TY_INT)
                  ? CAP
                  : UNSUPPORTED;
@@ -1878,6 +1880,13 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return record(w, e, BUILTIN, UNIT, YIELD_TASK, 0);
     if (!strcmp(name, "sendraw"))
         return send_raw(w, e);
+    if (!strcmp(name, "std.mailbox.post")) {
+        uint32_t t = ck->ntype[e->b], elem = ck->types[t].a;
+        uint32_t value = nodes[e->b].next;
+        return ck->types[t].kind == TY_WCHAN && !slice_message(w->st, elem) && expression(w, e->b)
+            && expression(w, value) && transfer(w, value)
+            && record_message(w, e, elem, type, POST_RECORD);
+    }
     if (!strcmp(name, "send") || !strcmp(name, "recv")) {
         uint32_t t = ck->ntype[e->b];
         bool     send = !strcmp(name, "send");
@@ -2895,13 +2904,14 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             && (dest && ck->ntype[first->c] != TY_NEVER
                     ? place_value(w, first->c, dest)
                     : branch_value(w, first->c, ck->ntype[e - nodes]));
-    bool     fallback = false;
-    uint32_t count = 0;
-    uint32_t received[FN_PARAMS_MAX] = { 0 };
-    uint32_t heads[FN_PARAMS_MAX];
-    uint32_t offers[FN_PARAMS_MAX];
-    uint8_t  ends[FN_PARAMS_MAX] = { 0 };
-    uint32_t payload = 0;
+    bool      fallback = false;
+    uint32_t  count = 0;
+    uint32_t  received[FN_PARAMS_MAX] = { 0 };
+    uint32_t  heads[FN_PARAMS_MAX];
+    uint32_t  offers[FN_PARAMS_MAX];
+    uint8_t   ends[FN_PARAMS_MAX] = { 0 };
+    enum kind chunks[FN_PARAMS_MAX] = { 0 };
+    uint32_t  payload = 0;
     for (uint32_t c = e->a; c; c = nodes[c].next) {
         const struct node* a = &nodes[c];
         if (!a->a) {
@@ -2937,7 +2947,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 k == TY_CAP && ck->types[ck->types[inner].a].a == CAP_MEMORY
                 && !is_lent(w->st, a->b))
                 ends[count] = 3;
-            else if (k == TY_REC || sized_message(w, ck->types[inner].a))
+            else if (byte_message(ck, ck->types[inner].a))
+                chunks[count] = wire_type(w, ck->types[inner].a);
+            else if (k == TY_REC || k == TY_BOOL || sized_message(w, ck->types[inner].a))
                 payload = ck->types[inner].a;
             else
                 return false;
@@ -3007,7 +3019,16 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 return false;
             break;
         }
-        if (a->b && !record(w, a, LOCAL, ends[count] ? CAP : INT, offers[count], 0))
+        if (a->b
+            && !record(
+                w,
+                a,
+                LOCAL,
+                chunks[count] ? chunks[count]
+                : ends[count] ? CAP
+                              : INT,
+                offers[count],
+                0))
             return false;
         enum intrinsic op =
             until                         ? SELECT_UNTIL
@@ -3023,6 +3044,10 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             if (!dest)
                 return false;
             meta += dest;
+        }
+        if (chunks[count]) {
+            op = SELECT_BYTES;
+            meta = chunks[count];
         }
         if (!record(w, a, BUILTIN, UNIT, op, meta))
             return false;

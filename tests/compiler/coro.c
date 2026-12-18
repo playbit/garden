@@ -29,6 +29,8 @@ enum state {
     WAIT_LOAN,
     DONE
 };
+/* Neither value can denote a local handle (nonzero generation). */
+enum { REFUSED = -1, BYTES = -2 };
 struct offer {
     int64_t  h;
     uint64_t word;
@@ -1101,7 +1103,9 @@ struct ends app_wire_channel(int64_t depth) {
  * its last waiter leaves, e.g. because another arm of a select won.
  * A message posted before withdrawal is saved for the next receive. */
 static bool pulls(void) {
-    bool need[CO_CHANNELS_MAX + 1] = { 0 }, external = false;
+    bool     need[CO_CHANNELS_MAX + 1] = { 0 }, external = false;
+    uint8_t  order[CO_CHANNELS_MAX];
+    uint32_t count = 0;
     for (uint32_t id = waiting.first; id; id = tasks[id].next) {
         const struct task* t = &tasks[id];
         for (uint32_t j = 0; j < t->count; ++j) {
@@ -1113,19 +1117,34 @@ static bool pulls(void) {
             uint32_t i = index_of(h);
             if (channels[i].shared)
                 external = true;
-            if (kind_of(h) == RX)
+            if (kind_of(h) == RX && channels[i].rx && !need[i]) {
                 need[i] = true;
+                order[count++] = (uint8_t)i;
+            }
         }
     }
     for (uint32_t i = 1; i <= CO_CHANNELS_MAX; ++i) {
         struct channel* ch = &channels[i];
-        if (!ch->rx || ch->closed || need[i] == ch->credit)
+        if (!ch->rx || !ch->credit || need[i])
             continue;
-        int64_t r = hcall_flags(
-            SYS_OP_MSG_RECV, need[i] ? 0 : SYS_RECV_CANCEL, ch->rx, need[i] ? 1 : 0, 0, 0, 0, 0);
+        int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, ch->rx, 1, 0, 0, 0, 0);
+        if (r < 0)
+            fail("recv: Bedrock refused to cancel a pull\n");
+        /* Zero means a delivery is already in our completion queue. */
+        ch->credit = !r;
+    }
+    /* A returned alias shares the receiver, not its authority. Retire
+     * lost demand before assigning its credit to the oldest waiter. */
+    for (uint32_t i = 0; i < count; ++i) {
+        struct channel* ch = &channels[order[i]];
+        if (ch->closed || ch->credit)
+            continue;
+        int64_t r = hcall(SYS_OP_MSG_RECV, ch->rx, 1, 0, 0, 0, 0);
+        if (r == SYS_E_BUSY)
+            continue; /* An earlier alias owns the pull. */
         if (r < 0 && r != SYS_E_CLOSED)
             fail("recv: Bedrock refused a pull\n");
-        ch->credit = need[i];
+        ch->credit = true;
     }
     return external;
 }
@@ -1477,7 +1496,7 @@ void app_select_end(int64_t h, int64_t end, uint32_t role) {
     if (ch->tx) {
         gift = role == 3 ? end : stage(end, role, &moved);
         if (gift <= 0)
-            gift = -1; /* Terminal refusal. No ownership remains. */
+            gift = REFUSED; /* Terminal refusal. No ownership remains. */
     } else
         ch->endpoints = true;
     offer(h, (uint64_t)end);
@@ -1507,6 +1526,41 @@ static int try_end(struct offer a) {
     return 1;
 }
 
+/* The evaluated array lives on the sender's checked data stack.
+ * ROOM retries inspect that same value and never re-run the operand. */
+void app_select_bytes(int64_t h, const uint64_t* src) {
+    offer(h, (uintptr_t)src);
+    struct task* me = &tasks[current];
+    me->offers[me->filled - 1].gift = BYTES;
+}
+
+static int try_bytes(struct offer a) {
+    struct channel* ch = channel_of(a.h, TX);
+    const uint64_t* src = (const uint64_t*)(uintptr_t)a.word;
+    if (!ch || *src > SYS_MSG_MAX)
+        return 0;
+    if (ch->size == ARRAY_SIZE)
+        return try_send(a.h, a.word, true);
+    cell_assert(ch->tx);
+    static uint8_t bytes[SYS_MSG_MAX];
+    memcpy(bytes, src + 1, *src);
+    int64_t r = cell_msg_send(
+        ch->tx,
+        *src ? bytes : NULL,
+        *src,
+        NULL,
+        0,
+        SYS_MSG_NOW | (tasks[current].fallback ? 0 : SYS_MSG_ROOM));
+    if (r == SYS_E_FULL || r == SYS_E_AGAIN)
+        return -1;
+    if (!r) {
+        notices();
+        (void)pulls();
+        return 1;
+    }
+    return 0;
+}
+
 static int64_t choose(void) {
     struct task* me = &tasks[current];
     cell_assert(me->filled == me->count);
@@ -1534,7 +1588,9 @@ static int64_t choose(void) {
                 status = take_cell((uint64_t)a.h, &me->word);
             else if (a.gift > 0)
                 status = try_end(a);
-            else if (a.gift == -1)
+            else if (a.gift == BYTES)
+                status = try_bytes(a);
+            else if (a.gift == REFUSED)
                 status = 0;
             else if (kind_of(a.h) == TX)
                 status = try_send(a.h, a.word, true);
@@ -1568,7 +1624,7 @@ int64_t app_select_wait(void) {
     struct task* me = &tasks[current];
     if (!me->recorded)
         for (uint32_t j = 0; j < me->count; ++j)
-            if (me->offers[j].gift && me->offers[j].gift != -1
+            if (me->offers[j].gift && me->offers[j].gift != REFUSED && me->offers[j].gift != BYTES
                 && !(chosen == j + 1 && me->accepted))
                 cell_assert(app_cap_drop(me->offers[j].gift));
     return chosen;
@@ -2114,8 +2170,10 @@ static void retire_ends(struct channel* ch, const uint8_t* src) {
     }
 }
 
+enum delivery { BLOCK, CHOICE, POST };
+
 static int64_t send_record(
-    bool                 select,
+    enum delivery        mode,
     int64_t              h,
     const uint8_t*       src,
     uint32_t             size,
@@ -2130,13 +2188,16 @@ static int64_t send_record(
     uint32_t                     generation[SYS_MSG_CAPS] = { 0 };
     uint16_t                     fields[MESSAGE_FIELDS];
     struct channel*              ch = channel_of(h, TX);
-    if (ch && !ch->tx && !ch->size && size == 8 && lo >= 1 && lo <= 3 && !hi) {
+    bool                         select = mode == CHOICE;
+    if (ch && !ch->tx && !ch->size && size == 8 && lo <= 3 && !hi) {
         uint64_t value;
         memcpy(&value, src, sizeof value);
+        if (!lo)
+            return try_send(h, value, true) == 1;
         if (lo == 3 && (int64_t)value <= 0)
             return 0; /* A private queue cannot admit a Memory loan. */
         ch->endpoints = true;
-        if (app_send(h, value))
+        if (mode == POST ? try_send(h, value, true) == 1 : app_send(h, value))
             return 1;
         if (!app_cap_drop((int64_t)value))
             fail("send: invalid queued endpoint\n");
@@ -2177,9 +2238,11 @@ static int64_t send_record(
         }
         cell_assert(size == ch->size);
         int64_t result;
-        if (select) {
+        if (mode != BLOCK) {
             result = try_send(h, (uintptr_t)src, true);
-            if (result < 0 && !tasks[current].fallback)
+            if (mode == POST)
+                result = result == 1;
+            else if (result < 0 && !tasks[current].fallback)
                 result = park(h, SELECT, (uintptr_t)src);
         } else
             result = app_fixed_send(h, src, size);
@@ -2233,13 +2296,16 @@ static int64_t send_record(
         for (int i = 0; i < count; ++i)
             memset(bytes + (fields[i] & ~7u), 0, 8);
         memcpy(caps, staged, count * sizeof(*staged));
+        if (mode == POST)
+            notices();
         int64_t r = cell_msg_send_attached(
             ch->tx,
             n ? bytes : NULL,
             (uint32_t)n,
             count ? caps : NULL,
             count,
-            select         ? SYS_MSG_NOW | SYS_MSG_ROOM
+            mode == POST   ? 0
+            : select       ? SYS_MSG_NOW | SYS_MSG_ROOM
             : me->canceled ? SYS_MSG_NOW
                            : SYS_MSG_ROOM | SYS_MSG_OFFER);
         if (select && r == SYS_E_AGAIN) {
@@ -2260,12 +2326,22 @@ static int64_t send_record(
                 if (moved[i] && moved[i]->generation == generation[i])
                     moved[i]->shared = true;
             }
-            if (!r)
+            if (!r) {
+                /* Before the next poll, retire the other credits
+                 * of any select that took this message. */
+                notices();
+                (void)pulls();
                 return 1;
+            }
+            if (mode == POST) {
+                cell_assert(pending_count < SYS_SENDS_PENDING_MAX);
+                pending[pending_count++] = (uint64_t)r;
+                return 1;
+            }
             me->seq = (uint64_t)r;
             return park(h, SENDING, 0);
         }
-        if (r != SYS_E_AGAIN || me->canceled)
+        if (mode == POST || r != SYS_E_AGAIN || me->canceled)
             break;
         me->retry = false;
         (void)park(h, SENDING, 0);
@@ -2290,7 +2366,7 @@ void app_select_record(
     uint32_t             type) {
     struct task* me = &tasks[current];
     cell_assert(me->count == 1 && !me->filled);
-    int64_t status = send_record(true, h, src, size, lo, hi, table, type);
+    int64_t status = send_record(CHOICE, h, src, size, lo, hi, table, type);
     me->accepted = status == 1;
     me->chosen = status >= 0;
     me->recorded = true;
@@ -2305,7 +2381,11 @@ int64_t app_send_packed(
     uint64_t             hi,
     const struct layout* table,
     uint32_t             type) {
-    return send_record(false, h, src, size, lo, hi, table, type);
+    return send_record(BLOCK, h, src, size, lo, hi, table, type);
+}
+
+int64_t app_post_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {
+    return send_record(POST, h, src, size, lo, hi, NULL, 0);
 }
 
 int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t lo, uint64_t hi) {

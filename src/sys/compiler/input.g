@@ -196,6 +196,8 @@ const SELECT_CELL int = 117
 const SELECT_END int = 118
 const SELECT_CAP int = 119
 const SELECT_SIZED int = 120
+const POST_RECORD int = 121
+const SELECT_BYTES int = 122
 const SEND_ARRAY int = 147
 const RECV_ARRAY int = 148
 
@@ -470,7 +472,7 @@ fn boundary s ref Check, op Op -> bool = {
 -- Consume them in that same order and reject interleaved operations.
 fn builtin s ref Check, x Op, p ref Program -> bool = {
   let id = x.id
-  if id == SEND_ARRAY || id == RECV_ARRAY || id >= SELECT_CELL && id <= SELECT_SIZED || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL || id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_TYPED then {
+  if id == SEND_ARRAY || id == RECV_ARRAY || id >= SELECT_CELL && id <= SELECT_BYTES || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL || id >= SEND_RECORD && id <= SELECT_RECORD || id == WAIT_CELL || id == ARRAY_CHANNEL || id == FIXED_CHANNEL || id == WIRE_CHANNEL || id >= YIELD_TASK && id <= RECV_WORD || id >= SELECT_START && id <= SELECT_TYPED then {
     if id == WAIT_TASK && p.table.types[x.ty].pack == layout.OPTIONAL_PACK then {
       let payload = p.table.fields[p.table.types[x.ty].first + 1].ty
       if !tasks.words p.table payload || !backs p s.entry x.ty x.imm || !pop s CAP then return false
@@ -746,7 +748,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
     if op == SPAWN then {
       if x.id == 1 || ty != CAP || sig.n > sig.destinations.len then return false
       var slots = sig.n + (if layout.aggregate p.table sig.result then 1 else 0)
-      if sig.result != INT && sig.result != UNIT && sig.result != CAP && !tasks.fixed_result p.table sig.result then {
+      if sig.result != INT && sig.result != BOOL && sig.result != UNIT && sig.result != CAP && !tasks.fixed_result p.table sig.result then {
         let result = p.table.types[sig.result]
         if sig.stacks == 0 || result.kind != layout.SIZED && !tasks.packed p.table sig.result && (!tasks.words p.table sig.result || result.parts > sig.stacks / 256) then return false
       }

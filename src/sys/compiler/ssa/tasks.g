@@ -252,7 +252,7 @@ fn message f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   }
   if !p.table.types[op.imm % input.TYPE_RADIX].flat && !input.tasks.fields p.table op slots then return false
   var dst = 0
-  if op.id == input.SEND_RECORD && input.wordvalue (op.imm % input.TYPE_RADIX) then {
+  if (op.id == input.POST_RECORD || op.id == input.SELECT_RECORD || op.id == input.SEND_RECORD) && input.wordvalue (op.imm % input.TYPE_RADIX) then {
     let value = take s
     let tmp = aggregate.slot f s p.table.types[op.imm % input.TYPE_RADIX].size
     aggregate.store_value f s tmp value
@@ -355,6 +355,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s dst
     return true
   }
+  if op.id == input.SELECT_BYTES then return invoke f s symbol 2 input.UNIT
   if op.id == input.SELECT_END then {
     put s (aggregate.literal f s op.imm)
     return invoke f s symbol 3 input.UNIT
@@ -411,6 +412,9 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     if op.id == input.WAIT_TASK then put s (aggregate.literal f s 0)
     if !invoke f s symbol (if op.id == input.WAIT_TASK then 3 else op.imm + 1) BOOL then return false
     aggregate.store_value f s dst (take s)
+    if op.id == input.WAIT_TASK && p.table.types[op.ty].size == 2 then {
+      aggregate.store_value f s (aggregate.address f s dst 1) (aggregate.read f s payload BOOL)
+    }
   }
   put s dst
   true
