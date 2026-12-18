@@ -22,12 +22,13 @@ def freeze(tree, name):
 
 
 def unpack(data):
+    boot, data = data[:32], data[32:]
     bindings, data = data.split(b"\0", 1)
     expected = {}
     for line in bindings.splitlines():
         member, offset, target = line.split()
         expected[member, int(offset)] = target
-    return data[:32], data[32:], expected
+    return data[:32], data[32:], expected, boot
 
 
 def fixtures():
@@ -83,6 +84,30 @@ fn load bytes str, off int -> T
 }
 """)
         yield "declaration", "probe.main", freeze(tree, "probe.main")
+        for label, source in (
+                ("recursive", "type Job = rec next wchan Job, id int\nfn main rx rchan Job = { }"),
+                ("mutual", """type One = rec next wchan Two, id int
+type Two = rec prev rchan One, id int
+fn main rx rchan One = { }"""),
+                ("specialized", """type Pair A B = rec one A, two B
+type Check = rec x Pair byte u32, y Pair u32 byte
+fn main rx rchan Check = { }"""),
+                ("nested", "type Job = rec x prog cap prog int, y cap prog0\nfn main input Job = { }"),
+                ("tags", "type Flag = enum#u64 A#0 | B#0xffffffffffffffff\nfn main x packed Flag = { }"),
+                ("tagged", "type Tag = enum#u16 A#4 x int | B#6 y byte | C#0\nfn main rx rchan Tag = { }"),
+                ("enum", "type Msg = enum A x int | B y u32 | C\nfn main rx rchan Msg = { }"),
+                ("counts", """const N int = 32
+type Stamp = u64
+type Job = rec id Stamp, x arr N byte, y buffer N byte
+fn main input Job = { }""")):
+            (tree / "probe.g").write_text(source + "\n")
+            yield label, "probe.main", freeze(tree, "probe.main")
+        # 128 records and 128 program signatures form a single boot
+        # component with two pairs of structurally equivalent classes.
+        fields = ", ".join(f"x{i} prog R{i}" for i in range(127))
+        back = "".join(f"type R{i} = rec back prog All\n" for i in range(127))
+        (tree / "probe.g").write_text(f"type All = rec {fields}\n{back}fn main rx rchan All = {{ }}\n")
+        yield "large", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
         yield "generic", "probe.main", freeze(tree, "probe.main")
@@ -100,9 +125,14 @@ def records(data):
     assert pos == len(data)
 
 
-def compare(peer, root, data, name, expected_refs=None):
+def compare(peer, root, data, name, expected_refs=None, boot=None):
     limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
-    result = test.exchange(peer, b"\xff" * 4 + root + data, limit)
+    op = 0xffffffff if boot is None else 0xfffffffd
+    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 32)
+    actual = result[-32:]
+    result = result[:-32]
+    if boot is not None:
+        assert boot == actual, (name, boot.hex(), actual.hex())
     entry, tokens, total = struct.unpack_from("<III", result)
     links = 12 + total * 100
     rows = list(struct.iter_unpack("<9I32s32s", result[12:links]))
@@ -306,16 +336,16 @@ def bad_bindings(peer):
 def check(peer, cases):
     bad_bindings(peer)
     namespace_limits(peer)
-    for key, name, (root, data, expected) in cases:
-        compare(peer, root, data, name, expected)
+    for key, name, (root, data, expected, boot) in cases:
+        compare(peer, root, data, name, expected, boot)
         if key == "cycle":
             sequence = [obj for _, obj in records(data)]
-            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name, expected)
+            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name, expected, boot)
             selector = sequence[0][:-4] + struct.pack("<I", 2)
             test.exchange(peer, b"\xff" * 4 + digest(selector) + lex.unit(selector, *sequence[1:]),
                           0, "bad source index")
     assert cases[0][2][0] != cases[1][2][0]
-    root, data, _ = cases[0][2]
+    root, data, _, _ = cases[0][2]
     first = next(records(data))[1]
     for bad, reason in ((data[:2], "truncated"), (data[:-1], "length"),
                         (lex.unit(first), "missing source"), (data + lex.unit(first), "duplicate"),
@@ -371,7 +401,7 @@ if __name__ == "__main__":
         def run(peer):
             check(peer, cases)
             for path in paths:
-                root, data, expected = unpack(path.read_bytes())
-                compare(peer, root, data, path.name, expected)
+                root, data, expected, boot = unpack(path.read_bytes())
+                compare(peer, root, data, path.name, expected, boot)
 
         lex.main(run)

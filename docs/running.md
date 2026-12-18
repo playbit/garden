@@ -1442,7 +1442,10 @@ connected. Resolve names independently in G and compare every global
 and local binding by member and byte offset with the C graph reader.
 Reject missing and extra edges, including a different set of the same
 size. Add `--programs` to check all Garden entry points from the native
-suite, freezing each closure once for both builds.
+suite, freezing each closure once for both builds. For N8.3 also
+compare the structural boot hash with the host for each program.
+Include concrete generic records, channel and Program cycles up to
+256 hash nodes, explicit tags and nested Program capabilities.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,

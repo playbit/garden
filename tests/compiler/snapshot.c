@@ -1,7 +1,9 @@
 /* Freeze the existing Source pack records in one graph read transaction.
- * Write the binding oracle, pinned source identity and complete PACK payload. */
+ * Write the structural boot hash, binding oracle, pinned source identity and complete PACK payload.
+ */
 #include "lang/graph_in.h"
 #include "lang/share.h"
+#include "lang/hash.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,6 +70,11 @@ static int pack(struct graph* g, const char* name) {
     char                   entry[DEF_STR_MAX];
     struct share_inventory inv;
     if (!graph_begin(g) || share_walk(g, root, &inv, entry) != SHARE_OK || strcmp(entry, name))
+        return graph_end(g, 1);
+    uint8_t  boot[32];
+    uint32_t type = type_plain(g->ck, program_arg(g->ck, g->ck->root));
+    if (hash_boot_type((void*)g->passes, g->ck, type, boot) != HASH_OK
+        || fwrite(boot, 1, sizeof boot, stdout) != sizeof boot)
         return graph_end(g, 1);
     if (!bindings(g) || fwrite(root, 1, sizeof root, stdout) != sizeof root)
         return graph_end(g, 1);

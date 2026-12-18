@@ -43,7 +43,7 @@ fn check data str, tx wchan arr byte = {
 
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
-fn packed_source input str, tx wchan arr byte = {
+fn packed_source input str, program bool, tx wchan arr byte = {
   use sys.compiler.parse sys.compiler sys.compiler.snapshot
   var s = snapshot.create ()
   let data = input[32..input.len]
@@ -77,11 +77,21 @@ fn packed_source input str, tx wchan arr byte = {
     sendbytes (clone tx) issue
     return
   }
+  var boot = arr 32 byte
+  if program then {
+    var types = compiler.types.Table { }
+    var tree = compiler.types.Source { source, parser.nodes[0..parser.nodes.len], s.definitions[0..s.definitions.len], scope.refs[0..u.tokens.len] }
+    boot = compiler.boot.digest types tree s.definitions[s.root].node
+    if types.error.len != 0 then {
+      sendbytes (clone tx) types.error[0..types.error.len]
+      return
+    }
+  }
   try send tx (copy header[0..4])
   let links = 12 + 100 * s.definitions.len
   let spans = links + 4 * bindings.edges.len
   let base = spans + 16 * u.tokens.len
-  let size = base + 28 * parser.nodes.len
+  let size = base + 28 * parser.nodes.len + 32
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
   store out 0 (u32 s.root)
@@ -115,6 +125,7 @@ fn packed_source input str, tx wchan arr byte = {
     store out (j + 12) scope.refs[i]
   }
   nodes parser out base
+  for i in 0..32 { out[size - 32 + i] = boot[i] }
   sendbytes tx out[0..size]
 }
 
@@ -190,7 +201,8 @@ fn main port cap Mailbox = {
     let frozen = clone mem
     drop mem
     let bytes = map slice byte frozen
-    if n >= 36 && load u32 bytes 0 == 0xffffffff then packed_source bytes[4..n] (clone tx) else if n >= 4 && load u32 bytes 0 == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
+    let op = if n >= 4 then load u32 bytes 0 else u32 0
+    if n >= 36 && (op == 0xffffffff || op == 0xfffffffd) then packed_source bytes[4..n] (op == 0xfffffffd) (clone tx) else if op == 0xfffffffe then syntax bytes[4..n] (clone tx) else check bytes[0..n] (clone tx)
   }
   print "compiler: done\n"
 }
