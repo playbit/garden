@@ -29,9 +29,10 @@ in the initramfs. Their samples are separate from the comparisons.
 
 The scanner could repeatedly resume after a different peer acquired
 the lock. Even with no pool recounts during the wait, a timer peer in
-a 3,750 MiB diagnostic boot waited 10.29 ms across 25 fills. The new
-turn counts registered contenders once. A late arrival can win but
-cannot lengthen the turn. Allocation and residency checks are unchanged.
+a diagnostic boot with a 3,750 MiB holder waited 10.29 ms across
+25 fills. The new turn counts registered contenders once. A late
+arrival can win without adding to that count. Allocation and residency
+checks are unchanged.
 
 ## Extra pressure in the 8 GiB guest
 
