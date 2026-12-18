@@ -202,7 +202,7 @@ void bedrock_walk_due(void);
  * assertions. */
 void bedrock_lock(void);
 void bedrock_unlock(void);
-/* Give a registered contender a turn between bounded batches. Called
+/* Allow one slow win per contender at the start of a handoff. Called
  * with the lock, returns with it. End cell lending first if serving a
  * doorbell. Revalidate anything that could change across the unlock. */
 void bedrock_batch_break(void);
