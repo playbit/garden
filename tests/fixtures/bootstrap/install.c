@@ -49,7 +49,7 @@ void cell_main(const struct sys_boot_info* boot) {
             cell_assert(image && block);
             struct sys_boot_slot* s = (struct sys_boot_slot*)block;
             cell_assert(
-                s->magic == SYS_BOOT_SLOT_MAGIC && s->version == SYS_BOOT_SLOT_SOURCE
+                s->magic == SYS_BOOT_SLOT_MAGIC && s->version == SYS_BOOT_SLOT_SELECTION
                 && s->state == SYS_BOOT_SLOT_ROOT && s->program_count == 3);
             uint8_t* init = block + SYS_BOOT_SLOT_INIT;
             memset(init, 0, SYS_BOOT_SLOT_INIT_MAX);

@@ -1945,7 +1945,6 @@ static const uint8_t ops[] = {
     SYS_OP_CELL_SPAWN,
     SYS_OP_PROGRAM_ASSETS,
     SYS_OP_PROGRAM_RESOLVE,
-    SYS_OP_PROGRAM_PUBLISH,
     SYS_OP_ASSETS_BIND,
     SYS_OP_ASSET_OPEN,
     SYS_OP_EXIT,
@@ -2112,12 +2111,6 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
         case SYS_OP_PROGRAM_RESOLVE:
             s->a = out(sizeof(struct sys_program_key));
             s->b = SYS_OBJ_PROGRAM;
-            break;
-        case SYS_OP_PROGRAM_PUBLISH:
-            s->a = handle(c, SYS_OBJ_INSTANCE);
-            s->b = handle(c, SYS_OBJ_MEMORY);
-            s->c = SYS_PAGE_SIZE;
-            s->d = out(sizeof(struct sys_program_identity));
             break;
         case SYS_OP_ASSETS_BIND: {
             uint64_t spaces[2]; /* one statement each: the stream is read in this order */

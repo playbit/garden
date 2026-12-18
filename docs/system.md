@@ -159,7 +159,7 @@ arbitrary capabilities between revisions.
 
 ## Booting a staged system offline
 
-**G bootstrap, v3.** A successful stage leaves everything needed for
+**G bootstrap, v4.** A successful stage leaves everything needed for
 offline startup on the instance. Stage the [headless example](../tests/fixtures/bootstrap/offline/system.g),
 disconnect the build port and network, then cold boot. The selected root
 starts a [child](../tests/fixtures/bootstrap/offline/child.g) and checks that it replies
@@ -175,9 +175,9 @@ sequenceDiagram
   B->>F: Inline first cell, selected slot and initial grants
   F->>K: Look up the slot's executable digests
   K-->>F: Checked entries naming private Spaces
-  F->>B: Publish verified G images in the program catalog
+  F->>B: Select verified Images with their direct masks
   F->>B: Drop the initial grant reader
-  F->>R: Start #system with a reader holding the readiness writer
+  F->>R: Borrow the Program and start #system with the readiness writer
   R->>C: Spawn program with report writer
   C-->>R: 7
   par Observe both
@@ -228,7 +228,7 @@ is additionally required for privileged gateway, clipboard and vault
 grants. An ordinary child consults only its selection.
 
 An archived v3 owner runs its original list without reconstructing
-edges. The G bootstrap path above still uses v3.
+edges. Both new paths use v4.
 
 ### Use the existing storage
 
@@ -247,16 +247,14 @@ Preserve both identities derived from `/garden/_build/apps/init.bin` by
 Keep those records intact across an upgrade and a return to an older
 system. The headless boot needs no new persistent state.
 
-The [G bootstrap](../src/sys/bootstrap.g) uses one immutable Memory
-object per executable. It verifies each C content leaf by digest and
-drops it without publishing a program or granting service access.
-For each G image it checks the trailer and the required public blobs
-against the boot catalog. It publishes while still the sole holder with
-READ and DUPLICATE. The catalog retains a reference and each new child
-checks its expected argument type on spawn. For the root, independent start
-borrows the same Memory with READ. The public asset catalog can serve both
-calls. A private asset table requires a sole holder and cannot be shared
-this way. [Copy and retention measurements](measurements/g4-install.md)
+Both first cells [open the same graph](../cell/binary_cache.c).
+The [G bootstrap](../src/sys/bootstrap.g) supplies its public catalog
+for each manifest. Bedrock checks each G trailer and exact binary
+digest. A native content leaf is checked and retained as data. It
+cannot start a program or confer a service grant. Selecting the root
+checks its structural startup type. The first cell borrows that
+`cap prog Startup` for admission, then drops its handle. The running
+root holds its selection for future children.
 
 The fixed closure needs no eviction pool or inspection of capabilities.
 C init seals the verified Memory directly as an Image, separately from
@@ -297,7 +295,7 @@ commit. On failure it exits and releases the writer. Bedrock can
 the previous good build even if both have the same source hash.
 [Recovery measurements](measurements/g4-confirm.md)
 
-Supervise the root with its Cell. With the complete catalog installed
+Supervise the root with its Cell. With the complete selection open
 and no further consumers, the [offline first cell](../src/sys/bootstrap.g)
 drops its initial grant reader. The last drop lets Bedrock
 release queued exit reports and stop sending
@@ -511,8 +509,8 @@ the receiving instance. [Compiler and transfer checks](lang_plan.md#starting-a-p
 [Managed program spawns](source-build.md#where-a8g-and-g2-meet)
 from a runtime miss hold one entry and the resources reachable from it.
 [Independent admission](m6.md#5-cells-at-run-time) can borrow a Program
-and keep its entry under a separate budget. Production boot enrollment
-and the existing G independent starters still use their original paths. [Removal plan](source_plan.md#retiring-the-executable-catalog)
+and keep its entry under a separate budget. Both boot paths do this. Bare launches
+still use the boot catalog. [Removal plan](source_plan.md#retiring-the-executable-catalog)
 
 Music Box starts Export and hands its Cell to another owner. Music Box
 exits. Export can still start Encoder after collection. Synthesizer is

@@ -61,9 +61,12 @@ static const struct builtin builtins[] = {
     { "std.instance.spaces",
       "ref cap Instance, str -> int, opt cap Space, opt cap Space",
       SB_NONE },
-    { "std.instance.publish",
-      "ref cap Instance, ref cap Memory, int, arr 32 byte, arr 32 byte, arr 32 byte, "
-      "ref opt cap Memory -> int",
+    { "std.instance.open_boot",
+      "ref cap Instance, str, ref opt cap Memory, int, ref opt cap prog T -> int",
+      SB_NONE },
+    { "std.instance.start_program",
+      "ref cap Instance, str, ref cap prog T, int, ref opt cap Space, ref opt cap Space, "
+      "ref opt T -> int, u64, opt cell",
       SB_NONE },
     { "std.instance.start0",
       "ref cap Instance, str, ref cap Memory, int, ref opt cap Memory, int, ref opt cap Space, ref "
@@ -316,6 +319,8 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
     }
     if (word_is(word, len, "cap")) {
         len = sig_word(s, &word);
+        if (word_is(word, len, "prog"))
+            return type_new(ck, TY_PROGRAM, sig_type(ck, s), 0);
         uint32_t kind =
             word_is(word, len, "Memory")      ? CAP_MEMORY
             : word_is(word, len, "Channel")   ? CAP_CHANNEL

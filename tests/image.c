@@ -3,7 +3,7 @@
 #include "apps/init.c"
 #undef cell_main
 
-static int64_t publish(uint64_t size, uint8_t value, bool corrupt) {
+static void check_image(uint64_t size, bool corrupt) {
     int64_t writer = cell_mem_create(cell_asset_memory_size(size));
     cell_assert(writer > 0);
     uint8_t* bytes = cell_mem_map(writer, NULL);
@@ -15,19 +15,16 @@ static int64_t publish(uint64_t size, uint8_t value, bool corrupt) {
         (const void*)(uintptr_t)(SYS_CELL_ENTRY_IPA + SYS_BINARY_RUNTIME),
         32);
     struct sys_program t = { .magic = SYS_PROGRAM_MAGIC, .key.code = { 7 } };
-    bytes[size - sizeof t - 1] = value;
     memcpy(bytes + size - sizeof t, &t, sizeof t);
-    struct sys_program_identity id = { .key = t.key };
-    sha256(bytes, size, id.binary);
+    struct sys_image_id image;
+    memcpy(image.code, t.key.code, 32);
+    sha256(bytes, size, image.binary);
     if (corrupt)
-        id.binary[31] ^= 1;
+        image.binary[31] ^= 1;
 
     int64_t frozen = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DUPLICATE);
     cell_assert(frozen > 0);
     drop(writer);
-    struct sys_image_id image;
-    memcpy(image.code, t.key.code, 32);
-    memcpy(image.binary, id.binary, 32);
     int64_t h = hcall(SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)&image, frozen, size, 0, 0);
     if (corrupt || size > SYS_PROGRAM_SIZE_MAX) {
         cell_assert(h == SYS_E_INVALID);
@@ -39,9 +36,7 @@ static int64_t publish(uint64_t size, uint8_t value, bool corrupt) {
         drop(again);
         cell_assert(!hcall(SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)&image, 0, 0, 0, 0));
     }
-    int64_t r = hcall(SYS_OP_PROGRAM_PUBLISH, instance_, frozen, size, (uintptr_t)&id, 0, 0);
     drop(frozen);
-    return r;
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -50,11 +45,8 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_msg_recv(boot_cap, SYS_CQ_ENTRIES);
     read_boot();
     uint64_t size = SYS_PROGRAM_SIZE_MAX;
-    cell_assert(publish(size + 1, 1, false) == SYS_E_INVALID);
-    cell_assert(publish(size, 1, true) == SYS_E_INVALID);
-    cell_assert(publish(size, 2, false) == 0);
-    cell_assert(publish(size, 2, true) == SYS_E_INVALID);
-    cell_assert(publish(size, 3, false) == SYS_E_INVALID);
-    cell_assert(publish(size, 2, false) == 0);
-    SAY("publication: limit, digest, conflict and exact duplicate passed\n");
+    check_image(size + 1, false);
+    check_image(size, true);
+    check_image(size, false);
+    SAY("image: limit, digest, live reuse and release passed\n");
 }

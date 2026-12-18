@@ -267,7 +267,7 @@
  * cost it nothing (its heap's and store's, a binding, a blob's from ASSET_OPEN), while a moved one
  * takes its charge along. What a blob table binds (ASSETS_BIND) is one object each of the share
  * that takes the table, with it: a root's slot's at CELL_SPAWN, the catalog owner's at
- * PROGRAM_ASSETS and PROGRAM_PUBLISH; Bedrock lends the room while the binder writes it, for one
+ * PROGRAM_ASSETS and PROGRAM_IMAGE; Bedrock lends the room while the binder writes it, for one
  * table's. A cell whose share has no room takes such a capability as SYS_E_FULL in the handle's
  * place, the capability released (struct sys_event). */
 
@@ -1119,12 +1119,8 @@
 /* RESOLVE(a=key IPA, b=SYS_OBJ_PROGRAM, c..f=0) requires the caller to
  * accept a Program. Return zero for a resident matching target, otherwise
  * a private reply endpoint for an unselected caller. A successful reply
- * carries status zero and one Program. A refusal carries only a negative status.
- * PUBLISH(a=init Instance WRITE, b=frozen image, c=byte size, d=identity IPA,
- * e=blob Memory as CELL_SPAWN's assets takes one, or zero) returns the immutable
- * catalog index. */
+ * carries status zero and one Program. A refusal carries only a negative status. */
 #define SYS_OP_PROGRAM_RESOLVE 40
-#define SYS_OP_PROGRAM_PUBLISH 41
 /* A blob table's objects (cell/assets.h): what a program's blob constants
  * are read from when they are not all in the image's catalog.
  * ASSETS_BIND(a = Instance WRITE, b = the Memory of a blob table being
@@ -1163,7 +1159,6 @@
 #define SYS_ASSET_PAGE_WAIT_NS     SYS_U64(30000000000)
 #define SYS_PROGRAM_SIZE_MAX       SYS_U64(0x400000) /* 4 MiB including trailer */
 #define SYS_BOOT_PROGRAM_REQUEST   25 /* path: sys_program_key; one SEND-only reply */
-#define SYS_PROGRAMS_MAX           32 /* resource admission uses a 32-bit catalog mask */
 #define SYS_BOOT_PROGRAMS_MAX      8
 #define SYS_BOOT_PROGRAM_SHIFT     8 /* WORDS flags, one bit per catalog image needing slots */
 /* INPUT_CARET(a = Input READ, b = IPA of sys_input_caret, c..f = 0):
@@ -1591,10 +1586,8 @@ static inline uint64_t sys_ram_unit_offset(uint32_t unit) {
     /* The objects of one blob table: a Space for a slot, and the image's
      * catalog for all the slots it holds. */
     #define SYS_ASSET_OBJECTS_MAX SYS_ASSETS_MAX
-    /* The blob tables with objects bound at once: one for each cell init
-     * wires (apps/init.c, INIT_CELLS_MAX) and each program of the catalog
-     * (SYS_PROGRAMS_MAX), since a table lives as long as the cells started
-     * with it. Bedrock keeps 248 bytes a table, 23 KiB in all. */
+    /* Bound blob tables shared by running cells, prepared Images and
+     * bare targets. Bedrock keeps 248 bytes a table, 23 KiB in all. */
     #define SYS_ASSET_TABLES_MAX 96
 struct sys_asset_slot {
     uint8_t blob[32]; /* Blob ID: SHA-256 of the blob's descriptor, both times zero */
@@ -1621,10 +1614,6 @@ _Static_assert(
     sizeof(struct sys_image_id) == 64 && sizeof(struct sys_program_row) == 16,
     "image identity and direct dependencies");
 
-struct sys_program_identity {
-    struct sys_program_key key;
-    uint8_t                binary[32];
-};
     #define SYS_PROGRAM_VALUE 1 /* a value with no raw peer adapter */
 struct sys_program {            /* compiler-built binary trailer */
     char                   magic[8];
