@@ -429,7 +429,7 @@ def run(out, tree):
     assert moved not in (pin, newer) and changed != code
     log = CONSOLE.read_text(errors="replace")
     assert ": fault:" not in log
-    assert log.count("cc-service: build ") == 2  # Volume and Sketch once each.
+    assert log.count("cc-service: build ") == 3  # Volume, opener and its named view once each.
     garden("halt")
     boot()
     wait('"My Garden"')
