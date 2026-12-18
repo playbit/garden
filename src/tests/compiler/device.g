@@ -42,10 +42,17 @@ fn main events rchan std.instance.Boot = {
       let opened, heap, data = instance.spaces authority "device"
       assert opened == 0
       let _ = try heap
-      let _ = try data
+      var space = try data
+      assert std.space.write space 0 "short" == -1
+      assert std.space.read space (-1) page == -1
+      assert std.space.read space 0 page > 0 && load u32 page 0 == 0
       var memory = try memcreate 4096
       var hash = arr 32 byte
       var assets = Assets { }
+      let size, cached = std.binary_cache.read hash
+      assert size < 0
+      if cached then panic "unexpected cache hit"
+      assert std.binary_cache.assets memory 4096 assets.memory 0 == -1
       assert instance.publish authority memory 4096 hash hash hash assets.memory < 0
       assert reads && writes
       print "device: inspected cell and input rights\n"

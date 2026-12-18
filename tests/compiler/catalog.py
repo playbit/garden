@@ -43,7 +43,8 @@ FUNDED = "src.tests.funded.main"
 FIRST = "src.tests.compiler.device.main"
 DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
-CASES = DEPENDENCIES | {COMPOSITOR, FUNDED, FIRST, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
+LOANS = "src.tests.display_lend.main"
+CASES = DEPENDENCIES | {COMPOSITOR, FUNDED, FIRST, LOANS, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 OBJECTS = ("obj_fields", "obj_field_split", "obj_fields_wide", "obj_field_runs")
 CASES.update(f"src.tests.{name}.main" for name in OBJECTS)
@@ -139,6 +140,19 @@ def devices(directory, versions):
         assert ": fault:" not in log and "bedrock: cell 11: exit 0:" in log, log[-1600:]
         assert log.splitlines().count("device: inspected cell and input rights") == 1, log[-1600:]
         print("device", binary, flush=True)
+
+    # The second borrower faults with the Display and scene still
+    # mapped. The third must continue rendering the same scene.
+    for variant in versions:
+        binary = directory / f"{LOANS}{variant}.bin"
+        log = subprocess.check_output(["./run.sh", "incognito=1", "first=0", "frames=3", binary],
+                                      text=True, stderr=subprocess.STDOUT, timeout=60)
+        frames = re.findall(r"bedrock: frame (\d+): 1280x800 sha256 (\w+)", log)
+        assert frames == [("1", "9e1c8afc8c832db4"), ("2", "3b721fd53be53934"),
+                          ("3", "ee0d4d39c65c044f")], log[-1600:]
+        assert log.count(": fault:") == 1 and "display_lend: deliberate fault" in log, log[-1600:]
+        assert "display_lend: ok" in log and "bedrock: cell 11: exit 0:" in log, log[-1600:]
+        print("display loans", binary, flush=True)
 
     script = directory / "button.input"
     script.write_text("300 move 100 80\n500 down left\n")

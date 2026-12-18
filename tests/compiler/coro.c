@@ -263,7 +263,7 @@ static void cell_end(uint64_t h, bool ended) {
     }
 }
 
-/* An offered Memory remains owned by its lender. A handle can
+/* An offered Memory or Display stays with its lender. A handle can
  * have one accepted loan. Include RETURNED events still in the CQ. */
 static uint64_t loans[SYS_LOANS_MAX + SYS_CQ_ENTRIES];
 static uint32_t loan_count;

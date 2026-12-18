@@ -31,7 +31,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     aggregate.store_value f s dst (take s)
   } else {
     let offer = id == input.MAIL_OFFER
-    let grant = id == input.RECORD_GRANT || offer
+    let grant = id == input.RECORD_GRANT || id == input.CACHE_READ || offer
     if !offer then put s (if grant then dst else out)
     if !invoke f s fnid (if offer then n else n + 1) INT then return false
     let code = take s

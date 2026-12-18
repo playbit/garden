@@ -264,7 +264,11 @@ enum intrinsic {
     REPLICA_RESTRICT,
     REPLICA_SELECTED,
     REPLICA_UNWATCH,
-    REPLICA_CHANGES
+    REPLICA_CHANGES,
+    SPACE_READ,
+    SPACE_WRITE,
+    CACHE_READ,
+    CACHE_ASSETS
 };
 enum kind {
     UNIT,
@@ -1752,9 +1756,7 @@ static bool record_message(
     enum kind ty = wire_type(w, type);
     uint8_t   schema[SCHEMA_BYTES_MAX];
     unsigned  k = ck->types[type].kind;
-    if (k == TY_WCHAN || k == TY_RCHAN || k == TY_CELL
-        || (k == TY_CAP && ck->types[type].a == CAP_MEMORY))
-    {
+    if (k == TY_WCHAN || k == TY_RCHAN || k == TY_CELL || type_lendable(&ck->types[type])) {
         uint32_t role = k == TY_WCHAN ? 1 : k == TY_RCHAN ? 2 : 3;
         return record(w, e, BUILTIN, result, op, role * 65536u + CAP);
     }
@@ -2096,6 +2098,22 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return read_base(w, e->b)
             && value(w, nodes[e->b].next, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
             && record(w, e, BUILTIN, type, INSTANCE_SPACES, 2);
+    if (!strcmp(name, "std.space.read") || !strcmp(name, "std.space.write")) {
+        bool     read = !strcmp(name, "std.space.read");
+        uint32_t block = nodes[e->b].next;
+        uint32_t bytes = type_new(ck, read ? TY_VIEW : TY_SLICE, TY_BYTE, 0);
+        return read_base(w, e->b) && expression(w, block)
+            && value(w, nodes[block].next, bytes, false)
+            && record(w, e, BUILTIN, type, read ? SPACE_READ : SPACE_WRITE, 3);
+    }
+    if (!strcmp(name, "std.binary_cache.read"))
+        return expression(w, e->b) && record(w, e, BUILTIN, type, CACHE_READ, 1);
+    if (!strcmp(name, "std.binary_cache.assets")) {
+        for (uint32_t p = e->b; p; p = nodes[p].next)
+            if (!read_base(w, p))
+                return false;
+        return record(w, e, BUILTIN, type, CACHE_ASSETS, 4);
+    }
     if (!strcmp(name, "std.instance.publish")) {
         for (uint32_t p = e->b; p; p = nodes[p].next)
             if (!read_base(w, p))
@@ -2124,6 +2142,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     if (sys_at(b)->special == SB_DECODE)
         return codec(w, e, type, 0, true);
+    if (sys_at(b)->special == SB_BEDROCK)
+        return type == UNIT; /* Staging declaration checked before body export. */
     if (sys_at(b)->special == SB_PROG || sys_at(b)->special == SB_BINARY) {
         uint32_t d = names_lookup(ck, nodes[e->b].tok);
         return d && text(w, e, STRING, type, ck->program_hash[d], 32);
@@ -2190,7 +2210,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
          * one cell. An unexported pair still has no outside waiter. */
         if (!shared && depth <= SYS_CHANNEL_DEPTH) {
             uint32_t base = k == TY_OPT ? ck->types[elem].a : elem;
-            if (ck->types[base].kind == TY_CAP && ck->types[base].a == CAP_MEMORY)
+            if (type_lendable(&ck->types[base]))
                 shared = true;
             if (k == TY_REC && has_handle(w->st, elem)) {
                 uint32_t shape = 0;
@@ -2204,8 +2224,7 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         }
         if (!shared
             && (ck->types[elem].kind == TY_WCHAN || ck->types[elem].kind == TY_RCHAN
-                || ck->types[elem].kind == TY_CELL
-                || (ck->types[elem].kind == TY_CAP && ck->types[elem].a == CAP_MEMORY)))
+                || ck->types[elem].kind == TY_CELL || type_lendable(&ck->types[elem])))
             return depth <= CO_CHANNEL_BYTES_MAX / 8 && record(w, e, LITERAL, INT, 0, depth)
                 && record(w, e, BUILTIN, type, CHANNEL_PAIR, 1);
         if (!shared && elem != TY_INT) {
@@ -2825,7 +2844,7 @@ static bool spawn_task(struct writer* w, uint32_t n) {
 
 static bool wait_task(struct writer* w, const struct node* e, uint32_t arg, enum kind type) {
     const struct type* task = &w->ck->types[w->ck->ntype[arg]];
-    if (task->kind == TY_CAP && task->a == CAP_MEMORY)
+    if (type_lendable(task))
         return type == UNIT && expression(w, arg) && record(w, e, BUILTIN, UNIT, WAIT_LOAN, 1);
     if (task->kind == TY_CELL)
         return expression(w, arg) && record(w, e, BUILTIN, type, WAIT_CELL, 1);

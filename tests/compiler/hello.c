@@ -318,6 +318,11 @@ struct optional_cap {
     int64_t handle;
 };
 
+int64_t app_cached_assets(
+    int64_t binary, int64_t size, const struct optional_cap* assets, int64_t length) {
+    return cell_cached_assets(binary, size, assets->tag ? assets->handle : 0, length);
+}
+
 struct spaces {
     int64_t             status;
     struct optional_cap heap;

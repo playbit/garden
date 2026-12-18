@@ -271,6 +271,10 @@ const REPLICA_RESTRICT int = 195
 const REPLICA_SELECTED int = 196
 const REPLICA_UNWATCH int = 197
 const REPLICA_CHANGES int = 198
+const SPACE_READ int = 199
+const SPACE_WRITE int = 200
+const CACHE_READ int = 201
+const CACHE_ASSETS int = 202
 const CLIPBOARD_OPEN int = 190
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
@@ -393,7 +397,7 @@ type Program = rec
   task_bytes int,
   records bool,
   replica bool,
-  builtin arr 199 int,
+  builtin arr 203 int,
   children bool,
   printers arr 15 int,
   output int,
@@ -571,7 +575,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     return true
   }
   if id == ENCODE || id == DECODE then return codec.check s p.table x
-  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_CARET || id >= REPLICA_LIMITS && id <= REPLICA_ROOT || id >= INPUT_WRITE && id <= INSTANCE_START then {
+  if id >= WALLTIME && id <= TRY_MAP || id >= RECORD_MOUNT && id <= INPUT_CARET || id >= REPLICA_LIMITS && id <= REPLICA_ROOT || id >= INPUT_WRITE && id <= INSTANCE_START || id >= SPACE_READ && id <= CACHE_ASSETS then {
     if id >= REPLICA_LIMITS && id <= REPLICA_ROOT then {
       if !record.replica s p.table x then return false
       p.replica = true

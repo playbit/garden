@@ -70,6 +70,24 @@ fn device s ref Check, table ref layout.Table, op Op -> bool = {
     let data = table.types[op.ty]
     return op.imm == 0 && data.kind == layout.ARRAY && data.size == 16 && layout.element table op.ty == BYTE
   }
+  if op.id == SPACE_READ || op.id == SPACE_WRITE then {
+    if op.ty != INT || op.imm != 3 then return false
+    if op.id == SPACE_READ then {
+      if !bytes.writable s table then return false
+    } else if !pop s STR then return false
+    return pop s INT && pop s CAP
+  }
+  if op.id == CACHE_ASSETS then {
+    if op.ty != INT || op.imm != 4 || !pop s INT || !pop s UNIT || !optional_cap table s.stack[s.height] then return false
+    return pop s INT && pop s CAP
+  }
+  if op.id == CACHE_READ then {
+    let r = table.types[op.ty]
+    if r.kind != layout.RECORD || r.count != 2 || r.size != 24 || table.fields[r.first].ty != INT || !optional_cap table table.fields[r.first + 1].ty then return false
+    if op.imm != 1 || !pop s UNIT then return false
+    let id = s.stack[s.height]
+    return layout.valid table id && table.types[id].kind == layout.ARRAY && table.types[id].size == 32 && layout.element table id == BYTE
+  }
   if op.id == INSTANCE_START then return start s table op
   if op.id == INSTANCE_STOP then return op.ty == INT && op.imm == 3 && pop s U64 && pop s INT && pop s CAP
   if op.id == INSTANCE_SPACES then {
