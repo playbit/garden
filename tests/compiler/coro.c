@@ -2584,7 +2584,7 @@ static int64_t admit(
     if (prepare(&out, bytes, fields, count, false)) {
         request->caps = count ? (uintptr_t)out.caps : 0;
         request->ncaps = (uint64_t)count;
-        request->payload = n ? (uintptr_t)bytes : 0;
+        request->payload = (uintptr_t)bytes;
         request->bytes = n;
         status = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)request, sizeof *request, 0, 0, 0, 0);
     }
@@ -2647,7 +2647,8 @@ void app_instance_start(
         if (n > SYS_MSG_MAX)
             return;
     }
-    int64_t h = admit(&request, bytes, (uint32_t)n, lo, hi);
+    /* An empty first message still has a payload. Only start0 omits it. */
+    int64_t h = admit(&request, a->argument ? bytes : NULL, (uint32_t)n, lo, hi);
     if (h < 0) {
         out->index = h;
         return;
