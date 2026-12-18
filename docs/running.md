@@ -516,6 +516,41 @@ A boot with binaries is a test run. On a store with a staged root,
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
 fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary-cache-boot-and-the-way-back).
 
+### Boot an arm64 virt disk
+
+On an Apple silicon Mac, install the [kernel build dependencies](../linux/build.sh),
+Homebrew `mtools` and `qemu`. Use a checkout path without spaces.
+Run `gmake -j12 virt-disk`. It prepares a counter in a disposable Mac VM,
+confirms its first visit and prints the path of a new `garden.raw`.
+The first build downloads and checks the pinned Linux source. The
+case-sensitive build volume under `_build/linux-virt/src` is reused.
+
+Attach that file as the only virtio PCI disk on an arm64 virt VM
+with EDK II, the Mac build’s arm64 instruction set (use `-cpu max`),
+a virtio RNG and a PL011 serial console.
+Run the following in the printed disk's directory. A normal boot needs
+only the disk and stock firmware.
+
+```sh
+qemu-system-aarch64 -machine virt,accel=tcg,gic-version=3,acpi=off \
+  -cpu max -smp 2 -m 512 -display none -monitor none -serial stdio \
+  -nic none -device virtio-rng-pci \
+  -bios /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+  -drive if=virtio,format=raw,file=garden.raw
+```
+
+Expect `disk root 1 visit 2`, G root readiness and power off. Repeat
+with the same disk for visit 3. The disk is writable. Use only test
+files and keep each disk attached to one VM at a time.
+
+`gmake -j12 test-disk-boot` creates a fresh disk and runs the
+[acceptance test](../tests/disk-boot.py). It switches roots using
+only the stopped store, exercises a one-shot kernel trial and a
+pre-init failure, then checks recovery with lost firmware variables.
+The test programs private variable flash in the EDK II shell on a
+separate scratch disk. Garden itself boots directly from its disk.
+See [the measurements and limitations](measurements/virt-disk.md).
+
 ### Read a staged binary from G
 
 After `gmake`, run `python3 tests/bootstrap.py`. On a disposable disk
