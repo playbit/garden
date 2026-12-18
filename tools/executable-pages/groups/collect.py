@@ -27,7 +27,7 @@ def edit(name, path, before, after):
     return tree
 
 
-def collect(peer):
+def collect(peer, extra=None):
     target = (test.BUILD / 'target.bin').read_bytes()
     page = (linker.DIR / 'runtime.bin').read_bytes()
 
@@ -66,6 +66,9 @@ def collect(peer):
                 'if n <= 0 || off < 0 || off > data.len - n then return -1')
     for app in ('sketch', 'sys.home'):
         build(app + '.changed', app, tree)
+    if extra:
+        extra(build, tree)
+        return
     # Expose shaping roots to this client in isolation. Only the extra
     # group members are priced against the original unmodified app.
     tree = edit('wide', 'tests/world_text.g', '  var dm = try recv boot',
@@ -73,10 +76,14 @@ def collect(peer):
     build('wide', WORLD, tree)
 
 
-if __name__ == '__main__':
+def run(extra=None):
     if not __debug__:
         raise SystemExit('Enable Python assertions')
     subprocess.run(linker.MAKE + ['-f', TOOLS / 'study.mk', f'study_tools={TOOLS}',
                                  'linker-input', test.BUILD / 'target.bin', test.BUILD / 'export',
                                  OUT / 'export'], check=True)
-    test.session(collect, batch=True)
+    test.session(lambda peer: collect(peer, extra), batch=True)
+
+
+if __name__ == '__main__':
+    run()
