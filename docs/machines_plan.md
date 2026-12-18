@@ -241,7 +241,11 @@ executable bytes or expand the installed grants.
 **Show what actually runs.** Distinguish the desired revision, locally
 selected next boot, running build and confirmed build. A ref update
 can succeed while Lobby is offline. Ignore stale deliveries
-and repeated notifications. On missing dependencies or incompatible
+and repeated notifications. After a power cut, boot offline with the
+builder stopped and its cache evicted. Open a different floor for the
+first time and verify the actual decoder chosen by the [retained
+selection](system.md#retaining-a-selection), including after rollback.
+On missing dependencies or incompatible
 grants keep the working build. On failed startup fall back and report
 the failed selection. Never reselect it merely on reconnect.
 Retry explicitly or on a new selection. A return updates the desired

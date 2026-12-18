@@ -202,9 +202,22 @@ store. Keep its approved identity and grants with the foundation.
 Share identical bytes across versions. Compare boot reads, memory,
 retained bytes and cold build cost against the bundled toolkit.
 
-**Measure local compilation first.** Have each backend produce executable
-content and checked direct dependencies for the same preparation path.
-Keep build discovery and placement out of generated starts. Compare
+**One set of direct requirements.** Have Source and the host build use
+the same checked reachability before C or native emission. For each
+entry deduplicate `prog` targets by P and `binary` content by B.
+Pass those typed requirements to [preparation](system.md#retaining-a-selection).
+Keep the direct indexes in the selection. The linker can inline, reorder
+or share routines without changing these requirements. Test a worker
+named inside a helper and a dynamic opener supplied by the caller.
+Only the former creates a static program edge.
+
+Keep the native linker's flat output. Preserve function boundaries,
+checked instance identities and symbolic references through layout.
+Resolve calls, address references and literals before publishing the
+image. Leave [physical sharing](#share-physical-pages-where-it-pays)
+to a separate experiment.
+
+**Measure local compilation first.** Compare
 the native G backend with loading and verifying a local build and with
 fetching and verifying a shared one. Measure time to first use, peak
 memory, stored and transferred bytes for a small edit, a desktop and
