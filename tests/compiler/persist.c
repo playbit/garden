@@ -2,14 +2,15 @@
  * fields on commit by overlaying the current value on the old document
  * before publishing its replacement. No checked key is a process pointer. */
 #include "cell/cell.h"
+#include "cell/obj.h"
 #include "lib/schema.h"
 #include "lib/sha256.h"
 
-enum { HEAD = 40 };
+enum { HEAD = 40, ROOT_VERSION = 2, ROOT_OWNED = 3 };
 static struct kvt    table;
 static bool          writing;
 static int64_t       reader;
-static bool          empty;
+static bool          empty, children;
 static struct schema program, stored, merged;
 static char          why[SCHEMA_WHY_MAX];
 static uint8_t       schema_bytes[SCHEMA_BYTES_MAX], entry[KVT_VALUE_MAX];
@@ -42,7 +43,8 @@ static uint32_t padded(uint32_t n) {
 static void check_program(const uint8_t* schema, uint32_t n, uint32_t size, uint32_t slot) {
     cell_assert(!schema_parse(&program, schema, n));
     const struct schema_node* root = &program.nodes[1];
-    cell_assert(root->size == size && !root->owns && !root->var && root->slices == !!slot);
+    children |= root->owns;
+    cell_assert(root->size == size && !root->var && root->slices == !!slot);
 }
 
 struct document {
@@ -59,7 +61,7 @@ static struct document lookup(int64_t txn, const char* key, uint32_t len) {
     if (got == KV_E_NOTFOUND)
         return (struct document){ 0 };
     const uint8_t* b = old.value;
-    if (got < HEAD || b[0] != 2 || b[1] != 0)
+    if (got < HEAD || (b[0] != ROOT_VERSION && b[0] != ROOT_OWNED) || b[1] != 0)
         invalid(key, "its entry is not a fixed value\n");
     uint32_t n = b[2] | ((uint32_t)b[3] << 8);
     uint32_t size;
@@ -71,7 +73,7 @@ static struct document lookup(int64_t txn, const char* key, uint32_t len) {
     sha256(b + HEAD, n, digest);
     if (memcmp(digest, b + 8, sizeof digest))
         invalid(key, "its entry's schema hash is not its schema's\n");
-    if (schema_parse(&stored, b + HEAD, n) || stored.nodes[1].var || stored.nodes[1].owns)
+    if (schema_parse(&stored, b + HEAD, n) || stored.nodes[1].var)
         invalid(key, "its entry's schema cannot be read\n");
     uint32_t more;
     if (schema_compare(&stored, &program, key, "entry", why, &more))
@@ -137,7 +139,7 @@ struct object {
     int64_t        handle, old;
     uint8_t        hash[32], prior[32];
     struct header* base;
-    bool           found, sliced, publish, bound;
+    bool           found, sliced, publish, bound, owns;
     char           name[8 + 255];
 };
 static struct object objects[CELL_RUNS_MAX / 2];
@@ -152,7 +154,9 @@ static void inspect(
     cell_assert(object_count < CELL_RUNS_MAX / 2 && len <= 255);
     struct object* o = &objects[object_count++];
     cell_assert(!schema_parse(&program, shape, n));
-    cell_assert(program.nodes[1].var && !program.nodes[1].owns);
+    o->owns = program.nodes[1].owns;
+    children |= o->owns;
+    cell_assert(program.nodes[1].var);
     o->sliced = program.nodes[1].slices;
     cell_assert(!o->sliced || program.nodes[1].kind == SCHEMA_BUF);
     o->key = key;
@@ -180,7 +184,7 @@ static void inspect(
     int64_t          got = kvt_get(&table, reader, (const uint8_t*)key, len, &e);
     if (got == KV_E_NOTFOUND)
         return;
-    if (got < HEAD || e.value[0] != 2 || e.value[1] != 1)
+    if (got < HEAD || (e.value[0] != ROOT_VERSION && e.value[0] != ROOT_OWNED) || e.value[1] != 1)
         invalid(key, "its entry is not an object");
     uint32_t s = e.value[2] | ((uint32_t)e.value[3] << 8), size;
     memcpy(&size, e.value + 4, 4);
@@ -386,7 +390,7 @@ static void rewrite(struct object* o) {
     struct header*        old = window(o, o->handle, 1, &info, true);
     validate(o, old, true);
     if (schema_parse(&stored, (const uint8_t*)(old + 1), old->len) || !stored.nodes[1].var
-        || stored.nodes[1].owns || stored.nodes[1].slices != (old->kind == 2))
+        || stored.nodes[1].slices != (old->kind == 2))
         invalid(o->key, "its object's schema cannot be read");
     cell_assert(!schema_parse(&program, o->shape, o->n));
     uint32_t more;
@@ -537,7 +541,7 @@ static void stage(struct object* o) {
         begin();
     uint32_t end = HEAD + padded(o->n);
     memset(entry, 0, end);
-    entry[0] = 2;
+    entry[0] = o->owns ? ROOT_OWNED : ROOT_VERSION;
     entry[1] = 1;
     entry[2] = (uint8_t)o->n;
     entry[3] = (uint8_t)(o->n >> 8);
@@ -563,7 +567,11 @@ static void startup(void) {
     if (!object_count)
         return;
     cell_assert(object_count <= object_roots);
-    uint64_t slots = (SYS_SPACE_SLOTS - KV_BLOCKS_MAX) / object_roots;
+    /* As in lang/croot.c, leave half the mapping budget to children. */
+    uint64_t slots = SYS_SPACE_SLOTS - KV_BLOCKS_MAX;
+    if (children)
+        slots -= slots / 2;
+    slots /= object_roots;
     for (uint32_t i = 0; i < object_count; i++) {
         struct object* o = &objects[i];
         if (o->guard >= slots)
@@ -745,7 +753,7 @@ static uint32_t pack(const char* key, const uint8_t* place, uint64_t used, struc
     }
     uint32_t count = (uint32_t)result.end;
     memset(entry, 0, start + count);
-    entry[0] = 2;
+    entry[0] = target->nodes[1].owns ? ROOT_OWNED : ROOT_VERSION;
     entry[2] = (uint8_t)target->len;
     entry[3] = (uint8_t)(target->len >> 8);
     memcpy(entry + 4, &count, 4);
@@ -809,4 +817,87 @@ void app_commit(
     }
     if (!left)
         finish(SYS_COMMIT_SYNC);
+}
+
+/* cell_obj_open retains the descriptor while a child is touched. The
+ * compiler's layout index and the schema bytes are stable for the whole
+ * program. A schema's digest, never that index, identifies it on disk. */
+static struct cell_obj_type* payload(
+    const uint8_t* schema, uint32_t n, uint32_t id, uint32_t stride) {
+    static struct cell_obj_type types[1024]; /* layout.TYPES */
+    cell_assert(id < sizeof types / sizeof types[0] && !schema_parse(&program, schema, n));
+    const struct schema_node* item = &program.nodes[1];
+    cell_assert(!item->owns && !item->slices && !!item->var == !!stride);
+    struct cell_obj_type* type = &types[id];
+    if (!type->schema) {
+        type->schema = schema;
+        type->schema_len = n;
+        type->size = item->var ? 0 : item->size;
+        type->guard = item->var ? 1 + stride / SYS_BLOCK_SIZE : 0;
+        sha256(schema, n, type->hash);
+    } else
+        cell_assert(type->schema_len == n && !memcmp(type->schema, schema, n));
+    return type;
+}
+
+void app_object_new(
+    uint32_t            root,
+    struct cell_obj_id* field,
+    const uint8_t*      schema,
+    uint32_t            n,
+    uint32_t            id,
+    uint32_t            stride,
+    const void*         src) {
+    const struct cell_obj_type* type = payload(schema, n, id, stride);
+    int64_t                     size = schema_value_prefix(&program, src, SYS_DATA_STACK_SIZE, 1);
+    cell_assert(size >= 0 && (uint64_t)size <= SYS_DATA_STACK_SIZE);
+    cell_obj_new(root, field, type, src, (uint64_t)size);
+}
+
+void app_object_open(
+    uint32_t            root,
+    struct cell_obj_id* field,
+    const uint8_t*      schema,
+    uint32_t            n,
+    uint32_t            id,
+    uint32_t            stride,
+    int64_t*            dst) {
+    dst[1] = cell_obj_open(root, field, payload(schema, n, id, stride));
+    dst[0] = dst[1] > 0;
+}
+
+int64_t app_cap_drop(int64_t);
+
+/* Open child indices start at one. A Bedrock handle always carries
+ * a nonzero generation and a coroutine handle is negative. */
+int64_t app_owner_drop(int64_t h) {
+    if (h <= 0 || SYS_HANDLE_GENERATION(h))
+        return app_cap_drop(h);
+    cell_obj_drop(h);
+    return 1;
+}
+
+/* Stage the selected documents first. Include replacements, moves and
+ * retirements atomically in the same transaction as their parents. */
+void app_owner_commit(
+    const uint8_t* place,
+    const char*    key,
+    uint32_t       len,
+    const uint8_t* schema,
+    uint32_t       n,
+    uint32_t       size,
+    uint32_t       slot,
+    uint64_t       group) {
+    static uint32_t roots[1024], count; /* input.Program.globals */
+    cell_assert(count < sizeof roots / sizeof roots[0]);
+    roots[count++] = (uint32_t)(group >> 16);
+    app_commit(place, key, len, schema, n, size, slot, 1);
+    if (!(group & 65535)) {
+        uint32_t total = ntx + 1; /* tx[0] is the store itself */
+        cell_obj_prepare(roots, count, tx, &total, retired, &nret);
+        ntx = total - 1;
+        finish(SYS_COMMIT_SYNC);
+        cell_obj_committed();
+        count = 0;
+    }
 }

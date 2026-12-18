@@ -52,3 +52,43 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   }
   invoke f s p.builtin[id] op.imm op.ty
 }
+
+fn child f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let fnid = p.builtin[op.id]
+  if op.id == input.OBJ_REF then return invoke f s fnid 1 op.ty
+  let root = aggregate.literal f s (op.imm / input.TYPE_RADIX)
+  let ty = op.imm % input.TYPE_RADIX
+  if op.id == input.OBJ_MOVE then {
+    let dst = take s
+    let src = take s
+    put s root
+    put s src
+    put s (aggregate.literal f s ty)
+    put s dst
+    return invoke f s fnid 4 input.UNIT
+  }
+  let schema = take s
+  let len = s.extra[s.count]
+  let fresh = op.id == input.OBJ_NEW
+  var value = if fresh then take s else 0
+  let field = take s
+  if fresh && input.scalar ty then {
+    let tmp = aggregate.slot f s 8
+    aggregate.store_value f s tmp value
+    value = tmp
+  }
+  put s root
+  put s field
+  putwide s schema len
+  put s (aggregate.literal f s ty)
+  let item = p.table.types[ty]
+  let stride = if layout.sequence p.table ty then p.table.types[layout.element p.table ty].size else item.stride
+  put s (aggregate.literal f s stride)
+  if fresh then put s value else {
+    value = aggregate.slot f s 16
+    put s value
+  }
+  if !invoke f s fnid 6 input.UNIT then return false
+  if !fresh then put s value
+  true
+}

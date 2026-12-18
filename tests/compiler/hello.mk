@@ -19,7 +19,7 @@ $(B)/native/stack.o: tests/compiler/stack.c tests/compiler/hello.mk Makefile cel
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@
 
-$(B)/native/persist.o: tests/compiler/persist.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h lib/schema.h lib/kvt.h lib/sha256.h
+$(B)/native/persist.o: tests/compiler/persist.c tests/compiler/hello.mk Makefile cell/obj.h cell/cell.h cell/sys.h lib/schema.h lib/kvt.h lib/sha256.h
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@
 

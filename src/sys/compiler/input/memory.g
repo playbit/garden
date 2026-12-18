@@ -114,3 +114,27 @@ fn device s ref Check, table ref layout.Table, op Op -> bool = {
   let mode = table.types[payload]
   op.imm == 1 && mode.kind == layout.RECORD && mode.plain && mode.size == 40
 }
+
+fn owner s ref Check, p ref Program, root int -> bool = {
+  if root < 1 || root > p.ng || p.globals[root].schema == 0 || p.globals[root].space != 0 then return false
+  if !pop s UNIT then return false
+  let ty = s.stack[s.height]
+  if !layout.valid p.table ty then return false
+  let item = p.table.types[ty]
+  item.kind == layout.ARRAY && item.size == 16 && layout.element p.table ty == U64
+}
+
+fn child s ref Check, p ref Program, op Op -> bool = {
+  if op.id == OBJ_REF then return op.imm == 1 && layout.valid p.table op.ty && p.table.types[op.ty].kind == layout.REF && pop s CAP
+  if op.imm < 0 then return false
+  let root = op.imm / TYPE_RADIX
+  let ty = op.imm % TYPE_RADIX
+  if op.id == OBJ_MOVE then return op.ty == UNIT && owner s p ty && owner s p root
+  if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
+  s.height = s.height - 1
+  if !layout.valid p.table ty || ty == CAP then return false
+  let item = p.table.types[ty]
+  if !item.plain && item.shape < 3 || layout.held p.table ty || item.choice != 0 then return false
+  if op.id == OBJ_NEW then return op.ty == UNIT && pop s ty && owner s p root
+  optional_cap p.table op.ty && owner s p root
+}

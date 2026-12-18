@@ -245,7 +245,11 @@ enum intrinsic {
     INSTANCE_SPACES,
     INSTANCE_PUBLISH,
     INSTANCE_START,
-    CLIPBOARD_OPEN = 190
+    CLIPBOARD_OPEN = 190,
+    OBJ_NEW = 173,
+    OBJ_OPEN,
+    OBJ_MOVE,
+    OBJ_REF
 };
 enum kind {
     UNIT,
@@ -443,7 +447,9 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
      * precisely the code digest in an array of 32 bytes. */
     if (ck->types[t].kind == TY_PROG)
         t = type_new(ck, TY_FIX, TY_BYTE, 32);
-    if (ck->types[t].kind == TY_CELL)
+    if (ck->types[t].kind == TY_OBJ)
+        t = type_new(ck, TY_FIX, TY_U64, 2);
+    if (ck->types[t].kind == TY_CELL || ck->types[t].kind == TY_OPEN)
         return CAP;
     if (ck->types[t].kind == TY_TASK) {
         uint32_t           result = ck->types[t].a;
@@ -1956,6 +1962,51 @@ static bool prelude_print(struct writer* w, const struct node* e) {
     return true;
 }
 
+/* The root number is local to the transaction. Only the 16-byte id
+ * lives in the field, and only its child stores the payload bytes. */
+static uint32_t owner(struct writer* w, uint32_t n) {
+    const struct node* nodes = w->ck->u->nodes;
+    while (nodes[n].kind == N_FIELD || nodes[n].kind == N_INDEX)
+        n = nodes[n].a;
+    return global_id(w, nodes[n].tok);
+}
+
+static bool child(struct writer* w, const struct node* e, uint32_t op, enum kind result) {
+    struct checker*    ck = w->ck;
+    const struct node* nodes = ck->u->nodes;
+    uint32_t           a = e->b, b = nodes[a].next;
+    if (op == SB_OBJREF)
+        return expression(w, a) && record(w, e, BUILTIN, result, OBJ_REF, 1);
+    uint32_t root = owner(w, a);
+    if (!root || !expression(w, a))
+        return false;
+    if (op == SB_MOVEOBJ)
+        return expression(w, b)
+            && record(w, e, BUILTIN, UNIT, OBJ_MOVE, root * 65536u + owner(w, b));
+    uint32_t            t = ck->types[ck->ntype[a]].a;
+    const struct tinfo* info = tinfo_get(w->st, t, 0);
+    /* Fixed payloads must have no invalid bit representations.
+     * Growing payloads use the normal schema walk in cell/obj.c. */
+    if ((!info->plain && info->shape == SH_FIXED) || info->any_link || info->has_slice)
+        return false;
+    enum kind ty = wire_type(w, t);
+    if (op == SB_NEWOBJ) {
+        if (info->shape >= SH_SIZED && ck->ntype[b] != t) {
+            uint32_t slot = destination(w, e - nodes);
+            if (!slot || ck->types[t].kind != TY_OPT || ck->types[t].a != ck->ntype[b]
+                || !record(w, e, BEGIN_MAKE, ty, slot, 0) || !record(w, e, LITERAL, BOOL, 0, 1)
+                || !record(w, e, INIT_FIELD, BOOL, 1, ty) || !stack_field(w, b, ck->ntype[b], ty, 2)
+                || !record(w, e, END_MAKE, ty, 0, 0))
+                return false;
+        } else if (!value(w, b, t, false))
+            return false;
+    }
+    uint8_t  schema[SCHEMA_BYTES_MAX];
+    uint32_t n = shape_write(ck, t, schema);
+    return n && ty != UNSUPPORTED && text(w, e, MESSAGE_SCHEMA, STR, schema, n)
+        && record(w, e, BUILTIN, result, op == SB_NEWOBJ ? OBJ_NEW : OBJ_OPEN, root * 65536u + ty);
+}
+
 static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kind type) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
@@ -1978,6 +2029,9 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return info->size == (frames ? 3 * sizeof(uint64_t) : sizeof(struct sys_input))
             && record(w, e, BUILTIN, type, frames ? DISPLAY_FRAMES : INPUT_EVENTS, wire_type(w, t));
     }
+    if (sys_at(b)->special == SB_NEWOBJ || sys_at(b)->special == SB_OPENOBJ
+        || sys_at(b)->special == SB_MOVEOBJ || sys_at(b)->special == SB_OBJREF)
+        return child(w, e, sys_at(b)->special, type);
     if (!strcmp(name, "std.input.write"))
         return read_base(w, e->b)
             && value(w, nodes[e->b].next, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
@@ -4156,7 +4210,9 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
         uint32_t b = builtin_of(ck, n);
         /* A send of a holder reserves space for the packed message.
          * Its own result is scalar and has no destination. */
-        if (b && (!strcmp(sys_at(b)->name, "send") || !strcmp(sys_at(b)->name, "sendraw")))
+        if (b
+            && (sys_at(b)->special == SB_NEWOBJ || !strcmp(sys_at(b)->name, "send")
+                || !strcmp(sys_at(b)->name, "sendraw")))
             return emit_expression(w, n);
         if (b && (sys_at(b)->special == SB_DECODE || !strcmp(sys_at(b)->name, "encode")))
             return codec(w, e, t, dest, sys_at(b)->special == SB_DECODE);
@@ -4228,9 +4284,6 @@ static bool collect_globals(struct writer* w) {
             uint32_t ns = ck->u->nodes[def->node].b;
             if (ns && !(reads & storage_mask(ck, ns)))
                 continue;
-            const struct tinfo* info = tinfo_get(w->st, def->type, 0);
-            if (info->has_obj)
-                return false;
         }
         if (w->nglobals == GLOBALS || wire_type(w, def->type) == UNSUPPORTED)
             return false;

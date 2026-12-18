@@ -252,6 +252,10 @@ const INSTANCE_STOP int = 169
 const INSTANCE_SPACES int = 170
 const INSTANCE_PUBLISH int = 171
 const INSTANCE_START int = 172
+const OBJ_NEW int = 173
+const OBJ_OPEN int = 174
+const OBJ_MOVE int = 175
+const OBJ_REF int = 176
 const CLIPBOARD_OPEN int = 190
 const YIELD_TASK int = 64
 const WAIT_TASK int = 65
@@ -375,6 +379,7 @@ type Program = rec
   records bool,
   replica bool,
   builtin arr 191 int,
+  children bool,
   printers arr 15 int,
   output int,
   quit int,
@@ -529,6 +534,16 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
     if !t.flat && x.imm <= 1 || t.size <= 0 || t.size > 4000 || s.height < s.scopes[s.depth].height + 2 then return false
     if s.stack[s.height - 1] != codec.MARKER || s.stack[s.height - 2] != x.ty then return false
     s.height = s.height - 1
+    return true
+  }
+  if id >= OBJ_NEW && id <= OBJ_REF then {
+    if !memory.child s p x then return false
+    p.children = true
+    p.builtin[id] = -1
+    if x.ty != UNIT then {
+      s.stack[s.height] = x.ty
+      s.height = s.height + 1
+    }
     return true
   }
   if id == ENCODE || id == DECODE then return codec.check s p.table x

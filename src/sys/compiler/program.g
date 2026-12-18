@@ -98,7 +98,11 @@ fn support obj ref arm64.object.File, p ref input.Program = {
   p.builtin[input.MEM_WRITE] = object.symbol obj "app_mem_write"
   p.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
   p.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
-  p.builtin[input.CAP_DROP] = object.symbol obj "app_cap_drop"
+  if p.builtin[input.OBJ_NEW] != 0 then p.builtin[input.OBJ_NEW] = object.symbol obj "app_object_new"
+  if p.builtin[input.OBJ_OPEN] != 0 then p.builtin[input.OBJ_OPEN] = object.symbol obj "app_object_open"
+  if p.builtin[input.OBJ_MOVE] != 0 then p.builtin[input.OBJ_MOVE] = object.symbol obj "cell_obj_move"
+  if p.builtin[input.OBJ_REF] != 0 then p.builtin[input.OBJ_REF] = object.symbol obj "cell_obj_ref"
+  p.builtin[input.CAP_DROP] = object.symbol obj (if p.children then "app_owner_drop" else "app_cap_drop")
   p.ready = object.symbol obj "app_root_ready"
   p.argument = object.symbol obj (if p.direction >= 4 then "app_grants" else "app_argument")
   p.start = object.symbol obj "app_child"
@@ -311,7 +315,7 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
     if g.name == 0 then continue
     if g.schema != 0 && p.rootread == 0 then {
       p.rootread = object.symbol obj "app_root_read"
-      p.commit = object.symbol obj "app_commit"
+      p.commit = object.symbol obj (if p.children then "app_owner_commit" else "app_commit")
       obj.writer = obj.spaces == 0
     }
     let index = g.name

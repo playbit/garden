@@ -249,7 +249,7 @@ fn root f ref Func, s ref Builder, p ref input.Program, id int, loading bool, le
   let size = if g.slot < 0 then p.objects else p.table.types[g.ty].size
   put s (literal f s size)
   put s (literal f s g.slot)
-  put s (literal f s left)
+  put s (literal f s (if !loading && p.children then id * input.TYPE_RADIX + left else left))
   invoke f s (if loading then p.rootread else p.commit) 6 input.UNIT
 }
 

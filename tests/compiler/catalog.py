@@ -1,6 +1,7 @@
 """Start program dependencies, typed peers and a filesystem client."""
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -44,6 +45,8 @@ DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
 CASES = DEPENDENCIES | {COMPOSITOR, FUNDED, FIRST, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
+OBJECTS = ("obj_fields", "obj_field_split", "obj_fields_wide", "obj_field_runs")
+CASES.update(f"src.tests.{name}.main" for name in OBJECTS)
 CASES.update(("src.tests.channel_boot.main", "src.tests.channel_home.main"))
 CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.fs_trainer.main"))
 CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
@@ -57,6 +60,7 @@ def run(directory, control=False):
     versions = ("", ".control") if control else ("",)
     entries(directory, versions)
     funded(directory, versions)
+    objects(directory, versions)
     devices(directory, versions)
     vault.run(directory, versions)
     desktop_case.run(directory, versions)
@@ -294,6 +298,19 @@ def byte_output(log, expected, fault):
     output = body.split("bedrock: boot channel:", 1)[1].splitlines()[1:]
     lines = [line for line in output if not line.startswith("bedrock: ")]
     assert lines == expected, (expected, lines)
+
+
+def objects(directory, versions):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import objfields
+    subprocess.run(hello.MAKE + ["_build/storeverify"], check=True)
+    # Alternate compilers through both interrupted and clean commits,
+    # then repeat with the starting compiler reversed.
+    for first in range(len(versions)):
+        def image(name, step):
+            variant = versions[(first + step) % len(versions)]
+            return directory / f"src.tests.{name}.main{variant}.bin"
+        objfields.check(image)
 
 
 def funded(directory, versions):
