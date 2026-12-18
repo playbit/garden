@@ -1433,8 +1433,9 @@ The length prefixes in these fixtures belong to the test peer.
 Run `python3 -Bu tests/compiler/snapshot.py` to freeze complete
 [Source pack v2](source-pack.md) payloads from a disposable graph.
 Both builds of the reader check object hashes against the supplied root
-and locate the canonical texts, names and direct references. This checks
-record structure. Checking each binding against the source needs resolution.
+and locate the canonical texts, names and direct references. Parse each
+member as one definition with its own token boundary, comparing the
+result with the C parser. Checking each binding still needs resolution.
 Run `python3 -Bu tests/compiler/syntax.py` to compare the raw G parser
 with `lang/parse.c` before resolution. Compare the stock and edited
 runtime, Hello, a generic function and every raw G file in `src`,

@@ -226,6 +226,7 @@ fn takes_brace input ref Input, pos int, mode HeaderMode -> bool = {
       if next == lex.Fn || next == lex.Type || next == lex.Global || next == lex.Persist || next == lex.Const || next == lex.Raw then return false
       if next == lex.Lower && lex.same (spelling input (i + 1)) "scrub" && input.tokens[i + 2].kind == lex.Fn then return false
     }
+    if k == lex.End then return false
     if k == lex.Lbrace then depth = depth + 1
     if k == lex.Rbrace then {
       depth = depth - 1
@@ -1382,7 +1383,7 @@ fn definition p ref Parser, input ref Input -> u32 = {
 }
 
 fn file p ref Parser, input ref Input = {
-  push p.nodes Node { }
+  if p.nodes.len == 0 then push p.nodes Node { }
   var entries = Frame { }
   comments p input
   var count = 0

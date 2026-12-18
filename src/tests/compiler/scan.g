@@ -44,18 +44,21 @@ fn check data str, tx wchan arr byte = {
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn packed_source input str, tx wchan arr byte = {
-  use sys.compiler.lex
-  var s = sys.compiler.snapshot.create ()
+  use sys.compiler.parse sys.compiler.snapshot
+  var s = snapshot.create ()
   let data = input[32..input.len]
-  var why = sys.compiler.snapshot.read s data input[0..32]
+  var why = snapshot.read s data input[0..32]
   var header = arr 4 byte
-  var u = lex.Unit { }
-  if why.len == 0 then {
-    for d in s.definitions {
-      let text = s.objects[d.text]
-      why = lex.scan u data[text.start + 1..text.end]
-      if why.len != 0 then break
-    }
+  var u = sys.compiler.lex.Unit { }
+  var parser = parse.Parser { }
+  if why.len == 0 then why = snapshot.syntax s data u parser
+  if parser.fault != parse.OK then {
+    var source = parse.Input { data, u.tokens[0..u.tokens.len] }
+    let message = parse.diagnostic parser source
+    store header 0 (u32 message.len)
+    try send tx (copy header[0..4])
+    try send tx (copy message[0..message.len])
+    return
   }
   store header 0 (u32 why.len)
   try send tx (copy header[0..4])
@@ -63,14 +66,16 @@ fn packed_source input str, tx wchan arr byte = {
     try send tx (copy why)
     return
   }
-  let size = 8 + 32 * s.definitions.len
+  let base = 12 + 36 * s.definitions.len
+  let size = base + 28 * parser.nodes.len
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
   store out 0 (u32 s.root)
   store out 4 (u32 u.tokens.len)
+  store out 8 (u32 s.definitions.len)
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
-    let p = 8 + i * 32
+    let p = 12 + i * 36
     store out p (u32 s.objects[d.group].start)
     store out (p + 4) (u32 d.index)
     store out (p + 8) (u32 d.name)
@@ -79,8 +84,24 @@ fn packed_source input str, tx wchan arr byte = {
     store out (p + 20) (u32 s.objects[d.text].end)
     store out (p + 24) (u32 d.first)
     store out (p + 28) (u32 d.count)
+    store out (p + 32) d.node
   }
+  nodes parser out base
   sendbytes tx out[0..size]
+}
+
+fn nodes p ref sys.compiler.parse.Parser, out view byte, start int = {
+  for i in 0..p.nodes.len {
+    let n = p.nodes[i]
+    let j = start + 28 * i
+    store out j (u32 (byte n.kind) | u32 n.flags << 8)
+    store out (j + 4) n.token
+    store out (j + 8) n.a
+    store out (j + 12) n.b
+    store out (j + 16) n.c
+    store out (j + 20) n.d
+    store out (j + 24) n.next
+  }
 }
 
 fn syntax data str, tx wchan arr byte = {
@@ -110,17 +131,7 @@ fn syntax data str, tx wchan arr byte = {
   let out = try map mem
   store out 0 p.first
   store out 4 p.comments
-  for i in 0..p.nodes.len {
-    let n = p.nodes[i]
-    let j = 8 + 28 * i
-    store out j (u32 (byte n.kind) | u32 n.flags << 8)
-    store out (j + 4) n.token
-    store out (j + 8) n.a
-    store out (j + 12) n.b
-    store out (j + 16) n.c
-    store out (j + 20) n.d
-    store out (j + 24) n.next
-  }
+  nodes p out 8
   sendbytes tx out[0..size]
 }
 

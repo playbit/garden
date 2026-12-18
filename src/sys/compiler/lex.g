@@ -207,9 +207,12 @@ fn token s str, start int, next byte -> Kind, int = {
 
 -- Append one file, including its End token. An implicit semicolon is
 -- at the preceding token's end even when a comment follows whitespace.
-fn scan u ref Unit, s str -> str = {
-  let base = u.bytes
-  if s.len > EDIT_MAX - base then return "source exceeds edit capacity"
+fn scan u ref Unit, s str -> str = scan_at u s u.bytes
+
+-- Token offsets can address immutable pack bytes directly. Charge
+-- each occurrence of a definition against the unit budget.
+fn scan_at u ref Unit, s str, base int -> str = {
+  if s.len > EDIT_MAX - u.bytes then return "source exceeds edit capacity"
   var i = 0
   var pending = false
   var quotes = u.quotes
@@ -230,8 +233,8 @@ fn scan u ref Unit, s str -> str = {
     }
     if i == s.len then {
       push u.tokens Token { u32 (base + i), 0, End }
-      if base + i - quotes > SOURCE_MAX then return "the source is larger than 9437184 bytes excluding identifier quotes"
-      u.bytes = base + i
+      if u.bytes + i - quotes > SOURCE_MAX then return "the source is larger than 9437184 bytes excluding identifier quotes"
+      u.bytes = u.bytes + i
       u.quotes = quotes
       return ""
     }

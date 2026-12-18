@@ -21,6 +21,7 @@ type Definition = rec
   end int,
   text int,
   first int,
+  node u32,
   count int
 
 type Snapshot = rec
@@ -139,7 +140,7 @@ fn group s ref Snapshot, data str, id int, root_index int -> str = {
     if text == 0 || data[s.objects[text].start] != TEXT then return "missing source text"
     let n = int (load u32 data (end + 33))
     if j == root_index then s.root = s.definitions.len
-    push s.definitions Definition { id, j, pos, end, text, end + 37, n }
+    push s.definitions Definition { id, j, pos, end, text, end + 37, 0, n }
     pos = end + 37
     var last = data[0..0]
     for _ in 0..n {
@@ -196,5 +197,34 @@ fn read s ref Snapshot, data str, root str -> str = {
     i = i + 1
   }
   if s.used != s.count then return "unreachable source object"
+  ""
+}
+
+-- Each member owns exactly one syntax root. Separate End tokens keep
+-- adjacent members independent, even when their texts share storage.
+-- Stored names predate the keyword. A full form has no use directives.
+fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = {
+  for d in s.definitions {
+    let obj = s.objects[d.text]
+    let first = u.tokens.len
+    let why = lex.scan_at u data[obj.start + 1..obj.end] (obj.start + 1)
+    if why.len != 0 then return why
+    for i in first..u.tokens.len {
+      if u.tokens[i].kind == lex.Use then u.tokens[i].kind = lex.Lower
+    }
+  }
+  var input = parse.Input { data, u.tokens[0..u.tokens.len] }
+  for i in 0..s.definitions.len {
+    parse.file p input
+    if p.fault != parse.OK then return "invalid stored syntax"
+    if p.first == 0 || p.nodes[int p.first].next != 0 || p.comments != 0 then return "expected one stored definition"
+    let d = s.definitions[i]
+    var start = d.end
+    while start > d.name && data[start - 1] != 46 { start = start - 1 }
+    let word = parse.spelling input (int p.nodes[int p.first].token)
+    if !lex.same word data[start..d.end] then return "wrong stored definition name"
+    s.definitions[i].node = p.first
+    p.pos = p.pos + 1
+  }
   ""
 }
