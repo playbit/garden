@@ -1426,6 +1426,11 @@ the exact replies to the N7 linker cases. Add `--measure` for a warm-up
 and ten alternating seed and native pairs. The guest timer includes
 starting and awaiting the compiler. It excludes peer transport.
 
+For the N8.1 lexer, run `python3 -Bu tests/compiler/lex.py` after `gmake`.
+Compare the C and native builds of the G scanner with `lang/lex.c`
+on raw files, invalid bytes and the source and token limits.
+The length prefixes in these fixtures belong to the test peer.
+
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
 compares Hello, Home startup and opening Sketch. Both scripts alternate
