@@ -690,6 +690,7 @@ def run(compile):
     required.update(("lang.build_prog", "lang.build_prog_pin"))
     required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
+    required.update(("src.tests.fetch.main", "src.tests.channel_private.main"))
     required.update(("src.tests.lend.main", "src.tests.queued_wait.main"))
     required.update(("src.tests.cell_wait.main", "src.tests.timer.main", "src.tests.lend_bench.main"))
     required.update(("lang.build_select", "lang.build_until"))

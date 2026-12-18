@@ -5,7 +5,21 @@ fn read rx rchan rchan int -> int = select {
   until (monotime () + 2sec) => panic "missed end"
 }
 
+type Ticket = rec reply opt wchan int
+
 fn local -> int = {
+  -- The queue owns the first writer. The losing offer owns the second.
+  let queue, take = channel Ticket 1
+  let first, done1 = channel int
+  try send queue Ticket { Some first }
+  let second, done2 = channel int
+  select {
+    send queue Ticket { Some second } _ => panic "overfilled"
+    default => { }
+  }
+  if let _ = recv done2 then panic "unexpected reply"
+  drop take
+  if let _ = recv done1 then panic "unexpected reply"
   let tx, rx = channel rchan int 17
   let y, n = channel int 1
   try send y 19

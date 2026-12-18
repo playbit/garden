@@ -68,6 +68,7 @@ struct channel {
     int64_t        tx, rx;
     bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
     uint64_t       saved;
+    uint64_t       lo, hi;
     struct events* events;
 };
 struct ends {
@@ -992,6 +993,8 @@ static void device_event(struct events* q, const struct sys_event* e) {
     ++q->count;
 }
 
+static void retire_ends(struct channel*, const uint8_t*);
+
 int64_t app_local_drop(int64_t h) {
     enum kind kind = kind_of(h);
     if (kind == TASK) {
@@ -1013,13 +1016,7 @@ int64_t app_local_drop(int64_t h) {
         if (ch->endpoints) {
             while (ch->count) {
                 --ch->count;
-                uint64_t value;
-                memcpy(
-                    &value,
-                    arena + ch->start + (ch->head + ch->count) % ch->capacity * ch->stride,
-                    8);
-                if (!app_cap_drop((int64_t)value))
-                    fail("drop: invalid queued endpoint\n");
+                retire_ends(ch, slot_at(ch, (ch->head + ch->count) % ch->capacity));
             }
         }
         ch->count = 0;
@@ -2056,6 +2053,20 @@ void app_grants(
 struct layout;
 uint64_t app_pack(const struct layout*, uint32_t, void*, const void*);
 
+/* A private record owns local ends until it is taken or retired.
+ * The field positions are fixed for the life of the queue. */
+static void retire_ends(struct channel* ch, const uint8_t* src) {
+    uint16_t fields[MESSAGE_FIELDS];
+    int      n = ch->size ? record_fields(fields, ch->lo, ch->hi, src, ch->size, false) : 1;
+    cell_assert(n >= 0);
+    for (int i = 0; i < n; ++i) {
+        int64_t value;
+        memcpy(&value, src + (ch->size ? fields[i] & ~7u : 0), 8);
+        if (!app_cap_drop(value))
+            fail("drop: invalid queued endpoint\n");
+    }
+}
+
 static int64_t send_record(
     bool                 select,
     int64_t              h,
@@ -2089,7 +2100,25 @@ static int64_t send_record(
          * A shared scratch buffer could be overwritten by another task. */
         uint64_t     packed[1 + SYS_MSG_MAX / 8];
         struct sized msg;
-        cell_assert(size <= SYS_MSG_MAX && !lo && !hi);
+        cell_assert(size <= SYS_MSG_MAX);
+        if (lo) {
+            cell_assert(!table && size == ch->size);
+            cell_assert(!ch->endpoints || (ch->lo == lo && ch->hi == hi));
+            ch->endpoints = true;
+            ch->lo = lo;
+            ch->hi = hi;
+            int count = record_fields(fields, lo, hi, src, size, false);
+            cell_assert(count >= 0);
+            for (int i = 0; i < count; ++i) {
+                int64_t end;
+                memcpy(&end, src + (fields[i] & ~7u), 8);
+                cell_assert((fields[i] & 3) != 3 && end < 0);
+                if (end == handle(RX, index_of(h), ch->generation)) {
+                    retire_ends(ch, src);
+                    return 0;
+                }
+            }
+        }
         if (table) {
             cell_assert(ch->size == PACKED_SIZE || ch->size == ARRAY_SIZE);
             packed[0] = app_pack(table, type, packed + 1, src);
@@ -2099,14 +2128,17 @@ static int64_t send_record(
             size = ch->size;
             src = size == PACKED_SIZE ? (const uint8_t*)&msg : (const uint8_t*)packed;
         }
+        cell_assert(size == ch->size);
+        int64_t result;
         if (select) {
-            cell_assert(size == ch->size);
-            int result = try_send(h, (uintptr_t)src, true);
-            if (result >= 0 || tasks[current].fallback)
-                return result;
-            return park(h, SELECT, (uintptr_t)src);
-        }
-        return app_fixed_send(h, src, size);
+            result = try_send(h, (uintptr_t)src, true);
+            if (result < 0 && !tasks[current].fallback)
+                result = park(h, SELECT, (uintptr_t)src);
+        } else
+            result = app_fixed_send(h, src, size);
+        if (lo && result <= 0)
+            retire_ends(ch, src);
+        return result;
     }
     cell_assert(ch && ch->tx && size <= sizeof bytes);
     int count = record_fields(fields, lo, hi, src, size, false);
@@ -2318,6 +2350,9 @@ int64_t app_recv_typed(
     struct sys_event e;
     uint16_t         fields[MESSAGE_FIELDS];
     cell_assert(size <= SYS_MSG_MAX);
+    struct channel* ch = channel_of(h, RX);
+    if (ch && ch->size)
+        return app_fixed_recv(h, dst, size);
     while (receive(h, &e)) {
         int count = e.size == size ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
         for (uint32_t i = 0; i < e.ncaps; ++i)
@@ -2359,9 +2394,6 @@ int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uin
 /* Ordinary records and variants have no attachments. Apply the
  * same tag and boolean validation as decode before returning Some. */
 int64_t app_recv_flat(int64_t h, uint8_t* dst, uint32_t size, const uint8_t* schema, uint32_t len) {
-    struct channel* ch = channel_of(h, RX);
-    if (ch && ch->size)
-        return app_fixed_recv(h, dst, size);
     return app_recv_typed(h, dst, size, 0, 0, schema, len);
 }
 

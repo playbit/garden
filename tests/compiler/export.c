@@ -1770,6 +1770,25 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 && fixed_message(w, ck->types[elem].a))
                 return record(w, e, LITERAL, INT, 0, depth)
                     && record(w, e, BUILTIN, type, ARRAY_CHANNEL, wire_type(w, elem));
+            if (k == TY_REC && has_handle(w->st, elem)) {
+                uint32_t            shape = 0;
+                bool                checked = false;
+                const struct tinfo* info = tinfo_get(w->st, elem, 0);
+                if (info->shape != SH_FIXED || info->size > SYS_MSG_MAX || info->has_slice
+                    || info->has_ref || !record_roles(w, elem, &shape, &checked))
+                    return false;
+                for (uint32_t roles = shape; roles; roles >>= 2)
+                    if ((roles & 3) == 3)
+                        return false;
+                return record(w, e, LITERAL, INT, 0, depth)
+                    && record(
+                           w,
+                           e,
+                           BUILTIN,
+                           type,
+                           FIXED_CHANNEL,
+                           shape * 65536ll + wire_type(w, elem));
+            }
             if (!fixed_message(w, elem)
                 && !(
                     k == TY_FIX && ck->types[elem].a == TY_BYTE

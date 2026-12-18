@@ -147,9 +147,15 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == RECV_PACKED || x.id == SEND_SIZED || x.id == RECV_SIZED then return sized_call s t x
   if x.id >= SEND_BYTES && x.id <= SEND_RAW then return wire_bytes s t x
   if x.id == FIXED_CHANNEL || x.id == ARRAY_CHANNEL || x.id == SIZED_CHANNEL || x.id == PACKED_CHANNEL then {
-    if !layout.valid t x.imm || !layout.valid t x.ty then return false
-    let elem = t.types[x.imm]
-    if x.id == PACKED_CHANNEL then {
+    let ty = x.imm % TYPE_RADIX
+    if !layout.valid t ty || !layout.valid t x.ty then return false
+    let elem = t.types[ty]
+    if x.imm != ty then {
+      if x.id != FIXED_CHANNEL || elem.kind != layout.RECORD then return false
+      var slots = arr MESSAGE_FIELDS int
+      if !fields t x slots then return false
+      for i in 0..slots.len { if slots[i] % 4 == 3 then return false }
+    } else if x.id == PACKED_CHANNEL then {
       if !packed t x.imm then return false
     } else if x.id == SIZED_CHANNEL then {
       if !sized t x.imm then return false
