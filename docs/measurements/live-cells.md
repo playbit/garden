@@ -89,6 +89,11 @@ combinations with the older Bedrock are valid.
 | New | New | 0.703, 9.020, 7.800, 4.274 |
 | Old | New | 1.062, 0.870, 8.092, 2.135 |
 
+At lower load (one-minute averages 12–16 at pair start), six more
+alternating gateway-only pairs took 293, 259, 269, 406, 444, 951 ms
+old and 282, 285, 259, 501, 319, 604 ms new. The medians were 350 and
+302 ms. The direction reversed from the first series.
+
 Every additional boot completed. All four combinations had zero scans.
 Neither changing only Bedrock nor changing only the gateway gave a
 consistent direction. The managed timing difference remains unresolved.

@@ -63,6 +63,7 @@ global machines arr 32 Machine
 global nmachines int = 0
 global cells arr 64 Cell = arr 64 Cell
 global ncells int = 0
+global truncated bool
 global cellsstate LoadState = Unasked
 
 -- Each description marks the views that need more than window arrivals.

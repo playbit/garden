@@ -42,7 +42,8 @@ const STANDIN u64 = 0x3C0031F02E912AFB
 
 const STANDINPAUSED u64 = 0x3C00341134113411
 
--- The card of a cell that is no row: it ended, or was stopped.
+-- A missing row in a partial list says nothing about whether it ended.
+-- An exact log result or a replacement at that index still settles it.
 fn gone id int = {
   use std.ui
   if status != LIVE && loaded then {
@@ -52,7 +53,8 @@ fn gone id int = {
     return
   }
   ui.rect { h = 24 }
-  let t = look.num2 id " is not running."
+  let omitted = data.truncated && data.cellindex id < 0
+  let t = look.num2 id (if omitted then " is outside the displayed list." else " is not running.")
   var line = look.words "Cell "
   data.add (ref line) t
   look.note line

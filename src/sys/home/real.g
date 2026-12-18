@@ -523,6 +523,7 @@ fn cells result int = {
   arrived (data.cellsstate != data.Filled)
   for i in 0..nfresh { data.cells[i] = fresh[i] }
   data.ncells = nfresh
+  data.truncated = result > nfresh
   data.cellsstate = data.Filled
   if data.acting >= 0 && !data.actout then {
     if data.action == data.Ending then {
