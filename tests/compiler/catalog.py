@@ -10,6 +10,7 @@ from pathlib import Path
 
 import dependencies
 import desktop_case
+import gateway_case
 import hello
 import models
 import vault
@@ -68,6 +69,7 @@ CASES.add(PROMOTION)
 CASES.update(vault.CASES)
 CASES.update((models.ASK, *models.SERVICES))
 CASES.update(desktop_case.CASES)
+CASES.update(gateway_case.CASES)
 DIRECT_LINK = "src.tests.direct_link.main"
 CASES.add(DIRECT_LINK)
 
@@ -83,6 +85,7 @@ def run(directory, control=False):
     models.unavailable(directory, versions)
     backpressure(directory, versions)
     desktop_case.run(directory, versions)
+    gateway_case.run(directory, versions)
     framebuffer(directory, versions)
     offers(directory, versions)
     promotion(directory, versions)
