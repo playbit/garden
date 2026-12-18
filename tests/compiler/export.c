@@ -233,7 +233,11 @@ enum intrinsic {
     REPLICA_ROOT,
     MAIL_PADDED,
     MAIL_VALID,
-    RECV_PACKET
+    RECV_PACKET,
+    MAIL_PREFETCH,
+    MAIL_SUBMIT,
+    MAIL_MANY,
+    MAIL_SHARE
 };
 enum kind {
     UNIT,
@@ -1727,6 +1731,8 @@ static bool send_raw(struct writer* w, const struct node* e) {
     uint32_t how = ck->types[t].kind == TY_WCHAN ? 2 : call && sys_at(call)->special == SB_CLONE;
     if (ck->types[ck->ntype[e->b]].kind != TY_WCHAN)
         return false;
+    if (ck->types[t].kind == TY_CAP && ck->types[t].a == CAP_MEMORY)
+        t = type_new(ck, TY_OPT, t, 0);
     if (how != 2 && (ck->types[t].kind != TY_OPT || ck->types[ck->types[t].a].kind != TY_CAP))
         return false;
     return expression(w, e->b) && value(w, gift, t, true) && transfer(w, gift)
@@ -1854,6 +1860,23 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t header = nodes[e->b].next;
         return read_base(w, e->b) && value(w, header, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
             && record(w, e, BUILTIN, type, MAIL_OFFER, 2);
+    }
+    if (!strcmp(name, "std.mailbox.prefetch"))
+        return read_base(w, e->b) && expression(w, nodes[e->b].next)
+            && record(w, e, BUILTIN, type, MAIL_PREFETCH, 2);
+    if (!strcmp(name, "std.mailbox.submit") || !strcmp(name, "std.mailbox.submit_many")
+        || !strcmp(name, "std.mailbox.share"))
+    {
+        uint32_t bytes = nodes[e->b].next, next = nodes[bytes].next;
+        if (!read_base(w, e->b) || !value(w, bytes, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
+            return false;
+        if (!next)
+            return record(w, e, BUILTIN, type, MAIL_SUBMIT, 2);
+        if (!strcmp(name, "std.mailbox.share"))
+            return read_base(w, next) && record(w, e, BUILTIN, type, MAIL_SHARE, 3);
+        return expression(w, next)
+            && value(w, nodes[next].next, type_new(ck, TY_VIEW, TY_INT, 0), false)
+            && record(w, e, BUILTIN, type, MAIL_MANY, 4);
     }
     if (!strcmp(name, "std.mailbox.padded")) {
         uint32_t  reader = type_through(ck, ck->ntype[e->b]);

@@ -189,6 +189,15 @@ fn packet t ref layout.Table, x Op -> bool = {
 }
 
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
+  if x.id == MAIL_PREFETCH then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
+  if x.id == MAIL_SUBMIT then return x.ty == INT && x.imm == 2 && pop s STR && pop s CAP
+  if x.id == MAIL_SHARE then return x.ty == INT && x.imm == 3 && pop s CAP && pop s STR && pop s CAP
+  if x.id == MAIL_MANY then {
+    if x.ty != BOOL || x.imm != 4 || !pop s UNIT then return false
+    let ty = s.stack[s.height]
+    if t.types[ty].kind != layout.VIEW || layout.element t ty != INT then return false
+    return pop s INT && pop s STR && pop s CAP
+  }
   if x.id == RECV_PACKET then return packet t x && pop s CAP
   if x.id == MAIL_VALID then return x.ty == BOOL && x.imm == 1 && pop s CAP
   if x.id == MAIL_PADDED then {

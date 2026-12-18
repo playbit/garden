@@ -395,6 +395,10 @@ def output(log, expected, main_bounds=None, *, control=False):
     # any order. Check starts, stops and exit codes before comparing text.
     starts = {
         "snap_roots: first child sees 1, second child sees 2": ("chess", "chess2"),
+        "mail_batch: checked inputs and each buffered, pending, full and closed send": (2,),
+        "mailprefix: exactly two record sizes, zero extension and checked attachments": (2,),
+        "mail_prefetch: maximum byte window and queued reply with Memory, in both orders":
+            (2, 2, 3) if control else (4, 4, 5),
         "child: 42": (2, 3),
         "words: 42": (2,),
         "single: ok": (2,),
@@ -491,7 +495,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                     assert end[2] == child_ends[i], text
                 elif expected[0].startswith("cells: buffered") and seen[i] == 6:
                     assert end[2] is None, text
-                elif expected[0].startswith(("raw_reply:", "channel_cancel:", "select_send:", "lend ok")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif expected[0].startswith(("raw_reply:", "channel_cancel:", "select_send:", "lend ok", "mail_prefetch:", "mail_batch:", "mailprefix:")) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts in (("chess", "chess2"), ("vault",)):
                     assert end[2] is None, text
@@ -705,6 +709,7 @@ def run(compile):
     required.update(("src.tests.cell_wait.main", "src.tests.timer.main", "src.tests.lend_bench.main"))
     required.update(("lang.build_select", "lang.build_until"))
     required.update(("src.tests.compiler.owned_blocks.main", "src.tests.compiler.sized.main", "src.tests.compiler.nested.main", "src.tests.compiler.maybe_send.main"))
+    required.update(("src.tests.mail_batch.main", "src.tests.mail_prefix.main", "src.tests.mail_prefetch.main"))
     required.update(("lang.build_generic_types", "lang.build_letter", "lang.build_take"))
     required.update(("lang.build_chan", "lang.build_co", "lang.build_co_tags", "lang.build_const", "lang.build_global_wait",
                      "lang.build_long_names", "lang.build_print", "lang.build_stride", "tree.tree_builtins.cc.app.main",

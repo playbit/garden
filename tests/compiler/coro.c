@@ -70,7 +70,8 @@ struct channel {
     int64_t        tx, rx;
     bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
     uint32_t       prefix, full_kind;
-    bool           strict, malformed;
+    bool           strict, malformed, sole, foreign;
+    uint8_t        batch, count_in, first, room, base;
     uint64_t       saved;
     uint64_t       lo, hi;
     struct events* events;
@@ -926,12 +927,24 @@ static bool match(int64_t h, uint64_t* word) {
     return false;
 }
 
-/* At most one pull per channel. An event left behind by cancellation
- * is saved for the next waiter. Reuse its page across generations. */
+/* A canceled pull leaves its event for the next waiter. An explicit
+ * prefetch may fill a separate bounded queue behind that first page. */
 /* One reused page per selecting task. A peer deposits its message
  * before waking the task, so another waiter cannot steal the result. */
 static struct sys_event* selected[CO_FRAMES_MAX + 1];
 static struct sys_event* saved[CO_CHANNELS_MAX + 1];
+
+static struct sys_event* batch_pages;
+static uint32_t          batch_mask;
+
+static uint32_t reservation(const struct channel* ch) {
+    return ((1u << ch->room) - 1) << ch->base;
+}
+
+static struct sys_event* queued(const struct channel* ch, uint32_t offset) {
+    cell_assert(offset < ch->room && ch->base + ch->room <= SYS_CQ_ENTRIES);
+    return &batch_pages[ch->base + (ch->first + offset) % ch->room];
+}
 
 static void retire(const struct sys_event* e) {
     for (uint32_t i = 0; i < e->ncaps; ++i)
@@ -962,7 +975,13 @@ static void deliver(int64_t h, const struct sys_event* e) {
         ready(id);
         return;
     }
-    uint32_t i = index_of(h);
+    uint32_t        i = index_of(h);
+    struct channel* ch = &channels[i];
+    if (ch->stored) {
+        *queued(ch, ch->count_in) = *e;
+        ch->count_in++;
+        return;
+    }
     if (!saved[i])
         saved[i] = cell_pool_run(1);
     cell_assert(saved[i] && !channels[i].stored);
@@ -1048,6 +1067,10 @@ int64_t app_local_drop(int64_t h) {
             return 1;
         if (ch->record && ch->stored)
             retire(saved[index_of(h)]);
+        for (uint32_t i = 0; i < ch->count_in; i++)
+            retire(queued(ch, i));
+        batch_mask &= ~reservation(ch);
+        ch->room = ch->count_in = ch->batch = 0;
         if (ch->endpoints) {
             while (ch->count) {
                 --ch->count;
@@ -1123,7 +1146,7 @@ static bool pulls(void) {
      * lost demand before assigning its credit to the oldest waiter. */
     for (uint32_t i = 0; i < count; ++i) {
         struct channel* ch = &channels[order[i]];
-        if (ch->closed || ch->credit)
+        if (ch->closed || ch->credit || ch->batch)
             continue;
         int64_t r = hcall(SYS_OP_MSG_RECV, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_BUSY)
@@ -1136,8 +1159,16 @@ static bool pulls(void) {
 }
 
 /* Only synchronous sends have a waiting task. */
-static uint64_t pending[SYS_SENDS_PENDING_MAX];
+/* A batch can refill up to a CQ of pending slots before notices()
+ * has accounted for the corresponding TAKEN or CLOSED events. */
+enum { MAX_PENDING = SYS_SENDS_PENDING_MAX + SYS_CQ_ENTRIES };
+static uint64_t pending[MAX_PENDING];
 static uint32_t pending_count;
+
+static void remember(uint64_t sequence) {
+    cell_assert(pending_count < MAX_PENDING);
+    pending[pending_count++] = sequence;
+}
 
 /* A positive sequence has already entered Bedrock. Only WITHDRAW,
  * TAKEN or CLOSED can complete it. ROOM is solely a retry hint. */
@@ -1198,7 +1229,10 @@ static void channel_event(const struct sys_event* e) {
             continue;
         int64_t h = handle(RX, i, ch->generation);
         ch->credit = false;
+        if (ch->batch)
+            ch->batch--;
         if (e->kind == SYS_EVENT_CLOSED) {
+            ch->batch = 0;
             ch->closed = true;
             while (match(h, NULL)) {}
         } else if (ch->record) {
@@ -1216,12 +1250,23 @@ static void channel_event(const struct sys_event* e) {
     retire(e);
 }
 
+static void consume(struct channel* ch) {
+    if (ch->events && ch->events->count)
+        advance(ch->events);
+    else if (ch->count_in) {
+        *saved[ch - channels] = *queued(ch, 0);
+        ch->first = (ch->first + 1) % ch->room;
+        ch->count_in--;
+    } else
+        ch->stored = false;
+}
+
 static int wire_recv(struct channel* ch, uint64_t* word) {
     if (ch->strict && ch->malformed)
         return 0;
     notices();
     (void)pulls(); /* An earlier waiter receives first. */
-    if (ch->rx && !ch->stored && !ch->closed && !ch->credit) {
+    if (ch->rx && !ch->stored && !ch->closed && !ch->credit && !ch->batch) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_CLOSED)
             ch->closed = true;
@@ -1236,10 +1281,7 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
         *selected[current] = *saved[ch - channels];
     } else
         *word = ch->saved;
-    if (ch->events && ch->events->count)
-        advance(ch->events);
-    else
-        ch->stored = false;
+    consume(ch);
     return 1;
 }
 
@@ -1671,13 +1713,16 @@ static int64_t import_end(uint64_t cap, enum kind kind) {
     struct ends     ends = app_channel(0);
     struct channel* ch = channel_of(ends.tx, TX);
     ch->shared = true;
+    ch->foreign = true;
     if (kind == TX) {
         ch->tx = (int64_t)cap;
         ch->readers = 0;
         return ends.tx;
     }
     ch->rx = (int64_t)cap;
-    ch->closed = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_IDENTIFY, cap, 0, 0, 0, 0, 0) < 0;
+    int64_t kind_id = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_IDENTIFY, cap, 0, 0, 0, 0, 0);
+    ch->closed = kind_id < 0;
+    ch->sole = kind_id > 0 && (kind_id & 1);
     ch->writers = 0;
     return ends.rx;
 }
@@ -1691,7 +1736,9 @@ struct ends app_split(int64_t cap) {
     ch->duplex = true;
     ch->narrow = true;
     ch->tx = ch->rx = cap;
-    ch->closed = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_IDENTIFY, cap, 0, 0, 0, 0, 0) < 0;
+    int64_t kind_id = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_IDENTIFY, cap, 0, 0, 0, 0, 0);
+    ch->closed = kind_id < 0;
+    ch->sole = kind_id > 0 && (kind_id & 1);
     return pair;
 }
 
@@ -1899,6 +1946,15 @@ static int64_t stage(int64_t h, uint32_t k, struct channel** moved) {
         if (cap > 0)
             cap = cell_cap_clone(
                 cap, (k == 1 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV) | SYS_RIGHT_DELEGATE);
+        /* Mirror g_out_one: a foreign end can lack its declared
+         * direction. Move the original unchanged on a rights refusal.
+         * Leave the other aliases closed, and never do this for a
+         * duplex capability which needs narrowing before transfer. */
+        if (ch->foreign && !ch->narrow && (cap == SYS_E_RIGHTS || cap == SYS_E_INVALID)) {
+            cap = *own;
+            *own = 0;
+            ch->closed = true;
+        }
         if (!app_local_drop(h))
             fail("channel: cannot release consumed end\n");
     } else {
@@ -2303,8 +2359,7 @@ static int64_t send_record(
                 return 1;
             }
             if (mode == POST) {
-                cell_assert(pending_count < SYS_SENDS_PENDING_MAX);
-                pending[pending_count++] = (uint64_t)r;
+                remember((uint64_t)r);
                 return 1;
             }
             me->seq = (uint64_t)r;
@@ -2397,6 +2452,8 @@ static bool malformed(int64_t h) {
 
 static bool receive(int64_t h, struct sys_event* event) {
     struct channel* ch = channel_of(h, RX);
+    if (ch && ch->closed && !ch->rx)
+        return false;
     cell_assert(ch && (ch->rx || ch->events));
     ch->record = true;
     struct task* me = &tasks[current];
@@ -2409,7 +2466,7 @@ static bool receive(int64_t h, struct sys_event* event) {
     }
     if (ch->strict && ch->malformed)
         return false;
-    if (ch->rx && me->canceled && !ch->stored && !ch->closed && !ch->credit) {
+    if (ch->rx && me->canceled && !ch->stored && !ch->closed && !ch->credit && !ch->batch) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_CLOSED)
             ch->closed = true;
@@ -2419,10 +2476,7 @@ static bool receive(int64_t h, struct sys_event* event) {
     }
     if (ch->stored) {
         *event = *saved[index_of(h)];
-        if (ch->events && ch->events->count)
-            advance(ch->events);
-        else
-            ch->stored = false;
+        consume(ch);
         return true;
     }
     if (ch->closed)
@@ -2675,11 +2729,86 @@ static int64_t submit(
     notices();
     int64_t r = cell_msg_send_attached(
         ch->tx, n ? bytes : NULL, n, gift ? &cap : NULL, gift ? 1 : 0, 0);
-    if (r > 0) {
-        cell_assert(pending_count < SYS_SENDS_PENDING_MAX);
-        pending[pending_count++] = (uint64_t)r;
-    }
+    if (r > 0)
+        remember((uint64_t)r);
     return r;
+}
+
+/* An identified, nondelegable port can own future credit. Other
+ * readers poll only queued bytes so a prefetch cannot consume an
+ * alias's next message. A failed poll reserves no queue storage. */
+int64_t app_mail_prefetch(int64_t reader, uint64_t n) {
+    struct channel* ch = channel_of(reader, RX);
+    if (!ch || !ch->rx || ch->closed || (ch->strict && ch->malformed) || !n || n > SYS_CQ_ENTRIES)
+        return 0;
+    if (ch->credit || ch->batch || ch->stored)
+        return 1;
+    _Static_assert(
+        SYS_CQ_ENTRIES < 32 && sizeof(struct sys_event) == SYS_PAGE_SIZE,
+        "the prefetch window has one bit per page");
+    if (!batch_pages)
+        batch_pages = cell_pool_run(SYS_CQ_ENTRIES);
+    if (!batch_pages)
+        return 0;
+    uint32_t used = batch_mask & ~reservation(ch);
+    uint32_t room = ch->room < n ? (uint32_t)n : ch->room;
+    uint32_t mask = (1u << room) - 1, base = 0;
+    while (used & (mask << base)) {
+        if (++base + room > SYS_CQ_ENTRIES)
+            return 0;
+    }
+    int64_t got = hcall_flags(SYS_OP_MSG_RECV, ch->sole ? 0 : SYS_RECV_NOW, ch->rx, n, 0, 0, 0, 0);
+    if (got < 0)
+        return 0;
+    batch_mask = used | (mask << base);
+    ch->base = (uint8_t)base;
+    ch->room = (uint8_t)room;
+    ch->first = 0;
+    ch->batch = (uint8_t)(ch->sole ? n : (uint64_t)got);
+    ch->record = true;
+    return 1;
+}
+
+int64_t app_mail_submit(int64_t h, const void* data, uint64_t n) {
+    return submit(channel_of(h, TX), data, n, NULL);
+}
+
+int64_t app_mail_share(int64_t h, const void* data, uint64_t n, int64_t memory) {
+    int64_t copy = cell_cap_clone(memory, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+    if (copy <= 0)
+        return copy;
+    struct sys_attachment gift = { (uint64_t)copy, SYS_RIGHT_READ, SYS_CAP_MOVE };
+    int64_t               result = submit(channel_of(h, TX), data, n, &gift);
+    if (result < 0 && cell_cap_drop(copy) < 0)
+        fail("share: cannot retire refused clone\n");
+    return result;
+}
+
+/* One ring submission, with the results in source order. Before
+ * publishing the slot addresses, copy the bytes into cell RAM. */
+int64_t app_mail_many(
+    int64_t h, const void* src, uint64_t n, uint64_t width, int64_t* out, uint64_t count) {
+    struct channel* ch = channel_of(h, TX);
+    if (!ch || !ch->tx || !count || count > SYS_CHANNEL_DEPTH || !width || width > SYS_MSG_MAX
+        || n != count * width)
+        return 0;
+    static uint8_t bytes[SYS_CHANNEL_DEPTH * SYS_MSG_MAX];
+    memcpy(bytes, src, n);
+    _Static_assert(SYS_CHANNEL_DEPTH < SYS_RING_SLOT_COUNT, "a batch fits an empty ring");
+    volatile struct sys_ring* ring = (volatile struct sys_ring*)SYS_RING_IPA;
+    notices();
+    hcall_flush();
+    uint32_t first = ring->head;
+    for (uint64_t i = 0; i < count; ++i)
+        hcall_push(SYS_OP_MSG_SEND, ch->tx, (uintptr_t)(bytes + i * width), width, 0, 0, 0);
+    hcall_flush();
+    for (uint64_t i = 0; i < count; ++i) {
+        int64_t r = ring->slots[(first + i) % SYS_RING_SLOT_COUNT].result;
+        out[i] = r;
+        if (r > 0)
+            remember((uint64_t)r);
+    }
+    return 1;
 }
 
 /* Transfer only the peer end. A failed submit moves neither handle. */

@@ -9,6 +9,7 @@ import vault
 
 ROOT = "tests.prog_spawn.main"
 PEERS = ("src.tests.ask.main", "src.tests.answer.main")
+MAIL_GRANTS = "src.tests.mail_grants.main"
 COUNTED = ("src.tests.compiler.counted.main", "src.tests.compiler.packets.main")
 LINKS = ("src.tests.compiler.link_peer.main", "lang.build_link_arr")
 MAILBOX = "lang.build_peer"
@@ -37,7 +38,7 @@ OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
 DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
-CASES = DEPENDENCIES | {COMPOSITOR, FRAMEBUFFER, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
+CASES = DEPENDENCIES | {COMPOSITOR, FRAMEBUFFER, MAIL_GRANTS, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 CASES.update(vault.CASES)
 
@@ -163,6 +164,14 @@ def offers(directory, versions):
         assert ": fault:" not in log and log.splitlines().count("offer: header and data") == 1, log[-1600:]
         assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
         print("mailbox offer", client, flush=True)
+
+        receiver = directory / f"{MAIL_GRANTS}{variant}.bin"
+        log = subprocess.check_output(["./run.sh", "incognito=1", receiver, "_build/tests/mail_grants.bin"],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert ": fault:" not in log and "deadlock" not in log, log[-1600:]
+        assert log.splitlines().count("mail_grants: unrelated select ready, queued packets and attachments retained") == 1, log[-1600:]
+        assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
+        print("mailbox grants", receiver, flush=True)
 
 
 def links(directory, versions):

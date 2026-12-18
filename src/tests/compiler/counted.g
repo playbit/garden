@@ -14,8 +14,10 @@ fn main startup cap Mailbox = {
   let invalid = recv stream
   if invalid then panic "wrong length accepted"
   assert !mailbox.valid stream
-  let memory = try memcreate 4096
-  try sendraw tx "ok" (Some memory)
+  var memory = try memcreate 4096
+  var output = tx
+  assert mailbox.share output "ok" memory >= 0
+  assert memsize memory == 4096
   let last = try recv stream
   assert last.kind == 9 && mailbox.valid stream
   print "counted: " last.value "\n"
