@@ -29,6 +29,11 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   put s (aggregate.read f s size INT)
   if !invoke f s p.newtask 7 input.CAP then return false
   let task = take s
+  if header.shape == 2 then {
+    put s task
+    holder.descriptor f s p result
+    if !invoke f s p.taskholder 3 input.UNIT then return false
+  }
   if header.parts > 0 then for i in 0..header.count {
     let ty = p.table.fields[header.first + i].ty
     if !layout.sequence p.table ty then continue
@@ -309,6 +314,18 @@ fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> boo
 
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
+  if op.id == input.WAIT_TASK && p.table.types[op.ty].shape == 2 then {
+    let ty = op.imm % input.TYPE_RADIX
+    if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX) (-1) then return false
+    let dst = take s
+    let direct = op.ty == ty
+    put s (if direct then dst else aggregate.address f s dst 8)
+    put s (aggregate.literal f s (0 - 64 - ty))
+    if !invoke f s symbol 3 BOOL then return false
+    if direct then guard f s (take s) true 10 else aggregate.store_value f s dst (take s)
+    put s dst
+    return true
+  }
   if op.id == input.WAIT_TASK && p.table.types[op.ty].shape >= 3 then {
     if !aggregate.stack f s p op.ty op.imm (-1) then return false
     let dst = take s

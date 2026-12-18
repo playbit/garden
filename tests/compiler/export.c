@@ -442,6 +442,8 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
             return CAP;
         }
         if (item->kind == TY_REC) {
+            if (slice_message(w->st, result) && !has_handle(w->st, result))
+                return CAP;
             uint32_t x = fields(ck, result), y = ck->u->nodes[x].next;
             if (!x || !y || ck->u->nodes[y].next)
                 return UNSUPPORTED;
@@ -2308,6 +2310,11 @@ static bool wait_task(struct writer* w, const struct node* e, uint32_t arg, enum
         return type == UNIT && expression(w, arg) && record(w, e, BUILTIN, UNIT, WAIT_LOAN, 1);
     if (task->kind == TY_CELL)
         return expression(w, arg) && record(w, e, BUILTIN, type, WAIT_CELL, 1);
+    if (task->kind == TY_TASK && slice_message(w->st, task->a)) {
+        uint32_t dest = destination(w, e - w->ck->u->nodes);
+        return dest && expression(w, arg)
+            && record(w, e, BUILTIN, type, WAIT_TASK, dest * 65536u + wire_type(w, task->a));
+    }
     if (task->kind == TY_TASK && w->ck->types[task->a].kind == TY_TUPLE) {
         uint64_t slots = tuple_slots(w, arg, false);
         return slots && expression(w, arg) && record(w, e, BUILTIN, type, WAIT_TASK, slots);
@@ -2803,7 +2810,7 @@ static bool match(struct writer* w, const struct node* e, enum kind type, uint32
 /* All operands, including the expressions for any send values, must
  * finish before registration. They may suspend, or run another select
  * themselves. A missing optional endpoint skips its send expression. */
-static bool choice(struct writer* w, const struct node* e, enum kind type) {
+static bool choice(struct writer* w, const struct node* e, enum kind type, uint32_t dest) {
     struct checker*    ck = w->ck;
     const struct node* nodes = ck->u->nodes;
     const struct node* first = &nodes[e->a];
@@ -2812,7 +2819,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
     if (!w->st->co->has_go && !first->next && first->a && tok_is(ck, first->tok, "until")
         && wire_type(w, ck->ntype[first->a]) == INT)
         return expression(w, first->a) && record(w, e, BUILTIN, UNIT, WAIT_UNTIL, 1)
-            && branch_value(w, first->c, ck->ntype[e - nodes]);
+            && (dest && ck->ntype[first->c] != TY_NEVER
+                    ? place_value(w, first->c, dest)
+                    : branch_value(w, first->c, ck->ntype[e - nodes]));
     bool     fallback = false;
     uint32_t count = 0;
     uint32_t received[FN_PARAMS_MAX] = { 0 };
@@ -2987,7 +2996,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
             if (!record_binding(w, &nodes[a->d], LET, result))
                 return false;
         }
-        if (!branch_value(w, a->c, ck->ntype[e - nodes])
+        if (!(dest && ck->ntype[a->c] != TY_NEVER
+                  ? place_value(w, a->c, dest)
+                  : branch_value(w, a->c, ck->ntype[e - nodes]))
             || (ck->ntype[a->c] != TY_NEVER && !release(w, a, mark)))
             return false;
         w->depth = mark;
@@ -3205,7 +3216,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
                 && (e->kind == N_ASSERT ? condition(w, e->a)
                                         : value(w, e->a, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
                 && record(w, e, BUILTIN, UNIT, e->kind == N_ASSERT ? ASSERT : PANIC, 1);
-        case N_SELECT: return w->program && choice(w, e, type);
+        case N_SELECT: return w->program && choice(w, e, type, 0);
         case N_MATCH:  return w->program && match(w, e, type, 0);
         case N_IFLET:
         case N_IF:
@@ -3341,7 +3352,26 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             if (w->program && a->kind == N_NAME && u->tok_local[a->tok]
                 && u->tok_local[a->tok] <= w->depth)
             {
-                uint32_t dest = w->destination[w->local[u->tok_local[a->tok]]];
+                uint32_t           dest = w->destination[w->local[u->tok_local[a->tok]]];
+                uint32_t           lhs = ck->ntype[e->a];
+                const struct node* rhs = &u->nodes[e->b];
+                /* Implicit Some after try can keep the checked optional in
+                 * its destination. Test its tag before continuing. */
+                if (dest && ck->types[lhs].kind == TY_OPT && rhs->kind == N_PREFIX
+                    && u->toks[rhs->tok].kind == T_TRY && ck->ntype[rhs->a] == lhs)
+                {
+                    uint32_t  b = u->nodes[rhs->a].kind == N_CALL ? builtin_of(ck, rhs->a) : 0;
+                    enum kind result = wire_type(w, lhs);
+                    return place_value(w, rhs->a, dest) && local(w, a, SET, result)
+                        && local(w, a, LOCAL, result) && present(w, e, lhs)
+                        && record(
+                               w,
+                               rhs,
+                               BUILTIN,
+                               UNIT,
+                               b && !strcmp(sys_at(b)->name, "recv") ? TRY_RECV : TRY,
+                               1);
+                }
                 if (dest)
                     return place_value(w, e->b, dest)
                         && local(w, a, SET, wire_type(w, ck->ntype[e->a]));
@@ -3527,8 +3557,16 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
         }
     }
     if (a->kind == N_AWAIT && !ck->u->nodes[a->a].next && ck->types[ck->ntype[a->a]].kind == TY_TASK
+        && slice_message(w->st, ck->types[ck->ntype[a->a]].a))
+    {
+        enum kind payload = wire_type(w, ck->types[ck->ntype[a->a]].a);
+        return expression(w, a->a) && record(w, e, BUILTIN, t, WAIT_TASK, dest * 65536u + payload);
+    }
+    if (a->kind == N_AWAIT && !ck->u->nodes[a->a].next && ck->types[ck->ntype[a->a]].kind == TY_TASK
         && ck->types[ck->types[ck->ntype[a->a]].a].kind == TY_ARR)
         return expression(w, a->a) && record(w, e, BUILTIN, t, WAIT_TASK, dest);
+    if (e->kind == N_SELECT)
+        return choice(w, e, t, dest);
     if (e->kind == N_MATCH)
         return match(w, e, t, dest);
     if (e->kind == N_BLOCK)

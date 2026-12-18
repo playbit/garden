@@ -36,27 +36,28 @@ struct offer {
 };
 enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
 struct task {
-    struct context    regs;
-    uintptr_t         top;
-    const char*       child_name;
-    uint32_t          generation, next;
-    uint32_t          base, need;
-    int64_t           result_stride;
-    uint64_t          header[8];
-    uint32_t          strides[8];
-    uint32_t          owners;
-    enum state        state;
-    uint32_t          awaiter, waiting;
-    uint64_t          child, seq;
-    bool              retry;
-    struct sys_event* packet;
-    int64_t           selected;
-    struct offer      offers[FN_PARAMS_MAX];
-    uint32_t          count, filled, chosen, timer;
-    bool              fallback, recorded;
-    int64_t           deadline;
-    uint64_t          word;
-    bool              accepted, canceled, dropped;
+    struct context       regs;
+    uintptr_t            top;
+    const char*          child_name;
+    uint32_t             generation, next;
+    uint32_t             base, need;
+    int64_t              result_stride;
+    const struct layout* holder;
+    uint64_t             header[8];
+    uint32_t             strides[8];
+    uint32_t             owners;
+    enum state           state;
+    uint32_t             awaiter, waiting;
+    uint64_t             child, seq;
+    bool                 retry;
+    struct sys_event*    packet;
+    int64_t              selected;
+    struct offer         offers[FN_PARAMS_MAX];
+    uint32_t             count, filled, chosen, timer;
+    bool                 fallback, recorded;
+    int64_t              deadline;
+    uint64_t             word;
+    bool                 accepted, canceled, dropped;
 };
 
 struct queue {
@@ -563,8 +564,24 @@ static void save_parts(struct task* t) {
     }
 }
 
+void* app_place(const struct layout*, uint32_t, int64_t, const void*);
+void  app_assign(const struct layout*, uint32_t, void*, const void*);
+
+/* The negative widths through 64 are fixed tuple headers. Keep
+ * the holder type outside that range and match it at await. */
+void app_task_holder(int64_t h, const struct layout* table, uint32_t type) {
+    struct task* t = task_of(h);
+    cell_assert(t && t->need && !t->result_stride && !t->owners && type && table);
+    t->holder = table;
+    t->result_stride = -64 - (int64_t)type;
+}
+
 _Noreturn void app_coro_done(uint64_t word) {
-    if (!tasks[current].dropped && tasks[current].result_stride < 0 && tasks[current].need)
+    if (!tasks[current].dropped && tasks[current].holder) {
+        struct task* t = &tasks[current];
+        word = (uintptr_t)app_place(
+            t->holder, -64 - t->result_stride, SYS_DATA_STACKS_MAX, (const void*)(uintptr_t)word);
+    } else if (!tasks[current].dropped && tasks[current].result_stride < 0 && tasks[current].need)
         save_parts(&tasks[current]);
     struct task* t = &tasks[current];
     if (!t->dropped && t->result_stride > 0) {
@@ -608,7 +625,9 @@ int64_t app_await_parts(int64_t h, void* result, int64_t stride, uint64_t slots,
             return 0;
     }
     cell_assert(stride == t->result_stride);
-    if (stride < 0) {
+    if (t->holder) {
+        app_assign(t->holder, -64 - stride, result, (const void*)(uintptr_t)t->word);
+    } else if (stride < 0) {
         memcpy(result, t->header, (size_t)-stride);
         for (uint32_t i = 0; i < 8; i++) {
             if (!t->strides[i])

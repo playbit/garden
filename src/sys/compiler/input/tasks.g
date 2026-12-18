@@ -130,7 +130,9 @@ fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
   let ty = x.imm % TYPE_RADIX
   let dest = x.imm / TYPE_RADIX
   if dest < 1 || dest > STACKS || !layout.valid t x.ty then return false
-  if x.id == RECV_PACKED then {
+  if x.id == WAIT_TASK then {
+    if !packed t ty then return false
+  } else if x.id == RECV_PACKED then {
     if !packed t ty || s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
     s.height = s.height - 1
   } else if !sized t ty then return false
@@ -188,6 +190,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
     let result = t.types[x.ty]
     return result.kind == layout.RECORD && result.count == 2 && t.fields[result.first].ty == BOOL && t.fields[result.first + 1].ty == ty && pop s CAP
   }
+  if x.id == WAIT_TASK && layout.valid t x.ty && t.types[x.ty].shape == 2 then return sized_call s t x
   if x.id == WAIT_TASK && layout.valid t x.ty && t.types[x.ty].shape >= 3 then {
     let result = t.types[x.ty]
     if x.imm < 1 || x.imm > STACKS then return false

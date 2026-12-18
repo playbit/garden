@@ -347,6 +347,7 @@ type Program = rec
   newtask int,
   taskarg int,
   taskpart int,
+  taskholder int,
   awaitparts int,
   tasks bool,
   task_bytes int,
@@ -473,7 +474,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
       if !tasks.words p.table payload || !backs p s.entry x.ty x.imm || !pop s CAP then return false
     } else if !tasks.valid s p.table x then return false
     if id == SELECT_TYPED && p.functions[s.entry].stacks != 0 && x.imm > 1 + p.functions[s.entry].stacks / 256 then return false
-    if (id == RECV_SIZED || id == RECV_PACKED) && p.functions[s.entry].stacks != 0 && x.imm / TYPE_RADIX > p.functions[s.entry].stacks / 256 then return false
+    if (id == RECV_SIZED || id == RECV_PACKED || id == WAIT_TASK && p.table.types[x.ty].shape == 2) && p.functions[s.entry].stacks != 0 && x.imm / TYPE_RADIX > p.functions[s.entry].stacks / 256 then return false
     if id >= PACKED_CHANNEL && id <= SIZED_CHANNEL then p.builtin[id] = -1
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
@@ -745,7 +746,7 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
       var slots = sig.n + (if layout.aggregate p.table sig.result then 1 else 0)
       if sig.result != INT && sig.result != UNIT && sig.result != CAP && !tasks.pair p.table sig.result then {
         let result = p.table.types[sig.result]
-        if sig.stacks == 0 || result.kind != layout.SIZED && (!tasks.words p.table sig.result || result.parts > sig.stacks / 256) then return false
+        if sig.stacks == 0 || result.kind != layout.SIZED && !tasks.packed p.table sig.result && (!tasks.words p.table sig.result || result.parts > sig.stacks / 256) then return false
       }
       for i in 0..sig.n {
         let arg = sig.params[i]
