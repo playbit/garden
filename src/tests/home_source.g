@@ -67,7 +67,7 @@ fn main = {
   cancelledop ()
   aliaslinks ()
   fragmented ()
-  reusedslot ()
+  replacement ()
   runtimebuilt ()
   launches ()
   availability ()
@@ -98,18 +98,51 @@ fn launches = {
   assert editor.preview 7 12 == -1 && editor.previews.len == 0
 }
 
--- An exit queued for a former occupant must leave Source connected.
-fn reusedslot = {
-  use sys.gateway
-  let _, boots = channel gateway.Boot
-  var state = gateway.State { boots = boots, sourceCell = 1 }
+-- An operator query and a Source answer both belong to the old link.
+-- Replace a trusted Home before its reader closes. A late reply, the old
+-- writer closing and an exit in the same slot must leave the new link alone.
+fn replacement = {
+  use sys.gateway.home sys.gateway sys.gateway.service sys.home.data
+  let grants, boots = channel gateway.Boot
+  var state = gateway.State { boots = boots }
   var port = gateway.Output { }
-  var msg = gateway.Boot { kind = u32 sys.BootExited, cell = 1 }
+  let tx, old = channel arr byte
+  let writer, reader = channel arr byte
+  gateway.attach state port tx reader true
+  var request = gateway.Output { homeGeneration = home.generation }
+  assert home.port port (u32 std.gateway.MsgThreads) ""
+  if let output = state.homeTx then {
+    try send output (try home.next ())
+    state.homeTx = Some output
+    state.busy = true
+  } else panic "missing old writer"
+  let answers, packets = channel std.mailbox.Packet 1
+  state.service.sourceRx = Some packets
+  let next, replies = channel arr byte
+  let input, inbox = channel arr byte 1
+  gateway.attach state port next inbox false
+  assert !home.relaying () && !home.management && !state.busy
+  var msg = gateway.Boot { kind = u32 sys.BootExited, cell = 1, fullinc = 2 }
   gateway.event state msg port
-  assert state.sourceCell == 1
-  msg.fullinc = 2
-  gateway.event state msg port
-  assert state.sourceCell == -1
+  gateway.done request (u32 std.gateway.MsgSource) 42
+  assert home.ready ()
+  drop answers
+  let source = state.service.sourceRx
+  if let _ = service.source.replies state request (try source) 1 "" then panic "reply after EOF"
+  assert (service.source.closed (ref state.service)).status == service.CLOSED
+  drop writer
+  drop old
+  try send input (copy "new")
+  let current = state.inputs.home
+  let received = try recv (try current)
+  assert data.same received "new" && home.active
+  let output = state.homeTx
+  try send (try output) received
+  assert data.same (try recv replies) "new"
+  let ack = state.written
+  assert try recv (try ack)
+  gateway.closehome state port
+  drop grants
 }
 
 -- Both links may build a runtime. Only management can choose a cell to restart.

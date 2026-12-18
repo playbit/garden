@@ -6148,7 +6148,7 @@ static void role_ended(int64_t k, int64_t code) {
     } else if (k == source_cell) {
         drop(source_asset_updates);
         source_asset_updates = 0;
-        source_cell = NONE; /* the gateway hears its EXITED and drops the Channel */
+        source_cell = NONE; /* the gateway drains the Channel to EOF */
     } else if (k == quic) {
         quic = NONE;
     } else if (k == quic_client) {

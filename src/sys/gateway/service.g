@@ -112,7 +112,7 @@ fn waiting home bool -> opt MonoTime = if home then Some (monotime () + 500ms) e
 -- records, including when the request being served came from Home.
 -- AGENT_WAITING tells the host when a port request may be queued behind
 -- this Home turn. Keep its timeout for the time it actually gets to run.
-fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, source bool -> opt std.mailbox.Packet = {
+fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet -> opt std.mailbox.Packet = {
   var port = Output { channel = operator out }
   var notice = waiting (out.homeGeneration != 0)
   loop {
@@ -120,7 +120,6 @@ fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packe
       recv state.boots message => {
         var b = try message
         event state b port
-        if source && state.sourceCell < 0 then return None
       }
       recv rx reply => return reply
       until notice => {
@@ -139,7 +138,7 @@ fn ask state ref gateway.State, out ref Output, q Request, data str -> InitReply
     if let rx = state.service.initRx then {
       let input = clone rx
       state.service.initRx = Some rx
-      let reply = waitreply state out input false
+      let reply = waitreply state out input
       if let answer = reply then {
         var packet = answer
         if packet.size < 56 || packet.size > 568 then panic "gateway: invalid init reply"

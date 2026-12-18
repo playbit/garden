@@ -172,9 +172,7 @@ type State = rec
   homeTx opt wchan arr byte,
   writer opt task int,
   written opt rchan bool,
-  busy bool,
-  homeCell u32,
-  sourceCell int
+  busy bool
 
 type Exited = rec
   cell u32,
@@ -192,44 +190,33 @@ fn closehome state ref State, port ref Output = {
   state.writer = None
 }
 
-fn attach state ref State, writer wchan T = {
+fn attach state ref State, port ref Output, writer wchan arr byte, reader rchan arr byte, trusted bool = {
+  if home.active then closehome state port
+  state.inputs.home = Some reader
   let output, messages = channel arr byte 1
   state.homeTx = Some output
   let ack, written = channel bool 1
   state.written = Some written
   state.writer = Some (spawn coro writehome writer messages ack)
-  home.attach (state.homeCell != 0xFFFFFFFF)
+  home.attach trusted
 }
 
 -- Init grants a Mailbox so full requests already delivered survive handoff.
 -- A source-selected Home has no management identity. A new grant
 -- retires its previous link even if EOF is still queued.
--- An earlier child can leave an exit queued for Source's slot.
--- Only init's own cells have a full incarnation in this message.
+-- Only init supplies grants. A slot number in an exit cannot tell us
+-- which connection drained, or whether a final answer is still queued.
 fn event state ref State, b ref Boot, port ref Output = {
   if b.kind == u32 BootClient then {
-    if home.active then {
-      if state.homeCell != 0xFFFFFFFF then panic "gateway: invalid Home grant"
-      closehome state port
-    }
     if let tx = b.tx then {
       if let reader = b.rx then {
-        state.homeCell = b.cell
         let _, rx = std.mailbox.split arr byte reader
-        state.inputs.home = Some rx
-        attach state tx
+        attach state port tx rx (b.cell != 0xFFFFFFFF)
       } else panic "gateway: missing Home reader"
     } else panic "gateway: missing Home writer"
   } else if b.kind == u32 BootExited then {
     emit port EXITED (encode Exited { b.cell, b.flags & 3, b.code, b.path, b.fullinc })
     home.cells ()
-    if home.active && state.homeCell == b.cell then closehome state port
-    if b.fullinc != 0 && state.sourceCell == int b.cell then {
-      state.service.sourceTx = None
-      state.service.sourceRx = None
-      state.sourceCell = -1
-      home.share ()
-    }
   } else panic "gateway: unexpected boot message"
 }
 
@@ -289,9 +276,7 @@ fn run state ref State, port ref Output, reader opt rchan arr byte = {
         if !sent then closehome state port
       } else closehome state port
       recv state.service.sourceRx reply => if let notice = reply then service.idle notice else {
-        state.service.sourceRx = None
-        state.service.sourceTx = None
-        home.share ()
+        let _ = service.source.closed (ref state.service)
       }
       recv (if active then ref state.inputs else ref paused).home msg => {
         if let bytes = msg then servehome state port bytes else closehome state port
@@ -311,7 +296,7 @@ fn sourceport state ref State, device cap Mailbox = {
 
 -- Init grants the services before the operator port starts the event loop.
 fn main boots rchan Boot = {
-  var state = State { sourceCell = -1, boots = clone boots }
+  var state = State { boots = clone boots }
   for msg in boots {
     var b = msg
     match b.kind {
@@ -332,7 +317,6 @@ fn main boots rchan Boot = {
         if let device = b.port then {
           sourceport state device
         } else panic "gateway: missing Source grant"
-        state.sourceCell = int b.cell
       }
       6 => {
         var port = Output { }

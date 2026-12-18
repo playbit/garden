@@ -601,8 +601,8 @@ fn finish = {
         # abort both trials without confirming a desktop with no operator.
         gateway = tree / "sys/gateway.g"
         original = gateway.read_text()
-        gateway.write_text(original.replace("        state.homeCell = b.cell",
-            "        state.homeCell = b.cell\n        let _ = spawn coro crash ()")
+        gateway.write_text(original.replace("        let _, rx = std.mailbox.split arr byte reader",
+            "        let _, rx = std.mailbox.split arr byte reader\n        let _ = spawn coro crash ()")
             + '\nfn crash = { select { until (monotime () + 400000000) => panic "G4 lost gateway" } }\n')
         manage()
         failed_gateway = stage()
@@ -629,9 +629,9 @@ fn finish = {
         garden("halt")
 
         # Break the actual service before Home can confirm either attempt.
-        gateway.write_text(original.replace("        state.sourceCell = int b.cell",
-            '        if let tx = state.service.sourceTx then { try sendraw tx "bad" None }\n'
-            '        state.sourceCell = int b.cell'))
+        gateway.write_text(original.replace("          sourceport state device",
+            '          sourceport state device\n'
+            '          if let tx = state.service.sourceTx then { try sendraw tx "bad" None }'))
         manage()
         failed_source = stage()
         garden("halt")
