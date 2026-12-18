@@ -361,13 +361,42 @@ type Demand = rec
   site u32,
   parent u32
 
+-- Collect actuals from the caller back to the first concrete
+-- argument. The same chain selects a printer and identifies a call.
+fn trace path ref buffer resolve.Cursor, bodies slice Demand, sites slice bind.Call, args slice bind.Argument, caller u32, source u32 -> bool = {
+  trim path
+  var link_id = caller
+  var parameter = source
+  while link_id != 0 && parameter != 0 {
+    let body = bodies[int link_id - 1]
+    if body.site == 0 then break
+    let site = sites[int body.site - 1]
+    var arg = int site.first
+    while arg < int site.end && args[arg].parameter != parameter { arg = arg + 1 }
+    if arg == int site.end then break
+    push path resolve.Cursor { value = args[arg].value }
+    parameter = args[arg].source
+    link_id = body.parent
+  }
+  if parameter != 0 then return false
+  for j in 0..path.len / 2 {
+    let tmp = path[j]
+    path[j] = path[path.len - 1 - j]
+    path[path.len - 1 - j] = tmp
+  }
+  true
+}
+
 -- A call needs the signature before its arguments.
 -- Its body joins the queue after the argument calls.
 -- Declarations are shared. A later call can select a different
 -- printer for the same parameter, so replay only those sites.
 -- Follow the formal back to the concrete caller, keeping
 -- each intermediate projection for the printer selection.
+-- Replay a call only when at least one parameter has a new
+-- origin. Independent parameters never need a product of origins.
 fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
+  var seen_args = buffer reach.Seen
   var bodies = buffer Demand
   var path = buffer resolve.Cursor
   var cursor = 0
@@ -387,17 +416,28 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
       var again = false
       if top != 0 then {
         top = top - 1
-        let job = work[top]
+        var job = work[top]
         index = int job.member
         let state = t.values[index].state
         let d = s.definitions[index]
-        if state == VISITED && job.action == Body && job.site != 0 && sites[int job.site - 1].first != sites[int job.site - 1].end then {
-          var ancestor = job.parent
-          while ancestor != 0 && bodies[int ancestor - 1].member != job.member {
-            ancestor = bodies[int ancestor - 1].parent
+        if job.action == Body && job.site != 0 then {
+          let site = sites[int job.site - 1]
+          var replay = false
+          for a in int site.first..int site.end {
+            let arg = args[a]
+            if !trace path bodies[0..bodies.len] sites args job.parent arg.source then continue
+            let kind = resolve.value_kind r b snapshot_data p input arg.value path[0..path.len]
+            if reach.remember snapshot_data seen_args arg (resolve.origin r kind) then replay = true
+            if seen_args.len > lex.MAX then {
+              types.fail t "too many deferred arguments"
+              return
+            }
           }
-          if ancestor == 0 then push bodies Demand { job.member, 0, Again, job.site, job.parent }
-          continue
+          if state == VISITED && replay then {
+            job.action = Again
+            push bodies job
+            continue
+          }
         }
         if state == VISITED || state == FOLDED || state == SIGNATURE && job.action == Signature then continue
         let n = s.nodes[int d.node]
@@ -449,26 +489,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
           let call = sites[end]
           var target = call.target
           if call.expression != 0 then {
-            trim path
-            var link_id = caller
-            var parameter = call.target
-            while link_id != 0 && parameter != 0 {
-              let body = bodies[int link_id - 1]
-              if body.site == 0 then break
-              let site = sites[int body.site - 1]
-              var arg = int site.first
-              while arg < int site.end && args[arg].parameter != parameter { arg = arg + 1 }
-              if arg == int site.end then break
-              push path resolve.Cursor { value = args[arg].value }
-              parameter = args[arg].source
-              link_id = body.parent
-            }
-            if parameter != 0 then continue
-            for j in 0..path.len / 2 {
-              let tmp = path[j]
-              path[j] = path[path.len - 1 - j]
-              path[path.len - 1 - j] = tmp
-            }
+            if !trace path bodies[0..bodies.len] sites args caller call.target then continue
             let name = resolve.printer (resolve.value_kind r b snapshot_data p input call.expression path[0..path.len])
             if name.len == 0 then continue
             let sym = bind.lookup b snapshot_data input name
@@ -479,7 +500,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             while a < int call.end && args[a].source == 0 { a = a + 1 }
             if a == int call.end then continue
           }
-          let job = Demand { target, 0, Body, u32 (end + 1), caller }
+          let job = Demand { member = target, action = Body, site = u32 (end + 1), parent = caller }
           if top == work.len then push work job else work[top] = job
           top = top + 1
         }
@@ -491,7 +512,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let kind = s.nodes[int s.definitions[int edge.target].node].kind
         if kind == parse.Function && edge.roles & (resolve.CALLED | resolve.PROGRAM) == 0 then continue
         if kind != parse.Function && edge.roles & resolve.LIVE == 0 then continue
-        let job = Demand { edge.target, depth, (if kind == parse.Function then Signature else Check), 0, 0 }
+        let job = Demand { member = edge.target, depth = depth, action = (if kind == parse.Function then Signature else Check) }
         if top == work.len then push work job else work[top] = job
         top = top + 1
       }
