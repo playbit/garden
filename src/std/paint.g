@@ -26,20 +26,19 @@
 -- unit, or the four numbers of another pipeline (shade). limit holds the
 -- texture edges the draw may read. kind identifies the box, image
 -- or outline, its DIM bit and the rounded clips it is inside.
+-- The vertex stage drops a clip when the entire quad fits between
+-- its corners, leaving only clips that may affect pixel coverage.
 --
--- The fragment stage fs is shaded of the instance's fill, ink: shaded
+-- The fragment stage fs handles plain fills directly. Otherwise shaded
 -- is the pixel of a shape filled with a premultiplied color, which a
 -- stage of another pipeline (pipeline) finds for itself.
 --
 -- cover is how much of a pixel a box covers, as an area: the part of
--- the pixel inside the box's rectangle, less, for each corner, what of
--- the pixel lies in the corner's square outside its arc. inside is the
--- area within an arc of a rectangle in that square, measured from the
--- arc's centre: a full-height part, then the part under the arc, which
--- under finds as the trapezoid under the arc's chord and the bow between
--- chord and arc. A radius is cut to half the box's shorter side. The
--- result is the area to a binary32's rounding, about the radius in
--- pixels over 8 million (tests.canvas). A border is the
+-- the pixel inside the box's rectangle, less, for each corner, what
+-- the curve cuts off. Three tangent quadratics share the turn. Where
+-- two radii fill a side, the halves facing it are circular arcs.
+-- Each clipped segment contributes the trapezoid under its chord and
+-- the signed area between chord and curve. A border is the
 -- band between the box and the box inset by its width, drawn over the
 -- fill. An image's pixel is the mean of the texels it covers, each by
 -- how much of it the pixel covers, up to 16 a side; past that, 16 spread
@@ -49,16 +48,15 @@
 -- sees through a Gaussian of that deviation, a pixel's own width added
 -- to it as a twelfth of the variance. The rectangle is a product of
 -- error functions, erf a five-term fit good to 1.5e-7. From it goes,
--- for each corner with a radius, the notch its arc cuts off, as two
--- integrals (notch), the notch's halves either side of its diagonal:
+-- for each corner with a radius, the notch its curve cuts off. When the
+-- deviation covers the radius and both shoulders have room, three
+-- weighted samples integrate the notch. Otherwise integrate the two
+-- halves on either side of its diagonal (notch),
 -- each along one side, the other in closed form, by five-point
 -- Gauss-Legendre over up to three intervals, cut where the pixel is and
--- where the arc meets the diagonal, within three and a half deviations
--- of the pixel. A radius is cut as cover cuts it. Against the
--- Gaussian's integral summed numerically it is within 0.00054 of full
--- coverage for a blur of a pixel or more, 0.00215 for half a pixel and
--- 0.01381 for a quarter (tests.canvas).
-const SHADER str = blob "STjjCdHkRy1rq6UH17gqy7jHAZbJhbWWKK35SA4iK45"
+-- where the curve meets the diagonal, within three and a half deviations
+-- of the pixel. A radius is cut as cover cuts it (tests.canvas).
+const SHADER str = blob "9mQDgKZMeqhftui768yTGiXy45UcSNKt8j5qtn7qB2Em"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -350,6 +348,35 @@ type Clip = rec
 fn low a f32, b f32 -> f32 = if a < b then a else b
 fn high a f32, b f32 -> f32 = if a > b then a else b
 fn clipto k Clip, x f32, y f32, w f32, h f32 -> Clip = Clip { high k.x0 x, high k.y0 y, low k.x1 (x + w), low k.y1 (y + h), k.round }
+
+-- Inset from the horizontal edge at distance x from a corner. Radii
+-- are clamped to half the shorter side. Each side divides its spare
+-- length in proportion to its two radii. At the diagonal the halves
+-- meet on the circle, so either can be circular independently.
+-- Keep the control points in step with corner in paint.wgsl.
+fn cornerheight x float, r float, w float, h float, horizontal float, vertical float -> float = {
+  if r <= 0 || x >= 1.308 * r then return 0
+  let room = if x < 0.2928932188134525 * r then h / (r + vertical) else w / (r + horizontal)
+  let a = r * (if room > 1.308 then 1.308 else if room <= 1.000001 then 1 else room)
+  if x >= a then return 0
+  if a <= r then return r - math.sqrt (x * (2 * r - x))
+  let f = (a - r) / (0.308 * r)
+  let b = r * (0.733325 + f * (0.7632 - 0.733325))
+  let join = 0.498416 + f * (0.4163 - 0.498416)
+  let d = (1.17157287525381 * r - b * (1 - join)) / (2 + 2 * join)
+  let cx = b + join * (d - b)
+  let cy = join * d
+  if x <= cy then {
+    let t = math.sqrt (x / cy)
+    return a + t * (2 * (b - a) + t * (a - 2 * b + cx))
+  }
+  if x >= cx then {
+    let t = (a - x) / (a - b + math.sqrt ((a - b) * (a - b) - (a - x) * (a - 2 * b + cx)))
+    return cy * t * t
+  }
+  let t = (cx - x) / (cx - d + math.sqrt ((cx - d) * (cx - d) - (cx - x) * (cx - 2 * d + cy)))
+  cy + t * (2 * (d - cy) + t * (cy - 2 * d + cx))
+}
 
 -- A box's shape: its rectangle in units, its corners' radii from the
 -- top left clockwise, and its border, a band of borderw inside its edge.

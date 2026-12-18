@@ -564,13 +564,6 @@ type Shape = rec
   y1 float,
   radii arr 4 float
 
-fn root v float -> float = {
-  if v <= 0 then return 0
-  var r = if v > 1 then v else 1
-  for _ in 0..40 { r = (r + v / r) / 2 }
-  r
-}
-
 -- A box of b's units as a shape in pixels at scale.
 fn shape b std.paint.Box, scale float -> Shape = {
   var s = Shape { float b.x * scale, float b.y * scale, float (b.x + b.w) * scale, float (b.y + b.h) * scale, arr 4 float }
@@ -584,15 +577,14 @@ fn shape b std.paint.Box, scale float -> Shape = {
 
 -- Where the shape's top and bottom edges are at x, which is inside it.
 fn edges s ref Shape, x float -> float, float = {
-  var top = s.y0
-  var bottom = s.y1
   let left = x - s.x0
   let right = s.x1 - x
-  if left < s.radii[0] then top = s.y0 + s.radii[0] - root (s.radii[0] * s.radii[0] - (s.radii[0] - left) * (s.radii[0] - left))
-  if right < s.radii[1] then top = s.y0 + s.radii[1] - root (s.radii[1] * s.radii[1] - (s.radii[1] - right) * (s.radii[1] - right))
-  if right < s.radii[2] then bottom = s.y1 - s.radii[2] + root (s.radii[2] * s.radii[2] - (s.radii[2] - right) * (s.radii[2] - right))
-  if left < s.radii[3] then bottom = s.y1 - s.radii[3] + root (s.radii[3] * s.radii[3] - (s.radii[3] - left) * (s.radii[3] - left))
-  top, bottom
+  let w = s.x1 - s.x0
+  let h = s.y1 - s.y0
+  let r = s.radii
+  let top = std.paint.cornerheight left r[0] w h r[1] r[3] + std.paint.cornerheight right r[1] w h r[0] r[2]
+  let bottom = std.paint.cornerheight left r[3] w h r[2] r[0] + std.paint.cornerheight right r[2] w h r[3] r[1]
+  s.y0 + top, s.y1 - bottom
 }
 
 -- How much of the pixel at px, py the shape covers: its area there, by
@@ -676,17 +668,24 @@ fn worst g ref std.wgpu.Gpu, target std.wgpu.Texture, view std.wgpu.TextureView,
 -- that texel and not the one after it.
 const CORNER float = 0.001
 
+-- A pill keeps the arc at its tip and eases into the long edge.
+-- In a disc both halves of every corner are circular.
+-- The quad clears clip 2. Clip 1 in the high byte must still cut it.
 fn boxes g ref std.wgpu.Gpu = {
-  use std.paint std.wgpu
+  use std.paint std.wgpu std.scene
   let extent = wgpu.Extent3D { 96, 64, 1 }
   let target = wgpu.device.createtexture g paint.renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
   let view = wgpu.texture.createview g target
   let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
+  assert paint.cornerheight 2 10 40 20 10 10 == 4
+  assert paint.cornerheight 10 10 40 20 10 10 > 0.05
+  assert paint.cornerheight 10 10 20 20 10 10 == 0
+  assert paint.cornerheight 11 10 20 20 0 10 > 0
   var corner = float 0
   for halves in 1..9 {
     let scale = f32 halves * 0.5
-    var shapes = arr 23 paint.Box
-    var cuts = arr 23 paint.Round
+    var shapes = arr 27 paint.Box
+    var cuts = arr 27 paint.Round
     shapes[0] = paint.Box { x = 1.3, y = 0.85, w = 9.45, h = 6.2 }
     shapes[1] = paint.Box { x = 0.95, y = 1.25, w = 6.7, h = 6.7 }
     for i in 0..4 { shapes[1].radii[i] = 3.35 }
@@ -710,10 +709,30 @@ fn boxes g ref std.wgpu.Gpu = {
     cuts[22].radii[0] = 4
     cuts[22].radii[1] = 1
     cuts[22].radii[2] = 2.5
+    shapes[23] = paint.Box { x = 1.25, y = 1.5, w = 20, h = 10, radii = scene.round 5, borderw = 1.25 }
+    shapes[24] = paint.Box { x = 1.5, y = 1.25, w = 12, h = 12, radii = scene.round 99 }
+    shapes[25] = paint.Box { x = 1.5, y = 1.25, w = 10, h = 13, radii = scene.round 99 }
+    shapes[26] = paint.Box { x = 1.5, y = 1.25, w = 12, h = 12 }
+    shapes[26].radii[0] = 6
+    shapes[26].radii[1] = 6
+    shapes[26].radii[3] = 2
     var most = arr 7 float
-    for c in 0..23 {
+    for c in 0..27 {
       let d = worst g target view buf shapes[c] cuts[c] scale
-      let of = if c < 2 then c else if c < 4 then 2 else if c < 20 then 3 else c - 16
+      let of = match c {
+        0 => 0
+        1 => 1
+        2 => 2
+        3 => 2
+        20 => 4
+        21 => 5
+        22 => 6
+        23 => 5
+        24 => 1
+        25 => 1
+        26 => 2
+        _ => 3
+      }
       if d > most[of] then most[of] = d
       if d > corner then corner = d
     }
@@ -722,9 +741,10 @@ fn boxes g ref std.wgpu.Gpu = {
   assert corner < CORNER
   print "canvas: box coverage at 8 scales: within " (int (corner * 100000)) " hundred-thousandths of the area\n"
   var pixels = arr 49152 byte
-  var cut = arr 1 paint.Round
+  var cut = arr 2 paint.Round
   cut[0] = paint.Round { 30, 2, 50, 22, arr 4 f32 }
   for i in 0..4 { cut[0].radii[i] = 8 }
+  cut[1] = paint.Round { 0, -8, 96, 64, scene.round 8 }
   for halves in 1..5 {
     let scale = f32 halves * 0.5
     var last = float 0
@@ -761,7 +781,7 @@ fn boxes g ref std.wgpu.Gpu = {
   for i in 0..4 { framed.radii[i] = 3 }
   paint.box all framed 0x3C00000000003C00 0
   var inside = all
-  inside.round = 1
+  inside.round = 2 + 256
   paint.box inside { x = 26, y = 0, w = 30, h = 30 } 0x3C003C003C003C00 0
   paint.part g view
   snapshot g target buf pixels
@@ -901,6 +921,7 @@ const SHADOW float = 0.002
 const HALF float = 0.004
 const FAINT float = 0.015625
 
+-- Integrate the missing corner area independently of the shader.
 fn shadows g ref std.wgpu.Gpu = {
   use std.paint std.wgpu
   tabulate ()
@@ -908,8 +929,8 @@ fn shadows g ref std.wgpu.Gpu = {
   let target = wgpu.device.createtexture g paint.renderer.device wgpu.TextureDescriptor { extent, wgpu.FORMAT_RGBA16FLOAT, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC }
   let view = wgpu.texture.createview g target
   let buf = wgpu.device.createbuffer g paint.renderer.device wgpu.BufferDescriptor { 49152, wgpu.BUFFER_COPY_DST + wgpu.BUFFER_MAP_READ }
-  var boxes = arr 12 paint.Box
-  var scales = arr 12 f32
+  var boxes = arr 13 paint.Box
+  var scales = arr 13 f32
   boxes[0] = paint.Box { x = 30, y = 20, w = 36, h = 24, blur = 4 }
   boxes[1] = paint.Box { x = 30.3, y = 20.6, w = 36, h = 24, blur = 4 }
   for i in 0..4 { boxes[1].radii[i] = 8 }
@@ -937,22 +958,27 @@ fn shadows g ref std.wgpu.Gpu = {
   for i in 0..4 { boxes[10].radii[i] = 450 }
   boxes[11] = boxes[10]
   boxes[11].blur = 0.5
-  for c in 0..12 { scales[c] = 1 }
+  boxes[12] = paint.Box { x = 30.25, y = 18.25, w = 32, h = 26, blur = 4, radii = std.scene.round 4 }
+  for c in 0..13 { scales[c] = 1 }
   scales[2] = 2
   scales[3] = 1.5
   scales[5] = 2
   scales[7] = 2
   let all = paint.Clip { 0, 0, 96, 64, 0 }
   var worst = arr 3 float
-  for c in 0..12 {
+  for c in 0..13 {
     let off, sum = shadow g target view buf boxes[c] all scales[c]
     var s = shape boxes[c] (float scales[c])
-    var area = (s.x1 - s.x0) * (s.y1 - s.y0)
-    for i in 0..4 { area = area - s.radii[i] * s.radii[i] * (1 - std.math.PI / 4) }
+    let step = (s.x1 - s.x0) / 4096
+    var area = float 0
+    for i in 0..4096 {
+      let top, bottom = edges (ref s) (s.x0 + (float i + 0.5) * step)
+      area = area + step * (bottom - top)
+    }
     let sigma = boxes[c].blur * scales[c]
     let class = if sigma >= 1 then 0 else if sigma >= 0.5 then 1 else 2
     if off > worst[class] then worst[class] = off
-    let whole = c < 10
+    let whole = c != 10 && c != 11
     if off >= (if class == 0 then SHADOW else if class == 1 then HALF else FAINT) || whole && (sum - area > area * 0.001 || area - sum > area * 0.001) then {
       print "canvas: shadow " c ", a blur of " (int (sigma * 100)) " hundredths of a pixel: off the Gaussian by " (int (off * 100000)) " hundred-thousandths, alpha " (int (sum * 100)) " of the box's " (int (area * 100)) " hundredths\n"
       panic "canvas: a shadow that is not the Gaussian's integral"
@@ -970,7 +996,7 @@ fn shadows g ref std.wgpu.Gpu = {
   let middle = load u64 pixels (768 * 32 + 48 * 8)
   let far = load u64 pixels (768 * 32 + 8 * 8)
   assert middle >> 48 > 0x33F0 && middle >> 48 <= 0x3400 && middle & 0xFFFF > 0x33F0 && middle & 0xFFFF <= 0x3400 && middle >> 16 & 0xFFFFFFFF == 0 && far == 0
-  print "canvas: 12 shadows within " (int (worst[0] * 100000)) " hundred-thousandths of the Gaussian's integral for a blur of a pixel or more, " (int (worst[1] * 100000)) " for half a pixel and " (int (worst[2] * 100000)) " for a quarter; a clip cut one, and one of a quarter red was a quarter red\n"
+  print "canvas: 13 shadows within " (int (worst[0] * 100000)) " hundred-thousandths of the Gaussian's integral for a blur of a pixel or more, " (int (worst[1] * 100000)) " for half a pixel and " (int (worst[2] * 100000)) " for a quarter; a clip cut one, and one of a quarter red was a quarter red\n"
   wgpu.buffer.release g buf
   wgpu.texture_view.release g view
   wgpu.texture.release g target

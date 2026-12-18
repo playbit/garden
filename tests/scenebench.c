@@ -1,16 +1,14 @@
 /* tests/scenebench: the compositor's numbers (docs/m4.md 7, acceptance 10
- * and 11). Beside the compositor it shows thirteen scenes in turn, twenty
- * frames each: nothing, 100 boxes, 1,000 boxes, a box painted with an
- * image the size of its tile, 50 lines of text, 100 round shadows,
- * three of groups (docs/scene.md 3.5): the 100 boxes under one at a
- * half, under one with a rounded clip, and eight at a half of two boxes
- * that overlap, the 100 boxes filled by an effect
- * (SCENE_EFFECT_SHIMMER), and three of them under boxes of the backdrop
- * paint (SCENE_PAINT_BACKDROP): a pane, one over the whole tile, and
- * eight panes, all a frame has; the frame messages say what each
- * composite cost, and the clock before each present against the frame's shown time says how long a
- * present takes to reach the screen. It also times 1,000 puts into the ring. With tests/hello
- * beside it as a busy cell, or two of them, the same numbers under load:
+ * and 11). Beside the compositor it shows fourteen scenes in turn, twenty
+ * frames each: nothing, 100 boxes, 1,000 boxes with square then smooth corners, a box painted with
+ * an image the size of its tile, 50 lines of text, 100 round shadows, three of groups
+ * (docs/scene.md 3.5): the 100 boxes under one at a half, under one with a rounded clip, and eight
+ * at a half of two boxes that overlap, the 100 boxes filled by an effect (SCENE_EFFECT_SHIMMER),
+ * and three of them under boxes of the backdrop paint (SCENE_PAINT_BACKDROP): a pane, one over the
+ * whole tile, and eight panes, all a frame has; the frame messages say what each composite cost,
+ * and the clock before each present against the frame's shown time says how long a present takes to
+ * reach the screen. It also times 1,000 puts into the ring. With tests/hello beside it as a busy
+ * cell, or two of them, the same numbers under load:
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/scenebench.bin
  * _build/apps/gpu.g.bin
  *   ./run.sh compositor=0 gpu=3 _build/apps/compositor.g.bin _build/tests/scenebench.bin
@@ -94,10 +92,10 @@ static void put(const struct scene_node* n) {
 
 /* count boxes of 40 x 40 spread over the tile, under parent, every
  * other one half transparent, each seen through a Gaussian of blur
- * units with its corners round by as much, a shadow as a menu casts
+ * units with its corners round by radius, a shadow as a menu casts
  * one, or for 0 the box itself; each filled by effect, a wave of 400
  * units that passes in two seconds, or for 0 by its color. */
-static void boxes(uint32_t count, float blur, uint32_t parent, uint32_t effect) {
+static void boxes(uint32_t count, float radius, float blur, uint32_t parent, uint32_t effect) {
     for (uint32_t i = 0; i < count; i++) {
         struct scene_node n;
         node(&n, 100 + i, SCENE_NODE_BOX);
@@ -109,7 +107,7 @@ static void boxes(uint32_t count, float blur, uint32_t parent, uint32_t effect) 
         n.color = i % 2 == 0 ? bench_color(i) : 0x380432D932D932D9ULL;
         n.blur = blur;
         for (uint32_t c = 0; c < 4; c++) {
-            n.radii[c] = blur;
+            n.radii[c] = radius;
         }
         if (effect != 0) {
             n.paint = SCENE_PAINT_EFFECT;
@@ -182,15 +180,15 @@ void cell_main(const struct sys_boot_info* boot) {
     measure("an empty frame");
     /* 2 and 3. Boxes, with the time of their puts: the first thousand
      * touch the ring's pages, the second thousand are the number. */
-    boxes(100, 0, 0, 0);
+    boxes(100, 0, 0, 0, 0);
     measure("100 rects");
     clear_boxes(100);
     uint64_t t0 = cell_ticks();
-    boxes(BOX_MAX, 0, 0, 0);
+    boxes(BOX_MAX, 0, 0, 0, 0);
     uint64_t t1 = cell_ticks();
     clear_boxes(BOX_MAX);
     uint64_t t2 = cell_ticks();
-    boxes(BOX_MAX, 0, 0, 0);
+    boxes(BOX_MAX, 0, 0, 0, 0);
     uint64_t t3 = cell_ticks();
     SAY("scenebench: NODE_PUT: ");
     put_u64((t3 - t2) * 1000000000 / cell_ticks_per_second() / BOX_MAX);
@@ -200,6 +198,8 @@ void cell_main(const struct sys_boot_info* boot) {
     put_u64((t2 - t1) * 1000000000 / cell_ticks_per_second() / BOX_MAX);
     SAY(" ns per node\n");
     measure("1,000 rects");
+    boxes(BOX_MAX, 12, 0, 0, 0);
+    measure("1,000 rects with radius 12");
     clear_boxes(BOX_MAX);
     /* 4. A box painted with an image the size of the tile, drawn at its size. */
     uint64_t size = (uint64_t)info.w * info.h * 4;
@@ -266,7 +266,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     /* 6. Scene 2's boxes as shadows: each fills what its Gaussian reaches,
      * and its corners take the painter's integral over a corner's notch. */
-    boxes(100, 8, 0, 0);
+    boxes(100, 8, 8, 0, 0);
     measure("100 shadows of blur 8, corners of 8");
     clear_boxes(100);
     /* 7. Scene 2's boxes under a group at a half: more things than the
@@ -276,7 +276,7 @@ void cell_main(const struct sys_boot_info* boot) {
     n.flags = SCENE_NODE_OPACITY;
     n.color = HALF;
     put(&n);
-    boxes(100, 0, 3, 0);
+    boxes(100, 0, 0, 3, 0);
     measure("100 rects in a group at a half, one picture");
     clear_boxes(100);
     /* 8. The same under a group that clips to the tile with round
@@ -288,7 +288,7 @@ void cell_main(const struct sys_boot_info* boot) {
         n.radii[c] = 16;
     }
     put(&n);
-    boxes(100, 0, 3, 0);
+    boxes(100, 0, 0, 3, 0);
     measure("100 rects in a group with a rounded clip");
     clear_boxes(100);
     if (cell_node_delete(3) <= 0) {
@@ -325,7 +325,7 @@ void cell_main(const struct sys_boot_info* boot) {
     /* 10. Scene 2's boxes, each filled by the catalog's shimmer: the
      * effect's pipeline draws them, and the display ticks while they
      * show. */
-    boxes(100, 0, 0, SCENE_EFFECT_SHIMMER);
+    boxes(100, 0, 0, 0, SCENE_EFFECT_SHIMMER);
     measure("100 rects that shimmer");
     clear_boxes(100);
     /* 11 to 13. Scene 2's boxes under glass: the frame is drawn onto a
@@ -334,7 +334,7 @@ void cell_main(const struct sys_boot_info* boot) {
      * blurs by 8 units, one over the whole tile that blurs by 24, and
      * eight panes of 120 by 200, each of which reads what the ones
      * before it drew. */
-    boxes(100, 0, 0, 0);
+    boxes(100, 0, 0, 0, 0);
     glass(20, 160, 100, 320, 200, 8);
     measure("100 rects under glass of 320 by 200, blur 8");
     glass(20, 0, 0, (float)info.w, (float)info.h, 24);

@@ -1794,9 +1794,9 @@ type Rail = rec
 -- it may go, never longer than the rail; where the rail's ends are
 -- between pixels the thumb's are within half a pixel of them. The rail
 -- ends short of a round corner of the group's clip by what the
--- corner's radius is more than BAR_CENTER, where a bar as wide as the
--- band just fits inside the corner's arc, so that the clip cuts no
--- bar: the radius is the one shown, where a put's curve has it, as the
+-- corner's radius is more than BAR_CENTER, putting the
+-- end cap alongside the turn of the corner of the group. The
+-- radius is the one shown, where a put's curve has it, as the
 -- clip's is. A span
 -- of 0 is no bar: nothing to scroll, or a group less than two bands
 -- wide or high. The other axis has a bar, and the corner is kept for
@@ -2706,15 +2706,19 @@ fn roundsin round int, outer int -> int = {
 }
 
 -- Whether the point x, y is inside a rounded clip: inside its rectangle
--- and not in what a corner's arc cuts off.
+-- and not in what a corner cuts off.
+-- Unequal radii can carry a shoulder past the side's midpoint.
 fn inround c paint.Round, x f32, y f32 -> bool = {
   if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 then return false
-  let right = x > (c.x0 + c.x1) / 2
-  let low = y > (c.y0 + c.y1) / 2
-  let r = c.radii[if right then if low then 2 else 1 else if low then 3 else 0]
-  let dx = if right then x - (c.x1 - r) else c.x0 + r - x
-  let dy = if low then y - (c.y1 - r) else c.y0 + r - y
-  dx <= 0 || dy <= 0 || dx * dx + dy * dy <= r * r
+  for i in 0..4 {
+    let r = c.radii[i]
+    let dx = if i == 1 || i == 2 then c.x1 - x else x - c.x0
+    let dy = if i >= 2 then c.y1 - y else y - c.y0
+    if dx >= 1.308 * r || dy >= 1.308 * r then continue
+    let inset = paint.cornerheight (float dx) (float r) (float (c.x1 - c.x0)) (float (c.y1 - c.y0)) (float c.radii[int (u32 i ^ 1)]) (float c.radii[3 - i])
+    if float dy < inset then return false
+  }
+  true
 }
 
 -- ---- Drawing ----
