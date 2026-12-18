@@ -48,6 +48,7 @@ CASES.update(("src.tests.channel_boot.main", "src.tests.channel_home.main"))
 CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.fs_trainer.main"))
 CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
 CASES.update(("src.tests.fs_moves.main", "src.tests.fs_cross.main"))
+CASES.update(("src.tests.compiler.open_file.main", "src.sketch.window.main"))
 CASES.update(vault.CASES)
 CASES.update(desktop_case.CASES)
 
@@ -340,15 +341,20 @@ def entries(directory, versions):
             assert ": fault:" not in log and "job: memory and reply passed" in log, log[-1800:]
             assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
 
-            # Pass two independently authorized sessions to the trainer.
-            trainer = directory / f"src.tests.fs_trainer.main{target}.bin"
-            client = directory / f"src.tests.fs_training.main{source}.bin"
-            log = subprocess.check_output(
-                ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "fsids=5200-5250",
-                 f"prog={trainer}", "_build/apps/fs.g.bin", client],
-                text=True, stderr=subprocess.STDOUT, timeout=90)
-            assert ": fault:" not in log and "fs: trainer saved model from read-only input" in log, log[-1800:]
-            assert "cell 1: exit 0:" in log and "cell 2: exit 0:" in log, log[-1800:]
+            # Delegate two directory sessions to the trainer, then test
+            # an exact file selection with the same typed Sketch opener twice.
+            for caller, child, count, expected in (
+                ("tests.fs_training", "tests.fs_trainer", 1, "fs: trainer saved model from read-only input"),
+                ("tests.compiler.open_file", "sketch.window", 2, "open_file: stale selection refused, drawing opened"),
+            ):
+                program = directory / f"src.{child}.main{target}.bin"
+                client = directory / f"src.{caller}.main{source}.bin"
+                log = subprocess.check_output(
+                    ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "fsids=5200-5250",
+                     f"prog={program}", "_build/apps/fs.g.bin", client],
+                    text=True, stderr=subprocess.STDOUT, timeout=90)
+                assert ": fault:" not in log and expected in log, log[-1800:]
+                assert "cell 1: exit 0:" in log and log.count("cell 2: exit 0:") == count, log[-1800:]
 
 
 def scenes(directory, versions, names=SCENES):
