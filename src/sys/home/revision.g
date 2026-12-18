@@ -451,8 +451,8 @@ fn sidebar p ref Page, width int, h int = {
 
 -- A line can be as large as the desktop's entire text budget.
 -- Page by fragments of at most 256 bytes, keeping real line numbers.
--- UTF-8 has at most three continuation bytes. G strings can also
--- contain arbitrary bytes, so always advance past a long raw run.
+-- Use the renderer's decoder. It consumes a raw byte on its own
+-- and keeps an adjacent valid character whole.
 fn definition p ref Page, width int = {
   use std.ui
   ui.box { w = ui.FILL, pad = 14, gap = 3, color = look.LIGHTGREY, radius = 4, border = 0.5, bordercolor = look.RULE } {
@@ -462,8 +462,12 @@ fn definition p ref Page, width int = {
     var comment = false
     let limit = if p.overview then 9 else 24
     while start < p.field.len && part < p.first + limit {
-      var end = real.lineend p.code[0..look.min p.field.len (start + 256)] start
-      while end > start + 256 - 3 && end < p.field.len && p.code[end] & 192 == 128 { end = end - 1 }
+      var end = start
+      while end < p.field.len && p.code[end] != 10 {
+        let _, size = std.text.codepoint p.code[0..p.field.len] end
+        if end + size > start + 256 then break
+        end = end + size
+      }
       let continued = start > 0 && p.code[start - 1] != 10
       if !continued then comment = real.starts p.code[start..end] "--"
       if part >= p.first then {
