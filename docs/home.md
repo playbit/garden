@@ -1368,7 +1368,7 @@ renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once. Running Cells
 and Sources lead to the existing cell inspector and source browser.
 
-Home reads only the common prefix of a [session](sessions_plan.md#opening-a-session-file).
+Home identifies a [session](sessions_plan.md#opening-a-session-file) by its common prefix.
 The list obtains the opener hash from each pinned read handle. On Open,
 Home looks up the selected directory entry by ID, following aliases under
 the current grant. The same handle supplies the kind, the full target
@@ -1428,6 +1428,44 @@ file ID on the mounted volume, so renaming an alias cannot retitle it.
 Closing a [window](../src/sys/home/frame.g) drains that view's input
 and checks the save before releasing its owner. Other windows remain
 available from the Window menu even when fully covered.
+
+**Offline saves.** A listing checks the [filesystem](file_system.md#5-offline-facts-and-the-visible-namespace)
+for competing body assignments. The private volume can read both saved
+bodies and the latest body assignment their authors both observed.
+Only a unique maximal common assignment qualifies as a checkpoint.
+An active owner blocks reconciliation. Opening a file or alias checks
+for competition again after resolving the opener and before obtaining
+a new file grant.
+
+```mermaid
+flowchart TD
+  A[Two saves for Cypress Cove] --> B{Identical session bytes?}
+  B -->|Yes| W[Replace at the reviewed revision]
+  B -->|No| C{Packaged Sketch on both sides?}
+  C -->|Yes| D{Independent additions to a common save?}
+  D -->|Yes| M[Append in stable assignment order]
+  M --> W
+  C -->|No| R[Review Changes]
+  D -->|No| R
+  R -->|Keep Both| K[Save the other version as a new file]
+  K -->|Saved| W
+```
+
+[Sketch](../src/sketch/reconcile.g) checks the version, coordinates,
+palette, page limit and complete byte prefix. A new mark on either side
+reserves the 8 × 8 pixel tiles in its radius-expanded bounding box.
+Sharing a tile sends both saves to review, including eraser edits.
+This can ask for review even when the actual lines miss each other.
+
+**Review Changes** shows both Sketch pages. **Use as Original** selects
+the version to keep under the original name, file identity and aliases.
+**Keep Both** first saves the other version with a numbered name and its
+own identity, then conditionally writes the selected version. A failed
+second write can leave an extra copy. Neither input is lost. Other
+openers keep their exact source hashes and get no automatic content
+merge. More than two heads stay unresolved. Each body must fit in one
+filesystem transfer window. The private volume has no pairing service.
+Reconciliation runs on saves already delivered to the same volume.
 
 **Proposed experience.** People organize their work as files. Programs
 give it behavior, cells perform the work and views present it.

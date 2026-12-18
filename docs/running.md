@@ -1348,6 +1348,11 @@ segment. [Save measurements](measurements/sketch-sessions.md)
 
 ### Drawings in Home
 
+Run `./run.sh incognito=1 _build/tests/sketch_reconcile.g.bin` after
+`gmake` to check the [offline merge](home.md#opening-work-and-programs) on blank and
+nonempty pages, including a changed program, malformed segments,
+overlapping erasures and the last pixel. Expect `sketch_reconcile: ok`.
+
 After `gmake`, run `python3 tests/home-drawings.py --out /tmp/drawings`
 for a keyboard and pointer walkthrough with screenshots. To use it
 yourself, choose a fresh instance name. Seed Source once from this

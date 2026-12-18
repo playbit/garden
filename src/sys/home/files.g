@@ -1,7 +1,7 @@
 -- The launcher supplies this page only when it has a filesystem and
 -- can attach views. At most one operation is outstanding. The two
 -- coroutines exchange ownership of the request and list at each turn.
-type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7
+type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9
 
 type Entry = rec
   name buffer 255 byte,
@@ -9,7 +9,11 @@ type Entry = rec
   desktop bool,
   target int,
   program arr 32 byte,
-  interrupted bool
+  interrupted bool,
+  revision std.fs.Token,
+  conflict bool,
+  pair bool,
+  combined bool
 
 const LIMIT int = 128
 
@@ -120,6 +124,13 @@ fn ask pane ref Browser, action Action = {
   requester = pane.window
   offer = None
   if action != Close then working = current pane
+  if action == Review || action == Keep then {
+    let i = original pane.place.id
+    if i < 0 || !rows[i].pair || working >= 0 then return
+    if action == Keep && !reviewing rows[i] then return
+    keepsecond = std.fs.same pane.alternate rows[i].revision
+    choice = rows[i]
+  }
   if action == Rename || action == Duplicate || action == Alias then {
     let i = findfile pane.place.id
     if working < 0 || i < 0 then return
@@ -203,6 +214,11 @@ fn done result opt std.fs.Status = {
     if frame.front () == pane.window then ui.letgo ()
   }
   if status == fs.Ok then {
+    if pending == Review then {
+      inspected = choice.id
+      compared = choice.revision
+      replaceimage = true
+    }
     if pending == Alias then {
       expand pane DESKTOP
       if depth DESKTOP pane.place.root < 0 then visit pane GARDEN pane.place.id
@@ -375,7 +391,7 @@ fn feedback pane ref Browser = {
     if unsaved pane && button 11 "Retry Save" icons.Reload false then ask pane Retry
   }
   if busy then ui.box { padx = 10, pady = 12 } {
-    ui.text (if pending == Browse then "Reading files..." else if pending == Close || pending == Retry then "Saving..." else if pending == Create then "Creating drawing..." else "Opening...") look.BLACK
+    ui.text (if pending == Browse then "Reading files..." else if pending == Close || pending == Retry then "Saving..." else if pending == Create then "Creating drawing..." else if pending == Review then "Comparing saves..." else if pending == Keep then "Saving both drawings..." else "Opening...") look.BLACK
   }
 }
 
@@ -452,7 +468,8 @@ type Browser = rec
   editing Action,
   focus bool,
   height int,
-  full bool
+  full bool,
+  alternate std.fs.Token
 
 global windows arr BROWSERS Browser
 global requester int = frame.FILES
@@ -618,6 +635,11 @@ fn activate pane ref Browser = {
   } else if id > 0 then {
     let i = findfile id
     if i < 0 then return
+    let t = original id
+    if t >= 0 && rows[t].conflict then {
+      if rows[t].pair && !reviewing rows[t] then ask pane Review
+      return
+    }
     choice = rows[i]
     ask pane Open
   } else if id == SOURCES then {
@@ -801,6 +823,8 @@ fn empty pane ref Browser, desktop bool = {
 fn info id int -> str = {
   let i = attached id
   let row = findfile id
+  if row >= 0 && rows[row].conflict then return "Needs review"
+  if row >= 0 && rows[row].combined && i < 0 then return "Changes combined"
   if row >= 0 && rows[row].interrupted then return if i < 0 then "Stopped" else "View closed"
   if i >= 0 then return if sheets[i].unsaved then "Unsaved" else if sheets[i].scene != 0 then "Open" else "Running"
   "Closed"
@@ -866,6 +890,17 @@ fn session pane ref Browser, i int, w int = {
     if pane.editing == Browse && view >= 0 && button 3 "Rename..." icons.Rename false then edit pane Rename row.name
   }
   rule ()
+  if t >= 0 && rows[t].conflict then {
+    comparison pane rows[t] w
+    return
+  }
+  if t >= 0 && rows[t].combined then {
+    ui.box { w = ui.FILL, padx = 20, pady = 14, gap = 6 } {
+      ui.title "Changes combined" look.BLACK
+      ui.para "This drawing includes both offline saves." look.GREY
+    }
+    rule ()
+  }
   if compact then {
     ui.box { row = true, w = ui.FILL, pad = 18, gap = 16, across = ui.Center } {
       ui.box { w = 74, h = 92, radius = 2, border = 0.5, bordercolor = look.OUTLINE, along = ui.Center, across = ui.Center, color = look.WHITE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER } {
@@ -1006,7 +1041,15 @@ fn footer pane ref Browser, id int, i int, w int = {
   use std.ui
   ui.box { row = true, w = ui.FILL, h = 48, padx = 12, gap = 6, across = ui.Center, color = look.PAPER } {
     use std.ui.icons
-    if i >= 0 then {
+    let t = original id
+    if t >= 0 && rows[t].conflict then {
+      ui.rect { w = ui.FILL }
+      if !rows[t].pair || attached rows[t].id >= 0 then {
+        if button 50 "Refresh" icons.Reload true then ask pane Browse
+      } else if reviewing rows[t] then {
+        if button 51 "Keep Both" icons.Copy true then ask pane Keep
+      } else if button 52 "Review Changes..." icons.Window true then ask pane Review
+    } else if i >= 0 then {
       if attached (target rows[i]) >= 0 then {
         if button 5 "Duplicate..." icons.Copy false then edit pane Duplicate (copyname pane)
         if !rows[i].desktop && w >= 346 && button 4 "Make Alias..." icons.ArrowNorthEast false then edit pane Alias rows[i].name
@@ -1047,4 +1090,111 @@ fn detail pane ref Browser, w int = {
   }
   if requester == pane.window then if offer then return
   if pane.editing == Browse && !busy && !unsaved pane then footer pane id i w
+}
+
+-- A comparison is pinned to the complete filesystem selection.
+global inspected int
+
+global keepsecond bool
+global compared std.fs.Token
+global entries arr 2 std.fs.Digest
+
+type Preview = rec memory opt cap Memory
+
+global preview Preview
+global replaceimage bool
+global images opt wchan std.ui.Asset
+global pairimage std.ui.image.Image
+
+fn original id int -> int = {
+  let i = findfile id
+  if i >= 0 && rows[i].desktop then findfile rows[i].target else i
+}
+
+fn reviewing row Entry -> bool = row.id == inspected && std.fs.same row.revision compared
+
+fn recovered row Entry -> buffer 255 byte = {
+  var base = row.name
+  if base.len > 251 then {
+    trim base
+    for b in look.num "Drawing " row.id { push base b }
+  }
+  var label = base
+  for n in 2..LIMIT + 3 {
+    label = base
+    for b in look.num " " n { push label b }
+    var used = false
+    for item in rows {
+      if !item.desktop && data.same item.name label then {
+        used = true
+        break
+      }
+    }
+    if !used then break
+  }
+  label
+}
+
+fn publish = {
+  if !replaceimage then return
+  replaceimage = false
+  var next = std.ui.image.Image { }
+  if let memory = take (ref preview) then {
+    if let pixels = map memory then {
+      let hash = sha256 pixels
+      let desc = std.scene.Resource { kind = std.scene.ImageResource, format = std.scene.FORMAT_RGBA8, w = 512, h = 1024, size = u64 pixels.len, hash = hash }
+      next = std.ui.image.Image { hash, 512, 1024 }
+      select { send images std.ui.Asset { desc, clone memory } ok => assert ok }
+    }
+  }
+  pairimage = next
+}
+
+fn comparison pane ref Browser, row Entry, w int = {
+  use std.ui std.fs
+  let ready = reviewing row
+  let second = fs.same pane.alternate row.revision
+  if ready then {
+    let side = ui.min 248 (ui.max 40 ((w - 64) / 2))
+    ui.box { row = true, w = ui.FILL, pad = 16, gap = 16, along = ui.Center, color = look.LIGHTGREY } {
+      for i in 0..2 {
+        ui.box { w = side + 8, gap = 8, across = ui.Center } {
+          ui.box { w = side + 8, h = side + 8, pad = 4, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER, along = ui.Center, across = ui.Center } {
+            if pairimage.w > 0 then ui.image.region pairimage 0 (i * 512) 512 512 side side else largeicon ui.icons.File
+          }
+          if i == 1 == second then ui.box { row = true, h = 24, gap = 5, across = ui.Center } {
+            ui.icon ui.icons.Checkmark false
+            ui.label "Original" look.BLACK 12 true
+          } else if !busy && button (53 + i) (if side >= 128 then "Use as Original" else "Choose") ui.icons.File false then {
+            pane.alternate = if i == 1 then row.revision else fs.any ()
+            ui.again ()
+          }
+        }
+      }
+    }
+    rule ()
+  }
+  ui.box { w = ui.FILL, pad = 20, gap = 10 } {
+    ui.title (if ready then "Keep both versions?" else "Changes need review") look.BLACK
+    if !row.pair then ui.para "Home can only compare two saved versions. All versions are still in the file history." look.GREY else if attached row.id >= 0 then ui.para "Close this drawing and refresh to compare the offline saves." look.GREY else if ready then {
+      ui.para "The original keeps its name and aliases. The other version becomes an independent file in Personal / Drawings." look.BLACK
+      property "New drawing" (recovered row)
+      if std.ap.equal entries[0] entries[1] then {
+        ui.box { row = w >= 500, w = ui.FILL, gap = 4 } {
+          ui.box { w = 100 } { ui.label "Revision" look.GREY 12 false }
+          let hash = std.base58.encode entries[0]
+          if w >= 500 then ui.label hash look.BLACK 11 false else ui.para hash look.BLACK
+        }
+      } else for i in 0..2 {
+        ui.label (if i == 0 then "Original program" else "Copy program") look.GREY 12 false
+        ui.para (std.base58.encode entries[if second then 1 - i else i]) look.BLACK
+      }
+    } else ui.para "Two offline saves could not be combined safely. Compare them before you continue drawing." look.BLACK
+  }
+}
+
+fn take value ref Preview -> opt cap Memory = {
+  let old = value.memory
+  value.memory = None
+  old
 }

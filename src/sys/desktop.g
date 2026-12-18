@@ -9,6 +9,7 @@ type Local = rec
   replies wchan std.scene.Msg,
   icons std.ui.Asset,
   image std.ui.Asset,
+  images rchan std.ui.Asset,
   copies wchan bool,
   picked wchan u32,
   issue opt wchan std.wgpu.Grant
@@ -45,6 +46,7 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
       caps.peers.txs[0] = Some (clone ui.replies)
       install caps.peers ui.icons
       install caps.peers ui.image
+      caps.images = Some (clone ui.images)
       caps.issue = ui.issue
     }
     if first.flags & BOOT_DISPLAY_CLIPBOARD != 0 then {
@@ -446,6 +448,8 @@ type Caps = rec
   shown rchan std.scene.host.Shown,
   records rchan InputRecord,
   commands opt rchan std.scene.Msg,
+  images opt rchan std.ui.Asset,
+  image opt arr 32 byte,
   copies opt wchan bool,
   picked opt wchan u32,
   issue opt wchan std.wgpu.Grant,
@@ -1593,11 +1597,23 @@ fn install peers ref std.scene.host.PeerCaps, asset ref std.ui.Asset = {
 }
 
 -- Local commands originate from Home's own UI coroutine.
+-- The local command channel carries no Memory gifts. Install the
+-- new image before the layout that names it and release the old
+-- name once the nodes no longer refer to it.
 fn localcommand c ref Caps, m std.scene.Msg = {
   use std.scene.host std.scene
   let cmd = try decode scene.Up m
   if cmd.kind == scene.MsgPresent then {
     use std.ui
+    let previous = c.image
+    select {
+      recv c.images update => if let asset = update then {
+        var a = asset
+        install c.peers (ref a)
+        c.image = Some a.desc.hash
+      }
+      default => { }
+    }
     ui.changes { remove id n bytes =>
       if remove then assert scene.store.delete 0 id else assert scene.store.put 0 n bytes 0 (host.cellcheck 0 n) == scene.NoReason
     }
@@ -1606,6 +1622,7 @@ fn localcommand c ref Caps, m std.scene.Msg = {
       let why = scene.store.list 0 ui.drawns[i].id (ui.drawnbytes i) 0 ui.drawns[i].len
       if why == scene.BadFull then ui.listfull () else assert why == scene.NoReason
     }
+    if let old = previous then if let fresh = c.image then if !scene.samename old fresh then host.release c.peers 0 old
     host.embeds c.peers
     routes ()
     host.clients[0].presented = true

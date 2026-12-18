@@ -77,9 +77,11 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   let icons = ui.icons.asset ()
   let iconname = icons.desc.hash
   let selected, copies = channel bool 1
+  let assets, images = channel ui.Asset 1
+  files.images = Some assets
   let picked, picks = channel u32 16
   activations = Some picks
-  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, icons, art.asset (), selected, picked, link.issue }) (Some commands)
+  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, icons, art.asset (), images, selected, picked, link.issue }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }
@@ -264,6 +266,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
 
 -- The display loop consumes this layout when it receives PRESENT.
 fn draw w ref std.ui.Window = {
+  files.publish ()
   if std.scene.host.home < 0 then std.ui.frame w {
     screen ()
   } else {
