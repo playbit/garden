@@ -143,6 +143,12 @@ type Check = rec x Pair byte u32, y Pair u32 byte
 fn main rx rchan Check = { }"""),
                 ("nested", "type Job = rec x prog cap prog int, y cap prog0\nfn main input Job = { }"),
                 ("packed", "type Choice = enum A | B\nfn main x prog packed Choice = { }"),
+                ("packed_alias", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn main x packed Bit = { }"""),
+                ("packed_program", """type Flag = enum#byte Off#0 | On#1
+type Bit = packed Flag
+fn main x prog packed Bit = { }"""),
                 ("tags", "type Flag = enum#u64 A#0 | B#0xffffffffffffffff\nfn main x packed Flag = { }"),
                 ("tagged", "type Tag = enum#u16 A#4 x int | B#6 y byte | C#0\nfn main rx rchan Tag = { }"),
                 ("enum", "type Msg = enum A x int | B y u32 | C\nfn main rx rchan Msg = { }"),
@@ -175,6 +181,12 @@ type Job = rec id Stamp, x arr N byte, y buffer N byte
 fn main input Job = { }""")):
             (tree / "probe.g").write_text(source + "\n")
             yield label, "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text("""type Flag = enum#u32 Off#0 | On#1
+type Bit = packed Flag
+persist saved packed Bit
+fn main = { let _ = saved }
+""")
+        yield "stored_packed", "probe.main", freeze(tree, "probe.main")
         # Renaming a declaration leaves the stored shape unchanged.
         # A field name is stored and therefore changes the schema.
         hashes = []
@@ -199,9 +211,17 @@ fn main = { let _ = first; let _ = second }
         yield "schema", "probe.main", freeze(tree, "probe.main")
         # Each constant uses its predecessor twice. Visiting the same
         # declaration again must reuse the result of its first fold.
-        chain = "".join(f"const N{i} int = N{i-1} + N{i-1} - 1\n" for i in range(1, 50))
-        (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}fn main x arr N49 int = {{ }}\n")
+        chain = "".join(f"const N{i} int = N{i-1} + N{i-1} - 1\n" for i in range(1, 63))
+        (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}fn main x arr N62 int = {{ }}\n")
         yield "shared_counts", "probe.main", freeze(tree, "probe.main")
+        # Inner completes N2 before Job needs the rest of the chain.
+        chain = "".join(f"const N{i} int = N{i-1}\n" for i in range(1, 64))
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Inner = rec data arr N2 byte
+type Job = rec inner Inner, outer arr N63 byte
+fn main x Job = {{ }}
+""")
+        yield "ordered_counts", "probe.main", freeze(tree, "probe.main")
         (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn child = { let _ = PRIVATE; let _ = binary PIN }
@@ -224,6 +244,9 @@ fn unchecked = { let _ = sourceof invalid }
         for entry in ("main", "both", "draft", "received", "indirect", "direct", "unchecked"):
             name = "probe." + entry
             yield "reach_" + entry, name, freeze(tree, name)
+        variants = " | ".join(f"V{i}" for i in range(256))
+        (tree / "probe.g").write_text(f"type Choice = enum {variants}\nfn main x Choice = {{ }}\n")
+        yield "variants", "probe.main", freeze(tree, "probe.main")
         # The unused argument would expand to more than 524288 field
         # edges. Handle's boot graph has just the edge to its u32.
         batch = ", ".join(f"f{i} int" for i in range(1, 257))
@@ -461,6 +484,22 @@ def bad_bindings(peer):
         pack = lex.unit(root, main, target, doc, record, text)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
+    # An earlier link in the path cannot license an inline back edge.
+    name = b"probe.Doc"
+    child = b"probe.Item"
+    inline = b"\x01type Doc = rec child @probe.Doc\n"
+    record = group(member(name, inline, (name, bytes(32))))
+    linked = b"\x01type Doc = rec next opt link @probe.Item\n"
+    back = b"\x01type Item = rec parent @probe.Doc\n"
+    pair = group(member(name, linked, (child, bytes(32))), member(child, back, (name, bytes(32))))
+    selector = b"\x05" + digest(pair) + bytes(4)
+    for entry, objects in ((record, (inline,)), (selector, (pair, linked, back))):
+        target = group(member(b"probe.doc", doc, (name, digest(entry))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        pack = lex.unit(root, main, target, doc, entry, *objects)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0,
+                      "persistent back reference needs a link")
+
     # A correct source closure can still have an invalid boot type.
     main = b"\x01fn main x arr @probe.N byte = { }\n"
     for expr, reason in (
@@ -480,6 +519,46 @@ def bad_bindings(peer):
         root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
         pack = lex.unit(root, main, target, decl)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+    for count, scalar, reason in ((2, b"byte", "integer constant overflow"),
+                                  (63, b"int", "definitions nest deeper than 64"),
+                                  (64, b"int", "definitions nest deeper than 64")):
+        objects = []
+        for i in range(count):
+            key = f"probe.N{i}".encode()
+            if i == 0:
+                expr = b"u16 = 256" if scalar == b"byte" else b"int = 1"
+                edges = []
+            else:
+                prev = f"probe.N{i - 1}".encode()
+                expr = scalar + b" = @" + prev
+                edges = [(prev, digest(dep))]
+            decl = b"\x01const " + key[6:] + b" " + expr + b"\n"
+            dep = group(member(key, decl, *edges))
+            objects.extend((dep, decl))
+        if count == 63:
+            decl = b"\x01type Box = rec data arr @" + key + b" byte\n"
+            dep = group(member(b"probe.Box", decl, (key, digest(dep))))
+            key = b"probe.Box"
+            objects.extend((dep, decl))
+            main = b"\x01fn main x @probe.Box = { }\n"
+        else:
+            main = b"\x01fn main x arr @" + key + b" byte = { }\n"
+        root = group(member(b"probe.main", main, (key, digest(dep))))
+        pack = lex.unit(root, main, *objects)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+    main = b"\x01fn main x = { }\n"
+    root = group(member(b"main", main))
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main),
+                  0, "at most one transferable argument")
+    main = b"\x01fn main x @Choice = { }\n"
+    variants = b" | ".join(f"V{i}".encode() for i in range(257))
+    text = b"\x01type Choice = enum " + variants + b"\n"
+    choice = group(member(b"Choice", text))
+    root = group(member(b"main", main, (b"Choice", digest(choice))))
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + lex.unit(root, main, choice, text),
+                  0, "more than 256 variants")
 
     a, b = b"\x01fn a = 1\n", b"\x01fn b = 2\n"
     first, second = group(member(b"a", a)), group(member(b"b", b))
