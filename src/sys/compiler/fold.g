@@ -358,14 +358,18 @@ type Demand = rec
   member u32,
   depth int,
   action Action,
-  site u32
+  site u32,
+  parent u32
 
 -- A call needs the signature before its arguments.
 -- Its body joins the queue after the argument calls.
 -- Declarations are shared. A later call can select a different
 -- printer for the same parameter, so replay only those sites.
-fn check t ref types.Table, s ref types.Source, edges slice bind.Edge, args slice bind.Argument, sites slice bind.Call = {
+-- Follow the formal back to the concrete caller, keeping
+-- each intermediate projection for the printer selection.
+fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, args slice bind.Argument, sites slice bind.Call = {
   var bodies = buffer Demand
+  var path = buffer resolve.Cursor
   var cursor = 0
   var work = buffer Demand
   var top = 0
@@ -379,7 +383,7 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge, args slic
       if t.error.len != 0 then return
       var depth = 0
       var index = 0
-      var caller = bind.Call { }
+      var caller = u32 0
       var again = false
       if top != 0 then {
         top = top - 1
@@ -387,8 +391,12 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge, args slic
         index = int job.member
         let state = t.values[index].state
         let d = s.definitions[index]
-        if state == VISITED && job.action == Body && job.site != 0 && d.printed != 0 && sites[int job.site - 1].first != sites[int job.site - 1].end then {
-          push bodies Demand { job.member, 0, Again, job.site }
+        if state == VISITED && job.action == Body && job.site != 0 && sites[int job.site - 1].first != sites[int job.site - 1].end then {
+          var ancestor = job.parent
+          while ancestor != 0 && bodies[int ancestor - 1].member != job.member {
+            ancestor = bodies[int ancestor - 1].parent
+          }
+          if ancestor == 0 then push bodies Demand { job.member, 0, Again, job.site, job.parent }
           continue
         }
         if state == VISITED || state == FOLDED || state == SIGNATURE && job.action == Signature then continue
@@ -428,8 +436,7 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge, args slic
         }
       } else {
         index = int bodies[cursor].member
-        let site = bodies[cursor].site
-        if site != 0 then caller = sites[int site - 1]
+        caller = u32 (cursor + 1)
         again = bodies[cursor].action == Again
         cursor = cursor + 1
       }
@@ -442,24 +449,49 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge, args slic
           let call = sites[end]
           var target = call.target
           if call.expression != 0 then {
-            var arg = int caller.first
-            while arg < int caller.end && args[arg].expression != call.expression { arg = arg + 1 }
-            if arg == int caller.end then continue
-            target = args[arg].printer
-          } else if again then continue
-          let job = Demand { target, 0, Body, u32 (end + 1) }
+            trim path
+            var link_id = caller
+            var parameter = call.target
+            while link_id != 0 && parameter != 0 {
+              let body = bodies[int link_id - 1]
+              if body.site == 0 then break
+              let site = sites[int body.site - 1]
+              var arg = int site.first
+              while arg < int site.end && args[arg].parameter != parameter { arg = arg + 1 }
+              if arg == int site.end then break
+              push path resolve.Cursor { value = args[arg].value }
+              parameter = args[arg].source
+              link_id = body.parent
+            }
+            if parameter != 0 then continue
+            for j in 0..path.len / 2 {
+              let tmp = path[j]
+              path[j] = path[path.len - 1 - j]
+              path[path.len - 1 - j] = tmp
+            }
+            let name = resolve.printer (resolve.value_kind r b snapshot_data p input call.expression path[0..path.len])
+            if name.len == 0 then continue
+            let sym = bind.lookup b snapshot_data input name
+            if sym.owner == 0 then continue
+            target = sym.owner - 1
+          } else if again then {
+            var a = int call.first
+            while a < int call.end && args[a].source == 0 { a = a + 1 }
+            if a == int call.end then continue
+          }
+          let job = Demand { target, 0, Body, u32 (end + 1), caller }
           if top == work.len then push work job else work[top] = job
           top = top + 1
         }
         i = i - 1
         if again then continue
-        let slot = edges[int parent.edge + i]
-        let edge = edges[int parent.edge + int slot.written]
+        let slot = b.edges[int parent.edge + i]
+        let edge = b.edges[int parent.edge + int slot.written]
         if edge.roles & (resolve.LIVE | resolve.PROGRAM) == 0 then continue
         let kind = s.nodes[int s.definitions[int edge.target].node].kind
         if kind == parse.Function && edge.roles & (resolve.CALLED | resolve.PROGRAM) == 0 then continue
         if kind != parse.Function && edge.roles & resolve.LIVE == 0 then continue
-        let job = Demand { edge.target, depth, (if kind == parse.Function then Signature else Check), 0 }
+        let job = Demand { edge.target, depth, (if kind == parse.Function then Signature else Check), 0, 0 }
         if top == work.len then push work job else work[top] = job
         top = top + 1
       }

@@ -1,3 +1,41 @@
+-- Follow a concrete argument through forwarded calls only when
+-- its caller is active. Keep intermediate projections on the path.
+-- A recursive call to the same parameter closes that path.
+fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first bind.Argument, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
+  trim chain
+  push chain resolve.Cursor { first.value, first.callee, first.parameter, s.definitions[int first.callee - 1].first_arg }
+  var depth = 1
+  while depth != 0 {
+    let frame = chain[depth - 1]
+    if frame.next == s.definitions[int frame.callee - 1].end_arg then {
+      depth = depth - 1
+      continue
+    }
+    chain[depth - 1].next = frame.next + 1
+    let use_arg = args[int frame.next]
+    if use_arg.source != frame.parameter then continue
+    if use_arg.callee != 0 then {
+      var cycle = false
+      for j in 0..depth {
+        if chain[j].callee == use_arg.callee && chain[j].parameter == use_arg.parameter then cycle = true
+      }
+      if cycle then continue
+      let next = s.definitions[int use_arg.callee - 1].first_arg
+      let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next }
+      if depth == chain.len then push chain more else chain[depth] = more
+      depth = depth + 1
+      continue
+    }
+    let name = resolve.printer (resolve.value_kind r b s p input use_arg.value chain[0..depth])
+    if name.len == 0 then continue
+    let member = (bind.lookup b s input name).owner
+    if member == 0 then continue
+    let target = s.definitions[int member - 1]
+    if target.deferred && target.roles & (resolve.CALLED | resolve.LIVE) == resolve.LIVE then push queue (member - 1)
+    s.definitions[int member - 1].roles = target.roles | resolve.CALLED
+  }
+}
+
 -- One executable from the already verified source closure. A target
 -- named by prog contributes a requirement. Its own edges matter here
 -- only when an ordinary call reaches it too.
@@ -6,7 +44,8 @@
 -- pins in it take effect only when an instance is needed.
 -- An inner prog can trigger a separate executable walk. That
 -- walk skips the whole outer operand, including the inner pin.
-fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, args slice bind.Argument, separate bool, queue ref buffer u32 -> bool = {
+fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, separate bool, queue ref buffer u32 -> bool = {
+  var chain = buffer resolve.Cursor
   var named = false
   var ordinary = false
   for i in 0..s.definitions.len { s.definitions[i].roles = 0 }
@@ -20,9 +59,8 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, args s
     if active then {
       for i in int d.first_arg..int d.end_arg {
         let arg = args[i]
-        let target = s.definitions[int arg.printer]
-        if target.deferred && target.roles & (resolve.CALLED | resolve.LIVE) == resolve.LIVE then push queue arg.printer
-        s.definitions[int arg.printer].roles = target.roles | resolve.CALLED
+        if arg.source != 0 then continue
+        printers s b p r input args arg chain queue
       }
     }
     for i in 0..d.count {
@@ -53,11 +91,11 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, args s
 -- An unchecked prog operand that is not a function has only an
 -- ordinary source edge. When a named child requires a separate
 -- executable walk, prog never contributes an ordinary edge.
-fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, args slice bind.Argument -> buffer u32 = {
+fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument -> buffer u32 = {
   var queue = buffer u32
-  if walk s b p args false queue then {
+  if walk s b p r input args false queue then {
     var executable = buffer u32
-    let _ = walk s b p args true executable
+    let _ = walk s b p r input args true executable
     queue = executable
   }
   for i in 0..s.definitions.len {
