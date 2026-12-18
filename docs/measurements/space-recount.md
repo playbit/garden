@@ -1,7 +1,9 @@
 # 2026-12-18, peer latency when recounting large Memory objects
 
 On pbmini2 compare `b339acc4` (including [waiting threads](space-turns.md))
-with [skipping empty blocks](../m6.md#5-cells-at-run-time). Apple M4 Pro,
+with [skipping empty blocks](../m6.md#5-cells-at-run-time) at `d93d9603`.
+The overlap test below also measures the deferred release guard.
+Apple M4 Pro,
 macOS 27.2 with 16 KiB pages, Garden Linux 7.3.3 with 4 KiB pages,
 four vCPUs, EL0 without nesting. Incognito boots at nice 19. The
 build going first alternated by round. We excluded and repeated
@@ -52,6 +54,27 @@ add seeks without saving a residency check.
 | One per alternate block | 574.00 (550.21–577.75) | 580.96 (556.96–590.96) |
 | One per block | 618.25 (575.96–626.21) | 618.42 (576.25–625.29) |
 | All | 59.25 (59.12–59.42) | 59.50 (59.38–60.50) |
+
+## Overlap with a deferred release
+
+Bedrock can release an extent after dropping the lock. A seek in
+another extent of the same file can then wait behind the discard.
+Count an untouched 128 MiB extent starting 1 ms after a child begins
+discarding a different 128 MiB extent filled by the parent. Use the
+same two-vCPU guest and alternate a full `mincore` count with the
+extent counter, four samples each. Both return 128 MiB missing.
+Times are median (range) in µs.
+
+| Build | Full count | Extent counter |
+|---|---:|---:|
+| Initial seek, `d93d9603` | 286 (266–290) | 3,537.5 (3,505–3,634) |
+| With release in progress | 291 (279–292) | 279.5 (272–284) |
+
+The fixture sets the release indicator directly during the real
+discard. This isolates the choice of counter. In Garden each thread
+with deferred work increments a shared count before releasing the
+Bedrock lock and decrements it after freeing the last extent. While
+the count is nonzero the extent counter uses the full count.
 
 ## Paired runs
 

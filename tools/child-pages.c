@@ -27,6 +27,10 @@ void bedrock_die(const char* why) {
 int bedrock_locked(void) {
     return 1;
 }
+static bool unmapping;
+bool bedrock_unmapping(void) {
+    return unmapping;
+}
 _Noreturn void bedrock_main(uint64_t* sp) {
     console = linux_openat(LINUX_AT_FDCWD, "/dev/console", LINUX_O_RDWR);
     uint64_t  page = 0;
@@ -68,6 +72,10 @@ _Noreturn void bedrock_main(uint64_t* sp) {
     {
         bedrock_die("child writer");
     }
+    unmapping = true;
+    if (room_extent_absent(extent, size) != size - 2 * page)
+        bedrock_die("count child pages during deferred release");
+    unmapping = false;
     /* A seek can find data inside the final block or past the end
      * of the range being counted. Both holes stay fully charged. */
     if (room_extent_absent(extent, size) != size - 2 * page

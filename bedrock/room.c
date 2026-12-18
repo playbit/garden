@@ -195,6 +195,10 @@ uint64_t room_shared_absent(const uint8_t* at, uint64_t size) {
 uint64_t room_extent_absent(const uint8_t* at, uint64_t size) {
     if (!size || size % SYS_BLOCK_SIZE)
         bedrock_die("invalid Memory extent size");
+    /* shmem_file_llseek and shmem_fallocate take the same inode
+     * lock (Linux mm/shmem.c). Keep deferred release off our path. */
+    if (bedrock_unmapping())
+        return room_shared_absent(at, size);
     uint64_t absent = 0;
     while (size) { /* Bound: at least one block per turn. */
         uint64_t missing = room_shared_absent(at, SYS_BLOCK_SIZE);

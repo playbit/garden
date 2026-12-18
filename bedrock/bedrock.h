@@ -209,6 +209,8 @@ void bedrock_batch_break(void);
 /* The mappings this hold of the lock let go of so far, unmapped now, in
  * the hold: for the machine's room, where it would refuse (bedrock/room.c). */
 void bedrock_unmap_now(void);
+/* Under the lock, can another thread still be releasing extents? */
+bool bedrock_unmapping(void);
 /* The calling thread's number: 0 for the main thread, 1 + the cell's index
  * for a cell's thread, BEDROCK_THREAD_FLUSH for the flush thread (TPIDR_EL0,
  * set at clone). The flush thread's is no cell's however many cells there
