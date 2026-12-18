@@ -56,20 +56,6 @@ static int authenticated(
     return diff == 0;
 }
 
-/* One choice per identity, in order of first discovery. Entry zero is
- * the root. Bit j names entries[j], whose kind distinguishes a G code
- * identity from an exact content leaf. Neither H nor a cache key is P. */
-struct prepared_entry {
-    uint8_t  code[32], binary[32];
-    uint64_t direct;
-    uint8_t  kind;
-};
-struct prepared_selection {
-    uint32_t              count, bound;
-    struct prepared_entry entries[SYS_SELECTION_MAX];
-};
-_Static_assert(SYS_SELECTION_MAX <= 64, "one direct bit per entry");
-
 static void selection_begin(struct prepared_selection* s, const uint8_t code[32]) {
     *s = (struct prepared_selection){ .count = 1 };
     s->entries[0].kind = BUILD_CODE;
@@ -112,20 +98,6 @@ static int64_t selection_bind(
     }
     s->bound++;
     return 0;
-}
-
-/* Every entry must be bound and discovered by an earlier entry (except
- * the root). No edge may point outside the resulting table. */
-static bool selection_complete(const struct prepared_selection* s) {
-    if (!s->count || s->count > SYS_SELECTION_MAX || s->bound != s->count)
-        return false;
-    uint64_t reached = 1;
-    for (uint32_t i = 0; i < s->count; i++) {
-        if (!(reached & (UINT64_C(1) << i)))
-            return false;
-        reached |= s->entries[i].direct;
-    }
-    return reached == (UINT64_MAX >> (64 - s->count));
 }
 
 /* A binary's trailer is the compiler's (cell/sys.h, struct sys_program) and
