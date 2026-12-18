@@ -217,8 +217,15 @@ fn present active ref Active, i int, views wchan std.open_file.View, control wch
   if !sendraw put slot out then return fs.Unavailable
   let output = try recv take
   let reply, result = channel std.open_file.Result 1
-  if !send views std.open_file.View { try output, inbox, reply } then return fs.Offline
-  var response = if let r = recv result then r else return fs.Offline
+  let deadline = monotime () + 15sec
+  select {
+    send views std.open_file.View { try output, inbox, reply } ok => if !ok then return fs.Offline
+    until deadline => return fs.Busy
+  }
+  var response = select {
+    recv result response => if let r = response then r else return fs.Offline
+    until deadline => return fs.Busy
+  }
   if response.status != fs.Ok then return response.status
   if !room () then return fs.Full
   if let child = response.child then {
@@ -286,6 +293,8 @@ fn matches a std.session.Record, b std.session.Record -> bool = a.target.file ==
 -- The ordinary Open may be through an alias, so retain its lookup ID.
 -- A managed Home cannot start an arbitrary program by its code hash.
 -- Only a packaged boot without preparation uses its preloaded opener.
+-- Preparation is complete. An edited opener might never answer
+-- either half of the handshake. Do not strand the file worker.
 fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, id int, control wchan std.scene.host.Boot, selected std.session.Record, testing bool -> std.fs.Status = {
   use std.fs std.open_file std.ap
   if !ap.equal selected.target.filesystem disk.id then return fs.CrossFilesystem
@@ -339,7 +348,10 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Se
   let args = open_file.OpenFile { try access, selected, ready, requests, checks }
   let launched = if let entry = program then spawn prog entry args else spawn prog (try decode prog open_file.OpenFile binding.code) args
   if let child = launched then {
-    let status = if let reply = recv answers then reply else return fs.Offline
+    let status = select {
+      recv answers answer => if let reply = answer then reply else return fs.Offline
+      until (monotime () + 15sec) => return fs.Busy
+    }
     if status != fs.Ok then return status
     let shown = present active i (clone views) (clone control)
     if shown != fs.Ok then return shown
@@ -474,6 +486,8 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
 -- the original grant before offering the operation again.
 -- Moving the original publishes a new file revision. Drain its
 -- view before taking the revision to move, then reopen the receipt.
+-- The first drawing can start as a blank trial. Move needs an
+-- existing parent, unlike creating a session by path.
 fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Session, control wchan std.scene.host.Boot, requested files.Action -> std.fs.Status = {
   use std.fs
   let action = match requested {
@@ -491,6 +505,14 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
   }
   if requested == files.KeepTrial then {
     if i < 0 || files.sheets[i].original != trial.file then return fs.Offline
+    if files.catalog.len == files.LIMIT then return fs.Full
+    if files.catalog.len == 0 || files.catalog[0].desktop then {
+      let created = fs.open s (folder false) (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+      if created.status == fs.Ok then {
+        let closed = fs.close s created.file fs.SYNC (std.session.request ())
+        if closed.status != fs.Ok then return closed.status
+      } else if created.status != fs.Occupied then return created.status
+    }
     files.choice = files.Entry { id = trial.file }
   }
   var reconciled = fs.Ok

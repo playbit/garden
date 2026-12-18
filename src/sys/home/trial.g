@@ -80,7 +80,7 @@ fn button p ref revision.Page = {
     }
   } else if file != 0 then {
     if look.button 18 "Show Trial" false then {
-      if owns slot then frame.open (frame.SHEET - slot) else interrupted ()
+      if owns slot && files.sheets[slot].scene != 0 then frame.open (frame.SHEET - slot) else interrupted ()
     }
   } else if !preparing () && !files.busy && look.button 18 "Try Privately..." true then revision.ask p revision.Testing
 }
@@ -155,7 +155,7 @@ fn finished action files.Action, status std.fs.Status = {
     fs.Unavailable => "Could not prepare this revision as a drawing program. Check its entry and local availability."
     fs.Conflict => "The drawing changed. Choose Try Privately again to use its latest saved revision."
     fs.Full => "No room for the trial. Close a drawing or free some storage."
-    fs.Busy => "Finish the current stroke and try again."
+    fs.Busy => if action == files.StartTrial && starting then "The trial did not open. Check the program and try again." else "Finish the current stroke and try again."
     fs.Invalid => "This program could not read the saved drawing. Try a blank drawing."
     _ => "Could not complete the trial operation. Check that the drawing is available."
   })

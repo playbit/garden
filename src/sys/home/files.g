@@ -135,6 +135,8 @@ fn dispatch action Action = {
 
 fn trialrequest action Action = {
   if busy then return
+  offer = None
+  status = std.fs.Ok
   pending = action
   working = trial.slot
   busy = true
