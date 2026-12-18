@@ -18,7 +18,7 @@ type Started = rec owner opt cell, launch opt wchan home.Loans
 
 -- The grant reader goes straight from init to the holder of the Display.
 -- The gateway retains its read mapping between attempts.
-fn run ready wchan int, source arr 32 byte, request Start, code str = {
+fn run ready wchan int, source arr 32 byte, request Start, local opt prog rchan llm.Grant = {
   let reply, inbox = channel Reply 1
   let services = Services { source, prog gateway.main, prog vault.main, prog clipboard.main, prog sys.gpu.main }
   try sendraw ready (encode services) reply
@@ -27,7 +27,7 @@ fn run ready wchan int, source arr 32 byte, request Start, code str = {
   let display = try output
   let writable = devices.scene
   let scene = try writable
-  var service = model.start code
+  var service = model.start local
   supervise display scene { link first =>
     model.offer (ref service) link first
     let result, started = channel Started 1

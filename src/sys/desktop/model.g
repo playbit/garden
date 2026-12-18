@@ -1,6 +1,3 @@
--- Set to the code hash of a separately prepared sys.llm.main.
-const PROGRAM str = ""
-
 -- The model is optional. Its program comes from the selected desktop,
 -- its blob grants from the mounted filesystem at admission. Neither the
 -- worker nor its GPU stream belongs to a particular Home.
@@ -10,14 +7,12 @@ type Service = rec
   stream opt rchan std.wgpu.Grant,
   pending opt llm.Grant
 
-fn start code str -> Service = {
-  if code.len == 0 then return Service { }
-  if home.look.ishex code then {
-    let program = try decode prog rchan llm.Grant (home.look.unhex code)
+fn start choice opt prog rchan llm.Grant -> Service = {
+  if let program = choice then {
     let tx, rx = channel llm.Grant 2
     if let worker = spawn prog program rx then return Service { worker = Some worker, grants = Some tx }
+    print "desktop: local model unavailable\n"
   }
-  print "desktop: local model unavailable\n"
   Service { }
 }
 
