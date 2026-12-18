@@ -158,6 +158,13 @@ def exercise(tmp, name, packaged):
         assert f"good: root {old}, attempts 0" in garden("roots")
         garden("halt")
         manage()
+        # Both siblings start the same self-referencing worker and each other.
+        child = tree / "child.g"
+        shutil.copyfile(ROOT / "tests/fixtures/g4-selection.g", child)
+        cyclic = stage()
+        garden("collect")
+        report(select(cyclic, "trial", "cyclic"))
+        shutil.copyfile(ROOT / "tests/fixtures/g4/child.g", child)
         first = stage()
         report(select(first, "trial", "first"))
         # Activate offline with this build's management cells. An archived
@@ -180,7 +187,6 @@ def exercise(tmp, name, packaged):
         assert "G4 child: first edition" in wait_off()
 
         manage()
-        child = tree / "child.g"
         child.write_text(child.read_text().replace("first edition", "second edition"))
         second = stage()
         assert second != first

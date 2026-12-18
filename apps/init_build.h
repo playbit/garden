@@ -56,6 +56,78 @@ static int authenticated(
     return diff == 0;
 }
 
+/* One choice per identity, in order of first discovery. Entry zero is
+ * the root. Bit j names entries[j], whose kind distinguishes a G code
+ * identity from an exact content leaf. Neither H nor a cache key is P. */
+struct prepared_entry {
+    uint8_t  code[32], binary[32];
+    uint64_t direct;
+    uint8_t  kind;
+};
+struct prepared_selection {
+    uint32_t              count, bound;
+    struct prepared_entry entries[BOOT_PROGRAMS_MAX];
+};
+_Static_assert(BOOT_PROGRAMS_MAX <= 64, "one direct bit per entry");
+
+static void selection_begin(struct prepared_selection* s, const uint8_t code[32]) {
+    *s = (struct prepared_selection){ .count = 1 };
+    s->entries[0].kind = BUILD_CODE;
+    memcpy(s->entries[0].code, code, 32);
+}
+
+/* Bind the next entry once. Reserve children before visiting them so
+ * self, mutual and shared references all reuse the first index. Discard
+ * the whole candidate on any error. */
+static int64_t selection_bind(
+    struct prepared_selection* s,
+    uint32_t                   i,
+    const uint8_t              binary[32],
+    const struct build_edge*   edges,
+    uint32_t                   count) {
+    if (i != s->bound || i >= s->count || count > BUILD_EDGES_MAX)
+        return INIT_E_BUILD;
+    struct prepared_entry* p = &s->entries[i];
+    bool                   content = p->kind == BUILD_CONTENT;
+    if (content != !memcmp(p->code, binary, 32) || (content && count))
+        return INIT_E_BUILD;
+    memcpy(p->binary, binary, 32);
+    for (uint32_t j = 0; j < count; j++) {
+        const struct build_edge* edge = &edges[j];
+        if (edge->kind != BUILD_CODE && edge->kind != BUILD_CONTENT)
+            return SYS_E_UNSUPPORTED;
+        uint32_t k = 0;
+        while (k < s->count && memcmp(s->entries[k].code, edge->hash, 32))
+            k++;
+        if (k == s->count) {
+            if (k == BOOT_PROGRAMS_MAX)
+                return INIT_E_TOOBIG;
+            memcpy(s->entries[k].code, edge->hash, 32);
+            s->entries[k].kind = edge->kind;
+            s->count++;
+        } else if (s->entries[k].kind != edge->kind) {
+            return INIT_E_BUILD;
+        }
+        p->direct |= UINT64_C(1) << k;
+    }
+    s->bound++;
+    return 0;
+}
+
+/* Every entry must be bound and discovered by an earlier entry (except
+ * the root). No edge may point outside the resulting table. */
+static bool selection_complete(const struct prepared_selection* s) {
+    if (!s->count || s->count > BOOT_PROGRAMS_MAX || s->bound != s->count)
+        return false;
+    uint64_t reached = 1;
+    for (uint32_t i = 0; i < s->count; i++) {
+        if (!(reached & (UINT64_C(1) << i)))
+            return false;
+        reached |= s->entries[i].direct;
+    }
+    return reached == (UINT64_MAX >> (64 - s->count));
+}
+
 /* A binary's trailer is the compiler's (cell/sys.h, struct sys_program) and
  * names program, or is no trailer: C that needs none. */
 static int trailer_matches(const struct sys_program* trailer, const uint8_t program[32]) {
