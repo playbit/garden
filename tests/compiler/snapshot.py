@@ -385,7 +385,9 @@ fn named = { print "hi"; let _ = prog child }
         for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)",
                                   "prog (prog draft)", "prog (prog PIN)", "prog draft")):
             (tree / "prelude.g").write_text(f"""const PIN int = 3
-fn draft = {{ }}
+type Span = int
+type Position = point Span
+fn draft p Position = {{ }}
 fn printbool x T = {{ let _ = {expr} }}
 """)
             for entry in ("main", "named"):
