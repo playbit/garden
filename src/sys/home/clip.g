@@ -24,6 +24,7 @@ global holder u64
 
 global requested std.ui.Field
 global made int
+global limit int
 global composer bool
 global thread int
 
@@ -33,6 +34,7 @@ global thread int
 fn requestpaste ticket u32 = {
   use std.ui.edit std.ui
   composer = false
+  limit = if editor.phase == editor.Editing then editor.LIMIT else 254
   wantpaste = true
   sign_in.pasting = true
   gesture = ticket
@@ -41,8 +43,17 @@ fn requestpaste ticket u32 = {
   made = edit.edits
 }
 
+-- Reject an oversized source paste as a whole, including when it spans
+-- many packets. Count bytes replaced by the selection as available room.
+fn sourcepaste ticket u32 = {
+  requestpaste ticket
+  let selected = look.max requested.anchor requested.caret - look.min requested.anchor requested.caret
+  limit = look.min editor.LIMIT (std.ui.edit.ed.limit - requested.len + selected)
+}
+
 fn draftpaste ticket u32 = {
   requestpaste ticket
+  limit = DRAFT
   composer = true
   thread = current
 }
@@ -170,10 +181,9 @@ fn reply out ref std.clipboard.Link, packet str = {
     pasteid = next ()
     sign_in.pasting = chosen && clipboard.emit out { op = clipboard.READ, request = pasteid, offer = offer, item = item, format = format } ""
   } else if h.item == item && h.format == format && h.op == clipboard.DATA then {
-    let limit = if composer then DRAFT else if editor.phase == editor.Editing then editor.LIMIT else 254
     if body.len > limit - received.len then {
       sign_in.pasting = false
-      if editor.phase == editor.Editing && asked (ref editor.field) then editor.note "Paste is too large for this part."
+      if editor.phase == editor.Editing && asked (ref editor.field) then editor.note "Paste is too large for this part." else revision.paste "" true
     } else for b in body {
       push received b
     }
@@ -189,7 +199,7 @@ fn reply out ref std.clipboard.Link, packet str = {
       if asked (ref sign_in.key) then sign_in.insert (ref sign_in.key) sign_in.keytext received true
       if asked (ref sign_in.email) then sign_in.insert (ref sign_in.email) sign_in.emailtext received false
       sign_in.error = sign_in.Clear
-    } else if asked (ref sharing.field) then sharing.paste received
+    } else if asked (ref sharing.field) then sharing.paste received else revision.paste received false
     sign_in.pasting = false
     erasebytes received[0..received.len]
     trim received

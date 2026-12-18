@@ -1476,8 +1476,11 @@ nonempty pages, including a changed program, malformed segments,
 overlapping erasures and the last pixel. Expect `sketch_reconcile: ok`.
 
 After `gmake`, run `python3 tests/home-drawings.py --out /tmp/drawings`
-for a keyboard and pointer walkthrough with screenshots. The ordinary
-offline guest has no font origin. **Keep Offline** must report the missing
+for a keyboard and pointer walkthrough with screenshots. The walkthrough
+moves `main`, opens the saved program from a drawing, then edits
+`sketch.client.radius` in a private branch. It checks the starting hash,
+switches windows mid-edit and verifies the two definitions separately.
+The ordinary offline guest has no font origin. **Keep Offline** must report the missing
 assets and leave the open drawing alone. To test successful installation
 through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)
 with both fonts and pass `--offline-origin _build/installed-blobs/fs.g.bin`

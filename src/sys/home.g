@@ -285,7 +285,7 @@ fn draw w ref std.ui.Window = {
 
 -- ---- The window ----
 
-fn dialog -> bool = sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
+fn dialog -> bool = revision.modal () || sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
 
 global hadmodal bool
 
@@ -319,7 +319,7 @@ fn screen = {
     ui.grabbing = grabbed
     ui.fieldbefore = 0
     keywish = HOMEKEYS
-    if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else sharing.view ()
+    if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else if revision.modal () then revision.dialog () else sharing.view ()
   }
   if (modal || hadmodal) && !dialog () then frame.focus (frame.front ())
   hadmodal = dialog ()

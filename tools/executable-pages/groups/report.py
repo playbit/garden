@@ -44,7 +44,19 @@ def branch(pc, target, link):
     return word
 
 
-def choose(label, roots=TEXT, *, cut_stack=True):
+@dataclass
+class Input:
+    flat: bytes
+    table: dict
+    elf: bytes
+    funcs: dict
+    names: list
+    text: bytes
+    end: int
+    identity: dict
+
+
+def read_input(label):
     def read(ext):
         return (OUT / (label + ext)).read_bytes()
 
@@ -54,7 +66,8 @@ def choose(label, roots=TEXT, *, cut_stack=True):
         addr, size, _, name = line.split()
         table[name] = int(addr, 16), int(size, 16)
     start = table[b'cell_main'][0] - table[b'__binary_start'][0]
-    funcs, names, text, end = native.read_functions(read('.o'), flat, start)
+    elf = read('.o')
+    funcs, names, text, end = native.read_functions(elf, flat, start)
     assert 0 < start < start + end <= struct.unpack_from('<Q', flat, 56)[0]
     checked = {}
     for line in read('.ids').splitlines():
@@ -69,15 +82,16 @@ def choose(label, roots=TEXT, *, cut_stack=True):
         address += len(raw)
         if names[i] in checked:
             identity[i] = checked[names[i]]
-    if cut_stack and roots == TEXT:
-        pairs = [s for _, edges in funcs.values() for _, k, s, _ in edges if k == 275]
-        print(label, len(flat), 'flat bytes, address pairs (literal, function, global)',
-              pairs.count(3), sum(s in funcs for s in pairs), sum(s != 3 and s not in funcs for s in pairs))
+    return Input(flat, table, elf, funcs, names, text, end, identity)
+
+
+def select(job, roots, cut_stack=True):
+    funcs, names, identity = job.funcs, job.names, job.identity
     todo = []
     for root in roots:
         matches = [i for i, record in identity.items() if record[0] == b'std.text.' + root.encode()]
         if not matches:
-            return Image(flat, None)
+            return None
         assert len(matches) == 1
         todo.extend(matches)
 
@@ -113,9 +127,24 @@ def choose(label, roots=TEXT, *, cut_stack=True):
                 else:
                     imports.add(names[s])
             else:
-                literal = native.diagnostic(raw, edges, names, text, end, p, kind, s, a)
-                assert literal is not None, (label, identity[i], names[s], a)
+                literal = native.diagnostic(raw, edges, names, job.text, job.end, p, kind, s, a)
+                assert literal is not None, (identity[i], names[s], a)
                 literals.add(literal)
+    return selected, targets, imports, literals
+
+
+def choose(label, roots=TEXT, *, cut_stack=True):
+    job = read_input(label)
+    flat, table, text = job.flat, job.table, job.text
+    funcs, names, identity = job.funcs, job.names, job.identity
+    if cut_stack and roots == TEXT:
+        pairs = [s for _, edges in funcs.values() for _, k, s, _ in edges if k == 275]
+        print(label, len(flat), 'flat bytes, address pairs (literal, function, global)',
+              pairs.count(3), sum(s in funcs for s in pairs), sum(s != 3 and s not in funcs for s in pairs))
+    choice = select(job, roots, cut_stack)
+    if not choice:
+        return Image(flat, None)
+    selected, targets, imports, literals = choice
 
     offsets, pool = {}, {}
     pos = 0

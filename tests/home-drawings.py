@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -14,6 +15,9 @@ from edr import png
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
+sys.path.insert(0, str(ROOT / "tools/sharing"))
+from home_clipboard import Clipboard
+
 NAME = "draw" + uuid.uuid4().hex[:8]
 CONSOLE = BUILD / (NAME + ".console")
 HOME = "_build/programs/sys/home/drawings.g.bin"
@@ -154,6 +158,43 @@ def name(action, text):
             keys.append("key 42 up")
     garden("input", *keys)
     time.sleep(.2)
+
+
+def customize(pin):
+    click("Drawing")
+    click("Show Source")
+    wait('"Read only"')
+    click("sketch.client.radius")
+    wait(r'then 3 else drawing.THICK')
+    name("Customize", "Pen width")
+    wait('"Edit Definition"')
+    session = "edit-private-pen-width"
+    assert garden("src", "hash", session, "sketch.window.main").split()[0] == pin
+    click("Edit Definition")
+    wait('"Save Draft"')
+    # Paste over the selection just beyond the 254-byte short-field limit.
+    code = "fn radius i int -> int = if i == 0 then 1 else if i == 1 then 5 else drawing.THICK"
+    text = "-- Private pen study".ljust(254 - len(code), ".") + "\n" + code
+    assert len(text) == 255
+    garden("input", "key 125 down", "key 30 down", "key 30 up", "key 125 up")
+    board = Clipboard(BUILD, False)
+    try:
+        board.paste(NAME, text)
+    finally:
+        board.close()
+    wait(r'then 5 else drawing.THICK')
+    saved = wait(r'"(Sketch   ·   [A-Za-z0-9]+)"').group(1)
+    click("Window")
+    click(saved)
+    click("Window")
+    click("Pen width")
+    click("Save Draft")
+    wait('"Draft saved."')
+    assert text in garden("src", "show", session, "sketch.client.radius")
+    for _ in range(2):
+        tap(22, 12)
+        click("Close Window")
+    wait('"Drawing"')
 
 
 def canvases():
@@ -429,7 +470,8 @@ def run(out, tree, origin):
     assert canvas()[0] == reopened
     assert capture("returned") == summer
     client = tree / "sketch/client.g"
-    client.write_text(client.read_text().replace('"Radius 3"', '"Medium 2"'))
+    client.write_text(client.read_text().replace('"Radius 3"', '"Medium 2"')
+                      .replace("then 3 else drawing.THICK", "then 4 else drawing.THICK"))
     garden("src", "import", tree)
     moved, changed = garden("src", "hash", "main", "sketch.window.main").split()[:2]
     assert moved not in (pin, newer) and changed != code
@@ -443,6 +485,8 @@ def run(out, tree, origin):
     open_drawing("Cypress Bay")
     assert capture("restart") == saved
     wait('"Radius 3"')
+    customize(pin)
+    assert "then 4 else" in garden("src", "show", "main", "sketch.client.radius")
     close_drawing()
     # The cached executable is still present. It must not substitute for
     # missing source or redirect the alias to the new main.

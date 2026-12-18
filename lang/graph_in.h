@@ -99,8 +99,13 @@ int graph_group_read(const uint8_t* p, uint32_t len, uint32_t count, struct sour
 const uint8_t* graph_model_source(struct graph* g, const char* name);
 int            graph_model_member(
     struct graph* g, const char* full, const uint8_t hash[32], const uint8_t* text, uint32_t len);
-int    graph_read_checked(struct graph* g);
-int    graph_read_loaded(struct graph* g, int resolve);
+int graph_read_checked(struct graph* g);
+int graph_read_loaded(struct graph* g, int resolve);
+int graph_definition_loaded(struct graph* g, const char* name);
+int graph_definition(struct graph* g, const char* where, const char* name);
+int graph_edit_definition(
+    struct graph* g, const char* session, const char* full, const char* text, uint32_t len);
+int    graph_list_loaded(struct graph* g, const char* path);
 int    graph_source_member(struct graph* g, const uint8_t hash[32], struct source_member* member);
 size_t graph_source_bytes(void);
 size_t graph_source_cache_bytes(void);

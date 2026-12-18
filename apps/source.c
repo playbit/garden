@@ -1728,6 +1728,24 @@ static int request_fields(const struct source_request* q) {
     }
     if (q->kind == SOURCE_OPEN)
         flags = SOURCE_RESUME;
+    if (q->flags == SOURCE_BASE && (q->kind == SOURCE_LIST || q->kind == SOURCE_OPEN)) {
+        flags = SOURCE_BASE;
+        if (q->kind != SOURCE_OPEN)
+            u = F_NAME0;
+    }
+    if (q->kind == SOURCE_SHOW && (q->flags & SOURCE_DEFINITION)) {
+        if (q->columns)
+            return 0;
+        flags = SOURCE_DEFINITION;
+        if (q->flags == (SOURCE_BASE | SOURCE_DEFINITION)) {
+            flags |= SOURCE_BASE;
+            u = F_NAME0;
+        }
+    }
+    if (q->kind == SOURCE_PUT && q->flags == (SOURCE_DEFINITION | SOURCE_IF_SESSION)) {
+        flags = SOURCE_DEFINITION;
+        u = F_SESSION | F_NAME | F_TEXT;
+    }
     if (q->kind == SOURCE_DIFF && (q->flags & SOURCE_IF_SESSION)) {
         flags = SOURCE_IF_SESSION;
         u = F_SESSION | F_WHERE;
@@ -2194,9 +2212,48 @@ static int64_t import_files(const struct source_request* q) {
     return result;
 }
 
+/* A function pin has no project history. Reconstitute only the definitions
+ * verified by the closure walk. Reading creates no graph roots. A copy
+ * becomes visible with the new local session, never by moving a ref. */
+static int from_pin(struct graph* g, const struct source_request* q) {
+    char entry[DEF_STR_MAX];
+    if (!graph_begin(g)
+        || (!share_pinned(g, q->base, SHARE_INSTALLED)
+            && !share_pinned(g, q->base, SHARE_ON_DEMAND))
+        || share_walk(g, q->base, &closure, entry) != SHARE_OK)
+    {
+        out_put(g->err, "The saved program is unavailable on this computer.\n");
+        return graph_end(g, 2);
+    }
+    if (q->kind == SOURCE_SHOW) {
+        if (!q->name[0])
+            out_printf(g->out, "%s\n", entry);
+        return graph_end(g, graph_definition_loaded(g, q->name[0] ? q->name : entry));
+    }
+    if (q->kind == SOURCE_LIST)
+        return graph_end(g, graph_list_loaded(g, q->name));
+
+    struct session s = { 0 };
+    if (!graph_session_free(g, q->where, q->session))
+        return graph_end(g, 2);
+    if (graph_ref_get(g, g->r0, q->where, s.base) != 0) {
+        out_put(g->err, "Choose a new branch name.\n");
+        return graph_end(g, 2);
+    }
+    /* share_walk checked the program using compiler scratch space shared
+     * with source resolution. Rebuild the bindings before storing the tree. */
+    if (graph_read_loaded(g, 1) != 0)
+        return graph_end(g, 2);
+    memcpy(s.name, q->session, strlen(q->session) + 1);
+    memcpy(s.ref, q->where, strlen(q->where) + 1);
+    return graph_end(g, graph_session_store(g, &s, 1));
+}
+
 static int64_t run(const struct source_request* q) {
     struct graph* g = &graph;
-    const char*   after = (q->flags & SOURCE_AFTER) != 0 ? q->other : NULL;
+    if ((q->flags & SOURCE_BASE) && q->kind != SOURCE_IMPORT)
+        return from_pin(g, q);
+    const char* after = (q->flags & SOURCE_AFTER) != 0 ? q->other : NULL;
     if (q->text != 0 && transfer == NULL) {
         out_put(&sink_err, "source: a text, and no transfer object from the gateway\n");
         return SYS_E_INVALID;
@@ -2258,7 +2315,10 @@ static int64_t run(const struct source_request* q) {
                      : graph_open(g, q->where, q->session);
         case SOURCE_SESSIONS: return graph_sessions(g);
         case SOURCE_ABORT:    return graph_abort(g, q->session);
-        case SOURCE_PUT:      return graph_put(g, q->session, q->name, transfer, q->text, after);
+        case SOURCE_PUT:
+            if (q->flags & SOURCE_DEFINITION)
+                return graph_edit_definition(g, q->session, q->name, transfer, q->text);
+            return graph_put(g, q->session, q->name, transfer, q->text, after);
         case SOURCE_REPLACE_ALL:
             return graph_replace_all(g, q->session, q->name, transfer, q->text);
         case SOURCE_DELETE: return graph_delete(g, q->session, q->name);
@@ -2284,6 +2344,8 @@ static int64_t run(const struct source_request* q) {
                 g, q->where, q->other, (q->flags & SOURCE_SESSION) != 0 ? q->session : NULL);
         case SOURCE_CONFLICTS: return graph_conflicts(g, q->session);
         case SOURCE_SHOW:
+            if (q->flags & SOURCE_DEFINITION)
+                return graph_definition(g, read_at, q->name);
             return (q->flags & SOURCE_NAMESPACE)
                      ? graph_namespace(
                            g, read_at, q->name, (q->flags & SOURCE_TREE) ? q->base : NULL)

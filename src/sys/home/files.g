@@ -608,6 +608,7 @@ fn depth id int, root int -> int = {
 
 fn showplace pane ref Browser, target Place = {
   pane.place = target
+  if target.id == SKETCH || target.id == SOURCES then programs.refresh ()
   if pane.place.id > 0 && findfile pane.place.id < 0 then pane.place.id = DRAWINGS
   if depth pane.place.id pane.place.root < 0 then pane.place.root = GARDEN
   var p = pane.place.id
@@ -666,7 +667,7 @@ fn activate pane ref Browser = {
   } else if id == SOURCES then {
     choose PageSource
     frame.open frame.HOME
-  } else if id == SKETCH then edit pane Create ""
+  } else if id == SKETCH then revision.show source 0
 }
 
 fn disclose pane ref Browser, id int = {
@@ -904,7 +905,7 @@ fn session pane ref Browser, i int, w int = {
   let t = if row.desktop then findfile row.target else i
   let id = if row.desktop then row.target else row.id
   let view = attached id
-  let program = if view >= 0 then sheets[view].entry else if t >= 0 then rows[t].program else arr 32 byte
+  let program = if t >= 0 then rows[t].program else arr 32 byte
   let compact = pane.height < 540 && pane.window != frame.FILES
   ui.box { row = true, w = ui.FILL, h = (if compact then 46 else 40), padx = (if compact then 18 else 20), across = ui.Center } {
     caption (if row.desktop then "Personal  /  Desktop" else "Personal  /  Drawings") look.GREY
@@ -1030,16 +1031,14 @@ fn category pane ref Browser, id int = {
     } else if id == INSTANCES then devices.instances pane else if id == LOCAL then {
       data.wantcells ()
       link pane CELLS "Inspect a cell" (look.num "" data.ncells)
-    } else if id == PROGRAMS then link pane SKETCH "New drawings" "" else ui.box { w = ui.FILL, pad = 8, gap = 14 } {
-      if id == SKETCH then {
-        heading "Sketch"
-        look.kv "Program" "sketch.window.main" 100 look.GREY
-        ui.para (std.base58.encode source) look.GREY
-        link pane DRAWINGS "Personal" ""
-      } else if id == SOURCES then {
+    } else if id == PROGRAMS then link pane SKETCH "Versions and drawings" "" else if id == SKETCH then programs.sketch pane else ui.box { w = ui.FILL, pad = 8, gap = 14 } {
+      if id == SOURCES then {
         heading "Source and Agent"
         ui.para "Browse definitions, edit a branch or work with the agent in Home." look.GREY
         if button 41 "Open Source" ui.icons.Binary true then activate pane
+        rule ()
+        ui.title "My private branches" look.BLACK
+        programs.copies ()
       } else if id == SETTINGS then {
         heading "Browser"
         if button 42 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") ui.icons.Table2d false then {
@@ -1057,14 +1056,6 @@ fn category pane ref Browser, id int = {
   }
 }
 
-fn showsource = {
-  choose PageSource
-  gonode "sketch.window.main"
-  frame.open frame.HOME
-}
-
--- A working definition in Source may have moved since the save.
--- The inspector always shows the immutable revision separately.
 fn footer pane ref Browser, id int, i int, w int = {
   use std.ui
   ui.box { row = true, w = ui.FILL, h = 48, padx = 12, gap = 6, across = ui.Center, color = look.PAPER } {
@@ -1085,9 +1076,14 @@ fn footer pane ref Browser, id int, i int, w int = {
         if button 6 "Show Original" icons.File false then reveal pane rows[i].target
       }
       ui.rect { w = ui.FILL }
-      if w >= 475 && std.ap.equal rows[i].program source && button 46 "Show Source" icons.Binary false then showsource ()
+      if w >= 475 && t >= 0 && !std.ap.equal rows[t].program (arr 32 byte) && button 46 "Show Source" icons.Binary false then revision.show rows[t].program rows[t].id
       if button 7 "Open" icons.Window true then activate pane
     } else {
+      if id == SKETCH then {
+        ui.rect { w = ui.FILL }
+        if button 46 "Show Source" icons.Binary true then revision.show source 0
+        return
+      }
       ui.icon icons.DiskDrive false
       caption (if w >= 360 then "Personal   ·   This computer" else "Personal") look.GREY
       if id == GARDEN then {
@@ -1103,7 +1099,7 @@ fn detail pane ref Browser, w int = {
   let i = findfile id
   ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
     ui.icon (symbol pane id) false
-    if i >= 0 then filename i look.BLACK else ui.cuttitle (title id) look.BLACK ui.Start
+    if i >= 0 then filename i look.BLACK else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else title id) look.BLACK ui.Start
     if pane.editing == Browse && !busy && pane.window != frame.FILES then {
       if button 48 (homecommand ()) ui.icons.ArrowNorthEast true then home id
     } else if pane.editing == Browse && !busy && (id == DEVICES || id == OFFLINE) then {
