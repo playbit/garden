@@ -62,8 +62,17 @@ fn packed_source input str, tx wchan arr byte = {
     sendbytes (clone tx) why
     return
   }
-  var bindings = compiler.bind.create s.definitions.len
-  let issue = compiler.bind.read bindings s data
+  var count = s.definitions.len
+  for n in parser.nodes { if n.kind == parse.Variant then count = count + 1 }
+  if count > 65535 then {
+    sendbytes (clone tx) "too many definitions"
+    return
+  }
+  var source = parse.Input { data, u.tokens[0..u.tokens.len] }
+  var bindings = compiler.bind.create count
+  var issue = compiler.bind.read bindings s source parser
+  var scope = compiler.resolve.create u.tokens.len
+  if issue.len == 0 then issue = compiler.resolve.check scope bindings s parser source
   if issue.len != 0 then {
     sendbytes (clone tx) issue
     return
@@ -71,7 +80,7 @@ fn packed_source input str, tx wchan arr byte = {
   try send tx (copy header[0..4])
   let links = 12 + 100 * s.definitions.len
   let spans = links + 4 * bindings.edges.len
-  let base = spans + 12 * u.tokens.len
+  let base = spans + 16 * u.tokens.len
   let size = base + 28 * parser.nodes.len
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
@@ -99,10 +108,11 @@ fn packed_source input str, tx wchan arr byte = {
   for i in 0..bindings.edges.len { store out (links + 4 * i) bindings.edges[i].target }
   for i in 0..u.tokens.len {
     let t = u.tokens[i]
-    let j = spans + 12 * i
+    let j = spans + 16 * i
     store out j t.offset
     store out (j + 4) t.length
     store out (j + 8) (u32 (byte t.kind))
+    store out (j + 12) scope.refs[i]
   }
   nodes parser out base
   sendbytes tx out[0..size]

@@ -2,35 +2,49 @@
 -- can have different names, or the same name in two different snapshots.
 type Edge = rec source u32, target u32, previous u32
 
-type Bindings = rec table cap Memory, slots view u32 in table, edges buffer Edge
+-- A variant has its own declaration token, but references reach
+-- its owning type when computing source identity.
+type Symbol = rec owner u32, token u32
+
+type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge
 
 fn create count int -> Bindings = {
-  let table = try memcreate ((count * 8 + 4095) / 4096 * 4096)
-  let slots = try map u32 table
+  let table = try memcreate ((count * 16 + 4095) / 4096 * 4096)
+  let slots = try map Symbol table
   Bindings { table = table, slots = slots }
 }
 
 -- Slot values and reverse links are one-based. Definition indices,
 -- including the root, are zero-based as in the reader.
-fn slot b ref Bindings, s ref snapshot.Snapshot, data str, name str -> int = {
+fn slot b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, name str -> int = {
   let hash = sha256 name
   var i = int (load u32 hash 0) % b.slots.len
   for _ in 0..b.slots.len {
-    let id = b.slots[i]
-    if id == 0 then return i
-    let d = s.definitions[int id - 1]
-    if lex.same data[d.name..d.end] name then return i
+    let sym = b.slots[i]
+    if sym.owner == 0 then return i
+    let ns = s.spaces[s.definitions[int sym.owner - 1].ns]
+    let word = parse.spelling input (int sym.token)
+    let n = ns.end - ns.start
+    if name.len == n + word.len && lex.same name[n..name.len] word && lex.same name[0..n] input.source[ns.start..ns.end] then return i
     i = (i + 1) % b.slots.len
   }
   panic "full source name table"
 }
 
-fn identities b ref Bindings, s ref snapshot.Snapshot, data str -> str = {
+fn lookup b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, name str -> Symbol = {
+  let i = slot b s input name
+  b.slots[i]
+}
+
+fn identities b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser -> str = {
+  let data = input.source
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
-    let pos = slot b s data data[d.name..d.end]
-    if b.slots[pos] != 0 then return "duplicate source declaration"
-    b.slots[pos] = u32 (i + 1)
+    let word = parse.spelling input (int p.nodes[int d.node].token)
+    if lex.same word "it" || lex.same word "Some" || lex.same word "None" then return "reserved declaration name"
+    let pos = slot b s input data[d.name..d.end]
+    if b.slots[pos].owner != 0 then return "duplicate source declaration"
+    b.slots[pos] = Symbol { u32 (i + 1), p.nodes[int d.node].token }
     let group = s.objects[d.group]
     if load u32 data (group.start + 1) == 1 then s.definitions[i].hash = group.hash else {
       var member = arr 37 byte
@@ -43,7 +57,8 @@ fn identities b ref Bindings, s ref snapshot.Snapshot, data str -> str = {
   ""
 }
 
-fn edges b ref Bindings, s ref snapshot.Snapshot, data str -> str = {
+fn edges b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input -> str = {
+  let data = input.source
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
     var pos = d.first
@@ -51,7 +66,7 @@ fn edges b ref Bindings, s ref snapshot.Snapshot, data str -> str = {
     for _ in 0..d.count {
       let start = pos
       while data[pos] != 0 { pos = pos + 1 }
-      let id = b.slots[slot b s data data[start..pos]]
+      let id = (lookup b s input data[start..pos]).owner
       if id == 0 then return "missing source declaration"
       let j = int id - 1
       let target = s.definitions[j]
@@ -106,11 +121,41 @@ fn connected b ref Bindings, s ref snapshot.Snapshot, reverse bool -> bool = {
   queue.len == s.definitions.len
 }
 
-fn read b ref Bindings, s ref snapshot.Snapshot, data str -> str = {
-  let names_error = identities b s data
+fn variants b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser -> str = {
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    let root = p.nodes[int d.node]
+    if root.kind != parse.Type then continue
+    let body = p.nodes[int root.a]
+    if body.kind != parse.Enumeration then continue
+    let ns = s.spaces[d.ns]
+    var a = body.a
+    while a != 0 {
+      let v = p.nodes[int a]
+      let word = parse.spelling input (int v.token)
+      if lex.same word "Some" || lex.same word "None" then return "reserved variant name"
+      if word.len > 64 then return "variant name too long"
+      var name = buffer 584 byte
+      for c in input.source[ns.start..ns.end] { push name c }
+      for c in word { push name c }
+      let pos = slot b s input name[0..name.len]
+      if b.slots[pos].owner != 0 then return "duplicate variant name"
+      b.slots[pos] = Symbol { u32 (i + 1), v.token }
+      a = v.next
+    }
+  }
+  ""
+}
+
+fn read b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser -> str = {
+  let names_error = identities b s input p
   if names_error.len > 0 then return names_error
-  let edge_error = edges b s data
+  for i in 2..s.spaces.len {
+    let ns = s.spaces[i]
+    if (lookup b s input input.source[ns.start..ns.end - 1]).owner != 0 then return "namespace collides with declaration"
+  }
+  let edge_error = edges b s input
   if edge_error.len > 0 then return edge_error
   if !connected b s false || !connected b s true then return "disconnected source group"
-  ""
+  variants b s input p
 }

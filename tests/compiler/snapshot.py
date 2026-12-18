@@ -1,4 +1,6 @@
 """N8.2. Compare each member, binding and source identity in a pinned Source pack."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from pathlib import Path
 import struct
@@ -6,6 +8,7 @@ import subprocess
 import tempfile
 
 import lex
+import suite
 import syntax
 import test
 
@@ -15,8 +18,16 @@ def digest(data):
 
 
 def freeze(tree, name):
-    data = subprocess.check_output([test.BUILD / "snapshot", tree, name])
-    return data[:32], data[32:]
+    return unpack(subprocess.check_output([test.BUILD / "snapshot", tree, name]))
+
+
+def unpack(data):
+    bindings, data = data.split(b"\0", 1)
+    expected = {}
+    for line in bindings.splitlines():
+        member, offset, target = line.split()
+        expected[member, int(offset)] = target
+    return data[:32], data[32:], expected
 
 
 def fixtures():
@@ -45,6 +56,18 @@ fn right = { let _ = sourceof left }
             roots.append(frozen[0])
             yield comment, "probe.main", frozen
         assert roots[0] != roots[1]
+        (tree / "probe.g").write_text("""type Memory = rec v int
+fn helper int int, cap str, print int, monotime int, m cap Memory = {
+  let _ = load int cap int
+  let _ = arr 5 int
+  let _ = map int m
+  let _ = map m
+  let _ = print + monotime
+  let _ = Memory { int }
+}
+fn main = { let _ = sourceof helper }
+""")
+        yield "shadow", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
         yield "generic", "probe.main", freeze(tree, "probe.main")
@@ -62,16 +85,16 @@ def records(data):
     assert pos == len(data)
 
 
-def compare(peer, root, data, name):
-    limit = 12 + 65535 * (100 + 12) + 4 * (1 << 19) + 40 * (2304 << 10)
+def compare(peer, root, data, name, expected_refs=None):
+    limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
     result = test.exchange(peer, b"\xff" * 4 + root + data, limit)
     entry, tokens, total = struct.unpack_from("<III", result)
     links = 12 + total * 100
     rows = list(struct.iter_unpack("<9I32s32s", result[12:links]))
     base = links + 4 * sum(row[7] for row in rows)
     targets = struct.iter_unpack("<I", result[links:base])
-    spans = struct.iter_unpack("<3I", result[base:base + 12 * tokens])
-    nodes = list(struct.iter_unpack("<7I", result[base + 12 * tokens:]))
+    spans = list(struct.iter_unpack("<4I", result[base:base + 16 * tokens]))
+    nodes = list(struct.iter_unpack("<7I", result[base + 16 * tokens:]))
     objects = dict(records(data))
     texts = []
     # Derive spans from the records independently of the reader's offsets.
@@ -114,23 +137,47 @@ def compare(peer, root, data, name):
     control = subprocess.check_output([test.BUILD / "syntax", "--stored"], input=lex.unit(*texts))
     pos = tok = 0
     seen = set()
+    declarations = {}
+    references = {}
     for row in rows:
+        member = data[row[2]:row[3]]
+        declarations[nodes[row[8]][1] + 1] = member
         ntok, count = struct.unpack_from("<2I", control, pos)
         pos += 8
-        for _ in range(ntok):
+        for index in range(tok, tok + ntok):
             offset, length, kind = struct.unpack_from("<IIB", control, pos)
-            assert next(spans) == (row[4] + 1 + offset, length, kind)
+            assert spans[index][:3] == (row[4] + 1 + offset, length, kind)
+            target = spans[index][3]
+            if target:
+                if target & (1 << 31):
+                    if kind == 3:
+                        references[member, offset] = f"#{target & 0x7fffffff}".encode()
+                else:
+                    references[member, offset] = target
             pos += 12
         root, tail = struct.unpack_from("<II", control, pos)
         pos += 8
         end = pos + 28 * count
         tree = list(struct.iter_unpack("<7I", control[pos:end]))
         assert root and not tail
+        for n in tree:
+            if n[0] & 255 == 10:  # Variant declaration
+                off, length, _, _ = spans[tok + n[1]]
+                declarations[tok + n[1] + 1] = member[:member.rfind(b".") + 1] + data[off:off+length]
         syntax.walk(tree, nodes, [(root, row[8])], seen, tok)
         pos = end
         tok += ntok
     assert pos == len(control) and tok == tokens
-    print(name, len(objects), "objects", total, "definitions", tokens, "tokens", len(seen), "nodes")
+    if expected_refs is not None:
+        for key, target in references.items():
+            if isinstance(target, int):
+                references[key] = declarations[target]
+        if references != expected_refs:
+            diff = [(key, expected_refs.get(key), references.get(key))
+                    for key in sorted(expected_refs.keys() | references.keys())
+                    if expected_refs.get(key) != references.get(key)]
+            raise AssertionError((name, len(diff), diff[:10]))
+    print(name, len(references), "bindings", len(objects), "objects", total, "definitions", tokens, "tokens", len(seen), "nodes")
 
 
 def syntax_error(peer, root, data, namespace, source):
@@ -198,6 +245,16 @@ def bad_bindings(peer):
     extra = group(member(b"a", other))
     duplicate = group(member(b"main", text, (b"a", digest(first)), (b"b", digest(extra))))
     reject("duplicate source declaration", duplicate, text, first, extra, a, other)
+    for word, reason in ((b"missing", "unresolved source name"),
+                         (b"@missing", "unresolved absolute reference")):
+        absent = b"\x01fn main = " + word + b"\n"
+        reject(reason, group(member(b"main", absent)), absent)
+    unused = b"\x01fn main = 0\n"
+    reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
+    omitted = b"\x01fn main = @main\n"
+    reject("wrong source edge count", group(member(b"main", omitted)), omitted)
+    # The posted edge set and the actual one have equal cardinality.
+    reject("wrong source binding", group(member(b"main", omitted, (b"a", digest(first)))), omitted, first, a)
     for left, right in (([(b"b", bytes(32))], []), ([], [(b"a", bytes(32))])):
         pair = group(member(b"a", a, *left), member(b"b", b, *right))
         selector = b"\x05" + digest(pair) + bytes(4)
@@ -207,16 +264,16 @@ def bad_bindings(peer):
 def check(peer, cases):
     bad_bindings(peer)
     namespace_limits(peer)
-    for key, name, (root, data) in cases:
-        compare(peer, root, data, name)
+    for key, name, (root, data, expected) in cases:
+        compare(peer, root, data, name, expected)
         if key == "cycle":
             sequence = [obj for _, obj in records(data)]
-            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name)
+            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name, expected)
             selector = sequence[0][:-4] + struct.pack("<I", 2)
             test.exchange(peer, b"\xff" * 4 + digest(selector) + lex.unit(selector, *sequence[1:]),
                           0, "bad source index")
     assert cases[0][2][0] != cases[1][2][0]
-    root, data = cases[0][2]
+    root, data, _ = cases[0][2]
     first = next(records(data))[1]
     for bad, reason in ((data[:2], "truncated"), (data[:-1], "length"),
                         (lex.unit(first), "missing source"), (data + lex.unit(first), "duplicate"),
@@ -232,7 +289,7 @@ def check(peer, cases):
     large = lex.unit(*(bytes([i]) * 1048535 for i in range(9)))
     for data, reason in ((many, "too many source objects"), (large, "source pack too large")):
         test.exchange(peer, b"\xff" * 4 + root + data, 0, reason)
-    for source, error in ((b"fn use = use\n", None), (b"fn wrong = 0\n", "wrong stored"),
+    for source, error in ((b"fn use use int = use\n", None), (b"fn wrong = 0\n", "wrong stored"),
                           (b"fn use = use  \n", "noncanonical"),
                           (b"fn use = 0\nfn second = 0\n", "expected one"),
                           (b"-- empty\n", "expected one"),
@@ -247,7 +304,32 @@ def check(peer, cases):
     print("malformed source packs refused")
 
 
+def programs(directory):
+    # Both peers get the same bytes. Keep only the current closure in memory.
+    def capture(case):
+        tree, name = case.args
+        path = directory / name
+        with path.open("wb") as out:
+            subprocess.run([test.BUILD / "snapshot", tree, name], stdout=out, check=True)
+        return path
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return list(pool.map(capture, suite.programs()))
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--programs", action="store_true", help="also compare every Garden entry point")
+    args = parser.parse_args()
     subprocess.run(["gmake", test.BUILD / "snapshot", test.BUILD / "syntax"], check=True)
     cases = list(fixtures())
-    lex.main(lambda peer: check(peer, cases))
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = programs(Path(tmp)) if args.programs else []
+
+        def run(peer):
+            check(peer, cases)
+            for path in paths:
+                root, data, expected = unpack(path.read_bytes())
+                compare(peer, root, data, path.name, expected)
+
+        lex.main(run)
