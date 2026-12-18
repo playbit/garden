@@ -209,6 +209,19 @@ type Queue = wchan Job
 fn main x Queue = {{ }}
 """)
         yield "deferred_counts", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Batch T = rec small arr N1 byte, item T
+type Payload = rec data arr N63 byte
+type Queue = wchan Batch Payload
+fn main x Queue = {{ }}
+""")
+        yield "deferred_arguments", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+type Queue = wchan Job
+fn main x Queue = {{ let _ = N0 }}
+""")
+        yield "deferred_body", "probe.main", freeze(tree, "probe.main")
         (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn child = { let _ = PRIVATE; let _ = binary PIN }
@@ -254,24 +267,31 @@ fn main h Handle Many = {{ }}
         yield "large", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = binary PIN }
+fn printint x int = { }
+fn printflush = { }
 """)
         (tree / "probe.g").write_text("""fn main = { print "hi" }
 fn call = { print "hi"; later () }
 fn later = printbool true
+fn literal = { print true }
+fn local = { let b = true; print b }
+fn compare = { print (1 < 2) }
+fn other = { print 5 }
 """)
-        for entry in ("main", "call"):
+        for entry in ("main", "call", "literal", "local", "compare", "other"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
-        (tree / "prelude.g").write_text("""const PIN int = 3
-fn printbool x T = { let _ = prog PIN }
-""")
         (tree / "probe.g").write_text("""fn child = { }
 fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }
 """)
-        for entry in ("main", "named"):
-            name = "probe." + entry
-            yield "deferred_" + entry, name, freeze(tree, name)
+        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)")):
+            (tree / "prelude.g").write_text(f"""const PIN int = 3
+fn printbool x T = {{ let _ = {expr} }}
+""")
+            for entry in ("main", "named"):
+                name = "probe." + entry
+                yield f"deferred_{i}_{entry}", name, freeze(tree, name)
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
@@ -486,6 +506,14 @@ def bad_bindings(peer):
         root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
         pack = lex.unit(root, main, target, decl)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+    unit = b"\x01const scale byte = 255\n"
+    unit_group = group(member(b"probe.scale", unit))
+    decl = b"\x01const N int = 2@probe.scale\n"
+    target = group(member(b"probe.N", decl, (b"probe.scale", digest(unit_group))))
+    root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
+    pack = lex.unit(root, main, target, decl, unit_group, unit)
+    test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, "integer constant overflow")
 
     # A point has a numeric representation but cannot be a scale.
     span = b"\x01type Span = int\n"
