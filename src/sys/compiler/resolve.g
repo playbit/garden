@@ -23,6 +23,7 @@ type Scope = rec
   reached int,
   used int,
   parameter u32,
+  origin u64,
   work buffer Task
 
 fn create tokens int -> Scope = {
@@ -127,20 +128,62 @@ fn result b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inpu
   out
 }
 
+-- Concrete fields keep their declared type. If a field is a type
+-- variable, its first initializer supplies context for later literals.
+fn constructed p ref parse.Parser, input ref parse.Input, decl parse.Node, first u32, name str -> u32 = {
+  let fields = p.nodes[int decl.a].a
+  var field = fields
+  var init = first
+  var bound = arr 26 u32
+  while init != 0 {
+    let item = p.nodes[int init]
+    if item.kind == parse.Named then {
+      let key = parse.spelling input (int item.token)
+      field = fields
+      while field != 0 && !lex.same key (parse.spelling input (int p.nodes[int field].token)) {
+        field = p.nodes[int field].next
+      }
+    }
+    if field == 0 then return 0
+    let param = p.nodes[int field]
+    let ty = p.nodes[int param.a]
+    if variable input ty then {
+      let slot = int (parse.spelling input (int ty.token))[0] - 65
+      if bound[slot] == 0 then bound[slot] = if item.kind == parse.Named then item.a else init
+    }
+    field = param.next
+    init = item.next
+  }
+  field = fields
+  while field != 0 {
+    let param = p.nodes[int field]
+    if lex.same name (parse.spelling input (int param.token)) then {
+      let ty = p.nodes[int param.a]
+      if !variable input ty then return param.a
+      return bound[int (parse.spelling input (int ty.token))[0] - 65]
+    }
+    field = param.next
+  }
+  0
+}
+
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, chain slice Cursor -> types.Kind = {
   r.parameter = 0
+  r.origin = 0
+  var selectors = arr 64 u32
   var remaining = chain.len
   var params = u32 0
   var actual = u32 0
+  var instance = u32 0
   var id = start
-  var path = arr 64 u32
   var depth = 0
   var steps = 0
   while id != 0 && steps < 4096 {
     steps = steps + 1
+    r.origin = u64 id << 32 | u64 instance
     let n = p.nodes[int id]
     let token = int n.token
     let op = input.tokens[token].kind
@@ -153,7 +196,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       }
       parse.String | parse.Blob => {
         if depth == 0 then return types.Slice
-        return if p.nodes[int path[depth - 1]].kind == parse.Field then types.Int else types.Byte
+        return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
       }
       parse.Unary | parse.Binary => {
         if op == lex.Bang || op == lex.Eq || op == lex.Ne || op == lex.Lt || op == lex.Le || op == lex.Gt || op == lex.Ge || op == lex.And || op == lex.Or then return types.Bool
@@ -166,7 +209,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if lex.same name "Some" then id = n.b else if lex.same name "arr" || lex.same name "buffer" then {
             if depth == 0 then return types.Array
             depth = depth - 1
-            if p.nodes[int path[depth]].kind == parse.Field then return types.Int
+            if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
             let first = p.nodes[int n.b]
             let count = declaration b s p input first
             let named = count != 0 && p.nodes[int s.definitions[int count - 1].node].kind == parse.Constant
@@ -185,8 +228,8 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if member == 0 then return types.Invalid
           id = s.definitions[int member - 1].node
         } else {
-          if depth == path.len then return types.Invalid
-          path[depth] = id
+          if depth == selectors.len then return types.Invalid
+          selectors[depth] = id
           depth = depth + 1
           id = n.a
         }
@@ -194,23 +237,14 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Construct => {
         let member = declaration b s p input n
         if member == 0 then return types.Invalid
+        instance = id
         id = s.definitions[int member - 1].node
         let decl = p.nodes[int id]
         if decl.b != 0 && depth != 0 then {
-          let name = parse.spelling input (int p.nodes[int path[depth - 1]].token)
-          var field = p.nodes[int decl.a].a
-          var init = n.a
-          while field != 0 && init != 0 {
-            let item = p.nodes[int init]
-            let tok = if item.kind == parse.Named then item.token else p.nodes[int field].token
-            if lex.same name (parse.spelling input (int tok)) then {
-              id = if item.kind == parse.Named then item.a else init
-              depth = depth - 1
-              break
-            }
-            field = p.nodes[int field].next
-            init = item.next
-          }
+          depth = depth - 1
+          let name = parse.spelling input (int p.nodes[int selectors[depth]].token)
+          id = constructed p input decl n.a name
+          instance = 0
         }
       }
       parse.Name | parse.NamedType => {
@@ -222,6 +256,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           }
           id = actual
           params = 0
+          instance = 0
         } else if target >= 0x80000000 then {
           id = r.refs[input.tokens.len + token]
           let origin = p.nodes[int id]
@@ -241,13 +276,14 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if n.kind == parse.NamedType then {
             params = p.nodes[int id].b
             actual = n.b
+            instance = actual
           }
         }
       }
       parse.Record => {
         if depth == 0 then return types.Invalid
         depth = depth - 1
-        let name = parse.spelling input (int p.nodes[int path[depth]].token)
+        let name = parse.spelling input (int p.nodes[int selectors[depth]].token)
         id = n.a
         while id != 0 && !lex.same name (parse.spelling input (int p.nodes[int id].token)) {
           id = p.nodes[int id].next
@@ -258,13 +294,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Primitive => {
         if !lex.same word "str" then return types.scalar word
         if depth == 0 then return types.Slice
-        return if p.nodes[int path[depth - 1]].kind == parse.Field then types.Int else types.Byte
+        return if p.nodes[int selectors[depth - 1]].kind == parse.Field then types.Int else types.Byte
       }
       parse.Constructor | parse.Fixed => {
         if lex.same word "ref" || lex.same word "point" || lex.same word "opt" then id = n.a else {
           if depth == 0 then return if n.kind == parse.Fixed then types.Fixed else types.constructor word
           depth = depth - 1
-          if p.nodes[int path[depth]].kind == parse.Field then return types.Int
+          if p.nodes[int selectors[depth]].kind == parse.Field then return types.Int
           id = if n.kind == parse.Fixed then n.b else n.a
         }
       }
@@ -286,6 +322,14 @@ fn printer kind types.Kind -> str = match kind {
   types.Bool => "printbool"
   types.Fixed | types.Array | types.Bound | types.Buffer | types.Slice | types.View => "printbytes"
   _ => ""
+}
+
+-- Two projections can arrive through different helpers. Identify
+-- the selected value by the terminal syntax node and its type arguments.
+-- Scalars of a given kind always select the same printer.
+fn origin r ref Scope, kind types.Kind -> u64 = {
+  if kind != types.Invalid && byte kind <= byte types.Cell then return u64 (byte kind)
+  r.origin
 }
 
 -- Later literals take their context from the first binding of T.
