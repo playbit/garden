@@ -37,7 +37,7 @@ type File = rec
   size int,
   text int,
   bss int,
-  frames int,
+  frame int,
   writer bool,
   catalog arr 144 byte,
   assets int,
@@ -107,7 +107,7 @@ fn add obj ref File, f ref ssa.Func, id int -> bool = {
   if !app p f l || l.refs.len > obj.refs.len - obj.nr then return reject obj
   if l.plan.slots > obj.slots then obj.slots = l.plan.slots
   obj.saved = obj.saved | l.saved
-  obj.frames = obj.frames + l.frame
+  obj.frame = l.frame
   for r in l.refs {
     if r.symbol < 0 || r.symbol > obj.count && r.symbol != GLOBALS && r.symbol != FUNCTION then return reject obj
     if r.pos < 0 || r.pos > p.size - 4 || r.offset < 0 || r.symbol != GLOBALS && r.offset > CODE || r.symbol == GLOBALS && r.offset >= obj.bss || r.dst < 0 || r.dst > 30 then return reject obj

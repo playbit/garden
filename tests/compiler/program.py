@@ -1,4 +1,5 @@
 """Compile ordinary checked G programs in an isolated compiler cell."""
+from pathlib import Path
 import struct
 import subprocess
 
@@ -133,6 +134,25 @@ def private_stacks(compile):
         bad = bytearray(data)
         struct.pack_into("<Q", bad, index + 8, plan)
         compile(bad, reason)
+
+    # Two large tasks fit as siblings, but the same two frames nested
+    # on one stack exceed the cell limit. Reject a checked call cycle.
+    source = BUILD / "frames.g"
+    path = BUILD / "frames.in"
+    worker = Path("tests/compiler/task_frames.g").read_text()
+    for nested in (False, True):
+        body = worker if nested else worker.replace("leaf xs[0]", "xs[0] + 1")
+        source.write_text(body.replace("arr 4096", "arr 32768"))
+        subprocess.run([BUILD / "export", "--program", source, path], check=True)
+        data = path.read_bytes()
+        if not nested:
+            assert compile(data)
+            continue
+        compile(data, "cell stack capacity")
+        call = next(i for i in range(8, len(data), 16) if data[i] == 26)
+        bad = bytearray(data)
+        struct.pack_into("<H", bad, call + 4, 2)
+        compile(bad, "recursive native call")
 
 
 def tuple_storage(compile):

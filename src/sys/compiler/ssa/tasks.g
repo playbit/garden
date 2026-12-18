@@ -25,7 +25,9 @@ fn start f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   put s (aggregate.literal f s owners)
   let header = p.table.types[result]
   put s (aggregate.literal f s (if stride < 0 then header.size else 0))
-  if !invoke f s p.newtask 6 input.CAP then return false
+  let size = emit f s { op = DATA, ty = PTR, imm = p.task_bytes }
+  put s (aggregate.read f s size INT)
+  if !invoke f s p.newtask 7 input.CAP then return false
   let task = take s
   if header.parts > 0 then for i in 0..header.count {
     let ty = p.table.fields[header.first + i].ty

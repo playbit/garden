@@ -347,6 +347,7 @@ type Program = rec
   taskpart int,
   awaitparts int,
   tasks bool,
+  task_bytes int,
   records bool,
   replica bool,
   builtin arr 159 int,

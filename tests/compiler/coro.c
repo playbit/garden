@@ -1,5 +1,5 @@
 /* N6. A cooperative scheduler for G programs. Main uses
- * the fixed native stack. Each other slot keeps one 64 KiB pool run
+ * the fixed native stack. Each other slot keeps one pool run
  * across generations. Only positive capabilities go to Bedrock. */
 #include "cell/cell.h"
 #include "lang/co.h"
@@ -451,7 +451,8 @@ uint32_t app_task_slot(uint32_t relative) {
     return t->base + relative;
 }
 
-enum { TASK_STACK_BYTES = 64 * 1024 };
+/* The compiler sizes every slot for this program's deepest task. */
+static uint32_t task_bytes;
 
 uint8_t app_private_scrub(uint8_t (*body)(void*), void* args, uintptr_t bottom, uintptr_t top);
 
@@ -463,8 +464,8 @@ uint8_t app_scrub_call(uint8_t (*body)(void*), void* args) {
         return cell_scrub_call(body, args);
     cell_assert(current > 1 && current <= CO_FRAMES_MAX);
     uintptr_t top = tasks[current].top;
-    cell_assert(top >= TASK_STACK_BYTES);
-    return app_private_scrub(body, args, top - TASK_STACK_BYTES, top);
+    cell_assert(task_bytes && top >= task_bytes);
+    return app_private_scrub(body, args, top - task_bytes, top);
 }
 
 int64_t app_coro_spawn(
@@ -473,7 +474,11 @@ int64_t app_coro_spawn(
     const char* name,
     int64_t     stride,
     uint32_t    owners,
-    uint32_t    width) {
+    uint32_t    width,
+    uint32_t    bytes) {
+    cell_assert(bytes >= 64 * 1024 && bytes <= SYS_STACK_SIZE && !(bytes % SYS_PAGE_SIZE));
+    cell_assert(!task_bytes || task_bytes == bytes);
+    task_bytes = bytes;
     cell_assert(
         stride < 0 ? width && width <= 64 && !(width % 8) && owners < (1u << (width / 8))
                    : !width && (!owners || (!stride && owners == 1)));
@@ -485,8 +490,7 @@ int64_t app_coro_spawn(
     struct task* t = &tasks[id];
     uintptr_t    top = t->top;
     if (!top) {
-        const uint32_t bytes = TASK_STACK_BYTES;
-        void*          base = cell_pool_run(bytes / SYS_PAGE_SIZE);
+        void* base = cell_pool_run(bytes / SYS_PAGE_SIZE);
         if (!base)
             fail("coroutines: no RAM for a frame of coro\n");
         top = (uintptr_t)base + bytes;

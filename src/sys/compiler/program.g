@@ -164,6 +164,59 @@ fn support obj ref arm64.object.File, p ref input.Program = {
 -- Reserve 16 KiB of each 64 KiB task stack for the pinned helpers.
 -- Keep the sorted IDs in one read-only table at the start of the
 -- literal pool. The flat linker publishes these exact bytes.
+type Usage = rec
+  frame int,
+  caller int,
+  cursor int,
+  peak int,
+  task bool,
+  done bool
+
+-- The checked call graph is acyclic. Walk it in postorder, recording
+-- the largest callee path once per function. Spawn starts a fresh
+-- stack and does not add the target's frame to its caller's peak.
+-- Reserve 16 KiB for runtime calls within SYS_STACK_SIZE (1 MiB).
+-- A selected child runs below cell_main's dispatcher. All spawned
+-- tasks in a program reuse pool runs of the same whole-page size.
+fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> str = {
+  for root in 1..paths.len {
+    if paths[root].done then continue
+    var id = root
+    while id != 0 {
+      let here = ref paths[id]
+      if here.cursor == 0 then here.cursor = p.functions[id].start + 1
+      let op = input.read data here.cursor
+      if op.op == input.ENDFN then {
+        here.peak = here.peak + here.frame
+        here.done = true
+        id = here.caller
+        continue
+      }
+      if op.op == input.CALL then {
+        let target = ref paths[op.id]
+        if !target.done then {
+          if target.cursor != 0 then return "recursive native call"
+          target.caller = id
+          id = op.id
+          continue
+        }
+        if here.peak < target.peak then here.peak = target.peak
+      } else if op.op == input.SPAWN then paths[op.id].task = true
+      here.cursor = here.cursor + 1
+    }
+  }
+  var bytes = 64 * 1024
+  for i in 1..paths.len {
+    let dispatcher = if p.functions[i].child != 0 then paths[1].frame else 0
+    let need = paths[i].peak + 16 * 1024
+    if need + dispatcher > 1024 * 1024 then return "cell stack capacity"
+    if paths[i].task && bytes < need then bytes = layout.round need 4096
+  }
+  if p.tasks then store pool.bytes p.task_bytes bytes
+  ""
+}
+
+-- A scrub body also enters the C and assembly scrub wrappers.
 fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
   use arm64.object
   var p = input.Program { }
@@ -272,9 +325,16 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
     pool.bytes[pool.n + n] = 0
     pool.n = pool.n + n + 1
   }
+  if p.tasks then {
+    ssa.extend pool 8
+    p.task_bytes = pool.n
+    pool.n = pool.n + 8
+  }
   support obj p
   if !holders.prepare obj p pool then return "holder layout capacity"
   if obj.failed then return "support symbol capacity"
+  var paths = buffer Usage
+  push paths Usage { }
   var f = ssa.Func { }
   for i in 1..p.count + 1 {
     let why = ssa.lower f data p pool i false
@@ -286,7 +346,8 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
       print "native function " i " blocks " f.nb " values " f.nv " failed to encode\n"
       return "app encoding failed"
     }
+    let wrapper = if p.functions[i].scrub then 64 else 0
+    push paths Usage { frame = obj.frame + wrapper }
   }
-  if p.tasks && obj.frames > 49152 then return "coroutine stack capacity"
-  ""
+  stacks data p paths pool
 }
