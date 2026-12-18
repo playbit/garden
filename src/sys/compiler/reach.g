@@ -1,6 +1,9 @@
 -- One executable from the already verified source closure. A target
 -- named by prog contributes a requirement. Its own edges matter here
 -- only when an ordinary call reaches it too.
+-- A generic or block-taking function can be reached implicitly
+-- without a checked body. Its names are live, but calls and binary
+-- pins in it take effect only when an instance is needed.
 fn mark s ref snapshot.Snapshot, b ref bind.Bindings = {
   for i in 0..s.definitions.len { s.definitions[i].roles = 0 }
   var queue = buffer u32
@@ -10,12 +13,18 @@ fn mark s ref snapshot.Snapshot, b ref bind.Bindings = {
   while next < queue.len {
     let d = s.definitions[int queue[next]]
     next = next + 1
+    let active = !d.deferred || d.roles & resolve.CALLED != 0
     for i in 0..d.count {
       let e = b.edges[int d.edge + i]
       let old = s.definitions[int e.target].roles
-      if old & resolve.LIVE == 0 && e.roles & resolve.LIVE != 0 then push queue e.target
-      s.definitions[int e.target].roles = old | e.roles
+      let roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
+      let added = (old | roles) ^ old
+      if added & resolve.LIVE != 0 || added & resolve.CALLED != 0 && s.definitions[int e.target].deferred then push queue e.target
+      s.definitions[int e.target].roles = old | roles
     }
+  }
+  for i in 0..s.definitions.len {
+    s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
   }
 }
 
@@ -59,8 +68,10 @@ fn pin text str -> opt arr 32 byte = {
 -- Keep one binary pin per named constant until code hashes are known.
 fn read m ref Manifest, s ref types.Source -> str = {
   for d in s.definitions {
-    if d.roles & resolve.LIVE == 0 then continue
+    if d.roles == 0 then continue
     let decl = s.nodes[int d.node]
+    if d.roles & resolve.PROGRAM != 0 && (decl.kind != parse.Function || decl.c == 0) then return "prog needs a function"
+    if d.roles & resolve.BINARY != 0 && decl.kind != parse.Constant then return "binary needs a constant"
     if decl.kind != parse.Constant then continue
     let expr = s.nodes[int decl.b]
     if expr.kind == parse.Blob then {

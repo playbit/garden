@@ -29,6 +29,7 @@ type Definition = rec
   seen bool,
   mark u32,
   roles byte,
+  deferred bool,
   ns int,
   token int,
   sibling int

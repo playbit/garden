@@ -199,6 +199,16 @@ fn main h Handle Many = {{ }}
         back = "".join(f"type R{i} = rec back prog All\n" for i in range(127))
         (tree / "probe.g").write_text(f"type All = rec {fields}\n{back}fn main rx rchan All = {{ }}\n")
         yield "large", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
+fn printbool x T = { let _ = binary PIN }
+""")
+        (tree / "probe.g").write_text("""fn main = { print "hi" }
+fn call = { print "hi"; later () }
+fn later = printbool true
+""")
+        for entry in ("main", "call"):
+            name = "probe." + entry
+            yield "printer_" + entry, name, freeze(tree, name)
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
@@ -393,6 +403,17 @@ def bad_bindings(peer):
 
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
+
+    for op, name, target, reason in (
+            (b"binary", b"child", b"fn child = { }", "binary needs a constant"),
+            (b"prog", b"PIN", b"const PIN int = 1", "prog needs a function")):
+        key = b"app." + name
+        decl = b"\x01" + target + b"\n"
+        dep = group(member(key, decl))
+        main = b"\x01fn main = { let _ = " + op + b" @" + key + b" }\n"
+        root = group(member(b"app.main", main, (key, digest(dep))))
+        pack = lex.unit(root, main, dep, decl)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
     main = b"\x01fn main x = { }\n"
     root = group(member(b"main", main))
