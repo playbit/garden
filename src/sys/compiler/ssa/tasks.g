@@ -272,17 +272,21 @@ fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
     if op.id == input.SEND_ARRAY then put s (emit f s { op = NE, ty = BOOL, a = status, b = zero })
     return true
   }
-  if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX) (-1) then return false
+  if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX % input.TYPE_RADIX) (-1) then return false
   let dst = take s
   let result = p.table.types[op.ty]
   let direct = op.ty == ty
   put s (if direct then dst else aggregate.address f s dst p.table.fields[result.first + 1].offset)
   let packed = op.id == input.RECV_PACKED
-  let element = if packed then ty else layout.element p.table ty
-  put s (aggregate.literal f s p.table.types[element].size)
+  if packed then {
+    var slots = arr input.MESSAGE_FIELDS int
+    let roles = op.imm / input.TYPE_RADIX / input.TYPE_RADIX
+    if !input.tasks.fields p.table { id = input.SEND_PACKED, imm = roles * input.TYPE_RADIX + ty } slots then return false
+    attachments f s slots
+  } else put s (aggregate.literal f s p.table.types[layout.element p.table ty].size)
   putwide s schema length
   if packed then holder.descriptor f s p ty
-  if !invoke f s p.builtin[op.id] (if packed then 6 else 4) BOOL then return false
+  if !invoke f s p.builtin[op.id] (if packed then 7 else 4) BOOL then return false
   if direct then guard f s (take s) true input.TRY_RECV else aggregate.store_value f s dst (take s)
   put s dst
   true

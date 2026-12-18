@@ -150,7 +150,7 @@ fn packed t ref layout.Table, ty int -> bool = {
 fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == SEND_SIZED then return x.ty == BOOL && sized t x.imm && pop s x.imm && pop s CAP
   let ty = x.imm % TYPE_RADIX
-  let dest = x.imm / TYPE_RADIX
+  let dest = if x.id == RECV_PACKED then x.imm / TYPE_RADIX % TYPE_RADIX else x.imm / TYPE_RADIX
   if x.id == SEND_ARRAY || x.id == SELECT_ARRAY || x.id == RECV_ARRAY then {
     if !layout.valid t ty || t.types[ty].kind != layout.SIZED then return false
     let item = t.types[layout.element t ty]
@@ -165,7 +165,10 @@ fn sized_call s ref Check, t ref layout.Table, x Op -> bool = {
   } else if x.id == WAIT_TASK then {
     if !packed t ty then return false
   } else if x.id == RECV_PACKED then {
-    if !packed t ty || s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
+    var slots = arr MESSAGE_FIELDS int
+    let roles = x.imm / TYPE_RADIX / TYPE_RADIX
+    if !fields t { id = SEND_PACKED, imm = roles * TYPE_RADIX + ty } slots then return false
+    if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
     s.height = s.height - 1
   } else if !sized t ty then return false
   if x.ty != ty then {

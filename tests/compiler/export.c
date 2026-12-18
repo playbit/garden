@@ -1695,12 +1695,17 @@ static bool array_message(
 
 static bool receive_packed(
     struct writer* w, const struct node* e, uint32_t elem, enum kind result, uint32_t dest) {
-    if (!dest || has_handle(w->st, elem))
+    if (!dest)
         return false;
     uint8_t  schema[SCHEMA_BYTES_MAX];
-    uint32_t len = shape_write(w->ck, elem, schema);
-    return len && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
-        && record(w, e, BUILTIN, result, RECV_PACKED, dest * 65536u + wire_type(w, elem));
+    uint32_t roles = 0;
+    bool     checked = false;
+    if (has_handle(w->st, elem) && !record_roles(w, elem, &roles, &checked))
+        return false;
+    uint32_t len = roles ? message_schema(w, elem, schema) : shape_write(w->ck, elem, schema);
+    int64_t  descriptor = ((int64_t)roles * 65536 + dest) * 65536 + wire_type(w, elem);
+    return len && schema[0] != 0xfe && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
+        && record(w, e, BUILTIN, result, RECV_PACKED, descriptor);
 }
 
 static bool receive_sized(
@@ -2894,6 +2899,8 @@ static bool loop(struct writer* w, const struct node* e) {
                        && record(w, e, BUILTIN, t, RECV_BYTES, destination(w, e - nodes)))
                 : w->ck->types[elem].kind == TY_ARR
                     ? array_message(w, e, elem, t, false, destination(w, e - nodes))
+                : slice_message(w->st, elem)
+                    ? receive_packed(w, e, elem, t, destination(w, e - nodes))
                 : sized_message(w, elem)
                     ? receive_sized(w, e, elem, t, destination(w, e - nodes))
                     : record_message(w, e, elem, t, RECV_RECORD))

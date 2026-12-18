@@ -401,7 +401,7 @@ def output(log, expected, main_bounds=None, *, control=False):
             (2, 2, 3) if control else (4, 4, 5),
         "child: 42": (2, 3),
         "words: 42": (2,),
-        "single: ok": (2,),
+        "single: ok": (2, 3),
         "channel_cancel: ok": (2, 2, 2, 6, 6, 8, 8, 8, 9, 11, 8, 12) if control else
                               (2, 2, 2, 21, 21, 14, 14, 14, 15, 17, 14, 18),
         "select_send: buffered": (2, 2, 5, 6, 9, 10, 12, 13) if control else
@@ -503,7 +503,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                     assert end[2] is None, text
                     lines.append(f"bedrock: cell {end[1]}: stopped ...\n")
                 else:
-                    assert end[2] == ("42" if starts == (2, 3) and i == 1 else "0"), text
+                    assert end[2] == ("42" if expected[0] == "child: 42" and i == 1 else "0"), text
             else:
                 lines.append(line)
         # The C and native compilers number intervening functions differently in room.

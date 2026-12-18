@@ -2683,50 +2683,20 @@ int64_t app_recv_packet(int64_t h, struct packet* dst) {
     return 0;
 }
 
-int64_t app_recv_packed(
+static int64_t recv_wire(
     int64_t              h,
-    void*                dst,
+    uint8_t*             dst,
     uint32_t             size,
+    uint64_t             lo,
+    uint64_t             hi,
     const uint8_t*       schema,
     uint32_t             len,
     const struct layout* table,
     uint32_t             type) {
-    struct channel* ch = channel_of(h, RX);
-    cell_assert(ch && table && size <= SYS_MSG_MAX);
-    if (ch->size) {
-        uint64_t data[1 + SYS_MSG_MAX / 8];
-        cell_assert(ch->size == PACKED_SIZE || ch->size == ARRAY_SIZE);
-        if (!app_fixed_recv(h, data, ch->size))
-            return 0;
-        cell_assert(
-            app_decode(schema, len, (const uint8_t*)(data + 1), data[0], dst, size, table, type));
-        return 1;
-    }
-    struct sys_event e;
-    while (receive(h, &e)) {
-        if (!e.ncaps && app_decode(schema, len, e.payload, e.size, dst, size, table, type))
-            return 1;
-        retire(&e);
-        if (malformed(h))
-            break;
-    }
-    return 0;
-}
-
-int64_t app_recv_typed(
-    int64_t        h,
-    uint8_t*       dst,
-    uint32_t       size,
-    uint64_t       lo,
-    uint64_t       hi,
-    const uint8_t* schema,
-    uint32_t       len) {
     struct sys_event e;
     uint16_t         fields[MESSAGE_FIELDS];
     cell_assert(size <= SYS_MSG_MAX);
     struct channel* ch = channel_of(h, RX);
-    if (ch && ch->size)
-        return app_fixed_recv(h, dst, size);
     while (receive(h, &e)) {
         if (!ch->prefix)
             ch->prefix = UINT32_MAX;
@@ -2742,28 +2712,71 @@ int64_t app_recv_typed(
                     e.size = 0;
             }
         }
-        int count = e.size == size ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
+        bool valid = table ? e.size >= size : e.size == size;
+        int  count = valid ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
         for (uint32_t i = 0; i < e.ncaps; ++i)
             if ((int64_t)e.caps[i] <= 0)
                 count = -1;
         if (count < 0 || (uint32_t)count != e.ncaps
-            || (schema && !app_decode(schema, len, e.payload, e.size, dst, size, NULL, 0)))
+            || (schema && !app_decode(schema, len, e.payload, e.size, dst, size, table, type)))
         {
             retire(&e);
             if (malformed(h))
                 break;
             continue;
         }
+        if (!schema)
+            memcpy(dst, e.payload, size);
         for (int i = 0; i < count; ++i) {
             uint32_t k = fields[i] & 3;
             int64_t  value = k == 3 ? (int64_t)e.caps[i] : import_end(e.caps[i], k == 1 ? TX : RX);
-            memcpy(e.payload + (fields[i] & ~7u), &value, sizeof value);
+            memcpy(dst + (fields[i] & ~7u), &value, sizeof value);
         }
-        memcpy(dst, e.payload, size);
         return 1;
     }
     memset(dst, 0, size);
     return 0;
+}
+
+int64_t app_recv_typed(
+    int64_t        h,
+    uint8_t*       dst,
+    uint32_t       size,
+    uint64_t       lo,
+    uint64_t       hi,
+    const uint8_t* schema,
+    uint32_t       len) {
+    struct channel* ch = channel_of(h, RX);
+    if (ch && ch->size)
+        return app_fixed_recv(h, dst, size);
+    return recv_wire(h, dst, size, lo, hi, schema, len, NULL, 0);
+}
+
+uint32_t app_holder_size(const struct layout*, uint32_t);
+
+int64_t app_recv_packed(
+    int64_t              h,
+    void*                dst,
+    uint64_t             lo,
+    uint64_t             hi,
+    const uint8_t*       schema,
+    uint32_t             len,
+    const struct layout* table,
+    uint32_t             type) {
+    uint32_t        size = app_holder_size(table, type);
+    struct channel* ch = channel_of(h, RX);
+    cell_assert(ch && table && size <= SYS_MSG_MAX);
+    if (ch->size) {
+        cell_assert(!lo && !hi);
+        uint64_t data[1 + SYS_MSG_MAX / 8];
+        cell_assert(ch->size == PACKED_SIZE || ch->size == ARRAY_SIZE);
+        if (!app_fixed_recv(h, data, ch->size))
+            return 0;
+        cell_assert(
+            app_decode(schema, len, (const uint8_t*)(data + 1), data[0], dst, size, table, type));
+        return 1;
+    }
+    return recv_wire(h, dst, size, lo, hi, schema, len, table, type);
 }
 
 int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uint64_t hi) {

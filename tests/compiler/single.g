@@ -7,7 +7,29 @@ fn serve rx rchan Envelope = {
   assert item.mode == Yes
   try send (try item.tx) 42
 }
+type Request = rec result wchan int, file opt cap Memory, path str
+
+fn receive inbox rchan Request = {
+  for var request in inbox {
+    assert request.path.len == 5 && request.path[1] == 105
+    if let file = request.file then {
+      try send request.result (memsize file)
+    } else try send request.result 0
+  }
+}
+
 fn main = {
+  let requests, input = channel Request
+  let served = try spawn cell receive input
+  let result, answer = channel int
+  try send requests Request { clone result, memcreate 4096, "/item" }
+  assert try recv answer == 4096
+  try send requests Request { result, None, "/item" }
+  assert try recv answer == 0
+  drop requests
+  assert try await served == 0
+  if recv answer then panic "leaked writer"
+
   let wr, rd = channel Item 1
   select { send wr Item { 1, 2 } ok => assert ok; default => panic "not full" }
   select { send wr Item { 3, 4 } _ => panic "already full"; default => { } }

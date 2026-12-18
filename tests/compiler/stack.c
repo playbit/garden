@@ -198,6 +198,11 @@ struct layout {
     uint32_t size, first, count, shape;
 };
 
+uint32_t app_holder_size(const struct layout* table, uint32_t type) {
+    cell_assert(table && table[type].shape == RECORD);
+    return table[type].size;
+}
+
 struct cursor {
     uint8_t*       dst;
     const uint8_t* src;

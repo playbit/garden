@@ -499,7 +499,7 @@ fn builtin s ref Check, x Op, p ref Program -> bool = {
       if !tasks.words p.table payload || !backs p s.entry x.ty x.imm || !pop s CAP then return false
     } else if !tasks.valid s p.table x then return false
     if id == SELECT_TYPED && p.functions[s.entry].stacks != 0 && x.imm > 1 + p.functions[s.entry].stacks / 256 then return false
-    if (id == RECV_ARRAY || id == RECV_SIZED || id == RECV_PACKED || id == WAIT_TASK && p.table.types[x.ty].shape == 2) && p.functions[s.entry].stacks != 0 && x.imm / TYPE_RADIX > p.functions[s.entry].stacks / 256 then return false
+    if (id == RECV_ARRAY || id == RECV_SIZED || id == RECV_PACKED || id == WAIT_TASK && p.table.types[x.ty].shape == 2) && p.functions[s.entry].stacks != 0 && x.imm / TYPE_RADIX % TYPE_RADIX > p.functions[s.entry].stacks / 256 then return false
     if id == SEND_ARRAY || id == RECV_ARRAY || id >= PACKED_CHANNEL && id <= SIZED_CHANNEL then p.builtin[id] = -1
     if x.ty != UNIT then {
       s.stack[s.height] = x.ty
