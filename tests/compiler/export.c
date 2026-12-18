@@ -3582,13 +3582,41 @@ static bool store_holder(struct writer* w, uint32_t place, uint32_t value, uint3
         && record(w, e, STORE_REF, UNIT, 0, wire_type(w, ref));
 }
 
+/* The if-let node owns the binding's placement. Carry the result
+ * destination separately so both arms construct into the outer slot. */
+static bool conditional(struct writer* w, uint32_t n, uint32_t dest) {
+    struct checker*    ck = w->ck;
+    const struct node* e = &ck->u->nodes[n];
+    enum kind          type = wire_type(w, ck->ntype[n]);
+    uint32_t           mark = w->depth;
+    if (e->kind == N_IFLET) {
+        if (!w->program)
+            return false;
+        uint32_t t = ck->ntype[e->a];
+        uint32_t tmp = temporary(w, e->a);
+        if (!tmp || !record(w, e, LOCAL, wire_type(w, t), tmp, 0) || !present(w, e, t)
+            || !record(w, e, IF, type, 0, 0) || !transfer(w, e->a)
+            || !bind_part(w, e, t, tmp, 2, ck->types[t].a))
+            return false;
+    } else if (!condition(w, e->a) || !record(w, e, IF, type, 0, 0))
+        return false;
+    if (!(dest ? place_value(w, e->b, dest) : branch_value(w, e->b, ck->ntype[n]))
+        || (ck->ntype[e->b] != TY_NEVER && !release(w, e, mark)))
+        return false;
+    w->depth = mark;
+    if (!record(w, e, ELSE, UNIT, 0, 0)
+        || (e->c && !(dest ? place_value(w, e->c, dest) : branch_value(w, e->c, ck->ntype[n]))))
+        return false;
+    w->depth = mark;
+    return record(w, e, END_IF, UNIT, 0, 0);
+}
+
 static bool emit_expression(struct writer* w, uint32_t n) {
     struct checker*    ck = w->ck;
     const struct unit* u = ck->u;
     const struct node* e = &u->nodes[n];
     const struct node* a = &u->nodes[e->a];
     enum kind          type = wire_type(w, ck->ntype[n]);
-    uint32_t           mark = w->depth;
     if (w->program && (e->kind == N_FIELD || e->kind == N_INDEX) && is_taken(w->st, n)
         && ck->types[ck->ntype[n]].kind == TY_OPT && has_handle(w->st, ck->ntype[n]))
         return take_part(w, n, type);
@@ -3610,26 +3638,7 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_SELECT: return w->program && choice(w, e, type, 0);
         case N_MATCH:  return w->program && match(w, e, type, 0);
         case N_IFLET:
-        case N_IF:
-            if (e->kind == N_IFLET) {
-                if (!w->program)
-                    return false;
-                uint32_t t = ck->ntype[e->a];
-                uint32_t tmp = temporary(w, e->a);
-                if (!tmp || !record(w, e, LOCAL, wire_type(w, t), tmp, 0) || !present(w, e, t)
-                    || !record(w, e, IF, type, 0, 0) || !transfer(w, e->a)
-                    || !bind_part(w, e, t, tmp, 2, ck->types[t].a))
-                    return false;
-            } else if (!condition(w, e->a) || !record(w, e, IF, type, 0, 0))
-                return false;
-            if (!branch_value(w, e->b, ck->ntype[n])
-                || (ck->ntype[e->b] != TY_NEVER && !release(w, e, mark)))
-                return false;
-            w->depth = mark;
-            if (!record(w, e, ELSE, UNIT, 0, 0) || (e->c && !branch_value(w, e->c, ck->ntype[n])))
-                return false;
-            w->depth = mark;
-            return record(w, e, END_IF, UNIT, 0, 0);
+        case N_IF:     return conditional(w, n, 0);
         case N_RETURN:
             if (w->inline_depth && !e->b) {
                 uint32_t t = w->inline_result;
@@ -3990,11 +3999,9 @@ static bool place_value(struct writer* w, uint32_t n, uint32_t dest) {
     if (a->kind == N_AWAIT && !ck->u->nodes[a->a].next && ck->types[ck->ntype[a->a]].kind == TY_TASK
         && ck->types[ck->types[ck->ntype[a->a]].a].kind == TY_ARR)
         return expression(w, a->a) && record(w, e, BUILTIN, t, WAIT_TASK, dest);
-    if (e->kind == N_IF && e->c && ck->ntype[e->b] == ck->ntype[n]
+    if ((e->kind == N_IF || e->kind == N_IFLET) && e->c && ck->ntype[e->b] == ck->ntype[n]
         && ck->ntype[e->c] == ck->ntype[n])
-        return condition(w, e->a) && record(w, e, IF, t, 0, 0) && place_value(w, e->b, dest)
-            && record(w, e, ELSE, UNIT, 0, 0) && place_value(w, e->c, dest)
-            && record(w, e, END_IF, UNIT, 0, 0);
+        return conditional(w, n, dest);
     if (e->kind == N_SELECT)
         return choice(w, e, t, dest);
     if (e->kind == N_MATCH)
