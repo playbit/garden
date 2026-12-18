@@ -13,6 +13,7 @@ type Type = rec
   a u32,
   b u32,
   next u32,
+  plain u32,
   first u32,
   count u32
 
@@ -124,10 +125,21 @@ fn literal t ref Table, s ref Source, id u32, maximum u64 -> u64 = {
 type Frame = rec
   node u32,
   child u32,
-  args arr 8 u32,
+  args arr 32 u32,
+  results bool,
   count int,
   kind Kind,
   size u32
+
+fn list_of t ref Table, args slice u32 -> u32 = {
+  var n = args.len
+  var list = u32 0
+  while n > 0 {
+    n = n - 1
+    list = intern t List args[n] list
+  }
+  list
+}
 
 fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
   let n = s.nodes[int frame.node]
@@ -152,11 +164,7 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "wrong number of type arguments"
     return 0
   }
-  var list = u32 0
-  while arity > 0 {
-    arity = arity - 1
-    list = intern t List frame.args[arity] list
-  }
+  let list = list_of t frame.args[0..arity]
   let body = s.nodes[int decl.a]
   let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
   intern t (if nominal then Named else Alias) def list
@@ -222,6 +230,12 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
             f.child = n.a
           }
         }
+        parse.FunctionType => {
+          f.kind = Function
+          f.results = n.a == 0
+          f.child = if f.results then n.b else n.a
+          if f.child == 0 then result = intern t Function 0 0
+        }
         parse.Fixed => {
           f.kind = if lex.same word "arr" then Fixed else Bound
           f.size = u32 (literal t s n.a 0xffffffff)
@@ -244,34 +258,36 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
     if depth == 0 then return result
     depth = depth - 1
     var f = frames[depth]
-    if f.kind == Named then {
-      if f.count == f.args.len then {
+    if f.kind == Named || f.kind == Function then {
+      if f.kind == Named && f.count == 8 then {
         fail t "more than 8 type arguments"
+        return 0
+      }
+      if f.count == f.args.len then {
+        fail t "more than 32 function parameters or results"
         return 0
       }
       f.args[f.count] = result
       f.count = f.count + 1
       f.child = s.nodes[int f.child].next
+      if f.child == 0 then {
+        if f.kind == Named then result = named t s f else if f.results then {
+          let outputs = list_of t f.args[0..f.count]
+          result = intern t Function f.size outputs
+        } else {
+          f.size = list_of t f.args[0..f.count]
+          f.results = true
+          f.count = 0
+          f.child = s.nodes[int f.node].b
+          if f.child == 0 then result = intern t Function f.size 0
+        }
+      }
       if f.child != 0 then {
         frames[depth] = f
         depth = depth + 1
         id = f.child
-      } else result = named t s f
-    } else if f.kind == Packed then {
-      let elem = t.items[int result]
-      if elem.kind != Named then {
-        fail t "packed needs an enum"
-        return 0
       }
-      let body = s.nodes[int s.nodes[int elem.a].a]
-      if body.kind != parse.Enumeration then {
-        fail t "packed needs an enum"
-        return 0
-      }
-      var v = body.a
-      while v != 0 && s.nodes[int v].a == 0 { v = s.nodes[int v].next }
-      if body.b == 0 || v != 0 then result = intern t Packed result 0
-    } else if f.kind != Invalid then result = intern t f.kind result f.size
+    } else if f.kind == Packed then result = packed_type t s result else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0
 }
@@ -314,15 +330,65 @@ fn expand t ref Table, s ref Source, values ref buffer u32 = {
   }
 }
 
-fn plain t ref Table, id u32 -> u32 = {
-  var value = id
-  for _ in 0..t.items.len {
-    let x = t.items[int value]
-    if x.kind != Alias then return value
-    value = x.first
+fn packed_type t ref Table, s ref Source, id u32 -> u32 = {
+  let elem = t.items[int id]
+  if elem.kind == Named then {
+    let body = s.nodes[int s.nodes[int elem.a].a]
+    if body.kind == parse.Enumeration then {
+      var v = body.a
+      while v != 0 && s.nodes[int v].a == 0 { v = s.nodes[int v].next }
+      if body.b != 0 && v == 0 then return id
+      return intern t Packed id 0
+    }
   }
-  fail t "type contains itself"
+  fail t "packed needs an enum"
   0
+}
+
+-- Normalize through constructors and type arguments before following
+-- field edges. A nominal declaration ends the search, so a recursive
+-- field can refer back to the same instance through an alias.
+fn normalize t ref Table, s ref Source = {
+  var stack = buffer u32
+  for root in 1..t.items.len {
+    if t.error.len != 0 then return
+    if t.items[root].plain != 0 then continue
+    var id = u32 root
+    var depth = 0
+    loop {
+      let x = t.items[int id]
+      t.items[int id].plain = 0xffffffff
+      let left = if x.kind == Alias then x.first else if x.kind == Named || x.kind == Cap then u32 0 else x.a
+      let right = if x.kind == Named || x.kind == List || x.kind == Function then x.b else u32 0
+      let a = t.items[int left].plain
+      let b = t.items[int right].plain
+      if a == 0xffffffff || b == 0xffffffff then {
+        fail t "type contains itself"
+        return
+      }
+      if left != 0 && a == 0 || right != 0 && b == 0 then {
+        if depth == stack.len then push stack id else stack[depth] = id
+        depth = depth + 1
+        id = if left != 0 && a == 0 then left else right
+        continue
+      }
+      var plain = id
+      if x.kind == Alias then plain = a else if a != left || b != right then {
+        let before = t.items.len
+        plain = intern t x.kind (if left == 0 then x.a else a) (if right == 0 then x.b else b)
+        if int plain == before then {
+          t.items[before].first = x.first
+          t.items[before].count = x.count
+        }
+      }
+      if t.error.len != 0 then return
+      t.items[int plain].plain = plain
+      t.items[int id].plain = plain
+      if depth == 0 then break
+      depth = depth - 1
+      id = stack[depth]
+    }
+  }
 }
 
 fn argument t ref Table, s ref Source, root u32 -> u32 = {

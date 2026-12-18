@@ -86,6 +86,15 @@ fn load bytes str, off int -> T
         yield "declaration", "probe.main", freeze(tree, "probe.main")
         for label, source in (
                 ("recursive", "type Job = rec next wchan Job, id int\nfn main rx rchan Job = { }"),
+                ("alias_cycle", """type Back = prog Node
+type Node = rec back prog Back
+fn main x prog prog Node = { }"""),
+                ("alias_instance", """type Px = int
+type Loop T = rec next wchan Loop int, value T
+fn main rx rchan Loop Px = { }"""),
+                ("signature", "fn main x prog (fn int) = { }"),
+                ("signature_lists", "fn main x prog (fn byte, int -> bool, u16) = { }"),
+                ("phantom", "type Handle K = rec id u32\nfn main x Handle (fn int) = { }"),
                 ("mutual", """type One = rec next wchan Two, id int
 type Two = rec prev rchan One, id int
 fn main rx rchan One = { }"""),
@@ -93,6 +102,7 @@ fn main rx rchan One = { }"""),
 type Check = rec x Pair byte u32, y Pair u32 byte
 fn main rx rchan Check = { }"""),
                 ("nested", "type Job = rec x prog cap prog int, y cap prog0\nfn main input Job = { }"),
+                ("packed", "type Choice = enum A | B\nfn main x prog packed Choice = { }"),
                 ("tags", "type Flag = enum#u64 A#0 | B#0xffffffffffffffff\nfn main x packed Flag = { }"),
                 ("tagged", "type Tag = enum#u16 A#4 x int | B#6 y byte | C#0\nfn main rx rchan Tag = { }"),
                 ("enum", "type Msg = enum A x int | B y u32 | C\nfn main rx rchan Msg = { }"),

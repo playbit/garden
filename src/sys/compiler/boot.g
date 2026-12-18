@@ -15,7 +15,7 @@ fn named g ref hash.Graph, t ref types.Table, s ref types.Source, ty types.Type,
   if body.kind == parse.Record then {
     hash.put g 1
     hash.word g ty.count
-    for i in 0..int ty.count { hash.edge g (types.plain t fields[int ty.first + i]) }
+    for i in 0..int ty.count { hash.edge g t.items[int fields[int ty.first + i]].plain }
     return
   }
   let tags = body.b != 0 && ty.count == 0
@@ -31,11 +31,26 @@ fn named g ref hash.Graph, t ref types.Table, s ref types.Source, ty types.Type,
       let n = count s item.a
       hash.word g n
       for _ in 0..int n {
-        hash.edge g (types.plain t fields[pos])
+        hash.edge g t.items[int fields[pos]].plain
         pos = pos + 1
       }
     }
     v = item.next
+  }
+}
+
+fn signature g ref hash.Graph, t ref types.Table, head u32 = {
+  var list = head
+  var n = u32 0
+  while list != 0 {
+    n = n + 1
+    list = t.items[int list].b
+  }
+  hash.word g n
+  list = head
+  while list != 0 {
+    hash.edge g t.items[int list].a
+    list = t.items[int list].b
   }
 }
 
@@ -44,8 +59,9 @@ fn digest t ref types.Table, s ref types.Source, root u32 -> arr 32 byte = {
   let argument = types.argument t s root
   var fields = buffer u32
   types.expand t s fields
-  let id = types.plain t argument
+  types.normalize t s
   if t.error.len != 0 then return arr 32 byte
+  let id = t.items[int argument].plain
   match t.items[int id].kind {
     types.Function | types.Ref | types.View | types.Task | types.Opened | types.Object => {
       types.fail t "a program needs a body, no result and at most one transferable argument"
@@ -53,20 +69,26 @@ fn digest t ref types.Table, s ref types.Source, root u32 -> arr 32 byte = {
     }
     _ => { }
   }
-  var g = hash.create t.items.len (fields.len + t.items.len)
+  var edges = fields.len + t.items.len
+  for ty in t.items { if ty.kind == types.Function then edges = edges + 64 }
+  var g = hash.create t.items.len (if edges > 524288 then 524288 else edges)
   for i in 1..t.items.len {
     let ty = t.items[i]
-    if ty.kind == types.Alias || ty.kind == types.List then continue
+    if ty.plain != u32 i || ty.kind == types.List then continue
     hash.begin g (u32 i)
     hash.put g (byte ty.kind)
     match ty.kind {
       types.Named => named g t s ty fields[0..fields.len]
+      types.Function => {
+        signature g t ty.a
+        signature g t ty.b
+      }
       types.Cap => hash.put g (byte ty.a)
       types.Fixed | types.Bound => {
         hash.wide g (u64 ty.b)
-        hash.edge g (types.plain t ty.a)
+        hash.edge g ty.a
       }
-      _ => { if ty.a != 0 then hash.edge g (types.plain t ty.a) }
+      _ => { if ty.a != 0 then hash.edge g ty.a }
     }
     hash.finish g (u32 i)
   }
