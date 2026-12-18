@@ -321,7 +321,9 @@ fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 
 -- erase names inside it, including the element a generic binds.
 fn outer t ref types.Table, ty u32 -> types.Type = {
   let x = t.items[int ty]
-  if x.kind == types.Alias then t.items[int x.first] else x
+  if x.kind != types.Alias then return x
+  let base = t.items[int x.first]
+  if base.kind == types.Alias then t.items[int x.plain] else base
 }
 
 fn through t ref types.Table, ty u32 -> types.Type = {
