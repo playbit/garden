@@ -349,7 +349,8 @@ fn flag = { print enabled }
 fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }
 """)
-        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)")):
+        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)",
+                                  "prog (prog draft)", "prog (prog PIN)")):
             (tree / "prelude.g").write_text(f"""const PIN int = 3
 fn draft = {{ }}
 fn printbool x T = {{ let _ = {expr} }}

@@ -37,6 +37,7 @@ const PROGRAM byte = 2
 const BINARY byte = 4
 const CALLED byte = 8
 const CONDITIONAL byte = 16
+const NESTED_PROGRAM byte = 32
 
 fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   if owner == 0 then return
@@ -47,7 +48,7 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
     r.reached = r.reached + 1
     s.definitions[i].roles = 0
   }
-  let role = match op {
+  var role = match op {
     SourceOperand => byte 0
     ProgramOperand => PROGRAM
     BinaryOperand => BINARY | LIVE
@@ -55,7 +56,10 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
     _ => LIVE
   }
   if r.operand == SourceOperand || op == SourceOperand then return
-  s.definitions[i].roles = s.definitions[i].roles | (if r.operand == ProgramOperand then CONDITIONAL else role)
+  if r.operand == ProgramOperand then {
+    role = if op == ProgramOperand then NESTED_PROGRAM else CONDITIONAL
+  }
+  s.definitions[i].roles = s.definitions[i].roles | role
 }
 
 fn local r ref Scope, p ref parse.Parser, input ref parse.Input, word str -> u32 = {
