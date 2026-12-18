@@ -6,6 +6,7 @@ import select
 import subprocess
 import sys
 import tempfile
+from itertools import product
 from pathlib import Path
 
 import dependencies
@@ -25,7 +26,9 @@ MAILBOX = "lang.build_peer"
 GRANTS = ("src.tests.compiler.grants.main", "src.tests.compiler.grant_reader.main")
 WIDE = ("src.tests.compiler.boot_send.main", "src.tests.compiler.boot_recv.main")
 SESSION = "src.tests.compiler.session.main"
+FILESYSTEM = "src.sys.fs.main"
 FILES = {
+    "src.tests.fs_copy_cancel.main": ("fs: canceling 17 pending exports released destination reservations",),
     SESSION: ("session: missing",),
     "src.tests.fs_founder.main": ("founder: encrypted note saved",),
     "src.tests.fs_aliases.main": ("fs: alias chains, target writes, pinned views and physical deletes verified",
@@ -64,7 +67,7 @@ CASES.update(("src.tests.funded_counter.main", "src.tests.funded_parent.main"))
 CASES.update(("src.tests.channel_boot.main", "src.tests.channel_home.main"))
 CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.fs_trainer.main"))
 CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
-CASES.update(("src.tests.fs_moves.main", "src.tests.fs_cross.main"))
+CASES.update((FILESYSTEM, "src.tests.fs_moves.main", "src.tests.fs_cross.main"))
 CASES.update(("src.tests.compiler.open_file.main", "src.sketch.window.main"))
 MEASURED = ("co_cache", "co_share", "fs_resolver", "lend_bench", "map_tile", "record_append", "weight")
 CASES.update(f"src.tests.{name}.main" for name in MEASURED)
@@ -342,7 +345,8 @@ def services(directory, versions):
 def files(directory, versions):
     # Keep the moved file for the second boot. Two mounts share the
     # RAM budget, as in tests/fs-local.py.
-    for variant in versions:
+    for variant, server in product(versions, repeat=2):
+        service = directory / f"{FILESYSTEM}{server}.bin"
         with tempfile.TemporaryDirectory(dir=directory) as tmp:
             disk = Path(tmp) / "moves.img"
             with disk.open("wb") as f:
@@ -353,7 +357,7 @@ def files(directory, versions):
             ):
                 client = directory / f"src.tests.{name}.main{variant}.bin"
                 cmd = (f"console=hvc0 share=garden driver_async_probe=virtio-pci fs=0 fsclient=1 {grant} "
-                       f"first=2 -- /garden/_build/apps/fs.g.bin /garden/{client} /apps/init.bin")
+                       f"first=2 -- /garden/{service} /garden/{client} /apps/init.bin")
                 log = subprocess.check_output(
                     ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", cmd,
                      "2560", "4", f"share={Path.cwd()}", f"disk={disk}"],
@@ -364,15 +368,16 @@ def files(directory, versions):
     # Give each run an independent disposable volume and ID range.
     # The normal service validates the actual packed requests.
     for name, expected in FILES.items():
-        for variant in versions:
+        for variant, server in product(versions, repeat=2):
+            service = directory / f"{FILESYSTEM}{server}.bin"
             client = directory / f"{name}{variant}.bin"
             log = subprocess.check_output(
-                ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "fsids=1000-1099", "_build/apps/fs.g.bin", client],
+                ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "fsids=1000-1099", service, client],
                 text=True, stderr=subprocess.STDOUT, timeout=90)
             assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
             lines = tuple(re.findall(r"^(?:session|founder|fs): .*", log, re.M))
             assert lines == expected, (client, lines)
-            print("filesystem", client, flush=True)
+            print("filesystem", service, client, flush=True)
 
 
 def byte_output(log, expected, fault):
@@ -469,12 +474,14 @@ def entries(directory, versions):
             ):
                 program = directory / f"src.{child}.main{target}.bin"
                 client = directory / f"src.{caller}.main{source}.bin"
-                log = subprocess.check_output(
-                    ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "fsids=5200-5250",
-                     f"prog={program}", "_build/apps/fs.g.bin", client],
-                    text=True, stderr=subprocess.STDOUT, timeout=90)
-                assert ": fault:" not in log and expected in log, log[-1800:]
-                assert "cell 1: exit 0:" in log and log.count("cell 2: exit 0:") == count, log[-1800:]
+                for server in versions:
+                    service = directory / f"{FILESYSTEM}{server}.bin"
+                    log = subprocess.check_output(
+                        ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "fsids=5200-5250",
+                         f"prog={program}", service, client],
+                        text=True, stderr=subprocess.STDOUT, timeout=90)
+                    assert ": fault:" not in log and expected in log, log[-1800:]
+                    assert "cell 1: exit 0:" in log and log.count("cell 2: exit 0:") == count, log[-1800:]
 
 
 def scenes(directory, versions, names=SCENES):
