@@ -62,7 +62,7 @@ CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.f
 CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
 CASES.update(("src.tests.fs_moves.main", "src.tests.fs_cross.main"))
 CASES.update(("src.tests.compiler.open_file.main", "src.sketch.window.main"))
-MEASURED = ("co_cache", "co_share", "lend_bench", "map_tile", "record_append", "weight")
+MEASURED = ("co_cache", "co_share", "fs_resolver", "lend_bench", "map_tile", "record_append", "weight")
 CASES.update(f"src.tests.{name}.main" for name in MEASURED)
 CASES.add(PROMOTION)
 CASES.update(vault.CASES)
@@ -157,7 +157,11 @@ def measured(directory, versions):
             assert ": fault:" not in log and "bedrock: cell 0: exit 0:" in log, log[-2000:]
             lines = re.findall(r"^(?:co_cache:|co_share:|lend_bench:|map_tile:|record_append:|weight[: ]|metrics |points ).*$",
                                log, re.M)
-            if name == "weight":
+            if name == "fs_resolver":
+                lines = re.findall(r"^fs_resolver: .*", log, re.M)
+                assert lines[-1] == "fs_resolver: passed", lines
+                lines = [re.sub(r"last merge ns=\d+$", "last merge ns=t", line) for line in lines]
+            elif name == "weight":
                 assert lines[-1] == "weight: prepared all instances"
             elif name == "map_tile":
                 assert len(lines) == 1 and re.fullmatch(r"map_tile: \d+ Hz, ticks byte \d+ typed \d+ private \d+", lines[0])

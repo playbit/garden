@@ -95,6 +95,8 @@ fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
 -- packing marker through field and index projections so a return
 -- never exports the temporary frame backing of a short slice.
 -- The checked loop iterator uses a local view that never escapes.
+-- A view has no owner slot of its own. Its elements still use the
+-- source container's stored representation, including held slices.
 fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let item = p.table.types[op.imm]
   let elem = if op.imm == 0 then input.BYTE else p.table.fields[item.first].ty
@@ -142,10 +144,9 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   if op.op == input.LINK_LOAD || op.op == input.LINK_STORE then return link f s dst op
   if op.op == input.STORE then {
     let value = take s
-    if layout.held p.table op.imm then return holder.store_part f s p dst elem value s.extra[s.count]
-    return assign f s p dst elem value s.extra[s.count]
+    return holder.store_part f s p dst elem value s.extra[s.count]
   }
-  if op.op == input.INDEX_ADDR then put s dst else if layout.held p.table op.imm then return holder.load_part f s p dst elem else fetch f s p.table dst elem
+  if op.op == input.INDEX_ADDR then put s dst else if !holder.load_part f s p dst elem then return false
   if original != 0 && layout.aggregate p.table elem then s.origin[s.count - 1] = original
   true
 }
