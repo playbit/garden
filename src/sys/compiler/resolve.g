@@ -53,7 +53,7 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
     Head => CALLED | LIVE
     _ => LIVE
   }
-  if r.operand == SourceOperand then return
+  if r.operand == SourceOperand || op == SourceOperand then return
   s.definitions[i].roles = s.definitions[i].roles | (if r.operand == ProgramOperand then CONDITIONAL else role)
 }
 
@@ -77,7 +77,7 @@ fn implicit r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, input ref
 -- A nonliteral print selects calls by the scalar type of each value.
 -- Keep the kind with a local while its binding is visible. The full
 -- expression checker will supply the type for each concrete instance.
-fn value_kind r ref Scope, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32 -> types.Kind = {
+fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32 -> types.Kind = {
   var id = start
   var names = 0
   while id != 0 {
@@ -103,9 +103,10 @@ fn value_kind r ref Scope, s ref snapshot.Snapshot, p ref parse.Parser, input re
       parse.Name | parse.Field | parse.NamedType => {
         let target = r.refs[token]
         if target >= 0x80000000 then return r.kinds[int (target & 0x7fffffff) - 1]
-        if target == 0 || names == 64 then return types.Invalid
+        let member = declaration b s p input n
+        if member == 0 || names == 64 then return types.Invalid
         names = names + 1
-        let owner = p.nodes[int (types.owner s.definitions[0..s.definitions.len] (target - 1))]
+        let owner = p.nodes[int s.definitions[int member - 1].node]
         id = if owner.kind == parse.Function then owner.b else owner.a
       }
       parse.Parameter => id = n.a
@@ -140,9 +141,9 @@ fn select_printers r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p 
   while id != 0 {
     let n = p.nodes[int id]
     if n.kind != parse.String then {
-      let target = r.refs[int n.token]
-      if n.kind != parse.Name || target == 0 || target >= 0x80000000 then break
-      let decl = p.nodes[int (types.owner s.definitions[0..s.definitions.len] (target - 1))]
+      let target = declaration b s p input n
+      if n.kind != parse.Name || target == 0 then break
+      let decl = p.nodes[int s.definitions[int target - 1].node]
       if decl.kind != parse.Constant || p.nodes[int decl.b].kind != parse.String then break
     }
     id = n.next
@@ -151,7 +152,7 @@ fn select_printers r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p 
   reach r s (bind.lookup b s input "printflush").owner Head
   id = first
   while id != 0 {
-    let name = printer (value_kind r s p input id)
+    let name = printer (value_kind r b s p input id)
     if name.len != 0 then reach r s (bind.lookup b s input name).owner Head
     id = p.nodes[int id].next
   }
@@ -465,7 +466,7 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
       Local | BindValue => {
         if r.count == r.locals.len then return "too many visible bindings"
         r.locals[r.count] = if task.op == BindValue then n.a else id
-        r.kinds[r.count] = if task.op == BindValue then value_kind r s p input n.b else if n.kind == parse.Parameter then value_kind r s p input n.a else types.Invalid
+        r.kinds[r.count] = if task.op == BindValue then value_kind r b s p input n.b else if n.kind == parse.Parameter then value_kind r b s p input n.a else types.Invalid
         r.count = r.count + 1
         continue
       }

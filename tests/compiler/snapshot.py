@@ -211,16 +211,20 @@ fn literal = { print true }
 fn local = { let b = true; print b }
 fn compare = { print (1 < 2) }
 fn other = { print 5 }
+type Flag = bool
+global enabled Flag
+fn flag = { print enabled }
 """)
-        for entry in ("main", "call", "literal", "local", "compare", "other"):
+        for entry in ("main", "call", "literal", "local", "compare", "other", "flag"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
         (tree / "probe.g").write_text("""fn child = { }
 fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }
 """)
-        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)")):
+        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)")):
             (tree / "prelude.g").write_text(f"""const PIN int = 3
+fn draft = {{ }}
 fn printbool x T = {{ let _ = {expr} }}
 """)
             for entry in ("main", "named"):
