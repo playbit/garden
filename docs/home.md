@@ -1093,31 +1093,52 @@ ui.states 0 look.WHITE
 
 ui.icon icons.Folder 32 look.BLACK
 ui.icon icons.ChevronLeft 16 look.MUTED
+ui.icon maps.Entrance 24 look.BLACK
 ```
 
-Use the same drawing operation for an application's own artwork.
-Keep the name in G. A 32-unit folder doubles every coordinate in its
-16-unit design box, including the margins. Place the padded outline
-relative to that box, preserving fractional offsets. Stretching the ink
-to fill the box would make a checkmark as tall as a folder.
+Try a small G value for both stock and app artwork. It identifies a
+collection, index and placement metadata. Passing it to a toolbar
+must neither copy the artwork nor load the collection. Check the cost
+and [reachability](shared-code.md#generated-data) with two unrelated sets.
+If this requires a registry or compiler support, keep the stock enum
+and share the underlying outline operation. The public representation
+is still open.
+
+A 32-unit Folder doubles every coordinate in its 16-unit design box.
+For the [measured artwork](measurements/icon-art.md), padded bounds
+(−0.75, −0.25, 17.5, 16) become (x − 1.5, y − 0.5, 35, 32). Advance by
+32. Preserve the margins and fractional offsets even when ink extends
+outside the layout box.
 
 ```mermaid
 flowchart LR
-    F[Folder at 32 units] -->|Size and ink| K[UI kit]
-    K -->|Resource and shape index| S[Scene]
-    S -->|Checked curve offset| P[Outline painter]
+    F[Folder at 32 units] -->|Index and ink| K[UI kit]
+    K -->|Padded rectangle| S[Outline node]
+    A[Prepared collection] -->|One upload| S
+    S -->|Checked offset| P[Contour painter]
     T[Documents] -->|Shaped glyphs| G[Glyph cache]
-    G -->|Curve offset| P
+    G -->|Glyph offset| P
     P --> D[Display]
 ```
 
-After [qualification](scene.md#outline-collections), replace the
-boolean `icon` and separate `sizedicon` calls together with their
-callers, including Home's large file icons and the gallery's
-`ui.states 0 1`. Use `OutlineElement` for both stock and custom
-shapes. Delete `IconElement`, tile arithmetic, the image exception
-when lifting nodes and the alternate atlas row for interaction.
-Ordinary images retain cropping.
+**Artwork review.** Compare a contact sheet against the stock set.
+The [export audit](measurements/icon-art.md) found 36 simple matching
+fills out of 71 stock names. Review the intended set, including unused
+names, and confirm possible renames of BookOpen and Trash. Resolve
+clips, strokes, masks and knockouts in the artwork. Give Clear a
+single ink and consider a fading spinner a control. Never silently
+flatten a gradient or substitute a placeholder. Review Bot, Circle,
+Copy, thin strokes and holes in both inks at 1×, 1.5×, 2× and 4×,
+including large views and fractional origins.
+
+**Kit switch.** Once the [collection](scene.md#outline-collections),
+approved set and [compatible clients](m4.md#outline-and-state-changes)
+are ready, change `icon` and all callers together. Replace `sizedicon`,
+the white flag and the gallery's `ui.states 0 1`. Use `OutlineElement`
+for stock and custom shapes. Delete `IconElement`, `iconimage`, tile
+arithmetic, the raster runs and decoder, paired ink rows, `flip`,
+`flipy` and the image exception when lifting nodes. Test a lifted
+outline across release and reparenting. Keep image cropping.
 
 ### Images
 
