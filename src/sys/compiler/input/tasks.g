@@ -23,6 +23,7 @@ fn pair t ref layout.Table, id int -> bool = {
 -- Derive every attachment position from a validated record layout.
 -- Each role takes two bits, writer, reader or opaque capability.
 -- Add a third bit only for an optional handle after its tag.
+-- A bare optional Memory has a tag, followed by one opaque handle.
 fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
   if x.imm <= 0 || x.imm >= TYPE_RADIX * 0x100000 then return false
   let ty = x.imm % TYPE_RADIX
@@ -38,6 +39,10 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
     if item.shape != 2 then return false
   } else if layout.dynamic t ty then return false
   var shape = x.imm / TYPE_RADIX
+  if shape == 7 && item.count == 2 && item.size == 16 && t.fields[item.first].ty == BOOL && t.fields[item.first + 1].ty == CAP then {
+    slots[0] = 8 + shape
+    return true
+  }
   var n = 0
   for i in item.first..item.first + item.count {
     let f = t.fields[i]
@@ -152,7 +157,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
       if elem.kind != layout.SIZED then return false
       let entry = t.types[layout.element t x.imm]
       if !entry.flat || entry.size < 1 || entry.size > 4000 then return false
-    } else if !elem.flat || elem.size < 1 || elem.size > 4000 || x.imm == INT then return false
+    } else if !elem.flat || elem.size < 1 || elem.size > 4096 - 8 || x.imm == INT then return false
     let pair = t.types[x.ty]
     return pair.kind == layout.RECORD && pair.count == 2 && t.fields[pair.first].ty == CAP && t.fields[pair.first + 1].ty == CAP && pop s INT
   }
@@ -187,7 +192,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == YIELD_TASK then return x.ty == UNIT && x.imm == 0
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
-  if x.id == SELECT_END then return x.ty == UNIT && (x.imm == 1 || x.imm == 2) && pop s CAP && pop s CAP
+  if x.id == SELECT_END then return x.ty == UNIT && x.imm >= 1 && x.imm <= 3 && pop s CAP && pop s CAP
   if x.id == SELECT_TYPED then return x.ty == UNIT && x.imm >= 1 && x.imm <= 1 + STACKS && pop s CAP
   if x.id == SELECT_RECV || x.id == SELECT_CELL || x.id == SELECT_CAP then return x.ty == UNIT && x.imm == 1 && pop s CAP
   if x.id == SELECT_SEND then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s CAP

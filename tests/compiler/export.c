@@ -681,7 +681,7 @@ static bool layout(struct writer* w) {
             continue;
         }
         if (info->has_handle && ty->kind != TY_OPT && ty->kind != TY_REC && ty->kind != TY_FIX
-            && ty->kind != TY_VEC)
+            && ty->kind != TY_VEC && !(ty->kind == TY_BOUND && ck->types[ty->a].kind == TY_TASK))
             return false;
         uint32_t header = w->count;
         if ((info->shape != SH_FIXED && ty->kind != TY_VEC && ty->kind != TY_ARR
@@ -837,7 +837,9 @@ static bool release_value(struct writer* w, const struct node* e, uint32_t id, e
         return false;
     struct checker* ck = w->ck;
     uint32_t        type = w->types[t];
-    if (ck->types[type].kind == TY_FIX || ck->types[type].kind == TY_VEC) {
+    if (ck->types[type].kind == TY_FIX || ck->types[type].kind == TY_VEC
+        || ck->types[type].kind == TY_BOUND)
+    {
         enum kind child = wire_type(w, ck->types[type].a);
         if (w->ids + 2 > LOCALS)
             return false;
@@ -1496,6 +1498,11 @@ static bool record_message(
         uint32_t role = k == TY_WCHAN ? 1 : k == TY_RCHAN ? 2 : 3;
         return record(w, e, BUILTIN, result, op, role * 65536u + CAP);
     }
+    /* The optional tag occupies the first word. Set the presence
+     * bit on the one opaque handle in the following word. */
+    if (k == TY_OPT && ck->types[ck->types[type].a].kind == TY_CAP
+        && ck->types[ck->types[type].a].a == CAP_MEMORY)
+        return record(w, e, BUILTIN, result, op, 7 * 65536u + ty);
     if (fixed_message(w, type)) {
         if (send)
             return (op == SELECT_RECORD || outgoing(w, e, type, 0))
@@ -1730,6 +1737,21 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t tx = ck->types[ck->types[t].a].a;
         bool     shared = !place_private(w->st, e - nodes) && depth <= SYS_CHANNEL_DEPTH;
         uint32_t elem = ck->types[tx].a;
+        unsigned k = ck->types[elem].kind;
+        /* Loan checks require real handles, even between coroutines in
+         * one cell. An unexported pair still has no outside waiter. */
+        if (!shared && depth <= SYS_CHANNEL_DEPTH) {
+            uint32_t base = k == TY_OPT ? ck->types[elem].a : elem;
+            if (ck->types[base].kind == TY_CAP && ck->types[base].a == CAP_MEMORY)
+                shared = true;
+            if (k == TY_REC && has_handle(w->st, elem)) {
+                for (uint32_t f = fields(ck, elem); f; f = ck->u->nodes[f].next) {
+                    uint32_t field = field_type(ck, f);
+                    if (ck->types[field].kind == TY_CAP && ck->types[field].a == CAP_MEMORY)
+                        shared = true;
+                }
+            }
+        }
         if (!shared
             && (ck->types[elem].kind == TY_WCHAN || ck->types[elem].kind == TY_RCHAN
                 || ck->types[elem].kind == TY_CELL
@@ -1748,7 +1770,10 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
                 && fixed_message(w, ck->types[elem].a))
                 return record(w, e, LITERAL, INT, 0, depth)
                     && record(w, e, BUILTIN, type, ARRAY_CHANNEL, wire_type(w, elem));
-            if (!fixed_message(w, elem))
+            if (!fixed_message(w, elem)
+                && !(
+                    k == TY_FIX && ck->types[elem].a == TY_BYTE
+                    && ck->types[elem].b <= SYS_PAGE_SIZE - 8))
                 return false;
             return record(w, e, LITERAL, INT, 0, depth)
                 && record(w, e, BUILTIN, type, FIXED_CHANNEL, wire_type(w, elem));
@@ -2799,6 +2824,10 @@ static bool choice(struct writer* w, const struct node* e, enum kind type) {
             unsigned k = ck->types[ck->types[inner].a].kind;
             if (k == TY_WCHAN || k == TY_RCHAN)
                 ends[count] = k == TY_WCHAN ? 1 : 2;
+            else if (
+                k == TY_CAP && ck->types[ck->types[inner].a].a == CAP_MEMORY
+                && !is_lent(w->st, a->b))
+                ends[count] = 3;
             else if (k == TY_REC)
                 payload = ck->types[inner].a;
             else

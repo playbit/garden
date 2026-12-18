@@ -365,7 +365,7 @@ def observe(elf, expected):
     fault = {FAULT: "BRK instruction", PANIC: "BRK instruction",
              WRITE_FAULT: "data abort, lower EL"}.get(expected[-1])
     log = hello.run(elf, "data abort, lower EL" if root_guard(expected) else fault,
-                    faults=expected.count(FAULT) + int(expected[0] == "cell_wait: ok"),
+                    faults=expected.count(FAULT) + int(expected[0] in ("cell_wait: ok", "lend: ok")),
                     status=2 if expected[0] == "timer: slept" else 0)
     elf.with_suffix(".log").write_text(log)
     bounds = None
@@ -413,6 +413,12 @@ def output(log, expected, main_bounds=None, *, control=False):
     }.get(expected[0])
     nested = {}
     child_ends = ()
+    if expected[0] == "queued_wait: ok":
+        starts = (3, 5) if control else (3, 6)
+    if expected[0] == "lend: ok":
+        starts = (2, 4, 8, 9, 11, 14) if control else (15, 17, 21, 22, 24, 27)
+        child_ends = ("0", "0", "0", "0", "0", "fault")
+        expected = ["duplicate:4 clone failed", *expected]
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
     if expected[0] == "timer: slept":
@@ -471,7 +477,11 @@ def output(log, expected, main_bounds=None, *, control=False):
                 lines.append(FAULT + "\n")
             elif end:
                 i = live.pop(end[1])
-                if child_ends:
+                if expected[0] == "duplicate:4 clone failed" and i == 1:
+                    # ordered returns its last loan before exiting. The lender
+                    # checks both writes, then releases the child handle.
+                    assert end[2] in ("0", None), text
+                elif child_ends:
                     assert end[2] == child_ends[i], text
                 elif expected[0].startswith("cells: buffered") and seen[i] == 6:
                     assert end[2] is None, text
@@ -680,6 +690,7 @@ def run(compile):
     required.update(("lang.build_prog", "lang.build_prog_pin"))
     required.update(("tree.tree_blob.cc.z.both", "src.tests.compiler.assets.main"))
     required.update(("lang.persist_spawn", "tree.tree_bound_print.cc.app.plain", "src.tests.cell_stop.main"))
+    required.update(("src.tests.lend.main", "src.tests.queued_wait.main"))
     required.update(("src.tests.cell_wait.main", "src.tests.timer.main", "src.tests.lend_bench.main"))
     required.update(("lang.build_select", "lang.build_until"))
     required.update(("src.tests.compiler.owned_blocks.main", "src.tests.compiler.sized.main"))

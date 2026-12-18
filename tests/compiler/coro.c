@@ -79,7 +79,7 @@ struct ends {
 static _Alignas(8) uint8_t arena[CO_CHANNEL_BYTES_MAX];
 /* Variable arrays have a separate arena. Reserve a complete slot for
  * each transferable message and keep the element count with its data. */
-enum { ARRAY_SIZE = 8 + SYS_MSG_MAX, PACKED_SIZE = ARRAY_SIZE + 1, SIZED_SIZE = ARRAY_SIZE + 2 };
+enum { ARRAY_SIZE = SYS_PAGE_SIZE + 1, PACKED_SIZE = ARRAY_SIZE + 1, SIZED_SIZE = ARRAY_SIZE + 2 };
 static uint8_t*       arrays;
 static struct channel channels[CO_CHANNELS_MAX + 1];
 static struct task    tasks[CO_FRAMES_MAX + 1];
@@ -682,8 +682,11 @@ struct ends app_wire_channel(int64_t depth);
 
 struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
     cell_assert(
-        size <= SYS_MSG_MAX || size == ARRAY_SIZE || size == SIZED_SIZE || size == PACKED_SIZE);
+        size <= SYS_PAGE_SIZE - 8 || size == ARRAY_SIZE || size == SIZED_SIZE
+        || size == PACKED_SIZE);
     uint32_t stride = size ? 8 + ((size + 7u) & ~7u) : 16;
+    if (size == ARRAY_SIZE)
+        stride = 16 + SYS_MSG_MAX;
     if (size == SIZED_SIZE || size == PACKED_SIZE)
         stride = CO_CHANNEL_VBYTES;
     if ((uint64_t)capacity > sizeof arena / stride)
@@ -1424,7 +1427,7 @@ void app_select_end(int64_t h, int64_t end, uint32_t role) {
     struct channel* moved;
     int64_t         gift = end;
     if (ch->tx) {
-        gift = stage(end, role, &moved);
+        gift = role == 3 ? end : stage(end, role, &moved);
         if (gift <= 0)
             gift = -1; /* Terminal refusal. No ownership remains. */
     } else
@@ -1447,7 +1450,9 @@ static int try_end(struct offer a) {
     if (r < 0)
         return 0;
     cell_assert(!r);
-    int64_t         end = (int64_t)a.word;
+    int64_t end = (int64_t)a.word;
+    if (end > 0)
+        return 1;
     struct channel* moved = &channels[index_of(end)];
     if (end == handle(kind_of(end), index_of(end), moved->generation))
         moved->shared = true;
