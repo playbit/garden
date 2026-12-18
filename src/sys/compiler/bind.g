@@ -17,7 +17,7 @@ type Argument = rec
   parameter u32,
   value u32,
   source u32,
-  projected bool
+  projection u32
 
 type Bindings = rec table cap Memory, slots view Symbol in table, edges buffer Edge
 
