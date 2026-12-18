@@ -89,7 +89,7 @@ fn packed_source input str, program bool, tx wchan arr byte = {
       sendbytes (clone tx) error
       return
     }
-    compiler.fold.check types tree bindings.edges[0..bindings.edges.len]
+    compiler.fold.check types tree bindings.edges[0..bindings.edges.len] args[0..args.len]
     if types.error.len == 0 then boot = compiler.boot.digest types tree s.definitions[s.root].node
     if types.error.len != 0 then {
       sendbytes (clone tx) types.error[0..types.error.len]
