@@ -204,6 +204,11 @@ fn takes_brace input ref Input, pos int, mode HeaderMode -> bool = {
   var depth = 0
   for i in pos..input.tokens.len {
     let k = input.tokens[i].kind
+    if k == lex.Semi then {
+      let next = input.tokens[i + 1].kind
+      if next == lex.Fn || next == lex.Type || next == lex.Global || next == lex.Persist || next == lex.Const || next == lex.Raw then return false
+      if next == lex.Lower && lex.same (spelling input (i + 1)) "scrub" && input.tokens[i + 2].kind == lex.Fn then return false
+    }
     if k == lex.Lbrace then depth = depth + 1
     if k == lex.Rbrace then {
       depth = depth - 1
@@ -236,6 +241,8 @@ fn finish p ref Parser, id u32 = {
   p.top = p.top - 1
 }
 
+-- A second range must reach the enclosing delimiter. Tighter
+-- operators could still be the left side of the first range.
 fn expression p ref Parser, input ref Input, f ref Frame = {
   let k = kind p input
   match f.phase {
@@ -300,7 +307,7 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
     Right => {
       p.nodes[int f.node].b = p.value
       f.left = f.node
-      if p.nodes[int f.left].kind == Range && k == lex.Range then {
+      if k == lex.Range && precedence input.tokens[int p.nodes[int f.left].token].kind <= precedence lex.Range then {
         finish p f.left
         return
       }
@@ -466,7 +473,7 @@ fn statement p ref Parser, input ref Input, f ref Frame = {
         f.node = leaf p input Assign
         p.nodes[int f.node].a = p.value
         f.phase = Assigned
-        enter p { depth = f.depth + 1 }
+        enter p { depth = f.depth + 1, header = f.header }
       } else finish p p.value
     }
     Assigned | Value => {

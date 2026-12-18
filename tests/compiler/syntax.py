@@ -38,6 +38,8 @@ def check(peer):
                        ("block argument", "fn f = if test { 1 } then 2 else 3"),
                        ("return", "fn f = if x then return else return 1"),
                        ("else", "fn f = if x then y -- comment\nelse z"),
+                       ("ranges", "fn f = (a..b)..c == d..e"),
+                       ("header assignment", "fn f = for i in if test then x = y { }"),
                        ("last definition", "fn f = x\n" * 4096)):
         path.write_text(text)
         control = subprocess.check_output([test.BUILD / "syntax", path])
@@ -50,6 +52,7 @@ def check(peer):
         "fn f x " + "view " * 63 + "Pair int = 0", "type Pair AA B = rec x AA, y B",
         "fn f x arr 4byte = 0", "fn f = for i in x {}.x", "fn f = loop {}[1]",
         "fn f = x[a..b..c]", "fn main = { for i in 0..x..y { } }",
+        "fn f = a == b..c..d", "fn f = if test Pair { x; fn h = 3 } then y",
         "fn f = Pair { 1, 2", "fn f = Pair {",
         "fn main = { let x = 0; return (x }", "fn main = {", "fn main = x..y..z",
         "fn main x bad =", "fn main = { let x = ; }", "fn main = if x 1",
