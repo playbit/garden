@@ -68,6 +68,12 @@ fn helper int int, cap str, print int, monotime int, m cap Memory = {
 fn main = { let _ = sourceof helper }
 """)
         yield "shadow", "probe.main", freeze(tree, "probe.main")
+        (tree / "std").mkdir()
+        (tree / "std/atomic.g").write_text("fn load x int -> int = x\n")
+        (tree / "probe.g").write_text("""fn helper int int -> int = std.atomic.load int
+fn main = { let _ = sourceof helper }
+""")
+        yield "ordinary", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         (tree / "probe.g").write_bytes(Path("tests/compiler/generic.g").read_bytes())
         yield "generic", "probe.main", freeze(tree, "probe.main")
@@ -249,6 +255,18 @@ def bad_bindings(peer):
                          (b"@missing", "unresolved absolute reference")):
         absent = b"\x01fn main = " + word + b"\n"
         reject(reason, group(member(b"main", absent)), absent)
+    shadow = b"\x01fn nop = nop ()\n"
+    reject("expected an absolute source reference", group(member(b"nop", shadow)), shadow)
+    decl = b"\x01fn nop -> int\n"
+    system = group(member(b"nop", decl))
+    call = b"\x01fn main = @nop ()\n"
+    reject("unresolved absolute reference", group(member(b"main", call, (b"nop", digest(system)))), call, system, decl)
+    unknown = b"\x01fn bogus\n"
+    reject("root function has no body", group(member(b"bogus", unknown)), unknown)
+    for letters, reason in ((b"A A", "duplicate type parameter"),
+                            (b"A B C D E F G H I", "more than 8 type parameters")):
+        definition = b"\x01type Box " + letters + b" = rec v A\n"
+        reject(reason, group(member(b"Box", definition)), definition)
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"

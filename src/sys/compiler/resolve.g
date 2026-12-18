@@ -59,14 +59,33 @@ fn intrinsic word str -> bool = {
   if parse.primitive word || parse.constructor word then return true
   if word.len == 1 && lex.upper word[0] then return true
   if lex.same word "Some" || lex.same word "None" then return true
-  if lex.same word "write" || lex.same word "exit" || lex.same word "monotime" || lex.same word "walltime" || lex.same word "randombytes" || lex.same word "nop" || lex.same word "cpuTicks" || lex.same word "cpuHz" then return true
-  if lex.same word "memcreate" || lex.same word "memread" || lex.same word "memwrite" || lex.same word "memsize" || lex.same word "map" || lex.same word "drop" || lex.same word "sendraw" then return true
-  if lex.same word "encode" || lex.same word "store" || lex.same word "load" || lex.same word "yield" || lex.same word "sha256" then return true
-  if lex.same word "recordmount" || lex.same word "recordstage" || lex.same word "recordedit" || lex.same word "recordeditread" || lex.same word "recordadopt" || lex.same word "recordwrite" || lex.same word "recordread" then return true
-  if lex.same word "recordhash" || lex.same word "recordhashstep" || lex.same word "recordfinish" || lex.same word "recordpublish" || lex.same word "recordretry" || lex.same word "recorddrop" || lex.same word "recordgrant" || lex.same word "recordmap" then return true
-  if lex.same word "send" || lex.same word "recv" || lex.same word "lend" || lex.same word "clone" || lex.same word "channel" || lex.same word "print" || lex.same word "push" || lex.same word "trim" then return true
+  if bind.declarable word || lex.same word "drop" || lex.same word "load" then return true
+  if lex.same word "lend" || lex.same word "clone" || lex.same word "channel" || lex.same word "print" || lex.same word "push" || lex.same word "trim" then return true
   if lex.same word "newobj" || lex.same word "openobj" || lex.same word "moveobj" || lex.same word "objref" || lex.same word "commit" || lex.same word "erasebytes" || lex.same word "decode" then return true
   lex.same word "bedrock" || lex.same word "binary" || lex.same word "sourceof"
+}
+
+-- A new definition can take a previously bare builtin's name. The
+-- stored form would then have an @ and an edge. A lower-case constant
+-- is a unit, visible only after a number.
+fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, word str -> bool = {
+  let ns = s.spaces[s.definitions[int r.current - 1].ns]
+  var name = arr 584 byte
+  var end = ns.end - ns.start
+  for i in 0..end { name[i] = input.source[ns.start + i] }
+  loop {
+    for i in 0..word.len { name[end + i] = word[i] }
+    let sym = bind.lookup b s input name[0..end + word.len]
+    if sym.owner != 0 then {
+      let decl = p.nodes[int s.definitions[int sym.owner - 1].node]
+      if decl.kind == parse.Function && decl.c == 0 && end == 0 then return false
+      if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" then return true
+    }
+    if end == 0 then return false
+    end = end - 1
+    while end > 0 && name[end - 1] != 46 { end = end - 1 }
+  }
+  false
 }
 
 -- Stored references are absolute. The parser represents the initial
@@ -85,6 +104,9 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
       if stop - offset > 584 then return "source reference too long"
       let sym = bind.lookup b s input input.source[offset..stop]
       if sym.owner != 0 then {
+        let d = s.definitions[int sym.owner - 1]
+        let decl = p.nodes[int d.node]
+        if d.ns == 1 && decl.kind == parse.Function && decl.c == 0 then return "unresolved absolute reference"
         reach r s sym.owner
         r.refs[i] = sym.token + 1
         return ""
@@ -95,10 +117,11 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
   }
   let word = parse.spelling input (int n.token)
   if qualifier != 0 then return "relative source qualification"
-  let target = local r p input word
+  let target = if n.kind == parse.NamedType || !lex.upper word[0] then local r p input word else u32 0
   r.refs[int n.token] = target
   if target != 0 then return ""
   if !intrinsic word then return "unresolved source name"
+  if visible r b s p input word then return "expected an absolute source reference"
   if lex.same word "print" then {
     implicit r b s input "printbytes"
     implicit r b s input "printint"
@@ -173,7 +196,13 @@ fn arguments r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
     if base.kind == parse.Name && base.token > 0 && input.tokens[int base.token - 1].kind == lex.Full then {
       let t = input.tokens[tok]
       let name = input.source[int input.tokens[int base.token].offset..int t.offset + int t.length]
-      if lex.same name "std.mailbox.split" || lex.same name "std.display.info" || lex.same name "std.display.frames" || lex.same name "std.input.events" || lex.same name "std.atomic.load" then return type_run r b s p input first false
+      if lex.same name "std.mailbox.split" || lex.same name "std.display.info" || lex.same name "std.display.frames" || lex.same name "std.input.events" || lex.same name "std.atomic.load" then {
+        let sym = bind.lookup b s input name
+        if sym.owner != 0 then {
+          let decl = p.nodes[int s.definitions[int sym.owner - 1].node]
+          if decl.kind == parse.Function && decl.c == 0 then return type_run r b s p input first false
+        }
+      }
     }
   }
   first

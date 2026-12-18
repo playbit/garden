@@ -36,11 +36,34 @@ fn lookup b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, name s
   b.slots[i]
 }
 
+-- A root system declaration is separate from ordinary name lookup.
+fn declarable word str -> bool = {
+  if lex.same word "write" || lex.same word "exit" || lex.same word "monotime" || lex.same word "walltime" || lex.same word "randombytes" || lex.same word "nop" || lex.same word "cpuTicks" || lex.same word "cpuHz" then return true
+  if lex.same word "memcreate" || lex.same word "memread" || lex.same word "memwrite" || lex.same word "memsize" || lex.same word "map" || lex.same word "sendraw" then return true
+  if lex.same word "encode" || lex.same word "store" || lex.same word "yield" || lex.same word "sha256" then return true
+  if lex.same word "recordmount" || lex.same word "recordstage" || lex.same word "recordedit" || lex.same word "recordeditread" || lex.same word "recordadopt" || lex.same word "recordwrite" || lex.same word "recordread" then return true
+  if lex.same word "recordhash" || lex.same word "recordhashstep" || lex.same word "recordfinish" || lex.same word "recordpublish" || lex.same word "recordretry" || lex.same word "recorddrop" || lex.same word "recordgrant" || lex.same word "recordmap" then return true
+  lex.same word "send" || lex.same word "recv"
+}
+
 fn identities b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser -> str = {
   let data = input.source
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
-    let word = parse.spelling input (int p.nodes[int d.node].token)
+    let decl = p.nodes[int d.node]
+    let word = parse.spelling input (int decl.token)
+    if d.ns == 1 && decl.kind == parse.Function && decl.c == 0 && !declarable word then return "root function has no body"
+    if decl.kind == parse.Type then {
+      var params = buffer 8 byte
+      var arg = decl.b
+      while arg != 0 {
+        if params.len == 8 then return "more than 8 type parameters"
+        let letter = (parse.spelling input (int p.nodes[int arg].token))[0]
+        for c in params { if letter == c then return "duplicate type parameter" }
+        push params letter
+        arg = p.nodes[int arg].next
+      }
+    }
     if lex.same word "it" || lex.same word "Some" || lex.same word "None" then return "reserved declaration name"
     let pos = slot b s input data[d.name..d.end]
     if b.slots[pos].owner != 0 then return "duplicate source declaration"
