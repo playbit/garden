@@ -361,6 +361,18 @@ type Demand = rec
   site u32,
   parent u32
 
+-- Identical forwarding in one body only creates one instance.
+-- A literal or projection can give the callee a different binding.
+fn same_arguments args slice bind.Argument, a bind.Call, b bind.Call -> bool = {
+  if a.end - a.first != b.end - b.first then return false
+  for i in 0..int (a.end - a.first) {
+    let x = args[int a.first + i]
+    let y = args[int b.first + i]
+    if x.source == 0 || x.source != y.source || x.projected || y.projected then return false
+  }
+  true
+}
+
 -- A call needs the signature before its arguments.
 -- Its body joins the queue after the argument calls.
 -- Declarations are shared. A later call can select a different
@@ -392,11 +404,23 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
         let state = t.values[index].state
         let d = s.definitions[index]
         if state == VISITED && job.action == Body && job.site != 0 && sites[int job.site - 1].first != sites[int job.site - 1].end then {
+          let previous = snapshot_data.definitions[index].mark
+          if previous != 0 then {
+            let last = bodies[int previous - 1]
+            if last.parent == job.parent && last.site != 0 && same_arguments args sites[int last.site - 1] sites[int job.site - 1] then continue
+          }
           var ancestor = job.parent
           while ancestor != 0 && bodies[int ancestor - 1].member != job.member {
             ancestor = bodies[int ancestor - 1].parent
           }
-          if ancestor == 0 then push bodies Demand { job.member, 0, Again, job.site, job.parent }
+          if ancestor == 0 then {
+            if bodies.len >= lex.MAX then {
+              types.fail t "too many deferred calls"
+              return
+            }
+            push bodies Demand { job.member, 0, Again, job.site, job.parent }
+            snapshot_data.definitions[index].mark = u32 bodies.len
+          }
           continue
         }
         if state == VISITED || state == FOLDED || state == SIGNATURE && job.action == Signature then continue
@@ -423,7 +447,10 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
             }
             if job.action == Signature || job.action == Check && d.deferred then t.values[index].state = SIGNATURE else {
               t.values[index].state = VISITED
-              if n.c != 0 then push bodies job
+              if n.c != 0 then {
+                push bodies job
+                snapshot_data.definitions[index].mark = u32 bodies.len
+              }
             }
             continue
           }

@@ -9,7 +9,8 @@ type Cursor = rec
   value u32,
   callee u32,
   parameter u32,
-  next u32
+  next u32,
+  origin u32
 
 type Scope = rec
   memory cap Memory,
@@ -23,6 +24,7 @@ type Scope = rec
   reached int,
   used int,
   parameter u32,
+  projected bool,
   work buffer Task
 
 fn create tokens int -> Scope = {
@@ -127,11 +129,44 @@ fn result b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, inpu
   out
 }
 
+-- Concrete fields keep their declared type. If a field is a type
+-- variable, its first initializer supplies context for later literals.
+fn constructed p ref parse.Parser, input ref parse.Input, decl parse.Node, first u32, name str -> u32 = {
+  let fields = p.nodes[int decl.a].a
+  var field = fields
+  var init = first
+  var bound = arr 26 u32
+  while init != 0 {
+    let item = p.nodes[int init]
+    if item.kind == parse.Named then {
+      let key = parse.spelling input (int item.token)
+      field = fields
+      while field != 0 && !lex.same key (parse.spelling input (int p.nodes[int field].token)) {
+        field = p.nodes[int field].next
+      }
+    }
+    if field == 0 then return 0
+    let param = p.nodes[int field]
+    let ty = p.nodes[int param.a]
+    var value = param.a
+    if variable input ty then {
+      let slot = int (parse.spelling input (int ty.token))[0] - 65
+      if bound[slot] == 0 then bound[slot] = if item.kind == parse.Named then item.a else init
+      value = bound[slot]
+    }
+    if lex.same name (parse.spelling input (int param.token)) then return value
+    field = param.next
+    init = item.next
+  }
+  0
+}
+
 -- Follow the value back to its declaration, then project the selected
 -- fields and elements from the declared type in the opposite order.
 -- A generic construction infers the field from its initializer.
 fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, start u32, chain slice Cursor -> types.Kind = {
   r.parameter = 0
+  r.projected = false
   var remaining = chain.len
   var params = u32 0
   var actual = u32 0
@@ -197,20 +232,9 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
         id = s.definitions[int member - 1].node
         let decl = p.nodes[int id]
         if decl.b != 0 && depth != 0 then {
-          let name = parse.spelling input (int p.nodes[int path[depth - 1]].token)
-          var field = p.nodes[int decl.a].a
-          var init = n.a
-          while field != 0 && init != 0 {
-            let item = p.nodes[int init]
-            let tok = if item.kind == parse.Named then item.token else p.nodes[int field].token
-            if lex.same name (parse.spelling input (int tok)) then {
-              id = if item.kind == parse.Named then item.a else init
-              depth = depth - 1
-              break
-            }
-            field = p.nodes[int field].next
-            init = item.next
-          }
+          depth = depth - 1
+          let name = parse.spelling input (int p.nodes[int path[depth]].token)
+          id = constructed p input decl n.a name
         }
       }
       parse.Name | parse.NamedType => {
@@ -231,6 +255,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
               id = chain[remaining].value
               continue
             }
+            r.projected = depth != 0
             if target <= 0x80000020 then r.parameter = target - 0x80000000
             return types.Invalid
           }
@@ -310,7 +335,7 @@ fn actuals r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, site
         value = bound[index]
       }
       let _ = value_kind r b s p input value empty[0..0]
-      push args bind.Argument { member, position, value, r.parameter }
+      push args bind.Argument { member, position, value, r.parameter, r.projected }
     }
     position = position + 1
     param = p.nodes[int param].next

@@ -1,9 +1,17 @@
+type Seen = rec
+  callee u32,
+  parameter u32,
+  origin u32,
+  previous u32
+
 -- Follow a concrete argument through forwarded calls only when
 -- its caller is active. Keep intermediate projections on the path.
 -- A recursive call to the same parameter closes that path.
-fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first bind.Argument, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
+-- A diamond of unchanged arguments reaches the same parameter
+-- once. A projection starts a new value for its descendants.
+fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, first bind.Argument, seen ref buffer Seen, chain ref buffer resolve.Cursor, queue ref buffer u32 = {
   trim chain
-  push chain resolve.Cursor { first.value, first.callee, first.parameter, s.definitions[int first.callee - 1].first_arg }
+  push chain resolve.Cursor { first.value, first.callee, first.parameter, s.definitions[int first.callee - 1].first_arg, 0 }
   var depth = 1
   while depth != 0 {
     let frame = chain[depth - 1]
@@ -20,8 +28,20 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
         if chain[j].callee == use_arg.callee && chain[j].parameter == use_arg.parameter then cycle = true
       }
       if cycle then continue
-      let next = s.definitions[int use_arg.callee - 1].first_arg
-      let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next }
+      let i = int use_arg.callee - 1
+      let head = s.definitions[i].mark
+      let origin = if use_arg.projected then u32 (seen.len + 1) else frame.origin
+      var old = head
+      while old != 0 {
+        let entry = seen[int old - 1]
+        if entry.parameter == use_arg.parameter && entry.origin == origin then break
+        old = entry.previous
+      }
+      if old != 0 then continue
+      push seen Seen { use_arg.callee, use_arg.parameter, origin, head }
+      s.definitions[i].mark = u32 seen.len
+      let next = s.definitions[i].first_arg
+      let more = resolve.Cursor { use_arg.value, use_arg.callee, use_arg.parameter, next, origin }
       if depth == chain.len then push chain more else chain[depth] = more
       depth = depth + 1
       continue
@@ -34,6 +54,8 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
     if target.deferred && target.roles & (resolve.CALLED | resolve.LIVE) == resolve.LIVE then push queue (member - 1)
     s.definitions[int member - 1].roles = target.roles | resolve.CALLED
   }
+  for entry in seen { s.definitions[int entry.callee - 1].mark = 0 }
+  trim seen
 }
 
 -- One executable from the already verified source closure. A target
@@ -46,9 +68,13 @@ fn printers s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r 
 -- walk skips the whole outer operand, including the inner pin.
 fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref resolve.Scope, input ref parse.Input, args slice bind.Argument, separate bool, queue ref buffer u32 -> bool = {
   var chain = buffer resolve.Cursor
+  var seen = buffer Seen
   var named = false
   var ordinary = false
-  for i in 0..s.definitions.len { s.definitions[i].roles = 0 }
+  for i in 0..s.definitions.len {
+    s.definitions[i].roles = 0
+    s.definitions[i].mark = 0
+  }
   s.definitions[s.root].roles = resolve.LIVE
   push queue (u32 s.root)
   var next = 0
@@ -60,7 +86,7 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, r ref 
       for i in int d.first_arg..int d.end_arg {
         let arg = args[i]
         if arg.source != 0 then continue
-        printers s b p r input args arg chain queue
+        printers s b p r input args arg seen chain queue
       }
     }
     for i in 0..d.count {
