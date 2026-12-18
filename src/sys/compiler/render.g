@@ -265,6 +265,7 @@ const HEADER byte = 2
 const DANGLING byte = 4
 const UPPER byte = 8
 const COMMA byte = 16
+const BEFORE_IN byte = 32
 const UNARY int = 11
 const PREFIX int = 12
 const ATOM int = 14
@@ -305,6 +306,7 @@ fn child stack ref Stack, id u32, need int, flags byte, indent byte = {
 
 fn parens s ref Source, f ref Frame, n parse.Node -> bool = {
   if level s n < int f.need || f.flags & COMMA != 0 && n.kind == parse.Await then return true
+  if f.flags & BEFORE_IN != 0 && n.kind == parse.Prefix && n.flags != 1 && n.b == 0 then return true
   if f.flags & HEADER != 0 && (n.kind == parse.Construct || n.kind == parse.Block) then return true
   if f.flags & DANGLING != 0 && (n.kind == parse.If || n.kind == parse.IfLet) && n.c == 0 then return true
   f.flags & UPPER != 0 && (n.kind == parse.Block || n.kind == parse.Construct && n.flags == 1)
@@ -507,6 +509,10 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
   }
 }
 
+-- The parser puts the implicit call at the prog token.
+-- Keep a bare prefix operand out of callee parentheses.
+-- An in clause closes an await, but an inner prefix
+-- without a clause of its own could absorb it.
 fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
   let n = s.nodes[int f.id]
   let step = f.step
@@ -587,6 +593,11 @@ fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
         } else {
           if n.kind == parse.Prefix then {
             need = PREFIX
+            if n.flags == 3 then {
+              let app = s.nodes[int n.a]
+              let call = s.nodes[int app.a]
+              if app.token == call.token && level s s.nodes[int call.b] == PREFIX then value = call.b
+            }
             if n.flags == 1 then write o " coro" else if n.flags == 2 then write o " cell" else if n.flags == 3 then write o " prog"
           }
           if n.kind == parse.Let then {
@@ -598,8 +609,9 @@ fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
           if value != 0 then write o " "
         }
         if value != 0 then {
-          let suffix = (n.kind == parse.Return || n.kind == parse.Prefix) && n.b != 0
-          let flags = if suffix then keep else f.flags
+          var flags = f.flags
+          if n.b != 0 && n.kind == parse.Prefix then flags = keep | BEFORE_IN
+          if n.b != 0 && n.kind == parse.Return then flags = keep
           child stack value need flags f.indent
           return
         }

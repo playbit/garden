@@ -79,7 +79,9 @@ def boundaries(peer):
     # results becoming a single await. Compare the reparsed tree to
     # the original C parse before consulting either formatter.
     for expr in ("T { a = (await x), b = y }", "(await a), b", "1 + (await a), b",
-                 "!" * 63 + "spawn cell await a in ns, b",
+                 "!" * 63 + "spawn cell await a in ns, b", "!" * 63 + "spawn prog await a in ns, b",
+                 "spawn cell await (spawn cell a) in ns, b", "spawn cell await (try a) in ns, b",
+                 "spawn cell spawn coro (try a) in ns",
                  "await (await a), b", "select { send X ({ 1 }) ok => 2 }",
                  "select { send ns.X ({ x = 1, }) ok => 2 }", "1ms .value",
                  "1.5@lib.ms .value", "!" * 63 + "1ms .value",
@@ -99,6 +101,17 @@ def boundaries(peer):
         a = list(struct.iter_unpack("<7I", original[8:]))
         b = list(struct.iter_unpack("<7I", tree[8:]))
         walk(a, b, list(zip(struct.unpack_from("<II", original), struct.unpack_from("<II", tree))), set(), 0)
+        if expr.startswith("spawn cell await ("):
+            # Moving the opening paren changes the token index of
+            # await. Compare every child, suffix and sibling edge.
+            old = source.replace(b"await (", b"(await ")
+            path.write_bytes(old)
+            _, before = rendered(subprocess.check_output([test.BUILD / "syntax", path]))
+            assert rendered(test.exchange(peer, tag + old, 1 << 20))[0] == source
+            a = list(struct.iter_unpack("<7I", before[8:]))
+            shapes = [[(kind, 0, *links) for kind, _, *links in nodes] for nodes in (a, b)]
+            roots = list(zip(struct.unpack_from("<II", before), struct.unpack_from("<II", tree)))
+            walk(*shapes, roots, set(), 0)
 
 
 def check(peer):
