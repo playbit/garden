@@ -724,7 +724,7 @@ static int64_t cache_reply(
 }
 
 #ifdef NATIVE_GUEST
-#include "tests/compiler/source.h"
+    #include "tests/compiler/source.h"
 #else
 /* Never interpolate graph text into the assembler. Only fixed symbol
  * names and numeric values from init's checked, frozen artifact. */
@@ -773,7 +773,7 @@ static int compile_program(
     struct out sink = { emit_bytes, NULL };
     unit_size = 0;
 #ifdef NATIVE_GUEST
-    bool runtime = x && x->kind == EXPORT_RUNTIME;
+    bool                  runtime = x && x->kind == EXPORT_RUNTIME;
     struct native_request request = { 0 };
     status = native_checked(g, &sink, runtime, name, &request);
     if (runtime && !status)

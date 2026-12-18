@@ -18,10 +18,10 @@ void __wrap_cell_main(const struct sys_boot_info* boot) {
 }
 
 struct native_request {
-    uint8_t            target[34], kind, writer;
-    uint32_t           size, runtime, objects;
-    struct build_link  link;
-    uint8_t            digest[32];
+    uint8_t           target[34], kind, writer;
+    uint32_t          size, runtime, objects;
+    struct build_link link;
+    uint8_t           digest[32];
 } __attribute__((packed));
 _Static_assert(sizeof(struct native_request) == 104, "tests.compiler.guest request");
 
