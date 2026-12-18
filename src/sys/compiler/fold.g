@@ -370,7 +370,8 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge, args slic
   var work = buffer Demand
   var top = 0
   for member in s.program {
-    if t.values[int member].state != NEW then continue
+    let seen = t.values[int member].state
+    if seen != NEW && seen != SIGNATURE then continue
     let first = Demand { member = member }
     if work.len == 0 then push work first else work[0] = first
     top = 1
@@ -390,7 +391,7 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge, args slic
           push bodies Demand { job.member, 0, Again, job.site }
           continue
         }
-        if state == VISITED || state == FOLDED || state == SIGNATURE && job.action != Body then continue
+        if state == VISITED || state == FOLDED || state == SIGNATURE && job.action == Signature then continue
         let n = s.nodes[int d.node]
         depth = if job.action == Signature then job.depth else job.depth + 1
         if depth > 64 then {

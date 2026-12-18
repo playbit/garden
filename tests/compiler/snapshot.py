@@ -329,8 +329,27 @@ fn main = {{ let _ = take (arr 1 byte) }}
 fn main = {{ let _ = sourceof Job; let _ = N0; let _ = Job {{ }} }}
 """)
         yield "first_live_use", "probe.main", freeze(tree, "probe.main")
+        for constructor in ("arr", "buffer"):
+            (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N63 byte
+fn main = {{ let _ = {constructor} N0 Job }}
+""")
+            yield constructor + "_count_first", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}global key int = N63
+fn touch first (fn int), value int = first value
+fn main = touch {{ let _ = key }} N0
+""")
+        yield "value_before_block", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("fn printint x int = { }\nfn printflush = { }\n")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}global key int = N63
+fn main = {{ print {{ N0 }} key }}
+""")
+        yield "builtin_block_value", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("fn printbool x bool = { let _ = probe.N0 }\nfn printflush = { }\n")
-        for label, body in (("implicit", 'print "hi"'), ("printed", "helper true")):
+        for label, body in (("implicit", 'print "hi"'), ("printed", "helper true"),
+                            ("both", 'print "hi"; let _ = prog printbool')):
             (tree / "probe.g").write_text(f"""const N0 int = 1
 {chain}type Job = rec data arr N63 byte
 type Queue = wchan Job
@@ -444,6 +463,14 @@ fn identity x T -> T = x
 fn result = { print (identity true) }
 fn helper x T = { print x }
 fn generic = { helper true; helper 1 }
+fn second x T, y T = { print y }
+fn repeat x u32 = { second x 1 }
+fn alias x T = { let local = x; print local }
+fn copied = { alias true }
+fn pass x T = { helper x }
+fn forwarded = { pass true }
+type Wrap T = rec on T
+fn projected x Wrap bool = { print x.on }
 fn draft = { print "hi"; let _ = sourceof generic }
 fn boxed = { let x = Box { true }; print x.on }
 fn optional x opt bool = { if let b = x then print b }
@@ -460,7 +487,8 @@ fn contextual = { print (same 1) }
 """)
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
-                      "split", "result", "generic", "draft", "boxed", "optional", "saved", "scoped",
+                      "split", "result", "generic", "repeat", "copied", "forwarded", "projected",
+                      "draft", "boxed", "optional", "saved", "scoped",
                       "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
