@@ -74,7 +74,34 @@ def corpus(peer):
         print(root, ok, "trees", nodes, "nodes", errors, "diagnostics")
 
 
+def boundaries(peer):
+    # A stable second rendering alone misses changes such as two
+    # results becoming a single await. Compare the reparsed tree to
+    # the original C parse before consulting either formatter.
+    for expr in ("T { a = (await x), b = y }", "(await a), b", "1 + (await a), b",
+                 "await (await a), b", "select { send X ({ 1 }) ok => 2 }",
+                 "select { send ns.X ({ x = 1, }) ok => 2 }", "1ms .value",
+                 "1.5@lib.ms .value", "!" * 63 + "1ms .value",
+                 "({ x = 1, })", "({ x = 1, y = 2 }).x + 1, b", "g { x = (if c then a else b), }",
+                 'g { x = "' + "s" * 100 + '", }', "loop { x = 1, }"):
+        source = ("fn f = " + expr + "\n").encode()
+        if expr == "1ms .value":
+            old = struct.pack("<I", 0xfffffffe) + b"fn f = (1ms).value\n"
+            assert rendered(test.exchange(peer, old, 1 << 20))[0] == source
+        path = test.BUILD / "input.g"
+        path.write_bytes(source)
+        _, original = rendered(subprocess.check_output([test.BUILD / "syntax", path]))
+        tag = struct.pack("<I", 0xfffffffe)
+        canonical, _ = rendered(test.exchange(peer, tag + source, 1 << 20))
+        again, tree = rendered(test.exchange(peer, tag + canonical, 1 << 20))
+        assert source == canonical == again, (source, canonical, again)
+        a = list(struct.iter_unpack("<7I", original[8:]))
+        b = list(struct.iter_unpack("<7I", tree[8:]))
+        walk(a, b, list(zip(struct.unpack_from("<II", original), struct.unpack_from("<II", tree))), set(), 0)
+
+
 def check(peer):
+    boundaries(peer)
     path = test.BUILD / "input.g"
     for name, text in (("runtime", test.STOCK), ("edited", test.EDITED),
                        ("Hello", Path("src/tests/hello.g").read_text()),

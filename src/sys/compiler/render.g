@@ -9,6 +9,7 @@ type Source = rec
 type Output = rec
   size int,
   column int,
+  body_start int,
   multi bool,
   overflow bool,
   bytes buffer byte
@@ -263,7 +264,7 @@ const WRAP byte = 1
 const HEADER byte = 2
 const DANGLING byte = 4
 const UPPER byte = 8
-const LOOP_BODY byte = 16
+const COMMA byte = 16
 const UNARY int = 11
 const PREFIX int = 12
 const ATOM int = 14
@@ -303,7 +304,7 @@ fn child stack ref Stack, id u32, need int, flags byte, indent byte = {
 }
 
 fn parens s ref Source, f ref Frame, n parse.Node -> bool = {
-  if level s n < int f.need then return true
+  if level s n < int f.need || f.flags & COMMA != 0 && n.kind == parse.Await then return true
   if f.flags & HEADER != 0 && (n.kind == parse.Construct || n.kind == parse.Block) then return true
   if f.flags & DANGLING != 0 && (n.kind == parse.If || n.kind == parse.IfLet) && n.c == 0 then return true
   f.flags & UPPER != 0 && (n.kind == parse.Block || n.kind == parse.Construct && n.flags == 1)
@@ -361,7 +362,7 @@ fn list o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Node =
   if f.cursor == 0 then {
     if n.kind == parse.Call && n.b == 0 then write o " ()"
     if n.kind == parse.Construct then {
-      if f.flags & LOOP_BODY != 0 && n.a != 0 && s.nodes[int n.a].next == 0 then write o ","
+      if n.flags == 1 && n.a != 0 && s.nodes[int n.a].next == 0 then write o ","
       write o " }"
     }
     return
@@ -385,11 +386,12 @@ fn list o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Node =
       write o " = "
       value = a.a
     }
-    child stack value 1 (f.flags & WRAP) f.indent
+    let comma = a.next != 0 || n.flags == 1 && id == n.a
+    child stack value 1 (f.flags & WRAP | (if comma then COMMA else byte 0)) f.indent
   } else {
     if id != n.a then write o ", "
     let need = if n.kind == parse.Await then PREFIX else if a.next == 0 then 0 else 1
-    child stack id need (if a.next == 0 then f.flags else keep) f.indent
+    child stack id need (if a.next == 0 then f.flags else keep | COMMA) f.indent
   }
 }
 
@@ -430,7 +432,7 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
     parse.Loop => {
       if step == 0 then {
         write o "loop "
-        child stack n.a 0 (wrap | LOOP_BODY) f.indent
+        child stack n.a 0 wrap f.indent
       }
     }
     parse.For | parse.While | parse.Match => {
@@ -447,7 +449,7 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
           enter stack { phase = Items, cursor = n.b, flags = wrap, indent = f.indent }
         } else {
           write o " "
-          child stack n.b 0 (wrap | LOOP_BODY) f.indent
+          child stack n.b 0 wrap f.indent
         }
       }
     }
@@ -486,7 +488,9 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
       }
       if step == 1 && n.b != 0 then {
         write o " "
-        child stack n.b ATOM wrap f.indent
+        let channel = s.nodes[int n.a]
+        let upper = channel.kind == parse.Name && s.tokens[int channel.token].kind == lex.Upper
+        child stack n.b ATOM (if upper then wrap | UPPER else wrap) f.indent
         return
       }
       if step <= 2 then {
@@ -506,7 +510,8 @@ fn control o ref Output, s ref Source, stack ref Stack, f ref Frame, n parse.Nod
 fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
   let n = s.nodes[int f.id]
   let step = f.step
-  if step == 0 && parens s f n then {
+  let leading = o.size == o.body_start && n.kind == parse.Construct && n.flags == 1
+  if step == 0 && (leading || parens s f n) then {
     write o "("
     f.parens = true
     f.flags = f.flags & WRAP
@@ -541,6 +546,8 @@ fn expression o ref Output, s ref Source, stack ref Stack, f ref Frame = {
       } else if step == 1 then {
         match n.kind {
           parse.Field => {
+            let base = s.nodes[int n.a]
+            if (base.kind == parse.Integer || base.kind == parse.Decimal) && base.a != 0 then write o " "
             write o "."
             token o s n.token
           }
@@ -661,6 +668,7 @@ fn file o ref Output, s ref Source, stack ref Stack, first u32, tail u32 = {
     let value = head o s d
     if value != 0 then {
       write o " = "
+      o.body_start = if d.kind == parse.Function then o.size else -1
       body o s stack value
     }
     newline o 0
