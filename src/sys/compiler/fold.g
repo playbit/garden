@@ -6,6 +6,7 @@ const NEW u32 = 0
 const EVALUATING u32 = 1
 const FOLDED u32 = 2
 const VISITED_TYPE u32 = 3
+const DEFERRED_TYPE u32 = 4
 
 type Entry = rec magnitude u64, negative u32, state u32
 
@@ -325,15 +326,15 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
   var stack = buffer Visit
   push stack Visit { node, depth, false, false }
   var top = 1
-  var deferred = buffer int
+  var deferred = false
   var cursor = 0
   while t.error.len == 0 {
     if top == 0 then {
-      if cursor == deferred.len then break
+      if !deferred || cursor == s.program.len then break
       if cursor == 0 then body_constants t s node
-      let index = deferred[cursor]
+      let index = int s.program[cursor]
       cursor = cursor + 1
-      if t.values[index].state == VISITED_TYPE then continue
+      if t.values[index].state != DEFERRED_TYPE then continue
       top = enqueue stack top { node = s.definitions[index].node }
     }
     top = top - 1
@@ -353,7 +354,11 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
         parse.Type => {
           let body = s.nodes[int n.a]
           let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
-          if v.alias && nominal then continue
+          if v.alias && nominal then {
+            t.values[types.member s.definitions n.token].state = DEFERRED_TYPE
+            deferred = true
+            continue
+          }
           if v.depth == 64 then {
             types.fail t "definitions nest deeper than 64"
             return
@@ -362,14 +367,6 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
         parse.NamedType | parse.FunctionType => {
-          if v.alias && n.kind == parse.NamedType then {
-            let index = declaration s n
-            if index >= 0 && t.values[index].state == NEW then {
-              let decl = s.nodes[int s.definitions[index].node]
-              let kind = s.nodes[int decl.a].kind
-              if decl.kind == parse.Type && (kind == parse.Record || kind == parse.Enumeration) then push deferred index
-            }
-          }
           let tail = if n.kind == parse.NamedType then Visit { v.node, v.depth, v.alias, true } else Visit { n.b, v.depth, v.alias, false }
           top = enqueue stack top tail
           next.node = if n.kind == parse.NamedType then n.b else n.a

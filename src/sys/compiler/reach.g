@@ -4,11 +4,10 @@
 -- A generic or block-taking function can be reached implicitly
 -- without a checked body. Its names are live, but calls and binary
 -- pins in it take effect only when an instance is needed.
-fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separate bool -> bool = {
+fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separate bool, queue ref buffer u32 -> bool = {
   var named = false
   var ordinary = false
   for i in 0..s.definitions.len { s.definitions[i].roles = 0 }
-  var queue = buffer u32
   s.definitions[s.root].roles = resolve.LIVE
   push queue (u32 s.root)
   var next = 0
@@ -17,7 +16,8 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separa
     next = next + 1
     let active = !d.deferred || d.roles & resolve.CALLED != 0
     for i in 0..d.count {
-      let e = b.edges[int d.edge + i]
+      let offset = b.edges[int d.edge + i].written
+      let e = b.edges[int d.edge + int offset]
       let old = s.definitions[int e.target].roles
       var roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
       if e.roles & resolve.CONDITIONAL != 0 then {
@@ -42,11 +42,17 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separa
 -- An unchecked prog operand that is not a function has only an
 -- ordinary source edge. When a named child requires a separate
 -- executable walk, prog never contributes an ordinary edge.
-fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser = {
-  if walk s b p false then { let _ = walk s b p true }
+fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser -> buffer u32 = {
+  var queue = buffer u32
+  if walk s b p false queue then {
+    var executable = buffer u32
+    let _ = walk s b p true executable
+    queue = executable
+  }
   for i in 0..s.definitions.len {
     s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
   }
+  queue
 }
 
 type Manifest = rec assets buffer 60 arr 32 byte, pins buffer arr 32 byte

@@ -6,7 +6,8 @@ type Source = rec
   input parse.Input,
   nodes slice parse.Node,
   definitions slice snapshot.Definition,
-  refs slice u32
+  refs slice u32,
+  program slice u32
 
 type Type = rec
   kind Kind,
@@ -112,7 +113,6 @@ fn member definitions slice snapshot.Definition, token u32 -> int = {
   lo
 }
 
-fn owner definitions slice snapshot.Definition, token u32 -> u32 = definitions[member definitions token].node
 fn spelling s ref Source, n parse.Node -> str = parse.spelling s.input (int n.token)
 
 type Frame = rec

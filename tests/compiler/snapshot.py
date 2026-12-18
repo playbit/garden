@@ -222,6 +222,18 @@ type Queue = wchan Job
 fn main x Queue = {{ let _ = N0 }}
 """)
         yield "deferred_body", "probe.main", freeze(tree, "probe.main")
+        # SQueue is a sibling of Inner. Breadth-first resolution reaches
+        # its payload before the payload of Inner's field.
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Small = rec data arr N0 byte
+type Large = rec data arr N63 byte
+type SQueue = wchan Small
+type LQueue = wchan Large
+type Inner = rec q LQueue
+type Job = rec nested Inner, first SQueue
+fn main x Job = {{ }}
+""")
+        yield "deferred_siblings", "probe.main", freeze(tree, "probe.main")
         (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn child = { let _ = PRIVATE; let _ = binary PIN }
@@ -277,16 +289,20 @@ fn literal = { print true }
 fn local = { let b = true; print b }
 fn compare = { print (1 < 2) }
 fn other = { print 5 }
+type Flag = bool
+global enabled Flag
+fn flag = { print enabled }
 """)
-        for entry in ("main", "call", "literal", "local", "compare", "other"):
+        for entry in ("main", "call", "literal", "local", "compare", "other", "flag"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
         (tree / "probe.g").write_text("""fn child = { }
 fn main = { print "hi" }
 fn named = { print "hi"; let _ = prog child }
 """)
-        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)")):
+        for i, expr in enumerate(("prog PIN", "prog (PIN + 1)", "sourceof (PIN + 1)", "prog (sourceof draft)")):
             (tree / "prelude.g").write_text(f"""const PIN int = 3
+fn draft = {{ }}
 fn printbool x T = {{ let _ = {expr} }}
 """)
             for entry in ("main", "named"):
