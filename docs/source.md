@@ -1274,8 +1274,7 @@ for guest Clang and LLD. The [build protocol](source-build.md#from-clicker-to-an
 defines T, authentication and failure handling. A missing build with no
 compiler or a failed build returns the requested hash and reason.
 An unauthenticated binding is a miss. A corrupt fill fails this start.
-Keep the pin so a later attempt can rebuild. Bare tests can pre-enroll
-a program with `run.sh prog=<binary>`.
+Keep the pin so a later attempt can rebuild. [Bare starts](running.md#bare-starts) bind the checked requirements of each host root.
 
 ## 11) Finding programs
 

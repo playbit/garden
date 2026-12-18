@@ -10,14 +10,15 @@
  * end powers off; the execve of a slot's Bedrock happens once per life, and
  * the life it starts powers off when its own hash is still not the
  * slot's. */
+#include "bedrock/mem.h"
 #include "cell/boot.h"
 #include "bedrock/boot.h"
+#include "bedrock/program.h"
 #include "linux/dhcp.h"
 
 #include "cell/sys.h"
 #include "bedrock/cap.h"
 #include "bedrock/linux.h"
-#include "bedrock/mem.h"
 #include "bedrock/print.h"
 #include "bedrock/sha256.h"
 #include "bedrock/store.h"
@@ -62,28 +63,42 @@ static int has_key(const char* e, const char* key) {
     return key[k] == 0;
 }
 
-/* Path in a numbered progN= word of a test boot. */
-static const char* program_path(const char* e) {
-    if (!has_key(e, "prog"))
+/* Linux keeps one value per key. A selection belongs to a position
+ * on the line, including when two positions name the same file. */
+static const char* numbered(const char* e, const char* name, uint32_t* index) {
+    if (!has_key(e, name))
         return NULL;
-    const char* p = e + sizeof("prog") - 1;
-    if (*p < '0' || *p > '9')
+    while (*name++)
+        e++;
+    if (*e < '0' || *e > '9')
         return NULL;
+    uint32_t n = 0;
     do {
-        p++;
-    } while (*p >= '0' && *p <= '9'); /* bounded by the kernel boot word */
-    return *p == '=' ? p + 1 : NULL;
+        if (n < SYS_BOOT_BINARIES_MAX + 1)
+            n = n * 10 + (uint32_t)(*e - '0');
+        e++;
+    } while (*e >= '0' && *e <= '9'); /* bounded by the kernel boot word */
+    if (index)
+        *index = n;
+    return *e == '=' ? e + 1 : NULL;
 }
 
-/* Linux keeps one value per environment key. The runner gives each
- * prog= path a numbered key. Only the catalog limits enrollment. */
-void boot_programs_load(void) {
+static const char* choices[SYS_BOOT_BINARIES_MAX + 1];
+
+void boot_programs_load(uint32_t roots, int with_init) {
     for (uint32_t i = 0; i < ENV_MAX && env[i]; i++) {
-        const char* path = program_path(env[i]);
-        if (path && boot_root_source())
-            bedrock_die("boot: progN= cannot add a binary to a source root");
+        const char* path = numbered(env[i], "prog", NULL);
+        if (path && !with_init)
+            bedrock_die("boot: a bare launch requires a scoped selection");
         if (path)
             cell_program_load(path);
+        uint32_t    index;
+        const char* selection = numbered(env[i], "select", &index);
+        if (selection) {
+            if (index >= roots || choices[index])
+                bedrock_die("select: missing or duplicate root");
+            choices[index] = selection;
+        }
     }
 }
 
@@ -107,6 +122,11 @@ static const char* const line_words[] = {
 static const char* const root_words[] = { "system=", "slot=" };
 
 void boot_words_check(int binaries) {
+    if (!binaries) {
+        for (uint32_t i = 0; i < ENV_MAX && env[i]; i++)
+            if (numbered(env[i], "prog", NULL) || numbered(env[i], "select", NULL))
+                bedrock_die("boot: cannot add a test program to an installed root");
+    }
     const char* const* words = binaries ? root_words : line_words;
     uint64_t           n = binaries ? sizeof root_words / sizeof root_words[0]
                                     : sizeof line_words / sizeof line_words[0];
@@ -272,7 +292,7 @@ static const char* slot_check(void) {
     if (s.magic != SYS_BOOT_SLOT_MAGIC) {
         return "its magic is not GRDNSLOT";
     }
-    if (s.version != SYS_BOOT_SLOT_VERSION && s.version != SYS_BOOT_SLOT_SOURCE) {
+    if (s.version != SYS_BOOT_SLOT_VERSION && !boot_source(&s)) {
         return "unsupported boot slot version";
     }
     if (s.state == SYS_BOOT_SLOT_EMPTY) {
@@ -290,9 +310,6 @@ static const char* slot_check(void) {
     if (s.line_len >= SYS_BOOT_LINE_MAX) {
         return "the line's length is not below 1,024";
     }
-    if (s.version == SYS_BOOT_SLOT_SOURCE
-        && (s.line_len || !s.program_count || s.program_count > BOOT_PROGRAMS_MAX))
-        return "invalid source slot program list";
     for (uint32_t i = 0; s.version == SYS_BOOT_SLOT_VERSION && i < SYS_BOOT_LINE_MAX; i++) {
         if ((s.line[i] == 0) != (i >= s.line_len)) {
             return "the line's bytes do not end in NUL padding at its length";
@@ -307,10 +324,8 @@ static const char* slot_check(void) {
     if (memcmp(h, s.init_hash, SHA256_SIZE) != 0) {
         return "init's binary does not hash to its hash";
     }
-    if (s.version == SYS_BOOT_SLOT_SOURCE) {
-        boot_binding(&s, h);
-        return memcmp(h, s.binding, sizeof h) ? "source slot build binding mismatch" : NULL;
-    }
+    if (boot_source(&s))
+        return boot_bound(&s) ? NULL : "source slot build binding mismatch";
     root_hash(&s, h);
     if (memcmp(h, s.root, SHA256_SIZE) != 0) {
         return "the root's hash is not the hash of its Bedrock, its init and its line";
@@ -348,19 +363,67 @@ static _Noreturn void power_off(const char* why) {
     bedrock_exit(BEDROCK_EXIT_BEDROCK_ERROR);
 }
 
-/* system=<hash>: 64 lowercase hex digits, else Bedrock powers off. */
-static void parse_hash(const char* w, uint8_t out[SHA256_SIZE]) {
+static int digit(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+static const char* read_hash(const char* w, uint8_t out[SHA256_SIZE], const char* error) {
     for (uint32_t i = 0; i < 2 * SHA256_SIZE; i++) {
         char c = w[i]; /* a NUL before the end fails the digit test and ends the loop */
-        int  d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-        if (d < 0) {
-            power_off("system=: not a hash of 64 lowercase hexadecimal digits");
-        }
+        int  d = digit(c);
+        if (d < 0)
+            power_off(error);
         out[i / 2] = (uint8_t)(i % 2 == 0 ? d << 4 : out[i / 2] | d);
     }
-    if (w[2 * SHA256_SIZE] != 0) {
-        power_off("system=: not a hash of 64 lowercase hexadecimal digits");
+    return w + 2 * SHA256_SIZE;
+}
+
+static void parse_hash(const char* w, uint8_t out[SHA256_SIZE]) {
+    const char* error = "system=: not a hash of 64 lowercase hexadecimal digits";
+    if (*read_hash(w, out, error))
+        power_off(error);
+}
+
+/* tools/selection.py emits kind, direct mask and B for each row. Only
+ * children need paths. The root is exactly the Memory already loaded. */
+uint32_t boot_selection(uint32_t root, uint32_t memory, uint64_t size) {
+    const char* p = choices[root];
+    if (!p)
+        return 0;
+    struct sys_program_row rows[SYS_SELECTION_MAX];
+    for (uint32_t i = 0; i < SYS_SELECTION_MAX; i++) {
+        bool content = *p == 'b';
+        if ((!content && *p != 'p') || digit(*++p) < 0)
+            bedrock_die("select: expected kind and direct mask");
+        uint64_t mask = 0;
+        for (uint32_t j = 0; j < 16 && digit(*p) >= 0; j++)
+            mask = (mask << 4) | (uint32_t)digit(*p++);
+        if (*p++ != ':')
+            bedrock_die("select: invalid mask");
+        uint8_t digest[SHA256_SIZE];
+        p = read_hash(p, digest, "select: invalid binary digest");
+        if (i) {
+            char path[SYS_BOOT_PATH_MAX];
+            if (*p++ != ':' || *p != '/')
+                bedrock_die("select: missing child path");
+            uint32_t n = 0;
+            while (*p && *p != ',' && n < sizeof path)
+                path[n++] = *p++;
+            if (n == sizeof path)
+                bedrock_die("select: child path too long");
+            path[n] = 0;
+            memory = cell_image_load(path, &size);
+        }
+        rows[i].image = program_boot_image(memory, size, digest, content);
+        rows[i].direct = mask;
+        if (i && object_unheld(memory))
+            object_free(memory, NULL); /* reused an earlier image */
+        if (!*p)
+            return program_boot_select(rows, i + 1);
+        if (*p++ != ',')
+            bedrock_die("select: invalid row");
     }
+    bedrock_die("select: too many entries");
 }
 
 /* Packaged roots identify one build. Source roots can name several:
@@ -375,7 +438,7 @@ static uint32_t choose_system(uint32_t space, const char* w) {
         if (slot_load(space, SYS_BOOT_SLOT_GOOD))
             power_off("system=previous: no confirmed system");
         const struct sys_boot_slot* good = (const struct sys_boot_slot*)slot_buf;
-        if (good->version != SYS_BOOT_SLOT_SOURCE || memcmp(good->bedrock_hash, self_hash, 32))
+        if (!boot_source(good) || memcmp(good->bedrock_hash, self_hash, 32))
             power_off("system=previous: requires a source system on this Bedrock");
         root_previous = 1;
         return SYS_BOOT_SLOT_GOOD;
@@ -422,7 +485,7 @@ static int count_attempt(uint32_t space, uint32_t k) {
  * with two SDKs. A version 2 root already identifies its build. */
 static const uint8_t* slot_build(void) {
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
-    return s->version == SYS_BOOT_SLOT_SOURCE ? s->binding : s->root;
+    return boot_source(s) ? s->binding : s->root;
 }
 
 static int good_root(uint32_t space, uint8_t out[SHA256_SIZE]) {
@@ -564,7 +627,7 @@ static void say_root(void) {
     print_hash(s->init_hash);
     print_str(BEDROCK_STDERR, ", ");
     print_u64(BEDROCK_STDERR, s->init_size);
-    if (s->version == SYS_BOOT_SLOT_SOURCE) {
+    if (boot_source(s)) {
         print_str(BEDROCK_STDERR, " bytes\nbedrock: boot: G root code ");
         print_hash(s->programs[0].code);
         print_str(BEDROCK_STDERR, ", binary ");
@@ -614,14 +677,14 @@ int64_t boot_root_slot(void) {
 }
 
 int boot_root_source(void) {
-    return selected.version == SYS_BOOT_SLOT_SOURCE;
+    return boot_source(&selected);
 }
 
 uint32_t boot_root_flags(void) {
     if (root_previous)
         return SYS_BOOT_WORDS_PREVIOUS;
-    if (selected.version == SYS_BOOT_SLOT_SOURCE && root_slot == SYS_BOOT_SLOT_CURRENT
-        && !root_by_system && root_on_trial)
+    if (boot_source(&selected) && root_slot == SYS_BOOT_SLOT_CURRENT && !root_by_system
+        && root_on_trial)
         return SYS_BOOT_WORDS_PROMOTE;
     return 0;
 }
@@ -708,8 +771,9 @@ static void next_env(const char** out, int64_t slot) {
     uint64_t    n = 0;
     uint64_t    i = 0;
     for (; i < ENV_MAX && env[i] != NULL; i++) {
-        int drop = has_key(env[i], "slot=") || has_key(env[i], "restart=")
-                || (slot < 0 && program_path(env[i]) != NULL);
+        int drop =
+            has_key(env[i], "slot=") || has_key(env[i], "restart=")
+            || (slot < 0 && (numbered(env[i], "prog", NULL) || numbered(env[i], "select", NULL)));
         for (uint32_t t = 0; slot < 0 && t < TEST_WORDS; t++) {
             drop |= has_key(env[i], test_words[t]);
         }

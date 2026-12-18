@@ -1617,7 +1617,7 @@ apart by the key:
 | `0x69` (`i`) and the binary's byte hash B, 33 bytes | a binary's entry, version 3, below |
 | `0x69` (`i`), program code hash P and toolchain T, 65 bytes | a compiled row, version 2, below |
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
-| `0x72` (`r`) and the confirmed successor's 32-byte build binding | the previous confirmed [version 3 slot header](#the-boot-space), 1,280 bytes |
+| `0x72` (`r`) and the confirmed successor's 32-byte build binding | the previous confirmed [version 3 or 4 slot header](#the-boot-space), 1,280 bytes |
 
 Only the boot owner writes the optional `r` entry. No PIN or PUSH
 can supply it. A store without it has no retained choice. Older
@@ -2454,6 +2454,32 @@ Version 2 slots keep
 their existing hash, checks and bootstrap binaries. An older Bedrock
 refuses a version 3 slot. Boot a disk containing a source current with a
 version 3-capable image.
+
+**Version 4** retains the prepared selection in the same 1,280-byte
+header. Only version 4 assigns these bytes.
+
+| Offset | Bytes | Selection fields |
+|---|---|---|
+| 172 | 32 | Sixteen little-endian 16-bit masks. Bit j in mask i names direct dependency j of entry i. |
+| 204 | 1 | One if the final counted pair is a packed catalog, otherwise zero |
+| 205 | 51 | Zero |
+
+The count still includes the optional catalog. The graph excludes it.
+Entry zero is G code. A pair with equal digests is exact content and
+has no outgoing edges. The catalog also has equal digests and cannot
+be an edge target. Code identities are unique. Every program after the
+root must have been reached from an earlier row. Back edges and self
+edges are allowed. Unused pairs and masks are zero.
+
+The checksum uses the version 3 field order with domain `GRDNBOOT4`,
+followed by the one-byte catalog flag and the counted masks, including
+the zero catalog mask when present. This binds kinds, order and all
+direct sets even when changing an edge leaves the reachable set intact.
+Attempts stay outside the checksum. Previous headers require the same
+version and both inline digests. The stored Bedrock and first cell run
+older slots with their original encodings. No reader reconstructs
+dependencies for a version 3 list. Use a version 4-capable image to
+select a version 4 slot.
 
 A slot never written reads as zero, and is empty. **The packaged root's hash** is
 SHA-256 over the 8 bytes `GRDNROOT`, a 4-byte version 1, the Bedrock

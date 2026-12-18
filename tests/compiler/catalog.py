@@ -107,6 +107,14 @@ def run(directory, control=False):
     starts(directory, versions)
 
 
+def selection(caller, *workers, index=0):
+    # Bind only the fixture builds from this compiler pairing.
+    args = [sys.executable, "tools/selection.py", str(index), caller]
+    for worker in workers:
+        args.extend(["--fixture", worker])
+    return subprocess.check_output(args, text=True).strip()
+
+
 def starts(directory, versions):
     programs = dependencies.closure(ROOT)
     assert {"src." + p.name for p in programs} == DEPENDENCIES
@@ -134,7 +142,7 @@ def starts(directory, versions):
                 dependencies.verify(program, path.read_bytes())
                 paths.append(path)
             log = subprocess.check_output(
-                ["./run.sh", "incognito=1", *(f"prog={path}" for path in paths[1:]), paths[0]],
+                ["./run.sh", "incognito=1", selection(*paths), paths[0]],
                 text=True, stderr=subprocess.STDOUT, timeout=90)
             assert ": fault:" not in log and "cc-service:" not in log, log[-1600:]
             start = re.search(r"^bedrock: cell 0: /garden/.* shared\n", log, re.M)
@@ -425,10 +433,10 @@ def funded(directory, versions):
         def image(name):
             return directory / f"src.tests.{name}.main{variant}.bin"
 
-        counter = image("funded_counter")
+        parent, counter = image("funded_parent"), image("funded_counter")
         log = subprocess.check_output(
-            ["./run.sh", "incognito=1", "first=5", f"prog={counter}",
-             image("funded_parent"), counter, image("entry_empty"),
+            ["./run.sh", "incognito=1", "first=5", selection(parent, counter),
+             parent, counter, image("entry_empty"),
              image("entry_note"), image("entry_bytes"), directory / f"{FUNDED}{variant}.bin"],
             text=True, stderr=subprocess.STDOUT, timeout=90)
         assert "Instance alone" in log and "funded starts passed" in log and ": fault:" not in log, log[-2000:]
@@ -444,7 +452,7 @@ def entries(directory, versions):
         for target in versions:
             child = directory / f"src.tests.channel_home.main{target}.bin"
             caller = directory / f"src.tests.channel_boot.main{source}.bin"
-            log = subprocess.check_output(["./run.sh", "incognito=1", f"prog={child}", caller],
+            log = subprocess.check_output(["./run.sh", "incognito=1", selection(caller, child), caller],
                                           text=True, stderr=subprocess.STDOUT, timeout=90)
             assert ": fault:" not in log and "channel_boot: ok" in log, log[-1800:]
             assert re.findall(r"^bedrock: cell (\d+): exit (\d+):", log, re.M)[:3] == [
@@ -455,7 +463,7 @@ def entries(directory, versions):
             programs = [directory / f"{name}{target}.bin" for name in ENTRY]
             entry = directory / f"src.tests.entry.main{source}.bin"
             log = subprocess.check_output(
-                ["./run.sh", "incognito=1", *(f"prog={p}" for p in programs), entry],
+                ["./run.sh", "incognito=1", selection(entry, *programs), entry],
                 text=True, stderr=subprocess.STDOUT, timeout=90)
             assert ": fault:" not in log and "entry: three workers and empty entry passed" in log, log[-1800:]
             assert "cell 0: exit 0:" in log, log[-1800:]
@@ -463,7 +471,7 @@ def entries(directory, versions):
             # The compiler's job carries a Memory and a reply endpoint.
             child = directory / f"src.tests.compiler.job.worker{target}.bin"
             caller = directory / f"src.tests.compiler.job.main{source}.bin"
-            log = subprocess.check_output(["./run.sh", "incognito=1", f"prog={child}", caller],
+            log = subprocess.check_output(["./run.sh", "incognito=1", selection(caller, child), caller],
                                           text=True, stderr=subprocess.STDOUT, timeout=90)
             assert ": fault:" not in log and "job: memory and reply passed" in log, log[-1800:]
             assert "cell 0: exit 0:" in log and "cell 1: exit 0:" in log, log[-1800:]
@@ -476,11 +484,14 @@ def entries(directory, versions):
             ):
                 program = directory / f"src.{child}.main{target}.bin"
                 client = directory / f"src.{caller}.main{source}.bin"
+                # Init still binds the Sketch worker's public blobs.
+                choice = (f"prog0=/garden/{program}" if child == "sketch.window"
+                          else selection(client, program, index=1))
                 for server in versions:
                     service = directory / f"{FILESYSTEM}{server}.bin"
                     log = subprocess.check_output(
                         ["./run.sh", "incognito=1", "fs=0", "fsclient=1", "fsids=5200-5250",
-                         f"prog={program}", service, client],
+                         choice, service, client],
                         text=True, stderr=subprocess.STDOUT, timeout=90)
                     assert ": fault:" not in log and expected in log, log[-1800:]
                     assert "cell 1: exit 0:" in log and log.count("cell 2: exit 0:") == count, log[-1800:]

@@ -88,7 +88,8 @@ def compile_entry(root, tree, name, path):
     (root / path).mkdir(parents=True, exist_ok=True)
     source = path / "entry.c"
     with (root / source).open("wb") as out:
-        subprocess.run(["_build/lang", "build", tree, name], stdout=out, check=True, cwd=root)
+        deps = [path / "app.deps"] if root == roots["C"] else []
+        subprocess.run(["_build/lang", "build", tree, name, *deps], stdout=out, check=True, cwd=root)
     subprocess.run(["_build/app-backend", "--direct", "_build/app.env", source, path],
                    cwd=root, check=True, stdout=subprocess.DEVNULL)
 
@@ -106,9 +107,17 @@ def make(mode):
         print(mode, case, "target / caller bytes", *[(root / casepath / name / "app.bin").stat().st_size
               for name in ("trial", "bench")], flush=True)
 
+def choice(mode, path, parent, child):
+    target = path / child / "app.bin"
+    if mode == "A":  # historical checkout
+        return f"prog={target}"
+    return subprocess.check_output(["python3", "tools/selection.py", "0", path / parent / "app.bin",
+                                    "--bind", f"{child}.main={target}"], text=True).strip()
+
+
 def measure(mode, case):
     path = build / case
-    cmd = ["./run.sh", "incognito=1", f"prog={path}/trial/app.bin", path / "bench/app.bin"]
+    cmd = ["./run.sh", "incognito=1", choice(mode, path, "bench", "trial"), path / "bench/app.bin"]
     run = subprocess.run(cmd, cwd=roots[mode], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
     log = run.stdout.decode(errors="replace")
     match = re.search(r"trial " + case + r" (\d+)", log)
@@ -183,7 +192,7 @@ ENTRY
     (root / tree / "watch.g").write_text(child)
     for name in ("usage", "watch"):
         compile_entry(root, tree, name + ".main", build / name)
-    result = subprocess.run(["./run.sh", "incognito=1", "first=0", f"prog={build}/watch/app.bin",
+    result = subprocess.run(["./run.sh", "incognito=1", "first=0", choice(mode, build, "usage", "watch"),
                              build / "usage/app.bin"], cwd=root, text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=40)
     points = re.findall(r"sample (\d+) (\d+) (\d+)", result.stdout)

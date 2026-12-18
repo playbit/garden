@@ -164,6 +164,7 @@ _Noreturn void bedrock_halt(int again);
  * from the boot space its end is a root's, which restarts from current
  * and powers off otherwise; in a test run nothing, and the caller ends the
  * run. Under the lock. */
+int64_t bedrock_boot_program(uint32_t memory, uint64_t size);
 struct sys_program_key;
 int64_t bedrock_request_program(struct cell* c, const struct sys_program_key* key);
 void    bedrock_init_dead(void);

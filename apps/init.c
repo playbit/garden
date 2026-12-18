@@ -55,7 +55,7 @@
 #include "cell/quic.h"
 #include "cell/source.h"
 #include "cell/build.h"
-#include "cell/build_cache.h"
+#include "cell/selection.h"
 #include "apps/fs_wire.h"
 
 /* Init names Home in std.scene.host.Boot. On desktop recovery it clears
@@ -5248,13 +5248,8 @@ static int slot_empty(uint32_t k) {
 static int root_header(const struct sys_boot_slot* s) {
     if (s->magic != SYS_BOOT_SLOT_MAGIC || s->state != SYS_BOOT_SLOT_ROOT)
         return 0;
-    if (s->version == SYS_BOOT_SLOT_SOURCE) {
-        uint8_t binding[32];
-        if (s->line_len || !s->program_count || s->program_count > BOOT_PROGRAMS_MAX)
-            return 0;
-        boot_binding(s, binding);
-        return !memcmp(binding, s->binding, sizeof binding);
-    }
+    if (boot_source(s))
+        return boot_bound(s);
     return s->version == SYS_BOOT_SLOT_VERSION && s->line_len < SYS_BOOT_LINE_MAX;
 }
 
@@ -5265,7 +5260,7 @@ static int slot_root(uint32_t k) {
 /* A slot may have been replaced while its original build still runs. */
 static bool running_slot(uint32_t k) {
     const struct sys_boot_slot* s = slot_at(k);
-    bool                        source = s->version == SYS_BOOT_SLOT_SOURCE;
+    bool                        source = boot_source(s);
     return source == (system_root.ready != 0) && root_header(s)
         && !memcmp(launch_build, source ? s->binding : s->root, 32);
 }
@@ -5273,9 +5268,9 @@ static bool running_slot(uint32_t k) {
 /* Only a change of program on the same foundation. Bedrock already
  * checked both inline binaries in good. Reuse them in place. */
 static bool same_owner(const struct sys_boot_slot* a, const struct sys_boot_slot* b) {
-    return a->version == SYS_BOOT_SLOT_SOURCE && b->version == SYS_BOOT_SLOT_SOURCE
-        && a->bedrock_size == b->bedrock_size && a->init_size == b->init_size
-        && !memcmp(a->bedrock_hash, b->bedrock_hash, 32) && !memcmp(a->init_hash, b->init_hash, 32);
+    return boot_source(a) && a->version == b->version && a->bedrock_size == b->bedrock_size
+        && a->init_size == b->init_size && !memcmp(a->bedrock_hash, b->bedrock_hash, 32)
+        && !memcmp(a->init_hash, b->init_hash, 32);
 }
 
 /* One entry in init's index, outside the binary and public pin prefixes.
@@ -5283,7 +5278,7 @@ static bool same_owner(const struct sys_boot_slot* a, const struct sys_boot_slot
  * so a different owner changing good cannot make a stale choice live. */
 static int64_t previous_read(struct sys_boot_slot* previous) {
     const struct sys_boot_slot* good = slot_at(SYS_BOOT_SLOT_GOOD);
-    if (good->version != SYS_BOOT_SLOT_SOURCE || !root_header(good))
+    if (!boot_source(good) || !root_header(good))
         return KV_E_NOTFOUND;
     int64_t t = cache_read();
     if (t < 0)
@@ -5436,7 +5431,7 @@ static int64_t slot_hashes_load(void) {
         struct root_line r;
         memcpy(slot_hashes[slot_hash_count++], s->bedrock_hash, SHA256_SIZE);
         memcpy(slot_hashes[slot_hash_count++], s->init_hash, SHA256_SIZE);
-        if (s->version == SYS_BOOT_SLOT_SOURCE) {
+        if (boot_source(s)) {
             for (uint32_t i = 0; i < s->program_count; i++) {
                 const struct sys_boot_program* p = &s->programs[i];
                 memcpy(slot_hashes[slot_hash_count++], p->binary, 32);
@@ -5818,6 +5813,8 @@ static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes)
  * frozen Memory, zero for no catalog, or a refusal. The caller keeps
  * the Memory alive for as long as it uses the catalog. */
 static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset_catalog* out) {
+    if (s->version == SYS_BOOT_SLOT_SELECTION && !s->has_catalog)
+        return 0;
     const struct sys_boot_program* p = &s->programs[s->program_count - 1];
     if (s->program_count == 1 || memcmp(p->code, p->binary, 32))
         return 0;
@@ -5834,7 +5831,7 @@ static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset
     }
     if (e.size < 8 || memcmp(bytes, CELL_ASSET_CATALOG_MAGIC, 8)) {
         drop(mem);
-        return 0;
+        return s->version == SYS_BOOT_SLOT_SELECTION ? INIT_E_ASSETS : 0;
     }
     if (!system_assets_open(out, mem, e.size)) {
         drop(mem);
@@ -5943,8 +5940,8 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
  * Even a packaged predecessor may have left a stale key for current. */
 static int64_t remember_previous(
     const struct sys_boot_slot* current, const struct sys_boot_slot* good) {
-    if (current->version != SYS_BOOT_SLOT_SOURCE
-        || (good->version == SYS_BOOT_SLOT_SOURCE && !memcmp(current->binding, good->binding, 32)))
+    if (!boot_source(current)
+        || (boot_source(good) && !memcmp(current->binding, good->binding, 32)))
         return 0;
 
     int64_t t = cache_read();
@@ -7248,7 +7245,7 @@ static int64_t prepare_target(
         r = managed_entry(&s, n, choice ? choice->source : NULL);
         if (r < 0)
             break;
-        rows[n] = (struct sys_program_row){ (uint64_t)r, s.entries[n].direct };
+        rows[n].image = (uint64_t)r;
     }
     if (n == s.count && choice) {
         struct sys_program_key current;
@@ -7257,9 +7254,7 @@ static int64_t prepare_target(
             r = INIT_E_CHANGED;
     }
     if (n == s.count && r >= 0)
-        r = selection_complete(&s)
-              ? hcall(SYS_OP_PROGRAM_SELECT, instance_, (uintptr_t)rows, n, (uintptr_t)key, 0, 0)
-              : INIT_E_BUILD;
+        r = cell_selection_select(instance_, &s, key, rows);
     while (n)
         drop(rows[--n].image);
     return r;
@@ -7936,9 +7931,9 @@ void cell_main(const struct sys_boot_info* boot) {
     init_data = cell_root();
     if (return_previous)
         restore_previous();
-    if (root_boot && slots_map() && slot_root(root_slot)
-        && slot_at(root_slot)->version == SYS_BOOT_SLOT_SOURCE)
-    {
+    if (root_boot && slots_map() && slot_root(root_slot) && boot_source(slot_at(root_slot))) {
+        if (slot_at(root_slot)->version != SYS_BOOT_SLOT_SOURCE)
+            fail("unsupported selection for this first cell");
         source_boot(slot_at(root_slot));
     } else {
         if (root_boot)
