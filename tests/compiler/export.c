@@ -1425,8 +1425,22 @@ static bool byte_access(struct writer* w, const struct node* e, enum intrinsic o
 static uint32_t message_schema(struct checker* ck, uint32_t type, uint8_t* bytes) {
     uint8_t            child[SCHEMA_BYTES_MAX];
     const struct node* nodes = ck->u->nodes;
-    uint32_t           n = 3, count = 0;
-    for (uint32_t f = fields(ck, type); f; f = nodes[f].next) {
+    struct {
+        uint32_t next, start, count;
+    } path[SCHEMA_DEPTH_MAX] = { { .next = fields(ck, type) } };
+    uint32_t n = 3, depth = 1;
+    while (depth) {
+        uint32_t d = depth - 1, f = path[d].next;
+        if (!f) {
+            uint32_t at = path[d].start;
+            bytes[at] = SCHEMA_REC;
+            bytes[at + 1] = (uint8_t)path[d].count;
+            bytes[at + 2] = (uint8_t)(path[d].count >> 8);
+            --depth;
+            continue;
+        }
+        path[d].next = nodes[f].next;
+        ++path[d].count;
         const struct tok* name = &ck->u->toks[nodes[f].tok];
         if (!name->len || name->len > 255 || n + 1 + name->len > SCHEMA_BYTES_MAX)
             return 0;
@@ -1436,26 +1450,45 @@ static uint32_t message_schema(struct checker* ck, uint32_t type, uint8_t* bytes
         uint32_t t = field_type(ck, f);
         bool     opt = ck->types[t].kind == TY_OPT;
         uint32_t kind = ck->types[opt ? ck->types[t].a : t].kind;
-        if (kind == TY_WCHAN || kind == TY_RCHAN || kind == TY_CAP)
+        if (kind == TY_WCHAN || kind == TY_RCHAN || kind == TY_CAP || kind == TY_CELL)
             t = opt ? type_new(ck, TY_OPT, TY_U64, 0) : TY_U64;
         uint32_t len = shape_write(ck, t, child);
+        if (!len && ck->types[t].kind == TY_REC) {
+            if (depth == SCHEMA_DEPTH_MAX || n + 3 > SCHEMA_BYTES_MAX)
+                return 0;
+            path[depth].next = fields(ck, t);
+            path[depth].start = n;
+            path[depth].count = 0;
+            n += 3;
+            ++depth;
+            continue;
+        }
         if (!len || n + len > SCHEMA_BYTES_MAX)
             return 0;
         memcpy(bytes + n, child, len);
         n += len;
-        ++count;
     }
-    bytes[0] = SCHEMA_REC;
-    bytes[1] = (uint8_t)count;
-    bytes[2] = (uint8_t)(count >> 8);
     return n;
 }
 
 static bool record_roles(struct writer* w, uint32_t type, uint32_t* shape, bool* checked) {
     struct checker* ck = w->ck;
-    uint32_t        count = 0;
-    for (uint32_t f = fields(ck, type); f; f = ck->u->nodes[f].next) {
-        uint32_t           t = field_type(ck, f);
+    uint32_t        count = 0, depth = 1;
+    uint32_t        next[TINFO_DEPTH_MAX] = { fields(ck, type) };
+    while (depth) {
+        uint32_t f = next[depth - 1];
+        if (!f) {
+            --depth;
+            continue;
+        }
+        next[depth - 1] = ck->u->nodes[f].next;
+        uint32_t t = field_type(ck, f);
+        if (ck->types[t].kind == TY_REC && has_handle(w->st, t)) {
+            if (depth == TINFO_DEPTH_MAX)
+                return false;
+            next[depth++] = fields(ck, t);
+            continue;
+        }
         const struct type* field = &ck->types[t];
         if (field->kind == TY_OPT)
             field = &ck->types[field->a];
@@ -1755,11 +1788,13 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
             if (ck->types[base].kind == TY_CAP && ck->types[base].a == CAP_MEMORY)
                 shared = true;
             if (k == TY_REC && has_handle(w->st, elem)) {
-                for (uint32_t f = fields(ck, elem); f; f = ck->u->nodes[f].next) {
-                    uint32_t field = field_type(ck, f);
-                    if (ck->types[field].kind == TY_CAP && ck->types[field].a == CAP_MEMORY)
+                uint32_t shape = 0;
+                bool     checked = false;
+                if (!record_roles(w, elem, &shape, &checked))
+                    return false;
+                for (; shape; shape >>= 2)
+                    if ((shape & 3) == 3)
                         shared = true;
-                }
             }
         }
         if (!shared

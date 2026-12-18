@@ -20,6 +20,8 @@ fn pair t ref layout.Table, id int -> bool = {
   a.offset == 0 && b.offset == 8 && (a.ty == BOOL || a.ty == INT || a.ty == CAP) && (b.ty == INT || b.ty == CAP)
 }
 
+type FieldPath = rec next int, end int, base int
+
 -- Derive every attachment position from a validated record layout.
 -- Each role takes two bits, writer, reader or opaque capability.
 -- Add a third bit only for an optional handle after its tag.
@@ -44,16 +46,31 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
     return true
   }
   var n = 0
-  for i in item.first..item.first + item.count {
+  var path = arr 64 FieldPath
+  path[0] = FieldPath { item.first, item.first + item.count, 0 }
+  var depth = 1
+  while depth > 0 {
+    let d = depth - 1
+    let i = path[d].next
+    if i == path[d].end then {
+      depth = d
+      continue
+    }
+    path[d].next = i + 1
     let f = t.fields[i]
     let child = t.types[f.ty]
     if child.plain then continue
-    var offset = f.offset
+    var offset = path[d].base + f.offset
     var kind = shape % 4
     if f.ty != CAP then {
       if child.kind == layout.RECORD && child.count == 2 && child.size == 16 && t.fields[child.first].ty == BOOL && t.fields[child.first + 1].ty == CAP then {
         offset = offset + 8
         kind = kind + 4
+      } else if child.kind == layout.RECORD && !child.flat && !layout.dynamic t f.ty then {
+        if depth == path.len || offset + child.size > item.size then return false
+        path[depth] = FieldPath { child.first, child.first + child.count, offset }
+        depth = depth + 1
+        continue
       } else {
         if x.id == RECV_RECORD || !child.flat && !packed then return false
         continue
