@@ -29,7 +29,7 @@ type Definition = rec
   seen bool,
   mark u32,
   position u16,
-  after u16,
+  finished bool,
   roles byte,
   deferred bool,
   ns int,

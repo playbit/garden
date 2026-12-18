@@ -45,7 +45,7 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   if s.definitions[i].mark != r.current then {
     s.definitions[i].mark = r.current
     s.definitions[i].position = u16 r.reached
-    s.definitions[i].after = 0
+    s.definitions[i].finished = false
     r.reached = r.reached + 1
     s.definitions[i].roles = 0
   }
@@ -61,6 +61,20 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
     role = if op == ProgramOperand then NESTED_PROGRAM else CONDITIONAL
   }
   s.definitions[i].roles = s.definitions[i].roles | role
+}
+
+-- The same function can be both an outer and an inner call. Its
+-- first completed call queues the body, independent of first binding.
+fn finish r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, owner u32 = {
+  if owner == 0 || r.operand != Visit then return
+  let d = s.definitions[int owner - 1]
+  if d.mark != r.current || d.finished || d.roles & CALLED == 0 then return
+  let parent = s.definitions[int r.current - 1]
+  if r.reached > parent.count then return
+  let last = int parent.edge + r.reached - 1
+  b.edges[int parent.edge + int d.position].previous_call = b.edges[last].calls
+  b.edges[last].calls = d.position + 1
+  s.definitions[int owner - 1].finished = true
 }
 
 fn local r ref Scope, p ref parse.Parser, input ref parse.Input, word str -> u32 = {
@@ -155,13 +169,19 @@ fn select_printers r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p 
     id = n.next
   }
   if first != 0 && id == 0 then return
-  reach r s (bind.lookup b s input "printflush").owner Head
   id = first
   while id != 0 {
     let name = printer (value_kind r b s p input id)
-    if name.len != 0 then reach r s (bind.lookup b s input name).owner Head
+    if name.len != 0 then {
+      let target = (bind.lookup b s input name).owner
+      reach r s target Head
+      finish r b s target
+    }
     id = p.nodes[int id].next
   }
+  let flush = (bind.lookup b s input "printflush").owner
+  reach r s flush Head
+  finish r b s flush
 }
 
 -- These spellings have no declaration in a frozen closure. The
@@ -466,8 +486,7 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
         continue
       }
       EndCall => {
-        let owner = declaration b s p input n
-        if owner != 0 && s.definitions[int owner - 1].after == 0 then s.definitions[int owner - 1].after = u16 r.reached
+        finish r b s (declaration b s p input n)
         continue
       }
       Print => {
@@ -536,10 +555,11 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
                 r.operand = op
               }
             }
-          } else push_task r Head n.a
+          }
           if missing_type b s p input head n.b then return "expected an explicit construction type"
           let first = arguments r b s p input head n.b
           push_task r Arguments first
+          if head.kind != parse.Name then push_task r Head n.a
         }
       }
       parse.Block => {
@@ -630,7 +650,6 @@ fn check r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.
       let target = int b.edges[int d.edge + j].target
       if s.definitions[target].mark != r.current then return "wrong source binding"
       b.edges[int d.edge + int s.definitions[target].position].written = u16 j
-      b.edges[int d.edge + j].after = s.definitions[target].after
       b.edges[int d.edge + j].roles = s.definitions[target].roles
     }
   }

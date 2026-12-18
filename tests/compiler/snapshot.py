@@ -243,6 +243,24 @@ fn cold x int = {{ let _ = key }}
 fn main = cold (warm ())
 """)
         yield "nested_calls", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}global key int = N63
+fn cold x int -> arr N0 byte = arr N0 byte
+fn main = {{ let _ = cold key }}
+""")
+        yield "signature_before_arguments", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}global key int = N63
+fn warm x int -> int = N0
+fn cold x int -> int = key
+fn main = {{ let _ = warm (cold (warm 1)) }}
+""")
+        yield "repeated_target", "probe.main", freeze(tree, "probe.main")
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}fn child x arr N63 byte = {{ }}
+fn main = {{ let _ = prog child }}
+""")
+        yield "named_signature", "probe.main", freeze(tree, "probe.main")
         # A call needs the signature directly, after main's own
         # declaration has unwound. All 64 constants fit.
         (tree / "probe.g").write_text(f"""const N0 int = 1

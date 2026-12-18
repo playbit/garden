@@ -3,15 +3,16 @@
 -- Within each member, target follows the stored name order.
 -- written maps first-reference order back to those offsets. Both
 -- orders have at most one edge per definition (at most 65535).
--- For a call, after is the number of written edges through its last
--- argument. The signature is needed first, the body waits for those uses.
+-- Calls completing after a given edge form a stack of one-based
+-- written offsets. Two nested calls may end at the same edge.
 type Edge = rec
   source u32,
   target u32,
   previous u32,
   roles byte,
   written u16,
-  after u16
+  calls u16,
+  previous_call u16
 
 -- A variant has its own declaration token, but references reach
 -- its owning type when computing source identity.
@@ -111,7 +112,7 @@ fn edges b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input -> str =
         previous = target.reverse
         s.definitions[j].reverse = u32 (b.edges.len + 1)
       } else if !lex.same hash target.hash then return "wrong source revision"
-      push b.edges Edge { u32 i, u32 j, previous, 0, 0, 0 }
+      push b.edges Edge { u32 i, u32 j, previous, 0, 0, 0, 0 }
       pos = pos + 33
     }
   }
