@@ -433,9 +433,48 @@ and a thread query during a 35-message namespace save.
 
 ## Keep a development Garden on this Mac
 
-For a disposable installation that boots the editable desktop, follow
-[Boot Home from a local G root](#boot-home-from-a-local-g-root).
-Keep existing development profiles on the binary boot.
+### Use an installed development desktop
+
+After `gmake`, run `./run.sh dev installed`. Start with `GARDEN_PROFILE`
+unset for a separate profile in `~/.garden-dev-installed`, or set it to a
+new directory outside the checkout. Keep existing profiles on their
+current boot. This command does not import a previous development disk.
+
+The first launch imports a copy of `src/`, starts `main` and `upstream`
+together, stages `sys.garden.main` and activates it. Setup waits for the
+desktop to confirm and the temporary VM to stop before publishing
+`disk.img`. Keep its private `build-cache.key` with it. The temporary
+installation reuses an existing key.
+
+Run the same command after a compatible rebuild. The installed system
+chooses what runs. Neither checkout changes nor edits to `main` or a
+draft select a new desktop. Use the [review and choice
+workflow](#boot-home-from-a-local-g-root) to change it. The shipped
+composition uses the external agent. An [optional model](#an-optional-model-on-the-installed-desktop)
+is a choice in the installed source. Both boots of this profile use 4096 MiB.
+
+```sh
+_build/garden roots -n dev-installed
+_build/garden halt -n dev-installed
+./run.sh dev installed checkout    # checkout binaries on the same disk
+_build/garden halt -n dev-installed
+./run.sh dev installed             # back to the selected system
+```
+
+Both commands accept `background=1`. Leave part of the window visible
+for Home to present its first frame, or use `offscreen=1` for tests.
+Wait for shutdown before restarting.
+An offline or fallback desktop can open without management access. If
+verification fails, check `_build/dev-installed.console`, halt any running
+instance, and restore the matching key and compatible build. The launcher
+never reinstalls over an existing disk. Only the link
+`_build/dev-installed.store.img` lives in the checkout.
+
+`python3 tests/dev-installed.py` exercises first launch, failure and
+retry, key reuse, unavailable compiler access and returning from the
+checkout. It uses a private copy of the runner and a disposable profile.
+
+### Use the checkout desktop
 
 After `gmake`, run `./run.sh dev`. Open Source in Home to edit a program.
 The first launch imports a copy of this checkout's `src/` before opening

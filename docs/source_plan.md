@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-**G4.** [Install the editable desktop](running.md#boot-home-from-a-local-g-root)
-on a disposable profile. [Next steps](#the-installed-development-garden)
+**G4.** [Install the editable desktop](running.md#use-an-installed-development-desktop)
+on a separate development profile. [Next steps](#the-installed-development-garden)
 [Shipped boot contract](source.md#staging-and-boot)
 
 ## Where it stands
@@ -337,8 +337,10 @@ the builder and all its cache entries disappear. Verify the first
 and rollback. Check the worker's actual digest and refusal of a
 sibling outside the caller's reach.
 
-**Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
-boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
+**Today.** `./run.sh dev` boots checkout binaries and bypasses the slots.
+[`./run.sh dev installed`](running.md#use-an-installed-development-desktop)
+seeds a separate profile once and reopens its selected system.
+A [verified desktop](running.md#boot-a-local-g-system)
 on confirmed current can [stage and choose a reviewed build](../tests/live-stage.py)
 while applications run. Home can [request local review](running.md#boot-a-local-g-system)
 of a commit on main. Today the operator approves preparation and selection
