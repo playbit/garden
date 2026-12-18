@@ -329,6 +329,21 @@ fn wire_bytes f ref Func, s ref Builder, p ref input.Program, op input.Op -> boo
 -- the task stack, outside the -64-type range of held results.
 fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let symbol = p.builtin[op.id]
+  if op.id == input.MAIL_VALID then return invoke f s symbol 1 BOOL
+  if op.id == input.MAIL_PADDED then {
+    let size = if op.imm == input.UNIT || layout.dynamic p.table op.imm then 0 else p.table.types[op.imm].size
+    put s (aggregate.literal f s size)
+    return invoke f s symbol 4 BOOL
+  }
+  if op.id == input.RECV_PACKET then {
+    let result = p.table.types[op.ty]
+    let packet = aggregate.slot f s result.size
+    put s (aggregate.address f s packet p.table.fields[result.first + 1].offset)
+    if !invoke f s symbol 2 BOOL then return false
+    aggregate.store_value f s packet (take s)
+    put s packet
+    return true
+  }
   if op.id == input.WAIT_TASK && p.table.types[op.ty].shape == 2 then {
     let ty = op.imm % input.TYPE_RADIX
     if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX) (-1) then return false

@@ -70,6 +70,8 @@ struct channel {
     uint32_t       start, capacity, head, count, stride, size, tail;
     int64_t        tx, rx;
     bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
+    uint32_t       prefix, full_kind;
+    bool           strict, malformed;
     uint64_t       saved;
     uint64_t       lo, hi;
     struct events* events;
@@ -1231,6 +1233,8 @@ static void channel_event(const struct sys_event* e) {
 }
 
 static int wire_recv(struct channel* ch, uint64_t* word) {
+    if (ch->strict && ch->malformed)
+        return 0;
     notices();
     (void)pulls(); /* An earlier waiter receives first. */
     if (ch->rx && !ch->stored && !ch->closed && !ch->credit) {
@@ -2396,6 +2400,36 @@ int64_t app_send_record(int64_t h, const uint8_t* src, uint32_t size, uint64_t l
     return app_send_packed(h, src, size, lo, hi, NULL, 0);
 }
 
+/* A counted receiver chooses either its complete record or exactly
+ * the fixed prefix, before the first message has been processed. */
+int64_t app_mail_padded(int64_t h, int64_t prefix, uint32_t kind, uint64_t size) {
+    struct channel* ch = channel_of(h, RX);
+    if (!ch || !ch->rx || ch->closed || prefix < 4 || (uint64_t)prefix >= size || size > SYS_MSG_MAX
+        || (ch->prefix && (ch->prefix != prefix || ch->full_kind != kind)))
+        return 0;
+    ch->prefix = (uint32_t)prefix;
+    ch->full_kind = kind;
+    return 1;
+}
+
+int64_t app_mail_valid(int64_t h) {
+    struct channel* ch = channel_of(h, RX);
+    cell_assert(ch != NULL);
+    ch->strict = true;
+    bool valid = !ch->malformed;
+    ch->malformed = false;
+    return valid;
+}
+
+static bool malformed(int64_t h) {
+    struct channel* ch = channel_of(h, RX);
+    ch->malformed = true;
+    if (!ch->strict)
+        return false;
+    while (match(h, NULL)) {}
+    return true;
+}
+
 static bool receive(int64_t h, struct sys_event* event) {
     struct channel* ch = channel_of(h, RX);
     cell_assert(ch && (ch->rx || ch->events));
@@ -2408,6 +2442,8 @@ static bool receive(int64_t h, struct sys_event* event) {
             *event = *selected[current];
         return me->accepted;
     }
+    if (ch->strict && ch->malformed)
+        return false;
     if (ch->rx && me->canceled && !ch->stored && !ch->closed && !ch->credit) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_CLOSED)
@@ -2442,6 +2478,35 @@ int64_t app_decode(
     const struct layout*,
     uint32_t);
 
+struct packet {
+    int64_t             size;
+    struct sys_cap_slot gift;
+    uint8_t             bytes[SYS_MSG_MAX];
+};
+
+int64_t app_recv_packet(int64_t h, struct packet* dst) {
+    struct channel*  ch = channel_of(h, RX);
+    struct sys_event e;
+    memset(dst, 0, sizeof *dst);
+    while (receive(h, &e)) {
+        if (ch->duplex && e.size <= SYS_MSG_MAX && e.ncaps <= 1
+            && (!e.ncaps || hcall(SYS_OP_MEM_MAP, e.caps[0], 0, 0, 0, 0, 0) >= 0))
+        {
+            dst->size = e.size;
+            if (e.ncaps) {
+                dst->gift.tag = 1;
+                dst->gift.handle = e.caps[0];
+            }
+            memcpy(dst->bytes, e.payload, e.size);
+            return 1;
+        }
+        retire(&e);
+        if (malformed(h))
+            break;
+    }
+    return 0;
+}
+
 int64_t app_recv_packed(
     int64_t              h,
     void*                dst,
@@ -2466,6 +2531,8 @@ int64_t app_recv_packed(
         if (!e.ncaps && app_decode(schema, len, e.payload, e.size, dst, size, table, type))
             return 1;
         retire(&e);
+        if (malformed(h))
+            break;
     }
     return 0;
 }
@@ -2485,6 +2552,20 @@ int64_t app_recv_typed(
     if (ch && ch->size)
         return app_fixed_recv(h, dst, size);
     while (receive(h, &e)) {
+        if (!ch->prefix)
+            ch->prefix = UINT32_MAX;
+        if (ch->prefix != UINT32_MAX) {
+            uint32_t kind = 0;
+            if (e.size >= sizeof kind)
+                memcpy(&kind, e.payload, sizeof kind);
+            if (kind != ch->full_kind) {
+                if (e.size == ch->prefix && e.size < size) {
+                    memset(e.payload + e.size, 0, size - e.size);
+                    e.size = size;
+                } else
+                    e.size = 0;
+            }
+        }
         int count = e.size == size ? record_fields(fields, lo, hi, e.payload, size, true) : -1;
         for (uint32_t i = 0; i < e.ncaps; ++i)
             if ((int64_t)e.caps[i] <= 0)
@@ -2493,6 +2574,8 @@ int64_t app_recv_typed(
             || (schema && !app_decode(schema, len, e.payload, e.size, dst, size, NULL, 0)))
         {
             retire(&e);
+            if (malformed(h))
+                break;
             continue;
         }
         for (int i = 0; i < count; ++i) {
@@ -2574,6 +2657,8 @@ int64_t app_recv_bytes(int64_t h, uint64_t* dst) {
     while (receive(h, &e)) {
         if (e.ncaps) {
             retire(&e);
+            if (malformed(h))
+                break;
             continue;
         }
         *dst = e.size;
@@ -2601,11 +2686,13 @@ int64_t app_send_array(
 int64_t app_recv_array(
     int64_t h, uint64_t* dst, uint32_t stride, const uint8_t* shape, uint32_t len) {
     while (app_recv_bytes(h, dst)) {
-        if (*dst % stride)
-            continue;
-        *dst /= stride;
-        if (app_check_array(dst, stride, shape, len))
-            return 1;
+        if (*dst % stride == 0) {
+            *dst /= stride;
+            if (app_check_array(dst, stride, shape, len))
+                return 1;
+        }
+        if (malformed(h))
+            break;
     }
     return 0;
 }

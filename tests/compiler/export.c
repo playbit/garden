@@ -230,7 +230,10 @@ enum intrinsic {
     REPLICA_WRITE,
     REPLICA_PUBLISH,
     REPLICA_USAGE,
-    REPLICA_ROOT
+    REPLICA_ROOT,
+    MAIL_PADDED,
+    MAIL_VALID,
+    RECV_PACKET
 };
 enum kind {
     UNIT,
@@ -476,6 +479,7 @@ static enum kind wire_type(struct writer* w, uint32_t t) {
         return ck->types[t].a == CAP_MEMORY || ck->types[t].a == CAP_SPACE
                     || ck->types[t].a == CAP_MAILBOX || ck->types[t].a == CAP_ANY
                     || ck->types[t].a == CAP_DISPLAY || ck->types[t].a == CAP_INPUT
+                    || ck->types[t].a == CAP_INSTANCE || ck->types[t].a == CAP_CLIPBOARD
                  ? CAP
                  : UNSUPPORTED;
     /* Passing opt cap Memory to opt cap Any preserves tag and payload. */
@@ -1509,7 +1513,8 @@ static bool record_roles(struct writer* w, uint32_t type, uint32_t* shape, bool*
                     || (field->kind == TY_CAP
                         && (field->a == CAP_MEMORY || field->a == CAP_SPACE
                             || field->a == CAP_MAILBOX || field->a == CAP_DISPLAY
-                            || field->a == CAP_INPUT))
+                            || field->a == CAP_INPUT || field->a == CAP_INSTANCE
+                            || field->a == CAP_CLIPBOARD))
                 ? 3
                 : 0;
         if (role) {
@@ -1524,6 +1529,25 @@ static bool record_roles(struct writer* w, uint32_t type, uint32_t* shape, bool*
     return true;
 }
 
+/* Packet is the typed view of one duplex delivery, not a 4024-byte
+ * message. Its three fields are filled directly by the receiver. */
+static bool packet_message(struct checker* ck, uint32_t type) {
+    if (ck->types[type].kind != TY_REC || ck->types[type].a != names_full(ck, "std.mailbox.Packet"))
+        return false;
+    uint32_t memory = type_new(ck, TY_CAP, CAP_MEMORY, 0);
+    uint32_t expected[] = {
+        TY_INT, type_new(ck, TY_OPT, memory, 0), type_new(ck, TY_FIX, TY_BYTE, SYS_MSG_MAX)
+    };
+    const char* names[] = { "size", "gift", "bytes" };
+    uint32_t    f = fields(ck, type);
+    for (uint32_t i = 0; i < 3; ++i) {
+        if (!f || !tok_is(ck, ck->u->nodes[f].tok, names[i]) || field_type(ck, f) != expected[i])
+            return false;
+        f = ck->u->nodes[f].next;
+    }
+    return !f;
+}
+
 /* Fixed records can carry single handles and optional handles.
  * Their two-bit roles are in declaration order. No shape information
  * from the message selects a position to import into. */
@@ -1533,6 +1557,8 @@ static bool record_message(
     struct checker*     ck = w->ck;
     const struct tinfo* info = tinfo_get(w->st, type, 0);
     bool                packed = send && slice_message(w->st, type);
+    if (!send && info->size > SYS_MSG_MAX && packet_message(ck, type))
+        return record(w, e, BUILTIN, result, RECV_PACKET, wire_type(w, type));
     if (info->size > SYS_MSG_MAX || (info->any_link && !fixed_message(w, type))
         || (!packed && (info->shape != SH_FIXED || info->has_ref || info->has_slice)))
         return false;
@@ -1797,6 +1823,23 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         uint32_t header = nodes[e->b].next;
         return read_base(w, e->b) && value(w, header, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
             && record(w, e, BUILTIN, type, MAIL_OFFER, 2);
+    }
+    if (!strcmp(name, "std.mailbox.padded")) {
+        uint32_t  reader = type_through(ck, ck->ntype[e->b]);
+        uint32_t  elem = ck->types[reader].a;
+        uint32_t  prefix = nodes[e->b].next;
+        enum kind payload = ck->types[elem].kind == TY_REC ? wire_type(w, elem) : UNIT;
+        return read_base(w, e->b) && expression(w, prefix) && expression(w, nodes[prefix].next)
+            && record(w, e, BUILTIN, type, MAIL_PADDED, payload);
+    }
+    if (!strcmp(name, "std.mailbox.valid"))
+        return read_base(w, e->b) && record(w, e, BUILTIN, type, MAIL_VALID, 1);
+    if (!strcmp(name, "std.mailbox.packets")) {
+        uint32_t def = names_full(ck, "std.mailbox.Packet");
+        if (!def || !packet_message(ck, type_of_def(ck, def)))
+            return false;
+        return expression(w, e->b) && transfer(w, e->b)
+            && record(w, e, BUILTIN, type, SPLIT_MAILBOX, 1);
     }
     if (sys_at(b)->special == SB_SPLIT) {
         uint32_t port = e->b;

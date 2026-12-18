@@ -9,6 +9,7 @@ import vault
 
 ROOT = "tests.prog_spawn.main"
 PEERS = ("src.tests.ask.main", "src.tests.answer.main")
+COUNTED = ("src.tests.compiler.counted.main", "src.tests.compiler.packets.main")
 LINKS = ("src.tests.compiler.link_peer.main", "lang.build_link_arr")
 MAILBOX = "lang.build_peer"
 GRANTS = ("src.tests.compiler.grants.main", "src.tests.compiler.grant_reader.main")
@@ -36,7 +37,7 @@ OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
 DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
-CASES = DEPENDENCIES | {COMPOSITOR, FRAMEBUFFER, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
+CASES = DEPENDENCIES | {COMPOSITOR, FRAMEBUFFER, *COUNTED, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 CASES.update(vault.CASES)
 
@@ -176,7 +177,7 @@ def services(directory, versions):
     # Every answer arrives on a fresh channel attached to its request.
     # The grant probe instead receives both ends in optional fields.
     # The symmetric Mailbox test splits one duplex cap per cell.
-    for names in (PEERS, GRANTS, WIDE, (MAILBOX, MAILBOX), *((sender, MESSAGES) for sender in SENDERS)):
+    for names in (PEERS, GRANTS, WIDE, COUNTED, (MAILBOX, MAILBOX), *((sender, MESSAGES) for sender in SENDERS)):
         expected = []
         if names[0] == MAILBOX:
             expected = ["ack 1", "ack 1"]
@@ -205,7 +206,7 @@ def services(directory, versions):
                     continue
                 assert ": fault:" not in log and "bedrock: boot channel:" in log, log[-1600:]
                 assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
-                lines = re.findall(r"^(?:(?:ask|answer|grants|last grant): .*|ack .*|nack|closed)$", log, re.M)
+                lines = re.findall(r"^(?:(?:ask|answer|counted|grants|last grant): .*|ack .*|nack|closed)$", log, re.M)
                 assert lines == expected, (paths, lines)
                 print("typed boot peers", *paths, flush=True)
 
