@@ -82,11 +82,11 @@ fn button p ref revision.Page = {
     if look.button 18 "Show Trial" false then {
       if owns slot && files.sheets[slot].scene != 0 then frame.open (frame.SHEET - slot) else interrupted ()
     }
-  } else if !preparing () && !files.busy && look.button 18 "Try Privately..." true then revision.ask p revision.Testing
+  } else if !preparing () && files.ready () && look.button 18 "Try Privately..." true then revision.ask p revision.Testing
 }
 
 fn choose p ref revision.Page, entry arr 32 byte = {
-  if preparing () || files.busy || file != 0 || modal () then return revision.tell p "Finish the current operation before starting a trial."
+  if preparing () || !files.ready () || file != 0 || modal () then return revision.tell p "Finish the current operation before starting a trial."
   branch = p.branch
   hash = entry
   origin = files.Entry { id = p.file }

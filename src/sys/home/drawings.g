@@ -9,6 +9,31 @@ type Disk = rec id arr 16 byte, next int
 
 persist disk Disk
 
+-- A display index, never a file selection. Restore only the labels and
+-- identities needed to browse until the private volume answers.
+type Label = rec id int, desktop bool, name buffer 255 byte
+
+type Index = rec volume arr 16 byte, items buffer files.LIMIT Label
+
+persist index Index
+
+fn remember = {
+  var same = std.ap.equal index.volume disk.id && index.items.len == files.catalog.len
+  if same then for i in 0..files.catalog.len {
+    let r = ref files.catalog[i]
+    let item = ref index.items[i]
+    if item.id != r.id || item.desktop != r.desktop || !data.same item.name r.name then {
+      same = false
+      break
+    }
+  }
+  if same then return
+  index.volume = disk.id
+  trim index.items
+  for r in files.catalog { push index.items Label { r.id, r.desktop, r.name } }
+  commit index
+}
+
 fn mount -> opt std.fs.Root = {
   var epoch = arr 16 byte
   if !randombytes epoch then return None
@@ -65,6 +90,12 @@ fn workspace boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, rea
   files.requests = Some requests
   files.answers = Some answers
   files.source = sourceof sketch.window.main
+  files.opening = true
+  if disk.next != 0 && std.ap.equal disk.id index.volume then {
+    for r in index.items {
+      push files.rows files.Entry { id = r.id, desktop = r.desktop, name = r.name }
+    }
+  }
   let _ = spawn coro work actions notify out
   local boot messages ready display model
 }
@@ -83,9 +114,11 @@ fn resolve hash arr 32 byte -> opt files.Binding = {
 
 fn work actions rchan files.Action, notify wchan files.Answer, out wchan std.scene.host.Boot = {
   if let mounted = mount () then {
+    files.stage = files.Connecting
     var root = mounted
     let status, access = std.fs.session (ref root)
     if let session = access then {
+      files.stage = files.Reading
       serve actions notify out (ref root) session
       return
     }
@@ -444,6 +477,7 @@ fn refresh s ref std.fs.Session -> std.fs.Status = {
       row.combined = true
     }
   }
+  remember ()
   files.catalogvalid = true
   std.fs.Ok
 }

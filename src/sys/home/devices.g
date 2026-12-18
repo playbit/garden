@@ -73,6 +73,7 @@ fn state i int -> Availability = {
 }
 
 fn label i int -> str = {
+  if files.opening && files.busy then return "Checking..."
   if i < 0 || !files.listed then return "Unavailable"
   if files.rows[i].conflict then return "Needs review"
   match state i {
@@ -95,6 +96,7 @@ fn keep i int = {
 }
 
 fn summary -> buffer 64 byte = {
+  if files.opening && files.busy then return look.words "Checking..."
   if !files.listed then return look.words "Unavailable"
   let count = files.split ()
   if count == 0 then return look.words "No drawings"

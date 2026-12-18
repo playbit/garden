@@ -238,7 +238,11 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       if frames == 1 then print "home: on screen\n"
     } else {
       select {
-        until (cell.deadline ()) => cell.poll ()
+        until (files.deadline ()) => {
+          let now = monotime ()
+          if let t = cell.deadline () then { if t <= now then cell.poll () }
+          if let t = files.tick then { if t <= now then files.updateclock () }
+        }
         recv w.inbox m => std.ui.handle (try m)
         recv files.answers result => files.answer result
         recv trial.results result => trial.ready result

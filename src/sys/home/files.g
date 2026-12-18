@@ -21,6 +21,33 @@ const LIMIT int = 128
 -- reply so every visible entry has its measured label.
 global catalogvalid bool
 
+type Stage = enum#u32 Starting#0 | Connecting#1 | Reading#2
+
+global stage Stage
+global opening bool
+global began MonoTime
+global tick opt MonoTime
+
+fn deadline -> opt MonoTime = {
+  let log = cell.deadline ()
+  if let t = tick then {
+    if let other = log then { if other < t then return Some other }
+    return Some t
+  }
+  log
+}
+
+fn updateclock = {
+  tick = Some (monotime () + 1sec)
+  std.ui.again ()
+}
+
+-- Navigation is safe during the initial listing. File commands need
+-- the live catalog and the worker's single request slot.
+fn locked -> bool = busy && !opening
+
+fn ready -> bool = !busy && !opening
+
 global listed bool
 global catalog buffer LIMIT Entry
 global rows buffer LIMIT Entry
@@ -145,8 +172,23 @@ fn trialrequest action Action = {
   dispatch action
 }
 
+fn measure = {
+  most = 1
+  for i in 0..rows.len {
+    var r = std.ui.latin.shaperun rows[i].name (std.ui.latin.medium ())
+    let cost = panel.packets r 0 r.glyphs.len
+    shorten[i] = cost > NAMEPACKETS || rows[i].name.len > 96
+    most = look.max most (look.min cost NAMEPACKETS)
+  }
+}
+
 fn ask pane ref Browser, action Action = {
-  if busy then return
+  if busy || opening && action != Browse then return
+  if opening then {
+    measure ()
+    began = monotime ()
+    updateclock ()
+  }
   requester = pane.window
   offer = None
   if action != Close then working = current pane
@@ -221,13 +263,10 @@ fn done result opt std.fs.Status = {
   rows = catalog
   listed = catalogvalid
   devices.refresh ()
-  most = 1
-  for i in 0..rows.len {
-    var r = ui.latin.shaperun rows[i].name (ui.latin.medium ())
-    let cost = panel.packets r 0 r.glyphs.len
-    shorten[i] = cost > NAMEPACKETS || rows[i].name.len > 96
-    most = look.max most (look.min cost NAMEPACKETS)
-  }
+  measure ()
+  tick = None
+  let initial = opening
+  if listed then opening = false
   if let r = result then status = r else {
     status = fs.Offline
     answers = None
@@ -265,6 +304,7 @@ fn done result opt std.fs.Status = {
     }
     if pane.place.id > 0 && findfile pane.place.id < 0 then reveal pane DRAWINGS
   }
+  if initial then return ui.again ()
   if status != fs.Ok || pending == Alias || pending == Browse || pending == Retry then frame.open pane.window else if pending != Close && working >= 0 then frame.open (frame.SHEET - working)
   ui.again ()
 }
@@ -280,7 +320,7 @@ fn checkeditors = {
 }
 
 fn edit pane ref Browser, action Action, name str = {
-  if busy || pane.editing != Browse then return
+  if !ready () || pane.editing != Browse then return
   frame.open pane.window
   if requester == pane.window then {
     offer = None
@@ -320,7 +360,7 @@ fn button key int, text str, icon std.ui.icons.Icon, primary bool -> bool = {
     ui.icon icon primary
     ui.label text (look.ink primary) 12 false
   }
-  p.clicked && !busy
+  p.clicked && !locked ()
 }
 
 -- Across three windows, reserve up to 48 outline rows and 24 directory
@@ -375,7 +415,7 @@ fn browser pane ref Browser, w int, h int = {
   pane.height = h
   let width = if w >= 720 then 247 else if w >= 620 then 216 else if w >= 560 then 202 else 166
   let show = !pane.hidden && w >= 480
-  if frame.front () == pane.window && pane.editing == Browse && !busy && !dialog () then keyboard pane
+  if frame.front () == pane.window && pane.editing == Browse && !locked () && !dialog () then keyboard pane
   ui.box { row = true, w = ui.FILL, h = ui.FILL } {
     if show then {
       sidebar pane width
@@ -421,12 +461,30 @@ fn feedback pane ref Browser = {
     }
     return
   }
-  if status != fs.Ok || unsaved pane then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
+  if !opening && (status != fs.Ok || unsaved pane) then ui.box { w = ui.FILL, padx = 10, pady = 8, gap = 6, color = look.WHITE } {
     ui.para (error pane) look.BLACK
     if unsaved pane && button 11 "Retry Save" icons.Reload false then ask pane Retry
   }
+  if opening then {
+    ui.box { w = ui.FILL, row = true, padx = 14, h = 42, gap = 8, across = ui.Center, color = look.PAPER } {
+      ui.icon icons.DiskDrive false
+      if busy then {
+        caption (match stage {
+          Starting => "Starting local file service..."
+          Connecting => "Opening Personal..."
+          Reading => "Checking drawings and aliases..."
+        }) look.BLACK
+        let seconds = (monotime () - began) / 1sec
+        if seconds > 0 then ui.label (look.num2 seconds " s") look.GREY 11 false
+      } else {
+        caption (if requests then "Could not list Personal" else "Restart Home to reconnect to Personal") look.BLACK
+        if requests then { if button 58 "Try Again" icons.Reload false then ask pane Browse }
+      }
+    }
+    return
+  }
   if busy then ui.box { padx = 10, pady = 12 } {
-    ui.text (if pending == Browse then "Reading files..." else if pending == Close || pending == Retry then "Saving..." else if pending == Create then "Creating drawing..." else if pending == Review then "Comparing saves..." else if pending == Keep then "Saving both drawings..." else "Opening...") look.BLACK
+    ui.text (if pending == Browse then "Refreshing Personal..." else if pending == Open then "Preparing drawing..." else if pending == Close || pending == Retry then "Saving..." else if pending == Create then "Creating drawing..." else if pending == Review then "Comparing saves..." else if pending == Keep then "Saving both drawings..." else "Opening...") look.BLACK
   }
 }
 
@@ -648,7 +706,7 @@ fn showplace pane ref Browser, target Place = {
 }
 
 fn visit pane ref Browser, root int, id int = {
-  if busy || pane.editing != Browse || root == pane.place.root && id == pane.place.id then return
+  if locked () || pane.editing != Browse || root == pane.place.root && id == pane.place.id then return
   pane.history[pane.cursor] = pane.place
   if pane.cursor == pane.history.len - 1 then {
     for i in 1..pane.history.len { pane.history[i - 1] = pane.history[i] }
@@ -658,7 +716,7 @@ fn visit pane ref Browser, root int, id int = {
 }
 
 fn travel pane ref Browser, step int = {
-  if busy || pane.editing != Browse || pane.cursor + step < 0 || pane.cursor + step > pane.last then return
+  if locked () || pane.editing != Browse || pane.cursor + step < 0 || pane.cursor + step > pane.last then return
   pane.history[pane.cursor] = pane.place
   pane.cursor = pane.cursor + step
   showplace pane pane.history[pane.cursor]
@@ -671,13 +729,14 @@ fn up pane ref Browser = {
 }
 
 fn activate pane ref Browser = {
-  if busy || pane.editing != Browse then return
+  if locked () || pane.editing != Browse then return
   let id = pane.place.id
   if folder id then {
     expand pane id
     visit pane id id
     std.ui.again ()
   } else if id > 0 then {
+    if !ready () then return
     let i = findfile id
     if i < 0 then return
     let t = original id
@@ -694,7 +753,7 @@ fn activate pane ref Browser = {
 }
 
 fn disclose pane ref Browser, id int = {
-  if !folder id || busy || pane.editing != Browse then return
+  if !folder id || locked () || pane.editing != Browse then return
   if expanded pane id && depth pane.place.id id > 0 then reveal pane id
   pane.toggled[-id] = !pane.toggled[-id]
   std.ui.again ()
@@ -815,7 +874,7 @@ fn sidebar pane ref Browser, width int = {
             ui.rect { w = 6, h = 6, radius = 3, color = (if active then 0x3C0039D83C0034AB else 0x3C00305733A1201C) }
           }
         } else caption (title id) ink
-        if id == SESSIONS then ui.label (look.num "" (split ())) (if active then look.WHITE else look.GREY) 11 false
+        if id == SESSIONS && !opening then ui.label (look.num "" (split ())) (if active then look.WHITE else look.GREY) 11 false
         ui.rect { w = 9 }
       }
       if p.clicked then reveal pane id
@@ -851,7 +910,10 @@ fn link pane ref Browser, id int, note str, value str = {
 fn empty pane ref Browser, desktop bool = {
   use std.ui
   ui.box { w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, gap = 16, clip = true } {
-    if !busy && desktop then {
+    if opening then {
+      largeicon ui.icons.Volume
+      heading (if busy then "Opening Personal" else "Personal unavailable")
+    } else if !busy && desktop then {
       largeicon ui.icons.Display
       heading "No aliases yet"
       ui.label "Make an alias from an open drawing." look.GREY 12 false
@@ -866,6 +928,7 @@ fn empty pane ref Browser, desktop bool = {
 }
 
 fn info id int -> str = {
+  if opening then return "Last seen"
   let i = attached id
   let row = findfile id
   if row >= 0 && rows[row].conflict then return "Needs review"
@@ -883,6 +946,9 @@ fn gallery pane ref Browser, w int = {
       heading "Drawings"
       ui.rect { w = ui.FILL }
       ui.label "Personal  /  Drawings" look.GREY 11 false
+    }
+    if opening && n == 0 then {
+      ui.para (if busy then "Home is opening Personal on this computer. Your drawings will appear here." else "Home could not check your local drawings.") look.GREY
     }
     let side = ui.min 228 ((w - 56) / 2)
     ui.box { w = ui.FILL, row = true, gap = 16 } {
@@ -903,9 +969,16 @@ fn gallery pane ref Browser, w int = {
     if n > 2 then link pane DRAWINGS "" (look.num2 n " drawings")
   }
   rule ()
+  if opening && n == 0 then {
+    ui.box { w = ui.FILL, padx = 12, pady = 12 } {
+      link pane PROGRAMS "Sketch and installed versions" ""
+      link pane SOURCES "Private branches" ""
+    }
+    rule ()
+  }
   ui.box { w = ui.FILL, padx = 12, pady = 12 } {
     link pane PERSONAL "File Systems" "Local"
-    link pane DESKTOP "Aliases" (look.num "" (rows.len - n))
+    link pane DESKTOP "Aliases" (if opening then look.words "" else look.num "" (rows.len - n))
   }
   rule ()
   ui.box { w = ui.FILL, padx = 12, pady = 12 } {
@@ -1018,7 +1091,7 @@ fn directory pane ref Browser, id int = {
   let n = if desktop then rows.len - start else split ()
   ui.box { row = true, w = ui.FILL, h = 46, padx = 20, across = ui.Center } {
     caption (if desktop then "Personal   /   Desktop" else "Personal   /   Drawings") look.BLACK
-    ui.label (look.num2 n (if n == 1 then " item" else " items")) look.GREY 11 false
+    if !opening then ui.label (look.num2 n (if n == 1 then " item" else " items")) look.GREY 11 false
   }
   rule ()
   if n == 0 then empty pane desktop else ui.list 30 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 12, pady = 6 } n (2 * rowheight pane.height) { j =>
@@ -1049,8 +1122,8 @@ fn category pane ref Browser, id int = {
   use std.ui
   ui.box { w = ui.FILL, padx = 12, pady = 12 } {
     if id == SYSTEMS then link pane PERSONAL (devices.summary ()) "Local" else if id == PERSONAL then {
-      link pane DRAWINGS "Sessions" (look.num "" (split ()))
-      link pane DESKTOP "Aliases" (look.num "" (rows.len - split ()))
+      link pane DRAWINGS "Sessions" (if opening then look.words "" else look.num "" (split ()))
+      link pane DESKTOP "Aliases" (if opening then look.words "" else look.num "" (rows.len - split ()))
     } else if id == INSTANCES then devices.instances pane else if id == LOCAL then {
       data.wantcells ()
       link pane CELLS "Inspect a cell" (look.num "" data.ncells)
@@ -1073,7 +1146,7 @@ fn category pane ref Browser, id int = {
         look.kv "Volume" "Personal" 100 look.GREY
         look.kv "Device" "This computer" 100 look.GREY
         link pane DEVICES "Offline drawings" ""
-        if button 43 "Refresh Files" ui.icons.Reload false then ask pane Browse
+        if !busy && button 43 "Refresh Files" ui.icons.Reload false then ask pane Browse
       }
     }
   }
@@ -1123,24 +1196,27 @@ fn detail pane ref Browser, w int = {
   ui.box { row = true, w = ui.FILL, h = 40, padx = 16, gap = 8, across = ui.Center } {
     ui.icon (symbol pane id) false
     if i >= 0 then filename i look.BLACK else ui.cuttitle (if id == SKETCH then "Programs   /   Sketch" else title id) look.BLACK ui.Start
-    if pane.editing == Browse && !busy && pane.window != frame.FILES then {
+    if pane.editing == Browse && ready () && pane.window != frame.FILES then {
       if button 48 (homecommand ()) ui.icons.ArrowNorthEast true then home id
-    } else if pane.editing == Browse && !busy && (id == DEVICES || id == OFFLINE) then {
+    } else if pane.editing == Browse && ready () && (id == DEVICES || id == OFFLINE) then {
       if button 57 "Check Again" ui.icons.Reload false then {
         if listed then devices.refresh () else ask pane Browse
       }
-    } else if pane.editing == Browse && !busy && i >= 0 then {
+    } else if pane.editing == Browse && ready () && i >= 0 then {
       if button 49 "Open in New Window" ui.icons.Window false then separate pane
-    } else if pane.editing == Browse && !busy && (id == SKETCH || (id == DRAWINGS || id == SESSIONS || id == GARDEN) && split () > 0) then newdrawing pane
+    } else if pane.editing == Browse && ready () && (id == SKETCH || (id == DRAWINGS || id == SESSIONS || id == GARDEN) && split () > 0) then newdrawing pane
   }
   ui.key (itemkey id)
   ui.box { w = ui.FILL, h = ui.FILL, color = look.WHITE, clip = true } {
-    if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == GARDEN && split () == 0 then empty pane false else if id == CELLS then livecells () else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
-      if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 then session pane i w else category pane id
+    if id == DRAWINGS || id == DESKTOP || id == SESSIONS then directory pane id else if id == OFFLINE then devices.drawings pane else if id == GARDEN && !opening && split () == 0 then empty pane false else if id == CELLS then livecells () else ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
+      if id == GARDEN then gallery pane w else if id == DEVICES then devices.overview pane else if i >= 0 && opening then ui.box { w = ui.FILL, pad = 20, gap = 10 } {
+        heading (if rows[i].desktop then "Alias" else "Drawing")
+        ui.para (if busy then "Shown from your last visit. You can open it once Home checks Personal." else "Shown from your last visit. Home could not check this file.") look.GREY
+      } else if i >= 0 then session pane i w else category pane id
     }
   }
   if requester == pane.window then if offer then return
-  if pane.editing == Browse && !busy && !unsaved pane then footer pane id i w
+  if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
 }
 
 -- A comparison is pinned to the complete filesystem selection.

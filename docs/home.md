@@ -1358,6 +1358,12 @@ Drawings and Desktop are directories on that volume, with room in this
 browser for 128 entries together. This entry can be replaced by a G
 launcher with a grant to an existing volume when one is available.
 
+While the local file service starts, Home shows its current step and
+elapsed time. Programs, Sources and the rest of the outline are browsable.
+After a complete listing Home remembers names, folder membership and file
+IDs for this volume. Those labels appear on the next start. Home waits for
+the live listing before offering file actions or reporting availability.
+
 Up to three file browsers share a catalog in Home's scene. Each owns
 its root, selection, outline, sidebar visibility, name field and 32
 visits. A visit records both the root and the selection. Widening the

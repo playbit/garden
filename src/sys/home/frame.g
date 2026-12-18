@@ -459,7 +459,7 @@ fn commands which int, id int = {
     }
     if id != NONE && command 4 "Close Window" then close id
   } else if which == 3 && id <= SHEET then {
-    if !files.busy && pane.editing == files.Browse then {
+    if files.ready () && pane.editing == files.Browse then {
       if command 1 "New Drawing..." then files.edit pane files.Create ""
       if trial.owns (SHEET - id) then {
         if command 2 "Show Branch" then revision.reopen trial.branch
@@ -472,13 +472,13 @@ fn commands which int, id int = {
     if command 4 "Show Source" then revision.show files.sheets[SHEET - id].entry files.sheets[SHEET - id].original
     if command 3 "Close View" then close id
   } else if which == 3 then {
-    if !files.busy && pane.editing == files.Browse && command 1 "New Drawing..." then files.edit pane files.Create ""
-    if !files.busy && pane.editing == files.Browse then {
+    if files.ready () && pane.editing == files.Browse && command 1 "New Drawing..." then files.edit pane files.Create ""
+    if files.ready () && pane.editing == files.Browse then {
       if (files.folder pane.place.id || pane.place.id > 0) && command 2 "Open" then files.activate pane
       if command 7 "Open in New Window" then files.separate pane
       if id != FILES && command 8 (files.homecommand ()) then files.home pane.place.id
     }
-    if !files.busy && pane.editing == files.Browse && pane.place.id > 0 then {
+    if files.ready () && pane.editing == files.Browse && pane.place.id > 0 then {
       if files.current pane >= 0 then {
         let row = files.rows[files.findfile pane.place.id]
         if command 4 "Rename..." then files.edit pane files.Rename row.name
