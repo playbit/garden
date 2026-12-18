@@ -4,9 +4,10 @@
 [Original experiment](native-returns.md)
 
 **Adopt sharing above 16 bytes.** The four prebuilt desktop programs
-save 87,568 bytes. The upper end of the 95% interval for the change
-in median time to Sketch's first canvas was +4.85%, within the 10%
-execution budget.
+save 87,568 bytes on the original revision and 88,864 bytes
+[after integration](#integration-with-main). The upper 95% interval
+endpoints for the change in Sketch's median time were +4.85% and
++3.69% respectively, within the 10% execution budget.
 
 ## What changed
 
@@ -136,10 +137,48 @@ bytes. These file sizes do not measure resident memory or network
 traffic. The historical N7 Home used the retired `std.instance.publish`
 and no longer exports. Both arms use current source.
 
+## Integration with main
+
+Repeat the same procedure on the merged branch with main at `91fd235f`
+(`src` tree `cc011eb76a25ff3e7c197cca10e3d9bf829ac477` before this
+change). This includes first-use icons, shared WebGPU padding and
+generated assets. Keep the two campaigns separate. The measured emitter
+is identical. Both arms use the new applications and SDK.
+
+The desktop total goes from 2,694,128 to 2,605,264 bytes, saving
+**88,864 bytes**. Home goes from 1,887,792 to 1,821,344 (−66,448),
+Sketch from 439,296 to 424,784 (−14,512) and Compositor from 851,728
+to 816,816 (−34,912). The other file sizes in the table above are
+unchanged. The test compiler goes from 464,428 to 464,588 bytes.
+
+| Workload | Control | Shared | Median change | Paired difference |
+|---|---:|---:|---:|---:|
+| Sketch canvas, ms | 40.83 (27.81–79.78) | 39.99 (27.21–66.82) | −2.06% | −0.34 |
+| Home, ms | 470.16 (433.32–545.32) | 470.59 (428.82–616.27) | +0.09% | −1.35 |
+| Compile Hello, ms | 3.36 (3.18–3.95) | 3.27 (3.02–4.03) | −2.57% | −0.12 |
+| Compile QUIC, ms | 96.58 (94.77–101.54) | 94.74 (93.54–99.62) | −1.91% | −1.24 |
+| Compile Sketch, ms | 86.61 (84.46–91.68) | 85.44 (83.61–90.25) | −1.34% | −1.12 |
+| Compile Home, ms | 457.63 (450.03–481.13) | 452.85 (445.10–473.68) | −1.04% | −6.37 |
+| Hello sync, ns/op | 1,104 (1,100–1,188) | 1,106 (1,100–1,152) | +0.18% | +1.5 |
+| Hello batch, ns/op | 5 (5–6) | 5 (5–7) | 0% | 0 |
+| Four exits, ns/call | 1.383 (1.259–1.560) | 1.395 (1.252–1.520) | +0.88% | +0.079 |
+| QUIC batch 1, ms | 305.74 (295.62–326.00) | 315.40 (305.60–387.37) | +3.16% | +13.23 |
+| QUIC batch 8, ms | 284.46 (274.77–304.69) | 295.24 (283.92–361.89) | +3.79% | +11.70 |
+
+In 320 completed pairs the 95% intervals were −9.77% to +3.69% for
+Sketch and −0.50% to +0.48% for Home. One candidate missed the CLI
+deadline at pair 43. We repeated both arms. Using the original control
+and ranking the missed launch last instead leaves the upper bound at
++3.69%. The other workloads used 20 pairs each. **QUIC shows a cost**
+with intervals of +2.01% to +5.54% and +0.66% to +6.25% respectively.
+Both remain below the 10% budget. Compilation includes transport to
+two separate VMs, so small differences cannot be assigned to encoding
+alone.
+
 ## Reproduce
 
-Use a fresh worktree with the history of `89ae5903` (baseline `src` tree
-`fcdd050172457624f5a92e43a5896db5bea93dfa`). The control replaces only
+Use a fresh worktree at `d222509e` with the history of `89ae5903` (baseline `src` tree
+`fcdd050172457624f5a92e43a5896db5bea93dfa`). For the integration run use the merged branch. The control replaces only
 the emitter in a copy of the tree with that revision's file. The
 candidate is the ordinary compiler test cell. Run the scripts serially
 from the root with assertions enabled. Use the [native suite

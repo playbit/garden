@@ -931,9 +931,11 @@ exit, a stale reply, failed replacement and exit before boot readiness. Add
 `--native` to [verify the clipboard device](clipboard.md) with an isolated
 pasteboard. `python3 tests/boot-source.py` exercises
 compiler-free restart and fallback to good. Run `python3 tests/boot-assets.py`
-to stage a root whose child needs a new public blob. It builds a disposable
-archive without the compiler or system catalog, forces collection, returns
-offline and removes the retained catalog on a copy to check refusal.
+to stage a root and child that share a font. Only the child needs the
+panel blob. The test changes icon ink and a Unicode line class independently.
+After collection, both first cells boot with a loader that omits the compiler
+and system catalog. The test checks G fallback to good, C return to previous
+and refusal after removing a retained catalog on a disposable copy.
 
 ### Boot a shared G system
 
@@ -1486,6 +1488,10 @@ for a keyboard and pointer walkthrough with screenshots. The walkthrough
 moves `main`, opens the saved program from a drawing, then edits
 `sketch.client.radius` in a private branch. It checks the starting hash,
 switches windows mid-edit and verifies the two definitions separately.
+It runs the private pen beside the open drawing, draws in the trial,
+discards it and compares the original pixels. Use a normal boot with
+the build port for trials. Preloading programs with `prog0=` disables
+preparation on the Mac runner.
 The ordinary offline guest has no font origin. **Keep Offline** must report the missing
 assets and leave the open drawing alone. To test successful installation
 through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)

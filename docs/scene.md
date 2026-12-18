@@ -889,27 +889,87 @@ the protocol library so clients need no host implementation.
 
 ### Icons on first use
 
-Today [`windowon`](../src/std/ui.g) expands, hashes and sends the
-[icon atlas](../src/std/ui/icons.g) on every remote window open.
-Home constructs it locally. The black and white tiles occupy 2.5 MiB
-of RGBA8 pixels. The [scene store](../src/std/scene/store.g) can
-reuse a matching resource after verification. That still leaves the
-client's work and the host's hash check on the opening path.
+The first [`ui.icon`](../src/std/ui.g) in a window description builds
+the [atlas](../src/std/ui/icons.g) as one ordinary image. The kit keeps
+its name for the connection. Repeating the description, changing ink
+or removing and restoring an icon uses that same name. A program with
+no reachable icon call omits the builder and its data. A reachable
+call that never runs costs no atlas allocation or transfer.
 
-**Target.** Let the first use of `ui.icon` acquire the ordinary image
-resource. Make it available before the first referencing frame, once
-per connection, including when layout repeats or the ring fills.
-A program with no reachable `ui.icon` call should omit the atlas
-builder and its [compressed blob](shared-code.md#generated-data).
-Check compiled dependencies separately from observed resource traffic.
+For example, a File icon first described in frame five needs its
+64×64 tile even if the ring fills halfway through that frame.
 
-Keep the public icon call and scene protocol. Use the same ownership
-rule for local Home and remote clients. Remove the startup hash argument
-and special handoff when their callers move. Exercise an icon-free window,
-a first icon after several frames, repeated use, replacement and release.
-Compare pixels at several scales, first frame time, allocation and bytes
-sent. A [vector icon](../src/tests/ui_assets.g) can already use outline
-coverage when the original artwork supplies a path.
+```mermaid
+flowchart LR
+    I[File icon] -->|First use| A[RGBA8 image and hash]
+    A -->|Remote| S[Send resource before writing the ring]
+    A -->|Local Home| H[Install resource before applying nodes]
+    S --> P[Image paint names the hash]
+    H --> P
+    I -->|Later uses| P
+```
+
+The remote scene receives the resource before any present that can
+drain the ring. Home's display coroutine takes the image from the same
+description as the nodes. The kit drops its Memory handle when the
+final frame is acknowledged. The scene holds the image until the
+client goes away. [First-frame and first-icon measurements](measurements/ui-icons.md)
+
+### Outline collections
+
+**M4 target.** Draw [standard and custom icons](home.md#icons-as-outlines)
+through the same [contour painter](../src/std/paint.g) as text. Text
+keeps its shaping, metrics and weight selection. The compositor knows
+only outlines, their placement and ink. Start with a separate texture
+for a collection. Consider sharing the glyph cache only if alternating
+labels and icons measurably hurts batching.
+
+Keep the first-use and lifetime rules above. Today's
+[host](../src/std/scene/host.g) counts each sender's retained objects
+against [192 slots](../src/std/scene/store.g), even for identical content.
+Three clients sending 71 resources each would need 213 slots. Send one
+collection per connection that uses the set. A single drawing is a
+collection of one.
+
+Run three experiments independently. Exchange an ordered sequence of
+shapes with a design box, padded bounds and the words returned by
+[`outline.prepare`](../src/std/outline.g) for each. Names and logical
+placement belong to the kit. This is an experiment fixture, with no
+decision yet on the stored or wire layout.
+
+1. **Artwork.** Convert filled contours to lines and quadratic curves
+   during generation. Preserve holes and margins. Normalize strokes,
+   masks and clips before conversion. Identify missing and gradient
+   artwork explicitly. Compare [compact and prepared blobs](shared-code.md#generated-data)
+   using the same shapes. Render through existing single outlines first.
+   Inspect thin strokes, fractional positions and hover colours at 1×,
+   1.5×, 2× and 4×, plus large icons. Compare against the raster originals.
+   Keep SVG parsing and font construction out of the running program.
+2. **Collection.** Start with the [geometry sample](measurements/icon-outlines.md)
+   or synthetic shapes. Pack prepared words
+   consecutively, rounding only the final texture row. Admit one bounded
+   directory, validating each range, each shape's own bands and the
+   collection as a whole. Keep the per-shape limits. Check that a node's
+   index belongs to a resource its scene holds. Pass the resolved word
+   offset to `paint.contour`, which already accepts it. Exercise refusal,
+   repeated descriptions, mid-frame flushes, replacement and last release
+   in local Home and remote clients. Compare bindings, draws, frame times
+   and actual retained bytes on a dense file list and a mixed desktop.
+3. **Interaction.** Use today's single outlines to test hover and press
+   ink with the same colour override as text. Preserve press precedence,
+   quiet input, transitions, clearing an override and explicit transparent
+   ink. Verify all producers before removing the
+   [source override](m4.md#outline-and-state-changes).
+   Its 16-byte rectangle occurs in 57,344 store styles (896 KiB)
+   and in 8,194 looks and 8,192 outgoing states per kit (about 256 KiB).
+   Check actual record layouts, allocation and touched pages separately.
+
+Adopt the collection only after comparing appearance, first-use work,
+resource limits and total cost with [today's path](measurements/ui-icons.md).
+Keep the no-icon case free of icon data when unreachable and free of
+allocation and traffic when unused. Demonstrate all required artwork
+before deleting the raster generator, runs, decoder and paired tiles.
+Retire source overrides separately after their last caller moves.
 
 ## 4) What it costs
 

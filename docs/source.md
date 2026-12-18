@@ -710,13 +710,13 @@ empty name requests the entry and its full name on a line before the text.
 PUT with `SOURCE_DEFINITION | SOURCE_IF_SESSION` takes the full name
 of an existing definition. It rejects a rename or additional definitions.
 
-On SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF or COMMIT, `SOURCE_IF_SESSION` requires
+On SHOW, LIST, HASH, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF or COMMIT, `SOURCE_IF_SESSION` requires
 the named session to remain an ordinary draft on the ref in `where`.
 The field `base` holds SHA-256 of the base commit followed by the working
 tree hash, each 32 bytes with zero for an unborn base. SESSIONS with a
 session name reads its ref, base, tree and merge parent in one snapshot.
 The source cell compares the ref and digest while serving each guarded
-request. SHOW and LIST read the matched draft. A mismatch returns `SOURCE_CHANGED`.
+request. SHOW, LIST and HASH read the matched draft. A mismatch returns `SOURCE_CHANGED`.
 A successful PUT returns the tree hash for the next request.
 
 ## 7) The mirror
@@ -1064,15 +1064,15 @@ the running Bedrock.
    Init visits each entry once. For G programs it checks the executable,
    runtime digest, trailer and public asset coverage for each
    [blob manifest](source-build.md#executables-with-blob-constants).
-   For a `wchan int` root, init retains the union of those public
+   For either first cell, init retains the distinct reachable public
    assets in one [catalog](source-build.md#executables-with-blob-constants)
-   at the end of the slot's dependency list. The G first cell for a
-   structural startup record still needs the image to supply its blobs.
+   at the end of the slot's dependency list. A selection with no blob
+   constants needs no catalog.
    A content edge from the compiler must name the manifest's serving Source binary.
    Init rehashes the bytes already in the cache on a live source boot.
    A management boot can install them from its supplied image.
    Init copies the completed choices to the slot in discovery order.
-   Managed v4 retains the direct indexes in the approved header.
+   Version 4 retains the direct indexes in the approved header.
    Commit trial only with durable dependencies.
    On a [running verified desktop](running.md#boot-a-local-g-system),
    bind approval to the store identity, reviewed source hash and observed

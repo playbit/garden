@@ -550,12 +550,10 @@ flowchart LR
     R -->|RET| C[Caller]
 ```
 
-Separately measure factoring the padding and cursor update in
-[`std.wgpu.put` and `text`](../src/std/wgpu.g) into one ordinary
-non-generic helper. Specialize only the typed store where possible.
-Check identical command bytes including zero padding, frame bounds,
-batch throughput and resulting Home and compositor sizes. Keep the
-simpler source if it pays. Defer general function merging.
+[`std.wgpu`](../src/std/wgpu.g) shares padding and cursor advancement
+after typed stores, strings and arrays. This [saves 11,056 bytes per
+native desktop executable](measurements/native-wgpu.md) in Home and the
+compositor. Defer general function merging.
 
 #### Qualification
 

@@ -15,7 +15,11 @@ fn request -> fs.RequestId = {
 }
 
 -- Keep id in the launcher so it can recover a lost creation receipt.
-fn create s ref fs.Session, path str, entry arr 32 byte, id fs.RequestId -> fs.Status, Record = {
+fn create s ref fs.Session, path str, entry arr 32 byte, id fs.RequestId -> fs.Status, Record = snapshot s path entry id None
+
+-- Publish the entry and the opaque body together. The caller keeps the
+-- pinned source handle open for the duration of this operation.
+fn snapshot s ref fs.Session, path str, entry arr 32 byte, id fs.RequestId, original opt fs.Result -> fs.Status, Record = {
   if ap.equal entry (arr 32 byte) then return fs.Invalid, Record { }
   if id.client == 0 || id.number == 0 then return fs.Invalid, Record { }
   let w = fs.open s path (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
@@ -27,6 +31,7 @@ fn create s ref fs.Session, path str, entry arr 32 byte, id fs.RequestId -> fs.S
     let wrote, n = fs.write s w.file 0 (encode Prefix { VERSION, entry })
     status = if wrote == fs.Ok && n != SIZE then fs.Damaged else wrote
   }
+  if status == fs.Ok then if let file = original then status = body s file w.file
   if status != fs.Ok then {
     let _ = fs.close s w.file fs.DISCARD ({ })
     return status, Record { }
@@ -34,6 +39,24 @@ fn create s ref fs.Session, path str, entry arr 32 byte, id fs.RequestId -> fs.S
   let saved = fs.close s w.file fs.SYNC id
   if saved.status != fs.Ok then return saved.status, Record { }
   fs.Ok, Record { fs.FileRef { saved.info.filesystem, saved.info.file }, saved.info.revision, entry }
+}
+
+fn body s ref fs.Session, file fs.Result, dest fs.Token -> fs.Status = {
+  if file.status != fs.Ok || !ap.equal file.info.kind KIND then return fs.Invalid
+  let end = load int file.info.descriptor 8
+  if end < SIZE then return fs.Damaged
+  var offset = SIZE
+  var bytes = arr fs.CHUNK byte
+  while offset < end {
+    let status, n = fs.read s file.file offset bytes
+    if status != fs.Ok then return status
+    if n <= 0 || n > end - offset then return fs.Damaged
+    let wrote, count = fs.write s dest offset bytes[0..n]
+    if wrote != fs.Ok then return wrote
+    if count != n then return fs.Damaged
+    offset = offset + n
+  }
+  fs.Ok
 }
 
 -- Read from the same pinned handle that supplied the resolved identity.

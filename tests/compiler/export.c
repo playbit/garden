@@ -2122,11 +2122,8 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         if (hash_boot_type(w->hs, ck, type_plain(ck, ck->types[program].a), hash) != HASH_OK
             || !read_base(w, e->b) || !value(w, header, type_new(ck, TY_SLICE, TY_BYTE, 0), false))
             return false;
-        for (uint32_t p = nodes[header].next; p; p = nodes[p].next)
-            if (!read_base(w, p))
-                return false;
-        return text(w, e, STRING, STR, hash, sizeof hash)
-            && record(w, e, BUILTIN, type, INSTANCE_OPEN_BOOT, 6);
+        return read_base(w, nodes[header].next) && text(w, e, STRING, STR, hash, sizeof hash)
+            && record(w, e, BUILTIN, type, INSTANCE_OPEN_BOOT, 4);
     }
     bool prepared = !strcmp(name, "std.instance.start_program");
     if (prepared || !strcmp(name, "std.instance.start") || !strcmp(name, "std.instance.start0")) {

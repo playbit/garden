@@ -71,7 +71,7 @@ fn reordered -> arr 56 byte = {
 
 fn main = {
   use std.scene std.scene.selection std.scene.store std.ui
-  ui.start { kind = scene.MsgInfo, w = 600, h = 600 } (arr 32 byte)
+  ui.start { kind = scene.MsgInfo, w = 600, h = 600 }
   store.make 0
   longtext[0] = 97
   for n in 0..244 {
