@@ -243,7 +243,10 @@ fn take g ref std.gateway.Gateway, m str = {
 -- or the source graph's change taken in (data.touched).
 fn told t std.gateway.Told = match t {
   std.gateway.Cells => data.cellsagain ()
-  std.gateway.ShareChanged => sharing.statusowed = true
+  std.gateway.ShareChanged => {
+    sharing.statusowed = true
+    if files.available () then devices.refresh ()
+  }
   std.gateway.Source where => data.touched where
 }
 
@@ -272,9 +275,10 @@ fn finish result int = {
   if a.kind == AskList && here then listed name result
   if a.kind == AskShow && here && result == 0 && nodeis name && a.cell == askedat then readshow text
   if a.kind == AskFind && here && result == 0 && nodeis name then readfind name text
-  if a.kind == AskOpener then files.resolvedentry result text a.where
+  if a.kind == AskOpener && a.cell == 0 then files.resolvedentry result text a.where
   if a.kind == AskRevision then source.revision result text
   if a.kind == AskPropose then source.proposed = if result == 0 then data.Filled else data.Refused
+  if a.cell < -1 && (a.kind == AskStatus || a.kind == AskOpener) then devices.checked a result text
   if a.cell == -1 && a.kind == AskStatus then files.checked result text
   if a.cell == -1 && a.kind == AskOnDemand then files.retained result text
   if a.kind == AskHash && here && result == 0 then readhash name text

@@ -1396,8 +1396,15 @@ nonempty pages, including a changed program, malformed segments,
 overlapping erasures and the last pixel. Expect `sketch_reconcile: ok`.
 
 After `gmake`, run `python3 tests/home-drawings.py --out /tmp/drawings`
-for a keyboard and pointer walkthrough with screenshots. To use it
-yourself, choose a fresh instance name. Seed Source once from this
+for a keyboard and pointer walkthrough with screenshots. The ordinary
+offline guest has no font origin. **Keep Offline** must report the missing
+assets and leave the open drawing alone. To test successful installation
+through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)
+with both fonts and pass `--offline-origin _build/installed-blobs/fs.g.bin`
+to the same script. Both runs check that removing the program updates
+all drawings using that revision.
+
+To use it yourself, choose a fresh instance name. Seed Source once from this
 checkout and keep the same instance disk.
 
 ```sh
@@ -1439,7 +1446,7 @@ Use the arrow keys to move through the outline and expand or collapse
 folders. Double-click a folder or press Return on it to make it the
 window root. **Up** (⌘↑) widens the root by one level. Click the title
 to choose any ancestor. Both keep the same selection. **Go** offers
-Back, Forward and shortcuts to My Garden, Drawings and Desktop.
+Back, Forward and shortcuts to My Garden, Drawings, Desktop and Devices.
 **View** can hide the sidebar or refresh the listing.
 
 Select a drawing and choose **Open in New Window** to inspect it in
