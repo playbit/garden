@@ -2,6 +2,11 @@
 -- an unsigned magnitude so both -2^63 and 2^64-1 fit without a cast.
 type Integer = rec magnitude u64, negative u32
 
+const NEW u32 = 0
+const EVALUATING u32 = 1
+const FOLDED u32 = 2
+const VISITED_TYPE u32 = 3
+
 type Entry = rec magnitude u64, negative u32, state u32
 
 fn maximum kind types.Kind -> u64 = match kind {
@@ -105,14 +110,14 @@ type Frame = rec
 -- A constant can be referenced from both sides of a long expression.
 -- Each declaration is evaluated once. A second visit while evaluating
 -- it is a cycle, including through a different declaration.
--- The definition requesting the count occupies one of 64 slots.
+-- The enclosing definitions also occupy slots in the depth limit.
 -- Arithmetic frames and completed constants do not consume slots.
 -- A nonliteral must survive the first negation even if the
 -- remaining signs would restore its original value.
-fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
+fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 = {
   var stack = buffer Frame
   var depth = 0
-  var active = 1
+  var active = enclosing
   var id = start
   var kind = types.U32
   var result = Integer { }
@@ -147,7 +152,7 @@ fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
             return 0
           }
           let item = t.values[index]
-          if item.state == 1 then types.fail t "constant contains itself" else if item.state == 2 then result = Integer { item.magnitude, item.negative } else {
+          if item.state == EVALUATING then types.fail t "constant contains itself" else if item.state == FOLDED then result = Integer { item.magnitude, item.negative } else {
             let decl = s.nodes[int s.definitions[index].node]
             kind = scalar s decl.a
             if decl.kind != parse.Constant || maximum kind == 0 then {
@@ -159,7 +164,7 @@ fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
               return 0
             }
             active = active + 1
-            t.values[index].state = 1
+            t.values[index].state = EVALUATING
             frame.member = index
             id = decl.b
           }
@@ -188,7 +193,7 @@ fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
         return 0
       }
       active = active - 1
-      t.values[frame.member] = Entry { result.magnitude, result.negative, 2 }
+      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED }
       kind = frame.kind
       continue
     }
@@ -209,4 +214,66 @@ fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
     if !valid result kind then types.fail t "integer constant overflow"
   }
   0
+}
+
+-- Counts depend on the order declarations first need one another.
+-- Check them once in the written type, before concrete field expansion
+-- can reorder or repeat them. Visit type arguments before their owner.
+type Visit = rec
+  node u32,
+  depth int,
+  alias bool,
+  owner bool
+
+fn enqueue stack ref buffer Visit, top int, step Visit -> int = {
+  if step.node == 0 then return top
+  if top == stack.len then push stack step else stack[top] = step
+  top + 1
+}
+
+fn require t ref types.Table, s ref types.Source, index int = {
+  if t.values[index].state != NEW then return
+  var stack = buffer Visit
+  push stack Visit { s.definitions[index].node, 1, false, false }
+  var top = 1
+  while top != 0 && t.error.len == 0 {
+    top = top - 1
+    let v = stack[top]
+    let n = s.nodes[int v.node]
+    var next = Visit { depth = v.depth, alias = v.alias }
+    if v.owner then {
+      let target = declaration s n
+      if target < 0 || t.values[target].state != NEW then continue
+      next.node = s.definitions[target].node
+    } else {
+      if n.next != 0 && n.kind != parse.Type then {
+        top = enqueue stack top Visit { n.next, v.depth, v.alias, false }
+      }
+      match n.kind {
+        parse.Type => {
+          let body = s.nodes[int n.a]
+          let nominal = body.kind == parse.Record || body.kind == parse.Enumeration
+          if v.alias && nominal then continue
+          if v.depth == 64 then {
+            types.fail t "definitions nest deeper than 64"
+            return
+          }
+          t.values[types.member s n.token].state = VISITED_TYPE
+          next = Visit { n.a, v.depth + 1, !nominal, false }
+        }
+        parse.NamedType | parse.FunctionType => {
+          let tail = if n.kind == parse.NamedType then Visit { v.node, v.depth, v.alias, true } else Visit { n.b, v.depth, v.alias, false }
+          top = enqueue stack top tail
+          next.node = if n.kind == parse.NamedType then n.b else n.a
+        }
+        parse.Fixed => {
+          let _ = count t s n.a v.depth
+          next.node = n.b
+        }
+        parse.Record | parse.Enumeration | parse.Variant | parse.Parameter | parse.Constructor => next.node = n.a
+        _ => { }
+      }
+    }
+    top = enqueue stack top next
+  }
 }
