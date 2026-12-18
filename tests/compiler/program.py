@@ -221,9 +221,9 @@ def children(compile):
     subprocess.run([BUILD / "export", "--program", "tests/compiler/words.g", path], check=True)
     data = path.read_bytes()
     spawn = next(i for i in range(8, len(data), 16) if data[i] == 96)
-    assert struct.unpack_from("<Q", data, spawn + 8) == (51,)  # rchan, wchan, int
+    assert struct.unpack_from("<Q", data, spawn + 8) == (0x09A3,)  # count, rchan, wchan, int
     # Missing, reserved, wrong type, extra, missing name and high bits.
-    for shape in (3, 59, 179, 563, 2099, 4147):
+    for shape in (0x093, 0x9B3, 0xE9A3, 0x109A3, (1 << 36) | 0x9A3, (2 << 36) | 0x9A3):
         bad = bytearray(data)
         struct.pack_into("<Q", bad, spawn + 8, shape)
         compile(bad, "bad checked operation")
@@ -479,8 +479,8 @@ def greeting(compile):
     length, = struct.unpack_from("<H", data, start + 20)
     body = start + 32 + 16 * ((length + 7) // 8)
     for op, ty in ((4, 1), (46, 0)):
-        records = struct.pack("<HHHHq", op, 1, 0, ty, 0) * 1100
-        bad = bytearray(data[:body] + records + data[body:])
+        overflow = struct.pack("<HHHHq", op, 1, 0, ty, 0) * 1100
+        bad = bytearray(data[:body] + overflow + data[body:])
         struct.pack_into("<I", bad, 4, (len(bad) - 8) // 16)
         compile(bad, "checked stack capacity")
     obj = compile(data)
