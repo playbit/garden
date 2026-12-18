@@ -419,6 +419,7 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 	@mv $@.tmp $@
 
 include tests/quic/native.mk
+include tests/compiler/export.mk
 # Native storage fixtures run against the production modules in their own source tree.
 STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g tests/fixtures/fs-store/*.g)
 STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fs_client.g fs_wrap.g mldsa.g vault.g) tests/fixtures/fs-store/fs_closed_groups

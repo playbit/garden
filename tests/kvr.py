@@ -282,14 +282,20 @@ def pair(disks, tight=False):
     return names
 
 
-def backpressure():
+def backpressure(*, gateway="_build/apps/gateway.g.bin", burst="_build/tests/kvr_burst.g.bin",
+                 replicator="_build/apps/replicator.g.bin", isolated=False):
     with ExitStack() as disks:
         names = pair(disks)
+        options = ("network=0",) if isolated else ()
+        if isolated:
+            for name in names:
+                for ext in (".console", ".pid", ".pid.lock", ".sock", ".peer.sock", ".vault"):
+                    disks.callback((BUILD / (name + ext)).unlink, missing_ok=True)
         with ExitStack() as guests:
             for name in names:
                 guests.callback(garden, name, "halt")
                 garden(name, "boot", "offscreen=1", "service=0", "gateway=0", "peer=1",
-                       "_build/apps/gateway.g.bin", "_build/tests/kvr_burst.g.bin")
+                       *options, gateway, burst)
             roots = link(names, False, False)
             assert roots == [struct.pack("<Q", 150000) + bytes(24)] * 2, roots
             print("both bursts delivered the last CHANGED for an unknown store")
@@ -297,8 +303,7 @@ def backpressure():
             for name in names:
                 guests.callback(garden, name, "halt")
                 garden(name, "boot", "offscreen=1", "service=0", "gateway=0", "replicator=1",
-                       "_build/apps/gateway.g.bin", "_build/apps/replicator.g.bin",
-                       "_build/tests/kvrretry.bin")
+                       *options, gateway, replicator, "_build/tests/kvrretry.bin")
                 await_log(name, "is a tree")
             link(names, False, False, stalled=True)
 

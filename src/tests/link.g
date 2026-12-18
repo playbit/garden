@@ -1,6 +1,17 @@
 -- Two real link cells. The test is their byte path and their clocks.
 --   tools/build-app.sh tests.link.main
 --   ./run.sh incognito=1 _build/tests/link.g.bin
+-- run: link: 4000 byte records after a lost prefix
+-- run: link: every lane delivered tails under queue pressure
+-- run: link: startup offers, prefilled reader and live traffic in order
+-- run: link: seeded replay 677913203
+-- run: link: pause, backpressure, 64 ordered values and last writer close
+-- run: link: reply on direction 28 after 2 attempts
+-- run: link: last reader close, slot reuse and refused offer
+-- run: link: control close releases a ninth offer and leaves accepted ends live
+-- run: link: both cuts and each one-way cut expired far first
+-- run: link: 1000 round trips, seed 17
+-- run: link: ok
 const TERM int = 24
 
 const MARGIN int = 4

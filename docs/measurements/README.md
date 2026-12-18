@@ -8,6 +8,7 @@ describe a different backend. Raspberry Pi 5 performance remains unmeasured.
 
 | Quantity | Measured result | Entry |
 |---|---|---|
+| Native G builds, M5 Max | A verified local hit was faster in all 160 pairs. Latest median build and first hit took 597 and 203 ms for Hello, 695 and 211 ms for Sketch, 1,105 and 239 ms for Home. | [Dec 17, N6 and N7](native-qualification.md) · [Earlier runs](native-apps.md) |
 | Native UI Gallery, cold Text page, M5 Max | Median 74.06 s before, 11.08 s with wider receive windows and 8.89 s with HTTP/3 reuse as well. 19 GETs on one connection. | [Dec 17, public reads](quic-public-reads.md) |
 | Prepared Music Box, two installations | 337,836 bytes in five reads cold, 274,696 in four after a gain edit, 106,076 in two for another worker build of the same source. | [Dec 17, prepared program](shared-prepared.md) |
 | G4 background compilation, one AArch64 target | 974 eligible entries. On the replay, demand needed 25 jobs, selected preparation 29 and a sweep 2,036. | [Dec 17, preparation policies](background-compilation.md) |

@@ -1,3 +1,5 @@
+-- run: entropy: bounded reads without a device grant passed
+
 -- Run in a cell with no device grants.
 fn main = {
   var bytes = arr 257 byte

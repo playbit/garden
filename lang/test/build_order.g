@@ -6,7 +6,7 @@
 -- run: for: 1 1 1
 -- run: bytes: 1027 1027 6 5 2 4
 -- run: gift sendraw: 4 true
--- run: main:79 index out of bounds
+-- run: main:78 index out of bounds
 -- run: (a fault record)
 -- The order of evaluation (lang.md 2): an operand's value is read before
 -- the operand after it runs, an index runs before what it indexes, an

@@ -1,3 +1,4 @@
+-- run: mail_batch: checked inputs and each buffered, pending, full and closed send
 -- Submit one buffered and fifteen pending messages to a one-place
 -- channel, then observe a full queue and a closed receiver.
 fn consume input rchan arr byte, start rchan int, ack wchan int = {

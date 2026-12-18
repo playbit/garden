@@ -9,6 +9,7 @@
 -- must take it. The editing itself is tests.ui_edit's.
 --   ./run.sh incognito=1 _build/tests/ui_fields.g.bin
 -- run: ui_fields: no field had the keys until a press on one, a press on a button left them where they were, grab gave them and letgo took them, Escape let them go with the keys after it the program's, Tab and Shift-Tab went round the fields described, a field described no more let the keys go to the program, and a chord that is no field's went to no one while a field had them
+-- run: ui_fields: marked updates left the source untouched, decided one grapheme in one undo step, underlined two rows, cancelled on Escape and stayed out of a secret
 -- run: ui_fields: two Enters before one description were a submit each, the keys after the first waiting for the next; a program that set its text at a submit took four in one frame; a field of many lines broke its line at Enter and submitted at Cmd-Enter, or the other way when it says ENTER
 -- run: ui_fields: a copy and a cut gave the program the chord, the key's gesture and the text selected, a cut then taking it out, and a paste the gesture alone; a cut in a field with no clipboard took nothing out; a paste in the field's block went in before the keys after it; one outside any description went into a field without the keys and made the window due; and a secret gave nothing
 -- run: ui_fields: a field was a box that takes the pointer and a clip with its row in it, its hint while empty, a caret in the field's colour or a selection only with the keys, each change the fewest puts; a secret was dots and said nothing, in its keyed colour while it had the keys
@@ -18,6 +19,7 @@
 -- run: ui_fields: what was typed into a field was undone there, and done again, after another field had the keys and was typed into, and a field that lost the keys ended the step being typed
 -- run: ui_fields: a press on a field gave it the keys and put its caret, the pointer moved with the button held selected, a second press in time took a word and a third all, and a press, a move and a release before one description selected the same
 -- run: ui_fields: a letter typed into a line of 40 bytes and the window described after it took <n> us, and into a field of many lines that holds 1,000 bytes <n> us, where a description of the window after nothing changed takes <n> us
+-- run: ui_fields: a newly mounted five-row field drew its viewport and overscan before measuring its long offscreen paragraph
 
 -- The four fields and their texts; what the first submitted; the
 -- program's clipboard and what a clipboard chord gave it.

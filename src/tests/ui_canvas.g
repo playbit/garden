@@ -5,8 +5,8 @@
 --   ./run.sh incognito=1 _build/tests/ui_canvas.g.bin
 -- run: ui: more than 262144 bytes of draws on a canvas: the rest are not drawn
 -- run: ui_canvas: a canvas was one node with a list of three draws, drawn once for a version though its description ran twice, not at all when it moved, and anew when it came back; a list too long was cut at 1365 draws, which the log said once
--- run: ui_canvas: of five canvases of 1041 draws a description drew four and the next the fifth, each once, and again so at their next version; a sixth, past the scene's megabyte, kept what it had and the program went on
 -- run: ui: more than 1048576 bytes of canvases' lists in the scene: a canvas shows the list it had
+-- run: ui_canvas: of five canvases of 1041 draws a description drew four and the next the fifth, each once, and again so at their next version; a sixth, past the scene's megabyte, kept what it had and the program went on
 -- run: ui_canvas: a canvas in a kept block whose node lost its list was drawn at the next description, which kept no block, and a canvas beside it that had its list was not drawn again
 -- run: ui_canvas: a canvas in a kept block had its new version's list, and a new one its first, from a description that ran twice, and the later list where the runs had two versions; one whose key was a box's between had its list again; a box below nothing was one of no height and a draw with no number or no colour was not drawn; and a canvas in a box that moved by a curve was neither put nor drawn
 -- run: ui_canvas: a chart of 1000 marks as a canvas: one node, <n> us and <n> bytes all new, <n> us and <n> bytes with new data, <n> us when nothing changed

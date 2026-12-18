@@ -336,10 +336,10 @@ def refused(out):
     assert replay_counts() == [0, 0, 4] and initial < clients()
 
 
-def demo(program, test, *args):
+def demo(program, test, *args, base="_build"):
     garden("boot", "network=0", "offscreen=1", "incognito=1", "frames=4000", "service=0",
-           "compositor=0", "gateway=1", "gpu=2", "prog0=/garden/_build/tests/sketch_demo/viewer.g.bin",
-           f"_build/tests/{program}.g.bin", "_build/apps/gateway.g.bin", "_build/apps/gpu.g.bin")
+           "compositor=0", "gateway=1", "gpu=2", f"prog0=/garden/{base}/tests/sketch_demo/viewer.g.bin",
+           f"{base}/tests/{program}.g.bin", f"{base}/apps/gateway.g.bin", f"{base}/apps/gpu.g.bin")
     try:
         test(*args)
         assert not re.search("fault:|FAILED|did not go", console()), console()[-1800:]

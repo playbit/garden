@@ -333,6 +333,21 @@ static void xscalar(struct emitter* em, uint32_t t, uint64_t bits, char* out) {
     }
 }
 
+bool build_constant(struct emitter* em, uint32_t d) {
+    uint32_t t = em->ck->defs[d].type;
+    if (ty(em, t)->kind == TY_REC) {
+        char name[DEF_STR_MAX];
+        refuse(
+            em,
+            E_PROG,
+            "Prog",
+            "%s: a constant of a record, which no program reads yet",
+            def_str(em->ck, d, name));
+        return false;
+    }
+    return true;
+}
+
 /* A constant where its name stands: the folded value as a C literal of its
  * type, since a constant has no storage (lang.md 2; lang/const.c); a
  * string constant is its literal, emitted as the literal would be. A
@@ -344,15 +359,8 @@ static void xconst(struct emitter* em, uint32_t d, char* out) {
         strcpy(out, "0");
         return;
     }
-    if (ty(em, t)->kind == TY_REC) {
-        char name[DEF_STR_MAX];
+    if (!build_constant(em, d)) {
         strcpy(out, "0");
-        refuse(
-            em,
-            E_PROG,
-            "Prog",
-            "%s: a constant of a record, which no program reads yet",
-            def_str(em->ck, d, name));
         return;
     }
     uint8_t blob[32];
@@ -760,6 +768,27 @@ static void xtake(struct emitter* em, uint32_t n, char* out) {
 
 /* ---- conversions --------------------------------------------------------- */
 
+void value_conversion(struct emitter* em, uint32_t from, uint32_t to) {
+    const struct type* t = ty(em, to);
+    if (varsize(em, to) && from != to) {
+        /* Decision: a variable-size opt or packed value is built only
+         * where it goes (a binding, a field, a pushed element, an
+         * assignment, lang/cstack.c); converting a value to one in a
+         * value position would need a stack lang/stacks.c did not
+         * give it. An explicit Some is a new value, which has one. */
+        char x[TYPE_STR_MAX];
+        char y[TYPE_STR_MAX];
+        check_error(
+            em->ck,
+            E_STACKS,
+            "Stacks",
+            "%s converted to %s here needs %s",
+            type_str(em->ck, from, x),
+            type_str(em->ck, to, y),
+            t->kind == TY_OPT ? "an explicit Some" : "a binding first");
+    }
+}
+
 void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char* out) {
     const struct type* t = ty(em, to);
     char               tmp[CX_MAX];
@@ -876,23 +905,7 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
             return;
         default: break;
     }
-    if (varsize(em, to) && from != to) {
-        /* Decision: a variable-size opt or packed value is built only
-         * where it goes (a binding, a field, a pushed element, an
-         * assignment, lang/cstack.c); converting a value to one in a
-         * value position would need a stack lang/stacks.c did not
-         * give it. An explicit Some is a new value, which has one. */
-        char x[TYPE_STR_MAX];
-        char y[TYPE_STR_MAX];
-        check_error(
-            em->ck,
-            E_STACKS,
-            "Stacks",
-            "%s converted to %s here needs %s",
-            type_str(em->ck, from, x),
-            type_str(em->ck, to, y),
-            t->kind == TY_OPT ? "an explicit Some" : "a binding first");
-    }
+    value_conversion(em, from, to);
     strcpy(out, tmp);
 }
 

@@ -400,6 +400,7 @@ static const char* wait_compiler(enum compiler_wait want, uint64_t until) {
     return want == WAIT_INFO ? "compiler INFO deadline expired" : "compiler reply deadline expired";
 }
 
+#ifndef NATIVE_GUEST
 /* A ROOM is a hint. Retain this slice until the port accepts it. */
 static const char* send_unit(const void* data, uint32_t size, uint64_t until) {
     const uint8_t* p = data;
@@ -421,6 +422,7 @@ static const char* send_unit(const void* data, uint32_t size, uint64_t until) {
     }
     return NULL;
 }
+#endif
 
 /* Stop new deliveries and release any reply already in the CQ. */
 static void cancel_reply(int64_t reply) {
@@ -721,6 +723,9 @@ static int64_t cache_reply(
     return INIT_E_BUILD;
 }
 
+#ifdef NATIVE_GUEST
+    #include "tests/compiler/source.h"
+#else
 /* Never interpolate graph text into the assembler. Only fixed symbol
  * names and numeric values from init's checked, frozen artifact. */
 static void emit_link(struct out* sink, const uint8_t runtime[32], const struct build_link* link) {
@@ -743,6 +748,7 @@ static void emit_link(struct out* sink, const uint8_t runtime[32], const struct 
             (unsigned long long)word);
     }
 }
+#endif
 
 static int compile_program(
     struct graph*              g,
@@ -766,6 +772,13 @@ static int compile_program(
         return status;
     struct out sink = { emit_bytes, NULL };
     unit_size = 0;
+#ifdef NATIVE_GUEST
+    bool                  runtime = x && x->kind == EXPORT_RUNTIME;
+    struct native_request request = { 0 };
+    status = native_checked(g, &sink, runtime, name, &request);
+    if (runtime && !status)
+        goto submit;
+#else
     if (x && x->kind == EXPORT_RUNTIME) {
         uint32_t isa;
         memcpy(&isa, (const void*)(uintptr_t)(SYS_CELL_ENTRY_IPA + SYS_BINARY_ISA), 4);
@@ -778,6 +791,7 @@ static int compile_program(
     if (link)
         emit_link(&sink, x->runtime, link);
     status = run_program(g->ck, g->passes, name, 1, &sink);
+#endif
     if (status)
         return status;
     uint8_t  actual[32];
@@ -838,6 +852,10 @@ submit:
     const char* failure = wait_compiler(WAIT_INFO, until);
     if (!failure && !h.id)
         failure = "compiler job ID exhausted";
+#ifdef NATIVE_GUEST
+    if (!failure)
+        failure = native_build(&request, x, link, until);
+#else
     if (!failure)
         failure = send_unit(&h, sizeof h, until);
     if (!failure)
@@ -847,6 +865,7 @@ submit:
      * timeout record to traverse the queues before retiring a silent peer. */
     if (awaiting_binary)
         failure = wait_compiler(WAIT_REPLY, until + UINT64_C(1000000000));
+#endif
     if (!failure) {
         awaiting_binary = 0;
         status = build_result(x);

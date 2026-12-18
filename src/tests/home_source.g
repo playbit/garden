@@ -1,3 +1,7 @@
+-- run: home_source: concluded thread withdrew only the unsent source request
+-- run: home_source: a thread query survived a 35-message save
+-- run: home_source: old and current AP source links resolved
+
 -- Show Source for an installed cell across old and current source graphs.
 
 -- The AP header straddles two records after both ordinary Home buffers would fill.

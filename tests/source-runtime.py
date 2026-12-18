@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Edit G inside Source, replace one label, then restart offline from its app pin."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 import os
 import re
@@ -32,29 +33,38 @@ fn main = {
   }
 }
 """
-# The by-value array copy includes the eight-byte length before the text.
-EDIT = """fn memcpy dst view byte, src str = {
-  for i in 0..dst.len { dst[i] = src[i] }
-  if dst.len == 31 && src[8] == 103 then dst[8] = 71
-}
-"""
+EDIT = (ROOT / "src/tests/compiler/edited.g").read_text()
 
 
-def exercise(profile):
+@contextmanager
+def instance(profile, build):
     name = "rtg" + uuid.uuid4().hex[:8]
     disk = profile / "disk.img"
     with disk.open("xb") as f:
         f.truncate(512 << 20)
-    link = BUILD / (name + ".store.img")
-    console = BUILD / (name + ".console")
+    link = build / (name + ".store.img")
+    console = build / (name + ".console")
 
     def garden(op, *args, stdin=None, ok=True):
-        r = subprocess.run([BUILD / "garden", op, "-n", name, *args], cwd=ROOT,
+        r = subprocess.run([build / "garden", op, "-n", name, *args], cwd=build.parent,
                            env=dict(os.environ, GARDEN_PROFILE=str(profile)), input=stdin,
                            text=True, capture_output=True, timeout=150)
         assert (r.returncode == 0) == ok, (op, args, r.stdout, r.stderr)
         return r.stdout.strip() if ok else r.stdout + r.stderr
 
+    link.symlink_to(disk)
+    try:
+        yield name, console, garden
+    finally:
+        try:
+            if (build / (name + ".pid")).exists():
+                garden("halt")
+        finally:
+            link.unlink(missing_ok=True)
+
+
+def exercise(profile, build=BUILD, *, native=False):
+    event = b"native: checking" if native else b"cc-service: build "
     def observe(visit, byte, witness=True):
         at = console.stat().st_size
         def seen():
@@ -64,7 +74,7 @@ def exercise(profile):
             return (f"runtime visit {visit} byte {byte}" in lines and
                     (not witness or "runtime visit 1 byte 103" in lines))
         wait(seen, f"visit {visit} byte {byte}")
-        cells = cell_records(name)
+        cells = cell_records(name, build)
         print("visit", visit, "byte", byte, cells, flush=True)
         return cells
 
@@ -72,8 +82,7 @@ def exercise(profile):
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
     (tree / "probe.g").write_text(APP)
     app = "probe.main"
-    link.symlink_to(disk)
-    try:
+    with instance(profile, build) as (name, console, garden):
         garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
                "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         garden("src", "import", tree)
@@ -86,7 +95,7 @@ def exercise(profile):
         # Only edit can satisfy the first output check.
         first_edit = observe(1, 103, witness=False)["edit"]
         garden("start", code, "witness")
-        before = cell_records(name)
+        before = cell_records(name, build)
         assert before["edit"] == first_edit and "witness" in before
         garden("pin", "rollback", rollback)
         garden("src", "put", "trial", "sys.runtime", stdin=EDIT)
@@ -98,11 +107,11 @@ def exercise(profile):
         # It must see the new label pin, even if the CLI has yet to read it.
         with socket.socket(socket.AF_UNIX) as sock, ThreadPoolExecutor(1) as pool:
             sock.settimeout(150)
-            sock.connect(str(BUILD / (name + ".sock")))
-            jobs = console.read_bytes().count(b"cc-service: build ")
+            sock.connect(str(build / (name + ".sock")))
+            jobs = console.read_bytes().count(event)
             start = pool.submit(garden, "start", app, "edit", selected, "at=trial")
-            while console.read_bytes().count(b"cc-service: build ") == jobs and not start.done():
-                time.sleep(.005)
+            while console.read_bytes().count(event) == jobs and not start.done():
+                time.sleep(.0005)
             if start.done():
                 raise AssertionError(("missed the cold link", start.result()))
             send(sock, 15)  # AGENT_COLLECT
@@ -116,14 +125,21 @@ def exercise(profile):
         assert before["edit"] != after["edit"]
         for label in before.keys() - {"edit"}:
             assert before[label] == after[label]
-        # Zero-initializing an array emits a call back into memset.
+        # A runtime must not recurse, either explicitly or via a
+        # memory helper introduced by lowering.
+        garden("src", "put", "trial", "sys.runtime", stdin=(
+            "fn memset dst view byte, value byte = { memset dst value }\n"))
+        assert "Recursion" in garden("src", "runtime", "trial", ok=False)
+        # The installed compiler lowers zero initialization to memset.
+        # The native runtime subset refuses the aggregate itself.
         garden("src", "put", "trial", "sys.runtime", stdin="""fn memset dst view byte, value byte = {
   var pattern = arr 8 byte
   for i in 0..8 { pattern[i] = value }
   for i in 0..dst.len { dst[i] = pattern[i % 8] }
 }
 """)
-        assert "runtime cannot call" in garden("src", "runtime", "trial", ok=False)
+        why = "unsupported native input" if native else "runtime cannot call"
+        assert why in garden("src", "runtime", "trial", ok=False)
         garden("src", "put", "trial", "sys.runtime", stdin="fn memcpy = { }\n")
         assert "signature" in garden("src", "runtime", "trial", ok=False)
         garden("src", "put", "trial", "sys.runtime", stdin=(
@@ -134,9 +150,9 @@ def exercise(profile):
         garden("start", rollback, "edit")
         garden("unpin", "rollback")
         observe(3, 103)
-        jobs = console.read_bytes().count(b"cc-service: build ")
+        jobs = console.read_bytes().count(event)
         assert binary in garden("start", app, "edit", selected)
-        assert console.read_bytes().count(b"cc-service: build ") == jobs
+        assert console.read_bytes().count(event) == jobs
         assert observe(4, 71)["witness"] == before["witness"]
         garden("collect")
         listing = garden("binaries")
@@ -146,12 +162,6 @@ def exercise(profile):
                "_build/apps/gateway.g.bin")
         garden("start", binary, "edit")
         observe(5, 71, witness=False)
-    finally:
-        try:
-            if (BUILD / (name + ".pid")).exists():
-                garden("halt")
-        finally:
-            link.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

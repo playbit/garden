@@ -1,3 +1,5 @@
+-- run: clipboard snapshots: both private offers stayed readable and released independently; size limits and malformed formats are distinct
+
 -- A focused client can keep two native import snapshots alive at once.
 -- Drive the production session dispatcher over channels, without a Mac.
 type Frame = rec slot int, size int, bytes arr std.clipboard.MAX_PACKET byte
