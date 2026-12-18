@@ -1126,6 +1126,15 @@ fn save x T = { }
 fn main = save (Packet { field = Num { 255 } })"""),
                 ("high_field", "type Many A = rec " + ", ".join(f"f{i} A" for i in range(256))
                  + "\nfn save x T = { }\nfn main = save (Many { f255 = true, f0 = false })"),
+                ("wide_zero", """type Id = enum#u64 Big#0x100000000 | Empty#0
+type Box = rec id Id
+fn main = Box { }"""),
+                ("selected_hint", """type Count = u16
+type Data = rec n Count
+type Pair A = rec a A, b A
+fn fresh x int -> Data = Data { }
+fn save x T = { }
+fn main = { save (Pair { a = (fresh 1).n }); save (Pair { (fresh 1).n, 2 }) }"""),
                 ("defaults", """type Count = u16
 type Value = enum#u32 First#1 | Empty#0
 type Inner = rec tag Value, n Count

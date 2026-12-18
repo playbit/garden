@@ -143,6 +143,15 @@ type Frame = rec
   given arr 4 u64,
   call Function
 
+-- A field can introduce a named scalar before that name has
+-- appeared in a signature. Resolve it before the next literal.
+fn field_type t ref types.Table, tree ref types.Source, f parse.Node, bindings u32 -> u32 = {
+  let start = t.items.len
+  let ty = types.read t tree f.a bindings
+  types.normalize t tree start
+  ty
+}
+
 -- Each completed type is visited once even when several fields
 -- share the same nested record. Only the zero variant contributes.
 type Zero = rec ty u32, field u32
@@ -174,7 +183,7 @@ fn has_zero t ref types.Table, tree ref types.Source, root u32 -> bool = {
             if body.b != 0 then {
               while head != 0 {
                 let v = tree.nodes[int head]
-                let tag, ok = parse.unsigned (types.spelling tree tree.nodes[int v.b]) 0xffffffff
+                let tag, ok = parse.unsigned (types.spelling tree tree.nodes[int v.b]) 0xffffffffffffffff
                 if !ok then return false
                 if tag == 0 then break
                 head = v.next
@@ -195,9 +204,7 @@ fn has_zero t ref types.Table, tree ref types.Source, root u32 -> bool = {
       if frame.field != 0 then {
         let f = tree.nodes[int frame.field]
         stack[depth - 1].field = f.next
-        let start = t.items.len
-        id = types.read t tree f.a t.items[int frame.ty].b
-        types.normalize t tree start
+        id = field_type t tree f t.items[int frame.ty].b
         break
       }
       t.items[int frame.ty].zero = true
@@ -279,9 +286,7 @@ fn next_field t ref types.Table, tree ref types.Source, frame ref Frame -> u32 =
       if f.flags & 2 != 0 then types.fail t "deprecated field"
       frame.given[i / 64] = frame.given[i / 64] | bit
       frame.mark = frame.mark + 1
-      let start = t.items.len
-      frame.param = types.read t tree f.a t.items[int frame.call.signature].b
-      types.normalize t tree start
+      frame.param = field_type t tree f t.items[int frame.call.signature].b
       return if named then a.a else frame.arg
     }
     i = i + 1
@@ -302,9 +307,7 @@ fn constructed t ref types.Table, tree ref types.Source, frame ref Frame -> u32 
   while field != 0 && t.error.len == 0 {
     let f = tree.nodes[int field]
     if frame.given[i / 64] & u64 1 << u64 (i % 64) == 0 then {
-      let start = t.items.len
-      let ft = types.read t tree f.a t.items[int ty].b
-      types.normalize t tree start
+      let ft = field_type t tree f t.items[int ty].b
       if !has_zero t tree ft then types.fail t "missing field without a zero value"
     }
     i = i + 1
@@ -324,7 +327,7 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str -> u32 = {
     var id = body.a
     while id != 0 {
       let n = tree.nodes[int id]
-      if lex.same (types.spelling tree n) name then return types.read t tree n.a x.b
+      if lex.same (types.spelling tree n) name then return field_type t tree n x.b
       id = n.next
     }
   }
