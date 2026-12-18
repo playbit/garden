@@ -125,6 +125,17 @@ fn main = {
     bindings = [arg for target in targets for arg in ("--bind", f"{target.parent.name}.main={target}")]
     guest(sender, "entry: empty payload and scalar passed", *bindings)
 
+    # This root needs both init's public blob and its own checked workers.
+    shutil.copyfile("src/std/text/inter.g", tree / "inter.g")
+    (tree / "assets.g").write_text(r"""fn main = {
+  assert inter.FONT.len == inter.SIZE && inter.FONT[0] == 0
+  sender.main ()
+  print "entry: root blob and workers passed\n"
+}
+""")
+    assets = build(tmp / "assets", "assets.main", tree)
+    guest(assets, "entry: root blob and workers passed", *bindings)
+
     worker = build(tmp / "worker", "tests.entry.worker")
     note = tests / "entry_note.g.bin"
     guest(tests / "entry.g.bin", "entry: three workers and empty entry passed",

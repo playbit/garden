@@ -136,7 +136,7 @@ bytes with the runner's words and terminating NUL. Hosts send one
 (`p` for a callable program, `b` for content), a hexadecimal direct mask,
 a colon and the exact SHA-256 of its binary. A child appends a colon and
 its guest path. Roots use the binary already named at position N.
-For fixtures without an edge back to their root, row zero supplies a
+For selections without an edge back to their root, row zero supplies a
 scope only. Init can bind that root’s blobs as usual. A callable worker
 with blobs still needs managed preparation.
 Legacy init lines can use `progN=/garden/PATH` for their resource and

@@ -79,13 +79,14 @@ with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
     first, second = select(0, one, a), select(1, two, b)
     for choice in (first, second):
         masks = [row.split(":")[0] for row in choice.split("=")[1].split(",")]
-        assert masks == ["p6", "p8", "p8", "p0"], masks
+        assert masks == ["b6", "p8", "p8", "p0"], masks
     disk = directory / "store.img"
     fresh(disk)
     line = f"{first} {second} cellshare=2 -- /garden/{one} /garden/{two}"
     log = boot(ROOT, disk, line, "diamond one passed", "diamond two passed")
     assert log.count("worker A") == 2 and log.count("worker B") == 4, log
     refused(line.replace(str(a), str(b)), "select: binary digest mismatch")
-    refused(line.replace("p6:", "p2:", 1), "select: invalid or oversized selection")
+    refused(line.replace("b6:", "b2:", 1), "select: invalid or oversized selection")
+    refused(line.replace("p8:", "p9:", 1), "select: invalid or oversized selection")
     for word in (first, f"prog0=/garden/{a}"):
         refused("slot=0 " + word, "cannot add a test program to an installed root")

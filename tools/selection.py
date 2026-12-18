@@ -76,10 +76,10 @@ def selection(root, programs, fixtures, bindings):
         rows.append((path, binary, direct, kind))
     if unused:
         raise ValueError(f"unused binding for {min(unused)}")
-    # A fixture caller is just the scope owner unless another row
-    # requires it as a program. Init still binds its own root resources.
-    if fixtures and not any(row[2] & 1 for row in rows):
-        rows[0] = (*rows[0][:3], "native")
+    # The launcher already has the root. Only make it callable when an
+    # edge requires it. Otherwise init can bind its blobs at root start.
+    if not any(row[2] & 1 for row in rows):
+        rows[0] = (*rows[0][:3], "binary")
     return rows
 
 
