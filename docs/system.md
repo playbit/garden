@@ -159,7 +159,7 @@ arbitrary capabilities between revisions.
 
 ## Booting a staged system offline
 
-**Current v3 path.** A successful stage leaves everything needed for
+**G bootstrap, v3.** A successful stage leaves everything needed for
 offline startup on the instance. Stage the [headless example](../tests/fixtures/bootstrap/offline/system.g),
 disconnect the build port and network, then cold boot. The selected root
 starts a [child](../tests/fixtures/bootstrap/offline/child.g) and checks that it replies
@@ -198,10 +198,37 @@ compiler and network are available. At boot use exactly the selected
 corrupt required image. Calling the build resolver here would make
 even a hit depend on a running compiler service.
 
-Today v3 retains the chosen pairs and the first cell publishes G images.
-The [G4 replacement](#retaining-a-selection) preserves the direct
-indexes too. Both first cells can then open a prepared root and drop
-their temporary hold after admission.
+### Managed boot, v4
+
+C init [opens the approved selection](../apps/init.c) for a `wchan int`
+root. It checks the runtime, trailer and manifest against the retained
+catalog and supplies the exact frozen bytes and asset handles to
+Bedrock. It drops the temporary Images after selecting the Program
+and the Program after independent admission. For installed ranges,
+init binds the scoped page channels before sealing the service Image.
+An early read sees an empty slice. The filesystem takes over the same
+inboxes on mount and restart.
+
+```mermaid
+flowchart LR
+  S[Approved graph] -->|ordered pairs and masks| I[Init]
+  I -->|verified Images| R[System Program]
+  R -->|borrow| C[Running supervisor]
+  C -->|service P| I
+  I -->|reachable rows remapped root first| D[Service Program]
+  D -->|borrow and move fresh grants| A[Independent service]
+```
+
+Each service gets only its subgraph. Its Images must already be held
+by the running selection. Init keeps restart handles for the display
+and filesystem. The native Source leaf remains separate. Its measured
+identity and the installation's compiler grant still control the build
+port. An authenticated local row for the exact service P, B and size
+is additionally required for privileged gateway, clipboard and vault
+grants. An ordinary child consults only its selection.
+
+An archived v3 owner runs its original list without reconstructing
+edges. The G bootstrap path above still uses v3.
 
 ### Use the existing storage
 
@@ -232,9 +259,9 @@ calls. A private asset table requires a sole holder and cannot be shared
 this way. [Copy and retention measurements](measurements/g4-install.md)
 
 The fixed closure needs no eviction pool or inspection of capabilities.
-C init still makes the separate boot copy in
-[`publish_object`](../apps/init.c) so catalog references cannot pin
-objects that dynamic collection needs to evict.
+C init seals the verified Memory directly as an Image, separately from
+the pool used by explicit starts. The collector marks retained digests
+and the identities of privileged service recipients.
 
 ### Two handoffs and one confirmation
 

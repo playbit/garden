@@ -444,13 +444,13 @@ the local Source digest, using the private image it verified before
 granting the compiler. A pushed artifact alone cannot qualify. The slot
 pins the content hash directly. The G root can [request that service](source.md#8-init-and-the-root-function)
 on a later boot. The compiler grant requires fresh verification on that
-boot. Only G targets with checked trailers enter Bedrock's child-spawn
-catalog.
+boot. A content Image in the managed selection carries no startup
+interface. Only a G entry with a verified trailer can start a child.
 
 **Limits.** A managed selection can name 64 entries, one per bit in a
 direct index mask. Each executable including its trailer or content
 object fits in 4 MiB. The cache and direct starts can handle larger images.
-The boot line still enrolls up to eight targets. Boot publication through
+The boot line still enrolls up to eight targets. Legacy publication through
 `PROGRAM_PUBLISH` retains up to 32 immutable targets until shutdown and
 rejects conflicting bindings for a code hash. Managed selections use
 charged objects outside those slots and can choose different B for one P.
@@ -562,7 +562,13 @@ The runtime reserves the range at startup and submits `ASSET_PAGE` through
 the fault slot on a read. When bit 62 is also set, the endpoint serves an
 installed range. At the first use of the constant, the runtime requests
 offset zero and binds the range and its first verified Space together.
-An unavailable first chunk leaves that cell’s slice empty. Without filesystem service, and for its bootstrap dependencies,
+An unavailable first chunk leaves that cell’s slice empty.
+A managed Image can mix an installed range with a retained local
+payload. In that case init binds a frozen copy of the manifest's
+catalog as object zero alongside its scoped pager channels. Only
+init can bind private Memory. It must own and fund the sole handle
+with READ and DELEGATE, with no writers or nested bindings. The
+reader gets only READ. Without filesystem service, and for its bootstrap dependencies,
 these particular declarations yield empty slices. [Remote paging](file_system.md#first-touch-of-a-public-range)
 A table has at most 60 objects. Init then freezes
 the table, and Bedrock holds the objects while the table lives.

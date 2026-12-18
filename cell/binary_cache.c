@@ -104,6 +104,10 @@ static int64_t retained_image(
     int64_t r = hcall(SYS_OP_PROGRAM_IMAGE, instance, (uintptr_t)&id, 0, 0, 0, content);
     if (r)
         return r;
+    /* A service drawn from a running root may only borrow live Images.
+     * A missing entry cannot trigger a new asset decision or store read. */
+    if (!bind)
+        return INIT_E_NOBINARY;
     int64_t size, mem = cell_cached_program(id.binary, &size);
     if (mem < 0)
         return mem;
