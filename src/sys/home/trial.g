@@ -143,6 +143,8 @@ fn finished action files.Action, status std.fs.Status = {
       if action == files.KeepTrial then frame.open (frame.SHEET - files.working) else revision.reopen branch
       return
     }
+    if action == files.KeepTrial && status == fs.Invalid then return fail "The trial did not save a drawing with the tested program. The copy was not published."
+    if action == files.KeepTrial && status == fs.Busy then return fail "The trial did not finish saving. Try keeping it again or discard the trial."
     if action == files.KeepTrial && status == fs.Occupied then {
       phase = Keep
       grab = true
@@ -229,7 +231,7 @@ fn row i int, item files.Entry = {
       if !blank then ui.icon ui.icons.File false
     }
     ui.box { w = ui.FILL, gap = 4 } {
-      ui.cuttitle (if blank then "Blank drawing" else item.name) look.BLACK ui.Start
+      if blank then ui.cuttitle "Blank drawing" look.BLACK ui.Start else if files.shorten[i] then files.filename i look.BLACK else ui.cuttitle item.name look.BLACK ui.Start
       ui.label (if blank then "No source drawing" else "Personal   ·   Last saved revision") look.GREY 11 false
     }
     ui.icon ui.icons.ChevronRight false
@@ -263,10 +265,11 @@ fn dialog = {
           files.heading heading
           ui.label (std.base58.encode hash) look.BLACK 11 false
           ui.text "Start from" look.GREY
-          let n = files.split ()
-          ui.box { w = ui.FILL, h = ui.min (ui.max 54 (ui.winh - 280)) (ui.min 216 ((n + 1) * 54)), scroll = true, clip = true } {
-            for i in 0..n { if eligible files.rows[i] then row i files.rows[i] }
-            row n { }
+          var choices = buffer files.LIMIT int
+          for i in 0..files.split () { if eligible files.rows[i] then push choices i }
+          let count = choices.len + 1
+          ui.list 690 { w = ui.FILL, h = ui.min (ui.max 54 (ui.winh - 280)) (ui.min 216 (count * 54)) } count 54 { j =>
+            if j == choices.len then row files.LIMIT ({ }) else row choices[j] files.rows[choices[j]]
           }
           ui.para "Only the saved picture is copied. The trial cannot edit the original." look.GREY
           if origin.id != 0 then {

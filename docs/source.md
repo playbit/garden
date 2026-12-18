@@ -710,13 +710,13 @@ empty name requests the entry and its full name on a line before the text.
 PUT with `SOURCE_DEFINITION | SOURCE_IF_SESSION` takes the full name
 of an existing definition. It rejects a rename or additional definitions.
 
-On SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF or COMMIT, `SOURCE_IF_SESSION` requires
+On SHOW, LIST, HASH, PUT, REPLACE_ALL, IMPORT, CHECK, DIFF or COMMIT, `SOURCE_IF_SESSION` requires
 the named session to remain an ordinary draft on the ref in `where`.
 The field `base` holds SHA-256 of the base commit followed by the working
 tree hash, each 32 bytes with zero for an unborn base. SESSIONS with a
 session name reads its ref, base, tree and merge parent in one snapshot.
 The source cell compares the ref and digest while serving each guarded
-request. SHOW and LIST read the matched draft. A mismatch returns `SOURCE_CHANGED`.
+request. SHOW, LIST and HASH read the matched draft. A mismatch returns `SOURCE_CHANGED`.
 A successful PUT returns the tree hash for the next request.
 
 ## 7) The mirror

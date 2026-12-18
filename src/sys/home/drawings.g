@@ -191,11 +191,19 @@ fn input feed rchan std.scene.Msg, down wchan std.scene.Msg, stop rchan bool -> 
   }
 }
 
-fn retire active ref Active, i int, out wchan std.scene.host.Boot = {
-  if files.sheets[i].scene == 0 then return
+-- A trial runs editable code. Never publish its file on a timeout.
+-- Leave the owner and its handle available for a retry or discard.
+fn keepdeadline -> opt MonoTime = if files.pending == files.KeepTrial then Some (monotime () + 15sec) else None
+
+fn retire active ref Active, i int, out wchan std.scene.host.Boot -> bool = {
+  if files.sheets[i].scene == 0 then return true
   active.feeding = None
-  select { await active.window _ => active.window = None }
+  select {
+    await active.window _ => active.window = None
+    until (keepdeadline ()) => return false
+  }
   detach active i out
+  true
 }
 
 fn detach active ref Active, i int, out wchan std.scene.host.Boot = {
@@ -207,16 +215,26 @@ fn detach active ref Active, i int, out wchan std.scene.host.Boot = {
 }
 
 fn saved active ref Active, reconnect opt std.fs.Session -> std.fs.Status = {
+  use std.fs
   let reply, result = channel std.open_file.Saved 1
-  let retry = if let fresh = reconnect then fresh else std.fs.Session { }
+  let retry = if let fresh = reconnect then fresh else fs.Session { }
   if let saves = active.saves then {
     active.saves = Some (clone saves)
-    if send saves std.open_file.Save { retry, reply } then if let receipt = recv result then {
+    let deadline = keepdeadline ()
+    select {
+      send saves std.open_file.Save { retry, reply } ok => if !ok then return fs.Offline
+      until deadline => return fs.Busy
+    }
+    let answer = select {
+      recv result receipt => receipt
+      until deadline => return fs.Busy
+    }
+    if let receipt = answer then {
       active.revision = receipt.revision
       return receipt.status
     }
   }
-  std.fs.Offline
+  fs.Offline
 }
 
 fn stop active ref Active, i int = {
@@ -509,7 +527,11 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
   if src.status == fs.Ok then {
     if src.info.file != target.file || !ap.equal src.info.filesystem target.filesystem || !(rename && files.choice.desktop) && !fs.same src.info.revision revision then {
       result.status = fs.Conflict
-    } else result = if rename then fs.move s src parent name fs.EXCLUSIVE request else fs.copyat s src parent name (fs.EXCLUSIVE + fs.COPY_SHALLOW) request
+    } else if files.pending == files.KeepTrial then {
+      let checked, record = std.session.inspect s src
+      if checked != fs.Ok || !ap.equal record.entry trial.hash then result.status = fs.Invalid
+    }
+    if result.status == fs.Ok then result = if rename then fs.move s src parent name fs.EXCLUSIVE request else fs.copyat s src parent name (fs.EXCLUSIVE + fs.COPY_SHALLOW) request
     let _ = fs.close s src.file 0 { }
   }
   let _ = fs.close s parent.file 0 { }
@@ -532,9 +554,12 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
   }
   let i = files.working
   if action == files.DiscardTrial then {
-    if i >= 0 && files.sheets[i].original == trial.file then retire (ref live[i]) i (clone control)
     let result = erase s trial.file
-    if result == fs.Ok && i >= 0 && files.sheets[i].original == trial.file then stop (ref live[i]) i
+    if result == fs.Ok && i >= 0 && files.sheets[i].original == trial.file then {
+      live[i].window = None
+      detach (ref live[i]) i (clone control)
+      stop (ref live[i]) i
+    }
     return result
   }
   if requested == files.KeepTrial then {
@@ -563,18 +588,18 @@ fn perform live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.S
     if i < 0 || files.sheets[i].original == 0 then return fs.Offline
     let active = ref live[i]
     target = fs.FileRef { disk.id, files.sheets[i].original }
-    if action == files.Retry then {
-      let grant, access = fs.subtree root target.file
-      if grant != fs.Ok then return grant
-      let retried = saved active access
-      files.sheets[i].unsaved = retried != fs.Ok
-      return retried
+    if action == files.Close || action == files.Rename && !files.choice.desktop then {
+      if !retire active i (clone control) then return fs.Busy
     }
-    if action == files.Close || action == files.Rename && !files.choice.desktop then retire active i (clone control)
     if action != files.Alias && !(action == files.Rename && files.choice.desktop) then {
-      let checked = saved active None
+      let retry = if action == files.Retry || requested == files.KeepTrial && files.sheets[i].unsaved then {
+        let grant, access = fs.subtree root target.file
+        if grant != fs.Ok then return grant
+        access
+      } else None
+      let checked = saved active retry
       files.sheets[i].unsaved = checked != fs.Ok
-      if checked != fs.Ok then return checked
+      if checked != fs.Ok || action == files.Retry then return checked
       revision = active.revision
     }
     if action == files.Close then {
@@ -654,7 +679,7 @@ fn erase s ref std.fs.Session, expected int -> std.fs.Status = {
   if r.status == fs.Missing then return fs.Ok
   if r.status != fs.Ok then return r.status
   var result = fs.Conflict
-  if (expected == 0 || expected == r.info.file) && std.ap.equal r.info.kind std.session.KIND then {
+  if expected == 0 || expected == r.info.file then {
     result = (fs.delete s r.file (std.session.request ())).status
   }
   let _ = fs.close s r.file 0 { }
