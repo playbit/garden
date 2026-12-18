@@ -66,10 +66,11 @@
 // the guest's clocks as the Mac's sleep does: the test of the clock's
 // correction.
 //
-// vzrun does not parse the console. Exit status: 0 when the guest powered
-// off; 1 for a usage or setup error; 2 when the VM stopped with an error;
-// 3 when the guest was still running after the timeout, or had not
-// brought Bedrock up ten seconds after the VM started.
+// On normal guest power-off, vzrun returns 0 once console output drains.
+// Status 1 covers usage, setup and console failures, including a ten-second
+// drain timeout. Status 2 means the VM
+// stopped with an error. Status 3 means the guest exceeded its timeout
+// or had not brought Bedrock up ten seconds after the VM started.
 //
 // vzrun is the application of Garden.app, the bundle's executable, with
 // garden (cli/) beside it. Its file in the bundle is GardenVM, so that a
@@ -321,10 +322,50 @@ final class Application: NSApplication {
 
 let platform = VZGenericPlatformConfiguration()
 
+// Linux waits for hvc0's transmit buffer with interrupts disabled
+// (virtio_console.c, __send_to_port). Let the VM service return it as soon
+// as the bytes fit in a local socket, even when stdout has stopped reading.
+final class ConsoleOutput {
+    let guest: FileHandle
+    private let drained = DispatchSemaphore(value: 0)
+
+    init() {
+        var fds = [Int32](repeating: -1, count: 2)
+        if socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) != 0 { fail("cannot create the console socket") }
+        for fd in fds {
+            if fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 { fail("cannot protect the console descriptor") }
+        }
+        guest = FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)
+        let reader = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
+        Thread { [drained] in
+            var bytes = [UInt8](repeating: 0, count: 16384)
+            while true { // Bound: the guest's output, through shutdown below
+                let n = read(reader.fileDescriptor, &bytes, bytes.count)
+                if n == 0 { break }
+                if n < 0 && errno == EINTR { continue }
+                if n < 0 || !PortBridge.writeAll(STDOUT_FILENO, bytes, n) {
+                    fail("cannot forward the guest console")
+                }
+            }
+            drained.signal()
+        }.start()
+    }
+
+    // VZ can retain its copy of the descriptor after power-off. End the
+    // stream after the last accepted byte, then wait for it to reach stdout.
+    func finish() {
+        // stderr can be the same full pipe. Even a diagnostic could block forever.
+        if shutdown(guest.fileDescriptor, SHUT_WR) != 0 || drained.wait(timeout: .now() + 10) != .success {
+            standaloneExit(1)
+        }
+    }
+}
+
+let consoleOutput = ConsoleOutput()
 let console = VZVirtioConsoleDeviceSerialPortConfiguration()
 console.attachment = VZFileHandleSerialPortAttachment(
     fileHandleForReading: FileHandle.standardInput,
-    fileHandleForWriting: FileHandle.standardOutput)
+    fileHandleForWriting: consoleOutput.guest)
 
 let config = VZVirtualMachineConfiguration()
 config.bootLoader = bootLoader
@@ -571,6 +612,12 @@ final class PortBridge {
         var done = 0
         while done < count {
             let n = buf.withUnsafeBytes { write(fd, $0.baseAddress! + done, count - done) }
+            if n < 0 && errno == EINTR { continue }
+            if n < 0 && errno == EAGAIN && fd == STDOUT_FILENO {
+                var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                if poll(&p, 1, -1) > 0 || errno == EINTR { continue }
+                return false
+            }
             if n <= 0 { return false }
             done += n
         }
@@ -1454,6 +1501,7 @@ final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceD
     }
 
     private func stopped() {
+        consoleOutput.finish()
         // What the GPU's side still has to say, before the exit below ends
         // every thread. The ring's thread may not have come to the cell's
         // last frames yet, a stream's close among them, and the surface's
@@ -1643,12 +1691,6 @@ if let size = displaySize {
     container.addSubview(events)
     eventView = events
     events.readCaret(caretPipe!.fileHandleForReading)
-    // AppKit puts moves of the pointer that wait together, as when the
-    // main thread is busy, and a guest that draws the pointer shows it
-    // only as often as it is told: that is off. With it off the reports
-    // came at the screen's rate, 117 to 120 a second; what it would be
-    // with it on was not counted.
-    NSEvent.isMouseCoalescingEnabled = false
     // Resizable: the surface is the window's size, whatever that becomes,
     // fullscreen as well.
     #if GARDEN_CLIPBOARD_TEST
@@ -1673,7 +1715,13 @@ if let size = displaySize {
     app.mainMenu = applicationMenu()
     if standalone != nil || developmentProfile || reportBoot { app.delegate = terminator }
     window.setFrameOrigin(NSPoint(x: 40, y: 40))
-    if background {
+    NotificationCenter.default.addObserver(
+        forName: NSApplication.didFinishLaunchingNotification, object: app, queue: nil
+    ) { _ in
+        // AppKit resets mouse coalescing during launch on macOS 27.2.
+        // Keep moves and drags separate until they reach Bedrock.
+        NSEvent.isMouseCoalescingEnabled = false
+        guard background else { return }
         // Shown, not activated: an inactive application's orderFront keeps
         // the window behind the active application's, and the keyboard
         // stays there until the person brings vzrun forward. Which they
@@ -1685,19 +1733,16 @@ if let size = displaySize {
         // loop or with the change of policy, it was not on the screen
         // afterwards in most runs, and why is not known: so a window
         // that is not on the screen after this either is said.
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didFinishLaunchingNotification, object: app, queue: nil
-        ) { _ in
-            app.setActivationPolicy(.regular)
-            DispatchQueue.main.async {
-                window.orderFront(nil)
-                if !window.isVisible {
-                    FileHandle.standardError.write(
-                        "vzrun: background=1: the window was ordered in and is not on the screen\n".data(using: .utf8)!)
-                }
+        app.setActivationPolicy(.regular)
+        DispatchQueue.main.async {
+            window.orderFront(nil)
+            if !window.isVisible {
+                FileHandle.standardError.write(
+                    "vzrun: background=1: the window was ordered in and is not on the screen\n".data(using: .utf8)!)
             }
         }
-    } else {
+    }
+    if !background {
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
     }

@@ -1,0 +1,16 @@
+$ show probe.f 20
+= 0
+fn f = T {
+  x = !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!await a }
+$ show probe.applied
+= 0
+fn applied c bool, p int, q int, x int = spawn prog (if c then try p else q) x
+$ show probe.bare
+= 0
+-- a comment before the kind word
+fn bare a int = !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!spawn prog await a
+$ show probe.width 22
+= 0
+fn width = T {
+  x = 1 +
+    try await a }

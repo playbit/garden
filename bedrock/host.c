@@ -107,7 +107,7 @@ int64_t host_random(void* buf, uint64_t n) {
 }
 
 /* A slot's thread (docs/m3.md 1, 2): the lock is held except around
- * vm_run, a bounded cell-output drain (bedrock/cell.c), and the sleep here.
+ * vm_run, cell output, start and exit lines, and the sleep here.
  * The thread sleeps until c's wake counter moves from what it
  * is now, read in the hold of the lock the step ran in, so that a wake
  * between the read and the sleep is not lost (docs/m3.md 2), and no later

@@ -1,15 +1,16 @@
 # ui-assets
 
-`gen.swift` writes the kit's icons as source in the app language,
-`src/std/ui/icons.g` (`std.ui.icons`), docs/home.md 5. It is run by hand
+`gen.swift` writes `src/std/ui/icons.g` (`std.ui.icons`) and the packed
+atlas in `src/std/ui/icons.bin`. Run it by hand
 on a Mac, from the repository's root, when an icon changes:
 
 ```
 swift tools/ui-assets/gen.swift [icons=<png>] [list=<txt>] [out=<dir>]
 ```
 
-Nothing in the build runs it: what `make` reads is the source it wrote,
-which is committed. Run `_build/lang check src` after it.
+The generator uses `python3 tools/blobid.py` to name the bytes. Commit
+the binary and its G declaration together. Run `gmake` to check the
+IDs and rebuild the public catalog. The build runs neither generator.
 
 ## Inputs
 
@@ -20,8 +21,15 @@ which is committed. Run `_build/lang check src` after it.
   every scale of the display up to 4. `icons.txt` names each and gives
   the top-left corner of its cell in units; its order is the atlas's. A
   pixel's alpha is `(245 - luminance) / 245`, clamped and kept in 16
-  levels, and an icon is written as runs of a level. The tool refuses
+  levels. Each byte holds alpha in the high nibble and run length
+  minus one in the low nibble. Runs cross rows and stop at cell edges.
+  The tool refuses
   when an icon has ink in the eight units around its cell.
+
+For the [outline experiment](../../docs/scene.md#outline-collections),
+keep this generator as the visual baseline. Track artwork by name and
+design box. Check holes, margins and thin strokes at several scales.
+Report missing or unsupported art before replacing the current set.
 
 ## Inter Variable
 
@@ -65,15 +73,29 @@ Its SHA-256 is
 
 ## Unicode text properties
 
-`text-properties.py` generates `src/std/text/unicode/data.g` from the
+`text-properties.py` generates `src/std/text/unicode/data.g` and five
+independently referenced blobs beside it from the
 Unicode 16.0.0 Character Database. It checks the SHA-256 of each input.
 Unpack the release archive and pass the directory containing
 `UnicodeData.txt` to the generator. [Unicode 16.0.0 UCD](https://www.unicode.org/Public/zipped/16.0.0/UCD.zip)
 
 ```sh
 python3 tools/ui-assets/text-properties.py /path/to/unpacked/UCD
-_build/lang check src
+gmake
 ```
+
+Commit each changed body with its new declaration. All integer fields
+are little-endian. The first 128 bytes of `ranges.bin` are ASCII line
+classes, indexed directly. The remaining records and the other files use
+these layouts.
+
+| File | Record |
+|---|---|
+| `ranges.bin` | u32 first scalar, u32 properties |
+| `cjk_scripts.bin` | u32 first scalar, u8 script |
+| `decompositions.bin` | u32 scalar, u16 spelling index, u8 scalar count, zero byte |
+| `spellings.bin` | u32 scalar |
+| `compositions.bin` | u32 first scalar, u32 second scalar, u32 result |
 
 The table holds shaping, grapheme and line-break properties. For line
 breaking it includes the resolved line-break class, initial and final
