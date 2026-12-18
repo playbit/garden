@@ -10,8 +10,7 @@
 fn main = {
   use sys.home.data sys.home std.ui sys.home.editor sys.home.panel sys.home.sharing std.ui.latin
   use sys.home.sign_in std.scene sys.home.art
-  var name = arr 32 byte
-  ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name
+  ui.start { kind = scene.MsgInfo, w = 1280, h = 800 }
   data.management = true
   data.begin ()
   push data.threads data.Thread { state = data.Open }

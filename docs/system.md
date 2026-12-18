@@ -98,11 +98,11 @@ machine's private credentials. [Set up hardware unlock](vault_plan.md#4-unlock-w
 on the installation.
 
 **Today.** The [packaged loader](../Makefile) also carries preparation
-tools and system assets. A [prepared C first cell](source.md#staging-and-boot)
-can start a root and its children from the store without those image files,
-including a [return with different assets](measurements/retained-boot-assets.md).
+tools and system assets. [Both first cells](source.md#staging-and-boot)
+can start a root and its children from the store without those image files.
 The [offline G path](#booting-a-staged-system-offline) starts a prepared
-headless root with just a readiness writer and still uses image assets.
+headless root with just a readiness writer. C init also supports a
+[return with different assets](measurements/retained-boot-assets.md).
 [Two roots and a return](measurements/reusable-boot.md) used the same
 408,064-byte boot archive on a Mac VM after separate management boots.
 Supplying display, touch and file access to a staged G root remains
@@ -173,9 +173,9 @@ sequenceDiagram
   participant R as Selected root
   participant C as Child
   B->>F: Inline first cell, selected slot and initial grants
-  F->>K: Look up the slot's executable digests
+  F->>K: Look up the slot's executable and asset catalog digests
   K-->>F: Checked entries naming private Spaces
-  F->>B: Select verified Images with their direct masks
+  F->>B: Select verified Images with manifest assets and direct masks
   F->>B: Drop the initial grant reader
   F->>R: Borrow the Program and start #system with the readiness writer
   R->>C: Spawn program with report writer
@@ -248,9 +248,12 @@ Keep those records intact across an upgrade and a return to an older
 system. The headless boot needs no new persistent state.
 
 Both first cells [open the same graph](../cell/binary_cache.c).
-The [G bootstrap](../src/sys/bootstrap.g) supplies its public catalog
-for each manifest. Bedrock checks each G trailer and exact binary
-digest. A native content leaf is checked and retained as data. It
+The [G bootstrap](../src/sys/bootstrap.g) reads the selected catalog
+by digest from the committed store. It verifies the Blob IDs, binds
+only the entries in each executable's manifest and releases the
+temporary catalog. Missing or corrupt bytes refuse the boot even
+when the loader has a copy. Bedrock checks each G trailer and exact
+binary digest. A native content leaf is checked and retained as data. It
 cannot start a program or confer a service grant. Selecting the root
 checks its structural startup type. The first cell borrows that
 `cap prog Startup` for admission, then drops its handle. The running
@@ -319,11 +322,13 @@ start prints the same name. Preserve the original start and grants across
 [replacement](source.md#replacing-an-app), recovery and rollback.
 
 For example, the checkout starts Home under `/garden/_build/apps/home.g.bin`.
-The [installed desktop](source.md#desktop-services-and-authority) selects
-a different entry into the same application. Init supplies the original
-independent start's heap, default store and descendant key. The drawings
-launcher has its own label. Its two entries also keep the same namespace
-so the persisted `disk` key and the named child `files` both reopen.
+The [installed desktop](source.md#desktop-services-and-authority)
+selects `sys.home.session` with the same Home grant. Both entries are
+in `sys.home`, so both read `data.threads` in the same store. The
+installed entry opens Personal using `drawings.disk` and the named
+child `files`. A desktop explicitly selecting `sys.home.drawings.session`
+and the Drawings grant keeps the packaged drawing launcher's separate
+store, `disk` key and child table.
 The program selects an executable in the installed build. A workspace
 request names a grant on this installation. Moving a source ref changes
 neither choice. A copy of the build carries no access to either store.
@@ -332,9 +337,9 @@ neither choice. A copy of the build carries no access to either store.
 flowchart LR
   C[Checkout] -->|Original label| I[Independent start]
   G[Installed desktop] -->|Selected program and data grant| I
-  I -->|Home store| H[Conversations]
-  I -->|Drawings launcher store| D[Drawing mount]
-  D -->|files child| F[Drawing contents]
+  I -->|Home grant| H[Conversations]
+  H -->|Installed session opens files| F[Personal]
+  I -->|Drawings grant| D[Separate drawing workspace]
 ```
 
 ## Prepared programs
@@ -838,6 +843,21 @@ sequenceDiagram
 ```
 
 ### One display attempt
+
+**G4 target.** [Init](../apps/init.c) currently hands Home's Cell to
+[the desktop root](../src/sys/desktop/root.g) but also starts recovery
+on a global exit. Give the root the whole decision. Its request for a
+fresh attempt can arrive before old attachments retire. Supply the
+next grants once retirement permits it, without a second report of
+Home's death. A packaged supervisor still holding its own Cell can
+[collect it directly](source_plan.md#supervise-each-launch-once).
+
+Retire each scene or GPU attachment by its own identity. A Channel
+that wholly owns a connection can signal its end by closing. Keep
+explicit revocation where a client can close a sender and retain other
+resources. Drain outstanding use before reuse, including GPU fences.
+A late GONE for an old view must never revoke a replacement in the
+same slot. [Scene attachment](../src/std/scene/host.g) · [GPU streams](../src/sys/gpu.g)
 
 1. Start the display owner with a typed reader. In an ordinary
    [send](lang.md#lending-memory-and-display), lend the Display and

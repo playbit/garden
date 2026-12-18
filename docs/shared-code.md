@@ -39,51 +39,48 @@ do not measure resident memory.
 | Study | Result | Decision |
 |---|---|---|
 | [Native instructions](measurements/flat-text.md) | Six private branches produced 12 matching pages between Home and Sketch, 13 with padding. Separate private allocations could increase this pair's reservation by 64 KiB. Padded glyph traversal was about 4% slower in two noisy runs. | Keep ordinary calls and flat placement. Defer split mappings, branch stubs and cross-program page matching. |
-| [Immutable data](measurements/linked-data.md) | Generated blobs removed 489,775 bytes from the mixed desktop's files including the catalog. The model predicts 488 KiB less backing versus about 315 KiB for sorted suffixes. | Convert generated tables at their source. Keep ordinary strings inline. |
+| [Immutable data](measurements/linked-data.md) | Generated blobs removed 489,775 bytes from the mixed desktop's files including the catalog. The model predicts 488 KiB less backing versus about 315 KiB for sorted suffixes. | Use [generated blobs](measurements/generated-ui-data.md). Keep ordinary strings inline. |
 | [Generated instructions](measurements/native-returns.md) | Sharing restores within larger frames removed 63,664 bytes from Home and 26,432 from QUIC. Sketch timing varied with the observer. | [Qualify the emitter change](native_compiler_plan.md#smaller-native-functions) against direct guest events. Address repeated generic code in G first. |
 
 ### Generated data
 
-Have the [Unicode generator](../tools/ui-assets/text-properties.py)
-write the five numeric tables directly. Keep the short ASCII path.
-Use fixed-width little-endian records and typed loads. Delete printable
-digit encoding, escaping, chunk dispatch and the matching decoders.
-The compositor needs only the property table. Keep the other tables
-independently reachable.
+The [Unicode generator](../tools/ui-assets/text-properties.py) writes
+five independent blobs of little-endian records. The compositor reaches
+only the property table. Its first 128 bytes hold ASCII line classes for
+direct lookup. The [icon generator](../tools/ui-assets/gen.swift) writes
+one byte per run with four bits of alpha and four of length minus one.
+See [generation and formats](../tools/ui-assets/README.md).
 
-Have the [icon generator](../tools/ui-assets/gen.swift) emit one blob
-of runs with four bits of alpha and four bits of length minus one.
-Retain the names, geometry and ink checks. Delete decimal parsing and
-the generated per-icon calls. [First use in the kit](scene.md#icons-on-first-use)
-controls when the expanded image exists.
+Publish changed bytes with their new IDs. Each managed selection retains
+its own union of required assets. The general checkout and packaged
+loader also carry a public catalog. A dedicated installation can omit
+unused assets. [World Text and its GPU](measurements/generated-ui-data.md)
+run with only Inter and the outline shader.
 
-Use existing asset slots and retention. Include the exact bytes with
-the IDs when publishing a revision. Check all Unicode scalars, shaping,
-icon pixels, independent edits and reopening both versions offline.
-Count catalog copies as well as executable bytes. Adding all six assets
-to a World Text installation that uses none would waste 100,145 bytes.
-No automatic literal extraction or new system service is needed.
+For [outline icons](scene.md#outline-collections), compare compact
+quadratic contours prepared on [first use](scene.md#icons-on-first-use)
+with a blob prepared by the same G code at generation time. Prefer the
+latter if the saved work justifies the retained bytes. Count the directory,
+placement data, catalog, client code, preparation, verification and GPU
+upload. The [initial geometry sample](measurements/icon-outlines.md)
+covers only part of the artwork. Keep the chosen representation an
+ordinary reachable asset. Change its ID with its bytes and reopen old
+and new selections independently offline.
 
 ### Reuse between revisions
 
-**Experiment only.** A 28-byte change to a text reader fit in the
-padded group's slack. At the same offsets 440 of Home's 469 immutable
-pages and 112 of Sketch's 135 stayed identical. The corresponding
-stock counts were two and zero. One edit cannot predict typical reuse.
+**Keep ordinary flat placement.** The [revision replay](measurements/revision-layout.md)
+reproduced the effect of the [small reader edit](measurements/flat-text.md#revisions)
+with a 3% padding cap. Two fixes to Home's source viewer each kept
+474 of 488 immutable pages. A Sketch fix grew by 80 bytes with only
+60 spare. It kept none. Across 12 merged updates that changed the
+executable, neither layout kept a single page at an equal offset.
+Three other updates kept the whole Sketch binary.
 
-Try deterministic placement with a small, explicit padding budget.
-Build each revision independently. Require byte-identical output for
-identical inputs regardless of build order, installed programs and
-previous revisions. Preserve specialization, dead code elimination,
-function addresses, diagnostics, asset order and relocation checks.
-
-Compare stock and experimental links across real Home and Sketch edits,
-including an added function, a changed shared callee, a large literal
-and an edit that exhausts the slack. Run each version alone and both
-together. Report matching pages at equal offsets, contiguous runs,
-new padding, full and compressed bytes, build cost and execution time.
-Separate opportunities for storage, transfer and live sharing. Keep
-the same offline selection and full verification of B in every case.
+Keep using B over the complete executable, including the ordered
+asset list. Retain the same offline selection. Reconsider padding
+only with evidence that enough updates fit and that a consumer can
+use the matches after paying for larger complete files.
 
 Revisit physical sharing only if repeatable gains survive the smaller
 builds, actual allocation granularity and extra mappings in both

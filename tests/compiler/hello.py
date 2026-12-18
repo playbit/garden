@@ -77,6 +77,10 @@ def verify(elf, counted):
 
 
 def main():
+    frame = BUILD / "select_frame.elf"
+    subprocess.run(MAKE + [frame], check=True)
+    log = run(frame)
+    assert "select: frame delivered" in log, log
     obj = BUILD / "hello.o"
     plain = verify(link(obj), False)
     control = verify(link("_build/obj/tests/hello.g.o", "control", control=True), True)

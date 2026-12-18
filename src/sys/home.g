@@ -32,19 +32,19 @@ type Attempt = rec loans rchan Loans, boot opt rchan std.gateway.Boot
 type Model = rec tx opt wchan std.scene.Msg, rx opt rchan std.scene.Msg, issue opt wchan std.wgpu.Grant
 type Loans = rec display opt cap Display, scene opt cap Memory, model Model
 
+-- Keep the entry in sys.home so conversations use the same persistent
+-- keys as checkout Home. Personal is a named child of that same owner.
+fn session start rchan Attempt = drawings.session start
+
 -- Input follows all session grants and identifies this incarnation's
 -- scene slot. The fresh GPU stream follows it on the same control port.
-fn session start rchan Attempt = {
-  let boot, control, ready, display, model = receive start
-  local boot control ready display model
-}
-
 fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.Boot, wchan std.scene.host.Boot, std.scene.host.Boot, Model = {
   var attempt = try recv start
   var grant = try recv attempt.loans
   let reader = attempt.boot
   let boot = try reader
   var first = try recv boot
+  drawings.preparer.tx = first.gpusend
   let inputreader = first.control
   let control = try inputreader
   let writer = first.ready
@@ -74,16 +74,14 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
   if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"
   var link = model
   if let tx = link.tx then if let rx = link.rx then h.llm = Some std.gateway.Gateway { tx, rx }
-  let icons = ui.icons.asset ()
-  let iconname = icons.desc.hash
   let selected, copies = channel bool 1
   let assets, images = channel ui.Asset 1
   files.images = Some assets
   let picked, picks = channel u32 16
   activations = Some picks
-  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, icons, art.asset (), images, selected, picked, link.issue }) (Some commands)
+  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, art.asset (), images, selected, picked, link.issue }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
-  ui.start (try decode scene.Info (try recv inbox)) iconname
+  ui.start (try decode scene.Info (try recv inbox))
   var w = ui.Window { out = out, inbox = inbox }
   run h w (Some copies)
 }
@@ -225,6 +223,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       clip.pump port
       h.clipboard = Some port
     } else clip.unavailable ()
+    trial.advance ()
     sharing.advance ()
     devices.advance ()
     llm.pump ()
@@ -236,9 +235,14 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
       if frames == 1 then print "home: on screen\n"
     } else {
       select {
-        until (cell.deadline ()) => cell.poll ()
+        until (files.deadline ()) => {
+          let now = monotime ()
+          if let t = cell.deadline () then { if t <= now then cell.poll () }
+          if let t = files.tick then { if t <= now then files.updateclock () }
+        }
         recv w.inbox m => std.ui.handle (try m)
         recv files.answers result => files.answer result
+        recv trial.results result => trial.ready result
         recv files.queries query => if let hash = query then files.resolve hash else files.queries = None
         recv activations picked => if let id = picked then frame.activate id else activations = None
         recv g.inbox a => real.take g (try a)
@@ -285,7 +289,7 @@ fn draw w ref std.ui.Window = {
 
 -- ---- The window ----
 
-fn dialog -> bool = revision.modal () || sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
+fn dialog -> bool = trial.modal () || revision.modal () || sign_in.dialog || sharing.phase != sharing.Closed || editor.phase != editor.Closed
 
 global hadmodal bool
 
@@ -319,7 +323,7 @@ fn screen = {
     ui.grabbing = grabbed
     ui.fieldbefore = 0
     keywish = HOMEKEYS
-    if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else if revision.modal () then revision.dialog () else sharing.view ()
+    if sign_in.dialog then sign_in.view () else if editor.phase != editor.Closed then editor.view () else if trial.modal () then trial.dialog () else if revision.modal () then revision.dialog () else sharing.view ()
   }
   if (modal || hadmodal) && !dialog () then frame.focus (frame.front ())
   hadmodal = dialog ()

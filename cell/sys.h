@@ -1815,14 +1815,20 @@ struct sys_boot_message {
      * INSTANCE uses display. A duplex AGENT, INIT or SOURCE uses gpu_send.
      * A halt-only INIT and AP_SETUP use send for their writers. An offline
      * AGENT has no tag. */
-    struct sys_cap_slot display;         /* DISPLAY */
-    struct sys_cap_slot input;           /* INPUT */
-    struct sys_cap_slot memory;          /* TREE, GPU_RING, BINARY */
-    struct sys_cap_slot send;            /* CLIENT */
-    struct sys_cap_slot recv;            /* CLIENT reader or OWNER store snapshot */
-    struct sys_cap_slot gpu_send;        /* GPU_CELL writer, GPU, PEER or OWNER duplex port */
-    struct sys_cap_slot gpu_recv;        /* GPU_CELL */
-    struct sys_cap_slot clipboard_grant; /* CLIENT clipboard to display: init-created grant inbox */
+    struct sys_cap_slot display;  /* DISPLAY */
+    struct sys_cap_slot input;    /* INPUT */
+    struct sys_cap_slot memory;   /* TREE, GPU_RING, BINARY */
+    struct sys_cap_slot send;     /* CLIENT */
+    struct sys_cap_slot recv;     /* CLIENT reader or OWNER store snapshot */
+    struct sys_cap_slot gpu_send; /* GPU_CELL writer, GPU, PEER or OWNER duplex port */
+    struct sys_cap_slot gpu_recv; /* GPU_CELL */
+    union {
+        struct sys_cap_slot clipboard_grant; /* CLIENT clipboard to display: grant inbox */
+        struct {
+            uint64_t reserved;
+            uint64_t incarnation; /* EXITED to gateway: full launch incarnation or zero */
+        } exited;
+    };
 };
 
 /* The slots of the n capabilities that go with a boot message tagged, by
