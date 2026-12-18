@@ -201,6 +201,7 @@ fn main h Handle Many = {{ }}
         yield "large", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = binary PIN }
+type Count = u32
 const POS str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const NEG str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const BYTES str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
@@ -243,11 +244,15 @@ fn size = { let a = arr 1 bool; print a.len }
 const N int = 2
 fn named_size = { let a = arr N bool; print a[0] }
 fn sliced x arr 3 byte = { print x[0..1] }
+fn each xs arr 3 bool = { for x in xs { print x } }
+fn item xs arr 3 bool = { print xs[0..1][0] }
+fn same x Count -> Count = x
+fn contextual = { print (same 1) }
 """)
         for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
                       "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
                       "split", "result", "generic", "draft", "boxed", "optional", "saved", "scoped",
-                      "size", "named_size", "sliced"):
+                      "size", "named_size", "sliced", "each", "item", "contextual"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
         (tree / "probe.g").write_text("""fn child = { }
