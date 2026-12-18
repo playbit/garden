@@ -429,11 +429,13 @@ still request preparation on that miss.
 
 Keep `prog T` and `prog0` as copyable 32-byte identities. Today
 [Bedrock](../bedrock/program.c) accepts a Program handle in
-`sys_cell_spawn.binary` and still checks P and the argument hash.
+`sys_cell_spawn.binary`. The handle selects the exact entry. Leave
+`key.code` zero and supply the argument hash in `key.boot`. A bare
+child start still supplies both P and the argument hash.
 When the [shared front end](lang_plan.md#starting-a-prepared-child)
 supports `cap prog T` and `cap prog0`, borrow one handle through the
-same start. Omit P only once the admission ABI allows it. Keep the
-target usable on refusal and success. Move the argument exactly once
+same start. Keep the target usable on refusal and success.
+Move the argument exactly once
 and give the child its own hold.
 
 The [mixed starts](../tests/compiler/catalog.py) cross C and native
@@ -461,10 +463,11 @@ ISA, runtime digest, shared prefix, RAM blocks and minimum pool against
 
 #### Keep placement separate from relocation
 
-Keep one statically bound flat binary for N7. To measure whether
-independent builds of Sketch and Home could share immutable code, a
-later experiment must be able to change function placement **before**
-relocation. For example, moving a callee changes the displacement in
+Keep one statically bound flat binary for N7. The [shared code
+experiment](shared-code.md#what-to-keep-in-n7) needs to vary function
+placement **before** relocation to measure how much immutable code
+independent builds of Sketch and Home could share.
+For example, moving a callee changes the displacement in
 Sketch's direct call even if both function bodies are otherwise identical.
 
 ```mermaid
