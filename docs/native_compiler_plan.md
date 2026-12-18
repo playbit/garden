@@ -40,7 +40,9 @@ handshake. The image omits the LLVM tools. The test uses the installed
 admission checks with a separate manifest for the test binaries. Production
 Source continues to send jobs to the existing worker. See the
 [run recipes](running.md#tests-by-subsystem) and
-[measurements](measurements/native-runtime.md).
+[runtime measurements](measurements/native-runtime.md). The
+[app measurements](measurements/native-apps.md) compare local builds
+with verified hits for small programs, Sketch, Home and four services.
 
 ## First program
 
@@ -371,6 +373,64 @@ expectations. Compare the first observable failure, output, persistent
 state and grants. Normalize only declared variable fields such as
 timings, addresses and incarnation IDs. Publish case counts and all
 remaining linked objects. Generated C for app bodies must be zero.
+
+### What ordinary preparation can reuse
+
+Both emitters consume the same checked executable reachability. Follow
+[preparation and startup](system.md#preparing-and-starting-software).
+For example, preparing Music Box for offline use must retain the encoder
+even if the first song will be saved after the compiler has exited.
+
+```mermaid
+flowchart LR
+    C[Check Music Box] -->|Reachable bodies| E[C or native emission]
+    C -->|Direct encoder P or pinned B| D[Source build result]
+    E -->|Executable bytes including interface| D
+    D -->|Checked edges and bytes| S[Ordinary preparation]
+    S -->|Retained selection including encoder| A[Admission]
+    M[Music Box] -->|Encoder P and moved argument| A
+    A -->|Child handle| W[Startup wait]
+```
+
+- [Source](../apps/source.c) checks the requested P and toolchain T
+  after either path. It uses the checker's `named`, `binary` and
+  `program_hash` to deduplicate direct requirements by kind and digest.
+  [build_result](../cell/build_cache.h) carries the identity, version,
+  executable length, SHA-256 B, Bedrock declaration and up to 64 edges.
+  `BUILD_CODE` names a child P. `BUILD_CONTENT` pins exact bytes by B.
+  The [host probe](../tests/compiler/export.c) prints P and the boot hash
+  followed by these direct references with diagnostic names. Run
+  `_build/native/export --dependencies src tests.prog_spawn.main`.
+- [Offline selection](system.md#booting-a-staged-system-offline) can
+  retain the checked edges alongside each approved result. For each P
+  follow the chosen child's own edges, deduplicate cycles and verify
+  every content pin. Keep the entry source H separately. The
+  [test walk](../tests/compiler/dependencies.py) checks the graph with
+  supplied binaries. It does not persist a selection. A parent trailer
+  alone cannot reconstruct this graph. Selected-runtime builds currently
+  refuse dependencies and Bedrock declarations.
+- The [flat image](../src/sys/compiler/linker.g) carries target and
+  runtime information, namespace access, ordered asset digests and the
+  same 140-byte [sys_program](../cell/sys.h) trailer as the C path.
+  It includes P, the structural argument hash from `hash_boot_type`,
+  the naming requirement, peer direction or value mode and default word.
+  Check the bytes against B separately. A matching interface alone cannot
+  identify which build the person selected.
+
+The [native spawn helper](../tests/compiler/coro.c) issues one admission
+and follows the ordinary startup wait. Leave compilation, lookup,
+discovery and retries out of generated starts. Keep `prog T` and `prog0`
+as copyable 32-byte identities. Once the [shared front end and admission
+contract](lang_plan.md#starting-a-prepared-child) support `cap prog T`
+and `cap prog0`, borrow one Program handle through the same start,
+without a redundant P. Keep the target usable on refusal and success.
+Move the argument exactly once and give the child its own hold.
+
+Test each caller against each backend's worker with no argument, a
+Channel and [OpenFile](../src/std/open_file.g). Require matching hashes,
+attachment order and direction, names, storage bindings and cleanup
+on refusal. Distinguish no argument from an empty array. Start twice
+with separate grants, drop the opener and exercise both children.
 
 ### N7. Link flat binaries and qualify a guest build
 
