@@ -2183,6 +2183,10 @@ static int from_pin(struct graph* g, const struct source_request* q) {
         out_put(g->err, "Choose a new branch name.\n");
         return graph_end(g, 2);
     }
+    /* share_walk checked the program using compiler scratch space shared
+     * with source resolution. Rebuild the bindings before storing the tree. */
+    if (graph_read_loaded(g, 1) != 0)
+        return graph_end(g, 2);
     memcpy(s.name, q->session, strlen(q->session) + 1);
     memcpy(s.ref, q->where, strlen(q->where) + 1);
     return graph_end(g, graph_session_store(g, &s, 1));
