@@ -386,7 +386,7 @@ func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) thr
     if result == SYS_E_BUSY { throw Failure("source stage failed: source build or transfer is busy") }
     if result == -2 { throw Failure("source stage failed: incompatible Bedrock or unsupported executable") }
     if result == INIT_E_TOOBIG {
-        throw Failure("source stage failed: the closure exceeds a slot limit (16 entries including services and the asset catalog, 2 MiB per G program, or a bootstrap binary too large for its region)")
+        throw Failure("source stage failed: the closure exceeds a slot limit (16 entries including services and the asset catalog, 4 MiB per G program, or a bootstrap binary too large for its region)")
     }
     if result == -6 { // SYS_E_RIGHTS
         throw Failure("source stage failed: the root requires external namespace bindings")
