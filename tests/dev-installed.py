@@ -56,7 +56,7 @@ def exercise(tmp):
                          for p in build.glob("install.*.console"))
             print(f"first install with {staged} compiler jobs", flush=True)
         print(f"launch {ready - start:.3f}s, Personal {personal - start:.3f}s, {jobs} builds", flush=True)
-        assert jobs == 0 and "drawings.g.bin.files," in log, log[-1500:]
+        assert jobs == 0 and "/garden/_build/apps/home.g.bin.files," in log, log[-1500:]
 
     def garden(op, *args, **kwargs):
         return run("_build/garden", op, "-n", "dev-installed", *args, **kwargs)

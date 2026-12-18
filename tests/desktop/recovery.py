@@ -25,7 +25,7 @@ def wait(probe, what, timeout=30):
     raise RuntimeError("timed out waiting for " + what)
 
 
-DRAWINGS = "/garden/_build/programs/sys/home/drawings.g.bin"
+HOME = "/garden/_build/apps/home.g.bin"
 
 
 def show_home(garden):

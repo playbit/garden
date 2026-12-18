@@ -1396,9 +1396,10 @@ the ref name from the thread number (section 3).
 
 [Drawings in Home](running.md#drawings-in-home) is a local first step.
 The [installed root](../src/sys/garden.g) selects
-[`sys.home.drawings.session`](../src/sys/home/drawings.g) and the Drawings
+[`sys.home.session`](../src/sys/home.g), which opens Drawings in Home's
 workspace. The packaged entry `sys.home.drawings.main` opens the same
-browser. Home uses one of the seven scene slots. Up to six drawings can each have a window, an input stream and an owner.
+browser in its own workspace. Home uses one of the seven scene slots. Up to six drawings
+can each have a window, an input stream and an owner.
 Other scene clients share those six slots.
 A window keeps its position, size, zoom and pen as focus moves.
 The browsers and Home window can move independently of the drawings.

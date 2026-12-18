@@ -16,7 +16,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from desktop.recovery import DRAWINGS, show_home
+from desktop.recovery import HOME, show_home
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -491,7 +491,7 @@ fn finish = {
                         raise RuntimeError(console.read_text()[-3000:])
                     time.sleep(.05)
                 cells = garden("cells")
-                home = re.search(rf"cell (\d+): {re.escape(DRAWINGS)}, .*holds the Display", cells)
+                home = re.search(rf"cell (\d+): {re.escape(HOME)}, .*holds the Display", cells)
                 gateway = re.search(r"cell (\d+): #gateway,", cells)
                 assert home and gateway, cells
                 # Only the filesystem and display can be restarted. The

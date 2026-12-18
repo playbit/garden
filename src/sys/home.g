@@ -32,13 +32,12 @@ type Attempt = rec loans rchan Loans, boot opt rchan std.gateway.Boot
 type Model = rec tx opt wchan std.scene.Msg, rx opt rchan std.scene.Msg, issue opt wchan std.wgpu.Grant
 type Loans = rec display opt cap Display, scene opt cap Memory, model Model
 
+-- Keep the entry in sys.home so conversations use the same persistent
+-- keys as checkout Home. Personal is a named child of that same owner.
+fn session start rchan Attempt = drawings.session start
+
 -- Input follows all session grants and identifies this incarnation's
 -- scene slot. The fresh GPU stream follows it on the same control port.
-fn session start rchan Attempt = {
-  let boot, control, ready, display, model = receive start
-  local boot control ready display model
-}
-
 fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.Boot, wchan std.scene.host.Boot, std.scene.host.Boot, Model = {
   var attempt = try recv start
   var grant = try recv attempt.loans

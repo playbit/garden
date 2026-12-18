@@ -16,7 +16,7 @@ import time
 import uuid
 
 from portbench import DONE, record, send
-from desktop.recovery import DRAWINGS, cell_records, show_home, wait
+from desktop.recovery import HOME, cell_records, show_home, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -108,7 +108,8 @@ def exercise(profile, shots, home):
     def edit_frame():
         click("Source", column=(0, 280))
         click("sys")
-        click("home", column=(700, 920))
+        # The sys.home row falls below the visible part of the top column.
+        click("home", column=(280, 630))
         click("frame", column=(700, 920))
         click("Edit namespace...")
 
@@ -157,7 +158,7 @@ def exercise(profile, shots, home):
         assert not re.search(r": (Instance|Display|Input|Cell) ", caps), caps
         assert caps.count(": Channel ") == 2, caps  # scene writer and reader
         # The real menu bar stays at 24 while the preview draws its own at 36.
-        outer = before[DRAWINGS][0]
+        outer = before[HOME][0]
         scene = garden("tree")
         assert re.search(rf"cell/{outer}/node/\d+ box at 0,0 1280x24 visible 0,0 1280x24 color 3c00000000000000", scene)
         assert re.search(rf"cell/{slot}/node/\d+ box at .*x36 visible .*x36 color 3c00000000000000", scene)
@@ -229,7 +230,7 @@ def exercise(profile, shots, home):
             assert ("current copied to good" in log) == first, log
             assert f"{digest} in slot current" in log and "cc-service:" not in log, log
             assert garden("blob", "read", artwork).strip() == "irises"
-            slot = cell_records(name)[DRAWINGS][0]
+            slot = cell_records(name)[HOME][0]
             bar = rf"cell/{slot}/node/\d+ box at 0,0 1280x{height} visible 0,0 1280x{height} color 3c00000000000000"
             assert re.search(bar, garden("tree"))
             garden("shot", "-f", home / f"installed-{height}.png")

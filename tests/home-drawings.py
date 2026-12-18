@@ -495,6 +495,16 @@ def run(out, tree, origin):
     assert capture("returned") == summer
     client = tree / "sketch/client.g"
     client.write_text(client.read_text().replace("then 3 else drawing.THICK", "then 4 else drawing.THICK"))
+    # A profile previously installed from the packaged Drawings launcher
+    # explicitly keeps its original data grant. The shipped root shares
+    # Home's grant with checkout. Leave sys.garden.main untouched.
+    (tree / "legacy.g").write_text("""fn main ready wchan int = {
+  use sys.desktop.root
+  bedrock sys.platform.BEDROCK
+  try sendraw ready (encode (prog sys.fs.main)) None
+  root.run ready (binary sys.platform.SOURCE) root.Start { prog sys.home.drawings.session, root.Drawings } None
+}
+""")
     garden("src", "import", tree)
     moved, changed = garden("src", "hash", "main", "sketch.window.main").split()[:2]
     assert moved not in (pin, newer) and changed != code
@@ -540,7 +550,7 @@ def run(out, tree, origin):
     assert log.count("cc-service: build ") == 2  # Only the private opener and view.
     # The installed launcher now has a different default opener. The
     # existing drawing still selects its saved program on the same volume.
-    root = garden("src", "hash", "main", "sys.garden.main").split()[0]
+    root = garden("src", "hash", "main", "legacy.main").split()[0]
     assert root in garden("stage", root)
     garden("activate", root)
     wait_console("current copied to good")

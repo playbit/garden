@@ -457,8 +457,10 @@ The temporary installation reuses an existing key.
 
 Run the same command after a compatible rebuild. Existing installations
 keep their selected desktop, including earlier versions with plain Home.
-Plain Home and Drawings have separate conversations and named children.
-They share the installation’s source graph and public filesystem.
+Checkout and installed Home share conversations, agent drafts, the source
+graph and the public filesystem. Returning to checkout leaves Personal
+in place. A profile explicitly using the separate Drawings grant keeps
+its own files on that grant.
 Editing the checkout, `main` or a draft leaves the selection alone.
 Use the [review and choice workflow](#boot-home-from-a-local-g-root) to change it. The shipped
 composition uses the external agent. An [optional model](#an-optional-model-on-the-installed-desktop)
@@ -786,11 +788,11 @@ compiler grant and profile key throughout this exercise.
 
 | What you open | What the test checks |
 |---|---|
-| Conversations | Keep checkout and Drawings conversations separate. Reopen each in its own workspace. |
+| Conversations | Write in Home on each boot and read both threads back on the checkout. |
 | Source | Preserve commits, `upstream` and drafts from both boots. The selected build stays independent of edits. |
 | Independent program | The same counter reports 1, 2 and 3 under `visits` and independently 1 and 2 under `other`. |
 | Files | Read a checkout blob outside the retained catalog and return with a second blob written on the installed desktop. |
-| [Drawings](#drawings-in-home) | Open the same drawings using the packaged entry and the installed root. Compare the canvas pixels in both directions. |
+| [Drawings](#drawings-in-home) | The separate compatibility test reopens a packaged drawing with an installed choice that explicitly selects the Drawings grant, then returns. |
 
 The installed desktop starts the vault and lets Home request disposable
 previews and suggest a commit. The verified operator retains named starts.

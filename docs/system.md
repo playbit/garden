@@ -322,12 +322,13 @@ start prints the same name. Preserve the original start and grants across
 [replacement](source.md#replacing-an-app), recovery and rollback.
 
 For example, the checkout starts Home under `/garden/_build/apps/home.g.bin`.
-An [installed desktop](source.md#desktop-services-and-authority) that
-selects the Home workspace reuses that independent start's heap, default
-store and descendant key. Fresh development installations select the
-Drawings workspace. Its packaged and installed entries share the label
-`/garden/_build/programs/sys/home/drawings.g.bin`. Both reopen the
-persisted `disk` key and the named child `files`.
+The [installed desktop](source.md#desktop-services-and-authority)
+selects `sys.home.session` with the same Home grant. Both entries are
+in `sys.home`, so both read `data.threads` in the same store. The
+installed entry opens Personal using `drawings.disk` and the named
+child `files`. A desktop explicitly selecting `sys.home.drawings.session`
+and the Drawings grant keeps the packaged drawing launcher's separate
+store, `disk` key and child table.
 The program selects an executable in the installed build. A workspace
 request names a grant on this installation. Moving a source ref changes
 neither choice. A copy of the build carries no access to either store.
@@ -336,9 +337,9 @@ neither choice. A copy of the build carries no access to either store.
 flowchart LR
   C[Checkout] -->|Original label| I[Independent start]
   G[Installed desktop] -->|Selected program and data grant| I
-  I -->|Home store| H[Conversations]
-  I -->|Drawings workspace| D[Conversations and drawing mount]
-  D -->|files child| F[Drawing contents]
+  I -->|Home grant| H[Conversations]
+  H -->|Installed session opens files| F[Personal]
+  I -->|Drawings grant| D[Separate drawing workspace]
 ```
 
 ## Prepared programs

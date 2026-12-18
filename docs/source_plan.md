@@ -320,8 +320,9 @@ for the whole interaction without host commands. First installation uses managem
 1. **Ship a real root.** [`sys.garden.main`](../src/sys/garden.g) is editable
    source in the distributed graph. The build supplies [two native
    identities](source.md#c-content-leaves). The entry selects
-   [Home with Drawings](running.md#drawings-in-home) and its workspace.
-   Desktop fixtures call the same entry.
+   [Home with Drawings](running.md#drawings-in-home). It keeps the Home
+   grant and the `sys.home` entry namespace for conversation continuity
+   with the checkout.
 2. **Seed once.** [The installation test](../tests/installed-garden.py)
    imports the full graph, starts `main` and `upstream` together and confirms
    Home. It reopens a personal choice after a compatible rebuild and checks
