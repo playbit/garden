@@ -917,8 +917,7 @@ of Home's first frame, on the Mac and the web host:
 [shaping and wrapping text](measurements/ui-text.md) ·
 [the library](measurements/ui-library.md) ·
 [Inter](measurements/ui-inter.md).
-[The current numbers](measurements/README.md#current-numbers) are in
-one table.
+Find [current results](measurements/current/) under `scene-` and `ui-`.
 
 The baselines were taken twice: on a shared Mac, where the entry gives
 the load beside each series, and
