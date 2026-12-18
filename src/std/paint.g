@@ -349,15 +349,22 @@ fn low a f32, b f32 -> f32 = if a < b then a else b
 fn high a f32, b f32 -> f32 = if a > b then a else b
 fn clipto k Clip, x f32, y f32, w f32, h f32 -> Clip = Clip { high k.x0 x, high k.y0 y, low k.x1 (x + w), low k.y1 (y + h), k.round }
 
--- Inset from the horizontal edge at distance x from a corner. Radii
--- are clamped to half the shorter side. Each side divides its spare
--- length in proportion to its two radii. At the diagonal the halves
+-- Where the corner of radius r meets a side. The two radii are
+-- already limited to half the shorter side. Divide any spare length
+-- in proportion to them, as reach does in paint.wgsl.
+fn cornerreach r float, side float, adjacent float -> float = {
+  if r <= 0 then return 0
+  let room = side / (r + adjacent)
+  r * (if room > 1.308 then 1.308 else if room <= 1.000001 then 1 else room)
+}
+
+-- Inset from the horizontal edge at distance x from a corner.
+-- At the diagonal the halves
 -- meet on the circle, so either can be circular independently.
 -- Keep the control points in step with corner in paint.wgsl.
 fn cornerheight x float, r float, w float, h float, horizontal float, vertical float -> float = {
   if r <= 0 || x >= 1.308 * r then return 0
-  let room = if x < 0.2928932188134525 * r then h / (r + vertical) else w / (r + horizontal)
-  let a = r * (if room > 1.308 then 1.308 else if room <= 1.000001 then 1 else room)
+  let a = if x < 0.2928932188134525 * r then cornerreach r h vertical else cornerreach r w horizontal
   if x >= a then return 0
   if a <= r then return r - math.sqrt (x * (2 * r - x))
   let f = (a - r) / (0.308 * r)

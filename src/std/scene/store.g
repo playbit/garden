@@ -1793,11 +1793,8 @@ type Rail = rec
 -- is of the content, and as far along it as the scroll is along what
 -- it may go, never longer than the rail; where the rail's ends are
 -- between pixels the thumb's are within half a pixel of them. The rail
--- ends short of a round corner of the group's clip by what the
--- corner's radius is more than BAR_CENTER, putting the
--- end cap alongside the turn of the corner of the group. The
--- radius is the one shown, where a put's curve has it, as the
--- clip's is. A span
+-- puts each end cap's centre at least as far in as the turn of
+-- the group's clip, using the radii shown by a put's curve. A span
 -- of 0 is no bar: nothing to scroll, or a group less than two bands
 -- wide or high. The other axis has a bar, and the corner is kept for
 -- it, when the content is longer that way too.
@@ -1808,13 +1805,14 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let across = if axis == 0 then nodes[i].n.contentw else nodes[i].n.contenth
   let more = content - view
   let thick = if wide then BAR_WIDE else BAR_THIN
-  let most = paint.low view other / 2
-  let near = paint.high 0 (paint.low most nodes[i].cur[if axis == 0 then 7 else 9] - BAR_CENTER)
-  let far = paint.high 0 (paint.low most nodes[i].cur[8] - BAR_CENTER)
-  let start = BAR_CENTER - thick / 2 + near
   if !(more > 0) || !(view >= 2 * BAR_STRIP) || !(other >= 2 * BAR_STRIP) || !(scale > 0) then return Rail { }
+  let most = paint.low view other / 2
+  let near = float (paint.high 0 (paint.low most nodes[i].cur[if axis == 0 then 7 else 9]))
+  let far = float (paint.high 0 (paint.low most nodes[i].cur[8]))
+  let start = paint.high BAR_CENTER (f32 (paint.cornerreach near (float view) far)) - thick / 2
+  let end = paint.high BAR_CENTER (f32 (paint.cornerreach far (float view) near)) - thick / 2
   let both = across > other
-  let len = view - start - (if both then paint.high BAR_CORNER far else BAR_CENTER - thick / 2 + far)
+  let len = view - start - (if both then paint.high BAR_CORNER end else end)
   let share = len * view / content
   let thumb = paint.low len (snap (paint.high BAR_MIN share) scale)
   let done = paint.low 1 (paint.high 0 (-nodes[i].cur[if axis == 0 then SY else SX] / more))

@@ -3,7 +3,7 @@
 -- thumb by the group's sizes and its scroll, the rows a frame has of
 -- them and where, what a pick finds on them, and how they go.
 --   ./run.sh incognito=1 _build/tests/scene_bars.g.bin
--- run: scene_bars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by what the corner's radius is more than 8, the corner at each of its own ends, where a put's curve has the radius
+-- run: scene_bars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by the reach of the turn at each end, where a put's curve has the radius
 -- run: scene_bars: a frame has a bar's rows after what is in its group and before what comes next, a pick on the band along the edge finds the bar and the wheel there its group, and the thumb is wide with a rail under the pointer
 -- run: scene_bars: a bar goes over a fifth of a second from the tick after it is told to, shows at once when shown again, and is gone with its node, with its group's scrolling and with a scene no frame has
 -- run: scene_bars: where both axes have a bar the band along an edge is as long as the rail under the pointer, and the corner past it is neither's
@@ -44,7 +44,7 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- where the content is longer both ways. A rail shorter than the least
 -- thumb, beside the corner, is all thumb, and a thumb is never longer
 -- than its rail where a pixel is not a unit. A group with corners
--- round by 16 has its rail end 8 further in at each, thin or wide, and
+-- round by 16 has each cap centred 20.928 in, thin or wide, and
 -- one with corners round by 6 as one with none. Of the four corners
 -- the bar along the right edge ends short of the two on the right and
 -- the one along the bottom of the two at the bottom, each end by its
@@ -52,6 +52,9 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- the clip's corners are shown: five ticks of 10 ms into a tenth of a
 -- second from 40 to none they are 20.
 -- A shorter listing puts the same zero offsets as before the wheel.
+-- With only the radius reserved, the wide thumb's outer edge at
+-- x = 798.5 ran through the top right corner of this group.
+-- Where the shoulders meet, the two turns share the available side.
 fn geometry = {
   use std.scene.store std.scene
   let i = group 336 0 1008 0
@@ -100,9 +103,9 @@ fn geometry = {
   assert r.span == 13.5 && r.thumb == 13.5 && r.place == 4
   put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 16, flags = scene.NODE_SCROLL, contenth = 1008 }
   r = store.rail i 0 false 1
-  assert r.start == 12 && r.span == 312 && r.place == 12
+  assert r.start > 16.92 && r.start < 16.93 && r.span > 302.14 && r.span < 302.15 && r.place == 17
   r = store.rail i 0 true 1
-  assert r.start == 9 && r.span == 318
+  assert r.start > 13.92 && r.start < 13.93 && r.span > 308.14 && r.span < 308.15 && r.place == 14
   put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 6, flags = scene.NODE_SCROLL, contenth = 1008 }
   r = store.rail i 0 false 1
   assert r.start == 4 && r.span == 328
@@ -111,21 +114,28 @@ fn geometry = {
     radii[c] = 16
     put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = radii, flags = scene.NODE_SCROLL, contenth = 1008 }
     r = store.rail i 0 false 1
-    assert r.start == (if c == 1 then f32 12 else 4) && r.start + r.span == (if c == 2 then f32 324 else 332)
+    assert r.place == (if c == 1 then f32 17 else 4) && store.snap (r.start + r.span) 1 == (if c == 2 then f32 319 else 332)
     put { id = 1, kind = scene.Group, x = 10, y = 20, w = 336, h = 100, radii = radii, flags = scene.NODE_SCROLL, contentw = 1008, contenth = 100 }
     r = store.rail i 1 false 1
-    assert r.start == (if c == 3 then f32 12 else 4) && r.start + r.span == (if c == 2 then f32 324 else 332)
+    assert r.place == (if c == 3 then f32 17 else 4) && store.snap (r.start + r.span) 1 == (if c == 2 then f32 319 else 332)
   }
+  put { id = 1, kind = scene.Group, w = 800, h = 800, radii = scene.round 300, flags = scene.NODE_SCROLL, contenth = 8000 }
+  r = store.rail i 0 true 1
+  assert r.place == 385 && r.thumb == 24
+  assert float (r.place + r.thumb / 2) >= std.paint.cornerheight 1.5 300 800 800 300 300
+  put { id = 1, kind = scene.Group, w = 800, h = 800, radii = scene.round 360, flags = scene.NODE_SCROLL, contentw = 8000 }
+  r = store.rail i 1 true 1
+  assert r.start == 393 && r.span == 14 && r.thumb == 14
   put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, radii = scene.round 40, flags = scene.NODE_SCROLL, contenth = 1008 }
-  assert (store.rail i 0 false 1).start == 36
+  assert (store.rail i 0 false 1).place == 48
   put { id = 1, kind = scene.Group, x = 10, y = 20, w = 100, h = 336, flags = scene.NODE_SCROLL, contenth = 1008, curve = scene.Linear, duration = 100 }
   store.advance 0 1
   store.advance 0 5
   r = store.rail i 0 false 1
-  assert r.start > 15.9 && r.start < 16.1 && r.start + r.span > 319.9 && r.start + r.span < 320.1
+  assert r.start > 22.1 && r.start < 22.2 && r.start + r.span > 313.8 && r.start + r.span < 313.9
   store.advance 0 20
   assert (store.rail i 0 false 1).start == 4
-  print "scene_bars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by what the corner's radius is more than 8, the corner at each of its own ends, where a put's curve has the radius\n"
+  print "scene_bars: a thumb is as much of its rail as the clip is of the content and as far along it as the scroll, on whole pixels, at least 24 long, shorter where both axes scroll, and none where nothing scrolls, and a rail ends short of a round corner by the reach of the turn at each end, where a put's curve has the radius\n"
 }
 
 -- How many places of the store's table hold a group's bars.
