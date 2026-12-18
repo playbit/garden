@@ -11,3 +11,7 @@ fn argument = g { x = (if c then a else b), }
 fn bare = ({ x = 1, })
 fn initial = ({ x = 1, y = 2 }).x + 1, b
 fn deep = !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1ms .value
+fn spawn_in = !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!spawn cell await a in ns, b
+fn nested_in = spawn cell await (spawn cell a) in ns, b
+fn coro_in = spawn cell spawn coro (try a) in ns
+fn prog_in = !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!spawn prog await a in ns, b

@@ -65,9 +65,10 @@
 #define COLUMNS 100u
 #define INDENT  2u
 
-#define F_BODY  64u /* a leading brace would start the function block */
-#define F_COMMA 32u /* an await on the right would absorb the following comma */
-#define F_WRAP  1u  /* blocks, matches and selects break, one item per line */
+#define F_IN    128u /* a prefix on the right could absorb the following in clause */
+#define F_BODY  64u  /* a leading brace would start the function block */
+#define F_COMMA 32u  /* an await on the right would absorb the following comma */
+#define F_WRAP  1u   /* blocks, matches and selects break, one item per line */
 #define F_NB                                                    \
     2u /* a "{" would end the expression: a for, while or match \
           header; a construction or a block gets parentheses */
@@ -715,12 +716,49 @@ static int upper_name(const struct fmt* f, uint32_t n) {
     return at(f, n)->kind == N_NAME && f->u->toks[at(f, n)->tok].kind == T_UPPER;
 }
 
-/* The fields of the construction at n, after its "{", to its "}": on the
- * line, or with broken a line each, one deeper, each with its ",", the
- * last's too, and the "}" on a line of its own, since a field's value ends
- * a line and a "," lets it go on to the "}". A field that is open to the
- * right (an if, whose branch is a statement) is parenthesized, since a
- * comma would be its own. */
+/* A bare spawn prog target has a synthetic call at the prog token.
+ * A prefix target is already a complete operand. Printing it as a
+ * callee followed by () would require an extra pair of parentheses. */
+static uint32_t prefix_operand(const struct fmt* f, const struct node* e) {
+    if ((e->flags & NF_SPAWN_KIND) == NF_SPAWN_PROG) {
+        const struct node* app = at(f, e->a);
+        if (app->kind == N_CALL && app->tok == e->tok + 1) {
+            /* Resolution removes the prog wrapper for a value target. */
+            const struct node* head = at(f, app->a);
+            uint32_t           target =
+                head->kind == N_CALL && (head->flags & NF_PROG_TARGET) ? head->b : app->a;
+            if (prec(f, target) == P_PREFIX)
+                return target;
+        }
+    }
+    return e->a;
+}
+
+/* A final field can end in an unparenthesized await. Keep the closing
+ * brace on that line: adding a comma would need new parentheses, which
+ * can take a legal expression past the parser's depth limit. Follow only
+ * the right edge on which fmt_expr passes F_COMMA through. */
+static int ends_in_await(const struct fmt* f, uint32_t n) {
+    int need = P_OR;
+    while (prec(f, n) >= need) {
+        const struct node* e = at(f, n);
+        if (e->kind == N_AWAIT)
+            return 1;
+        if (e->kind == N_BINARY || e->kind == N_RANGE) {
+            need = prec(f, n) + 1;
+            n = e->b;
+        } else if (e->kind == N_UNARY || (e->kind == N_PREFIX && !e->b)) {
+            need = prec(f, n);
+            n = e->kind == N_PREFIX ? prefix_operand(f, e) : e->a;
+        } else {
+            break;
+        }
+    }
+    return 0;
+}
+
+/* In a broken list a comma lets the field continue across the newline
+ * before the next field or the closing brace. */
 static void fmt_cons_fields(
     struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent, int broken) {
     uint32_t inner = broken ? indent + 1 : indent;
@@ -732,15 +770,16 @@ static void fmt_cons_fields(
         } else {
             put_s(f, " ");
         }
+        uint32_t value = at(f, a)->kind == N_NAMED ? at(f, a)->a : a;
+        if (broken && !single && !at(f, a)->next && ends_in_await(f, value))
+            broken = 0;
         int      comma = at(f, a)->next != 0 || broken || single;
         uint32_t value_flags = flags | (comma ? F_COMMA : 0);
         if (at(f, a)->kind == N_NAMED) {
             put_tok(f, at(f, a)->tok);
             put_s(f, " = ");
-            fmt_expr(f, at(f, a)->a, P_OR, value_flags, inner);
-        } else {
-            fmt_expr(f, a, P_OR, value_flags, inner);
         }
+        fmt_expr(f, value, P_OR, value_flags, inner);
         if (comma) {
             put_s(f, ",");
         }
@@ -831,6 +870,9 @@ static void fmt_cons(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
 static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
     int                paren = prec(f, n) < need || ((flags & F_COMMA) && e->kind == N_AWAIT);
+    if ((flags & F_IN) && e->kind == N_PREFIX && !e->b
+        && (e->flags & NF_SPAWN_KIND) != NF_SPAWN_CORO)
+        paren = 1;
     if ((flags & F_BODY) && e->kind == N_CONS && nameless(f, n))
         paren = 1;
     if ((flags & F_NB) && (e->kind == N_CONS || e->kind == N_BLOCK)) {
@@ -845,7 +887,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
     uint32_t tail = f->tail;
     if (paren) {
         put_s(f, "(");
-        flags &= ~(F_NB | F_DANGLE | F_UPPER | F_COMMA | F_BODY);
+        flags &= ~(F_NB | F_DANGLE | F_UPPER | F_COMMA | F_BODY | F_IN);
         f->tail = tail + 1; /* the ")" */
     }
     uint32_t leading = flags & F_BODY;
@@ -958,7 +1000,8 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             put_tok(f, e->tok);
             put_s(f, kinds[e->flags & NF_SPAWN_KIND]);
             put_s(f, " ");
-            fmt_expr(f, e->a, P_PREFIX, flags, indent);
+            /* The in clause separates the operand from a following comma. */
+            fmt_expr(f, prefix_operand(f, e), P_PREFIX, e->b != 0 ? keep | F_IN : flags, indent);
             for (uint32_t p = e->b; p != 0; p = at(f, p)->next) {
                 put_s(f, p == e->b ? " in " : " ");
                 put_tok(f, at(f, p)->tok);
