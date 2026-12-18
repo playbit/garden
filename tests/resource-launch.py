@@ -50,13 +50,13 @@ def main():
         assert f"garden: cell {cell} ({label}) exited with {expect}" in result[started.end():].splitlines(), result
         return result
 
-    def catalog_run(child, parent, *extra, needs_init=True):
-        args = ["./run.sh", "incognito=1", "prog=" + str(child), *("prog=" + p for p in extra), str(parent)]
+    def catalog_run(child, parent):
+        args = ["./run.sh", "incognito=1", f"prog0=/garden/{child}", str(parent)]
         result = subprocess.run(args, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, timeout=130)
         console = result.stdout + result.stderr
         assert result.returncode == 0 and "bedrock: cell 0: exit 0:" in console, console
-        assert (" is init: every root capability" in console) == needs_init, console
+        assert " is init: every root capability" in console, console
 
     try:
         with tempfile.TemporaryDirectory(dir=BUILD) as dirname:
@@ -223,7 +223,6 @@ fn main = {
             garden("halt")
             catalog_run(stockkid.relative_to(ROOT), stockparent.relative_to(ROOT))
             catalog_run("_build/tests/prog_reader.g.bin", stock.relative_to(ROOT))
-            catalog_run("_build/tests/prog_reader.g.bin", "_build/tests/prog_spawn.g.bin", "_build/tests/prog_writer.g.bin", needs_init=False)
             print("Blob constants: full Noto from the catalog, empty and 3-byte blobs put, initializer, two revisions, "
                   "direct cache, explicit source build, same-binary and separate-program spawn, service recovery, "
                   "no filesystem and bare public catalog passed.")

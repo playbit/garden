@@ -332,19 +332,70 @@ later collected. The ordinary start checks still apply.
 
 ## Where A8g and G2 meet
 
-A8g's `prog=<binary>` publishes a target on a test boot. Bedrock
-copies the binary into private Memory, validates its `GRNPRG4` trailer
-and refuses duplicate code hashes. For a bare target, `CELL_SPAWN` resolves
-the code hash in `struct sys_cell_spawn`, then checks the expected argument
-type, namespace bindings, name and requested attachment rights against the
-selected binary and the caller's capabilities.
-Publishing a target requires the boot operator's authority.
-[Lookup and admission](source.md#11-finding-programs)
+[Bare starts](running.md#bare-starts) carry a selection per root. Bedrock
+checks the digest of each loaded file, validates program trailers and uses
+the managed selection rules for direct masks, duplicate identities and
+reachability. A raw native caller without a trailer can hold a scope but
+cannot itself be called by program hash. For a line with init, restarting
+the exact same frozen boot Memory at the same length retains its selection.
+Each child starts with only its own reachable rows. The argument type,
+namespace bindings, name and requested attachment rights are still checked
+at [admission](source.md#11-finding-programs).
 
 **Managed spawn.** G evaluates the target and argument once and tries
 `CELL_SPAWN`. A selected caller can start only a reachable entry by P.
 Absence is final. [Explicit preparation](system.md#preparing-and-starting-software)
 obtains additional software before admission.
+
+**Explicit preparation.** With a trusted Source build port, init
+offers the gateway a separate send-only Channel in the optional
+`tx` slot of its Source grant. The gateway can give this writer to
+a launcher without giving it any of the management or Source ports.
+The last writer closes the service. An installation can omit it.
+
+A caller uses [sys.prepare.ask](../src/sys/prepare.g) with the entry's
+source identity H and the bound declaration D of its named parameter.
+Send those two 32-byte hashes and one dedicated reply writer. Source
+checks the installed or on-demand pin and D, which includes the full
+name. The live pin supplies the code hash P and structural boot type.
+These facts are rebuilt on first use after restart and discarded on drop.
+
+```mermaid
+sequenceDiagram
+    participant L as Launcher
+    participant I as Init
+    participant S as Source
+    participant B as Bedrock
+    L->>I: H, D and a fresh reply writer
+    I->>S: Check pin and declaration
+    S-->>I: P and boot type
+    loop Authenticated direct dependencies
+        opt Missing result
+            I->>S: Build this P under H and the active toolchain
+            S-->>I: Checked result with direct edges
+        end
+        I->>B: PROGRAM_IMAGE for exact B
+    end
+    I->>S: Recheck H and D
+    I->>B: PROGRAM_SELECT with held Images, indexes and entry key
+    I-->>L: H, status and optional owned Program
+    L->>B: Borrow Program and supply fresh argument grants
+```
+
+A miss stays inside H. The checker already computed the hashes of
+named program targets there. Consecutive misses can reuse its verified
+model while it fits alongside emitted code. A displaced model costs
+another read of H. A hit still has to authenticate each binding.
+
+Init checks the current pin and entry key after building, then acquires
+the exact selection before dropping temporary Images. The reply echoes H
+and carries a signed eight-byte status and one optional Program slot.
+Success moves one attachment with READ and TRANSFER. A missing pin or
+mismatched declaration returns a negative status with no attachment.
+Abandoning the private reader releases a queued result or prevents
+delivery. A build already underway may finish. The caller must trust the
+service, keep H for source display and recheck its choice before granting
+access. Admission checks the structural argument and borrows the handle.
 
 **Temporary legacy path.** An unselected caller can use a boot entry.
 Only a bare miss there (`SYS_E_NO_PROGRAM`) lets the coroutine wait on a private
@@ -393,13 +444,13 @@ the local Source digest, using the private image it verified before
 granting the compiler. A pushed artifact alone cannot qualify. The slot
 pins the content hash directly. The G root can [request that service](source.md#8-init-and-the-root-function)
 on a later boot. The compiler grant requires fresh verification on that
-boot. Only G targets with checked trailers enter Bedrock's child-spawn
-catalog.
+boot. A content Image in the managed selection carries no startup
+interface. Only a G entry with a verified trailer can start a child.
 
 **Limits.** A managed selection can name 64 entries, one per bit in a
 direct index mask. Each executable including its trailer or content
 object fits in 4 MiB. The cache and direct starts can handle larger images.
-The boot line still enrolls up to eight targets. Boot publication through
+The boot line still enrolls up to eight targets. Legacy publication through
 `PROGRAM_PUBLISH` retains up to 32 immutable targets until shutdown and
 rejects conflicting bindings for a code hash. Managed selections use
 charged objects outside those slots and can choose different B for one P.
@@ -511,7 +562,13 @@ The runtime reserves the range at startup and submits `ASSET_PAGE` through
 the fault slot on a read. When bit 62 is also set, the endpoint serves an
 installed range. At the first use of the constant, the runtime requests
 offset zero and binds the range and its first verified Space together.
-An unavailable first chunk leaves that cell’s slice empty. Without filesystem service, and for its bootstrap dependencies,
+An unavailable first chunk leaves that cell’s slice empty.
+A managed Image can mix an installed range with a retained local
+payload. In that case init binds a frozen copy of the manifest's
+catalog as object zero alongside its scoped pager channels. Only
+init can bind private Memory. It must own and fund the sole handle
+with READ and DELEGATE, with no writers or nested bindings. The
+reader gets only READ. Without filesystem service, and for its bootstrap dependencies,
 these particular declarations yield empty slices. [Remote paging](file_system.md#first-touch-of-a-public-range)
 A table has at most 60 objects. Init then freezes
 the table, and Bedrock holds the objects while the table lives.

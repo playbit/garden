@@ -56,20 +56,6 @@ static int authenticated(
     return diff == 0;
 }
 
-/* One choice per identity, in order of first discovery. Entry zero is
- * the root. Bit j names entries[j], whose kind distinguishes a G code
- * identity from an exact content leaf. Neither H nor a cache key is P. */
-struct prepared_entry {
-    uint8_t  code[32], binary[32];
-    uint64_t direct;
-    uint8_t  kind;
-};
-struct prepared_selection {
-    uint32_t              count, bound;
-    struct prepared_entry entries[SYS_SELECTION_MAX];
-};
-_Static_assert(SYS_SELECTION_MAX <= 64, "one direct bit per entry");
-
 static void selection_begin(struct prepared_selection* s, const uint8_t code[32]) {
     *s = (struct prepared_selection){ .count = 1 };
     s->entries[0].kind = BUILD_CODE;
@@ -114,20 +100,6 @@ static int64_t selection_bind(
     return 0;
 }
 
-/* Every entry must be bound and discovered by an earlier entry (except
- * the root). No edge may point outside the resulting table. */
-static bool selection_complete(const struct prepared_selection* s) {
-    if (!s->count || s->count > SYS_SELECTION_MAX || s->bound != s->count)
-        return false;
-    uint64_t reached = 1;
-    for (uint32_t i = 0; i < s->count; i++) {
-        if (!(reached & (UINT64_C(1) << i)))
-            return false;
-        reached |= s->entries[i].direct;
-    }
-    return reached == (UINT64_MAX >> (64 - s->count));
-}
-
 /* A binary's trailer is the compiler's (cell/sys.h, struct sys_program) and
  * names program, or is no trailer: C that needs none. */
 static int trailer_matches(const struct sys_program* trailer, const uint8_t program[32]) {
@@ -152,15 +124,7 @@ struct build_mark {
 };
 static struct build_mark marks[MARKS_MAX];
 static uint32_t          mark_count;
-static uint8_t           published[SYS_PROGRAMS_MAX][32];
-static uint32_t          published_count;
-static int               catalog_names(const uint8_t hash[32]) {
-    for (uint32_t i = 0; i < published_count; i++)
-        if (!memcmp(published[i], hash, 32))
-            return 1;
-    return 0;
-}
-static int marked(const uint8_t* key, uint32_t len) {
+static int               marked(const uint8_t* key, uint32_t len) {
     for (uint32_t i = 0; i < mark_count; i++)
         if (marks[i].len == len && !memcmp(marks[i].key, key, len))
             return 1;
@@ -264,8 +228,7 @@ static int64_t mark_cache(struct kv* s, int64_t t) {
             return SYS_E_FULL;
         struct build_metadata m;
         if (c.key_len == COMPILED_KEY && authenticated(c.key, c.value, c.value_len, &m)
-            && (((rooted(c.key + 1) || catalog_names(c.key + 1))
-                 && !memcmp(c.key + BINARY_KEY, active_toolchain, 32))
+            && ((rooted(c.key + 1) && !memcmp(c.key + BINARY_KEY, active_toolchain, 32))
                 || running_binary(m.binary)))
         {
             if (!mark_key(c.key, c.key_len))

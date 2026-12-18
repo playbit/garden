@@ -55,6 +55,9 @@ def run(directory, args):
     disk = directory / "test.img"
     fresh(disk)
 
+    def self_edge(name):
+        return "select0=p1:" + hashlib.sha256((directory / name).read_bytes()).hexdigest()
+
     def starter(binary, *markers, options="", drive=disk):
         return boot(directory, drive, f"{options} first=1 -- {binary} /garden/init.bin",
                     "bedrock: cell 11: exit 0:", *markers)
@@ -63,14 +66,14 @@ def run(directory, args):
             "a root ended at the drop of its Cell handle")
     starter("/tests/text.g.bin", "asset table excluded from argument")
     for marker in ("birth and both retries passed", "both children reopened"):
-        starter("/garden/owned.bin", marker, "wrong owners refused", options="prog0=/garden/owned.bin")
+        starter("/garden/owned.bin", marker, "wrong owners refused", options=self_edge("owned.bin"))
     # This fixture gives the same test key to a different owner.
     admission = directory / "admission.img"
     fresh(admission)
     starter("/garden/admission.bin", "cell 4 holds its store with WRITE",
             "both named spawns retried after writer exit, inherited heap alias refused",
             "queued writer excluded replacement until discard",
-            "queued NEW store admitted until last close", options="prog0=/garden/admission.bin", drive=admission)
+            "queued NEW store admitted until last close", options=self_edge("admission.bin"), drive=admission)
     boot(directory, admission, "first=1 -- /tests/spawn_count.g.bin /garden/init.bin",
          "bedrock: cell 11: exit 0:", '"fred": Bedrock refused the spawn arguments or data spaces (SYS_E_INVALID)',
          fault_slot=0)

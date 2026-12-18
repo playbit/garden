@@ -448,23 +448,26 @@ Keep `prog T` and `prog0` as copyable 32-byte identities. Today
 `sys_cell_spawn.binary`. The handle selects the exact entry. Leave
 `key.code` zero and supply the argument hash in `key.boot`. A bare
 child start still supplies both P and the argument hash.
-When the [shared front end](lang_plan.md#starting-a-prepared-child)
-supports `cap prog T` and `cap prog0`, distinguish the checked handle
-operand from a digest through verification and lowering. Preserve the
-borrow if computing the argument suspends. Check Program grants as
-`SYS_OBJ_PROGRAM` at entry, including optional fields. Use the same
-`hash_boot_type`, names, bindings and argument transfers as the C path.
-Keep the target usable on refusal and success. Move the argument
-exactly once and give the child its own hold.
+
+For [`cap prog T` and `cap prog0`](lang_plan.md#starting-a-prepared-child),
+the exporter emits a distinct checked spawn operation. The verifier
+requires a handle and lowering preserves the borrow across a suspension
+while evaluating the argument. Entry checks each Program grant against
+`SYS_OBJ_PROGRAM` using its declared field position even when earlier
+options are absent. Both backends use `hash_boot_type` and the same
+names, bindings and argument transfers. The target survives refusal and
+success. The argument moves once and the child gets its own hold.
 
 The [mixed starts](../tests/compiler/catalog.py) cross C and native
 callers and workers in all four combinations using ordinary identities.
 They cover no argument, byte arrays, Channels, names, storage bindings,
 refusal cleanup and two [OpenFile](../src/tests/compiler/open_file.g)
 launches with separate grants. Sketch rejects the stale file revision
-and accepts the current one. Repeat with a borrowed Program when the
-language supports it. Distinguish no argument from an empty array and
-drop the opener while both children run.
+and accepts the current one. The [typed starts](../tests/compiler/linker.py)
+repeat all four pairings with borrowed Programs, including a parameterless
+worker, a Channel received after suspension and two OpenFile launches.
+They also check refusal, target reuse, cancellation and dropping the
+last opener while a child runs.
 
 ### N7. Link flat binaries and qualify a guest build
 
@@ -482,10 +485,9 @@ ISA, runtime digest, shared prefix, RAM blocks and minimum pool against
 
 #### Keep placement separate from relocation
 
-Keep one statically bound flat binary for N7. The [shared code
-experiment](shared-code.md#what-to-keep-in-n7) needs to vary function
-placement **before** relocation to measure how much immutable code
-independent builds of Sketch and Home could share.
+Keep one statically bound flat binary per program. The [sharing
+experiments](shared-code.md#plan-after-n7) vary function and literal
+placement **before** relocation. Each build uses only its own inputs.
 For example, moving a callee changes the displacement in
 Sketch's direct call even if both function bodies are otherwise identical.
 
@@ -521,9 +523,11 @@ flowchart LR
   Validate templates, targets, alignment and range before publication.
   Retain the byte comparison with host LLD for all four reference kinds.
 
-Any later sharing experiment must preserve static binding and offline
-starts. Keep selection by hash in preparation. N7 adds no loader mode,
-address reservations, shared-library ABI or second executable format.
+Compare experimental layouts against the qualified flat control. Check
+all incoming and outgoing references against their intended targets.
+Equal checked identities can still encode different stack slots. Only
+identical final bytes can share backing. Keep each output independently
+executable offline, with no new loader mode, provider table or ABI.
 
 #### Qualification
 

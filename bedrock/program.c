@@ -48,6 +48,54 @@ bool program_verify(
     return match;
 }
 
+static uint32_t find_image(const struct sys_image_id* id, bool content) {
+    for (uint32_t i = images[id->binary[0]]; i; i = image(i)->chain) {
+        const struct program_image* p = image(i);
+        if (!memcmp(&p->id, id, sizeof *id) && (p->blocks == 0) == content)
+            return i;
+    }
+    return 0;
+}
+
+static void record_image(
+    uint32_t n, const struct sys_image_id* id, const struct program_binary* p) {
+    uint32_t* bucket = &images[id->binary[0]];
+    object_hold(p->object, SYS_RIGHT_READ);
+    object_at(n)->image = (struct program_image){
+        .id = *id,
+        .memory = p->object,
+        .size = (uint32_t)p->size,
+        .blocks = p->blocks,
+        .assets = p->assets,
+        .chain = *bucket
+    };
+    *bucket = n + 1;
+}
+
+/* No cell is running yet. The line supplies frozen Bedrock-owned Memory,
+ * never a cell's allocation or a private blob table. Return a held Image. */
+uint32_t program_boot_image(
+    uint32_t memory, uint64_t size, const uint8_t digest[32], bool content) {
+    struct program_binary p = { .object = memory, .size = size };
+    if (!size || size > SYS_PROGRAM_SIZE_MAX
+        || (!content && (!cell_program_read(&p) || p.asset_table)))
+        bedrock_die("select: invalid program interface or unbound resources");
+    if (!program_verify(&p, digest, NULL))
+        bedrock_die("select: binary digest mismatch");
+    struct sys_image_id id;
+    memcpy(id.binary, digest, 32);
+    memcpy(id.code, content ? digest : p.interface.key.code, 32);
+    uint32_t ref = find_image(&id, content);
+    if (!ref) {
+        if (!objects_room(NULL, 1))
+            bedrock_die("select: no room for image");
+        ref = object_create_program(SYS_OBJ_IMAGE, OBJECT_OWNER_BEDROCK, NULL) + 1;
+        record_image(ref - 1, &id, &p);
+    }
+    object_hold(ref - 1, SYS_RIGHT_READ);
+    return ref;
+}
+
 /* One frozen image per B and kind, with its checked bindings. Only
  * init can request reuse, after authorizing the exact build result. */
 static int64_t prepare_image(struct cell* c, const struct sys_slot* s) {
@@ -57,14 +105,11 @@ static int64_t prepare_image(struct cell* c, const struct sys_slot* s) {
     memcpy(&id, cell_ram_at(c, s->b), sizeof id);
     if (s->f > 1 || (s->f && (s->e || memcmp(id.code, id.binary, 32))))
         return SYS_E_INVALID;
-    uint32_t* bucket = &images[id.binary[0]];
-    for (uint32_t i = *bucket; i; i = image(i)->chain) { /* Bound: live images */
-        const struct program_image* p = image(i);
-        if (!memcmp(&p->id, &id, sizeof id) && (p->blocks == 0) == s->f) {
-            if (s->c || s->d || s->e)
-                return SYS_E_INVALID; /* never ignore a supplied image or asset grant */
-            return cell_cap_give(c, i - 1, SYS_RIGHT_READ);
-        }
+    uint32_t live = find_image(&id, s->f);
+    if (live) {
+        if (s->c || s->d || s->e)
+            return SYS_E_INVALID; /* never ignore a supplied image or asset grant */
+        return cell_cap_give(c, live - 1, SYS_RIGHT_READ);
     }
     if (!s->c)
         return s->d || s->e ? SYS_E_INVALID : 0;
@@ -93,16 +138,7 @@ static int64_t prepare_image(struct cell* c, const struct sys_slot* s) {
             return r;
         }
     }
-    object_hold(p.object, SYS_RIGHT_READ);
-    object_at(n)->image = (struct program_image){
-        .id = id,
-        .memory = p.object,
-        .size = (uint32_t)p.size,
-        .blocks = p.blocks,
-        .assets = p.assets,
-        .chain = *bucket
-    };
-    *bucket = n + 1;
+    record_image(n, &id, &p);
     return cell_cap_give(c, n, SYS_RIGHT_READ);
 }
 
@@ -118,32 +154,23 @@ static uint64_t reachable(const uint64_t direct[SYS_SELECTION_MAX], uint32_t ent
     return seen;
 }
 
-static int64_t check_rows(
-    struct cell*                  c,
-    struct sys_program_row        rows[],
-    uint32_t                      count,
-    const struct sys_program_key* key) {
+static int64_t check_rows(const struct sys_program_row rows[], uint32_t count, bool native_root) {
+    bool scope_only = !image((uint32_t)rows[0].image)->blocks;
+    if (scope_only && !native_root)
+        return SYS_E_INVALID;
     uint64_t reached = 1; /* rows are in order of first discovery */
     uint64_t all = UINT64_MAX >> (SYS_SELECTION_MAX - count);
     for (uint32_t i = 0; i < count; i++) {
-        struct cap* k = cap_lookup(&c->caps, rows[i].image, SYS_OBJ_IMAGE);
-        if (!k || !(k->rights & SYS_RIGHT_READ))
-            return SYS_E_RIGHTS;
-        const struct program_image* p = &object_at(k->object)->image;
+        const struct program_image* p = image((uint32_t)rows[i].image);
         if (!(reached & (UINT64_C(1) << i)) || (rows[i].direct & ~all)
-            || (!p->blocks && (!i || rows[i].direct)))
+            || (scope_only && (rows[i].direct & 1)) || (i && !p->blocks && rows[i].direct))
             return SYS_E_INVALID;
         for (uint32_t j = 0; j < i; j++) {
             if (!memcmp(image((uint32_t)rows[j].image)->id.code, p->id.code, 32))
                 return SYS_E_INVALID;
         }
-        rows[i].image = k->object + 1;
         reached |= rows[i].direct;
     }
-    struct sys_program t;
-    trailer(image((uint32_t)rows[0].image), &t);
-    if (memcmp(&t.key, key, sizeof *key))
-        return SYS_E_INVALID;
     return 0;
 }
 
@@ -165,12 +192,12 @@ static bool matches(uint32_t entry, const struct sys_program_row rows[], uint32_
 
 /* Reserve all rows before linking any. The table owns one hold per row
  * until its last external owner disappears. No per-edge allocations. */
-static uint32_t make_rows(struct cell* c, const struct sys_program_row rows[], uint32_t count) {
-    if (!objects_room(cell_share(c), count))
+static uint32_t make_rows(uint32_t owner, const struct sys_program_row rows[], uint32_t count) {
+    if (!objects_room(share_of(owner), count))
         return 0;
     uint32_t first = 0, *link = &first;
     for (uint32_t i = 0; i < count; i++) {
-        uint32_t n = object_create_program(SYS_OBJ_PROGRAM, c->charged, cell_share(c));
+        uint32_t n = object_create_program(SYS_OBJ_PROGRAM, owner, share_of(owner));
         object_hold(n, SYS_RIGHT_READ);
         *link = n + 1;
         struct program_row*         r = &object_at(n)->row;
@@ -188,24 +215,15 @@ static uint32_t make_rows(struct cell* c, const struct sys_program_row rows[], u
     return first;
 }
 
-static int64_t select_program(struct cell* c, const struct sys_slot* s) {
-    struct sys_program_row rows[SYS_SELECTION_MAX];
-    struct sys_program_key key;
-    if (!s->c || s->c > SYS_SELECTION_MAX || s->e || s->f)
-        return SYS_E_INVALID;
-    uint32_t count = (uint32_t)s->c;
-    if (!cell_in_ram(c, s->b, count * sizeof rows[0]) || !cell_in_ram(c, s->d, sizeof key))
-        return SYS_E_BOUNDS;
-    memcpy(rows, cell_ram_at(c, s->b), count * sizeof rows[0]);
-    memcpy(&key, cell_ram_at(c, s->d), sizeof key);
-    int64_t status = check_rows(c, rows, count, &key);
+static int64_t select_rows(uint32_t owner, const struct sys_program_row rows[], uint32_t count) {
+    int64_t status = check_rows(rows, count, owner == OBJECT_OWNER_BEDROCK);
     if (status < 0)
         return status;
     uint32_t first = selections[image((uint32_t)rows[0].image)->id.binary[0]];
     while (first && !matches(first, rows, count)) /* Bound: selections in the bucket */
         first = row(first)->chain;
     if (!first)
-        first = make_rows(c, rows, count);
+        first = make_rows(owner, rows, count);
     if (!first)
         return SYS_E_FULL;
     struct program_row* root = row(first);
@@ -222,7 +240,45 @@ static int64_t select_program(struct cell* c, const struct sys_slot* s) {
         }
         root->scope = UINT64_MAX >> (SYS_SELECTION_MAX - count);
     }
-    return cell_cap_give(c, first - 1, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+    return first;
+}
+
+uint32_t program_boot_select(const struct sys_program_row rows[], uint32_t count) {
+    int64_t first = select_rows(OBJECT_OWNER_BEDROCK, rows, count);
+    if (first < 0)
+        bedrock_die("select: invalid or oversized selection");
+    program_acquire((uint32_t)first - 1);
+    for (uint32_t i = 0; i < count; i++)
+        program_release((uint32_t)rows[i].image - 1, SYS_RIGHT_READ);
+    return (uint32_t)first;
+}
+
+static int64_t select_program(struct cell* c, const struct sys_slot* s) {
+    struct sys_program_row rows[SYS_SELECTION_MAX];
+    struct sys_program_key key;
+    if (!s->c || s->c > SYS_SELECTION_MAX || s->e || s->f)
+        return SYS_E_INVALID;
+    uint32_t count = (uint32_t)s->c;
+    if (!cell_in_ram(c, s->b, count * sizeof rows[0]) || !cell_in_ram(c, s->d, sizeof key))
+        return SYS_E_BOUNDS;
+    memcpy(rows, cell_ram_at(c, s->b), count * sizeof rows[0]);
+    memcpy(&key, cell_ram_at(c, s->d), sizeof key);
+    for (uint32_t i = 0; i < count; i++) {
+        struct cap* k = cap_lookup(&c->caps, rows[i].image, SYS_OBJ_IMAGE);
+        if (!k || !(k->rights & SYS_RIGHT_READ))
+            return SYS_E_RIGHTS;
+        rows[i].image = k->object + 1;
+    }
+    if (!image((uint32_t)rows[0].image)->blocks)
+        return SYS_E_INVALID;
+    struct sys_program t;
+    trailer(image((uint32_t)rows[0].image), &t);
+    if (memcmp(&t.key, &key, sizeof key))
+        return SYS_E_INVALID;
+    int64_t first = select_rows(c->charged, rows, count);
+    if (first < 0)
+        return first;
+    return cell_cap_give(c, (uint32_t)first - 1, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
 }
 
 int64_t op_program_prepare(struct cell* c, const struct sys_slot* s) {

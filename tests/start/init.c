@@ -339,6 +339,7 @@ static void no_room(void) {
                 0,
                 binaries[0].mem,
                 binaries[0].size,
+                NULL,
                 label,
                 0,
                 0,

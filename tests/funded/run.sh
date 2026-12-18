@@ -19,10 +19,10 @@ check() {
     grep -Eq 'cell [0-9]+: exit 0:' "$dir/console"
 }
 
-check 'Instance alone' ./run.sh incognito=1 first=5 prog="$counter" "$parent" "$counter" "$empty" "$note" "$bytes" "$starter"
+check 'Instance alone' ./run.sh incognito=1 first=5 "$parent" "$counter" "$empty" "$note" "$bytes" "$starter"
 grep -q '^funded starts passed' "$dir/console"
 
-line="console=hvc0 share=garden driver_async_probe=virtio-pci first=5 prog0=/garden/$counter"
+line="console=hvc0 share=garden driver_async_probe=virtio-pci first=5 $(python3 tools/selection.py 0 "$parent")"
 line="$line quic=0 gateway=0 peer=1 vault=1 gpu=0 fs=0 -- /garden/$parent /garden/$counter /garden/$empty /garden/$note /garden/$bytes"
 devices() {
     check "$1" _build/vzrun _build/linux/Image _build/initramfs.cpio \

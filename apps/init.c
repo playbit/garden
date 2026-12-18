@@ -42,7 +42,7 @@
 #include <stdbool.h>
 
 #include "cell/cell.h"
-#include "cell/boot.h"
+#include "cell/boot_selection.h"
 #include "cell/binary_cache.h"
 #include "cell/namespace.h"
 #include "cell/system_assets.h"
@@ -55,7 +55,6 @@
 #include "cell/quic.h"
 #include "cell/source.h"
 #include "cell/build.h"
-#include "cell/build_cache.h"
 #include "apps/fs_wire.h"
 
 /* Init names Home in std.scene.host.Boot. On desktop recovery it clears
@@ -72,16 +71,29 @@ _Static_assert(
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
 
+/* An installed G entry borrows its Program at independent start. Only
+ * the display and filesystem keep a handle for a later restart. */
+struct boot_program {
+    int64_t                handle;
+    struct sys_program_key key;
+    uint64_t               size;
+    uint16_t               direction;
+    bool                   restartable;
+};
+static struct prepared_selection booted;
+static struct boot_program       boot_programs[BOOT_PROGRAMS_MAX];
+
 /* A binary of the line, by its place on it, which is also the slot init
  * starts it in. */
 struct binary {
-    int      present;
-    int64_t  mem; /* the Memory object holding it, READ */
-    uint64_t size;
-    uint8_t  object;        /* a root's: 1 + the binary object it is in, or 0 (root_binaries) */
-    bool     private_store; /* Bound to the binary before a dynamic launch assigns cell indices. */
-    uint8_t  gpu_client;    /* its cell will be a client of the GPU's cell (start_gpu) */
-    char     path[SYS_BOOT_PATH_MAX];
+    struct boot_program* program;
+    int                  present;
+    int64_t              mem; /* the Memory object holding it, READ */
+    uint64_t             size;
+    uint8_t object;        /* a root's: 1 + the binary object it is in, or 0 (root_binaries) */
+    bool    private_store; /* Bound to the binary before a dynamic launch assigns cell indices. */
+    uint8_t gpu_client;    /* its cell will be a client of the GPU's cell (start_gpu) */
+    char    path[SYS_BOOT_PATH_MAX];
 };
 
 /* A cell init started and has not heard end, found by its index (cell_of):
@@ -93,11 +105,12 @@ struct binary {
  * record free is refused with SYS_E_FULL before anything is started. */
 #define INIT_CELLS_MAX 64
 struct launch {
-    int64_t  mem;
-    uint64_t size, ram_share;
-    uint32_t flags;
-    uint8_t  object;
-    char     name[SYS_BOOT_PATH_MAX];
+    struct boot_program* program;
+    int64_t              mem;
+    uint64_t             size, ram_share;
+    uint32_t             flags;
+    uint8_t              object;
+    char                 name[SYS_BOOT_PATH_MAX];
 };
 
 struct cell {
@@ -758,14 +771,19 @@ static int64_t place_blobs(
     int64_t                           table,
     struct cell_asset_place*          places,
     bool                              remote,
-    bool                              installed_ok) {
+    bool                              installed_ok,
+    bool                              packed) {
     int64_t  session = 0, r = 0;
-    uint32_t held = 0;
+    uint32_t held = packed ? 1 : 0;
     uint64_t in_catalog = CELL_ASSET_EMPTY;
     for (uint32_t i = 0; i < m->count && r >= 0; i++) { /* Bound: SYS_ASSETS_MAX */
         const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
         uint64_t       length;
         places[i] = (struct cell_asset_place){ .object = CELL_ASSET_EMPTY };
+        if (packed && !cell_asset_find(&catalog, id, &length, 1)) {
+            places[i].object = 0; /* the verified, manifest-local catalog */
+            continue;
+        }
         if (system_catalog && cell_asset(&catalog, id, &length)) {
             if (in_catalog == CELL_ASSET_EMPTY) {
                 r = cell_cap_clone(system_catalog, SYS_RIGHT_READ);
@@ -777,7 +795,7 @@ static int64_t place_blobs(
             continue;
         }
         if (cell_asset_find(&catalog, id, &length, 1)) {
-            if (fs == NONE || !installed_ok)
+            if (!installed_ok || (!installed_count && fs == NONE))
                 continue;
             for (uint32_t j = 0; j < installed_count; j++) {
                 if (memcmp(installed[j].id, id, 32))
@@ -823,14 +841,21 @@ static int64_t place_blobs(
 /* A frozen blob table of the manifest's slots (cell/assets.h), its objects
  * bound while it is written: the sole capability to it, as CELL_SPAWN's
  * assets takes one. A table refused drops what was bound with it. */
-static int64_t blob_table(const struct cell_asset_manifest* m, bool remote, bool installed_ok) {
+static int64_t blob_table(
+    const struct cell_asset_manifest* m, bool remote, bool installed_ok, int64_t packed) {
     static struct cell_asset_place places[SYS_ASSETS_MAX];
     uint64_t                       count = m->count;
     int64_t  mem = cell_mem_create(cell_asset_memory_size(cell_asset_least_size(m->count)));
     uint8_t* table = mem < 0 ? NULL : cell_mem_map(mem, NULL);
-    int64_t  r = mem < 0 ? mem
-               : table   ? place_blobs(m, mem, places, remote, installed_ok)
-                         : SYS_E_FULL;
+    int64_t  r = mem < 0 ? mem : table ? 0 : SYS_E_FULL;
+    if (packed) {
+        if (r < 0)
+            drop(packed);
+        else
+            r = bind_object(mem, packed);
+    }
+    if (r >= 0)
+        r = place_blobs(m, mem, places, remote, installed_ok, packed != 0);
     if (r >= 0) {
         memcpy(table, CELL_ASSET_TABLE_MAGIC, 8);
         memcpy(table + 8, &count, 8);
@@ -906,9 +931,8 @@ static const uint8_t* boot_blob(const struct cell_asset_catalog* src, struct cel
     return bytes;
 }
 
-/* A private frozen catalog needs a sole holder at publication and again
- * at independent start. Pack only the slots required by that recipient.
- * Only stage asks for the exact size and may read from the filesystem. */
+/* A private frozen catalog needs a sole holder at admission. Pack only the slots required by that
+ * recipient. Only stage asks for the exact size and may read from the filesystem. */
 static int64_t pack_blobs(struct boot_blobs* set, uint64_t* prepared_size) {
     const uint8_t* bodies[SYS_ASSETS_MAX] = { 0 };
     int64_t        handles[SYS_ASSETS_MAX] = { 0 };
@@ -984,7 +1008,7 @@ static int64_t binary_assets(
         return pack_blobs(&set, NULL);
     }
     private_program_assets |= catalog_entry;
-    return blob_table(&m, remote, installed_ok);
+    return blob_table(&m, remote, installed_ok, 0);
 }
 
 /* Each catalog entry has its own admission result. Keep attempting later
@@ -1138,20 +1162,21 @@ static int64_t check_argument(
  * init's part of its own (start_share): the index, with *made the cell's incarnation and its Cell
  * handle, or Bedrock's error. */
 static int64_t cell_start(
-    uint64_t              slot,
-    uint32_t              flags,
-    int64_t               mem,
-    uint64_t              size,
-    const char*           name,
-    int64_t               boot,
-    bool                  private_display_boot,
-    enum owner_policy     policy,
-    uint64_t              ram_share,
-    struct started*       made,
-    bool*                 resource_refused,
-    const uint8_t*        replace_hash,
-    struct program_offer* reusable,
-    uint32_t              store_kind) {
+    uint64_t                   slot,
+    uint32_t                   flags,
+    int64_t                    mem,
+    uint64_t                   size,
+    const struct boot_program* program,
+    const char*                name,
+    int64_t                    boot,
+    bool                       private_display_boot,
+    enum owner_policy          policy,
+    uint64_t                   ram_share,
+    struct started*            made,
+    bool*                      resource_refused,
+    const uint8_t*             replace_hash,
+    struct program_offer*      reusable,
+    uint32_t                   store_kind) {
     struct sys_cell_spawn a;
     memset(&a, 0, sizeof a);
     memset(made, 0, sizeof *made);
@@ -1187,7 +1212,7 @@ static int64_t cell_start(
         store_kind != SYS_SPACE_OPEN_PRIVATE_STORE
         && (slot == SYS_CELL_ANY
             || ((int64_t)slot != fs && (int64_t)slot != quic && (int64_t)slot != quic_client));
-    int64_t assets = binary_assets(mem, size, 0, remote, remote);
+    int64_t assets = program ? 0 : binary_assets(mem, size, 0, remote, remote);
     if (assets < 0) {
         if (resource_refused)
             *resource_refused = true;
@@ -1197,13 +1222,34 @@ static int64_t cell_start(
     /* Hold the exact same frozen artifact across CHECK and retirement.
      * Slot and catalog boots still use Bedrock's bootstrap page. */
     uint64_t runtime_bytes = 0;
-    int64_t  runtime = replace_hash || reusable ? runtime_for(mem, size, &runtime_bytes) : 0;
+    int64_t  runtime =
+        !program && (replace_hash || reusable) ? runtime_for(mem, size, &runtime_bytes) : 0;
     if (runtime < 0) {
         drop(assets);
         return runtime;
     }
-    bool services;
-    if (check_argument(mem, size, boot, flags, &services) < 0) {
+    bool                  services = false;
+    uint64_t              argument = 0;
+    struct sys_attachment peer;
+    if (program) {
+        /* The sole attachment carries the declared Channel direction.
+         * A private display boot cannot delegate. The raw Mailbox keeps
+         * both directions. Readiness already carries only SEND. */
+        cell_assert(!mem && !size && !replace_hash && !runtime && program->handle > 0);
+        if (!boot || !program->direction
+            || (program->direction & ~(SYS_RIGHT_SEND | SYS_RIGHT_RECV)))
+            return SYS_E_INVALID;
+        peer = a.boot;
+        if (program->direction == SYS_RIGHT_RECV)
+            peer.rights = SYS_RIGHT_RECV | (private_display_boot ? 0 : SYS_RIGHT_DELEGATE);
+        a.boot = (struct sys_attachment){ 0 };
+        a.binary = (uint64_t)program->handle;
+        memcpy(a.key.boot, program->key.boot, 32);
+        a.payload = (uintptr_t)&argument;
+        a.bytes = sizeof argument;
+        a.caps = (uintptr_t)&peer;
+        a.ncaps = 1;
+    } else if (check_argument(mem, size, boot, flags, &services) < 0) {
         drop(runtime);
         drop(assets);
         return SYS_E_INVALID;
@@ -1243,7 +1289,7 @@ static int64_t cell_start(
             made->handle = r;
             made->incarnation = a.incarnation;
             r = (int64_t)a.index;
-            if (a.boot.handle != (uint64_t)boot)
+            if (!program && a.boot.handle != (uint64_t)boot)
                 drop(boot);
             if (offer->server) {
                 struct vault_client* v = &vault_clients[offer->slot];
@@ -1335,6 +1381,7 @@ static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot) {
         flags,
         binaries[k].mem,
         binaries[k].size,
+        binaries[k].program,
         binaries[k].path,
         boot,
         /* The source owner's initial queue holds both private readers. */
@@ -1369,6 +1416,13 @@ static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot) {
     struct cell* c = cell_add(r, &made);
     if (c == NULL) {
         fail("bug: no record for a binary of the line");
+    }
+    struct boot_program* program = binaries[k].program;
+    if (program && !program->restartable) {
+        drop(program->handle);
+        program->handle = 0;
+    } else {
+        c->launch.program = program;
     }
     c->launch.mem = binaries[k].mem;
     c->launch.size = binaries[k].size;
@@ -1987,6 +2041,7 @@ static void start_display(void) {
  * Under a replicator it is an owner, as every cell is: its sync Channel is
  * where the replicator's notice arrives (docs/kvr.md 5). */
 static int64_t        build_jobs;
+static int64_t        preparations; /* read end of the explicit preparation service */
 static const uint8_t* build_bytes;
 static uint8_t        cache_secret[32], active_toolchain[32];
 
@@ -2172,7 +2227,32 @@ static void start_gateway(void) {
             fail("the gateway's AP setup grant");
     }
     if (source_end != 0) {
-        tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
+        if (build_jobs) {
+            /* The writer alone can request a prepared entry. It conveys no
+             * authority to edit source, manage cells or choose a boot. */
+            int64_t writer;
+            preparations = cell_channel_create(
+                SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &writer);
+            if (preparations < 0)
+                fail("preparation Channel");
+            struct sys_boot_message m = {
+                .kind = SYS_BOOT_SOURCE,
+                .cell = (uint32_t)source_cell,
+                .send.tag = 1,
+                .gpu_send.tag = 1
+            };
+            struct sys_attachment caps[] = {
+                { (uint64_t)writer, SYS_RIGHT_SAME, SYS_CAP_MOVE },
+                { (uint64_t)source_end,
+                  system_root.ready ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME,
+                  SYS_CAP_MOVE }
+            };
+            if (cell_msg_send_attached(to_gateway, &m, sizeof m, caps, 2, 0) < 0)
+                fail("Source and preparation grants");
+            cell_msg_recv(preparations, 1);
+        } else {
+            tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
+        }
         source_end = 0;
     }
     /* A root's home: a Channel between it and the gateway, the gateway's
@@ -2937,30 +3017,41 @@ static int64_t fs_session_open(
     return r;
 }
 
-static void serve_installed_ranges(void) {
-    if (!installed_count) {
-        const uint8_t* row = catalog.entries;
-        for (uint32_t i = 0; i < catalog.count; i++, row += sizeof(struct cell_asset_entry)) {
-            struct cell_asset_entry e;
-            memcpy(&e, row, sizeof e);
-            if (!(e.length & CELL_ASSET_DESCRIPTOR))
-                continue;
-            cell_assert(installed_count < CELL_ASSET_RANGES_MAX);
-            struct installed_range* range = &installed[installed_count++];
-            memcpy(range->id, e.blob, 32);
-            range->length = e.length ^ CELL_ASSET_DESCRIPTOR;
-            range->send = cell_channel_create(
-                SYS_CHANNEL_DEPTH,
-                SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
-                SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
-                &range->receive);
-            if (range->send < 0)
-                fail("installed range inbox");
-        }
+/* Installed range inboxes outlive any one filesystem. Open them before
+ * sealing a boot Image. Until a mount, closing a page reply gives the
+ * reader the same empty slice as a descriptor without a pager. */
+static void prepare_installed_ranges(bool before_mount) {
+    if (installed_count)
+        return;
+    const uint8_t* row = catalog.entries;
+    for (uint32_t i = 0; i < catalog.count; i++, row += sizeof(struct cell_asset_entry)) {
+        struct cell_asset_entry e;
+        memcpy(&e, row, sizeof e);
+        if (!(e.length & CELL_ASSET_DESCRIPTOR))
+            continue;
+        cell_assert(installed_count < CELL_ASSET_RANGES_MAX);
+        struct installed_range* range = &installed[installed_count++];
+        memcpy(range->id, e.blob, 32);
+        range->length = e.length ^ CELL_ASSET_DESCRIPTOR;
+        range->send = cell_channel_create(
+            SYS_CHANNEL_DEPTH,
+            SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+            SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            &range->receive);
+        if (range->send < 0)
+            fail("installed range inbox");
+        if (before_mount)
+            cell_msg_recv(range->receive, 1);
     }
+}
+
+static void serve_installed_ranges(void) {
+    prepare_installed_ranges(false);
     for (uint32_t i = 0; i < installed_count; i++) {
         struct installed_range* range = &installed[i];
-        int64_t                 r = fs_session_open(blob_fs_root, range->id, false, NULL, range);
+        if (cancel_reply(range->receive) < 0)
+            fail("release installed range inbox");
+        int64_t r = fs_session_open(blob_fs_root, range->id, false, NULL, range);
         if (r < 0)
             fail("installed range receiver");
         drop(r);
@@ -4902,10 +4993,10 @@ struct staging_roots {
     struct prepared_selection selection;
 };
 
-static int64_t build_on_miss(const uint8_t key[COMPILED_KEY]) {
+static int64_t build_on_miss(const uint8_t key[COMPILED_KEY], const uint8_t* source) {
     struct build_request q = { 0 };
-    if (staging)
-        memcpy(q.source, staging->slot->root, 32);
+    if (source)
+        memcpy(q.source, source, 32);
     memcpy(&q.identity, key + 1, sizeof q.identity);
     q.deadline = build_now() + BUILD_REQUEST_NS;
     int64_t mine, reply_end;
@@ -4968,14 +5059,15 @@ static int64_t compiled_object(const uint8_t key[COMPILED_KEY], struct build_res
     return compiled_payload(key, &result->meta);
 }
 
-static int64_t resolve_code(const uint8_t hash[32], struct build_result* result) {
+static int64_t resolve_code(
+    const uint8_t hash[32], const uint8_t* source, struct build_result* result) {
     if (!build_jobs)
         return INIT_E_COMPILER;
     uint8_t key[COMPILED_KEY];
     compiled_key(key, hash, active_toolchain);
     int64_t o = compiled_object(key, result);
     if (o == INIT_E_NOBINARY) {
-        int64_t r = build_on_miss(key);
+        int64_t r = build_on_miss(key, source);
         o = r < 0 ? r : compiled_object(key, result);
     }
     if (o >= 0 && !compatible_build(&result->meta))
@@ -5221,13 +5313,8 @@ static int slot_empty(uint32_t k) {
 static int root_header(const struct sys_boot_slot* s) {
     if (s->magic != SYS_BOOT_SLOT_MAGIC || s->state != SYS_BOOT_SLOT_ROOT)
         return 0;
-    if (s->version == SYS_BOOT_SLOT_SOURCE) {
-        uint8_t binding[32];
-        if (s->line_len || !s->program_count || s->program_count > BOOT_PROGRAMS_MAX)
-            return 0;
-        boot_binding(s, binding);
-        return !memcmp(binding, s->binding, sizeof binding);
-    }
+    if (boot_source(s))
+        return boot_bound(s);
     return s->version == SYS_BOOT_SLOT_VERSION && s->line_len < SYS_BOOT_LINE_MAX;
 }
 
@@ -5238,7 +5325,7 @@ static int slot_root(uint32_t k) {
 /* A slot may have been replaced while its original build still runs. */
 static bool running_slot(uint32_t k) {
     const struct sys_boot_slot* s = slot_at(k);
-    bool                        source = s->version == SYS_BOOT_SLOT_SOURCE;
+    bool                        source = boot_source(s);
     return source == (system_root.ready != 0) && root_header(s)
         && !memcmp(launch_build, source ? s->binding : s->root, 32);
 }
@@ -5246,9 +5333,9 @@ static bool running_slot(uint32_t k) {
 /* Only a change of program on the same foundation. Bedrock already
  * checked both inline binaries in good. Reuse them in place. */
 static bool same_owner(const struct sys_boot_slot* a, const struct sys_boot_slot* b) {
-    return a->version == SYS_BOOT_SLOT_SOURCE && b->version == SYS_BOOT_SLOT_SOURCE
-        && a->bedrock_size == b->bedrock_size && a->init_size == b->init_size
-        && !memcmp(a->bedrock_hash, b->bedrock_hash, 32) && !memcmp(a->init_hash, b->init_hash, 32);
+    return boot_source(a) && a->version == b->version && a->bedrock_size == b->bedrock_size
+        && a->init_size == b->init_size && !memcmp(a->bedrock_hash, b->bedrock_hash, 32)
+        && !memcmp(a->init_hash, b->init_hash, 32);
 }
 
 /* One entry in init's index, outside the binary and public pin prefixes.
@@ -5256,7 +5343,7 @@ static bool same_owner(const struct sys_boot_slot* a, const struct sys_boot_slot
  * so a different owner changing good cannot make a stale choice live. */
 static int64_t previous_read(struct sys_boot_slot* previous) {
     const struct sys_boot_slot* good = slot_at(SYS_BOOT_SLOT_GOOD);
-    if (good->version != SYS_BOOT_SLOT_SOURCE || !root_header(good))
+    if (!boot_source(good) || !root_header(good))
         return KV_E_NOTFOUND;
     int64_t t = cache_read();
     if (t < 0)
@@ -5409,7 +5496,7 @@ static int64_t slot_hashes_load(void) {
         struct root_line r;
         memcpy(slot_hashes[slot_hash_count++], s->bedrock_hash, SHA256_SIZE);
         memcpy(slot_hashes[slot_hash_count++], s->init_hash, SHA256_SIZE);
-        if (s->version == SYS_BOOT_SLOT_SOURCE) {
+        if (boot_source(s)) {
             for (uint32_t i = 0; i < s->program_count; i++) {
                 const struct sys_boot_program* p = &s->programs[i];
                 memcpy(slot_hashes[slot_hash_count++], p->binary, 32);
@@ -5573,7 +5660,8 @@ static int64_t prepare_content(const uint8_t hash[32]) {
 /* The growing table is the work list. A cache hit still has to supply
  * the selected bytes, trailer, runtime and asset bindings. */
 static int64_t prepare_selection(
-    struct prepared_selection* s, const struct build_root* root, struct boot_blobs* blobs) {
+    struct staging_roots* candidate, const struct build_root* root, struct boot_blobs* blobs) {
+    struct prepared_selection* s = &candidate->selection;
     selection_begin(s, root->code);
     for (uint32_t i = 0; i < s->count; i++) {
         const struct prepared_entry* p = &s->entries[i];
@@ -5586,7 +5674,7 @@ static int64_t prepare_selection(
             continue;
         }
         struct build_result build;
-        int64_t             o = resolve_code(p->code, &build);
+        int64_t             o = resolve_code(p->code, candidate->slot->root, &build);
         if (o < 0)
             return o;
         if (!i && !memcmp(build.meta.bedrock, no_bedrock, 32))
@@ -5612,10 +5700,9 @@ static int64_t prepare_selection(
     return selection_complete(s) ? 0 : INIT_E_BUILD;
 }
 
-/* Ask only the verified Source on init's private build endpoint. A PUSH
- * and a self-reported binary trailer cannot identify a source closure. */
-static int64_t stage_programs(struct staging_roots* candidate) {
-    struct sys_boot_slot* h = candidate->slot;
+/* One private reply endpoint per request. No subsequent request
+ * can consume this answer, including after timeout or abandonment. */
+static int64_t ask_source(const void* request, uint32_t size, void* answer, uint32_t capacity) {
     if (!build_jobs)
         return INIT_E_COMPILER;
     int64_t mine, reply;
@@ -5623,47 +5710,57 @@ static int64_t stage_programs(struct staging_roots* candidate) {
     if (r < 0)
         return r;
     cell_msg_recv(mine, 1);
-    r = cell_msg_send(build_jobs, h->root, 32, &reply, 1, SYS_MSG_NOW);
-    union {
-        struct build_root root;
-        int64_t           error;
-    } answer;
+    r = cell_msg_send(build_jobs, request, size, &reply, 1, SYS_MSG_NOW);
     if (r < 0)
         drop(reply);
     else {
         /* Allow the source lookup its receipt budget plus time to check
          * the graph, commit the pin and reply. */
         uint64_t until = build_now() + (30 + BUILD_RECEIPT_SECONDS) * UINT64_C(1000000000);
-        r = build_await(mine, until, &answer, sizeof answer);
+        r = build_await(mine, until, answer, capacity);
     }
     drop(mine);
-    if (r == sizeof answer.error && answer.error < 0)
-        return answer.error;
-    if (r != sizeof answer.root || answer.root.offline > 1)
+    if (r == sizeof(int64_t)) {
+        int64_t error;
+        memcpy(&error, answer, sizeof error);
+        return error < 0 ? error : INIT_E_BUILD;
+    }
+    return r < 0 ? r : r == capacity ? 0 : INIT_E_BUILD;
+}
+
+/* Ask only the verified Source on init's private build endpoint. A PUSH
+ * and a self-reported binary trailer cannot identify a source closure. */
+static int64_t stage_programs(struct staging_roots* candidate) {
+    struct sys_boot_slot* h = candidate->slot;
+    struct build_root     root;
+    int64_t               r = ask_source(h->root, 32, &root, sizeof root);
+    if (r < 0 || root.offline > 1)
         return r < 0 ? r : INIT_E_BUILD;
     memcpy(h->bedrock_hash, bedrock_digest, 32);
-    memcpy(h->init_hash, answer.root.offline ? offline_digest : bootstrap_digest, 32);
+    memcpy(h->init_hash, root.offline ? offline_digest : bootstrap_digest, 32);
     /* Ask for just the selected image before building. A listed image
      * may have lost its Space during a full-disk sweep. A normal push
      * repairs it. Stage still checks the final copy. */
     const uint8_t* corrupt = NULL;
     r = stage_binary(h->init_hash, SYS_BOOT_SLOT_INIT_MAX, NULL, &corrupt);
     if (r == INIT_E_NOBINARY || r == KV_E_CORRUPT || r == INIT_E_TOOBIG)
-        return answer.root.offline ? INIT_E_NOGBOOT : INIT_E_NOBINARY;
+        return root.offline ? INIT_E_NOGBOOT : INIT_E_NOBINARY;
     if (r < 0)
         return r;
     struct prepared_selection* s = &candidate->selection;
     struct boot_blobs          blobs = { 0 };
-    r = prepare_selection(s, &answer.root, &blobs);
+    r = prepare_selection(candidate, &root, &blobs);
     if (r < 0)
         return r;
 
-    /* Version 3 retains pairs in discovery order. Only the slot uses
-     * equal hashes to indicate content and appends the packed assets. */
-    h->program_count = s->count;
-    for (uint32_t i = 0; i < s->count; i++) {
-        memcpy(h->programs[i].code, s->entries[i].code, 32);
-        memcpy(h->programs[i].binary, s->entries[i].binary, 32);
+    /* Until the G first cell accepts Program handles it owns only its
+     * original v3 lists. Managed starts always use the checked graph. */
+    r = boot_retain(h, s);
+    if (r < 0)
+        return r;
+    if (root.offline) {
+        h->version = SYS_BOOT_SLOT_SOURCE;
+        memset(h->direct, 0, sizeof h->direct);
     }
     if (blobs.count) {
         if (h->program_count == BOOT_PROGRAMS_MAX)
@@ -5677,7 +5774,8 @@ static int64_t stage_programs(struct staging_roots* candidate) {
             drop(mem);
             return INIT_E_ASSETS;
         }
-        const uint8_t*           bytes = checked.entries - 16;
+        const uint8_t* bytes = checked.entries - 16;
+        h->has_catalog = 1;
         struct sys_boot_program* leaf = &h->programs[h->program_count++];
         sha256(bytes, size, leaf->binary);
         memcpy(leaf->code, leaf->binary, 32);
@@ -5726,7 +5824,6 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
     if (q->kind == INIT_STAGE_SOURCE) {
         if (q->flags == INIT_STAGE_IF && !reviewed(q))
             return INIT_E_CHANGED;
-        h.version = SYS_BOOT_SLOT_SOURCE;
         memcpy(h.root, q->hash, 32);
         struct staging_roots candidate = { .slot = &h };
         staging = &candidate;
@@ -5783,6 +5880,8 @@ static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes)
  * frozen Memory, zero for no catalog, or a refusal. The caller keeps
  * the Memory alive for as long as it uses the catalog. */
 static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset_catalog* out) {
+    if (s->version == SYS_BOOT_SLOT_SELECTION && !s->has_catalog)
+        return 0;
     const struct sys_boot_program* p = &s->programs[s->program_count - 1];
     if (s->program_count == 1 || memcmp(p->code, p->binary, 32))
         return 0;
@@ -5799,7 +5898,7 @@ static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset
     }
     if (e.size < 8 || memcmp(bytes, CELL_ASSET_CATALOG_MAGIC, 8)) {
         drop(mem);
-        return 0;
+        return s->version == SYS_BOOT_SLOT_SELECTION ? INIT_E_ASSETS : 0;
     }
     if (!system_assets_open(out, mem, e.size)) {
         drop(mem);
@@ -5908,8 +6007,8 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
  * Even a packaged predecessor may have left a stale key for current. */
 static int64_t remember_previous(
     const struct sys_boot_slot* current, const struct sys_boot_slot* good) {
-    if (current->version != SYS_BOOT_SLOT_SOURCE
-        || (good->version == SYS_BOOT_SLOT_SOURCE && !memcmp(current->binding, good->binding, 32)))
+    if (!boot_source(current)
+        || (boot_source(good) && !memcmp(current->binding, good->binding, 32)))
         return 0;
 
     int64_t t = cache_read();
@@ -6272,6 +6371,7 @@ static int64_t restart_slot(
                 b->flags,
                 b->mem,
                 b->size,
+                b->program,
                 b->name,
                 boot,
                 r == &desktop[0] && (system_root.replies || (!r->home && clipboard_admin)),
@@ -6820,7 +6920,7 @@ static int64_t start_prepare(const struct init_request* q) {
     struct build_result result;
     /* A preview already linked. Its digest names only the returned bytes. */
     if (o == INIT_E_NOBINARY && !q->incarnation && !(q->flags & INIT_START_PREVIEW))
-        return resolve_code(q->hash, &result);
+        return resolve_code(q->hash, NULL, &result);
     return o;
 }
 
@@ -6875,6 +6975,7 @@ static int64_t start_request(struct init_request* q, int* later, uint64_t* incar
             q->flags,
             objects[o].mem,
             objects[o].size,
+            NULL,
             q->name,
             e1,
             false,
@@ -7076,50 +7177,6 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     return 1;
 }
 
-static int64_t publish_object(int64_t o, const struct sys_program_key* key) {
-    struct object* obj = &objects[o];
-    if (obj->size < sizeof(struct sys_program))
-        return SYS_E_INVALID;
-    /* A copy of its own: Bedrock keeps what is published, and a pool object it
-     * kept could never be dropped (object_free). */
-    struct sys_program trailer;
-    object_trailer(o, &trailer);
-    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8) || memcmp(&trailer.key, key, sizeof *key))
-        return SYS_E_INVALID;
-    int64_t frozen = object_copy(o, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
-    if (frozen < 0)
-        return frozen;
-    struct sys_program_identity identity = { .key = *key };
-    memcpy(identity.binary, obj->hash, 32);
-    uint64_t size = obj->size;
-    /* The named catalog retains its grants through filesystem restarts. */
-    int64_t assets = binary_assets(frozen, size, 0, false, true);
-    int64_t slot =
-        assets < 0
-            ? assets
-            : hcall(
-                  SYS_OP_PROGRAM_PUBLISH,
-                  (uint64_t)instance_,
-                  (uint64_t)frozen,
-                  size,
-                  (uintptr_t)&identity,
-                  (uint64_t)assets,
-                  0);
-    if (assets > 0)
-        drop(assets);
-    drop(frozen);
-    if (slot < 0)
-        return slot;
-    if ((uint64_t)slot >= SYS_PROGRAMS_MAX)
-        fail("Bedrock returned an invalid program index");
-    if (!catalog_names(key->code)) {
-        if (published_count == SYS_PROGRAMS_MAX)
-            fail("more published identities than catalog slots");
-        memcpy(published[published_count++], key->code, 32);
-    }
-    return 0;
-}
-
 /* Ask only for a B authorized by this request. A hit already owns its
  * verified bytes and asset bindings. On a miss Bedrock keeps the frozen
  * object itself. Leave the pool slot only for independent init users. */
@@ -7161,7 +7218,7 @@ static int64_t managed_image(
 
 /* Use the same authenticated rows, work list and direct indexes as staging.
  * A missing payload invalidates its compiled row. Try the compiler once. */
-static int64_t managed_entry(struct prepared_selection* s, uint32_t i) {
+static int64_t managed_entry(struct prepared_selection* s, uint32_t i, const uint8_t* source) {
     const struct prepared_entry* p = &s->entries[i];
     struct sys_image_id          id;
     memcpy(id.code, p->code, 32);
@@ -7191,14 +7248,17 @@ static int64_t managed_entry(struct prepared_selection* s, uint32_t i) {
         }
         if (attempt || r != INIT_E_NOBINARY)
             return r;
-        r = build_on_miss(key);
+        r = build_on_miss(key, source);
         if (r < 0)
             return r;
     }
     return INIT_E_NOBINARY;
 }
 
-static int64_t prepare_target(const struct sys_program_key* key) {
+/* Open the exact bindings while all Images are held. A selected caller
+ * also needs a final authorization from Source after any compilation. */
+static int64_t prepare_target(
+    const struct sys_program_key* key, const struct build_choice* choice) {
     if (!build_jobs)
         return INIT_E_COMPILER;
     struct prepared_selection s;
@@ -7207,21 +7267,66 @@ static int64_t prepare_target(const struct sys_program_key* key) {
     int64_t  r = INIT_E_BUILD;
     uint32_t n = 0;
     for (; n < s.count; n++) {
-        r = managed_entry(&s, n);
+        r = managed_entry(&s, n, choice ? choice->source : NULL);
         if (r < 0)
             break;
-        rows[n] = (struct sys_program_row){ (uint64_t)r, s.entries[n].direct };
+        rows[n].image = (uint64_t)r;
     }
-    if (n == s.count)
-        r = selection_complete(&s)
-              ? hcall(SYS_OP_PROGRAM_SELECT, instance_, (uintptr_t)rows, n, (uintptr_t)key, 0, 0)
-              : INIT_E_BUILD;
+    if (n == s.count && choice) {
+        struct sys_program_key current;
+        r = ask_source(choice, sizeof *choice, &current, sizeof current);
+        if (!r && memcmp(&current, key, sizeof current))
+            r = INIT_E_CHANGED;
+    }
+    if (n == s.count && r >= 0)
+        r = cell_selection_select(instance_, &s, key, rows);
     while (n)
         drop(rows[--n].image);
     return r;
 }
 
+/* One private reply writer per request. A closed or full destination
+ * must never retain an unsent Program or affect another caller. */
+static void prepare_request(const struct sys_event* e, uint32_t index, bool available) {
+    struct build_choice choice;
+    if (e->size != sizeof choice || e->ncaps != 1) {
+        for (uint32_t i = 0; i < e->ncaps; i++)
+            drop((int64_t)e->caps[i]);
+        cell_event_remove(index);
+        cell_msg_recv(preparations, 1);
+        return;
+    }
+    memcpy(&choice, e->payload, sizeof choice);
+    int64_t reply = (int64_t)e->caps[0];
+    cell_event_remove(index);
+    struct sys_program_key key;
+    int64_t r = available ? ask_source(&choice, sizeof choice, &key, sizeof key) : SYS_E_BUSY;
+    if (!r) {
+        held = key.code;
+        r = prepare_target(&key, &choice);
+        held = NULL;
+    }
+    struct {
+        uint8_t             source[32];
+        int64_t             status;
+        struct sys_cap_slot program;
+    } answer = { .status = r > 0 ? 0 : r, .program.tag = r > 0 };
+    _Static_assert(sizeof answer == 56, "one optional Program");
+    memcpy(answer.source, choice.source, sizeof answer.source);
+    struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE };
+    int64_t               sent = cell_msg_send_attached(
+        reply, &answer, sizeof answer, r > 0 ? &a : NULL, r > 0, SYS_MSG_NOW);
+    if (sent < 0 && r > 0)
+        drop(r);
+    drop(reply);
+    cell_msg_recv(preparations, 1);
+}
+
 static int target_request(const struct sys_event* e, uint32_t index, int available) {
+    if (preparations && e->endpoint == (uint64_t)preparations && e->kind == SYS_EVENT_MESSAGE) {
+        prepare_request(e, index, available);
+        return 1;
+    }
     struct sys_boot_message m;
     if (e->endpoint != (uint64_t)boot_cap || e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m)
         return 0;
@@ -7238,7 +7343,7 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
     int64_t r = SYS_E_BUSY;
     if (available) {
         held = key.code;
-        r = prepare_target(&key);
+        r = prepare_target(&key, NULL);
         held = NULL;
     }
     struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE };
@@ -7368,6 +7473,11 @@ done:
 static bool source_event(const struct sys_event* e);
 
 static void lifecycle(const struct sys_event* e) {
+    if (preparations && e->endpoint == (uint64_t)preparations && e->kind == SYS_EVENT_CLOSED) {
+        drop(preparations);
+        preparations = 0;
+        return;
+    }
     /* EXITED supervises the child. A final pull can finish before it. */
     if (e->kind == SYS_EVENT_CLOSED && e->size == sizeof(uint64_t)) {
         uint64_t sent;
@@ -7539,22 +7649,70 @@ static void source_agent(const struct sys_event* e) {
     cell_msg_recv(agent, 1);
 }
 
-/* Resolve only the selected slot's checked edges. object_for checks the
- * byte digest on the private object that start_binary will actually use. */
+/* Project the service's reachable entries into first-discovery order.
+ * The original selection is immutable, including when current changes.
+ * Each old index enters the work list once, even across a back edge. */
+static void service_selection(uint32_t root, struct prepared_selection* s) {
+    uint8_t order[BOOT_PROGRAMS_MAX], index[BOOT_PROGRAMS_MAX];
+    cell_assert(root < booted.count && booted.count <= BOOT_PROGRAMS_MAX);
+    memset(index, UINT8_MAX, sizeof index);
+    index[root] = 0;
+    order[0] = (uint8_t)root;
+    s->count = 1;
+    for (uint32_t i = 0; i < s->count; i++) {
+        const struct prepared_entry* from = &booted.entries[order[i]];
+        struct prepared_entry*       to = &s->entries[i];
+        *to = *from;
+        to->direct = 0;
+        for (uint32_t j = 0; j < booted.count; j++) {
+            if (!(from->direct & (UINT64_C(1) << j)))
+                continue;
+            if (index[j] == UINT8_MAX) {
+                index[j] = (uint8_t)s->count;
+                order[s->count++] = (uint8_t)j;
+            }
+            to->direct |= UINT64_C(1) << index[j];
+        }
+    }
+    s->bound = s->count;
+}
+
+static void boot_binary(uint32_t slot, uint32_t i, const char* label) {
+    struct binary* b = &binaries[slot];
+    cell_assert(!b->present && boot_programs[i].handle > 0);
+    b->present = 1;
+    b->program = &boot_programs[i];
+    memcpy(b->path, label, length(label, SYS_BOOT_PATH_MAX - 1) + 1);
+    binary_count++;
+}
+
 static int64_t source_role(uint32_t role, const uint8_t code[32], const char* label) {
-    const struct sys_boot_slot* s = slot_at(root_slot);
-    for (uint32_t i = 1; i < s->program_count; i++) {
-        const struct sys_boot_program* p = &s->programs[i];
-        if (p == retained_leaf || memcmp(p->code, code, 32))
+    for (uint32_t i = 1; i < booted.count; i++) {
+        const struct prepared_entry* p = &booted.entries[i];
+        if (memcmp(p->code, code, 32))
             continue;
-        if ((role == ROLE_SOURCE) != !memcmp(p->code, p->binary, 32))
+        if ((role == ROLE_SOURCE) != (p->kind == BUILD_CONTENT))
             break;
-        int64_t o = object_for(p->binary);
-        if (o < 0)
-            break;
-        /* The filesystem has no fixed position on a packaged line. */
         uint32_t slot = role == ROLE_FS ? SYS_BOOT_BINARIES_MAX - 1 : root_slot_for_role[role];
-        root_binary(slot, o, label);
+        if (role == ROLE_SOURCE) {
+            int64_t o = object_for(p->binary);
+            if (o < 0)
+                break;
+            root_binary(slot, o, label);
+        } else {
+            /* The running supervisor already holds every verified Image. */
+            struct prepared_selection service;
+            service_selection(i, &service);
+            struct boot_program* program = &boot_programs[i];
+            if (program->handle)
+                break;
+            int64_t handle = cell_selection_open(instance_, &service, &program->key, NULL, NULL);
+            if (handle <= 0)
+                break;
+            program->handle = handle;
+            program->restartable = role == ROLE_HOME || role == ROLE_FS;
+            boot_binary(slot, i, label);
+        }
         return slot;
     }
     fail("missing or invalid desktop service");
@@ -7570,8 +7728,10 @@ static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t
     uint8_t             key[COMPILED_KEY];
     struct build_result result;
     compiled_key(key, code, active_toolchain);
-    int64_t o = compiled_object(key, &result);
-    return o >= 0 && o + 1 == binaries[slot].object;
+    const struct boot_program*   program = binaries[slot].program;
+    const struct prepared_entry* p = &booted.entries[program - boot_programs];
+    return !compiled_row(key, &result) && result.meta.size == program->size
+        && !memcmp(result.meta.binary, p->binary, 32);
 }
 
 /* sys.desktop.root.Services. Init keeps the administration channels. */
@@ -7610,26 +7770,25 @@ static void source_services(const struct services* q) {
     fs = mounted;
 }
 
+/* A filesystem cannot use a pager served by that same filesystem. */
+static const uint8_t mount_type[32] = {
+    0xcc, 0xff, 0x0f, 0xa7, 0xc3, 0x75, 0x03, 0xa4, 0xad, 0x00, 0x23, 0xed, 0x86, 0x5c, 0x8c, 0xdd,
+    0x9a, 0xcc, 0xcb, 0x7c, 0x62, 0x39, 0x05, 0x0b, 0xe2, 0x19, 0xf5, 0x99, 0xc6, 0xcd, 0x2f, 0xcd
+};
+
 /* A raw message on the root Channel cannot prove the G argument type.
  * Check the selected slot's exact executable before opening any data. */
 static int64_t data_program(uint32_t role, const uint8_t code[32], const char* label) {
-    /* Structural digests of rchan sys.fs.Mount and rchan sys.home.Attempt. */
-    static const uint8_t mount[32] = {
-        0xcc, 0xff, 0x0f, 0xa7, 0xc3, 0x75, 0x03, 0xa4, 0xad, 0x00, 0x23,
-        0xed, 0x86, 0x5c, 0x8c, 0xdd, 0x9a, 0xcc, 0xcb, 0x7c, 0x62, 0x39,
-        0x05, 0x0b, 0xe2, 0x19, 0xf5, 0x99, 0xc6, 0xcd, 0x2f, 0xcd
-    };
+    /* Structural digest of rchan sys.home.Attempt. */
     static const uint8_t attempt[32] = {
         0x2c, 0x13, 0xb8, 0xab, 0x9d, 0x56, 0xc3, 0xfd, 0xdf, 0x1a, 0x40,
         0x73, 0x6a, 0x3c, 0x77, 0x6f, 0x07, 0x9b, 0x1f, 0x14, 0x6b, 0x33,
         0x92, 0x60, 0x3d, 0xbd, 0x47, 0x66, 0x74, 0x9b, 0x74, 0x36
     };
-    int64_t           slot = source_role(role, code, label);
-    struct binary*    b = &binaries[slot];
-    struct boot_image image;
-    if (check_boot_image(b->mem, b->size, code, false, &image) < 0
-        || image.trailer.direction != SYS_RIGHT_RECV
-        || memcmp(image.trailer.key.boot, role == ROLE_FS ? mount : attempt, 32))
+    int64_t                    slot = source_role(role, code, label);
+    const struct boot_program* program = binaries[slot].program;
+    if (program->direction != SYS_RIGHT_RECV
+        || memcmp(program->key.boot, role == ROLE_FS ? mount_type : attempt, 32))
         fail("invalid desktop argument");
     return slot;
 }
@@ -7733,6 +7892,15 @@ static bool source_event(const struct sys_event* e) {
     }
     if (e->kind != SYS_EVENT_MESSAGE)
         return false;
+    for (uint32_t i = 0; i < installed_count; i++) {
+        if (e->endpoint != (uint64_t)installed[i].receive)
+            continue;
+        cell_assert(e->ncaps == 1 && e->size == sizeof(struct sys_asset_page));
+        drop((int64_t)e->caps[0]);
+        if (!blob_fs_root)
+            cell_msg_recv(installed[i].receive, 1);
+        return true;
+    }
     if (system_root.halt && e->endpoint == (uint64_t)system_root.halt) {
         static const struct init_request halt = { .kind = INIT_HALT };
         if (e->ncaps || e->size != sizeof halt || memcmp(e->payload, &halt, sizeof halt))
@@ -7799,31 +7967,72 @@ static bool source_event(const struct sys_event* e) {
     return true;
 }
 
-/* The slot's build closure is a catalog, not a list of starts. */
+/* A replacement image may install a different set of optional ranges.
+ * Only a matching descriptor can make use of a scoped page channel. */
+static bool has_installed_range(const struct cell_asset_manifest* manifest) {
+    for (uint32_t i = 0; i < manifest->count; i++) {
+        const uint8_t* id = manifest->slots + i * sizeof(struct sys_asset_slot);
+        uint64_t       length;
+        if (cell_asset_find(&catalog, id, &length, 1))
+            return true;
+    }
+    return false;
+}
+
+/* The slot's own packed catalog supplies every declared asset. Only the
+ * initial open reaches here. Later service starts borrow the same Images. */
+static int64_t boot_assets(
+    void* context, const struct prepared_entry* p, int64_t mem, int64_t size) {
+    (void)context;
+    uint32_t          i = (uint32_t)(p - booted.entries);
+    struct boot_image image;
+    int64_t           r = check_boot_image(mem, size, p->code, !i, &image);
+    if (r < 0)
+        return r;
+    if (!i && image.trailer.direction != SYS_RIGHT_SEND)
+        return SYS_E_RIGHTS;
+    if (!cell_public_assets(&retained, &image.manifest, true))
+        return INIT_E_ASSETS;
+    boot_programs[i].key = image.trailer.key;
+    boot_programs[i].direction = image.trailer.direction;
+    boot_programs[i].size = (uint64_t)size;
+    if (!image.manifest.count)
+        return 0;
+    /* Never wait for a pager in the supervisor or the filesystem itself.
+     * Other Images can bind installed inboxes before mount. A mixed
+     * manifest takes its other slots from a private copy of its own IDs. */
+    bool ranges =
+        i && root_slot != SYS_BOOT_SLOT_TRIAL && memcmp(image.trailer.key.boot, mount_type, 32)
+        && has_installed_range(&image.manifest);
+    if (ranges) {
+        prepare_installed_ranges(true);
+        if (cell_public_assets(&catalog, &image.manifest, true))
+            return blob_table(&image.manifest, false, true, 0);
+    }
+    struct boot_blobs set = { 0 };
+    r = require_blobs(&set, &image.manifest);
+    if (r >= 0)
+        r = pack_blobs(&set, NULL);
+    return r > 0 && ranges ? blob_table(&image.manifest, false, true, r) : r;
+}
+
 static void source_boot(const struct sys_boot_slot* s) {
+    if (boot_selection(s, &booted) < 0)
+        fail("invalid boot selection");
     memcpy(launch_build, s->binding, 32);
     int64_t assets = open_boot_assets(s, &retained);
     if (assets < 0)
         fail("boot dependency missing or invalid");
     if (assets)
         retained_leaf = &s->programs[s->program_count - 1];
-    for (uint32_t i = s->program_count; i-- > 0;) {
-        const struct sys_boot_program* p = &s->programs[i];
-        if (i && !memcmp(p->code, p->binary, 32))
-            continue;
-        int64_t           o = object_for(p->binary);
-        struct boot_image image;
-        if (o < 0 || check_boot_image(objects[o].mem, objects[o].size, p->code, i == 0, &image) < 0)
-            fail("source slot binary missing or corrupt");
-        if (!cell_public_assets(&retained, &image.manifest, true))
-            fail("incomplete boot assets");
-        if (!i && image.trailer.direction != SYS_RIGHT_SEND)
-            fail("source root needs a readiness writer");
-        if (publish_object(o, &image.trailer.key) < 0)
-            fail("cannot publish a source slot program");
-        if (!i)
-            root_binary(0, o, "#system");
-    }
+    int64_t root = cell_selection_open(
+        instance_, &booted, &boot_programs[0].key, boot_assets, NULL);
+    if (root == INIT_E_ASSETS)
+        fail("incomplete boot assets");
+    if (root < 0)
+        fail("source slot binary missing or corrupt");
+    boot_programs[0].handle = root;
+    boot_binary(0, 0, "#system");
     int64_t child;
     system_root.ready = cell_channel_create(
         1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &child);
@@ -7846,9 +8055,7 @@ void cell_main(const struct sys_boot_info* boot) {
     init_data = cell_root();
     if (return_previous)
         restore_previous();
-    if (root_boot && slots_map() && slot_root(root_slot)
-        && slot_at(root_slot)->version == SYS_BOOT_SLOT_SOURCE)
-    {
+    if (root_boot && slots_map() && slot_root(root_slot) && boot_source(slot_at(root_slot))) {
         source_boot(slot_at(root_slot));
     } else {
         if (root_boot)

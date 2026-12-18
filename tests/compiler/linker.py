@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import sys
+from itertools import product
 import subprocess
 import tempfile
 
@@ -322,6 +324,49 @@ def pressure(peer, target, files, page):
     print("large object", len(obj), "bytes, flat", len(image), "bytes")
 
 
+def prepared(peer, target, files, page, web, web_files, web_page):
+    # The same Bedrock launcher grants six Programs and two endpoints.
+    # Each pairing gets a fresh store and its own approved binaries.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "start"))
+    import programs
+    sys.path.pop(0)
+
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        tree = programs.prepare(directory)
+        images = {}
+        for name in ("typed", "editor", "quiet", "data", "model"):
+            path = directory / (name + ".in")
+            entry = name + ".main"
+            subprocess.run([BUILD / "export", "--program", tree, entry, path], check=True)
+            if name == "typed":
+                # Dynamic openers must not introduce static requirements.
+                rows = subprocess.check_output([BUILD / "export", "--dependencies", tree, entry])
+                assert len(rows.splitlines()) == 1
+                data = path.read_bytes()
+                # Reject a digest operation applied to a borrowed handle.
+                bad = bytearray(data)
+                i = next(i for i in range(8, len(data), 16) if data[i] == 104)
+                bad[i] = 98
+                test.request(peer, target, bad, mode=9, error="bad checked operation")
+                # The eighth field is a writer, never a Program.
+                bad = bytearray(data)
+                i = next(i for i in range(8, len(data), 16) if data[i] == 97)
+                bad[i + 11] |= 1 << 7
+                test.request(peer, target, bad, mode=9, error="bad checked operation")
+            native, _ = compare(peer, target, path, files, page)
+            browser, _ = compare(peer, web, path, web_files, web_page, web=True)
+            control = (directory / (name + ".bin")).read_bytes()
+            assert control[-140:] == native[-140:] == browser[-140:], name
+            images[name] = {"C": control, "native": native}
+
+        for caller, workers in product(("C", "native"), repeat=2):
+            print("typed starts", caller, "to", workers, flush=True)
+            for name, versions in images.items():
+                (directory / (name + ".bin")).write_bytes(versions[caller if name == "typed" else workers])
+            programs.run(directory, directory / f"{caller}-{workers}.img")
+
+
 def check(peer):
     target = (BUILD / "target.bin").read_bytes()
     page = (DIR / "runtime.bin").read_bytes()
@@ -363,6 +408,7 @@ def check(peer):
             programs.append((profile + revision, selected, other))
     assert len({program[2][24:56] for program in programs}) == len(programs)
     selected_hello(programs)
+    prepared(peer, target, files, page, web, web_files, web_page)
 
     rows = json.loads((suite.OUT / "results.json").read_text())
     counts = Counter(r["status"] for r in rows.values())

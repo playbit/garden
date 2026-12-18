@@ -183,7 +183,9 @@ The handle alone selects the entry. Supply the structural argument hash
 and leave the code field zero. Bare P lookup for selected callers is
 limited to reachable entries. [Live ownership](system.md#executable-lifetime)
 already handles a surviving child and different workers under identical
-entry bytes. Boot still publishes programs and v3 drops the indexes.
+entry bytes. [Managed boot](system.md#managed-boot-v4) retains the
+checked masks, opens Programs and projects a separate selection for each
+service. The G first cell still publishes the v3 list.
 
 The [G interface](lang_plan.md#starting-a-prepared-child) borrows an
 exact Program. The [guest test](../tests/start/typed.g) covers transfer,
@@ -202,43 +204,17 @@ for dynamic callers, durable storage and host builds.
    Keep the weights outside the desktop closure. Test both configurations
    and Home replacement. Stop preparation before starting a declared child.
    Preserve explicit CLI starts by code hash as caller-requested lookups.
-2. **Retain the checked graph.** Store [direct indexes](measurements/prepared-programs.md#where-the-direct-edges-could-live)
-   in a versioned selection. Keep the flat executable and its trailer
-   unchanged. Bind the complete table, including count, order, row kinds,
-   direct sets and exact digests, to the approved build. Keep the packed
-   asset catalog outside the program graph. Start with the existing
-   direct masks. Keep the 16-pair v3 limit distinct from the live
-   64-entry limit. The [study](measurements/prepared-programs.md)
-   compares logical sizes. Choose the encoding after measuring actual
-   reads, writes and cold verification. Keep P alongside B while the
-   [collector](../apps/init.c) uses P to preserve authenticated
-   service records. Reconsider deriving P
-   from verified trailers once those users move.
-
-   Preserve [v2 and v3](store.md#the-boot-space) recovery with the slot's
-   own Bedrock and first cell, including attempts, confirmation and
-   previous bindings. Leave v3 padding zero. The same ordered pairs
-   Root, A, B fit two siblings with or without A also naming B. Never
-   infer those edges or consult an evictable build row to recover them.
-   Exercise both graphs, self and mutual references and a diamond.
-   Refuse altered edges even when all rows remain reachable. Reject
-   missing, duplicate, conflicting, mistyped, out-of-range or unreachable
-   entries before starting. Prove offline return with archived owners
-   before changing the production writer.
-
-3. **Open a retained root.** Reuse the [Image and Program operations](source-build.md#where-a8g-and-g2-meet)
-   on the approved rows without running the build resolver. The starter
-   supplies Instance WRITE, budget, label, descendant key, Spaces and
-   fresh grants. Preserve [refusal and readiness](system.md#two-ways-to-start-a-program)
-   and raw Memory starts for native and bootstrap callers.
-   Have [G bootstrap](../src/sys/bootstrap.g) and [C init](../apps/init.c)
-   open checked Images once, validating each binding. Start each independent
-   service with only its reachable entries, remapped root first. Drop
-   temporary handles after admission and keep exact restart choices.
-   Keep the [public blob catalog](source-build.md#executables-with-blob-constants)
-   separate. Native Source stays a content leaf with separate recipient,
-   digest and private compiler grant checks. Ordinary spawn needs no
-   serving first cell, compiler or network.
+2. **Retain the checked graph.** [Measured v4](measurements/retained-boot.md)
+   uses 16-bit direct masks in the existing 1,280-byte header and keeps
+   the packed catalog outside the graph. Retain P beside B for the
+   collector and privileged recipients. Preserve v2 and v3 with their
+   original owners. Never infer edges for an old list.
+3. **Finish opening retained roots.** Move G bootstrap to the same
+   [opener](../cell/selection.h) as C init. Borrow a typed Program for
+   an independently funded start. Check refusal, retry, late children
+   and confirmation. Keep the installation's public catalog separate
+   from the executable graph. Remove the last publication path when
+   its callers are gone.
 
 4. **Prepare bare launches at build time.** Use the [same checked
    requirements](lang_plan.md#where-to-compile) to produce a selection
@@ -264,8 +240,8 @@ for dynamic callers, durable storage and host builds.
 **Collection.** Mark every digest in a saved selection directly, plus
 its runtime and asset backing. No walk of child edges is needed for a
 complete saved table. Live resident holds can survive eviction of
-the build rows. Remove the [publication mirror](../apps/init_build.h)
-and its marking rule as those owners move. Keep marks for ordinary
+the build rows. Managed boot no longer needs a publication mirror
+or marking rule for permanent catalog holds. Keep marks for ordinary
 pins and legacy readers. Before deferring image loads, prove the
 backing remains available after collection without a running service.
 Compare the charge of unused children against first-use cost before
@@ -332,7 +308,10 @@ Sharing source or advancing my personal branch leaves every boot choice alone.
 If I already prepared the reviewed root for RPi5-a, send its
 [exact result](sharing_plan.md#reusing-a-build-from-another-machine)
 with the request. The Pi must be able to return to it offline after
-the builder and all its cache entries disappear. Verify the first
+the builder and all its cache entries disappear. Each B covers one
+complete flat executable. The Pi can hold it contiguously even if
+the builder [shared immutable ranges](shared-code.md) with other
+programs. Reopen with those unrelated programs absent. Verify the first
 [delayed start](system.md#retaining-a-selection) after collection
 and rollback. Check the worker's actual digest and refusal of a
 sibling outside the caller's reach.

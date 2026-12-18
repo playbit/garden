@@ -1508,7 +1508,7 @@ func parseRoot(_ p: [UInt8]) throws -> RootInfo {
     let magic = u64(h[8..<16]), version = u32(h[16..<20]), state = u32(h[20..<24])
     let slotMagic: UInt64 = 0x544F4C534E445247, slotVersion: UInt32 = 2 // GRDNSLOT, SYS_BOOT_SLOT_VERSION
     let lineLen = min(Int(u32(h[28..<32])), BOOT_LINE_MAX - 1)
-    let sourceRoot = version == 3
+    let sourceRoot = version == 3 || version == 4
     return RootInfo(slot: Int(u32(p[0..<4])), booted: u32(p[4..<8]) != 0,
                     isRoot: magic == slotMagic && (version == slotVersion || sourceRoot) && state == 1,
                     otherVersion: magic == slotMagic && version != slotVersion && !sourceRoot ? version : nil,

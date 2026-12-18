@@ -1,4 +1,5 @@
 #include "cell/binary_cache.h"
+#include "cell/selection.h"
 #include "cell/kv_internal.h"
 #include "cell/system_assets.h"
 
@@ -87,4 +88,59 @@ int64_t cell_cached_assets(int64_t binary, int64_t size, int64_t assets, int64_t
         || !cell_public_assets(&catalog, &m, 1))
         return SYS_E_INVALID;
     return m.count;
+}
+
+/* The lookup key is the approved P,B pair, never an ordinary build row.
+ * Only a live Image for exactly those bytes and kind can bypass the read. */
+static int64_t retained_image(
+    int64_t instance, const struct prepared_entry* p, cell_image_assets bind, void* context) {
+    struct sys_image_id id;
+    memcpy(id.code, p->code, 32);
+    memcpy(id.binary, p->binary, 32);
+    bool content = p->kind == BUILD_CONTENT;
+    if (p->kind != (memcmp(id.code, id.binary, 32) ? BUILD_CODE : BUILD_CONTENT)
+        || (content && p->direct))
+        return INIT_E_BUILD;
+    int64_t r = hcall(SYS_OP_PROGRAM_IMAGE, instance, (uintptr_t)&id, 0, 0, 0, content);
+    if (r)
+        return r;
+    /* A service drawn from a running root may only borrow live Images.
+     * A missing entry cannot trigger a new asset decision or store read. */
+    if (!bind)
+        return INIT_E_NOBINARY;
+    int64_t size, mem = cell_cached_program(id.binary, &size);
+    if (mem < 0)
+        return mem;
+    int64_t assets = content ? 0 : bind(context, p, mem, size);
+    r = assets < 0
+          ? assets
+          : hcall(SYS_OP_PROGRAM_IMAGE, instance, (uintptr_t)&id, mem, size, assets, content);
+    if (assets > 0)
+        cell_assert(!cell_cap_drop(assets));
+    cell_assert(!cell_cap_drop(mem));
+    return r;
+}
+
+int64_t cell_selection_open(
+    int64_t                          instance,
+    const struct prepared_selection* s,
+    const struct sys_program_key*    key,
+    cell_image_assets                bind,
+    void*                            context) {
+    if (!selection_complete(s))
+        return INIT_E_BUILD;
+    struct sys_program_row rows[SYS_SELECTION_MAX];
+    uint32_t               n = 0;
+    int64_t                r = 0;
+    for (; n < s->count; n++) {
+        r = retained_image(instance, &s->entries[n], bind, context);
+        if (r < 0)
+            break;
+        rows[n].image = (uint64_t)r;
+    }
+    if (n == s->count)
+        r = cell_selection_select(instance, s, key, rows);
+    while (n)
+        cell_assert(!cell_cap_drop(rows[--n].image));
+    return r;
 }

@@ -1,5 +1,6 @@
--- Six ordinary optional slots arrive as startup grants from programs.c.
+-- Skip an absent Memory before importing six Programs from programs.c.
 type Startup = rec
+  unused opt cap Memory,
   editor opt cap prog std.open_file.OpenFile,
   quiet opt cap prog0,
   data opt cap prog arr byte,
@@ -73,6 +74,16 @@ fn pending p cap prog arr byte, arg rchan arr byte = {
 
 fn take value opt T -> T = try value
 
+fn forward p cap prog0, tag byte = {
+  assert tag == 42
+  let child = try spawn prog p ()
+  assert try await child == 0
+}
+
+-- A false flag beside a required Program is not an absent option.
+type Offer = rec flag bool, target cap prog arr byte
+type Envelope = rec offer Offer
+
 fn main input Startup = {
   var q = input
   let offers, inbox = channel cap prog std.open_file.OpenFile
@@ -89,8 +100,9 @@ fn main input Startup = {
   let quiet = take q.quiet
   let a = try spawn prog quiet ()
   let b = try spawn prog quiet ()
-  drop quiet
+  let another = try spawn cell forward quiet (byte 42)
   assert try await a == 0 && try await b == 0
+  assert try await another == 0
 
   twice (take q.data)
   let writer, blocked = channel arr byte
@@ -98,8 +110,8 @@ fn main input Startup = {
   yield ()
   drop task
   if send writer (encode (int 42)) then panic "reader leaked"
-  let sendend, receiveend = channel cap prog arr byte 1
-  try send sendend (take q.abandoned)
+  let sendend, receiveend = channel Envelope 1
+  try send sendend Envelope { Offer { false, take q.abandoned } }
   drop receiveend
   -- Check release before this cell exits and closes its entire table.
   try send q.reached 1320

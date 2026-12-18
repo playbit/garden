@@ -1945,7 +1945,7 @@ int64_t app_check_links(const uint8_t*, const uint8_t*, uint32_t, uint32_t);
 /* The low nibble is the number of argument words. Following
  * nibbles give zero for int, a first-event attachment kind, or
  * one of the non-handle argument representations below. */
-enum { CHILD_U32 = 12, CHILD_BYTE = 13, CHILD_BOOL = 14, CHILD_AGGREGATE = 15 };
+enum { CHILD_U32 = 12, CHILD_BYTE = 11, CHILD_BOOL = 14, CHILD_AGGREGATE = 15 };
 static const uint64_t named = UINT64_C(1) << 36;
 
 /* Five 12-bit fields per word. Every handle is 8-byte aligned:
@@ -1954,13 +1954,15 @@ static const uint64_t named = UINT64_C(1) << 36;
  * cannot. Check all placeholders before importing any handle. */
 enum { MESSAGE_FIELDS = 10 };
 _Static_assert(SYS_MSG_MAX <= 4096, "12-bit field offsets");
-static int record_fields(
+enum { PROGRAM_FIELD = 4096 };
+static int unpack_fields(
     uint16_t       fields[MESSAGE_FIELDS],
     uint64_t       lo,
     uint64_t       hi,
     const uint8_t* bytes,
     uint32_t       size,
-    bool           incoming) {
+    bool           incoming,
+    uint32_t       programs) {
     uint32_t n = 0;
     for (uint32_t i = 0; i < MESSAGE_FIELDS; ++i) {
         uint16_t f = ((i < 5 ? lo : hi) >> (12 * (i % 5))) & 4095;
@@ -1979,9 +1981,20 @@ static int record_fields(
         memcpy(&value, bytes + off, sizeof value);
         if (incoming && (value || n == SYS_MSG_CAPS))
             return -1;
-        fields[n++] = f;
+        /* Tag the field before compacting away absent options. */
+        fields[n++] = f | ((programs & (1u << i)) ? PROGRAM_FIELD : 0);
     }
     return (int)n;
+}
+
+static int record_fields(
+    uint16_t       fields[MESSAGE_FIELDS],
+    uint64_t       lo,
+    uint64_t       hi,
+    const uint8_t* bytes,
+    uint32_t       size,
+    bool           incoming) {
+    return unpack_fields(fields, lo, hi, bytes, size, incoming, 0);
 }
 
 /* The sole aggregate is inline at its argument position. Scalar
@@ -2181,7 +2194,7 @@ static int64_t fork_child(
             cell_assert(
                 h > 0
                 && (k == SYS_OBJ_MEMORY || k == SYS_OBJ_CELL || k == SYS_OBJ_SPACE
-                    || k == SYS_OBJ_CHANNEL));
+                    || k == SYS_OBJ_CHANNEL || k == SYS_OBJ_PROGRAM));
             if (k == SYS_OBJ_CELL)
                 app_forget_cell((uint64_t)h);
             caps[i] = (struct sys_attachment){ (uint64_t)h, SYS_RIGHT_SAME, SYS_CAP_MOVE };
@@ -2340,11 +2353,12 @@ static bool prepare_argument(
 }
 
 /* Admit once against the prepared set. Only a successful admission
- * waits for startup. Program identity is the code digest plus the checked
- * boot type. Bound names are copied verbatim, including their NULs.
+ * waits for startup. A borrowed Program selects the exact entry and
+ * leaves key.code zero. Both forms check the structural boot hash.
  * A refused start still consumes the supplied endpoint. */
 struct optional_cell app_program(
     const uint8_t*       code,
+    int64_t              program,
     const uint8_t*       metadata,
     uint64_t             bytes,
     uint64_t             value,
@@ -2361,7 +2375,10 @@ struct optional_cell app_program(
         || metadata[header - 1] || direction == 3)
         fail("spawn: malformed program interface\n");
     memset(&request, 0, sizeof request);
-    memcpy(request.key.code, code, 32);
+    if (code)
+        memcpy(request.key.code, code, 32);
+    else
+        request.binary = program;
     memcpy(request.key.boot, metadata, 32);
     memcpy(request.name, metadata + 32, SYS_SPAWN_WORD_MAX);
     request.slot = SYS_CELL_ANY;
@@ -2372,7 +2389,8 @@ struct optional_cell app_program(
     }
     struct channel* moved[SYS_MSG_CAPS] = { 0 };
     int64_t         h = SYS_E_INVALID;
-    if (prepare_argument(&request, value, direction, size, lo, hi, table, type, moved))
+    if (prepare_argument(&request, value, direction, size, lo, hi, table, type, moved)
+        && (code || program > 0))
         h = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&request, sizeof request, 0, 0, 0, 0);
     const struct sys_attachment* caps = (const void*)(uintptr_t)request.caps;
     for (uint32_t i = 0; i < request.ncaps; ++i) {
@@ -2429,7 +2447,8 @@ void app_grants(
     uint64_t                    lo,
     uint64_t                    hi,
     const struct layout*        table,
-    uint32_t                    type) {
+    uint32_t                    type,
+    uint32_t                    programs) {
     if (!app_is_root(boot))
         return;
     if (boot->boot_cap)
@@ -2449,7 +2468,7 @@ void app_grants(
     uint16_t fields[MESSAGE_FIELDS];
     if (!app_decode(schema, length, e->payload, e->size, dst, size, table, type))
         fail("entry: invalid program argument\n");
-    int count = record_fields(fields, lo, hi, dst, size, true);
+    int count = unpack_fields(fields, lo, hi, dst, size, true, programs);
     if (count < 0 || (uint32_t)count != e->ncaps)
         fail("entry: invalid program argument\n");
     for (int i = 0; i < count; ++i) {
@@ -2457,14 +2476,16 @@ void app_grants(
         uint32_t want =
             role == 1   ? SYS_ENTRY_WRITER
             : role == 2 ? SYS_ENTRY_READER
-                        : SYS_OBJ_MEMORY;
+            : fields[i] & PROGRAM_FIELD
+                ? SYS_OBJ_PROGRAM
+                : SYS_OBJ_MEMORY;
         if ((int64_t)e->caps[i] <= 0 || ((e->entry_kinds >> (4 * i)) & 15) != want)
             fail("entry: attachment kind or direction mismatch\n");
     }
     for (int i = 0; i < count; ++i) {
         uint32_t role = fields[i] & 3;
         int64_t end = role == 3 ? (int64_t)e->caps[i] : import_end(e->caps[i], role == 1 ? TX : RX);
-        memcpy(dst + (fields[i] & ~7u), &end, sizeof end);
+        memcpy(dst + (fields[i] & ~(7u | PROGRAM_FIELD)), &end, sizeof end);
     }
     cell_event_done();
 }

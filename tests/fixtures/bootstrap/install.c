@@ -1,8 +1,8 @@
 /* On the disposable disk only, replace trial's inline first cell with
  * the test binary. Keep the actual staged closure and pinned Bedrock.
  * Production staging always binds its own verified bootstrap. */
-#include "cell/boot.h"
 #include "cell/cell.h"
+#include "cell/boot.h"
 
 /* Seed the exact two fields of C init's heap record on the empty
  * disposable heap. A later check must find both fields unchanged. */

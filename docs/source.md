@@ -820,7 +820,7 @@ root cannot increase its grants.
 | Boot | First cell | What chooses the programs |
 |---|---|---|
 | Packaged (v2) | [C init](../apps/init.c) | The role line. Home owns the display unless an explicit compositor does. |
-| Source (v3), `wchan int` | C init | The G root may request desktop services once before sending `1` for readiness. Without services init answers PING and HALT. |
+| Source (v4, previously v3), `wchan int` | C init | Each service receives its own [reachable selection](system.md#booting-a-staged-system-offline). The G root may request desktop services once before sending `1` for readiness. Without services init answers PING and HALT. |
 | Source (v3), [startup record](system.md#two-handoffs-and-one-confirmation) | [G bootstrap](../src/sys/bootstrap.g) | The [offline root](system.md#booting-a-staged-system-offline) starts children from the staged catalog. No agent service. |
 
 ### Initial grants and tests
@@ -845,8 +845,8 @@ discard. Init wires the roles and peer ports. Frames, input and port
 wakes follow the actual holders. The replicator still needs an explicit
 flag for [writer exclusion](kvr.md).
 
-When selected for a source boot, C init installs the staged G programs in the
-[catalog](source-build.md#where-a8g-and-g2-meet) and starts the root
+On a managed source boot, C init opens the approved
+[selection](system.md#managed-boot-v4) and starts the root
 under `#system` with a readiness writer. A [`prog f`](lang.md#cells) in
 the root names the checked code hash of `f`. On both source paths the
 first cell ends when the root exits. [Restart and fallback](#staging-and-boot)
@@ -1072,8 +1072,8 @@ the running Bedrock.
    Init rehashes the bytes already in the cache on a live source boot.
    A management boot can install them from its supplied image.
    Init copies the completed choices to the slot in discovery order.
-   The dependency indexes stay in memory. Commit trial only with durable
-   dependencies.
+   Managed v4 retains the direct indexes in the approved header.
+   Commit trial only with durable dependencies.
    On a [running verified desktop](running.md#boot-a-local-g-system),
    bind approval to the store identity, reviewed source hash and observed
    current and trial headers. Init checks these before preparation and serializes
@@ -1287,8 +1287,7 @@ for guest Clang and LLD. The [build protocol](source-build.md#from-clicker-to-an
 defines T, authentication and failure handling. A missing build with no
 compiler or a failed build returns the requested hash and reason.
 An unauthenticated binding is a miss. A corrupt fill fails this start.
-Keep the pin so a later attempt can rebuild. Bare tests can pre-enroll
-a program with `run.sh prog=<binary>`.
+Keep the pin so a later attempt can rebuild. [Bare starts](running.md#bare-starts) bind the checked requirements of each host root.
 
 ## 11) Finding programs
 
