@@ -5,6 +5,7 @@ worker supplies its normal startup grant and receives no compiler input.
 The test image omits LLVM and its SDK. Source starts a G compiler child for
 each actual job. Only the private test bundle signs this image.
 """
+from contextlib import contextmanager
 import hashlib
 from pathlib import Path
 import re
@@ -55,7 +56,7 @@ def sdk_id(sdk, service, manifest):
     return digest(b"garden-native-test-v1\0" + b"".join(map(digest, objects)))
 
 
-def image(build, sdk, version):
+def image(build, sdk, version, *, measured=False):
     """Repack the private image with the exact init and Source test binaries."""
     init = (BUILD / "apps/init.bin").read_bytes()
     source = (sdk / (version + ".bin")).read_bytes()
@@ -64,6 +65,9 @@ def image(build, sdk, version):
     grants = (BUILD / "build-grants").read_bytes()
     assert len(grants) == 224
     assert digest(init) == grants[32:64]
+    if measured:
+        assert digest((BUILD / "bedrock").read_bytes()) == grants[:32]
+        grants = digest((BUILD / "native/measure-bedrock").read_bytes()) + grants[32:]
     (build / "grants").write_bytes(grants[:64] + digest(source) + grants[96:])
     names = {"/build-grants": "grants", "/cc-sdk": "identity",
              "/apps/init.bin": "apps/init.bin", "/apps/source.bin": "apps/source.bin"}
@@ -73,6 +77,8 @@ def image(build, sdk, version):
         name = fields[1]
         if name.startswith("/cc/") and name not in ("/cc/job", "/cc/objects"):
             continue
+        if measured and name == "/init":
+            fields[2] = "_build/native/measure-bedrock"
         if name == "/cc-service":
             service = Path(fields[2]).read_bytes()
         if name in names:
@@ -238,8 +244,10 @@ def identities(runtime, build, profile):
     assert len(tools) == 3 and not profiles[MAC] & profiles[WEB]
 
 
-def main():
-    subprocess.run([*MAKE, "_build/native/export", "guest-input"], check=True)
+@contextmanager
+def fixture(*, measured=False):
+    targets = ["_build/native/measure-bedrock"] if measured else []
+    subprocess.run([*MAKE, "_build/native/export", "guest-input", *targets], check=True)
     subprocess.run([*MAKE, "TARGET=web", "guest-input"], check=True)
     subprocess.run([*MAKE, "guest-compiler"], check=True)
     sys.path.insert(0, str(ROOT / "tests"))
@@ -251,6 +259,11 @@ def main():
         for name in ("linux/Image", "apps/gateway.g.bin"):
             shutil.copyfile(BUILD / name, build / name)
         shutil.copytree(BUILD / "Garden.app", build / "Garden.app", symlinks=True)
+        yield runtime, build
+
+
+def main():
+    with fixture() as (runtime, build):
         # The disposable profile must be outside the runner's file share
         # for the same cache key to authenticate all four boots.
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:

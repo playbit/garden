@@ -48,3 +48,7 @@ guest-browser: guest-compiler $(B)/bedrock $(B)/cell-launcher $(B)/obj/apps/init
 	  -B$(MUSL_CROSS_ROOT)/../phony $(CELL_LINKER) --rtlib=compiler-rt -resource-dir=$(MUSL_CROSS_ROOT)/builtins-for-s1-cc \
 	  -Wl,--gc-sections linux/compiler/service.c linux/compiler/confine.c lib/sha256.c -o $(GUEST)/cc-service
 endif
+
+# Record the high water mark of each compiler child in the private image.
+_build/native/measure-bedrock: tests/compiler/rss.c tests/compiler/source.mk $(BEDROCK_OBJS)
+	@$(CC) $(BEDROCK_FLAGS) -I$(B) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $< $(filter-out $(B)/obj/bedrock/task.o,$(BEDROCK_OBJS)) -o $@
