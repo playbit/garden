@@ -1,6 +1,7 @@
 """Start program dependencies, typed peers and a filesystem client."""
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import dependencies
@@ -22,7 +23,6 @@ FILES = {
     "src.tests.fs_founder.main": ("founder: encrypted note saved",),
     "src.tests.fs_aliases.main": ("fs: alias chains, target writes, pinned views and physical deletes verified",
                                   "fs: scoped, dangling and looping aliases verified"),
-    "src.tests.fs_moves.main": ("fs: move rules, observed delete and pinned entries verified",),
     "src.tests.fs_copy.main": ("fs: deep and shallow copies, snapshot, grants, aliases and backlinks verified",),
     "src.tests.fs_scope.main": ("fs: scoped writers verified",),
     "src.tests.fs_namespace.main": (
@@ -34,7 +34,7 @@ MESSAGES = "src.tests.compiler.messages.main"
 SENDERS = ("lang.build_bytes", "lang.build_named", "lang.build_order")
 COMPOSITOR = "src.sys.compositor.main"
 SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair", "clicker",
-          "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask")
+          "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask", "scene_modes.worker")
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main",
          "src.tests.entry_note.main", "src.tests.entry_empty.main")
@@ -47,6 +47,7 @@ CASES.update(f"src.tests.{name}.main" for name in SCENES)
 CASES.update(("src.tests.channel_boot.main", "src.tests.channel_home.main"))
 CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.fs_trainer.main"))
 CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
+CASES.update(("src.tests.fs_moves.main", "src.tests.fs_cross.main"))
 CASES.update(vault.CASES)
 CASES.update(desktop_case.CASES)
 
@@ -246,6 +247,27 @@ def services(directory, versions):
 
 
 def files(directory, versions):
+    # Keep the moved file for the second boot. Two mounts share the
+    # RAM budget, as in tests/fs-local.py.
+    for variant in versions:
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            disk = Path(tmp) / "moves.img"
+            with disk.open("wb") as f:
+                f.truncate(256 << 20)
+            for name, grant, line in (
+                ("fs_moves", "fsids=5000-5050", "fs: move rules, observed delete and pinned entries verified"),
+                ("fs_cross", "", "fs: cross-filesystem refusal preserved both bindings"),
+            ):
+                client = directory / f"src.tests.{name}.main{variant}.bin"
+                cmd = (f"console=hvc0 share=garden driver_async_probe=virtio-pci fs=0 fsclient=1 {grant} "
+                       f"first=2 -- /garden/_build/apps/fs.g.bin /garden/{client} /apps/init.bin")
+                log = subprocess.check_output(
+                    ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", cmd,
+                     "2560", "4", f"share={Path.cwd()}", f"disk={disk}"],
+                    text=True, stderr=subprocess.STDOUT, timeout=90)
+                assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
+                assert re.findall(r"^fs: .*", log, re.M) == [line], log[-1800:]
+
     # Give each run an independent disposable volume and ID range.
     # The normal service validates the actual packed requests.
     for name, expected in FILES.items():
@@ -337,10 +359,11 @@ def scenes(directory, versions, names=SCENES):
             expected.append("not_home: unknown node kind refused")
         script = Path("tests", name + ".input")
         options = [f"input={script}"] if script.exists() else []
+        reference = None
         for version in versions:
             client = directory / f"src.tests.{name}.main{version}.bin"
             print("scene", client, flush=True)
-            if name == "readback":
+            if name in ("readback", "scene_modes.worker"):
                 # Exercise the GPU stream directly, without the compositor.
                 args = ["gpu=0", "_build/apps/gpu.g.bin", client]
             else:
@@ -352,6 +375,13 @@ def scenes(directory, versions, names=SCENES):
                                           text=True, stderr=subprocess.STDOUT, timeout=150)
             assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
             lines = [line for line in log.splitlines() if line.startswith(name.split(".")[0] + ":")]
+            if name == "scene_modes.worker":
+                assert len(lines) == 2 and lines[1] == expected[1], lines
+                assert re.fullmatch(expected[0].replace("<hex>", "[a-f0-9]{64}"), lines[0]), lines
+                if reference is not None:
+                    assert lines == reference, (client, lines, reference)
+                reference = lines
+                continue
             if name == "clicker":
                 assert lines.pop() == expected[-1] and len(lines) == 16, lines
                 assert re.fullmatch(expected[0].replace("<ms>", r"\d+"), lines[0]), lines

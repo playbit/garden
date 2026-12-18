@@ -298,6 +298,7 @@ type Signature = rec
   scrub bool,
   stacks int,
   task_name int,
+  arg_type int,
   arg_shape int,
   arg_roles int,
   arg_len int,
@@ -1063,8 +1064,9 @@ fn validate data str, p ref Program -> str = {
             let roles = check.imm / TYPE_RADIX
             if target <= 1 || target > p.count || roles >= 0x100000 then return "bad child schema"
             let sig = ref p.functions[target]
-            if sig.n == 0 || sig.params[0] != check.ty || sig.arg_shape != 0 && sig.arg_roles != roles then return "bad child record"
-            if sig.child != 0 && (sig.child - 1) / 16 % 16 != 15 then return "bad child schema"
+            if sig.n == 0 || sig.arg_shape != 0 && (sig.arg_roles != roles || sig.arg_type != check.ty) then return "bad child record"
+            if sig.child != 0 && sig.arg_shape == 0 then return "bad child schema"
+            sig.arg_type = check.ty
             sig.arg_shape = i
             sig.arg_roles = roles
           }

@@ -291,8 +291,8 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
 
 -- Only compiler-discovered child entries may be selected at boot.
 -- The low nibble counts argument words. Successive nibbles encode
--- int (0), bool (14), or Bedrock's entry kind for each attachment.
--- A leading fixed record (15) can itself carry checked endpoints.
+-- int (0), u32 (12), byte (13), bool (14), or Bedrock's entry kind for each attachment.
+-- One argument (15) can be a fixed byte array or a record with endpoints.
 -- Store the shape plus one so a zero-argument entry is still marked.
 fn child s ref Check, p ref Program, x Op -> bool = {
   let item = p.table.types[x.ty]
@@ -314,25 +314,30 @@ fn child s ref Check, p ref Program, x Op -> bool = {
   if sig.result != UNIT || sig.n > 8 || x.imm < 0 || x.imm >= 2 * CHILD_NAMED || x.imm % 16 != sig.n then return false
   if sig.child != 0 && sig.child != x.imm + 1 then return false
   var shape = x.imm % CHILD_NAMED / 16
-  if sig.arg_shape != 0 != (shape % 16 == 15) then return false
+  var aggregate = false
   for i in 0..sig.n {
     let kind = shape % 16
     if kind == 15 then {
       let member = p.table.types[sig.params[i]]
-      if i != 0 || member.kind != layout.RECORD || member.size <= 0 || member.size > 4000 - (sig.n - 1) * 8 then return false
-      var slots = arr MESSAGE_FIELDS int
-      if !fields p.table { id = RECV_TYPED, imm = sig.params[0] + sig.arg_roles * TYPE_RADIX } slots then return false
-      for slot in slots { if slot % 4 == 3 then return false }
-    } else if kind == 0 || kind == 14 then {
-      if sig.params[i] != (if kind == 0 then INT else BOOL) then return false
+      if aggregate || sig.params[i] != sig.arg_type || member.size <= 0 || member.size > 4000 - (sig.n - 1) * 8 then return false
+      aggregate = true
+      if member.kind == layout.ARRAY then {
+        if layout.element p.table sig.arg_type != BYTE || sig.arg_roles != 0 then return false
+      } else {
+        var slots = arr MESSAGE_FIELDS int
+        if !fields p.table { id = RECV_TYPED, imm = sig.arg_type + sig.arg_roles * TYPE_RADIX } slots then return false
+        for slot in slots { if slot % 4 == 3 then return false }
+      }
+    } else if kind == 0 || kind == 12 || kind == 13 || kind == 14 then {
+      if sig.params[i] != (if kind == 0 then INT else if kind == 12 then U32 else if kind == 13 then BYTE else BOOL) then return false
     } else {
-      if kind != 1 && kind != 3 && kind != 7 && kind != 9 && kind != 10 then return false
+      if kind != 1 && kind != 2 && kind != 3 && kind != 7 && kind != 9 && kind != 10 then return false
       if sig.params[i] != CAP then return false
     }
     if !pop s sig.params[sig.n - 1 - i] then return false
     shape = shape / 16
   }
-  if shape != 0 || x.imm >= CHILD_NAMED && !pop s STR then return false
+  if aggregate != (sig.arg_shape != 0) || shape != 0 || x.imm >= CHILD_NAMED && !pop s STR then return false
   sig.child = x.imm + 1
   true
 }

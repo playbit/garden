@@ -422,6 +422,9 @@ def output(log, expected, main_bounds=None, *, control=False):
     }.get(expected[0])
     nested = {}
     child_ends = ()
+    if expected[0].startswith("sketch: concurrent writers"):
+        starts = (2, 3, 3) if control else (7, 4, 4)
+        expected = ["sketch: ignored invalid stroke", *expected]
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
     if expected[0] == "lend: ok":
@@ -670,6 +673,7 @@ def run(compile):
     required.update(("lang.build_counts", "lang.build_vchan"))
     required.update(("lang.build_slicefifo", "lang.build_slicelimit"))
     required.update(("lang.build_slicevalues", "lang.build_link_arr"))
+    required.add("src.tests.sketch_stream.main")
     required.update(catalog.CASES)
     required.update("tree.hash_program_interface.cc.deep." + name for name in ("main", "quiet", "standalone"))
     required.update(prefix + main for main in models.MAINS for prefix in ("src.", "model."))

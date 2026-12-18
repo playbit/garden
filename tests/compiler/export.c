@@ -2474,7 +2474,8 @@ static bool direct(
             w->last_child = id;
     }
     uint32_t list = ck->types[ck->defs[d].type].a;
-    for (uint32_t arg = e->b; arg; arg = nodes[arg].next) {
+    uint64_t kinds = shape;
+    for (uint32_t arg = e->b; arg; arg = nodes[arg].next, kinds >>= 4) {
         if (!list)
             return false;
         uint32_t pt = ck->types[list].a;
@@ -2482,7 +2483,7 @@ static bool direct(
             pt = type_subst(ck, pt, ck->gnodes[g].bindings);
         if (!value(w, arg, pt, nodes[arg].next != 0)
             || (!type_is_reference(ck, pt) && !transfer(w, arg))
-            || (op == SPAWN_CELL && arg == e->b && (shape & 15) == 15 && !outgoing(w, e, pt, id)))
+            || (op == SPAWN_CELL && (kinds & 15) == 15 && !outgoing(w, e, pt, id)))
             return false;
         list = ck->types[list].b;
     }
@@ -2533,9 +2534,9 @@ static bool spawn_program(struct writer* w, uint32_t n) {
         && record(w, e, SPAWN_PROG, wire_type(w, ck->ntype[n]), kind, direction);
 }
 
-/* The low three bits hold the argument count. Each following pair
- * describes one boot word, low to high: an integer, a writer, or
- * a reader. A spawned function starts at a checked entry ordinal,
+/* The low nibble holds the argument count. Each following nibble
+ * describes one checked boot argument, in declaration order.
+ * A spawned function starts at a checked entry ordinal,
  * never a function address supplied in a message. */
 static bool spawn_task(struct writer* w, uint32_t n) {
     struct checker*    ck = w->ck;
@@ -2571,6 +2572,7 @@ static bool spawn_task(struct writer* w, uint32_t n) {
         && (ck->types[result].kind == TY_REC || ck->types[result].kind == TY_OPT
             || ck->types[result].kind == TY_TUPLE || ck->types[result].kind == TY_ENUM);
     uint32_t slots = count_list(ck, fn->b);
+    bool     aggregate = false;
     if (slots > (hidden ? 7u : 8u))
         return false;
     for (uint32_t a = fn->b; a; a = ck->u->nodes[a].next, shift += 4) {
@@ -2605,15 +2607,24 @@ static bool spawn_task(struct writer* w, uint32_t n) {
             kind = SYS_OBJ_MEMORY;
         else if (item->kind == TY_CAP && item->a == CAP_SPACE)
             kind = SYS_OBJ_SPACE;
+        else if (item->kind == TY_CAP && item->a == CAP_MAILBOX)
+            kind = SYS_OBJ_CHANNEL;
         else if (item->kind == TY_CELL)
             kind = SYS_OBJ_CELL;
+        else if (wire_type(w, t) == U32)
+            kind = 12;
+        else if (wire_type(w, t) == BYTE)
+            kind = 13;
         else if (wire_type(w, t) == BOOL)
             kind = 14;
-        else if (shift == 0 && item->kind == TY_REC) {
+        else if (
+            !aggregate && (item->kind == TY_REC || (item->kind == TY_FIX && item->a == TY_BYTE)))
+        {
             const struct tinfo* info = tinfo_get(w->st, t, 0);
             if (info->shape != SH_FIXED || info->has_ref || info->has_slice
                 || info->size > SYS_MSG_MAX - (slots - 1) * 8)
                 return false;
+            aggregate = true;
             kind = 15;
         } else
             return false;
