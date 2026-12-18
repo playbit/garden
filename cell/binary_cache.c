@@ -47,7 +47,7 @@ int64_t cell_binary_read(
 
 /* The private Space inherits the store's rights. Read only committed
  * snapshots, without a writable KV view, cache edits or build resolver. */
-int64_t cell_cached_program(const uint8_t hash[SHA256_SIZE], int64_t* size) {
+static int64_t cached_bytes(const uint8_t hash[SHA256_SIZE], uint64_t limit, int64_t* size) {
     uint8_t key[BINARY_KEY];
     binary_key(key, hash);
     uint8_t row[sizeof(struct binary_entry)];
@@ -58,7 +58,7 @@ int64_t cell_cached_program(const uint8_t hash[SHA256_SIZE], int64_t* size) {
     r = entry_read(row, sizeof row, &e);
     if (r < 0)
         return r;
-    if (e.size > SYS_PROGRAM_SIZE_MAX)
+    if (e.size > limit)
         return SYS_E_BOUNDS;
     uint64_t bytes = (e.size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1);
     int64_t  writer = cell_mem_create(bytes);
@@ -72,8 +72,65 @@ int64_t cell_cached_program(const uint8_t hash[SHA256_SIZE], int64_t* size) {
     return frozen;
 }
 
-/* Staging allows only the image's public blobs and installed ranges.
- * Check again against the catalog actually supplied on this boot. */
+int64_t cell_cached_program(const uint8_t hash[SHA256_SIZE], int64_t* size) {
+    return cached_bytes(hash, SYS_PROGRAM_SIZE_MAX, size);
+}
+
+/* Each Image takes a solely held frozen copy of its own bindings.
+ * The union used for durable storage uses the same catalog encoding. */
+int64_t cell_pack_blobs(const struct boot_blobs* set, uint64_t* prepared_size) {
+    cell_assert(set->count && set->count <= SYS_ASSETS_MAX);
+    uint64_t n = cell_asset_table_size(set->count);
+    for (uint32_t i = 0; i < set->count; i++) {
+        const struct cell_asset_entry* e = &set->entries[i];
+        n += (e->length & CELL_ASSET_DESCRIPTOR) ? 64 : e->length;
+        if (n > INIT_BINARY_MAX)
+            return INIT_E_TOOBIG;
+    }
+    int64_t  writer = cell_mem_create(cell_asset_memory_size(n));
+    uint8_t* out = writer < 0 ? NULL : cell_mem_map(writer, NULL);
+    int64_t  r = writer < 0 ? writer : SYS_E_FULL;
+    if (out) {
+        uint64_t count = set->count;
+        memcpy(out, CELL_ASSET_CATALOG_MAGIC, 8);
+        memcpy(out + 8, &count, 8);
+        memcpy(out + 16, set->entries, count * sizeof set->entries[0]);
+        uint64_t at = cell_asset_table_size(set->count);
+        for (uint32_t i = 0; i < set->count; i++) {
+            uint64_t len = set->entries[i].length;
+            if (len & CELL_ASSET_DESCRIPTOR)
+                len = 64;
+            if (len)
+                memcpy(out + at, set->bodies[i], len);
+            at += len;
+        }
+        cell_assert(at == n);
+        if (prepared_size)
+            *prepared_size = n;
+        r = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    }
+    if (writer > 0)
+        cell_assert(cell_cap_drop(writer) == 0);
+    return r;
+}
+
+int64_t cell_manifest_blobs(
+    const struct cell_asset_catalog* source, const struct cell_asset_manifest* manifest) {
+    if (!manifest->count)
+        return 0;
+    struct boot_blobs set = { 0 };
+    int64_t           r = require_blobs(&set, manifest);
+    if (r < 0)
+        return r;
+    for (uint32_t i = 0; i < set.count; i++) {
+        set.bodies[i] = boot_blob(source, &set.entries[i]);
+        if (!set.bodies[i])
+            return INIT_E_ASSETS;
+    }
+    return cell_pack_blobs(&set, NULL);
+}
+
+/* Check a caller-supplied public catalog against the executable. */
 int64_t cell_cached_assets(int64_t binary, int64_t size, int64_t assets, int64_t length) {
     struct sys_mem_info        info;
     const uint8_t*             image = cell_mem_frozen(binary, &info);
@@ -111,12 +168,11 @@ static int64_t retained_image(
     int64_t size, mem = cell_cached_program(id.binary, &size);
     if (mem < 0)
         return mem;
-    bool    borrowed = false;
-    int64_t assets = content ? 0 : bind(context, p, mem, size, &borrowed);
+    int64_t assets = content ? 0 : bind(context, p, mem, size);
     r = assets < 0
           ? assets
           : hcall(SYS_OP_PROGRAM_IMAGE, instance, (uintptr_t)&id, mem, size, assets, content);
-    if (assets > 0 && !borrowed)
+    if (assets > 0)
         cell_assert(!cell_cap_drop(assets));
     cell_assert(!cell_cap_drop(mem));
     return r;
@@ -146,38 +202,46 @@ int64_t cell_selection_open(
     return r;
 }
 
-struct public_assets {
-    int64_t handle, length;
-};
-
-static int64_t public_binding(
-    void* context, const struct prepared_entry* p, int64_t mem, int64_t size, bool* borrowed) {
+static int64_t retained_binding(
+    void* context, const struct prepared_entry* p, int64_t mem, int64_t size) {
     (void)p;
-    const struct public_assets* catalog = context;
-    int64_t                     r = cell_cached_assets(mem, size, catalog->handle, catalog->length);
-    *borrowed = true;
-    return r > 0 ? catalog->handle : r;
+    struct sys_mem_info        info;
+    const uint8_t*             image = cell_mem_frozen(mem, &info);
+    struct cell_asset_manifest m;
+    if (!image || size <= 0 || (uint64_t)size > info.size
+        || !cell_assets(image, (uint64_t)size, &m))
+        return INIT_E_BUILD;
+    return cell_manifest_blobs(context, &m);
 }
 
-/* The G first cell borrows only the installation's public blobs.
- * Copy the exact approved header before decoding any fields. */
+/* The selected header binds the packed catalog's digest. Verify the
+ * entire catalog before opening a single Image, even on a live hit. */
 int64_t cell_cached_selection(
-    int64_t       instance,
-    const void*   header,
-    uint64_t      bytes,
-    int64_t       catalog,
-    int64_t       length,
-    const uint8_t boot[32]) {
+    int64_t instance, const void* header, uint64_t bytes, const uint8_t boot[32]) {
     struct sys_boot_slot      h;
     struct prepared_selection s;
     if (bytes != sizeof h)
         return SYS_E_INVALID;
     memcpy(&h, header, sizeof h);
-    if (boot_selection(&h, &s) < 0 || h.has_catalog)
+    if (boot_selection(&h, &s) < 0)
         return SYS_E_INVALID;
+    struct cell_asset_catalog assets = { 0 };
+    int64_t                   held = 0;
+    if (h.has_catalog) {
+        int64_t length;
+        held = cached_bytes(h.programs[s.count].binary, INIT_BINARY_MAX, &length);
+        if (held < 0)
+            return held;
+        if (!system_assets_open(&assets, held, (uint64_t)length)) {
+            cell_assert(cell_cap_drop(held) == 0);
+            return INIT_E_ASSETS;
+        }
+    }
     struct sys_program_key key;
     memcpy(key.code, s.entries[0].code, 32);
     memcpy(key.boot, boot, 32);
-    struct public_assets assets = { catalog, length };
-    return cell_selection_open(instance, &s, &key, public_binding, &assets);
+    int64_t result = cell_selection_open(instance, &s, &key, retained_binding, &assets);
+    if (held)
+        cell_assert(cell_cap_drop(held) == 0);
+    return result;
 }

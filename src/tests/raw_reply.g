@@ -63,6 +63,32 @@ fn quitter asks rchan Ask, left wchan int = {
   try send left 1
 }
 
+-- A malformed ask releases any attached writer. Acknowledging each
+-- fault lets the same reader accept the next well-formed ask.
+-- One byte short, an untagged writer at the right size, one byte long.
+fn malformed = {
+  let tx, input = channel Ask 1
+  var rx = input
+  assert std.mailbox.valid rx
+  var bytes = arr 25 byte
+  for n in 23..26 {
+    let reply, closed = channel Answer
+    bytes[8] = if n == 24 then 0 else 1
+    try sendraw tx bytes[0..n] reply
+    let bad = recv rx
+    if bad then panic "accepted malformed ask"
+    assert !std.mailbox.valid rx
+    if let _ = recv closed then panic "unexpected answer"
+  }
+  try sendraw tx (encode AskBytes { tag = 1 }) None
+  let missing = recv rx
+  if missing then panic "accepted missing writer"
+  assert !std.mailbox.valid rx
+  try sendraw tx (encode AskBytes { n = 42 }) None
+  let good = try recv rx
+  assert good.n == 42
+}
+
 -- A local channel's handle, moved: the channel crosses at the send,
 -- and is closed when the worker has answered. Then an ask with no
 -- handle and two clones of one, the giver's kept and sent on by the
@@ -127,6 +153,7 @@ fn main = {
   let later, nothing = channel Answer
   if sendraw closed (encode AskBytes { n = 1, tag = 1 }) later then panic "raw_reply: FAILED: a message was sent to a cell that receives no more\n"
   if let _ = recv nothing then panic "raw_reply: FAILED: an answer nobody sent\n"
+  malformed ()
   print "raw_reply: a sending handle went beside raw bytes, moved and as a clone, and a second cell handed it on; each channel closed when the cells that took its handles were done; of 24 clones sent to a cell that took none meanwhile " went " went and were answered and " (24 - went) " were refused, and two sent to a cell that receives no more were refused, each of them dropped\n"
   drop through
   drop direct

@@ -55,7 +55,9 @@ struct init_home_control {
     uint8_t             header[offsetof(struct sys_boot_message, display)];
     struct sys_cap_slot control;
     struct sys_cap_slot ready;
-    struct sys_cap_slot unused[6];
+    struct sys_cap_slot unused[3];
+    struct sys_cap_slot prepare; /* gpu_send: optional SEND-only preparation service */
+    struct sys_cap_slot reserved[2];
 };
 _Static_assert(
     sizeof(struct init_home_control) == sizeof(struct sys_boot_message), "Home boot record");
@@ -218,14 +220,6 @@ struct init_reply {
     uint64_t incarnation;       /* START success: the exact cell started */
     uint8_t  hash[SHA256_SIZE]; /* PUSH: the binary's; STAGE: the root's */
 };
-
-/* Init forwards EXITED to the gateway with the full incarnation of a cell
- * it started. A spawned cell has no launch record in init. */
-struct init_exited {
-    struct sys_boot_message event;
-    uint64_t                incarnation; /* zero when init has no matching record */
-};
-_Static_assert(sizeof(struct init_exited) <= SYS_MSG_MAX, "one gateway exit notice");
 
 /* A failed checked START may append diagnostic bytes to the fixed reply. */
 struct init_start_error {

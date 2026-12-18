@@ -534,17 +534,15 @@ uint64_t memory_recount(void) {
         owed += absent;
     }
     pool_owed = owed;
-    /* Each large object's part, read for all of the object unless it was
-     * found whole: 1.2 us for each 2 MiB, so 39 ms for one of 64 GiB a
-     * cell has not filled, under the lock, where the sums say no. The
-     * debt a cell's RAM has too (bedrock/cell.c, ram_absent). Bound: the table. */
+    /* Large objects have their own extents. Recount until fully
+     * backed, skipping holes between resident blocks. Bound: the table. */
     uint64_t large = 0;
     for (uint32_t i = 0; i < object_top; i++) {
         struct object* o = &objects[i];
         if (o->kind != SYS_OBJ_MEMORY || o->mapping == NULL || o->whole) {
             continue;
         }
-        o->owed = room_shared_absent(o->host, memory_taken(memory_span(o)));
+        o->owed = room_extent_absent(o->host, memory_taken(memory_span(o)));
         o->whole = o->owed == 0;
         large += o->owed;
     }

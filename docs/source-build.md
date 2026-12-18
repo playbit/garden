@@ -530,7 +530,7 @@ init checks each Blob ID, descriptor form and length. The image builder
 takes complete payloads from `SYSTEM_ASSETS` and up to eight installed
 descriptors from `tools/system-ranges.txt`, one hex descriptor per line.
 
-For [C-owned source slots](store.md#the-boot-space), staging builds the
+For [source slots](store.md#the-boot-space), staging builds the
 same catalog from the distinct IDs in the verified manifests, in first
 encounter order. Live staging reuses verified entries from the current
 build. An ID in neither catalog must name a complete local
@@ -538,6 +538,9 @@ public v1 blob that fits a single filesystem `SHARE_MAP` (2 MiB). Init
 checks each copied body against its ID before storing the frozen bytes.
 An installed range retains its declaration only. Bootstrap access to
 such a range still yields an empty slice. At most 60 distinct IDs fit.
+Both first cells can open this selection offline. A font used by the
+root and child appears once on disk. A blob used only by the child
+is bound only to that Image. Unreachable constants need no payload.
 
 Programs with only complete image payloads share the image's frozen Memory.
 If the image lacks coverage, init can copy the program's entries from

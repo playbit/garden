@@ -77,9 +77,7 @@ fn open editor cap prog std.open_file.OpenFile, id sys.prepare.Hash, tag int = {
 
 type Ports = rec init opt cap Mailbox, prep opt wchan arr byte, source opt cap Mailbox
 
-fn main initial rchan sys.gateway.Boot = {
-  var boots = initial
-  assert std.mailbox.padded boots 384 (u32 106)
+fn main boots rchan sys.gateway.Boot = {
   var ports = Ports { }
   for msg in boots {
     use sys.gateway.service

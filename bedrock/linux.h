@@ -81,6 +81,7 @@
 #define LINUX_SCHED_FIFO        1          /* <linux/sched.h>: first in, first out, real time */
 #define LINUX_SEEK_SET          0          /* <linux/fs.h> */
 #define LINUX_SEEK_END          2          /* <linux/fs.h> */
+#define LINUX_SEEK_DATA         3          /* <linux/fs.h> */
 #define LINUX_FUTEX_WAIT        0          /* <linux/futex.h> */
 #define LINUX_FUTEX_WAKE        1          /* <linux/futex.h> */
 #define LINUX_FUTEX_WAIT_BITSET 9          /* <linux/futex.h> */

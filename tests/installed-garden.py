@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import uuid
 
-from desktop.recovery import cell_records, wait
+from desktop.recovery import HOME, cell_records, show_home, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -46,8 +46,9 @@ def exercise(profile):
         slots = garden("roots")
         assert f"current: root {root}, attempts 0 (running)" in slots, slots
         assert f"good: root {root}, attempts 0" in slots, slots
+        wait(lambda: HOME + ".files" in cell_records(name), "Personal volume")
         cells = cell_records(name)
-        services = {"#system", "/garden/_build/apps/home.g.bin", "/garden/_build/apps/fs.g.bin",
+        services = {"#system", HOME, HOME + ".files", "/garden/_build/apps/fs.g.bin",
                     "source", "#gateway", "#gpu", "#clipboard", "vault"}
         assert services <= cells.keys(), cells
         return slots
@@ -60,6 +61,10 @@ def exercise(profile):
                "_build/apps/llm.g.bin")
         wait(lambda: "home: on screen" in log(), "checkout Home")
         print("checkout", sorted(cell_records(name)), flush=True)
+
+    def say(key):
+        garden("input", "move 1096 744", "down left", "up left", f"key {key} down", f"key {key} up",
+               "key 28 down", "key 28 up")
 
     def counter(code, label, n):
         assert "exited with 0" in garden("start", "-w", "100", code, label)
@@ -88,15 +93,14 @@ def exercise(profile):
         assert unfinished != src("hash", first_work)
         code = src("hash", base, "tests.counter.main").split()[1]
         counter(code, "visits", 1)
-        garden("input", "move 1096 744", "down left", "up left", "key 30 down", "key 30 up",
-               "key 28 down", "key 28 up")
+        say(30)
         wait(lambda: "thread 2:" in garden("thread", "list"), "checkout conversation")
         assert "Person: a" in garden("thread", "read", "2")
         blob = garden("blob", "put", "-", text="iris")
         assert garden("blob", "read", blob) == "iris"
 
-        # Give only the installed recipients the checkout data. A trial
-        # of exactly the same code runs without either grant.
+        # A trial uses a temporary display workspace and filesystem.
+        # Activation alone can grant their persistent counterparts.
         assert shipped in garden("stage", shipped)
         garden("collect")
         garden("halt")
@@ -111,6 +115,7 @@ def exercise(profile):
         garden("activate", shipped)
         installed(shipped, True)
         assert "desktop: local model unavailable" not in log()
+        show_home(garden)
         print("confirmed", base, ENTRY, shipped, flush=True)
         assert head("main") == first_work and head("upstream") == base
         assert "70" in src("show", first_work, "studio.idea")
@@ -121,8 +126,7 @@ def exercise(profile):
         assert "Person: a" in garden("thread", "read", "2")
         assert garden("blob", "read", blob) == "iris"
         another = garden("blob", "put", "-", text="crocus")
-        garden("input", "move 1096 744", "down left", "up left", "key 48 down", "key 48 up",
-               "key 28 down", "key 28 up")
+        say(48)
         wait(lambda: "thread 3:" in garden("thread", "list"), "installed conversation")
         assert "Person: b" in garden("thread", "read", "3")
         assert re.search(r"thread 2: .* 1 waiting,", garden("thread", "list"))
@@ -184,10 +188,22 @@ fn main boot rchan sys.llm.Grant = {{
         assert custom != shipped
         owner = "sys.home.session"
         assert src("hash", reviewed, owner).split()[1] != src("hash", base, owner).split()[1]
-        approval = re.search(r"if=[0-9a-f]{64}", garden("roots", custom))[0]
-        assert custom in garden("stage", custom, approval)
-        build, approval = re.search(r"garden: choose ([0-9a-f]{64}) (if=[0-9a-f]{64})", garden("roots")).groups()
-        assert f"committed {build} for next boot" in garden("choose", build, approval)
+        # The decoded hash is outside the selection. Appending a build
+        # to the compiler cache cannot grant the supervisor that worker.
+        def choose(root):
+            approval = re.search(r"if=[0-9a-f]{64}", garden("roots", root))[0]
+            assert root in garden("stage", root, approval)
+            build, approval = re.search(r"garden: choose ([0-9a-f]{64}) (if=[0-9a-f]{64})", garden("roots")).groups()
+            assert f"committed {build} for next boot" in garden("choose", build, approval)
+            return build
+
+        build = choose(custom)
+        # The small test model can be an ordinary declared dependency.
+        src("put", "editor", "sys.garden",
+            text="fn model -> opt prog rchan llm.Grant = Some (prog probe.main)\n")
+        declared = src("commit", "editor", "Declare the model dependency")
+        with_model = src("hash", declared, ENTRY).split()[0]
+        assert with_model != custom
 
         # Later edits restore the shipped None and replace the model source.
         # The installed composition must keep using the reviewed program.
@@ -204,16 +220,16 @@ fn main boot rchan sys.llm.Grant = {{
         # Rebuild the image with the same foundation and compiler grants.
         subprocess.run(["gmake", "build", "-W", "_build/build-grants"], cwd=ROOT, check=True, timeout=600)
         answer = "G model: The local model answered."
-        for first in (True, False):
+        for root in (custom, with_model):
             garden("boot", *options)
-            slots = installed(custom, first)
+            slots = installed(root, True)
             assert f"build {build}" in slots.split("good:")[0], slots
             assert "chosen desktop" in log()
             assert "Person: a" in garden("thread", "read", "2")
             assert "Outside reply" in garden("thread", "read", "2")
             assert "Person: b" in garden("thread", "read", "3")
             assert garden("blob", "read", another) == "crocus"
-            if first:
+            if root == custom:
                 index, _ = cell_records(name)["/garden/_build/apps/fs.g.bin"]
                 garden("stop", "-w", "5", str(index))
                 wait(lambda: log().count("test: mounted without vault") == 2, "filesystem restart")
@@ -221,20 +237,31 @@ fn main boot rchan sys.llm.Grant = {{
                 assert "desktop: local model unavailable" in log()
                 assert re.search(r"thread 3: .* 1 waiting,", garden("thread", "list"))
                 assert garden("blob", "put", "-", text="weights") == weight
+                # Even with both cached code and weights, a decoded hash
+                # cannot add a dependency to the installed selection.
+                garden("halt")
+                garden("boot", *options)
+                installed(custom, False)
+                assert "desktop: local model unavailable" in log()
+                assert "cc-service: build " not in log()
+                assert re.search(r"thread 3: .* 1 waiting,", garden("thread", "list"))
+                build = choose(with_model)
             else:
                 wait(lambda: answer in garden("thread", "read", "3"), "model answer")
-                garden("input", "move 1096 744", "down left", "up left", "key 46 down", "key 46 up",
-                       "key 28 down", "key 28 up")
+                show_home(garden)
+                say(46)
                 wait(lambda: "llm_probe: holding ask" in log(), "pending conversation")
                 assert "Person: c" in garden("thread", "read", "4")
                 before = cell_records(name)
                 garden("input", "key 88 down", "key 88 up")
                 wait(lambda: "replacement compositor presented" in log(), "Home replacement")
+                wait(lambda: HOME + ".files" in cell_records(name), "replacement Personal volume")
                 after = cell_records(name)
                 changed = {label for label in before if before[label] != after.get(label)}
-                assert changed == {"/garden/_build/apps/home.g.bin"}, (before, after)
+                assert changed == {HOME, HOME + ".files"}, (before, after)
                 wait(lambda: answer in garden("thread", "read", "4"), "replacement model answer")
-                assert garden("thread", "read", "4").count(answer) == 1
+                recovered = garden("thread", "read", "4")
+                assert recovered.count("Person: c") == 1 and recovered.count(answer) == 1
                 assert log().count("llm_probe: GPU") == 1 and log().count("llm_probe: client") == 2
                 assert "cc-service: build " not in log()
             assert head("upstream") == base and head("main") == personal
@@ -244,14 +271,19 @@ fn main boot rchan sys.llm.Grant = {{
             assert "later desktop" in src("show", "main", ENTRY)
             assert "draft desktop" in src("show", "editor", ENTRY)
             garden("halt")
-        print("reopened", custom, "at", reviewed, "with newer main and draft", flush=True)
+        garden("boot", *options)
+        installed(with_model, False)
+        assert "cc-service: build " not in log()
+        assert garden("thread", "read", "4").count(answer) == 1
+        garden("halt")
+        print("reopened", with_model, "at", declared, "with newer main and draft", flush=True)
 
         checkout()
         assert "Person: a" in garden("thread", "read", "2")
-        assert garden("blob", "read", blob) == "iris"
         assert "Person: b" in garden("thread", "read", "3")
         recovered = garden("thread", "read", "4")
         assert recovered.count("Person: c") == 1 and recovered.count(answer) == 1
+        assert garden("blob", "read", blob) == "iris"
         assert garden("blob", "read", another) == "crocus"
         assert head("main") == personal and head("upstream") == base
         assert src("hash", "editor") == draft and src("hash", "work") == unfinished

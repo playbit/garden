@@ -430,9 +430,9 @@ damage introduced after the check can first surface on a later read.
 
 Keep one Bedrock mutex and leave the publisher free throughout
 preparation. Between bounded batches, release the mutex normally,
-including deferred cleanup. If a contender was registered at the
-break, wait for a slow acquisition before competing again. A wake by
-itself lets the running thread win immediately. Use this voluntary
+including deferred cleanup. If contenders are registered, wait for
+the [current turn](m3.md#1-threads-and-the-lock) to finish before
+competing again. A wake by itself lets the running thread win immediately. Use this voluntary
 handoff only where the caller can safely pause. Ordinary unlock,
 off-lock device I/O and [Cell completion](concurrency.md#cell-completion-and-observation)
 retain their own rules.
@@ -452,9 +452,10 @@ sequenceDiagram
 ```
 
 Count a contender from its first failed acquisition until it acquires.
-Arm a request under the mutex. The next winner on the slow path
-advances a generation and wakes all volunteers. This also covers a
-winner arriving before the caller sleeps. Any particular thread may
+The first volunteer requests one slow acquisition per registered
+contender. Other volunteers join without adding to that count.
+The last required acquisition advances the generation and wakes all
+volunteers, even if a caller has yet to sleep. Any particular thread may
 still wait. A global handoff could stall a flush thread just before
 the very write that the new lock holder needs to finish.
 

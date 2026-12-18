@@ -95,8 +95,7 @@ fn device s ref Check, table ref layout.Table, op Op -> bool = {
     return layout.valid table id && table.types[id].kind == layout.ARRAY && table.types[id].size == 32 && layout.element table id == BYTE
   }
   if op.id == INSTANCE_OPEN_BOOT then {
-    if op.ty != INT || op.imm != 6 || !pop s STR || !pop s UNIT || !optional_cap table s.stack[s.height] then return false
-    if !pop s INT || !pop s UNIT || !optional_cap table s.stack[s.height] then return false
+    if op.ty != INT || op.imm != 4 || !pop s STR || !pop s UNIT || !optional_cap table s.stack[s.height] then return false
     return pop s STR && pop s CAP
   }
   if op.id == INSTANCE_START || op.id == INSTANCE_START_PROGRAM then return start s table op

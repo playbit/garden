@@ -3,6 +3,45 @@
 #define CELL_BOOT_SELECTION_H
 #include "cell/selection.h"
 #include "cell/boot.h"
+#include "cell/system_assets.h"
+
+/* Deduplicate by Blob ID in order of first use. The packed union is
+ * one content pair outside the executable graph. */
+struct boot_blobs {
+    uint32_t                count;
+    struct cell_asset_entry entries[SYS_ASSETS_MAX];
+    const uint8_t*          bodies[SYS_ASSETS_MAX];
+};
+
+static inline int64_t require_blobs(struct boot_blobs* set, const struct cell_asset_manifest* m) {
+    for (uint32_t i = 0; i < m->count; i++) {
+        const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
+        uint32_t       j = 0;
+        while (j < set->count && memcmp(set->entries[j].blob, id, 32))
+            j++;
+        if (j == set->count) {
+            if (j == SYS_ASSETS_MAX)
+                return INIT_E_ASSETS;
+            memcpy(set->entries[set->count++].blob, id, 32);
+        }
+    }
+    return 0;
+}
+
+static inline const uint8_t* boot_blob(
+    const struct cell_asset_catalog* src, struct cell_asset_entry* e) {
+    const uint8_t* bytes = cell_asset(src, e->blob, &e->length);
+    if (bytes)
+        return bytes;
+    bytes = cell_asset_find(src, e->blob, &e->length, 1);
+    if (bytes)
+        e->length |= CELL_ASSET_DESCRIPTOR;
+    return bytes;
+}
+
+int64_t cell_pack_blobs(const struct boot_blobs* set, uint64_t* size);
+int64_t cell_manifest_blobs(
+    const struct cell_asset_catalog* source, const struct cell_asset_manifest* manifest);
 
 static inline int64_t boot_retain(struct sys_boot_slot* h, const struct prepared_selection* s) {
     if (s->count > BOOT_PROGRAMS_MAX)
