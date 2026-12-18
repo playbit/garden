@@ -66,9 +66,9 @@
 // the guest's clocks as the Mac's sleep does: the test of the clock's
 // correction.
 //
-// vzrun does not parse the console. Status 0 means the guest powered off
-// and console output drained. Status 1 covers usage, setup and console
-// failures, including a ten-second drain timeout. Status 2 means the VM
+// On normal guest power-off, vzrun returns 0 once console output drains.
+// Status 1 covers usage, setup and console failures, including a ten-second
+// drain timeout. Status 2 means the VM
 // stopped with an error. Status 3 means the guest exceeded its timeout
 // or had not brought Bedrock up ten seconds after the VM started.
 //

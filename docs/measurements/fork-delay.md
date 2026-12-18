@@ -138,3 +138,30 @@ ns. Batched 5 (5–6) → 5 (5–5) ns per op. With both changes, two
 concurrent hellos took 1.503 s (1,240 and 1,245 ns synchronous, 10 and
 8 ns batched). Two serial boots took 1.335 and 1.327 s (1,078 and
 1,076 ns synchronous, both 5 ns batched).
+
+## Repeat after review
+
+The primary pairs above preceded two review fixes. EXIT now refuses a
+racing stop, and the runner exits directly if its console cannot drain.
+Repeat against the same baseline with those fixes in `28c0031a4`.
+CI workers were present before and after every boot. Maxima in ms.
+
+| Four pairs each | Full pipe | Ordinary output with holder |
+|---|---:|---:|
+| Admitted | 61/61 → 68/68 | 66/66 → 40/40 |
+| Longest fork | 157.63 → 2.59 | 2.69 → 13.47 |
+| NOP overlapping a fork | 157.27 → 2.00 | 2.24 → 4.82 |
+| All NOPs | 157.27 → 2.00 | 2.38 → 11.55 |
+| All wake lateness | 150.27 → 2.29 | 8.49 → 96.53 |
+| Compute gap | 5.04 → 0.15 | 6.09 → 67.02 |
+
+With ordinary output the direction reversed. Worst lateness for a timer
+due in a fork rose from 2.28 to 17.63 ms. Host idle at launch ranged
+from 0 to 66%. A separate low-priority runner build overlapped part of
+this series. The 96.53 ms timer delay fell between forks and included
+the compute peer's 67.02 ms gap. The blocked pipe shows a repeatable
+improvement. The ordinary-output runs do not show a consistent speedup.
+
+Three additional hello pairs with CI had synchronous medians of
+1,184 → 1,178 ns (ranges 1,165–1,693 and 1,177–1,184) and batched
+medians of 6 → 6 ns (6–10 and 5–6).
