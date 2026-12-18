@@ -2938,9 +2938,9 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
         } else if (ck->types[inner].a != TY_INT) {
             /* A record send is the only enabled operation. Its value
              * is still evaluated before registration and may suspend. */
-            if (!a->b || opt)
-                return false;
             unsigned k = ck->types[ck->types[inner].a].kind;
+            if (!a->b || (opt && k != TY_BOOL && k != TY_U32))
+                return false;
             if (k == TY_WCHAN || k == TY_RCHAN)
                 ends[count] = k == TY_WCHAN ? 1 : 2;
             else if (
@@ -2949,7 +2949,8 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
                 ends[count] = 3;
             else if (byte_message(ck, ck->types[inner].a))
                 chunks[count] = wire_type(w, ck->types[inner].a);
-            else if (k == TY_REC || k == TY_BOOL || sized_message(w, ck->types[inner].a))
+            else if (
+                k == TY_REC || k == TY_BOOL || k == TY_U32 || sized_message(w, ck->types[inner].a))
                 payload = ck->types[inner].a;
             else
                 return false;
@@ -2959,23 +2960,24 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             return false;
         heads[count] = tmp;
         if (a->b) {
+            enum kind elem = wire_type(w, ck->types[inner].a);
             if (opt
                 && !(
                     record(w, a, LOCAL, wire_type(w, t), tmp, 0) && present(w, a, t)
-                    && record(w, a, IF, INT, 0, 0)))
+                    && record(w, a, IF, elem, 0, 0)))
                 return false;
             if (!value(w, a->b, ck->types[inner].a, false) || !transfer(w, a->b)
                 || (payload && !outgoing(w, a, payload, -1)))
                 return false;
             if (opt
                 && !(
-                    record(w, a, ELSE, UNIT, 0, 0) && record(w, a, LITERAL, INT, 0, 0)
+                    record(w, a, ELSE, UNIT, 0, 0) && record(w, a, LITERAL, elem, 0, 0)
                     && record(w, a, END_IF, UNIT, 0, 0)))
                 return false;
             if (w->ids == LOCALS)
                 return false;
             offers[count] = ++w->ids;
-            if (!record(w, a, LET, wire_type(w, ck->types[inner].a), offers[count], 0))
+            if (!record(w, a, LET, elem, offers[count], 0))
                 return false;
         }
         count++;

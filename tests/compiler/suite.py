@@ -704,7 +704,7 @@ def run(compile):
     required.update(("src.tests.lend.main", "src.tests.queued_wait.main"))
     required.update(("src.tests.cell_wait.main", "src.tests.timer.main", "src.tests.lend_bench.main"))
     required.update(("lang.build_select", "lang.build_until"))
-    required.update(("src.tests.compiler.owned_blocks.main", "src.tests.compiler.sized.main", "src.tests.compiler.nested.main"))
+    required.update(("src.tests.compiler.owned_blocks.main", "src.tests.compiler.sized.main", "src.tests.compiler.nested.main", "src.tests.compiler.maybe_send.main"))
     required.update(("lang.build_generic_types", "lang.build_letter", "lang.build_take"))
     required.update(("lang.build_chan", "lang.build_co", "lang.build_co_tags", "lang.build_const", "lang.build_global_wait",
                      "lang.build_long_names", "lang.build_print", "lang.build_stride", "tree.tree_builtins.cc.app.main",

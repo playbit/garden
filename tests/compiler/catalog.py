@@ -29,13 +29,14 @@ FILES = {
 DEPENDENCIES = {"src." + name for name in (ROOT, "tests.prog_writer.main", "tests.prog_reader.main")}
 MESSAGES = "src.tests.compiler.messages.main"
 SENDERS = ("lang.build_bytes", "lang.build_named", "lang.build_order")
+COMPOSITOR = "src.sys.compositor.main"
 SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair", "clicker",
-          "surface_pointer", "bar_pointer", "image_churn", "readback")
+          "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask")
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main")
 DEVICES = ("lang.build_display", "lang.build_input")
 FRAMEBUFFER = "src.tests.framebuffer.main"
-CASES = DEPENDENCIES | {FRAMEBUFFER, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
+CASES = DEPENDENCIES | {COMPOSITOR, FRAMEBUFFER, *LINKS, *DEVICES, *ENTRY, OFFER, MAILBOX, *FILES, *PEERS, *GRANTS, *WIDE, MESSAGES, *SENDERS}
 CASES.update(f"src.tests.{name}.main" for name in SCENES)
 CASES.update(vault.CASES)
 
@@ -266,8 +267,10 @@ def scenes(directory, versions, names=SCENES):
                 # Exercise the GPU stream directly, without the compositor.
                 args = ["gpu=0", "_build/apps/gpu.g.bin", client]
             else:
-                args = ["compositor=0", "gpu=2", *options, "_build/apps/compositor.g.bin",
-                        client, "_build/apps/gpu.g.bin"]
+                # Run the compositor and GPU client compiled by the same
+                # backend. Keep the stock compositor as a peer for the rest.
+                host = directory / f"{COMPOSITOR}{version}.bin" if name == "gpu_ask" else "_build/apps/compositor.g.bin"
+                args = ["compositor=0", "gpu=2", *options, host, client, "_build/apps/gpu.g.bin"]
             log = subprocess.check_output(["./run.sh", "incognito=1", *args],
                                           text=True, stderr=subprocess.STDOUT, timeout=150)
             assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]

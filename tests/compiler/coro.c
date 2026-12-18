@@ -2366,6 +2366,10 @@ void app_select_record(
     uint32_t             type) {
     struct task* me = &tasks[current];
     cell_assert(me->count == 1 && !me->filled);
+    if (h == DISABLED) {
+        offer(DISABLED, 0);
+        return;
+    }
     int64_t status = send_record(CHOICE, h, src, size, lo, hi, table, type);
     me->accepted = status == 1;
     me->chosen = status >= 0;
