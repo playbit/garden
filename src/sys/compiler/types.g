@@ -91,14 +91,14 @@ fn capability word str -> u32 = {
 
 -- Tokens are allocated in member order, even when namespaces are
 -- parsed in a different order. A variant belongs to its enum's member.
-fn owner s ref Source, token u32 -> u32 = {
+fn owner definitions slice snapshot.Definition, token u32 -> u32 = {
   var lo = 0
-  var hi = s.definitions.len
+  var hi = definitions.len
   while lo + 1 < hi {
     let mid = (lo + hi) / 2
-    if s.definitions[mid].token <= int token then lo = mid else hi = mid
+    if definitions[mid].token <= int token then lo = mid else hi = mid
   }
-  s.definitions[lo].node
+  definitions[lo].node
 }
 
 fn spelling s ref Source, n parse.Node -> str = parse.spelling s.input (int n.token)
@@ -114,7 +114,7 @@ fn literal t ref Table, s ref Source, id u32, maximum u64 -> u64 = {
     if n.kind != parse.Name then break
     let target = s.refs[int n.token]
     if target == 0 || target >= 0x80000000 then break
-    let d = s.nodes[int (owner s (target - 1))]
+    let d = s.nodes[int (owner s.definitions (target - 1))]
     if d.kind != parse.Constant then break
     n = s.nodes[int d.b]
   }
@@ -148,7 +148,7 @@ fn named t ref Table, s ref Source, frame ref Frame -> u32 = {
     fail t "unbound type"
     return 0
   }
-  let def = owner s (target - 1)
+  let def = owner s.definitions (target - 1)
   let decl = s.nodes[int def]
   if decl.kind != parse.Type || decl.token != target - 1 then {
     fail t "expected a type"

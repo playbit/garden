@@ -201,12 +201,18 @@ fn main h Handle Many = {{ }}
         yield "large", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = binary PIN }
+fn printint x int = { }
+fn printflush = { }
 """)
         (tree / "probe.g").write_text("""fn main = { print "hi" }
 fn call = { print "hi"; later () }
 fn later = printbool true
+fn literal = { print true }
+fn local = { let b = true; print b }
+fn compare = { print (1 < 2) }
+fn other = { print 5 }
 """)
-        for entry in ("main", "call"):
+        for entry in ("main", "call", "literal", "local", "compare", "other"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
         (tree / "probe.g").write_text("""fn child = { }
