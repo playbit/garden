@@ -12,6 +12,7 @@ import vault
 
 ROOT = "tests.prog_spawn.main"
 PEERS = ("src.tests.ask.main", "src.tests.answer.main")
+PROMOTION = "src.tests.channel_promotion.main"
 MAIL_GRANTS = "src.tests.mail_grants.main"
 COUNTED = ("src.tests.compiler.counted.main", "src.tests.compiler.packets.main")
 LINKS = ("src.tests.compiler.link_peer.main", "lang.build_link_arr")
@@ -56,6 +57,7 @@ CASES.update(("src.tests.entry.main", "src.tests.fs_training.main", "src.tests.f
 CASES.update(("src.tests.compiler.job.main", "src.tests.compiler.job.worker"))
 CASES.update(("src.tests.fs_moves.main", "src.tests.fs_cross.main"))
 CASES.update(("src.tests.compiler.open_file.main", "src.sketch.window.main"))
+CASES.add(PROMOTION)
 CASES.update(vault.CASES)
 CASES.update(desktop_case.CASES)
 
@@ -71,6 +73,7 @@ def run(directory, control=False):
     desktop_case.run(directory, versions)
     framebuffer(directory, versions)
     offers(directory, versions)
+    promotion(directory, versions)
     links(directory, versions)
     services(directory, versions)
     scenes(directory, versions)
@@ -215,6 +218,17 @@ def offers(directory, versions):
         assert log.splitlines().count("mail_grants: unrelated select ready, queued packets and attachments retained") == 1, log[-1600:]
         assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
         print("mailbox grants", receiver, flush=True)
+
+
+def promotion(directory, versions):
+    for variant in versions:
+        receiver = directory / f"{PROMOTION}{variant}.bin"
+        log = subprocess.check_output(["./run.sh", "incognito=1", receiver, "_build/tests/channel_promotion.bin"],
+                                      text=True, stderr=subprocess.STDOUT, timeout=90)
+        assert ": fault:" not in log and "deadlock" not in log, log[-1600:]
+        assert log.splitlines().count("channel transfer: accepted writer kept before parked offer") == 1, log[-1600:]
+        assert log.splitlines().count("channel transfer peer: writer delivered 42") == 1, log[-1600:]
+        assert all(f"bedrock: cell {i}: exit 0:" in log for i in range(2)), log[-1600:]
 
 
 def links(directory, versions):

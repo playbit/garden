@@ -1152,6 +1152,10 @@ int64_t app_local_drop(int64_t h) {
         *own = 0;
         return 1;
     }
+    /* Moving out the sole reader leaves the Bedrock sender live.
+     * Only its TAKEN or CLOSED event can complete a pending send. */
+    if (kind == TX ? ch->rx : ch->tx)
+        return 1;
     int64_t opposite = handle(kind == TX ? RX : TX, index_of(h), ch->generation);
     while (match(opposite, NULL)) {}
     return 1;
@@ -2430,70 +2434,102 @@ struct independent {
     struct optional_cell owner;
 };
 
-static int64_t admit(
-    struct sys_cell_spawn* request, uint8_t* bytes, uint32_t n, uint64_t lo, uint64_t hi) {
-    static struct sys_attachment caps[SYS_MSG_CAPS];
-    uint16_t                     fields[MESSAGE_FIELDS];
-    struct channel*              moved[SYS_MSG_CAPS] = { 0 };
-    int64_t                      ends[SYS_MSG_CAPS];
-    bool                         copied[SYS_MSG_CAPS] = { 0 };
-    int                          count = record_fields(fields, lo, hi, bytes, n, false);
-    int64_t                      status = SYS_E_INVALID;
+/* Preparing a message cannot change the sender's ownership. Another
+ * coroutine can transfer a non-clonable foreign end while this one
+ * waits for ROOM. Recheck the handle on every retry. */
+struct outgoing {
+    struct sys_attachment caps[SYS_MSG_CAPS];
+    int64_t               ends[SYS_MSG_CAPS];
+    bool                  copied[SYS_MSG_CAPS];
+    int                   n;
+};
+
+static bool prepare(
+    struct outgoing* out, uint8_t* bytes, const uint16_t* fields, int count, bool lend) {
+    out->n = 0;
     if (count < 0 || count > SYS_MSG_CAPS)
-        return status;
-    int i = 0;
-    for (; i < count; i++) {
+        return false;
+    for (int i = 0; i < count; i++) {
         uint32_t role = fields[i] & 3;
         uint8_t* field = bytes + (fields[i] & ~7u);
         int64_t  h;
         memcpy(&h, field, 8);
         memset(field, 0, 8);
+        out->ends[i] = role == 3 ? 0 : h;
+        out->copied[i] = false;
+        uint32_t disposition = SYS_CAP_MOVE;
         if (role != 3) {
             struct channel* ch = channel_of(h, role == 1 ? TX : RX);
-            if (!ch)
-                break;
-            moved[i] = ch;
-            ends[i] = h;
+            if (!ch || (role == 2 && ch->duplex))
+                return false;
             h = role == 1 ? ch->tx : ch->rx;
             if (h > 0 && (ch->narrow || (role == 1 ? ch->writers : ch->readers) > 1)) {
                 uint32_t rights = role == 1 ? SYS_RIGHT_SEND : SYS_RIGHT_RECV;
                 int64_t  clone = cell_cap_clone(h, rights | SYS_RIGHT_DELEGATE);
                 if (clone > 0) {
-                    copied[i] = true;
+                    out->copied[i] = true;
                     h = clone;
                 } else if (
                     !ch->foreign || ch->narrow || (clone != SYS_E_RIGHTS && clone != SYS_E_INVALID))
-                    break;
+                    return false;
             }
+        } else if (lend && h <= -(int64_t)SYS_HANDLE(1, 1)) {
+            disposition = SYS_CAP_LEND;
+            h = -h;
         }
         if (h <= 0)
-            break;
-        caps[i] = (struct sys_attachment){ (uint64_t)h, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+            return false;
+        out->caps[i] = (struct sys_attachment){ (uint64_t)h, SYS_RIGHT_SAME, disposition };
+        out->n++;
     }
-    if (i == count) {
-        request->caps = count ? (uintptr_t)caps : 0;
+    return true;
+}
+
+/* On refusal retire only the temporary clones. A start leaves every
+ * field with the caller. A send consumes the value on final refusal. */
+static void transferred(const struct outgoing* out, bool accepted) {
+    for (int i = 0; i < out->n; i++) {
+        int64_t h = (int64_t)out->caps[i].handle;
+        if (!accepted) {
+            if (out->copied[i])
+                cell_assert(cell_cap_drop(h) == 0);
+        } else if (out->ends[i]) {
+            int64_t         end = out->ends[i];
+            struct channel* ch = channel_of(end, kind_of(end));
+            cell_assert(ch != NULL);
+            ch->shared = true;
+            if (!out->copied[i]) {
+                if (ch->tx == h)
+                    ch->tx = 0;
+                if (ch->rx == h) {
+                    ch->rx = 0;
+                    ch->closed = true;
+                    ch->credit = false;
+                }
+            }
+            cell_assert(app_local_drop(end));
+        } else if (out->caps[i].disposition == SYS_CAP_LEND) {
+            cell_assert(loan_count < SYS_LOANS_MAX + SYS_CQ_ENTRIES);
+            loans[loan_count++] = (uint64_t)h;
+        } else
+            app_forget_cell((uint64_t)h);
+    }
+}
+
+static int64_t admit(
+    struct sys_cell_spawn* request, uint8_t* bytes, uint32_t n, uint64_t lo, uint64_t hi) {
+    static struct outgoing out;
+    uint16_t               fields[MESSAGE_FIELDS];
+    int                    count = record_fields(fields, lo, hi, bytes, n, false);
+    int64_t                status = SYS_E_INVALID;
+    if (prepare(&out, bytes, fields, count, false)) {
+        request->caps = count ? (uintptr_t)out.caps : 0;
         request->ncaps = (uint64_t)count;
         request->payload = n ? (uintptr_t)bytes : 0;
         request->bytes = n;
         status = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)request, sizeof *request, 0, 0, 0, 0);
     }
-    for (int j = 0; j < i; j++) {
-        struct channel* ch = moved[j];
-        if (status < 0) {
-            if (copied[j])
-                cell_assert(cell_cap_drop((int64_t)caps[j].handle) == 0);
-        } else if (ch) {
-            ch->shared = true;
-            if (!copied[j]) {
-                if (ch->tx == (int64_t)caps[j].handle)
-                    ch->tx = 0;
-                if (ch->rx == (int64_t)caps[j].handle)
-                    ch->rx = 0;
-            }
-            cell_assert(app_local_drop(ends[j]));
-        } else
-            app_forget_cell(caps[j].handle);
-    }
+    transferred(&out, status >= 0);
     return status;
 }
 
@@ -2588,14 +2624,11 @@ static int64_t send_record(
     uint64_t             hi,
     const struct layout* table,
     uint32_t             type) {
-    static uint8_t               bytes[SYS_MSG_MAX];
-    static struct sys_attachment caps[SYS_MSG_CAPS];
-    struct sys_attachment        staged[SYS_MSG_CAPS];
-    struct channel*              moved[SYS_MSG_CAPS] = { 0 };
-    uint32_t                     generation[SYS_MSG_CAPS] = { 0 };
-    uint16_t                     fields[MESSAGE_FIELDS];
-    struct channel*              ch = channel_of(h, TX);
-    bool                         select = mode == CHOICE;
+    static uint8_t         bytes[SYS_MSG_MAX];
+    static struct outgoing out;
+    uint16_t               fields[MESSAGE_FIELDS];
+    struct channel*        ch = channel_of(h, TX);
+    bool                   select = mode == CHOICE;
     if (ch && !ch->tx && !ch->size && size == 8 && lo <= 3 && !hi) {
         uint64_t value;
         memcpy(&value, src, sizeof value);
@@ -2668,39 +2701,9 @@ static int64_t send_record(
     cell_assert(ch && ch->tx && size <= sizeof bytes);
     int count = record_fields(fields, lo, hi, src, size, false);
     cell_assert(count >= 0);
-    if (count > SYS_MSG_CAPS) {
-        /* The caller has already given up its owned fields. A
-         * borrowed Memory handle stays with its lender. */
-        for (int i = 0; i < count; ++i) {
-            int64_t value;
-            memcpy(&value, src + (fields[i] & ~7u), sizeof value);
-            if ((fields[i] & 3) != 3 || value > 0)
-                cell_assert(app_cap_drop(value));
-        }
-        return 0;
-    }
-    bool ok = true;
-    for (int i = 0; i < count; ++i) {
-        int64_t value;
-        memcpy(&value, src + (fields[i] & ~7u), sizeof value);
-        uint32_t role = fields[i] & 3;
-        int64_t  cap = role == 3 ? value : stage(value, role, &moved[i]);
-        if (role == 3 && value <= -(int64_t)SYS_HANDLE(1, 1)) {
-            staged[i] =
-                (struct sys_attachment){ 0 - (uint64_t)value, SYS_RIGHT_SAME, SYS_CAP_LEND };
-            continue;
-        }
-        if (cap <= 0)
-            ok = false;
-        else if (role == 3)
-            app_forget_cell((uint64_t)cap);
-        staged[i] = (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
-        if (moved[i])
-            generation[i] = moved[i]->generation;
-    }
     struct task* me = &tasks[current];
     bool         blocked = false;
-    while (ok) {
+    for (;;) {
         uint64_t n = size;
         if (table) {
             n = app_pack(table, type, bytes, src);
@@ -2708,21 +2711,23 @@ static int64_t send_record(
                 break;
         } else
             memcpy(bytes, src, size);
-        for (int i = 0; i < count; ++i)
-            memset(bytes + (fields[i] & ~7u), 0, 8);
-        memcpy(caps, staged, count * sizeof(*staged));
         if (mode == POST)
             notices();
+        if (!prepare(&out, bytes, fields, count, true)) {
+            transferred(&out, false);
+            break;
+        }
         int64_t r = cell_msg_send_attached(
             ch->tx,
             n ? bytes : NULL,
             (uint32_t)n,
-            count ? caps : NULL,
+            count ? out.caps : NULL,
             count,
             mode == POST   ? 0
             : select       ? SYS_MSG_NOW | SYS_MSG_ROOM
             : me->canceled ? SYS_MSG_NOW
                            : SYS_MSG_ROOM | SYS_MSG_OFFER);
+        transferred(&out, r >= 0);
         if (select && r == SYS_E_AGAIN) {
             if (me->fallback) {
                 blocked = true;
@@ -2733,14 +2738,6 @@ static int64_t send_record(
         }
         if (r >= 0) {
             cell_assert(!select || !r);
-            for (int i = 0; i < count; ++i) {
-                if (staged[i].disposition == SYS_CAP_LEND) {
-                    cell_assert(loan_count < SYS_LOANS_MAX + SYS_CQ_ENTRIES);
-                    loans[loan_count++] = staged[i].handle;
-                }
-                if (moved[i] && moved[i]->generation == generation[i])
-                    moved[i]->shared = true;
-            }
             if (!r) {
                 choices();
                 return 1;
@@ -2756,12 +2753,15 @@ static int64_t send_record(
             break;
         me->retry = false;
         (void)park(h, SENDING, 0);
-        ok = me->retry && !me->canceled;
+        if (!me->retry || me->canceled)
+            break;
     }
-    for (int i = 0; i < count; ++i)
-        if (staged[i].disposition == SYS_CAP_MOVE && (int64_t)staged[i].handle > 0
-            && cell_cap_drop((int64_t)staged[i].handle) < 0)
-            fail("send: cannot retire refused attachment\n");
+    for (int i = 0; i < count; ++i) {
+        int64_t value;
+        memcpy(&value, src + (fields[i] & ~7u), 8);
+        if ((fields[i] & 3) != 3 || value > 0)
+            cell_assert(app_cap_drop(value));
+    }
     return blocked ? -1 : 0;
 }
 
