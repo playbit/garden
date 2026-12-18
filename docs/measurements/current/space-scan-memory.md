@@ -1,5 +1,12 @@
 # Memory after a Space scan, M4 Pro, 2–8 GiB guests
 
+Four 2 GiB pairs with an 810 MiB holder and a blocked console.
+64/64 → 56/56 forks admitted, 158.40 → 14.30 ms longest call.
+The maximum for the first fork exposed to the blocked pipe fell
+from 158.40 to 2.30 ms.
+
+- [Dec 18, fork diagnostics](../fork-delay.md#full-output-pipe)
+
 The six 8 GiB pressure pairs without CI admitted 18/18 → 18/18
 requests. Longest NOP overlapping a request fell from 7.85 to 2.39 ms.
 
