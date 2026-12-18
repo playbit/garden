@@ -298,8 +298,8 @@ def fetch(b, storage, requested, approved, offered, reads, interrupt=False):
             if interrupt and i == 0:
                 return
 
-    # Run admission in an empty catalog. A refusal discards this VM and
-    # its partial catalog without moving the old selection.
+    # Check the Program on a fresh VM. The opener drops temporary Images
+    # on both paths. A refusal leaves the old selection in place.
     log = b.direct("check", f"first=0 -- {APPS}/init.bin")
     if "receiver: refused" in log:
         assert "receiver: admitted" not in log and "Music Box:" not in log

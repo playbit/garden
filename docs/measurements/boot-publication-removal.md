@@ -1,7 +1,7 @@
 # 2026-12-17, removing boot publication, NOP and retained boot costs
 
 Apple M5 Max, macOS 27.2 with 16 KiB host pages. Virtualization.framework
-with four vCPUs, 2 GiB RAM, Garden Linux 7.3.3 with 4 KiB pages, EL0 cells
+with four vCPUs and 2 GiB RAM by default, Garden Linux 7.3.3 with 4 KiB pages, EL0 cells
 and no nesting. Other builds and disposable Garden VMs shared the machine.
 
 ## Doorbell control
@@ -44,6 +44,8 @@ Each is one cold VM. The observer hashed the running workers.
 | B | `bd5f0a9e6b81debdaa2e703645c4b6da7355a5ace33c85f3f7faef455590a496` |
 
 Run [Music Box](../../tools/share-study/README.md) with the v4 receiver.
+A's builder and the blob store used the default configuration. A's trial
+and B's cache, check and play VMs used two vCPUs and 512 MiB each.
 One cold retrieval took five reads and 338,796 bytes. Changing Gain took
 four reads and 275,656 bytes. With the same source and a different
 Exporter build, B fetched just the 1,280-byte header and the 105,292-byte

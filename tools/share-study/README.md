@@ -26,7 +26,7 @@ sequenceDiagram
     O->>B: List cached digests
     S->>O: Inventory and missing bodies by Blob ID
     O->>B: Push and pin candidate dependencies
-    B->>B: Check closure in disposable catalog
+    B->>B: Open the approved Program in a disposable VM
     O->>B: Move local music pin on success
     B->>B: Play 440 and collect
     Note over S: Powered off
