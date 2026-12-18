@@ -78,6 +78,7 @@ struct cell {
     uint64_t default_id[2]; /* separately spawned program whose default store is first used later */
     uint64_t incarnation;   /* bumped every time a cell starts in the slot (docs/mailbox.md 6) */
     uint32_t assets;        /* one plus the frozen payload object held for same-image spawns */
+    uint32_t program;       /* one plus the selected entry object, zero without a selection */
     uint32_t binary_object; /* the Memory object holding the binary, a spawn's source */
     uint64_t binary_size;   /* its bytes */
     enum cell_state state;
@@ -345,6 +346,8 @@ struct program_binary {
     uint64_t           size, asset_table; /* least bytes of a Memory of its slots, 0 for none */
     struct sys_program interface;
 };
+bool     cell_program_read(struct program_binary* p);
+int64_t  cell_program_asset_install(struct cell* c, struct program_binary* p, uint64_t handle);
 void     cell_program_load(const char* path);
 uint32_t cell_program_asset_mask(void);
 struct cell_entry {
@@ -353,7 +356,8 @@ struct cell_entry {
     uint32_t                 assets; /* one plus the admitted resource object, zero for no slots */
     uint32_t                 bindings;
     bool                     one_writer;  /* default-store reservation already admitted for main */
-    const struct program_binary* program; /* immutable catalog entry; NULL for a function */
+    const struct program_binary* program; /* checked image during admission, NULL for a function */
+    uint32_t selected; /* one plus the entry acquired on success, including same-image forks */
 };
 /* Prepare a cell at run time using the same loader. A start refused for
  * RAM or for a task returns SYS_E_FULL. A private image that does not fit
@@ -552,6 +556,8 @@ uint64_t cell_input_dropped(const struct cell* c);
 /* Messages were queued at an endpoint c holds (docs/m6.md 2, the port's):
  * onto its CQ while it has room, and c woken if it waits. Under the lock. */
 void cell_deliver(struct cell* c);
+/* Finish asset releases from queued replies before leaving the lock. */
+void cell_finish_delivery(void);
 /* Offer queued messages in receiver rotation, including on the last SEND
  * drop. A drained, closed endpoint wakes credited takers for CLOSED. Under
  * the lock (docs/mailbox.md 2, 4). */

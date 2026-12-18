@@ -907,8 +907,14 @@ the **G root owns Display and scene Memory and supervises Home**.
 C init still manages the GPU stream, restricted grants and independently
 funded clients.
 
-The [optional model](running.md#an-optional-model-on-the-installed-desktop)
-is a child of the G supervisor. Its budget comes from the supervisor's
+The [system composition](../src/sys/garden.g) supplies the
+[optional model](running.md#an-optional-model-on-the-installed-desktop)
+to the supervisor once. The shipped choice is `None`. Today's configured
+choice is a `prog rchan llm.Grant`. When [explicit preparation](system.md#preparing-and-starting-software)
+replaces catalog lookup, pass the prepared entry here. The supervisor
+starts the model once, before the Home recovery loop.
+
+The model's budget comes from the supervisor's
 share, separate from Home. The supervisor keeps the Cell and the grant
 writer. Each Home gets a fresh client pair alongside its loans. The first
 display requests a separate GPU stream for the model. The relay keeps
@@ -916,6 +922,7 @@ that stream alive when the display exits.
 
 ```mermaid
 sequenceDiagram
+    Garden->>Root: Optional model chosen for this desktop
     Root->>Model: Start separately with grant reader
     Root->>Home: Loans, client A and GPU reply writer
     Home->>Relay: Mint a stream, reply to Root
@@ -1258,7 +1265,7 @@ local head and the received history available for recovery.
 | Start code hash P | Use the authenticated binding for P and toolchain T or ask Source to build. |
 | Start byte digest B | Use locally verified executable bytes. No compiler required. |
 | [Checked START](source-build.md#selecting-a-runtime) | Link and start in one gateway turn so collection cannot intervene. |
-| [`spawn prog`](source-build.md#where-a8g-and-g2-meet) | Bedrock resolves the code hash in its private catalog. On a runtime miss it asks init for verified publication. |
+| [`spawn prog`](source-build.md#where-a8g-and-g2-meet) | Bedrock resolves P within the caller’s selection. An unselected caller can ask init for a prepared entry on a boot catalog miss. |
 
 Source checks the graph and emits C using the [shared front end](../lang/)
 and its [freestanding shim](../lang/cell/libc.c). Only verified Source gets the

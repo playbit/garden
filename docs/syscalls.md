@@ -120,7 +120,7 @@ inspect the slot result to detect that error.
 | op | name | needs | does | more |
 |---|---|---|---|---|
 | 27 | `CELL_FORK` | — | a new cell from this cell's binary at an entry; nothing of this cell's memory is copied | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
-| 35 | `CELL_SPAWN` | — for a child; Instance, WRITE for a root | a new cell of another program: a child under the caller from the catalog by code hash, or a root under the instance from a binary | [Cells at run time](m6.md#5-cells-at-run-time) · [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
+| 35 | `CELL_SPAWN` | — for a child; Instance, WRITE for a root | a new cell of another program: a child by prepared entry or code hash, or a root under the instance from a binary | [Cells at run time](m6.md#5-cells-at-run-time) · [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
 | 28 | `CELL_READY` | — | the runtime says the cell's start is done, once | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 47 | `CELL_TAKE` | Cell, WRITE | takes the end code once | [Cell results](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 22 | `CELL_STOP` | Instance, WRITE | ends a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
@@ -133,11 +133,13 @@ inspect the slot result to detect that error.
 | op | name | needs | does | more |
 |---|---|---|---|---|
 | 38 | `PROGRAM_ASSETS` | Instance, WRITE | a boot catalog binary's image, or binds its blob catalog | |
-| 40 | `PROGRAM_RESOLVE` | — | asks for a program by key; a reply channel when it is not resident | |
+| 40 | `PROGRAM_RESOLVE` | — | returns a private reply channel on an unselected boot miss when the caller accepts a Program | [Legacy request](source-build.md#where-a8g-and-g2-meet) |
 | 41 | `PROGRAM_PUBLISH` | init's Instance, WRITE | adds a frozen image to the catalog | [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
 | 42 | `ASSETS_BIND` | Instance, WRITE; a blob table with WRITE and no other capability | appends Spaces, the image's catalog and buffered, binder-owned pager SEND endpoints to the table, up to 60; Bedrock holds them while it lives, and the share that takes the frozen table pays one object for each | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
 | 43 | `ASSET_OPEN` | a blob table, READ | a READ handle to a bound catalog or Space | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
 | 44 | `ASSET_PAGE` | fault slot and a pager bound to the running cell's asset table | requests a block-aligned byte offset and parks for a verified read-only Space | [First touch](file_system.md#first-touch-of-a-public-range) |
+| 48 | `PROGRAM_IMAGE` | init's Instance, WRITE | looks up a live image by exact identity or checks and holds frozen bytes and assets | [Executable lifetime](system.md#executable-lifetime) |
+| 49 | `PROGRAM_SELECT` | init's Instance, WRITE | verifies the table of Images and direct indexes and returns a Program for entry zero | [Executable lifetime](system.md#executable-lifetime) |
 
 ## 3) Errors
 
@@ -153,6 +155,7 @@ inspect the slot result to detect that error.
 | -8 | `SYS_E_CLOSED` | the other side of a channel has no holder, or a Cell result was taken |
 | -9 | `SYS_E_DISK_FULL` | the store refused admission for want of disk, reported with `SYS_REPORT_DISK_FULL` |
 | -10 | `SYS_E_AGAIN` | a `MSG_SEND` that asked for room found none; a `SYS_EVENT_ROOM` says when to send again. For a running Cell, wait for `ENDED` |
+| -11 | `SYS_E_NO_PROGRAM` | an unselected caller's bare `CELL_SPAWN` missed the boot catalog before admission |
 
 ## 4) Who calls them
 

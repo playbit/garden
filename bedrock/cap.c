@@ -1194,6 +1194,12 @@ static int64_t object_create_own(uint32_t kind) {
     return object_index(object_new(kind, OBJECT_OWNER_BEDROCK, NULL));
 }
 
+uint32_t object_create_program(uint32_t kind, uint32_t owner, struct share* share) {
+    if (kind != SYS_OBJ_IMAGE && kind != SYS_OBJ_PROGRAM)
+        bug("invalid prepared program object");
+    return (uint32_t)object_index(object_new(kind, owner, share));
+}
+
 int64_t object_create_display(void) {
     return object_create_own(SYS_OBJ_DISPLAY);
 }

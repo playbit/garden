@@ -2115,7 +2115,10 @@ static void make_op(struct cell* c, struct sys_slot* s, uint32_t op) {
             s->c = (b & 2) != 0 ? handle(c, SYS_OBJ_MEMORY) : 0;
             s->d = (b & 2) != 0 ? 0 : out(sizeof(uint64_t));
             break;
-        case SYS_OP_PROGRAM_RESOLVE: s->a = out(sizeof(struct sys_program_key)); break;
+        case SYS_OP_PROGRAM_RESOLVE:
+            s->a = out(sizeof(struct sys_program_key));
+            s->b = SYS_OBJ_PROGRAM;
+            break;
         case SYS_OP_PROGRAM_PUBLISH:
             s->a = handle(c, SYS_OBJ_INSTANCE);
             s->b = handle(c, SYS_OBJ_MEMORY);

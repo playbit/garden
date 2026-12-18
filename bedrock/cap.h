@@ -180,9 +180,10 @@ static inline uint64_t share_held(const struct share* share) {
 
 struct queue {
     uint32_t records[SYS_CHANNEL_DEPTH];
-    bool     reserved; /* the initial rights allow messages to queue here */
-    uint32_t head;     /* the oldest message, when count > 0 */
-    uint32_t count;    /* 0..SYS_CHANNEL_DEPTH */
+    bool     reserved;      /* the initial rights allow messages to queue here */
+    bool     program_reply; /* private PROGRAM_RESOLVE result, including admission refusal */
+    uint32_t head;          /* the oldest message, when count > 0 */
+    uint32_t count;         /* 0..SYS_CHANNEL_DEPTH */
     /* The slots that wait for room here (docs/mailbox.md 3): capabilities
      * with SEND on the peer endpoint whose send could not proceed and
      * asked to be told (SYS_MSG_ROOM), a list through them in the order
@@ -193,6 +194,23 @@ struct queue {
     uint32_t room_slot;
     uint32_t room_last_cell;
     uint32_t room_last_slot;
+};
+
+/* These fit in the same object slot as the Channel FIFO. List links and
+ * optional object numbers are one based. The hash chains own nothing. */
+struct program_image {
+    struct sys_image_id id;
+    uint32_t            memory, size, blocks, assets; /* zero blocks denotes inert content */
+    uint32_t            chain;
+};
+
+struct program_row {
+    uint8_t  binary[32]; /* stays valid when the backing has left the live union */
+    uint64_t direct;
+    uint64_t scope; /* cached only while this entry has owners */
+    uint32_t first, next, image, chain;
+    uint32_t index;
+    bool     content;
 };
 
 struct object {
@@ -232,7 +250,9 @@ struct object {
     /* A Channel uses the space other kinds use for Memory, Space and
      * Cell details. Its FIFO never moves while a delivery holds it. */
     union {
-        struct queue queue;
+        struct queue         queue;
+        struct program_image image;
+        struct program_row   row;
         struct {
             uint64_t size; /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
             uint8_t* host; /* Memory: the pages, SYS_MAP_ALIGN aligned */
@@ -514,6 +534,8 @@ void cap_charge(struct share* share, struct cap* k);
 void cap_uncharge(struct share* share, struct cap* k);
 void share_pay(struct share* share, uint32_t n);
 void share_repay(struct share* share, uint32_t n);
+/* The caller reserved the complete batch with objects_room. */
+uint32_t object_create_program(uint32_t kind, uint32_t owner, struct share* share);
 /* The objects for the display (docs/m4.md 2), the input (docs/m5.md 3) and
  * the Instance (docs/m6.md 1), Bedrock's own: the index, or SYS_E_FULL. */
 int64_t object_create_display(void);

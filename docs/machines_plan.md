@@ -478,13 +478,24 @@ source graph, store contract and root selection protocol. A media
 target chooses how to boot. It says nothing about which desktop, map
 or worker to run. Reuse bytes only when their compatibility checks pass.
 
-Start with [QEMU virt](measurements/qemu-boot.md), an EFI System
-Partition and one raw Garden partition. Test the [UEFI boot manager](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_10_A_Aug8.pdf#page=165)
-with `BootNext` and `BootOrder`. Try the Pi's [tryboot](https://www.raspberrypi.com/documentation/computers/config_txt.html#tryboot_a_b)
-and the Mac runner's direct loading before writing a custom loader.
-Allow separate boot partitions if updating shared filesystem metadata
-can damage the working copy. Keep the [toolkit](lang_plan.md#where-to-compile)
-optional. Allocate no compiler partition.
+**Next on arm64 virt.** Turn the [isolated volume study](measurements/isolated-boot.md)
+into a repeatable [QEMU disk boot](measurements/qemu-boot.md) test.
+Use two prebuilt EFI System Partitions and one raw Garden store. Each
+foundation has one compressed Linux EFI file with its own initramfs.
+Exercise normal Garden startup without the study's console controller.
+Record the kernel, Bedrock, first cell and root that actually ran.
+Change the selected G root without changing either EFI volume.
+
+Test [UEFI](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_10_A_Aug8.pdf#page=165)
+`BootNext` with A still default, reset after a failed B and verify A
+returns offline with the latest data. Repeat with erased variables.
+The study's firmware could pick partition 1 even before a trial was
+armed. Firmware selection alone cannot confirm a pair. Keep unattended
+updates deferred until local approval, independent reset and durable
+writes are demonstrated. Keep direct Mac loading and test the Pi's
+[tryboot](https://www.raspberrypi.com/documentation/computers/config_txt.html#tryboot_a_b)
+before adding a loader. Keep the [toolkit](lang_plan.md#where-to-compile)
+optional, with no compiler partition.
 
 ### Upgrading a foundation
 

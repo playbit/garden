@@ -3,6 +3,7 @@
  * Everything read from a cell's RAM is untrusted input: every IPA is bounds
  * checked, every op validated, every unknown value rejected. */
 #include "bedrock/mailbox.h"
+#include "bedrock/program.h"
 #include "cell/assets.h"
 #include "cell/namespace.h"
 #include "lib/sha256.h"
@@ -669,7 +670,7 @@ static const struct program_binary* program_find(const uint8_t code[32]) {
     return NULL;
 }
 
-static bool program_read(struct program_binary* p) {
+bool cell_program_read(struct program_binary* p) {
     p->blocks = binary_blocks(p->object, p->size, NULL, false, NULL);
     if (!p->blocks || p->size < sizeof p->interface)
         return false;
@@ -690,7 +691,7 @@ void cell_program_load(const char* path) {
         binary_dead(path, "program catalog full");
     struct program_binary* p = &programs[program_count];
     p->object = binary_load(path, &p->size);
-    if (!program_read(p))
+    if (!cell_program_read(p))
         binary_dead(path, "invalid program interface or resource layout");
     if (p->asset_table)
         program_asset_mask |= 1u << program_count;
@@ -775,6 +776,9 @@ int64_t cell_prepare(
      * cell that started this one does with its handle. Taken here, after
      * everything the host could refuse. */
     object_hold(binary_object, SYS_RIGHT_READ);
+    c->program = entry.selected;
+    if (c->program)
+        program_acquire(c->program - 1);
     say_binary(c, by);
     write_boot_state(c);
     if (entry.assets) {
@@ -1476,12 +1480,14 @@ static int64_t program_bindings(
 }
 
 static int64_t op_program_resolve(struct cell* c, const struct sys_slot* s) {
-    if (s->b || s->c || s->d || s->e || s->f)
+    if (s->b != SYS_OBJ_PROGRAM || s->c || s->d || s->e || s->f)
         return SYS_E_INVALID;
     if (!cell_in_ram(c, s->a, sizeof(struct sys_program_key)))
         return SYS_E_BOUNDS;
     struct sys_program_key key;
     memcpy(&key, cell_ram_at(c, s->a), sizeof key);
+    if (c->program)
+        return SYS_E_INVALID; /* no ambient resolver inside a selection */
     const struct program_binary* p = program_find(key.code);
     if (p)
         return memcmp(p->interface.key.boot, key.boot, sizeof key.boot) ? SYS_E_INVALID : 0;
@@ -1538,6 +1544,7 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s, uint64_t* 
     struct cell_spawn d = {
         .retry = retry,
         .entry = { .runtime = c->vm.runtime,
+                   .selected = c->program,
                    .index = s->a,
                    .bindings = s->flags,
                    .one_writer = c->one_writer },
@@ -1837,7 +1844,7 @@ static int64_t asset_object(struct cell* c, uint64_t handle) {
     return frozen_asset(c, handle);
 }
 
-static int64_t program_asset_install(struct cell* c, struct program_binary* p, uint64_t handle) {
+int64_t cell_program_asset_install(struct cell* c, struct program_binary* p, uint64_t handle) {
     int64_t asset = asset_object(c, handle);
     if (asset < 0)
         return asset;
@@ -1960,7 +1967,7 @@ static int64_t op_program_assets(struct cell* c, const struct sys_slot* s) {
         p->asset_error = (int32_t)status;
         return 0;
     }
-    return program_asset_install(c, p, s->c);
+    return cell_program_asset_install(c, p, s->c);
 }
 
 /* Init is stopped in this doorbell. Its READ handle pins the frozen bytes
@@ -1979,22 +1986,14 @@ static int64_t op_program_publish(struct cell* c, const struct sys_slot* s) {
         return frozen;
     struct program_binary p = { .object = (uint32_t)frozen - 1, .size = s->c };
     if (object_at(p.object)->owner != c->charged || p.size > SYS_PROGRAM_SIZE_MAX
-        || !program_read(&p) || memcmp(&want.key, &p.interface.key, sizeof want.key))
+        || !cell_program_read(&p) || memcmp(&want.key, &p.interface.key, sizeof want.key))
         return SYS_E_INVALID;
     const struct program_binary* old = program_find(want.key.code);
     if (old && (old->size != p.size || memcmp(&old->interface.key, &want.key, sizeof want.key)))
         return SYS_E_INVALID;
 
-    const uint8_t* bytes = object_at(p.object)->host;
-    const uint8_t* prior = old ? object_at(old->object)->host : NULL;
-    uint8_t        digest[32];
-    cell_handoff_off();
-    bedrock_unlock();
-    sha256(bytes, p.size, digest);
-    bool match = !memcmp(digest, want.binary, 32) && (!prior || !memcmp(prior, bytes, p.size));
-    bedrock_lock();
-
-    if (!match || object_at(p.object)->owner != c->charged || program_find(want.key.code) != old)
+    if (!program_verify(&p, want.binary, old) || object_at(p.object)->owner != c->charged
+        || program_find(want.key.code) != old)
         return SYS_E_INVALID;
     if (old)
         return old - programs;
@@ -2003,7 +2002,7 @@ static int64_t op_program_publish(struct cell* c, const struct sys_slot* s) {
     if (!!s->e != !!p.asset_table)
         return SYS_E_INVALID;
     if (s->e) {
-        int64_t r = program_asset_install(c, &p, s->e);
+        int64_t r = cell_program_asset_install(c, &p, s->e);
         if (r < 0)
             return r;
     }
@@ -2050,17 +2049,33 @@ static int64_t spawn_endpoints(
     return (int64_t)n;
 }
 
-/* Validate the catalog key, bindings, name and presence of an argument.
+/* Validate the prepared or boot entry, bindings, name and presence of an argument.
  * op_cell_spawn checks the actual value for children and roots alike. */
 static int64_t child_read(
-    struct cell* c, const struct sys_cell_spawn* a, char* word, struct cell_spawn* d) {
-    if (a->flags || a->binary || a->size || a->assets || a->sync.handle || a->heap || a->store
+    struct cell*                 c,
+    const struct sys_cell_spawn* a,
+    char*                        word,
+    struct cell_spawn*           d,
+    struct program_binary*       selected) {
+    if (a->flags || a->size || a->assets || a->sync.handle || a->heap || a->store
         || a->spawn_root[0] || a->spawn_root[1] || a->slot != SYS_CELL_ANY || a->ram_share)
     {
         return SYS_E_RIGHTS;
     }
-    const struct program_binary* p = program_find(a->key.code);
-    if (!p || memcmp(p->interface.key.boot, a->key.boot, sizeof a->key.boot))
+    const struct program_binary* p;
+    uint32_t                     entry = 0;
+    if (a->binary || c->program) {
+        int64_t found = program_lookup(c, a, selected);
+        if (found < 0)
+            return found;
+        entry = (uint32_t)found + 1;
+        p = selected;
+    } else {
+        p = program_find(a->key.code);
+        if (!p)
+            return SYS_E_NO_PROGRAM;
+    }
+    if (memcmp(p->interface.key.boot, a->key.boot, sizeof a->key.boot))
         return SYS_E_INVALID;
     if (p->asset_table && !p->assets)
         return p->asset_error ? p->asset_error : SYS_E_RIGHTS;
@@ -2088,7 +2103,10 @@ static int64_t child_read(
         || a->sync.disposition || !!a->payload != !!p->interface.direction)
         return SYS_E_INVALID;
     d->entry = (struct cell_entry){
-        .bindings = access.reads & ~1u, .one_writer = !!(access.writes & 1u), .program = p
+        .bindings = access.reads & ~1u,
+        .one_writer = !!(access.writes & 1u),
+        .program = p,
+        .selected = entry
     };
     return 0;
 }
@@ -2224,6 +2242,11 @@ static int64_t spawn_argument(
     if (n < 0)
         return n;
     for (int64_t i = 0; i < n; i++) {
+        /* The exact Program is borrowed, even on success. A distinct
+         * handle to the same entry may travel as part of the argument. */
+        if (!a->instance && a->binary
+            && sent[i] == cap_lookup(&c->caps, a->binary, SYS_OBJ_PROGRAM))
+            return SYS_E_INVALID;
         /* A root has its own share. Never transfer a Space charge across shares
          * or consume a handle also used by the admission itself. */
         if (caps[i].claim.handle || (d->sync && caps[i].object == d->sync->object)
@@ -2277,7 +2300,9 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s, uint64_t*
     struct msg_cap    caps[SYS_MSG_CAPS + 1];
     struct cell_spawn d;
     memset(&d, 0, sizeof d);
-    int64_t n = a.instance == 0 ? child_read(c, &a, word, &d) : root_read(c, &a, sent, caps, &d);
+    struct program_binary selected;
+    int64_t               n =
+        a.instance == 0 ? child_read(c, &a, word, &d, &selected) : root_read(c, &a, sent, caps, &d);
     if (n < 0) {
         return n;
     }
@@ -2833,6 +2858,8 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_INPUT_WRITE:      return op_input_write(c, s);
         case SYS_OP_PROGRAM_RESOLVE:  return op_program_resolve(c, s);
         case SYS_OP_PROGRAM_PUBLISH:  return op_program_publish(c, s);
+        case SYS_OP_PROGRAM_IMAGE:
+        case SYS_OP_PROGRAM_SELECT:   return op_program_prepare(c, s);
         case SYS_OP_PROGRAM_ASSETS:   return op_program_assets(c, s);
         case SYS_OP_ASSETS_BIND:      return op_assets_bind(c, s);
         case SYS_OP_ASSET_OPEN:       return op_asset_open(c, s);
@@ -2869,8 +2896,8 @@ static void serve_range(struct cell* c, uint32_t n) {
         if (c->borrower != NULL
             && (s.op == SYS_OP_WRITE || s.op == SYS_OP_EXIT || s.op == SYS_OP_PANIC
                 || s.op == SYS_OP_INSTANCE_HALT || s.op == SYS_OP_PROGRAM_PUBLISH
-                || s.op == SYS_OP_MEM_CREATE || s.op == SYS_OP_CELL_FORK
-                || s.op == SYS_OP_CELL_SPAWN))
+                || s.op == SYS_OP_PROGRAM_IMAGE || s.op == SYS_OP_MEM_CREATE
+                || s.op == SYS_OP_CELL_FORK || s.op == SYS_OP_CELL_SPAWN))
         {
             c->owner_slots = n - i;
             lend_end(c->borrower);

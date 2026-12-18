@@ -626,8 +626,12 @@ cell exit can then reclaim the abandoned queues.
 
 Memory addresses advance through a 256 GiB window. Repeated clone, map
 and drop eventually exhaust that address range, including alignment.
-A receiving cell with too few capability slots ends. The queued message
-remains available to another taker or is discarded on close.
+A receiving cell with too few capability slots for an ordinary message
+ends. The queued message remains available to another taker or is
+discarded on close. The private `PROGRAM_RESOLVE` reply has a single
+receiver. If the Program no longer fits at delivery, Bedrock releases it
+and delivers the negative `SYS_E_FULL` status alone. The caller can drop
+the endpoint and finish the refused spawn.
 
 A Space capability is one object's entry of its holder's share of memory
 (cell/sys.h, `SYS_MEMORY_SIZE_MAX`), the sender's while a message carries
@@ -1265,7 +1269,7 @@ Decision 5 tracks the change to receiving.
     the cell, and the runtime checks its pushed pulls' results at the
     doorbell's return and asserts a `WAIT`'s result.
 18. **A message may not carry a capability to the endpoint it lands at**
-    (section 3), and **a receiver with no room for a message's capabilities
+    (section 3), and **a receiver with no room for an ordinary message's capabilities
     ends as a cell, not as the run** (section 5). With them: a cycle the
     first rule does not reach, two Channels each holding the other's
     last RECV, is collected where a cell ends, by a walk from the cells'

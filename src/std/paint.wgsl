@@ -1,3 +1,4 @@
+const CORNER_REACH = 1.308;
 struct Round {
     rect: vec4f,
     radii: vec4f,
@@ -21,10 +22,25 @@ struct Quad {
     @location(5) @interpolate(flat) limit: vec4f,
     @location(6) @interpolate(flat) kind: vec4u,
 };
+// A clip cannot cut this quad if it is inside the rectangle and
+// between the corners on either axis. Leave a pixel for partial
+// coverage and rounding. Use the whole raster quad, including blur.
+fn clipForQuad(id: u32, bounds: vec4f) -> u32 {
+    if (id == 0u) { return 0u; }
+    let c = screen.rounds[id - 1u];
+    let edges = c.rect * screen.scale;
+    let gap = min(bounds.xy - edges.xy, edges.zw - bounds.zw);
+    let r = max(max(c.radii.x, c.radii.y), max(c.radii.z, c.radii.w)) * screen.scale;
+    if (min(gap.x, gap.y) >= 1.0 && max(gap.x, gap.y) >= 1.0 + CORNER_REACH * r) {
+        return 0u;
+    }
+    return id;
+}
 @vertex
 fn vs(@builtin(vertex_index) v: u32, @location(0) rect: vec4f, @location(1) box: vec4f, @location(2) radii: vec4f, @location(3) colors: vec4u, @location(4) params: vec4f, @location(5) source: vec4f, @location(6) limit: vec4f, @location(7) kind: vec4u) -> Quad {
-    let x = (select(rect.x, rect.z, v == 1u || v == 4u || v == 5u) - screen.origin.x) * screen.scale;
-    let y = (select(rect.y, rect.w, v == 2u || v == 3u || v == 5u) - screen.origin.y) * screen.scale;
+    let local = (rect - screen.origin.xyxy) * screen.scale;
+    let x = select(local.x, local.z, v == 1u || v == 4u || v == 5u);
+    let y = select(local.y, local.w, v == 2u || v == 3u || v == 5u);
     var q: Quad;
     q.position = vec4f(x / screen.size.x * 2.0 - 1.0, 1.0 - y / screen.size.y * 2.0, 0.0, 1.0);
     q.box = box;
@@ -34,6 +50,12 @@ fn vs(@builtin(vertex_index) v: u32, @location(0) rect: vec4f, @location(1) box:
     q.source = source;
     q.limit = limit;
     q.kind = kind;
+    if (kind.y != 0u) {
+        let bounds = local + (screen.origin * screen.scale).xyxy;
+        let inner = clipForQuad(kind.y & 255u, bounds);
+        let outer = clipForQuad(kind.y >> 8u, bounds);
+        q.kind.y = select(inner | (outer << 8u), outer, inner == 0u);
+    }
     return q;
 }
 fn under(a: f32, b: f32, r: f32) -> f32 {
@@ -48,9 +70,72 @@ fn inside(lo: vec2f, hi: vec2f, r: f32) -> f32 {
     let b = clamp(sqrt(max((r - lo.y) * (r + lo.y), 0.0)), lo.x, hi.x);
     return (hi.y - lo.y) * (a - lo.x) + under(a, b, r) - lo.y * (b - a);
 }
+// Each end of a side gets room in proportion to its radius. A side
+// filled by its two radii has no straight edge to ease into.
+fn reach(size: vec2f, r: vec4f, i: u32) -> vec2f {
+    let other = vec2f(r[i ^ 1u], r[i ^ 3u]);
+    // Subtracting rounded edges can leave a few ulps of space on a disc.
+    let room = size / (other + vec2f(r[i]));
+    return r[i] * select(min(room, vec2f(CORNER_REACH)), vec2f(1.0), room <= vec2f(1.000001));
+}
+// The shoulder A-B-C meets the middle quadratic C-D-C.yx tangentially
+// at C on BD. Choose D so the midpoint is on the circle at 45 degrees.
+// Now either half can shorten independently or become an exact arc.
+struct Corner {
+    a: vec2f,
+    b: vec2f,
+    c: vec2f,
+    d: vec2f,
+};
+fn corner(r: f32, span: f32) -> Corner {
+    let f = clamp((span - r) / ((CORNER_REACH - 1.0) * r), 0.0, 1.0);
+    let b = vec2f(r * mix(0.733325, 0.7632, f), 0.0);
+    let j = mix(0.498416, 0.4163, f);
+    let d = vec2f((1.1715728753 * r - b.x * (1.0 - j)) / (2.0 + 2.0 * j));
+    return Corner(vec2f(span, 0.0), b, mix(b, d, j), d);
+}
+// Area left of the quadratic, traversed down and left. The pixel
+// starts with full rows, then a trapezoid under the clipped chord
+// plus the signed area between chord and curve, cubic in the span.
+fn quadCut(lo: vec2f, hi: vec2f, a: vec2f, b: vec2f, c: vec2f) -> f32 {
+    let top = max(lo.y, a.y);
+    let bottom = min(hi.y, c.y);
+    if (bottom <= top || lo.x >= a.x) { return 0.0; }
+    let width = hi.x - lo.x;
+    if (hi.x <= c.x) { return width * (bottom - top); }
+    let t0 = parameter(a.y, b.y, c.y, top);
+    let t1 = parameter(a.y, b.y, c.y, bottom);
+    let u = parameter(a.x, b.x, c.x, hi.x);
+    let v = parameter(a.x, b.x, c.x, lo.x);
+    if (t0 >= v) { return 0.0; }
+    if (t1 <= u) { return width * (bottom - top); }
+    let l = max(t0, u);
+    let h = min(t1, v);
+    let p = mix(mix(a, b, l), mix(b, c, l), l);
+    let q = mix(mix(a, b, h), mix(b, c, h), h);
+    let dt = h - l;
+    let bow = (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x);
+    return width * (p.y-top) + ((p.x-lo.x)+(q.x-lo.x)) * 0.5 * (q.y-p.y)
+         + bow * (dt*dt*dt / 3.0);
+}
+// The notch outside the curve consists of a square up to the
+// diagonal point and two wings. Here x runs along one side.
+fn wing(lo: vec2f, hi: vec2f, r: f32, span: f32, peak: f32) -> f32 {
+    if (lo.x >= span || hi.x <= peak || lo.y >= peak) { return 0.0; }
+    let a = vec2f(max(lo.x, peak), lo.y);
+    let b = min(hi, vec2f(span, peak));
+    if (span <= r) {
+        return (b.x-a.x)*(b.y-a.y) - inside(vec2f(r)-b, vec2f(r)-a, r);
+    }
+    let q = corner(r, span);
+    // Both chords lie outside the notch.
+    if (a.y * (span-q.c.x) >= q.c.y * (span-a.x) && a.x+a.y >= q.c.x+q.c.y) { return 0.0; }
+    return quadCut(a, b, q.a, q.b, q.c)
+         + quadCut(a, b, q.c, (q.c + q.d) * 0.5, vec2f(peak));
+}
 // Edges relative to the pixel centre retain coverage at either end of a wide box.
 fn cover(edges: vec4f, radii: vec4f) -> f32 {
-    let half = (edges.zw - edges.xy) * 0.5;
+    let size = edges.zw - edges.xy;
     let lo = max(vec2f(-0.5), edges.xy);
     let hi = min(vec2f(0.5), edges.zw);
     if (hi.x <= lo.x || hi.y <= lo.y) {
@@ -60,21 +145,25 @@ fn cover(edges: vec4f, radii: vec4f) -> f32 {
     if (all(radii <= vec4f(0.0))) {
         return area;
     }
+    let clipped = min(radii, vec4f(0.5 * min(size.x, size.y)));
+    let largest = max(max(clipped.x, clipped.y), max(clipped.z, clipped.w));
+    let gap = min(lo - edges.xy, edges.zw - hi);
+    if (max(gap.x, gap.y) >= CORNER_REACH * largest) { return area; }
     for (var i = 0u; i < 4u; i++) {
-        let r = min(radii[i], min(half.x, half.y));
-        if (r <= 0.0) {
-            continue;
-        }
+        let r = clipped[i];
+        if (r <= 0.0) { continue; }
         let s = vec2f(select(-1.0, 1.0, i == 1u || i == 2u), select(-1.0, 1.0, i >= 2u));
-        let c = select(edges.xy, edges.zw, s > vec2f(0.0)) - s * r;
-        let u = (lo - c) * s;
-        let v = (hi - c) * s;
-        let near = max(min(u, v), vec2f(0.0));
-        let far = min(max(u, v), vec2f(r));
-        if (far.x <= near.x || far.y <= near.y) {
-            continue;
-        }
-        area -= (far.x - near.x) * (far.y - near.y) - inside(near, far, r);
+        let vertex = select(edges.xy, edges.zw, s > vec2f(0.0));
+        let u = (vertex - lo) * s;
+        let v = (vertex - hi) * s;
+        let near = min(u, v);
+        if (max(near.x, near.y) >= CORNER_REACH * r) { continue; }
+        let far = max(u, v);
+        let span = reach(size, clipped, i);
+        let peak = r * 0.2928932188;
+        let core = max(min(far, vec2f(peak)) - near, vec2f(0.0));
+        area -= core.x * core.y + wing(near, far, r, span.x, peak)
+                              + wing(near.yx, far.yx, r, span.y, peak);
     }
     return clamp(area, 0.0, 1.0);
 }
@@ -84,17 +173,30 @@ fn erf(x: f32) -> f32 {
     let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
     return sign(x) * y;
 }
-fn notch(a: f32, d: f32, r: f32, s: f32, k: f32) -> f32 {
-    if (a < -3.5 * s || a > r + 3.5 * s) {
+// Height of the notch on the half past the diagonal, for shadow samples.
+fn notchHeight(t: f32, q: Corner) -> f32 {
+    let shoulder = t >= q.c.x;
+    let a = select(q.c, q.a, shoulder);
+    let b = select(q.d, q.b, shoulder);
+    let c = select(q.c.yx, q.c, shoulder);
+    // t is already in the decreasing x interval of this segment.
+    let dx = a.x - t;
+    let slope = a.x - b.x;
+    let u = dx / (slope + sqrt(max(0.0, slope*slope - dx*(a.x - 2.0*b.x + c.x))));
+    return evaluate(a.y, b.y, c.y, u);
+}
+fn notch(a: f32, d: f32, r: f32, span: f32, s: f32, k: f32) -> f32 {
+    let peak = r * 0.2928932188;
+    if (a < -3.5 * s || a > peak + 3.5 * s) {
         return 0.0;
     }
     let t0 = max(d - 3.5 * s, 0.0);
-    let t1 = min(d + 3.5 * s, r);
+    let t1 = min(d + 3.5 * s, span);
     if (t1 <= t0) {
         return 0.0;
     }
+    let q = corner(r, span);
     var gl = array<vec2f, 5>(vec2f(-0.9061798459, 0.2369268851), vec2f(-0.5384693101, 0.4786286705), vec2f(0.0, 0.5688888889), vec2f(0.5384693101, 0.4786286705), vec2f(0.9061798459, 0.2369268851));
-    let peak = r * 0.2928932188;
     var cut = array<f32, 4>(t0, clamp(min(d, peak), t0, t1), clamp(max(d, peak), t0, t1), t1);
     let base = erf(-a * k);
     var sum = 0.0;
@@ -107,7 +209,11 @@ fn notch(a: f32, d: f32, r: f32, s: f32, k: f32) -> f32 {
         var acc = 0.0;
         for (var i = 0u; i < 5u; i++) {
             let t = lo + (hi - lo) * (gl[i].x + 1.0) * 0.5;
-            let m = select(r - sqrt(max(r * r - (r - t) * (r - t), 0.0)), t, t < peak);
+            var m = t;
+            if (lo >= peak) {
+                if (r >= span) { m = r - sqrt(max((2.0*r-t)*t, 0.0)); }
+                else { m = notchHeight(t, q); }
+            }
             let e = (t - d) * k;
             acc += gl[i].y * exp(-e * e) * (erf((m - a) * k) - base);
         }
@@ -116,26 +222,35 @@ fn notch(a: f32, d: f32, r: f32, s: f32, k: f32) -> f32 {
     return sum * k * 0.1410473959;
 }
 fn blurred(edges: vec4f, radii: vec4f, sigma: f32) -> f32 {
-    let half = (edges.zw - edges.xy) * 0.5;
+    let size = edges.zw - edges.xy;
     let s = sqrt(sigma * sigma + 0.0833333333);
     let k = 0.7071067812 / s;
-    let r = min(radii, vec4f(min(half.x, half.y)));
+    let limit = 0.5 * min(size.x, size.y);
+    let r = min(radii, vec4f(limit));
     let left = -edges.x;
     let right = edges.z;
     let top = -edges.y;
     let bottom = edges.w;
     var v = 0.25 * (erf(left * k) + erf(right * k)) * (erf(top * k) + erf(bottom * k));
-    if (r.x > 0.0) {
-        v -= notch(left, top, r.x, s, k) + notch(top, left, r.x, s, k);
-    }
-    if (r.y > 0.0) {
-        v -= notch(right, top, r.y, s, k) + notch(top, right, r.y, s, k);
-    }
-    if (r.z > 0.0) {
-        v -= notch(right, bottom, r.z, s, k) + notch(bottom, right, r.z, s, k);
-    }
-    if (r.w > 0.0) {
-        v -= notch(left, bottom, r.w, s, k) + notch(bottom, left, r.w, s, k);
+    for (var i = 0u; i < 4u; i++) {
+        let radius = r[i];
+        if (radius <= 0.0) { continue; }
+        let p = vec2f(select(left, right, i == 1u || i == 2u), select(top, bottom, i >= 2u));
+        if (max(p.x, p.y) > CORNER_REACH * radius + 3.5 * s || min(p.x, p.y) > 0.2928932188 * radius + 3.5 * s) {
+            continue;
+        }
+        let span = reach(size, r, i);
+        // For a broad blur, integrate the full notch with three weighted
+        // samples matching its area, centroid and second moments. Positions
+        // are in radii, weights in squared radii divided by pi.
+        if (radius <= s && all(span >= vec2f(CORNER_REACH * radius))) {
+            let t = radius * k;
+            let x = p.x*k - t*vec3f(0.15050584, 0.63500136, 0.05775793);
+            let y = p.y*k - t*vec3f(0.15050584, 0.05775793, 0.63500136);
+            v -= t*t * dot(vec3f(0.041093424, 0.015401748, 0.015401748), exp(-(x*x+y*y)));
+        } else {
+            v -= notch(p.y, p.x, radius, span.x, s, k) + notch(p.x, p.y, radius, span.y, s, k);
+        }
     }
     return clamp(v, 0.0, 1.0);
 }
@@ -236,12 +351,12 @@ fn shaded(q: Quad, fill: vec4f) -> vec4f {
         let edges = q.box - pos.xyxy;
         let cov = cover(edges, q.radii * scale);
         let width = q.params.x * scale;
-        var inner = cov;
+        v = paint * cov;
         if (width > 0.0) {
-            inner = min(cov, cover(edges + vec4f(width, width, -width, -width), max(q.radii * scale - vec4f(width), vec4f(0.0))));
+            let inner = min(cov, cover(edges + vec4f(width, width, -width, -width), max(q.radii * scale - vec4f(width), vec4f(0.0))));
+            let edge = unpackInk(q.colors.zw);
+            v = (edge + paint * (1.0 - edge.a)) * (cov - inner) + paint * inner;
         }
-        let edge = unpackInk(q.colors.zw);
-        v = (edge + paint * (1.0 - edge.a)) * (cov - inner) + paint * inner;
     }
     var inside = q.kind.y;
     for (var j = 0u; j < 2u && inside != 0u; j++) {
@@ -266,7 +381,15 @@ fn ink(q: Quad) -> vec4f {
 }
 @fragment
 fn fs(q: Quad) -> @location(0) vec4f {
-    return shaded(q, ink(q));
+    let fill = ink(q);
+    // Plain fills need only the pixel's intersection with the rectangle.
+    if (q.kind.x == 0u && q.kind.y == 0u && q.params.x <= 0.0 &&
+        q.params.y <= 0.0 && all(q.radii <= vec4f(0.0))) {
+        let edges = q.box - (q.position.xy + screen.origin * screen.scale).xyxy;
+        let extent = max(min(edges.zw, vec2f(0.5)) - max(edges.xy, vec2f(-0.5)), vec2f(0.0));
+        return fill * (extent.x * extent.y) * (1.0 - q.params.z);
+    }
+    return shaded(q, fill);
 }
 // The EDR drawable and the inspector consume premultiplied linear P3.
 @fragment

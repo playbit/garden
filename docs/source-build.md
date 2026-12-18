@@ -332,10 +332,6 @@ later collected. The ordinary start checks still apply.
 
 ## Where A8g and G2 meet
 
-This is the current protocol. [G4](source_plan.md#retiring-the-executable-catalog)
-will pass a [verified reference](system.md#executable-lifetime) from
-preparation to spawn while retaining the authenticated build cache.
-
 A8g's `prog=<binary>` publishes a target on a test boot. Bedrock
 copies the binary into private Memory, validates its `GRNPRG4` trailer
 and refuses duplicate code hashes. A child's `CELL_SPAWN` resolves the
@@ -345,14 +341,40 @@ selected binary and the caller's capabilities.
 Publishing a target requires the boot operator's authority.
 [Lookup and admission](source.md#11-finding-programs)
 
-**Runtime publication.** Init looks up (P, T) under the active toolchain
-and asks the source cell to build on a miss. Init alone may supply a
-verified result to the running Bedrock. Pass an immutable copy and
-the expected P, argument digest and B. Bedrock checks the copy
-against these values before making it available to spawn. A preloaded
-dependency, a cache hit and a trusted build all use A8g's admission
-checks. For a dynamic pin, resolve a miss while the spawning coroutine waits on its private reply. Sibling coroutines keep running.
-The G caller drops the offered end upon final refusal.
+**Managed spawn.** G evaluates the target and argument once and tries
+`CELL_SPAWN`. A selected caller can start only a reachable entry by P.
+Absence is final. [Explicit preparation](system.md#preparing-and-starting-software)
+obtains additional software before admission.
+
+**Temporary legacy path.** An unselected caller can use a boot entry.
+Only a bare miss there (`SYS_E_NO_PROGRAM`) lets the coroutine wait on a private
+`PROGRAM_RESOLVE` reply. The request must name `SYS_OBJ_PROGRAM` as its
+result kind. Bedrock refuses a status-only request before allocating
+a reply endpoint. Siblings keep running. G rebuilds the message
+from the saved value on resumption and drops the offered end on final refusal.
+
+Init authenticates each (P, T) row and builds missing programs with
+Source. It uses the [staging work list](../apps/init_build.h) to map
+direct edges to indexes. For each exact B, `PROGRAM_IMAGE` returns a live
+Image or asks init to supply frozen bytes and assets. On a miss Bedrock
+checks the digest, executable and resource layout and takes its own hold
+on the pool object. Init releases the pool slot when it has no other user.
+`PROGRAM_SELECT` checks the root key including the boot type and returns
+a [prepared entry](system.md#executable-lifetime). Init drops the temporary
+Images and moves the Program into the reply. G passes it as the child's
+`binary` and drops it after the attempt. Remove the retry, private reply
+and runtime wait with the [last legacy caller](source_plan.md#retiring-the-executable-catalog).
+
+**Transferring an entry.** A Program has READ and TRANSFER. Move it over
+an ordinary Channel or in a startup argument. The sender can strip
+TRANSFER to prevent forwarding. There is no DUPLICATE. A queued message
+owns the reference until delivery or discard. Starting borrows the handle.
+Supply the selected P and the expected structural boot type. A mismatch
+fails even if another entry matches. Admission cannot move that same
+handle in the argument. A refusal leaves all handles with the caller.
+On success the child acquires the entry and takes the argument under
+the caller's share and name chain. The preparation service never needs
+the argument grants.
 
 **C content edges in a source slot.** A checked `binary` expression
 contributes a BUILD_CONTENT edge at the same point as a `prog` reference
@@ -364,31 +386,28 @@ on a later boot. The compiler grant requires fresh verification on that
 boot. Only G targets with checked trailers enter Bedrock's child-spawn
 catalog.
 
-**Catalog lifetime.** A caller supplies P and the expected boot type.
-Init selects T internally. Each boot has one
-active toolchain and one immutable binding per code hash. Publishing the
-same interface and B is idempotent. A different interface or B under a
-bound P is a conflict. Keep the first verified executable even when
-equivalent generated C could yield another B. Report capacity exhaustion,
-pin live entries through collection and start a new catalog on toolchain
-change. A boot line may enroll eight targets. The combined catalog holds up to
-32 immutable targets until shutdown. The caller asks Bedrock to
-resolve a miss, waits on its own reply channel, then uses the ordinary
-`CELL_SPAWN` admission path. Init supplies the verified binary and any
-frozen blob Memory through `PROGRAM_PUBLISH`. A published image, including
-its trailer, is at most 4 MiB. The cache and direct starts can handle larger images.
+**Limits.** A managed selection can name 64 entries, one per bit in a
+direct index mask. Each executable including its trailer or content
+object fits in 4 MiB. The cache and direct starts can handle larger images.
+The boot line still enrolls up to eight targets. Boot publication through
+`PROGRAM_PUBLISH` retains up to 32 immutable targets until shutdown and
+rejects conflicting bindings for a code hash. Managed selections use
+charged objects outside those slots and can choose different B for one P.
+The [remaining boot work](source_plan.md#retiring-the-executable-catalog)
+removes that separate path.
 
 Init's READ handle pins the frozen image while its task is stopped.
 Only init can publish. The boot catalog holds any prior image until shutdown.
 Bedrock checks the interface and lengths under the lock, then releases it
-to hash the bytes and compare a duplicate in full. It checks ownership
-and the binding again before installing assets or exposing the entry.
+to hash a new Image or compare a duplicate boot publication in full.
+It checks ownership again before installing assets or exposing the entry.
+A managed hit reuses the live Image without hashing or releasing the lock.
 
 ```mermaid
 flowchart LR
   A[Check init and frozen image] -->|Pinned bytes| B[Hash and compare outside lock]
-  B -->|Reacquire lock| C[Check owner and binding]
-  C --> D[Return existing slot or install once]
+  B -->|Reacquire lock| C[Recheck owner and capacity]
+  C --> D[Install Image or finish boot publication]
 ```
 
 **Explicit source build.** `garden src build tests.hello.main` resolves
@@ -465,7 +484,7 @@ such a range still yields an empty slice. At most 60 distinct IDs fit.
 
 Programs with only complete image payloads share the image's frozen Memory.
 If the image lacks coverage, init can copy the program's entries from
-the retained catalog. Publication and independent start each need a sole
+the retained catalog. Image preparation, publication and independent start each need a sole
 holder. Otherwise init makes a blob table: one frozen page of Memory holding the
 eight-byte magic `GRNBLT1\0` and a u64 slot count, then for each slot in
 slot order an i64 record size and a u64 object index. For an untagged

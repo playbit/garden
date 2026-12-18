@@ -1,0 +1,162 @@
+--- a/bedrock/program.c
++++ b/bedrock/program.c
+@@ -6,6 +6,47 @@
+ #include "bedrock/mailbox.h"
+ #include "bedrock/mem.h"
+ #include "lib/sha256.h"
++
++#include "bedrock/print.h"
++
++static struct {
++    uint64_t sealed, hits, made, reused, bytes, peak, rows, max_rows;
++    uint64_t freed, tables, private_tables, walks, seal_ns, hit_ns, select_ns, longest;
++} meter;
++
++static void field(uint64_t value) {
++    print_str(BEDROCK_STDERR, " ");
++    print_u64(BEDROCK_STDERR, value);
++}
++
++void program_sample(void) {
++    if (!bedrock_init_cell)
++        return;
++    const struct share* share = cell_share(bedrock_init_cell);
++    print_str(BEDROCK_STDERR, "MANAGED");
++    field(meter.sealed);
++    field(meter.hits);
++    field(meter.made);
++    field(meter.reused);
++    field(meter.bytes);
++    field(meter.peak);
++    field(meter.rows);
++    field(meter.max_rows);
++    field(meter.freed);
++    field(meter.tables);
++    field(meter.private_tables);
++    field(meter.walks);
++    field(meter.seal_ns);
++    field(meter.hit_ns);
++    field(meter.select_ns);
++    field(meter.longest);
++    field(share->bytes);
++    field(share->objects);
++    field(bedrock_init_cell->caps.top - 1 - bedrock_init_cell->caps.free);
++    field(share_held(share));
++    field(objects_charge(1));
++    print_str(BEDROCK_STDERR, "\n");
++}
+
+ /* Index only live objects, by the first byte of B. One-based links.
+  * A digest bucket is a hint, never a choice by P. */
+@@ -86,6 +127,12 @@
+         .assets = p.assets,
+         .chain = *bucket
+     };
++    meter.sealed++;
++    meter.tables += p.assets != 0;
++    meter.private_tables += cell_asset_charged(p.assets) != NULL;
++    meter.bytes += object_memory_charge(mem);
++    if (meter.bytes > meter.peak)
++        meter.peak = meter.bytes;
+     *bucket = n + 1;
+     return cell_cap_give(c, n, SYS_RIGHT_READ);
+ }
+@@ -152,6 +199,10 @@
+ static uint32_t make_rows(struct cell* c, const struct sys_program_row rows[], uint32_t count) {
+     if (!objects_room(cell_share(c), count))
+         return 0;
++    meter.rows += count;
++    meter.made++;
++    if (meter.rows > meter.max_rows)
++        meter.max_rows = meter.rows;
+     uint32_t first = 0, *link = &first;
+     for (uint32_t i = 0; i < count; i++) {
+         uint32_t n = object_create_program(SYS_OBJ_PROGRAM, c->charged, cell_share(c));
+@@ -190,6 +241,8 @@
+         first = row(first)->chain;
+     if (!first)
+         first = make_rows(c, rows, count);
++    else
++        meter.reused++;
+     if (!first)
+         return SYS_E_FULL;
+     struct program_row* root = row(first);
+@@ -215,7 +268,20 @@
+         return SYS_E_RIGHTS;
+     if (cell_cap_reserve(c, 1) < 0)
+         return SYS_E_FULL;
+-    return s->op == SYS_OP_PROGRAM_IMAGE ? prepare_image(c, s) : select_program(c, s);
++    uint64_t start = bedrock_now_ns();
++    int64_t r = s->op == SYS_OP_PROGRAM_IMAGE ? prepare_image(c, s) : select_program(c, s);
++    uint64_t ns = bedrock_now_ns() - start;
++    if (ns > meter.longest)
++        meter.longest = ns;
++    if (s->op == SYS_OP_PROGRAM_SELECT)
++        meter.select_ns += ns;
++    else if (s->c)
++        meter.seal_ns += ns;
++    else if (r > 0) {
++        meter.hit_ns += ns;
++        meter.hits++;
++    }
++    return r;
+ }
+
+ /* An admitted child can only narrow a live owner's scope, so it already
+@@ -226,6 +292,7 @@
+         uint64_t direct[SYS_SELECTION_MAX];
+         for (uint32_t i = r->first; i; i = row(i)->next)
+             direct[row(i)->index] = row(i)->direct;
++        meter.walks++;
+         r->scope = reachable(direct, r->index);
+     }
+     object_hold(entry, SYS_RIGHT_READ);
+@@ -240,6 +307,8 @@
+     while (*link != ref) /* Bound: images in the bucket */
+         link = &image(*link)->chain;
+     *link = p->chain;
++    meter.freed++;
++    meter.bytes -= object_memory_charge(object_at(p->memory));
+     mailbox_release_memory(p->memory);
+     if (p->assets)
+         mailbox_release_memory(p->assets - 1);
+@@ -275,6 +344,7 @@
+         }
+         if (!live) {
+             (void)object_release(i - 1, SYS_RIGHT_READ);
++            meter.rows--;
+             object_free(i - 1, share_of(object_at(i - 1)->owner));
+         }
+         i = next;
+--- a/bedrock/inspect.c
++++ b/bedrock/inspect.c
+@@ -60,6 +60,9 @@
+     if (!bedrock_locked()) {
+         bedrock_die("bug: an inspection without the lock");
+     }
++    extern void program_sample(void);
++    if (!start)
++        program_sample();
+     if (size < sizeof(struct sys_inspect_cell)) {
+         return SYS_E_INVALID;
+     }
+--- a/tests/resource-launch.py
++++ b/tests/resource-launch.py
+@@ -170,9 +170,17 @@
+                 while marker not in (log := console.read_text(errors="replace")):
+                     assert "fault:" not in log and time.monotonic() < until, log[-1800:]
+                     time.sleep(.05)
++                garden("cells")
+                 if marker == "prepared reader waiting":
+                     garden("stop", "-w", "4", "2")
+                     assert "prepared reader recovered" not in console.read_text(errors="replace")
++            time.sleep(.3)
++            garden("cells")
++            samples = [list(map(int, line.split()[1:])) for line in console.read_text().splitlines()
++                       if line.startswith("MANAGED ")]
++            assert any(v[6] == 2 and v[10] == 1 for v in samples)
++            assert samples[-1][4] == samples[-1][6] == 0 and samples[-1][8] == 2
++            print("asset ownership", samples[-6:])
+             garden("halt")
+             boot("prog0=/garden/" + str(kid.relative_to(ROOT)))
+             ran("load", parent)
