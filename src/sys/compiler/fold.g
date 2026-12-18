@@ -358,7 +358,7 @@ type Demand = rec member u32, depth int, action Action
 
 -- A call needs the signature before its arguments.
 -- Its body joins the queue after the argument calls.
-fn check t ref types.Table, s ref types.Source, edges slice bind.Edge = {
+fn check t ref types.Table, s ref types.Source, edges slice bind.Edge, args slice bind.Argument = {
   var bodies = buffer u32
   var cursor = 0
   var work = buffer Demand
@@ -418,6 +418,14 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge = {
         cursor = cursor + 1
       }
       let parent = s.definitions[index]
+      for j in int parent.first_arg..int parent.end_arg {
+        let arg = args[j]
+        if s.definitions[int arg.function].printed & arg.parameter != 0 then {
+          let job = Demand { arg.printer, 0, Body }
+          if top == work.len then push work job else work[top] = job
+          top = top + 1
+        }
+      }
       var i = parent.count
       while i > 0 {
         i = i - 1
@@ -433,6 +441,7 @@ fn check t ref types.Table, s ref types.Source, edges slice bind.Edge = {
         let edge = edges[int parent.edge + int slot.written]
         if edge.roles & (resolve.LIVE | resolve.PROGRAM) == 0 then continue
         let kind = s.nodes[int s.definitions[int edge.target].node].kind
+        if kind == parse.Function && edge.roles & (resolve.CALLED | resolve.PROGRAM) == 0 then continue
         if kind != parse.Function && edge.roles & resolve.LIVE == 0 then continue
         let job = Demand { edge.target, depth, (if kind == parse.Function then Signature else Check) }
         if top == work.len then push work job else work[top] = job
