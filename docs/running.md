@@ -72,7 +72,10 @@ runs on GitHub-hosted macOS when its inputs change.
 To run Tests on `mbm1` or `mb-air-m3`, choose **secondary** under **Runner
 pool** in the manual workflow, or run
 `gh workflow run tests.yml --ref main -f pool=secondary`. The default
-**primary** pool uses the two slots on `pbmini2`.
+**primary** pool uses the two slots on `pbmini2`. Each slot runs the host
+tests with `gmake -j5` and limits each parallel group in `lang/test.sh` to
+five workers. That leaves room on the 14-core Mac for a four-vCPU Garden
+VM. Make and the script count workers independently.
 Run `gmake test-lang-docs` locally to check the G examples in
 `docs/lang.md`, or `gmake test` on a virtualization-capable Mac for the
 guest tests.
@@ -193,8 +196,10 @@ _build/vzrun _build/linux/Image _build/initramfs.cpio \
 ```
 
 Read the console for the cell's exit and expected output. For hello, look
-for `hello from cell`, both timing lines and `exit 0`. A guest power-off
-alone gives the runner status zero. If the runner exits 3 before Bedrock asks
+for `hello from cell`, both timing lines and `exit 0`. A normal guest power-off
+returns zero once console output drains. The Mac runner returns 1 if it
+cannot close the console stream or drain it within ten seconds of power-off.
+If the runner exits 3 before Bedrock asks
 for the time, check the Mac log using the command in the [early boot
 diagnosis](vzrun.md#8-the-time-port).
 
@@ -418,8 +423,9 @@ an unrelated running cell. The compositor sends malformed readiness messages
 with a Memory attachment. The replicator holds the graphical client's heap
 during the restart to exercise a busy start and admission of other work.
 The test repeats the recovery with Home as the display owner on an offscreen
-Display. The restored Home must list the client whose heap was busy and
-route input to it. Both instances halt at the end.
+Display. It also holds Home’s own store busy so init must retry the
+prepared boot with its writer loan intact. The restored Home must list
+the client and route input to it. Each instance halts at the end.
 
 For Home, use its [sample and live runs](home.md#8-trying-it) and the
 [test input](../tests/home-live.input). When testing the agent service,
@@ -435,23 +441,37 @@ and a thread query during a 35-message namespace save.
 
 ### Use an installed development desktop
 
-After `gmake`, run `./run.sh dev installed`. Start with `GARDEN_PROFILE`
-unset for a separate profile in `~/.garden-dev-installed`, or set it to a
-new directory outside the checkout. Keep existing profiles on their
-current boot. This command does not import a previous development disk.
+```sh
+gmake
+./run.sh dev installed
+```
+
+Repeat the second command to reopen the same Garden. By default the
+profile is `~/.garden-dev-installed`, separate from `./run.sh dev`.
+For another fresh Garden, use a checkout without a `dev-installed`
+instance link and set `GARDEN_PROFILE` to a new directory outside it.
+Use the same directory on every launch. Keep existing profiles on their
+current boot.
 
 The first launch imports a copy of `src/`, starts `main` and `upstream`
-together, stages `sys.garden.main` and activates it. Setup waits for the
-desktop to confirm and the temporary VM to stop before publishing
-`disk.img`. Keep its private `build-cache.key` with it. The temporary
-installation reuses an existing key.
+together, stages `sys.garden.main` and activates it. The shipped root selects
+Home with [Drawings](#drawings-in-home). My Garden opens first. Choose
+**Show Home** in the top-left menu for the source browser and conversations.
+Setup waits for the desktop to confirm and the temporary VM to stop
+before publishing `disk.img`. Keep its private `build-cache.key` with it.
+The temporary installation reuses an existing key.
 
-Run the same command after a compatible rebuild. The installed system
-chooses what runs. Neither checkout changes nor edits to `main` or a
-draft select a new desktop. Use the [review and choice
-workflow](#boot-home-from-a-local-g-root) to change it. The shipped
-composition uses the external agent. An [optional model](#an-optional-model-on-the-installed-desktop)
-is a choice in the installed source. Both boots of this profile use 4096 MiB.
+Run the same command after a compatible rebuild. Existing installations
+keep their selected desktop, including earlier versions with plain Home.
+Checkout and installed Home share conversations, agent drafts, the source
+graph and the public filesystem. Returning to checkout leaves Personal
+in place. A profile explicitly using the separate Drawings grant keeps
+its own files on that grant.
+Editing the checkout, `main` or a draft leaves the selection alone.
+Use the [review and choice workflow](#boot-home-from-a-local-g-root)
+to change it. The shipped composition uses the external agent. See
+[local model availability](#an-optional-model-on-the-installed-desktop).
+Both boots of this profile use 4096 MiB.
 
 ```sh
 _build/garden roots -n dev-installed
@@ -473,6 +493,7 @@ never reinstalls over an existing disk. Only the link
 `python3 tests/dev-installed.py` exercises first launch, failure and
 retry, key reuse, unavailable compiler access and returning from the
 checkout. It uses a private copy of the runner and a disposable profile.
+See [installation and Personal timings](measurements/installed-drawings.md).
 
 ### Use the checkout desktop
 
@@ -764,10 +785,11 @@ The test rebuilds the image and runner manifest. Another VM starting
 during that rebuild can lose access to the compiler.
 It populates a disposable profile on the checkout boot before staging the
 desktop. A trial slot runs without the personal display or filesystem
-grants. Activation opens the original data. The test then selects an edited
+grants. Activation opens the selected workspace. The test then selects an edited
 entry, moves `main` again, saves a draft and checks two installed boots
-and a return to the checkout. The same selection runs first without
-the optional model's blob, then with it through Home recovery.
+and a return to the checkout. A hash alone cannot start a model.
+The test declares a small model dependency in the next selection and
+checks its GPU stream through Home recovery.
 
 **Keep existing profiles on `./run.sh dev`.** Use a compatible foundation,
 compiler grant and profile key throughout this exercise.
@@ -778,7 +800,7 @@ compiler grant and profile key throughout this exercise.
 | Source | Preserve commits, `upstream` and drafts from both boots. The selected build stays independent of edits. |
 | Independent program | The same counter reports 1, 2 and 3 under `visits` and independently 1 and 2 under `other`. |
 | Files | Read a checkout blob outside the retained catalog and return with a second blob written on the installed desktop. |
-| [Drawings](#drawings-in-home) | A separate test selects `prog home.drawings.session` in the same root and compares the canvas pixels in both directions. |
+| [Drawings](#drawings-in-home) | The separate compatibility test reopens a packaged drawing with an installed choice that explicitly selects the Drawings grant, then returns. |
 
 The installed desktop starts the vault and lets Home request disposable
 previews and suggest a commit. The verified operator retains named starts.
@@ -838,7 +860,7 @@ else
 fi
 ```
 
-In Home, open Source and select `sys.garden.main`. Inspect `#gateway`
+Choose **Show Home**, open Source and select `sys.garden.main`. Inspect `#gateway`
 under This instance to see its read-only Instance. Use `garden tree`
 or `garden shot -f "_build/$name.png"` after presentation. On a later
 launch use just `garden boot background=1 service=0 network=0` with
@@ -931,9 +953,11 @@ exit, a stale reply, failed replacement and exit before boot readiness. Add
 `--native` to [verify the clipboard device](clipboard.md) with an isolated
 pasteboard. `python3 tests/boot-source.py` exercises
 compiler-free restart and fallback to good. Run `python3 tests/boot-assets.py`
-to stage a root whose child needs a new public blob. It builds a disposable
-archive without the compiler or system catalog, forces collection, returns
-offline and removes the retained catalog on a copy to check refusal.
+to stage a root and child that share a font. Only the child needs the
+panel blob. The test changes icon ink and a Unicode line class independently.
+After collection, both first cells boot with a loader that omits the compiler
+and system catalog. The test checks G fallback to good, C return to previous
+and refusal after removing a retained catalog on a disposable copy.
 
 ### Boot a shared G system
 
@@ -1328,7 +1352,6 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
 | Pooled mailbox storage | `./run.sh incognito=1 _build/tests/io_pool.bin` fills two depth-eight Channels before reading either, then times 16-byte and 4,000-byte messages with one active queue and all 256 buffers plus 128 pending slots occupied. Finally fills every position at depth 16. [Method](measurements/pooled-io.md) |
-| Short and full mailbox records | Build with `tools/build-app.sh tests.mail_prefix.main` and run `./run.sh incognito=1 _build/tests/mail_prefix.g.bin`. The test spawns its own peer, receives a queued short record with its channel grant, checks the full record and rejects invalid lengths and missing grants. [Test](../src/tests/mail_prefix.g) |
 | Prefetched mailbox bytes | Run `./run.sh _build/tests/mail_prefetch.g.bin`. A full 16-message reservation and a queued 4 KiB reply carrying Memory coexist in either acquisition order. The final reader releases its window even if a writer survives. [Test](../src/tests/mail_prefetch.g) |
 | Mailbox grants and select readiness | Run `./run.sh incognito=1 _build/tests/mail_grants.g.bin _build/tests/mail_grants.bin`. A Memory grant wakes another coroutine before the polled value. Six raw Mailboxes arrive with queued messages that are read, dropped or forwarded. A reader inside a waiting message receives both queued values in order. A SEND-only grant used as a reader stays closed across forwarding. A duplex grant used only as a writer releases its early reverse attachment. Dropping another unopened Mailbox closes the nested attachment. One prefetch takes 16 queued 4,000-byte messages in order. The peer fills the queue again before the next receive, and the original handle reads the second batch. Empty byte and packet polls and refused prefetches through duplicate handles preserve the parked reader's byte 73. A separate reader can still prefetch 16 and receive byte 74. After a reader drops, an unopened duplicate receives byte 75 and its Memory. Sixteen parked clones and a duplicate then receive 17 distinct bytes. [G recipient](../src/tests/mail_grants.g) · [C peer](../tests/mail_grants.c) |
 | Batched mailbox sends | Run `./run.sh _build/tests/mail_batch.g.bin`. The peer checks ordering. The sender checks each buffered, pending, full and closed result. [Test](../src/tests/mail_batch.g) |
@@ -1408,7 +1431,9 @@ python3 -Bu tests/source-runtime.py
    for both ordinary identities and borrowed Program handles.
    The [browser test](web.md#compiling-in-the-browser) exercises
    the web compiler in Chromium.
-5. Exercise the isolated Source build protocol with the native compiler,
+5. Compare the host and native probe on direct requirements, including
+   equal program and binary digests and a comment edit under `sourceof`.
+   Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
    Both tests use disposable profiles.
 
@@ -1523,47 +1548,61 @@ for a keyboard and pointer walkthrough with screenshots. The walkthrough
 moves `main`, opens the saved program from a drawing, then edits
 `sketch.client.radius` in a private branch. It checks the starting hash,
 switches windows mid-edit and verifies the two definitions separately.
-The ordinary offline guest has no font origin. **Keep Offline** must report the missing
-assets and leave the open drawing alone. To test successful installation
-through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)
+It runs the private pen beside the open drawing, draws in the trial,
+discards it and compares the original pixels. In a second trial it draws
+on both pages and moves the branch again. It cancels one review, adopts
+the tested pen, then reopens through an alias and compares every pixel
+with the latest original. It sets the tested pen as the default, restarts,
+creates a drawing, reverts to Original and reopens the new drawing to
+verify its saved revision. Use a normal boot with
+the build port for trials. Preloading programs with `prog0=` disables
+preparation on the Mac runner.
+The disconnected test guest has no font origin. **Keep Offline** must
+report the missing assets and leave the open drawing alone. To test
+successful installation through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)
 with both fonts and pass `--offline-origin _build/installed-blobs/fs.g.bin`
 to the same script. Both runs check that removing the program updates
 all drawings using that revision.
 
-To use it yourself, choose a fresh instance name. Seed Source once from this
-checkout and keep the same instance disk.
+**Try a private pen**
 
-```sh
-drawings() { op=$1; shift; _build/garden "$op" -n mydrawings "$@"; }
-tree=$(mktemp -d)
-cp -R src/prelude.g src/std.g src/std src/sys.g src/sys src/sketch.g src/sketch "$tree/"
-drawings boot offscreen=1 network=0 service=0 gateway=0 source=1 \
-  _build/apps/gateway.g.bin _build/apps/source.bin
-drawings src import "$tree"
-drawings halt
-```
+Use the [installed desktop](#use-an-installed-development-desktop).
+On a fresh profile, wait for **Your first drawing** in My Garden.
+Open **Personal** in the sidebar. Home starts its private filesystem as
+the named child `files`. The installed selection includes that program
+and its assets.
 
-Start Home with the following command each time. Leave out all `progN=`
-words so the [Mac runner](../host/macos/compilerboot.swift) can supply the
-guest compiler.
+1. Choose **File → New Drawing...**, enter a name and press Return. Draw a line.
+2. Choose **Drawing → Show Source**. Open `sketch.client.radius`, click
+   **Customize...** and name the branch **Pen width**.
+3. Choose **Edit Definition**. Change `then 3 else drawing.THICK` to
+   `then 5 else drawing.THICK` and choose **Save Draft**.
+4. Choose **Try Privately...** and select your drawing. Draw another line
+   with the new pen. Choose **Keep as Copy...** and confirm the name.
+5. Close both views, halt with `_build/garden halt -n dev-installed`
+   and run `./run.sh dev installed` again. Open both files from Drawings.
+   The original uses radius 3. The copy uses radius 5 and has the second line.
 
-```sh
-drawings boot background=1 network=0 service=0 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 \
-  _build/programs/sys/home/drawings.g.bin _build/apps/gateway.g.bin \
-  _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin
-```
+You can do all five steps without a network connection. The desktop
+and Personal can start without the compiler. Opening an on-demand drawing
+and trying an edit need local preparation, even when a cache hit avoids
+compilation. **Keep as Copy** saves the new drawing and its program
+choice. **Keep Offline** also needs access to all the program's assets,
+including the fonts.
 
-Wait for the browser to show **Your first drawing** or your saved work.
-Home starts its private filesystem as the named child `files`. The first
-drawing starts Sketch. Both can take [seconds to compile](measurements/retained-launch.md)
-offline. This named development disk gets a fresh build key on each
-boot, so it rebuilds both programs after restart. The automated test
-uses a temporary profile that keeps its key across boots.
+**Make the tested pen the default**
 
-Choose **New Drawing...**, enter a name and press Return. The File menu
-also has this command. Select a name in the outline to see its program
-revision and view state. Click **Open**, press Return or double-click
-the name to open a drawing. Open a second one to draw side by side.
+From the private trial choose **Drawing → Programs and Defaults...**, or
+visit **Programs → Sketch** after closing the trial. Select **Pen width**
+and choose **Make Default for New Drawings...**. Check its hash and confirm.
+Create a drawing and check that the pen uses radius 5. The original still
+uses radius 3. Choose **Revert Default...** beside Original and create
+another drawing. It uses radius 3. Reopen the first new drawing and
+check that its pen is still radius 5.
+
+Select a name in the outline to see its program revision and view state.
+Click **Open**, press Return or double-click the name to open a drawing.
+Open a second one to draw side by side.
 Opening the same drawing through its name or an alias raises its window.
 Each drawing keeps its own pen, position and zoom. Use **Drawing →
 Inspect** to select the original file in the browser.
@@ -1597,7 +1636,7 @@ Drag the title to move or the lower right corner to resize. The cross
 on a drawing saves and closes its view. The cross on My Garden closes
 the file list. Choose **Drawings** in Home's sidebar to reopen it.
 Use **Window** to switch between Home, browsers and open drawings,
-including when one covers the others. Use `drawings halt` to shut down.
+including when one covers the others.
 
 ### Sketch with two local views
 
@@ -2156,67 +2195,17 @@ hash and export the 39-byte and 2 MiB + 17-byte payloads over CLI and MCP.
 
 ### An optional model on the installed desktop
 
-Follow the [installation recipe](#boot-home-from-a-local-g-root) with
-`mkfile -n 64g "$GARDEN_PROFILE/disk.img"` in place of its 1 GB disk.
-Keep the `garden` shell function and instance name. The shipped desktop
-leaves the outside agent in charge. For local replies,
-[put the GGUF](llm_plan.md#trying-it)
-on this installation with `garden blob put /path/to/model.gguf`.
-Allow space for 33.5 GB of weights on disk and on the GPU.
+The installed desktop uses the external agent. A model program identified
+only by its hash cannot start from the retained selection. Building it
+into the cache and adding its weights to the filesystem do not grant it
+to the supervisor. Existing installations keep their selected builds.
 
-Choose a reviewed commit for the model and prepare it separately.
-The second field of `src hash` is its program hash. Review that choice
-before giving the program access to conversations and a GPU stream.
-Use a fresh session on a disposable branch or profile.
-
-```sh
-revision=$(garden src log main | head -1 | cut -d' ' -f1)
-garden src build sys.llm.main "$revision"
-program=$(garden src hash "$revision" sys.llm.main | cut -d' ' -f2)
-garden src open main local-model
-garden src put local-model sys.garden <<EOF
-fn model -> opt prog rchan llm.Grant = {
-  let code = "$program"
-  if !home.look.ishex code then {
-    print "desktop: invalid local model hash\n"
-    return None
-  }
-  decode prog rchan llm.Grant (home.look.unhex code)
-}
-EOF
-garden src diff main local-model
-garden src commit local-model "Use the local G model"
-```
-
-[Review, stage and choose](#boot-home-from-a-local-g-root) that commit,
-then halt and reopen without a hash. Give the VM room to replace Home
-with the model running. The default 2048 MiB can run out during recovery.
-
-```sh
-garden halt
-garden boot mem=4096 background=1 service=0 network=0
-```
-
-In a checkout, `garden boot` accepts the same `mem=<MiB>` option as
-`./run.sh`. Supply it on each boot. Today the edited `sys.garden.model`
-supplies only a typed program identity. The ordinary resolver needs a compatible
-compiler grant and can build on a cache miss. The filesystem grants the
-model's blob at launch. The desktop can boot without those resources.
-`None`, a refused start or a closed model Channel leaves waiting
-threads available to the outside agent. This recipe uses
-`service=0` to keep that agent stopped during tests.
-
-To turn the model off, restore the shipped
-`fn model -> opt prog rchan llm.Grant = None` and select that desktop.
-Editing the model source or advancing main leaves the installed choice in place.
-When updating an older customized desktop, review its model choice along
-with the entry. Carry the reviewed hash into `sys.garden.model` if you
-want the new desktop to keep using it.
-The [installation test](../tests/installed-garden.py) uses a small blob
-and [a probe](../src/tests/llm_probe.g) to exercise missing weights,
-a real GPU stream and Home replacement while an answer is pending.
-The replacement answers on a fresh Channel. The test then returns to
-the checkout with the same store.
+The [installation test](../tests/installed-garden.py) checks refusal and
+then declares [a small probe](../src/tests/llm_probe.g) in another
+selection. It exercises a real GPU stream and Home replacement during
+an answer. The probe uses seven bytes of weights. A large optional model
+needs its own [prepared selection](source_plan.md#retiring-the-executable-catalog).
+For local model work today see the [checkout instructions](llm_plan.md#trying-it).
 
 ### A model's GGUF in a store
 

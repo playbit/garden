@@ -275,10 +275,6 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   }
   if x.id == RECV_PACKET then return packet t x && pop s CAP
   if x.id == MAIL_VALID then return x.ty == BOOL && x.imm == 1 && pop s CAP
-  if x.id == MAIL_PADDED then {
-    if x.imm != UNIT && (!layout.valid t x.imm || t.types[x.imm].kind != layout.RECORD) then return false
-    return x.ty == BOOL && pop s U32 && pop s INT && pop s CAP
-  }
   if x.id == LEND || x.id == WAIT_LOAN then return x.imm == 1 && x.ty == (if x.id == LEND then CAP else UNIT) && pop s CAP
   if x.id == SELECT_SIZED then return x.ty == UNIT && local_size t x.imm && pop s x.imm && pop s CAP
   if x.id == SEND_ARRAY || x.id == SELECT_ARRAY || x.id == RECV_ARRAY || x.id == RECV_PACKED || x.id == SEND_SIZED || x.id == RECV_SIZED then return sized_call s t x

@@ -76,7 +76,8 @@ fn bounded(rgb: vec3f, alpha: f32) -> vec4f {
 // rounded clips and discards zero coverage, preserving those pixels.
 @fragment
 fn composite(q: Quad) -> @location(0) vec4f {
-    let s = shaded(q, vec4f(0));
+    // A borderless box carries its ink in the unused border words.
+    let s = shaded(q, unpackInk(q.colors.zw));
     let b = textureLoad(behind, vec2i(q.position.xy) - vec2i(q.colors.xy), 0);
     let mode = q.kind.z;
     let alpha = s.a + (1.0 - s.a) * b.a;

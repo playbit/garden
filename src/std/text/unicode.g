@@ -21,27 +21,21 @@ fn grapheme cp u32, flags u32 -> u32 = {
   flags >> 10 & 15
 }
 
--- Each sorted range stores its first scalar in four base-64 digits and
--- its properties in five. The printable digits start at ASCII 48.
+-- ASCII line classes occupy the first 128 bytes. Each following
+-- record holds a range's first scalar and its properties as two u32s.
 fn properties cp u32 -> u32 = {
+  let d = data.RANGES
   if cp < 128 then {
     let control = if cp < 32 || cp == 127 then CONTROL << 10 else u32 0
-    return control | u32 data.ASCII_CLASSES[int cp] - 48 << 18
+    return control | u32 d[int cp] << 18
   }
-  let d = data.ranges cp
   var lo = 0
-  var hi = d.len / 9
+  var hi = (d.len - 128) / 8
   while lo + 1 < hi {
     let mid = (lo + hi) / 2
-    let p = mid * 9
-    var start = u32 0
-    for j in p..p + 4 { start = start * 64 + u32 d[j] - 48 }
-    if cp < start then hi = mid else lo = mid
+    if cp < load u32 d (128 + mid * 8) then hi = mid else lo = mid
   }
-  let p = lo * 9 + 4
-  var flags = u32 0
-  for j in p..p + 5 { flags = flags * 64 + u32 d[j] - 48 }
-  flags
+  load u32 d (128 + lo * 8 + 4)
 }
 
 -- OpenType script of a scalar for the Japanese face. Zero leaves the
@@ -52,9 +46,7 @@ fn cjkscript cp u32 -> int = {
   var hi = d.len / 5
   while lo + 1 < hi {
     let mid = (lo + hi) / 2
-    var start = u32 0
-    for i in mid * 5..mid * 5 + 4 { start = start * 64 + u32 d[i] - 48 }
-    if cp < start then hi = mid else lo = mid
+    if cp < load u32 d (mid * 5) then hi = mid else lo = mid
   }
-  int d[lo * 5 + 4] - 48
+  int d[lo * 5 + 4]
 }

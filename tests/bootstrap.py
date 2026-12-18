@@ -174,8 +174,11 @@ def exercise(tmp):
                 if op == "=":
                     copies.append(0)
                 copies[-1] += int(count)
-            assert len(copies) == 3 and copies[0] == int(size), log
-            assert (BUILD / "apps/source.bin").stat().st_size in copies[1:], log
+            # Each open verifies the retained font. Only the first uploads
+            # executables. The altered approval fails before reading either.
+            catalog = 16 + 40 + Path("src/std/text/inter.ttf").stat().st_size
+            assert len(copies) == 5 and copies[0] == copies[-1] == catalog, log
+            assert copies[1] == int(size) and (BUILD / "apps/source.bin").stat().st_size in copies[2:4], log
             print("Memory uploads in bytes", copies, flush=True)
             for line in log.splitlines():
                 if line.startswith(("installed 3 entries", "shared root Program", "worker incarnation",
