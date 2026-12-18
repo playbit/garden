@@ -291,6 +291,58 @@ def adopt(out, capture):
     print("The alias reopened the tested pen with the latest original strokes and no trial marks")
 
 
+def defaults(out):
+    # The tested pen is 5, the draft has moved to 6, main to 4 and
+    # the launcher still starts a new, uncustomized drawing with 3.
+    live = canvases()
+    click("Drawing")
+    click("Programs and Defaults...")
+    click("Make Default for New Drawings...")
+    wait('"Make Default"')
+    garden("shot", "-f", out / "default-confirm.png")
+    click("Cancel")
+    wait('"Set Default..."')
+    click("Set Default...")
+    click("Make Default")
+    wait('"Revert Default..."')
+    assert canvases() == live
+    garden("shot", "-f", out / "default.png")
+    garden("halt")
+    # This boot has only the volume, no preparation service. Refusing
+    # creation must leave the name free and the preference intact.
+    boot(HOME, "prog0=/garden/_build/programs/sys/home/drawings/volume.g.bin")
+    wait('"My Garden"')
+    name("New Drawing", "Spring")
+    wait("Could not prepare the default")
+    assert ": fault:" not in CONSOLE.read_text(errors="replace")
+    click("Revert Default...")
+    wait('"Revert Default"')
+    click("Cancel")
+    garden("halt")
+    boot()
+    wait('"My Garden"')
+    name("New Drawing", "Spring")
+    wait('"Radius 5"', timeout=155)
+    close_drawing()
+    open_drawing("Summer House")
+    wait('"Radius 3"')
+    click("Drawing")
+    click("Programs and Defaults...")
+    click("Revert Default...", first=True)
+    click("Revert Default")
+    wait('"Set Default..."')
+    click("Window")
+    click("Summer House")
+    close_drawing()
+    name("New Drawing", "Rain")
+    wait('"Radius 3"')
+    close_drawing()
+    open_drawing("Spring")
+    wait('"Radius 5"')
+    assert ": fault:" not in CONSOLE.read_text(errors="replace")
+    print("New drawings followed the tested default across restart and retained their programs after revert")
+
+
 def canvases():
     pattern = r'cell/(\d+)/node/\d+ box at \S+ \S+ visible (\d+),(\d+) 512x512 image'
     return [tuple(map(int, m)) for m in re.findall(pattern, wait(pattern).string)]
@@ -669,6 +721,7 @@ def run(out, tree, origin):
     assert '"Available offline"' not in garden("tree")
     assert canvases() == live
     adopt(out, capture)
+    defaults(out)
     print("Home checked one program for four drawings and observed its removal")
     print("Drawings crossed checkout to installed and back, including the last stroke")
     print("Home reopened both drawings, the alias and the independent copy after main moved")

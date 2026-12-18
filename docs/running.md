@@ -1526,7 +1526,9 @@ It runs the private pen beside the open drawing, draws in the trial,
 discards it and compares the original pixels. In a second trial it draws
 on both pages and moves the branch again. It cancels one review, adopts
 the tested pen, then reopens through an alias and compares every pixel
-with the latest original. Use a normal boot with
+with the latest original. It sets the tested pen as the default, restarts,
+creates a drawing, reverts to Original and reopens the new drawing to
+verify its saved revision. Use a normal boot with
 the build port for trials. Preloading programs with `prog0=` disables
 preparation on the Mac runner.
 The disconnected test guest has no font origin. **Keep Offline** must
@@ -1561,6 +1563,16 @@ and trying an edit need local preparation, even when a cache hit avoids
 compilation. **Keep as Copy** saves the new drawing and its program
 choice. **Keep Offline** also needs access to all the program's assets,
 including the fonts.
+
+**Make the tested pen the default**
+
+From the private trial choose **Drawing → Programs and Defaults...**, or
+visit **Programs → Sketch** after closing the trial. Select **Pen width**
+and choose **Make Default for New Drawings...**. Check its hash and confirm.
+Create a drawing and check that the pen uses radius 5. The original still
+uses radius 3. Choose **Revert Default...** beside Original and create
+another drawing. It uses radius 3. Reopen the first new drawing and
+check that its pen is still radius 5.
 
 Select a name in the outline to see its program revision and view state.
 Click **Open**, press Return or double-click the name to open a drawing.

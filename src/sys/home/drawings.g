@@ -379,7 +379,8 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Se
     if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
   }
   let managed = if preparer.tx then true else false
-  let program = if tested then take (ref preparer) else if managed then prepare selected.entry else None
+  if requested == files.Create && !ap.equal selected.entry files.creating then return fs.Conflict
+  let program = if tested then take (ref preparer) else if requested == files.Create && !ap.equal files.creating files.source then files.takeprogram (ref files.prepared) else if managed then prepare selected.entry else None
   let prepared = if program then true else false
   if !prepared && (managed || tested) then return fs.Unavailable
   let count = if testing && trial.origin.id != 0 then 2 else 1
@@ -420,7 +421,7 @@ fn launch live ref arr files.VIEWS Active, root ref std.fs.Root, s ref std.fs.Se
     active.service = Some child
     active.revision = selected.revision
     sheet.entry = selected.entry
-    sheet.sketch = tested || requested == files.KeepTrial || ap.equal selected.entry files.source
+    sheet.sketch = tested || requested == files.KeepTrial || programs.known selected.entry
     sheet.original = selected.target.file
     return fs.Ok
   }
@@ -516,9 +517,9 @@ fn change s ref std.fs.Session, action files.Action, target std.fs.FileRef, name
   use std.fs std.ap
   if action == files.Update then return adoption.replace s request
   if action == files.Create then {
-    let binding = if let b = resolve files.source then b else return fs.Offline, fs.FileInfo { }
+    let binding = if let b = resolve files.creating then b else return fs.Offline, fs.FileInfo { }
     if !ap.equal binding.argument (sourceof std.open_file.OpenFile) then return fs.Unavailable, fs.FileInfo { }
-    let status, created = std.session.create s (path false name) files.source request
+    let status, created = std.session.create s (path false name) files.creating request
     return status, fs.FileInfo { filesystem = created.target.filesystem, file = created.target.file, revision = created.revision }
   }
   if action == files.Alias then {
@@ -726,8 +727,8 @@ fn snapshot s ref std.fs.Session -> std.fs.Status, std.session.Record = {
 fn request service wchan arr byte, entry arr 32 byte -> int, opt cap prog std.open_file.OpenFile = sys.prepare.ask service entry (sourceof std.open_file.OpenFile)
 
 fn prepare hash arr 32 byte -> opt cap prog std.open_file.OpenFile = {
-  let service = writer (ref preparer)
-  let status, program = request (try service) hash
+  let service = if let tx = writer (ref preparer) then tx else return None
+  let status, program = request service hash
   if status != 0 then return None
   program
 }
