@@ -876,18 +876,15 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         eline(
             em,
             "%s = %s->tag ? SYS_E_INVALID : cell_cached_selection(*%s, "
-            "g_slice_data(&%s), g_slice_len(&%s), %s->tag ? %s->v : 0, %s, (const "
+            "g_slice_data(&%s), g_slice_len(&%s), (const "
             "uint8_t[32]){%s});",
             out,
-            a[4],
+            a[2],
             a[0],
             a[1],
             a[1],
-            a[2],
-            a[2],
-            a[3],
             type);
-        eline(em, "if (%s > 0) { %s->v = %s; %s->tag = 1; %s = 0; }", out, a[4], out, a[4], out);
+        eline(em, "if (%s > 0) { %s->v = %s; %s->tag = 1; %s = 0; }", out, a[2], out, a[2], out);
         return;
     }
     if (!strcmp(bi->name, "std.binary_cache.read")) {

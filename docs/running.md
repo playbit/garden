@@ -931,10 +931,11 @@ exit, a stale reply, failed replacement and exit before boot readiness. Add
 `--native` to [verify the clipboard device](clipboard.md) with an isolated
 pasteboard. `python3 tests/boot-source.py` exercises
 compiler-free restart and fallback to good. Run `python3 tests/boot-assets.py`
-to stage a root whose child needs a new public blob. It changes icon ink
-and a Unicode line class independently. A disposable archive without the
-compiler or system catalog reopens the original and edited versions offline
-after collection. Removing the retained catalog on a copy checks refusal.
+to stage a root and child that share a font. Only the child needs the
+panel blob. The test changes icon ink and a Unicode line class independently.
+After collection, both first cells boot with a loader that omits the compiler
+and system catalog. The test checks G fallback to good, C return to previous
+and refusal after removing a retained catalog on a disposable copy.
 
 ### Boot a shared G system
 

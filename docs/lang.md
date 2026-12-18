@@ -1021,7 +1021,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
 | `std.instance.spaces instance label` | `int, opt cap Space, opt cap Space` | Only the first cell with Instance WRITE can open a labelled heap and default store. Returns zero and both grants or an error and neither. |
-| `std.instance.open_boot instance header assets size target` | `int` | Open the v4 selection with the public asset catalog into an empty `opt cap prog T`. Return zero or a negative error. |
+| `std.instance.open_boot instance header target` | `int` | Open the v4 selection with its retained assets into an empty `opt cap prog T`. Return zero or a negative error. |
 | `std.instance.start_program instance label program budget heap data argument` | `int, u64, opt cell` | [Start independently](#independent-starts) by borrowing a `cap prog T`. |
 | `std.instance.start0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Start a parameterless program with its own budget and Spaces. |
 | `std.instance.start instance label binary size assets budget heap data argument` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
@@ -2136,8 +2136,8 @@ caller retains both Memory handles and the Instance.
 
 With Instance WRITE, the first cell can open a [retained boot
 selection](system.md#booting-a-staged-system-offline) with
-`std.instance.open_boot`. Pass the exact header as bytes, the optional
-public asset Memory and its byte count, and an empty optional Program.
+`std.instance.open_boot`. Pass the exact header as bytes and an empty
+optional Program. The header names any required public catalog.
 The declared argument type must match the root trailer. Failure leaves
 the destination unchanged. The opened Program holds the verified
 executable, asset bindings and direct dependencies.

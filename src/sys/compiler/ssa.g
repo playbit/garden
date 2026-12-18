@@ -614,7 +614,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   if id == input.SPACE_WRITE && !holder.unpack f s p (s.count - 1) then return false
   if id == input.SPACE_READ || id == input.SPACE_WRITE || id == input.CACHE_ASSETS then return invoke f s p.builtin[id] op.imm INT
   if id == input.INSTANCE_OPEN_BOOT then {
-    if !holder.unpack f s p (s.count - 5) then return false
+    if !holder.unpack f s p (s.count - 3) then return false
     return invoke f s p.builtin[id] op.imm INT
   }
   if id == input.INSTANCE_START || id == input.INSTANCE_START_PROGRAM then return tasks.admit f s p op
