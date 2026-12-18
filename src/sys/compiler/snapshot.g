@@ -32,6 +32,9 @@ type Definition = rec
   finished bool,
   roles byte,
   deferred bool,
+  printed u32,
+  first_arg u32,
+  end_arg u32,
   ns int,
   token int,
   sibling int

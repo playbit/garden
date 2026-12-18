@@ -330,7 +330,12 @@ fn main h Handle Many = {{ }}
         yield "large", "probe.main", freeze(tree, "probe.main")
         (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn printbool x T = { let _ = binary PIN }
-fn printint x int = { }
+const POS str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const NEG str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const BYTES str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+fn printbytes x T = { let _ = binary BYTES }
+fn printint x T = { let _ = binary NEG }
+fn printuint x T = { let _ = binary POS }
 fn printflush = { }
 """)
         (tree / "probe.g").write_text("""fn main = { print "hi" }
@@ -343,8 +348,35 @@ fn other = { print 5 }
 type Flag = bool
 global enabled Flag
 fn flag = { print enabled }
+type Box = rec on bool
+fn field x Box = { print x.on }
+fn index x arr 3 bool = { print x[1] }
+fn count x arr 3 bool = { print x.len }
+fn sum x u32 = { print (1 + x) }
+fn reverse x u32 = { print (x + 1) }
+fn matched = { print (match 1 { 1 => false; _ => true }) }
+fn branch = { let x = if true then { false } else { true }; print x }
+fn option = { if let v = Some true then print v }
+fn pair -> bool, int = false, 0
+fn split = { let a, b = pair (); print a b }
+fn identity x T -> T = x
+fn result = { print (identity true) }
+fn helper x T = { print x }
+fn generic = { helper true; helper 1 }
+fn draft = { print "hi"; let _ = sourceof generic }
+fn boxed = { let x = Box { true }; print x.on }
+fn optional x opt bool = { if let b = x then print b }
+fn saved = { let x = if true then { let t = true; t } else { false }; print x }
+fn scoped = { let x = if true then { let n = 1; let t = n == 1; t } else { false }; let other = 1; print x; let _ = other }
+fn size = { let a = arr 1 bool; print a.len }
+const N int = 2
+fn named_size = { let a = arr N bool; print a[0] }
+fn sliced x arr 3 byte = { print x[0..1] }
 """)
-        for entry in ("main", "call", "literal", "local", "compare", "other", "flag"):
+        for entry in ("main", "call", "literal", "local", "compare", "other", "flag",
+                      "field", "index", "count", "sum", "reverse", "matched", "branch", "option",
+                      "split", "result", "generic", "draft", "boxed", "optional", "saved", "scoped",
+                      "size", "named_size", "sliced"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
         (tree / "probe.g").write_text("""fn child = { }
