@@ -193,8 +193,10 @@ _build/vzrun _build/linux/Image _build/initramfs.cpio \
 ```
 
 Read the console for the cell's exit and expected output. For hello, look
-for `hello from cell`, both timing lines and `exit 0`. A guest power-off
-alone gives the runner status zero. If the runner exits 3 before Bedrock asks
+for `hello from cell`, both timing lines and `exit 0`. A normal guest power-off
+returns zero once console output drains. The Mac runner returns 1 if it
+cannot close the console stream or drain it within ten seconds of power-off.
+If the runner exits 3 before Bedrock asks
 for the time, check the Mac log using the command in the [early boot
 diagnosis](vzrun.md#8-the-time-port).
 
