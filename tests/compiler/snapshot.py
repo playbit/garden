@@ -1086,14 +1086,23 @@ def bad_bindings(peer):
 
     count = b"\x01type Count = int\n"
     quantity = group(member(b"Count", count))
-    ref = b"\x01type Handle = ref @Count\n"
-    handle = group(member(b"Handle", ref, (b"Count", digest(quantity))))
-    helper = b"\x01fn take x @Handle = { }\n"
-    callee = group(member(b"take", helper, (b"Handle", digest(handle))))
-    source = b"\x01fn main x @Count = {\n  var y = x\n  @take y\n}\n"
-    root = group(member(b"main", source, (b"Count", digest(quantity)), (b"take", digest(callee))))
-    packet = lex.unit(root, source, quantity, count, handle, ref, callee, helper)
-    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "incompatible argument")
+    for kind in (b"ref", b"opt ref"):
+        ref = b"\x01type Handle = " + kind + b" @Count\n"
+        handle = group(member(b"Handle", ref, (b"Count", digest(quantity))))
+        helper = b"\x01fn take x @Handle = { }\n"
+        callee = group(member(b"take", helper, (b"Handle", digest(handle))))
+        source = b"\x01fn main x @Count = {\n  var y = x\n  @take y\n}\n"
+        root = group(member(b"main", source, (b"Count", digest(quantity)), (b"take", digest(callee))))
+        packet = lex.unit(root, source, quantity, count, handle, ref, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "incompatible argument")
+    record = b"\x01type Bag = rec old buffer int deprecated\n"
+    bag = group(member(b"Bag", record))
+    helper = b"\x01fn returned b ref @Bag -> view int = { b.old }\n"
+    callee = group(member(b"returned", helper, (b"Bag", digest(bag))))
+    source = b"\x01fn main b @Bag = {\n  var v = b\n  let _ = @returned v\n}\n"
+    root = group(member(b"main", source, (b"Bag", digest(bag)), (b"returned", digest(callee))))
+    packet = lex.unit(root, source, bag, record, callee, helper)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "deprecated field")
     unused = b"\x01fn main = 0\n"
     reject("wrong source edge count", group(member(b"main", unused, (b"a", digest(first)))), unused, first, a)
     omitted = b"\x01fn main = @main\n"
@@ -1148,6 +1157,9 @@ fn main x opt Maybe = take x"""),
                 ("deprecated_read", """type User = rec age int deprecated
 fn take x int = { }
 fn main u User = take u.age"""),
+                ("view_place", """fn take x ref T = { }
+fn relay xs view byte = take xs
+fn main xs arr 3 byte = relay xs"""),
                 ("named_optional", """type Maybe = opt int
 fn take x opt T = { }
 fn main x Maybe = take x"""),
