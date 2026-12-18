@@ -188,10 +188,22 @@ fn main boot rchan sys.llm.Grant = {{
         assert custom != shipped
         owner = "sys.home.session"
         assert src("hash", reviewed, owner).split()[1] != src("hash", base, owner).split()[1]
-        approval = re.search(r"if=[0-9a-f]{64}", garden("roots", custom))[0]
-        assert custom in garden("stage", custom, approval)
-        build, approval = re.search(r"garden: choose ([0-9a-f]{64}) (if=[0-9a-f]{64})", garden("roots")).groups()
-        assert f"committed {build} for next boot" in garden("choose", build, approval)
+        # The decoded hash is outside the selection. Appending a build
+        # to the compiler cache cannot grant the supervisor that worker.
+        def choose(root):
+            approval = re.search(r"if=[0-9a-f]{64}", garden("roots", root))[0]
+            assert root in garden("stage", root, approval)
+            build, approval = re.search(r"garden: choose ([0-9a-f]{64}) (if=[0-9a-f]{64})", garden("roots")).groups()
+            assert f"committed {build} for next boot" in garden("choose", build, approval)
+            return build
+
+        build = choose(custom)
+        # The small test model can be an ordinary declared dependency.
+        src("put", "editor", "sys.garden",
+            text="fn model -> opt prog rchan llm.Grant = Some (prog probe.main)\n")
+        declared = src("commit", "editor", "Declare the model dependency")
+        with_model = src("hash", declared, ENTRY).split()[0]
+        assert with_model != custom
 
         # Later edits restore the shipped None and replace the model source.
         # The installed composition must keep using the reviewed program.
@@ -208,16 +220,16 @@ fn main boot rchan sys.llm.Grant = {{
         # Rebuild the image with the same foundation and compiler grants.
         subprocess.run(["gmake", "build", "-W", "_build/build-grants"], cwd=ROOT, check=True, timeout=600)
         answer = "G model: The local model answered."
-        for first in (True, False):
+        for root in (custom, with_model):
             garden("boot", *options)
-            slots = installed(custom, first)
+            slots = installed(root, True)
             assert f"build {build}" in slots.split("good:")[0], slots
             assert "chosen desktop" in log()
             assert "Person: a" in garden("thread", "read", "2")
             assert "Outside reply" in garden("thread", "read", "2")
             assert "Person: b" in garden("thread", "read", "3")
             assert garden("blob", "read", another) == "crocus"
-            if first:
+            if root == custom:
                 index, _ = cell_records(name)["/garden/_build/apps/fs.g.bin"]
                 garden("stop", "-w", "5", str(index))
                 wait(lambda: log().count("test: mounted without vault") == 2, "filesystem restart")
@@ -225,6 +237,15 @@ fn main boot rchan sys.llm.Grant = {{
                 assert "desktop: local model unavailable" in log()
                 assert re.search(r"thread 3: .* 1 waiting,", garden("thread", "list"))
                 assert garden("blob", "put", "-", text="weights") == weight
+                # Even with both cached code and weights, a decoded hash
+                # cannot add a dependency to the installed selection.
+                garden("halt")
+                garden("boot", *options)
+                installed(custom, False)
+                assert "desktop: local model unavailable" in log()
+                assert "cc-service: build " not in log()
+                assert re.search(r"thread 3: .* 1 waiting,", garden("thread", "list"))
+                build = choose(with_model)
             else:
                 wait(lambda: answer in garden("thread", "read", "3"), "model answer")
                 show_home(garden)
@@ -250,7 +271,12 @@ fn main boot rchan sys.llm.Grant = {{
             assert "later desktop" in src("show", "main", ENTRY)
             assert "draft desktop" in src("show", "editor", ENTRY)
             garden("halt")
-        print("reopened", custom, "at", reviewed, "with newer main and draft", flush=True)
+        garden("boot", *options)
+        installed(with_model, False)
+        assert "cc-service: build " not in log()
+        assert garden("thread", "read", "4").count(answer) == 1
+        garden("halt")
+        print("reopened", with_model, "at", declared, "with newer main and draft", flush=True)
 
         checkout()
         assert "Person: a" in garden("thread", "read", "2")

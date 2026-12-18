@@ -462,9 +462,10 @@ graph and the public filesystem. Returning to checkout leaves Personal
 in place. A profile explicitly using the separate Drawings grant keeps
 its own files on that grant.
 Editing the checkout, `main` or a draft leaves the selection alone.
-Use the [review and choice workflow](#boot-home-from-a-local-g-root) to change it. The shipped
-composition uses the external agent. An [optional model](#an-optional-model-on-the-installed-desktop)
-is a choice in the installed source. Both boots of this profile use 4096 MiB.
+Use the [review and choice workflow](#boot-home-from-a-local-g-root)
+to change it. The shipped composition uses the external agent. See
+[local model availability](#an-optional-model-on-the-installed-desktop).
+Both boots of this profile use 4096 MiB.
 
 ```sh
 _build/garden roots -n dev-installed
@@ -780,8 +781,9 @@ It populates a disposable profile on the checkout boot before staging the
 desktop. A trial slot runs without the personal display or filesystem
 grants. Activation opens the selected workspace. The test then selects an edited
 entry, moves `main` again, saves a draft and checks two installed boots
-and a return to the checkout. The same selection runs first without
-the optional model's blob, then with it through Home recovery.
+and a return to the checkout. A hash alone cannot start a model.
+The test declares a small model dependency in the next selection and
+checks its GPU stream through Home recovery.
 
 **Keep existing profiles on `./run.sh dev`.** Use a compatible foundation,
 compiler grant and profile key throughout this exercise.
@@ -2134,67 +2136,17 @@ hash and export the 39-byte and 2 MiB + 17-byte payloads over CLI and MCP.
 
 ### An optional model on the installed desktop
 
-Follow the [installation recipe](#boot-home-from-a-local-g-root) with
-`mkfile -n 64g "$GARDEN_PROFILE/disk.img"` in place of its 1 GB disk.
-Keep the `garden` shell function and instance name. The shipped desktop
-leaves the outside agent in charge. For local replies,
-[put the GGUF](llm_plan.md#trying-it)
-on this installation with `garden blob put /path/to/model.gguf`.
-Allow space for 33.5 GB of weights on disk and on the GPU.
+The installed desktop uses the external agent. A model program identified
+only by its hash cannot start from the retained selection. Building it
+into the cache and adding its weights to the filesystem do not grant it
+to the supervisor. Existing installations keep their selected builds.
 
-Choose a reviewed commit for the model and prepare it separately.
-The second field of `src hash` is its program hash. Review that choice
-before giving the program access to conversations and a GPU stream.
-Use a fresh session on a disposable branch or profile.
-
-```sh
-revision=$(garden src log main | head -1 | cut -d' ' -f1)
-garden src build sys.llm.main "$revision"
-program=$(garden src hash "$revision" sys.llm.main | cut -d' ' -f2)
-garden src open main local-model
-garden src put local-model sys.garden <<EOF
-fn model -> opt prog rchan llm.Grant = {
-  let code = "$program"
-  if !home.look.ishex code then {
-    print "desktop: invalid local model hash\n"
-    return None
-  }
-  decode prog rchan llm.Grant (home.look.unhex code)
-}
-EOF
-garden src diff main local-model
-garden src commit local-model "Use the local G model"
-```
-
-[Review, stage and choose](#boot-home-from-a-local-g-root) that commit,
-then halt and reopen without a hash. Give the VM room to replace Home
-with the model running. The default 2048 MiB can run out during recovery.
-
-```sh
-garden halt
-garden boot mem=4096 background=1 service=0 network=0
-```
-
-In a checkout, `garden boot` accepts the same `mem=<MiB>` option as
-`./run.sh`. Supply it on each boot. Today the edited `sys.garden.model`
-supplies only a typed program identity. The ordinary resolver needs a compatible
-compiler grant and can build on a cache miss. The filesystem grants the
-model's blob at launch. The desktop can boot without those resources.
-`None`, a refused start or a closed model Channel leaves waiting
-threads available to the outside agent. This recipe uses
-`service=0` to keep that agent stopped during tests.
-
-To turn the model off, restore the shipped
-`fn model -> opt prog rchan llm.Grant = None` and select that desktop.
-Editing the model source or advancing main leaves the installed choice in place.
-When updating an older customized desktop, review its model choice along
-with the entry. Carry the reviewed hash into `sys.garden.model` if you
-want the new desktop to keep using it.
-The [installation test](../tests/installed-garden.py) uses a small blob
-and [a probe](../src/tests/llm_probe.g) to exercise missing weights,
-a real GPU stream and Home replacement while an answer is pending.
-The replacement answers on a fresh Channel. The test then returns to
-the checkout with the same store.
+The [installation test](../tests/installed-garden.py) checks refusal and
+then declares [a small probe](../src/tests/llm_probe.g) in another
+selection. It exercises a real GPU stream and Home replacement during
+an answer. The probe uses seven bytes of weights. A large optional model
+needs its own [prepared selection](source_plan.md#retiring-the-executable-catalog).
+For local model work today see the [checkout instructions](llm_plan.md#trying-it).
 
 ### A model's GGUF in a store
 
