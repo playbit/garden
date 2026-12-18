@@ -120,7 +120,7 @@ inspect the slot result to detect that error.
 | op | name | needs | does | more |
 |---|---|---|---|---|
 | 27 | `CELL_FORK` | — | a new cell from this cell's binary at an entry; nothing of this cell's memory is copied | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
-| 35 | `CELL_SPAWN` | — for a child; Instance, WRITE for a root | a new cell of another program: a child by prepared entry or code hash, or a root under the instance from a binary | [Cells at run time](m6.md#5-cells-at-run-time) · [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
+| 35 | `CELL_SPAWN` | — for a child; Instance, WRITE for a root | a child by prepared entry or code hash, or an independent root by prepared entry or binary Memory | [Cells at run time](m6.md#5-cells-at-run-time) · [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
 | 28 | `CELL_READY` | — | the runtime says the cell's start is done, once | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 47 | `CELL_TAKE` | Cell, WRITE | takes the end code once | [Cell results](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 22 | `CELL_STOP` | Instance, WRITE | ends a cell | [Cells at run time](m6.md#5-cells-at-run-time) |

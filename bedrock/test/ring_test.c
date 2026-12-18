@@ -509,15 +509,9 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     other_tasks(); /* between the read of the binary's words and its copy */
     char by[32];
     snprintf(by, sizeof by, "started by cell %u", parent->index);
-    r = cell_prepare(
-        c,
-        c->index,
-        d->binary,
-        a->size,
-        blocks,
-        (struct cell_entry){ .one_writer = flags != 0, .assets = d->assets },
-        a->name,
-        by);
+    struct cell_entry entry = d->entry;
+    entry.one_writer = flags != 0;
+    r = cell_prepare(c, c->index, d->binary, a->size, blocks, entry, a->name, by);
     if (r < 0)
         return r;
     share_limit_set(&c->share, limit);

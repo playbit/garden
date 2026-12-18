@@ -2110,36 +2110,66 @@ static int64_t child_read(
     return 0;
 }
 
+/* Only the private request copy receives the selected size. A Program
+ * supplies all executable inputs. The caller supplies the argument type. */
+static int64_t root_binary(
+    struct cell* c, struct sys_cell_spawn* a, struct cell_spawn* d, struct program_binary* p) {
+    static const struct sys_program_key no_key;
+    struct cap*                         k = cap_lookup(&c->caps, a->binary, 0);
+    if (!k)
+        return SYS_E_INVALID;
+    const struct object* o = object_at(k->object);
+    if (o->kind == SYS_OBJ_MEMORY) {
+        if (memcmp(&a->key, &no_key, sizeof no_key))
+            return SYS_E_INVALID;
+        if (!(k->rights & SYS_RIGHT_READ))
+            return SYS_E_RIGHTS;
+        if (!a->size || a->size > o->size)
+            return SYS_E_INVALID;
+        d->binary = k->object;
+        return 0;
+    }
+    if (o->kind != SYS_OBJ_PROGRAM || a->size || a->assets || a->boot.handle)
+        return SYS_E_INVALID;
+    int64_t found = program_lookup(c, a, p);
+    if (found < 0)
+        return found;
+    if (memcmp(a->key.boot, p->interface.key.boot, 32) || !!a->payload != !!p->interface.direction)
+        return SYS_E_INVALID;
+    d->entry.program = p;
+    d->entry.selected = (uint32_t)found + 1;
+    d->entry.assets = p->assets;
+    d->binary = p->object;
+    a->size = p->size;
+    return 0;
+}
+
 /* A root's arguments (the fields marked R) into d: the Instance with
  * WRITE, then every input resolved in the caller's table before the
  * private binary check and any move. How many endpoints leave the caller's
  * table, 0 to 2, or the error. A child's field set is SYS_E_INVALID. */
 static int64_t root_read(
-    struct cell*                 c,
-    const struct sys_cell_spawn* a,
-    struct cap**                 sent,
-    struct msg_cap*              caps,
-    struct cell_spawn*           d) {
+    struct cell*           c,
+    struct sys_cell_spawn* a,
+    struct cap**           sent,
+    struct msg_cap*        caps,
+    struct cell_spawn*     d,
+    struct program_binary* selected) {
     struct cap* instance = cap_lookup(&c->caps, a->instance, SYS_OBJ_INSTANCE);
     if (instance == NULL)
         return SYS_E_INVALID;
     if ((instance->rights & SYS_RIGHT_WRITE) == 0)
         return SYS_E_RIGHTS;
-    static const struct sys_program_key no_key;
     uint64_t flags = SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD | SYS_CELL_CHECK;
-    if (memcmp(&a->key, &no_key, sizeof no_key) || a->names || a->names_count || a->name[0] == 0
-        || (a->flags & ~flags) != 0 || (a->slot != SYS_CELL_ANY && a->slot >= SYS_CELL_INDEX_LIMIT)
+    if (a->names || a->names_count || a->name[0] == 0 || (a->flags & ~flags) != 0
+        || (a->slot != SYS_CELL_ANY && a->slot >= SYS_CELL_INDEX_LIMIT)
         || a->ram_share % SYS_BLOCK_SIZE != 0 || a->ram_share > SYS_CELL_RAM_SIZE)
     {
         return SYS_E_INVALID;
     }
-    struct cap* mem = cap_lookup(&c->caps, a->binary, SYS_OBJ_MEMORY);
-    if (mem == NULL)
-        return SYS_E_INVALID;
-    if ((mem->rights & SYS_RIGHT_READ) == 0)
-        return SYS_E_RIGHTS;
-    if (a->size == 0 || a->size > object_at(mem->object)->size)
-        return SYS_E_INVALID;
+    int64_t r = root_binary(c, a, d, selected);
+    if (r < 0)
+        return r;
     int64_t n = spawn_endpoints(c, a, sent, caps);
     if (n < 0)
         return n;
@@ -2157,9 +2187,8 @@ static int64_t root_read(
         int64_t asset = asset_object(c, a->assets);
         if (asset < 0)
             return asset;
-        d->assets = (uint32_t)asset;
+        d->entry.assets = (uint32_t)asset;
     }
-    d->binary = mem->object;
     d->root = a;
     return n;
 }
@@ -2219,7 +2248,7 @@ static int64_t runtime_read(
 static int64_t root_check(struct cell* c, const struct cell_spawn* d) {
     const struct sys_cell_spawn* a = d->root;
     uint32_t                     blocks = cell_root_blocks(d, NULL);
-    if (!blocks || !image_assets_fit(object_at(d->binary)->host, a->size, d->assets))
+    if (!blocks || !image_assets_fit(object_at(d->binary)->host, a->size, d->entry.assets))
         return SYS_E_INVALID;
     uint32_t limit =
         a->ram_share ? (uint32_t)(a->ram_share / SYS_BLOCK_SIZE) : cell_ram_limit(cell_share(c));
@@ -2243,15 +2272,14 @@ static int64_t spawn_argument(
     for (int64_t i = 0; i < n; i++) {
         /* The exact Program is borrowed, even on success. A distinct
          * handle to the same entry may travel as part of the argument. */
-        if (!a->instance && a->binary
-            && sent[i] == cap_lookup(&c->caps, a->binary, SYS_OBJ_PROGRAM))
+        if (a->binary && sent[i] == cap_lookup(&c->caps, a->binary, SYS_OBJ_PROGRAM))
             return SYS_E_INVALID;
         /* A root has its own share. Never transfer a Space charge across shares
          * or consume a handle also used by the admission itself. */
         if (caps[i].claim.handle || (d->sync && caps[i].object == d->sync->object)
             || (a->instance
                 && (object_at(caps[i].object)->kind == SYS_OBJ_SPACE || caps[i].object == d->binary
-                    || (d->assets && caps[i].object == d->assets - 1)
+                    || (d->entry.assets && caps[i].object == d->entry.assets - 1)
                     || sent[i] == cap_lookup(&c->caps, a->instance, SYS_OBJ_INSTANCE))))
             return SYS_E_INVALID;
     }
@@ -2300,8 +2328,8 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
     struct cell_spawn d;
     memset(&d, 0, sizeof d);
     struct program_binary selected;
-    int64_t               n =
-        a.instance == 0 ? child_read(c, &a, word, &d, &selected) : root_read(c, &a, sent, caps, &d);
+    int64_t               n = a.instance == 0 ? child_read(c, &a, word, &d, &selected)
+                                              : root_read(c, &a, sent, caps, &d, &selected);
     if (n < 0) {
         return n;
     }
@@ -2318,6 +2346,8 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
     if (s->c) {
         if (c != bedrock_init_cell || !a.instance)
             return SYS_E_RIGHTS;
+        if (d.entry.selected)
+            return SYS_E_INVALID;
         int64_t r = runtime_read(c, s->c, s->d, &runtime);
         if (r < 0)
             return r;

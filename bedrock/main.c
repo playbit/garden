@@ -1453,9 +1453,11 @@ static uint32_t start_objects(uint32_t assets, const struct cap* heap, const str
 }
 
 uint64_t bedrock_root_charge(const struct cell_spawn* d) {
-    const struct object* bundle = cell_asset_charged(d->assets);
+    /* A prepared Image keeps its bindings and their charge across starts. */
+    uint32_t             assets = d->entry.selected ? 0 : d->entry.assets;
+    const struct object* bundle = cell_asset_charged(assets);
     return (bundle ? object_memory_charge(bundle) : 0)
-         + objects_charge(start_objects(d->assets, d->heap, d->store));
+         + objects_charge(start_objects(assets, d->heap, d->store));
 }
 
 /* A started cell's blob table and the objects bound to it, those of
@@ -1849,9 +1851,8 @@ static int64_t root_admit(struct cell* parent, const struct cell_spawn* d, struc
     a->heap_space = object_at(d->heap->object)->space;
     a->binary = d->binary;
     a->size = s->size;
-    a->entry = (struct cell_entry){
-        .one_writer = !!a->binary_flags, .assets = d->assets, .runtime = d->entry.runtime
-    };
+    a->entry = d->entry;
+    a->entry.one_writer = !!a->binary_flags;
     memcpy(a->name, s->name, sizeof a->name);
     by_cell(a->by, "started by cell ", parent->index);
     return 0;
@@ -1911,7 +1912,8 @@ static void root_install(
     struct cell* parent, struct cell* c, const struct cell_spawn* d, const struct admitted* a) {
     const struct sys_cell_spawn* s = d->root;
     share_limit_set(&c->share, a->limit);
-    start_adopt_assets(c, d->assets);
+    if (!d->entry.selected)
+        start_adopt_assets(c, d->entry.assets);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, s->spawn_root, sizeof c->spawn_root);
     space_start_move(parent, c, d->heap, d->store);

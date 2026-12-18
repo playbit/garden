@@ -1045,8 +1045,8 @@
 #define SYS_OP_CLIPBOARD_OPEN 34
 /* A new cell of another program. a = IPA of a struct sys_cell_spawn in
  * RAM, which Bedrock reads once and writes its two out fields to, b =
- * sizeof(struct sys_cell_spawn), e = f = 0. Only init starting a root
- * may set c = READ handle to frozen Memory holding a runtime artifact,
+ * sizeof(struct sys_cell_spawn), e = f = 0. Only init starting a root from
+ * Memory may set c = READ handle to a frozen runtime artifact,
  * d = artifact bytes. Both zero selects the boot runtime. No transfer.
  * CHECK validates the same artifact without retaining it. The struct's instance says
  * what the cell is under.
@@ -1057,17 +1057,20 @@
  * "." and a word, on a heap of its own, a table or the default store, the
  * caller's share of memory and the lowest free slot. Heap and store
  * admission follows CELL_FORK, including the named writer check.
- * A supplied Program requires READ and a zero key.code.
- * It cannot double as an argument attachment. The caller keeps it on
- * success and refusal. The child acquires its own entry on admission.
- * The Instance with WRITE, a root, under the instance: the binary in a
- * Memory handle, named whole, in its slot or the lowest free one whose
+ * The Instance with WRITE, a root, under the instance: a Memory handle
+ * with size and optional assets (zero key), or a Program with key.boot
+ * matching its trailer and key.code, size, assets and boot all zero.
+ * The latter supplies its own binary and bindings. The root is named
+ * whole, in its slot or the lowest free one whose
  * share is free for it (SYS_CELL_ANY), on a share of its own, with the heap and store
  * moved into its table and its boot info (docs/m6.md 5).
+ * Both starts borrow a supplied Program with READ. It cannot double as
+ * an argument attachment. The caller keeps it on success and refusal.
+ * The new cell acquires its own entry on admission.
  * For either start, a nonzero payload supplies the first message with
  * endpoint zero, including for a zero-length value. The payload and up
  * to SYS_MSG_CAPS moved attachments use the Channel representation.
- * A root may supply a native boot endpoint instead of a payload. Its
+ * A Memory root may use a native boot endpoint instead of a payload. Its
  * sync endpoint is independent and must be distinct. No loans on entry.
  * The result is a Cell handle with WRITE and TRANSFER, as
  * CELL_FORK's: its drop ends the cell, and its holder gets
@@ -1933,24 +1936,24 @@ struct sys_boot_slot {
     #define SYS_CELL_REPLICATOR 2
     #define SYS_CELL_DISCARD    4
     #define SYS_CELL_CHECK      64
-struct sys_cell_spawn {            /* 480 bytes */
-    uint64_t payload, bytes;       /* IPA in cell RAM, or zero for no argument */
-    uint64_t caps, ncaps;          /* sys_attachment array IPA and count */
-    uint64_t instance;             /* 0 for a child, under the caller; the Instance handle */
-                                   /* with WRITE for a root, under the instance            */
-    uint64_t               flags;  /* R: SYS_CELL_* */
-    struct sys_program_key key;    /* C: expected boot type, code hash only for bare P */
-    uint64_t               binary; /* R: binary Memory. C: exact Program or 0 for bare P. */
-    uint64_t               size;   /* R: its bytes */
-    uint64_t               assets; /* R: 0, the image's blob catalog with READ, which is */
-                                   /* Bedrock's and charged to no slot, or the sole capability */
-                                   /* to a frozen blob table, READ and DUPLICATE          */
-                                   /* (cell/assets.h), whose allocation, and one object   */
-                                   /* for each object bound to it (ASSETS_BIND), are      */
-                                   /* charged to the new slot after admission; the cell   */
-                                   /* gets READ and the caller keeps the handle           */
-    struct sys_attachment boot;    /* R: native peer, mutually exclusive with payload */
-    struct sys_attachment sync;    /* R: one that becomes its sync word, or handle 0 */
+struct sys_cell_spawn {                /* 480 bytes */
+    uint64_t payload, bytes;           /* IPA in cell RAM, or zero for no argument */
+    uint64_t caps, ncaps;              /* sys_attachment array IPA and count */
+    uint64_t instance;                 /* 0 for a child, under the caller; the Instance handle */
+                                       /* with WRITE for a root, under the instance            */
+    uint64_t               flags;      /* R: SYS_CELL_* */
+    struct sys_program_key key;        /* Program: boot type. Bare child: code and boot type. */
+    uint64_t               binary;     /* Program. R: or Memory. C: or 0 for bare P. */
+    uint64_t               size;       /* Memory root: its bytes */
+    uint64_t               assets;     /* Memory root: 0, the image's blob catalog with READ, */
+                                       /* charged to no slot, or the sole capability         */
+                                       /* to a frozen blob table, READ and DUPLICATE          */
+                                       /* (cell/assets.h), whose allocation, and one object   */
+                                       /* for each object bound to it (ASSETS_BIND), are      */
+                                       /* charged to the new slot after admission; the cell   */
+                                       /* gets READ and the caller keeps the handle           */
+    struct sys_attachment boot;        /* R: native peer, mutually exclusive with payload */
+    struct sys_attachment sync;        /* R: one that becomes its sync word, or handle 0 */
     uint64_t              heap, store; /* R: distinct Space handles with READ, WRITE and */
                                        /* DELEGATE, moved                                */
     uint64_t spawn_root[2];            /* R: the parent key for descendants' table ids */
