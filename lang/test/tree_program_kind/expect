@@ -1,0 +1,15 @@
+$ check
+= 0
+3 definitions, 1 programs
+$ cc s.main
+= 0
+$ full s.main
+= 0
+fn main = {
+  let tx, rx = channel cap prog int 3
+  drop tx
+  drop rx
+  let out, inbox = channel (@s.Reply (cap prog int)) 2
+  drop out
+  drop inbox
+}

@@ -3442,13 +3442,22 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             if (spawn && st->ck->ninst[n] == 0) {
                 xwalk(st, head, P_VALUE, &v);
                 if (args) {
-                    uint32_t arg = ty(st, v.type)->a;
+                    const struct type* target = ty(st, v.type);
+                    uint32_t           arg = target->a;
+                    /* Keep the target in its place through the last operand,
+                     * including a suspension inside that operand. */
+                    struct hold_save hs;
+                    hold_begin(st, &hs);
+                    if (target->kind == TY_PROGRAM)
+                        hold_channel(st, head, &v);
                     xwalk(st, args, P_VALUE | P_MOVE, &v);
+                    hold_end(st, &hs);
                     copied_check(st, &v, 1, "the program argument");
                     msg_check(st, arg);
                     /* Resolution may park while another coroutine overwrites
                      * the source. A fresh temporary already owns its bytes. */
-                    if (st->co->has_go && is_varsize(st, arg) && !copied_out(st, args))
+                    if (target->kind == TY_PROG && st->co->has_go && is_varsize(st, arg)
+                        && !copied_out(st, args))
                         item_add(st, 0, n, stack_take(st, 1), 0);
                 }
                 wait_check(st, 0, NULL, 0);

@@ -928,6 +928,10 @@ same "prog: equal reader interfaces" \
   "$(boot_digest "$OUT/hash_program_interface.2.c")" "$(boot_digest "$OUT/hash_program_interface.3.c")"
 differ "prog: opposite directions" \
   "$(boot_digest "$OUT/hash_program_interface.2.c")" "$(boot_digest "$OUT/hash_program_interface.4.c")"
+differ "cap prog: optional reader and writer entries" \
+  "$(boot_digest "$OUT/hash_program_interface.5.c")" "$(boot_digest "$OUT/hash_program_interface.6.c")"
+differ "cap prog: no argument and a byte array" \
+  "$(boot_digest "$OUT/hash_program_interface.7.c")" "$(boot_digest "$OUT/hash_program_interface.8.c")"
 # A shared index must be loaded once. Both its check and the subscript
 # must use the captured value, even if another cell changes the index.
 index_body=$(sed -n '/^static uint32_t f_index.*{$/,/^}/p' "$OUT/build_typed_map.c")
