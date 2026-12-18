@@ -4,6 +4,8 @@
 -- A generic or block-taking function can be reached implicitly
 -- without a checked body. Its names are live, but calls and binary
 -- pins in it take effect only when an instance is needed.
+-- An inner prog can trigger a separate executable walk. That
+-- walk skips the whole outer operand, including the inner pin.
 fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separate bool, queue ref buffer u32 -> bool = {
   var named = false
   var ordinary = false
@@ -20,7 +22,8 @@ fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separa
       let e = b.edges[int d.edge + int offset]
       let old = s.definitions[int e.target].roles
       var roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
-      if e.roles & resolve.CONDITIONAL != 0 then {
+      if e.roles & (resolve.CONDITIONAL | resolve.NESTED_PROGRAM) != 0 then {
+        if e.roles & resolve.NESTED_PROGRAM != 0 && p.nodes[int s.definitions[int e.target].node].kind == parse.Function then named = true
         ordinary = true
         if !separate then roles = roles | resolve.LIVE
       }
