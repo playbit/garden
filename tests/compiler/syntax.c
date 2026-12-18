@@ -17,7 +17,7 @@ static int tree(struct unit* u) {
 
 /* Read each stored text independently so no neighbouring definition
  * or duplicate spelling can affect the expected token and node indices. */
-static int stored(struct unit* u, char* work, struct out* err) {
+static int stored(struct unit* u, char* work, struct out* err, const char* name) {
     for (;;) {
         uint32_t len;
         size_t   n = fread(&len, 1, sizeof len, stdin);
@@ -25,9 +25,20 @@ static int stored(struct unit* u, char* work, struct out* err) {
             return !ferror(stdin);
         run_unit(u, work, 1, err);
         tree_begin(u);
-        u->has_text = 1;
+        uint32_t ns = NS_ROOT;
+        char     path[NAME_MAX_BYTES + 3] = "";
+        if (name) {
+            if (strlen(name) > NAME_MAX_BYTES)
+                return 0;
+            snprintf(path, sizeof path, "%s.g", name);
+            ns = tree_ns(u, ns, name, (uint32_t)strlen(name), path);
+            if (!ns)
+                return 0;
+        } else {
+            u->has_text = 1;
+        }
         if (n != sizeof len || len > EDIT_BYTES_MAX || fread(u->src, 1, len, stdin) != len
-            || !tree_file(u, NS_ROOT, "", len))
+            || !tree_file(u, ns, path, len))
             return 0;
         for (uint32_t i = 0; i < u->tok_count; i++)
             if (u->toks[i].kind == T_USE)
@@ -45,11 +56,11 @@ int main(int argc, char** argv) {
     struct unit u;
     struct out  err = { report, stderr };
     char*       work = malloc(run_unit_bytes());
-    if (argc != 2 || !work)
+    if ((argc != 2 && argc != 3) || !work)
         return 2;
     int ok;
     if (!strcmp(argv[1], "--stored")) {
-        ok = stored(&u, work, &err);
+        ok = stored(&u, work, &err, argc == 3 ? argv[2] : NULL);
     } else {
         run_unit(&u, work, 1, &err);
         ok = tree_text(&u, argv[1]) && !parse(&u) && tree(&u);

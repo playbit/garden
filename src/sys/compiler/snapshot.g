@@ -22,7 +22,14 @@ type Definition = rec
   text int,
   first int,
   node u32,
-  count int
+  count int,
+  ns int
+
+type Namespace = rec
+  start int,
+  end int,
+  entries int,
+  lines int
 
 type Snapshot = rec
   table cap Memory,
@@ -33,6 +40,7 @@ type Snapshot = rec
   count int,
   used int,
   root int,
+  spaces buffer 1024 Namespace,
   definitions buffer Definition
 
 -- One sentinel object plus page rounding. Each object is seven words.
@@ -140,7 +148,7 @@ fn group s ref Snapshot, data str, id int, root_index int -> str = {
     if text == 0 || data[s.objects[text].start] != TEXT then return "missing source text"
     let n = int (load u32 data (end + 33))
     if j == root_index then s.root = s.definitions.len
-    push s.definitions Definition { id, j, pos, end, text, end + 37, 0, n }
+    push s.definitions Definition { group = id, index = j, name = pos, end = end, text = text, first = end + 37, count = n }
     pos = end + 37
     var last = data[0..0]
     for _ in 0..n {
@@ -200,12 +208,53 @@ fn read s ref Snapshot, data str, root str -> str = {
   ""
 }
 
+-- Index all prefixes, including directories without a file. As in
+-- tree_ns, slot zero is absent and the root occupies index one.
+fn namespaces s ref Snapshot, data str -> str = {
+  var slots = arr 2048 u32
+  push s.spaces Namespace { }
+  push s.spaces Namespace { }
+  for i in 0..s.definitions.len {
+    let d = s.definitions[i]
+    var ns = 1
+    for j in d.name..d.end {
+      if data[j] != 46 then continue
+      let prefix = data[d.name..j + 1]
+      if lex.same prefix "prelude." then return "reserved prelude namespace"
+      let hash = sha256 prefix
+      var at_slot = int (load u32 hash 0) % slots.len
+      while slots[at_slot] != 0 {
+        let existing = s.spaces[int slots[at_slot]]
+        if lex.same data[existing.start..existing.end] prefix then break
+        at_slot = (at_slot + 1) % slots.len
+      }
+      if slots[at_slot] == 0 then {
+        if s.spaces.len == 1024 then return "more than 1024 namespaces"
+        slots[at_slot] = u32 s.spaces.len
+        push s.spaces Namespace { start = d.name, end = j + 1 }
+      }
+      ns = int slots[at_slot]
+    }
+    s.definitions[i].ns = ns
+  }
+  ""
+}
+
 -- Each member owns exactly one syntax root. Separate End tokens keep
 -- adjacent members independent, even when their texts share storage.
 -- Stored names predate the keyword. A full form has no use directives.
+-- A single logical file has a blank line between definitions
+-- and only one End token. The other sentinels are reader overhead.
 fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = {
+  let error = namespaces s data
+  if error.len != 0 then return error
   for d in s.definitions {
     let obj = s.objects[d.text]
+    if s.spaces[d.ns].entries > 0 then {
+      u.extra_ends = u.extra_ends + 1
+      u.bytes = u.bytes + 1
+    }
+    s.spaces[d.ns].entries = s.spaces[d.ns].entries + 1
     let first = u.tokens.len
     let why = lex.scan_at u data[obj.start + 1..obj.end] (obj.start + 1)
     if why.len != 0 then return why
@@ -213,8 +262,13 @@ fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = 
       if u.tokens[i].kind == lex.Use then u.tokens[i].kind = lex.Lower
     }
   }
+  for i in 1..s.spaces.len { s.spaces[i].entries = 0 }
   var input = parse.Input { data, u.tokens[0..u.tokens.len] }
   for i in 0..s.definitions.len {
+    let member = s.definitions[i]
+    let ns = s.spaces[member.ns]
+    let obj = s.objects[member.text]
+    p.site = parse.Site { ns.start, ns.end, obj.start + 1, ns.lines + 1, ns.entries }
     parse.file p input
     if p.fault != parse.OK then return "invalid stored syntax"
     if p.first == 0 || p.nodes[int p.first].next != 0 || p.comments != 0 then return "expected one stored definition"
@@ -224,6 +278,10 @@ fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = 
     let word = parse.spelling input (int p.nodes[int p.first].token)
     if !lex.same word data[start..d.end] then return "wrong stored definition name"
     s.definitions[i].node = p.first
+    var lines = ns.lines + 1
+    for b in data[obj.start + 1..obj.end] { if b == 10 then lines = lines + 1 }
+    s.spaces[d.ns].lines = lines
+    s.spaces[d.ns].entries = ns.entries + 1
     p.pos = p.pos + 1
   }
   ""

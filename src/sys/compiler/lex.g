@@ -10,7 +10,11 @@ const MAX int = 2304 * 1024
 const SOURCE_MAX int = 9 * 1024 * 1024
 const EDIT_MAX int = SOURCE_MAX + 2 * MAX
 
-type Unit = rec bytes int, quotes int, tokens buffer Token
+type Unit = rec
+  bytes int,
+  quotes int,
+  extra_ends int,
+  tokens buffer Token
 
 fn digit c byte -> bool = c >= 48 && c <= 57
 fn lower c byte -> bool = c >= 97 && c <= 122
@@ -216,7 +220,7 @@ fn scan_at u ref Unit, s str, base int -> str = {
   var i = 0
   var pending = false
   var quotes = u.quotes
-  while u.tokens.len < MAX {
+  while u.tokens.len < MAX + u.extra_ends {
     let end = i
     var broke = false
     while i < s.len {
