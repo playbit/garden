@@ -192,12 +192,12 @@ struct object* cell_asset_charged(uint32_t assets) {
     return assets && assets - 1 != system_assets ? object_at(assets - 1) : NULL;
 }
 
-static uint32_t binary_load(const char* path, uint64_t* size) {
+uint32_t cell_image_load(const char* path, uint64_t* size) {
     return host_file_load(path, size, SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA, false);
 }
 
 uint32_t cell_binary_load(const char* path, uint64_t* size) {
-    uint32_t object = binary_load(path, size);
+    uint32_t object = cell_image_load(path, size);
     if (!cell_binary_blocks(object, *size, NULL))
         binary_dead(path, "invalid binary size, ISA, runtime digest, shared word or namespaces");
     return object;
@@ -690,7 +690,7 @@ void cell_program_load(const char* path) {
     if (program_count == SYS_BOOT_PROGRAMS_MAX)
         binary_dead(path, "program catalog full");
     struct program_binary* p = &programs[program_count];
-    p->object = binary_load(path, &p->size);
+    p->object = cell_image_load(path, &p->size);
     if (!cell_program_read(p))
         binary_dead(path, "invalid program interface or resource layout");
     if (p->asset_table)
@@ -1486,8 +1486,8 @@ static int64_t op_program_resolve(struct cell* c, const struct sys_slot* s) {
         return SYS_E_BOUNDS;
     struct sys_program_key key;
     memcpy(&key, cell_ram_at(c, s->a), sizeof key);
-    if (c->program)
-        return SYS_E_INVALID; /* no ambient resolver inside a selection */
+    if (c->program || !bedrock_init_cell)
+        return SYS_E_INVALID; /* selected and bare starts are final */
     const struct program_binary* p = program_find(key.code);
     if (p)
         return memcmp(p->interface.key.boot, key.boot, sizeof key.boot) ? SYS_E_INVALID : 0;
@@ -2071,6 +2071,8 @@ static int64_t child_read(
         entry = (uint32_t)found + 1;
         p = selected;
     } else {
+        if (!bedrock_init_cell)
+            return SYS_E_INVALID;
         p = program_find(a->key.code);
         if (!p)
             return SYS_E_NO_PROGRAM;
@@ -2128,6 +2130,12 @@ static int64_t root_binary(
         if (!a->size || a->size > o->size)
             return SYS_E_INVALID;
         d->binary = k->object;
+        if (c == bedrock_init_cell) {
+            int64_t choice = bedrock_boot_program(d->binary, a->size);
+            if (choice < 0)
+                return SYS_E_INVALID;
+            d->entry.selected = (uint32_t)choice;
+        }
         return 0;
     }
     if (o->kind != SYS_OBJ_PROGRAM || a->size || a->assets || a->boot.handle)

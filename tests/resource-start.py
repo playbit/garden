@@ -459,13 +459,10 @@ def main():
                           "fs=_build/apps/fs.g.bin", "fsclient=" + str(app.relative_to(ROOT)))
             root = re.search(r"staged the root ([0-9a-f]{64})", root)[1]
             garden("halt")
-            # A stored root's boot-line program gets its blobs from the filesystem.
-            garden("boot", "offscreen=1", "service=0", "buildport=0", "system=" + root,
-                   "prog0=/garden/" + str(child.relative_to(ROOT)))
+            # An installed root receives only its own staged inputs.
+            garden("boot", "offscreen=1", "service=0", "buildport=0", "system=" + root)
             assert "(booted from it)" in garden("roots")
             wait_log("probe: verified")
-            success("load", parent)
-            wait_log("parent: named child read @")
             garden("halt")
 
             # Source with no filesystem has only the catalog's blobs.

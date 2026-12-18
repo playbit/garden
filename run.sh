@@ -6,7 +6,7 @@ _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service, and the G model when the store holds it"
   echo "       $0 dev [background=1]    # Home with a persistent development profile (docs/running.md)"
-  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [home=<cell>] [llm=<cell>] [prog=<G binary>]... [incognito=1] [pause=<seconds>] [timeout=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
+  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [home=<cell>] [llm=<cell>] [select<cell>=<selection>]... [incognito=1] [pause=<seconds>] [timeout=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
   echo "       timeout= limits the run in positive whole seconds. Only headless runs without agent=1 default to 120 seconds."
   exit 0
 elif [ $# -eq 0 ] || [ "$1" = dev ]; then
@@ -59,7 +59,6 @@ fi
 options=""
 binaries=""
 count=0
-programs=0
 roles=""
 raw=""
 display=""
@@ -74,12 +73,7 @@ for arg; do
   timeout=*)
     [ -z "$timeout" ] || _err "duplicate timeout="
     timeout="$arg" ;;
-  prog=*)
-    path=${arg#prog=}
-    [ -f "$path" ] || _err "$path: no such program binary"
-    options="$options prog$programs=/garden/$path"
-    programs=$((programs + 1))
-    ;;
+  prog=*) _err "use a checked root or tools/selection.py for a fixture" ;;
   first=* | fork=* | snapshot=* | discard=*) raw=1; options="$options $arg" ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
   compositor=* | gateway=* | source=* | home=* | clipboard=* | fs=* | fsclient=* | storeowner=* | quic_client=* | gardenap=* | llm=*)
@@ -128,12 +122,30 @@ vzrun_opts="$vzrun_opts $peer_ports"
 if [ -z "$roles$raw" ]; then
   for arg; do
     case "$arg" in
-      prog=*) path=${arg#prog=} ;;
+      prog[0-9]*=/garden/*) path=${arg#*/garden/} ;;
       *=*) continue ;;
       *) path=$arg ;;
     esac
     needs=$(_build/garden --binary-needs-resources "$path")
     if [ "$needs" = 1 ]; then roles=1; break; fi
+  done
+fi
+# A bare G root brings its own checked dependencies. An explicit
+# selection can bind a non-main entry or a native test worker.
+if [ -z "$roles" ]; then
+  index=0
+  for arg; do
+    case "$arg" in *=*) continue ;; esac
+    case " $options " in
+      *" select$index="*) ;;
+      *)
+        deps=${arg%.bin}.deps
+        if [ -f "$deps" ] && grep -Eq '^(prog|binary) ' "$deps"; then
+          selection=$(python3 tools/selection.py "$index" "$arg")
+          options="$options $selection"
+        fi ;;
+    esac
+    index=$((index + 1))
   done
 fi
 if [ -n "$roles" ]; then

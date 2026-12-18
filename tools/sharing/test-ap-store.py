@@ -44,11 +44,19 @@ def run(host):
             raw = bytearray(hashlib.sha256(f"Garden store AP {instance[-1]} {pong.REPO}".encode()).digest()[:6])
             raw[0] = (raw[0] & 0xfc) | 2
             mac = raw.hex(":")
+            guest = "_build/tests/ap_store_guest.g.bin"
+            selection = []
+            if instance == c:
+                guest = "_build/tests/ap_store_outsider.g.bin"
+            else:
+                selection.append(subprocess.check_output(
+                    ["python3", "tools/selection.py", "3", guest, "--fixture", "_build/tests/apstorekvr.bin"],
+                    text=True, cwd=pong.REPO).strip())
             pong.garden("boot", instance, "offscreen=1", "service=0", "gateway=0", "source=1",
-                        "prog0=/garden/_build/tests/apstorekvr.bin", "quic=2", "gardenap=3", "apsetup=1", "vault=4", "mac=" + mac,
+                        *selection, "quic=2", "gardenap=3", "apsetup=1", "vault=4", "mac=" + mac,
                         "_build/apps/gateway.g.bin", "_build/apps/source.bin",
                         "_build/apps/quicprovider.g.bin",
-                        "_build/tests/ap_store_outsider.g.bin" if instance == c else "_build/tests/ap_store_guest.g.bin",
+                        guest,
                         "_build/apps/vault.g.bin")
             live.append(instance)
             adapter.wait_log(instance, b"DHCP: eth0 address and route ready", seconds=60)
