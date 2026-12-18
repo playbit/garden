@@ -907,6 +907,27 @@ the **G root owns Display and scene Memory and supervises Home**.
 C init still manages the GPU stream, restricted grants and independently
 funded clients.
 
+The [optional model](running.md#an-optional-model-on-the-installed-desktop)
+is a child of the G supervisor. Its budget comes from the supervisor's
+share, separate from Home. The supervisor keeps the Cell and the grant
+writer. Each Home gets a fresh client pair alongside its loans. The first
+display requests a separate GPU stream for the model. The relay keeps
+that stream alive when the display exits.
+
+```mermaid
+sequenceDiagram
+    Root->>Model: Start separately with grant reader
+    Root->>Home: Loans, client A and GPU reply writer
+    Home->>Relay: Mint a stream, reply to Root
+    Relay-->>Root: Stream ends
+    Root->>Model: GPU grant, then client A
+    Home->>Model: Ask
+    Home-->>Root: Fault after presentation
+    Root->>Replacement: Loans and client B
+    Root->>Model: Replace client A with B
+    Model-->>Replacement: Ready when loaded
+```
+
 1. **Lend.** Init's first reply transfers Display and writable scene
    Memory to the G root with READ, WRITE and TRANSFER. The root sends
    the display program and a reply writer. Init starts the owner independently

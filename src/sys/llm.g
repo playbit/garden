@@ -1,19 +1,18 @@
 -- The llm cell: text generation for Garden's programs, Home's threads
 -- first (docs/llm_plan.md). A client asks with std.llm's records on the
--- Channel init gives it. The cell keeps each ask's conversation until its
+-- Channel its supervisor gives it. The cell keeps each ask's conversation until its
 -- Go, then hands it to the engine, a coroutine that runs the asks in turn
 -- on the GPU (sys.llm.engine): the conversation is rendered and made
 -- tokens by sys.llm.chat, prefilled, and decoded greedily, each token's
 -- text sent to the client as a Piece as it is made, and a Done ends the
--- answer with its counts and times. The engine loads the model when init
+-- answer with its counts and times. The engine loads the model when the supervisor
 -- has granted the GPU, at the cell's start: until it has, asks wait.
 
 -- The model: the GGUF of Qwen4-35B-A3B with the v8b G LoRA (tools/qwen4),
 -- 33.5 GB, a public blob put with garden blob put. Its bytes are mapped
 -- for the cell's life and read where they lie, a block loaded at its
--- first read (docs/file_system.md, "Mapping a whole body"). Init starts
--- no llm cell when the store has no such blob, and Home's threads go to
--- the outside agent (apps/init.c, start_llm).
+-- first read (docs/file_system.md, "Mapping a whole body"). Without
+-- the blob, admission fails and Home keeps the outside agent.
 const MODEL str = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
 
 -- Asks a client may have out (LLM_ASKS_MAX), a conversation's bytes at
@@ -26,7 +25,7 @@ const MESSAGES_MAX int = 8192
 -- The time to generate a reply, after prefilling its conversation.
 const DEADLINE Duration = 15minute
 
--- Init's grants (apps/init.c, struct llm_grant), each with the ends of a
+-- Both sys.desktop.model and init's llm= use these grants. Each holds a
 -- Channel in the slots of its kind: a client's Channel (tx, rx), which a
 -- later one replaces, as after Home's restart; and the Channel to the gpu
 -- cell (gputx, gpurx).

@@ -160,7 +160,7 @@ fn session m ref Machine, output cap Display, compositor ref Image, workerprogra
   var wanted = true
   var latest = blank
   let supply, pending = channel wchan gateway.Boot 1
-  root.supervise output scene {
+  root.supervise output scene { _ _ =>
     let give, loans = channel sys.home.Loans
     let tx, rx = channel gateway.Boot
     try send supply tx

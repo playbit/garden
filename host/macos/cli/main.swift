@@ -144,7 +144,7 @@ func showConsole(_ instance: Instance, _ n: Int) {
 // clone of the store image that the run throws away; service=0 leaves out
 // the agent service that vzrun otherwise starts beside the instance
 // (agent.swift); every other name=value
-// word is Bedrock's, but wgpu=null and pause=<seconds>, which are vzrun's, and
+// word is Bedrock's, but mem=<MiB>, wgpu=null and pause=<seconds>, which are vzrun's, and
 // the rest are the binaries; with none, the instance boots a root of its
 // boot space, current's or system=<root>'s.
 func bootSpec(_ words: [String]) throws -> BootSpec {
@@ -167,7 +167,12 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
             // Bedrock's own store= names its device, which the boot gives it: a
             // store=<GiB> from before the store grew would reach Bedrock as a path.
             if a.hasPrefix("store=") { throw Failure("\(a): garden boot has no store=; the store's volume grows as it fills (docs/store.md)") }
-            if a.hasPrefix("display=") {
+            if a.hasPrefix("mem=") {
+                guard !standalone, spec.memoryMiB == nil, let n = UInt32(a.dropFirst(4)), n > 0 else {
+                    throw Failure("\(a): use mem=<MiB> once with a positive size in a checkout")
+                }
+                spec.memoryMiB = n
+            } else if a.hasPrefix("display=") {
                 spec.size = String(a.dropFirst("display=".count))
             } else if a.contains("=") {
                 spec.options.append(a)

@@ -310,8 +310,10 @@ An **agent** is whatever answers a thread. The conversation is data in
 Garden, in Home's store, in a form no agent's maker owns: who wrote a
 message, its text, and what was done as Garden operations. An agent
 outside Garden reaches the threads as it reaches everything else,
-through the agent port. With the `llm=` role on the line Home answers
-its threads itself: a coroutine for each waiting thread asks the G
+through the agent port. With a model Channel from the
+[installed desktop](running.md#an-optional-model-on-the-installed-desktop)
+or the checkout's `llm=` role, Home answers its threads itself.
+A coroutine for each waiting thread asks the G
 model of the llm cell. Complete definitions appear in the thread's source
 session during generation. The selected definition or namespace determines
 where they go. With no selection, thread N writes to `app.threadN`.

@@ -1,5 +1,5 @@
 -- sys.home.llm: Home's own agent, the G model of the llm cell
--- (docs/llm_plan.md). With llm= on the line init gives Home a Channel to
+-- (docs/llm_plan.md). A desktop can give Home a Channel to
 -- the llm cell, and Home answers its threads itself: a coroutine for each
 -- open thread whose person's messages wait, at most SLOTS at once. It gives
 -- the thread's conversation to the model, puts the G of the answer into

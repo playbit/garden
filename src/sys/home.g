@@ -18,27 +18,28 @@ fn main boot rchan std.gateway.Boot = {
   if let control = first.control then {
     if let ready = first.ready then {
       let display = try recv control
-      local boot control ready display
+      local boot control ready display { }
     } else panic "home: missing display acknowledgement channel\n"
   } else {
     client (try std.gateway.remote boot first)
   }
 }
 
--- The starter supplies both readers directly. Only the device loans
--- arrive from the supervisor. It cannot substitute a gateway.
+-- The starter supplies both readers directly. The supervisor lends devices
+-- and may offer a model client. It cannot substitute a gateway.
 type Attempt = rec loans rchan Loans, boot opt rchan std.gateway.Boot
 
-type Loans = rec display opt cap Display, scene opt cap Memory
+type Model = rec tx opt wchan std.scene.Msg, rx opt rchan std.scene.Msg, issue opt wchan std.wgpu.Grant
+type Loans = rec display opt cap Display, scene opt cap Memory, model Model
 
 -- Input follows all session grants and identifies this incarnation's
 -- scene slot. The fresh GPU stream follows it on the same control port.
 fn session start rchan Attempt = {
-  let boot, control, ready, display = receive start
-  local boot control ready display
+  let boot, control, ready, display, model = receive start
+  local boot control ready display model
 }
 
-fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.Boot, wchan std.scene.host.Boot, std.scene.host.Boot = {
+fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.Boot, wchan std.scene.host.Boot, std.scene.host.Boot, Model = {
   var attempt = try recv start
   var grant = try recv attempt.loans
   let reader = attempt.boot
@@ -51,7 +52,7 @@ fn receive start rchan Attempt -> rchan std.gateway.Boot, rchan std.scene.host.B
   var input = try recv control
   assert input.kind == u32 BootInput
   let display = std.scene.host.Boot { kind = u32 BootDisplay, cell = input.cell, flags = sys.desktop.BOOT_DISPLAY_STAY | sys.desktop.BOOT_DISPLAY_GPU, display = grant.display, memory = grant.scene, input = input.input }
-  boot, control, ready, display
+  boot, control, ready, display, Model { grant.model.tx, grant.model.rx, grant.model.issue }
 }
 
 fn client h std.gateway.Home = {
@@ -60,7 +61,7 @@ fn client h std.gateway.Home = {
   run h w None
 }
 
-fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot = {
+fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot, model Model = {
   use std.scene std.ui
   let out, commands = channel scene.Msg 2
   let replies, inbox = channel scene.Msg 2
@@ -71,12 +72,14 @@ fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready w
     h.gateway = Some std.gateway.Gateway { tx, rx }
   }
   if !std.gateway.optionalgrants boot (ref h) then panic "home: invalid bootstrap grant\n"
+  var link = model
+  if let tx = link.tx then if let rx = link.rx then h.llm = Some std.gateway.Gateway { tx, rx }
   let icons = ui.icons.asset ()
   let iconname = icons.desc.hash
   let selected, copies = channel bool 1
   let picked, picks = channel u32 16
   activations = Some picks
-  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, icons, art.asset (), selected, picked }) (Some commands)
+  let _ = spawn coro sys.desktop.own display control ready (Some sys.desktop.Local { replies, icons, art.asset (), selected, picked, link.issue }) (Some commands)
   try send out (encode scene.Up { kind = scene.MsgInfo })
   ui.start (try decode scene.Info (try recv inbox)) iconname
   var w = ui.Window { out = out, inbox = inbox }
