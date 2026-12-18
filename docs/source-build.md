@@ -377,6 +377,15 @@ On success the child acquires the entry and takes the argument under
 the caller's share and name chain. The preparation service never needs
 the argument grants.
 
+**Independent admission.** A starter with Instance WRITE can also borrow
+a Program as the root's `binary`. Supply the structural boot type and
+leave code, size, assets, native boot endpoint and runtime override zero.
+The entry supplies the exact executable and its bindings. The Image keeps
+its charge. The root gets its own share, label, heap, default store and
+descendant key. CHECK acquires no entry. A successful start takes its own
+hold so the starter may drop the Program immediately. The existing
+Memory path still accepts explicit binary and asset inputs.
+
 **C content edges in a source slot.** A checked `binary` expression
 contributes a BUILD_CONTENT edge at the same point as a `prog` reference
 contributes BUILD_CODE. Both enter the authenticated row. Init admits

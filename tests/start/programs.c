@@ -26,9 +26,15 @@ static int64_t probe(uint32_t i) {
     return hcall(SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)&ids[i], 0, 0, 0, 0);
 }
 
-static int64_t seal(uint32_t i) {
+static int64_t seal(uint32_t i, int64_t assets) {
     return hcall(
-        SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)&ids[i], backing[i], binaries[i].size, 0, 0);
+        SYS_OP_PROGRAM_IMAGE,
+        instance_,
+        (uintptr_t)&ids[i],
+        backing[i],
+        binaries[i].size,
+        assets,
+        0);
 }
 
 static void prepare(uint32_t i) {
@@ -49,12 +55,24 @@ static void prepare(uint32_t i) {
     memcpy(copy, bytes, b->size);
     backing[i] = cell_cap_clone(writer, SYS_RIGHT_READ);
     cell_assert(backing[i] > 0);
-    cell_assert(seal(i) == SYS_E_RIGHTS);
+    cell_assert(seal(i, 0) == SYS_E_RIGHTS);
     drop(writer);
     ids[i].binary[0] ^= 1;
-    cell_assert(seal(i) == SYS_E_INVALID);
+    cell_assert(seal(i, 0) == SYS_E_INVALID);
     ids[i].binary[0] ^= 1;
-    images[i] = seal(i);
+    int64_t assets = 0;
+    if (i == PLAYER) {
+        /* Give the Image a private binding, shared by all the roots below. */
+        struct cell_asset_manifest manifest;
+        struct boot_blobs          blobs = { 0 };
+        uint64_t                   size;
+        cell_assert(cell_assets(bytes, b->size, &manifest) && manifest.count == 1);
+        cell_assert(!require_blobs(&blobs, &manifest));
+        assets = pack_blobs(&blobs, &size);
+        cell_assert(assets > 0);
+    }
+    images[i] = seal(i, assets);
+    drop(assets);
     cell_assert(images[i] > 0);
     int64_t h = probe(i);
     cell_assert(h > 0 && inspect(h).object == inspect(images[i]).object);
@@ -97,6 +115,81 @@ static void wait_for(int64_t handle, uint32_t kind) {
     }
 }
 
+static void check_worker(const struct sys_cell_spawn* root, const char* name) {
+    struct sys_inspect_cell cells[16];
+    int64_t                 n = hcall(
+        SYS_OP_INSTANCE_INSPECT,
+        instance_,
+        (uintptr_t)cells,
+        sizeof cells,
+        SYS_INSPECT_CELLS,
+        0,
+        0);
+    uint32_t found = 0;
+    for (int64_t i = 0; i < n; i++) {
+        if (!memcmp(cells[i].name, name, length(name, sizeof cells[i].name - 1) + 1)) {
+            cell_assert(
+                cells[i].share == root->index && cells[i].share != self_index
+                && (!root->ram_share || cells[i].limit == root->ram_share)
+                && !(cells[i].flags & SYS_INSPECT_HOLDS_INSTANCE));
+            found++;
+        }
+    }
+    cell_assert(found == 1);
+}
+
+static int64_t spawn(struct sys_cell_spawn* a) {
+    int64_t r = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)a, sizeof *a, 0, 0, 0, 0);
+    if (r <= 0)
+        cell_assert(!a->index && !a->incarnation);
+    return r;
+}
+
+static void check_root(struct sys_cell_spawn a) {
+    a.flags = SYS_CELL_CHECK;
+    cell_assert(spawn(&a) == SYS_E_INVALID); /* redundant P */
+    memset(a.key.code, 0, sizeof a.key.code);
+    int64_t reader = cell_cap_clone(instance_, SYS_RIGHT_READ);
+    cell_assert(reader > 0);
+    a.instance = reader;
+    cell_assert(spawn(&a) == SYS_E_RIGHTS);
+    drop(reader);
+    a.instance = instance_;
+    a.key.boot[0] ^= 1;
+    cell_assert(spawn(&a) == SYS_E_INVALID);
+    a.key.boot[0] ^= 1;
+    a.size = binaries[PLAYER].size;
+    cell_assert(spawn(&a) == SYS_E_INVALID);
+    a.size = 0;
+    a.assets = system_catalog;
+    cell_assert(spawn(&a) == SYS_E_INVALID);
+    a.assets = 0;
+    /* A Memory start checks the runtime writer. A Program must refuse
+     * the override itself, before reading any artifact. */
+    int64_t writer = cell_mem_create(SYS_PAGE_SIZE);
+    cell_assert(writer > 0);
+    struct sys_cell_spawn raw = a;
+    raw.binary = binaries[PLAYER].mem;
+    raw.size = binaries[PLAYER].size;
+    memset(&raw.key, 0, sizeof raw.key);
+    uint64_t size = SYS_RUNTIME_HEADER + 4;
+    cell_assert(
+        hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&raw, sizeof raw, writer, size, 0, 0) == SYS_E_RIGHTS);
+    cell_assert(
+        hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, writer, size, 0, 0) == SYS_E_INVALID);
+    drop(writer);
+    struct sys_cell_spawn empty = a;
+    empty.payload = empty.bytes = empty.caps = empty.ncaps = 0;
+    cell_assert(spawn(&empty) == SYS_E_INVALID);
+    a.ncaps = 3; /* the borrowed Program cannot move */
+    cell_assert(spawn(&a) == SYS_E_INVALID);
+    a.ncaps = 2;
+    cell_assert(!spawn(&a) && !a.size);
+    a.flags = 0;
+    a.ram_share = SYS_BLOCK_SIZE;
+    cell_assert(spawn(&a) == SYS_E_FULL);
+}
+
 static struct play start_player(int64_t program, char name) {
     struct play p;
     int64_t     output, report, gate;
@@ -105,22 +198,39 @@ static struct play start_player(int64_t program, char name) {
     int64_t               payload[2] = { 0 };
     struct sys_attachment caps[] = {
         { report, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE },
-        { gate, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE }
+        { gate, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE, SYS_CAP_MOVE },
+        { program, SYS_RIGHT_SAME, SYS_CAP_MOVE }
     };
+    int64_t heap, store;
+    cell_assert(
+        !cell_start_spaces(instance_, &name, 1, SYS_SPACE_OPEN_DEFAULT_STORE, &heap, &store));
     struct sys_cell_spawn a = {
+        .instance = instance_,
+        .ram_share = 128 * SYS_BLOCK_SIZE,
+        .heap = heap,
+        .store = store,
+        .key = keys[PLAYER],
         .slot = SYS_CELL_ANY,
         .binary = program,
-        .name = { name },
         .payload = (uintptr_t)payload,
         .bytes = sizeof payload,
         .caps = (uintptr_t)caps,
         .ncaps = 2
     };
-    memcpy(a.key.boot, keys[PLAYER].boot, sizeof a.key.boot);
-    p.cell = hcall(SYS_OP_CELL_SPAWN, (uintptr_t)&a, sizeof a, 0, 0, 0, 0);
-    cell_assert(p.cell > 0);
+    cell_assert(!cell_start_label(&a, &name, 1));
+    uint32_t holds = inspect(program).holds;
+    check_root(a);
+    cell_assert(inspect(program).holds == holds);
+    memset(a.key.code, 0, sizeof a.key.code);
+    p.cell = spawn(&a);
+    cell_assert(p.cell > 0 && !a.size && a.incarnation && inspect(program).holds == holds + 1);
+    cell_assert(cell_cap_drop(heap) == SYS_E_INVALID && cell_cap_drop(store) == SYS_E_INVALID);
+    wait_for(p.cell, SYS_EVENT_READY);
     cell_msg_recv(output, 1);
     wait_for(output, SYS_EVENT_MESSAGE);
+    char worker[] = "a.exporter";
+    worker[0] = name;
+    check_worker(&a, worker);
     drop(output);
     return p;
 }
@@ -179,24 +289,7 @@ static void transfer_player(void) {
     cell_msg_recv(output, 1);
     wait_for(output, SYS_EVENT_MESSAGE);
     cell_assert(inspect(backing[EXPORTER]).holds == 2 && inspect(backing[ALTERNATE]).holds == 3);
-    struct sys_inspect_cell cells[16];
-    int64_t                 n = hcall(
-        SYS_OP_INSTANCE_INSPECT,
-        instance_,
-        (uintptr_t)cells,
-        sizeof cells,
-        SYS_INSPECT_CELLS,
-        0,
-        0);
-    uint32_t found = 0;
-    for (int64_t i = 0; i < n; i++) {
-        if (!memcmp(cells[i].name, "owner.app.play.exporter", sizeof "owner.app.play.exporter")) {
-            cell_assert(
-                cells[i].share == a.index && !(cells[i].flags & SYS_INSPECT_HOLDS_INSTANCE));
-            found++;
-        }
-    }
-    cell_assert(found == 1);
+    check_worker(&a, "owner.app.play.exporter");
     drop(output);
     finish_player((struct play){ root, release });
 }

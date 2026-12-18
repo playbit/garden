@@ -424,8 +424,9 @@ the receiving instance. [Compiler and transfer checks](lang_plan.md#starting-a-p
 
 [Managed program spawns](source-build.md#where-a8g-and-g2-meet)
 from a runtime miss hold one entry and the resources reachable from it.
-Boot enrollment and independent root starts still use their original
-paths. [Removal plan](source_plan.md#retiring-the-executable-catalog)
+[Independent admission](m6.md#5-cells-at-run-time) can borrow a Program
+and keep its entry under a separate budget. Production boot enrollment
+and the existing G independent starters still use their original paths. [Removal plan](source_plan.md#retiring-the-executable-catalog)
 
 Music Box starts Export and hands its Cell to another owner. Music Box
 exits. Export can still start Encoder after collection. Synthesizer is

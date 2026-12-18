@@ -212,22 +212,53 @@ independent of how many programs have run since boot.
    Keep the weights outside the desktop closure. Test both configurations
    and Home replacement. Stop preparation before starting a declared child.
    Preserve explicit CLI starts by code hash as caller-requested lookups.
-5. **Move boot and bare tests.** First admit an independently funded G
-   root from the same borrowed entry. Derive image, size and assets from
-   it. Reject overrides. Preserve Instance WRITE, budget, label, Spaces
-   and [retained arguments on refusal](system.md#two-ways-to-start-a-program).
-   Move ordinary G starters off raw image parameters as callers convert.
-   Account separately for native leaves and bootstrap requirements.
-   Have [G bootstrap](../src/sys/bootstrap.g) and managed startup open
-   the same selection and start the root once. Drop the starter's
-   temporary hold. No child should need a serving
-   first cell, network or compiler to start a prepared dependency.
-   Replace boot-line enrollment and asset setup by catalog index.
-   Delete the global program array, lookup, masks, retries,
-   `PROGRAM_PUBLISH` and `PROGRAM_ASSETS` with their last users.
-   Supply the [native store fixture](../tests/fixtures/ap-store/ap_store_guest.g)
-   explicitly in its test selection. Preserve the
-   [public blob catalog](source-build.md#executables-with-blob-constants).
+5. **Move boot and bare tests.** [Independent admission](../bedrock/cell.c)
+   borrows a Program and checks the argument type. The entry supplies
+   image, size and asset bindings. Its owner keeps the backing charge.
+   The starter supplies Instance WRITE, budget, label, descendant key,
+   Spaces and fresh grants. Preserve [refusal and readiness](system.md#two-ways-to-start-a-program).
+   Move ordinary G starts to `cap prog T` or `cap prog0` as callers convert.
+   Keep raw Memory for native and bootstrap requirements.
+
+   **Recover exact edges before migrating boot.** [Version 3](store.md#the-boot-space)
+   binds ordered P and B pairs. Root, A, B can describe two siblings
+   with or without A also naming B. Order, boot types and asset manifests
+   cannot distinguish them. Never infer edges, give every row every
+   target or depend on evictable build rows. Keep v2 and v3 recovery
+   with the slot's own Bedrock and first cell, including offline return,
+   attempts, confirmation and previous bindings. Leave v3 padding zero.
+
+   Compare [two representations](measurements/prepared-programs.md#where-the-direct-edges-could-live)
+   of the same [checker output for C and native emission](https://github.com/playbit/garden/blob/5c483124cde67cbf5dead53a260a3f59c7aa6a9b/docs/native_compiler_plan.md#L395-L418).
+   Checked direct code and content requirements covered by B could also
+   serve bare binaries. Distinguish an empty list from a missing one and
+   check agreement with compiler edges at staging. Alternatively bind
+   typed direct indexes into a versioned selection. This keeps B stable
+   and requires separate inputs for bare starts. Both must reject missing,
+   mistyped, conflicting and unreachable rows, including in cyclic graphs.
+   Coordinate the metadata boundary with the native compiler before
+   changing the trailer. Measure real image and transfer sizes, cold
+   verification, worker replacement and the cost of rebuilding with the
+   native compiler. A cheap rebuild during preparation cannot be required
+   for offline rollback.
+
+   Have [G bootstrap](../src/sys/bootstrap.g) and [C init](../apps/init.c)
+   open checked Images once, validating each binding. Start each independent
+   service with only its reachable entries, remapped root first. Drop
+   temporary handles after admission and keep exact restart choices.
+   Keep the [public blob catalog](source-build.md#executables-with-blob-constants)
+   separate. Native Source stays a content leaf with separate recipient,
+   digest and private compiler grant checks. Ordinary spawn needs no
+   serving first cell, compiler or network.
+
+   Scope bare inputs to their own launch. Give the [AP guest](../tests/fixtures/ap-store/ap_store_guest.g)
+   an explicit test edge to the checked [native worker](../tests/apstorekvr.c).
+   Give [proggrant](../tests/proggrant.c), [owned](../tests/start/owned.c)
+   and [admission](../tests/start/admission.c) separate self edges.
+   They reuse fixed hashes for different binaries. Delete publication,
+   catalog cache pins, indexed asset masks and retries, `PROGRAM_PUBLISH`,
+   `PROGRAM_ASSETS` and the global program array and lookup with their
+   last callers.
 6. **Delete privileged resolution with its last caller.** Remove
    `PROGRAM_RESOLVE`, `SYS_BOOT_PROGRAM_REQUEST`, Bedrock's reply
    allocation and queue reservation, init's `target_request` handlers

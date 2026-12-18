@@ -308,6 +308,15 @@ def measure(directory, labels, installed):
     print("payload", sum(first.values()), sum(second.values()), "common",
           sum(second.values()) - delta, "new", delta, "retire", sum(x.size for x in changed))
     print("new executables", [(p.hex()[:8], x.size) for p, x in new.items() if x.b in missing])
+    # Price only direct requirements. Count a G image once across selections,
+    # and a selection once across installations. No trailer or slot framing.
+    for location, width in (("image", 33), ("selection", 1)):
+        def requirements(x):
+            return 1 + width * len(x.edges)
+        cold = sum(map(requirements, old.values()))
+        switch = sum(requirements(x) for x in new.values()
+                     if location == "selection" or x.b in missing)
+        print(location, "direct bytes", cold, "switch", switch, "both", cold + switch)
     substitute = survivor
     alternate = digest(b"model alternate" + old[survivor].b)
     if directory.name == "desktop":

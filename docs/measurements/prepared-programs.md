@@ -71,6 +71,37 @@ where a new reference is needed and zero new result or payload bytes.
 The actual prototype still uses its fixed directory and separate manifests.
 Returning to an already retained result likewise adds zero immutable bytes.
 
+## Where the direct edges could live
+
+Replaying the same accepted rows with [compare.py](../../tools/prepared-study/compare.py)
+prints two `direct bytes` lines per workload. These are incremental
+logical bytes over the eager table. Use one count byte per G executable
+in both models. For an embedded requirement count the [compiler's
+33-byte kind and hash](../../cell/build_cache.h) per distinct direct edge.
+For the indexed table count a byte per target, whose row already
+distinguishes code from native content. An empty list needs a count too.
+
+| Placement | First choice | Additional on switch | Both choices |
+|---|---:|---:|---:|
+| Inside each image, small | 136 | 135 | 271 |
+| In the selection, small | 8 | 8 | 16 |
+| Inside each image, desktop | 204 | 200 | 404 |
+| In the selection, desktop | 12 | 12 | 24 |
+
+The small case changes three of four images. The desktop changes two
+of six, including the root with all six edges. Both versions share
+unchanged B values. A second foundation sharing the exact choice adds
+zero dependency bytes in either model. Choosing a different B for the
+same P need not change an embedded parent.
+
+This prices the dependency lists only. It excludes version markers,
+integrity framing, alignment, transfer granularity and any savings from
+reusing literals already present in the image. In particular it does
+not measure new binaries or a new slot writer. Embedding could make bare
+loading simpler. Indexes allow opening the graph before reading the
+binaries and preserve existing B values. The [G4 comparison](../source_plan.md#retiring-the-executable-catalog)
+remains open.
+
 ## Surviving child
 
 The model releases both saved choices and projects only the live branch

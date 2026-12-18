@@ -82,7 +82,7 @@ bool table_live(const uint64_t table[2]);
 /* What bedrock_cell_spawn makes a cell from, checked by the op that read it
  * (bedrock/cell.c, op_cell_spawn and op_cell_fork). A root, under the instance:
  * root is CELL_SPAWN's struct, binary the Memory object holding its
- * binary, assets one plus the object its blobs are in or 0, heap and store
+ * binary, entry.assets its blob binding, heap and store
  * the caller's capabilities, which move, and boot and sync the endpoints
  * that enter its table, or NULL. A child, under the caller, root NULL: a
  * catalog program at main, entry.program, or the caller's binary at the
@@ -97,7 +97,6 @@ struct cell_spawn {
     uint64_t*                    retry; /* machine memory shortage before any transfer */
     const struct sys_cell_spawn* root;
     uint32_t                     binary;
-    uint32_t                     assets;
     struct cap*                  heap;
     struct cap*                  store;
     const struct msg_cap*        boot;
