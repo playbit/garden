@@ -33,6 +33,7 @@ const LIVE byte = 1
 
 const PROGRAM byte = 2
 const BINARY byte = 4
+const CALLED byte = 8
 
 fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   if owner == 0 then return
@@ -46,6 +47,7 @@ fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
     SourceOperand => byte 0
     ProgramOperand => PROGRAM
     BinaryOperand => BINARY | LIVE
+    Head => CALLED | LIVE
     _ => LIVE
   }
   s.definitions[i].roles = s.definitions[i].roles | role
@@ -312,7 +314,19 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
       List | Arguments | Params | Locals => {
         push_task r task.op n.next
         if task.op == Locals then push_task r Local id else {
-          if task.op == Params then push_task r Local id
+          if task.op == Params then {
+            let ty = p.nodes[int n.a]
+            var block = ty.kind == parse.FunctionType
+            if ty.kind == parse.NamedType then {
+              let owner = declaration b s p input ty
+              if owner != 0 then {
+                let def = p.nodes[int s.definitions[int owner - 1].node]
+                block = def.kind == parse.Type && p.nodes[int def.a].kind == parse.FunctionType
+              }
+            }
+            if n.a == 0 || block then s.definitions[int r.current - 1].deferred = true
+            push_task r Local id
+          }
           push_task r (if task.op == Arguments && n.kind == parse.Block then Callback else Visit) id
         }
         continue
@@ -381,7 +395,10 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
           let issue = reference r b s p input n task.op false
           if issue.len != 0 then return issue
         }
-        if n.kind == parse.NamedType then push_task r List n.b
+        if n.kind == parse.NamedType then {
+          if r.refs[int n.token] == 0 then s.definitions[int r.current - 1].deferred = true
+          push_task r List n.b
+        }
         if n.kind == parse.Construct then push_task r List n.a
       }
       parse.Call => {
@@ -405,7 +422,7 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
                 continue
               }
             }
-          } else push_task r Visit n.a
+          } else push_task r Head n.a
           if missing_type b s p input head n.b then return "expected an explicit construction type"
           let first = arguments r b s p input head n.b
           push_task r Arguments first

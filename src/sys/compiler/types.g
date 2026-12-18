@@ -112,7 +112,6 @@ fn member s ref Source, token u32 -> int = {
   lo
 }
 
-fn owner s ref Source, token u32 -> u32 = s.definitions[member s token].node
 fn spelling s ref Source, n parse.Node -> str = parse.spelling s.input (int n.token)
 
 type Frame = rec

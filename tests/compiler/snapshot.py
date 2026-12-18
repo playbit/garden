@@ -163,6 +163,15 @@ fn main x arr N u16 = { }"""),
                 ("low", """const LOW int = -9223372036854775808
 const N int = LOW / -4611686018427387904
 fn main x arr N int = { }"""),
+                ("scaled", """const pair int = 2
+const N int = 3pair
+fn main x arr N byte = { }"""),
+                ("fraction", """const scale int = 1000
+const N int = 2.50scale
+fn main x arr N byte = { }"""),
+                ("unit_wide", """const scale u64 = 1000000000000000000
+const N u64 = 0.000000000000000003scale
+fn main x arr N byte = { }"""),
                 ("point_count", """type Span = i16
 type Position = point Span
 const N Position = 3
@@ -192,6 +201,14 @@ type Job = rec inner Inner, outer arr N63 byte
 fn main x Job = {{ }}
 """)
         yield "ordered_counts", "probe.main", freeze(tree, "probe.main")
+        # A nominal type encountered in the body of an alias waits
+        # until its own top-level check.
+        (tree / "probe.g").write_text(f"""const N0 int = 1
+{chain}type Job = rec data arr N62 byte
+type Queue = wchan Job
+fn main x Queue = {{ }}
+""")
+        yield "deferred_counts", "probe.main", freeze(tree, "probe.main")
         (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
 fn child = { let _ = PRIVATE; let _ = binary PIN }
@@ -235,6 +252,26 @@ fn main h Handle Many = {{ }}
         back = "".join(f"type R{i} = rec back prog All\n" for i in range(127))
         (tree / "probe.g").write_text(f"type All = rec {fields}\n{back}fn main rx rchan All = {{ }}\n")
         yield "large", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text("""const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
+fn printbool x T = { let _ = binary PIN }
+""")
+        (tree / "probe.g").write_text("""fn main = { print "hi" }
+fn call = { print "hi"; later () }
+fn later = printbool true
+""")
+        for entry in ("main", "call"):
+            name = "probe." + entry
+            yield "printer_" + entry, name, freeze(tree, name)
+        (tree / "prelude.g").write_text("""const PIN int = 3
+fn printbool x T = { let _ = prog PIN }
+""")
+        (tree / "probe.g").write_text("""fn child = { }
+fn main = { print "hi" }
+fn named = { print "hi"; let _ = prog child }
+""")
+        for entry in ("main", "named"):
+            name = "probe." + entry
+            yield "deferred_" + entry, name, freeze(tree, name)
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
@@ -451,22 +488,29 @@ def bad_bindings(peer):
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
     for count, scalar, reason in ((2, b"byte", "integer constant overflow"),
+                                  (63, b"Size", "definitions nest deeper than 64"),
                                   (63, b"int", "definitions nest deeper than 64"),
                                   (64, b"int", "definitions nest deeper than 64")):
         objects = []
         for i in range(count):
             key = f"probe.N{i}".encode()
-            if i == 0:
+            if i == 0 and scalar == b"Size":
+                text = b"\x01type Size = int\n"
+                size = group(member(b"probe.Size", text))
+                objects.extend((size, text))
+                expr = b"@probe.Size = 1"
+                edges = [(b"probe.Size", digest(size))]
+            elif i == 0:
                 expr = b"u16 = 256" if scalar == b"byte" else b"int = 1"
                 edges = []
             else:
                 prev = f"probe.N{i - 1}".encode()
-                expr = scalar + b" = @" + prev
+                expr = (b"int" if scalar == b"Size" else scalar) + b" = @" + prev
                 edges = [(prev, digest(dep))]
             decl = b"\x01const " + key[6:] + b" " + expr + b"\n"
             dep = group(member(key, decl, *edges))
             objects.extend((dep, decl))
-        if count == 63:
+        if count == 63 and scalar == b"int":
             decl = b"\x01type Box = rec data arr @" + key + b" byte\n"
             dep = group(member(b"probe.Box", decl, (key, digest(dep))))
             key = b"probe.Box"
@@ -476,6 +520,17 @@ def bad_bindings(peer):
             main = b"\x01fn main x arr @" + key + b" byte = { }\n"
         root = group(member(b"probe.main", main, (key, digest(dep))))
         pack = lex.unit(root, main, *objects)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+    for op, name, target, reason in (
+            (b"binary", b"child", b"fn child = { }", "binary needs a constant"),
+            (b"prog", b"PIN", b"const PIN int = 1", "prog needs a function")):
+        key = b"app." + name
+        decl = b"\x01" + target + b"\n"
+        dep = group(member(key, decl))
+        main = b"\x01fn main = { let _ = " + op + b" @" + key + b" }\n"
+        root = group(member(b"app.main", main, (key, digest(dep))))
+        pack = lex.unit(root, main, dep, decl)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
     main = b"\x01fn main x = { }\n"
