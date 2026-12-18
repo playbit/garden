@@ -46,6 +46,7 @@ type Parser = rec
   value u32,
   top int,
   frames arr 1024 Frame,
+  reused int,
   nodes buffer Node
 
 fn kind p ref Parser, input ref Input -> lex.Kind = input.tokens[p.pos].kind
@@ -140,7 +141,7 @@ fn diagnostic p ref Parser, input ref Input -> buffer byte = {
 
 fn add p ref Parser, k Kind, tok u32 -> u32 = {
   if p.fault != OK then return 0
-  if p.nodes.len == lex.MAX then {
+  if p.nodes.len + p.reused == lex.MAX then {
     report p Limit "more than 2359296 nodes"
     return 0
   }
@@ -367,12 +368,23 @@ fn qualifier p ref Parser, input ref Input, chain u32 -> u32 = {
   n
 }
 
+-- The syntax limit charges the name and the form it introduces
+-- separately, even when we reuse the name's slot for the latter.
+fn repurpose p ref Parser, id u32, tag Kind = {
+  if p.nodes.len + p.reused == lex.MAX then {
+    report p Limit "more than 2359296 nodes"
+    return
+  }
+  p.reused = p.reused + 1
+  p.nodes[int id].kind = tag
+}
+
 fn reference p ref Parser, input ref Input, f ref Frame, words u32 = {
   let upper = kind p input == lex.Upper
   f.left = leaf p input Name
   if upper && kind p input == lex.Lbrace && takes_brace input p.pos f.header then {
     f.node = f.left
-    p.nodes[int f.node].kind = Construct
+    repurpose p f.node Construct
     p.nodes[int f.node].b = words
     advance p input
     f.phase = Fields
@@ -390,6 +402,66 @@ fn program_target p ref Parser, expr u32, word u32 -> u32 = {
   p.nodes[int call].b = target
   p.nodes[int app].a = call
   app
+}
+
+-- Prefixes do not increase expression depth. Keep the pending
+-- chain on the prefix nodes themselves, using d for the parent.
+fn prefixes p ref Parser, input ref Input, f ref Frame = {
+  while p.fault == OK {
+    let k = kind p input
+    if k != lex.Try && k != lex.Ref && k != lex.Copy && k != lex.Spawn && k != lex.Await then break
+    let n = leaf p input (if k == lex.Await then Await else Prefix)
+    p.nodes[int n].d = f.node
+    f.node = n
+    if k == lex.Spawn then {
+      let word = text p input
+      if lex.same word "coro" then p.nodes[int n].flags = 1 else if lex.same word "cell" then p.nodes[int n].flags = 2 else if lex.same word "prog" then {
+        p.nodes[int n].flags = 3
+        p.nodes[int n].b = u32 p.pos
+      } else {
+        fail p "coro, cell or prog after spawn"
+        return
+      }
+      advance p input
+    }
+  }
+  f.phase = Operand
+  enter p { depth = f.depth, minimum = 11, header = f.header }
+}
+
+fn operands p ref Parser, input ref Input, f ref Frame = {
+  var value = p.value
+  while f.node != 0 && p.fault == OK {
+    let i = int f.node
+    let n = p.nodes[i]
+    if n.kind == Await then {
+      if n.c == 0 then p.nodes[i].a = value else p.nodes[int n.c].next = value
+      if accept p input lex.Comma then {
+        p.nodes[i].c = value
+        prefixes p input f
+        return
+      }
+      p.nodes[i].c = 0
+    } else {
+      if n.flags == 3 then value = program_target p value n.b
+      p.nodes[i].a = value
+      p.nodes[i].b = 0
+      if n.flags != 1 && accept p input lex.In then {
+        var names = Frame { }
+        if kind p input != lex.Lower then fail p "a storage namespace"
+        while kind p input == lex.Lower && p.fault == OK {
+          let name = leaf p input Name
+          append p names name
+        }
+        p.nodes[i].b = names.head
+      }
+    }
+    p.nodes[i].d = 0
+    value = f.node
+    f.node = n.d
+  }
+  f.left = value
+  f.phase = Operator
 }
 
 fn prefix p ref Parser, input ref Input, f ref Frame = {
@@ -419,18 +491,7 @@ fn prefix p ref Parser, input ref Input, f ref Frame = {
         enter p { phase = Atom, depth = f.depth, header = f.header }
         return
       }
-      f.node = leaf p input (if k == lex.Await then Await else Prefix)
-      if k == lex.Spawn then {
-        f.left = u32 p.pos
-        let word = text p input
-        if lex.same word "coro" then p.nodes[int f.node].flags = 1 else if lex.same word "cell" then p.nodes[int f.node].flags = 2 else if lex.same word "prog" then p.nodes[int f.node].flags = 3 else {
-          fail p "coro, cell or prog after spawn"
-          return
-        }
-        advance p input
-      }
-      f.phase = Operand
-      enter p { depth = f.depth, minimum = 11, header = f.header }
+      prefixes p input f
       return
     }
     Address => {
@@ -439,27 +500,8 @@ fn prefix p ref Parser, input ref Input, f ref Frame = {
       p.nodes[int f.node].b = ty
     }
     Operand => {
-      if p.nodes[int f.node].kind == Await then {
-        append p f p.value
-        if accept p input lex.Comma then {
-          enter p { depth = f.depth, minimum = 11, header = f.header }
-          return
-        }
-        p.nodes[int f.node].a = f.head
-      } else {
-        let flags = p.nodes[int f.node].flags
-        var operand = p.value
-        if flags == 3 then operand = program_target p operand f.left
-        p.nodes[int f.node].a = operand
-        if flags != 1 && accept p input lex.In then {
-          if kind p input != lex.Lower then fail p "a storage namespace"
-          while kind p input == lex.Lower && p.fault == OK {
-            let name = leaf p input Name
-            append p f name
-          }
-          p.nodes[int f.node].b = f.head
-        }
-      }
+      operands p input f
+      return
     }
     _ => panic "prefix state"
   }
@@ -739,7 +781,7 @@ fn fields p ref Parser, input ref Input, f ref Frame = {
       }
       if k == lex.Colon then f.compact = true
       f.left = p.value
-      p.nodes[int f.left].kind = Named
+      repurpose p f.left Named
       advance p input
       enter p { depth = f.depth + 1 }
       return

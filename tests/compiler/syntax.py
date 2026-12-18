@@ -79,6 +79,8 @@ def check(peer):
                        ("blob", 'const B str = blob "' + "1" * 32 + '"'),
                        ("blob bytes", 'const B str = blob "' + "1" * 31 + '2"'),
                        ("qualified", "fn f = @lib.sub.Pair { 1, lib.N }"),
+                       ("prefixes", "fn f = " + "try " * 1021 + "x"),
+                       ("nested await", "fn f = await a, try await b, copy c"),
                        ("last definition", "fn f = x\n" * 4096)):
         path.write_text(text)
         control = subprocess.check_output([test.BUILD / "syntax", path])
@@ -102,6 +104,7 @@ def check(peer):
         "global g int align x", "persist g byte in A", "const B str = blob \"abc\"",
         "fn f = match x { _ => a; A => b }", "fn f = select { recv ch => 1 }",
         "fn f = { use a.b.c.d.e.f.g.h.i; 0 }", "fn f = 0x10@ms", "fn f = go x",
+        "fn f = " + "spawn prog T{a=0},spawn prog x," * 168522 + "?",
         "fn f = Pair { 1, 2", "fn f = Pair {",
         "fn main = { let x = 0; return (x }", "fn main = {", "fn main = x..y..z",
         "fn main x bad =", "fn main = { let x = ; }", "fn main = if x 1",
