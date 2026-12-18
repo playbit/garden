@@ -4,7 +4,9 @@
 -- A generic or block-taking function can be reached implicitly
 -- without a checked body. Its names are live, but calls and binary
 -- pins in it take effect only when an instance is needed.
-fn mark s ref snapshot.Snapshot, b ref bind.Bindings = {
+fn walk s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser, separate bool -> bool = {
+  var named = false
+  var ordinary = false
   for i in 0..s.definitions.len { s.definitions[i].roles = 0 }
   var queue = buffer u32
   s.definitions[s.root].roles = resolve.LIVE
@@ -17,12 +19,27 @@ fn mark s ref snapshot.Snapshot, b ref bind.Bindings = {
     for i in 0..d.count {
       let e = b.edges[int d.edge + i]
       let old = s.definitions[int e.target].roles
-      let roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
+      var roles = if active then e.roles else e.roles & (resolve.LIVE | resolve.PROGRAM)
+      if roles & resolve.PROGRAM != 0 then {
+        let target = p.nodes[int s.definitions[int e.target].node]
+        if target.kind == parse.Function then named = true else if !active then {
+          ordinary = true
+          roles = if separate then roles & resolve.LIVE else resolve.LIVE
+        }
+      }
       let added = (old | roles) ^ old
       if added & resolve.LIVE != 0 || added & resolve.CALLED != 0 && s.definitions[int e.target].deferred then push queue e.target
       s.definitions[int e.target].roles = old | roles
     }
   }
+  return named && ordinary
+}
+
+-- An unchecked prog operand that is not a function has only an
+-- ordinary source edge. When a named child requires a separate
+-- executable walk, prog never contributes an ordinary edge.
+fn mark s ref snapshot.Snapshot, b ref bind.Bindings, p ref parse.Parser = {
+  if walk s b p false then { let _ = walk s b p true }
   for i in 0..s.definitions.len {
     s.definitions[i].roles = s.definitions[i].roles & (resolve.LIVE | resolve.PROGRAM | resolve.BINARY)
   }

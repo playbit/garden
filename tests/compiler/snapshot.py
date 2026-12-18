@@ -209,6 +209,16 @@ fn later = printbool true
         for entry in ("main", "call"):
             name = "probe." + entry
             yield "printer_" + entry, name, freeze(tree, name)
+        (tree / "prelude.g").write_text("""const PIN int = 3
+fn printbool x T = { let _ = prog PIN }
+""")
+        (tree / "probe.g").write_text("""fn child = { }
+fn main = { print "hi" }
+fn named = { print "hi"; let _ = prog child }
+""")
+        for entry in ("main", "named"):
+            name = "probe." + entry
+            yield "deferred_" + entry, name, freeze(tree, name)
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
