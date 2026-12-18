@@ -988,13 +988,13 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             break;
         case N_LOOP:
             put_s(f, "loop ");
-            fmt_block(f, e->a, wrap, indent);
+            fmt_expr(f, e->a, P_STMT, wrap, indent);
             break;
         case N_WHILE:
             put_s(f, "while ");
             fmt_header(f, e->a, wrap, indent);
             put_s(f, " ");
-            fmt_block(f, e->b, wrap, indent);
+            fmt_expr(f, e->b, P_STMT, wrap, indent);
             break;
         case N_FOR:
             put_s(f, e->flags & NF_FOR_VAR ? "for var " : "for ");
@@ -1002,7 +1002,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             put_s(f, " in ");
             fmt_header(f, e->a, wrap, indent);
             put_s(f, " ");
-            fmt_block(f, e->b, wrap, indent);
+            fmt_expr(f, e->b, P_STMT, wrap, indent);
             break;
         case N_LET:
             put_tok(f, e->tok);
