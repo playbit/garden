@@ -23,7 +23,6 @@ enum state {
     RECEIVING,
     AWAITING,
     SELECT,
-    RESOLVING,
     STARTING,
     WAIT_CELL,
     WAIT_LOAN,
@@ -156,8 +155,7 @@ static void ready(uint32_t id) {
             t->deadline = 0;
         }
     }
-    if (t->state == RESOLVING || t->state == STARTING || t->state == WAIT_CELL
-        || t->state == WAIT_LOAN)
+    if (t->state == STARTING || t->state == WAIT_CELL || t->state == WAIT_LOAN)
         --watchers;
     t->state = READY;
     push(&runnable, id);
@@ -288,22 +286,6 @@ void app_forget_cell(uint64_t h) {
 static bool pulls(void);
 static void channel_event(const struct sys_event* e);
 
-static bool program_reply(const struct sys_event* e) {
-    if (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED)
-        return false;
-    for (uint32_t i = 1; i <= CO_FRAMES_MAX; ++i) {
-        struct task* t = &tasks[i];
-        if (t->state != RESOLVING || t->child != e->endpoint)
-            continue;
-        t->word = (uint64_t)SYS_E_INVALID;
-        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof t->word && !e->ncaps)
-            memcpy(&t->word, e->payload, sizeof t->word);
-        ready(i);
-        return true;
-    }
-    return false;
-}
-
 static _Noreturn void start_failure(const char* name, int64_t code) {
     write_text(name ? "spawn cell " : "spawn prog");
     if (name)
@@ -341,7 +323,7 @@ static void notices(void) {
             }
         } else if (e->kind == SYS_EVENT_RETURNED)
             loan_end(e->endpoint);
-        else if (!program_reply(e))
+        else
             channel_event(e);
         cell_event_done();
     }
@@ -2023,28 +2005,8 @@ struct optional_cell app_cell_spawn(
     return start_result(fork_child(tag, mask, bytes, length, fields, count, word), name);
 }
 
-/* A hit returns immediately. On a miss, resolution can give us a
- * private reply endpoint. Resolve before staging any handles. Another
- * coroutine may use all static syscall buffers while we wait. */
-static int64_t resolve_program(const uint8_t* code, const uint8_t* boot) {
-    static struct sys_program_key key;
-    memcpy(key.code, code, sizeof key.code);
-    memcpy(key.boot, boot, sizeof key.boot);
-    int64_t r = hcall(SYS_OP_PROGRAM_RESOLVE, (uintptr_t)&key, 0, 0, 0, 0, 0);
-    if (r <= 0)
-        return r;
-    struct task* t = &tasks[current];
-    t->state = RESOLVING;
-    t->child = (uint64_t)r;
-    ++watchers;
-    cell_msg_recv(r, 1);
-    dispatch();
-    if (cell_cap_drop(r) < 0)
-        fail("spawn: drop program reply\n");
-    return (int64_t)t->word;
-}
-
-/* Program identity is a full digest plus the independently checked
+/* Admit once against the prepared set. Only a successful admission
+ * waits for startup. Program identity is the code digest plus the checked
  * boot type. Bound names are copied verbatim, including their NULs.
  * A refused start still consumes the supplied endpoint. */
 struct optional_cell app_program(
@@ -2057,12 +2019,6 @@ struct optional_cell app_program(
     if (bytes < header || bytes - header > sizeof names || (bytes - header) % SYS_NAMESPACE_NAME
         || metadata[header - 1] || (direction != 1 && direction != 2))
         fail("spawn: malformed program interface\n");
-    int64_t resolved = resolve_program(code, metadata);
-    if (resolved && resolved != SYS_E_UNSUPPORTED) {
-        if (!app_local_drop(end))
-            fail("spawn: invalid program argument\n");
-        return (struct optional_cell){ 0 };
-    }
     memset(&request, 0, sizeof request);
     memcpy(request.key.code, code, 32);
     memcpy(request.key.boot, metadata, 32);

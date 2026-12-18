@@ -43,6 +43,19 @@ CASES.update(vault.CASES)
 
 
 def run(directory, control=False):
+    versions = ("", ".control") if control else ("",)
+    entries(directory, versions)
+    devices(directory, versions)
+    vault.run(directory, versions)
+    framebuffer(directory, versions)
+    offers(directory, versions)
+    links(directory, versions)
+    services(directory, versions)
+    scenes(directory, versions)
+    starts(directory, versions)
+
+
+def starts(directory, versions):
     programs = dependencies.closure(ROOT)
     assert {"src." + p.name for p in programs} == DEPENDENCIES
     expected = [
@@ -60,15 +73,6 @@ def run(directory, control=False):
     ]
     # Cross the compiler boundary in both directions. The same code
     # and boot digests must work for every independently linked child.
-    versions = ("", ".control") if control else ("",)
-    entries(directory, versions)
-    devices(directory, versions)
-    vault.run(directory, versions)
-    framebuffer(directory, versions)
-    offers(directory, versions)
-    links(directory, versions)
-    services(directory, versions)
-    scenes(directory, versions)
     for root in versions:
         for children in versions:
             paths = []
