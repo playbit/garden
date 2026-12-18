@@ -476,6 +476,12 @@
  * before another armed scan. Other pages leave the arm alone. */
 #define SYS_INSPECT_ARM_SPACES 1
 
+/* Raw replicator with Instance READ only. e,f are the public Space ID.
+ * Compare a pending checked disk refusal and arm one coalesced SPACES
+ * event for possible relief. 1 if already changed, 0 if armed, INVALID
+ * without a refusal. Zero ID cancels the shared arm. No data written. */
+#define SYS_INSPECT_ADMISSION 6
+
 /* A space is an array of blocks with an id Bedrock assigns (docs/m2.md 1). The
  * SYNCED flag at SPACE_CREATE is reserved for sync. PRIVATE excludes a
  * space from general replication by id. The two flags are exclusive. An inspection says two more of
@@ -898,7 +904,8 @@
                                    /* DISPLAY a rectangle, for LOG a cell. For   */
                                    /* CAPS, f is the first slot. For LOG, f is   */
                                    /* the exact incarnation. For SPACES, f may   */
-                                   /* be SYS_INSPECT_ARM_SPACES. Else 0. As many */
+                                   /* be SYS_INSPECT_ARM_SPACES. For ADMISSION,  */
+                                   /* e,f hold the Space ID. Else f = 0. As many */
                                    /* whole records as fit, in the order of their*/
                                    /* indices (docs/m6.md 6). result = their     */
                                    /* count, for CELLS, CAPS and SPACES 0 when   */
@@ -1312,8 +1319,7 @@
                           header */
 /* PEER, to the replicator (docs/kvr.md 3), with its index as the cell:
  * its end of the Channel whose peer is the peer port, SEND and RECV; its
- * INSTANCE message carries the Instance with READ. EXITED follows for every
- * other cell's end, as to the gateway. */
+ * INSTANCE message carries the Instance with READ. */
 #define SYS_BOOT_PEER 9
 /* OWNER, from the starter to the raw replicator (docs/kvr.md 5).
  * recv holds a SNAPSHOT of the actual default store, gpu_send the

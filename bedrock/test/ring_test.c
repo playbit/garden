@@ -6411,6 +6411,75 @@ static void moved_commit(void) {
     CHECK(!mapped_block(0, SYS_EXTENT_VA, 1)[0]);
 }
 
+/* Two writers hold real promises. Only the other writer's refund
+ * should help a raw pull. Place it on either side of close and arm. */
+static void admission_relief(unsigned gap) {
+    struct cell*   r = bedrock_cell(0);
+    struct cell*   w = bedrock_cell(1);
+    struct ostore* s = store_test();
+    bedrock_replicator_cell = r;
+    struct sys_slot map = {
+        .op = SYS_OP_SPACE_MAP, .c = 2, .d = out(sizeof(struct sys_space_info)), .f = SYS_SPACE_VA
+    };
+    struct sys_slot prepare = {
+        .op = SYS_OP_SPACE_PREPARE, .flags = SYS_REPORT_DISK_FULL, .a = map.f
+    };
+    struct sys_slot drop = { .op = SYS_OP_CAP_DROP };
+    map.a = (uint64_t)space_paid(w, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    CHECK(mail_op(1, map) == (int64_t)map.f && !mail_op(1, prepare));
+    drop.a = map.a;
+    map.a = (uint64_t)space_paid(r, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    CHECK(mail_op(0, map) == (int64_t)map.f && !mail_op(0, prepare));
+    struct sys_space_info info;
+    memcpy(&info, cell_ram_at(r, map.d), sizeof info);
+    struct sys_slot arm = {
+        .op = SYS_OP_INSTANCE_INSPECT,
+        .a = handle(r, SYS_OBJ_INSTANCE),
+        .b = map.d,
+        .c = sizeof info,
+        .d = SYS_INSPECT_ADMISSION,
+        .e = info.id[0],
+        .f = info.id[1]
+    };
+    CHECK(mail_op(0, arm) == SYS_E_INVALID);
+    (void)bedrock_flush();
+    CHECK(s->largest == MODEL_PAGES);
+    s->largest = s->pages; /* model a device with no room to grow */
+    uint64_t hold = store_available();
+    CHECK(ostore_reserve_work(s, NULL, 0, hold));
+    prepare.a += SYS_BLOCK_SIZE;
+    CHECK(mail_op(0, prepare) == SYS_E_DISK_FULL);
+    uint32_t head = r->cq_head;
+    if (gap == 0) {
+        CHECK(!mail_op(1, drop));
+        /* Another checked failure while the result is in flight
+         * must not overwrite the earlier observation. */
+        uint64_t more = store_available();
+        CHECK(more && ostore_reserve_work(s, NULL, 0, more));
+        hold += more;
+        CHECK(mail_op(0, prepare) == SYS_E_DISK_FULL);
+    }
+    s->largest = MODEL_PAGES;
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = map.a }));
+    if (gap == 1)
+        CHECK(!mail_op(1, drop));
+    CHECK(mail_op(0, arm) == (gap < 2));
+    CHECK(mail_op(0, arm) == (gap < 2 ? SYS_E_INVALID : 0));
+    CHECK(r->cq_head == head);
+    if (gap == 3) {
+        arm.e = arm.f = 0;
+        CHECK(!mail_op(0, arm));
+    }
+    if (gap >= 2)
+        CHECK(!mail_op(1, drop));
+    CHECK(r->cq_head == head + (gap == 2));
+    if (gap == 2)
+        CHECK(mail_event(r, head)->kind == SYS_EVENT_SPACES);
+    ostore_return_work(s, NULL, 0, hold);
+    CHECK(!mail_op(0, (struct sys_slot){ .op = SYS_OP_EXIT }));
+    bedrock_replicator_cell = NULL;
+}
+
 /* No dirty root to notify. A clean publication keeps its own WRITE
  * after both cells close their grants. Only thaw can wake this pull. */
 static void publisher_relief(void) {
@@ -7638,6 +7707,11 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         run_start(bytes, size, seed);
         publisher_relief();
         world_end();
+        for (unsigned gap = 0; gap < 4; gap++) {
+            run_start(bytes, size, seed);
+            admission_relief(gap);
+            world_end();
+        }
         run_start(bytes, size, seed);
         watch_close();
         world_end();

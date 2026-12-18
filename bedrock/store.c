@@ -144,6 +144,7 @@ uint64_t store_space_incarnation(uint32_t space) {
 
 void store_space_expire(uint32_t space) {
     store_space_state(space)->write_wait = 0;
+    store_space_state(space)->refusal = 0;
     if (++store_space_state(space)->incarnation == 0)
         bedrock_die("store: invalid space incarnation");
 }
@@ -152,6 +153,29 @@ void store_space_expire(uint32_t space) {
  * the store. Finish the walk step or the whole admitted publication
  * before delivering SPACES. */
 static bool notify_replicator;
+
+/* One device, one raw reader. Keep observations here so neither an
+ * owner nor a peer can supply a clock value in an ACK. */
+static uint64_t relief = 1, expired;
+static bool     disk_armed;
+
+void store_refused(uint32_t space) {
+    /* A second checked failure must not hide relief while the first
+     * ACK or SPACES is in flight. Consume the mismatch on comparison. */
+    struct store_space_state* state = store_space_state(space);
+    if (bedrock_replicator_cell && state->refusal <= expired)
+        state->refusal = relief;
+}
+
+void store_refund(void) {
+    if (++relief == 0)
+        bedrock_die("store: admission clock exhausted");
+    if (disk_armed) {
+        disk_armed = false;
+        bedrock_replicator_cell->spaces = SPACES_PENDING;
+        notify_replicator = true;
+    }
+}
 
 void store_notify(void) {
     if (notify_replicator) {
@@ -178,6 +202,9 @@ static uint32_t replicator_generation = 1;
 
 void store_replicator_end(void) {
     notify_replicator = false;
+    disk_armed = false;
+    expired = relief;
+    store_refund(); /* invalidate outstanding observations in constant time */
     if (++replicator_generation == 0) {
         uint32_t end = store_space_end();
         for (uint32_t i = 0; i < end; i++)
@@ -226,7 +253,10 @@ uint64_t store_flush_begin(void) {
     if (flush_state != FLUSH_IDLE) {
         bedrock_die("store: a flush begun while another is not ended");
     }
+    uint64_t free = st.free_pages, owed = st.owed;
     uint64_t generation = ostore_flush_begin(&st);
+    if (generation && free - st.free_pages < owed)
+        store_refund();
     if (generation != 0) {
         flush_state = FLUSH_WRITING;
     }
@@ -254,7 +284,10 @@ uint64_t store_flush_end(void) {
     if (__atomic_load_n(&flush_state, __ATOMIC_ACQUIRE) != FLUSH_WRITTEN) {
         bedrock_die("store: a flush ended that was not written");
     }
+    uint64_t free = st.free_pages;
     flushed = ostore_flush_end(&st);
+    if (st.free_pages > free)
+        store_refund();
     flush_state = FLUSH_IDLE;
     if (unlink_start_ns && !st.dying_count && !st.changed) {
         reclaimed_ns = bedrock_now_ns() - unlink_start_ns;
@@ -434,6 +467,7 @@ static bool grow(void) {
     if (e < 0) {
         bedrock_die("store: a growth the core refused");
     }
+    store_refund();
     print_str(BEDROCK_STDERR, "bedrock: store: the volume grown to ");
     print_u64(BEDROCK_STDERR, st.pages);
     print_str(BEDROCK_STDERR, " pages, ");
@@ -509,6 +543,28 @@ int64_t store_space_lookup(const uint64_t id[2]) {
     require_store();
     int64_t rec = ostore_find(&st, id);
     return rec < 0 ? -1 : rec - 2;
+}
+
+int64_t store_arm_disk(const uint64_t id[2]) {
+    locked();
+    if (!(id[0] | id[1])) {
+        disk_armed = false;
+        return 0;
+    }
+    int64_t space = store_space_lookup(id);
+    if (space < 0
+        || (st.table.rec[rec_of((uint32_t)space)].flags
+            & (OSTORE_REC_PRIVATE | OSTORE_REC_NEW | OSTORE_REC_DELETING)))
+        return SYS_E_INVALID;
+    struct store_space_state* state = store_space_state((uint32_t)space);
+    if (state->refusal <= expired)
+        return SYS_E_INVALID;
+    if (state->refusal != relief) {
+        state->refusal = 0;
+        return 1;
+    }
+    disk_armed = true;
+    return 0;
 }
 
 int64_t store_space_find(const uint64_t id[2]) {
@@ -834,10 +890,14 @@ int64_t store_try_admit(uint32_t space, uint32_t index, uint32_t groups) {
         ostore_return_work(&st, &e->pair, 1, OSTORE_RUN_PAGES);
         goto fail;
     }
-    if (fresh)
+    if (fresh) {
         *at = e;
-    else
+    } else {
+        uint64_t free = st.free_pages;
         ostore_abandon(&st, &e->work);
+        if (st.free_pages > free)
+            store_refund(); /* a spilled leaf gave back physical runs */
+    }
     return 0;
 fail:
     if (fresh) {
@@ -943,7 +1003,10 @@ int64_t store_pin_read(const struct ostore_pin* pin, uint8_t* dst, struct ostore
 
 void store_unpin(struct ostore_pin* pin) {
     locked();
+    uint64_t free = st.free_pages;
     ostore_unpin(&st, pin);
+    if (st.free_pages > free)
+        store_refund();
 }
 
 int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct ostore_block* node) {
@@ -1117,6 +1180,8 @@ int64_t store_stage(
         return SYS_E_IO;
     if (e < 0)
         bedrock_die("store: invalid stage");
+    if (!retain)
+        store_refund();
     if (shadow)
         st_shadowed++;
     return 0;
@@ -1136,6 +1201,8 @@ int64_t store_tx_end(void) {
                 bedrock_die("store: publication exceeded its bound");
         if (plan.state == OSTORE_CANCEL)
             return (int64_t)st.generation;
+        if (plan.count)
+            store_refund(); /* retained credits and unused path pages */
         /* Only changed roots got a new generation. A commit may name
          * clean visible Spaces alongside private writes. */
         const struct cell* c = bedrock_replicator_cell;

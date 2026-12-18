@@ -108,8 +108,7 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
   endpoint carries PEER
   (`SYS_BOOT_PEER`, 9: its end of the Channel to the peer port, SEND and
   RECV), INSTANCE (7, READ), then OWNER (10) with the launch store's
-  snapshot grant and APPLY endpoint (section 5). EXITED (5) still
-  prompts another turn. It cannot retire a binding.
+  snapshot grant and APPLY endpoint (section 5).
   The replicator runs until HALT or the end of its peer link.
 - **Finding the trees.** [Discovery](#discover-committed-stores) tracks up
   to 64 visible Spaces, including those without a tree. Only the raw
@@ -182,10 +181,8 @@ the reader gets `KV_E_BUSY`, closes the handle and retries with a fresh one.
 
 ### Progress without cell exits
 
-The raw link can discover stores, replace owners and retry a direct pull
-while the app stays alive. One remaining goal is for a user to free
-physical capacity in an unrelated app and have a stalled pull resume
-on the same idle link.
+The raw link discovers stores, replaces owners and retries refused pulls
+while apps stay alive. An unrelated worker exiting requests no turn.
 
 #### Bind an owner to one store
 
@@ -246,23 +243,47 @@ See [grant measurements](measurements/kvr-grant-relief.md).
 | Physical admission failed | The [storage allocator](persistent-memory.md#pressure-and-addresses) can admit more work, even if the released reservation belonged to another Space. |
 | The owner refused a batch at its local limit | The owner signals Retry on the current binding when its budget increases. |
 
-Keep the wanted root until success or retirement. Arm interest with the
-refusal or compare a generation before sleeping. A change between the
-failed attempt and sleep must be observable, even after its temporary
-handle closes. Coalesce wakes, recheck on retry and cancel interest
-when work ends. A wake grants no rights and reserves no capacity. Physical
-admission still depends on EXITED. After [reclamation and volume
-growth](measurements/storage-admission.md), a final refusal needs its own
-observation of the allocator. Section 5 describes the owner signal.
+After [local recovery](measurements/storage-admission.md), a checked
+physical refusal returns `SYS_E_DISK_FULL` (−9). The direct engine
+preserves the error through close. A raw boot owner retains its working
+blocks and replies with −9 in ACK.applied, other fields zero apart from
+the tag. Transaction limits, RAM exhaustion and owner quotas do not arm
+a disk wait. Selected accounts keep their own retry policy.
 
-**Remaining K4 experiment.** Compare and arm against an opaque local
-observation taken at physical refusal. Test using the existing coalesced
-wake path. Keep transaction limits, RAM exhaustion and owner quotas
-distinct. A failed attempt must not wake itself by returning its own
-reservations. Preserve independent relief between failure, temporary
-grant cleanup and arming, including while an owner reply is in flight.
-Test cancellation and replacement. Keep the experimental counter, ACK
-encoding and spare revision bit out of the contract.
+[Bedrock](../bedrock/store.c) remembers a volatile observation on the
+refused Space under the store lock. Further failures preserve that
+observation until the reader sees the change, even if another use of
+the same Space fails before the ACK arrives. Only the raw replicator with Instance
+READ can compare it by public ID using `SYS_INSPECT_ADMISSION`. No device
+counter crosses the boundary. A mismatch returns 1 for an immediate retry.
+Equality returns 0 and arms one device-wide wake shared by the waiting
+stores. An absent or retired observation gives `SYS_E_INVALID`. A zero ID
+cancels the arm. Unlink and loss of the role invalidate observations.
+
+```mermaid
+sequenceDiagram
+    participant R as Raw replicator
+    participant B as Bedrock
+    participant A as Live app
+    R->>B: Prepare another block in X
+    B-->>R: DISK_FULL, remember refusal for X
+    A->>B: Discard reservations in Y
+    R->>B: Close temporary writer for X
+    R->>B: Compare and arm for X
+    B-->>R: Y already freed capacity, retry
+    Note over R,B: If Y frees capacity later, SPACES wakes R
+```
+
+Returning the direct writer's own promises leaves its observation
+unchanged. Independent relief counts even during cleanup or while an
+owner ACK is in flight. Returned promises and runs, growth, unused flush
+debt and pages freed by flush or unpin can all help. The first such
+change consumes the arm and shares the pending SPACES event, including
+when the CQ is full. Recompare waiting IDs after a scan. A collection
+edit alone can wake the reader without releasing disk space. Keep the
+root wanted, recheck admission on retry and drop the wait on retirement,
+withdrawn demand or a change of owner. No wake reserves capacity.
+[Measurements](measurements/kvr-admission.md)
 
 The leader can start another round. A follower can request one by
 repeating CHANGED for a known store, even with the same root. The leader
@@ -309,7 +330,7 @@ Indices are cursors and can be reused. For a new ID or changed
 generation, open a block-zero snapshot, read the root and close.
 Cache the generation from the snapshot, which can be newer than the
 page. Zero is valid for a metadata-only birth. A failed read leaves
-the generation pending for the next change, OWNER or EXITED, or for
+the generation pending for the next change or OWNER, or for
 the end of a session that may be using the last window.
 
 At the end of the scan, retire unseen IDs, including children unlinked
@@ -317,19 +338,6 @@ by the store walk. If the table overflowed and space just became
 available, scan once more. If the retiring slot is active, retry
 when the exchange ends. These retries leave the arm alone. A change
 behind the cursor still earns a fresh pass from zero.
-
-#### Retirement order
-
-1. On an idle link free capacity in a different, still-running app.
-   Resume both direct and owner-mediated physical refusals. Exercise
-   last-grant release, owner Retry, closure and discovery separately.
-   Check deferred snapshot reads still progress when a window frees.
-   Unrelated worker exits must trigger no rounds.
-2. With all paths working together, delete raw `EXITED` handling,
-   [init's forwarding and name test](../apps/init.c) and tests waiting
-   for exit log lines. Keep other [exit consumers](cells_plan.md#23-retire-global-exit-reporting)
-   independent. Consider removing the AP's physical retry timer only
-   after proving equivalent progress for the selected store.
 
 ## 4) The engine's collect mode
 
@@ -408,7 +416,7 @@ sequenceDiagram
   If the store still needs a pull, the leader requests another round
   or the follower repeats CHANGED even for an unchanged root. Retry
   never acknowledges APPLY. Success and retirement clear the refusal.
-  Physical admission failure (`SYS_E_FULL`) is separate.
+  Physical admission failure (`SYS_E_DISK_FULL`) is separate.
 - **Batch lifetime.** At first use each binding gets its own 2 MiB Memory
   object. SYNC_HELLO gives the runtime READ. The replicator reuses the
   bytes only after ACK on that binding. At most 128 MiB belongs to live
@@ -465,12 +473,12 @@ sequenceDiagram
 - `replicator=<cell>`: as `gateway=`, read by init; `run.sh` adds
   `vzrun`'s peer socket for it as it does for `peer=`, and `garden boot`
   adds it always.
-  On a raw link, the replicator's boot endpoint and messages (section 3); the `sync`
-  word and the OWNER Channels (section 5); EXITED to the replicator from
-  init for every other cell's end, as to the gateway. `SYS_INSPECT_REPLICATOR` (16) marks the cell in
+  Section 3 describes the raw boot endpoint and section 5 the `sync`
+  word and OWNER Channels. `SYS_INSPECT_REPLICATOR` (16) marks the cell in
   `cells`.
-- `SYS_INSPECT_ARM_SPACES` on the first Space page and `SYS_EVENT_SPACES`
-  for the [raw collection](#discover-committed-stores).
+- `SYS_INSPECT_ARM_SPACES` on the first Space page and
+  `SYS_INSPECT_ADMISSION` share `SYS_EVENT_SPACES`
+  for [raw progress](#progress-without-cell-exits).
 - `SPACE_MAP` with `SYS_SPACE_MAP_SNAPSHOT`, `SYS_EVENT_REVISION`,
   `SYS_E_BUSY` and the exclusion rule (section 2).
 - `SYS_BOOT_PEER` (9) and `SYS_BOOT_OWNER` (10): two boot message kinds,
@@ -544,10 +552,13 @@ full root hashes and silence after convergence.
 
 On two 256 MiB disks, `recordroom` holds write reservations until each
 device refuses another grant. The direct pull and a live owner's APPLY
-must both report the refusal and keep the old rows. Stopping the two
-pressure cells releases the grants. EXITED starts another round on
-the same link with unchanged roots. Both stores must have 3,010 rows
-before their next ten local writes after reboot.
+must both report the refusal and keep the old rows. The follower's app
+discards its reservations first and stays alive. Its unchanged hint must
+earn a turn from the still-full leader. Release the leader's reservations
+in the same way. Both stores must have 3,010 rows before their next ten
+local writes after reboot. [Repeated hints](../tests/kvr_repeat.py) also
+checks for silence across unrelated worker exits.
+
 The filesystem peer and `sys.replicator` use the same `std.kvts.feed`
 and `next` loop. The filesystem starts with a scratch inventory.
 `std.kvts.snapshot` serves a committed view or collects leaves to hand

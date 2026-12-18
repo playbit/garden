@@ -153,8 +153,8 @@ struct kv {
 /* ---- The embedder's functions --------------------------------------- */
 
 /* Makes block s->blocks of the mapping available at s->base + s->blocks *
- * KV_BLOCK_SIZE: 0, or a negative error, which the library reports as
- * KV_E_FULL. Called only while s->blocks < s->capacity. */
+ * KV_BLOCK_SIZE: 0, or a negative error passed through to the writer.
+ * Called only while s->blocks < s->capacity. */
 int64_t kv_host_grow(struct kv* s);
 /* Discard the whole free blocks above block zero as one working change.
  * A refusal leaves all the named blocks intact. */

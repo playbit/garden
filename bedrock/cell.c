@@ -1640,7 +1640,11 @@ static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
     if (k == NULL) {
         return SYS_E_INVALID;
     }
-    cell_cap_close(c, k);
+    if (c == bedrock_replicator_cell && (k->rights & SYS_RIGHT_WRITE)
+        && object_at(k->object)->kind == SYS_OBJ_SPACE)
+        space_close_direct(c, k);
+    else
+        cell_cap_close(c, k);
     mailbox_discard();
     return 0;
 }
@@ -2533,7 +2537,8 @@ static int64_t inspect_log(uint64_t index, uint64_t incarnation, uint8_t* dst, u
 static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
     bool arm = s->d == SYS_INSPECT_SPACES && s->f == SYS_INSPECT_ARM_SPACES && !s->e
             && c == bedrock_replicator_cell;
-    if (s->f && !arm && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG)
+    bool disk = s->d == SYS_INSPECT_ADMISSION && c == bedrock_replicator_cell;
+    if (s->f && !arm && !disk && s->d != SYS_INSPECT_CAPS && s->d != SYS_INSPECT_LOG)
         return SYS_E_INVALID;
     struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INSTANCE);
     if (k == NULL) {
@@ -2545,6 +2550,8 @@ static int64_t op_instance_inspect(struct cell* c, const struct sys_slot* s) {
     if (s->c == 0 || !cell_ram_writable(c, s->b, s->c)) {
         return SYS_E_BOUNDS;
     }
+    if (disk)
+        return store_arm_disk((uint64_t[2]){ s->e, s->f });
     uint8_t* dst = cell_ram_at(c, s->b);
     switch (s->d) {
         case SYS_INSPECT_LOG:    return inspect_log(s->e, s->f, dst, s->c);

@@ -1347,6 +1347,17 @@ static void discard_units(uint32_t space, const uint64_t bits[BLOCK_WORDS]) {
     }
 }
 
+/* Only the raw reader waits for disk relief. Its disposable writer's
+ * own abandonment cannot help it repeat the same pull. Suppress just
+ * that refund under the lock, not other releases before or during close. */
+static uint32_t closing_direct = NONE;
+
+void space_close_direct(struct cell* c, struct cap* k) {
+    closing_direct = object_at(k->object)->space;
+    cell_cap_close(c, k);
+    closing_direct = NONE;
+}
+
 /* No live holder outside the replicator remains. A mapped dirty unit
  * still in use by the replicator keeps the entire working set alive. */
 static void abandon(uint32_t space, bool watched) {
@@ -1375,6 +1386,8 @@ static void abandon(uint32_t space, bool watched) {
     memset(bits, 0, sizeof pending[0]);
     state->discarded = 0;
     (void)store_paths(space, 0);
+    if (closing_direct != space)
+        store_refund();
 }
 
 void space_discard(uint32_t space) {
@@ -1790,7 +1803,11 @@ int64_t space_op_grow(struct cell* c, const struct sys_slot* s) {
     if ((cap->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
-    return store_space_grow(object_at(cap->object)->space, s->b);
+    uint32_t space = object_at(cap->object)->space;
+    int64_t  r = store_space_grow(space, s->b);
+    if (r == SYS_E_DISK_FULL && s->flags)
+        store_refused(space);
+    return r;
 }
 
 /* Check every range and committed leaf before changing a grant or reservation.
@@ -1857,6 +1874,8 @@ int64_t space_op_discard(struct cell* c, const struct sys_slot* s) {
     for (uint32_t i = 0; i < BLOCK_WORDS; i++)
         pending[cap->object][i] |= needed[i];
     store_space_state(space)->discarded += added;
+    if (removed)
+        store_refund();
     return 0;
 }
 
@@ -2158,7 +2177,10 @@ int64_t space_op_prepare(struct cell* c, const struct sys_slot* s) {
             }
             return 0;
         case SPACE_ACCESS_DISK:
-            return s->flags & SYS_REPORT_DISK_FULL ? SYS_E_DISK_FULL : SYS_E_FULL;
+            if (!s->flags)
+                return SYS_E_FULL;
+            store_refused(c->windows[window_of(c, s->a)].space);
+            return SYS_E_DISK_FULL;
         case SPACE_ACCESS_DEAD:       return SYS_E_INVALID;
         case SPACE_ACCESS_NO_UNIT:
         case SPACE_ACCESS_NO_EDIT:
@@ -2589,7 +2611,11 @@ static int64_t commit_admit(
         }
         if (tx->dirty > OSTORE_TX_BLOCKS_MAX)
             return SYS_E_FULL;
-        return store_commit_room(tx->births, tx->deletes) ? 0 : SYS_E_DISK_FULL;
+        if (store_commit_room(tx->births, tx->deletes))
+            return 0;
+        if ((s->flags & SYS_REPORT_DISK_FULL) && tx->count == 1 && !tx->deletes)
+            store_refused(tx->spaces[0]);
+        return SYS_E_DISK_FULL;
     }
 }
 

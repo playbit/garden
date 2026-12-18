@@ -29,7 +29,7 @@ def probe():
         garden(name, "boot", "offscreen=1", "service=0", "gateway=0", "replicator=1",
                "_build/apps/gateway.g.bin", "_build/apps/replicator.g.bin",
                "_build/tests/kvrbench.bin")
-        await_log(name, "bedrock: cell 2: exit 0")
+        await_log(name, "kvrbench: exiting")
         await_log(name, "is a tree")
         peer = cleanup.enter_context(socket.socket(socket.AF_UNIX))
         peer.settimeout(5)
@@ -75,7 +75,13 @@ def probe():
         peer.sendall(frame(104))
         if select.select([peer], [], [], 1)[0]:
             raise AssertionError("unexpected traffic after convergence")
-        print("same root obtained OVER, 1000 repeats earned one more turn, then quiet")
+        # This launch and its workers make no tree edits. Even the
+        # launcher exiting must leave the leader asleep.
+        garden(name, "load", "-w", "10", "_build/tests/spawn.bin")
+        await_log(name, "spawn: ok")
+        if select.select([peer], [], [], 1)[0]:
+            raise AssertionError("unrelated worker exits started a round")
+        print("same root obtained OVER, 1000 repeats earned one turn, worker exits stayed quiet")
 
 
 if __name__ == "__main__":
