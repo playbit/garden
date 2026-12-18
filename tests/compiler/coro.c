@@ -882,6 +882,15 @@ static void pop_sized(struct channel* ch, void* dst) {
         ch->head = ch->tail = 0;
 }
 
+/* A selected array stays in element units until a receiver or
+ * buffer takes it. Private array slots carry the byte length. */
+static void array_packet(void* dst, const uint64_t* src, uint32_t stride) {
+    cell_assert(stride && *src <= SYS_MSG_MAX / stride);
+    uint64_t bytes = *src * stride;
+    memcpy(dst, &bytes, sizeof bytes);
+    memcpy((uint8_t*)dst + sizeof bytes, src + 1, bytes);
+}
+
 /* A short array may end at the last mapped byte of a data stack.
  * Read just its count and the bytes present, never a whole slot. */
 static void copy_value(void* dst, const void* src, uint32_t size) {
@@ -959,6 +968,9 @@ static bool match(int64_t h, uint64_t* word) {
                 if ((size == SIZED_SIZE || size == PACKED_SIZE) && kind_of(h) == TX && !*word) {
                     if (!buffer_sized(&channels[index_of(h)], (const void*)(uintptr_t)a.word))
                         return false;
+                } else if (size == ARRAY_SIZE && a.stride && kind_of(h) == TX) {
+                    array_packet(
+                        (void*)(uintptr_t)*word, (const uint64_t*)(uintptr_t)a.word, a.stride);
                 } else if (size) {
                     /* The parked frame stays live until the copy finishes.
                      * Neither peer can run between this and ready. */
@@ -1688,8 +1700,7 @@ static int try_bytes(struct offer a) {
     if (!ch || *src > SYS_MSG_MAX / stride)
         return 0;
     static uint64_t packet[1 + SYS_MSG_MAX / 8];
-    packet[0] = *src * stride;
-    memcpy(packet + 1, src + 1, packet[0]);
+    array_packet(packet, src, stride);
     if (ch->size == ARRAY_SIZE)
         return try_send(a.h, (uintptr_t)packet, true);
     cell_assert(ch->tx);
@@ -3191,8 +3202,7 @@ int64_t app_send_array(
     if (*src > SYS_MSG_MAX / stride)
         return 0;
     uint64_t packet[1 + SYS_MSG_MAX / 8];
-    packet[0] = *src * stride;
-    memcpy(packet + 1, src + 1, packet[0]);
+    array_packet(packet, src, stride);
     return app_send_bytes(h, packet);
 }
 

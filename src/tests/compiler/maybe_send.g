@@ -33,6 +33,16 @@ type Point = rec x u16, y u16
 
 global paused opt wchan arr Point
 
+-- The second send waits for a buffered slot. A receiver refilling
+-- that slot takes a parked select arm with an element count.
+fn batches tx wchan arr Point = {
+  var items = arr 2 Point
+  for i in 1..4 {
+    items[1] = Point { u16 i, 23 }
+    select { send tx (copy items[0..2]) ok => assert ok }
+  }
+}
+
 fn points = {
   let tx, rx = channel arr Point 1
   let active = Some tx
@@ -55,6 +65,14 @@ fn points = {
 
 fn main = {
   points ()
+  let source, sink = channel arr Point 1
+  let producer = spawn coro batches source
+  yield ()
+  for i in 1..4 {
+    let batch = try recv sink
+    assert batch.len == 2 && batch[1].x == u16 i
+  }
+  assert await producer
   var p = Ports { }
   assert !offer p
   assert calls == 0
