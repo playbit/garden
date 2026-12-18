@@ -5758,7 +5758,7 @@ static int64_t stage_programs(struct staging_roots* candidate) {
     r = boot_retain(h, s);
     if (r < 0)
         return r;
-    if (answer.root.offline) {
+    if (root.offline) {
         h->version = SYS_BOOT_SLOT_SOURCE;
         memset(h->direct, 0, sizeof h->direct);
     }
