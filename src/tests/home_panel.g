@@ -9,7 +9,7 @@
 -- note that it waits while an agent is named in a live Home; no other.
 fn main = {
   use sys.home.data sys.home std.ui sys.home.editor sys.home.panel sys.home.sharing std.ui.latin
-  use sys.home.sign_in std.scene
+  use sys.home.sign_in std.scene sys.home.art
   var name = arr 32 byte
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name
   data.management = true
@@ -259,29 +259,49 @@ fn main = {
   print "home_panel: in a shimmer's block a text's runs of Inter shimmered and its run of the color font, which the scene takes no effect on, did not\n"
   waits ()
   separators ()
-  filenames ()
+  art.sheet = ui.image.Image { w = art.W, h = art.H + 48 }
+  filenames "i⌚" 7 1600
+  filenames "a" 248 3200
+  filenames "i⌚" 2 3200
+  filenames "i⌚" 2 1200
   pixels ()
 }
 
 -- At full height these names would take more than the entire scene
--- if each change of face were drawn in every row.
-fn filenames = {
-  use sys.home.files std.ui
-  ui.winw = 2560
-  ui.winh = 1600
-  for i in 0..60 {
+-- if each row used all its font changes or its complete source text.
+fn filenames token str, repetitions int, height int = {
+  use sys.home.files sys.home sys.home.frame std.ui
+  trim files.catalog
+  ui.winw = height * 8 / 5
+  ui.winh = height
+  for i in 0..files.LIMIT {
     var row = files.Entry { id = i + 1 }
-    for _ in 0..50 { for b in "A⌚" { push row.name b } }
-    for b in sys.home.look.num " " i { push row.name b }
+    for _ in 0..repetitions { for b in token { push row.name b } }
+    for b in home.look.num " " i { push row.name b }
     push files.catalog row
   }
   files.done (Some std.fs.Ok)
-  files.reveal files.DRAWINGS
-  ui.describe { files.browser ui.winw }
+  frame.count = files.BROWSERS
+  for i in 0..files.BROWSERS {
+    let id = frame.FILES - i
+    frame.stack[i] = frame.Window { id = id, zoom = true }
+    files.reveal (files.bywindow id) files.DRAWINGS
+  }
+  let first = files.bywindow frame.FILES
+  let second = files.bywindow (frame.FILES - 1)
+  files.visit second files.DRAWINGS 2
+  files.up second
+  assert second.place.root == files.PERSONAL && second.place.id == 2
+  files.travel second (-1)
+  assert second.place.root == files.DRAWINGS && second.place.id == 2
+  assert first.place.root == files.GARDEN && first.place.id == files.DRAWINGS && first.cursor == 1
+  files.travel second (-1)
+  ui.describe { for i in 0..frame.count { frame.window i } }
   ui.changes { _ _ _ _ => }
   assert ui.lost == 0 && ui.dropped == 0 && ui.nout > 60
-  assert files.shorten[0] && files.rows[0].name.len == 202
-  print "home_panel: 60 mixed-font names fit without changing their entries\n"
+  assert !ui.latin.textcut && files.rows[0].name.len == token.len * repetitions + 2
+  assert files.shorten[0] == (repetitions > 2)
+  print "home_panel: independent browser histories and a full catalog fit in all three windows\n"
 }
 
 -- Which of a thread's lines shimmer (sys.home.panel, doing and
@@ -420,14 +440,13 @@ fn separators = {
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
 -- smaller. Neighbouring pixels must remain distinct in both directions.
 fn pixels = {
-  use sys.home.frame sys.home std.scene std.ui sys.home.art
+  use sys.home.frame std.scene std.ui
   for pixel in 0..3072 {
     let axis = (pixel * 32767 + 1536) / 3072
     let pos = f32 (axis * 1280 * 65536 / 32767) / 65536
     assert sys.desktop.coordinate pos 1.2 2 1280 == f32 pixel / 2
   }
   assert sys.desktop.coordinate 1279.99998 1.2 2 1280 == 1535.5
-  art.sheet = ui.image.Image { w = art.W, h = art.H + 48 }
   frame.count = 1
   frame.stack[0] = frame.Window { id = frame.SHEET, area = frame.Rect { 31, 44, 760, 750 } }
   describeview ()

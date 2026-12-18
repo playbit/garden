@@ -4,10 +4,12 @@
 const HOME int = -1
 
 const FILES int = -2
-const NONE int = -3
+const NONE int = FILES - files.BROWSERS
+
+fn isbrowser id int -> bool = id <= FILES && id > NONE
 
 -- Each drawing keeps its own key across changes to the stacking order.
-const SHEET int = -4
+const SHEET int = NONE - 1
 
 const BAR int = 24
 
@@ -32,7 +34,7 @@ type Window = rec
   area Rect,
   zoom bool
 
-const WINDOWS int = 66 + files.VIEWS
+const WINDOWS int = 65 + files.BROWSERS + files.VIEWS
 
 global stack arr WINDOWS Window
 global count int
@@ -69,9 +71,14 @@ fn close id int = {
   if id <= SHEET then {
     if !files.busy then {
       files.working = SHEET - id
-      files.ask files.Close
+      files.ask (files.bywindow FILES) files.Close
     }
   } else {
+    if isbrowser id && files.requester == id then {
+      if files.busy then return
+      files.offer = None
+      files.status = std.fs.Ok
+    }
     closing = id
     std.ui.again ()
   }
@@ -82,8 +89,22 @@ fn zoom id int = {
   open id
 }
 
+-- Count by slot so switching focus never renumbers like titles.
 fn label id int -> buffer 64 byte = {
-  if id == FILES then return look.words (files.title files.place.root)
+  if isbrowser id then {
+    let root = (files.bywindow id).place.root
+    var name = look.words (files.title root)
+    var number = 1
+    for i in 0..FILES - id {
+      let other = FILES - i
+      if (i == 0 || index other >= 0) && (files.bywindow other).place.root == root then number = number + 1
+    }
+    if number > 1 then {
+      data.add (ref name) (look.num " (" number)
+      data.add (ref name) ")"
+    }
+    return name
+  }
   if id >= 0 then {
     let c = data.cellindex id
     if c >= 0 then return data.cells[c].label
@@ -108,6 +129,11 @@ fn bounds id int -> Rect = {
   if id == FILES then {
     let inset = if width >= 900 then 31 else gap
     return area inset (BAR + gap) (ui.min 763 (width - inset * 2)) (ui.min 934 available)
+  }
+  if isbrowser id then {
+    let w = ui.min 655 (width - 2 * gap)
+    let step = (FILES - id - 1) * 32
+    return fit (area (width - w - 56 - step) (BAR + gap + step) w (ui.min 405 available))
   }
   if id <= SHEET then {
     let slot = SHEET - id
@@ -224,7 +250,10 @@ fn remaining -> int = {
   let here = index HOME
   if here < 0 then return 0
   var room = 32 + (count - here - 1) * 28
-  if index FILES > here then room = room + 64 + files.listcost ()
+  for i in 0..files.BROWSERS {
+    let id = FILES - i
+    if index id > here then room = room + 64 + files.listcost (files.bywindow id)
+  }
   if menuopen () then room = room + 12 + 3 * data.ncells
   room
 }
@@ -248,9 +277,9 @@ fn handle i int, resize bool, b std.ui.Box, body (fn) = {
       let dy = ui.dragin.y - anchory
       var a = stack[i].area
       if resize then {
-        let minimum = if stack[i].id == FILES then 500 else if stack[i].id == HOME then 300 else if stack[i].id <= SHEET then 200 else 96
+        let minimum = if isbrowser stack[i].id then 500 else if stack[i].id == HOME then 300 else if stack[i].id <= SHEET then 200 else 96
         a.w = ui.clampf (a.w + dx) (f32 minimum) (f32 ui.winw - a.x)
-        let minheight = if stack[i].id == FILES then 400 else if stack[i].id < 0 then 224 else 80
+        let minheight = if isbrowser stack[i].id then 400 else if stack[i].id < 0 then 224 else 80
         a.h = ui.clampf (a.h + dy) (f32 minheight) (f32 ui.winh - a.y)
       } else {
         a.x = a.x + dx
@@ -278,7 +307,7 @@ fn titlebar i int, title str, active bool = {
   ui.box { row = true, w = ui.FILL, h = BAR, gap = 4, color = (if active then look.TITLE else look.PAPER), radius = 4, square = ui.BOTTOM } {
     if control false active then close id
     handle i false { w = ui.FILL, h = BAR, along = ui.Center } {
-      if id == FILES && active then roottitle title else ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
+      if isbrowser id && active then roottitle (files.bywindow id) title else ui.cutspaced title (if active then look.BLACK else look.MUTED) ui.Center (ui.latin.medium ()) (13 * 64) 20
     }
     if control true active then zoom id
   }
@@ -287,7 +316,7 @@ fn titlebar i int, title str, active bool = {
 
 -- Only the name itself opens the location menu. The rest of the
 -- title bar still drags or, on a double click, zooms the window.
-fn roottitle title str = {
+fn roottitle pane ref files.Browser, title str = {
   use std.ui
   ui.box { row = true, w = ui.FILL, h = BAR, along = ui.Center, across = ui.Center } {
     ui.press 85 { row = true, h = BAR, gap = 2, padx = 6, across = ui.Center, hover = look.HOVER, radius = 4 } { p =>
@@ -298,23 +327,23 @@ fn roottitle title str = {
         ui.again ()
       }
       ui.menu 1 (ref menus[5]) { w = 182, pad = 4, color = look.PAPER, radius = 4, shadow = 10, shadowy = 5, shadowcolor = look.PRESS } {
-        var root = files.place.root
+        var root = pane.place.root
         while root != 0 {
-          if command (-root) (files.title root) then files.visit root root
+          if command (-root) (files.title root) then files.visit pane root pane.place.id
           root = files.parent root
         }
-        if files.place.root == files.GARDEN then {
+        if pane.place.root == files.GARDEN then {
           ui.rect { h = 1, w = ui.FILL, color = look.MENURULE }
-          if command 21 "Drawings" then files.visit files.DRAWINGS files.DRAWINGS
-          if command 22 "Desktop" then files.visit files.DESKTOP files.DESKTOP
+          if command 21 "Drawings" then files.visit pane files.DRAWINGS files.DRAWINGS
+          if command 22 "Desktop" then files.visit pane files.DESKTOP files.DESKTOP
         }
       }
     }
   }
 }
 
-fn contents id int, w int = {
-  if id == HOME then browser w else if id == FILES then files.browser w else if id <= SHEET then {
+fn contents id int, w int, h int = {
+  if id == HOME then browser w else if isbrowser id then files.browser (files.bywindow id) w h else if id <= SHEET then {
     let scene = files.sheets[SHEET - id].scene
     if scene != 0 then std.ui.show scene false { w = std.ui.FILL, h = std.ui.FILL }
   } else {
@@ -364,7 +393,7 @@ fn window i int = {
     ui.rect { w = w, h = h, trimw = dw, trimh = dh, radius = 4, spread = 1, shadowcolor = 0x3852000000000000 }
     ui.press 2 { w = w, h = h, trimw = dw, trimh = dh, clip = true, color = look.PAPER, radius = 4 } {
       if id <= SHEET then titlebar i (files.sheetname (SHEET - id)) active else titlebar i (label id) active
-      ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id w }
+      ui.box { w = ui.FILL, h = ui.FILL, clip = true } { contents id w h }
     }
     if !stack[i].zoom then ui.box { w = w, h = h, along = ui.End, across = ui.End } {
       handle i true { w = 12, h = 12, offsetx = -dw, offsety = -dh } { }
@@ -406,6 +435,7 @@ fn command k int, name str -> bool = {
 }
 
 fn commands which int, id int = {
+  let pane = files.bywindow (if isbrowser id then id else FILES)
   if which == 0 then {
     if command 1 "Show Home" then open HOME
     if files.available () then if command 2 "Drawings" then open FILES
@@ -415,38 +445,42 @@ fn commands which int, id int = {
     }
     if id != NONE && command 4 "Close Window" then close id
   } else if which == 3 && id <= SHEET then {
-    if !files.busy && files.editing == files.Browse then {
-      if command 1 "New Drawing..." then files.edit files.Create ""
+    if !files.busy && pane.editing == files.Browse then {
+      if command 1 "New Drawing..." then files.edit pane files.Create ""
       if command 2 "Inspect" then {
-        files.reveal files.sheets[SHEET - id].original
+        files.reveal pane files.sheets[SHEET - id].original
         open FILES
       }
     }
     if std.ap.equal files.sheets[SHEET - id].entry files.source && command 4 "Show Source" then files.showsource ()
     if command 3 "Close View" then close id
   } else if which == 3 then {
-    if !files.busy && files.editing == files.Browse && command 1 "New Drawing..." then files.edit files.Create ""
-    if !files.busy && files.editing == files.Browse && files.place.id > 0 then {
-      if command 2 "Open" then files.activate ()
-      if files.current () >= 0 then {
-        let row = files.rows[files.findfile files.place.id]
-        if command 4 "Rename..." then files.edit files.Rename row.name
-        if command 5 "Duplicate..." then files.edit files.Duplicate (files.copyname ())
-        if !row.desktop && command 6 "Make Alias..." then files.edit files.Alias row.name
+    if !files.busy && pane.editing == files.Browse && command 1 "New Drawing..." then files.edit pane files.Create ""
+    if !files.busy && pane.editing == files.Browse then {
+      if (files.folder pane.place.id || pane.place.id > 0) && command 2 "Open" then files.activate pane
+      if command 7 "Open in New Window" then files.separate pane
+      if id != FILES && command 8 (files.homecommand ()) then files.home pane.place.id
+    }
+    if !files.busy && pane.editing == files.Browse && pane.place.id > 0 then {
+      if files.current pane >= 0 then {
+        let row = files.rows[files.findfile pane.place.id]
+        if command 4 "Rename..." then files.edit pane files.Rename row.name
+        if command 5 "Duplicate..." then files.edit pane files.Duplicate (files.copyname pane)
+        if !row.desktop && command 6 "Make Alias..." then files.edit pane files.Alias row.name
       }
     }
-    if command 3 "Close Window" then close FILES
+    if command 3 "Close Window" then close id
   } else if which == 4 then {
-    if files.cursor > 0 && command 1 "Back" then files.travel (-1)
-    if files.cursor < files.last && command 2 "Forward" then files.travel 1
-    if files.place.id != files.GARDEN && command 3 "Up" then files.up ()
-    if command 4 "My Garden" then files.reveal files.GARDEN
-    if command 5 "Drawings" then files.reveal files.DRAWINGS
-    if command 6 "Desktop" then files.reveal files.DESKTOP
+    if pane.cursor > 0 && command 1 "Back" then files.travel pane (-1)
+    if pane.cursor < pane.last && command 2 "Forward" then files.travel pane 1
+    if pane.place.root != files.GARDEN && command 3 "Up" then files.up pane
+    if command 4 "My Garden" then files.reveal pane files.GARDEN
+    if command 5 "Drawings" then files.reveal pane files.DRAWINGS
+    if command 6 "Desktop" then files.reveal pane files.DESKTOP
   } else if which == 1 then {
-    if id == FILES then {
-      if command 1 (if files.hidden then "Show Sidebar" else "Hide Sidebar") then files.hidden = !files.hidden
-      if files.editing == files.Browse && command 2 "Refresh" then files.ask files.Browse
+    if isbrowser id then {
+      if command 1 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") then pane.hidden = !pane.hidden
+      if pane.editing == files.Browse && command 2 "Refresh" then files.ask pane files.Browse
     }
     if id == HOME then {
       if sidefits && command 1 (if sideopen then "Hide Sidebar" else "Show Sidebar") then flipside ()
@@ -455,7 +489,10 @@ fn commands which int, id int = {
     if id != NONE && command 3 (if stack[count - 1].zoom then "Restore Size" else "Zoom") then zoom id
   } else {
     if command 1 "Home" then open HOME
-    if files.available () then if command 2 "My Garden" then open FILES
+    if files.available () then for i in 0..files.BROWSERS {
+      let target = FILES - i
+      if (i == 0 || index target >= 0) && command (20 + i) (label target) then open target
+    }
     for i in 0..files.VIEWS {
       if files.sheets[i].scene != 0 && command (3 + i) (files.sheetname i) then open (SHEET - i)
     }
@@ -498,9 +535,9 @@ fn desktop = {
   ui.box { overlay = true, w = ui.FILL } {
     ui.box { row = true, w = ui.FILL, h = BAR, across = ui.Center, color = look.BLACK } {
       if id >= 0 then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if std.ap.equal files.sheets[SHEET - id].entry files.source then "Sketch" else "Session") id
-      if id == FILES then heading 3 "File" id else if id <= SHEET then heading 3 "Drawing" id
+      if isbrowser id then heading 3 "File" id else if id <= SHEET then heading 3 "Drawing" id
       if id != NONE then heading 1 "View" id
-      if id == FILES then heading 4 "Go" id
+      if isbrowser id then heading 4 "Go" id
       heading 2 "Window" id
       ui.rect { w = ui.FILL }
       if data.live then sign_in.control () else ui.box { padx = 8 } {
