@@ -7871,6 +7871,18 @@ static bool source_event(const struct sys_event* e) {
     return true;
 }
 
+/* A replacement image may install a different set of optional ranges.
+ * Only a matching descriptor can make use of a scoped page channel. */
+static bool has_installed_range(const struct cell_asset_manifest* manifest) {
+    for (uint32_t i = 0; i < manifest->count; i++) {
+        const uint8_t* id = manifest->slots + i * sizeof(struct sys_asset_slot);
+        uint64_t       length;
+        if (cell_asset_find(&catalog, id, &length, 1))
+            return true;
+    }
+    return false;
+}
+
 /* The slot's own packed catalog supplies every declared asset. Only the
  * initial open reaches here. Later service starts borrow the same Images. */
 static int64_t boot_assets(
@@ -7896,12 +7908,11 @@ static int64_t boot_assets(
      * manifest takes its other slots from a private copy of its own IDs. */
     bool ranges =
         i && root_slot != SYS_BOOT_SLOT_TRIAL && memcmp(image.trailer.key.boot, mount_type, 32)
-        && !cell_public_assets(&retained, &image.manifest, false);
+        && has_installed_range(&image.manifest);
     if (ranges) {
         prepare_installed_ranges(true);
         if (cell_public_assets(&catalog, &image.manifest, true))
             return blob_table(&image.manifest, false, true, 0);
-        ranges = installed_count != 0;
     }
     struct boot_blobs set = { 0 };
     r = require_blobs(&set, &image.manifest);
