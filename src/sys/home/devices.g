@@ -1,7 +1,7 @@
 -- Personal currently has one local store. A presence row is a running
 -- instance on the account, never evidence of a second copy of a file.
 -- Check program retention separately from the file and its open view.
-type Availability = enum#u32 Checking#0 | Installed#1 | OnDemand#2 | Missing#3 | Fetching#4 | Failed#5 | Unknown#6
+type Availability = enum#u32 Checking#0 | Installed#1 | OnDemand#2 | Missing#3 | Fetching#4 | Failed#5 | Unknown#6 | Verifying#7 | Incompatible#8
 
 global states arr files.LIMIT Availability
 
@@ -24,11 +24,13 @@ fn advance = {
   if waiting || !files.listed || !files.available () then return
   while next < files.rows.len {
     let row = ref files.rows[next]
+    if !row.desktop && !row.conflict && states[next] == Verifying then {
+      waiting = real.offer real.AskOpener generation "std.open_file.OpenFile" (fs.shared.hex row.program) ""
+      return
+    }
     if !row.desktop && !row.conflict && states[next] == Checking then {
       if std.ap.equal row.program (arr 32 byte) then states[next] = Unknown else {
         waiting = real.offer real.AskStatus generation "" (fs.shared.hex row.program) ""
-        if !waiting then return
-        next = next + 1
         return
       }
     }
@@ -46,11 +48,22 @@ fn retention result int, text str -> Availability = {
   Unknown
 }
 
+-- A retained function can have identical code but a different declaration.
+-- Check it without waking the launcher or sending it a file.
 fn checked request real.Ask, result int, text str = {
   waiting = false
   if request.cell != generation then return
   let hash = look.unhex request.where
-  let status = retention result text
+  var status = Unknown
+  if request.kind == real.AskOpener then {
+    let entry = files.binding result text
+    if !std.ap.equal entry.argument (arr 32 byte) then {
+      status = if std.ap.equal entry.argument (sourceof std.open_file.OpenFile) then Installed else Incompatible
+    }
+  } else {
+    status = retention result text
+    if status == Installed then status = Verifying
+  }
   for i in 0..files.rows.len { if std.ap.equal files.rows[i].program hash then states[i] = status }
 }
 
@@ -63,7 +76,8 @@ fn label i int -> str = {
   if i < 0 || !files.listed then return "Unavailable"
   if files.rows[i].conflict then return "Needs review"
   match state i {
-    Checking => "Checking..."
+    Checking | Verifying => "Checking..."
+    Incompatible => "Incompatible program"
     Installed => "Available offline"
     OnDemand => "On demand"
     Missing => "Program missing"
@@ -86,7 +100,7 @@ fn summary -> buffer 64 byte = {
   if count == 0 then return look.words "No drawings"
   var kept = 0
   for i in 0..count {
-    if state i == Checking then return look.words "Checking..."
+    if state i == Checking || state i == Verifying then return look.words "Checking..."
     if state i == Installed then kept = kept + 1
   }
   var text = look.num "" kept
@@ -142,7 +156,7 @@ fn instances pane ref files.Browser = {
   ui.box { w = ui.FILL, pad = 8, gap = 8 } {
     ui.title "Other instances" look.BLACK
     if data.nmachines <= 1 then {
-      ui.para (if !sharing.hasaccount then "Account discovery is unavailable." else if sign_in.name.len == 0 then "Sign in to see other running instances on your account." else if visible.online == 0 then "Account discovery is offline." else "No other instances are online.") look.GREY
+      ui.para (if !sign_in.available || sign_in.needsupdate || sign_in.name.len == 0 && !sign_in.keeps then "Account discovery is unavailable." else if sign_in.name.len == 0 then "Sign in to see other running instances on your account." else if visible.online == 0 then "Account discovery is offline." else "No other instances are online.") look.GREY
     } else {
       ui.para "Visible on your account. These instances have no access to Personal." look.GREY
       for i in 1..data.nmachines {

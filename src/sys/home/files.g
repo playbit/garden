@@ -19,8 +19,9 @@ const LIMIT int = 128
 
 -- Enumeration yields between files. Present only the last complete
 -- reply so every visible entry has its measured label.
-global listed bool
+global catalogvalid bool
 
+global listed bool
 global catalog buffer LIMIT Entry
 global rows buffer LIMIT Entry
 global name buffer 255 byte
@@ -101,11 +102,15 @@ fn resolve hash arr 32 byte = {
 -- repaired by fetching it again.
 fn resolvedentry result int, text str, hash str = {
   if result > 0 && pending == Open && real.queue real.AskStatus (-1) "" hash "" then return
-  var answer = Binding { }
-  if result == 0 && text.len == 130 && text[64] == 32 && look.ishex text[0..64] && look.ishex text[65..129] then {
-    answer = Binding { look.unhex text[0..64], look.unhex text[65..129], false }
-  }
+  let answer = binding result text
   select { send replies answer _ => { } }
+}
+
+fn binding result int, text str -> Binding = {
+  if result == 0 && text.len == 130 && text[64] == 32 && look.ishex text[0..64] && look.ishex text[65..129] then {
+    return Binding { look.unhex text[0..64], look.unhex text[65..129], false }
+  }
+  Binding { }
 }
 
 fn checked result int, text str = {
@@ -196,6 +201,7 @@ fn done result opt std.fs.Status = {
     catalog[i].interrupted = prior >= 0 && rows[prior].interrupted
   }
   rows = catalog
+  listed = catalogvalid
   devices.refresh ()
   most = 1
   for i in 0..rows.len {
@@ -210,7 +216,6 @@ fn done result opt std.fs.Status = {
     listed = false
     requests = None
   }
-  if pending == Browse then listed = status == fs.Ok
   if status != fs.Ok && working >= 0 && sheets[working].unsaved then {
     pane.editing = Browse
     reveal pane sheets[working].original

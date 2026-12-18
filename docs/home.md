@@ -1445,8 +1445,9 @@ flowchart LR
   A[Account presence] --> I[Instances]
 ```
 
-Availability describes the last saved file on this local volume. An
-on-demand program may still need data on first use. A cached executable
+Availability describes the last saved file on this local volume. Home
+checks that the installed program accepts the exact OpenFile declaration.
+An on-demand program may still need data on first use. A cached executable
 alone is insufficient. A failed check, unreadable file or unresolved
 conflict does not count as available. Source changes invalidate the check
 even when a reply is in flight. **Check Again** rereads program status.
