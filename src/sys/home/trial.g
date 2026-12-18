@@ -1,9 +1,10 @@
 -- One comparison at a time. The branch may keep changing while the
 -- running trial and any kept drawing retain the exact tested entry.
-type Dialog = enum#u32 Closed#0 | Choose#1 | Keep#2 | Discard#3 | Failed#4
+type Dialog = enum#u32 Closed#0 | Choose#1 | Keep#2 | Discard#3 | Failed#4 | Review#5
 
 global phase Dialog
 global branch buffer 64 byte
+global session buffer 64 byte
 global hash arr 32 byte
 global origin files.Entry
 global title buffer 512 byte
@@ -89,6 +90,7 @@ fn button p ref revision.Page = {
 fn choose p ref revision.Page, entry arr 32 byte = {
   if preparing () || !files.ready () || file != 0 || modal () then return revision.tell p "Finish the current operation before starting a trial."
   branch = p.branch
+  session = p.session
   hash = entry
   origin = files.Entry { id = p.file }
   files.trialrequest files.ChooseTrial
@@ -102,6 +104,8 @@ fn fail text str = {
 }
 
 fn restore = {
+  drawings.preparer.entry = None
+  adopted = false
   let i = frame.index prior.id
   if prior.id <= frame.SHEET && i >= 0 && files.sheets[frame.SHEET - prior.id].original == origin.id then frame.stack[i] = prior
   prior = frame.Window { }
@@ -127,7 +131,6 @@ fn finished action files.Action, status std.fs.Status = {
     return
   }
   if action == files.StartTrial then {
-    drawings.preparer.entry = None
     if status == fs.Ok then {
       slot = files.working
       file = files.sheets[slot].original
@@ -135,10 +138,13 @@ fn finished action files.Action, status std.fs.Status = {
       frame.open (frame.SHEET - slot)
       return
     }
+    drawings.preparer.entry = None
     if cancelled then return
   }
+  if action == files.CheckUpdate || action == files.Update then return outcome action status
   if action == files.KeepTrial || action == files.DiscardTrial then {
     if status == fs.Ok || files.committed then {
+      let updated = if adopted then files.attached origin.id else -1
       restore ()
       if action == files.KeepTrial && cleanup != fs.Ok then {
         if status == fs.Ok then frame.open (frame.SHEET - files.working)
@@ -146,7 +152,7 @@ fn finished action files.Action, status std.fs.Status = {
         return fail "The copy was saved in Drawings. Home could not remove the temporary drawing and will retry before the next trial."
       }
       if status != fs.Ok then return fail "The copy was saved. Reopen it from Drawings."
-      if action == files.KeepTrial then frame.open (frame.SHEET - files.working) else revision.reopen branch
+      if action == files.KeepTrial then frame.open (frame.SHEET - files.working) else if updated >= 0 then frame.open (frame.SHEET - updated) else revision.reopen branch
       return
     }
     if action == files.KeepTrial && status == fs.Invalid then return fail "The trial did not save a drawing with the tested program. The copy was not published."
@@ -199,7 +205,13 @@ fn dismiss = {
 }
 
 fn confirm = {
-  if phase == Keep then {
+  if phase == Review then {
+    let i = files.attached origin.id
+    let j = frame.index (frame.SHEET - i)
+    position = if i >= 0 && j >= 0 then frame.stack[j] else frame.Window { }
+    dismiss ()
+    return files.trialrequest files.Update
+  } else if phase == Keep then {
     let name = input[0..field.len]
     var valid = name.len > 0 && !data.same name "." && !data.same name ".."
     for c in name { if c == 47 || c < 32 then valid = false }
@@ -258,14 +270,17 @@ fn dialog = {
     }
   }
   ui.press 689 { overlay = true, w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = look.HOVER } {
-    ui.box { w = ui.min 526 ui.winw, radius = 5, clip = true, color = look.PAPER, shadow = 24, shadowy = 12, shadowcolor = look.PRESS, border = 0.5, bordercolor = look.OUTLINE } {
+    ui.box { w = ui.min (if phase == Review then 654 else 526) ui.winw, radius = 5, clip = true, color = look.PAPER, shadow = 24, shadowy = 12, shadowcolor = look.PRESS, border = 0.5, bordercolor = look.OUTLINE } {
       ui.box { w = ui.FILL, h = 24, along = ui.Center, across = ui.Center, color = look.TITLE } {
-        ui.title (if phase == Keep then "Keep as Copy" else if phase == Discard then "Discard Trial" else "Try Privately") look.BLACK
+        if phase == Review then ui.title (updatecommand false) look.BLACK else ui.title (if phase == Keep then "Keep as Copy" else if phase == Discard then "Discard Trial" else "Try Privately") look.BLACK
       }
-      ui.box { w = ui.FILL, pad = 20, gap = 16 } {
+      ui.box { w = ui.FILL, pad = 20, gap = (if phase == Review && ui.winh >= 600 then 30 else 16) } {
         var submit = false
         var action = look.words "Try Blank Drawing"
-        if phase == Choose then {
+        if phase == Review then {
+          summary ()
+          action = look.words "Update Session"
+        } else if phase == Choose then {
           var heading = look.words "Test "
           data.add (ref heading) (programs.pretty branch)
           files.heading heading
@@ -351,28 +366,150 @@ fn controls i int, w int, panel int, x f32, y f32 = {
   ui.box { overlay = true, w = w, offsetx = x, offsety = y + f32 gap } {
     ui.press 29 { w = w, h = panel - gap, clip = true, color = look.PAPER, radius = 4, border = 0.5, bordercolor = look.OUTLINE, shadow = 16, shadowy = 7, shadowcolor = look.PRESS } {
       if large then ui.box { w = ui.FILL, h = 24, color = look.TITLE, across = ui.Center, along = ui.Center } {
-        ui.title (if private then "Sketch   ·   Trial controls" else "Original drawing") look.MUTED
+        ui.title (if private then "Sketch   ·   Trial controls" else if adopted then "Sketch   ·   Updated drawing" else "Original drawing") look.MUTED
       }
       ui.box { w = ui.FILL, h = ui.FILL, gap = 10, pad = (if large then 18 else 11) } {
         ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 8 } {
           if large then ui.icon (if private then ui.icons.Branch else ui.icons.File) false
-          if large && private then ui.cuttitle (programs.pretty branch) look.BLACK ui.Start else if large then ui.cuttitle "Saved program" look.BLACK ui.Start else ui.cuttitle (if private then "Trial controls" else "Original drawing") look.BLACK ui.Start
+          if large && private then ui.cuttitle (programs.pretty branch) look.BLACK ui.Start else if large then ui.cuttitle "Saved program" look.BLACK ui.Start else ui.cuttitle (if private then "Trial controls" else if adopted then "Updated drawing" else "Original drawing") look.BLACK ui.Start
           ui.label version[0..ui.min 10 version.len] look.GREY 11 false
         }
-        if large then ui.para (if private then "Draw on the paper to test this version. Your strokes stay in the trial." else "This drawing still uses its saved program. Changes here go to the original.") look.BLACK
+        if large then ui.para (if private then "Strokes on this page stay private. Keep a copy to save them separately." else if adopted then "Updated to the tested program. Your latest strokes are here. Trial marks stayed private." else "This drawing still uses its saved program. Changes here go to the original.") look.BLACK
         ui.rect { h = ui.FILL }
         ui.box { w = ui.FILL, row = true, gap = 8, across = ui.Center } {
-          if private then {
+          if private && files.busy && (files.pending == files.Update || files.pending == files.CheckUpdate) then {
+            ui.text (if files.pending == files.Update then "Updating drawing..." else "Checking latest save...") look.GREY
+          } else if private then {
             if look.button 21 "Discard..." false then discard ()
             ui.rect { w = ui.FILL }
-            if w > 385 && look.button 22 "Show Branch" false then revision.reopen branch
-            if look.button 23 "Keep as Copy..." true then keep ()
+            if !canupdate () && w > 385 && look.button 22 "Show Branch" false then revision.reopen branch
+            if (!canupdate () || w >= 362) && look.button 23 "Keep as Copy..." (!canupdate ()) then keep ()
+            if canupdate () then {
+              let label = if w >= 460 then updatecommand true else look.words "Update..."
+              if look.button 25 label true then review ()
+            }
           } else {
             ui.rect { w = ui.FILL }
+            if adopted && w >= 310 && look.button 26 "Show Source" false then revision.show hash origin.id
             if look.button 24 "Show Session" false then files.home origin.id
           }
         }
       }
     }
   }
+}
+
+global reviewed std.session.Record
+global adopted bool
+
+fn canupdate -> bool = origin.id != 0 && !adopted && !std.ap.equal origin.program hash
+
+global position frame.Window
+global placing bool
+global requestid int
+global now buffer 64 byte
+
+fn updatecommand dots bool -> buffer 64 byte = {
+  var label = look.words "Update "
+  let i = files.findfile origin.id
+  if i >= 0 && files.rows[i].name.len <= 20 then data.add (ref label) files.rows[i].name else data.add (ref label) "Drawing"
+  if dots then data.add (ref label) "..."
+  label
+}
+
+-- A later draft is context only. The prepared entry and the reviewed
+-- session both remain tied to the exact hash that started the trial.
+fn review = {
+  if !canupdate () || !files.ready () || !owns slot then return
+  trim message
+  reviewed = std.session.Record { }
+  requestid = requestid + 1
+  now = look.words "Checking..."
+  if !real.queue real.AskTrialHead requestid "sketch.window.main" session "" then now = look.words "Not available"
+  files.trialrequest files.CheckUpdate
+}
+
+fn head id int, result int, text str = {
+  if id != requestid then return
+  now = look.words "Not available"
+  if result == 0 && text.len > 64 && text[64] == 32 && look.ishex text[0..64] then {
+    let entry = look.unhex text[0..64]
+    if std.ap.equal entry hash then now = look.words "Same as tested" else {
+      let version = std.base58.encode entry
+      now = look.words version[0..10]
+      data.add (ref now) "    ·    Later edits excluded"
+    }
+  }
+}
+
+fn outcome action files.Action, status std.fs.Status = {
+  use std.fs
+  if action == files.CheckUpdate && status == fs.Ok then {
+    files.replaceimage = true
+    phase = Review
+    return
+  }
+  if action == files.Update then {
+    let i = files.attached origin.id
+    if i >= 0 && files.sheets[i].scene != 0 then {
+      frame.open (frame.SHEET - i)
+      placing = true
+    }
+    if files.committed then {
+      adopted = true
+      drawings.preparer.entry = None
+      if status != fs.Ok then fail "The session was updated. Reopen it from Drawings to use the tested program."
+      return
+    }
+  }
+  fail (match status {
+    fs.Conflict => if reviewed.target.file == origin.id && !std.ap.equal reviewed.entry origin.program then "The saved program changed. Keep or discard your trial, then test again with the current program." else "The drawing changed. Review the latest save before updating. Your trial is still private."
+    fs.Invalid => "The tested program could not read the latest drawing. The original is unchanged. Keep your trial or return to the branch."
+    fs.Busy => "The drawing is still busy. Finish the stroke and review the update again."
+    fs.Full => "Not enough space to update this drawing. Your trial is still available."
+    fs.Denied => "You can no longer update this drawing. Your trial is still private."
+    fs.Unavailable => "The tested program is unavailable. Check its source and try again. Your trial is still private."
+    _ => "Could not update the drawing. Check Personal and review the current program again."
+  })
+}
+
+-- Replacing an owner may reuse another free slot. Keep the drawing
+-- in the same place across the new scene's first frame.
+fn place = {
+  placing = false
+  let i = files.attached origin.id
+  let j = frame.index (frame.SHEET - i)
+  if i < 0 || j < 0 then return
+  if position.area.w > 0 then {
+    frame.stack[j].area = position.area
+    frame.stack[j].zoom = position.zoom
+    if prior.area.w > 0 then prior.id = frame.SHEET - i
+  } else {
+    compare ()
+    frame.bring (frame.SHEET - i)
+  }
+}
+
+fn summary = {
+  use std.ui
+  ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 22 } {
+    ui.box { w = 116, h = 116, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, across = ui.Center, along = ui.Center } {
+      if files.pairimage.w > 0 && std.scene.store.resourceof 0 files.pairimage.name >= 0 then ui.image.region files.pairimage 0 0 512 512 104 104 else files.largeicon ui.icons.File
+    }
+    ui.box { w = ui.FILL, gap = 10 } {
+      files.heading "Use the version you tested?"
+      let i = files.findfile origin.id
+      if i >= 0 then files.filename i look.BLACK
+      ui.label (look.num "Personal    ·    Saved revision " (int reviewed.revision.serial)) look.GREY 12 false
+      ui.label "Only you use this local drawing." look.GREY 12 false
+    }
+  }
+  ui.box { w = ui.FILL, gap = 5 } {
+    files.property "Current" (std.base58.encode origin.program)
+    files.property "Tested" (std.base58.encode hash)
+    files.property "Branch now" now
+  }
+  files.rule ()
+  ui.para (if std.fs.same reviewed.revision origin.revision then "The drawing keeps its saved strokes and opens with the tested program. Your trial strokes stay private." else "The original has changed since you started the trial. Its latest saved strokes stay in the drawing. Your trial strokes stay private.") look.BLACK
+  ui.para "Other drawings and the default for new drawings stay the same." look.GREY
 }

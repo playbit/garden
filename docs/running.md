@@ -1489,7 +1489,10 @@ moves `main`, opens the saved program from a drawing, then edits
 `sketch.client.radius` in a private branch. It checks the starting hash,
 switches windows mid-edit and verifies the two definitions separately.
 It runs the private pen beside the open drawing, draws in the trial,
-discards it and compares the original pixels. Use a normal boot with
+discards it and compares the original pixels. In a second trial it draws
+on both pages and moves the branch again. It cancels one review, adopts
+the tested pen, then reopens through an alias and compares every pixel
+with the latest original. Use a normal boot with
 the build port for trials. Preloading programs with `prog0=` disables
 preparation on the Mac runner.
 The ordinary offline guest has no font origin. **Keep Offline** must report the missing

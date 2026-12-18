@@ -1502,6 +1502,7 @@ sequenceDiagram
   participant I as Init
   participant F as Private volume
   participant T as Trial
+  participant C as Compatibility check
   H->>S: Pen width draft digest and Sketch entry
   S-->>H: Exact entry hash H
   H->>I: Prepare H for OpenFile
@@ -1510,7 +1511,18 @@ sequenceDiagram
   H->>F: Check original and copy again
   F-->>H: Fresh grant to the copy
   H->>T: Start with copy grant
-  alt Keep as Copy
+  alt Update Session
+    H->>F: Read the latest saved original at revision R
+    opt R changed since the trial began
+      H->>F: Take a disposable copy under H
+      H->>C: Open the copy with the tested program
+      C-->>H: Accept or refuse
+    end
+    H->>H: Review H, R and the affected drawing
+    H->>S: On confirmation retain H again for reopening
+    H->>F: Replace R with the same body under H
+    F-->>H: Same file identity and a fresh grant
+  else Keep as Copy
     H->>T: Drain input and save
     H->>F: Verify H and copy the pinned revision into Drawings
     H->>F: Remove scratch file
@@ -1519,10 +1531,25 @@ sequenceDiagram
   end
 ```
 
-The workspace reserves one scratch file outside Drawings and Desktop.
-An interrupted trial can leave it until the next trial. The trial gets
-only that file. A kept drawing retains the tested program even after
-more branch edits. Neither action updates the original or the default.
+Home reserves `Trial` and `Update Check` outside Drawings and Desktop.
+Each private opener gets only its own copy. Home removes the check copy
+after the reply and clears any interrupted copy before reusing its path.
+
+**Update Session** is available for a trial of a different revision on
+one local drawing. The review shows the original's latest saved picture,
+its current program, the tested hash and the branch head. The head is
+informational. Later edits cannot change the selected program. On
+confirmation Home retains the tested hash again so the drawing can reopen
+even if the pin was dropped during the trial. It then drains the original
+view and checks the file identity, program, conflicts and reviewed save
+again. A changed save needs another review. A conditional replace
+publishes the tested hash and the original body together. Aliases still
+open that drawing. The new owner gets a fresh grant to it. If the view fails after publication, reopen the
+updated drawing from Drawings.
+
+The trial remains separate until discarded or kept as a copy. A kept
+drawing retains the tested program and its own marks. None of these
+actions changes the default for new drawings.
 
 If the pin is missing on explicit Open, Home offers **Get and Keep**.
 It shows the file, exact source hash and access the program will get.

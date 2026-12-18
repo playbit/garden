@@ -228,6 +228,7 @@ fn sync = {
   if closing != NONE then remove (index closing)
   if opening != NONE then bring opening
   if trial.arrange then trial.compare ()
+  if trial.placing then trial.place ()
   let id = front ()
   let changed = id != before || count > 0 && stack[count - 1].inc != previous
   if changed || opening != NONE then {
@@ -464,6 +465,7 @@ fn commands which int, id int = {
       if trial.owns (SHEET - id) then {
         if command 2 "Show Branch" then revision.reopen trial.branch
         if command 5 "Keep as Copy..." then trial.keep ()
+        if trial.canupdate () && command 6 (trial.updatecommand true) then trial.review ()
       } else if command 2 "Inspect" then {
         files.reveal pane files.sheets[SHEET - id].original
         open FILES
@@ -557,7 +559,7 @@ fn desktop = {
   ui.key 2900
   ui.box { overlay = true, w = ui.FILL } {
     ui.box { row = true, w = ui.FILL, h = BAR, across = ui.Center, color = look.BLACK } {
-      if id >= 0 then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if trial.owns (SHEET - id) || std.ap.equal files.sheets[SHEET - id].entry files.source then "Sketch" else "Session") id
+      if id >= 0 then heading 0 (label id) id else heading 0 (if id > SHEET then "Home" else if files.sheets[SHEET - id].sketch then "Sketch" else "Session") id
       if isbrowser id then heading 3 "File" id else if id <= SHEET then heading 3 "Drawing" id
       if id != NONE then heading 1 "View" id
       if isbrowser id then heading 4 "Go" id
