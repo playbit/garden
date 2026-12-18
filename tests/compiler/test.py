@@ -66,6 +66,11 @@ def receive(peer, n):
 
 def request(peer, target, data, error=None, mode=0, level=0):
     payload = target + bytes([mode, level]) + data
+    limit = 9 << 20 if mode in (7, 9, 13) else 4 << 20 if mode >= 10 else 65536
+    return exchange(peer, payload, limit, error)
+
+
+def exchange(peer, payload, limit, error=None):
     peer.sendall(struct.pack("<I", len(payload)) + payload)
     n, = struct.unpack("<I", receive(peer, 4))
     assert n <= 4096
@@ -75,7 +80,6 @@ def request(peer, target, data, error=None, mode=0, level=0):
         return
     assert not diagnostic, diagnostic
     n, = struct.unpack("<I", receive(peer, 4))
-    limit = 9 << 20 if mode in (7, 9, 13) else 4 << 20 if mode >= 10 else 65536
     assert 0 < n <= limit
     return receive(peer, n)
 
@@ -157,13 +161,14 @@ def check(peer, bodies):
     assert request(peer, target, data) == hashlib.sha256(data).digest()
 
 
-def session(action, *, batch=False):
+def session(action, *, batch=False, parent="_build/tests/compiler.g.bin", selection="",
+            image="_build/initramfs.cpio"):
     # Only the parent test cell and init. No Source, build port or persistent disk.
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, tempfile.TemporaryFile() as log:
         path = tmp + "/peer"
-        cmd = ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio",
+        cmd = ["_build/vzrun", "_build/linux/Image", image,
                "console=hvc0 share=garden driver_async_probe=virtio-pci peer=0 first=1 "
-               "-- /garden/_build/tests/compiler.g.bin /garden/_build/apps/init.bin",
+               f"{selection} -- /garden/{parent} /garden/_build/apps/init.bin",
                "2048", "4", f"share={Path.cwd()}", "disk=_build/store.img", "incognito=1", "peer=" + path]
         # The full corpus shares one compiler across hundreds of
         # independent VM boots. Keep the per-request timeout below.

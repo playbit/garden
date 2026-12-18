@@ -1,9 +1,13 @@
 -- Both the internal channel and the peer port have bounded packets.
 -- Announce a successful result only once all bytes have been generated.
 fn publish reply wchan arr byte, bytes str = {
+  try send reply (copy "")
+  sendbytes reply bytes
+}
+
+fn sendbytes reply wchan arr byte, bytes str = {
   var size = arr 4 byte
   store size 0 (u32 bytes.len)
-  try send reply (copy "")
   try send reply (copy size[0..4])
   var pos = 0
   while pos < bytes.len {
