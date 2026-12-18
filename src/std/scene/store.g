@@ -1847,13 +1847,14 @@ fn snapedges x float, y float, w f32, h f32, scale f32 -> paint.Edges = paint.Ed
 
 -- Both the blend bounds and the draw must include the same pixels,
 -- even on the first frame at a new scale, before the client relayout.
+-- A pixel offset can bring a distant edge back on screen. Keep its
+-- low bits until after adding the offset.
 fn boxedges n scene.Node, x float, y float, scale f32 -> paint.Edges = {
-  let p = snapedges x y n.w n.h scale
-  if n.flags & NODE_PIXEL_SHADOW == 0 then return p
-  let dx = n.source[0]
-  let dy = n.source[1]
-  let d = n.source[2]
-  paint.Edges { p.left + dx - d, p.top + dy - d, p.right + dx + d, p.bottom + dy + d }
+  if n.flags & NODE_PIXEL_SHADOW == 0 then return snapedges x y n.w n.h scale
+  let dx = int n.source[0]
+  let dy = int n.source[1]
+  let d = int n.source[2]
+  paint.Edges { f32 (pixel x scale + dx - d), f32 (pixel y scale + dy - d), f32 (pixel (x + float n.w) scale + dx + d), f32 (pixel (y + float n.h) scale + dy + d) }
 }
 
 -- Snap to the frozen frame's display scale. An inspector picture can
@@ -2027,7 +2028,8 @@ type Placed = rec
 -- opacity takes away; whether it is one because its rounded clip, or
 -- that of the CELL node it is of, is inside two others (forced); and,
 -- once the walk has left it, whether it has a picture (used) and the
--- picture's first pixel in the frame and its size in pixels. A scope
+-- picture's first pixel in the frame and its size in pixels. A direct
+-- scope blends its single shadow without a picture. Otherwise a scope
 -- the walk has left that has none is a forced one nothing shows in:
 -- no row of it is drawn, and it cuts the pointer as its picture would
 -- be cut (pick).
@@ -2040,6 +2042,7 @@ type Scope = rec
   blend Blend,
   forced bool,
   used bool,
+  direct bool,
   px int,
   py int,
   pw int,
@@ -2077,7 +2080,7 @@ const GROUP_ROUNDS int = 16
 -- display owner's scene and DEPTH_MAX of one it shows, and for those
 -- it has left that stay: the TARGETS that have a picture, and each
 -- rounded clip inside two others in which nothing shows, which is one
--- of the frame's 23 rounded clips. The most a frame needs is 91
+-- of the frame's 23 rounded clips. Besides up to 8 direct blends a frame needs at most 91
 -- (tests.scene_scopes, crowded): a home shows six scenes, so 22 of
 -- the clips can be taken; the two around such a clip are of them;
 -- and the walk is inside 64 scopes only through a CELL node that is
@@ -2100,7 +2103,7 @@ type Frame = rec
   roundn int,
   cellrounds int,
   grouprounds int,
-  scopes arr 95 Scope,
+  scopes arr 103 Scope,
   scopen int,
   targetbytes int,
   ticks arr 7 float,
@@ -2481,7 +2484,7 @@ fn reading f ref Frame -> bool = {
   var j = 0
   while j < f.drawn {
     if t < f.scopen && f.scopes[t].first == j then {
-      if f.scopes[t].used && f.scopes[t].blend != Normal then return true
+      if (f.scopes[t].used || f.scopes[t].direct) && f.scopes[t].blend != Normal then return true
       j = f.scopes[t].end
       while t < f.scopen && f.scopes[t].first < j { t = t + 1 }
       continue
@@ -2495,7 +2498,7 @@ fn reading f ref Frame -> bool = {
 -- How much is taken away by a and then by b.
 fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
 
--- A visible blend needs the entire group as its source even for one draw.
+-- A visible blend needs the entire group as its source.
 -- The walk has left the group of scope s of frame f: what the rows in
 -- it draw says whether the group needs a picture. One whose rounded
 -- clip is inside two others does. One with an opacity does when two of
@@ -2530,13 +2533,17 @@ fn fades a f32, b f32 -> f32 = 1 - (1 - a) * (1 - b)
 -- the frame. Its opacity is put on each row in it, that box's too, and
 -- one that was a scope for its rounded clip is cut as one the frame
 -- has no picture for, which the log says.
+-- A lone hard shadow is its own blend source. Limit these extra
+-- destination copies to TARGETS, each no larger than a picture.
 fn closescope f ref Frame, s int = {
   var sc = f.scopes[s]
   sc.end = f.rows.len
   var used = 0
+  var direct = 0
   var hidden = false
   for q in 0..f.scopen {
     if f.scopes[q].used then used = used + 1
+    if f.scopes[q].direct then direct = direct + 1
     if q < s && f.scopes[q].end == 0 && f.scopes[q].fade >= 1 then hidden = true
   }
   var rects = arr 64 paint.Clip
@@ -2591,6 +2598,14 @@ fn closescope f ref Frame, s int = {
   }
   if pictured then {
     let bytes = side sc.pw * side sc.ph * 8
+    if sc.blend != Normal && !sc.forced && sc.end == sc.first + 2 && direct < TARGETS && bytes <= TARGET_BYTES then {
+      let child = ref f.rows[sc.first + 1].tree.node
+      if child.flags & NODE_PIXEL_SHADOW != 0 && child.blur == 0 then {
+        sc.direct = true
+        f.scopes[s] = sc
+        return
+      }
+    }
     if used < TARGETS && f.targetbytes + bytes <= TARGET_BYTES then {
       f.targetbytes = f.targetbytes + bytes
       sc.used = true
@@ -2873,8 +2888,8 @@ fn syncfonts fonts ref paint.emoji.Fonts, objects ref Objects = {
 -- its first row comes its picture is drawn in their place, less what
 -- its opacity takes away. What is drawn onto a target is not cut by
 -- the rounded clips its picture is then drawn inside (roundsin). The
--- rows of a scope that has no picture are not drawn: nothing shows in
--- it (closescope). A target a frame has no scope for is given back.
+-- only scope drawn without a picture is a direct blend (closescope).
+-- A target a frame has no scope for is given back.
 -- A row draws its node at the row's place. A canvas's row draws the
 -- draws of its list instead, one a turn, from the canvas's origin and
 -- inside its rectangle, each by the lines a node of that kind is
@@ -2939,7 +2954,16 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
     while i < end {
       if inner < f.scopen && f.scopes[inner].first == i then {
         let sc = f.scopes[inner]
-        if sc.used then {
+        if sc.direct && sc.first + 1 < end then {
+          let r = ref f.rows[sc.first + 1]
+          let n = r.tree.node
+          var k = r.clip
+          k.round = roundsin k.round outer
+          let box = snapbox n r.x r.y f.scale screen.scale
+          let under = if pass < 0 then ground else targets[targetof f pass].t
+          paint.fade (fades r.fade sc.fade)
+          paint.blend g under k box { } { } (clampalpha n.color) (if r.dim then paint.FLAG_DIM else 0) (u32 sc.blend) f.drawrounds[0..f.roundn]
+        } else if sc.used then {
           if !paint.room 1 then paint.part g onto
           paint.fade sc.fade
           var k = sc.outer
@@ -2949,7 +2973,7 @@ fn draw g ref wgpu.Gpu, fonts ref paint.emoji.Fonts, f ref Frame, s paint.Screen
           let group = targets[targetof f inner].t.group
           if sc.blend == Normal then paint.image k box source group paint.FLAG_ENCODED else {
             let under = if pass < 0 then ground else targets[targetof f pass].t
-            paint.blend g under k box source group (u32 sc.blend) f.drawrounds[0..f.roundn]
+            paint.blend g under k box source group 0 0 (u32 sc.blend) f.drawrounds[0..f.roundn]
           }
         }
         i = sc.end

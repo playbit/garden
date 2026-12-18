@@ -381,7 +381,11 @@ Inside another isolated group that means the earlier children of that
 group. A blend mode changes neither input nor layout.
 
 Normal uses premultiplied source-over. A visible group with any other
-mode requires a picture even for one draw. A top-level blend uses the
+mode normally requires a picture even for one draw. For a group containing
+only an unblurred pixel shadow, the blend shader can draw the box directly.
+Up to eight such blends per frame can skip the group target, each within
+the same 64 MiB size limit. Further blends and groups that need a picture
+for nested rounded clips use the usual target budget. A top-level blend uses the
 same readable frame texture as backdrop blur. At the group's place in
 the draw order the painter finishes earlier draws, copies the affected
 rectangle to a temporary texture, and replaces those destination pixels
