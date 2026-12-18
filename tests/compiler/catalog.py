@@ -40,8 +40,11 @@ DEPENDENCIES = {"src." + name for name in (ROOT, "tests.prog_writer.main", "test
 MESSAGES = "src.tests.compiler.messages.main"
 SENDERS = ("lang.build_bytes", "lang.build_named", "lang.build_order")
 COMPOSITOR = "src.sys.compositor.main"
+DIRECT = ("gpu_show", "scene_modes.in_program", "scene_backdrop", "scene_fx", "scene_list", "scene_pixels",
+          "scene_pixels.precision", "scene_release", "scene_scopes", "wgpu_bench", "wgpu_limits", "wgpu_test")
 SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair", "clicker",
-          "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask", "scene_modes.worker")
+          "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask", "scene_modes.worker",
+          "gpu_share", "ui_assets", "ui_demo", "embed", *DIRECT)
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main",
          "src.tests.entry_note.main", "src.tests.entry_empty.main")
@@ -483,28 +486,58 @@ def scenes(directory, versions, names=SCENES):
         script = Path("tests", name + ".input")
         options = [f"input={script}"] if script.exists() else []
         reference = None
+        if name == "scene_scopes":
+            # The two diagnostics occur at the first overfull frame.
+            expected[0:4] = expected[2:4] + expected[:2]
+        if name == "wgpu_bench":
+            # Three trials for each transfer direction.
+            expected[2:4] = [line.removesuffix(" (three lines)") for line in expected[2:4] for _ in range(3)]
         for version in versions:
             client = directory / f"src.tests.{name}.main{version}.bin"
             print("scene", client, flush=True)
-            if name in ("readback", "scene_modes.worker"):
-                # Exercise the GPU stream directly, without the compositor.
-                args = ["gpu=0", "_build/apps/gpu.g.bin", client]
+            gpu = directory / f"{desktop_case.GPU}{version}.bin"
+            if name in DIRECT or name in ("readback", "scene_modes.worker"):
+                args = ["gpu=0", gpu, client]
+            elif name == "embed":
+                args = ["compositor=0", "gpu=5", "home=1", *options, "frames=400",
+                        "_build/apps/compositor.g.bin", client, "_build/tests/clicker.bin",
+                        directory / f"src.tests.clicker.main{version}.bin",
+                        directory / f"src.tests.not_home.main{version}.bin", gpu]
             else:
-                # Run the compositor and GPU client compiled by the same
-                # backend. Keep the stock compositor as a peer for the rest.
                 host = directory / f"{COMPOSITOR}{version}.bin" if name == "gpu_ask" else "_build/apps/compositor.g.bin"
-                args = ["compositor=0", "gpu=2", *options, host, client, "_build/apps/gpu.g.bin"]
+                args = ["compositor=0", "gpu=2", *options, host, client, gpu]
+            if name in ("ui_assets", "ui_demo"):
+                # Both programs stay on screen after drawing.
+                result = subprocess.run(["./run.sh", "incognito=1", "timeout=10", *args],
+                                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+                log = result.stdout
+                assert result.returncode == 3 and "guest is still running" in log, log[-1800:]
+                assert ": fault:" not in log and f"{name}: on screen" in log, log[-1800:]
+                if name == "ui_assets":
+                    assert "ui_assets: clipped outline" in log, log[-1800:]
+                else:
+                    assert "ui_demo: 2000 elements, new:" in log and "ui_demo: frame " in log, log[-1800:]
+                    for trial, count in (("the same", 0), ("one changed", 1)):
+                        assert re.search(f"ui_demo: 2000 elements, {trial}, mean of 10: .* {count} records;", log), log[-1800:]
+                continue
             log = subprocess.check_output(["./run.sh", "incognito=1", *args],
                                           text=True, stderr=subprocess.STDOUT, timeout=150)
             assert ": fault:" not in log and "bedrock: cell 1: exit 0:" in log, log[-1800:]
-            lines = [line for line in log.splitlines() if line.startswith(name.split(".")[0] + ":")]
-            if name == "scene_modes.worker":
-                assert len(lines) == 2 and lines[1] == expected[1], lines
-                assert re.fullmatch(expected[0].replace("<hex>", "[a-f0-9]{64}"), lines[0]), lines
-                if reference is not None:
-                    assert lines == reference, (client, lines, reference)
-                reference = lines
+            if name == "embed":
+                for line in expected:
+                    if not line.startswith("clicker:") or "pointer messages" in line:
+                        assert line in log, (line, log[-1800:])
+                assert log.count("clicker: key 30 down for node 0") == 2
                 continue
+            prefixes = (name.split(".")[0] + ":",)
+            if name == "scene_scopes":
+                prefixes += ("scene:",)
+            lines = [line for line in log.splitlines() if line.startswith(prefixes)]
+            if name in ("wgpu_test", "scene_modes.in_program", "scene_modes.worker"):
+                digest, = re.findall(r"(?:sha256|SHA-256) ([0-9a-f]{64})", "\n".join(lines))
+                if reference is None:
+                    reference = digest
+                assert digest == reference
             if name == "clicker":
                 assert lines.pop() == expected[-1] and len(lines) == 16, lines
                 assert re.fullmatch(expected[0].replace("<ms>", r"\d+"), lines[0]), lines
@@ -517,7 +550,11 @@ def scenes(directory, versions, names=SCENES):
                 assert lines.pop() == "frame_tails: both presents and their shown tails passed"
                 assert lines and any(line.endswith("received true") for line in lines), lines
                 continue
-            pattern = re.escape("\n".join(expected)).replace("<n>", r"\d+")
+            pattern = re.escape("\n".join(expected))
+            for tag in ("n", "ms", "us", "ns", "MiB/s"):
+                pattern = pattern.replace(f"<{tag}>", r"\d+")
+            pattern = pattern.replace("<GiB/s>", r"\d+\.\d+").replace("<hex>", r"[a-f0-9]{64}")
+            pattern = pattern.replace(re.escape("<Dawn's message>"), ".+")
             assert expected and re.fullmatch(pattern, "\n".join(lines)), (client, lines)
 
 
