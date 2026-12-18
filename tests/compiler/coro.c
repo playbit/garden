@@ -2365,7 +2365,7 @@ struct optional_cell app_program(
         } else if (cell_cap_drop((int64_t)caps[i].handle) < 0)
             fail("spawn: drop refused capability\n");
     }
-    if (h == SYS_E_INVALID || h == SYS_E_RIGHTS || h == SYS_E_FULL)
+    if (h == SYS_E_INVALID || h == SYS_E_RIGHTS || h == SYS_E_FULL || h == SYS_E_NO_PROGRAM)
         return (struct optional_cell){ 0 };
     return start_result(h, NULL);
 }
