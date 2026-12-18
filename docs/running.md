@@ -106,6 +106,13 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 `sys.quic.main` build to `_build/apps/gardenap.g.bin` and
 `_build/apps/quicprovider.g.bin`.
 
+The host build also writes a sibling `.g.deps` file. For a separate
+build use `_build/lang build src tests.prog_spawn.main parent.deps > parent.c`.
+The first line gives the program and structural boot hashes. Each subsequent
+line names a direct requirement as `prog <code hash> <name>` or
+`binary <content hash> <name>`. These are build outputs for host preparation.
+The executable and its trailer stay unchanged.
+
 With a running instance whose source graph contains the program,
 `_build/garden src build tests.hello.main` writes the checked binary to
 `_build/source/<sha256>.bin` and prints its absolute path. An installed

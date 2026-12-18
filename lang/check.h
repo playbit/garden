@@ -340,6 +340,15 @@ struct checker {
  * namespace and a definition of one name. The checks after it count on. */
 uint32_t check_begin(struct checker* ck, struct unit* u);
 uint32_t program_arg(struct checker* ck, uint32_t f);
+/* Direct requirements of the checked executable. The reach pass stops
+ * at each prog reference. Its target is checked in its own run. */
+static inline uint32_t program_requirement(const struct checker* ck, uint32_t after) {
+    for (uint32_t d = after + 1; d < ck->def_count; d++)
+        if (ck->defs[d].named || ck->defs[d].binary)
+            return d;
+    return 0;
+}
+
 uint32_t start_arg(const struct checker* ck, uint32_t args);
 uint32_t check_program_types(struct checker* ck);
 /* Recheck one executable closure using the full graph's resolved names. */

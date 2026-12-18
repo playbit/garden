@@ -187,13 +187,14 @@ trap 'exit 1' HUP INT TERM
 
 if [ -n "$program" ]; then
   source=$tmp/$name.g.c
-  "$APP_LANG" build "$tree" "$program" > "$source"
+  "$APP_LANG" build "$tree" "$program" "$tmp/app.deps" > "$source"
 fi
 "$APP_BACKEND" --direct "$record" "$source" "$tmp"
 mkdir -p "${binary%/*}"
 if [ -z "$program" ]; then
   python3 tools/c-entries.py --one "$b/c-entries.ok" "$tmp/app.bin" "$binary"
 else
+  mv -f "$tmp/app.deps" "${binary%.bin}.deps"
   mv -f "$tmp/app.bin" "$binary"
 fi
 # The whole build made this binary from an executable it keeps, and takes

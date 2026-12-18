@@ -893,6 +893,12 @@ same "prog: text of the holder" "$(text_of hash_prog_a app.starter)" "$(text_of 
 differ "prog: code of the program" "$(code_of hash_prog_a app.worker)" "$(code_of hash_prog_b app.worker)"
 same "prog: a program a prog names or none" "$(code_of hash_prog_a app.worker)" "$(code_of hash_prog_a lib.worker)"
 
+"$lang" build lang/test/hash_prog_a app.starter "$OUT/starter.deps" > "$OUT/starter.c"
+same "prog: checked root" "$(code_of hash_prog_a app.starter)" "$(cut -d' ' -f1 "$OUT/starter.deps" | head -1)"
+same "prog: one direct requirement per definition" \
+  "prog $(code_of hash_prog_a app.worker) app.worker
+prog $(code_of hash_prog_a app.main) app.main" "$(tail -n +2 "$OUT/starter.deps")"
+
 differ "prog: named mains in distinct namespaces" \
   "$(code_of hash_program_interface alpha.main)" "$(code_of hash_program_interface beta.main)"
 differ "prog: named through a spawn in a block argument" \

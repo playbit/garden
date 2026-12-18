@@ -532,8 +532,10 @@ $(SRC_G_APPS:%=$(B)/obj/%.c.stamp): $(SRC_TREE)
 $(G_APPS:%=$(B)/obj/%.c.stamp): $(B)/obj/%.g.c.stamp: $(APP_LANG) | $(B)/lang.ok $(FORMAT_G)
 	@echo "lang $(G_MAIN)"
 	@mkdir -p $(@D)
-	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) > $(@:.stamp=.tmp)
+	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) $@.tmp > $(@:.stamp=.tmp)
 	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
+	@mkdir -p $(dir $(B)/$*.g.deps)
+	@mv $@.tmp $(B)/$*.g.deps
 	@touch $@
 
 $(G_APPS:%=$(B)/obj/%.c): %: %.stamp ;
