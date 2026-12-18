@@ -138,6 +138,7 @@ fn packed_source input str, op u32, tx wchan arr byte = {
     if types.error.len == 0 then {
       if op == 0xfffffffc then instances declared types tree s.root else signatures declared types tree
     }
+    compiler.types.validate types tree
     if types.error.len != 0 then {
       sendbytes (clone tx) types.error[0..types.error.len]
       return

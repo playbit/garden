@@ -27,6 +27,7 @@ type Table = rec
   error buffer 128 byte,
   variables buffer 8 u32,
   pattern bool,
+  pending u16,
   items buffer Type
 
 fn create count int -> Table = {
@@ -306,12 +307,30 @@ fn append_field t ref Table, values ref buffer u32, limit int, ty u32 = {
   if values.len > limit then fail t "too many field references" else push values ty
 }
 
--- Check names and tags once on first demand, including declarations
--- reached only through a constructor or an omitted field.
-fn field_names t ref Table, s ref Source, head u32 = {
+fn parameters t ref Table, s ref Source, decl parse.Node -> u32 = {
+  var params = buffer 8 u32
+  var arg = decl.b
+  while arg != 0 {
+    let ty = intern t Variable (u32 params.len) 0
+    push params ty
+    arg = s.nodes[int arg].next
+  }
+  list_of t params[0..params.len]
+}
+
+-- Validate the declaration pattern even for omitted fields and
+-- variants never selected by a constructor.
+fn check_fields t ref Table, s ref Source, head u32, bindings u32, record bool = {
   var id = head
   while id != 0 && t.error.len == 0 {
-    let name = spelling s s.nodes[int id]
+    let f = s.nodes[int id]
+    let name = spelling s f
+    let start = t.items.len
+    let ty = read t s f.a bindings
+    normalize t s start
+    if t.error.len != 0 then return
+    var owner = u32 0
+    let root = if f.b != 0 then parse.spelling s.input (int f.b) else ""
     var other = head
     while other != id {
       let field = s.nodes[int other]
@@ -319,15 +338,30 @@ fn field_names t ref Table, s ref Source, head u32 = {
         fail t "duplicate field name"
         return
       }
+      if f.b != 0 && lex.same (spelling s field) root then owner = other
       other = field.next
     }
-    id = s.nodes[int id].next
+    if f.b != 0 then {
+      if !record || t.items[int t.items[int ty].plain].kind != View || owner == 0 then {
+        fail t "in needs a view rooted in an earlier Memory field"
+        return
+      }
+      let handle = read t s s.nodes[int owner].a bindings
+      let cap_type = t.items[int t.items[int handle].plain]
+      if cap_type.kind != Cap || cap_type.a != capability "Memory" then {
+        fail t "in needs a view rooted in an earlier Memory field"
+        return
+      }
+    }
+    id = f.next
   }
 }
 
-fn validate t ref Table, s ref Source, body parse.Node = {
+fn check_nominal t ref Table, s ref Source, decl parse.Node = {
+  let body = s.nodes[int decl.a]
+  let bindings = parameters t s decl
   if body.kind == parse.Record then {
-    field_names t s body.a
+    check_fields t s body.a bindings true
     return
   }
   var v = body.a
@@ -353,8 +387,18 @@ fn validate t ref Table, s ref Source, body parse.Node = {
       tags[variants] = tag
     }
     variants = variants + 1
-    field_names t s s.nodes[int v].a
+    check_fields t s s.nodes[int v].a bindings false
     v = s.nodes[int v].next
+  }
+}
+
+-- Reading a pattern can demand more declarations. Drain the first-use
+-- list iteratively so recursive record types never recurse in the checker.
+fn validate t ref Table, s ref Source = {
+  while t.pending != 0 && t.error.len == 0 {
+    let i = int t.pending - 1
+    t.pending = t.values[i].next
+    check_nominal t s s.nodes[int s.definitions[i].node]
   }
 }
 

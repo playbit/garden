@@ -1120,6 +1120,15 @@ def bad_bindings(peer):
     root = group(member(b"main", source, (b"Bag", digest(bag)), (b"returned", digest(callee))))
     packet = lex.unit(root, source, bag, record, callee, helper)
     test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "deprecated field")
+    record = b"\x01type Data = rec memory cap Memory, cells view byte in memory\n"
+    data_type = group(member(b"Data", record))
+    helper = b"\x01fn take x ref T = { }\n"
+    callee = group(member(b"take", helper))
+    for field in (b"memory", b"cells"):
+        source = b"\x01fn main d @Data = {\n  var x = d\n  @take x." + field + b"\n}\n"
+        root = group(member(b"main", source, (b"Data", digest(data_type)), (b"take", digest(callee))))
+        packet = lex.unit(root, source, data_type, record, callee, helper)
+        test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(root) + packet, 0, "field only set at construction")
 
     def omitted(fields, deps, reason):
         record = b"\x01type Box = rec " + fields + b"\n"
@@ -1131,6 +1140,15 @@ def bad_bindings(peer):
 
     state = b"\x01type State = enum#byte A#0 | B#0\n"
     omitted(b"state @State", [(b"State", group(member(b"State", state)), state)], "duplicate enum tag")
+    state = b"\x01type State = enum Good | Bad x packed int\n"
+    omitted(b"s @State", [(b"State", group(member(b"State", state)), state)], "packed needs an enum")
+    omitted(b"x int in missing", [], "in needs a view")
+    record = b"\x01type Box = rec x ref int\n"
+    box = group(member(b"Box", record))
+    source = b"\x01fn main = {\n  var i = 1\n  @Box { i }\n}\n"
+    entry = group(member(b"main", source, (b"Box", digest(box))))
+    packet = lex.unit(entry, source, box, record)
+    test.exchange(peer, struct.pack("<I", 0xfffffffc) + digest(entry) + packet, 0, "incompatible field")
     nested = b"arr 1 " * 32
     leaf = b"\x01type Leaf = rec a " + nested + b"int\n"
     leaf_group = group(member(b"Leaf", leaf))
@@ -1201,6 +1219,13 @@ fn main u User = take u.age"""),
                 ("view_place", """fn take x ref T = { }
 fn relay xs view byte = take xs
 fn main xs arr 3 byte = relay xs"""),
+                ("nested_borrow", """fn take x opt opt ref T = { }
+fn edit x opt opt ref int = { }
+fn main = { var y = 1; take y; edit y }"""),
+                ("block_projection", """type Item = rec x arr 3 byte
+type Bag = rec old Item deprecated
+fn fill x view byte = { }
+fn main b Bag = fill ({ b.old }).x"""),
                 ("named_optional", """type Maybe = opt int
 fn take x opt T = { }
 fn main x Maybe = take x"""),
@@ -1249,6 +1274,10 @@ fn main x u32 = { save (Pair { x, 1 }); save (Pair { b = x, a = 2 }) }"""),
                 ("empty", """type Box A = rec value A
 fn take x Box u32 = { }
 fn main = { take (Box { 1 }); take (Box { }); take { value = 2 } }"""),
+                ("optional_record", """type Box A = rec value A
+type Maybe = opt Box byte
+fn take x Maybe = { }
+fn main = take (Box { })"""),
                 ("return_record", """type Box A = rec value A
 fn wrap x T -> Box T = Box { value = x }
 fn save x T = { }

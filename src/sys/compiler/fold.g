@@ -2,13 +2,19 @@
 -- an unsigned magnitude so both -2^63 and 2^64-1 fit without a cast.
 type Integer = rec magnitude u64, negative u32
 
-const NEW u32 = 0
-const EVALUATING u32 = 1
-const FOLDED u32 = 2
-const VISITED u32 = 3
-const SIGNATURE u32 = 4
+const NEW u16 = 0
+const EVALUATING u16 = 1
+const FOLDED u16 = 2
+const VISITED u16 = 3
+const SIGNATURE u16 = 4
 
-type Entry = rec magnitude u64, negative u32, state u32
+-- The snapshot holds at most 65535 definitions. A one-based link for
+-- pending declarations keeps each mapped entry at 16 bytes.
+type Entry = rec
+  magnitude u64,
+  negative u32,
+  state u16,
+  next u16
 
 fn maximum kind types.Kind -> u64 = match kind {
   types.Byte => 255
@@ -250,7 +256,7 @@ fn count t ref types.Table, s ref types.Source, start u32, enclosing int -> u32 
         return 0
       }
       active = active - 1
-      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED }
+      t.values[frame.member] = Entry { result.magnitude, result.negative, FOLDED, 0 }
       kind = frame.kind
       continue
     }
@@ -330,8 +336,12 @@ fn require t ref types.Table, s ref types.Source, node u32, depth int = {
             types.fail t "definitions nest deeper than 64"
             return
           }
-          if nominal then types.validate t s body
-          t.values[types.member s.definitions n.token].state = VISITED
+          let index = types.member s.definitions n.token
+          if nominal then {
+            t.values[index].next = t.pending
+            t.pending = u16 (index + 1)
+          }
+          t.values[index].state = VISITED
           next = Visit { n.a, v.depth + 1, !nominal, false }
         }
         parse.NamedType | parse.FunctionType => {
