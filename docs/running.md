@@ -1426,7 +1426,9 @@ python3 -Bu tests/source-runtime.py
    for both ordinary identities and borrowed Program handles.
    The [browser test](web.md#compiling-in-the-browser) exercises
    the web compiler in Chromium.
-5. Exercise the isolated Source build protocol with the native compiler,
+5. Compare the host and native probe on direct requirements, including
+   equal program and binary digests and a comment edit under `sourceof`.
+   Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
    Both tests use disposable profiles.
 

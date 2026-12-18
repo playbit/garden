@@ -4889,10 +4889,12 @@ static int dependencies(struct checker* ck, char* passes, const char* root) {
     putchar(' ');
     digest(boot);
     putchar('\n');
-    for (uint32_t i = 1; i < ck->def_count; i++) {
-        if (!ck->defs[i].named && !ck->defs[i].binary)
-            continue;
-        char name[DEF_STR_MAX];
+    _Static_assert(sizeof(struct hasher) >= DEFS_MAX * sizeof(uint32_t), "reuse the hasher");
+    uint32_t* targets = (void*)hs;
+    uint32_t  count = program_requirements(ck, targets, DEFS_MAX);
+    for (uint32_t j = 0; j < count; j++) {
+        uint32_t i = targets[j];
+        char     name[DEF_STR_MAX];
         printf("%s ", ck->defs[i].binary ? "binary" : "prog");
         digest(ck->program_hash[i]);
         printf(" %s\n", def_str(ck, i, name));
