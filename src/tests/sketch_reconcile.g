@@ -7,7 +7,7 @@ fn append bytes str, stroke sketch.drawing.Stroke -> buffer byte = {
 }
 
 fn main = {
-  use sketch.reconcile sketch.drawing std.ap
+  use sketch.reconcile sketch.drawing std.fs std.ap
   let hash = sha256 "one Sketch revision"
   let blank = encode std.session.Prefix { std.session.VERSION, hash }
   let first = drawing.Stroke { 8, 20, 16, 20, 3, 2 }
@@ -28,5 +28,10 @@ fn main = {
   assert (reconcile.combine a left erased hash).len == 0
   let edge = append a drawing.Stroke { 511, 511, 511, 511, 1, 4 }
   assert (reconcile.combine a right edge hash).len == 0
+  let aa = fs.blobinfo a.len 10 20 (sha256 a)
+  let again = fs.blobinfo a.len 30 40 (sha256 a)
+  let bb = fs.blobinfo b.len 10 20 (sha256 b)
+  assert sys.home.drawings.samebody aa again
+  assert !sys.home.drawings.samebody aa bb
   print "sketch_reconcile: ok\n"
 }

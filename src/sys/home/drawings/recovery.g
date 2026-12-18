@@ -64,7 +64,6 @@ fn reconcile s ref std.fs.Session, row files.Entry, action files.Action -> std.f
       files.entries[1] = try decode fs.Digest right[1..std.session.SIZE]
       return fs.Ok
     }
-    if std.ap.equal left right then return publish s row left false
     if !sketch then return fs.Conflict
     let merged = reconcile.combine base left right files.source
     if merged.len == 0 then return fs.Conflict

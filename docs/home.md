@@ -1440,16 +1440,21 @@ a new file grant.
 ```mermaid
 flowchart TD
   A[Two saves for Cypress Cove] --> B{Identical session bytes?}
-  B -->|Yes| W[Replace at the reviewed revision]
+  B -->|Yes| E[Open without writing]
   B -->|No| C{Packaged Sketch on both sides?}
   C -->|Yes| D{Independent additions to a common save?}
   D -->|Yes| M[Append in stable assignment order]
-  M --> W
+  M --> W[Replace at the reviewed revision]
   C -->|No| R[Review Changes]
   D -->|No| R
   R -->|Keep Both| K[Save the other version as a new file]
   K -->|Saved| W
 ```
+
+Concurrent saves of identical bytes open as one view. Their assignments
+stay in the conditional revision until the next edit. Two machines
+that combine the same changes therefore stop writing after exchanging
+the results.
 
 [Sketch](../src/sketch/reconcile.g) checks the version, coordinates,
 palette, page limit and complete byte prefix. A new mark on either side
@@ -1463,8 +1468,9 @@ the version to keep under the original name, file identity and aliases.
 own identity, then conditionally writes the selected version. A failed
 second write can leave an extra copy. Neither input is lost. Other
 openers keep their exact source hashes and get no automatic content
-merge. More than two heads stay unresolved. Each body must fit in one
-filesystem transfer window. The private volume has no pairing service.
+merge. More than two heads with differing contents stay unresolved.
+Each body must fit in one filesystem transfer window. The private
+volume has no pairing service.
 Reconciliation runs on saves already delivered to the same volume.
 
 **Proposed experience.** People organize their work as files. Programs

@@ -265,13 +265,17 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
 }
 
 -- The display loop consumes this layout when it receives PRESENT.
+-- Only the frame after admission may refer to the new image.
 fn draw w ref std.ui.Window = {
-  files.publish ()
-  if std.scene.host.home < 0 then std.ui.frame w {
+  use std.ui
+  if std.scene.host.home < 0 then ui.frame w {
     screen ()
   } else {
-    std.ui.describe { screen () }
-    std.ui.present w
+    let uploading = files.replaceimage
+    if uploading then files.publish ()
+    ui.describe { screen () }
+    if uploading then ui.again ()
+    ui.present w
   }
 }
 

@@ -240,14 +240,34 @@ fn reattach active ref Active, i int, control wchan std.scene.host.Boot -> std.f
   std.fs.Offline
 }
 
+-- Two replicas can independently write the same merge. Compare the
+-- payloads, ignoring descriptor timestamps. Leave equal assignments
+-- alone until a real edit supersedes the complete pinned selection.
+fn alternatives s ref std.fs.Session, reader std.fs.Token, info std.fs.FileInfo -> std.fs.Status, int = {
+  let second, _ = std.fs.head s reader 1
+  if second == std.fs.End then return std.fs.Ok, 0
+  if second != std.fs.Ok then return second, 0
+  var different = false
+  for i in 0..fs.GENERATIONS + 1 {
+    let status, head = std.fs.head s reader i
+    if status == std.fs.End then return std.fs.Ok, if different then i else 0
+    if status != std.fs.Ok then return status, 0
+    if !samebody info.descriptor head.descriptor then different = true
+    if different && i >= 2 then return std.fs.Ok, 3
+  }
+  std.fs.Damaged, 0
+}
+
+fn samebody a std.fs.BlobInfo, b std.fs.BlobInfo -> bool = load int a 8 == load int b 8 && std.ap.equal a[32..64] b[32..64]
+
 fn selection s ref std.fs.Session, id int -> std.fs.Status, std.session.Record = {
   use std.fs
   let file = fs.lookup s id
   if file.status != fs.Ok then return file.status, std.session.Record { }
-  let second, _ = fs.head s file.file 1
-  if second != fs.End then {
+  let checked, count = alternatives s file.file file.info
+  if checked != fs.Ok || count != 0 then {
     let _ = fs.close s file.file 0 { }
-    return (if second == fs.Ok then fs.Conflict else second), std.session.Record { }
+    return (if checked == fs.Ok then fs.Conflict else checked), std.session.Record { }
   }
   let result, record = std.session.inspect s file
   let closed = fs.close s file.file 0 { }
@@ -339,14 +359,14 @@ fn list s ref std.fs.Session, desktop bool -> std.fs.Status = {
       let inspected, record = std.session.inspect s fs.Result { row.status, row.file, row.info }
       if inspected == fs.Ok then e.program = record.entry
       e.revision = row.info.revision
-      let second, _ = fs.head s row.file 1
-      if second != fs.End then {
-        e.conflict = true
-        if second == fs.Ok && std.ap.equal row.info.kind std.session.KIND then {
-          let third, _ = fs.head s row.file 2
-          e.pair = third == fs.End
-        }
+      let checked, count = alternatives s row.file row.info
+      if checked != fs.Ok then {
+        let _ = fs.close s row.file 0 { }
+        status = checked
+        break
       }
+      e.conflict = count != 0
+      e.pair = count == 2 && std.ap.equal row.info.kind std.session.KIND
     }
     let closed = fs.close s row.file 0 { }
     if closed.status != fs.Ok then {

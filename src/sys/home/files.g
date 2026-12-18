@@ -1136,7 +1136,6 @@ fn recovered row Entry -> buffer 255 byte = {
 }
 
 fn publish = {
-  if !replaceimage then return
   replaceimage = false
   var next = std.ui.image.Image { }
   if let memory = take (ref preview) then {
@@ -1160,7 +1159,7 @@ fn comparison pane ref Browser, row Entry, w int = {
       for i in 0..2 {
         ui.box { w = side + 8, gap = 8, across = ui.Center } {
           ui.box { w = side + 8, h = side + 8, pad = 4, color = look.WHITE, border = 0.5, bordercolor = look.OUTLINE, shadow = 3, shadowy = 2, shadowcolor = look.HOVER, along = ui.Center, across = ui.Center } {
-            if pairimage.w > 0 then ui.image.region pairimage 0 (i * 512) 512 512 side side else largeicon ui.icons.File
+            if pairimage.w > 0 && std.scene.store.resourceof 0 pairimage.name >= 0 then ui.image.region pairimage 0 (i * 512) 512 512 side side else largeicon ui.icons.File
           }
           if i == 1 == second then ui.box { row = true, h = 24, gap = 5, across = ui.Center } {
             ui.icon ui.icons.Checkmark false

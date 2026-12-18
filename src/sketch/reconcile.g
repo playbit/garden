@@ -57,13 +57,18 @@ fn combine base str, left str, right str, entry arr 32 byte -> buffer byte = {
 
 -- Use the mounted Sketch palette and the same rasterizer as the open
 -- drawing. The pair is a single image, left above right in memory.
+-- The display owner runs in this cell. Even a full page of
+-- maximum-width diagonals must leave input and frames runnable.
 fn preview left str, right str -> opt cap Memory = {
   if let memory = memcreate (client.BYTES * 2) then if let pixels = map memory then {
     client.mounted = true
     for i in 0..2 {
       let bytes = if i == 0 then left else right
       for j in 0..client.BYTES { client.pixels[j] = 255 }
-      for j in 0..count bytes { client.paint (segment bytes j) }
+      for j in 0..count bytes {
+        if j % 8 == 0 then yield ()
+        client.paint (segment bytes j)
+      }
       std.blit pixels[i * client.BYTES..(i + 1) * client.BYTES] client.pixels
     }
     return Some (clone memory)
