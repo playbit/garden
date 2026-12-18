@@ -224,8 +224,21 @@ fn conditional cond int, bytes int -> u32 = {
   0x54000000 | rel << 5 | u32 cond
 }
 
+-- Constants and relocatable or frame addresses have no register
+-- inputs and may be materialized directly at their sole point of use.
+fn immediate_value op int -> bool = op == ssa.CONST || op == ssa.FRAME || op == ssa.ENTRY || op == ssa.DATA || op == ssa.GLOBAL
+
+fn materialize p ref Buffer, l ref Layout, v ssa.Value, dst int = {
+  if v.op == ssa.CONST then constant p dst v.imm else if v.op == ssa.FRAME then {
+    let offset = l.outgoing + 8 * l.plan.slots + v.imm
+    relative p dst offset false
+  } else if v.op == ssa.ENTRY then relocation p l FUNCTION v.imm dst else relocation p l (if v.op == ssa.GLOBAL then GLOBALS else 0) v.imm dst
+}
+
 -- Suppress a constant only when its sole consumer has a matching
 -- immediate form. A final single-use comparison can stay in NZCV.
+-- The base stays valid across an immediately following access
+-- in this block. A later one could reuse its physical register.
 fn selectops f ref ssa.Func, l ref Layout = {
   var uses = arr reg.SLOTS int
   for i in 1..f.nv + 1 {
@@ -250,7 +263,20 @@ fn selectops f ref ssa.Func, l ref Layout = {
   for i in 1..f.nv + 1 {
     let v = f.values[i]
     let b = f.blocks[v.block]
-    if v.op == ssa.CALL then continue
+    if v.op == ssa.CALL then {
+      for j in 0..v.b {
+        let id = f.args[v.a + j]
+        if j < 8 && uses[id] == 1 && immediate_value f.values[id].op then l.fold[id] = true
+      }
+      continue
+    }
+    if (v.op == ssa.READ || v.op == ssa.UPDATE) && v.a == i - 1 && uses[v.a] == 1 then {
+      let addr = f.values[v.a]
+      if addr.op == ssa.OFFSET && addr.block == v.block then {
+        let scale = width (if v.op == ssa.READ then v.ty else f.values[v.b].ty)
+        if addr.imm % scale == 0 && addr.imm / scale < 4096 then l.fold[v.a] = true
+      }
+    }
     let rhs = f.values[v.b]
     if !input.floating rhs.ty && v.op != ssa.PHI && v.op >= ssa.LOAD && v.op <= ssa.ADD && (v.op != ssa.ADD || input.width v.ty == 64) && uses[v.b] == 1 && rhs.op == ssa.CONST && rhs.imm >= 0 && rhs.imm <= 4095 then l.fold[v.b] = true
     if b.term == ssa.BRANCH && b.ctrl == i && uses[i] == 1 && i + 1 == b.end && condition v.op >= 0 then l.flags[i] = true
@@ -279,6 +305,8 @@ fn edge p ref Buffer, f ref ssa.Func, l ref Layout, pred int, target int, fall b
 
 -- Fixed fields use an address already checked by the layout pass.
 -- Signed narrow loads extend into the full register.
+fn width ty int -> int = if ty == ssa.PTR then 8 else input.width ty / 8
+
 fn access ty int, loadop bool -> u32 = {
   if ty == ssa.PTR || input.width ty == 64 then return if loadop then 0xf9400000 else 0xf9000000
   if input.width ty == 32 then return if !loadop then 0xb9000000 else if input.signed ty then 0xb9800000 else 0xb9400000
@@ -289,7 +317,7 @@ fn access ty int, loadop bool -> u32 = {
 -- Keep the null pointer or null displacement at zero.
 fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   let v = f.values[i]
-  if v.op == ssa.INIT || v.op == ssa.PHI || v.op == ssa.MEMRESULT then return
+  if v.op == ssa.INIT || v.op == ssa.PHI || v.op == ssa.MEMRESULT || l.fold[i] then return
   let dst = if l.plan.loc[i] >= reg.FIRST_SLOT then 14 else l.plan.loc[i]
   if v.op == ssa.ARG then {
     if l.app then argument p l v dst
@@ -303,12 +331,19 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
     word p (move dst 1)
     return
   }
-  if v.op == ssa.ENTRY then {
-    relocation p l FUNCTION v.imm dst
+  if immediate_value v.op then {
+    materialize p l v dst
     return
   }
-  if v.op == ssa.DATA || v.op == ssa.GLOBAL then {
-    relocation p l (if v.op == ssa.GLOBAL then GLOBALS else 0) v.imm dst
+  if v.op == ssa.READ || v.op == ssa.UPDATE then {
+    let read = v.op == ssa.READ
+    let ty = if read then v.ty else f.values[v.b].ty
+    let addr = f.values[v.a]
+    let base = if l.fold[v.a] then addr.a else v.a
+    let offset = if l.fold[v.a] then addr.imm / width ty else 0
+    let r = reload p l l.plan.loc[base] 14
+    let target = if read then dst else reload p l l.plan.loc[v.b] 15
+    word p (access ty read | u32 offset << 10 | u32 r << 5 | u32 target)
     return
   }
   let a = if v.op == ssa.OVERFLOW then 0 else reload p l l.plan.loc[v.a] 14
@@ -320,9 +355,6 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   } else if v.op == ssa.BARRIER then word p 0xd5033bbf else if ssa.bytes.atomic v.op then {
     let next = reload p l l.plan.loc[v.c] 17
     atomic.access p v.op v.imm dst a b next
-  } else if v.op == ssa.FRAME then {
-    let offset = l.outgoing + 8 * l.plan.slots + v.imm
-    relative p dst offset false
   } else if v.op == ssa.RESOLVE || v.op == ssa.DISTANCE then {
     word p (immediate 0xf100001f 0 b 0)
     if v.op == ssa.RESOLVE then word p (triple 0x8b000000 dst a b) else word p (triple 0xcb000000 dst b a)
@@ -337,8 +369,6 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
       constant p 16 v.imm
       word p (triple (0x9b000000 | u32 a << 10) dst b 16)
     }
-  } else if v.op == ssa.READ then word p (access v.ty true | u32 a << 5 | u32 dst) else if v.op == ssa.UPDATE then word p (access f.values[v.b].ty false | u32 a << 5 | u32 b) else if v.op == ssa.CONST then {
-    if !l.fold[i] then constant p dst v.imm
   } else if v.op == ssa.EXTEND then {
     extend p f.values[v.a].ty dst a
   } else if v.op == ssa.CONVERT then {
@@ -554,8 +584,9 @@ fn argument p ref Buffer, l ref Layout, v ssa.Value, dst int = {
 
 fn call p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
   for j in 0..v.b {
-    let src = l.plan.loc[f.args[v.a + j]]
-    if j < 8 then transfer p l j src else {
+    let id = f.args[v.a + j]
+    let src = l.plan.loc[id]
+    if l.fold[id] then materialize p l f.values[id] j else if j < 8 then transfer p l j src else {
       let r = reload p l src 14
       word p (stack (8 * (j - 8)) r false)
     }
