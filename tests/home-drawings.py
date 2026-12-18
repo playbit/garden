@@ -36,12 +36,12 @@ def wait_console(marker, timeout=155):
         time.sleep(.1)
 
 
-def boot(launcher=HOME, *extra):
+def boot(launcher=HOME, *extra, fs="_build/apps/fs.g.bin"):
     garden("boot", "offscreen=1", "network=0", "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
            "clipboard=4", "fs=5",
            *extra, launcher, "_build/apps/gateway.g.bin",
            "_build/apps/source.bin", "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin",
-           "_build/apps/fs.g.bin")
+           fs)
     wait_console(f"/garden/{launcher}.files,")
 
 
@@ -258,7 +258,7 @@ fn main = {{
     (tree / "probe.g").unlink()
 
 
-def run(out, tree):
+def run(out, tree, origin):
     def capture(label):
         _, x, y = canvas()
         garden("input", "move 5 5")
@@ -485,9 +485,40 @@ def run(out, tree):
     assert added != after
     close_drawing()
     garden("halt")
-    boot()
+    boot(fs=origin or "_build/apps/fs.g.bin")
     open_drawing("Private Study")
     assert capture("checkout") == added
+    # The alias shares its target's program. Keeping that exact revision
+    # should neither launch the target nor replace the current view.
+    live = canvases()
+    latest = garden("src", "status", moved).split()[0]
+    tap(150, 56)
+    click("Desktop", first=True)
+    inspect("Cove shortcut")
+    wait('"On demand"')
+    click("Keep Offline")
+    if not origin:
+        wait('"Install failed"')
+        click("Cancel")
+        assert '"Available offline"' not in garden("tree")
+    else:
+        wait('"Available offline"')
+        assert garden("src", "status", pin).startswith("installed ")
+    assert garden("src", "status", moved).split()[0] == latest
+    assert canvases() == live
+    click("Go")
+    click("Devices")
+    wait('"4 of 4 available offline"' if origin else '"0 of 4 available offline"')
+    garden("shot", "-f", out / "devices.png")
+    click("Offline Drawings")
+    status = '"Available offline"' if origin else '"Install failed"'
+    wait(status)
+    assert garden("tree").count(status) == 4
+    garden("src", "drop", pin)
+    wait('"Program missing"')
+    assert '"Available offline"' not in garden("tree")
+    assert canvases() == live
+    print("Home checked one program for four drawings and observed its removal")
     print("Drawings crossed checkout to installed and back, including the last stroke")
     print("Home reopened both drawings, the alias and the independent copy after main moved")
 
@@ -495,6 +526,7 @@ def run(out, tree):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--offline-origin", help="fixture fs.g.bin with both font ranges for Keep Offline")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp, tempfile.TemporaryDirectory() as profile:
         out = args.out or Path(tmp)
@@ -507,7 +539,7 @@ if __name__ == "__main__":
         link = BUILD / (NAME + ".store.img")
         link.symlink_to(disk)
         try:
-            run(out, Path(tmp) / "src")
+            run(out, Path(tmp) / "src", args.offline_origin)
         finally:
             subprocess.run([BUILD / "garden", "halt", "-n", NAME], cwd=ROOT, stdout=subprocess.DEVNULL, timeout=30)
             link.unlink(missing_ok=True)

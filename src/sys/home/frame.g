@@ -477,6 +477,7 @@ fn commands which int, id int = {
     if command 4 "My Garden" then files.reveal pane files.GARDEN
     if command 5 "Drawings" then files.reveal pane files.DRAWINGS
     if command 6 "Desktop" then files.reveal pane files.DESKTOP
+    if command 7 "Devices" then files.reveal pane files.DEVICES
   } else if which == 1 then {
     if isbrowser id then {
       if command 1 (if pane.hidden then "Show Sidebar" else "Hide Sidebar") then pane.hidden = !pane.hidden
