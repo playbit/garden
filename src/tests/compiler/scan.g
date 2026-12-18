@@ -47,7 +47,7 @@ fn signatures out ref buffer byte, t ref sys.compiler.types.Table, tree ref sys.
   for i in 0..tree.definitions.len {
     let d = tree.definitions[i]
     let n = tree.nodes[int d.node]
-    if d.roles == 0 || n.kind != sys.compiler.parse.Function then continue
+    if t.values[i].state == sys.compiler.fold.NEW || n.kind != sys.compiler.parse.Function then continue
     let sig = sys.compiler.types.function t tree n
     if t.error.len != 0 then return
     var text = sys.compiler.describe.Text { }

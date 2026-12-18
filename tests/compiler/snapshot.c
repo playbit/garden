@@ -21,6 +21,8 @@ static void report(void* arg, const char* bytes, uint32_t len) {
 /* Compare the resolver's own bindings by member and byte offset. File
  * order, token numbers and declaration indices differ between builds. */
 static int bindings(struct graph* g) {
+    if (graph_read_loaded(g, 1))
+        return 0;
     const struct unit* u = &g->u;
     for (uint32_t i = 1; i < g->m->ns_count; i++) {
         const struct graph_ns* ns = &g->m->ns[i];
@@ -60,11 +62,9 @@ static int bindings(struct graph* g) {
 
 /* Record membership by name before graph_read_loaded replaces the
  * executable check with the source walk. Omit synthesized instances. */
-static int manifest(struct graph* g) {
-    struct checker* ck = g->ck;
-    static uint8_t  missing[DEFS_MAX];
-    uint8_t         ids[BLOBS_MAX][32];
-    uint32_t        count = blob_slots(ck, ids);
+static int manifest(struct checker* ck) {
+    uint8_t  ids[BLOBS_MAX][32];
+    uint32_t count = blob_slots(ck, ids);
     if (count > BLOBS_MAX || fwrite(&count, sizeof count, 1, stdout) != 1
         || fwrite(ids, 32, count, stdout) != count)
         return 0;
@@ -75,16 +75,12 @@ static int manifest(struct graph* g) {
         unsigned roles = d->in_prog | d->named << 1 | d->binary << 2;
         if (!roles)
             continue;
-        if (d->kind == D_FN && !d->type) {
-            if (d->in_prog || !d->named)
-                return 0;
-            missing[i] = roles;
-            continue;
-        }
         char name[DEF_STR_MAX];
         if (printf("%s %u", def_str(ck, i, name), roles) < 0)
             return 0;
-        if (d->kind == D_FN) {
+        /* Named-only targets in uncalled generic bodies have no
+         * signature in this executable. Compare exactly what was checked. */
+        if (d->kind == D_FN && d->type) {
             char sig[TYPE_STR_MAX];
             ck->var_def = i;
             printf(" signature=%s", type_str(ck, d->type, sig));
@@ -107,36 +103,6 @@ static int manifest(struct graph* g) {
         }
         putchar('\n');
     }
-    /* A named-only target in an uncalled generic body can survive
-     * the executable walk without a signature. Read that signature in
-     * the original named types, before normalizing it for comparison.
-     * The same loaded unit has the same declaration indices. */
-    if (graph_read_loaded(g, 1))
-        return 0;
-    uint32_t declarations = ck->def_count;
-    bool     deferred = false;
-    for (uint32_t i = 1; i < declarations; i++) {
-        if (!missing[i])
-            continue;
-        if (ck->defs[i].kind != D_FN || !fn_sig(ck, i) || ck->errors)
-            return 0;
-        deferred = true;
-    }
-    if (deferred) {
-        check_structural(ck); /* also normalize the arguments of generic records */
-        for (uint32_t i = 1; i < declarations; i++) {
-            if (!missing[i])
-                continue;
-            char name[DEF_STR_MAX], sig[TYPE_STR_MAX];
-            ck->var_def = i;
-            printf(
-                "%s %u signature=%s\n",
-                def_str(ck, i, name),
-                missing[i],
-                type_str(ck, ck->defs[i].type, sig));
-            ck->var_def = 0;
-        }
-    }
     return putchar(0) != EOF && !ferror(stdout);
 }
 
@@ -157,7 +123,7 @@ static int pack(struct graph* g, const char* name) {
     if (hash_boot_type((void*)g->passes, g->ck, type, boot) != HASH_OK
         || fwrite(boot, 1, sizeof boot, stdout) != sizeof boot)
         return graph_end(g, 1);
-    if (!manifest(g) || !bindings(g) || fwrite(root, 1, sizeof root, stdout) != sizeof root)
+    if (!manifest(g->ck) || !bindings(g) || fwrite(root, 1, sizeof root, stdout) != sizeof root)
         return graph_end(g, 1);
     for (uint32_t i = 0; i < inv.count; i++) {
         const struct share_entry* e = &inv.entries[i];

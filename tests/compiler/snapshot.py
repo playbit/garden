@@ -479,6 +479,15 @@ fn printbool x T = {{ let _ = prog draft }}
 """)
         (tree / "probe.g").write_text('fn main = { let _ = prog warm; print "hi" }\n')
         yield "deferred_signature", "probe.main", freeze(tree, "probe.main")
+        (tree / "prelude.g").write_text(f"""const N0 int = 1
+{chain}type Data = arr N63 byte
+fn draft x Data = {{ }}
+fn printbool x T = {{ let _ = prog draft }}
+""")
+        (tree / "probe.g").write_text('fn main = { let _ = N1; print "hi" }\n')
+        case = freeze(tree, "probe.main")
+        assert case[3][2][b"draft"] == 2 and b"draft" not in case[3][5]
+        yield "unchecked_signature", "probe.main", case
         (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
         word = "w" * 590
         (tree / "probe.g").write_text(f"fn helper {word} int = arr 1 {word}\nfn main = {{ let _ = sourceof helper }}\n")
