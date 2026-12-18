@@ -1421,11 +1421,11 @@ Open:
 - Which cells can keep running when a root changes. A [display owner](system.md#one-desktop-recovery)
   can be replaced with returned loans and fresh view connections while
   application sessions continue running.
-- A cell made by `CELL_FORK` under a replicator gets no owner Channel since
-  init, which never hears of a spawn. An unnamed one's store is its
-  binary's, filled through its parent's while the parent lives; a named
-  one's is its table, which its parent never holds, so the replicator
-  pulls into it once the cell has ended, which init tells it (A8g).
+- A `CELL_FORK` child gets no owner Channel from init. An unnamed
+  child shares its program's store. A named child has its own table.
+  The raw replicator [discovers committed tables](kvr.md#discover-committed-stores)
+  and retries a blocked direct pull when the
+  [last conflicting grant clears](kvr.md#release-a-conflicting-grant).
 - Whether a run with a window restarts cleanly after Bedrock executes
   itself. The console ports and the Display, which is in memory, reopen
   in the [S3 trials](measurements/s3-boot-space.md). Those trials did
