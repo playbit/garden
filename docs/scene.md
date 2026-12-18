@@ -234,6 +234,11 @@ bytes holds 3,072 instances.
 A box carries a fill and a border together, because that pair is the
 common case and costs one instance. A box's blur is its shadow, an
 analytic Gaussian with no texture, and a shadow is a second draw.
+A borderless color box with `NODE_PIXEL_SHADOW` holds horizontal offset,
+vertical offset and nonnegative spread in the first three fields of
+`source`. These are whole device pixels. The compositor snaps the box
+edges first, then applies the offsets and spread. The spread also
+grows each rounded corner. The blur stays in scene units.
 
 Inter and Noto CJK glyphs in the scene share a 256 × 2,048 RGBA8 texture. A glyph
 instance passes the first word of its curves and winding bands from

@@ -403,7 +403,7 @@ fn put k int, r scene.Node, v slice byte, textat int, cell RefusalReason -> Refu
     resource = ri + 1
   }
   if !finitecolor r.color || !finitecolor r.bordercolor then return BadColor
-  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT | NODE_QUIET | NODE_STATES | NODE_OPACITY | NODE_SELECTABLE)) != 0 then return BadKind
+  if r.flags & (0xFFFFFFFF ^ (NODE_INPUT | NODE_SCROLL | NODE_DIM | NODE_EXIT | NODE_QUIET | NODE_STATES | NODE_OPACITY | NODE_SELECTABLE | NODE_PIXEL_SHADOW)) != 0 then return BadKind
   if r.flags & NODE_DIM != 0 && r.kind != Cell then return BadKind
   if r.flags & NODE_QUIET != 0 && r.flags & NODE_INPUT == 0 || r.flags & (NODE_STATES | NODE_OPACITY) != 0 && r.kind != Group || r.flags & NODE_SELECTABLE != 0 && r.kind != Group && r.kind != GlyphRun && r.kind != Box then return BadKind
   if r.kind == Box && r.flags & NODE_SELECTABLE != 0 && (r.flags != NODE_SELECTABLE || r.paint != ColorPaint) then return BadKind
@@ -542,13 +542,19 @@ fn plain r scene.Node -> bool = {
   let image = box && r.paint == ImagePaint
   let shaded = (box || r.kind == GlyphRun) && r.paint == EffectPaint
   let glass = box && r.paint == BackdropPaint
+  let pixels = r.flags & NODE_PIXEL_SHADOW != 0
+  if pixels then {
+    if r.flags & (0xFFFFFFFF ^ (NODE_PIXEL_SHADOW | NODE_EXIT)) != 0 then return false
+    if !box || r.paint != ColorPaint || r.border != 0 || r.bordercolor != 0 || r.source[2] < 0 then return false
+    for i in 0..3 { if r.source[i] != f32 (int r.source[i]) then return false }
+  }
   if r.blend != Normal && (r.kind != Group || u32 r.blend > u32 Luminosity) then return false
   if r.kind != GlyphRun && r.rowfirst != 0 then return false
   if !shaded && (r.effect != 0 || r.seed != 0) then return false
   if r.blur != 0 && (!box || image || shaded || glass || r.border != 0 || r.bordercolor != 0) then return false
   if r.kind != GlyphRun && r.saidsize != 0 then return false
   for i in 0..4 {
-    if !image && !shaded && !(glass && i == 0) && r.source[i] != 0 then return false
+    if !image && !shaded && !(glass && i == 0) && !(pixels && i < 3) && r.source[i] != 0 then return false
     if !box && r.kind != Cell && r.kind != Group && r.radii[i] != 0 then return false
     if r.kind == Group && (r.w == 0 || r.h == 0) && r.radii[i] != 0 then return false
   }
@@ -1839,16 +1845,31 @@ fn snapclip k paint.Clip, scale f32 -> paint.Clip = paint.Clip { snap k.x0 scale
 -- a visible endpoint and adding it back in binary32 can lose a pixel.
 fn snapedges x float, y float, w f32, h f32, scale f32 -> paint.Edges = paint.Edges { f32 (pixel x scale), f32 (pixel y scale), f32 (pixel (x + float w) scale), f32 (pixel (y + float h) scale) }
 
+-- Both the blend bounds and the draw must include the same pixels,
+-- even on the first frame at a new scale, before the client relayout.
+fn boxedges n scene.Node, x float, y float, scale f32 -> paint.Edges = {
+  let p = snapedges x y n.w n.h scale
+  if n.flags & NODE_PIXEL_SHADOW == 0 then return p
+  let dx = n.source[0]
+  let dy = n.source[1]
+  let d = n.source[2]
+  paint.Edges { p.left + dx - d, p.top + dy - d, p.right + dx + d, p.bottom + dy + d }
+}
+
 -- Snap to the frozen frame's display scale. An inspector picture can
 -- paint that frame at a different number of pixels per unit.
 fn snapbox n scene.Node, x float, y float, scale f32, target f32 -> paint.Box = {
-  let p = snapedges x y n.w n.h scale
+  let p = boxedges n x y scale
+  var radii = n.radii
+  if n.flags & NODE_PIXEL_SHADOW != 0 then {
+    for i in 0..4 { if radii[i] > 0 then radii[i] = radii[i] + n.source[2] / scale }
+  }
   var raster = p
   if target != scale then {
     let ratio = float target / float scale
     raster = paint.Edges { f32 (float p.left * ratio), f32 (float p.top * ratio), f32 (float p.right * ratio), f32 (float p.bottom * ratio) }
   }
-  paint.Box { p.left / scale, p.top / scale, (p.right - p.left) / scale, (p.bottom - p.top) / scale, n.radii, clampalpha n.bordercolor, n.border, n.blur, Some raster }
+  paint.Box { p.left / scale, p.top / scale, (p.right - p.left) / scale, (p.bottom - p.top) / scale, radii, clampalpha n.bordercolor, n.border, n.blur, Some raster }
 }
 
 -- The shift to the nearest device pixel, in pixels. A distant first
@@ -2433,7 +2454,7 @@ fn drawnof r ref Placed, f ref Frame -> paint.Clip = {
   let filled = n.paint == ImagePaint || n.paint == BackdropPaint && n.source[0] > 0
   if !filled && clampalpha n.color >> 48 == 0 && (n.blur > 0 || n.border <= 0 || clampalpha n.bordercolor >> 48 == 0) then return paint.Clip { }
   let m = if n.blur > 0 then paint.REACH * n.blur + 1 / scale else 0
-  let p = snapedges r.x r.y n.w n.h scale
+  let p = boxedges r.tree.node r.x r.y scale
   if p.right <= p.left || p.bottom <= p.top then return paint.Clip { }
   paint.cut r.clip p scale m
 }

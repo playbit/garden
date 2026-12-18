@@ -75,6 +75,12 @@ Drag a title bar to move a window and its lower right corner to resize.
 Both follow the physical pixel grid. At 2× each step is half a unit.
 Home rounds the inner layout up to whole units and clips the window
 at its exact bounds. The shadows and resize grip follow those edges.
+The [active](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114232)
+and [passive](https://www.figma.com/design/fFUjUyn65ieLMV8763Wo3E/Garden?node-id=100-114249)
+windows have an outline one device pixel wide. The hard shadow spreads two
+pixels and shifts one right and two down at every scale. Only the
+blurred shadow uses scene units.
+
 Double-click the title or click its square to zoom and restore. The cross
 closes the presentation. An ordinary client keeps running. **Show Window**
 in the inspector or its name in **Window** brings it back. Terminate
@@ -721,7 +727,8 @@ anchor leaves by a motion goes at once, as does a menu that closes:
 its own box's exit is not played. A box's `shadow` is its shape in
 `shadowcolor` behind it. `spread` extends each edge outwards and
 `shadowx` and `shadowy` offset the result. Like `border`, these
-dimensions allow fractional units. The compositor blurs the second
+dimensions allow fractional units. With `shadowpixels = true`, spread
+and offsets are whole device pixels. The compositor blurs the second
 box using `shadow` as the Gaussian standard deviation in units.
 Zero gives a hard edge. `square`, `TOP` or `BOTTOM`, keeps those corners of a box
 square, as where a menu meets the button it hangs from.
