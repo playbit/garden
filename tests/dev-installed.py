@@ -109,12 +109,15 @@ def exercise(tmp):
 
         # A visible Home without the compiler device isn't a managed desktop.
         ramdisk = build / "initramfs.cpio"
+        size = ramdisk.stat().st_size
         with ramdisk.open("ab") as f:
             f.write(bytes(512))  # valid cpio padding, mismatched runner manifest
         assert "compiler grants" in launch(ok=False)
         assert "image differs from runner manifest" in (build / "dev-installed.console").read_text(errors="replace")
         halt()
-        shutil.copy2(ROOT / "_build/initramfs.cpio", ramdisk)
+        # Restore this runner’s image even if another test rebuilt the checkout.
+        with ramdisk.open("r+b") as f:
+            f.truncate(size)
         (repo / "src").rename(tmp / "source")
         (build / "apps").rename(tmp / "apps")
         desktop()
