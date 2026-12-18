@@ -65,6 +65,7 @@
 #define COLUMNS 100u
 #define INDENT  2u
 
+#define F_BODY  64u /* a leading brace would start the function block */
 #define F_COMMA 32u /* an await on the right would absorb the following comma */
 #define F_WRAP  1u  /* blocks, matches and selects break, one item per line */
 #define F_NB                                                    \
@@ -830,6 +831,8 @@ static void fmt_cons(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
 static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent) {
     const struct node* e = at(f, n);
     int                paren = prec(f, n) < need || ((flags & F_COMMA) && e->kind == N_AWAIT);
+    if ((flags & F_BODY) && e->kind == N_CONS && nameless(f, n))
+        paren = 1;
     if ((flags & F_NB) && (e->kind == N_CONS || e->kind == N_BLOCK)) {
         paren = 1;
     }
@@ -842,9 +845,11 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
     uint32_t tail = f->tail;
     if (paren) {
         put_s(f, "(");
-        flags &= ~(F_NB | F_DANGLE | F_UPPER | F_COMMA);
+        flags &= ~(F_NB | F_DANGLE | F_UPPER | F_COMMA | F_BODY);
         f->tail = tail + 1; /* the ")" */
     }
+    uint32_t leading = flags & F_BODY;
+    flags &= ~F_BODY;
     /* what a closed sub-expression inherits */
     uint32_t keep = flags & (F_WRAP | F_NB | F_UPPER);
     uint32_t wrap = flags & F_WRAP;
@@ -868,8 +873,9 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             /* an item before a comma is parenthesized when it is open to the
              * right: an if's branch is a statement and would take the rest */
             for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
-                int last = at(f, a)->next == 0;
-                fmt_expr(f, a, last ? P_STMT : P_OR, last ? flags : keep | F_COMMA, indent);
+                int      last = at(f, a)->next == 0;
+                uint32_t item = last ? flags : keep | F_COMMA;
+                fmt_expr(f, a, last ? P_STMT : P_OR, item | (a == e->a ? leading : 0), indent);
                 if (!last) {
                     put_s(f, ", ");
                 }
@@ -878,19 +884,19 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
         case N_FIELD: {
             const struct node* base = at(f, e->a);
             int                unit = (base->kind == N_INT || base->kind == N_DEC) && base->a;
-            fmt_expr(f, e->a, unit ? P_ATOM + 1 : P_ATOM, keep, indent);
-            put_s(f, ".");
+            fmt_expr(f, e->a, P_ATOM, keep | leading, indent);
+            put_s(f, unit ? " ." : ".");
             put_tok(f, e->tok);
             break;
         }
         case N_INDEX:
-            fmt_expr(f, e->a, P_ATOM, keep, indent);
+            fmt_expr(f, e->a, P_ATOM, keep | leading, indent);
             put_s(f, "[");
             fmt_expr(f, e->b, P_STMT, wrap, indent);
             put_s(f, "]");
             break;
         case N_RANGE:
-            fmt_expr(f, e->a, P_RANGE + 1, keep, indent);
+            fmt_expr(f, e->a, P_RANGE + 1, keep | leading, indent);
             put_s(f, "..");
             fmt_expr(f, e->b, P_RANGE + 1, flags, indent);
             break;
@@ -905,7 +911,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             if (at(f, head)->kind == N_CALL && (at(f, head)->flags & NF_PROG_TARGET)) {
                 head = at(f, head)->b; /* spawn prog f "name" end */
             }
-            fmt_expr(f, head, P_ATOM, keep, indent);
+            fmt_expr(f, head, P_ATOM, keep | leading, indent);
             if (e->b == 0) {
                 put_s(f, " ()");
             }
@@ -940,7 +946,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
         }
         case N_BINARY: {
             uint32_t tail = tail_set(f, f->u->toks[e->tok].len + 1); /* " op" */
-            fmt_expr(f, e->a, prec(f, n), keep, indent);
+            fmt_expr(f, e->a, prec(f, n), keep | leading, indent);
             f->tail = tail;
             put_s(f, " ");
             put_tok(f, e->tok);
@@ -1324,7 +1330,7 @@ static void fmt_def_parts(struct fmt* f, const struct node* d, uint32_t flags, i
     fmt_def_head(f, d, NULL, broken);
     if (body != 0) {
         put_s(f, " =");
-        fmt_after(f, body, P_STMT, flags, 0);
+        fmt_after(f, body, P_STMT, flags | (d->kind == N_FN ? F_BODY : 0), 0);
     }
 }
 

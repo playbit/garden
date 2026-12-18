@@ -5,6 +5,9 @@ fn binary = 1 + (await a), b
 fn nested = await (await a), b
 fn send_block = select { send X ({ 1 }) ok => 2 }
 fn send_bare = select { send ns.X ({ x = 1, }) ok => 2 }
-fn unit = (1ms).value
-fn decimal = (1.5@lib.ms).value
+fn unit = 1ms .value
+fn decimal = 1.5@lib.ms .value
 fn argument = g { x = (if c then a else b), }
+fn bare = ({ x = 1, })
+fn initial = ({ x = 1, y = 2 }).x + 1, b
+fn deep = !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!1ms .value
