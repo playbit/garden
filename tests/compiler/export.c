@@ -557,6 +557,110 @@ static bool put(
     return true;
 }
 
+static uint16_t checked16(const uint8_t* p) {
+    return p[0] | ((uint16_t)p[1] << 8);
+}
+
+/* Expanding many callbacks into one body can exhaust SSA blocks
+ * even when each callback by itself is small. Keep sizeable unit
+ * scopes as separate functions in large bodies. They may only read
+ * outside scalars: a write, address or nonlocal return needs the
+ * original frame. Keep INLINE_SCOPE itself so a local return has
+ * exactly the same target, and use the original diagnostic name. */
+static bool outline(struct writer* w) {
+    uint8_t* records = w->bytes + 8;
+    uint32_t original = w->count, next = w->nentry;
+    uint32_t out = 0, stop = 0, last = 0, name = 0, words = 0;
+    bool     large = false;
+    for (uint32_t i = 0; i < original; i++) {
+        uint8_t* p = records + i * 16;
+        if (*p == FN) {
+            last = 0;
+            name = out + 1;
+            words = 1 + (checked16(p + 16 + 4) + 7) / 8;
+            stop = i + 1;
+            while (stop < original && records[stop * 16] != END_FN)
+                stop++;
+            /* Leave private-stack and scrub plans intact. */
+            large = stop - i > 4096 && !checked16(p + 8);
+        }
+        if (*p == PARAM || *p == LET || *p == FOR)
+            last = checked16(p + 4);
+        if (large && *p == INLINE_SCOPE && checked16(p + 6) == UNIT) {
+            uint16_t ids[8], types[8];
+            uint32_t args = 0, depth = 1, end = i + 1, highest = last;
+            for (; end < stop && depth; end++) {
+                uint8_t* q = records + 16 * end;
+                uint32_t id = checked16(q + 4);
+                if (*q == INLINE_SCOPE)
+                    depth++;
+                if (*q == END_INLINE)
+                    depth--;
+                if (*q == LET || *q == FOR)
+                    highest = id;
+                if (*q == RETURN || ((*q == SET || *q == ADDR) && id <= last))
+                    break;
+                if (*q != LOCAL || id > last)
+                    continue;
+                uint16_t ty = checked16(q + 6);
+                if (ty >= AGGREGATE || ty == CAP || ty == STR || ty == PAIR)
+                    break;
+                uint32_t a = 0;
+                while (a < args && ids[a] != id)
+                    a++;
+                if (a == args) {
+                    if (args == 8)
+                        break;
+                    ids[a] = id;
+                    types[args++] = ty;
+                }
+            }
+            if (!depth && end - i >= 96) {
+                uint32_t line = checked16(p + 2);
+                if (next == CALLEES || w->count + words + args + end - i + 3 > RECORDS
+                    || !put(w, line, FN, UNIT, ++next, 0))
+                    return false;
+                memcpy(records + 16 * w->count, records + 16 * name, 16 * words);
+                w->count += words;
+                for (uint32_t a = 0; a < args; a++)
+                    if (!put(w, line, PARAM, types[a], a + 1, 0))
+                        return false;
+                for (uint32_t j = i; j < end; j++) {
+                    uint8_t* dst = records + 16 * w->count++;
+                    memcpy(dst, records + 16 * j, 16);
+                    if (*dst == LOCAL && checked16(dst + 4) <= last)
+                        for (uint32_t a = 0; a < args; a++)
+                            if (ids[a] == checked16(dst + 4)) {
+                                put16(dst + 4, a + 1);
+                                break;
+                            }
+                }
+                if (!put(w, line, RETURN, UNIT, 0, 0) || !put(w, line, END_FN, UNIT, 0, 0))
+                    return false;
+                uint32_t saved = w->count;
+                w->count = out;
+                for (uint32_t a = 0; a < args; a++)
+                    if (!put(w, line, LOCAL, types[a], ids[a], 0))
+                        return false;
+                if (!put(w, line, CALL, UNIT, next, args))
+                    return false;
+                out = w->count;
+                w->count = saved;
+                last = highest;
+                i = end - 1;
+                continue;
+            }
+        }
+        if (out != i)
+            memcpy(records + 16 * out, p, 16);
+        out++;
+    }
+    if (out != original)
+        memmove(records + 16 * out, records + 16 * original, 16 * (w->count - original));
+    w->count -= original - out;
+    return true;
+}
+
 static bool record(
     struct writer*     w,
     const struct node* e,
@@ -3103,15 +3207,41 @@ static bool match(struct writer* w, const struct node* e, enum kind type, uint32
     uint32_t           tmp = temporary(w, e->a);
     if (!tmp || !e->b)
         return false;
+    /* A long statement match does not need a result phi. Close each
+     * group of eight arms before entering the next, preserving the
+     * first-match rule with a local flag rather than deep nesting. */
+    uint32_t pending = 0;
+    bool     group = false;
+    if (ck->ntype[e - nodes] == TY_UNIT && count_list(ck, e->b) > 16) {
+        if (w->ids == LOCALS)
+            return false;
+        pending = ++w->ids;
+        if (!record(w, e, LITERAL, BOOL, 0, 1) || !record(w, e, LET, BOOL, pending, 0))
+            return false;
+    }
     uint32_t depth = 0;
     for (uint32_t p = e->b; p; p = nodes[p].next) {
         const struct node* a = &nodes[p];
+        if (pending && depth == 8) {
+            for (uint32_t i = 0; i < depth; i++)
+                if (!record(w, e, END_IF, UNIT, 0, 0))
+                    return false;
+            if (group && (!record(w, e, ELSE, UNIT, 0, 0) || !record(w, e, END_IF, UNIT, 0, 0)))
+                return false;
+            if (!record(w, e, LOCAL, BOOL, pending, 0) || !record(w, e, IF, UNIT, 0, 0))
+                return false;
+            group = true;
+            depth = 0;
+        }
         /* The checker requires exhaustiveness. In this subset every tag
          * comes from a checked constructor, so the last arm is total. */
         if (a->next) {
             if (!arm_test(w, a, t, tmp) || !record(w, a, IF, type, 0, 0))
                 return false;
             depth++;
+            if (pending
+                && (!record(w, e, LITERAL, BOOL, 0, 0) || !record(w, e, SET, BOOL, pending, 0)))
+                return false;
         }
         uint32_t mark = w->depth;
         if (a->a && ck->types[t].kind == TY_OPT) {
@@ -3139,6 +3269,8 @@ static bool match(struct writer* w, const struct node* e, enum kind type, uint32
     for (uint32_t i = 0; i < depth; i++)
         if (!record(w, e, END_IF, UNIT, 0, 0))
             return false;
+    if (group && (!record(w, e, ELSE, UNIT, 0, 0) || !record(w, e, END_IF, UNIT, 0, 0)))
+        return false;
     return true;
 }
 
@@ -4436,6 +4568,10 @@ int export_program(
                 w.count);
             return 1;
         }
+    }
+    if (program && !outline(&w)) {
+        out_put(ck->u->err, "unsupported native input: outlined function capacity\n");
+        return 1;
     }
     uint32_t ops = w.count;
     if (program && (!layout(&w) || !global_layout(&w))) {
