@@ -244,6 +244,14 @@ fn starts_expression input ref Input, i int, mode HeaderMode -> bool = match inp
   _ => starts input.tokens[i].kind
 }
 
+-- A unary operator, delimiter or block enters a nesting level
+-- before charging its node or consuming any following comments.
+fn nested p ref Parser, depth int -> bool = {
+  if depth < 64 then return true
+  report p Nesting "deeper than 64"
+  false
+}
+
 fn enter p ref Parser, f Frame = {
   if f.depth > 64 || p.top + 1 == p.frames.len then {
     report p Nesting "deeper than 64"
@@ -266,6 +274,7 @@ fn expression p ref Parser, input ref Input, f ref Frame = {
     Expression => {
       f.phase = Operator
       if f.minimum <= 10 && (k == lex.Minus || k == lex.Bang) then {
+        if !nested p f.depth then return
         f.node = leaf p input Unary
         f.phase = Negated
         enter p { phase = Expression, depth = f.depth + 1, minimum = 10, header = f.header }
@@ -844,16 +853,14 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
         lex.String => f.left = leaf p input String
         lex.True | lex.False => f.left = leaf p input Boolean
         lex.Lparen => {
+          if !nested p f.depth then return
           advance p input
           f.phase = Parenthesis
           enter p { depth = f.depth + 2 }
         }
         lex.Lbrace => {
+          if !nested p f.depth then return
           f.depth = f.depth + 1
-          if f.depth > 64 then {
-            report p Nesting "deeper than 64"
-            return
-          }
           f.node = leaf p input Block
           var i = p.pos
           while binding input.tokens[i].kind { i = i + 1 }
@@ -894,6 +901,7 @@ fn atom p ref Parser, input ref Input, f ref Frame = {
         p.nodes[int field].a = f.left
         f.left = field
       } else if k == lex.Lbracket then {
+        if !nested p f.depth then return
         let index = leaf p input Index
         p.nodes[int index].a = f.left
         f.left = index
