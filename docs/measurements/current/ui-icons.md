@@ -7,3 +7,7 @@ Icons added on frame five took that submission to 1,770 µs, then
 none for a window without them.
 
 - [Dec 18, acquire the atlas on first use](../ui-icons.md)
+
+In a separate geometry test, 41 filled paths took 49,184 bytes packed
+or 68,608 bytes aligned individually. The input differs from the live
+icon set. [Dec 18, outline preparation](../icon-outlines.md)

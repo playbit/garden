@@ -1488,6 +1488,10 @@ for a keyboard and pointer walkthrough with screenshots. The walkthrough
 moves `main`, opens the saved program from a drawing, then edits
 `sketch.client.radius` in a private branch. It checks the starting hash,
 switches windows mid-edit and verifies the two definitions separately.
+It runs the private pen beside the open drawing, draws in the trial,
+discards it and compares the original pixels. Use a normal boot with
+the build port for trials. Preloading programs with `prog0=` disables
+preparation on the Mac runner.
 The ordinary offline guest has no font origin. **Keep Offline** must report the missing
 assets and leave the open drawing alone. To test successful installation
 through an alias, build the [offline origin](#installed-ranges-with-an-offline-origin)
