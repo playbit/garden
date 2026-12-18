@@ -3740,7 +3740,9 @@ static uint64_t folded_bits(enum kind type, uint64_t bits) {
     return floating_bits(type, f);
 }
 
-static bool floating(struct writer* w, const struct node* e, enum kind type) {
+/* Only the outermost node of a signed literal carries its checked type.
+ * Apply the sign once, including for the minimum integer and negative zero. */
+static bool number_or_unary(struct writer* w, const struct node* e, enum kind type) {
     const struct unit* u = w->ck->u;
     const struct node* v = e;
     bool               neg = false;
@@ -3748,13 +3750,18 @@ static bool floating(struct writer* w, const struct node* e, enum kind type) {
         neg = !neg;
         v = &u->nodes[v->a];
     }
+    if (v->a || (v->kind != N_INT && v->kind != N_DEC))
+        return w->program && e->kind == N_UNARY && expression(w, e->a)
+            && record(w, e, u->toks[e->tok].kind == T_MINUS ? NEG : NOT, type, 0, 0);
     double f;
     if (v->kind == N_INT) {
         uint64_t n;
         if (!tok_u64(u, v->tok, &n))
             return false;
+        if (type != F32 && type != F64)
+            return record(w, e, LITERAL, type, 0, neg ? 0 - n : n);
         f = (double)n;
-    } else if (v->kind == N_DEC) {
+    } else if (type == F32 || type == F64) {
         const struct tok* tok = &u->toks[v->tok];
         const char*       src = u->src + tok->off;
         f = type == F32 ? num_parse32(src, tok->len) : num_parse(src, tok->len);
@@ -4291,29 +4298,11 @@ static bool emit_expression(struct writer* w, uint32_t n) {
         case N_BINARY: return binary(w, e, type);
         case N_BOOL:   return record(w, e, LITERAL, type, 0, u->toks[e->tok].kind == T_TRUE);
         case N_UNARY:
-            if ((type == F32 || type == F64) && (a->kind == N_INT || a->kind == N_DEC) && !a->a)
-                return floating(w, e, type);
-            if (w->program && (a->kind != N_INT || a->a))
-                return expression(w, e->a)
-                    && record(w, e, u->toks[e->tok].kind == T_MINUS ? NEG : NOT, type, 0, 0);
-            /* fall through */
         case N_DEC:
-        case N_INT: {
+        case N_INT:
             if (w->program && e->kind != N_UNARY && e->a)
                 return record(w, e, LITERAL, type, 0, folded_bits(type, unit_bits(ck, n)));
-            if (type == F32 || type == F64)
-                return floating(w, e, type);
-            uint64_t           value;
-            const struct node* num = e->kind == N_UNARY ? a : e;
-            if (num->kind != N_INT || num->a || !tok_u64(u, num->tok, &value))
-                return false;
-            if (num != e) {
-                if (u->toks[e->tok].kind != T_MINUS)
-                    return false;
-                value = 0 - value;
-            }
-            return record(w, e, LITERAL, type, 0, value);
-        }
+            return number_or_unary(w, e, type);
         default: return false;
     }
 }

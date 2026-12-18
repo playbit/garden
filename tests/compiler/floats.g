@@ -23,6 +23,7 @@ fn round a int, b u64 = {
 }
 
 fn main = {
+  assert -(-2.5) == 2.5 && 1.0 / -(-(-0.0)) < 0.0
   special 0.0
   fields 0.0
   narrow (f32 0.0)
