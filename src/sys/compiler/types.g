@@ -311,14 +311,18 @@ fn signature t ref Table, values ref buffer u32, head u32 = {
 -- A type argument participates in nominal identity, but only its use
 -- in a field contributes to the boot graph. Use the edges themselves
 -- as a queue. A nonzero first offset marks an expanded type.
-fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
-  normalize t s 1
+-- Slot zero is the next root. Reuse previously expanded fields
+-- without walking earlier roots again.
+fn expand t ref Table, s ref Source, values ref buffer u32, root u32, start int = {
+  normalize t s start
   if t.error.len != 0 then return
-  push values t.items[int root].plain
+  if values.len == 0 then push values 0
+  values[0] = t.items[int root].plain
+  let fresh = values.len
   var cursor = 0
   while cursor < values.len && t.error.len == 0 {
     let id = int values[cursor]
-    cursor = cursor + 1
+    cursor = if cursor == 0 then fresh else cursor + 1
     let x = t.items[id]
     if x.first != 0 then continue
     let first = values.len

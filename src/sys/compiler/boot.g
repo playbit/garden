@@ -57,11 +57,10 @@ fn signature g ref hash.Graph, t ref types.Table, head u32 = {
   }
 }
 
-fn digest t ref types.Table, s ref types.Source, root u32 -> arr 32 byte = {
+fn digest t ref types.Table, s ref types.Source, fields ref buffer u32, root u32 -> arr 32 byte = {
   push t.items types.Type { }
   let argument = types.argument t s root
-  var fields = buffer u32
-  types.expand t s fields argument
+  types.expand t s fields argument 1
   if t.error.len != 0 then return arr 32 byte
   let id = fields[0]
   match t.items[int id].kind {

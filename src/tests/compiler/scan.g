@@ -79,6 +79,7 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   }
   var boot = arr 32 byte
   var manifest = reach.Manifest { }
+  var roots = buffer compiler.shape.Root
   if program then {
     reach.mark s bindings
     var types = compiler.types.create s.definitions.len
@@ -88,7 +89,9 @@ fn packed_source input str, program bool, tx wchan arr byte = {
       sendbytes (clone tx) error
       return
     }
-    boot = compiler.boot.digest types tree s.definitions[s.root].node
+    var fields = buffer u32
+    boot = compiler.boot.digest types tree fields s.definitions[s.root].node
+    if types.error.len == 0 then compiler.shape.collect types tree fields roots
     if types.error.len != 0 then {
       sendbytes (clone tx) types.error[0..types.error.len]
       return
@@ -101,7 +104,8 @@ fn packed_source input str, program bool, tx wchan arr byte = {
   let roles = base + 28 * parser.nodes.len
   let assets = roles + s.definitions.len
   let pins = assets + manifest.assets.len * 32
-  let size = pins + manifest.pins.len * 32 + 40
+  let schemas = pins + manifest.pins.len * 32
+  let size = schemas + roots.len * 36 + 44
   let mem = try memcreate ((size + 4095) / 4096 * 4096)
   let out = try map mem
   store out 0 (u32 s.root)
@@ -140,6 +144,12 @@ fn packed_source input str, program bool, tx wchan arr byte = {
     for j in 0..32 { out[assets + i * 32 + j] = manifest.assets[i][j] }
   }
   for i in 0..manifest.pins.len { for j in 0..32 { out[pins + i * 32 + j] = manifest.pins[i][j] } }
+  for i in 0..roots.len {
+    let p = schemas + 36 * i
+    store out p roots[i].member
+    for j in 0..32 { out[p + 4 + j] = roots[i].digest[j] }
+  }
+  store out (size - 44) (u32 roots.len)
   store out (size - 40) (u32 manifest.assets.len)
   store out (size - 36) (u32 manifest.pins.len)
   for i in 0..32 { out[size - 32 + i] = boot[i] }

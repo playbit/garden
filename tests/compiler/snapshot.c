@@ -4,6 +4,7 @@
 #include "lang/graph_in.h"
 #include "lang/share.h"
 #include "lang/hash.h"
+#include "lib/schema.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +78,16 @@ static int manifest(struct checker* ck) {
         char name[DEF_STR_MAX];
         if (printf("%s %u", def_str(ck, i, name), roles) < 0)
             return 0;
+        if (d->kind == D_PERSIST) {
+            uint8_t  schema[SCHEMA_BYTES_MAX], digest[32];
+            uint32_t len = shape_write(ck, d->type, schema);
+            if (!len)
+                return 0;
+            sha256(schema, len, digest);
+            printf(" schema=");
+            for (unsigned j = 0; j < 32; j++)
+                printf("%02x", digest[j]);
+        }
         if (d->binary) {
             putchar(' ');
             for (unsigned j = 0; j < 32; j++)

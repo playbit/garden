@@ -26,18 +26,20 @@ def unpack(data):
     count, = struct.unpack_from("<I", data)
     assets = data[4:4 + 32 * count]
     entries, data = data[4 + 32 * count:].split(b"\0", 1)
-    roles, pins = {}, {}
+    roles, pins, schemas = {}, {}, {}
     for line in entries.splitlines():
         member, flags, *pin = line.split()
         roles[member] = int(flags)
-        if pin:
+        if pin and pin[0].startswith(b"schema="):
+            schemas[member] = bytes.fromhex(pin[0][7:].decode())
+        elif pin:
             pins[member] = bytes.fromhex(pin[0].decode())
     bindings, data = data.split(b"\0", 1)
     expected = {}
     for line in bindings.splitlines():
         member, offset, target = line.split()
         expected[member, int(offset)] = target
-    return data[:32], data[32:], expected, (boot, assets, roles, pins)
+    return data[:32], data[32:], expected, (boot, assets, roles, pins, schemas)
 
 
 def fixtures():
@@ -173,6 +175,28 @@ type Job = rec id Stamp, x arr N byte, y buffer N byte
 fn main input Job = { }""")):
             (tree / "probe.g").write_text(source + "\n")
             yield label, "probe.main", freeze(tree, "probe.main")
+        # Renaming a declaration leaves the stored shape unchanged.
+        # A field name is stored and therefore changes the schema.
+        hashes = []
+        for record, field in (("Doc", "title"), ("Page", "title"), ("Doc", "name")):
+            (tree / "probe.g").write_text(f"""type {record} = rec {field} str, length u32
+persist doc {record}
+fn main = {{ let _ = doc.length }}
+""")
+            case = freeze(tree, "probe.main")
+            hashes.append(case[3][4][b"probe.doc"])
+            yield f"schema_{record}_{field}", "probe.main", case
+        assert hashes[0] == hashes[1] != hashes[2]
+        (tree / "probe.g").write_text("""type Node = rec value int, next opt link Node
+type Job = enum#u32 Idle#0 | Work#33 id u64 | Done#42
+type Box T = rec value T
+type Mode = enum Off | On value i16
+type State = rec items arr 3 Node, task_job Job, title Box str, mode Box Mode
+persist first State
+persist second State
+fn main = { let _ = first; let _ = second }
+""")
+        yield "schema", "probe.main", freeze(tree, "probe.main")
         # Each constant uses its predecessor twice. Visiting the same
         # declaration again must reuse the result of its first fold.
         chain = "".join(f"const N{i} int = N{i-1} + N{i-1} - 1\n" for i in range(1, 50))
@@ -246,13 +270,15 @@ def records(data):
 def compare(peer, root, data, name, expected_refs=None, manifest=None):
     limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
     op = 0xffffffff if manifest is None else 0xfffffffd
-    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 40 + 65535 * 33 + 60 * 32)
+    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 44 + 65535 * 69 + 60 * 32)
     entry, tokens, total = struct.unpack_from("<III", result)
-    nassets, npins, boot = struct.unpack_from("<II32s", result, len(result) - 40)
-    base = len(result) - 40 - 32 * (nassets + npins) - total
+    nroots, nassets, npins, boot = struct.unpack_from("<III32s", result, len(result) - 44)
+    end = len(result) - 44 - 36 * nroots
+    roots = struct.iter_unpack("<I32s", result[end:-44])
+    base = end - 32 * (nassets + npins) - total
     flags = result[base:base + total]
     assets = result[base + total:base + total + 32 * nassets]
-    pins = iter(struct.iter_unpack("32s", result[base + total + 32 * nassets:-40]))
+    pins = iter(struct.iter_unpack("32s", result[base + total + 32 * nassets:end]))
     result = result[:base]
     links = 12 + total * 100
     rows = list(struct.iter_unpack("<9I32s32s", result[12:links]))
@@ -265,7 +291,9 @@ def compare(peer, root, data, name, expected_refs=None, manifest=None):
             if role & 4:
                 binary[member], = next(pins)
         assert next(pins, None) is None
-        expected_boot, expected_assets, expected_roles, expected_binary = manifest
+        schemas = {data[rows[i][2]:rows[i][3]]: value for i, value in roots}
+        expected_boot, expected_assets, expected_roles, expected_binary, expected_schemas = manifest
+        assert len(schemas) == nroots and schemas == expected_schemas, (name, schemas, expected_schemas)
         assert boot == expected_boot, (name, expected_boot.hex(), boot.hex())
         assert assets == expected_assets, (name, expected_assets.hex(), assets.hex())
         assert roles == expected_roles, (name, sorted(roles.items() ^ expected_roles.items())[:10])
@@ -412,6 +440,22 @@ def bad_bindings(peer):
 
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
+
+    # Persisted roots use the store's depth and byte budgets. Keep the
+    # source itself shallow enough for the parser to accept each member.
+    main = b"\x01fn main = { let _ = @probe.doc }\n"
+    doc = b"\x01persist doc @probe.Doc\n"
+    for body, reason in (
+            (b"enum#byte Empty#0", "only u32 enum tags can persist"),
+            (b"rec field " + b"opt " * 63 + b"int", "schema past 4096 bytes or 64 levels"),
+            (b"rec\n  " + b",\n  ".join(f"field{i} byte".encode() for i in range(512)),
+             "schema past 4096 bytes or 64 levels")):
+        text = b"\x01type Doc = " + body + b"\n"
+        record = group(member(b"probe.Doc", text))
+        target = group(member(b"probe.doc", doc, (b"probe.Doc", digest(record))))
+        root = group(member(b"probe.main", main, (b"probe.doc", digest(target))))
+        pack = lex.unit(root, main, target, doc, record, text)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
     # A correct source closure can still have an invalid boot type.
     main = b"\x01fn main x arr @probe.N byte = { }\n"
