@@ -1639,7 +1639,9 @@ fn scrollto i int, axis int, v f32 = {
 -- A scroll group's bars are the scene's own (docs/scene.md 3.9): a thumb
 -- over the content along the far edge of each
 -- axis the content is longer than the clip on. The numbers are units.
--- The thumb's middle line is BAR_CENTER in from the edge, and it is
+-- The thumb's middle line is normally BAR_CENTER in from the edge.
+-- At half scale a short wide bar moves one unit inward to keep a
+-- pixel clear of the corner (placebars). The thumb is
 -- BAR_THIN thick, BAR_WIDE while the pointer is on the bar or drags it,
 -- a pill. Its rail starts as far in from the clip's start as the thumb
 -- is from the edge, so that its end cap sits in the corner as it does
@@ -1793,11 +1795,11 @@ type Rail = rec
 -- is of the content, and as far along it as the scroll is along what
 -- it may go, never longer than the rail; where the rail's ends are
 -- between pixels the thumb's are within half a pixel of them. The rail
--- ends short of a round corner of the group's clip by what the
--- corner's radius is more than BAR_CENTER, where a bar as wide as the
--- band just fits inside the corner's arc, so that the clip cuts no
--- bar: the radius is the one shown, where a put's curve has it, as the
--- clip's is. A span
+-- puts the end caps at the turns of the group's clip, using the
+-- radii shown by a put's curve. Where both axes scroll, keep the
+-- thin thumb's first cap out of the other bar's strip so it has
+-- room to show. The wide thumb has three more units at that end
+-- and its rail runs along the edge, needing the full inset. A span
 -- of 0 is no bar: nothing to scroll, or a group less than two bands
 -- wide or high. The other axis has a bar, and the corner is kept for
 -- it, when the content is longer that way too.
@@ -1808,13 +1810,15 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let across = if axis == 0 then nodes[i].n.contentw else nodes[i].n.contenth
   let more = content - view
   let thick = if wide then BAR_WIDE else BAR_THIN
-  let most = paint.low view other / 2
-  let near = paint.high 0 (paint.low most nodes[i].cur[if axis == 0 then 7 else 9] - BAR_CENTER)
-  let far = paint.high 0 (paint.low most nodes[i].cur[8] - BAR_CENTER)
-  let start = BAR_CENTER - thick / 2 + near
   if !(more > 0) || !(view >= 2 * BAR_STRIP) || !(other >= 2 * BAR_STRIP) || !(scale > 0) then return Rail { }
+  let most = paint.low view other / 2
+  let near = float (paint.high 0 (paint.low most nodes[i].cur[if axis == 0 then 7 else 9]))
+  let far = float (paint.high 0 (paint.low most nodes[i].cur[8]))
   let both = across > other
-  let len = view - start - (if both then paint.high BAR_CORNER far else BAR_CENTER - thick / 2 + far)
+  let reach = f32 (paint.cornerreach near (float view) far)
+  let start = paint.high BAR_CENTER (if both && !wide then paint.low reach (view - BAR_STRIP) else reach) - thick / 2
+  let end = paint.high BAR_CENTER (f32 (paint.cornerreach far (float view) near)) - thick / 2
+  let len = view - start - (if both then paint.high BAR_CORNER end else end)
   let share = len * view / content
   let thumb = paint.low len (snap (paint.high BAR_MIN share) scale)
   let done = paint.low 1 (paint.high 0 (-nodes[i].cur[if axis == 0 then SY else SX] / more))
@@ -1898,6 +1902,9 @@ fn clipwide k paint.Clip, x float, y float, w f32, h f32 -> paint.Clip = paint.C
 -- the pointer; while the pointer is on that bar or drags it, its rail,
 -- under a thumb that is wide; and the thumb. Each is a BOX with the group's id, which the tree's
 -- record says is a bar's. They are there while the bars go too.
+-- A rail shorter than its width has smaller caps. Keep it as narrow
+-- as its thumb, at least one pixel inside the edge. At half scale
+-- centre the pair on the inner of the two nearest pixel positions.
 fn placebars f ref Frame, e Walk = {
   let i = e.bar - 1
   let b = barof i
@@ -1913,9 +1920,13 @@ fn placebars f ref Frame, e Walk = {
     let both = (rail i (1 - axis) wide f.scale).span > 0
     let long = (if axis == 0 then h else w) - (if both then BAR_CORNER - 1 else 0)
     let far = if axis == 0 then w else h
-    let edge = far - BAR_CENTER - r.thick / 2
+    let short = wide && r.span < r.thick
+    let edge = if short then paint.high (far - BAR_STRIP) (far - r.thick - paint.high 1 (1 / f.scale)) else far - BAR_CENTER - r.thick / 2
     barrow f e axis (far - BAR_STRIP) 0 BAR_STRIP long 0 0 0 true
-    if wide then barrow f e axis (edge - 1) (r.start - 1) (r.thick + 2) (r.span + 2) (tohalf (0.4 * level) << 48 | 0x351935193519) 0 0 false
+    if wide then {
+      let pad = if short then f32 0 else 1
+      barrow f e axis (edge - pad) (r.start - 1) (r.thick + 2 * pad) (r.span + 2) (tohalf (0.4 * level) << 48 | 0x351935193519) 0 0 false
+    }
     let ink = if bars[b].held == axis + 1 then 0.9 else if wide then 0.7 else 0.6
     barrow f e axis edge r.place r.thick r.thumb (tohalf (ink * level) << 48) (tohalf ((if wide then 0.07 else 0.3) * level) << 48 | 0x3C003C003C00) 1 false
   }
@@ -2706,15 +2717,19 @@ fn roundsin round int, outer int -> int = {
 }
 
 -- Whether the point x, y is inside a rounded clip: inside its rectangle
--- and not in what a corner's arc cuts off.
+-- and not in what a corner cuts off.
+-- Unequal radii can carry a shoulder past the side's midpoint.
 fn inround c paint.Round, x f32, y f32 -> bool = {
   if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 then return false
-  let right = x > (c.x0 + c.x1) / 2
-  let low = y > (c.y0 + c.y1) / 2
-  let r = c.radii[if right then if low then 2 else 1 else if low then 3 else 0]
-  let dx = if right then x - (c.x1 - r) else c.x0 + r - x
-  let dy = if low then y - (c.y1 - r) else c.y0 + r - y
-  dx <= 0 || dy <= 0 || dx * dx + dy * dy <= r * r
+  for i in 0..4 {
+    let r = c.radii[i]
+    let dx = if i == 1 || i == 2 then c.x1 - x else x - c.x0
+    let dy = if i >= 2 then c.y1 - y else y - c.y0
+    if dx >= 1.308 * r || dy >= 1.308 * r then continue
+    let inset = paint.cornerheight (float dx) (float r) (float (c.x1 - c.x0)) (float (c.y1 - c.y0)) (float c.radii[int (u32 i ^ 1)]) (float c.radii[3 - i])
+    if float dy < inset then return false
+  }
+  true
 }
 
 -- ---- Drawing ----

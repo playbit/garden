@@ -168,6 +168,18 @@ coverage, so a visible corner or border stays in place even when the
 other edge is millions of units offscreen. A tie rounds toward
 increasing display coordinates.
 
+Each corner of a box or clip turns through three tangent quadratic
+Béziers. The turn starts up to 1.308 radii from the vertex. Radii
+are limited to half the shorter side. Each side shares its spare
+length between the two turns in proportion to their radii.
+
+The two halves of a turn meet the circle tangentially at 45 degrees.
+Where two radii fill a side, the halves facing that side are exact
+circular arcs. A disc is circular throughout. A capsule keeps a
+90-degree arc at each tip and eases into the straight edges on either
+side. A border's inner edge follows the same rule on the inset box
+with the radius reduced by the border width.
+
 Root client tiles, groups, embedded cells and canvases round their
 four draw-clip edges by the same rule. A program painting a display
 list rounds its supplied clip the same way. Rounded clips use those

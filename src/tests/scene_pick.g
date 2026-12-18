@@ -10,6 +10,9 @@
 -- over the cell is reached before the cell's client. A CELL node is not
 -- put over a node that has children, whoever puts it.
 -- The inspector's record sizes match the desktop and gateway strides.
+-- At the bottom right, nine units from the right side, the smooth
+-- shoulder cuts off more than 0.1 units. A circular arc would cut 0.05.
+-- The top left shoulder extends past the midpoint of the left edge.
 fn main = {
   use std.scene std.scene.host std.scene.store sys.desktop
   host.mode = host.Mode { w = 200, h = 200, period = 16000000 }
@@ -156,6 +159,10 @@ fn main = {
   let low = host.pickframe round 99 39 (-1)
   let lowleft = host.pickframe round 1 39 (-1)
   assert topleft.slot == 0 && topleft.node == 7 && low.slot == 0 && low.node == 7 && lowleft.slot == 0 && lowleft.node == 7
+  assert (host.pickframe round 91 39.9 (-1)).slot == 0
+  assert (host.pickframe round 91 39.7 (-1)).slot == 1
+  assert (host.pickframe round 0.05 21 (-1)).slot == 0
+  assert (host.pickframe round 0.4 21 (-1)).slot == 1
   let over = host.pickframe round 50 5 (-1)
   let beside = host.pickframe round 150 150 (-1)
   assert over.slot == 0 && over.node == 9 && beside.slot == 0 && beside.node == 7
