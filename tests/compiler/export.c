@@ -635,7 +635,9 @@ static bool tuple_layout(
             *alignment = info->align;
             return *alignment != 0;
         }
-        if ((ty->kind != TY_ARR && ty->kind != TY_VEC) || info->has_handle || info->has_slice)
+        bool optional = ty->kind == TY_OPT && ck->types[ty->a].kind == TY_ARR;
+        if ((!optional && ty->kind != TY_ARR && ty->kind != TY_VEC) || info->has_handle
+            || info->has_slice)
             return false;
         *size = *alignment = 8;
         return true;

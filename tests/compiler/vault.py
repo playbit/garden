@@ -7,10 +7,11 @@ import subprocess
 import tempfile
 import time
 
+GATEWAY = "src.sys.gateway.main"
 SERVICE = "src.sys.vault.main"
 ENDING = "src.tests.vault_end.main"
 CLIENT = "src.tests.vault_client."
-CASES = {SERVICE, ENDING, *(CLIENT + name + ".main" for name in ("first", "other", "reader"))}
+CASES = {GATEWAY, SERVICE, ENDING, *(CLIENT + name + ".main" for name in ("first", "other", "reader"))}
 
 
 def run(directory, versions):
@@ -38,10 +39,11 @@ def boot(directory, disk, role, service, client, fresh):
     console = directory / f"{role}{service}.{client}.{fresh}.log"
     image = directory / f"{role}{service}.bin"
     (disk.parent / "vault.bin").write_bytes(image.read_bytes())
+    gateway = directory / f"{GATEWAY}{service}.bin"
     reader = directory / f"{CLIENT}reader.main{service}.bin"
     words = ("console=hvc0 driver_async_probe=virtio-pci share=garden "
              f"gateway=0 vault=1 first=2 prog0=/garden/{reader} -- "
-             f"/garden/_build/apps/gateway.g.bin /garden/{disk.parent}/vault.bin /garden/_build/apps/init.bin")
+             f"/garden/{gateway} /garden/{disk.parent}/vault.bin /garden/_build/apps/init.bin")
     print("vault", image, client, flush=True)
 
     def cli(op, *args):

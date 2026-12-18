@@ -55,7 +55,12 @@ void* app_stack_copy(int64_t* dst, const void* src, int64_t n, int64_t stride, i
  * without activating the slots. A write through a reference consults
  * that same header, even if the old option was None. */
 void* app_tuple_part(
-    int64_t slot, const int64_t* src, int64_t stride, int present, int64_t* prior) {
+    int64_t        slot,
+    const int64_t* src,
+    int64_t        stride,
+    uint64_t       prefix,
+    int            present,
+    int64_t*       prior) {
     if (prior) {
         if (!present || prior == src)
             return prior;
@@ -69,7 +74,12 @@ void* app_tuple_part(
             return prior;
         prior = cell_stack_activate((uint32_t)slot, 1);
     }
-    return app_stack_copy(prior, src, *src, stride, 1);
+    /* A sized option owns the tag and the trailing sequence in one slot. */
+    cell_assert(prefix <= SYS_DATA_STACK_SIZE - 8 && stride > 0);
+    uint64_t n;
+    memcpy(&n, (const uint8_t*)src + prefix, 8);
+    cell_assert(n <= (SYS_DATA_STACK_SIZE - 8 - prefix) / (uint64_t)stride);
+    return memmove(prior, src, prefix + 8 + n * (uint64_t)stride);
 }
 
 /* A growable buffer may be the last field of a larger value. Preserve

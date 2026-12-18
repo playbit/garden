@@ -85,7 +85,7 @@ fn field f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     if layout.dynamic p.table op.imm then return holder.store_part f s p dst member.ty value s.extra[s.count]
     return assign f s p dst member.ty value s.extra[s.count]
   }
-  if p.table.types[op.imm].pack != 0 && layout.sequence p.table member.ty then put s (read f s dst PTR) else if op.op == input.FIELD_ADDR then put s dst else if layout.held p.table op.imm then return holder.load_part f s p dst member.ty else fetch f s p.table dst member.ty
+  if p.table.types[op.imm].pack != 0 && layout.dynamic p.table member.ty then put s (read f s dst PTR) else if op.op == input.FIELD_ADDR then put s dst else if layout.held p.table op.imm then return holder.load_part f s p dst member.ty else fetch f s p.table dst member.ty
   if original != 0 && layout.aggregate p.table member.ty then s.origin[s.count - 1] = original
   true
 }
@@ -302,7 +302,7 @@ fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64,
       if item.pack == layout.OPTIONAL_PACK then tag = offset
       for j in item.first..item.first + item.count {
         let field = p.table.fields[j]
-        let count = if layout.sequence p.table field.ty then 1 else p.table.types[field.ty].parts
+        let count = if layout.dynamic p.table field.ty then 1 else p.table.types[field.ty].parts
         if index < count then {
           parent = field.ty
           offset = offset + field.offset
@@ -310,9 +310,9 @@ fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64,
         }
         index = index - count
       }
-      if layout.sequence p.table parent then break
+      if layout.dynamic p.table parent then break
     }
-    if !layout.sequence p.table parent then return false
+    if !layout.dynamic p.table parent then return false
     let field = address f s dst offset
     if old == 0 then {
       while k < input.STACKS && slots & u64 1 << u64 k == 0 { k = k + 1 }
@@ -320,10 +320,13 @@ fn tuple_copy f ref Func, s ref Builder, p ref input.Program, ty int, slots u64,
     }
     put s (literal f s (s.private_base + k))
     put s (read f s field PTR)
-    put s (literal f s p.table.types[layout.element p.table parent].size)
+    let member = p.table.types[parent]
+    let stride = if layout.sequence p.table parent then p.table.types[layout.element p.table parent].size else member.stride
+    put s (literal f s stride)
+    put s (literal f s member.size)
     put s (if tag < 0 then literal f s 1 else read f s (address f s dst tag) input.BOOL)
     put s (if old == 0 then literal f s 0 else read f s (address f s old offset) PTR)
-    if !invoke f s p.tuple_part 5 parent then return false
+    if !invoke f s p.tuple_part 6 parent then return false
     store_value f s field (take s)
     k = k + 1
   }

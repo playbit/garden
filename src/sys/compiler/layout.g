@@ -126,8 +126,8 @@ fn resolve t ref Table, id int -> int = {
       let ty = t.types[field.ty]
       if item.pack != 0 then {
         if ty.alignment == 0 then return 0
-        if sequence t field.ty then {
-          if held t field.ty then return -1
+        if dynamic t field.ty then {
+          if held t field.ty || ty.choice != 0 then return -1
           n = round n 8
           if field.offset != n then return -1
           n = n + 8
@@ -135,7 +135,6 @@ fn resolve t ref Table, id int -> int = {
           parts = parts + 1
           continue
         }
-        if dynamic t field.ty then return -1
         parts = parts + ty.parts
       }
       if ty.shape >= 3 && held t field.ty then return -1
