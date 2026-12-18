@@ -1639,7 +1639,9 @@ fn scrollto i int, axis int, v f32 = {
 -- A scroll group's bars are the scene's own (docs/scene.md 3.9): a thumb
 -- over the content along the far edge of each
 -- axis the content is longer than the clip on. The numbers are units.
--- The thumb's middle line is BAR_CENTER in from the edge, and it is
+-- The thumb's middle line is normally BAR_CENTER in from the edge.
+-- At half scale a short wide bar moves one unit inward to keep a
+-- pixel clear of the corner (placebars). The thumb is
 -- BAR_THIN thick, BAR_WIDE while the pointer is on the bar or drags it,
 -- a pill. Its rail starts as far in from the clip's start as the thumb
 -- is from the edge, so that its end cap sits in the corner as it does
