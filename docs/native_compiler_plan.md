@@ -482,10 +482,9 @@ ISA, runtime digest, shared prefix, RAM blocks and minimum pool against
 
 #### Keep placement separate from relocation
 
-Keep one statically bound flat binary for N7. The [shared code
-experiment](shared-code.md#what-to-keep-in-n7) needs to vary function
-placement **before** relocation to measure how much immutable code
-independent builds of Sketch and Home could share.
+Keep one statically bound flat binary per program. The [sharing
+experiments](shared-code.md#plan-after-n7) vary function and literal
+placement **before** relocation. Each build uses only its own inputs.
 For example, moving a callee changes the displacement in
 Sketch's direct call even if both function bodies are otherwise identical.
 
@@ -521,9 +520,11 @@ flowchart LR
   Validate templates, targets, alignment and range before publication.
   Retain the byte comparison with host LLD for all four reference kinds.
 
-Any later sharing experiment must preserve static binding and offline
-starts. Keep selection by hash in preparation. N7 adds no loader mode,
-address reservations, shared-library ABI or second executable format.
+Compare experimental layouts against the qualified flat control. Check
+all incoming and outgoing references against their intended targets.
+Equal checked identities can still encode different stack slots. Only
+identical final bytes can share backing. Keep each output independently
+executable offline, with no new loader mode, provider table or ABI.
 
 #### Qualification
 
