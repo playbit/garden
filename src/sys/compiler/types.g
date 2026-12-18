@@ -287,7 +287,7 @@ fn read t ref Table, s ref Source, start u32, bindings u32 -> u32 = {
         depth = depth + 1
         id = f.child
       }
-    } else if f.kind == Packed then result = packed_type t s result else if f.kind != Invalid then result = intern t f.kind result f.size
+    } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
   0
 }
@@ -336,7 +336,13 @@ fn expand t ref Table, s ref Source, values ref buffer u32, root u32 = {
         let body = s.nodes[int s.nodes[int x.a].a]
         if body.kind == parse.Record then fields t s values body.a x.b else {
           var v = body.a
+          var variants = 0
           while v != 0 && t.error.len == 0 {
+            if variants == 256 then {
+              fail t "more than 256 variants"
+              return
+            }
+            variants = variants + 1
             fields t s values s.nodes[int v].a x.b
             v = s.nodes[int v].next
           }
@@ -380,7 +386,12 @@ fn normalize t ref Table, s ref Source, start int = {
   while i < t.items.len && t.error.len == 0 {
     let x = t.items[i]
     if x.kind == Alias then {
-      let value = read t s s.nodes[int x.a].a x.b
+      let body = s.nodes[int x.a].a
+      if s.nodes[int body].kind == parse.NamedType then {
+        fail t "a named type is no second name"
+        return
+      }
+      let value = read t s body x.b
       t.items[i].first = value
     }
     i = i + 1
@@ -409,7 +420,9 @@ fn normalize t ref Table, s ref Source, start int = {
         continue
       }
       var plain = id
-      if x.kind == Alias then plain = a else if a != left || b != right then {
+      if x.kind == Alias then plain = a else if x.kind == Packed then {
+        plain = packed_type t s a
+      } else if a != left || b != right then {
         plain = intern t x.kind (if left == 0 then x.a else a) (if right == 0 then x.b else b)
       }
       if t.error.len != 0 then return
@@ -424,7 +437,7 @@ fn normalize t ref Table, s ref Source, start int = {
 
 fn argument t ref Table, s ref Source, root u32 -> u32 = {
   let d = s.nodes[int root]
-  if d.kind != parse.Function || d.b != 0 || d.c == 0 || s.nodes[int d.a].next != 0 then {
+  if d.kind != parse.Function || d.b != 0 || d.c == 0 || s.nodes[int d.a].next != 0 || d.a != 0 && s.nodes[int d.a].a == 0 then {
     fail t "a program needs a body, no result and at most one transferable argument"
     return 0
   }
