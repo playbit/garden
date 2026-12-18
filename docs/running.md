@@ -1412,6 +1412,12 @@ python3 -Bu tests/source-runtime.py
    then compare the installed compiler on the same runtime edit.
    Both tests use disposable profiles.
 
+After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
+[explicit preparation](system.md#preparing-and-starting-software) with all four
+C/native launcher and editor combinations. Source builds each editor and
+its worker together. Each pairing gets a fresh store and checks cold builds,
+warm reuse, collection and a change of profile key.
+
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
 verified hits. After the program suite, `python3 -Bu tests/compiler/execution.py`
 compares Hello, Home startup and opening Sketch. Both scripts alternate

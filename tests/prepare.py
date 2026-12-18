@@ -9,6 +9,7 @@ import tempfile
 import time
 
 BUILD = Path("_build")
+LAUNCHER = BUILD / "tests/prepare.g.bin"
 
 
 def seed(tmp, disk, env):
@@ -56,13 +57,14 @@ def seed(tmp, disk, env):
             link.unlink()
 
 
-def launch(tmp, disk, env, choices, collect):
+def launch(tmp, disk, env, choices, collect, launcher, native_source):
+    build = native_source or BUILD
     path = tmp / "agent"
     line = ("console=hvc0 share=garden driver_async_probe=virtio-pci "
-            "gateway=0 source=1 first=2 -- /garden/_build/tests/prepare.g.bin "
+            f"gateway=0 source=1 first=2 -- /garden/{launcher} "
             "/apps/source.bin /apps/init.bin")
     with tempfile.TemporaryFile() as log, socket.socket(socket.AF_UNIX) as port:
-        vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+        vm = subprocess.Popen([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
                                line, "2048", "4", f"share={Path.cwd()}", f"disk={disk}",
                                f"agent={path}"], env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
@@ -87,16 +89,21 @@ def launch(tmp, disk, env, choices, collect):
             log.seek(0)
             console = log.read().decode(errors="replace")
             print(console, flush=True)
+    assert f"bedrock: cell 0: /garden/{launcher}," in console
     assert "prepare passed" in console and ": fault:" not in console
     if collect:
-        assert "before first launch" in console
+        assert "collected 6 before first launch" in console
     # Cancelled and retried first, second, abandoned and warm first, revised.
     stages = console.split("prepare 0 in ")
     assert len(stages) == 5, console
-    return [stage.count("cc-service: build ") for stage in stages]
+    expected, other = "cc-service: build ", "native: build "
+    if native_source:
+        expected, other = other, expected
+    assert other not in console
+    return [stage.count(expected) for stage in stages]
 
 
-def main():
+def exercise(launcher=LAUNCHER, *, native_source=None):
     with tempfile.TemporaryDirectory(dir="/tmp") as name:
         tmp = Path(name).resolve()
         disk = tmp / "disk.img"
@@ -105,19 +112,20 @@ def main():
         env = dict(os.environ, GARDEN_PROFILE=str(tmp))
         choices = seed(tmp, disk, env)
         cold = [2, 2, 0, 2, 0]
-        jobs = launch(tmp, disk, env, choices, False)
-        assert jobs == cold, jobs
+
+        def check(profile, collect, expected):
+            jobs = launch(tmp, disk, profile, choices, collect, launcher, native_source)
+            assert jobs == expected, jobs
+
+        check(env, False, cold)
         assert (tmp / "build-cache.key").exists()
-        jobs = launch(tmp, disk, env, choices, True)
-        assert jobs == [0] * 5, jobs
+        check(env, True, [0] * 5)
         # Collection removed the stored results. Live Programs survived it.
-        jobs = launch(tmp, disk, env, choices, False)
-        assert jobs == cold, jobs
+        check(env, False, cold)
         # The same disk outside its profile gets a fresh key.
         transient = dict(env, GARDEN_PROFILE=str(tmp / "other"))
-        jobs = launch(tmp, disk, transient, choices, True)
-        assert jobs == cold, jobs
+        check(transient, True, cold)
 
 
 if __name__ == "__main__":
-    main()
+    exercise()
