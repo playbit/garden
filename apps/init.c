@@ -1977,6 +1977,7 @@ static void start_display(void) {
  * where the replicator's notice arrives (docs/kvr.md 5). */
 static int64_t        build_jobs;
 static int64_t        home_prepare; /* loaned to each direct Home incarnation */
+static bool           home_prepare_away;
 static int64_t        preparations; /* read end of the explicit preparation service */
 static const uint8_t* build_bytes;
 static uint8_t        cache_secret[32], active_toolchain[32];
@@ -2413,6 +2414,7 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
             || cell_msg_send_attached(mine, &grant, sizeof grant, caps, home_prepare ? 3 : 2, 0)
                    < 0)
             fail("Home display control grant");
+        home_prepare_away = home_prepare != 0;
     } else {
         tell_or_fail(mine, SYS_BOOT_CLIENT, display_owner, 0, display_name, end);
     }
@@ -6504,6 +6506,9 @@ static void restore_desktop(void) {
     if (!desktop_count)
         return;
     if (desktop_next == 0) {
+        /* The preparation writer can return before or after EXITED. */
+        if (home_prepare_away)
+            return;
         /* The G parent alone decides whether to offer another Home. */
         if (system_root.replies ? !system_root.connected : display_away || tree_away)
             return;
@@ -7471,6 +7476,10 @@ static void lifecycle(const struct sys_event* e) {
         SAY("\n");
     } else if (e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)tree && tree_away) {
         tree_away = 0;
+    } else if (
+        e->kind == SYS_EVENT_RETURNED && e->endpoint == (uint64_t)home_prepare && home_prepare_away)
+    {
+        home_prepare_away = false;
     } else if (e->kind == SYS_EVENT_MESSAGE) {
         /* Only the current standalone display owner can claim this incarnation's
          * session. Readers that only consume DISPLAY and INPUT keep the usual boot. */
