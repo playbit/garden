@@ -54,14 +54,19 @@ def boot(args, expected, power_cut, refusal):
                 runner.kill()
 
 
-with tempfile.TemporaryDirectory(dir=build) as tmp:
+def check(image):
+    with tempfile.TemporaryDirectory(dir=build) as tmp:
+        restart(Path(tmp), image)
+
+
+def restart(tmp, image):
     disk = Path(tmp) / "store.img"
     with disk.open("wb") as f:
         f.truncate(2 << 30)
     guest = Path(tmp) / "document.bin"
     snapshots = []
     for index, (program, expected) in enumerate(zip(programs, messages)):
-        shutil.copyfile(build / f"tests/{program}.g.bin", guest)
+        shutil.copyfile(image(program, index), guest)
         cmdline = ("console=hvc0 share=garden driver_async_probe=virtio-pci"
                    f" -- /garden/{guest.relative_to(root)}")
         boot([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
@@ -83,9 +88,13 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     run_disk = Path(tmp) / "runs.img"
     with run_disk.open("wb") as f:
         f.truncate(2 << 30)
-    shutil.copyfile(build / "tests/obj_field_runs.g.bin", guest)
-    for expected in ("committed 34 growing children", "replaced growing child while its old handle was open"):
+    for index, expected in enumerate(("committed 34 growing children", "replaced growing child while its old handle was open")):
+        shutil.copyfile(image("obj_field_runs", index), guest)
         boot([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
               cmdline, "2048", "4", f"share={root}", f"disk={run_disk}"], expected, False, False)
         subprocess.run([build / "storeverify", run_disk], check=True)
         print(expected, flush=True)
+
+
+if __name__ == "__main__":
+    check(lambda program, _: build / f"tests/{program}.g.bin")

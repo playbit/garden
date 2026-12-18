@@ -428,12 +428,12 @@ child set unchanged. If Geometry itself names a decoder with `prog`,
 the checker includes that requirement for each program reaching the
 reference. A code mapping gives no additional right to start a cell.
 
-Today B identifies one flat executable. Keep physical layout inside the
-Image. If [shared code](lang_plan.md#share-physical-pages-where-it-pays)
-proves worthwhile, bind every additional digest, range, placement,
-permission and resolved call target during preparation. The entry digest
-alone would then be insufficient. Spawn maps the verified layout without
-looking up symbols or choosing providers.
+B identifies the complete statically linked executable. A linker layout
+change that alters its bytes changes B. [Physical sharing](shared-code.md)
+can change how an Image holds those bytes without changing B. Each
+instance can restore them independently. Keep local backing choices out
+of the selection, approval and boot records. Spawn maps the verified
+Image without resolving calls or searching for other users.
 
 ### Preparing and starting software
 

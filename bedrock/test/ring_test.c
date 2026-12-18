@@ -536,6 +536,12 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     return object;
 }
 
+int64_t bedrock_boot_program(uint32_t memory, uint64_t size) {
+    (void)memory;
+    (void)size;
+    return 0;
+}
+
 /* This test host has no Source or trusted compiler grant. */
 int64_t bedrock_request_program(struct cell* c, const struct sys_program_key* key) {
     (void)c;

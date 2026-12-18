@@ -1,3 +1,7 @@
+-- run: slice_msg: local, cross-cell and reply channels preserved both strings and five i32s
+-- run: slice_msg: malformed offset dropped before the next valid reply
+-- run: slice_msg: 4000 bytes round-tripped, 4001 rejected
+
 -- A12c. The first packet is queued before the reader moves to another cell.
 -- The child replies from the same binary and injects malformed wire bytes.
 type Packet = rec label str, text str, words slice i32

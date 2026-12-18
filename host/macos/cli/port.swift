@@ -961,7 +961,9 @@ func halt(_ c: Connection) throws {
     if result != 0 { throw Failure("\(c.instance.name) refused HALT: \(result)") }
     if let pid = readPid(c.instance) {
         let start = DispatchTime.now().uptimeNanoseconds
-        while alive(pid) && DispatchTime.now().uptimeNanoseconds - start < 10_000_000_000 { usleep(50_000) }
+        // A windowed development VM can take over ten seconds to exit
+        // after DONE. Keep the disk reserved until its runner is gone.
+        while alive(pid) && DispatchTime.now().uptimeNanoseconds - start < 20_000_000_000 { usleep(50_000) }
         if alive(pid) { throw Failure("\(c.instance.name) answered HALT but pid \(pid) is still running") }
         try? FileManager.default.removeItem(atPath: c.instance.pidPath)
     }

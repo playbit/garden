@@ -32,6 +32,7 @@
 #include "bedrock/port.h"
 #include "bedrock/udp.h"
 #include "bedrock/boot.h"
+#include "bedrock/program.h"
 #include "bedrock/cap.h"
 #include "bedrock/cell.h"
 #include "bedrock/clipboard.h"
@@ -633,6 +634,7 @@ static struct {
     uint64_t    size;
     uint32_t    object;
     uint32_t    length;
+    uint32_t    program;
 } boot_binary[SYS_BOOT_BINARIES_MAX];
 static uint32_t boot_next, boot_count;
 
@@ -670,10 +672,23 @@ static void give_binaries(const char** argv, uint32_t count) {
         boot_binary[i].path = path;
         boot_binary[i].length = n;
         boot_binary[i].object = cell_binary_load(path, &boot_binary[i].size);
+        boot_binary[i].program = boot_selection(i, boot_binary[i].object, boot_binary[i].size);
+        if (boot_binary[i].program)
+            object_hold(boot_binary[i].object, SYS_RIGHT_READ);
         object_hold(boot_binary[i].object, SYS_RIGHT_READ);
     }
     boot_count = count;
     boot_fill();
+}
+
+/* Init may restart a line binary in any slot. Keep its exact Memory
+ * and selection for that line's lifetime, even on an Image cache hit.
+ * A copy or a different extent conveys no such authority. */
+int64_t bedrock_boot_program(uint32_t memory, uint64_t size) {
+    for (uint32_t i = 0; i < boot_count; i++)
+        if (boot_binary[i].program && boot_binary[i].object == memory)
+            return boot_binary[i].size == size ? (int64_t)boot_binary[i].program : SYS_E_INVALID;
+    return 0;
 }
 
 /* WORDS of a boot from the boot space: the slot alone, whose line init
@@ -1455,8 +1470,9 @@ static uint32_t start_objects(uint32_t assets, const struct cap* heap, const str
 }
 
 uint64_t bedrock_root_charge(const struct cell_spawn* d) {
-    /* A prepared Image keeps its bindings and their charge across starts. */
-    uint32_t             assets = d->entry.selected ? 0 : d->entry.assets;
+    /* A prepared Image keeps its bindings and their charge across starts.
+     * A raw boot root with a fixture scope still gets its own grants. */
+    uint32_t             assets = d->entry.program ? 0 : d->entry.assets;
     const struct object* bundle = cell_asset_charged(assets);
     return (bundle ? object_memory_charge(bundle) : 0)
          + objects_charge(start_objects(assets, d->heap, d->store));
@@ -1914,7 +1930,7 @@ static void root_install(
     struct cell* parent, struct cell* c, const struct cell_spawn* d, const struct admitted* a) {
     const struct sys_cell_spawn* s = d->root;
     share_limit_set(&c->share, a->limit);
-    if (!d->entry.selected)
+    if (!d->entry.program)
         start_adopt_assets(c, d->entry.assets);
     _Static_assert(CAP_STEP > 5, "a fresh table holds resources, both spaces and both endpoints");
     memcpy(c->spawn_root, s->spawn_root, sizeof c->spawn_root);
@@ -2117,6 +2133,18 @@ void bedrock_init_dead(void) {
  * chose 0, and when it was the last, the run ends as any run whose cells
  * have all exited. */
 static void init_ended(int64_t code) {
+    /* No further restart of a line binary. A surviving child still
+     * owns its reachable rows independently. */
+    for (uint32_t i = 0; i < boot_count; i++) {
+        if (!boot_binary[i].program)
+            continue;
+        program_release(boot_binary[i].program - 1, SYS_RIGHT_READ);
+        uint32_t memory = boot_binary[i].object;
+        object_release(memory, SYS_RIGHT_READ);
+        if (object_unheld(memory))
+            object_free(memory, NULL);
+        boot_binary[i].program = 0;
+    }
     if (boot_root_slot() >= 0) {
         root_init_ended(code);
     }
@@ -2852,6 +2880,7 @@ static void boot_bare(
         }
         boot_memory(argv[1 + i], binary, size, blocks, line_limit);
         cell_create(c, i, argv[1 + i], binary, size, blocks);
+        c->program = boot_selection(i, binary, size);
         boot_share(c, line_limit);
         c->one_writer = (flags & SYS_BINARY_ONE_WRITER) != 0;
         space_heap(c, argv[1 + i], fork_cell == i);
@@ -2907,6 +2936,7 @@ static void boot_first(const char** envp, const char** argv, uint32_t first) {
     uint32_t     blocks = cell_binary_blocks(binary, size, &flags); /* checked by the load */
     boot_memory(argv[1 + first], binary, size, blocks, room_blocks);
     cell_create(init, BEDROCK_INIT_SLOT, argv[1 + first], binary, size, blocks);
+    init->program = boot_selection(first, binary, size);
     boot_share(init, room_blocks);
     init->one_writer = !!(flags & SYS_BINARY_ONE_WRITER);
     space_heap(init, argv[1 + first], 0);
@@ -3051,6 +3081,7 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
             "first=: not with fork=, snapshot= or discard=, which name a cell of the bare form");
     }
     bedrock_cell_count = (uint32_t)(argc - 1);
+    boot_programs_load(bedrock_cell_count, first != UINT64_MAX);
     if (first == UINT64_MAX) {
         boot_bare(argv, fork_cell, snapshot_cell, discard_cell);
     } else {
@@ -3189,7 +3220,6 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
     resources_init();
     devices_open(envp);
     walk_open();
-    boot_programs_load();
     boot(envp, argc, argv);
     bedrock_start_ns = bedrock_now_ns();
 

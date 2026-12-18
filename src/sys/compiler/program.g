@@ -1,0 +1,412 @@
+-- Checked functions have dense IDs in reach order. Private names use
+-- that order so two namespaces can both define the same bare name.
+fn symbol obj ref arm64.object.File, id int -> int = {
+  if id == 1 then return arm64.object.symbol obj "cell_main"
+  var name = arr 16 byte
+  var i = name.len
+  var n = id
+  while n > 0 {
+    i = i - 1
+    name[i] = byte (48 + n % 10)
+    n = n / 10
+  }
+  name[i - 1] = 103
+  let index = arm64.object.symbol obj name[i - 1..name.len]
+  if index > 0 then obj.symbols[index].binding = -1
+  index
+}
+
+fn support obj ref arm64.object.File, p ref input.Program = {
+  use arm64.object
+  obj.trap = object.symbol obj "app_failure"
+  p.quit = object.symbol obj "app_exit"
+  if p.table.end > 0 then {
+    p.move = object.symbol obj "memmove"
+    p.clear = object.symbol obj "memset"
+    for i in layout.FIRST..p.table.types.len {
+      if layout.dynamic p.table i then {
+        p.stack = object.symbol obj "app_stack"
+        p.stackcopy = object.symbol obj "app_stack_copy"
+        p.tuple_part = object.symbol obj "app_tuple_part"
+        p.idle = object.symbol obj "app_stack_idle"
+        p.trim = object.symbol obj "app_stack_trim"
+        if p.tasks then p.claim = object.symbol obj "app_claim_push"
+        break
+      }
+    }
+  }
+  if p.builtin[input.DISPLAY_INFO] != 0 then p.builtin[input.DISPLAY_INFO] = object.symbol obj "app_display_info"
+  if p.builtin[input.DISPLAY_MAP] != 0 then p.builtin[input.DISPLAY_MAP] = object.symbol obj "app_display_map"
+  if p.builtin[input.DISPLAY_PRESENT] != 0 then p.builtin[input.DISPLAY_PRESENT] = object.symbol obj "app_display_present"
+  if p.builtin[input.DISPLAY_FRAMES] != 0 then p.builtin[input.DISPLAY_FRAMES] = object.symbol obj "app_display_frames"
+  if p.builtin[input.INPUT_WRITE] != 0 then p.builtin[input.INPUT_WRITE] = object.symbol obj "app_input_write"
+  if p.builtin[input.INSTANCE_INSPECT] != 0 then p.builtin[input.INSTANCE_INSPECT] = object.symbol obj "app_inspect"
+  if p.builtin[input.SPACE_READ] != 0 then p.builtin[input.SPACE_READ] = object.symbol obj "cell_space_read"
+  if p.builtin[input.SPACE_WRITE] != 0 then p.builtin[input.SPACE_WRITE] = object.symbol obj "cell_space_write"
+  if p.builtin[input.CACHE_READ] != 0 then p.builtin[input.CACHE_READ] = object.symbol obj "cell_cached_program"
+  if p.builtin[input.CACHE_ASSETS] != 0 then p.builtin[input.CACHE_ASSETS] = object.symbol obj "app_cached_assets"
+  if p.builtin[input.INSTANCE_OPEN_BOOT] != 0 then p.builtin[input.INSTANCE_OPEN_BOOT] = object.symbol obj "app_instance_open_boot"
+  if p.builtin[input.INSTANCE_START] != 0 then p.builtin[input.INSTANCE_START] = object.symbol obj "app_instance_start"
+  if p.builtin[input.INSTANCE_START_PROGRAM] != 0 then p.builtin[input.INSTANCE_START_PROGRAM] = object.symbol obj "app_instance_start"
+  if p.builtin[input.INSTANCE_STOP] != 0 then p.builtin[input.INSTANCE_STOP] = object.symbol obj "app_instance_stop"
+  if p.builtin[input.INSTANCE_SPACES] != 0 then p.builtin[input.INSTANCE_SPACES] = object.symbol obj "app_instance_spaces"
+  if p.builtin[input.INSTANCE_IDENTITY] != 0 then p.builtin[input.INSTANCE_IDENTITY] = object.symbol obj "app_identity"
+  if p.builtin[input.INPUT_CARET] != 0 then p.builtin[input.INPUT_CARET] = object.symbol obj "app_input_caret"
+  if p.builtin[input.INPUT_EVENTS] != 0 then p.builtin[input.INPUT_EVENTS] = object.symbol obj "app_input_events"
+  if p.builtin[input.KVTS_RESET] != 0 then p.builtin[input.KVTS_RESET] = object.symbol obj "cell_kvts_reset"
+  if p.builtin[input.KVTS_INSERT] != 0 then p.builtin[input.KVTS_INSERT] = object.symbol obj "cell_kvts_insert"
+  if p.builtin[input.KVTS_BEGIN] != 0 then p.builtin[input.KVTS_BEGIN] = object.symbol obj "cell_kvts_begin"
+  if p.builtin[input.KVTS_NEXT] != 0 then p.builtin[input.KVTS_NEXT] = object.symbol obj "cell_kvts_next"
+  if p.builtin[input.KVTS_SELECTED] != 0 then p.builtin[input.KVTS_SELECTED] = object.symbol obj "cell_kvts_selected"
+  if p.builtin[input.KVTS_PULL] != 0 then p.builtin[input.KVTS_PULL] = object.symbol obj "cell_kvts_pull"
+  if p.builtin[input.KVTS_SNAPSHOT] != 0 then p.builtin[input.KVTS_SNAPSHOT] = object.symbol obj "cell_kvts_snapshot"
+  if p.builtin[input.KVTS_FEED] != 0 then p.builtin[input.KVTS_FEED] = object.symbol obj "cell_kvts_feed"
+  if p.builtin[input.KVTS_CANCEL] != 0 then p.builtin[input.KVTS_CANCEL] = object.symbol obj "cell_kvts_cancel"
+  if p.builtin[input.REPLICA_ADAPT] != 0 then p.builtin[input.REPLICA_ADAPT] = object.symbol obj "app_replica_adapt"
+  if p.builtin[input.REPLICA_IDENTIFY] != 0 then p.builtin[input.REPLICA_IDENTIFY] = object.symbol obj "cell_replica_identify"
+  if p.builtin[input.REPLICA_RESTRICT] != 0 then p.builtin[input.REPLICA_RESTRICT] = object.symbol obj "app_replica_restrict"
+  if p.builtin[input.REPLICA_SELECTED] != 0 then p.builtin[input.REPLICA_SELECTED] = object.symbol obj "cell_replica_selected"
+  if p.builtin[input.REPLICA_UNWATCH] != 0 then p.builtin[input.REPLICA_UNWATCH] = object.symbol obj "cell_replica_unwatch"
+  if p.builtin[input.REPLICA_CHANGES] != 0 then p.builtin[input.REPLICA_CHANGES] = object.symbol obj "app_replica_changes"
+  if p.replica then {
+    p.builtin[input.REPLICA_LIMITS] = object.symbol obj "cell_replica_limits"
+    p.builtin[input.REPLICA_RETIRE] = object.symbol obj "cell_replica_retire"
+    p.builtin[input.REPLICA_OPEN] = object.symbol obj "cell_replica_open"
+    p.builtin[input.REPLICA_FLUSH] = object.symbol obj "cell_replica_flush"
+    p.builtin[input.REPLICA_READ] = object.symbol obj "cell_replica_read"
+    p.builtin[input.REPLICA_WRITE] = object.symbol obj "cell_replica_write"
+    p.builtin[input.REPLICA_PUBLISH] = object.symbol obj "app_replica_publish"
+    p.builtin[input.REPLICA_USAGE] = object.symbol obj "cell_replica_usage"
+    p.builtin[input.REPLICA_ROOT] = object.symbol obj "cell_replica_root"
+  }
+  if p.records then {
+    p.builtin[input.RECORD_MOUNT] = object.symbol obj "cell_record_mount"
+    p.builtin[input.RECORD_STAGE] = object.symbol obj "cell_record_stage"
+    p.builtin[input.RECORD_EDIT] = object.symbol obj "cell_record_edit"
+    p.builtin[input.RECORD_EDIT_READ] = object.symbol obj "cell_record_edit_read"
+    p.builtin[input.RECORD_ADOPT] = object.symbol obj "cell_record_adopt"
+    p.builtin[input.RECORD_WRITE] = object.symbol obj "cell_record_write"
+    p.builtin[input.RECORD_READ] = object.symbol obj "cell_record_read"
+    p.builtin[input.RECORD_HASH] = object.symbol obj "cell_record_hash"
+    p.builtin[input.RECORD_HASH_STEP] = object.symbol obj "cell_record_hash_step"
+    p.builtin[input.RECORD_FINISH] = object.symbol obj "cell_record_finish"
+    p.builtin[input.RECORD_PUBLISH] = p.builtin[input.RECORD_FINISH]
+    p.builtin[input.RECORD_RETRY] = object.symbol obj "cell_record_retry"
+    p.builtin[input.RECORD_DROP] = object.symbol obj "cell_record_drop"
+    p.builtin[input.RECORD_GRANT] = object.symbol obj "cell_record_grant"
+    p.builtin[input.RECORD_MAP] = object.symbol obj "cell_record_map"
+  }
+  if p.builtin[input.MAIL_OFFER] != 0 then p.builtin[input.MAIL_OFFER] = object.symbol obj "app_mail_offer"
+  p.builtin[input.WAIT_UNTIL] = object.symbol obj "app_wait_until"
+  p.builtin[input.WALLTIME] = object.symbol obj "app_walltime"
+  p.builtin[input.RANDOM] = object.symbol obj "app_random"
+  p.builtin[input.ERASE] = object.symbol obj "cell_erase"
+  for id in 1..p.count + 1 {
+    if p.functions[id].scrub then {
+      p.scrub_call = object.symbol obj (if p.tasks then "app_scrub_call" else "cell_scrub_call")
+      break
+    }
+  }
+  p.builtin[input.SHA] = object.symbol obj "sha256"
+  p.builtin[input.AES] = object.symbol obj "aes_encrypt"
+  p.builtin[input.GHASH] = object.symbol obj "ghash_multiply"
+  p.builtin[input.ENCODE] = object.symbol obj "app_encode"
+  p.builtin[input.DECODE] = object.symbol obj "app_decode"
+  p.builtin[input.MEM_CREATE] = object.symbol obj "app_mem_create"
+  p.builtin[input.MEM_SIZE] = object.symbol obj "app_mem_size"
+  p.builtin[input.MEM_READ] = object.symbol obj "app_mem_read"
+  p.builtin[input.MEM_WRITE] = object.symbol obj "app_mem_write"
+  p.builtin[input.MEM_MAP] = object.symbol obj "app_mem_map"
+  p.builtin[input.CAP_CLONE] = object.symbol obj "app_cap_clone"
+  if p.builtin[input.OBJ_NEW] != 0 then p.builtin[input.OBJ_NEW] = object.symbol obj "app_object_new"
+  if p.builtin[input.OBJ_OPEN] != 0 then p.builtin[input.OBJ_OPEN] = object.symbol obj "app_object_open"
+  if p.builtin[input.OBJ_MOVE] != 0 then p.builtin[input.OBJ_MOVE] = object.symbol obj "cell_obj_move"
+  if p.builtin[input.OBJ_REF] != 0 then p.builtin[input.OBJ_REF] = object.symbol obj "cell_obj_ref"
+  p.builtin[input.CAP_DROP] = object.symbol obj (if p.children then "app_owner_drop" else "app_cap_drop")
+  p.ready = object.symbol obj "app_root_ready"
+  p.argument = object.symbol obj (if p.direction >= 4 then "app_grants" else "app_argument")
+  p.start = object.symbol obj "app_child"
+  p.is_root = object.symbol obj "app_is_root"
+  p.forkcell = object.symbol obj "app_cell_spawn"
+  p.spawnprog = object.symbol obj "app_program"
+  p.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
+  p.newtask = object.symbol obj "app_coro_spawn"
+  p.taskarg = object.symbol obj "app_coro_arg"
+  p.taskrecord = object.symbol obj "app_task_record"
+  p.taskholder = object.symbol obj "app_task_holder"
+  p.taskpart = object.symbol obj "app_task_part"
+  p.awaitparts = object.symbol obj "app_await_parts"
+  p.builtin[input.YIELD_TASK] = object.symbol obj "app_yield"
+  p.builtin[input.WAIT_TASK] = object.symbol obj "app_await"
+  if p.builtin[input.PACKED_CHANNEL] != 0 then p.builtin[input.PACKED_CHANNEL] = object.symbol obj "app_packed_channel"
+  if p.builtin[input.RECV_PACKED] != 0 then p.builtin[input.RECV_PACKED] = object.symbol obj "app_recv_packed"
+  if p.builtin[input.SIZED_CHANNEL] != 0 then p.builtin[input.SIZED_CHANNEL] = object.symbol obj "app_sized_channel"
+  if p.builtin[input.SEND_SIZED] != 0 then p.builtin[input.SEND_SIZED] = object.symbol obj "app_send_sized"
+  if p.builtin[input.RECV_SIZED] != 0 then p.builtin[input.RECV_SIZED] = object.symbol obj "app_recv_sized"
+  p.builtin[input.ARRAY_CHANNEL] = object.symbol obj "app_array_channel"
+  p.builtin[input.FIXED_CHANNEL] = object.symbol obj "app_fixed_channel"
+  p.builtin[input.WIRE_CHANNEL] = object.symbol obj "app_wire_channel"
+  p.builtin[input.CHANNEL_PAIR] = object.symbol obj "app_channel"
+  p.builtin[input.MAIL_PREFETCH] = object.symbol obj "app_mail_prefetch"
+  p.builtin[input.MAIL_SUBMIT] = object.symbol obj "app_mail_submit"
+  p.builtin[input.MAIL_MANY] = object.symbol obj "app_mail_many"
+  p.builtin[input.MAIL_SHARE] = object.symbol obj "app_mail_share"
+  p.builtin[input.MAIL_PADDED] = object.symbol obj "app_mail_padded"
+  p.builtin[input.MAIL_VALID] = object.symbol obj "app_mail_valid"
+  p.builtin[input.RECV_PACKET] = object.symbol obj "app_recv_packet"
+  p.builtin[input.SPLIT_MAILBOX] = object.symbol obj "app_split"
+  p.builtin[input.RECV_TYPED] = object.symbol obj "app_recv_typed"
+  p.builtin[input.SEND_PACKED] = object.symbol obj "app_send_packed"
+  if p.builtin[input.SEND_ARRAY] != 0 then p.builtin[input.SEND_ARRAY] = object.symbol obj "app_send_array"
+  if p.builtin[input.RECV_ARRAY] != 0 then p.builtin[input.RECV_ARRAY] = object.symbol obj "app_recv_array"
+  p.builtin[input.SEND_BYTES] = object.symbol obj "app_send_bytes"
+  p.builtin[input.RECV_BYTES] = object.symbol obj "app_recv_bytes"
+  p.builtin[input.LEND] = object.symbol obj "app_offer"
+  p.builtin[input.WAIT_LOAN] = object.symbol obj "app_wait_loan"
+  p.builtin[input.SEND_RAW] = object.symbol obj "app_sendraw"
+  p.builtin[input.RECV_FLAT] = object.symbol obj "app_recv_flat"
+  p.builtin[input.CHECK_LINKS] = object.symbol obj "app_check_links"
+  p.builtin[input.SELECT_CELL] = object.symbol obj "app_select_cell"
+  if p.builtin[input.CLIPBOARD_OPEN] != 0 then p.builtin[input.CLIPBOARD_OPEN] = object.symbol obj "app_clipboard_open"
+  p.builtin[input.SELECT_CAP] = object.symbol obj "app_select_cap"
+  p.builtin[input.SELECT_END] = object.symbol obj "app_select_end"
+  if p.builtin[input.SELECT_SIZED] != 0 then p.builtin[input.SELECT_SIZED] = object.symbol obj "app_select_sized"
+  p.builtin[input.SELECT_RECORD] = object.symbol obj "app_select_record"
+  p.builtin[input.SELECT_ARRAY] = object.symbol obj "app_select_array"
+  p.builtin[input.POST_RECORD] = object.symbol obj "app_post_record"
+  p.builtin[input.SEND_RECORD] = object.symbol obj "app_send_record"
+  p.builtin[input.RECV_RECORD] = object.symbol obj "app_recv_record"
+  p.builtin[input.SEND_WORD] = object.symbol obj "app_send"
+  p.builtin[input.RECV_WORD] = object.symbol obj "app_recv"
+  p.builtin[input.SELECT_START] = object.symbol obj "app_select_start"
+  p.builtin[input.SELECT_TYPED] = object.symbol obj "app_select_typed"
+  p.builtin[input.SELECT_RECV] = object.symbol obj "app_select_recv"
+  p.builtin[input.SELECT_SEND] = object.symbol obj "app_select_send"
+  p.builtin[input.SELECT_UNTIL] = object.symbol obj "app_select_until"
+  p.builtin[input.SELECT_WAIT] = object.symbol obj "app_select_wait"
+  p.builtin[input.SELECT_SENT] = object.symbol obj "app_select_result"
+  p.builtin[input.SELECT_RECEIVED] = p.builtin[input.SELECT_SENT]
+  p.builtin[input.OUT] = object.symbol obj "app_write"
+  p.builtin[input.HZ] = object.symbol obj "app_hz"
+  p.builtin[input.TICKS] = object.symbol obj "app_ticks"
+  p.builtin[input.CLOCK] = object.symbol obj "app_monotime"
+  p.builtin[input.NOP] = object.symbol obj "app_nop"
+  p.builtin[input.PUSH] = object.symbol obj "app_push_nop"
+  p.builtin[input.FLUSH] = object.symbol obj "app_flush"
+  p.builtin[input.PUSHWRITE] = object.symbol obj "app_push_write"
+  p.builtin[input.ENDPRINT] = object.symbol obj "app_print_flush"
+  p.printers[input.BOOL] = object.symbol obj "app_print_bool"
+  p.printers[input.STR] = object.symbol obj "app_print_bytes"
+  p.printers[input.F64] = object.symbol obj "app_print_float"
+  p.printers[input.F32] = p.printers[input.F64]
+  let signed = object.symbol obj "app_print_int"
+  let unsigned = object.symbol obj "app_print_uint"
+  for i in 1..p.printers.len {
+    if input.signed i then p.printers[i] = signed
+    if input.unsigned i then p.printers[i] = unsigned
+  }
+}
+
+-- G forbids recursion. The sum bounds every direct call chain.
+-- Reserve 16 KiB of each 64 KiB task stack for the pinned helpers.
+-- Keep the sorted IDs in one read-only table at the start of the
+-- literal pool. The flat linker publishes these exact bytes.
+type Usage = rec
+  frame int,
+  caller int,
+  cursor int,
+  peak int,
+  task bool,
+  done bool
+
+-- The checked call graph is acyclic. Walk it in postorder, recording
+-- the largest callee path once per function. Spawn starts a fresh
+-- stack and does not add the target's frame to its caller's peak.
+-- Reserve 16 KiB for runtime calls within SYS_STACK_SIZE (1 MiB).
+-- A selected child runs below cell_main's dispatcher. All spawned
+-- tasks in a program reuse pool runs of the same whole-page size.
+fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> str = {
+  for root in 1..paths.len {
+    if paths[root].done then continue
+    var id = root
+    while id != 0 {
+      let here = ref paths[id]
+      if here.cursor == 0 then here.cursor = p.functions[id].start + 1
+      let op = input.read data here.cursor
+      if op.op == input.ENDFN then {
+        here.peak = here.peak + here.frame
+        here.done = true
+        id = here.caller
+        continue
+      }
+      if op.op == input.CALL then {
+        let target = ref paths[op.id]
+        if !target.done then {
+          if target.cursor != 0 then return "recursive native call"
+          target.caller = id
+          id = op.id
+          continue
+        }
+        if here.peak < target.peak then here.peak = target.peak
+      } else if op.op == input.SPAWN then paths[op.id].task = true
+      here.cursor = here.cursor + 1
+    }
+  }
+  var bytes = 64 * 1024
+  for i in 1..paths.len {
+    let dispatcher = if p.functions[i].child != 0 then paths[1].frame else 0
+    var need = paths[i].peak + 16 * 1024
+    if paths[i].task then {
+      let sig = ref p.functions[i]
+      let result = p.table.types[sig.result]
+      if layout.aggregate p.table sig.result && result.size > 64 then need = need + layout.round result.size 16
+      for j in 0..sig.n {
+        let ty = sig.params[j]
+        if layout.aggregate p.table ty then need = need + layout.round p.table.types[ty].size 16
+      }
+    }
+    if need + dispatcher > 1024 * 1024 then return "cell stack capacity"
+    if paths[i].task && bytes < need then bytes = layout.round need 4096
+  }
+  if p.tasks then store pool.bytes p.task_bytes bytes
+  ""
+}
+
+-- A scrub body also enters the C and assembly scrub wrappers.
+-- Private records own the default store even when there are no roots.
+fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
+  use arm64.object
+  var p = input.Program { }
+  let error = input.discover data p
+  if error.len != 0 then return error
+  for i in 1..p.count + 1 { if symbol obj i != i then return "function symbol capacity" }
+  obj.bss = p.bss
+  if p.catalog > 0 then {
+    for i in 0..18 { store obj.catalog (8 * i) (input.read data (p.catalog + i)).imm }
+    if load u16 obj.catalog 74 != u16 (if p.direction >= 4 then 1 else 4 * p.direction) then return "wrong program direction"
+    if !linker.metadata { program = obj.catalog[0..140] } then return "bad metadata"
+  }
+  if p.assets > 0 then {
+    let bytes = 32 * p.assets
+    if pool.n != 0 then return "nonempty literal pool"
+    obj.assets = bytes + 16
+    ssa.extend pool obj.assets
+    for i in 0..bytes / 8 {
+      store pool.bytes (8 * i) (input.read data (p.table.end - bytes / 8 + i)).imm
+    }
+    std.blit pool.bytes[bytes..bytes + 8] "GRNAS02\0"
+    store pool.bytes (bytes + 8) p.assets
+    if !linker.metadata { assets = pool.bytes[0..obj.assets] } then return "bad metadata"
+    pool.n = obj.assets
+    p.builtin[input.REGISTER_BLOBS] = object.symbol obj "app_assets"
+    p.builtin[input.GET_BLOB] = object.symbol obj "app_blob"
+  }
+  if p.spaces > 0 then {
+    obj.spaces = p.space_len
+    ssa.extend pool (obj.spaces + 7)
+    for i in 0..(obj.spaces + 7) / 8 {
+      store pool.bytes (pool.n + 8 * i) (input.read data (p.spaces + i)).imm
+    }
+    let spec = pool.bytes[pool.n..pool.n + obj.spaces]
+    var entries = 1
+    for i in 2..p.count + 1 { if p.functions[i].child != 0 then entries = i + 1 }
+    if !linker.access spec || int (load u32 spec 4) != entries then return "bad namespace table"
+    var reads = load u32 spec 8
+    if reads & 1 == 0 || load u32 spec 12 != 1 then return "bad namespace access"
+    p.functions[1].reads = reads
+    for i in 1..entries {
+      let row = load u32 spec (8 + i * 8)
+      let writes = load u32 spec (12 + i * 8)
+      if p.functions[i].child > input.CHILD_NAMED then {
+        if row & 1 == 0 || writes != 1 then return "bad child access"
+        p.functions[i].reads = row
+        reads = reads | row
+      } else if row != 0 || writes != 0 then return "bad child access"
+    }
+    for i in 1..p.ng + 1 {
+      if reads & u32 1 << u32 p.globals[i].space == 0 then return "unbound root"
+    }
+    pool.n = pool.n + obj.spaces
+    if p.last_bound > 0 then {
+      p.snapshot = object.symbol obj "app_snapshot_begin"
+      p.release_snapshot = object.symbol obj "app_snapshot_end"
+    }
+  }
+  obj.writer = p.records && obj.spaces == 0
+  for i in 1..p.ng + 1 {
+    let g = ref p.globals[i]
+    if g.name == 0 then continue
+    if g.schema != 0 && p.rootread == 0 then {
+      if p.records then return "private records and persistent roots need separate stores"
+      p.rootread = object.symbol obj "app_root_read"
+      p.commit = object.symbol obj (if p.children then "app_owner_commit" else "app_commit")
+      obj.writer = obj.spaces == 0
+    }
+    let index = g.name
+    let n = g.length
+    ssa.extend pool n
+    g.name = pool.n
+    for j in 0..(n + 7) / 8 {
+      store pool.bytes (pool.n + j * 8) (input.read data (index + 1 + j)).imm
+    }
+    pool.bytes[pool.n + n] = 0
+    pool.n = pool.n + n + 1
+    if g.schema != 0 then {
+      let source = g.schema
+      ssa.extend pool g.schema_len
+      g.schema = pool.n
+      for j in 0..(g.schema_len + 7) / 8 {
+        store pool.bytes (pool.n + j * 8) (input.read data (source + 1 + j)).imm
+      }
+      pool.n = pool.n + g.schema_len
+    }
+  }
+  for i in 1..p.count + 1 {
+    let sig = ref p.functions[i]
+    if sig.arg_shape != 0 then {
+      let index = sig.arg_shape
+      sig.arg_len = (input.read data index).id
+      ssa.extend pool sig.arg_len
+      sig.arg_shape = pool.n
+      for j in 0..(sig.arg_len + 7) / 8 {
+        store pool.bytes (pool.n + j * 8) (input.read data (index + 1 + j)).imm
+      }
+      pool.n = pool.n + sig.arg_len
+    }
+    if sig.stacks == 0 && sig.child == 0 then continue
+    let marker = sig.start + 1
+    let n = (input.read data marker).id
+    ssa.extend pool n
+    sig.task_name = pool.n
+    for j in 0..(n + 7) / 8 {
+      store pool.bytes (pool.n + j * 8) (input.read data (marker + 1 + j)).imm
+    }
+    pool.bytes[pool.n + n] = 0
+    pool.n = pool.n + n + 1
+  }
+  if p.tasks then {
+    ssa.extend pool 8
+    p.task_bytes = pool.n
+    pool.n = pool.n + 8
+  }
+  support obj p
+  if !holders.prepare obj p pool then return "holder layout capacity"
+  if obj.failed then return "support symbol capacity"
+  var paths = buffer Usage
+  push paths Usage { }
+  var f = ssa.Func { }
+  for i in 1..p.count + 1 {
+    let why = ssa.lower f data p pool i false
+    if why.len > 0 then {
+      print "native function " i " failed: " why "\n"
+      return why
+    }
+    if !object.add obj f i then {
+      print "native function " i " blocks " f.nb " values " f.nv " failed to encode\n"
+      return "app encoding failed"
+    }
+    let wrapper = if p.functions[i].scrub then 64 else 0
+    push paths Usage { frame = obj.frame + wrapper }
+  }
+  stacks data p paths pool
+}

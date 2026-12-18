@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-**G4.** [Install the editable desktop](running.md#boot-home-from-a-local-g-root)
-on a disposable profile. [Next steps](#the-installed-development-garden)
+**G4.** [Install the editable desktop](running.md#use-an-installed-development-desktop)
+on a separate development profile. [Next steps](#the-installed-development-garden)
 [Shipped boot contract](source.md#staging-and-boot)
 
 ## Where it stands
@@ -195,8 +195,12 @@ The [G interface](lang_plan.md#starting-a-prepared-child) borrows an
 exact Program. The [guest test](../tests/start/typed.g) covers transfer,
 refusal, repeated starts, cancellation and a surviving child.
 
-**Remaining work.** Use the same [selection](system.md#retaining-a-selection)
-for dynamic callers and host builds.
+[Bare launches](../tools/selection.py) use the checked requirements
+for each host root. The [two diamonds](../tests/start/bare.py) can bind
+different workers. Native fixtures with the same test P get separate
+self edges. An installed root refuses test inputs.
+
+**Remaining work**
 
 1. **Move dynamic callers to explicit preparation.** Start with
    [Home's opener](../src/sys/home/drawings.g). Return a live entry
@@ -208,19 +212,11 @@ for dynamic callers and host builds.
    Keep the weights outside the desktop closure. Test both configurations
    and Home replacement. Stop preparation before starting a declared child.
    Preserve explicit CLI starts by code hash as caller-requested lookups.
-2. **Prepare bare launches at build time.** Use the [same checked
-   requirements](lang_plan.md#where-to-compile) to produce a selection
-   per host root. Keep a standalone leaf convenient. Scope explicit
-   native fixture edges to one launch. Test a nested worker and two
-   roots with conflicting choices. Never augment a stored slot with
-   test inputs. Give the [AP guest](../tests/fixtures/ap-store/ap_store_guest.g)
-   an explicit test edge to the checked [native worker](../tests/apstorekvr.c).
-   Give [proggrant](../tests/proggrant.c), [owned](../tests/start/owned.c)
-   and [admission](../tests/start/admission.c) separate self edges.
-   They reuse fixed hashes for different binaries. Delete the remaining
-   catalog cache pins, indexed asset masks and retries,
-   `PROGRAM_ASSETS` and the global program array and lookup with their
-   last callers.
+2. **Replace indexed setup in init.** Move service, resource and raw
+   load fixtures that still supply numbered programs to prepared starts.
+   Keep public asset binding with init. Delete the remaining catalog
+   cache pins, indexed asset masks and retries, `PROGRAM_ASSETS` and
+   the global program array and lookup with their last callers.
 3. **Delete privileged resolution with its last caller.** Remove
    `PROGRAM_RESOLVE`, `SYS_BOOT_PROGRAM_REQUEST`, Bedrock's reply
    allocation and queue reservation, init's `target_request` handlers
@@ -300,13 +296,18 @@ Sharing source or advancing my personal branch leaves every boot choice alone.
 If I already prepared the reviewed root for RPi5-a, send its
 [exact result](sharing_plan.md#reusing-a-build-from-another-machine)
 with the request. The Pi must be able to return to it offline after
-the builder and all its cache entries disappear. Verify the first
+the builder and all its cache entries disappear. Each B covers one
+complete flat executable. The Pi can hold it contiguously even if
+the builder [shared immutable ranges](shared-code.md) with other
+programs. Reopen with those unrelated programs absent. Verify the first
 [delayed start](system.md#retaining-a-selection) after collection
 and rollback. Check the worker's actual digest and refusal of a
 sibling outside the caller's reach.
 
-**Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
-boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
+**Today.** `./run.sh dev` boots checkout binaries and bypasses the slots.
+[`./run.sh dev installed`](running.md#use-an-installed-development-desktop)
+seeds a separate profile once and reopens its selected system.
+A [verified desktop](running.md#boot-a-local-g-system)
 on confirmed current can [stage and choose a reviewed build](../tests/live-stage.py)
 while applications run. Home can [request local review](running.md#boot-a-local-g-system)
 of a commit on main. Today the operator approves preparation and selection

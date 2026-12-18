@@ -419,6 +419,7 @@ $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 	@mv $@.tmp $@
 
 include tests/quic/native.mk
+include tests/compiler/export.mk
 # Native storage fixtures run against the production modules in their own source tree.
 STORE_FIXTURES := $(wildcard tests/fixtures/ap-store/*.g tests/fixtures/fs-store/*.g)
 STORE_FIXTURE_HELPERS := $(addprefix src/tests/,blobs.g fs_client.g fs_wrap.g mldsa.g vault.g) tests/fixtures/fs-store/fs_closed_groups
@@ -532,9 +533,9 @@ $(SRC_G_APPS:%=$(B)/obj/%.c.stamp): $(SRC_TREE)
 $(G_APPS:%=$(B)/obj/%.c.stamp): $(B)/obj/%.g.c.stamp: $(APP_LANG) | $(B)/lang.ok $(FORMAT_G)
 	@echo "lang $(G_MAIN)"
 	@mkdir -p $(@D)
-	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) > $(@:.stamp=.tmp)
+	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) $@.tmp > $(@:.stamp=.tmp)
 	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
-	@touch $@
+	@mv $@.tmp $@
 
 $(G_APPS:%=$(B)/obj/%.c): %: %.stamp ;
 
@@ -592,6 +593,13 @@ $(B)/obj/cell-lang/libc.o: lang/cell/libc.c Makefile
 $(B)/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
 $(B)/elf_app/apps/source.elf: $(SOURCE_OBJS)
 $(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS)
+
+# The stamp contains the checked requirements. Publish only after a
+# successful link. Repair a missing sibling without relinking unchanged C.
+$(G_APPS:%=$(B)/%.bin): $(B)/%.bin: | $(B)/%.deps
+$(G_APPS:%=$(B)/%.deps): $(B)/%.deps: $(B)/obj/%.c.stamp $(B)/elf_app/%.elf
+	@mkdir -p $(@D)
+	@cp $< $@.tmp && mv $@.tmp $@
 
 $(APP_BINS): $(B)/%.bin: $(B)/elf_app/%.elf
 	@echo "objcopy $@"

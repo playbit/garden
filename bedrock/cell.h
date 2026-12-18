@@ -425,6 +425,9 @@ struct object* cell_asset_charged(uint32_t assets);
  * it, its bytes at *size: the object's index. Terminates Bedrock with a message
  * when the file cannot be read or does not fit below the boot info page. */
 uint32_t cell_binary_load(const char* path, uint64_t* size);
+/* Frozen host bytes before admission. Unlike a direct root, a selected
+ * worker can require namespace bindings from its eventual caller. */
+uint32_t cell_image_load(const char* path, uint64_t* size);
 /* Wake a parked slot or interrupt the borrowed task it is serving. */
 void cell_wake(struct cell* c);
 /* Wake the task's current runner and stop the task before the next turn. */

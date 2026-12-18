@@ -6,12 +6,16 @@
 -- buffers of 32 bytes, with names that fit a slice's 16 bytes and names
 -- that do not, which a copy writes behind the buffer's records. Each
 -- timed three times. Exit 0.
--- run: slice_bench: a str argument of 16 bytes: <ns> ns a call, best of 3
--- run: slice_bench: an arr byte argument of 16 bytes: <ns> ns a call, best of 3
--- run: slice_bench: ... the same at 256 and 4096 bytes
--- run: slice_bench: a copy of 10000 records with str fields, short names: <ns> ns, <ns> ns a record, best of 3
--- run: slice_bench: a copy of 10000 records with counted buffers, short names: <ns> ns, <ns> ns a record, best of 3
--- run: slice_bench: ... the same with long names
+-- run: slice_bench: a str argument of 16 bytes: <n.n> ns a call, best of 3
+-- run: slice_bench: an arr byte argument of 16 bytes: <n.n> ns a call, best of 3
+-- run: slice_bench: a str argument of 256 bytes: <n.n> ns a call, best of 3
+-- run: slice_bench: an arr byte argument of 256 bytes: <n.n> ns a call, best of 3
+-- run: slice_bench: a str argument of 4096 bytes: <n.n> ns a call, best of 3
+-- run: slice_bench: an arr byte argument of 4096 bytes: <n.n> ns a call, best of 3
+-- run: slice_bench: a copy of 10000 records with str fields, short names: <ns> ns, <n.n> ns a record, best of 3
+-- run: slice_bench: a copy of 10000 records with counted buffers, short names: <ns> ns, <n.n> ns a record, best of 3
+-- run: slice_bench: a copy of 10000 records with str fields, long names: <ns> ns, <n.n> ns a record, best of 3
+-- run: slice_bench: a copy of 10000 records with counted buffers, long names: <ns> ns, <n.n> ns a record, best of 3
 -- run: slice_bench: ok
 
 type Person = rec name str, age int, email str

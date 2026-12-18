@@ -168,6 +168,9 @@ Each demonstration should leave the current system usable.
    Compare outputs, diagnostics and guest behavior across the language
    suite. Keep the [C backend](source-build.md) as a control while
    moving optimization and native code generation into the G compiler.
+   The [native compiler plan](native_compiler_plan.md) starts with
+   `sys.runtime`, then covers SSA optimization, ARM64 code generation,
+   linking and the two native rebuilds.
    Retire the separate Linux compiler process when G can build and
    rebuild the system with equivalent checks and measured costs.
 3. **System written in G.** Replace the remaining native implementations,
@@ -278,19 +281,15 @@ code into `std` need not put it in every cell. Preserve the selected
 [runtime and executable identities](source-build.md#where-a8g-and-g2-meet)
 when different revisions run together.
 
-First count resident immutable pages already shared by starts of one
-binary. Then count additional identical pages across different binaries
-in a running desktop. Separate padding and zeros. Measure the effects of
-addresses, layout and relocations, the cost of finding and mapping matches,
-and reclamation when one user exits. Require byte equality and compatible
-permissions. Keep sharing independent of source resolution, authority and
-lifetime. Defer a shared-library ABI until measurements justify one.
-
-The [desktop census](measurements/executable-pages.md) found no equal
-pages across 16 distinct programs. The [native layout experiment](measurements/native-shared-code.md)
-found a common range by choosing placement before relocation.
-[Sharing native code](shared-code.md) describes what to preserve during
-N7 and how to test independent builds and live memory use afterward.
+Keep each executable complete and statically linked. A G namespace
+organizes source. It requires no installed library or runtime binding.
+After [N7](native_compiler_plan.md#keep-placement-separate-from-relocation),
+compare independent function placement, immutable data layout and
+eliminating redundant code [in parallel](shared-code.md#plan-after-n7).
+Measure a desktop, concurrent revisions and a dedicated device.
+Try one extra frozen range only if the estimates justify a live test.
+Require a net resident saving, independent reclamation and offline
+starts with the same [prepared selection](system.md#retaining-a-selection).
 
 ## Other deferred work
 

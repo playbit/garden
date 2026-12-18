@@ -1,5 +1,5 @@
 -- expect: ok
--- run: the display is 1280x800, period 16666666 ns
+-- run: the display is 1280x800, period 16666667 ns
 -- run: frame 1 shown
 -- The Display (lang.md 2, "The ABI, generated"): a capability that came in
 -- a message, its mode read as a record of the report's layout, a frame
@@ -16,7 +16,13 @@ type Mode = rec
   frame u64,
   shown u64
 type Shown = rec frame u64, when u64, period u64
-type Boot = rec kind u32, display opt cap Display
+-- The Display and Input slots of sys_boot_message from init.
+type Boot = rec
+  kind u32,
+  header arr 252 byte,
+  display opt cap Display,
+  input opt cap Input,
+  unused arr 96 byte
 fn main boot rchan Boot = {
   use std.display
   let shown = display.frames Shown
