@@ -330,7 +330,7 @@ on the selection so both versions can share the entry's immutable bytes.
 | Question | Answer |
 |---|---|
 | What did I choose? | Keep the exact entry source hash H alongside the prepared result for **Show Source**, declaration checks and repeat selection. |
-| What can G pass around? | A typed `prog` carries the 32-byte code hash P. Two source revisions may share P. |
+| What can G name? | A typed `prog` carries the 32-byte code hash P. Two source revisions may share P. |
 | What can I reuse? | The [default build cache](source-build.md#selecting-a-runtime) looks up P and toolchain T. A hit is a candidate for preparation. |
 | What will run? | The selected binding of each P to B, the SHA-256 of its executable bytes. [Equal P can yield different bytes](lang.md#the-two-hashes). Rebuilding or evicting a cache row cannot change a retained choice. |
 
@@ -365,7 +365,7 @@ editor written after Home shipped. Only Home needs to ask for software.
 ```mermaid
 flowchart LR
     H[Home] -->|Entry H and expected OpenFile declaration| P[Preparation service]
-    P -->|Exact local entry reference or diagnostic| H
+    P -->|cap prog OpenFile or diagnostic| H
     H -->|Prepared opener and scoped OpenFile| A[Cell admission]
     M[Music Box] -->|Encoder P and recording| A
     A -->|Start with chosen dependencies| C[Child]
@@ -383,6 +383,42 @@ reference. Missing required dependencies fail preparation. Report the
 reason to the caller, which can keep the previous program running.
 Cancellation and abandoned replies follow ordinary Channel and resource
 ownership. Preparation starts no cell of the selected program.
+
+### Program capabilities in G
+
+**G4 design, proposed G interface.** Home receives an opener prepared
+for the drawing it selected. It can use the same opener twice with
+independent file grants. Each child can outlive the opener handle.
+
+```g
+fn open editor cap prog OpenFile, first OpenFile, second OpenFile -> opt cell, opt cell = {
+  let a = spawn prog editor first
+  let b = spawn prog editor second
+  drop editor
+  return a, b
+}
+```
+
+| Value | Meaning | Ownership |
+|---|---|---|
+| `prog T` or `prog0` | Code identity within the caller's selection | Copy, encode and store 32 bytes |
+| `cap prog T` or `cap prog0` | One exact prepared entry | Own one eight-byte local handle. Move it through a Channel or drop it |
+| `cell` | One admitted execution | Observe completion or drop to stop it |
+
+`spawn prog` borrows the target in place through admission. Success and
+refusal both leave it usable. The argument moves as usual. A single
+handle cannot also move in the argument. The child takes its own hold
+before the caller can release the entry. Repeated starts need no clone.
+
+The handle names the entry directly. Omit a second code hash and a
+selection search for this case. Check any requested identity when
+binding the preparation reply to the approved result. Keep H separately
+for **Show Source**. A matching argument type alone cannot establish
+which application the person chose.
+
+Only a live local owner can pass the capability. Never encode it into a
+session, boot record or remote request. Reopen the retained choice on
+the receiving instance. [Compiler and transfer checks](lang_plan.md#starting-a-prepared-child)
 
 ## Executable lifetime
 
