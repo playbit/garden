@@ -19,10 +19,13 @@ Require identical bytes across repeated builds by the **same** compiler.
 | Which optimizations pay? | N4 compares each pass with the unoptimized native page. |
 | Can we stop generating C for apps? | N5–N6 run Hello, the language suite and Home against the existing cell objects. |
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
-| Can we maintain Garden locally? | N8 rebuilds the system in G and recovers from a failed trial on hardware. |
+| Can the native backend build itself? | N8.0 reproduces the compiler executable from frozen checked input. |
+| Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
+| Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler, recover on hardware and retire the worker. |
 
 **Implemented through N7 in a test image.** The installed compiler
-still uses C and LLVM. N8 starts with the front end.
+still uses C and LLVM. N8 starts by running a natively built compiler
+before changing how it reads and checks source.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
 optimizes runtime SSA and generates ARM64 code for both runtime and app
@@ -558,40 +561,184 @@ record physical Pi results when available.
 
 ### N8. Rebuild in G and retire the worker
 
-The native backend alone leaves the checker in C. Migrate reading,
-resolution, checking, specialization, placement and coroutine analysis
-to G against immutable snapshots. Start this independent work once N0
-defines the inputs. Preserve source hashes, diagnostic sites and the
-[stored-data contract](store.md). Delete the temporary checked-input
-exchange when its last caller moves.
+Run the same rebuild experiment twice. At N8.0 the C checker supplies
+the compiler's checked functions once. At N8.6 each native rebuild
+starts from the same immutable G source and performs every check itself.
 
-1. Build the G compiler with the working compiler. Have that result
-   build the same G compiler, then repeat with the new result. Pin
-   the source closure, target, options, layout and runtime. Require
-   identical executable bytes from the two native rebuilds and matching
-   suite results and diagnostics at every stage.
-2. On physical hardware, with no host or remote builder, rebuild the
-   compiler, runtime and system from source. Coordinate the remaining
-   native code with [Bedrock's G work](bedrock_plan.md). Account for
-   every prebuilt object. A successful app build using prebuilt C
-   objects proves only the app path.
-3. Boot the trial, edit and run a program, then fail a trial in which
-   neither candidate compiler nor Bedrock works. Recover the old
-   compiler and readable sources, rebuild and verify the user's saved
-   work. Keep a verified repair path throughout.
+```mermaid
+flowchart LR
+    S["Frozen input per experiment"] --> A["Seed compiler"]
+    S --> B["Native compiler 1"]
+    S --> C["Native compiler 2"]
+    A -->|builds| B
+    B -->|rebuilds| C
+    C -->|rebuilds| D["Native compiler 3"]
+    C --> E{"Same executable bytes?"}
+    D --> E
+```
 
-**Pass when** D6 and the cost checks below hold on the installed
-system. In a separate removal change, repeat the offline exercise
-without the worker, its SDK or its grants. Confirm zero dependencies
-on those files and services in the image manifest and build trace.
-Retire the C control and superseded tests with their final callers.
-List remaining host or kernel build dependencies separately before
-claiming the entire checkout can build without LLVM.
+Pin the source closure, target features, options, layout, runtime and
+ordered support objects. Run each stage in a fresh cell with a read-only
+input and a reply Channel. Bypass executable reuse and record which
+compiler actually ran. Compare the complete flat bytes of compilers 2
+and 3, including the header and trailer. Keep the working compiler
+and a compatible source reader available throughout. The candidate
+has no cache writer, installation authority or access to the mutable
+Source graph.
+
+#### N8.0. Bootstrap the native backend
+
+Today the [test build](../tests/compiler/source.mk) compiles the
+[G driver](../src/tests/compiler/guest.g) through C and links it into
+Source. Run the driver as an ordinary G program. Give the seed and
+both rebuilds the same checked driver input, including the backend and
+linker it reaches. Keep the C exporter outside the rebuild loop.
+
+**Pass when** compilers 2 and 3 are byte-identical and all three native
+compilers produce identical outputs or diagnostics for the stock and
+edited runtime, Hello, Sketch, Home, representative services and N7's
+malformed and over-limit inputs. Trace zero guest LLVM jobs during the
+rebuilds. Record elapsed time, peak memory, executable size and every
+prebuilt input. Account separately for Source and the C checker.
+
+#### N8.1. Read and parse a frozen snapshot
+
+Source supplies canonical definitions, their logical names and bound
+references from one [immutable closure](source.md#sharing-source-by-hash).
+Implement the reader, lexer and parser in G. Start with the three
+`sys.runtime` functions and the existing byte-copy edit. Then add Hello,
+a generic function and the remaining language fixtures. Exercise raw
+source text as well as stored definitions so malformed edits reach the
+parser. Use the C implementation as the comparison for each increment.
+
+**Pass when** valid fixtures agree on syntax, source locations and
+canonical round trips. Syntax errors agree on the first diagnostic
+and site. Reject truncated snapshots and inputs beyond the existing
+size and nesting limits with a diagnostic and zero executable bytes.
+
+#### N8.2. Resolve names and reproduce source identity
+
+Resolve each reference against the supplied snapshot. Recompute
+[text and source hashes](source.md#3-identity-text-code-and-source-hashes)
+and check the supplied bindings as [the graph reader](../lang/graph.c)
+does. Keep nominal declaration identity distinct from structural types.
+
+**Pass when** bindings and hashes match the control across the pinned
+tree, cycles, aliases and two revisions of the same name. Reject a
+missing reference or a well-formed definition bound to the wrong
+revision. A comment edit changes the referenced source identity.
+Carry that case into N8.3 to check its effect on `sourceof`.
+
+#### N8.3. Check types, specialize and derive requirements
+
+Check the chosen root and its reachable definitions. Instantiate generic
+functions and compare concrete instances by their bindings and code
+hashes, allowing traversal IDs to differ. Derive direct requirements
+before emission. Use [program_requirements](../lang/check.c) as the
+reference for both the host and Source. Have the [native test
+probe](../tests/compiler/export.c) use it too, so deduplication occurs
+before the test driver sees the rows.
+
+**Pass when** the G checker agrees on accepted programs, type errors and
+sites, concrete instances, program hashes, structural boot hashes,
+persistent schema identities and ordered assets. A comment on a bound
+declaration changes a `sourceof` consumer's code hash while an ordinary
+`prog` reference stays stable. A child named inside a reachable helper
+adds one direct requirement. A received Program adds none. Deduplicate
+by kind and digest, preserving the distinction between code P and
+pinned content B even when their bytes coincide.
+
+#### N8.4. Place values and check ownership and suspension
+
+Move stack placement, borrow and move checks, cleanup and coroutine
+analysis into G. Include the [late validation](../tests/compiler/late.c)
+that currently uses C emitter state. Feed the existing SSA builder
+from G first for `sys.runtime`. Repeat the edited runtime and rollback
+test before extending the path to applications.
+
+**Pass when** both checkers agree on refusals, diagnostic sites,
+stack limits and suspension points. Compare observable transfers,
+cleanup, persistence and restart behavior against N6. Run all four
+C/native pairings for [typed starts](../tests/start/typed.g) and
+[explicit preparation](../tests/compiler/preparation.py). Cover a suspended argument,
+refusal, cancellation, an abandoned reply and a delayed worker start
+after collection. The target stays borrowed and each argument moves once.
+
+#### N8.5. Compile the full corpus from G source
+
+Pass checked functions and their concrete instance identities directly
+to SSA construction in G. Reuse scratch storage between functions.
+Keep `N0G2` private to differential tests during migration. Track peak
+usage for the compiler and the largest applications, including Home
+drawings. Avoid adding snapshot or syntax data to the bounded stream.
+Delete the exchange and exporter with their last callers.
+
+**Pass when** the candidate builds every positive case in the pinned
+N6/N7 corpus from source with zero C checker, exporter, emitter or LLVM
+invocations and zero unsupported operations. Preserve negative diagnostics,
+run the recorded scenarios and report check-only, linked and executed
+counts separately. Repeat Mac and web qualification. Preserve the
+[flat link](#keep-placement-separate-from-relocation), unmodified
+instruction templates, symbolic references and checked requirements.
+Inventory the remaining C and assembly support objects separately.
+
+#### N8.6. Rebuild the compiler from source
+
+Use the working compiler to build the complete G compiler. Repeat the
+N8.0 experiment from its frozen source closure. Include the reader,
+checker and all analyses in every rebuild. Change one compiler function
+and repeat with a test that observes the change, for example a different
+instruction sequence for a constant with the same computed value.
+
+**Pass when** for each revision compilers 2 and 3 have identical complete
+executable bytes. Each stage passes the same language and execution
+suite with matching diagnostics. Verify the expected change in generated
+code and restore the original inputs to reproduce the original bytes.
+Publish build traces, stage sizes, times and memory peaks.
+
+#### N8.7. Qualify the installed development compiler
+
+First compare candidate builds beside the installed compiler on identical
+snapshots. Keep preparation, verification, cache lookup and installation
+outside the compiler. Require separate review of the trusted integration
+and the [switch criteria](#measurements-and-decision-to-switch) before
+changing the default. Bind the selected compiler and support inputs to
+the toolchain identity. Exercise a miss on change and zero jobs on a
+verified repeat.
+
+**Pass when** an installed development Garden can edit, build, run,
+restart and roll back offline. Recover from a broken candidate compiler
+using the previous compiler and source reader. Rebuild the edited program
+and reopen saved work under the [stored-data contract](store.md).
+Keep an appliance able to start its prepared selection without a compiler.
+
+#### N8.8. Prove foundation recovery and retire the worker
+
+Coordinate [Bedrock's G work](bedrock_plan.md#track-c-the-core-in-g)
+with [D6](lang_plan.md#what-d5-and-d6-must-prove). On physical hardware
+without a host or remote builder, rebuild the compiler, runtime, Bedrock
+and installed system from source. Account for every prebuilt object.
+Boot the trial, edit and run a program, then try a revision in which
+neither the candidate compiler nor Bedrock works. Exercise the
+[foundation recovery path](machines_plan.md#upgrading-a-foundation)
+even when the candidate cannot start a cell.
+
+**Pass when** the device restores the working foundation, reads the
+sources, rebuilds locally and verifies the user's saved work. Once D6
+and the cost checks hold, remove the Linux worker, its startup handshake,
+SDK and grants in a separate change. Repeat the offline rebuild and
+recovery exercise. Require zero dependencies on the removed components
+in both the image manifest and build trace. Retire the C control and
+superseded tests with their final callers. List remaining host and
+kernel build dependencies separately.
 
 ## Measurements and decision to switch
 
 Record the control at N0. Compare the runtime at N4, app builds at
-N6 and the complete guest path at N7. Historical
+N6 and the complete guest path at N7. At N8.0 establish a bootstrap
+baseline. Repeat at N8.6 and N8.7 including snapshot loading, parsing,
+resolution, checking and specialization. Report peak memory for the
+whole build alongside the compiler child's own peak. Historical
 [worker sizes](measurements/guest-compiler-size.md) and [browser
 timings](measurements/web-compiler-wait.md) identify costs to measure.
 They are from different builds and cannot establish a speedup here.
