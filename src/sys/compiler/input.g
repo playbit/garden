@@ -430,7 +430,7 @@ fn boundary s ref Check, op Op -> bool = {
   let top = s.scopes[s.depth]
   if op.op == LOOP || op.op == INLINE then {
     s.depth = s.depth + 1
-    s.scopes[s.depth] = Scope { op.op, UNIT, s.height, s.last, false }
+    s.scopes[s.depth] = Scope { op.op, op.ty, s.height, s.last, false }
     return true
   }
   if op.op == TEST then {
@@ -448,7 +448,9 @@ fn boundary s ref Check, op Op -> bool = {
   }
   if s.depth == 0 then return false
   if op.op == ENDINLINE then {
-    if top.kind != INLINE || s.height != top.height then return false
+    if top.kind != INLINE then return false
+    if !top.stopped && top.ty != UNIT && !pop s top.ty then return false
+    if s.height != top.height then return false
   } else if op.op == ENDLOOP then {
     if top.kind != TEST || s.height != top.height then return false
   } else if op.op == ENDFOR then {
@@ -464,7 +466,7 @@ fn boundary s ref Check, op Op -> bool = {
     s.scopes[s.depth].stopped = false
   } else {
     s.depth = s.depth - 1
-    if top.kind == ELSE && top.ty != UNIT then {
+    if (top.kind == ELSE || top.kind == INLINE) && top.ty != UNIT then {
       s.stack[s.height] = top.ty
       s.height = s.height + 1
     }
@@ -622,8 +624,11 @@ fn operation s ref Check, x Op, p ref Program -> bool = {
   if op == STACK_IDLE then return p.general && ty == UNIT && x.imm > 0 && x.imm <= p.functions[s.entry].stacks / 256
   if op == TUPLE_COPY then return p.general && backs p s.entry ty x.imm && s.height > s.scopes[s.depth].height && s.stack[s.height - 1] == ty
   if op == LEAVE then {
-    if !p.general || ty != UNIT then return false
-    for i in 1..s.depth + 1 { if s.scopes[i].kind == INLINE then return true }
+    if !p.general then return false
+    for i in 0..s.depth {
+      let scope = s.scopes[s.depth - i]
+      if scope.kind == INLINE then return scope.ty == ty && (ty == UNIT || pop s ty)
+    }
     return false
   }
   if op == BREAK || op == CONTINUE then {
@@ -1063,7 +1068,7 @@ fn validate data str, p ref Program -> str = {
       s.entry = 0
       done = done + 1
     } else if p.functions[s.entry].imported then return "import with body" else if op >= IF && op <= ENDFOR || p.general && (op >= LOOP && op <= ENDLOOP || op == INLINE || op == ENDINLINE) then {
-      if op != IF && op != FOR && x.ty != UNIT then return "bad end type"
+      if op != IF && op != FOR && op != INLINE && x.ty != UNIT then return "bad end type"
       if !boundary s x then return "bad control structure"
       if op == FOR then {
         if id <= s.last then return "bad induction id"

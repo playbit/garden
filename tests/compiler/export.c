@@ -295,7 +295,7 @@ struct writer {
     struct closure             blocks[LOCALS + 1];
     uint32_t                   inline_depth;
     bool                       return_from;
-    bool                       inline_unit;
+    uint32_t                   inline_result;
     uint32_t                   inline_floor;
     uint32_t                   held[LOCALS + 1];
     uint32_t                   loop_mark;
@@ -811,12 +811,10 @@ static bool retain(struct writer* w, const struct node* e, uint32_t id) {
     enum kind t = w->declared[id];
     if (t == CAP) {
         w->held[id] = id;
-        return !w->inline_depth || w->inline_unit;
+        return true;
     }
     if (!w->program || t < AGGREGATE || t == UNSUPPORTED || !has_handle(w->st, w->types[t]))
         return true;
-    if (w->inline_depth && !w->inline_unit)
-        return false;
     bool fresh = !w->held[id];
     if (fresh) {
         if (w->ids == LOCALS)
@@ -2268,9 +2266,9 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
     if (!captured)
         result = type_subst(ck, result, gn->bindings);
     uint32_t code = captured ? source : nodes[source].c;
-    bool     unit = w->inline_unit;
+    uint32_t outer_result = w->inline_result;
     uint32_t floor = w->inline_floor;
-    w->inline_unit = result == TY_UNIT;
+    w->inline_result = result;
     /* Captured slots remain owned by their lexical frame. Parameters
      * belong to this invocation and leave with its local bindings. */
     w->inline_floor = captured ? captured->depth : 0;
@@ -2290,13 +2288,13 @@ static bool inline_call(struct writer* w, uint32_t n, uint32_t g, const struct c
             || (!type_is_reference(ck, types[count]) && !retain(w, &nodes[param], w->ids)))
             return false;
     }
-    if ((w->inline_unit && !record(w, &nodes[n], INLINE_SCOPE, UNIT, 0, 0))
+    if (!record(w, &nodes[n], INLINE_SCOPE, wire_type(w, result), 0, 0)
         || !(
             nodes[code].kind == N_BLOCK ? block(w, code, result, 0) : branch_value(w, code, result))
         || (ck->ntype[code] != TY_NEVER && !release(w, &nodes[n], w->inline_floor))
-        || (w->inline_unit && !record(w, &nodes[n], END_INLINE, UNIT, 0, 0)))
+        || !record(w, &nodes[n], END_INLINE, UNIT, 0, 0))
         return false;
-    w->inline_unit = unit;
+    w->inline_result = outer_result;
     w->inline_floor = floor;
     w->instance = saved;
     w->caller = frame.parent;
@@ -2634,7 +2632,7 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
         /* An early local return in a one-armed if makes the remaining
          * statements its else arm. This gives both paths the callback's
          * result type, including any implicit conversions. */
-        if (result && nodes[s].kind == N_IF && !nodes[s].c && nodes[s].next) {
+        if (!w->inline_depth && result && nodes[s].kind == N_IF && !nodes[s].c && nodes[s].next) {
             uint32_t yes = nodes[s].b;
             bool     nested = nodes[yes].kind == N_BLOCK;
             uint32_t tail = nested ? nodes[yes].b : yes;
@@ -2670,7 +2668,7 @@ static bool block(struct writer* w, uint32_t n, uint32_t result, uint32_t dest) 
             if (!place_value(w, s, dest) || !transfer(w, s))
                 return false;
         } else if (result && !nodes[s].next) {
-            if (nodes[s].kind == N_RETURN && !nodes[s].b) {
+            if (!w->inline_depth && nodes[s].kind == N_RETURN && !nodes[s].b) {
                 if (nodes[s].a && !branch_value(w, nodes[s].a, result))
                     return false;
             } else if (!branch_value(w, s, result))
@@ -3445,9 +3443,13 @@ static bool emit_expression(struct writer* w, uint32_t n) {
             w->depth = mark;
             return record(w, e, END_IF, UNIT, 0, 0);
         case N_RETURN:
-            if (w->inline_depth && w->inline_unit && !e->a && !e->b)
-                return release(w, e, w->inline_floor) && record(w, e, LEAVE_INLINE, UNIT, 0, 0);
-            if (w->inline_depth && (!e->b || !w->return_from))
+            if (w->inline_depth && !e->b) {
+                uint32_t t = w->inline_result;
+                return (e->a ? branch_value(w, e->a, t) : t == TY_UNIT)
+                    && release(w, e, w->inline_floor)
+                    && record(w, e, LEAVE_INLINE, wire_type(w, t), 0, 0);
+            }
+            if (w->inline_depth && !w->return_from)
                 return false;
             return (!e->a || (value(w, e->a, w->result, false) && transfer(w, e->a)))
                 && release_all(w, e)

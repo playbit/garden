@@ -346,6 +346,21 @@ fn incomingpath f ref Func, s ref Builder, saved ref Path, other ref Path = {
   }
 }
 
+-- Merge each local return with earlier returns and the final fallthrough.
+-- A result follows the same predecessor order as memory and the live slots.
+fn inlinepath f ref Func, s ref Builder, frame ref Frame = {
+  let current = s.path.current
+  let both = frame.breaks.current != 0 && current != 0
+  incomingpath f s frame.saved frame.breaks
+  if current != 0 && frame.ty != input.UNIT then {
+    let value = take s
+    let extra = s.extra[s.count]
+    frame.result = if both then phi f s frame.result value else value
+    frame.second = if both && extra != 0 then phi f s frame.second extra else extra
+  }
+  s.count = frame.depth
+}
+
 fn escape f ref Func, s ref Builder, op int -> bool = {
   let leave = op != input.CONTINUE
   for i in 0..s.top {
@@ -353,7 +368,7 @@ fn escape f ref Func, s ref Builder, op int -> bool = {
     if op == input.LEAVE then {
       if !frame.inlined then continue
     } else if frame.header == 0 then continue
-    if leave then incomingpath f s frame.saved frame.breaks else incomingpath f s frame.saved frame.continues
+    if op == input.LEAVE then inlinepath f s frame else if leave then incomingpath f s frame.saved frame.breaks else incomingpath f s frame.saved frame.continues
     finish f s JUMP 0 0 0
     if leave then frame.breaks = s.path else frame.continues = s.path
     s.path.current = 0
@@ -765,6 +780,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if s.path.current != 0 then {
         if k == input.INLINE then {
           frame.inlined = true
+          frame.ty = op.ty
+          frame.depth = s.count
           frame.saved = s.path
         } else if k == input.IF then branch f s frame op.ty else if k == input.LOOP then loophead f s frame 0 else {
           let hi = take s
@@ -780,7 +797,10 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if s.top == 0 then return "control underflow"
       let frame = ref s.frames[s.top - 1]
       if frame.saved.current != 0 then {
-        if k == input.ENDINLINE then incomingpath f s frame.saved frame.breaks else if k == input.ELSE then other f s frame else if k == input.ENDIF then join f s frame else endfor f s frame
+        if k == input.ENDINLINE then {
+          inlinepath f s frame
+          if s.path.current != 0 && frame.ty != input.UNIT then putwide s frame.result frame.second
+        } else if k == input.ELSE then other f s frame else if k == input.ENDIF then join f s frame else endfor f s frame
       }
       if k != input.ELSE then s.top = s.top - 1
     } else if s.path.current == 0 then continue else if k == input.LITERAL then put s (emit f s { op = CONST, ty = op.ty, imm = op.imm }) else if k == input.LOCAL then {

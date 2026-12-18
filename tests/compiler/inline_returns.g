@@ -9,6 +9,19 @@ fn first n int, visit (fn int) = {
   }
 }
 
+type Pair = rec n int, ok bool
+fn find tx wchan int, n int, test (fn int -> bool) -> Pair = {
+  let copytx = clone tx
+  drop copytx
+  for i in 0..n {
+    if test i then {
+      if i == 0 then return Pair { 0, true }
+      return Pair { i, true }
+    }
+  }
+  Pair { n, false }
+}
+
 fn echo n int, callback (fn) -> int = { callback (); n }
 fn enter body (fn) = { body () }
 fn escape tx wchan int -> int = {
@@ -21,6 +34,13 @@ fn escape tx wchan int -> int = {
 }
 
 fn main = {
+  let tx0, rx0 = channel int
+  let a = find (clone tx0) 3 { it == 0 }
+  let b = find (clone tx0) 3 { it == 2 }
+  let c = find (clone tx0) 3 { it == 4 }
+  drop tx0
+  if recv rx0 then panic "unexpected"
+  assert a.ok && a.n == 0 && b.ok && b.n == 2 && !c.ok && c.n == 3
   var ignored = 0
   enter { echo 19 { ignored = ignored + 1 } }
   assert ignored == 1
