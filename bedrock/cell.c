@@ -3679,6 +3679,12 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
         ram_access(c, e);
         return;
     }
+    /* A scan can fault on the next block and win the lock again
+     * before a woken peer runs. Give a waiter a turn while the task
+     * is stopped, before choosing a window or granting its frame. */
+    bedrock_batch_break();
+    if (c->stopping)
+        return;
     enum space_access r = e->is_write ? space_store(c, e->addr) : space_load(c, e->addr);
     switch (r) {
         case SPACE_ACCESS_AGAIN:      return;

@@ -175,34 +175,24 @@ for ordinary launches and [installed roots](#separating-the-root-from-the-founda
 Capacity should depend on live resources and the size of a selection,
 independent of how many programs have run since boot.
 
-1. **Prepare one selection.** [Staging](https://github.com/playbit/garden/pull/425)
-   resolves authenticated [direct edges](../apps/source.c) once into
-   the [flat table](system.md#prepared-programs). Validate
-   index bounds, kinds, exact content, runtime, asset bindings and one
-   B per P within this selection. Reject incomplete choices and conflicts.
-   For eager loading recover P from verified G trailers and keep the
-   lookup in memory. Exercise self references, two programs that name
-   each other and a diamond with a shared worker. Bound work by unique
-   entries and edges. Keep the experiments' limits and encodings out of
-   the ABI. Audit P-only lookups before allowing different B for the
-   same P in concurrent selections.
-2. **Hand off a live entry.** Use an internal reference to the selection
-   and entry, separate from the image Memory. Start with verified resident
-   dependencies. Count owners per entry. Revisit reachability only at
-   first acquisition and last release of each entry. Reuse live images and selections
-   without rereading, copying or sealing them again. Account for backing,
-   metadata, private assets and mappings. Preserve the charge while another
-   owner remains. Move managed starts and their descendants together.
-   Replace [init's publication copy](../apps/init.c) and the second
-   global lookup with admission from the reference.
-3. **Start a child in one operation.** In [child admission](../bedrock/cell.c)
-   look up bare P only within the caller's reachable entries. For
-   `cap prog T` or `cap prog0`, borrow the exact entry directly. Remove
-   the redundant P and scan on that path. Check the structural argument
-   hash in both cases. Absence is final. [Test](lang_plan.md#starting-a-prepared-child)
+**In place.** [Staging](../apps/init_build.h) and
+[managed starts](source-build.md#where-a8g-and-g2-meet) resolve checked
+requirements to direct indexes. Bedrock can borrow a Program for a
+[child](../bedrock/program.c) or an [independent root](../bedrock/cell.c).
+The handle alone selects the entry. Supply the structural argument hash
+and leave the code field zero. Bare P lookup for selected callers is
+limited to reachable entries. [Live ownership](system.md#executable-lifetime)
+already handles a surviving child and different workers under identical
+entry bytes. Boot still publishes programs and v3 drops the indexes.
+
+**Remaining work.** The G interface, durable selection and host build
+can proceed independently. Use the same [selection](system.md#retaining-a-selection)
+for all three.
+
+1. **Expose the borrowed entry in G.** [Test](lang_plan.md#starting-a-prepared-child)
    two starts, a refusal followed by success, transfer, an abandoned
    reply and a surviving child after the caller drops the handle.
-4. **Move dynamic callers to explicit preparation.** Start with
+2. **Move dynamic callers to explicit preparation.** Start with
    [Home's opener](../src/sys/home/drawings.g). Return a live entry
    from checked preparation instead of converting H to P and searching
    again. Keep the service out of the transfer of the file grant.
@@ -212,36 +202,35 @@ independent of how many programs have run since boot.
    Keep the weights outside the desktop closure. Test both configurations
    and Home replacement. Stop preparation before starting a declared child.
    Preserve explicit CLI starts by code hash as caller-requested lookups.
-5. **Move boot and bare tests.** [Independent admission](../bedrock/cell.c)
-   borrows a Program and checks the argument type. The entry supplies
-   image, size and asset bindings. Its owner keeps the backing charge.
-   The starter supplies Instance WRITE, budget, label, descendant key,
-   Spaces and fresh grants. Preserve [refusal and readiness](system.md#two-ways-to-start-a-program).
-   Move ordinary G starts to `cap prog T` or `cap prog0` as callers convert.
-   Keep raw Memory for native and bootstrap requirements.
+3. **Retain the checked graph.** Store [direct indexes](measurements/prepared-programs.md#where-the-direct-edges-could-live)
+   in a versioned selection. Keep the flat executable and its trailer
+   unchanged. Bind the complete table, including count, order, row kinds,
+   direct sets and exact digests, to the approved build. Keep the packed
+   asset catalog outside the program graph. Start with the existing
+   direct masks. Keep the 16-pair v3 limit distinct from the live
+   64-entry limit. The [study](measurements/prepared-programs.md)
+   compares logical sizes. Choose the encoding after measuring actual
+   reads, writes and cold verification. Keep P alongside B while the
+   [collector](../apps/init.c) uses P to preserve authenticated
+   service records. Reconsider deriving P
+   from verified trailers once those users move.
 
-   **Recover exact edges before migrating boot.** [Version 3](store.md#the-boot-space)
-   binds ordered P and B pairs. Root, A, B can describe two siblings
-   with or without A also naming B. Order, boot types and asset manifests
-   cannot distinguish them. Never infer edges, give every row every
-   target or depend on evictable build rows. Keep v2 and v3 recovery
-   with the slot's own Bedrock and first cell, including offline return,
-   attempts, confirmation and previous bindings. Leave v3 padding zero.
+   Preserve [v2 and v3](store.md#the-boot-space) recovery with the slot's
+   own Bedrock and first cell, including attempts, confirmation and
+   previous bindings. Leave v3 padding zero. The same ordered pairs
+   Root, A, B fit two siblings with or without A also naming B. Never
+   infer those edges or consult an evictable build row to recover them.
+   Exercise both graphs, self and mutual references and a diamond.
+   Refuse altered edges even when all rows remain reachable. Reject
+   missing, duplicate, conflicting, mistyped, out-of-range or unreachable
+   entries before starting. Prove offline return with archived owners
+   before changing the production writer.
 
-   Compare [two representations](measurements/prepared-programs.md#where-the-direct-edges-could-live)
-   of the same [checker output for C and native emission](https://github.com/playbit/garden/blob/5c483124cde67cbf5dead53a260a3f59c7aa6a9b/docs/native_compiler_plan.md#L395-L418).
-   Checked direct code and content requirements covered by B could also
-   serve bare binaries. Distinguish an empty list from a missing one and
-   check agreement with compiler edges at staging. Alternatively bind
-   typed direct indexes into a versioned selection. This keeps B stable
-   and requires separate inputs for bare starts. Both must reject missing,
-   mistyped, conflicting and unreachable rows, including in cyclic graphs.
-   Coordinate the metadata boundary with the native compiler before
-   changing the trailer. Measure real image and transfer sizes, cold
-   verification, worker replacement and the cost of rebuilding with the
-   native compiler. A cheap rebuild during preparation cannot be required
-   for offline rollback.
-
+4. **Open a retained root.** Reuse the [Image and Program operations](source-build.md#where-a8g-and-g2-meet)
+   on the approved rows without running the build resolver. The starter
+   supplies Instance WRITE, budget, label, descendant key, Spaces and
+   fresh grants. Preserve [refusal and readiness](system.md#two-ways-to-start-a-program)
+   and raw Memory starts for native and bootstrap callers.
    Have [G bootstrap](../src/sys/bootstrap.g) and [C init](../apps/init.c)
    open checked Images once, validating each binding. Start each independent
    service with only its reachable entries, remapped root first. Drop
@@ -251,7 +240,12 @@ independent of how many programs have run since boot.
    digest and private compiler grant checks. Ordinary spawn needs no
    serving first cell, compiler or network.
 
-   Scope bare inputs to their own launch. Give the [AP guest](../tests/fixtures/ap-store/ap_store_guest.g)
+5. **Prepare bare launches at build time.** Use the [same checked
+   requirements](lang_plan.md#where-to-compile) to produce a selection
+   per host root. Keep a standalone leaf convenient. Scope explicit
+   native fixture edges to one launch. Test a nested worker and two
+   roots with conflicting choices. Never augment a stored slot with
+   test inputs. Give the [AP guest](../tests/fixtures/ap-store/ap_store_guest.g)
    an explicit test edge to the checked [native worker](../tests/apstorekvr.c).
    Give [proggrant](../tests/proggrant.c), [owned](../tests/start/owned.c)
    and [admission](../tests/start/admission.c) separate self edges.
@@ -267,8 +261,9 @@ independent of how many programs have run since boot.
    staging and build requests. [Global exits](cells_plan.md#23-retire-global-exit-reporting)
    can retire independently.
 
-**Collection.** Trace retained selections by exact content, including
-runtime and asset edges. Live resident holds can survive eviction of
+**Collection.** Mark every digest in a saved selection directly, plus
+its runtime and asset backing. No walk of child edges is needed for a
+complete saved table. Live resident holds can survive eviction of
 the build rows. Remove the [publication mirror](../apps/init_build.h)
 and its marking rule as those owners move. Keep marks for ordinary
 pins and legacy readers. Before deferring image loads, prove the
@@ -337,7 +332,10 @@ Sharing source or advancing my personal branch leaves every boot choice alone.
 If I already prepared the reviewed root for RPi5-a, send its
 [exact result](sharing_plan.md#reusing-a-build-from-another-machine)
 with the request. The Pi must be able to return to it offline after
-the builder and all its cache entries disappear.
+the builder and all its cache entries disappear. Verify the first
+[delayed start](system.md#retaining-a-selection) after collection
+and rollback. Check the worker's actual digest and refusal of a
+sibling outside the caller's reach.
 
 **Today.** The [development profile](running.md#keep-a-development-garden-on-this-mac)
 boots checkout binaries and bypasses the slots. A [verified desktop](running.md#boot-a-local-g-system)
@@ -443,8 +441,10 @@ separate approval.
    G root on two compatible foundations. Move the Bedrock dependency
    from ordinary G declarations into checked preparation. Preserve the
    native Source pin and independent checks for privileged recipients.
-2. Retain H and the [same selection](#retiring-the-executable-catalog)
-   used for ordinary start. Keep confirmed, next and previous choices
+2. Once offline boot uses the [same selection](#retiring-the-executable-catalog)
+   as ordinary start, store that immutable result independently of the
+   foundation. Refer to it from each approved choice alongside H.
+   Keep confirmed, next and previous choices
    and the attempt count with their foundation. A candidate survives
    review and collection until selected or abandoned. Recheck approval
    against the complete result even when the entry image is unchanged.

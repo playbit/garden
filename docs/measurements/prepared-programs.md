@@ -99,8 +99,8 @@ integrity framing, alignment, transfer granularity and any savings from
 reusing literals already present in the image. In particular it does
 not measure new binaries or a new slot writer. Embedding could make bare
 loading simpler. Indexes allow opening the graph before reading the
-binaries and preserve existing B values. The [G4 comparison](../source_plan.md#retiring-the-executable-catalog)
-remains open.
+binaries and preserve existing B values. [G4](../source_plan.md#retiring-the-executable-catalog)
+chose indexes in the selection. The on-disk encoding remains open.
 
 ## Surviving child
 

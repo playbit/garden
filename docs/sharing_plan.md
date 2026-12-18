@@ -149,8 +149,11 @@ copy calls for retry or a new decision. Never silently substitute a
 different build of H.
 
 **Check who vouches for the build.** Check H, entry declaration, P,
-target ABI, toolchain, recipe, runtime and exact dependencies against
-the request. The owner can retain approval of an exact result received
+target ABI, toolchain, recipe, runtime and the [complete selection](system.md#retaining-a-selection)
+against the request. Carry the ordered rows, kinds and direct indexes
+with their exact digests. The receiver can reuse every image and still
+need to check a different graph. Keep local handles and grants on the
+receiving instance. The owner can retain approval of an exact result received
 through an authenticated operation. For later independent recipients,
 try evidence from an authorized builder using [Space authority](spaces.md#membership-and-removal).
 A byte digest alone cannot establish the source association. Permission
@@ -182,8 +185,10 @@ cover the cost of a changed leaf and two exact results for one source.
 **Next check.** Open both results concurrently on one receiver using
 [selection-local admission](source_plan.md#retiring-the-executable-catalog).
 The entry bytes, all P values and toolchain agree. Verify each worker's
-actual digest since both can return the same answer. Collect, stop the
-sender and storage, then start a delayed export. Release one choice and
+actual digest since both can return the same answer. Change just one
+index under the original approval and require refusal before admission.
+Collect, stop the sender and storage, reopen locally without compiler
+rows and start a delayed export. Release one choice and
 repeat on the survivor. Interrupt an update and refuse an incomplete
 or stale choice without disturbing either running version.
 
