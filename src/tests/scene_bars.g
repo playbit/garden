@@ -52,6 +52,8 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- the clip's corners are shown: five ticks of 10 ms into a tenth of a
 -- second from 40 to none they are 20.
 -- A shorter listing puts the same zero offsets as before the wheel.
+-- At the least size that shows two bars, a single corner of 16
+-- must leave a visible thumb beside the other bar's strip.
 -- With only the radius reserved, the wide thumb's outer edge at
 -- x = 798.5 ran through the top right corner of this group.
 -- Where the shoulders meet, the two turns share the available side.
@@ -118,6 +120,12 @@ fn geometry = {
     put { id = 1, kind = scene.Group, x = 10, y = 20, w = 336, h = 100, radii = radii, flags = scene.NODE_SCROLL, contentw = 1008, contenth = 100 }
     r = store.rail i 1 false 1
     assert r.place == (if c == 3 then f32 17 else 4) && store.snap (r.start + r.span) 1 == (if c == 2 then f32 319 else 332)
+    put { id = 1, kind = scene.Group, w = 100, h = 32, radii = radii, flags = scene.NODE_SCROLL, contentw = 300, contenth = 300 }
+    r = store.rail i 0 false 1
+    assert r.thumb >= 5 && (c != 1 || r.place == 12 && r.thumb == 5)
+    put { id = 1, kind = scene.Group, w = 32, h = 100, radii = radii, flags = scene.NODE_SCROLL, contentw = 300, contenth = 300 }
+    r = store.rail i 1 false 1
+    assert r.thumb >= 5 && (c != 3 || r.place == 12 && r.thumb == 5)
   }
   put { id = 1, kind = scene.Group, w = 800, h = 800, radii = scene.round 300, flags = scene.NODE_SCROLL, contenth = 8000 }
   r = store.rail i 0 true 1
