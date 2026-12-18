@@ -511,7 +511,13 @@ The runtime reserves the range at startup and submits `ASSET_PAGE` through
 the fault slot on a read. When bit 62 is also set, the endpoint serves an
 installed range. At the first use of the constant, the runtime requests
 offset zero and binds the range and its first verified Space together.
-An unavailable first chunk leaves that cell’s slice empty. Without filesystem service, and for its bootstrap dependencies,
+An unavailable first chunk leaves that cell’s slice empty.
+A managed Image can mix an installed range with a retained local
+payload. In that case init binds a frozen copy of the manifest's
+catalog as object zero alongside its scoped pager channels. Only
+init can bind private Memory. It must own and fund the sole handle
+with READ and DELEGATE, with no writers or nested bindings. The
+reader gets only READ. Without filesystem service, and for its bootstrap dependencies,
 these particular declarations yield empty slices. [Remote paging](file_system.md#first-touch-of-a-public-range)
 A table has at most 60 objects. Init then freezes
 the table, and Bedrock holds the objects while the table lives.

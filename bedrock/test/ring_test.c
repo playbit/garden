@@ -4876,6 +4876,39 @@ static void blob_table_bound(void) {
     CHECK(mail_op(0, bind) == SYS_E_INVALID);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = send }) == 0);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = recv }) == 0);
+    /* A retained catalog needs init, delegation, one holder and no
+     * bindings. A table cannot name another bound table. */
+    uint32_t catalog = made(object_create_memory(IMAGE, 0, &a->share));
+    uint64_t bytes = give(a, catalog, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    uint64_t alias = give(a, catalog, SYS_RIGHT_READ);
+    bind.c = put(a, &bytes, sizeof bytes);
+    struct cell* prior = bedrock_init_cell;
+    bedrock_init_cell = a;
+    CHECK(mail_op(0, bind) == SYS_E_RIGHTS);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = alias }) == 0);
+    bedrock_init_cell = NULL;
+    CHECK(mail_op(0, bind) == SYS_E_RIGHTS);
+    bedrock_init_cell = a;
+    uint32_t outer = made(object_create_memory(IMAGE, 0, &a->share));
+    bind.b = give(a, outer, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE);
+    CHECK(mail_op(0, bind) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bytes }) == 0);
+    uint64_t nested = give(a, outer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = bind.b }) == 0);
+    bind.b = ours;
+    bind.c = put(a, &nested, sizeof nested);
+    CHECK(mail_op(0, bind) == SYS_E_RIGHTS);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = nested }) == 0);
+    CHECK(!m.objects[outer].kind && !m.objects[catalog].kind);
+    for (uint32_t i = 0; i < 2; i++) {
+        uint32_t obj = made(object_create_memory(IMAGE, 0, &a->share));
+        uint32_t rights = i ? SYS_RIGHT_DELEGATE | SYS_RIGHT_WRITE : SYS_RIGHT_DUPLICATE;
+        uint64_t deny = give(a, obj, SYS_RIGHT_READ | rights);
+        bind.c = put(a, &deny, sizeof deny);
+        CHECK(mail_op(0, bind) == SYS_E_RIGHTS);
+        CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = deny }) == 0);
+    }
+    bedrock_init_cell = prior;
     bind.d = 2;
     bind.c = put(a, handles, sizeof handles);
     CHECK(mail_op(0, bind) == 0 && m.objects[space].holds == 3);
