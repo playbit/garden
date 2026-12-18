@@ -13,3 +13,7 @@ type R10 = rec a R9, b R9
 fn main input rchan R10 = drop input
 fn quiet same rchan R10 = { drop same }
 fn standalone out wchan R10 = drop out
+fn send_program p opt cap prog wchan R10 = { }
+fn read_program p opt cap prog rchan R10 = { }
+fn no_input p cap prog0 = drop p
+fn bytes p cap prog arr byte = drop p

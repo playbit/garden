@@ -445,8 +445,8 @@ ownership. Preparation starts no cell of the selected program.
 
 ### Program capabilities in G
 
-**G4 design, proposed G interface.** Home receives an opener prepared
-for the drawing it selected. It can use the same opener twice with
+[G program capabilities](lang.md#cells) let a launcher receive an opener
+prepared for a selected drawing. It can use the same opener twice with
 independent file grants. Each child can outlive the opener handle.
 
 ```g

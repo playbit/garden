@@ -84,14 +84,14 @@ enum {
 /* A type's byte, by the checker's kind. 0: no type is hashed as that kind. */
 enum { HT_NAMED = 15 }; /* a rec or an enum: a reference to its definition */
 static const uint8_t type_byte[TY_KIND_COUNT] = {
-    [TY_UNIT] = 1,        [TY_NEVER] = 2,  [TY_INT] = 3,   [TY_BYTE] = 4,   [TY_FLOAT] = 5,
-    [TY_BOOL] = 6,        [TY_I8] = 7,     [TY_I16] = 8,   [TY_I32] = 9,    [TY_U16] = 10,
-    [TY_U32] = 11,        [TY_U64] = 12,   [TY_F32] = 13,  [TY_CELL] = 14,  [TY_REC] = HT_NAMED,
-    [TY_ENUM] = HT_NAMED, [TY_FIX] = 16,   [TY_ARR] = 17,  [TY_BOUND] = 18, [TY_VEC] = 19,
-    [TY_VIEW] = 20,       [TY_REF] = 21,   [TY_LINK] = 22, [TY_OPT] = 23,   [TY_PACKED] = 24,
-    [TY_WCHAN] = 25,      [TY_RCHAN] = 26, [TY_TASK] = 27, [TY_CAP] = 28,   [TY_FN] = 29,
-    [TY_TUPLE] = 30,      [TY_RANGE] = 31, [TY_VAR] = 32,  [TY_PROG] = 33,  [TY_SLICE] = 34,
-    [TY_OBJ] = 35,        [TY_OPEN] = 36,
+    [TY_UNIT] = 1,        [TY_NEVER] = 2,  [TY_INT] = 3,      [TY_BYTE] = 4,   [TY_FLOAT] = 5,
+    [TY_BOOL] = 6,        [TY_I8] = 7,     [TY_I16] = 8,      [TY_I32] = 9,    [TY_U16] = 10,
+    [TY_U32] = 11,        [TY_U64] = 12,   [TY_F32] = 13,     [TY_CELL] = 14,  [TY_REC] = HT_NAMED,
+    [TY_ENUM] = HT_NAMED, [TY_FIX] = 16,   [TY_ARR] = 17,     [TY_BOUND] = 18, [TY_VEC] = 19,
+    [TY_VIEW] = 20,       [TY_REF] = 21,   [TY_LINK] = 22,    [TY_OPT] = 23,   [TY_PACKED] = 24,
+    [TY_WCHAN] = 25,      [TY_RCHAN] = 26, [TY_TASK] = 27,    [TY_CAP] = 28,   [TY_FN] = 29,
+    [TY_TUPLE] = 30,      [TY_RANGE] = 31, [TY_VAR] = 32,     [TY_PROG] = 33,  [TY_SLICE] = 34,
+    [TY_OBJ] = 35,        [TY_OPEN] = 36,  [TY_PROGRAM] = 37,
 };
 
 /* A capability kind's byte, after cap's. */
@@ -298,6 +298,7 @@ static void type_body(struct hasher* h, uint32_t t) {
             else
                 put_ref(h, def_node(x->a));
             break;
+        case TY_PROGRAM:
         case TY_PROG:
             if (h->boot_fields)
                 put_type(h, x->a);
@@ -449,6 +450,12 @@ static uint32_t put_words(struct hasher* h, uint32_t t, int write) {
                 put_ref(h, def_node(x->a));
             }
             return 1;
+        case TY_PROGRAM:
+            if (write) {
+                put_word(h, "cap");
+                put_word(h, x->a == TY_UNIT ? "prog0" : "prog");
+            }
+            return x->a == TY_UNIT ? 2 : 2 + put_words(h, x->a, write);
         case TY_CAP:
             if (cap_word(x->a) == NULL) {
                 internal(h, "a capability of no kind's word");

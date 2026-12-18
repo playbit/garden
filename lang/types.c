@@ -48,8 +48,9 @@ static int kind_has_elem(uint8_t kind) {
         case TY_LIST:
         case TY_OPEN:
         case TY_OBJ:
-        case TY_PROG:   return 1;
-        default:        return 0;
+        case TY_PROGRAM:
+        case TY_PROG:    return 1;
+        default:         return 0;
     }
 }
 
@@ -259,9 +260,10 @@ int type_is_handle(const struct checker* ck, uint32_t t) {
         case TY_RCHAN:
         case TY_TASK:
         case TY_CAP:
+        case TY_PROGRAM:
         case TY_OPEN:
-        case TY_CELL:  return 1;
-        default:       return 0;
+        case TY_CELL:    return 1;
+        default:         return 0;
     }
 }
 
@@ -361,11 +363,7 @@ uint8_t type_counted(uint8_t kind) {
  * known by their words; lib.Memory is a definition of lib and no kind. */
 uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
     if (ck->u->toks[tok].qual) {
-        check_error(
-            ck,
-            5,
-            "UnknownType",
-            "cap takes Memory, Channel, Mailbox, Any, Display, Input, Clipboard or Space");
+        check_error(ck, 5, "UnknownType", "cap takes a capability kind, prog T or prog0");
         return TY_ERR;
     }
     if (tok_is(ck, tok, "Memory")) {
@@ -391,22 +389,14 @@ uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
     if (tok_is(ck, tok, "Input")) {
         return type_new(ck, TY_CAP, CAP_INPUT, 0);
     }
-    check_error(
-        ck,
-        5,
-        "UnknownType",
-        "cap takes Memory, Channel, Mailbox, Any, Display, Input, Clipboard or Space");
+    check_error(ck, 5, "UnknownType", "cap takes a capability kind, prog T or prog0");
     return TY_ERR;
 }
 
 static uint32_t cap_of_name(struct checker* ck, uint32_t n) {
     const struct node* t = &ck->u->nodes[n];
     if (t->kind != N_TNAME) {
-        check_error(
-            ck,
-            5,
-            "UnknownType",
-            "cap takes Memory, Channel, Mailbox, Any, Display, Input, Clipboard or Space");
+        check_error(ck, 5, "UnknownType", "cap takes a capability kind, prog T or prog0");
         return TY_ERR;
     }
     return resolve_cap_name(ck, t->tok);
@@ -616,6 +606,11 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
         case N_TCON: {
             uint8_t k = con_of_word(ck, t->tok);
             if (k == TY_CAP) {
+                const struct node* arg = &ck->u->nodes[t->a];
+                if (arg->kind == N_TCON && tok_is(ck, arg->tok, "prog"))
+                    return type_new(ck, TY_PROGRAM, resolve_type(ck, arg->a), 0);
+                if (arg->kind == N_TPRIM && tok_is(ck, arg->tok, "prog0"))
+                    return type_new(ck, TY_PROGRAM, TY_UNIT, 0);
                 return cap_of_name(ck, t->a);
             }
             uint32_t elem = resolve_type(ck, t->a);
@@ -881,6 +876,10 @@ static int unify_exact(struct checker* ck, uint32_t pat, uint32_t actual, uint32
         return 0;
     }
     switch (p->kind) {
+        case TY_PROGRAM:
+        case TY_PROG:
+            /* A parameterless entry has no argument type to infer. */
+            return a->a != TY_UNIT && unify_exact(ck, p->a, a->a, bindings);
         case TY_REC:
         case TY_ENUM:
             /* a pattern in a pattern: the instance of the same generic type */
@@ -973,10 +972,12 @@ static int unify(
         case TY_RCHAN:
         case TY_TASK:
         case TY_OPEN:
-        case TY_OBJ:
-        case TY_PROG:  return a->kind == p->kind && unify_exact(ck, p->a, a->a, bindings);
+        case TY_OBJ:     return a->kind == p->kind && unify_exact(ck, p->a, a->a, bindings);
+        case TY_PROGRAM:
+        case TY_PROG:
+            return a->kind == p->kind && a->a != TY_UNIT && unify_exact(ck, p->a, a->a, bindings);
         case TY_REC:
-        case TY_ENUM:  {
+        case TY_ENUM: {
             /* A generic type's name before arguments with a variable among
              * them: an instance of that type, argument for argument, each
              * itself, as an element is: a Box Px is no Box int. */
@@ -1154,12 +1155,12 @@ static void tw_list(struct checker* ck, struct tw* w, uint32_t l, uint32_t depth
 
 static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth) {
     static const char* const con_names[TY_KIND_COUNT] = {
-        [TY_ARR] = "arr ",       [TY_VEC] = "buffer ",  [TY_VIEW] = "view ",
-        [TY_REF] = "ref ",       [TY_LINK] = "link ",   [TY_OPT] = "opt ",
-        [TY_PACKED] = "packed ", [TY_WCHAN] = "wchan ", [TY_RCHAN] = "rchan ",
-        [TY_TASK] = "task ",     [TY_FIX] = "arr ",     [TY_BOUND] = "buffer ",
-        [TY_OBJ] = "obj ",       [TY_OPEN] = "opened ", [TY_PROG] = "prog ",
-        [TY_SLICE] = "slice ",
+        [TY_ARR] = "arr ",       [TY_VEC] = "buffer ",       [TY_VIEW] = "view ",
+        [TY_REF] = "ref ",       [TY_LINK] = "link ",        [TY_OPT] = "opt ",
+        [TY_PACKED] = "packed ", [TY_WCHAN] = "wchan ",      [TY_RCHAN] = "rchan ",
+        [TY_TASK] = "task ",     [TY_FIX] = "arr ",          [TY_BOUND] = "buffer ",
+        [TY_OBJ] = "obj ",       [TY_OPEN] = "opened ",      [TY_PROG] = "prog ",
+        [TY_SLICE] = "slice ",   [TY_PROGRAM] = "cap prog ",
     };
     const struct type* ty = &ck->types[t];
     if (depth > PARSE_DEPTH_MAX) {
@@ -1223,9 +1224,10 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         case TY_TASK:
         case TY_OPEN:
         case TY_OBJ:
+        case TY_PROGRAM:
         case TY_PROG:
-            if (ty->kind == TY_PROG && ty->a == TY_UNIT) {
-                tw_puts(w, "prog0");
+            if ((ty->kind == TY_PROG || ty->kind == TY_PROGRAM) && ty->a == TY_UNIT) {
+                tw_puts(w, ty->kind == TY_PROGRAM ? "cap prog0" : "prog0");
                 break;
             }
             tw_puts(w, con_names[ty->kind]);
