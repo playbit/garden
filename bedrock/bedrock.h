@@ -94,6 +94,7 @@ bool table_live(const uint64_t table[2]);
  * parent's key and the word (bedrock/space.c, space_table_id), its Space
  * object charged to the parent's share. */
 struct cell_spawn {
+    uint64_t*                    retry; /* machine memory shortage before any transfer */
     const struct sys_cell_spawn* root;
     uint32_t                     binary;
     uint32_t                     assets;

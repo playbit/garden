@@ -501,7 +501,7 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
         return SYS_E_FULL; /* an entry for its Cell object */
     uint64_t bytes;        /* with the cell, the objects that come to its share */
     if (cell_ram_start_room(blocks, &c->share, NULL, limit, bedrock_root_charge(d), &bytes) < 0
-        || !room_has(bytes, ROOM_CELL))
+        || !room_try(bytes + BEDROCK_CELL_RAM, ROOM_CELL, d->retry))
         return SYS_E_FULL;
     int64_t r = slot_thread(c);
     if (r < 0)
@@ -577,7 +577,7 @@ int64_t bedrock_cell_spawn(struct cell* parent, const struct cell_spawn* d) {
             objects_charge(1),
             &bytes)
             < 0
-        || !room_has(bytes, ROOM_CELL))
+        || !room_try(bytes + BEDROCK_CELL_RAM, ROOM_CELL, d->retry))
         return SYS_E_FULL;
     struct cell* c = bedrock_cell((uint64_t)index);
     int64_t      r = slot_thread(c);
@@ -1296,6 +1296,12 @@ void print_i64(int64_t fd, int64_t v) {
 void print_hex(int64_t fd, uint64_t v) {
     (void)fd;
     (void)v;
+}
+
+void room_recover(struct cell* c, uint64_t bytes) {
+    CHECK(bedrock_locked() && !c->stopping && bytes);
+    cell_handoff_off();
+    bedrock_batch_break();
 }
 
 uint64_t room_up_to(uint64_t least, uint64_t bytes, enum room_use use) {
@@ -5204,11 +5210,12 @@ static void ram_trace(void) {
     struct sys_slot alias = { .op = SYS_OP_STACK_MAP, .a = SYS_DATA_STACK_VA, .b = last, .c = 2 };
     trace_fault(1, SYS_BOOT_BLOCK_IPA - 1, true, false);
     CHECK(c->ram_next == SYS_RAM_UNIT_STEP && mail_op(1, alias) == SYS_E_BOUNDS);
+    host_pressure = true; /* retry the first RAM extension */
     for (uint32_t u = SYS_RAM_UNIT_STEP; u < end; u++) {
         uint64_t va = SYS_CELL_RAM_IPA + sys_ram_unit_offset(u);
         uint64_t off = sys_ram_unit_size(u) - 1 - next() * SYS_PAGE_SIZE;
         trace_fault(1, va + off, next() & 1, false);
-        CHECK(c->ram_next == u + 1 && c->share.ram == c->ram_blocks);
+        CHECK(!host_pressure && c->ram_next == u + 1 && c->share.ram == c->ram_blocks);
     }
     if (end == SYS_RAM_UNITS) {
         const struct grant* tail = grant_at(1, SYS_CELL_RAM_IPA + sys_ram_unit_offset(end - 1));
@@ -5417,11 +5424,13 @@ static void completion_trace(int64_t code, bool ready, bool full, bool move) {
     }
     int64_t space = space_paid(owner, SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER);
     struct sys_attachment loan = { (uint64_t)space, SYS_RIGHT_SAME, SYS_CAP_LEND };
-    int64_t               h = mail_op(
+    /* Retry with a pending loan. The parent must be charged just once. */
+    host_pressure = true;
+    int64_t h = mail_op(
         0,
         (struct sys_slot){
             .op = SYS_OP_CELL_FORK, .a = 1, .d = put(owner, &loan, sizeof loan), .e = 1 });
-    CHECK(h > 0 && child->state == CELL_RUNNABLE);
+    CHECK(!host_pressure && h > 0 && child->state == CELL_RUNNABLE);
     uint64_t incarnation = child->incarnation;
     if (ready)
         CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CELL_READY }) == 0);
@@ -7401,6 +7410,31 @@ static void final_output_order(bool init) {
 #endif
 
 #ifndef RING_FUZZ
+/* Use the slot the first attempt picked while admission gives up
+ * the lock. The retry has to find a different one. */
+static void take_slot(void) {
+    if (host_pressure)
+        return; /* the unlock to run the cell */
+    host_unlocked = NULL;
+    bedrock_lock();
+    cell_wake(boot_cell(2));
+    bedrock_unlock();
+}
+
+static void memory_pressure(void) {
+    host_pressure = true;
+    int64_t h = mail_op(0, (struct sys_slot){ .op = SYS_OP_MEM_CREATE, .a = SYS_BLOCK_SIZE });
+    CHECK(!host_pressure && h > 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h }) == 0);
+    host_unlocked = take_slot;
+    host_pressure = true;
+    h = mail_op(0, (struct sys_slot){ .op = SYS_OP_CELL_FORK, .a = 1 });
+    CHECK(!host_unlocked && !host_pressure && h > 0);
+    const struct cap* k = cap_lookup(&bedrock_cell(0)->caps, (uint64_t)h, SYS_OBJ_CELL);
+    CHECK(k && object_at(k->object)->cell == 3);
+    audit();
+}
+
 /* Saturate both senders and leave all rendezvous readers stalled. An
  * independent buffered Channel must still work in both directions, even
  * if the machine would refuse the very next allocation. */
@@ -7474,6 +7508,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_end();
     run_start(bytes, size, seed);
     if (seed == 1) {
+        memory_pressure();
+        world_end();
+        run_start(bytes, size, seed);
         io_pressure();
         world_end();
         run_start(bytes, size, seed);

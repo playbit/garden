@@ -997,7 +997,7 @@ static int64_t op_panic(struct cell* c, const struct sys_slot* s) {
  * memory (cell_share, cell_ram_limit), and a capability to it with READ and WRITE
  * (docs/m1.md 2.3). The slot in the table is looked for first: an object made with no
  * slot for its capability would have no holder, and nothing would free it. */
-static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
+static int64_t op_mem_create(struct cell* c, const struct sys_slot* s, uint64_t* retry) {
     if ((s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
@@ -1008,7 +1008,7 @@ static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
-    int64_t object = object_create_memory(s->a, c->charged, cell_share(c));
+    int64_t object = object_try_memory(s->a, c->charged, cell_share(c), retry);
     if (object < 0) {
         return object;
     }
@@ -1494,7 +1494,7 @@ static int64_t op_program_resolve(struct cell* c, const struct sys_slot* s) {
  * first message the payload and the handles as MSG_SEND takes them, named
  * by the word at f when f is not 0; the handles leave this table for the
  * new cell's, and the Cell capability comes back. */
-static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
+static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s, uint64_t* retry) {
     if (s->c > SYS_MSG_MAX) {
         return SYS_E_INVALID;
     }
@@ -1536,6 +1536,7 @@ static int64_t op_cell_fork(struct cell* c, const struct sys_slot* s) {
     uint32_t cost = attachments_cost(sent, caps, (uint64_t)n);
     share_pay(cell_share(c), cost); /* read_handles found the room */
     struct cell_spawn d = {
+        .retry = retry,
         .entry = { .runtime = c->vm.runtime,
                    .index = s->a,
                    .bindings = s->flags,
@@ -2247,7 +2248,7 @@ static int64_t spawn_argument(
  * private binary check and any move (bedrock_cell_spawn). Then the Cell handle,
  * before a transfer can deliver into the caller, the endpoints out of its
  * table, and the two out fields, in the range checked writable above. */
-static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
+static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s, uint64_t* retry) {
     if (s->b != sizeof(struct sys_cell_spawn) || !!s->c != !!s->d || s->e || s->f) {
         return SYS_E_INVALID;
     }
@@ -2297,6 +2298,7 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
+    d.retry = retry;
     uint32_t cost = d.root ? 0 : attachments_cost(sent, caps, d.ncaps);
     share_pay(cell_share(c), cost);
     int64_t object = bedrock_cell_spawn(c, &d);
@@ -2651,7 +2653,7 @@ static void mappings_back(struct cell* c, const struct ahead* a) {
 /* CAP_DROP, MSG_SEND and CELL_FORK, each between the two, for a cell that
  * has such a mapping (dispatch): most have none, and their ops are
  * served as they always were, with no handle looked up twice. */
-static int64_t op_leaving(struct cell* c, const struct sys_slot* s) {
+static int64_t op_leaving(struct cell* c, const struct sys_slot* s, uint64_t* retry) {
     struct ahead a;
     mappings_ahead(c, s, &a);
     if (c->stopping) {
@@ -2660,7 +2662,7 @@ static int64_t op_leaving(struct cell* c, const struct sys_slot* s) {
     int64_t r;
     switch (s->op) {
         case SYS_OP_MSG_SEND:  r = op_msg_send(c, s); break;
-        case SYS_OP_CELL_FORK: r = op_cell_fork(c, s); break;
+        case SYS_OP_CELL_FORK: r = op_cell_fork(c, s, retry); break;
         case SYS_OP_CAP_DROP:  r = op_cap_drop(c, s); break;
         default:               bedrock_die("bug: an op that takes no capability out of a table");
     }
@@ -2716,6 +2718,31 @@ static int64_t disk_admission(struct cell* c, const struct sys_slot* s) {
     }
 }
 
+/* Unwind the whole op before reclaiming: attachment charges repaid,
+ * grants restored, no slot selected. Recheck rights and shares after
+ * the break. A second shortage is a real refusal. */
+static int64_t memory_admission(struct cell* c, const struct sys_slot* s) {
+    uint64_t retry = 0;
+    uint64_t incarnation = c->incarnation;
+    for (unsigned attempt = 0; attempt < 2; attempt++) {
+        int64_t r;
+        switch (s->op) {
+            case SYS_OP_MEM_CREATE: r = op_mem_create(c, s, &retry); break;
+            case SYS_OP_CELL_SPAWN: r = op_cell_spawn(c, s, &retry); break;
+            case SYS_OP_CELL_FORK:
+                r = maps_large(c) ? op_leaving(c, s, &retry) : op_cell_fork(c, s, &retry);
+                break;
+            default: bedrock_die("bug: unexpected memory admission op");
+        }
+        if (r != SYS_E_FULL || !retry || attempt || c->stopping)
+            return r;
+        room_recover(c, retry);
+        if (c->incarnation != incarnation || c->stopping)
+            return SYS_E_INVALID;
+    }
+    bedrock_die("bug: repeated memory admission");
+}
+
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
     if (s->flags != 0 && s->op != SYS_OP_SPACE_PREPARE && s->op != SYS_OP_SPACE_CREATE
         && s->op != SYS_OP_SPACE_GROW && s->op != SYS_OP_COMMIT && s->op != SYS_OP_MSG_SEND
@@ -2766,20 +2793,20 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
                 return SYS_E_INVALID;
             }
             return op_panic(c, s);
-        case SYS_OP_MEM_CREATE:       return op_mem_create(c, s);
-        case SYS_OP_MEM_COPY:         return op_mem_copy(c, s);
-        case SYS_OP_MEM_MAP:          return op_mem_map(c, s);
-        case SYS_OP_CLIPBOARD_OPEN:   return clipboard_open(c, s);
-        case SYS_OP_CHANNEL_CREATE:   return op_channel_create(c, s);
-        case SYS_OP_MSG_SEND:         return maps_large(c) ? op_leaving(c, s) : op_msg_send(c, s);
-        case SYS_OP_MSG_RECV:         return op_msg_recv(c, s);
-        case SYS_OP_MSG_WITHDRAW:     return op_msg_withdraw(c, s);
-        case SYS_OP_CAP_CLONE:        return op_cap_clone(c, s);
-        case SYS_OP_CELL_SPAWN:       return op_cell_spawn(c, s);
-        case SYS_OP_CELL_FORK:        return maps_large(c) ? op_leaving(c, s) : op_cell_fork(c, s);
-        case SYS_OP_CELL_READY:       return op_cell_ready(c, s);
-        case SYS_OP_CELL_TAKE:        return op_cell_take(c, s);
-        case SYS_OP_CAP_DROP:         return maps_large(c) ? op_leaving(c, s) : op_cap_drop(c, s);
+        case SYS_OP_MEM_CREATE:
+        case SYS_OP_CELL_FORK:
+        case SYS_OP_CELL_SPAWN:     return memory_admission(c, s);
+        case SYS_OP_MEM_COPY:       return op_mem_copy(c, s);
+        case SYS_OP_MEM_MAP:        return op_mem_map(c, s);
+        case SYS_OP_CLIPBOARD_OPEN: return clipboard_open(c, s);
+        case SYS_OP_CHANNEL_CREATE: return op_channel_create(c, s);
+        case SYS_OP_MSG_SEND:     return maps_large(c) ? op_leaving(c, s, NULL) : op_msg_send(c, s);
+        case SYS_OP_MSG_RECV:     return op_msg_recv(c, s);
+        case SYS_OP_MSG_WITHDRAW: return op_msg_withdraw(c, s);
+        case SYS_OP_CAP_CLONE:    return op_cap_clone(c, s);
+        case SYS_OP_CELL_READY:   return op_cell_ready(c, s);
+        case SYS_OP_CELL_TAKE:    return op_cell_take(c, s);
+        case SYS_OP_CAP_DROP:     return maps_large(c) ? op_leaving(c, s, NULL) : op_cap_drop(c, s);
         case SYS_OP_SPACE_CREATE:
         case SYS_OP_SPACE_GROW:
         case SYS_OP_SPACE_DISCARD:    return disk_admission(c, s);
@@ -3528,10 +3555,24 @@ static void ram_access(struct cell* c, const struct vm_exit* e) {
         ram_refuse(c, e, ram_past_share);
         return;
     }
-    if (!room_has(size, ROOM_RAM)) {
-        ram_refusals.room++;
-        ram_refuse(c, e, "the machine has no room for a unit more");
-        return;
+    uint64_t retry = 0;
+    if (!room_try(size, ROOM_RAM, &retry)) {
+        uint64_t incarnation = c->incarnation;
+        if (retry)
+            room_recover(c, retry);
+        if (c->incarnation != incarnation || c->stopping)
+            return;
+        share = cell_share(c);
+        if (!cell_share_fits(share, share_limit(share), size)) {
+            ram_refusals.share++;
+            ram_refuse(c, e, ram_past_share);
+            return;
+        }
+        if (!retry || !room_try(size, ROOM_RAM, &retry)) {
+            ram_refusals.room++;
+            ram_refuse(c, e, "the machine has no room for a unit more");
+            return;
+        }
     }
     uint8_t* host = ram_unit_memory(c, u);
     if (host == NULL) {

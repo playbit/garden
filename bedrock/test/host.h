@@ -15,7 +15,9 @@ extern void (*host_printed)(const char*);
 /* Refuse the refusable call this many calls from now, as a host short of
  * memory would; 0 refuses none. host_refused counts one such call. */
 extern uint32_t host_refuse;
-bool            host_refused(void);
+/* Request one recovery at a restartable memory check. */
+extern bool host_pressure;
+bool        host_refused(void);
 /* Called wherever the core asks whether it holds the lock, which is at
  * every change of a table or a queue: where a test has the other cells'
  * tasks write the memory they share with Bedrock. NULL for none. */
