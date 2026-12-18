@@ -1,5 +1,7 @@
 -- run: device: inspected cell and input rights
 -- A first cell gets a separate reader and writer for the same Input.
+type Assets = rec memory opt cap Memory
+
 fn main events rchan std.instance.Boot = {
   use std.instance
   var packet = arr 240 byte
@@ -31,6 +33,20 @@ fn main events rchan std.instance.Boot = {
       assert instance.inspect authority instance.CELLS (u64 index) 0 page == 1
       assert load u32 page 0 == index && load u64 page 32 != 0
       assert instance.inspect authority instance.CELLS 0 1 page == -1
+      assert instance.stop authority (int index) 0 == -1
+      assert instance.stop authority (-1) 1 == -1
+      let invalid, absent, other = instance.spaces authority ""
+      assert invalid == -1
+      if absent then panic "heap on refusal"
+      if other then panic "data on refusal"
+      let opened, heap, data = instance.spaces authority "device"
+      assert opened == 0
+      let _ = try heap
+      let _ = try data
+      var memory = try memcreate 4096
+      var hash = arr 32 byte
+      var assets = Assets { }
+      assert instance.publish authority memory 4096 hash hash hash assets.memory < 0
       assert reads && writes
       print "device: inspected cell and input rights\n"
       return

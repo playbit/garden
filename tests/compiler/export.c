@@ -240,7 +240,10 @@ enum intrinsic {
     MAIL_SHARE,
     INPUT_WRITE,
     INSTANCE_INSPECT,
-    INSTANCE_IDENTITY
+    INSTANCE_IDENTITY,
+    INSTANCE_STOP,
+    INSTANCE_SPACES,
+    INSTANCE_PUBLISH
 };
 enum kind {
     UNIT,
@@ -1846,6 +1849,21 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
         return read_base(w, e->b)
             && value(w, nodes[e->b].next, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
             && record(w, e, BUILTIN, type, INPUT_WRITE, 2);
+    if (!strcmp(name, "std.instance.stop")) {
+        uint32_t index = nodes[e->b].next;
+        return read_base(w, e->b) && expression(w, index) && expression(w, nodes[index].next)
+            && record(w, e, BUILTIN, type, INSTANCE_STOP, 3);
+    }
+    if (!strcmp(name, "std.instance.spaces"))
+        return read_base(w, e->b)
+            && value(w, nodes[e->b].next, type_new(ck, TY_SLICE, TY_BYTE, 0), false)
+            && record(w, e, BUILTIN, type, INSTANCE_SPACES, 2);
+    if (!strcmp(name, "std.instance.publish")) {
+        for (uint32_t p = e->b; p; p = nodes[p].next)
+            if (!read_base(w, p))
+                return false;
+        return record(w, e, BUILTIN, type, INSTANCE_PUBLISH, 7);
+    }
     if (!strcmp(name, "std.instance.identity"))
         return record(w, e, BUILTIN, type, INSTANCE_IDENTITY, 0);
     if (!strcmp(name, "std.instance.inspect")) {

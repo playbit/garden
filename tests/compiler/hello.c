@@ -308,6 +308,51 @@ void app_identity(uint8_t* dst) {
     memcpy(dst, boot->identity, sizeof boot->identity);
 }
 
+int64_t app_instance_stop(int64_t instance, int64_t index, uint64_t incarnation) {
+    return incarnation ? hcall(SYS_OP_CELL_STOP, instance, index, incarnation, 0, 0, 0)
+                       : SYS_E_INVALID;
+}
+
+struct optional_cap {
+    uint8_t tag;
+    int64_t handle;
+};
+
+struct spaces {
+    int64_t             status;
+    struct optional_cap heap;
+    struct optional_cap data;
+};
+
+void app_instance_spaces(int64_t h, const void* label, uint64_t len, struct spaces* dst) {
+    memset(dst, 0, sizeof *dst);
+    dst->status = cell_start_spaces(
+        h, label, len, SYS_SPACE_OPEN_DEFAULT_STORE, &dst->heap.handle, &dst->data.handle);
+    dst->heap.tag = dst->data.tag = dst->status == 0;
+}
+
+int64_t app_instance_publish(
+    int64_t                    h,
+    int64_t                    binary,
+    int64_t                    size,
+    const uint8_t*             code,
+    const uint8_t*             boot,
+    const uint8_t*             digest,
+    const struct optional_cap* assets) {
+    static struct sys_program_identity identity;
+    memcpy(identity.key.code, code, 32);
+    memcpy(identity.key.boot, boot, 32);
+    memcpy(identity.binary, digest, 32);
+    return hcall(
+        SYS_OP_PROGRAM_PUBLISH,
+        h,
+        binary,
+        size,
+        (uintptr_t)&identity,
+        assets->tag ? assets->handle : 0,
+        0);
+}
+
 int64_t app_inspect(
     int64_t h, uint32_t op, uint64_t which, uint64_t offset, uint8_t* page, uint64_t size) {
     return hcall(SYS_OP_INSTANCE_INSPECT, h, (uintptr_t)page, size, op, which, offset);

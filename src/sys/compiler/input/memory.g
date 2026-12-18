@@ -24,6 +24,12 @@ fn valid s ref Check, table ref layout.Table, op Op -> bool = {
   item.kind == layout.VIEW && (id == MAP_TYPED || id == MEM_MAP && elem == BYTE)
 }
 
+fn optional_cap t ref layout.Table, id int -> bool = {
+  if !layout.valid t id then return false
+  let r = t.types[id]
+  r.kind == layout.RECORD && r.count == 2 && r.size == 16 && t.fields[r.first].ty == BOOL && t.fields[r.first + 1].ty == CAP
+}
+
 -- Trust the device payload only as a plain value of its ABI size.
 fn device s ref Check, table ref layout.Table, op Op -> bool = {
   if !layout.valid table op.ty then return false
@@ -31,6 +37,25 @@ fn device s ref Check, table ref layout.Table, op Op -> bool = {
   if op.id == INSTANCE_IDENTITY then {
     let data = table.types[op.ty]
     return op.imm == 0 && data.kind == layout.ARRAY && data.size == 16 && layout.element table op.ty == BYTE
+  }
+  if op.id == INSTANCE_STOP then return op.ty == INT && op.imm == 3 && pop s U64 && pop s INT && pop s CAP
+  if op.id == INSTANCE_SPACES then {
+    let r = table.types[op.ty]
+    if r.kind != layout.RECORD || r.count != 3 || r.size != 40 || table.fields[r.first].ty != INT then return false
+    if !optional_cap table table.fields[r.first + 1].ty || !optional_cap table table.fields[r.first + 2].ty then return false
+    return op.imm == 2 && pop s STR && pop s CAP
+  }
+  if op.id == INSTANCE_PUBLISH then {
+    if op.ty != INT || op.imm != 7 || s.height - s.scopes[s.depth].height < 7 || !optional_cap table s.stack[s.height - 1] then return false
+    s.height = s.height - 1
+    for _ in 0..3 {
+      let id = s.stack[s.height - 1]
+      if !layout.valid table id then return false
+      let hash = table.types[id]
+      if hash.kind != layout.ARRAY || hash.size != 32 || layout.element table id != BYTE then return false
+      s.height = s.height - 1
+    }
+    return pop s INT && pop s CAP && pop s CAP
   }
   if op.id == INSTANCE_INSPECT then {
     if op.ty != INT || op.imm != 5 || !bytes.writable s table then return false

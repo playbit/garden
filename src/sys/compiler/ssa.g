@@ -586,7 +586,15 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
     put s dst
     return true
   }
-  if id == input.INPUT_WRITE || id == input.INSTANCE_INSPECT then return invoke f s p.builtin[id] op.imm INT
+  if id == input.INSTANCE_SPACES then {
+    if !holder.unpack f s p (s.count - 1) then return false
+    let dst = aggregate.slot f s p.table.types[op.ty].size
+    put s dst
+    if !invoke f s p.builtin[id] 3 input.UNIT then return false
+    put s dst
+    return true
+  }
+  if id == input.INPUT_WRITE || id == input.INSTANCE_INSPECT || id == input.INSTANCE_STOP || id == input.INSTANCE_PUBLISH then return invoke f s p.builtin[id] op.imm INT
   if id >= input.RECORD_MOUNT && id <= input.MAIL_OFFER then return record.lower f s p op
   if id >= input.REPLICA_LIMITS && id <= input.REPLICA_ROOT then return record.replica f s p op
   if id == input.GET_BLOB then {
