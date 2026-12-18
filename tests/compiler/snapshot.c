@@ -1,5 +1,5 @@
 /* Freeze the existing Source pack records in one graph read transaction.
- * Write the structural boot hash, binding oracle, pinned source identity and complete PACK payload.
+ * Write the checked manifest, bindings, pinned source identity and complete PACK payload.
  */
 #include "lang/graph_in.h"
 #include "lang/share.h"
@@ -59,6 +59,34 @@ static int bindings(struct graph* g) {
     return putchar(0) != EOF;
 }
 
+/* Record membership by name before graph_read_loaded replaces the
+ * executable check with the source walk. Omit synthesized instances. */
+static int manifest(struct checker* ck) {
+    uint8_t  ids[BLOBS_MAX][32];
+    uint32_t count = blob_slots(ck, ids);
+    if (count > BLOBS_MAX || fwrite(&count, sizeof count, 1, stdout) != 1
+        || fwrite(ids, 32, count, stdout) != count)
+        return 0;
+    for (uint32_t i = 1; i < ck->def_count; i++) {
+        const struct def* d = &ck->defs[i];
+        if (d->kind == D_VARIANT || def_inst_of(ck, i))
+            continue;
+        unsigned roles = d->in_prog | d->named << 1 | d->binary << 2;
+        if (!roles)
+            continue;
+        char name[DEF_STR_MAX];
+        if (printf("%s %u", def_str(ck, i, name), roles) < 0)
+            return 0;
+        if (d->binary) {
+            putchar(' ');
+            for (unsigned j = 0; j < 32; j++)
+                printf("%02x", ck->program_hash[i][j]);
+        }
+        putchar('\n');
+    }
+    return putchar(0) != EOF && !ferror(stdout);
+}
+
 static int pack(struct graph* g, const char* name) {
     uint8_t root[32];
     if (graph_tree(g, "work", root))
@@ -76,7 +104,7 @@ static int pack(struct graph* g, const char* name) {
     if (hash_boot_type((void*)g->passes, g->ck, type, boot) != HASH_OK
         || fwrite(boot, 1, sizeof boot, stdout) != sizeof boot)
         return graph_end(g, 1);
-    if (!bindings(g) || fwrite(root, 1, sizeof root, stdout) != sizeof root)
+    if (!manifest(g->ck) || !bindings(g) || fwrite(root, 1, sizeof root, stdout) != sizeof root)
         return graph_end(g, 1);
     for (uint32_t i = 0; i < inv.count; i++) {
         const struct share_entry* e = &inv.entries[i];

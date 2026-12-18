@@ -1,7 +1,7 @@
 -- A binding is a one-based declaration token for globals or a
 -- one-based scope slot with the high bit set for locals.
 -- Variant references reach the enclosing enum, but keep their own token.
-type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11
+type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15
 
 type Task = rec op Op, id u32
 
@@ -27,13 +27,28 @@ fn push_task r ref Scope, op Op, id u32 = {
   r.top = r.top + 1
 }
 
-fn reach r ref Scope, s ref snapshot.Snapshot, owner u32 = {
+-- A single source edge can be both an ordinary call and a named
+-- program. sourceof alone needs no executable code from its target.
+const LIVE byte = 1
+
+const PROGRAM byte = 2
+const BINARY byte = 4
+
+fn reach r ref Scope, s ref snapshot.Snapshot, owner u32, op Op = {
   if owner == 0 then return
   let i = int owner - 1
   if s.definitions[i].mark != r.current then {
     s.definitions[i].mark = r.current
     r.reached = r.reached + 1
+    s.definitions[i].roles = 0
   }
+  let role = match op {
+    SourceOperand => byte 0
+    ProgramOperand => PROGRAM
+    BinaryOperand => BINARY | LIVE
+    _ => LIVE
+  }
+  s.definitions[i].roles = s.definitions[i].roles | role
 }
 
 fn local r ref Scope, p ref parse.Parser, input ref parse.Input, word str -> u32 = {
@@ -50,7 +65,7 @@ fn local r ref Scope, p ref parse.Parser, input ref parse.Input, word str -> u32
 
 fn implicit r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, input ref parse.Input, name str = {
   let sym = bind.lookup b s input name
-  reach r s sym.owner
+  reach r s sym.owner Visit
 }
 
 -- These spellings have no declaration in a frozen closure. The
@@ -93,7 +108,7 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
 -- Stored references are absolute. The parser represents the initial
 -- lower-case part of @a.b.value.field as a chain of field selections.
 -- Stop at the declaration so the remaining selectors stay fields.
-fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, call bool -> str = {
+fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op Op -> str = {
   let qualifier = if n.kind == parse.Construct then n.b else n.a
   var start = int n.token
   if qualifier != 0 then start = int p.nodes[int qualifier].token
@@ -109,7 +124,7 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
         let d = s.definitions[int sym.owner - 1]
         let decl = p.nodes[int d.node]
         if d.ns == 1 && decl.kind == parse.Function && decl.c == 0 then return "unresolved absolute reference"
-        reach r s sym.owner
+        reach r s sym.owner op
         r.refs[i] = sym.token + 1
         return ""
       }
@@ -132,7 +147,7 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
     implicit r b s input "printbool"
     implicit r b s input "printflush"
   }
-  if call && lex.same word "monotime" then implicit r b s input "MonoTime"
+  if op == Head && lex.same word "monotime" then implicit r b s input "MonoTime"
   ""
 }
 
@@ -339,18 +354,26 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
       }
       parse.Name | parse.NamedType | parse.Construct => {
         if n.kind != parse.Construct || n.flags == 0 then {
-          let issue = reference r b s p input n false
+          let issue = reference r b s p input n task.op
           if issue.len != 0 then return issue
         }
         if n.kind == parse.NamedType then push_task r List n.b
         if n.kind == parse.Construct then push_task r List n.a
       }
       parse.Call => {
-        if n.flags == 1 then push_task r Arguments n.b else {
+        if n.flags == 1 then push_task r ProgramOperand n.b else {
           let head = p.nodes[int n.a]
           if head.kind == parse.Name then {
-            let issue = reference r b s p input head true
+            let issue = reference r b s p input head Head
             if issue.len != 0 then return issue
+            if r.refs[int head.token] == 0 && n.b != 0 && p.nodes[int n.b].next == 0 then {
+              let word = parse.spelling input (int head.token)
+              let op = if lex.same word "prog" then ProgramOperand else if lex.same word "sourceof" then SourceOperand else if lex.same word "binary" then BinaryOperand else Visit
+              if op != Visit then {
+                push_task r op n.b
+                continue
+              }
+            }
           } else push_task r Visit n.a
           if missing_type b s p input head n.b then return "expected an explicit construction type"
           let first = arguments r b s p input head n.b
@@ -417,7 +440,8 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
           push_task r Visit n.a
         }
       }
-      parse.Named | parse.Field | parse.Parameter | parse.Persist | parse.Prefix | parse.Unary | parse.Return | parse.Assert | parse.Panic => push_task r Visit n.a
+      parse.Field => push_task r task.op n.a
+      parse.Named | parse.Parameter | parse.Persist | parse.Prefix | parse.Unary | parse.Return | parse.Assert | parse.Panic => push_task r Visit n.a
       _ => { }
     }
   }
@@ -435,8 +459,9 @@ fn check r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.
     if issue.len != 0 then return issue
     if r.reached != d.count then return "wrong source edge count"
     for j in 0..d.count {
-      let edge = b.edges[int d.edge + j]
-      if s.definitions[int edge.target].mark != r.current then return "wrong source binding"
+      let target = int b.edges[int d.edge + j].target
+      if s.definitions[target].mark != r.current then return "wrong source binding"
+      b.edges[int d.edge + j].roles = s.definitions[target].roles
     }
   }
   ""

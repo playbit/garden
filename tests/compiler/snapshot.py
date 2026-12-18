@@ -1,4 +1,4 @@
-"""N8.2. Compare each member, binding and source identity in a pinned Source pack."""
+"""N8.2–3. Compare a pinned Source pack and its executable closure."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -23,12 +23,21 @@ def freeze(tree, name):
 
 def unpack(data):
     boot, data = data[:32], data[32:]
+    count, = struct.unpack_from("<I", data)
+    assets = data[4:4 + 32 * count]
+    entries, data = data[4 + 32 * count:].split(b"\0", 1)
+    roles, pins = {}, {}
+    for line in entries.splitlines():
+        member, flags, *pin = line.split()
+        roles[member] = int(flags)
+        if pin:
+            pins[member] = bytes.fromhex(pin[0].decode())
     bindings, data = data.split(b"\0", 1)
     expected = {}
     for line in bindings.splitlines():
         member, offset, target = line.split()
         expected[member, int(offset)] = target
-    return data[:32], data[32:], expected, boot
+    return data[:32], data[32:], expected, (boot, assets, roles, pins)
 
 
 def fixtures():
@@ -112,6 +121,23 @@ type Job = rec id Stamp, x arr N byte, y buffer N byte
 fn main input Job = { }""")):
             (tree / "probe.g").write_text(source + "\n")
             yield label, "probe.main", freeze(tree, "probe.main")
+        (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
+const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
+fn child = { let _ = PRIVATE; let _ = binary PIN }
+fn draft = { let _ = prog child; let _ = binary PIN }
+""")
+        (tree / "probe.g").write_text("""const SECOND str = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
+const FIRST str = blob "2ETuiwvua3swKgv5od7jTL1q4nsZQdNhk7CgfwhY9vZ5"
+const SAME str = blob "54fYw8DMqkmLPUnQJDFWVdVVHTcdmhk1Myu81Kh6cn6K"
+fn helper = { let _ = SECOND; let _ = FIRST; let _ = SAME; let _ = prog children.child }
+fn main = { helper (); let _ = sourceof children.draft }
+fn both = { let _ = prog children.child; children.child () }
+fn draft = { let _ = sourceof children.draft }
+fn received p cap prog0 = drop p
+""")
+        for entry in ("main", "both", "draft", "received"):
+            name = "probe." + entry
+            yield "reach_" + entry, name, freeze(tree, name)
         # The unused argument would expand to more than 524288 field
         # edges. Handle's boot graph has just the edge to its u32.
         batch = ", ".join(f"f{i} int" for i in range(1, 257))
@@ -147,17 +173,33 @@ def records(data):
     assert pos == len(data)
 
 
-def compare(peer, root, data, name, expected_refs=None, boot=None):
+def compare(peer, root, data, name, expected_refs=None, manifest=None):
     limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
-    op = 0xffffffff if boot is None else 0xfffffffd
-    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 32)
-    actual = result[-32:]
-    result = result[:-32]
-    if boot is not None:
-        assert boot == actual, (name, boot.hex(), actual.hex())
+    op = 0xffffffff if manifest is None else 0xfffffffd
+    result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 40 + 65535 * 33 + 60 * 32)
     entry, tokens, total = struct.unpack_from("<III", result)
+    nassets, npins, boot = struct.unpack_from("<II32s", result, len(result) - 40)
+    base = len(result) - 40 - 32 * (nassets + npins) - total
+    flags = result[base:base + total]
+    assets = result[base + total:base + total + 32 * nassets]
+    pins = iter(struct.iter_unpack("32s", result[base + total + 32 * nassets:-40]))
+    result = result[:base]
     links = 12 + total * 100
     rows = list(struct.iter_unpack("<9I32s32s", result[12:links]))
+    if manifest is not None:
+        roles, binary = {}, {}
+        for row, role in zip(rows, flags):
+            member = data[row[2]:row[3]]
+            if role:
+                roles[member] = role
+            if role & 4:
+                binary[member], = next(pins)
+        assert next(pins, None) is None
+        expected_boot, expected_assets, expected_roles, expected_binary = manifest
+        assert boot == expected_boot, (name, expected_boot.hex(), boot.hex())
+        assert assets == expected_assets, (name, expected_assets.hex(), assets.hex())
+        assert roles == expected_roles, (name, sorted(roles.items() ^ expected_roles.items())[:10])
+        assert binary == expected_binary, (name, binary, expected_binary)
     base = links + 4 * sum(row[7] for row in rows)
     targets = struct.iter_unpack("<I", result[links:base])
     spans = list(struct.iter_unpack("<4I", result[base:base + 16 * tokens]))
@@ -358,11 +400,11 @@ def bad_bindings(peer):
 def check(peer, cases):
     bad_bindings(peer)
     namespace_limits(peer)
-    for key, name, (root, data, expected, boot) in cases:
-        compare(peer, root, data, name, expected, boot)
+    for key, name, (root, data, expected, manifest) in cases:
+        compare(peer, root, data, name, expected, manifest)
         if key == "cycle":
             sequence = [obj for _, obj in records(data)]
-            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name, expected, boot)
+            compare(peer, root, lex.unit(sequence[0], *reversed(sequence[1:])), name, expected, manifest)
             selector = sequence[0][:-4] + struct.pack("<I", 2)
             test.exchange(peer, b"\xff" * 4 + digest(selector) + lex.unit(selector, *sequence[1:]),
                           0, "bad source index")
@@ -423,7 +465,7 @@ if __name__ == "__main__":
         def run(peer):
             check(peer, cases)
             for path in paths:
-                root, data, expected, boot = unpack(path.read_bytes())
-                compare(peer, root, data, path.name, expected, boot)
+                root, data, expected, manifest = unpack(path.read_bytes())
+                compare(peer, root, data, path.name, expected, manifest)
 
         lex.main(run)
