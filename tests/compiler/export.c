@@ -699,7 +699,7 @@ static bool layout(struct writer* w) {
             continue;
         }
         if (info->has_handle && ty->kind != TY_OPT && ty->kind != TY_REC && ty->kind != TY_FIX
-            && ty->kind != TY_VEC && !(ty->kind == TY_BOUND && ck->types[ty->a].kind == TY_TASK))
+            && ty->kind != TY_VEC && ty->kind != TY_BOUND)
             return false;
         uint32_t header = w->count;
         if ((info->shape != SH_FIXED && ty->kind != TY_VEC && ty->kind != TY_ARR
@@ -1993,7 +1993,23 @@ static bool builtin(struct writer* w, const struct node* e, uint32_t b, enum kin
     }
     if (sys_at(b)->special == SB_TRIM) {
         enum kind base = base_type(w, e->b);
-        if (has_handle(w->st, type_through(ck, ck->ntype[e->b]))) {
+        uint32_t  t = type_through(ck, ck->ntype[e->b]);
+        if (has_handle(w->st, t)) {
+            if (ck->types[t].kind == TY_BOUND) {
+                /* A fixed buffer binding copies the length along with
+                 * the elements. Evaluate its address once, release
+                 * the snapshot, then clear the original length. */
+                uint32_t ref = type_new(ck, TY_REF, t, 0);
+                if (!address(w, e->b, ref) || w->ids + 2 > LOCALS)
+                    return false;
+                enum kind ptr = wire_type(w, ref);
+                uint32_t  place = ++w->ids;
+                uint32_t  tmp = ++w->ids;
+                return record(w, e, LET, ptr, place, 0) && record(w, e, LOCAL, ptr, place, 0)
+                    && record(w, e, DEREF, base, 0, ptr) && record(w, e, LET, base, tmp, 0)
+                    && release_value(w, e, tmp, base) && record(w, e, LOCAL, ptr, place, 0)
+                    && record(w, e, DEREF, base, 0, ptr) && record(w, e, TRIM, UNIT, 0, base);
+            }
             uint32_t tmp = temporary(w, e->b);
             if (!tmp || !release_value(w, e, tmp, base) || !record(w, e, LOCAL, base, tmp, 0))
                 return false;
