@@ -51,8 +51,8 @@ sequenceDiagram
   no proof that untrusted builders compiled the source they claim.
 - **Transfer.** The CLI bridges the two agent sockets. Only public test
   bytes go through `blob put` and `blob read`. The existing 1,280-byte
-  v3 trial listing is one of those blobs, used as a convenient list of
-  checked P → B pairs. B never writes it into a boot slot or follows its
+  v4 trial listing is one of those blobs, used as a convenient list of
+  checked P → B pairs and direct masks. B never writes it into a boot slot or follows its
   foundation fields. B already has the runtime. This fixture has no assets
   or native leaves. Source, build cache authorizations and personal data
   stay local.
@@ -69,10 +69,10 @@ sequenceDiagram
   a shared directory. The test-only [pin adapter](pin.c) resolves the
   first cache read through the local candidate or music pin. The
   [G caller](receiver.g) reuses the checked cache reader and
-  `sys.bootstrap.install`. A failed check discards that VM's catalog.
-  The separate start repeats installation and supplies its own label,
+  `sys.bootstrap.install`. A failed check releases the temporary Images.
+  The separate start reopens a Program and supplies its own label,
   Spaces, 64 MiB budget and reply Channel. Ordinary start still decides
-  resource admission. A checked catalog cannot guarantee a future start.
+  resource admission. A checked Program cannot guarantee a future start.
 
 ## What could go away?
 
