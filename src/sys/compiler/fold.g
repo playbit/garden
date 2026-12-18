@@ -105,11 +105,14 @@ type Frame = rec
 -- A constant can be referenced from both sides of a long expression.
 -- Each declaration is evaluated once. A second visit while evaluating
 -- it is a cycle, including through a different declaration.
+-- The definition requesting the count occupies one of 64 slots.
+-- Arithmetic frames and completed constants do not consume slots.
 -- A nonliteral must survive the first negation even if the
 -- remaining signs would restore its original value.
 fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
   var stack = buffer Frame
   var depth = 0
+  var active = 1
   var id = start
   var kind = types.U32
   var result = Integer { }
@@ -151,6 +154,11 @@ fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
               types.fail t "expected an integer constant"
               return 0
             }
+            if active == 64 then {
+              types.fail t "definitions nest deeper than 64"
+              return 0
+            }
+            active = active + 1
             t.values[index].state = 1
             frame.member = index
             id = decl.b
@@ -175,6 +183,11 @@ fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
     let frame = stack[depth]
     let n = s.nodes[int frame.id]
     if n.kind == parse.Name then {
+      if !valid result kind then {
+        types.fail t "integer constant overflow"
+        return 0
+      }
+      active = active - 1
       t.values[frame.member] = Entry { result.magnitude, result.negative, 2 }
       kind = frame.kind
       continue

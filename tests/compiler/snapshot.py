@@ -175,8 +175,8 @@ fn main input Job = { }""")):
             yield label, "probe.main", freeze(tree, "probe.main")
         # Each constant uses its predecessor twice. Visiting the same
         # declaration again must reuse the result of its first fold.
-        chain = "".join(f"const N{i} int = N{i-1} + N{i-1} - 1\n" for i in range(1, 50))
-        (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}fn main x arr N49 int = {{ }}\n")
+        chain = "".join(f"const N{i} int = N{i-1} + N{i-1} - 1\n" for i in range(1, 63))
+        (tree / "probe.g").write_text(f"const N0 int = 1\n{chain}fn main x arr N62 int = {{ }}\n")
         yield "shared_counts", "probe.main", freeze(tree, "probe.main")
         (tree / "children.g").write_text("""const PRIVATE str = blob "954LZE3rXnobopspvAqD9N8rYtGC9pDpbXmUU3UqXRuc"
 const PIN str = "1234567812345678123456781234567812345678123456781234567812345678"
@@ -431,6 +431,26 @@ def bad_bindings(peer):
         target = group(member(b"probe.N", decl, *edges))
         root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
         pack = lex.unit(root, main, target, decl)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
+    for count, scalar, reason in ((2, b"byte", "integer constant overflow"),
+                                  (64, b"int", "definitions nest deeper than 64")):
+        objects = []
+        for i in range(count):
+            key = f"probe.N{i}".encode()
+            if i == 0:
+                expr = b"u16 = 256" if scalar == b"byte" else b"int = 1"
+                edges = []
+            else:
+                prev = f"probe.N{i - 1}".encode()
+                expr = scalar + b" = @" + prev
+                edges = [(prev, digest(dep))]
+            decl = b"\x01const " + key[6:] + b" " + expr + b"\n"
+            dep = group(member(key, decl, *edges))
+            objects.extend((dep, decl))
+        main = b"\x01fn main x arr @" + key + b" byte = { }\n"
+        root = group(member(b"probe.main", main, (key, digest(dep))))
+        pack = lex.unit(root, main, *objects)
         test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
 
     a, b = b"\x01fn a = 1\n", b"\x01fn b = 2\n"
