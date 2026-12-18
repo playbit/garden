@@ -1286,6 +1286,21 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
     return 1;
 }
 
+/* As in g_bedrock_choices, an immediate send must retire losing
+ * select credits before the next poll. Otherwise leave deliveries
+ * queued until dispatch so a canceled reader cannot take a grant. */
+static void choices(void) {
+    if (!cell_event_peek(0))
+        return;
+    for (uint32_t id = waiting.first; id; id = tasks[id].next) {
+        if (tasks[id].state == SELECT) {
+            notices();
+            (void)pulls();
+            return;
+        }
+    }
+}
+
 static int wire_send(struct channel* ch, uint64_t word, bool select) {
     struct task*    me = &tasks[current];
     static uint64_t payload;
@@ -1297,8 +1312,7 @@ static int wire_send(struct channel* ch, uint64_t word, bool select) {
             : SYS_MSG_ROOM | SYS_MSG_OFFER;
     int64_t r = cell_msg_send(ch->tx, &payload, sizeof payload, NULL, 0, flags);
     if (!r) {
-        notices();
-        (void)pulls();
+        choices();
         return 1;
     }
     if (r == SYS_E_AGAIN || (r == SYS_E_FULL && (flags & SYS_MSG_NOW)))
@@ -1593,8 +1607,7 @@ static int try_bytes(struct offer a) {
     if (r == SYS_E_FULL || r == SYS_E_AGAIN)
         return -1;
     if (!r) {
-        notices();
-        (void)pulls();
+        choices();
         return 1;
     }
     return 0;
@@ -2509,10 +2522,7 @@ static int64_t send_record(
                     moved[i]->shared = true;
             }
             if (!r) {
-                /* Before the next poll, retire the other credits
-                 * of any select that took this message. */
-                notices();
-                (void)pulls();
+                choices();
                 return 1;
             }
             if (mode == POST) {
