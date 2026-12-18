@@ -385,7 +385,13 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
         if n.kind == parse.Construct then push_task r List n.a
       }
       parse.Call => {
-        if n.flags == 1 then push_task r ProgramOperand n.b else {
+        if n.flags == 1 then {
+          let owner = declaration b s p input p.nodes[int n.b]
+          let target = if owner == 0 then u32 0 else s.definitions[int owner - 1].node
+          let decl = p.nodes[int target]
+          let named = decl.kind == parse.Function && decl.c != 0
+          push_task r (if named then ProgramOperand else Visit) n.b
+        } else {
           let head = p.nodes[int n.a]
           if head.kind == parse.Name then {
             let issue = reference r b s p input head Head false
@@ -393,7 +399,8 @@ fn walk r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.P
             if r.refs[int head.token] == 0 && n.b != 0 && p.nodes[int n.b].next == 0 then {
               let word = parse.spelling input (int head.token)
               let op = if lex.same word "prog" then ProgramOperand else if lex.same word "sourceof" then SourceOperand else if lex.same word "binary" then BinaryOperand else Visit
-              if op != Visit then {
+              let operand = p.nodes[int n.b]
+              if op != Visit && (operand.kind == parse.Name || operand.kind == parse.Field) then {
                 push_task r op n.b
                 continue
               }

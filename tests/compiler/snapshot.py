@@ -184,8 +184,13 @@ fn main = { helper (); let _ = sourceof children.draft }
 fn both = { let _ = prog children.child; children.child () }
 fn draft = { let _ = sourceof children.draft }
 fn received p cap prog0 = drop p
+global target prog0 = prog children.child
+fn indirect = { let _ = spawn prog target () }
+fn direct = { let _ = spawn prog children.child () }
+fn invalid = { let _ = binary { let x = 0; x } }
+fn unchecked = { let _ = sourceof invalid }
 """)
-        for entry in ("main", "both", "draft", "received"):
+        for entry in ("main", "both", "draft", "received", "indirect", "direct", "unchecked"):
             name = "probe." + entry
             yield "reach_" + entry, name, freeze(tree, name)
         # The unused argument would expand to more than 524288 field
