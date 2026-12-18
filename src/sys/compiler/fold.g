@@ -32,22 +32,39 @@ fn combine t ref types.Table, kind types.Kind, op lex.Kind, x Integer, y Integer
   let negative = x.negative ^ y.negative
   match op {
     lex.Plus | lex.Minus => {
-      if negative == 0 == (op == lex.Plus) then {
+      let same_sign = negative == 0
+      if same_sign == (op == lex.Plus) then {
         if a <= 0xffffffffffffffff - b then return number (a + b) x.negative
       } else if a >= b then return number (a - b) x.negative else return number (b - a) (1 - x.negative)
     }
     lex.Star => { if b == 0 || a <= 0xffffffffffffffff / b then return number (a * b) negative }
     lex.Slash | lex.Percent => {
-      if b == 0 then types.fail t "division by zero" else if x.negative != 0 && y.negative != 0 && a == 0x8000000000000000 && b == 1 then types.fail t "integer constant overflow" else if op == lex.Slash then return number (a / b) negative else return number (a % b) x.negative
+      if b == 0 then {
+        types.fail t "division by zero"
+        return Integer { }
+      }
+      if x.negative != 0 && y.negative != 0 && a == 0x8000000000000000 && b == 1 then {
+        types.fail t "integer constant overflow"
+        return Integer { }
+      }
+      if op == lex.Slash then return number (a / b) negative
+      return number (a % b) x.negative
     }
     lex.Bar | lex.Amp | lex.Caret | lex.Shl | lex.Shr => {
-      if signed kind then types.fail t "expected an unsigned integer" else {
-        if op == lex.Bar then return number (a | b) 0
-        if op == lex.Amp then return number (a & b) 0
-        if op == lex.Caret then return number (a ^ b) 0
-        let width = if kind == types.Byte then u64 8 else if kind == types.U16 then u64 16 else if kind == types.U32 then u64 32 else u64 64
-        if b >= width then types.fail t "shift exceeds integer width" else if op == lex.Shl then return number (a << b & maximum kind) 0 else return number (a >> b) 0
+      if signed kind then {
+        types.fail t "expected an unsigned integer"
+        return Integer { }
       }
+      if op == lex.Bar then return number (a | b) 0
+      if op == lex.Amp then return number (a & b) 0
+      if op == lex.Caret then return number (a ^ b) 0
+      let width = if kind == types.Byte then u64 8 else if kind == types.U16 then u64 16 else if kind == types.U32 then u64 32 else u64 64
+      if b >= width then {
+        types.fail t "shift exceeds integer width"
+        return Integer { }
+      }
+      if op == lex.Shl then return number (a << b & maximum kind) 0
+      return number (a >> b) 0
     }
     _ => types.fail t "expected an integer operator"
   }
@@ -79,11 +96,14 @@ type Frame = rec
   kind types.Kind,
   member int,
   right bool,
+  negate bool,
   left Integer
 
 -- A constant can be referenced from both sides of a long expression.
 -- Each declaration is evaluated once. A second visit while evaluating
 -- it is a cycle, including through a different declaration.
+-- A nonliteral must survive the first negation even if the
+-- remaining signs would restore its original value.
 fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
   var stack = buffer Frame
   var depth = 0
@@ -97,17 +117,22 @@ fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
       id = 0
       match n.kind {
         parse.Integer | parse.Unary => {
+          var inner = frame.id
           var literal = n
           var minus = u32 0
           while literal.kind == parse.Unary && s.input.tokens[int literal.token].kind == lex.Minus {
             minus = 1 - minus
-            literal = s.nodes[int literal.a]
+            inner = literal.a
+            literal = s.nodes[int inner]
           }
           if literal.kind == parse.Integer && literal.a == 0 then {
             let value, ok = parse.unsigned (types.spelling s literal) 0xffffffffffffffff
             result = number value minus
             if !ok || !valid result kind then types.fail t "integer constant overflow"
-          } else if n.kind == parse.Unary && s.input.tokens[int n.token].kind == lex.Minus then id = n.a else types.fail t "expected an integer constant"
+          } else if inner != frame.id then {
+            frame.negate = minus != 0
+            id = inner
+          } else types.fail t "expected an integer constant"
         }
         parse.Name => {
           let index = declaration s n
@@ -151,13 +176,20 @@ fn count t ref types.Table, s ref types.Source, start u32 -> u32 = {
       kind = frame.kind
       continue
     }
-    if n.kind == parse.Unary then result = number result.magnitude (1 - result.negative) else if !frame.right then {
+    if n.kind == parse.Unary then {
+      let negated = number result.magnitude (1 - result.negative)
+      if !valid negated kind then types.fail t "integer constant overflow"
+      if frame.negate then result = negated
+      continue
+    }
+    if !frame.right then {
       stack[depth].left = result
       stack[depth].right = true
       depth = depth + 1
       id = n.b
       continue
-    } else result = combine t kind s.input.tokens[int n.token].kind frame.left result
+    }
+    result = combine t kind s.input.tokens[int n.token].kind frame.left result
     if !valid result kind then types.fail t "integer constant overflow"
   }
   0

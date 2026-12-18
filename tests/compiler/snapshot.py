@@ -406,6 +406,25 @@ def bad_bindings(peer):
     def reject(reason, root, *objects):
         test.exchange(peer, b"\xff" * 4 + digest(root) + lex.unit(root, *objects), 0, reason)
 
+    # A correct source closure can still have an invalid boot type.
+    main = b"\x01fn main x arr @probe.N byte = { }\n"
+    for expr, reason in (
+            (b"byte = 255 + 1", "integer constant overflow"),
+            (b"int = -9223372036854775808 % -1", "integer constant overflow"),
+            (b"u64 = 0xffffffffffffffff * 2", "integer constant overflow"),
+            (b"int = 1 / 0", "division by zero"),
+            (b"u16 = 1 << 16", "shift exceeds integer width"),
+            (b"int = 0", "expected a positive count"),
+            (b"int = -1", "expected a positive count"),
+            (b"u64 = 0x100000000", "expected a positive count"),
+            (b"int = @probe.N", "constant contains itself")):
+        decl = b"\x01const N " + expr + b"\n"
+        edges = [(b"probe.N", bytes(32))] if b"@" in expr else []
+        target = group(member(b"probe.N", decl, *edges))
+        root = group(member(b"probe.main", main, (b"probe.N", digest(target))))
+        pack = lex.unit(root, main, target, decl)
+        test.exchange(peer, struct.pack("<I", 0xfffffffd) + digest(root) + pack, 0, reason)
+
     a, b = b"\x01fn a = 1\n", b"\x01fn b = 2\n"
     first, second = group(member(b"a", a)), group(member(b"b", b))
     text = b"\x01fn main = @a + @b\n"
