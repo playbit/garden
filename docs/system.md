@@ -204,7 +204,10 @@ C init [opens the approved selection](../apps/init.c) for a `wchan int`
 root. It checks the runtime, trailer and manifest against the retained
 catalog and supplies the exact frozen bytes and asset handles to
 Bedrock. It drops the temporary Images after selecting the Program
-and the Program after independent admission.
+and the Program after independent admission. For installed ranges,
+init binds the scoped page channels before sealing the service Image.
+An early read sees an empty slice. The filesystem takes over the same
+inboxes on mount and restart.
 
 ```mermaid
 flowchart LR

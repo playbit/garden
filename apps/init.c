@@ -71,8 +71,6 @@ _Static_assert(
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
 
-/* A binary of the line, by its place on it, which is also the slot init
- * starts it in. */
 /* An installed G entry borrows its Program at independent start. Only
  * the display and filesystem keep a handle for a later restart. */
 struct boot_program {
@@ -80,10 +78,13 @@ struct boot_program {
     struct sys_program_key key;
     uint64_t               size;
     uint16_t               direction;
+    bool                   restartable;
 };
 static struct prepared_selection booted;
 static struct boot_program       boot_programs[BOOT_PROGRAMS_MAX];
 
+/* A binary of the line, by its place on it, which is also the slot init
+ * starts it in. */
 struct binary {
     struct boot_program* program;
     int                  present;
@@ -789,7 +790,7 @@ static int64_t place_blobs(
             continue;
         }
         if (cell_asset_find(&catalog, id, &length, 1)) {
-            if (fs == NONE || !installed_ok)
+            if (!installed_ok || (!installed_count && fs == NONE))
                 continue;
             for (uint32_t j = 0; j < installed_count; j++) {
                 if (memcmp(installed[j].id, id, 32))
@@ -1405,7 +1406,7 @@ static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot) {
         fail("bug: no record for a binary of the line");
     }
     struct boot_program* program = binaries[k].program;
-    if (program && k != fs && k != home_cell) {
+    if (program && !program->restartable) {
         drop(program->handle);
         program->handle = 0;
     } else {
@@ -2978,30 +2979,41 @@ static int64_t fs_session_open(
     return r;
 }
 
-static void serve_installed_ranges(void) {
-    if (!installed_count) {
-        const uint8_t* row = catalog.entries;
-        for (uint32_t i = 0; i < catalog.count; i++, row += sizeof(struct cell_asset_entry)) {
-            struct cell_asset_entry e;
-            memcpy(&e, row, sizeof e);
-            if (!(e.length & CELL_ASSET_DESCRIPTOR))
-                continue;
-            cell_assert(installed_count < CELL_ASSET_RANGES_MAX);
-            struct installed_range* range = &installed[installed_count++];
-            memcpy(range->id, e.blob, 32);
-            range->length = e.length ^ CELL_ASSET_DESCRIPTOR;
-            range->send = cell_channel_create(
-                SYS_CHANNEL_DEPTH,
-                SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
-                SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
-                &range->receive);
-            if (range->send < 0)
-                fail("installed range inbox");
-        }
+/* Installed range inboxes outlive any one filesystem. Open them before
+ * sealing a boot Image. Until a mount, closing a page reply gives the
+ * reader the same empty slice as a descriptor without a pager. */
+static void prepare_installed_ranges(bool before_mount) {
+    if (installed_count)
+        return;
+    const uint8_t* row = catalog.entries;
+    for (uint32_t i = 0; i < catalog.count; i++, row += sizeof(struct cell_asset_entry)) {
+        struct cell_asset_entry e;
+        memcpy(&e, row, sizeof e);
+        if (!(e.length & CELL_ASSET_DESCRIPTOR))
+            continue;
+        cell_assert(installed_count < CELL_ASSET_RANGES_MAX);
+        struct installed_range* range = &installed[installed_count++];
+        memcpy(range->id, e.blob, 32);
+        range->length = e.length ^ CELL_ASSET_DESCRIPTOR;
+        range->send = cell_channel_create(
+            SYS_CHANNEL_DEPTH,
+            SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+            SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            &range->receive);
+        if (range->send < 0)
+            fail("installed range inbox");
+        if (before_mount)
+            cell_msg_recv(range->receive, 1);
     }
+}
+
+static void serve_installed_ranges(void) {
+    prepare_installed_ranges(false);
     for (uint32_t i = 0; i < installed_count; i++) {
         struct installed_range* range = &installed[i];
-        int64_t                 r = fs_session_open(blob_fs_root, range->id, false, NULL, range);
+        if (cancel_reply(range->receive) < 0)
+            fail("release installed range inbox");
+        int64_t r = fs_session_open(blob_fs_root, range->id, false, NULL, range);
         if (r < 0)
             fail("installed range receiver");
         drop(r);
@@ -7596,6 +7608,7 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
             if (handle <= 0)
                 break;
             program->handle = handle;
+            program->restartable = role == ROLE_HOME || role == ROLE_FS;
             boot_binary(slot, i, label);
         }
         return slot;
@@ -7776,6 +7789,15 @@ static bool source_event(const struct sys_event* e) {
     }
     if (e->kind != SYS_EVENT_MESSAGE)
         return false;
+    for (uint32_t i = 0; i < installed_count; i++) {
+        if (e->endpoint != (uint64_t)installed[i].receive)
+            continue;
+        cell_assert(e->ncaps == 1 && e->size == sizeof(struct sys_asset_page));
+        drop((int64_t)e->caps[0]);
+        if (!blob_fs_root)
+            cell_msg_recv(installed[i].receive, 1);
+        return true;
+    }
     if (system_root.halt && e->endpoint == (uint64_t)system_root.halt) {
         static const struct init_request halt = { .kind = INIT_HALT };
         if (e->ncaps || e->size != sizeof halt || memcmp(e->payload, &halt, sizeof halt))
@@ -7861,6 +7883,15 @@ static int64_t boot_assets(
     boot_programs[i].size = (uint64_t)size;
     if (!image.manifest.count)
         return 0;
+    /* A declaration is enough for bootstrap, but an installed range
+     * must also work when Home first touches it after mount. Only use
+     * installed public grants for an exact match of every declared ID. */
+    if (i && root_slot != SYS_BOOT_SLOT_TRIAL && cell_public_assets(&catalog, &image.manifest, true)
+        && !cell_public_assets(&catalog, &image.manifest, false))
+    {
+        prepare_installed_ranges(true);
+        return blob_table(&image.manifest, false, true);
+    }
     struct boot_blobs set = { 0 };
     r = require_blobs(&set, &image.manifest);
     return r < 0 ? r : pack_blobs(&set, NULL);

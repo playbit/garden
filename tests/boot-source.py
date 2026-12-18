@@ -425,6 +425,16 @@ fn finish = {
         source = (ROOT / "src/c/source.binary.g").read_text().strip()
         assert source == sha256((BUILD / "apps/source.bin").read_bytes()).hexdigest()
         platform = tree / "sys/platform.g"
+        # Force an installed range access on the mounted desktop. An empty
+        # descriptor alone also returns zero bytes, but never reaches fs.
+        home = tree / "sys/home.g"
+        home.write_text(home.read_text().replace("  let boot, control, ready, display, model = receive start",
+            '  print "G4 font bytes " std.text.noto.FONT.len "\\n"\n'
+            '  let boot, control, ready, display, model = receive start'))
+        shared = tree / "sys/fs/shared.g"
+        shared.write_text(shared.read_text().replace("    if mounted == fs.Ok && state != fs.Ok then {",
+            '    print "G4 installed page " size "\\n"\n'
+            '    if mounted == fs.Ok && state != fs.Ok then {'))
         # Ask for the tree at Home's selected ref alongside the namespace.
         # Record the full hashes behind Home's abbreviated inspector values.
         real = tree / "sys/home/real.g"
@@ -482,6 +492,12 @@ fn finish = {
                 home = re.search(r"cell (\d+): /garden/_build/apps/home\.g\.bin, .*holds the Display", cells)
                 gateway = re.search(r"cell (\d+): #gateway,", cells)
                 assert home and gateway, cells
+                # Only the filesystem and display can be restarted. The
+                # live filesystem can occupy the gateway's binary index.
+                init = re.search(r"cell (\d+): /garden/_build/apps/init\.bin,", cells)
+                assert init, cells
+                handles = garden("caps", init[1])
+                assert len(re.findall(r": (?:Program|kind 13) ", handles)) == 2, handles
                 grants = garden("caps", gateway[1])
                 assert "Instance READ," in grants and "Input WRITE," in grants, grants
                 assert "Instance" not in garden("caps", home[1])
@@ -534,6 +550,7 @@ fn finish = {
 
         activated = activate_offline(desktop, halt=True)
         assert "home: on screen" in activated and "current copied to good" in activated, activated
+        assert "G4 installed page " in activated, activated
         assert "gateway: halt:" in activated and "home: no gateway" not in activated, activated
 
         # Only Home changes. Observe both the pointer's effect on the
