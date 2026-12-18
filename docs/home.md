@@ -1434,6 +1434,41 @@ cancelling the edit and reloading. Programs and Sources both reopen saved
 drafts. Saving a draft leaves the default, existing drawings and their
 open views alone.
 
+**Try Privately** checks the same draft state before asking Source for
+the exact hash of `sketch.window.main`. Choose a saved drawing or a blank
+page. Home retains that entry on demand and uses the [preparation
+service](source-build.md) through a send-only loan from init. Other views
+keep accepting edits during preparation. Cancel abandons the reply.
+A changed drawing requires a fresh choice.
+
+```mermaid
+sequenceDiagram
+  participant H as Home
+  participant S as Source
+  participant I as Init
+  participant F as Private volume
+  participant T as Trial
+  H->>S: Pen width draft digest and Sketch entry
+  S-->>H: Exact entry hash H
+  H->>I: Prepare H for OpenFile
+  I-->>H: Local Program
+  H->>F: Copy the chosen saved body under H
+  H->>F: Check original and copy again
+  F-->>H: Fresh grant to the copy
+  H->>T: Start with copy grant
+  alt Keep as Copy
+    H->>T: Drain input and save
+    H->>F: Move into Drawings under a new name
+  else Discard
+    H->>F: Remove scratch file
+  end
+```
+
+The workspace reserves one scratch file outside Drawings and Desktop.
+An interrupted trial can leave it until the next trial. The trial gets
+only that file. A kept drawing retains the tested program even after
+more branch edits. Neither action updates the original or the default.
+
 If the pin is missing on explicit Open, Home offers **Get and Keep**.
 It shows the file, exact source hash and access the program will get.
 Confirmation uses [Add](sharing.md#follow-one-hash) with that hash.
@@ -1445,8 +1480,10 @@ the opener again. An unsupported declaration or unavailable executable
 still fails the open. The current view stays attached while Home waits
 for the new program to accept the file and supply a view.
 
-The [drawing walkthrough](running.md#drawings-in-home)
-uses ordinary `spawn prog` for both the named volume and the opener.
+The [drawing walkthrough](running.md#drawings-in-home) starts the named
+volume with `spawn prog`. Home prepares each saved opener by exact source
+hash before granting access. A packaged boot with only preloaded programs
+uses the checked code binding for ordinary opens. Trials require preparation.
 Init can [reuse a verified build or request one](source-build.md#where-a8g-and-g2-meet)
 from local Source with the network off.
 

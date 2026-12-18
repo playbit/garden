@@ -1,7 +1,7 @@
 -- The launcher supplies this page only when it has a filesystem and
 -- can attach views. At most one operation is outstanding. The two
 -- coroutines exchange ownership of the request and list at each turn.
-type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9
+type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13
 
 type Entry = rec
   name buffer 255 byte,
@@ -63,6 +63,7 @@ fn unsaved pane ref Browser -> bool = {
 }
 
 fn sheetname i int -> str = {
+  if trial.owns i then return trial.title
   let j = findfile sheets[i].original
   if j >= 0 then rows[j].name else "Drawing"
 }
@@ -89,7 +90,11 @@ global source arr 32 byte
 fn available -> bool = if requests then data.live else false
 
 fn retained result int, text str = {
-  if result == 0 && real.starts text "ready locally" then dispatch pending else done (Some std.fs.Unavailable)
+  if result != 0 || !real.starts text "ready locally" then return done (Some std.fs.Unavailable)
+  if pending == StartTrial then {
+    busy = false
+    trial.prepare ()
+  } else dispatch pending
 }
 
 -- Source reads the immutable closure. The declaration is checked before
@@ -126,6 +131,16 @@ fn dispatch action Action = {
     send requests action ok => if !ok then done None
     default => done None
   }
+}
+
+fn trialrequest action Action = {
+  if busy then return
+  pending = action
+  working = trial.slot
+  busy = true
+  committed = false
+  std.ui.again ()
+  dispatch action
 }
 
 fn ask pane ref Browser, action Action = {
@@ -176,6 +191,7 @@ fn answer result opt Answer = {
   let pane = bywindow frame.FILES
   let reply = if let r = result then r else return done None
   if reply.interrupted == 0 then return done (Some reply.status)
+  if reply.interrupted == trial.file then trial.interrupted ()
   let i = findfile reply.interrupted
   if i >= 0 then {
     rows[i].interrupted = true
@@ -215,6 +231,11 @@ fn done result opt std.fs.Status = {
     answers = None
     listed = false
     requests = None
+  }
+  if pending == StartTrial || pending == ChooseTrial || pending == KeepTrial || pending == DiscardTrial then {
+    trial.finished pending status
+    status = fs.Ok
+    return
   }
   if status != fs.Ok && working >= 0 && sheets[working].unsaved then {
     pane.editing = Browse

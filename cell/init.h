@@ -55,7 +55,9 @@ struct init_home_control {
     uint8_t             header[offsetof(struct sys_boot_message, display)];
     struct sys_cap_slot control;
     struct sys_cap_slot ready;
-    struct sys_cap_slot unused[6];
+    struct sys_cap_slot unused[3];
+    struct sys_cap_slot prepare; /* gpu_send: optional SEND-only preparation service */
+    struct sys_cap_slot reserved[2];
 };
 _Static_assert(
     sizeof(struct init_home_control) == sizeof(struct sys_boot_message), "Home boot record");
