@@ -2440,7 +2440,7 @@ Only a non-root content leaf uses the artifact SHA-256 for both hashes.
 A service leaf must be the verified Source binary. The slot's own init
 checks its bytes before the service starts.
 
-For a C first cell with reachable blob constants the final pair names
+For a version 3 C first cell with reachable blob constants the final pair names
 the [public catalog](source-build.md#executables-with-blob-constants)
 by its digest in both fields. This consumes one of the 16 entries.
 Init recognizes the catalog by its magic after checking the digest.
@@ -2465,6 +2465,9 @@ header. Only version 4 assigns these bytes.
 | 205 | 51 | Zero |
 
 The count still includes the optional catalog. The graph excludes it.
+New selections for either first cell retain one such pair whenever
+the verified manifests name blobs. Earlier G slots keep their inline
+bootstrap and its original requirement for image assets.
 Entry zero is G code. A pair with equal digests is exact content and
 has no outgoing edges. The catalog also has equal digests and cannot
 be an edge target. Code identities are unique. Every program after the

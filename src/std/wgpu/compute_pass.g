@@ -20,8 +20,7 @@ fn setbindgroupwith g ref Gpu, pass ComputePassEncoder, index u32, group BindGro
   room n
   put SetBindGroup { u64 n, CmdComputePassEncoderSetBindGroup, pass.id, index, group.id, u64 offsets.len } 32
   for i in 0..offsets.len { store batch[0..FRAME_MAX] (len + 4 * i) offsets[i] }
-  for i in len + 4 * offsets.len..len + pad8 (4 * offsets.len) { batch[i] = 0 }
-  len = len + pad8 (4 * offsets.len)
+  advance (4 * offsets.len)
 }
 
 -- ComputePassEncoderDispatchWorkgroupsTransfer.

@@ -852,8 +852,7 @@ fn turns = {
 }
 
 fn main = {
-  var name = arr 32 byte
-  std.ui.start { kind = std.scene.MsgInfo, w = 800, h = 400 } name
+  std.ui.start { kind = std.scene.MsgInfo, w = 800, h = 400 }
   std.scene.store.make 0
   one ()
   five ()

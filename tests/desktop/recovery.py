@@ -25,6 +25,20 @@ def wait(probe, what, timeout=30):
     raise RuntimeError("timed out waiting for " + what)
 
 
+HOME = "/garden/_build/apps/home.g.bin"
+
+
+def show_home(garden):
+    # Installed Home opens the file browser first. Raise the developer
+    # window through the system menu before driving its sidebar or composer.
+    garden("input", "move 22 12", "down left", "up left")
+    item = wait(lambda: re.search(r' visible ([\d.]+),([\d.]+) [^\n]*"Show Home"', garden("tree")),
+                "Show Home")
+    x, y = (round(float(v)) for v in item.groups())
+    garden("input", f"move {x + 4} {y + 4}", "down left", "up left")
+    wait(lambda: '"Show Home"' not in garden("tree"), "Home window")
+
+
 def cell_records(name, build=BUILD):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(10)
@@ -55,15 +69,17 @@ def build(private):
             $APP_LD -Wl,--wrap=cell_event_next,--wrap=cell_event_peek $APP_OBJS "$1/$app.o" "$1/fault.o" -o "$1/$app.elf"
             $APP_OBJCOPY -O binary "$1/$app.elf" "$1/$app.bin"
         done
-        for mode in 0 1 2; do
-            $APP_CC -DCONTENTION=$mode -c tests/desktop/contention.c -o "$1/contention.o"
+        for mode in 0 1 2 3; do
+            target=/garden/_build/tests/ui_demo.g.bin
+            if [ "$mode" = 3 ]; then target=/garden/$1/home.bin; fi
+            $APP_CC -DCONTENTION=$mode -DCONTENDED=\\"$target\\" -c tests/desktop/contention.c -o "$1/contention.o"
             $APP_LD -Wl,--wrap=cell_event_next $APP_OBJS _build/obj/apps/replicator.g.o "$1/contention.o" -o "$1/replicator.elf"
             $APP_OBJCOPY -O binary "$1/replicator.elf" "$1/replicator$mode.bin"
         done
         $APP_CC -c tests/desktop/witness.c -o "$1/witness.o"
         $APP_LD $APP_OBJS "$1/witness.o" -o "$1/witness.elf"
         $APP_OBJCOPY -O binary "$1/witness.elf" "$1/witness.bin"
-    ''', "build", str(private)], cwd=ROOT, check=True)
+    ''', "build", str(private.relative_to(ROOT))], cwd=ROOT, check=True)
 
 
 def cell_notices(private):
@@ -159,7 +175,7 @@ def exercise(private, name, direct, mode):
             assert "replicator kept its watch across restart" in logs()
             assert "init: waiting for a busy desktop store" not in logs()
         else:
-            assert "replicator acquired UI demo window" in logs()
+            assert "replicator acquired writable window" in logs()
             if mode == 1:
                 wait(lambda: "replicator mapped heap while store stayed busy" in logs(), "release of the first open")
         assert logs().count("test: malformed compositor replies sent") == (0 if direct else 2)
@@ -202,3 +218,5 @@ if __name__ == "__main__":
             exercise(private, name, direct=False, mode=0)
             exercise(private, name, direct=True, mode=1)
             exercise(private, name, direct=True, mode=2)
+            # Home's boot already holds its preparation writer when the store is busy.
+            exercise(private, name, direct=True, mode=3)

@@ -10,8 +10,7 @@
 fn main = {
   use sys.home.data sys.home std.ui sys.home.editor sys.home.panel sys.home.sharing std.ui.latin
   use sys.home.sign_in std.scene sys.home.art
-  var name = arr 32 byte
-  ui.start { kind = scene.MsgInfo, w = 1280, h = 800 } name
+  ui.start { kind = scene.MsgInfo, w = 1280, h = 800 }
   data.management = true
   data.begin ()
   push data.threads data.Thread { state = data.Open }
@@ -265,6 +264,40 @@ fn main = {
   filenames "i⌚" 2 3200
   filenames "i⌚" 2 1200
   pixels ()
+  defaults ()
+}
+
+-- An upgrade can make the launcher and the pin identical while the
+-- latest successful trial is a different, locally installed revision.
+fn defaults = {
+  use sys.home sys.home.programs sys.home.files sys.home.trial std.ui
+  trim files.rows
+  files.source[0] = 1
+  programs.preferred = programs.Version { files.source, home.look.words "private-wide" }
+  trial.hash[0] = 2
+  trial.branch = home.look.words "private-fine"
+  programs.remember ()
+  programs.listed = true
+  push programs.installed trial.hash
+  var pane = files.Browser { }
+  ui.describe { programs.sketch (ref pane) }
+  var revert = false
+  var installed = 0
+  var original = 0
+  let hash = std.base58.encode files.source
+  for i in 0..ui.count {
+    let e = ref ui.els[i]
+    if e.kind != ui.TextElement then continue
+    let text = ui.latin.lines[e.off].run.source
+    if said text "Revert Default..." then revert = true
+    if said text "Installed" then installed = installed + 1
+    if said text hash then original = original + 1
+  }
+  assert revert && installed == 1 && original == 1
+  trial.hash = files.source
+  programs.remember ()
+  assert !programs.candidate () && programs.custom ()
+  print "home_panel: a pin matching Original can be reverted and an installed trial stays marked\n"
 }
 
 -- At full height these names would take more than the entire scene
@@ -439,6 +472,7 @@ fn separators = {
 
 -- The Mac's 0..32767 axes cover the surface, even when the Display is
 -- smaller. Neighbouring pixels must remain distinct in both directions.
+-- The same retained frame at every display scale.
 fn pixels = {
   use sys.home.frame std.scene std.ui
   for pixel in 0..3072 {
@@ -475,6 +509,21 @@ fn pixels = {
   }
   assert clipped
   print "home_panel: every 2x cursor pixel reached, one-pixel drag and resize in the scene\n"
+  for halves in 1..9 {
+    let scale = f32 halves / 2
+    let edge = scene.store.snapedges (float a.x) (float a.y) a.w a.h scale
+    var outline = false
+    var shadow = false
+    for s in ui.sent {
+      if !s.live || s.n.flags & scene.NODE_PIXEL_SHADOW == 0 then continue
+      let b = scene.store.boxedges s.n (float a.x) (float a.y) scale
+      assert b.left == edge.left - 1
+      if b.top == edge.top - 1 then outline = b.right == edge.right + 1 && b.bottom == edge.bottom + 1
+      if b.top == edge.top then shadow = b.right == edge.right + 3 && b.bottom == edge.bottom + 4
+    }
+    assert outline && shadow
+  }
+  print "home_panel: fixed window outline and hard shadow from 0.5x to 4x\n"
 }
 
 fn describeview = {

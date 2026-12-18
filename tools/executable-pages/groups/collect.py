@@ -27,7 +27,7 @@ def edit(name, path, before, after):
     return tree
 
 
-def collect(peer, extra=None):
+def compiler(peer):
     target = (test.BUILD / 'target.bin').read_bytes()
     page = (linker.DIR / 'runtime.bin').read_bytes()
 
@@ -56,6 +56,11 @@ def collect(peer, extra=None):
         assert image[-132:-100].hex() == first[4], (label, first, image[-132:-100].hex())
         assert table['cell_main'][1] > 0
 
+    return build
+
+
+def collect(peer, extra=None):
+    build = compiler(peer)
     for app in (*DESKTOP, WORLD):
         build(app, app)
     # Shift reach-order IDs with a new app call before the original calls.
@@ -76,12 +81,16 @@ def collect(peer, extra=None):
     build('wide', WORLD, tree)
 
 
-def run(extra=None):
+def prepare():
     if not __debug__:
         raise SystemExit('Enable Python assertions')
     subprocess.run(linker.MAKE + ['-f', TOOLS / 'study.mk', f'study_tools={TOOLS}',
                                  'linker-input', test.BUILD / 'target.bin', test.BUILD / 'export',
                                  OUT / 'export'], check=True)
+
+
+def run(extra=None):
+    prepare()
     test.session(lambda peer: collect(peer, extra), batch=True)
 
 

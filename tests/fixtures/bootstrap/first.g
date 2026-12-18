@@ -69,20 +69,20 @@ fn measure authority ref cap Instance, slot int, tx rchan int = {
   print "2048 workers plus stops and faults in " (int (monotime () - begin)) " ns\n"
 }
 
-fn run authority ref cap Instance, slots ref cap Space, index u32, catalog sys.bootstrap.Catalog, events rchan std.instance.Boot = {
+fn run authority ref cap Instance, slots ref cap Space, index u32, events rchan std.instance.Boot = {
   use sys.bootstrap
   var header = try bootstrap.selected slots index
-  let count = int (load u32 header 136)
+  assert header[204] == 1
+  let count = int (load u32 header 136) - 1
   let before = sample authority
-  var root = try bootstrap.install authority header[0..header.len] catalog
+  var root = try bootstrap.install authority header[0..header.len]
   let installed = sample authority
   assert installed.holds == 2
   var wrong = Wrong { }
-  var empty = bootstrap.Catalog { }
-  assert std.instance.open_boot authority header[0..header.len] empty.memory 0 wrong.entry < 0
+  assert std.instance.open_boot authority header[0..header.len] wrong.entry < 0
   if wrong.entry then panic "wrong boot argument"
   header[172] = header[172] ^ 1
-  if let _ = bootstrap.install authority header[0..header.len] empty then panic "changed approval"
+  if let _ = bootstrap.install authority header[0..header.len] then panic "changed approval"
   print "installed " count " entries, retained charge " (int installed.held - int before.held) "\n"
   for _ in 0..8 { refuse authority root }
   let after = sample authority
@@ -108,13 +108,11 @@ fn run authority ref cap Instance, slots ref cap Space, index u32, catalog sys.b
 
 fn main events rchan std.instance.Boot = {
   use sys.bootstrap
-  var catalog = bootstrap.Catalog { }
   var grants = std.instance.Boot { }
   var selected = std.instance.Boot { }
   for _ in 0..16 {
     var grant = try recv events
-    if grant.kind == 23 then catalog = bootstrap.Catalog { grant.memory, grant.code }
-    else if grant.kind == 7 then grants = grant
+    if grant.kind == 7 then grants = grant
     else if grant.kind == 11 then {
       selected = grant
       break
@@ -124,5 +122,5 @@ fn main events rchan std.instance.Boot = {
   assert selected.flags & 1 != 0 && selected.index < 3 && selected.code == 0
   var slots = if let h = selected.space then h else panic "missing boot Space"
   var authority = if let h = grants.instance then h else panic "missing Instance"
-  run authority slots selected.index catalog events
+  run authority slots selected.index events
 }

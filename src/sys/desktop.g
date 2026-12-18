@@ -7,7 +7,6 @@ fn run startup cap Mailbox = {
 
 type Local = rec
   replies wchan std.scene.Msg,
-  icons std.ui.Asset,
   image std.ui.Asset,
   images rchan std.ui.Asset,
   copies wchan bool,
@@ -44,8 +43,7 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
       scene.store.stamps[0] = scene.store.Stamp { cell = first.cell, gen = 1 }
       scene.store.make 0
       caps.peers.txs[0] = Some (clone ui.replies)
-      install caps.peers ui.icons
-      install caps.peers ui.image
+      install caps.peers ui.image.desc (clone ui.image.object)
       caps.images = Some (clone ui.images)
       caps.issue = ui.issue
     }
@@ -1588,10 +1586,8 @@ fn summary = {
   print "\n"
 }
 
-fn install peers ref std.scene.host.PeerCaps, asset ref std.ui.Asset = {
-  let a = asset.desc
+fn install peers ref std.scene.host.PeerCaps, a std.scene.Resource, object cap Memory = {
   let r = std.scene.store.Resource { kind = u32 a.kind, w = a.w, h = a.h, format = a.format, size = a.size, hash = a.hash }
-  let object = clone asset.object
   let bytes = try map object
   std.scene.host.hold peers 0 r std.paint.Mapped { object, bytes }
 }
@@ -1605,13 +1601,14 @@ fn localcommand c ref Caps, m std.scene.Msg = {
   let cmd = try decode scene.Up m
   if cmd.kind == scene.MsgPresent then {
     use std.scene.store std.ui
+    for i in 0..ui.assets.len { install c.peers ui.assets[i].desc (clone ui.assets[i].object) }
     let previous = c.image
     select {
       recv c.images update => if let asset = update then {
-        var a = asset
+        let a = asset.desc
         c.image = None
-        if store.resourceof 0 a.desc.hash < 0 && host.resourcecaps < store.RESOURCES && host.clients[0].held + a.desc.size <= store.RESOURCE_SIZE_MAX then install c.peers (ref a)
-        if store.resourceof 0 a.desc.hash >= 0 then c.image = Some a.desc.hash
+        if store.resourceof 0 a.hash < 0 && host.resourcecaps < store.RESOURCES && host.clients[0].held + a.size <= store.RESOURCE_SIZE_MAX then install c.peers a (clone asset.object)
+        if store.resourceof 0 a.hash >= 0 then c.image = Some a.hash
       }
       default => { }
     }

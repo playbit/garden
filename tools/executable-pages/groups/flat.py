@@ -40,6 +40,19 @@ class Image:
         return [self.data[i:i + PAGE] for i in range(0, self.rx(), PAGE)]
 
 
+def verify(job, layout, data, table, target, page):
+    flags, = struct.unpack_from('<I', job.flat, 4)
+    # This population uses scalar flags and no namespace access table.
+    assert flags <= 3
+    linker.verify(data, table, target, page, flags)
+    assert data[-140:] == job.flat[-140:]
+    if flags & 2:
+        count, = struct.unpack_from('<Q', data, len(data) - 148)
+        tail = 140 + 16 + count * 32
+        assert 1 <= count <= 60 and data[-tail:] == job.flat[-tail:]
+    return relocate.verify(job, layout, data, {k.encode(): v for k, v in table.items()})
+
+
 def link(label, sdk, support, page):
     job = report.read_input(label)
     results = {'stock': Image(job.flat)}
@@ -52,16 +65,7 @@ def link(label, sdk, support, page):
         layout = relocate.place(job, roots, mode)
         obj = relocate.rewrite(job, layout)
         data, table = linker.control(sdk + [obj] + support, page, False)
-        flags, = struct.unpack_from('<I', job.flat, 4)
-        # This population uses scalar flags and no namespace access table.
-        assert flags <= 3
-        linker.verify(data, table, target, page, flags)
-        assert data[-140:] == job.flat[-140:]
-        if flags & 2:
-            count, = struct.unpack_from('<Q', data, len(data) - 148)
-            tail = 140 + 16 + count * 32
-            assert 1 <= count <= 60 and data[-tail:] == job.flat[-tail:]
-        counts = relocate.verify(job, layout, data, {k.encode(): v for k, v in table.items()})
+        counts = verify(job, layout, data, table, target, page)
         start = table['cell_main'][0] - linker.BASE + layout.begin
         length = (layout.stop - layout.begin) // PAGE * PAGE
         image = Image(data, start, length)
