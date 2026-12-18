@@ -53,7 +53,8 @@ fn group h f32, wide f32, tall f32, scrolly f32 -> int = {
 -- second from 40 to none they are 20.
 -- A shorter listing puts the same zero offsets as before the wheel.
 -- At the least size that shows two bars, a single corner of 16
--- must leave a visible thumb beside the other bar's strip.
+-- must leave a visible thumb beside the other bar's strip. At 2x
+-- the hover rail starts at 13, clear of the corner at 12.5.
 -- With only the radius reserved, the wide thumb's outer edge at
 -- x = 798.5 ran through the top right corner of this group.
 -- Where the shoulders meet, the two turns share the available side.
@@ -123,9 +124,13 @@ fn geometry = {
     put { id = 1, kind = scene.Group, w = 100, h = 32, radii = radii, flags = scene.NODE_SCROLL, contentw = 300, contenth = 300 }
     r = store.rail i 0 false 1
     assert r.thumb >= 5 && (c != 1 || r.place == 12 && r.thumb == 5)
+    r = store.rail i 0 true 2
+    assert r.thumb >= 3 && (c != 1 || store.snap (r.start - 1) 2 == 13)
     put { id = 1, kind = scene.Group, w = 32, h = 100, radii = radii, flags = scene.NODE_SCROLL, contentw = 300, contenth = 300 }
     r = store.rail i 1 false 1
     assert r.thumb >= 5 && (c != 3 || r.place == 12 && r.thumb == 5)
+    r = store.rail i 1 true 2
+    assert r.thumb >= 3 && (c != 3 || store.snap (r.start - 1) 2 == 13)
   }
   put { id = 1, kind = scene.Group, w = 800, h = 800, radii = scene.round 300, flags = scene.NODE_SCROLL, contenth = 8000 }
   r = store.rail i 0 true 1

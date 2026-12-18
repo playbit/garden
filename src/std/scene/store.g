@@ -1795,8 +1795,9 @@ type Rail = rec
 -- between pixels the thumb's are within half a pixel of them. The rail
 -- puts the end caps at the turns of the group's clip, using the
 -- radii shown by a put's curve. Where both axes scroll, keep the
--- first cap's centre out of the other bar's strip. Even on a side
--- just two strips long, the thumb then has room to show. A span
+-- thin thumb's first cap out of the other bar's strip so it has
+-- room to show. The wide thumb has three more units at that end
+-- and its rail runs along the edge, needing the full inset. A span
 -- of 0 is no bar: nothing to scroll, or a group less than two bands
 -- wide or high. The other axis has a bar, and the corner is kept for
 -- it, when the content is longer that way too.
@@ -1813,7 +1814,7 @@ fn rail i int, axis int, wide bool, scale f32 -> Rail = {
   let far = float (paint.high 0 (paint.low most nodes[i].cur[8]))
   let both = across > other
   let reach = f32 (paint.cornerreach near (float view) far)
-  let start = paint.high BAR_CENTER (if both then paint.low reach (view - BAR_STRIP) else reach) - thick / 2
+  let start = paint.high BAR_CENTER (if both && !wide then paint.low reach (view - BAR_STRIP) else reach) - thick / 2
   let end = paint.high BAR_CENTER (f32 (paint.cornerreach far (float view) near)) - thick / 2
   let len = view - start - (if both then paint.high BAR_CORNER end else end)
   let share = len * view / content

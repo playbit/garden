@@ -4,8 +4,9 @@ On the direct Mac window path, rounded clips had a median paired
 change of 0 µs in the compositor. For 1,000 rounded boxes the paired
 change was +2.5 µs, for 100 shadows −9.5 µs. Both square and rounded
 1,000-box scenes stayed within the 4 ms turn budget on every measured
-frame with the smooth shader. The machine was under load, and the
-spread is large compared with most of the differences.
+frame with the smooth shader in the first 12 pairs. The spread is
+large compared with most of the differences. In a separate run under
+heavier load, both builds missed the budget.
 
 ## Compositor turn
 
@@ -82,3 +83,25 @@ display time was available for 2,849 circular and 2,854 smooth frames.
 The median display interval was 8.333 ms on both paths. Of intervals
 with both timestamps, 322 of 2,840 circular and 157 of 2,848 smooth
 exceeded 12.5 ms. Other system activity can also delay presentation.
+
+## Under heavier load
+
+After the scrollbar fixes in `df3b57a6`, the same Mac's one-minute
+load average was 233 at the start and 226 at the end. The same runner
+and circular baseline ran one warmup pair and four alternating pairs
+with the revised compositor. The shader was unchanged. Keep these
+turns separate from the first sitting. Times are in microseconds.
+
+| Scene | Circular | Smooth | Paired change | Range of changes |
+|---|---:|---:|---:|---:|
+| 1,000 square boxes | 1,214.5 | 596.5 | −520.5 | −1169 to +532 |
+| 1,000 boxes with radius 12 | 970 | 1,035 | +118 | −959 to +900 |
+| 100 shadows | 693.5 | 506.5 | +130 | −783 to +646 |
+| 100 boxes under a rounded clip | 258 | 569.5 | +311.5 | +140 to +762 |
+
+The slowest square turn took 16.475 ms circular and 5.964 ms smooth,
+the slowest rounded turn 8.083 and 15.145 ms. The smooth clip took
+longer in all four pairs. The paired median change in tick to display
+for that scene was +3.4 µs, ranging from −3.314 to +8.127 ms. The
+change in load and wide spread leave the cause of the extra turn
+time uncertain.
